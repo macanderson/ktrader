@@ -1,0 +1,24 @@
+{
+  "name": "@ktrader/kalshi",
+  "version": "0.0.0",
+  "description": "Kalshi protocol: wire types, parsers, ticker grammar, fees, deep links and request signing",
+  "type": "module",
+  "private": true,
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "devDependencies": {
+    "@ktrader/eslint-config": "workspace:*",
+    "@ktrader/typescript-config": "workspace:*",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

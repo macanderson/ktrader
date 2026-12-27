@@ -1,13 +1,43 @@
+# dependencies
+node_modules
+.pnp
+.pnp.*
+.pnpm-store/
+
+# build output
+.next/
+out/
+build
+dist
+*.tsbuildinfo
+next-env.d.ts
+
+# tooling caches
+.turbo
+coverage
+.vercel
+playwright-report/
+test-results/
+
+# secrets: never commit keys or env files
+.env*
+!.env.example
+*.pem
+*.key
+
+# research data and Python tooling (data is downloaded, never committed)
 data/
+journal/
 .venv/
 __pycache__/
 *.pyc
-.env
-*.pem
-*.key
 .pytest_cache/
 .ruff_cache/
-dist/
 *.egg-info/
+
+# misc
 .DS_Store
-journal/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
