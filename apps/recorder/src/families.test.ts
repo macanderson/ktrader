@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest"
+
+import {
+  BITSTAMP_PAIRS,
+  COINS,
+  FAMILIES,
+  familyOf,
+  INDEX_IDS,
+  inMaintenance,
+  KRAKEN_SYMBOLS,
+} from "./families"
+
+describe("what is recorded", () => {
+  it("is the six families of the brief", () => {
+    expect(FAMILIES).toEqual([
+      "KXBTC15M",
+      "KXBTCD",
+      "KXETH15M",
+      "KXSOL15M",
+      "KXXRP15M",
+      "KXCRYPTOLEAD15M",
+    ])
+  })
+
+  it("has an index name and a pair on both exchanges for every coin", () => {
+    for (const coin of COINS) {
+      expect(INDEX_IDS[coin]).toMatch(/^[A-Z_]+$/)
+      expect(KRAKEN_SYMBOLS[coin]).toBe(`${coin}/USD`)
+      expect(BITSTAMP_PAIRS[coin]).toBe(`${coin.toLowerCase()}usd`)
+    }
+    expect(INDEX_IDS.BTC).toBe("BRTI")
+  })
+
+  it("takes the family from a market or event ticker", () => {
+    expect(familyOf("KXBTC15M-27JAN051215-15")).toBe("KXBTC15M")
+    expect(familyOf("KXBTCD-27JAN0517-T104999.99")).toBe("KXBTCD")
+    expect(familyOf("KXCRYPTOLEAD15M-27JAN051215")).toBe("KXCRYPTOLEAD15M")
+    expect(familyOf("")).toBe("")
+  })
+})
+
+describe("Kalshi's weekly maintenance", () => {
+  // 7 January 2027 is a Thursday. New York is five hours behind UTC then.
+  const thursday = (time: string): number =>
+    Date.parse(`2027-01-07T${time}:00Z`)
+
+  it("is Thursday from 3 to 5 in the morning in New York, with five minutes on each side", () => {
+    expect(inMaintenance(thursday("07:54"))).toBe(false)
+    expect(inMaintenance(thursday("07:56"))).toBe(true)
+    expect(inMaintenance(thursday("08:00"))).toBe(true)
+    expect(inMaintenance(thursday("09:59"))).toBe(true)
+    expect(inMaintenance(thursday("10:04"))).toBe(true)
+    expect(inMaintenance(thursday("10:06"))).toBe(false)
+  })
+
+  it("is on no other day", () => {
+    expect(inMaintenance(Date.parse("2027-01-06T08:30:00Z"))).toBe(false)
+    expect(inMaintenance(Date.parse("2027-01-08T08:30:00Z"))).toBe(false)
+  })
+
+  it("follows New York through the change of the clocks", () => {
+    // 8 July 2027 is a Thursday. New York is four hours behind UTC then.
+    expect(inMaintenance(Date.parse("2027-07-08T07:30:00Z"))).toBe(true)
+    expect(inMaintenance(Date.parse("2027-07-08T09:30:00Z"))).toBe(false)
+  })
+})

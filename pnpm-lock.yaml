@@ -94,6 +94,46 @@ importers:
         specifier: 'catalog:'
         version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(vite@8.4.6(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16))
 
+  apps/recorder:
+    dependencies:
+      '@ktrader/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@ktrader/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@ktrader/feeds':
+        specifier: workspace:*
+        version: link:../../packages/feeds
+      '@ktrader/kalshi':
+        specifier: workspace:*
+        version: link:../../packages/kalshi
+      '@ktrader/live':
+        specifier: workspace:*
+        version: link:../../packages/live
+      tsx:
+        specifier: ^4.23.16
+        version: 4.23.16
+    devDependencies:
+      '@ktrader/eslint-config':
+        specifier: workspace:*
+        version: link:../../packages/eslint-config
+      '@ktrader/typescript-config':
+        specifier: workspace:*
+        version: link:../../packages/typescript-config
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.8
+      eslint:
+        specifier: 'catalog:'
+        version: 10.17.0(jiti@2.7.0)
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(vite@8.4.6(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16))
+
   apps/web:
     dependencies:
       '@ktrader/core':

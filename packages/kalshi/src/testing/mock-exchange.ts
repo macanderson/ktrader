@@ -257,14 +257,14 @@ export class MockExchange {
     }
   }
 
-  /** A reading of the Bitcoin index. */
-  index(value: number, ts = this.now()): void {
+  /** A reading of the Bitcoin index, or of another coin's when `id` names it. */
+  index(value: number, ts = this.now(), id = "BRTI"): void {
     this.publish("cfbenchmarks_value", "cfbenchmarks_value", {
-      index_id: "BRTI",
+      index_id: id,
       received_at: new Date(this.now()).toISOString(),
       data: JSON.stringify({
         type: "value",
-        id: "BRTI",
+        id,
         time: ts,
         value: value.toFixed(2),
       }),

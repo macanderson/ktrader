@@ -1,0 +1,640 @@
+import type { Frame } from "@ktrader/kalshi/wire"
+import { describe, expect, it } from "vitest"
+
+import { ContractRecorder, NEWS } from "./contracts"
+import type { ContractLink } from "./contracts"
+import { MINUTE, SECOND } from "./format"
+import type { Line, LineOf } from "./format"
+import { restartGapId } from "./journal"
+import { replayBooks } from "./replay"
+import { only } from "./testing/files"
+
+const T = Date.parse("2027-01-05T17:00:00Z")
+const A = "KXBTC15M-A"
+const B = "KXBTC15M-B"
+
+function setup(verifyMs = 0) {
+  let now = T
+  /** What goes into the file of KXBTC15M, and what into that of KXBTCD, which has no markets here. */
+  const lines: Line[] = []
+  const others: Line[] = []
+  const logs: string[] = []
+  const link = {
+    open: true,
+    books: new Set<string>(),
+    trades: new Set<string>(),
+    refreshed: [] as string[][],
+    restarts: 0,
+  }
+  const fake: ContractLink = {
+    isOpen: () => link.open,
+    hasBook: (ticker) => link.books.has(ticker),
+    hasTrades: (ticker) => link.trades.has(ticker),
+    refresh: (tickers) => link.refreshed.push([...tickers].sort()),
+    restart: () => {
+      link.restarts += 1
+    },
+  }
+  const recorder = new ContractRecorder({
+    families: ["KXBTC15M", "KXBTCD"],
+    write: (stream, line) => {
+      ;(stream === "KXBTC15M" ? lines : others).push(line)
+    },
+    now: () => now,
+    link: fake,
+    log: (_, message) => logs.push(message),
+    verifyMs,
+  })
+  let seq = 0
+  const frame = (type: string, msg: Record<string, unknown>): Frame => ({
+    type,
+    id: null,
+    sid: 1,
+    seq: ++seq,
+    sentTs: now - 2,
+    msg,
+  })
+  return {
+    recorder,
+    lines,
+    others,
+    logs,
+    link,
+    tick(ms: number): void {
+      now += ms
+    },
+    now: () => now,
+    follow(...tickers: string[]): void {
+      recorder.follow(
+        tickers.map((ticker) => ({
+          ticker,
+          openTs: T,
+          closeTs: T + 15 * MINUTE,
+        }))
+      )
+      for (const ticker of tickers) {
+        link.books.add(ticker)
+        link.trades.add(ticker)
+      }
+    },
+    snapshot(ticker: string, yes: string[][] = [], no: string[][] = []): void {
+      recorder.onBook(
+        frame("orderbook_snapshot", {
+          market_ticker: ticker,
+          ...(yes.length > 0 && { yes_dollars_fp: yes }),
+          ...(no.length > 0 && { no_dollars_fp: no }),
+        })
+      )
+    },
+    delta(ticker: string, side: "yes" | "no", price: string, by: string): void {
+      recorder.onBook(
+        frame("orderbook_delta", {
+          market_ticker: ticker,
+          price_dollars: price,
+          delta_fp: by,
+          side,
+          ts_ms: now - 4,
+        })
+      )
+    },
+    frame,
+    /** Everything is whole: started, listed, books in. */
+    whole(...tickers: string[]): void {
+      recorder.start(() => null)
+      this.follow(...tickers)
+      recorder.listed("KXBTC15M")
+      recorder.listed("KXBTCD")
+      for (const ticker of tickers)
+        this.snapshot(ticker, [["0.4000", "10.00"]], [["0.6000", "5.00"]])
+      recorder.tick()
+      lines.length = others.length = 0
+    },
+  }
+}
+
+const gapsOf = (lines: readonly Line[]): LineOf<"gap">[] => only(lines, "gap")
+
+describe("recording the contracts", () => {
+  it("writes every whole book and every change as Kalshi sent it, with both times", () => {
+    const test = setup()
+    test.whole(A)
+    test.tick(50)
+    test.delta(A, "yes", "0.4100", "3.00")
+    expect(test.lines).toEqual([
+      {
+        t: "delta",
+        ts: T + 46,
+        seenTs: T + 50,
+        sentTs: T + 48,
+        seq: 2,
+        msg: {
+          market_ticker: A,
+          price_dollars: "0.4100",
+          delta_fp: "3.00",
+          side: "yes",
+          ts_ms: T + 46,
+        },
+      },
+    ])
+    test.snapshot(
+      A,
+      [
+        ["0.4100", "3.00"],
+        ["0.4000", "10.00"],
+      ],
+      [["0.6000", "5.00"]]
+    )
+    expect(test.lines[1]).toMatchObject({
+      t: "snapshot",
+      src: "kalshi",
+      ts: T + 48,
+      seenTs: T + 50,
+      seq: 3,
+      msg: { market_ticker: A },
+    })
+    // The fresh book is the one we already had, so nothing was in doubt.
+    expect(gapsOf(test.lines)).toEqual([])
+  })
+
+  it("writes every trade with Kalshi's time and the arrival time", () => {
+    const test = setup()
+    test.whole(A)
+    test.tick(120)
+    const msg = {
+      trade_id: "t1",
+      market_ticker: A,
+      count_fp: "2.00",
+      ts_ms: T + 90,
+    }
+    test.recorder.onTrade(test.frame("trade", msg))
+    expect(test.lines).toEqual([
+      { t: "trade", ts: T + 90, seenTs: T + 120, sentTs: T + 118, seq: 2, msg },
+    ])
+  })
+
+  it("falls back to the time Kalshi sent a message when it carries none of its own", () => {
+    const test = setup()
+    test.whole(A)
+    test.recorder.onTrade(
+      test.frame("trade", { trade_id: "t1", market_ticker: A, count_fp: "1" })
+    )
+    expect(test.lines[0]).toMatchObject({ ts: T - 2, seenTs: T })
+  })
+
+  it("ignores trades and books of markets that are not ours", () => {
+    const test = setup()
+    test.whole(A)
+    test.recorder.onTrade(
+      test.frame("trade", { trade_id: "x", market_ticker: "KXDOGE-A" })
+    )
+    test.snapshot("KXDOGE-A")
+    test.snapshot("KXBTC15M-UNKNOWN")
+    test.recorder.onBook(test.frame("ticker", { market_ticker: A }))
+    expect(test.lines).toEqual([])
+  })
+
+  it("announces a market when it starts recording it and when it stops", () => {
+    const test = setup()
+    test.recorder.start(() => null)
+    test.lines.length = 0
+    test.follow(A)
+    test.tick(1_000)
+    test.follow(A, B)
+    test.tick(1_000)
+    test.follow(B)
+    expect(test.lines).toEqual([
+      {
+        t: "follow",
+        ts: null,
+        seenTs: T,
+        ticker: A,
+        openTs: T,
+        closeTs: T + 15 * MINUTE,
+      },
+      {
+        t: "follow",
+        ts: null,
+        seenTs: T + 1_000,
+        ticker: B,
+        openTs: T,
+        closeTs: T + 15 * MINUTE,
+      },
+      { t: "unfollow", ts: null, seenTs: T + 2_000, ticker: A },
+    ])
+    expect(test.recorder.followed).toEqual([B])
+  })
+
+  it("records news about a market and hands it on", () => {
+    const test = setup()
+    test.whole(A)
+    const msg = { event_type: "determined", market_ticker: A, result: "yes" }
+    expect(
+      test.recorder.onNews(test.frame("market_lifecycle_v2", msg))
+    ).toEqual(msg)
+    expect(test.lines).toEqual([
+      {
+        t: "market",
+        ts: T - 2,
+        seenTs: T,
+        sentTs: T - 2,
+        seq: 2,
+        msg,
+        type: "market_lifecycle_v2",
+      },
+    ])
+    expect(
+      test.recorder.onNews(
+        test.frame("market_lifecycle_v2", { market_ticker: "KXDOGE-A" })
+      )
+    ).toBeNull()
+  })
+
+  it("records news about an event of one of our families", () => {
+    const test = setup()
+    test.whole(A)
+    const msg = { event_ticker: "KXBTCD-27JAN0517", title: "Bitcoin price" }
+    expect(test.recorder.onNews(test.frame("event_lifecycle", msg))).toEqual(
+      msg
+    )
+    expect(test.others[0]).toMatchObject({
+      t: "market",
+      type: "event_lifecycle",
+    })
+  })
+})
+
+describe("gaps", () => {
+  it("marks the time since the last run as a gap, with the same name in both files", () => {
+    const test = setup()
+    test.recorder.start((family) => (family === "KXBTC15M" ? T - 90_000 : null))
+    expect(test.lines).toEqual([
+      {
+        t: "gap",
+        ts: null,
+        seenTs: T,
+        id: restartGapId(T - 90_000),
+        cause: "restart",
+        fromTs: T - 90_000,
+      },
+    ])
+    expect(test.others).toEqual([
+      {
+        t: "gap",
+        ts: null,
+        seenTs: T,
+        id: restartGapId(null),
+        cause: "restart",
+        fromTs: null,
+      },
+    ])
+    expect(test.recorder.hasGap).toBe(true)
+  })
+
+  it("ends a gap only when the list was read, every book is fresh and the trades are flowing", () => {
+    const test = setup()
+    test.recorder.start(() => null)
+    test.recorder.follow([
+      { ticker: A, openTs: T, closeTs: T + 15 * MINUTE },
+      { ticker: B, openTs: T, closeTs: T + 15 * MINUTE },
+    ])
+    test.link.books.add(A).add(B)
+    const resumed = (): number => only(test.lines, "resume").length
+
+    test.snapshot(A, [["0.4000", "1.00"]])
+    test.recorder.tick()
+    expect(resumed()).toBe(0)
+    test.snapshot(B, [["0.4000", "1.00"]])
+    test.recorder.tick()
+    expect(resumed()).toBe(0)
+    test.link.trades.add(A).add(B)
+    test.recorder.tick()
+    expect(resumed()).toBe(0)
+    test.tick(700)
+    test.recorder.listed("KXBTC15M")
+    test.recorder.tick()
+    expect(resumed()).toBe(1)
+    expect(test.lines.at(-1)).toEqual({
+      t: "resume",
+      ts: null,
+      seenTs: T + 700,
+      id: restartGapId(null),
+      toTs: T + 700,
+    })
+    // The other family has no markets, but its list was not read yet.
+    expect(only(test.others, "resume")).toEqual([])
+    expect(test.recorder.hasGap).toBe(true)
+    test.recorder.listed("KXBTCD")
+    test.recorder.tick()
+    expect(only(test.others, "resume")).toHaveLength(1)
+    expect(test.recorder.hasGap).toBe(false)
+  })
+
+  it.each([
+    "lost connection",
+    "sequence gap",
+    "slow consumer",
+    "maintenance",
+  ] as const)("marks a %s and reads every book again", (cause) => {
+    const test = setup()
+    test.whole(A, B)
+    test.tick(5_000)
+    test.recorder.lose(cause, T + 4_200)
+    expect(gapsOf(test.lines)).toEqual([
+      expect.objectContaining({
+        cause,
+        fromTs: T + 4_200,
+        seenTs: T + 5_000,
+      }),
+    ])
+    expect(gapsOf(test.others)).toHaveLength(1)
+    expect(test.lines.every((line) => !("scope" in line))).toBe(true)
+    expect(test.link.refreshed).toEqual([[A, B]])
+
+    // Changes that arrive before the fresh book are kept, but end nothing.
+    test.delta(A, "yes", "0.4000", "1.00")
+    test.recorder.tick()
+    expect(only(test.lines, "resume")).toEqual([])
+    test.tick(300)
+    test.snapshot(A, [["0.4000", "11.00"]])
+    test.snapshot(B, [["0.4000", "10.00"]])
+    expect(only(test.lines, "resume")).toEqual([
+      expect.objectContaining({ toTs: T + 5_300 }),
+    ])
+    expect(test.lines.at(-1)).toMatchObject({ t: "resume" })
+    expect(test.lines.at(-2)).toMatchObject({ t: "snapshot", src: "kalshi" })
+  })
+
+  it("keeps the first cause when a second loss comes before the first is mended", () => {
+    const test = setup()
+    test.whole(A)
+    test.recorder.lose("lost connection", T)
+    test.recorder.lose("sequence gap", T + 1)
+    expect(gapsOf(test.lines).map(({ cause }) => cause)).toEqual([
+      "lost connection",
+    ])
+  })
+
+  it("asks again every five seconds for a book that does not come", () => {
+    const test = setup()
+    test.whole(A)
+    test.recorder.lose("sequence gap", T)
+    expect(test.link.refreshed).toHaveLength(1)
+    for (let i = 0; i < 12; i++) {
+      test.tick(SECOND)
+      test.recorder.tick()
+    }
+    expect(test.link.refreshed).toHaveLength(3)
+    expect(test.link.restarts).toBe(0)
+  })
+
+  it("connects again when books stay missing for half a minute, at most once a minute", () => {
+    const test = setup()
+    test.whole(A)
+    test.recorder.lose("sequence gap", T)
+    for (let i = 0; i < 80; i++) {
+      test.tick(SECOND)
+      test.recorder.tick()
+    }
+    expect(test.link.restarts).toBe(1)
+    expect(test.logs.at(-1)).toContain("Connecting again.")
+    for (let i = 0; i < 30; i++) {
+      test.tick(SECOND)
+      test.recorder.tick()
+    }
+    expect(test.link.restarts).toBe(2)
+  })
+
+  it("does not wait for the book of a market that Kalshi has not confirmed", () => {
+    const test = setup()
+    test.whole(A)
+    test.recorder.follow([
+      { ticker: A, openTs: T, closeTs: T + 15 * MINUTE },
+      { ticker: B, openTs: T, closeTs: T + 15 * MINUTE },
+    ])
+    for (let i = 0; i < 80; i++) {
+      test.tick(SECOND)
+      test.recorder.tick()
+    }
+    expect(test.link.refreshed).toEqual([])
+    expect(test.link.restarts).toBe(0)
+  })
+
+  it("marks one market when a change does not fit its book, and reads that book again", () => {
+    const test = setup()
+    test.whole(A, B)
+    test.tick(9_000)
+    // Nothing rests at 55 cents, so nothing can be taken away there.
+    test.delta(A, "yes", "0.5500", "-4.00")
+    expect(test.lines.map(({ t }) => t)).toEqual(["delta", "gap"])
+    expect(test.lines[1]).toMatchObject({
+      cause: "book mismatch",
+      scope: A,
+      // In doubt since the last time Kalshi sent the whole book.
+      fromTs: T,
+      seenTs: T + 9_000,
+    })
+    expect(test.link.refreshed).toEqual([[A]])
+    test.tick(200)
+    test.snapshot(A, [["0.4000", "6.00"]])
+    expect(test.lines.at(-1)).toMatchObject({ t: "resume", toTs: T + 9_200 })
+    expect(test.recorder.hasGap).toBe(false)
+  })
+
+  it("marks the time in doubt when a fresh book differs from ours", () => {
+    const test = setup()
+    test.whole(A)
+    test.tick(60_000)
+    test.snapshot(A, [["0.4000", "9.00"]], [["0.6000", "5.00"]])
+    expect(test.lines.map(({ t }) => t)).toEqual(["gap", "snapshot", "resume"])
+    expect(test.lines[0]).toMatchObject({
+      cause: "book mismatch",
+      scope: A,
+      fromTs: T,
+      seenTs: T + 60_000,
+    })
+    expect(test.logs.at(-1)).toContain("had drifted from Kalshi's")
+  })
+
+  it("takes Kalshi's empty book at the end of a market as a goodbye, not as a loss", () => {
+    const test = setup()
+    test.whole(A)
+    test.recorder.onNews(
+      test.frame("market_lifecycle_v2", {
+        event_type: "determined",
+        market_ticker: A,
+        result: "yes",
+      })
+    )
+    test.snapshot(A)
+    expect(gapsOf(test.lines)).toEqual([])
+
+    const late = setup()
+    late.whole(B)
+    late.tick(15 * MINUTE)
+    late.snapshot(B)
+    expect(gapsOf(late.lines)).toEqual([])
+  })
+
+  it("does not hold a gap open for a market that no longer trades", () => {
+    const test = setup()
+    test.whole(A, B)
+    test.recorder.onNews(
+      test.frame("market_lifecycle_v2", {
+        event_type: "settled",
+        market_ticker: A,
+      })
+    )
+    test.recorder.lose("lost connection", T)
+    test.snapshot(B, [["0.4000", "10.00"]])
+    expect(only(test.lines, "resume")).toHaveLength(1)
+    test.recorder.tick()
+    expect(test.recorder.hasGap).toBe(false)
+    expect(test.link.refreshed).toEqual([[B]])
+  })
+
+  it("holds every gap open until the list of markets was read again after the news broke off", () => {
+    const test = setup()
+    test.whole(A)
+    test.tick(3_000)
+    test.recorder.unlist("lost connection", T + 2_000)
+    expect(test.lines).toEqual([
+      expect.objectContaining({
+        t: "gap",
+        cause: "lost connection",
+        scope: NEWS,
+        fromTs: T + 2_000,
+      }),
+    ])
+    test.recorder.tick()
+    expect(test.recorder.hasGap).toBe(true)
+    test.tick(1_000)
+    test.recorder.listed("KXBTC15M")
+    expect(test.lines.at(-1)).toMatchObject({ t: "resume", toTs: T + 4_000 })
+    expect(test.recorder.hasGap).toBe(true)
+    test.recorder.listed("KXBTCD")
+    expect(test.recorder.hasGap).toBe(false)
+  })
+
+  it("forgets the gap of a market it no longer records", () => {
+    const test = setup()
+    test.whole(A, B)
+    test.delta(A, "yes", "0.5500", "-4.00")
+    expect(test.recorder.hasGap).toBe(true)
+    test.follow(B)
+    expect(test.recorder.hasGap).toBe(false)
+  })
+})
+
+describe("stopping and starting again", () => {
+  it("drops everything while paused, marks the gap and reads the books again after", () => {
+    const test = setup()
+    test.whole(A)
+    test.tick(1_000)
+    test.recorder.pause("disk full")
+    test.recorder.pause("slow consumer")
+    expect(gapsOf(test.lines)).toEqual([
+      expect.objectContaining({ cause: "disk full", fromTs: T + 1_000 }),
+    ])
+    const before = test.lines.length
+    test.delta(A, "yes", "0.4000", "1.00")
+    test.snapshot(A, [["0.4000", "11.00"]])
+    test.recorder.onTrade(
+      test.frame("trade", { trade_id: "1", market_ticker: A })
+    )
+    test.recorder.onNews(
+      test.frame("market_lifecycle_v2", { market_ticker: A })
+    )
+    test.recorder.tick()
+    expect(test.lines).toHaveLength(before)
+    expect(test.link.refreshed).toEqual([])
+
+    test.tick(30_000)
+    test.recorder.unpause()
+    expect(test.link.refreshed).toEqual([[A]])
+    test.snapshot(A, [["0.4000", "11.00"]])
+    expect(test.lines.at(-1)).toMatchObject({ t: "resume", toTs: T + 31_000 })
+  })
+})
+
+describe("the top of every hour", () => {
+  it("repeats the open gaps and writes every exact book, so one file is enough to rebuild them", () => {
+    const test = setup()
+    test.whole(A, B)
+    test.delta(A, "yes", "0.4100", "2.00")
+    test.delta(A, "no", "0.6000", "-5.00")
+    test.delta(B, "yes", "0.9000", "-1.00")
+    test.lines.length = 0
+    test.tick(MINUTE)
+    test.recorder.startHour("KXBTC15M")
+    expect(test.lines).toEqual([
+      expect.objectContaining({ t: "gap", scope: B, carried: true }),
+      {
+        t: "snapshot",
+        ts: T - 4,
+        seenTs: T + MINUTE,
+        sentTs: null,
+        seq: null,
+        src: "checkpoint",
+        msg: {
+          market_ticker: A,
+          yes_dollars_fp: [
+            ["0.4100", "2.00"],
+            ["0.4000", "10.00"],
+          ],
+          no_dollars_fp: [],
+        },
+      },
+    ])
+    // A reader that starts with this file gets the same book as one that saw it all.
+    const replay = replayBooks()
+    for (const line of test.lines) replay.apply(line)
+    expect(replay.book(A)).toMatchObject({
+      bids: [
+        { price: 4_100, qty: 200 },
+        { price: 4_000, qty: 1_000 },
+      ],
+      asks: [],
+    })
+    expect(replay.book(B)).toBeNull()
+  })
+
+  it("writes nothing for a family without markets or gaps", () => {
+    const test = setup()
+    test.whole(A)
+    test.recorder.startHour("KXBTCD")
+    expect(test.lines).toEqual([])
+  })
+})
+
+describe("comparing books with Kalshi", () => {
+  it("asks for every exact book again from time to time", () => {
+    const test = setup(5 * MINUTE)
+    test.whole(A, B)
+    test.tick(5 * MINUTE - 1)
+    test.recorder.tick()
+    expect(test.link.refreshed).toEqual([])
+    test.tick(1)
+    test.recorder.tick()
+    expect(test.link.refreshed).toEqual([[A, B]])
+    test.tick(SECOND)
+    test.recorder.tick()
+    expect(test.link.refreshed).toHaveLength(1)
+  })
+
+  it("leaves it while a gap is open or the connection is down", () => {
+    const test = setup(MINUTE)
+    test.whole(A)
+    test.link.open = false
+    test.tick(2 * MINUTE)
+    test.recorder.tick()
+    expect(test.link.refreshed).toEqual([])
+  })
+
+  it("counts what it holds, so that a test can see that nothing piles up", () => {
+    const test = setup()
+    test.whole(A, B)
+    expect(test.recorder.held).toBe(4)
+    test.follow()
+    expect(test.recorder.held).toBe(2)
+  })
+})
