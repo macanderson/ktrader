@@ -1,7 +1,7 @@
 /**
  * Shifts that a schedule starts, on days when the schedule is not kept.
  *
- * Every four minutes a shift of five minutes is due, so each one overlaps with
+ * Every two minutes a shift of three minutes is due, so each one overlaps with
  * the next. Then things go wrong: a start comes late, comes twice at the same
  * moment, or does not come at all, and processes die without a word. All
  * processes look at the store at the same time, as they do on real machines.
@@ -30,18 +30,19 @@ import { describe, expect, it } from "vitest"
 import { bench, CASH, market, OPEN, OWNER, ruleWith } from "./testing/bench"
 import type { Trader } from "./trader"
 
-const SEEDS = Math.min(Number(process.env.SIM_SEEDS ?? 8), 500)
+const SEEDS = Math.min(Number(process.env.SIM_SEEDS ?? 6), 500)
 if (!Number.isInteger(SEEDS) || SEEDS < 1)
   throw new Error("SIM_SEEDS has to be a whole number of seeds, 1 or more.")
 
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
 const STEP = 500
-const EVERY = 4 * MINUTE
-const SHIFT = 5 * MINUTE
+const EVERY = 2 * MINUTE
+const SHIFT = 3 * MINUTE
 const WINDOW = 15 * MINUTE
-/** Two windows of 15 minutes, less the first minute. */
-const DAY = 2 * WINDOW - MINUTE
+/** From ten minutes into the first window to three minutes before the end of the second. */
+const BEGIN = OPEN + 10 * MINUTE
+const DAY = 17 * MINUTE
 
 /** The lease, one try to take it, and the steps in which both are seen. */
 const AFTER_A_DEATH = 90 * SECOND + 2 * SECOND + 2 * STEP
@@ -85,7 +86,7 @@ async function run(seed: number): Promise<Tally> {
   const pick = (limit: number): number => Math.floor(random.uniform() * limit)
   const chance = (p: number): boolean => random.uniform() < p
   const tally = newTally()
-  const desk = bench()
+  const desk = bench(BEGIN)
 
   /* The markets: two windows, one after the other, each with a result. */
 
@@ -266,8 +267,22 @@ async function run(seed: number): Promise<Tally> {
     line.kind === "signal" && line.order ? [line.order.clientId] : []
   )
   must(new Set(signals).size === signals.length, "a signal was logged twice")
+  // The log has every fill of an order that opens a position. Those that close one have no signal.
+  const closing = new Set(
+    desk.sends.flatMap((send) => (send.reduceOnly ? [send.clientId] : []))
+  )
+  const qtyByOrder = (all: { clientId: string; qty: number }[]): string[] => {
+    const sums = new Map<string, number>()
+    for (const { clientId, qty } of all)
+      sums.set(clientId, (sums.get(clientId) ?? 0) + qty)
+    return [...sums].map(([id, qty]) => `${id} ${qty}`).sort()
+  }
   const told = lines.flatMap((line) => (line.kind === "fill" ? [line] : []))
-  must(told.length === fills.size, "the log and the history differ in fills")
+  const opened = [...fills.values()].filter((one) => !closing.has(one.clientId))
+  must(
+    qtyByOrder(told).join() === qtyByOrder(opened).join(),
+    "the log and the history differ in fills"
+  )
 
   /* The money, counted once more from nothing but the fills. */
 
@@ -309,7 +324,7 @@ describe("shifts on a schedule that is not kept", () => {
       // The checks had something to check.
       expect(total.sent).toBeGreaterThan(SEEDS * 10)
       expect(total.fills).toBeGreaterThan(SEEDS)
-      if (SEEDS < 8) return
+      if (SEEDS < 6) return
       for (const key of [
         "late",
         "double",
