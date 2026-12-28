@@ -27,9 +27,11 @@ import type {
 } from "./orders"
 import type { Rule } from "./rule"
 import { PRESETS } from "./rules/presets"
+import { onYesScale } from "./rules/side"
 import { NEW_RULE_STATE, stepRule } from "./sim/rule-engine"
+import type { RuleState } from "./sim/rule-engine"
 import { FINE_TAILS } from "./ticks"
-import { CONTRACT, PRICE_ONE } from "./units"
+import { CENT, CONTRACT, DOLLAR, PRICE_ONE } from "./units"
 import type { Micros, Price, Qty } from "./units"
 
 /* The plan */
@@ -88,11 +90,13 @@ export interface BotControl {
   clearedOrders: string[]
 }
 
-/** How long one permission may last. Real money has to be armed again every half day. */
+const DAY_MS = 24 * 3_600_000
+
+/** How long one permission may last. Real money has to be armed again every week. */
 export const LONGEST_ARM_MS: Record<RunMode, number> = {
-  paper: 31 * 24 * 3_600_000,
-  demo: 31 * 24 * 3_600_000,
-  live: 12 * 3_600_000,
+  paper: 31 * DAY_MS,
+  demo: 31 * DAY_MS,
+  live: 7 * DAY_MS,
 }
 
 /** What the bot's own environment allows, whatever the page asks for. */
@@ -170,7 +174,7 @@ export function permission(
     return no("The last run has ended. Arm the bot again to start a new one.")
   if (!(armedUntil - armedTs <= LONGEST_ARM_MS[mode]))
     return no(
-      `A permission for ${MODE_WORDS[mode]} lasts ${LONGEST_ARM_MS[mode] / 3_600_000} hours at most. Arm the bot again.`,
+      `A permission for ${MODE_WORDS[mode]} lasts ${LONGEST_ARM_MS[mode] / DAY_MS} days at most. Arm the bot again.`,
       "expired"
     )
   return { ok: true }
@@ -190,6 +194,8 @@ const MODE_WORDS: Record<RunMode, string> = {
  * what the rule engine does with them or how learned trust blends our odds with
  * Kalshi's: the rule is run on a few hundred made-up markets and its answers are
  * part of the name.
+ *
+ * `behaviourChecksum` looks closer, on markets that are made for the rule.
  *
  * It does not cover the model behind our own odds or what the learner has
  * learned so far. Both reach the rule as numbers, and those change every night.
@@ -242,7 +248,7 @@ export function planProblem(plan: BotPlan | null): string | null {
   if (plan.kind !== "rule")
     return "This bot trades one rule. Choose a rule instead of the playbook."
   if (!plan.counted) return null
-  const checksum = ruleChecksum(plan.rule)
+  const checksum = checksumLike(plan.checksum ?? "", plan.rule)
   return plan.checksum === checksum
     ? null
     : `The plan froze the rule ${plan.checksum ?? "without a checksum"}. This bot would trade it as ${checksum}. A run that counts needs the same rule.`
@@ -372,6 +378,296 @@ function cyrb53(text: string, seed: number): string {
   return value.toString(16).padStart(14, "0")
 }
 
+/* The second kind of name, r2- */
+
+/**
+ * Names what a rule decides more closely than `ruleChecksum` does. The made-up
+ * markets are built from the rule: most lie inside its hours, its time window and
+ * its price range, their moves are about as large as the ones it waits for, and
+ * its own orders have been waiting for several lengths of time. So the name also
+ * changes when the code treats waiting orders, a rule with other hours or an
+ * hourly rule differently.
+ *
+ * The bot keeps this name of every run next to the other one and goes by both.
+ */
+export function behaviourChecksum(rule: Rule): string {
+  const text = JSON.stringify([sorted(rule), ruleProbes(rule)])
+  return `r2-${cyrb53(text, 1)}${cyrb53(text, 2)}`
+}
+
+/**
+ * What this code calls a rule whose frozen name is `frozen`, made in the same way
+ * as that name was. So a rule that was frozen under r1- keeps its old markets.
+ */
+export const checksumLike = (frozen: string, rule: Rule): string =>
+  frozen.startsWith("r2-") ? behaviourChecksum(rule) : ruleChecksum(rule)
+
+/**
+ * What the rule does on each of the markets made for it: with nothing open, with
+ * its own order waiting, and with a position. Exported for tests.
+ */
+export function ruleProbes(rule: Rule): unknown[][] {
+  const next = sequence(20_270_107)
+  return Array.from({ length: PROBES }, () => {
+    const probe = fittingProbe(rule, next)
+    return [
+      stepRule(rule, NEW_RULE_STATE, probe.view).intents,
+      ...whileWaiting(rule, probe, next),
+      ...whileHolding(rule, probe, next),
+      blendProbe(next),
+    ]
+  })
+}
+
+/** Midnight in New York. */
+const PROBE_MIDNIGHT = Date.UTC(2026, 11, 28, 5)
+const PROBE_INDEX = 50_000
+
+interface FittingProbe {
+  view: MarketView
+  /** The side whose price is in the rule's range. */
+  side: Side
+  /** The best offer and the best bid for that side. */
+  offer: Price
+  bid: Price
+}
+
+const within = (value: number, low: number, high: number): number =>
+  Math.min(high, Math.max(low, value))
+
+/** From twice as much one way to twice as much the other way. */
+const around = (next: () => number, amount: number): number =>
+  ((Math.floor(next() * 41) - 20) / 10) * amount
+
+function fittingProbe(rule: Rule, next: () => number): FittingProbe {
+  const pick = (limit: number): number => Math.floor(next() * limit)
+  const { entry, filters, order } = rule
+  // Some markets lie outside, so that the filters have something to turn down.
+  const isInside = next() < 0.85
+
+  const { hours } = filters
+  const hour =
+    isInside && hours
+      ? (hours.from + pick((hours.to - hours.from + 24) % 24 || 24)) % 24
+      : pick(24)
+  const lasts = rule.market === "updown" ? 900 : 3_600
+  const openTs =
+    PROBE_MIDNIGHT +
+    hour * 3_600_000 +
+    (rule.market === "updown" ? pick(4) * 900_000 : 0)
+  const closeTs = openTs + lasts * 1_000
+  const window = isInside ? filters.secondsLeft : { min: 0, max: lasts }
+  const least = within(Math.ceil(window.min), 1, lasts)
+  const most = within(Math.floor(window.max), least, lasts)
+  const anywhere = least + pick(most - least + 1)
+  // Half of them at whole minutes and at the ends of the window, where a rule changes its mind.
+  const left =
+    next() < 0.5
+      ? within(Math.round(anywhere / 60) * 60, least, most)
+      : anywhere
+
+  const side: Side = next() < 0.5 ? "yes" : "no"
+  const range = isInside ? filters.price : { min: 1, max: 99 }
+  const cheapest = within(Math.ceil(range.min), 2, 98)
+  const dearest = within(Math.floor(range.max), cheapest, 98)
+  const offer = (cheapest + pick(dearest - cheapest + 1)) * CENT
+  const spread = 1 + pick(within(Math.floor(filters.maxSpread), 1, 4))
+  const isWide = next() < 0.05
+  const bid = Math.max(
+    CENT,
+    offer - (isWide ? spread + Math.ceil(filters.maxSpread) : spread) * CENT
+  )
+  const [yesBid, yesAsk] =
+    side === "yes" ? [bid, offer] : [PRICE_ONE - offer, PRICE_ONE - bid]
+  const mid = (yesBid + yesAsk) / 2
+
+  const edge = entry.kind === "edge" ? entry.minEdge + 2 : 5
+  const oddsOfYes = (): number => {
+    const own = within(
+      offer / PRICE_ONE + around(next, edge) / 100,
+      0.001,
+      0.999
+    )
+    return side === "yes" ? own : 1 - own
+  }
+  const model = oddsOfYes()
+  const blended = oddsOfYes()
+
+  // What the past shows is fixed for this market. Each move is spread evenly over its seconds.
+  const move =
+    entry.kind === "price_move"
+      ? { by: around(next, entry.move) * CENT, seconds: entry.seconds }
+      : { by: around(next, 5) * CENT, seconds: 60 }
+  const pull = order.kind === "wait" ? (order.cancelOnMove ?? 5) : 5
+  const rise =
+    entry.kind === "bitcoin_move"
+      ? { bps: around(next, entry.bps), seconds: entry.seconds }
+      : { bps: around(next, pull), seconds: 60 }
+  const net =
+    entry.kind === "big_orders"
+      ? { dollars: around(next, entry.dollars), seconds: entry.seconds }
+      : { dollars: around(next, 1_000), seconds: 60 }
+
+  const ticker = PROBE_SPEC.ticker
+  return {
+    side,
+    offer,
+    bid,
+    view: {
+      ts: closeTs - left * 1_000,
+      spec: { ...PROBE_SPEC, kind: rule.market, openTs, closeTs },
+      bid: next() < 0.03 ? null : yesBid,
+      ask: next() < 0.03 ? null : yesAsk,
+      bidQty: (1 + pick(50)) * CONTRACT,
+      askQty: (1 + pick(50)) * CONTRACT,
+      quoteAgeMs: pick(3_000),
+      model: next() < 0.05 ? null : model,
+      blended: next() < 0.05 ? null : blended,
+      lastWindowSd: around(next, entry.kind === "last_window" ? entry.sd : 1),
+      newsWindow: next() < 0.1,
+      past: {
+        mid: (secondsAgo) => mid - (move.by * secondsAgo) / move.seconds,
+        index: (secondsAgo) =>
+          PROBE_INDEX *
+          (1 - (rise.bps * secondsAgo) / (10_000 * rise.seconds)),
+        bigNet: (seconds) =>
+          Math.round((net.dollars * DOLLAR * seconds) / net.seconds),
+      },
+      position: { ticker, qty: 0, cost: 0, realized: 0, fees: 0 },
+      orders: [],
+    },
+  }
+}
+
+const probeOrder = (
+  { spec }: MarketView,
+  changes: Pick<Order, "book" | "price" | "qty" | "status" | "createdTs">
+): Order => ({
+  clientId: "probe-1",
+  ticker: spec.ticker,
+  tif: "gtc",
+  postOnly: true,
+  reduceOnly: false,
+  expiresTs: null,
+  reason: "",
+  orderId: "probe",
+  filledQty: 0,
+  avgPrice: null,
+  fees: 0,
+  updatedTs: changes.createdTs,
+  error: null,
+  ...changes,
+})
+
+/** How long an own order has been waiting, in seconds: not at all, half of its time, all of it, and longer. */
+function agesOf({ order }: Rule): number[] {
+  const life = order.kind === "wait" ? order.cancelAfter : 3
+  return [0, Math.floor(life / 2), life, life + 30]
+}
+
+/** What the rule does about its own order to get in. */
+function whileWaiting(
+  rule: Rule,
+  { view, side, bid }: FittingProbe,
+  next: () => number
+): unknown[] {
+  const { order } = rule
+  const pull = order.kind === "wait" ? (order.cancelOnMove ?? 5) : 5
+  const index =
+    next() < 0.05 ? null : PROBE_INDEX * (1 + around(next, pull) / 10_000)
+  const waiting = (age: number, status: OrderStatus): Order =>
+    probeOrder(view, {
+      book: side === "yes" ? "bid" : "ask",
+      price: onYesScale(side, bid),
+      qty: CONTRACT,
+      status,
+      createdTs: view.ts - age * 1_000,
+    })
+  const since = (age: number): RuleState => ({
+    ...NEW_RULE_STATE,
+    sent: 1,
+    attempt: { side, ts: view.ts - age * 1_000, index },
+  })
+  const answer = (state: RuleState, one: Order): unknown =>
+    stepRule(rule, state, { ...view, orders: [one] }).intents
+  return [
+    ...agesOf(rule).map((age) => answer(since(age), waiting(age, "resting"))),
+    answer(since(1), waiting(1, "pending")),
+    answer(since(1), waiting(1, "unknown")),
+    // Left over: the rule does not remember why it is there.
+    answer({ ...NEW_RULE_STATE, sent: 1 }, waiting(1, "resting")),
+  ]
+}
+
+/** What the rule does about a position: at once, later on, and with an order of its own next to it. */
+function whileHolding(
+  rule: Rule,
+  { view, side, bid }: FittingProbe,
+  next: () => number
+): unknown[] {
+  const { exit } = rule
+  const contracts = 1 + Math.floor(next() * 5)
+  const qty = contracts * CONTRACT
+  const swing = Math.max(exit.stop ?? 0, exit.target ?? 0, 5)
+  const paid =
+    within(Math.round(bid / CENT - around(next, swing)), 1, 99) * CENT
+  const holding: MarketView = {
+    ...view,
+    position: {
+      ...view.position,
+      qty: side === "yes" ? qty : -qty,
+      cost: paid * qty,
+    },
+  }
+  const first = stepRule(rule, NEW_RULE_STATE, holding)
+  const after = (seconds: number, orders: Order[] = []): unknown =>
+    stepRule(rule, first.state, {
+      ...holding,
+      ts: view.ts + seconds * 1_000,
+      orders,
+    }).intents
+  const left = (view.spec.closeTs - view.ts) / 1_000
+
+  const target = within(paid + (exit.target ?? 10) * CENT, CENT, 99 * CENT)
+  const offered = (
+    price: Price,
+    status: OrderStatus,
+    size: Qty = qty
+  ): Order[] => [
+    probeOrder(view, {
+      book: side === "yes" ? "ask" : "bid",
+      price: onYesScale(side, Math.round(price)),
+      qty: size,
+      status,
+      createdTs: view.ts,
+    }),
+  ]
+  const [, , life = 0] = agesOf(rule)
+  const rest = (age: number): Order[] => [
+    probeOrder(view, {
+      book: side === "yes" ? "bid" : "ask",
+      price: onYesScale(side, bid),
+      qty: CONTRACT,
+      status: "resting",
+      createdTs: view.ts + (2 - age) * 1_000,
+    }),
+  ]
+  return [
+    first.intents,
+    after(30),
+    after(exit.after ?? 60),
+    after(Math.max(0, left - (exit.beforeClose ?? 10))),
+    // The order at the profit target: as it should be, at another price, too small, and lost.
+    after(2, offered(target, "resting")),
+    after(2, offered(target - CENT, "resting")),
+    after(2, offered(target, "resting", CONTRACT)),
+    after(2, offered(target, "unknown")),
+    // The rest of the order that got in.
+    after(2, rest(0)),
+    after(2, rest(life)),
+  ]
+}
+
 /* Status: what the bot says about itself */
 
 export type BotState =
@@ -444,6 +740,17 @@ export interface BotStatus {
   signals: SignalHead
   /** Why no order that opens a position would go out right now, although the bot may trade. Null when nothing is in the way. */
   problem: string | null
+}
+
+/**
+ * What the bot adds to the status it writes. A field may be missing: an older bot
+ * does not know it, and a reader that does not know it leaves it out.
+ */
+export interface BotStatusDetails {
+  /** When the positions were last compared with the exchange's. Null when they were not yet. */
+  positionsCheckedTs?: number | null
+  /** Since when no prices have arrived. Null while they do. The reader counts the seconds. */
+  quietSinceTs?: number | null
 }
 
 /** The bot writes a sign of life at least every 30 seconds. After a minute without one it is taken to be gone. */
