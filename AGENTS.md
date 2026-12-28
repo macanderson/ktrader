@@ -44,6 +44,8 @@ separate invocations (they race on `apps/web/.next`).
   for the owner's own trading only.
   Never use market data from Coinbase, Gemini, Crypto.com or Bullish: their terms
   rule out indexes, fair values, derived works or trading algorithms built on it.
+  Deribit's public options data may be used for research only (the owner's decision
+  of 28 December 2026). It is never an input to a trading rule or a page.
 - **Kalshi's data.** It is for the account holder's own trading. Do not commit it,
   republish it or show it to anyone else.
 - **Orders.** Only `apps/bot` may place one, and only through an `OrderGateway`
