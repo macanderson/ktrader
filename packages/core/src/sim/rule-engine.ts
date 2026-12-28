@@ -87,7 +87,7 @@ const BUY_AGAIN_MS = 2_000
 const SELL_AGAIN_MS = 1_000
 const CANCEL_AGAIN_MS = 2_000
 /** How late a rule that buys in turns may still take its turn. The study it follows looks at the turn itself. */
-const TURN_MS = 5_000
+export const TURN_MS = 5_000
 /** How far below the best bid a sale may go when the rule has to get out. */
 const EXIT_SLIPPAGE = 5 * CENT
 
@@ -198,19 +198,33 @@ function enter(rule: Rule, step: RuleStep, view: MarketView): RuleStep {
 const watchesBitcoin = ({ order }: Rule): boolean =>
   order.kind === "wait" && order.cancelOnMove !== null
 
+/** The filter that keeps a rule out. */
+export type KeptOut = "early" | "late" | "news" | "spread" | "hours"
+
 /** Whether the filters let the rule in, with the time taken as `ts`. */
-function mayEnter(filters: Filters, view: MarketView, ts: number): boolean {
+const mayEnter = (filters: Filters, view: MarketView, ts: number): boolean =>
+  whyKeptOut(filters, view, ts) === null
+
+/** The first filter that keeps the rule out, with the time taken as `ts`. Null when none does. */
+function whyKeptOut(
+  filters: Filters,
+  view: MarketView,
+  ts: number
+): KeptOut | null {
   const { secondsLeft, maxSpread, hours, skipNews } = filters
   const left = (view.spec.closeTs - ts) / 1_000
-  if (left < secondsLeft.min || left > secondsLeft.max) return false
-  if (skipNews && view.newsWindow) return false
+  if (left < secondsLeft.min) return "late"
+  if (left > secondsLeft.max) return "early"
+  if (skipNews && view.newsWindow) return "news"
   const spread = (view.ask ?? PRICE_ONE) - (view.bid ?? 0)
-  if (!(spread > 0 && spread <= priceFromCents(maxSpread))) return false
-  if (hours === null) return true
+  if (!(spread > 0 && spread <= priceFromCents(maxSpread))) return "spread"
+  if (hours === null) return null
   const { hour } = newYork(ts)
-  return hours.from < hours.to
-    ? hour >= hours.from && hour < hours.to
-    : hour >= hours.from || hour < hours.to
+  const isOpen =
+    hours.from < hours.to
+      ? hour >= hours.from && hour < hours.to
+      : hour >= hours.from || hour < hours.to
+  return isOpen ? null : "hours"
 }
 
 /** How long ago the last turn was. The turns are counted back from the close. */
@@ -219,6 +233,34 @@ export const sinceTurn = (
   closeTs: number,
   ts: number
 ): number => (everyMs - ((closeTs - ts) % everyMs)) % everyMs
+
+/** What a rule that buys in turns makes of one turn: the order it wants, or why it wants none. */
+export type Turn =
+  | { side: Side; request: NewOrder; why: null }
+  | { side: Side; request: null; why: "price" | "size" }
+  | { side: null; request: null; why: KeptOut | "no signal" }
+
+/**
+ * Judges the turn at `turn` by what the market shows now. `stepRule` buys by this
+ * answer, and the bot's live log tells it, so the log cannot say anything else than
+ * what was decided.
+ */
+export function judgeTurn(rule: Rule, view: MarketView, turn: number): Turn {
+  const keptOut = whyKeptOut(rule.filters, view, turn)
+  if (keptOut !== null) return { side: null, request: null, why: keptOut }
+  const side = entrySignal(rule, view)
+  if (side === null || side === "both")
+    return { side: null, request: null, why: "no signal" }
+  const request = entryOrder(rule, side, view)
+  if (request !== null) return { side, request, why: null }
+  const { min, max } = rule.filters.price
+  const price = entryPrice(rule, side, view)
+  const isPriceRight =
+    price !== null &&
+    price >= priceFromCents(min) &&
+    price <= priceFromCents(max)
+  return { side, request: null, why: isPriceRight ? "size" : "price" }
+}
 
 /**
  * A rule that buys in turns and holds everything to the result. Each turn is
@@ -252,10 +294,7 @@ function takeTurn(
   const turn = ts - late
   const decided = { ...state, pausedUntil: turn + everyMs }
   const pass: RuleStep = { state: decided, intents: [] }
-  if (!mayEnter(rule.filters, view, turn)) return pass
-  const side = entrySignal(rule, view)
-  if (side === null || side === "both") return pass
-  const request = entryOrder(rule, side, view)
+  const { request } = judgeTurn(rule, view, turn)
   if (request === null) return pass
   const entries = state.entries + 1
   return place({ state: { ...decided, entries }, intents: [] }, request)
