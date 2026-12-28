@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest"
 
-import { isSealedDay, SEALED_UNTIL, sealedFrom } from "./seal"
+import {
+  heldBack,
+  isSealedDay,
+  isSealedMarket,
+  SEALED_UNTIL,
+  sealedFrom,
+  sealedSeries,
+} from "./seal"
 
 const BEFORE = Date.UTC(2026, 11, 28)
 
@@ -29,5 +36,41 @@ describe("the sealed weeks", () => {
     expect(isSealedDay("KXBTCD", "2026-12-17", BEFORE)).toBe(true)
     expect(isSealedDay("KXSOL15M", "2026-12-27", BEFORE)).toBe(false)
     expect(isSealedDay("KXBTC15M", "2026-12-27", SEALED_UNTIL)).toBe(false)
+  })
+
+  it("seals a market by when it closes, the one that closes at midnight not yet", () => {
+    const first = Date.UTC(2026, 11, 6)
+    expect(isSealedMarket("KXBTC15M", first, BEFORE)).toBe(false)
+    expect(isSealedMarket("KXBTC15M", first + 1, BEFORE)).toBe(true)
+    expect(isSealedMarket("KXBTCD", first + 1, BEFORE)).toBe(false)
+    expect(isSealedMarket("KXETH15M", BEFORE, BEFORE)).toBe(false)
+    expect(isSealedMarket("KXBTC15M", first + 1, SEALED_UNTIL)).toBe(false)
+  })
+
+  it("tells a query and a page what is held back, and nothing once the test is due", () => {
+    const from = {
+      KXBTC15M: Date.UTC(2026, 11, 6),
+      KXBTCD: Date.UTC(2026, 11, 17),
+      KXBTC: Date.UTC(2026, 11, 17),
+    }
+    expect(sealedSeries(SEALED_UNTIL - 1)).toEqual(from)
+    expect(heldBack(SEALED_UNTIL - 1)).toEqual({ until: SEALED_UNTIL, from })
+    expect(sealedSeries(SEALED_UNTIL)).toEqual({})
+    expect(heldBack(SEALED_UNTIL)).toBeNull()
+  })
+
+  it("names the markets a list or a sum has to leave out, until the day of the test", () => {
+    const sealed = {
+      KXBTC15M: Date.UTC(2026, 11, 6),
+      KXBTCD: Date.UTC(2026, 11, 17),
+      KXBTC: Date.UTC(2026, 11, 17),
+    }
+    expect(sealedSeries(BEFORE)).toEqual(sealed)
+    // Also before the weeks began: what will be sealed already is.
+    expect(sealedSeries(Date.UTC(2026, 10, 1))).toEqual(sealed)
+    expect(sealedSeries(SEALED_UNTIL - 1)).toEqual(sealed)
+    expect(sealedSeries(SEALED_UNTIL)).toEqual({})
+    for (const [series, after] of Object.entries(sealedSeries(BEFORE)))
+      expect(after).toBe(sealedFrom(series, BEFORE))
   })
 })

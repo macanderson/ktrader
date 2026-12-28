@@ -16,9 +16,9 @@ Strategy tests are not in this public repository. Their plans are in the private
 | E    | [Scheduled jobs](e-jobs.md)                                  | 1     | Done, merged |
 | F    | [Recorder](f-recorder.md)                                    | 1     | Done, merged |
 | G    | [Paper bot](g-bot.md)                                        | 2     | In progress  |
-| H    | [Journal, Lab and the playbook card](h-journal-lab.md)       | 2     | In progress  |
-| I    | [News and Flow pages](i-news-flow.md)                        | 2     | In progress  |
-| J    | [Backtest page](j-backtest.md)                               | 2     | In progress  |
+| H    | [Journal, Lab and the playbook card](h-journal-lab.md)       | 2     | Done, merged |
+| I    | [News and Flow pages](i-news-flow.md)                        | 2     | Done, merged |
+| J    | [Backtest page](j-backtest.md)                               | 2     | Done, merged |
 | K    | [Bot page](k-bot-page.md)                                    | 2     | Not started  |
 | L    | [Recorder on Vercel, without a server](l-recorder-vercel.md) | 2     | In progress  |
 

@@ -1,7 +1,7 @@
 import type { FlowState } from "@ktrader/core"
 import { describe, expect, it } from "vitest"
 
-import { flowNotice } from "./flow-notice"
+import { emptyOrdersNotice, flowNotice } from "./flow-notice"
 
 /** 10:03 AM in New York, on a winter day. */
 const LATE = Date.UTC(2026, 11, 28, 15, 3)
@@ -83,5 +83,43 @@ describe("the words in place of a window's trades", () => {
       said("none"),
     ].map((notice) => notice?.title)
     expect(new Set(titles).size).toBe(5)
+  })
+})
+
+describe("the words in an empty list of a window's orders", () => {
+  const listed = (
+    flowState: FlowState,
+    size: "big" | "all",
+    flowFrom: number | null = null
+  ) => emptyOrdersNotice({ flowState, flowFrom }, LIVE, size)
+
+  it("says that there were no big orders only when the trades are known", () => {
+    expect(listed("some", "big")).toEqual({
+      title: "No big orders so far",
+      description: "Whale and mega orders are listed here as they trade.",
+    })
+    expect(listed("some", "big", LATE).description).toBe(
+      "Whale and mega orders are listed here as they trade. Orders from before 10:03 AM are missing."
+    )
+  })
+
+  it("says why there is nothing to list in every other case", () => {
+    const others: FlowState[] = ["not_open", "waiting", "unknown", "none"]
+    for (const state of others)
+      for (const size of ["big", "all"] as const) {
+        expect(listed(state, size)).toEqual(said(state))
+        expect(listed(state, size, LATE)).toEqual(said(state, LATE))
+      }
+    for (const page of [OFF, CLOSED, LIVE])
+      expect(emptyOrdersNotice(null, page, "big")).toEqual(
+        flowNotice(null, page)
+      )
+  })
+
+  it("does not say that nobody traded while trades wait to become an order", () => {
+    expect(listed("some", "all")).toEqual({
+      title: "No finished orders yet",
+      description: "An order is listed once all of its trades are in.",
+    })
   })
 })

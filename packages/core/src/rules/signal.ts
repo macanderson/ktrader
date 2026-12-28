@@ -55,8 +55,11 @@ export function entrySignal(
         ? null
         : onMove(view.lastWindowSd, entry.sd, entry.stance)
     case "big_orders": {
-      const net = past.bigNet(entry.seconds) / DOLLAR
-      return onMove(net, entry.dollars, entry.stance)
+      const net = past.bigNet(entry.seconds)
+      // Trades that are not known are no signal, and not a quiet market either.
+      return net === null
+        ? null
+        : onMove(net / DOLLAR, entry.dollars, entry.stance)
     }
     case "always":
       return entry.side

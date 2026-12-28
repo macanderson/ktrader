@@ -33,6 +33,12 @@ import { PriceChart } from "@/components/price-chart"
 import { flowNotice } from "@/lib/flow-notice"
 
 const LATEST_ALERTS = 8
+
+/**
+ * Room for `LATEST_ALERTS` signals of two lines each: 4.25rem a signal in a narrow
+ * column, 5.125rem in a wide one, as `AlertFeed` draws them.
+ */
+const SIGNALS_ROOM = "lg:min-h-[34rem] lg:@min-[22rem]/panel:min-h-[41rem]"
 /** The levels in play. The rest is one click away. */
 const LEVELS_SHOWN = 13
 
@@ -74,15 +80,18 @@ export function NowView({ setup }: { setup?: React.ReactNode }) {
         }
         signals={
           <Panel title="Signals" description="Newest first">
-            {live.state === "ready" && live.alerts.length > 0 ? (
-              <AlertFeed alerts={live.alerts.slice(0, LATEST_ALERTS)} />
-            ) : (
-              <EmptyState
-                size="small"
-                title="Nothing yet"
-                description="New calls, big orders and results show up here."
-              />
-            )}
+            {/* Beside the call, the list has room for all its lines from the start: a new signal moves nothing under it. */}
+            <div className={SIGNALS_ROOM}>
+              {live.state === "ready" && live.alerts.length > 0 ? (
+                <AlertFeed alerts={live.alerts.slice(0, LATEST_ALERTS)} />
+              ) : (
+                <EmptyState
+                  size="small"
+                  title="Nothing yet"
+                  description="New calls, big orders and results show up here."
+                />
+              )}
+            </div>
           </Panel>
         }
         levels={

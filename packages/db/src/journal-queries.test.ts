@@ -165,6 +165,24 @@ describe("listPredictions", () => {
     expect(await find({ ticker: "' or true --" })).toEqual([])
   })
 
+  it("leaves out the contracts of a series that close after a moment", async () => {
+    const close = NOW + 10 * MINUTE
+    // Every row is about a contract of the series TESTS that closes then.
+    expect(await find({ leftOut: { TESTS: close - 1 } })).toEqual([])
+    expect(await find({ leftOut: { TESTS: close } })).toEqual(newest)
+    expect(await find({ leftOut: { OTHER: 0, TEST: 0 } })).toEqual(newest)
+    expect(await find({ leftOut: { OTHER: 0, TESTS: 0 } })).toEqual([])
+    expect(await find({ leftOut: {} })).toEqual(newest)
+    expect(await find({ leftOut: { "' or true --": 0 } })).toEqual(newest)
+    expect(
+      await find({ leftOut: { TESTS: close - 1 }, settled: true, limit: 2 })
+    ).toEqual([])
+    // A date that cannot be read leaves nothing out, so it is refused.
+    await expect(find({ leftOut: { TESTS: NaN } })).rejects.toThrow(
+      "not a moment"
+    )
+  })
+
   it("filters and pages at the same time", async () => {
     const pages = await all((cursor) =>
       listPredictions(db, { limit: 2, cursor, kind: "above" })
@@ -331,6 +349,28 @@ describe("listTierDays", () => {
     ).toBe(lastDay.length)
   })
 
+  it("leaves out the markets of a series that closed after a moment, on every page", async () => {
+    // The cut is in the middle of a day, at a moment when a market closed.
+    const cut = closes[100] ?? NaN
+    const kept = rows.filter(({ closeTs }) => closeTs <= cut)
+    const leftOut = { HOUR: cut, NOBODY: 0 }
+    for (const limit of [1, 2, 30]) {
+      const pages = await all((cursor) =>
+        listTierDays(db, { limit, cursor, leftOut })
+      )
+      expect(rounded(pages.flat())).toEqual(rounded(byHand(kept)))
+      // No page is spent on the days that were left out.
+      for (const page of pages) expect(page.length).toBeGreaterThan(0)
+    }
+    expect(await listTierDays(db, { leftOut: { HOUR: 0 } })).toEqual({
+      rows: [],
+      next: null,
+    })
+    await expect(listTierDays(db, { leftOut: { HOUR: NaN } })).rejects.toThrow(
+      "not a moment"
+    )
+  })
+
   it("can be limited to one kind of market", async () => {
     const pages = await all((cursor) =>
       listTierDays(db, { cursor, kind: "above" })
@@ -393,5 +433,38 @@ describe("listWhaleOrders and listNews", () => {
     expect(rows).toEqual(
       orders.filter((order) => order.ticker === "TEST-A").toReversed()
     )
+  })
+
+  it("leaves out the orders of a series' markets that closed after a moment", async () => {
+    const late = (id: string, ticker: string, msToClose: number) =>
+      whaleOrder({ id, ticker, ts: NOW - HOUR, msToClose })
+    await save({
+      whaleOrders: [
+        // Placed before the moment, in a market that closed after it.
+        late("late-1", "LATE-A", HOUR + 1),
+        // In a market that closed at the moment itself.
+        late("late-2", "LATE-A", HOUR),
+        // Another series whose name only begins the same way.
+        late("late-3", "LATER-A", 2 * HOUR),
+      ],
+    })
+    const leftOut = { LATE: NOW }
+    const ids = async (query: Parameters<typeof listWhaleOrders>[1]) =>
+      (await all((cursor) => listWhaleOrders(db, { ...query, cursor })))
+        .flat()
+        .map(({ id }) => id)
+    expect(await ids({ leftOut, limit: 2 })).toEqual([
+      ...orders.toReversed().map(({ id }) => id),
+      "late-3",
+      "late-2",
+    ])
+    expect(await ids({ leftOut, ticker: "LATE-A" })).toEqual(["late-2"])
+    expect(await ids({ leftOut: {}, ticker: "LATE-A" })).toEqual([
+      "late-2",
+      "late-1",
+    ])
+    await expect(
+      listWhaleOrders(db, { leftOut: { LATE: Infinity } })
+    ).rejects.toThrow("not a moment")
   })
 })

@@ -29,6 +29,7 @@ import {
 
 import { isMoment } from "./check"
 import type { Db } from "./client"
+import { type LeftOut, seriesOfTicker, without } from "./left-out"
 import {
   newestFirst,
   olderThan,
@@ -65,6 +66,8 @@ export interface PredictionQuery extends PageRequest {
   secondsLeft?: { min: number; max: number }
   /** False leaves out what the odds rested on (`features` is then empty), a third of the transfer. */
   features?: boolean
+  /** Predictions about these contracts are not read. */
+  leftOut?: LeftOut
 }
 
 /**
@@ -105,7 +108,8 @@ export async function listPredictions(
         query.trades ? eq(predictions.verdict, "trade") : undefined,
         query.settled ? isNotNull(outcomes.ticker) : undefined,
         secondsLeft &&
-          sql`extract(epoch from ${predictions.closeTs} - ${predictions.ts}) between ${secondsLeft.min} and ${secondsLeft.max}`
+          sql`extract(epoch from ${predictions.closeTs} - ${predictions.ts}) between ${secondsLeft.min} and ${secondsLeft.max}`,
+        without(query.leftOut, predictions.seriesTicker, predictions.closeTs)
       )
     )
     .orderBy(...newestFirst(predictions.ts, predictions.ticker))
@@ -176,18 +180,32 @@ const DAY_MS = 86_400_000
 /**
  * Big orders against small ones, day by day, newest first. `limit` is in days, 30
  * unless said otherwise, and a page never ends in the middle of one. With `kind` a
- * page can be empty and still have a next one.
+ * page can be empty and still have a next one. Markets in `leftOut` are in no day
+ * and no page begins with them.
  */
 export async function listTierDays(
   db: Db,
-  { cursor, limit = 30, kind }: PageRequest & { kind?: MarketKind } = {}
+  {
+    cursor,
+    limit = 30,
+    kind,
+    leftOut,
+  }: PageRequest & { kind?: MarketKind; leftOut?: LeftOut } = {}
 ): Promise<Page<TierDay>> {
   const until = Number(cursor)
+  const allowed = without(
+    leftOut,
+    seriesOfTicker(tierResults.ticker),
+    tierResults.closeTs
+  )
   const [newest] = await db
     .select({ closeTs: tierResults.closeTs })
     .from(tierResults)
     .where(
-      cursor && isMoment(until) ? lte(tierResults.closeTs, until) : undefined
+      and(
+        cursor && isMoment(until) ? lte(tierResults.closeTs, until) : undefined,
+        allowed
+      )
     )
     .orderBy(desc(tierResults.closeTs))
     .limit(1)
@@ -222,7 +240,8 @@ export async function listTierDays(
       and(
         gt(tierResults.closeTs, from),
         lte(tierResults.closeTs, newest.closeTs),
-        kind && eq(outcomes.kind, kind)
+        kind && eq(outcomes.kind, kind),
+        allowed
       )
     )
     .groupBy(day, tierResults.tier)
@@ -230,15 +249,20 @@ export async function listTierDays(
   const older = await db
     .select({ closeTs: tierResults.closeTs })
     .from(tierResults)
-    .where(lte(tierResults.closeTs, from))
+    .where(and(lte(tierResults.closeTs, from), allowed))
     .limit(1)
   return { rows, next: older.length > 0 ? String(from) : null }
 }
 
-/** Orders of the two biggest size classes, newest first. */
+/** Orders of the two biggest size classes, newest first. An order in a market in `leftOut` is not listed, whenever it was placed. */
 export async function listWhaleOrders(
   db: Db,
-  { cursor, limit, ticker }: PageRequest & { ticker?: string } = {}
+  {
+    cursor,
+    limit,
+    ticker,
+    leftOut,
+  }: PageRequest & { ticker?: string; leftOut?: LeftOut } = {}
 ): Promise<Page<ParentOrder>> {
   const size = pageSize(limit)
   const rows = await db
@@ -247,7 +271,12 @@ export async function listWhaleOrders(
     .where(
       and(
         olderThan(whaleOrders.ts, whaleOrders.id, cursor),
-        ticker === undefined ? undefined : eq(whaleOrders.ticker, ticker)
+        ticker === undefined ? undefined : eq(whaleOrders.ticker, ticker),
+        without(
+          leftOut,
+          seriesOfTicker(whaleOrders.ticker),
+          sql`(${whaleOrders.ts} + ${whaleOrders.msToClose} * interval '1 millisecond')`
+        )
       )
     )
     .orderBy(...newestFirst(whaleOrders.ts, whaleOrders.id))

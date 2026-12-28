@@ -645,9 +645,15 @@ describe("rebuilding the books from what was recorded", () => {
     const note = async (): Promise<void> => {
       await caughtUp()
       moments.push({
-        // The moment of the last thing heard. What came after it, nobody can vouch for:
-        // if the next thing is a loss, the time since then is in doubt.
-        seenTs: Math.max(...test.of().map(({ seenTs }) => seenTs)),
+        // The moment of the last change to a book that was heard. What came after it, nobody
+        // can vouch for: if the next thing is a loss on the books channel, the time since its
+        // last message is in doubt, also when a trade or a note was written down in between.
+        seenTs: Math.max(
+          ...test
+            .of()
+            .filter(({ t }) => t === "delta" || t === "snapshot")
+            .map(({ seenTs }) => seenTs)
+        ),
         books: new Map(specs.map(({ ticker }) => [ticker, truth(ticker)])),
       })
       // The next line gets a later time than this moment.

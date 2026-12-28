@@ -3,9 +3,11 @@ import type {
   BacktestStats,
   DatasetInfo,
   ExitReason,
+  Rule,
   TrialRecord,
 } from "@ktrader/core"
 import { describeRule } from "@ktrader/core/rules/describe"
+import type { TriesBar } from "@ktrader/core/tries"
 import { Badge } from "@ktrader/ui/components/badge"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
 import {
@@ -43,10 +45,32 @@ import { tickerName } from "@/lib/records"
 import { ruleWords } from "@/lib/rule-words"
 
 export interface BacktestData {
-  dataset: Pick<DatasetInfo, "title" | "from" | "to">
+  dataset: Pick<DatasetInfo, "title" | "from" | "to"> & {
+    /** The days of the run in words, when they are not all of the dataset. */
+    days?: string
+  }
   result: BacktestResult
   /** Every rule tried on this dataset, newest first. */
   trials: TrialRecord[]
+  /** What the tries so far ask of this result. */
+  bar?: TriesBar
+}
+
+/** One run in the list of rules tried. */
+export interface TriedRun {
+  id: string
+  ts: number
+  rule: Rule
+  locked: boolean
+  /** Null for a run whose page never said how it ended. */
+  outcome: Pick<TrialRecord, "stats" | "verdict"> | null
+}
+
+export interface TriedRuns {
+  /** The newest first. */
+  list: readonly TriedRun[]
+  /** All that count, which can be more than the list holds. */
+  count: number
 }
 
 const COLUMNS =
@@ -64,39 +88,91 @@ const EXIT_WORDS: Record<ExitReason, string> = {
   result: "Held to the result",
 }
 
+const NO_TEST = {
+  title: "No test yet",
+  description:
+    "A test replays a rule over past contracts with the real fees, the spread and a delay before every order. It says how much was made, and whether that could be luck.",
+}
+
 /** What a rule would have done on past contracts, and how far to believe it. */
 export function BacktestView({
   data,
   setup,
+  empty = NO_TEST,
+  controls,
+  draft,
+  lock,
+  runs,
 }: {
   data: BacktestData | null
+  /** What this deployment is missing, beside the empty page. */
   setup?: React.ReactNode
+  /** What the empty page says, when it is not simply that no test has run. */
+  empty?: { title: string; description: React.ReactNode }
+  /** The settings of a run and the button that starts it. */
+  controls?: React.ReactNode
+  /** The rule in the settings, spelled out while there is no result. */
+  draft?: Rule | null
+  /** What is locked, and the way to the one look at it. */
+  lock?: React.ReactNode
+  /** The runs so far. Without them, `data.trials` are listed. */
+  runs?: TriedRuns
 }) {
+  const tried: TriedRuns = runs ?? {
+    list: (data?.trials ?? []).map(({ stats, verdict, ...trial }) => ({
+      ...trial,
+      outcome: { stats, verdict },
+    })),
+    count: data?.trials.length ?? 0,
+  }
+  const rule = data?.result.rule ?? draft
+  const side = (
+    <>
+      {rule && (
+        <Panel title="The rule">
+          <RuleSummary rule={rule} />
+        </Panel>
+      )}
+      {lock}
+      <Panel
+        title="Rules tried"
+        description={`Every run counts, because the more are tried, the easier it is to get lucky.${tried.count > LATEST_TRIALS ? ` The newest ${LATEST_TRIALS} of ${tried.count.toLocaleString("en-US")}:` : ""}`}
+      >
+        <Trials trials={tried.list.slice(0, LATEST_TRIALS)} />
+      </Panel>
+    </>
+  )
   if (!data)
     return (
-      <div className={COLUMNS}>
-        <EmptyState
-          size="page"
-          icon={<HistoryIcon />}
-          title="No test yet"
-          description="A test replays a rule over past contracts with the real fees, the spread and a delay before every order. It says how much was made, and whether that could be luck."
-        />
-        {setup}
+      <div className="grid gap-10">
+        {controls}
+        <div className={COLUMNS}>
+          <EmptyState size="page" icon={<HistoryIcon />} {...empty} />
+          {controls ? (
+            <div className="grid min-w-0 content-start gap-10">{side}</div>
+          ) : (
+            setup
+          )}
+        </div>
       </div>
     )
-  const { dataset, result, trials } = data
+  const { dataset, result, bar } = data
   const traded = result.all.trades > 0
   return (
     <div className="grid gap-10">
-      {traded && <Verdict result={result} />}
+      {controls}
+      {traded && <Verdict result={result} bar={bar} />}
       <div className={cn(COLUMNS, "xl:grid-rows-[auto_1fr]")}>
         {traded ? (
           <div className="grid min-w-0 content-start gap-10">
             <Panel
               title="Profit over time, after fees"
-              description={`${dataset.title}, ${fullDate(dataset.from)} to ${fullDate(dataset.to)}`}
+              description={`${dataset.title}, ${dataset.days ?? `${fullDate(dataset.from)} to ${fullDate(dataset.to)}`}`}
             >
-              <EquityChart points={result.equity} />
+              <div className="grid items-start gap-x-8 gap-y-5 @3xl/panel:grid-cols-[minmax(0,1fr)_17rem]">
+                <EquityChart points={result.equity} table={false} />
+                <EquityTable points={result.equity} />
+              </div>
             </Panel>
             <Breakdown result={result} />
           </div>
@@ -104,18 +180,58 @@ export function BacktestView({
           <NeverTraded unfilled={result.unfilled} />
         )}
         <div className="grid min-w-0 content-start gap-10 xl:col-start-2 xl:row-span-2 xl:row-start-1">
-          <Panel title="The rule">
-            <RuleSummary rule={result.rule} />
-          </Panel>
-          <Panel
-            title="Rules tried"
-            description={`Every run counts, because the more are tried, the easier it is to get lucky.${trials.length > LATEST_TRIALS ? ` The newest ${LATEST_TRIALS} of ${trials.length.toLocaleString("en-US")}:` : ""}`}
-          >
-            <Trials trials={trials.slice(0, LATEST_TRIALS)} />
-          </Panel>
+          {side}
         </div>
         {traded && <Trades result={result} />}
       </div>
+    </div>
+  )
+}
+
+/** The line of the chart as numbers: every point it is drawn through, oldest first. */
+function EquityTable({ points }: { points: BacktestResult["equity"] }) {
+  const caption = "Profit after fees, point by point"
+  return (
+    <div
+      role="group"
+      aria-label={caption}
+      tabIndex={0}
+      className="relative max-h-64 overflow-auto rounded-lg border"
+    >
+      <table className="w-full text-xs">
+        <caption className="sr-only">{caption}</caption>
+        <thead className="sticky top-0 bg-muted text-muted-foreground">
+          <tr className="[&>th]:px-3 [&>th]:py-1.5 [&>th]:font-medium">
+            <th scope="col" className="text-left">
+              When
+            </th>
+            <th scope="col" className="text-right">
+              Total
+            </th>
+          </tr>
+        </thead>
+        <tbody className="divide-y">
+          {points.map(({ ts, pnl }, row) => (
+            // The first trade can end in the moment the line starts.
+            <tr key={`${ts}-${row}`} className="[&>*]:px-3 [&>*]:py-1.5">
+              <th
+                scope="row"
+                className="text-left font-normal whitespace-nowrap text-soft"
+              >
+                {dayOfYear(ts)}, {timeOfDay(ts)}
+              </th>
+              <td
+                className={cn(
+                  "text-right figure font-medium whitespace-nowrap",
+                  DIRECTION_TEXT[directionOf(pnl)]
+                )}
+              >
+                {signedDollars(pnl)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   )
 }
@@ -135,7 +251,23 @@ function NeverTraded({ unfilled }: { unfilled: number }) {
   )
 }
 
-function Verdict({ result }: { result: BacktestResult }) {
+const counted = (count: number, one: string, many: string): string =>
+  `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`
+
+/** How many runs came before this one, and what that many ask of it. */
+function triesWords({ all }: BacktestResult, bar: TriesBar): string {
+  const { tries, errors, margin, clears } = bar
+  const before =
+    tries === 1
+      ? "No run came before this one."
+      : `${counted(tries - 1, "run", "runs")} came before this one.`
+  const asked = `After ${counted(tries, "try", "tries")} a result has to beat zero by ${decimal(errors, 2)} standard errors`
+  if (margin === null)
+    return `${before} ${asked}, and a single day cannot say how much that is.`
+  return `${before} ${asked}: ${cents(margin, 2)} a contract here. This one ${clears ? "does" : all.net > 0 ? "does not" : "lost money"}.`
+}
+
+function Verdict({ result, bar }: { result: BacktestResult; bar?: TriesBar }) {
   const { all, verdict, tried, neededT, reaction, locked, unfilled } = result
   // Green would promise more than a lucky run can keep.
   const direction =
@@ -163,9 +295,15 @@ function Verdict({ result }: { result: BacktestResult }) {
         </p>
         <p className="mt-3 text-muted-foreground">
           {hasMargin(all)
-            ? `Give or take ${cents(all.margin, 2)}`
+            ? `Give or take ${cents(all.margin, 2)}, going by ${all.days} days`
             : "From a single day, so it can be far off"}
         </p>
+        {bar && bar.margin !== null && (
+          <p className="mt-1 text-ui text-muted-foreground">
+            Has to beat {cents(bar.margin, 2)} after{" "}
+            {counted(bar.tries, "try", "tries")}
+          </p>
+        )}
       </div>
       <div className="grid content-between gap-7">
         <div>
@@ -175,9 +313,10 @@ function Verdict({ result }: { result: BacktestResult }) {
             className="max-w-[60ch] [&>p:first-child]:text-xl [&>p:first-child]:tracking-tight"
           />
           <p className="mt-2 max-w-[60ch] text-ui text-muted-foreground">
-            Evidence score {decimal(all.t, 1)}. After trying {tried}{" "}
-            {tried === 1 ? "rule" : "rules"}, anything under{" "}
-            {decimal(neededT, 1)} can be luck.{" "}
+            Evidence score {decimal(all.t, 1)}.{" "}
+            {bar
+              ? triesWords(result, bar)
+              : `After trying ${counted(tried, "rule", "rules")}, anything under ${decimal(neededT, 1)} can be luck.`}{" "}
             {locked
               ? "This was the one look at the locked weeks."
               : "The newest weeks are locked and not part of this."}
@@ -412,7 +551,7 @@ export function RuleSummary({ rule }: { rule: BacktestResult["rule"] }) {
   )
 }
 
-function Trials({ trials }: { trials: readonly TrialRecord[] }) {
+function Trials({ trials }: { trials: readonly TriedRun[] }) {
   if (trials.length === 0)
     return (
       <EmptyState
@@ -423,24 +562,31 @@ function Trials({ trials }: { trials: readonly TrialRecord[] }) {
     )
   return (
     <ol className="divide-y border-y">
-      {trials.map(({ id, ts, rule, stats, verdict, locked }) => (
+      {trials.map(({ id, ts, rule, outcome, locked }) => (
         <li key={id} className="flex items-baseline gap-4 py-3">
           <div className="min-w-0 flex-1">
             <p className="text-ui leading-snug">{describeRule(rule)}</p>
             <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-              {dayOfYear(ts)}, {BACKTEST_WORDS[verdict].title}
+              {dayOfYear(ts)},{" "}
+              {outcome
+                ? BACKTEST_WORDS[outcome.verdict].title
+                : "No result came back"}
               {locked && <Badge variant="outline">Locked weeks</Badge>}
             </p>
           </div>
           <p
             className={cn(
               "figure font-medium whitespace-nowrap",
-              stats.trades === 0
+              !outcome || outcome.stats.trades === 0
                 ? "text-muted-foreground"
-                : DIRECTION_TEXT[directionOf(stats.net)]
+                : DIRECTION_TEXT[directionOf(outcome.stats.net)]
             )}
           >
-            {stats.trades === 0 ? "No trades" : signedCents(stats.net, 2)}
+            {!outcome
+              ? "No result"
+              : outcome.stats.trades === 0
+                ? "No trades"
+                : signedCents(outcome.stats.net, 2)}
           </p>
         </li>
       ))}

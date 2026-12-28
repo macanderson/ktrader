@@ -1,0 +1,235 @@
+import type { BacktestResult, MarketBars } from "@ktrader/core"
+import { BOT_REACTION } from "@ktrader/core"
+import { ruleHash } from "@ktrader/core/rules/schema"
+import { runBacktest } from "@ktrader/core/sim/backtest"
+import { ruleWith } from "@ktrader/core/sim/testing"
+import { errorsForTries, triesBar } from "@ktrader/core/tries"
+import { packBars } from "@ktrader/db/bars"
+import { describe, expect, it } from "vitest"
+
+import type { DayView, RunTicket } from "./api"
+import type { FromWorker } from "./messages"
+import { runTicket } from "./run"
+import { sampleDays } from "./testing"
+
+const DAY = 86_400_000
+const FIRST_DAY = Date.UTC(2026, 9, 5)
+const LOCKED_FROM = FIRST_DAY + 7 * DAY
+
+const SAMPLE = sampleDays({ firstDay: FIRST_DAY, days: 10, perDay: 6 })
+const PACKED = SAMPLE.map((markets) => packBars(markets))
+
+const dayView = (at: number): DayView => {
+  const markets = SAMPLE[at] ?? []
+  const to = FIRST_DAY + (at + 1) * DAY
+  return {
+    name: `day-${at}.bin`,
+    day: new Date(to - 1).toISOString().slice(0, 10),
+    from: markets[0]?.openTs ?? 0,
+    to,
+    markets: markets.length,
+    bytes: PACKED[at]?.length ?? 0,
+    locked: to > LOCKED_FROM,
+  }
+}
+
+function ticketFor(
+  days: number[],
+  changes: Partial<RunTicket["run"]> = {},
+  tried = 1
+): RunTicket {
+  const rule = changes.rule ?? ruleWith()
+  return {
+    run: {
+      id: "run-1",
+      ts: FIRST_DAY + 20 * DAY,
+      datasetVersion: "v1",
+      ruleHash: ruleHash(rule),
+      rule,
+      reaction: BOT_REACTION,
+      locked: false,
+      from: FIRST_DAY,
+      to: LOCKED_FROM,
+      end: null,
+      ...changes,
+    },
+    tried,
+    dataset: {
+      id: "sample-15m",
+      title: "Sample contracts",
+      version: "v1",
+      lockedFrom: LOCKED_FROM,
+      from: FIRST_DAY,
+      to: FIRST_DAY + 10 * DAY,
+    },
+    days: days.map(dayView),
+  }
+}
+
+const OPEN = [0, 1, 2, 3, 4, 5, 6]
+const ALL = [...OPEN, 7, 8, 9]
+
+/** Hands out the packed days, and remembers how many were asked for at once. */
+function loader(fail: (day: DayView) => string | null = () => null) {
+  const asked: string[] = []
+  let underWay = 0
+  let most = 0
+  return {
+    asked,
+    most: () => most,
+    async loadDay(day: DayView): Promise<Uint8Array> {
+      asked.push(day.name)
+      underWay += 1
+      most = Math.max(most, underWay)
+      await new Promise((resolve) => setTimeout(resolve, 1))
+      underWay -= 1
+      const problem = fail(day)
+      if (problem !== null) throw new Error(problem)
+      const packed = PACKED[Number(day.name.replace(/\D/g, ""))]
+      if (!packed) throw new Error("no such day")
+      // A copy at an odd place in memory, as a download can be.
+      return new Uint8Array(packed)
+    },
+  }
+}
+
+async function run(
+  ticket: RunTicket,
+  load = loader()
+): Promise<{ posted: FromWorker[]; load: ReturnType<typeof loader> }> {
+  const posted: FromWorker[] = []
+  await runTicket(ticket, {
+    loadDay: (day) => load.loadDay(day),
+    post: (message) => posted.push(structuredClone(message)),
+  })
+  return { posted, load }
+}
+
+const resultOf = (posted: FromWorker[]): BacktestResult => {
+  const last = posted.at(-1)
+  if (last?.type !== "done") throw new Error(`ended with ${last?.type}`)
+  return last.result
+}
+
+describe("runTicket", () => {
+  it("loads every day, a few at a time, and says how far it is", async () => {
+    const ticket = ticketFor(OPEN)
+    const { posted, load } = await run(ticket)
+    const total = ticket.days.reduce((sum, day) => sum + day.bytes, 0)
+    const loading = posted.filter((message) => message.type === "loading")
+
+    expect(load.asked.sort()).toEqual(ticket.days.map(({ name }) => name))
+    expect(load.most()).toBe(3)
+    expect(loading[0]).toEqual({
+      type: "loading",
+      runId: "run-1",
+      loaded: 0,
+      total,
+      days: 0,
+      ofDays: 7,
+    })
+    expect(loading.map(({ days }) => days)).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
+    expect(loading.at(-1)).toMatchObject({ loaded: total, days: 7 })
+    for (const [i, { loaded }] of loading.entries())
+      expect(loaded).toBeGreaterThanOrEqual(loading[i - 1]?.loaded ?? 0)
+    expect(posted.map(({ type }) => type).slice(-2)).toEqual([
+      "running",
+      "done",
+    ])
+    expect(posted.every(({ runId }) => runId === "run-1")).toBe(true)
+  })
+
+  it("gives the numbers the engine gives for the same markets", async () => {
+    const ticket = ticketFor(OPEN, {}, 4)
+    const { posted } = await run(ticket)
+    const markets: MarketBars[] = SAMPLE.slice(0, 7).flat()
+    const expected = runBacktest({
+      rule: ticket.run.rule,
+      reaction: BOT_REACTION,
+      dataset: ticket.dataset,
+      markets,
+      locked: false,
+      tried: 4,
+    })
+    const result = resultOf(posted)
+    expect(result.all.trades).toBe(42)
+    expect(result).toEqual(expected)
+    expect(result.tried).toBe(4)
+    const last = posted.at(-1)
+    expect(last?.type === "done" && last.bar).toEqual(triesBar(expected.all, 4))
+    expect(last?.type === "done" && last.bar.errors).toBe(errorsForTries(4))
+  })
+
+  it("puts the days in order, whichever arrives first", async () => {
+    const backwards = await run(ticketFor([...OPEN].reverse()))
+    const forwards = await run(ticketFor(OPEN))
+    expect(resultOf(backwards.posted).all).toEqual(
+      resultOf(forwards.posted).all
+    )
+  })
+
+  it("trades only the locked days in a look at the locked weeks", async () => {
+    const look = ticketFor(ALL, { locked: true })
+    const result = resultOf((await run(look)).posted)
+    expect(result.locked).toBe(true)
+    expect(result.all.trades).toBe(18)
+    expect(
+      result.trades.every(({ entryTs }) => entryTs >= LOCKED_FROM - DAY)
+    ).toBe(true)
+    // An open run that was handed everything still stays out of the locked days.
+    const open = resultOf((await run(ticketFor(ALL))).posted)
+    expect(open.all.trades).toBe(42)
+  })
+
+  it("says in words why a rule cannot run on this data", async () => {
+    const needsOdds = ruleWith({
+      entry: { kind: "edge", minEdge: 2, odds: "model" },
+    })
+    const { posted } = await run(ticketFor(OPEN, { rule: needsOdds }))
+    expect(posted.at(-1)).toEqual({
+      type: "failed",
+      runId: "run-1",
+      problem:
+        "This rule needs ktrader's own odds, and this data comes without them.",
+    })
+    const tooQuick = ruleWith({ exit: { after: 20 } })
+    expect(
+      (await run(ticketFor(OPEN, { rule: tooQuick }))).posted.at(-1)
+    ).toMatchObject({
+      type: "failed",
+      problem: expect.stringMatching(
+        /^This data has one price every 60 seconds/
+      ) as string,
+    })
+  })
+
+  it("gives up with the server's words when a day does not come", async () => {
+    const refused = loader(({ name }) =>
+      name === "day-1.bin" ? "This day is locked." : null
+    )
+    const { posted } = await run(ticketFor(OPEN), refused)
+    expect(posted.at(-1)).toEqual({
+      type: "failed",
+      runId: "run-1",
+      problem: "This day is locked.",
+    })
+    // Nothing was replayed, and nothing is said after the end.
+    expect(posted.some(({ type }) => type === "running")).toBe(false)
+    expect(posted.filter(({ type }) => type === "failed")).toHaveLength(1)
+    // Three were under way and one more had been asked for. The rest never is.
+    expect(refused.asked.length).toBeLessThanOrEqual(4)
+    expect(refused.asked).not.toContain("day-6.bin")
+  })
+
+  it("gives up on a day that arrives damaged", async () => {
+    const posted: FromWorker[] = []
+    await runTicket(ticketFor(OPEN), {
+      loadDay: () => Promise.resolve(new Uint8Array(64)),
+      post: (message) => posted.push(message),
+    })
+    expect(posted.at(-1)).toMatchObject({
+      type: "failed",
+      problem: "A day of the data arrived damaged. Start the run again.",
+    })
+  })
+})

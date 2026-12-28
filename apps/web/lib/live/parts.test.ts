@@ -116,20 +116,29 @@ describe("the parts of the desk the pages read", () => {
     expect(hourAt({ ...desk, hours: [] }, null)).toBeNull()
   })
 
-  it("hold the money of the running window for Flow, and nothing when its trades are unknown", () => {
+  it("hold the money of the running window for Flow, or why nobody can tell", () => {
     const desk = practicePage().desk()
     const { current } = desk
-    expect(flowWindow(desk)).toEqual({
+    const window = {
       ticker: current?.spec.ticker,
       openTs: current?.spec.openTs,
       closeTs: current?.spec.closeTs,
-      flow: current?.flow,
       flowFrom: null,
+    }
+    expect(current?.flow).not.toBeNull()
+    expect(flowWindow(desk)).toEqual({
+      ...window,
+      flow: current?.flow,
+      flowState: "some",
     })
     expect(flowWindow({ ...desk, current: null })).toBeNull()
+    // The window stays, with the reason: trades that are not known are not the same as no window.
     expect(
-      flowWindow({ ...desk, current: current && { ...current, flow: null } })
-    ).toBeNull()
+      flowWindow({
+        ...desk,
+        current: current && { ...current, flow: null, flowState: "unknown" },
+      })
+    ).toEqual({ ...window, flow: null, flowState: "unknown" })
   })
 
   it("name the 15-minute contracts that are listed", () => {

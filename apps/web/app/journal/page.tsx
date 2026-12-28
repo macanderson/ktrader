@@ -1,34 +1,143 @@
+import { can } from "@ktrader/db"
+import { EmptyState } from "@ktrader/ui/kit/empty-state"
+import { ChevronLeftIcon, ChevronRightIcon, LockIcon } from "lucide-react"
 import type { Metadata } from "next"
+import Link from "next/link"
 import { connection } from "next/server"
 import { Suspense } from "react"
 
 import { SetupStatus } from "@/components/setup"
 import {
   JournalHeader,
+  type JournalList,
   JournalSkeleton,
   JournalView,
 } from "@/components/views/journal"
+import { dayAndTime } from "@/lib/records"
+
+import { cachedJournal } from "./cached"
+import { journalPath, journalRequest, type Show } from "./address"
+import { JournalFilter } from "./filter"
+import { type JournalRead, readJournal } from "./load"
+import { SampleNote } from "./sample-note"
+import { requestSources } from "./sources"
 
 export const metadata: Metadata = { title: "Journal" }
 
-export default function JournalPage() {
+export default function JournalPage({ searchParams }: PageProps<"/journal">) {
   return (
     <>
       <JournalHeader />
       <Suspense fallback={<JournalSkeleton />}>
-        <JournalBody />
+        <JournalBody searchParams={searchParams} />
       </Suspense>
     </>
   )
 }
 
-/** Read when the page is asked for. Nothing has been written yet. */
-async function JournalBody() {
+const KIND: Record<Show, string> = {
+  scored:
+    "One for each contract: the prediction made with five minutes left, which is the one the score counts.",
+  calls: "Only the times ktrader said buy.",
+  all: "One a minute for each contract.",
+}
+
+/** What the list says about its rows: which predictions they are and where they come from. */
+function listWords(
+  show: Show,
+  { from, ts }: Pick<JournalRead, "from" | "ts">
+): string {
+  const source =
+    from === "recent"
+      ? " From the last hour: without a database nothing older is kept."
+      : show === "all"
+        ? " Up to a quarter of an hour behind."
+        : ""
+  const written = ts === null ? "" : ` Last written ${dayAndTime(ts)}.`
+  return `${KIND[show]}${source}${written}`
+}
+
+const LINK =
+  "inline-flex min-h-6 items-center gap-0.5 rounded-md text-ui font-medium text-soft touch-target hover:text-foreground"
+
+/** Read when the page is asked for. */
+async function JournalBody({
+  searchParams,
+}: Pick<PageProps<"/journal">, "searchParams">) {
   await connection()
+  const [params, sources] = await Promise.all([searchParams, requestSources()])
+  if (!can(sources.viewer, "journal"))
+    return (
+      <EmptyState
+        size="page"
+        icon={<LockIcon />}
+        title="The journal is the owner's"
+        description="It holds Kalshi's prices, which are for the account holder only."
+      />
+    )
+  const request = journalRequest(params)
+  const read = await readJournal(sources, request, (quarter, asked) =>
+    cachedJournal(sources.sample, quarter, asked.show, asked.before)
+  )
+  const { show, before } = request
+  const list: JournalList = {
+    note: listWords(show, read),
+    action: <JournalFilter show={show} />,
+    empty:
+      show === "calls"
+        ? "ktrader has not said buy yet. Wait is the normal answer."
+        : "No prediction of this kind has been written yet.",
+    footer: (before !== null || read.older !== null) && (
+      <nav
+        aria-label="More predictions"
+        className="mt-4 flex items-center justify-between gap-4"
+      >
+        {before !== null ? (
+          <Link href={journalPath(show)} className={LINK}>
+            <ChevronLeftIcon aria-hidden="true" className="size-4" />
+            Newest
+          </Link>
+        ) : (
+          <span />
+        )}
+        {read.older !== null && (
+          <Link href={journalPath(show, read.older)} className={LINK}>
+            Older
+            <ChevronRightIcon aria-hidden="true" className="size-4" />
+          </Link>
+        )}
+      </nav>
+    ),
+  }
   return (
-    <JournalView
-      data={null}
-      setup={<SetupStatus only={["journal", "jobs"]} />}
-    />
+    <>
+      <SampleNote sample={sources.sample} />
+      <JournalView
+        data={read.data}
+        held={read.held}
+        problems={read.problems}
+        list={list}
+        empty={
+          read.problems.length > 0
+            ? {
+                title: "Nothing to show",
+                description:
+                  "The journal could not be read just now. What was written down is still there.",
+              }
+            : read.storage === "memory"
+              ? {
+                  title: "No predictions yet",
+                  description:
+                    "Nothing is being kept yet. Connect file storage and switch on the scheduled jobs: the settings they need are listed on this page. The first predictions are here a minute later.",
+                }
+              : undefined
+        }
+        setup={
+          sources.sample === null && (
+            <SetupStatus only={["journal", "storage", "jobs"]} />
+          )
+        }
+      />
+    </>
   )
 }

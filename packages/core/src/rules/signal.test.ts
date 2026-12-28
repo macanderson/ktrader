@@ -150,6 +150,12 @@ describe("entrySignal", () => {
       { past: past({ bigNet: () => 499 * DOLLAR }) },
       null,
     ],
+    [
+      "nobody knows what big orders bought",
+      { kind: "big_orders", dollars: 0, seconds: 30, stance: "follow" },
+      { past: past({ bigNet: () => null }) },
+      null,
+    ],
   ])("when %s", (_when, entry, changes, side) => {
     expect(signalOf(entry, changes)).toBe(side)
     const other = side && (side === "yes" ? "no" : "yes")

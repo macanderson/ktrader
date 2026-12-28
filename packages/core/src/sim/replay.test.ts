@@ -662,7 +662,9 @@ describe("what the rule gets to see", () => {
       model,
       index: [0, 60, 61, 120, 180].map((ago) => past.index(ago)),
       mid: [0, 59, 60, 61].map((ago) => past.mid(ago)),
-      bigNet: [60, 120].map((seconds) => past.bigNet(seconds) / DOLLAR),
+      bigNet: [60, 120].map(
+        (seconds) => (past.bigNet(seconds) ?? NaN) / DOLLAR
+      ),
       // Even who asks for the future gets the present.
       future: [past.index(-600), past.mid(-600)],
     }))

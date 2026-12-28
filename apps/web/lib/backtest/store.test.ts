@@ -1,0 +1,583 @@
+import type { BacktestResult } from "@ktrader/core"
+import { BOT_REACTION } from "@ktrader/core"
+import { ruleHash } from "@ktrader/core/rules/schema"
+import { ruleWith } from "@ktrader/core/sim/testing"
+import { summarize } from "@ktrader/core/sim/stats"
+import { triesBar } from "@ktrader/core/tries"
+import { describe, expect, it } from "vitest"
+
+import type {
+  BacktestSetup,
+  CommitAnswer,
+  DatasetView,
+  FinishAnswer,
+  FinishRequest,
+  Refusal,
+  RunTicket,
+  StartRequest,
+} from "./api"
+import type { FromWorker, ToWorker } from "./messages"
+import { createBench, STOPPED } from "./store"
+import type { BacktestApi, Reply, WorkerLike } from "./store"
+
+const DAY = 86_400_000
+const FIRST_DAY = Date.UTC(2026, 9, 5)
+const RULE = ruleWith()
+
+/** What crosses over to another thread is always a copy. */
+const copy = <T>(value: T): T => structuredClone(value)
+
+class FakeWorker implements WorkerLike {
+  onmessage: WorkerLike["onmessage"] = null
+  onerror: WorkerLike["onerror"] = null
+  readonly told: ToWorker[] = []
+  isRunning = true
+  postMessage(message: ToWorker): void {
+    this.told.push(copy(message))
+  }
+  terminate(): void {
+    this.isRunning = false
+  }
+  post(message: FromWorker): void {
+    this.onmessage?.call(null as never, { data: copy(message) } as MessageEvent)
+  }
+  crash(): void {
+    this.onerror?.call(null as never, {} as ErrorEvent)
+  }
+}
+
+const dataset = (tries = 0): DatasetView => ({
+  info: {
+    id: "sample-15m",
+    title: "Sample contracts",
+    kind: "updown",
+    stepMs: 60_000,
+    markets: 40,
+    from: FIRST_DAY,
+    to: FIRST_DAY + 10 * DAY,
+    lockedFrom: FIRST_DAY + 7 * DAY,
+    version: "v1",
+    bytes: 4_000,
+    source: "Made up for a test.",
+  },
+  days: [],
+  opensTs: null,
+  through: null,
+  tries,
+  runs: [],
+  tested: [],
+  looks: [],
+  damaged: false,
+})
+
+const SETUP: BacktestSetup = {
+  missing: [],
+  problems: [],
+  datasets: [dataset()],
+  rules: [],
+}
+
+const ticket = (id: string, locked = false, tried = 1): RunTicket => ({
+  run: {
+    id,
+    ts: FIRST_DAY + 20 * DAY,
+    datasetVersion: "v1",
+    ruleHash: ruleHash(RULE),
+    rule: RULE,
+    reaction: BOT_REACTION,
+    locked,
+    from: FIRST_DAY,
+    to: FIRST_DAY + 7 * DAY,
+    end: null,
+  },
+  tried,
+  dataset: {
+    id: "sample-15m",
+    title: "Sample contracts",
+    version: "v1",
+    lockedFrom: FIRST_DAY + 7 * DAY,
+    from: FIRST_DAY,
+    to: FIRST_DAY + 10 * DAY,
+  },
+  days: [0, 1].map((at) => ({
+    name: `day-${at}.bin`,
+    day: `2026-10-0${5 + at}`,
+    from: FIRST_DAY + at * DAY,
+    to: FIRST_DAY + (at + 1) * DAY,
+    markets: 4,
+    bytes: 400,
+    locked: false,
+  })),
+})
+
+const OPEN: StartRequest = {
+  datasetId: "sample-15m",
+  locked: false,
+  rule: RULE,
+  reaction: BOT_REACTION,
+  from: FIRST_DAY,
+  to: FIRST_DAY + 7 * DAY,
+}
+const LOOK: StartRequest = {
+  datasetId: "sample-15m",
+  locked: true,
+  ruleId: "rule-1",
+  reaction: BOT_REACTION,
+}
+
+const REFUSED: Refusal = {
+  reason: "already_looked",
+  error: "This rule has had its look at the locked weeks.",
+}
+
+const stats = summarize([])
+const RESULT = {
+  datasetId: "sample-15m",
+  datasetVersion: "v1",
+  rule: RULE,
+  reaction: BOT_REACTION,
+  locked: false,
+  all: stats,
+  firstHalf: stats,
+  secondHalf: stats,
+  byMonth: [],
+  byPrice: [],
+  bySecondsLeft: [],
+  equity: [{ ts: FIRST_DAY, pnl: 0 }],
+  trades: [],
+  unfilled: 0,
+  verdict: "too_few",
+  tried: 1,
+  neededT: 2,
+} satisfies BacktestResult
+
+/** Each answer waits until the test gives it. */
+function pending<T>() {
+  const waiting: ((reply: Reply<T>) => void)[] = []
+  return {
+    ask: (): Promise<Reply<T>> =>
+      new Promise((resolve) => {
+        waiting.push(resolve)
+      }),
+    answer(reply: Reply<T>): void {
+      const next = waiting.shift()
+      if (!next) throw new Error("nobody asked")
+      next(reply)
+    },
+    waiting: () => waiting.length,
+  }
+}
+
+const settle = (): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve))
+
+function setup({ hasWorkers = true } = {}) {
+  const workers: FakeWorker[] = []
+  const starts = pending<RunTicket>()
+  const finishes = pending<FinishAnswer>()
+  const commits = pending<CommitAnswer>()
+  const asked: StartRequest[] = []
+  const reported: { runId: string; request: FinishRequest }[] = []
+  const api: BacktestApi = {
+    start(request) {
+      asked.push(request)
+      return starts.ask()
+    },
+    finish(runId, request) {
+      reported.push({ runId, request })
+      return finishes.ask()
+    },
+    commit: () => commits.ask(),
+  }
+  const bench = createBench({
+    setup: SETUP,
+    api,
+    origin: () => "https://ktrader.test",
+    createWorker() {
+      if (!hasWorkers) throw new ReferenceError("Worker is not defined")
+      const worker = new FakeWorker()
+      workers.push(worker)
+      return worker
+    },
+  })
+  let changes = 0
+  const forget = bench.subscribe(() => {
+    changes += 1
+  })
+  /** Asks for a run and lets the server say yes. */
+  async function begin(request = OPEN, id = "run-1"): Promise<FakeWorker> {
+    void bench.start(request)
+    starts.answer({ ok: true, value: ticket(id, request.locked) })
+    await settle()
+    const worker = workers.at(-1)
+    if (!worker) throw new Error("no worker")
+    return worker
+  }
+  return {
+    bench,
+    workers,
+    starts,
+    finishes,
+    commits,
+    asked,
+    reported,
+    begin,
+    forget,
+    changes: () => changes,
+  }
+}
+
+const done = (runId = "run-1"): Extract<FromWorker, { type: "done" }> => ({
+  type: "done",
+  runId,
+  result: RESULT,
+  bar: triesBar(RESULT.all, 1),
+})
+
+describe("the bench", () => {
+  it("asks the server first, then gives the worker the server's ticket", async () => {
+    const { bench, asked, starts, workers } = setup()
+    expect(bench.get().progress).toEqual({ phase: "idle" })
+    void bench.start(OPEN)
+    expect(bench.get().progress).toEqual({ phase: "starting", locked: false })
+    expect(asked).toEqual([OPEN])
+    expect(workers).toHaveLength(0)
+
+    starts.answer({ ok: true, value: ticket("run-1") })
+    await settle()
+    expect(workers).toHaveLength(1)
+    expect(workers[0]?.told).toEqual([
+      { type: "run", origin: "https://ktrader.test", ticket: ticket("run-1") },
+    ])
+    expect(bench.get().progress).toEqual({
+      phase: "loading",
+      ticket: ticket("run-1"),
+      loaded: 0,
+      total: 800,
+      days: 0,
+      ofDays: 2,
+    })
+  })
+
+  it("follows the worker from the first day to the result", async () => {
+    const { bench, begin, reported, finishes } = setup()
+    const worker = await begin()
+    worker.post({
+      type: "loading",
+      runId: "run-1",
+      loaded: 400,
+      total: 800,
+      days: 1,
+      ofDays: 2,
+    })
+    expect(bench.get().progress).toMatchObject({
+      phase: "loading",
+      loaded: 400,
+      days: 1,
+    })
+    worker.post({ type: "running", runId: "run-1" })
+    expect(bench.get().progress).toEqual({
+      phase: "running",
+      ticket: ticket("run-1"),
+    })
+    expect(bench.get().outcome).toBeNull()
+
+    worker.post(done())
+    expect(bench.get().progress).toEqual({ phase: "idle" })
+    expect(bench.get().outcome).toEqual({
+      ticket: ticket("run-1"),
+      result: RESULT,
+      bar: triesBar(RESULT.all, 1),
+      saved: "saving",
+    })
+    expect(worker.isRunning).toBe(false)
+    // The server gets the summary and the verdict, under the run's own name.
+    expect(reported).toEqual([
+      {
+        runId: "run-1",
+        request: {
+          datasetId: "sample-15m",
+          end: { kind: "result", stats: RESULT.all, verdict: "too_few" },
+        },
+      },
+    ])
+    finishes.answer({ ok: true, value: { dataset: dataset(1) } })
+    await settle()
+    expect(bench.get().outcome?.saved).toBe("saved")
+    expect(bench.get().setup.datasets[0]?.tries).toBe(1)
+  })
+
+  it("says when the server did not take the result, and sends it again when asked", async () => {
+    const { bench, begin, reported, finishes } = setup()
+    const worker = await begin()
+    worker.post(done())
+    finishes.answer({ ok: false, refusal: "offline" })
+    await settle()
+    expect(bench.get().outcome?.saved).toEqual({
+      problem: "The server did not answer. Check the connection and try again.",
+    })
+    // The result stays on the page all the while.
+    expect(bench.get().outcome?.result).toEqual(RESULT)
+
+    void bench.saveAgain()
+    expect(bench.get().outcome?.saved).toBe("saving")
+    expect(reported).toHaveLength(2)
+    expect(reported[1]).toEqual(reported[0])
+    finishes.answer({ ok: true, value: { dataset: dataset(1) } })
+    await settle()
+    expect(bench.get().outcome?.saved).toBe("saved")
+    // Once it is saved there is nothing to send again.
+    await bench.saveAgain()
+    expect(reported).toHaveLength(2)
+  })
+
+  it("shows the server's no and starts no worker", async () => {
+    const { bench, starts, workers, reported } = setup()
+    void bench.start(LOOK)
+    expect(bench.get().progress).toEqual({ phase: "starting", locked: true })
+    starts.answer({ ok: false, refusal: REFUSED })
+    await settle()
+    expect(bench.get()).toMatchObject({
+      progress: { phase: "idle" },
+      note: { kind: "refused", text: REFUSED.error, lookUsed: false },
+    })
+    void bench.start(OPEN)
+    expect(bench.get().note).toBeNull()
+    starts.answer({ ok: false, refusal: "offline" })
+    await settle()
+    expect(bench.get().note).toEqual({
+      kind: "refused",
+      text: "The server did not answer. Check the connection and try again.",
+      lookUsed: false,
+    })
+    expect(workers).toHaveLength(0)
+    expect(reported).toHaveLength(0)
+  })
+
+  it("runs one at a time", async () => {
+    const { bench, begin, asked, workers } = setup()
+    void bench.start(OPEN)
+    void bench.start(OPEN)
+    expect(asked).toHaveLength(1)
+    const { starts } = setup()
+    expect(starts.waiting()).toBe(0)
+
+    const other = setup()
+    const worker = await other.begin()
+    await other.bench.start(OPEN)
+    worker.post({ type: "running", runId: "run-1" })
+    await other.bench.start(LOOK)
+    expect(other.asked).toHaveLength(1)
+    expect(other.workers).toHaveLength(1)
+    expect(workers).toHaveLength(0)
+    void begin
+  })
+
+  it("stops a run by ending its worker, and tells the server", async () => {
+    const { bench, begin, reported, finishes } = setup()
+    const worker = await begin()
+    worker.post({ type: "running", runId: "run-1" })
+    bench.stop()
+    expect(worker.isRunning).toBe(false)
+    expect(bench.get()).toMatchObject({
+      progress: { phase: "idle" },
+      outcome: null,
+      note: { kind: "stopped", text: STOPPED, lookUsed: false },
+    })
+    expect(reported).toEqual([
+      {
+        runId: "run-1",
+        request: {
+          datasetId: "sample-15m",
+          end: { kind: "problem", problem: STOPPED },
+        },
+      },
+    ])
+    // What the worker still had on its way changes nothing.
+    worker.post(done())
+    worker.crash()
+    expect(bench.get().outcome).toBeNull()
+    expect(bench.get().note?.kind).toBe("stopped")
+    expect(reported).toHaveLength(1)
+    finishes.answer({ ok: true, value: { dataset: dataset(0) } })
+    await settle()
+
+    // The page is free for the next run at once.
+    const next = await begin(OPEN, "run-2")
+    expect(next).not.toBe(worker)
+    expect(bench.get().note).toBeNull()
+    bench.stop()
+    bench.stop()
+    expect(reported).toHaveLength(2)
+  })
+
+  it("says that a stopped look at the locked weeks is used up", async () => {
+    const { bench, begin } = setup()
+    await begin(LOOK)
+    bench.stop()
+    expect(bench.get().note).toEqual({
+      kind: "stopped",
+      text: STOPPED,
+      lookUsed: true,
+    })
+  })
+
+  it("can be stopped while the server is still being asked", async () => {
+    const { bench, starts, workers, reported } = setup()
+    void bench.start(OPEN)
+    bench.stop()
+    expect(bench.get()).toMatchObject({
+      progress: { phase: "idle" },
+      note: { kind: "stopped", lookUsed: false },
+    })
+    // The server had counted it by then, so it hears that the run was stopped.
+    starts.answer({ ok: true, value: ticket("run-1") })
+    await settle()
+    expect(workers).toHaveLength(0)
+    expect(reported.map(({ runId, request }) => [runId, request.end])).toEqual([
+      ["run-1", { kind: "problem", problem: STOPPED }],
+    ])
+    expect(bench.get().progress).toEqual({ phase: "idle" })
+
+    // A look only counts as used when the server had said yes to it.
+    void bench.start(LOOK)
+    bench.stop()
+    expect(bench.get().note).toBeNull()
+    starts.answer({ ok: true, value: ticket("run-2", true) })
+    await settle()
+    expect(bench.get().note).toEqual({
+      kind: "stopped",
+      text: STOPPED,
+      lookUsed: true,
+    })
+    void bench.start(LOOK)
+    bench.stop()
+    starts.answer({ ok: false, refusal: REFUSED })
+    await settle()
+    expect(bench.get().note).toBeNull()
+    expect(workers).toHaveLength(0)
+  })
+
+  it("gives up in words when the worker fails, breaks or cannot be made", async () => {
+    const failed = setup()
+    const worker = await failed.begin()
+    worker.post({
+      type: "failed",
+      runId: "run-1",
+      problem: "This data does not say where Bitcoin was.",
+    })
+    expect(failed.bench.get()).toMatchObject({
+      progress: { phase: "idle" },
+      note: {
+        kind: "failed",
+        text: "This data does not say where Bitcoin was.",
+        lookUsed: false,
+      },
+    })
+    expect(worker.isRunning).toBe(false)
+    expect(failed.reported[0]?.request.end).toEqual({
+      kind: "problem",
+      problem: "This data does not say where Bitcoin was.",
+    })
+
+    const broken = setup()
+    const second = await broken.begin(LOOK)
+    second.crash()
+    expect(broken.bench.get().note).toEqual({
+      kind: "failed",
+      text: "The run broke off inside the browser. Start it again.",
+      lookUsed: true,
+    })
+    expect(second.isRunning).toBe(false)
+    expect(broken.reported).toHaveLength(1)
+
+    const none = setup({ hasWorkers: false })
+    void none.bench.start(OPEN)
+    none.starts.answer({ ok: true, value: ticket("run-1") })
+    await settle()
+    expect(none.bench.get()).toMatchObject({
+      progress: { phase: "idle" },
+      note: {
+        kind: "failed",
+        text: "This browser cannot run a test in the background, so the run did not start.",
+      },
+    })
+    expect(none.reported).toHaveLength(1)
+  })
+
+  it("takes no word from a worker about another run", async () => {
+    const { bench, begin } = setup()
+    const worker = await begin()
+    worker.post(done("run-0"))
+    worker.post({ type: "failed", runId: "run-9", problem: "Not this one." })
+    worker.post({ type: "running", runId: "run-9" })
+    expect(bench.get()).toMatchObject({
+      progress: { phase: "loading" },
+      outcome: null,
+      note: null,
+    })
+  })
+
+  it("keeps the last result on the page while the next run is under way", async () => {
+    const { bench, begin, finishes } = setup()
+    const first = await begin()
+    first.post(done())
+    finishes.answer({ ok: true, value: { dataset: dataset(1) } })
+    await settle()
+
+    const second = await begin(OPEN, "run-2")
+    expect(bench.get().outcome?.ticket.run.id).toBe("run-1")
+    second.post({ ...done("run-2"), result: { ...RESULT, tried: 2 } })
+    expect(bench.get().outcome).toMatchObject({
+      ticket: { run: { id: "run-2" } },
+      result: { tried: 2 },
+      saved: "saving",
+    })
+    // A late answer about the first run does not mark the second as saved.
+    const third = await begin(OPEN, "run-3")
+    third.post(done("run-3"))
+    finishes.answer({ ok: true, value: { dataset: dataset(2) } })
+    await settle()
+    expect(bench.get().outcome).toMatchObject({
+      ticket: { run: { id: "run-3" } },
+      saved: "saving",
+    })
+    expect(bench.get().setup.datasets[0]?.tries).toBe(2)
+  })
+
+  it("commits a rule and takes over the saved rules, or says what went wrong", async () => {
+    const { bench, commits } = setup()
+    const saved = {
+      id: "rule-1",
+      name: "Always yes",
+      rule: RULE,
+      ruleHash: ruleHash(RULE),
+      updatedTs: 1,
+      committedTs: 1,
+    }
+    const committing = bench.commit({ name: "Always yes", rule: RULE })
+    commits.answer({ ok: true, value: { rule: saved, rules: [saved] } })
+    expect(await committing).toBeNull()
+    expect(bench.get().setup.rules).toEqual([saved])
+
+    const refused = bench.commit({ name: "", rule: RULE })
+    commits.answer({
+      ok: false,
+      refusal: { reason: "bad_request", error: "Give the rule a name." },
+    })
+    expect(await refused).toBe("Give the rule a name.")
+    expect(bench.get().setup.rules).toEqual([saved])
+  })
+
+  it("tells whoever listens about every change, until they leave", async () => {
+    const { bench, begin, forget, changes } = setup()
+    const worker = await begin()
+    const before = changes()
+    expect(before).toBeGreaterThan(0)
+    worker.post({ type: "running", runId: "run-1" })
+    expect(changes()).toBe(before + 1)
+    forget()
+    bench.stop()
+    expect(changes()).toBe(before + 1)
+  })
+})

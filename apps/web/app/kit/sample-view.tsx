@@ -3,6 +3,7 @@
 import type { BacktestResult, Desk } from "@ktrader/core"
 import * as React from "react"
 
+import { sampleFlowHistory, unknownFlowDesk } from "@/app/kit/flow-samples"
 import {
   closedDesk,
   closingDesk,
@@ -44,7 +45,7 @@ import {
   BotSkeleton,
   BotView,
 } from "@/components/views/bot"
-import { FlowView } from "@/components/views/flow"
+import { FlowHistoryView, FlowView } from "@/components/views/flow"
 import {
   JournalHeader,
   JournalSkeleton,
@@ -93,13 +94,39 @@ const bot = (data: Pick<BotData, "status" | "equity"> & Partial<BotData>) => (
   </>
 )
 
+const news = (
+  <>
+    <NewsHeader />
+    <NewsView
+      data={{
+        events: sampleCalendar,
+        items: sampleNews,
+        sources: sampleSources,
+      }}
+    />
+  </>
+)
+
 const VIEWS: Record<SampleName, React.ReactNode> = {
   now: <NowView />,
   "now-closing": <NowView />,
   "now-closed": <NowView />,
   "now-practice": <NowView />,
   levels: <LevelsView />,
-  flow: <FlowView />,
+  flow: (
+    <FlowView
+      history={
+        <FlowHistoryView
+          reading={{ state: "ready", history: sampleFlowHistory }}
+        />
+      }
+    />
+  ),
+  "flow-unknown": (
+    <FlowView
+      history={<FlowHistoryView reading={{ state: "unreachable" }} />}
+    />
+  ),
   markets: <MarketsView />,
   backtest: backtest(sampleBacktest),
   "backtest-no-trades": backtest(quietBacktest),
@@ -115,18 +142,8 @@ const VIEWS: Record<SampleName, React.ReactNode> = {
     control: { plan: { kind: "playbook" }, armedUntil: 0 },
     playbook: samplePlaybook,
   }),
-  news: (
-    <>
-      <NewsHeader />
-      <NewsView
-        data={{
-          events: sampleCalendar,
-          items: sampleNews,
-          sources: sampleSources,
-        }}
-      />
-    </>
-  ),
+  news,
+  "news-quiet": news,
   journal: (
     <>
       <JournalHeader />
@@ -165,6 +182,9 @@ const DESKS: Partial<Record<SampleName, Desk>> = {
   "now-closing": closingDesk,
   "now-closed": closedDesk,
   "now-practice": { ...sampleDesk, feeds: [practiceFeed] },
+  "flow-unknown": unknownFlowDesk,
+  // Half a minute before the press conference, inside its quiet time.
+  "news-quiet": closingDesk,
 }
 
 const live = (name: SampleName): Live =>
@@ -174,7 +194,8 @@ const live = (name: SampleName): Live =>
         state: "ready",
         desk: DESKS[name] ?? sampleDesk,
         alerts: name === "now-closed" ? [] : sampleAlerts,
-        orders: sampleOrders,
+        // What was listed before Kalshi went quiet is not the whole list any more.
+        orders: name === "flow-unknown" ? [] : sampleOrders,
       }
 
 /** A whole page with sample data, for comparing it with the design. */

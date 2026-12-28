@@ -1,0 +1,77 @@
+/**
+ * Where the Journal, the Lab and the playbook card read from: the deployment's
+ * own stores, or a named stand-in for the browser tests.
+ *
+ * A stand-in is only ever read when the server was started with
+ * `KTRADER_SAMPLE_RECORDS=1`, never on Vercel, and then only for a request
+ * that asks for one by name in a cookie. Everything else reads the real stores.
+ */
+import {
+  type Db,
+  type DocumentStore,
+  getDb,
+  getDocuments,
+  getViewer,
+  type Viewer,
+} from "@ktrader/db"
+import { cookies } from "next/headers"
+
+export interface Sources {
+  /** The stand-in that is read, by name. Null for the deployment's own stores. */
+  sample: string | null
+  /** Epoch ms. A stand-in has a clock of its own. */
+  now: number
+  viewer: Viewer
+  store: DocumentStore
+  /** Null when no database is connected. Rejects when there is one that cannot be reached. */
+  openDb: () => Promise<Db | null>
+}
+
+/** The cookie a browser test names its stand-in with. */
+export const SAMPLE_COOKIE = "ktrader-sample"
+
+/** Whether this server may read stand-ins at all. */
+export const samplesAllowed = (
+  env: Readonly<Record<string, string | undefined>> = process.env
+): boolean => env.KTRADER_SAMPLE_RECORDS === "1" && !env.VERCEL
+
+/** The stores by name: null for the deployment's own. */
+export async function openSources(sample: string | null): Promise<Sources> {
+  if (sample === null)
+    return {
+      sample,
+      now: Date.now(),
+      viewer: await getViewer(),
+      store: getDocuments(),
+      openDb: getDb,
+    }
+  if (!samplesAllowed())
+    throw new Error("This server does not read stand-in records.")
+  // Loaded here and nowhere else, so that an ordinary server never runs any of it.
+  const { sampleSources } = await import("../../e2e/journal-lab-samples")
+  return sampleSources(sample)
+}
+
+/**
+ * The database behind a name, without the rest: null for the deployment's own.
+ * For what is kept between requests, which may not read who is asking.
+ */
+export async function openDatabase(sample: string | null): Promise<Db | null> {
+  return (await openSources(sample)).openDb()
+}
+
+/** The stores for the request at hand. Call `await connection()` first. */
+export async function requestSources(): Promise<Sources> {
+  if (!samplesAllowed()) return openSources(null)
+  return openSources((await cookies()).get(SAMPLE_COOKIE)?.value ?? null)
+}
+
+const QUARTER_HOUR = 15 * 60_000
+
+/**
+ * The start of the quarter of an hour that `now` is in. Postgres only gets new
+ * rows that often, so what was read from it is kept for the rest of the quarter.
+ * The sealed weeks end on such a boundary.
+ */
+export const quarterOf = (now: number): number =>
+  Math.floor(now / QUARTER_HOUR) * QUARTER_HOUR

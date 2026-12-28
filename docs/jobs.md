@@ -219,7 +219,9 @@ quarter of an hour, the data does not change faster.
 | `loadRecentJournal(store, now, minutes?)` | Journal, Flow   | Blob  | `{ entries, tierResults, whaleOrders, ts }` of the last minutes         |
 | `loadJournal(db, now, query?)`            | Journal         | Neon  | `JournalPage`: fits `JournalData`, plus `next` and `ts`                 |
 | `loadScores(db, now, query?)`             | Lab, Journal    | Neon  | `{ scores, score, bins, scored }`. `scores` fits `LabView`              |
-| `loadFlowHistory(db, now, query?)`        | Flow            | Neon  | `{ totals, days, whales }`                                              |
+| `loadFlowHistory(db, now, query?)`        | Flow            | Neon  | `{ from, totals, days, whales }`, without the sealed weeks              |
+| `loadWeights(store, now)`                 | Lab             | Blob  | `{ series, nights, held }[]`: the learner's trust, night by night       |
+| `loadPlaybook(store, viewer, pb, now)`    | Now             | Blob  | `PlaybookReading`: who is on duty, since when, how each rule did        |
 | `loadDatasets(store)`                     | Backtest        | Blob  | `{ manifest, through }[]`                                               |
 | `loadScan(store)`                         | Markets, Levels | Blob  | `ScanDocument`. Null before the first scan                              |
 | `loadArchive(store)`                      | Status          | Blob  | `ArchiveState`                                                          |
@@ -245,7 +247,26 @@ Notes for whoever wires a page:
   add `loadRecentJournal`.
 - **Flow.** `sumTiers` (new, in `packages/db/src/tier-totals.ts`) adds a size class
   up over any stretch of time, in Postgres, with the move after 60 seconds weighed
-  by dollars.
+  by dollars. `loadFlowHistory` covers 30 New York trading days, today included,
+  so its totals and its days are about the same markets.
+- **The sealed weeks.** `loadJournal`, `loadScores`, `loadRecentJournal`,
+  `loadFlowHistory`, `loadWeights` and `loadPlaybook` leave them out by `now`, on
+  the server: contracts that closed after the dates in `jobs/seal.ts` are in no
+  score, total, day, chart or list of orders, a prediction about one is listed
+  without its result (`held: true`), nights that learned from them are not handed
+  out, and the playbook's paper results are withheld (`held`) while its record
+  reaches into them. An order counts by the moment its market closed, not by when
+  it was placed: in `loadFlowHistory` and in the `whaleOrders` of
+  `loadRecentJournal` alike. `heldBack(now)` says what is held back and until
+  when, for the page to say it. A page that keeps an answer must keep it by the
+  `now` it was read for: Flow keeps one per quarter of an hour
+  (`apps/web/app/flow/kept.ts`).
+- **The sealed weeks in Neon.** The journal's rows of the sealed weeks are in
+  Postgres like any others. `listPredictions`, `sumTiers`, `listTierDays` and
+  `listWhaleOrders` take `leftOut`: by series, the moment after which its markets
+  are left out (`packages/db/src/left-out.ts`). `sealedSeries(now)` in
+  `jobs/seal.ts` is what to pass: the rows are then never read. The readers above
+  do it by themselves, going by the `now` they are given.
 - **Backtest.** The trials of a rule are personal: `listTrials`, `countTried` and
   `findLockedTrial` in `@ktrader/db`.
 - **Bot.** `readBotStatus`, `readBotControl` and `listEquity` in `@ktrader/db`. No

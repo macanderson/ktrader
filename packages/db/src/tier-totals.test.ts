@@ -118,6 +118,66 @@ describe("sumTiers", () => {
     expect(await sumTiers(db, { from: NOW + 2 * HOUR })).toEqual([])
   })
 
+  it("leaves out the contracts of a series that close after a moment", async () => {
+    const whales = async (leftOut: Record<string, number>) =>
+      (await sumTiers(db, { leftOut })).find(({ tier }) => tier === "whale")
+        ?.markets
+    // The series is the start of the ticker: all three are of TEST.
+    expect(await whales({ TEST: NOW - 1 })).toBeUndefined()
+    expect(await whales({ TEST: NOW })).toBe(1)
+    expect(await whales({ TEST: NOW + HOUR })).toBe(2)
+    expect(await whales({ TES: 0, "TEST-A": 0, OTHER: 0 })).toBe(3)
+    expect(await whales({})).toBe(3)
+    expect(
+      await sumTiers(db, { leftOut: { TEST: NOW }, kind: "above" })
+    ).toEqual([])
+  })
+
+  it("leaves out the markets of a series that closed after a moment, and no others", async () => {
+    await save({
+      tierResults: [
+        tierResult("mid", { ticker: "OTHER-A", closeTs: NOW + HOUR }),
+        // Another series whose name only begins the same way.
+        tierResult("mid", { ticker: "TESTS-A", closeTs: NOW + HOUR }),
+      ],
+    })
+    const markets = async (leftOut: Record<string, number>) =>
+      Object.fromEntries(
+        (await sumTiers(db, { leftOut })).map(({ tier, markets }) => [
+          tier,
+          markets,
+        ])
+      )
+    const all = { mega: 1, whale: 3, mid: 2, retail: 1 }
+    expect(await markets({})).toEqual(all)
+    expect(await markets({ NOBODY: 0 })).toEqual(all)
+    // TEST-A closed at this very moment, so it stays.
+    expect(await markets({ TEST: NOW })).toEqual({
+      whale: 1,
+      mid: 2,
+      retail: 1,
+    })
+    expect(await markets({ TEST: NOW - 1 })).toEqual({ mid: 2 })
+    expect(await markets({ TEST: NOW + HOUR, OTHER: NOW })).toEqual({
+      whale: 2,
+      mid: 1,
+      retail: 1,
+    })
+    // What is left takes part in the average, what is left out does not.
+    const [whale] = await sumTiers(db, {
+      leftOut: { TEST: NOW },
+      kind: "updown",
+    })
+    expect(whale).toMatchObject({ tier: "whale", markets: 1, after60s: 100 })
+  })
+
+  it("refuses a moment that is none, instead of leaving nothing out", async () => {
+    for (const after of [NaN, Infinity, -1])
+      await expect(sumTiers(db, { leftOut: { TEST: after } })).rejects.toThrow(
+        "not a moment"
+      )
+  })
+
   it("can keep to one kind of market", async () => {
     expect(await sumTiers(db, { kind: "above" })).toEqual([
       expect.objectContaining({ tier: "whale", markets: 1, no: 3_000_000 }),

@@ -63,12 +63,15 @@ function moments(span: number) {
 export function EquityChart({
   points,
   label = "Profit after fees",
+  table = true,
   className,
 }: {
   /** Oldest first. */
   points: readonly EquityPoint[]
   /** What the line is, for screen readers. The heading above says it to everyone else. */
   label?: string
+  /** Whether the numbers can be opened below. Not needed where a table stands next to the chart. */
+  table?: boolean
   className?: string
 }) {
   const id = React.useId()
@@ -161,14 +164,16 @@ export function EquityChart({
           className="fill-none stroke-foreground"
         />
       </Plot>
-      <ChartTable
-        caption={`${label} over time`}
-        head={["When", "Total"]}
-        rows={thin(points, 60, (point) => point.pnl).map((point) => [
-          `${fullDate(point.ts)}, ${timeOfDay(point.ts)}`,
-          signedDollars(point.pnl),
-        ])}
-      />
+      {table && (
+        <ChartTable
+          caption={`${label} over time`}
+          head={["When", "Total"]}
+          rows={thin(points, 60, (point) => point.pnl).map((point) => [
+            `${fullDate(point.ts)}, ${timeOfDay(point.ts)}`,
+            signedDollars(point.pnl),
+          ])}
+        />
+      )}
     </figure>
   )
 }

@@ -5,6 +5,7 @@
 import type {
   ContractView,
   Desk,
+  FlowState,
   FlowStats,
   HourView,
   MarketSpec,
@@ -64,20 +65,22 @@ export const bitcoinPrice = ({ index }: Desk): number | null =>
 export const windowSpecs = ({ current, next }: Desk): MarketSpec[] =>
   [current, next].flatMap((window) => (window ? [window.spec] : []))
 
-/** The money in the window that is trading now. */
+/** The window that is trading now, and the money in it. */
 export interface FlowWindow {
   ticker: string
   openTs: number
   closeTs: number
-  flow: { minute: FlowStats; five: FlowStats; all: FlowStats }
+  /** Null while the trades are not known. `flowState` says why. */
+  flow: { minute: FlowStats; five: FlowStats; all: FlowStats } | null
   /** Trades from before this moment are missing. Null when none are. */
   flowFrom: number | null
+  flowState: FlowState
 }
 
-/** Null while no window is trading or its trades are not known. */
+/** Null while no window is on the desk. */
 export function flowWindow({ current }: Desk): FlowWindow | null {
-  if (!current?.flow) return null
-  const { spec, flow, flowFrom } = current
+  if (!current) return null
+  const { spec, flow, flowFrom, flowState } = current
   const { ticker, openTs, closeTs } = spec
-  return { ticker, openTs, closeTs, flow, flowFrom }
+  return { ticker, openTs, closeTs, flow, flowFrom, flowState }
 }
