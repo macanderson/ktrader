@@ -109,21 +109,40 @@ the bot reads it every few seconds and writes `BotStatus`.
 | Ceilings    | Hard limits in the bot's environment. The lower of those and the page's limits applies              |
 | Arming      | Runs out by itself                                                                                  |
 | Every order | Checked against limits, quote age, time to close and existing positions before it is sent           |
-| Expiry      | Waiting orders live two minutes at most and are renewed, so they die soon after the bot does        |
-| Stop        | Trips Kalshi's order group, which cancels everything and refuses new orders, then clears `enabled`  |
-| Doubt       | An order whose fate is unknown freezes that market until the exchange's own list settles it         |
+| Expiry      | Every waiting order expires about 10 seconds ahead and is renewed every 5 while the bot is healthy  |
+| Stop        | Trips the run's order group: it cancels everything and refuses new orders. Then clears `enabled`    |
+| Doubt       | An order whose answer got lost freezes its market until its fate is proven                          |
 
 **If the bot itself is gone**, a stop from the page has nobody to carry it out, and
 Kalshi has no automatic cancel on disconnect. So nothing may depend on the bot
-being alive: waiting orders expire within two minutes, every order carries
+being alive: waiting orders expire within seconds, every order carries
 `cancel_order_on_pause`, the order group caps how much can fill in 15 seconds, and
 a position is never larger than its limits. When the bot's status is stale the page
-says so and shows when its last order expires.
+says so.
+
+**A lost answer** is the dangerous moment: the order may exist or not, and sending it
+again can create a second one. Kalshi does not promise to refuse a repeated client id.
+
+- An order is saved to disk, then sent once. A retry is a new decision with a new id.
+- Every order that opens a position can expire: 10 seconds for a waiting order, 3 for
+  one meant to trade at once. That rules out Kalshi's `immediate_or_cancel` for
+  entries, because it cannot carry an expiry.
+- Seeing the order in Kalshi's list or stream settles its fate. Not seeing it proves
+  nothing until two seconds after its expiry, and then only when two fresh lists agree.
+- Until then the full size counts as open and nothing else is sent for that market.
+
+**Closing after a stop** happens outside the order group, because a tripped group
+refuses every new order. Only orders that can only reduce a position are allowed then.
+
+**The one loss limit Kalshi itself enforces** is money: a numbered subaccount cannot
+lose more than what is in it. The setup guide recommends one for real money, with a
+trading key that is locked to it.
 
 **Where it runs.** One small always-on server in AWS Ohio, where Kalshi's own
-addresses are. Only one copy may trade: it holds a lock, cancels everything on
-start, and reads positions back before its first order. Vercel functions stop after
-minutes and cannot do this job.
+addresses are. Only one copy may trade: it holds a lock, deletes the last run's order
+group on start, which cancels the bot's own leftovers and nothing placed by hand, and
+reads positions back before its first order. Vercel functions stop after minutes and
+cannot do this job.
 
 ## Records and learning
 

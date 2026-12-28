@@ -16,20 +16,20 @@ export type BookSide = "bid" | "ask"
 export type RunMode = "paper" | "demo" | "live"
 
 export interface OrderRequest {
-  /** Our own id, unique per account. Sending the same id twice can never create two orders. */
+  /** Our own id, for finding the order again. It does not prevent a double order: every order is sent once. */
   clientId: string
   ticker: string
   book: BookSide
   /** YES price. */
   price: Price
   qty: Qty
-  /** `ioc` fills now or is dropped; `gtc` waits in the book. */
+  /** `ioc` fills now or is dropped, and cannot expire; `gtc` waits in the book. */
   tif: "ioc" | "gtc"
   /** Reject instead of trading at once, so a waiting order never pays the taker fee. Only with `gtc`. */
   postOnly: boolean
   /** Never open or flip a position. Only with `ioc`. */
   reduceOnly: boolean
-  /** The exchange cancels it at this time (epoch ms), even if we are offline. */
+  /** The exchange cancels it at this time (epoch ms, whole seconds), even if we are offline. Only with `gtc`. */
   expiresTs: number | null
   /** Plain words for the log: why this order exists. */
   reason: string
@@ -94,6 +94,7 @@ export interface RiskLimits {
   maxDailyLoss: Micros
   /** The run stops for good after losing this much in total. */
   maxTotalLoss: Micros
+  /** Renewing a waiting order does not count. */
   maxOrdersPerMinute: number
   maxOpenOrders: number
   /** No new orders when the price being acted on is older than this. */

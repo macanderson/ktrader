@@ -4,7 +4,7 @@
  * The bot is a separate always-on process. The web app never places orders: it
  * writes a `BotControl` document and reads `BotStatus`. A stop is carried out by
  * the bot. If the bot itself is gone nobody can carry it out, so waiting orders
- * never live longer than two minutes at the exchange.
+ * expire at the exchange within seconds unless the bot renews them.
  */
 import type {
   Fill,
