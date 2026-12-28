@@ -2041,10 +2041,7 @@ export class Trader {
     }
   }
 
-  private statusOf(
-    saved: BotSaved,
-    now: number
-  ): BotStatus & BotStatusDetails {
+  private statusOf(saved: BotSaved, now: number): BotStatus & BotStatusDetails {
     const { run, account, ledger, signals } = saved
     const state = this.stateOf(saved, now)
     const orders = openOrders(ledger)

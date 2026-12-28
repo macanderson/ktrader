@@ -558,8 +558,7 @@ function fittingProbe(rule: Rule, next: () => number): FittingProbe {
       past: {
         mid: (secondsAgo) => mid - (move.by * secondsAgo) / move.seconds,
         index: (secondsAgo) =>
-          PROBE_INDEX *
-          (1 - (rise.bps * secondsAgo) / (10_000 * rise.seconds)),
+          PROBE_INDEX * (1 - (rise.bps * secondsAgo) / (10_000 * rise.seconds)),
         bigNet: (seconds) =>
           Math.round((net.dollars * DOLLAR * seconds) / net.seconds),
       },

@@ -17,9 +17,7 @@ describe("real money", () => {
   it("is refused unless every go-live check has passed", () => {
     expect(() =>
       openLive([check(true, "Fine."), check(false, "The books differ.")])
-    ).toThrow(
-      "Real money needs every go-live check to pass. The books differ."
-    )
+    ).toThrow("Real money needs every go-live check to pass. The books differ.")
     expect(() => openLive([])).toThrow("None was made.")
   })
 
