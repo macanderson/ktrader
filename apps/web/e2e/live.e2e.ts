@@ -156,16 +156,27 @@ test("moving between pages keeps the made-up market", async ({
 
   for (const { name, path } of [...PAGES.slice(1), PAGES[0]]) {
     const links = seen(page.getByRole("navigation", { name: "Pages" }))
+    const more = links.getByRole("button", { name: "More" })
+    const menu = seen(page.getByRole("dialog", { name: "More" }))
     // A phone has room for four tabs. Markets is behind "More".
-    if (isMobile && name === "Markets")
-      await links.getByRole("button", { name: "More" }).click()
+    const behindMore = isMobile && name === "Markets"
+    if (behindMore) await more.click()
     await seen(page.getByRole("link", { name, exact: true }))
       .first()
       .click()
     await expect(page).toHaveURL(path)
+    if (behindMore) {
+      // Following a link closes the menu. Its mark is seen by opening the menu again.
+      await expect(menu).toHaveCount(0)
+      await more.click()
+    }
     await expect(
       seen(page.getByRole("link", { name, exact: true })).first()
     ).toHaveAttribute("aria-current", "page")
+    if (behindMore) {
+      await page.keyboard.press("Escape")
+      await expect(menu).toHaveCount(0)
+    }
     await expectLive(page)
     const price = await bitcoin(page).innerText()
     await expect(bitcoin(page)).not.toHaveText(price)
