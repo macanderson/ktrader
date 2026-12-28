@@ -12,8 +12,10 @@ const MINUTE = 60_000
 const QUARTER = 15 * MINUTE
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
-/** The day the sealed weeks are opened. */
-const DUE = Date.UTC(2027, 0, 17)
+/** The day the owner opened the sealed weeks. */
+const OPENED = Date.UTC(2026, 11, 28)
+/** When every row was in: after the last market closed. */
+const RECORDED = Date.UTC(2027, 0, 17)
 /** Where the sealed weeks begin. Only 15-minute windows are sealed. */
 const WINDOWS = Date.UTC(2026, 11, 6)
 /** The hourly contracts were once sealed from here. */
@@ -48,7 +50,7 @@ beforeAll(async () => {
   await ensureSchema(db)
   // The way every row gets there in production.
   const store = memoryStore()
-  const recorded = await recordMinute(store, DUE, {
+  const recorded = await recordMinute(store, RECORDED, {
     tierResults: Object.entries(MARKETS).flatMap(([ticker, closeTs]) => [
       tierResult("mega", { ticker, closeTs, orders: 1, yes: 7_000_000_000 }),
       tierResult("retail", { ticker, closeTs, orders: 40 }),
@@ -65,7 +67,7 @@ beforeAll(async () => {
     ),
   })
   expect(recorded).toEqual({ rejected: [] })
-  const copied = await flushJournal(store, DUE, () => Promise.resolve(db))
+  const copied = await flushJournal(store, RECORDED, () => Promise.resolve(db))
   expect(copied.status).toBe("done")
 })
 afterAll(() => test.close())
@@ -83,17 +85,15 @@ async function shown(now: number) {
 }
 
 describe("the history of the Flow page and the sealed weeks", () => {
-  it("shows every hourly contract and no sealed window while the clock is before 17 January 2027", async () => {
-    // From the day the database was connected until the last moment before the test is due.
+  it("shows every hourly contract and no sealed window while the clock is before the day they were opened", async () => {
     for (const now of [
-      Date.UTC(2026, 11, 28, 18),
-      Date.UTC(2026, 11, 31, 12),
-      DUE - 1,
+      Date.UTC(2026, 11, 20, 18),
+      Date.UTC(2026, 11, 26, 12),
+      OPENED - 1,
     ]) {
       const { totals, days, whales } = await readFlowHistory(db, now)
       const tickers = whales.map(({ ticker }) => ticker)
       for (const ticker of tickers) expect(OPEN).toContain(ticker)
-      // 30 trading days back from here, the 5th of December is too long ago for a total.
       const counted = OPEN.filter(
         (ticker) => (MARKETS[ticker] ?? 0) > now - 30 * DAY
       )
@@ -102,8 +102,8 @@ describe("the history of the Flow page and the sealed weeks", () => {
       )
       expect(days.every(({ markets }) => markets <= counted.length)).toBe(true)
     }
-    // On the 28th of December every market that is not sealed is within 30 days.
-    expect(await shown(Date.UTC(2026, 11, 28, 18))).toEqual({
+    // Every market that is not sealed is within 30 days.
+    expect(await shown(OPENED - 1)).toEqual({
       totals: [
         ["mega", 5],
         ["retail", 5],
@@ -114,40 +114,41 @@ describe("the history of the Flow page and the sealed weeks", () => {
   })
 
   it("leaves out an order that was placed before the sealed weeks in a market that closed in them", async () => {
-    const { whales } = await readFlowHistory(db, DUE - 1)
+    const { whales } = await readFlowHistory(db, OPENED - 1)
     const early = "KXBTC15M-26DEC051915-15"
     expect((MARKETS[early] ?? 0) - 2 * HOUR).toBeLessThan(WINDOWS)
     expect(whales.map(({ ticker }) => ticker)).not.toContain(early)
   })
 
-  it("shows them from 17 January 2027 on", async () => {
-    expect((await shown(DUE)).whales).toEqual(ALL)
-    // 30 trading days back from the 17th of January is the 18th of December.
-    expect(await shown(DUE)).toMatchObject({
+  it("shows them from the day they were opened", async () => {
+    expect(await shown(OPENED)).toEqual({
       totals: [
-        ["mega", 2],
-        ["retail", 2],
+        ["mega", 7],
+        ["retail", 7],
       ],
-      days: 2,
+      days: 7,
+      whales: ALL,
     })
-    const { days } = await readFlowHistory(db, DUE)
+    const { days } = await readFlowHistory(db, OPENED)
     expect([...new Set(days.map(({ day }) => day))]).toEqual([
       "2026-12-30",
       "2026-12-28",
+      "2026-12-16",
+      "2026-12-05",
     ])
   })
 
   it("says which weeks are left out, and until when, for as long as they are", async () => {
-    expect((await readFlowHistory(db, DUE - 1)).sealed).toEqual({
-      until: DUE,
+    expect((await readFlowHistory(db, OPENED - 1)).sealed).toEqual({
+      until: OPENED,
       windowsFrom: WINDOWS,
     })
-    expect((await readFlowHistory(db, DUE)).sealed).toBeNull()
+    expect((await readFlowHistory(db, OPENED)).sealed).toBeNull()
   })
 
   it("crosses to the browser as plain data", async () => {
-    const history = await readFlowHistory(db, DUE)
-    expect(history.ts).toBe(DUE)
+    const history = await readFlowHistory(db, OPENED)
+    expect(history.ts).toBe(OPENED)
     expect(JSON.parse(JSON.stringify(history))).toEqual(history)
   })
 })
@@ -163,9 +164,9 @@ describe("one reading for every quarter of an hour", () => {
 
   it("never opens the sealed weeks early, and opens them on time", () => {
     // The reading goes by the start of the quarter, which is never later than the clock.
-    expect(quarterOf(DUE - 1)).toBeLessThan(DUE)
-    expect(quarterOf(DUE)).toBe(DUE)
-    expect(quarterOf(DUE + QUARTER - 1)).toBe(DUE)
+    expect(quarterOf(OPENED - 1)).toBeLessThan(OPENED)
+    expect(quarterOf(OPENED)).toBe(OPENED)
+    expect(quarterOf(OPENED + QUARTER - 1)).toBe(OPENED)
   })
 })
 
@@ -187,7 +188,7 @@ describe("a database that is missing or does not answer", () => {
   })
 
   it("hands on what was read", async () => {
-    const history = await readFlowHistory(db, DUE)
+    const history = await readFlowHistory(db, OPENED)
     expect(await flowHistoryReading(() => Promise.resolve(history))).toEqual({
       state: "ready",
       history,
@@ -200,7 +201,7 @@ describe("a database that is missing or does not answer", () => {
     )
     try {
       expect(
-        await flowHistoryReading(() => readFlowHistory(broken.db, DUE))
+        await flowHistoryReading(() => readFlowHistory(broken.db, OPENED))
       ).toEqual({ state: "unreachable" })
     } finally {
       await broken.close()

@@ -410,7 +410,7 @@ describe("runArchive", () => {
     expect(await left()).toEqual(names.slice(2))
   })
 
-  it("saves the sealed weeks and lets nobody read them before their test", async () => {
+  it("saves the sealed weeks and lets nobody read them before they are opened", async () => {
     const store = blobLike()
     const late = utc(12, 20, 12)
     const { rest } = fakeArchive(late - 3 * DAY - 12 * HOUR)
@@ -427,12 +427,12 @@ describe("runArchive", () => {
     expect(
       await readArchiveDay(store, "KXBTC15M", "2026-12-19", late)
     ).toBeNull()
-    // On 17 January 2027 the test is due, and the days open.
+    // The owner opened them on 28 December 2026.
     const opened = await readArchiveDay(
       store,
       "KXBTC15M",
       "2026-12-19",
-      Date.UTC(2027, 0, 17)
+      Date.UTC(2026, 11, 28)
     )
     expect(opened?.markets).toHaveLength(96)
   })

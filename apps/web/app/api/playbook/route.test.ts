@@ -31,11 +31,13 @@ vi.mock("@ktrader/db", async (original) => ({
 }))
 
 const MINUTE = 60_000
-/** The sealed weeks end at this moment. */
-const OPENING = Date.UTC(2027, 0, 17)
+/** The owner opened the sealed weeks on this day. */
+const OPENING = Date.UTC(2026, 11, 28)
+/** The clock of the records called `opened`. */
+const LATER = Date.UTC(2027, 0, 17)
 const owner: Viewer = { userId: "owner", role: "owner" }
 
-/** Made-up records, written by the real writers: in the sealed weeks, and just after them. */
+/** Made-up records, written by the real writers: in the sealed weeks, and after they were opened. */
 let stored: Sources
 let opened: Sources
 beforeAll(async () => {
@@ -65,7 +67,7 @@ describe("GET /api/playbook", () => {
 
   it("reads the record of the person who asks from this deployment's storage", async () => {
     getDocuments.mockReturnValue(opened.store)
-    vi.useFakeTimers({ now: OPENING + 7 * MINUTE, toFake: ["Date"] })
+    vi.useFakeTimers({ now: LATER + 7 * MINUTE, toFake: ["Date"] })
     try {
       const mine = (await (await GET()).json()) as PlaybookAnswer
       expect(mine.state).toBe("ready")
@@ -115,7 +117,7 @@ describe("what the playbook card is told", () => {
     expect(JSON.stringify(answer)).not.toContain("standings")
   })
 
-  it("shows how each rule did on paper once the sealed weeks are over", async () => {
+  it("shows how each rule did on paper once the sealed weeks are open", async () => {
     const answer = await readPlaybookAnswer(opened)
     if (answer.state !== "ready") throw new Error(answer.state)
     expect(answer.held).toBeNull()

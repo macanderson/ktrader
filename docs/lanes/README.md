@@ -34,7 +34,8 @@ store (`ktrader-state`) and `CRON_SECRET`, all for production only, so a preview
 Sealed weeks, decided on 28 December 2026: the jobs run in production and the nightly learner may learn from every day,
 because learning each night is part of the frozen rule. No page, reader or answer shows a score, rollup or chart from a
 Bitcoin 15-minute window from 6 December 2026 before 17 January 2027. Hourly contracts were sealed from 17 December 2026
-as well, until the owner opened them later on 28 December 2026.
+as well, until the owner opened them later on 28 December 2026. Later still that day the owner opened the 15-minute
+windows too, so nothing is held back any more.
 
 ## Rules for every lane
 

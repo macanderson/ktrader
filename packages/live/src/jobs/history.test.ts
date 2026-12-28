@@ -181,10 +181,10 @@ describe("runHistory", () => {
     expect(again.did.relocked).toEqual([])
   })
 
-  it("keeps the sealed weeks out until their test has been run", async () => {
+  it("keeps the sealed weeks out until they are opened", async () => {
     const store = blobLike()
     const { load, asked } = past()
-    const report = await run(store, load, clockAt(utc(12, 28, 12)))
+    const report = await run(store, load, clockAt(utc(12, 26, 12)))
     expect(report.did).toMatchObject({ state: "up_to_date", problem: null })
     expect((await loadDataset(store, "btc-15m"))?.info.to).toBe(utc(12, 6))
     const newest = (wanted: string): number =>
@@ -193,27 +193,27 @@ describe("runHistory", () => {
       )
     expect(newest("KXBTC15M")).toBe(utc(12, 6))
     // The hourly contracts are not sealed: theirs go up to the last full day.
-    expect((await loadDataset(store, "btc-hourly"))?.info.to).toBe(utc(12, 28))
-    expect(newest("KXBTCD")).toBe(utc(12, 28))
+    expect((await loadDataset(store, "btc-hourly"))?.info.to).toBe(utc(12, 26))
+    expect(newest("KXBTCD")).toBe(utc(12, 26))
 
-    // The day before the test: still not one window.
+    // The day before they are opened: still not one window.
     asked.length = 0
-    await run(store, load, clockAt(utc(1, 16, 23, 2027)))
+    await run(store, load, clockAt(utc(12, 27, 23)))
     expect(asked.length).toBeGreaterThan(0)
     expect(asked.every(({ series }) => series === "KXBTCD")).toBe(true)
     expect((await loadDataset(store, "btc-15m"))?.info.to).toBe(utc(12, 6))
 
-    // From 17 January on they are days like any other.
-    await run(store, load, clockAt(utc(1, 17, 3, 2027)))
+    // From 28 December on they are days like any other.
+    await run(store, load, clockAt(utc(12, 28, 3)))
     expect(Math.min(...asked.map(({ from }) => from))).toBe(utc(12, 6) + MINUTE)
     for (const id of ["btc-15m", "btc-hourly"])
-      expect((await loadDataset(store, id))?.info.to).toBe(utc(1, 17, 0, 2027))
-    // The newest four weeks are locked as always. What is older is open from that day on.
+      expect((await loadDataset(store, id))?.info.to).toBe(utc(12, 28))
+    // The newest four weeks are locked as always, and these days are all among them.
     const { info, shards } = (await loadDataset(store, "btc-15m"))!
-    expect(info.lockedFrom).toBe(utc(12, 14))
+    expect(info.lockedFrom).toBe(utc(11, 30))
     const sealed = shards.filter(({ to }) => to > utc(12, 6))
-    expect(sealed).toHaveLength(42)
-    expect(sealed.filter((shard) => isLocked(info, shard))).toHaveLength(34)
+    expect(sealed).toHaveLength(22)
+    expect(sealed.filter((shard) => isLocked(info, shard))).toHaveLength(22)
   })
 
   it("starts another day only when there is time to finish it", async () => {
