@@ -10,6 +10,7 @@ import type { SignalEntry } from "../bot"
 import { averageByDay, errorsFor95 } from "../learning/margins"
 import { newYorkDay } from "../time"
 import { PRICE_ONE } from "../units"
+import type { Qty } from "../units"
 
 /** Counts, and averages in price units (1/10,000 dollar) for each contract that filled. */
 export interface LiveEvidence {
@@ -38,14 +39,17 @@ export interface LiveEvidence {
   meanGain3m: number | null
   /**
    * How far off `meanGain3m` can be, on each side, to be 95% sure. Null while its
-   * signals are from fewer than two days.
+   * signals are from fewer than two days, and while all days gained exactly the same,
+   * which does not show how much days differ.
    */
   gain3mMargin: number | null
 }
 
 /**
  * Reads the evidence from lines of the signal log. The caller chooses the lines, such
- * as those of one run. They have to be entries that the log's own reader has checked.
+ * as those of one run. They have to be entries that the log's own reader has checked,
+ * and all of one chain. `signalCosts` finds the signal of a fill by its number, and
+ * every chain counts from 1, so lines of two chains would be mixed up.
  *
  * The averages count every contract once, as `docs/bot.md` reads gate 4: a signal that
  * filled ten contracts weighs ten times one that filled a single contract.
@@ -82,7 +86,7 @@ const isTooOld = (refused: string | null): boolean =>
 interface Weighed {
   /** When the rule decided. */
   ts: number
-  qty: number
+  qty: Qty
   value: number
 }
 
@@ -96,21 +100,56 @@ const meanOf = (rows: readonly Weighed[]): number | null =>
       totalQty(rows)
 
 /**
- * The margin as the backtests and the scoreboard state it: 95%, by Student's t. One New
- * York day counts as one observation, because the same move of Bitcoin decides many
- * signals of a day. A signal belongs to the day on which the rule decided, as a trade in
- * a backtest does. Nobody can be off by more than a whole contract.
+ * The 95% margin of the mean, with one New York day as one observation, because the
+ * same move of Bitcoin decides many signals of a day. A signal belongs to the day on
+ * which the rule decided.
+ *
+ * This is not the margin of the backtests. That one also counts losses that are still
+ * ahead, and it takes days to be about equally busy. Here one day can hold most of the
+ * contracts. The mean is then hardly more than that day's, and the day itself can never
+ * look far from a mean that it makes up. Three things keep the margin honest:
+ *
+ * - How much days differ is measured twice, and the wider answer counts: by each day's
+ *   distance from the mean with its contracts, and by the averages of the days with
+ *   each day counted once.
+ * - Student's t goes by the days that effectively stand behind the mean, rounded down.
+ *   Ten busy days and ten with a single contract count as about ten.
+ * - It is never taken for fewer than two, where t has its largest value. So two days
+ *   are enough for a margin, however uneven they are. It is a wide one then.
+ *
+ * On days of equal weight all of this is the usual margin over days. On uneven days it
+ * errs on the wide side. Nobody can be off by more than a whole contract.
  */
 function marginOf(rows: readonly Weighed[]): number | null {
   const mean = meanOf(rows)
-  if (mean === null) return null
-  const usualQty = totalQty(rows) / rows.length
-  // `averageByDay` counts every row once, so each distance from the mean is scaled by its contracts.
-  const { days, error } = averageByDay(
-    rows.map(({ ts, qty, value }) => ({
-      day: newYorkDay(ts),
-      value: ((value - mean) * qty) / usualQty,
-    }))
+  const byDay = new Map<string, { qty: Qty; sum: number }>()
+  for (const { ts, qty, value } of rows) {
+    const day = newYorkDay(ts)
+    const own = byDay.get(day) ?? { qty: 0, sum: 0 }
+    byDay.set(day, { qty: own.qty + qty, sum: own.sum + qty * value })
+  }
+  if (mean === null || byDay.size < 2) return null
+  const days = Array.from(byDay, ([day, { qty, sum }]) => ({
+    day,
+    qty,
+    value: sum / qty,
+  }))
+  const total = totalQty(rows)
+  const squares = days.reduce((sum, { qty }) => sum + qty ** 2, 0)
+  const effective = Math.max(2, total ** 2 / squares)
+
+  const surplus = days.reduce(
+    (sum, { qty, value }) => sum + (qty * (value - mean)) ** 2,
+    0
   )
-  return days < 2 ? null : Math.min(PRICE_ONE, errorsFor95(days) * error)
+  const byContracts = Math.sqrt((surplus * effective) / (effective - 1)) / total
+  // The error if all days had the same weight, stretched to the weights they have.
+  const byDays =
+    (averageByDay(days).error * Math.sqrt(days.length * squares)) / total
+  const error = Math.max(byContracts, byDays)
+  // Nothing but rounding.
+  if (error < 1e-6) return null
+  // Days of equal weight can come out a hair below their number.
+  const counted = Math.floor(effective + 1e-9)
+  return Math.min(PRICE_ONE, errorsFor95(counted) * error)
 }

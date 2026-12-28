@@ -6,16 +6,18 @@ import type { LiveBooks, RiskAcceptance } from "./budget"
 import {
   acceptance,
   books,
+  NO_CHECKSUM,
   NO_MOMENT,
-  NO_NAME,
+  NO_ID,
   NO_NUMBER,
   NO_RECORD,
-  NOW,
   setAt,
+  shifty,
   show,
   unreadable,
 } from "./testing"
 import type { Path } from "./testing"
+import { EARLIEST_TS } from "./values"
 
 const BUDGET = 50 * DOLLAR
 
@@ -58,7 +60,7 @@ describe("what is left of the loss budget", () => {
 
   it.each<[Path, readonly unknown[]]>([
     [["acceptance"], NO_RECORD],
-    [["acceptance", "id"], NO_NAME],
+    [["acceptance", "id"], NO_ID],
     [["acceptance", "acceptedTs"], NO_MOMENT],
     [
       ["acceptance", "budget"],
@@ -68,9 +70,9 @@ describe("what is left of the loss budget", () => {
       ["acceptance", "maxOrderContracts"],
       [...NO_NUMBER, 0, -1],
     ],
-    [["acceptance", "ruleChecksum"], NO_NAME],
+    [["acceptance", "ruleChecksum"], NO_CHECKSUM],
     [["books"], NO_RECORD],
-    [["books", "acceptanceId"], NO_NAME],
+    [["books", "acceptanceId"], NO_ID],
     [
       ["books", "booked"],
       [...NO_NUMBER, `${BUDGET}`],
@@ -95,7 +97,25 @@ describe("what is left of the loss budget", () => {
   })
 
   it("does not depend on when the budget was accepted", () => {
-    const old = acceptance({ acceptedTs: NOW - 400 * 24 * 3_600_000 })
+    const old = acceptance({ acceptedTs: EARLIEST_TS })
     expect(budgetLeft(old, books())).toBe(BUDGET)
+  })
+
+  it("reads every field once and goes by what it read", () => {
+    // Looked at twice, the first answer would pass and the second would be used.
+    for (const second of [NaN, 1_000 * DOLLAR, undefined]) {
+      const given = shifty(acceptance(), "budget", [BUDGET, second])
+      expect(budgetLeft(given as RiskAcceptance, books())).toBe(BUDGET)
+    }
+    const run = shifty(books(), "booked", [-20 * DOLLAR, NaN])
+    expect(budgetLeft(acceptance(), run as LiveBooks)).toBe(30 * DOLLAR)
+  })
+
+  it("takes no field that an object only inherits", () => {
+    const heir = Object.create(acceptance()) as RiskAcceptance
+    expect(heir.budget).toBe(BUDGET)
+    expect(budgetLeft(heir, books())).toBe(0)
+    const run = Object.create(books()) as LiveBooks
+    expect(budgetLeft(acceptance(), run)).toBe(0)
   })
 })
