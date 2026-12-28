@@ -41,6 +41,29 @@ const LASTS = 2_000
 const isCloseCall = (reason: NoTradeReason | null): boolean =>
   reason !== null && CLOSE_CALLS.includes(reason)
 
+/**
+ * How long the desk stands behind a price after Kalshi last confirmed it. The
+ * engine makes no call on an older one: this is `THRESHOLDS.maxQuoteAgeMs` in
+ * core's `decide.ts`, and a test in the web app keeps the two the same.
+ */
+export const PRICE_STANDS_MS = 2_000
+
+/**
+ * Whether the desk still stands behind this price. The reason for waiting
+ * cannot tell: "too close to the end" or "just opened" comes before the engine
+ * even looks at the age, so it says nothing about how old the price is.
+ */
+export function standsBehind(
+  quote: Pick<Quote, "ts"> | null,
+  score: Pick<Score, "ts" | "verdict">
+): boolean {
+  const { verdict } = score
+  if (!quote) return false
+  if (verdict.kind === "wait" && verdict.reason === "stale_data") return false
+  // Written so that a broken time counts as old.
+  return Math.abs(score.ts - quote.ts) <= PRICE_STANDS_MS
+}
+
 function windowName(market: MarketName): string {
   return market.kind === "updown"
     ? `${timeRange(market.openTs, market.closeTs)} ET`
@@ -80,7 +103,9 @@ function Figure({
 
 export interface CallCardProps {
   market: MarketName
-  quote: Pick<Quote, "bid" | "ask">
+  /** Kalshi's prices and when they were last known to be right. Null while the desk has none. */
+  quote: Pick<Quote, "bid" | "ask" | "ts"> | null
+  /** Made from that quote, at the moment the desk was put together. */
   score: Score
   /** The current time. Null while it is still unknown. */
   now: number | null
@@ -115,7 +140,8 @@ export function CallCard({
   const text = closed
     ? ENDED
     : shownReason && reasonWords({ about: "wait", reason: shownReason })
-  const stale = reason === "stale_data"
+  // A button never shows a price the desk has stopped standing behind.
+  const stale = quote !== null && !standsBehind(quote, score)
   const quantity = qtyFromContracts(trade?.contracts ?? 0)
   const side = betterSide(score) ?? "yes"
   const tone: Tone = trade ? (trade.side === "yes" ? "up" : "down") : "wait"
@@ -244,7 +270,13 @@ export function CallCard({
               key={option}
               side={option}
               price={stale ? null : priceOf(option, quote)}
-              note={stale ? "Price out of date" : undefined}
+              note={
+                stale
+                  ? "Price out of date"
+                  : quote === null
+                    ? "No price right now"
+                    : undefined
+              }
               href={href}
               emphasis={trade?.side === option ? "solid" : "quiet"}
             />
