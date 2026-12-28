@@ -50,6 +50,8 @@ describe("readSettings", () => {
     const damaged = [
       { bankroll: -1 },
       { bankroll: 0.5 },
+      { bankroll: 0 },
+      { bankroll: 1_000_001 },
       { bankroll: "1000" },
       { bankroll: null },
       { risk: "bold" },
@@ -78,12 +80,12 @@ describe("createSettingsStore", () => {
     expect(store.get()).toEqual({ ...DEFAULT_SETTINGS, sound: true })
     expect(store.get()).toBe(store.get())
     leave()
-    store.change({ bankroll: 5 })
+    store.change({ bankroll: 5_000_000 })
     expect(told).toBe(1)
     expect(createSettingsStore(storage).get()).toEqual({
       ...DEFAULT_SETTINGS,
       sound: true,
-      bankroll: 5,
+      bankroll: 5_000_000,
     })
   })
 

@@ -1,0 +1,116 @@
+import { DOLLAR } from "@ktrader/core/units"
+import type { Viewer } from "@ktrader/db"
+import { readSettings, saveSetting } from "@ktrader/db"
+import { ensureSchema } from "@ktrader/db/client"
+import { openTestDatabase } from "@ktrader/db/testing/database"
+import type { TestDatabase } from "@ktrader/db/testing/database"
+import { afterAll, beforeAll, beforeEach, expect, it } from "vitest"
+
+import { readAccount, saveAccount } from "./service"
+import type { SettingsTools } from "./service"
+
+const NOW = Date.UTC(2026, 11, 28, 15)
+const owner: Viewer = { userId: "owner", role: "owner" }
+const member: Viewer = { userId: "member", role: "member" }
+
+let test: TestDatabase
+beforeAll(async () => {
+  test = await openTestDatabase()
+  await ensureSchema(test.db)
+})
+afterAll(() => test.close())
+beforeEach(() => test.postgres.exec("delete from ktrader.users"))
+
+const tools = (over: Partial<SettingsTools> = {}): SettingsTools => ({
+  viewer: owner,
+  openDb: () => Promise.resolve(test.db),
+  now: () => NOW,
+  ...over,
+})
+const save = (values: unknown, over?: Partial<SettingsTools>) =>
+  saveAccount(tools(over), { values })
+
+it("holds nothing at first, and afterwards what was saved", async () => {
+  expect(await readAccount(tools())).toEqual({
+    ok: true,
+    value: { storage: "account", values: {}, locked: [] },
+  })
+  const values = { bankroll: 2_500 * DOLLAR, risk: "careful" }
+  const answer = { ok: true, value: { storage: "account", values, locked: [] } }
+  expect(await save(values)).toEqual(answer)
+  expect(await readAccount(tools())).toEqual(answer)
+})
+
+it("changes only what it is asked to", async () => {
+  await save({ bankroll: 2_500 * DOLLAR, risk: "careful" })
+  await save({ bankroll: 100 * DOLLAR })
+  expect(await readSettings(test.db, owner)).toEqual({
+    bankroll: 100 * DOLLAR,
+    risk: "careful",
+  })
+})
+
+it.each([
+  ["nothing", {}],
+  ["no object", "bankroll"],
+  ["an unknown name", { theme: "dark" }],
+  ["a field that holds no value", { "most-at-risk": 1 }],
+  ["what stays in the browser", { sound: true }],
+  ["too little money", { bankroll: 0 }],
+  ["part of a cent", { bankroll: DOLLAR + 1 }],
+  ["money as text", { bankroll: "1000" }],
+  ["an unknown choice", { risk: "bold" }],
+  ["one good and one bad", { risk: "careful", bankroll: -1 }],
+])("refuses %s and writes nothing", async (_, values) => {
+  expect(await save(values)).toMatchObject({
+    ok: false,
+    status: 400,
+    refusal: { reason: "bad_request" },
+  })
+  expect(await readSettings(test.db, owner)).toEqual({})
+})
+
+it("refuses what the plan does not include, before the database is opened", async () => {
+  const openDb = () => Promise.reject(new Error("not to be opened"))
+  expect(
+    await save({ bankroll: 2_500 * DOLLAR }, { viewer: member, openDb })
+  ).toEqual({
+    ok: false,
+    status: 403,
+    refusal: {
+      reason: "not_allowed",
+      error: "Your plan does not include Bankroll.",
+    },
+  })
+})
+
+it("names what is locked and leaves its saved value out", async () => {
+  await saveSetting(test.db, member, "bankroll", 2_500 * DOLLAR, NOW)
+  const read = await readAccount(tools({ viewer: member }))
+  if (!read.ok) throw new Error(read.refusal.error)
+  expect(read.value.values).toEqual({})
+  expect(read.value.locked).toContain("bankroll")
+})
+
+it("leaves out what is saved but no longer valid, or belongs to something else", async () => {
+  await saveSetting(test.db, owner, "bankroll", "a lot", NOW)
+  await saveSetting(test.db, owner, "sound", true, NOW)
+  await saveSetting(test.db, owner, "something", 1, NOW)
+  expect(await readAccount(tools())).toEqual({
+    ok: true,
+    value: { storage: "account", values: {}, locked: [] },
+  })
+})
+
+it("says when there is no database, and takes no change", async () => {
+  const openDb = () => Promise.resolve(null)
+  expect(await readAccount(tools({ openDb }))).toEqual({
+    ok: true,
+    value: { storage: "none", values: {}, locked: [] },
+  })
+  expect(await save({ risk: "careful" }, { openDb })).toMatchObject({
+    ok: false,
+    status: 503,
+    refusal: { reason: "no_database" },
+  })
+})

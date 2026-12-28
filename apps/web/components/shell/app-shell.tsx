@@ -1,36 +1,24 @@
-"use client"
-
-import { usePathname } from "next/navigation"
-
+import { AccountSync } from "@/components/settings/account-sync"
 import { NavRail } from "@/components/shell/nav-rail"
 import { StatusBar } from "@/components/shell/status-bar"
 import { TabBar } from "@/components/shell/tab-bar"
-import { SIGN_IN_PATH } from "@/lib/owner/gate"
 
 /**
  * Rail and status bar on a desktop, status bar and tabs on a phone, the page
- * in between. The sign-in page stands alone: nobody has signed in yet, so
- * there is nowhere to go and no price to show, and no live data is asked for.
+ * in between. The settings have a shell of their own: see
+ * `components/settings/shell.tsx`.
  */
 export function AppShell({
   account,
   children,
 }: {
-  /** What the owner can do about their session. It sits at the end of the status bar. */
+  /** The menu of whoever is using the app. It sits at the end of the status bar. */
   account?: React.ReactNode
   children: React.ReactNode
 }) {
-  if (usePathname() === SIGN_IN_PATH)
-    return (
-      <main
-        id="content"
-        className="grid min-h-dvh place-items-center px-4 pt-[max(2.5rem,env(safe-area-inset-top))] pb-[max(2.5rem,env(safe-area-inset-bottom))]"
-      >
-        <div className="w-full max-w-md">{children}</div>
-      </main>
-    )
   return (
     <>
+      <AccountSync />
       <a
         href="#content"
         className="sr-only z-50 rounded-lg bg-primary font-medium text-primary-foreground focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:px-4 focus:py-3"

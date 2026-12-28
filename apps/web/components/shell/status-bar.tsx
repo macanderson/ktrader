@@ -33,7 +33,7 @@ import { type Problem, useDesk, useLiveState, useProblem } from "@/lib/live"
 export function StatusBar({ account }: { account?: React.ReactNode }) {
   return (
     <header className="sticky top-0 z-30 border-b bg-background pt-[env(safe-area-inset-top)]">
-      <div className="flex h-12 items-center gap-x-4 pr-[max(1rem,env(safe-area-inset-right))] pl-4 text-xs sm:gap-x-6 md:h-11 md:px-6">
+      <div className="flex h-12 items-center gap-x-2.5 pr-[max(1rem,env(safe-area-inset-right))] pl-4 text-xs sm:gap-x-6 md:h-11 md:px-6">
         <Link
           href="/"
           aria-label="ktrader, back to Now"

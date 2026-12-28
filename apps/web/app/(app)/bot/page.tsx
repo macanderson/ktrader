@@ -4,13 +4,12 @@ import type { Metadata } from "next"
 import { connection } from "next/server"
 import { Suspense } from "react"
 
+import { readBot } from "@/app/api/bot/service"
+import { botTools } from "@/app/api/bot/tools"
+import { Desk } from "@/app/bot/desk"
+import { SampleNote } from "@/app/journal/sample-note"
 import { SetupStatus } from "@/components/setup"
 import { BotHeader, BotSkeleton, BotView } from "@/components/views/bot"
-
-import { readBot } from "../api/bot/service"
-import { botTools } from "../api/bot/tools"
-import { SampleNote } from "../journal/sample-note"
-import { Desk } from "./desk"
 
 export const metadata: Metadata = { title: "Bot" }
 

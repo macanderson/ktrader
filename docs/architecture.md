@@ -267,7 +267,8 @@ parts are in `apps/web/lib/owner/session.ts` and take the time as an argument.
 2. `apps/web/app/owner.ts` is asked again close to the data. Every route
    handler that serves the owner starts with `requireOwner()`, and every reader
    behind a page (`botTools`, `backtestTools`, the Journal's sources, the News
-   page, the kept Flow history, the settings notice) starts with
+   page, the kept Flow history, the setup notice, the account menu, the
+   settings pages) starts with
    `requireOwnerPage()`. A mistake in the proxy's list therefore does not open
    the data. `apps/web/app/api/owner-check.test.ts` reads every `route.ts` and
    every file that reaches storage, and fails when one does not ask.
@@ -287,8 +288,9 @@ only taken with the owner's session, or where there is no lock.
 
 **In the browser.** When a request or the live stream is refused because the
 session has ended, the page goes to the sign-in page, which leads back
-afterwards (`apps/web/lib/owner/leave.ts`). The status bar has a "Sign out"
-button when there is a lock.
+afterwards (`apps/web/lib/owner/leave.ts`). When there is a lock, the account
+menu has "Sign out". Without JavaScript the menu cannot open, so a plain "Sign
+out" button stands in its place.
 
 `getViewer()` in `packages/db` is unchanged: it says who the owner is, for the
 jobs and the bot. The lock says whether the request at hand comes from them.
@@ -299,7 +301,8 @@ There is one owner, and the lock above knows one secret. Three seams keep it
 cheap to change:
 
 - `getViewer()` is the only place that decides who is looking. Every personal
-  row has a `user_id`, and every query for one takes a viewer.
+  row has a `user_id`, and every query for one takes a viewer. `getProfile()`
+  beside it is the only place that knows what somebody is called.
 - `can(viewer, feature)` is the only place that decides what they may use.
 - Keys are read through a `CredentialVault`. Today it reads environment variables.
 
@@ -311,7 +314,82 @@ limits its API to the account holder's own trading and rules out sharing its dat
 Kraken allows use of its data for your own benefit only, and Bitstamp asks companies
 to sign a data license. Opening this to other people needs consent from all three.
 
-## Settings
+## Screens and their frames
+
+`app/layout.tsx` holds what every screen shares: the theme and the live data.
+Each part of the app brings its own frame, so moving between them keeps the
+live data running:
+
+| Folder                 | Frame                                                                    |
+| ---------------------- | ------------------------------------------------------------------------ |
+| `app/(app)/`           | Rail, status bar and tabs (`components/shell/app-shell.tsx`)             |
+| `app/settings/`        | The settings' own sidebar and page (`components/settings/shell.tsx`)     |
+| `app/sign-in/`         | None: one thing in the middle (`components/shell/stand-alone.tsx`)       |
+| `not-found`, `error`   | None at the root. `(app)` and `settings` show an error in their own frame |
+
+The brackets keep `(app)` out of the address: `app/(app)/levels/page.tsx` is
+`/levels`. Only route files live there. What a page needs besides stays in
+`app/levels/` and the like.
+
+The account menu (`components/shell/account.tsx`) sits at the end of the status
+bar and at the foot of the settings' sidebar. It shows the avatar and the name
+from `getProfile()`, and leads to the settings.
+
+## The settings area
+
+`apps/web/lib/settings/registry.ts` lists every setting: domains, their pages,
+the sections of a page and its fields. Everything else follows from that list:
+the sidebar, the addresses (`/settings/<slug>`), the titles, the forms, the
+types, the defaults, what is read from storage and what the server accepts.
+
+| File                             | What it does                                                             |
+| -------------------------------- | ------------------------------------------------------------------------ |
+| `lib/settings/registry.ts`       | The list, and the `Settings` type worked out from it                     |
+| `lib/settings/fields.ts`         | The kinds of field and what each accepts: money, choice, switch, info, custom |
+| `lib/settings/values.ts`         | Defaults, and what is let in from storage or a request                   |
+| `lib/settings/access.ts`         | What somebody's plan includes. Server only                               |
+| `lib/settings/account.ts`        | Keeps the browser and the account in step                                |
+| `components/settings/fields.tsx` | One renderer for each kind of field                                      |
+| `app/api/settings/`              | Reads and saves what belongs to the account                              |
+
+**Where a choice is kept.** Every field has a `scope`. `device` stays in this
+browser: sound, notifications. `account` follows the person: the bankroll and
+the size. Both are in the browser's storage (`ktrader.settings`), because the
+page and the worker go by that copy. A change there counts at once and without
+a network. Account settings are then saved through `POST /api/settings` in the
+`settings` table. When the browser and the account differ:
+
+1. A change made here that the account has not got yet wins.
+2. Otherwise the account wins.
+3. Where the account holds nothing, a choice made here before is carried over.
+
+What could not be saved is remembered by name (`ktrader.settings.unsaved`),
+shown on the page with "Try again", and sent the next time the account answers.
+Without `DATABASE_URL`, and in practice mode, everything stays in the browser
+and the page says so.
+
+**What a plan includes.** Every field names the `Feature` it needs, or null. The
+server asks `can(viewer, feature)` before it saves, and the page shows a locked
+field with a lock and one sentence. The owner may use everything, so today the
+locked state only shows in the gallery (`/kit`). There are no plans yet.
+
+**How to add a setting**
+
+1. Add an entry to a section in `registry.ts`: `type`, `key`, `label`, `help`,
+   `default`, the limits or options, `scope` and `needs`. It then has a control,
+   a type in `Settings`, a check on the server and a place in storage.
+   A database change is not needed. Never rename a `key`: saved choices go by it.
+2. Use it: `useSettings()` in a component, or `settings` in the worker, which is
+   told about every change.
+3. A new page is one more entry in a domain. A new kind of field needs an
+   interface and a check in `fields.ts` and a renderer in
+   `components/settings/fields.tsx`. The compiler names what is missing.
+4. A number shown beside it is computed in `packages/core`, like
+   `mostAtRisk` in `live/risk-profile.ts`.
+
+The limits of the bot are not settings of this kind. They stay on the Bot page.
+
+## Environment variables
 
 | Variable                                              | Where    | Needed for                                         |
 | ----------------------------------------------------- | -------- | -------------------------------------------------- |
