@@ -60,14 +60,10 @@
         "alerts_user_id_users_id_fk": {
           "name": "alerts_user_id_users_id_fk",
           "tableFrom": "alerts",
-          "columnsFrom": [
-            "user_id"
-          ],
+          "columnsFrom": ["user_id"],
           "tableTo": "users",
           "schemaTo": "ktrader",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         }
@@ -75,10 +71,7 @@
       "compositePrimaryKeys": {
         "alerts_user_id_id_pk": {
           "name": "alerts_user_id_id_pk",
-          "columns": [
-            "user_id",
-            "id"
-          ]
+          "columns": ["user_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -132,14 +125,10 @@
         "api_credentials_user_id_users_id_fk": {
           "name": "api_credentials_user_id_users_id_fk",
           "tableFrom": "api_credentials",
-          "columnsFrom": [
-            "user_id"
-          ],
+          "columnsFrom": ["user_id"],
           "tableTo": "users",
           "schemaTo": "ktrader",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         }
@@ -147,10 +136,7 @@
       "compositePrimaryKeys": {
         "api_credentials_user_id_vault_entry_pk": {
           "name": "api_credentials_user_id_vault_entry_pk",
-          "columns": [
-            "user_id",
-            "vault_entry"
-          ]
+          "columns": ["user_id", "vault_entry"]
         }
       },
       "uniqueConstraints": {},
@@ -192,16 +178,10 @@
         "bot_equity_user_id_run_id_bot_runs_user_id_id_fk": {
           "name": "bot_equity_user_id_run_id_bot_runs_user_id_id_fk",
           "tableFrom": "bot_equity",
-          "columnsFrom": [
-            "user_id",
-            "run_id"
-          ],
+          "columnsFrom": ["user_id", "run_id"],
           "tableTo": "bot_runs",
           "schemaTo": "ktrader",
-          "columnsTo": [
-            "user_id",
-            "id"
-          ],
+          "columnsTo": ["user_id", "id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         }
@@ -209,11 +189,7 @@
       "compositePrimaryKeys": {
         "bot_equity_user_id_run_id_ts_pk": {
           "name": "bot_equity_user_id_run_id_ts_pk",
-          "columns": [
-            "user_id",
-            "run_id",
-            "ts"
-          ]
+          "columns": ["user_id", "run_id", "ts"]
         }
       },
       "uniqueConstraints": {},
@@ -303,16 +279,10 @@
         "bot_fills_user_id_run_id_bot_runs_user_id_id_fk": {
           "name": "bot_fills_user_id_run_id_bot_runs_user_id_id_fk",
           "tableFrom": "bot_fills",
-          "columnsFrom": [
-            "user_id",
-            "run_id"
-          ],
+          "columnsFrom": ["user_id", "run_id"],
           "tableTo": "bot_runs",
           "schemaTo": "ktrader",
-          "columnsTo": [
-            "user_id",
-            "id"
-          ],
+          "columnsTo": ["user_id", "id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         }
@@ -320,11 +290,7 @@
       "compositePrimaryKeys": {
         "bot_fills_user_id_run_id_id_pk": {
           "name": "bot_fills_user_id_run_id_id_pk",
-          "columns": [
-            "user_id",
-            "run_id",
-            "id"
-          ]
+          "columns": ["user_id", "run_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -462,16 +428,10 @@
         "bot_orders_user_id_run_id_bot_runs_user_id_id_fk": {
           "name": "bot_orders_user_id_run_id_bot_runs_user_id_id_fk",
           "tableFrom": "bot_orders",
-          "columnsFrom": [
-            "user_id",
-            "run_id"
-          ],
+          "columnsFrom": ["user_id", "run_id"],
           "tableTo": "bot_runs",
           "schemaTo": "ktrader",
-          "columnsTo": [
-            "user_id",
-            "id"
-          ],
+          "columnsTo": ["user_id", "id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         }
@@ -479,11 +439,7 @@
       "compositePrimaryKeys": {
         "bot_orders_user_id_run_id_client_id_pk": {
           "name": "bot_orders_user_id_run_id_client_id_pk",
-          "columns": [
-            "user_id",
-            "run_id",
-            "client_id"
-          ]
+          "columns": ["user_id", "run_id", "client_id"]
         }
       },
       "uniqueConstraints": {},
@@ -567,14 +523,10 @@
         "bot_runs_user_id_users_id_fk": {
           "name": "bot_runs_user_id_users_id_fk",
           "tableFrom": "bot_runs",
-          "columnsFrom": [
-            "user_id"
-          ],
+          "columnsFrom": ["user_id"],
           "tableTo": "users",
           "schemaTo": "ktrader",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         }
@@ -582,10 +534,7 @@
       "compositePrimaryKeys": {
         "bot_runs_user_id_id_pk": {
           "name": "bot_runs_user_id_id_pk",
-          "columns": [
-            "user_id",
-            "id"
-          ]
+          "columns": ["user_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -953,10 +902,7 @@
       "compositePrimaryKeys": {
         "predictions_ticker_minute_pk": {
           "name": "predictions_ticker_minute_pk",
-          "columns": [
-            "ticker",
-            "minute"
-          ]
+          "columns": ["ticker", "minute"]
         }
       },
       "uniqueConstraints": {},
@@ -1022,14 +968,10 @@
         "saved_rules_user_id_users_id_fk": {
           "name": "saved_rules_user_id_users_id_fk",
           "tableFrom": "saved_rules",
-          "columnsFrom": [
-            "user_id"
-          ],
+          "columnsFrom": ["user_id"],
           "tableTo": "users",
           "schemaTo": "ktrader",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         }
@@ -1037,10 +979,7 @@
       "compositePrimaryKeys": {
         "saved_rules_user_id_id_pk": {
           "name": "saved_rules_user_id_id_pk",
-          "columns": [
-            "user_id",
-            "id"
-          ]
+          "columns": ["user_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -1082,14 +1021,10 @@
         "settings_user_id_users_id_fk": {
           "name": "settings_user_id_users_id_fk",
           "tableFrom": "settings",
-          "columnsFrom": [
-            "user_id"
-          ],
+          "columnsFrom": ["user_id"],
           "tableTo": "users",
           "schemaTo": "ktrader",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         }
@@ -1097,10 +1032,7 @@
       "compositePrimaryKeys": {
         "settings_user_id_key_pk": {
           "name": "settings_user_id_key_pk",
-          "columns": [
-            "user_id",
-            "key"
-          ]
+          "columns": ["user_id", "key"]
         }
       },
       "uniqueConstraints": {},
@@ -1188,10 +1120,7 @@
       "compositePrimaryKeys": {
         "tier_results_ticker_tier_pk": {
           "name": "tier_results_ticker_tier_pk",
-          "columns": [
-            "ticker",
-            "tier"
-          ]
+          "columns": ["ticker", "tier"]
         }
       },
       "uniqueConstraints": {},
@@ -1331,14 +1260,10 @@
         "trials_user_id_users_id_fk": {
           "name": "trials_user_id_users_id_fk",
           "tableFrom": "trials",
-          "columnsFrom": [
-            "user_id"
-          ],
+          "columnsFrom": ["user_id"],
           "tableTo": "users",
           "schemaTo": "ktrader",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         }
@@ -1346,10 +1271,7 @@
       "compositePrimaryKeys": {
         "trials_user_id_id_pk": {
           "name": "trials_user_id_id_pk",
-          "columns": [
-            "user_id",
-            "id"
-          ]
+          "columns": ["user_id", "id"]
         }
       },
       "uniqueConstraints": {},
