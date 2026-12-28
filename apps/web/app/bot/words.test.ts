@@ -7,6 +7,7 @@ import {
   type SignalEntry,
   type SignalLine,
 } from "@ktrader/core"
+import { LEARNED_ODDS } from "@ktrader/core/rules/every-minute"
 import { describe, expect, it } from "vitest"
 
 import type { BotReading, CommandEntry, LogCheck } from "./api"
@@ -167,7 +168,10 @@ describe("the headline", () => {
       "This version of the bot does not trade with real money. It trades on paper and on the demo exchange."
     const live = said(
       { mode: "live", state: "starting", liveAllowed: true, note },
-      { mode: "live", plan: { ...defaultPlan(), counted: true } }
+      {
+        mode: "live",
+        plan: { ...defaultPlan(), rule: LEARNED_ODDS, counted: true },
+      }
     )
     expect(live).toMatchObject({ word: "Not trading", dot: "delayed" })
     expect(live.lines).toEqual([note])
@@ -227,9 +231,14 @@ describe("what an action will do", () => {
     ])
     expect(actionWords("arm", reading(null, { plan: null }), NOW)).toEqual([
       "Arming lets the bot open positions with paper money for the time you choose, inside the limits on this page. No real money is involved.",
-      "No rule is chosen yet, so it trades the rule Learned odds, in a run that does not count as proof.",
+      "No rule is chosen yet, so it trades the rule Learned odds every minute, in a run that does not count as proof.",
       "No bot has reported yet. The permission waits in file storage, and a bot that starts while it lasts begins to trade.",
     ])
+    // The rule that was on duty before makes room for the new one.
+    const before = { ...defaultPlan(), rule: LEARNED_ODDS }
+    expect(actionWords("arm", reading({}, { plan: before }), NOW)[1]).toBe(
+      "The rule on duty has changed: from this arm on it trades the rule Learned odds every minute, in a run that does not count as proof."
+    )
     expect(actionWords("arm", reading({}, { mode: "demo" }), NOW)[0]).toContain(
       "play money on Kalshi's demo exchange"
     )
