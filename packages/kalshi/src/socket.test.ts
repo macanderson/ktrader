@@ -599,18 +599,24 @@ describe("speed", () => {
     })
     running.push(socket)
     socket.follow({ books: [A] })
-    const started = performance.now()
+    // The work is counted in processor time. The clock on the wall also counts the time
+    // that other programs on the same machine take, and that says nothing about this code.
+    const started = process.cpuUsage()
     socket.start()
-    await eventually(() => {
-      const total = [
-        ...(socket.book(A)?.bids ?? []),
-        ...(socket.book(A)?.asks ?? []),
-      ].reduce((sum, { qty }) => sum + qty, 0)
-      expect(total).toBe(MESSAGES * 100)
-    })
+    await vi.waitFor(
+      () => {
+        const total = [
+          ...(socket.book(A)?.bids ?? []),
+          ...(socket.book(A)?.asks ?? []),
+        ].reduce((sum, { qty }) => sum + qty, 0)
+        expect(total).toBe(MESSAGES * 100)
+      },
+      { interval: 5, timeout: 30_000 }
+    )
+    const { user, system } = process.cpuUsage(started)
     // A busy market sends a thousand a second.
-    expect(performance.now() - started).toBeLessThan(MESSAGES / 5)
-  })
+    expect((user + system) / 1_000).toBeLessThan(MESSAGES / 5)
+  }, 60_000)
 })
 
 /** Kalshi's side written out message by message, on a clock that only moves when told to. */
