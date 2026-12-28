@@ -85,9 +85,11 @@ function sizeWords(size: Rule["size"]): string {
 /** A rule in words its owner can check before trusting it. */
 export function ruleWords(rule: Rule): { label: string; text: string }[] {
   const again =
-    rule.maxEntries === 1
-      ? "Once per contract"
-      : `Up to ${rule.maxEntries} times per contract, ${span(rule.cooldown)} apart`
+    rule.every !== undefined
+      ? `Every ${span(rule.every)} while it holds, up to ${rule.maxEntries} orders per contract`
+      : rule.maxEntries === 1
+        ? "Once per contract"
+        : `Up to ${rule.maxEntries} times per contract, ${span(rule.cooldown)} apart`
   return [
     { label: "Market", text: MARKETS[rule.market] },
     { label: "Buys when", text: entryWords(rule.entry) },
