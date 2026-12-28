@@ -157,6 +157,44 @@ describe("runMinute", { timeout: 60_000 }, () => {
     )
   })
 
+  it("saves the odds first, and does not wait for trades that never arrive", async () => {
+    const store = blobLike()
+    const market = fakeMarket()
+    await run(store, market, START)
+    let savedBefore = 0
+    const report = await run(store, market, CLOSE, {
+      rest: {
+        ...market.rest,
+        async trades(_ticker, _period, signal) {
+          savedBefore = (await readMinutes(store, CLOSE, CLOSE)).predictions
+            .length
+          return new Promise((_resolve, reject) => {
+            signal?.addEventListener("abort", () =>
+              reject(new Error("The request was stopped."))
+            )
+          })
+        },
+      },
+    })
+    expect(savedBefore).toBeGreaterThan(0)
+    expect(savedBefore).toBe(report.did.predictions)
+    // Thirty seconds for the results, after the odds.
+    expect(report.tookMs).toBeLessThan(60 * SECOND)
+    expect(report.did.problems).toEqual([])
+    expect(report.did.results).toEqual({
+      outcomes: 1,
+      tapes: 0,
+      waiting: 1,
+      problem: null,
+    })
+    // The result was saved all the same.
+    const { outcomes } = await readMinutes(store, CLOSE, CLOSE)
+    expect(outcomes).toMatchObject([{ ticker: WINDOW, result: "yes" }])
+
+    const next = await run(store, market, CLOSE + MINUTE)
+    expect(next.did.results).toMatchObject({ tapes: 1, waiting: 0 })
+  })
+
   it("learns alongside, and uses what it learned for the odds", async () => {
     const store = blobLike()
     const market = fakeMarket()

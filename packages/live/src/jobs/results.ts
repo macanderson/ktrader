@@ -4,12 +4,15 @@
  *
  * None of this needs live prices. A small document remembers which contracts
  * still wait for something, so every run picks up where the last one stopped.
+ * Results come first, because they are quick. The trades of a busy contract can
+ * take several runs (`tapes.ts`).
  */
 import type {
   MarketSpec,
   Outcome,
   ParentOrder,
   Prediction,
+  Print,
   Side,
   TierResult,
 } from "@ktrader/core"
@@ -31,6 +34,9 @@ import type { KalshiRest, MarketRow } from "@ktrader/kalshi/rest"
 
 import type { Clock } from "../clock"
 import { sentenceOf } from "./learn"
+import { abortAt } from "./report"
+import { forgetTapes, listTapeParts, readTape } from "./tapes"
+import type { TapeParts } from "./tapes"
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -96,7 +102,7 @@ export interface ResultsRequest {
   store: DocumentStore
   rest: ResultsRest
   clock: Clock
-  /** Stop asking Kalshi at this moment. */
+  /** Stop asking Kalshi at this moment, also in the middle of a contract's trades. */
   until: number
   signal?: AbortSignal
 }
@@ -127,11 +133,35 @@ export interface Results {
   rows: Rows
   report: ResultsReport
   /**
-   * Remembers what was found, and that `predictions` now wait for a result. Call
-   * it after the rows are in the journal: until then a crash loses nothing,
-   * because the next run finds the same things again.
+   * Remembers what was found. Call it after the rows are in the journal: until
+   * then a crash loses nothing, because the next run finds the same things again.
    */
-  commit(predictions: readonly Prediction[]): Promise<void>
+  commit(): Promise<void>
+}
+
+/** Remembers that these predictions wait for a result. Call it once they are in the journal. */
+export async function followPredictions(
+  store: DocumentStore,
+  predictions: readonly Prediction[],
+  now: number
+): Promise<void> {
+  await remember(store, new Map(), predictions, now)
+}
+
+/** Changes the document when there is something to change, and returns what is in it now. */
+async function remember(
+  store: DocumentStore,
+  found: ReadonlyMap<string, Found>,
+  predictions: readonly Prediction[],
+  now: number
+): Promise<ResultsState> {
+  let after = nothing()
+  await updateDocument(store, document, (saved) => {
+    const before = saved ?? nothing()
+    after = advance(before, found, predictions, now)
+    return JSON.stringify(after) === JSON.stringify(before) ? null : after
+  })
+  return after
 }
 
 const outcomeOf = ({ spec, volume }: MarketRow, now: number): Outcome | null =>
@@ -154,7 +184,7 @@ const outcomeOf = ({ spec, volume }: MarketRow, now: number): Outcome | null =>
 export async function collectResults(
   request: ResultsRequest
 ): Promise<Results> {
-  const { store, rest, clock, until, signal } = request
+  const { store, rest, clock, until } = request
   const state = await readResultsState(store)
   const rows: Rows = { outcomes: [], tierResults: [], whaleOrders: [] }
   const report: ResultsReport = {
@@ -164,62 +194,98 @@ export async function collectResults(
     problem: null,
   }
   const found = new Map<string, Found>()
-  const isTimeUp = (): boolean => clock.now() >= until || !!signal?.aborted
+  /** Finished contracts whose trades are not counted yet, soonest to close first. */
+  const uncounted: { facts: Found; spec: MarketSpec; result: Side }[] = []
+  let parts: TapeParts = new Map()
   const startedTs = clock.now()
+  const { signal, cancel } = abortAt(clock, until, request.signal)
+  const isTimeUp = (): boolean => clock.now() >= until || signal.aborted
 
-  for (const event of state.events) {
-    if (event.closeTs > startedTs || event.nextTs > startedTs) continue
-    if (isTimeUp()) break
-    const facts: Found = {
-      resolved: new Map(),
-      averaged: new Set(),
-      counted: new Map(),
-      wasRead: false,
+  try {
+    for (const event of state.events) {
+      if (event.closeTs > startedTs || event.nextTs > startedTs) continue
+      if (isTimeUp()) break
+      const facts: Found = {
+        resolved: new Map(),
+        averaged: new Set(),
+        counted: new Map(),
+        wasRead: false,
+      }
+      found.set(event.eventTicker, facts)
+      try {
+        const info = await rest.event(event.eventTicker, signal)
+        facts.wasRead = true
+        const now = clock.now()
+        const byTicker = new Map(
+          info.markets.map((row) => [row.spec.ticker, row])
+        )
+        const tapes = [...event.tapes]
+
+        for (const ticker of event.open) {
+          const row = byTicker.get(ticker)
+          const outcome = row && outcomeOf(row, now)
+          if (!row || !outcome) continue
+          rows.outcomes.push(outcome)
+          const tape = row.volume > 0
+          if (tape) tapes.push(ticker)
+          facts.resolved.set(ticker, {
+            average: outcome.settledAt === null,
+            tape,
+          })
+        }
+        for (const ticker of event.average) {
+          const row = byTicker.get(ticker)
+          const outcome = row && outcomeOf(row, now)
+          if (!outcome || outcome.settledAt === null) continue
+          rows.outcomes.push(outcome)
+          facts.averaged.add(ticker)
+        }
+        for (const ticker of tapes) {
+          const spec = byTicker.get(ticker)?.spec
+          if (spec?.result) uncounted.push({ facts, spec, result: spec.result })
+        }
+      } catch (error) {
+        if (signal.aborted) break
+        report.problem = sentenceOf(error)
+      }
     }
-    found.set(event.eventTicker, facts)
-    try {
-      const info = await rest.event(event.eventTicker, signal)
-      facts.wasRead = true
-      const now = clock.now()
-      const byTicker = new Map(
-        info.markets.map((row) => [row.spec.ticker, row])
-      )
-      const tapes = [...event.tapes]
 
-      for (const ticker of event.open) {
-        const row = byTicker.get(ticker)
-        const outcome = row && outcomeOf(row, now)
-        if (!row || !outcome) continue
-        rows.outcomes.push(outcome)
-        const tape = row.volume > 0
-        if (tape) tapes.push(ticker)
-        facts.resolved.set(ticker, {
-          average: outcome.settledAt === null,
-          tape,
+    if (uncounted.length > 0 && !isTimeUp()) {
+      try {
+        parts = await listTapeParts(store)
+      } catch (error) {
+        // Without the list everything would be read again. The results still count.
+        report.problem = sentenceOf(error)
+        uncounted.length = 0
+      }
+      // One that has already had a turn goes last, so that a long one holds nobody up.
+      const turns = (ticker: string): number => parts.get(ticker)?.length ?? 0
+      uncounted.sort((a, b) => turns(a.spec.ticker) - turns(b.spec.ticker))
+    }
+    for (const { facts, spec, result } of uncounted) {
+      if (isTimeUp()) break
+      try {
+        const tape = await readTape({
+          store,
+          rest,
+          spec,
+          parts: parts.get(spec.ticker) ?? [],
+          signal,
         })
-      }
-      for (const ticker of event.average) {
-        const row = byTicker.get(ticker)
-        const outcome = row && outcomeOf(row, now)
-        if (!outcome || outcome.settledAt === null) continue
-        rows.outcomes.push(outcome)
-        facts.averaged.add(ticker)
-      }
-      for (const ticker of tapes) {
-        const spec = byTicker.get(ticker)?.spec
-        if (!spec?.result || isTimeUp()) continue
-        const counted = await countTape(rest, spec, spec.result, state, signal)
+        if (tape === null) continue
+        const counted = countTape(tape, spec, result, state)
         rows.tierResults.push(...counted.tiers)
         rows.whaleOrders.push(...counted.whales)
-        facts.counted.set(ticker, {
+        facts.counted.set(spec.ticker, {
           series: spec.seriesTicker,
           orders: counted.orders,
         })
+      } catch (error) {
+        report.problem = sentenceOf(error)
       }
-    } catch (error) {
-      if (signal?.aborted) break
-      report.problem = sentenceOf(error)
     }
+  } finally {
+    cancel()
   }
 
   report.outcomes = rows.outcomes.length
@@ -234,34 +300,26 @@ export async function collectResults(
   return {
     rows,
     report,
-    async commit(predictions) {
-      const now = clock.now()
-      await updateDocument(store, document, (saved) => {
-        const before = saved ?? nothing()
-        const after = advance(before, found, predictions, now)
-        return JSON.stringify(after) === JSON.stringify(before) ? null : after
-      })
+    async commit() {
+      const { events } = await remember(store, found, [], clock.now())
+      if (uncounted.length === 0) return
+      const waiting = new Set(events.flatMap(({ tapes }) => tapes))
+      await forgetTapes(store, (ticker) => waiting.has(ticker))
     },
   }
 }
 
 /** The whole tape of one finished contract, as the lines the journal keeps. */
-async function countTape(
-  rest: ResultsRest,
+function countTape(
+  tape: readonly Print[],
   spec: MarketSpec,
   result: Side,
-  state: ResultsState,
-  signal?: AbortSignal
-): Promise<{
+  state: ResultsState
+): {
   tiers: TierResult[]
   whales: ParentOrder[]
   orders: ParentOrder[]
-}> {
-  const tape = await rest.trades(
-    spec.ticker,
-    { fromTs: spec.openTs, toTs: spec.closeTs },
-    signal
-  )
+} {
   // The limits from before this contract was counted: its own orders must not move them.
   const limits = tierThresholds(
     state.sizes[spec.seriesTicker] ?? newSizeHistory()
