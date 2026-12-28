@@ -7,19 +7,20 @@ Strategy tests are not in this public repository. Their plans are in the private
 
 ## State
 
-| Lane | What                                                   | Phase | State        |
-| ---- | ------------------------------------------------------ | ----- | ------------ |
-| A    | [Order limits and the stop rule](a-risk.md)            | 1     | In progress  |
-| B    | [Kalshi socket fault](b-socket.md)                     | 1     | Done, merged |
-| C    | [Smaller live stream](c-stream.md)                     | 1     | Done, merged |
-| D    | [Live data in the pages](d-live-pages.md)              | 1     | Done, merged |
-| E    | [Scheduled jobs](e-jobs.md)                            | 1     | Done, merged |
-| F    | [Recorder](f-recorder.md)                              | 1     | In progress  |
-| G    | [Paper bot](g-bot.md)                                  | 2     | Not started  |
-| H    | [Journal, Lab and the playbook card](h-journal-lab.md) | 2     | In progress  |
-| I    | [News and Flow pages](i-news-flow.md)                  | 2     | In progress  |
-| J    | [Backtest page](j-backtest.md)                         | 2     | In progress  |
-| K    | [Bot page](k-bot-page.md)                              | 2     | Not started  |
+| Lane | What                                                         | Phase | State                     |
+| ---- | ------------------------------------------------------------ | ----- | ------------------------- |
+| A    | [Order limits and the stop rule](a-risk.md)                  | 1     | In progress               |
+| B    | [Kalshi socket fault](b-socket.md)                           | 1     | Done, merged              |
+| C    | [Smaller live stream](c-stream.md)                           | 1     | Done, merged              |
+| D    | [Live data in the pages](d-live-pages.md)                    | 1     | Done, merged              |
+| E    | [Scheduled jobs](e-jobs.md)                                  | 1     | Done, merged              |
+| F    | [Recorder](f-recorder.md)                                    | 1     | In progress               |
+| G    | [Paper bot](g-bot.md)                                        | 2     | Not started               |
+| H    | [Journal, Lab and the playbook card](h-journal-lab.md)       | 2     | In progress               |
+| I    | [News and Flow pages](i-news-flow.md)                        | 2     | In progress               |
+| J    | [Backtest page](j-backtest.md)                               | 2     | In progress               |
+| K    | [Bot page](k-bot-page.md)                                    | 2     | Not started               |
+| L    | [Recorder on Vercel, without a server](l-recorder-vercel.md) | 2     | Not started, after lane F |
 
 Phase 2 starts when phase 1 is merged: its lanes build on the jobs' readers (`docs/jobs.md`), the stricter limits and the
 live pages.
@@ -27,8 +28,7 @@ live pages.
 ## Storage and settings
 
 The owner chose these on 28 December 2026. In Vercel, the project has a Neon database (`ktrader-journal`), a private Blob
-store (`ktrader-state`) and `CRON_SECRET`, all for production only, so a preview can never write the bot's commands. The
-recorder and the bot will run on one small server in AWS Ohio, which the owner starts. The repository stays public.
+store (`ktrader-state`) and `CRON_SECRET`, all for production only, so a preview can never write the bot's commands. The owner wants no server in AWS if Vercel can do the job, so the recorder runs on Vercel as overlapping shifts (lane L). A server in AWS Ohio stays the alternative. The repository stays public.
 
 Sealed weeks, decided on 28 December 2026: the jobs run in production and the nightly learner may learn from every day,
 because learning each night is part of the frozen rule. No page, reader or answer shows a score, rollup or chart from a
