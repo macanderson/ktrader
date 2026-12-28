@@ -36,8 +36,12 @@ flowchart LR
 | `apps/bot`        | The trading process                                                                   | core, kalshi, feeds, live, db |
 
 `packages/kalshi`, `packages/live` and `packages/db` have server-only modules.
-They import `server-only` or `node:` modules, so a client bundle that reaches
-them fails to build.
+`packages/kalshi` closes its own to a browser in `package.json`, where their entry under
+`exports` is `null` for the `browser` condition, and a test keeps that list complete
+(`packages/kalshi/README.md`). In the other two it is a rule to follow: from `packages/live`
+and `packages/db` a client component or a worker imports types and `@ktrader/db/bars`, and
+nothing else. No module imports the `server-only` package. The bot and the recorder load the
+three packages outside React, where it throws.
 
 ## Conventions
 
@@ -297,9 +301,10 @@ parts are in `apps/web/lib/owner/session.ts` and take the time as an argument.
 `apps/web/lib/public-files.ts` (icons, manifest, start screens, link preview,
 offline page and service worker), and `/api/cron/*`. The jobs keep their own check: Vercel calls them with
 `CRON_SECRET` and without a cookie. `/api/recorder/health` needs a session or
-`CRON_SECRET`, so that a monitor can ask. The sample gallery under `/kit` needs
-a session like any page: it shows made-up data, but it sits in the app's frame,
-which opens the live stream.
+`CRON_SECRET`, so that a monitor can ask. The sample gallery under `/kit` does
+not exist on the production site: it answers `404` there, with a session too.
+Everywhere else it needs a session like any page. It shows made-up data, but it
+sits in the app's frame, which opens the live stream.
 
 **Commands.** A request that changes something is refused when a browser says
 it comes from another site (`senderOf` in `apps/web/lib/owner/sender.ts`). A
