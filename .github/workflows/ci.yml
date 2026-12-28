@@ -34,7 +34,7 @@ jobs:
         if: github.event_name == 'pull_request' && hashFiles('packages/db/scripts/check-order.ts') != ''
         run: node packages/db/scripts/check-order.ts "origin/$GITHUB_BASE_REF"
       - run: pnpm install --frozen-lockfile
-      - run: node --test .github/checks/
+      - run: node --test ".github/checks/*.test.mjs"
       # Checks and build are separate steps: `next build` rewrites .next while
       # the type-checker reads it, so they must not run in the same invocation.
       - run: pnpm exec turbo run lint typecheck test --ui=stream

@@ -1,5 +1,5 @@
 /**
- * Rules for the files around the code. CI runs them with `node --test .github/checks/`,
+ * Rules for the files around the code. CI runs them with `node --test`,
  * after `pnpm install`.
  */
 import assert from "node:assert/strict"
