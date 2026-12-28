@@ -48,6 +48,8 @@ Lint, types, 3,819 tests, the production build and 135 browser tests pass on `ma
   call after call, is not known.
 - The kept reading of the Flow history (`use cache: remote`) has only run without a database.
 - `lossStop` is covered by unit tests only, not by the test with the unreliable exchange.
+- The owner lock never ran on Vercel. The state without a key is proven with `VERCEL=1 next start` and
+  with a bare `next start`, not on a real deployment.
 - The Bot page never ran against a real bot, Vercel Blob or Neon. Its tests use an in-memory store and
   documents written by the database package's own writers.
 - The bot never traded against live Kalshi prices, and `apps/bot/src/main.ts` was started once by hand
@@ -66,6 +68,10 @@ Lint, types, 3,819 tests, the production build and 135 browser tests pass on `ma
 - Do not run the server recorder and the shifts into the same Blob store.
 - The bot measures a quote's age from the last change of the best prices. In a quiet market most
   signals are then refused as too old. The refusals are in the log. The fix belongs in the hub.
+- The owner lock has no rate limit: a wrong key costs half a second and nothing more. The key is at
+  least 32 characters, so guessing is not practical. One session cannot be ended alone; a new key ends all.
+- A Vercel variable in a local env file (`vercel env pull` may write `VERCEL` or `VERCEL_ENV`) shuts
+  `pnpm dev` until a key is set or the lines are removed.
 - The Bot page cannot choose the rule, the mode or whether a stop sells what the bot holds. It arms the
   plan the control document holds, and the default plan when there is none.
 - The list of commands is in file storage (`bot/<userId>/commands/<YYYY-MM>.json`), not in the database.
@@ -104,6 +110,9 @@ where they stopped. Run them with `uv run --with httpx --with pandas --with pyar
 
 ## Waiting for the owner
 
+- **`OWNER_ACCESS_KEY` in Vercel**, a secret of at least 32 characters, then a redeploy. From the commit
+  with the owner lock on, a deployed app without it shows "ktrader is locked" to everybody, the owner
+  included. The scheduled jobs keep running: they use `CRON_SECRET`. `docs/architecture.md` has the rule.
 - A read-only Kalshi key in Vercel (`KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY`), and a second private
   Blob store with its token in `RECORDER_SECOND_BLOB_TOKEN`.
 - One look at the cron logs in Vercel: `/api/cron/minute` should answer 200 every minute.

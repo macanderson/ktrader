@@ -1,5 +1,7 @@
 import { connection } from "next/server"
 
+import { requireOwner } from "../../../../../owner"
+
 import { readDay } from "../../../../../../lib/backtest/server/service"
 
 import { answer } from "../../../tools"
@@ -13,6 +15,8 @@ export async function GET(
   context: RouteContext<"/api/backtest/shards/[dataset]/[shard]">
 ): Promise<Response> {
   await connection()
+  const stranger = await requireOwner()
+  if (stranger) return stranger
   const { dataset, shard } = await context.params
   const run = new URL(request.url).searchParams.get("run")
   return answer(

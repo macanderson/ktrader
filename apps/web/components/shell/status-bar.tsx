@@ -30,7 +30,7 @@ import { type Problem, useDesk, useLiveState, useProblem } from "@/lib/live"
  * how long is left. Each part reads only what it shows, so a new price does not
  * draw the clock again.
  */
-export function StatusBar() {
+export function StatusBar({ account }: { account?: React.ReactNode }) {
   return (
     <header className="sticky top-0 z-30 border-b bg-background pt-[env(safe-area-inset-top)]">
       <div className="flex h-12 items-center gap-x-4 pr-[max(1rem,env(safe-area-inset-right))] pl-4 text-xs sm:gap-x-6 md:h-11 md:px-6">
@@ -45,6 +45,7 @@ export function StatusBar() {
         <BitcoinPrice />
         <TimeLeftInWindow />
         <TimeOfDay />
+        {account}
       </div>
       <Notice />
     </header>

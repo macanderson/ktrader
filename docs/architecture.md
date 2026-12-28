@@ -211,9 +211,92 @@ goes along, so on every day it knows only what was known then.
 The app runs without either store: predictions are then kept in memory and the
 page says they are not being saved.
 
+## The owner lock
+
+The app is for one person: Kalshi's data may be shown to nobody but the account
+holder, and the Bot page gives commands to the owner's bot. So the app is locked
+with one secret, `OWNER_ACCESS_KEY`. It is a lock for one owner, not accounts
+for many people. There is no outside service and no table of users.
+
+**When it is locked.** `lockOf` in `apps/web/lib/owner/lock.ts` decides. The app
+is shut unless something says otherwise, and it does not have to recognise its
+host to stay shut:
+
+| `OWNER_ACCESS_KEY`       | Where and how it runs                               | State                          |
+| ------------------------ | --------------------------------------------------- | ------------------------------ |
+| 32 characters or more    | anywhere                                            | Locked. The key signs in       |
+| Set, but shorter than 32 | anywhere                                            | Locked, and nobody can sign in |
+| Not set                  | any sign of Vercel                                  | Locked, and nobody can sign in |
+| Not set                  | a production build (`next build`, `next start`)     | Locked, and nobody can sign in |
+| Not set                  | a production build with `OWNER_LOCK=off`, no Vercel | Open                           |
+| Not set                  | not a production build (`next dev`, unit tests)     | Open                           |
+
+A sign of Vercel is any of `VERCEL`, `VERCEL_ENV`, `VERCEL_URL`, `VERCEL_REGION`
+and `VERCEL_DEPLOYMENT_ID`. `OWNER_LOCK=off` is for a production build on your
+own machine and for the browser tests' server. It is ignored with any sign of
+Vercel, it never overrides a key, and no other value of it does anything. So
+`pnpm dev` is open, and a production build on your own machine needs a key or
+`OWNER_LOCK=off`.
+
+In the state where nobody can sign in, every page shows one notice that names
+the setting and says what to do: on Vercel, add it and deploy again; elsewhere,
+set it in the server's environment and restart. Every address under `/api`
+answers `401` with the same words. How and where the app runs is read once when
+the server starts. The key is read for every request and is never kept, logged
+or sent to the browser.
+
+**The session.** The sign-in page posts the key to `POST /api/session`. The key
+is compared in constant time: both sides are hashed, then `timingSafeEqual`. A
+wrong key gets `401` after half a second, with one answer for every wrong key.
+The right key gets a cookie: `HttpOnly`, `Secure` (left out only on plain http
+on `localhost`), `SameSite=Lax`, `Path=/`, 30 days. Its value is
+`v1.<expiry in ms>.<HMAC-SHA256 of "v1.<expiry>">`. The signing key is itself an
+HMAC of a fixed label under the access key, so a new access key signs everybody
+out. Nothing is stored on the server. `POST /api/session/sign-out` ends the
+cookie. `GET /api/session` says whether the session still stands. The pure
+parts are in `apps/web/lib/owner/session.ts` and take the time as an argument.
+
+**Two lines of defence.**
+
+1. `apps/web/proxy.ts` runs before every request except Next's own built files.
+   `decide` in `apps/web/lib/owner/gate.ts` is the whole rule, as a pure
+   function. Everything needs a session unless it is on a short list, so a new
+   page or route is locked without anybody thinking of it. A page is sent to
+   `/sign-in?next=<path>`, and `next` can only ever be a page of this site.
+   An address under `/api` gets `401` with a JSON reason.
+2. `apps/web/app/owner.ts` is asked again close to the data. Every route
+   handler that serves the owner starts with `requireOwner()`, and every reader
+   behind a page (`botTools`, `backtestTools`, the Journal's sources, the News
+   page, the kept Flow history, the settings notice) starts with
+   `requireOwnerPage()`. A mistake in the proxy's list therefore does not open
+   the data. `apps/web/app/api/owner-check.test.ts` reads every `route.ts` and
+   every file that reaches storage, and fails when one does not ask.
+
+**What needs no session:** the sign-in page, `/api/session` and
+`/api/session/sign-out`, Next's built files, the icons and the manifest, and
+`/api/cron/*`. The jobs keep their own check: Vercel calls them with
+`CRON_SECRET` and without a cookie. `/api/recorder/health` needs a session or
+`CRON_SECRET`, so that a monitor can ask. The sample gallery under `/kit` needs
+a session like any page: it shows made-up data, but it sits in the app's frame,
+which opens the live stream.
+
+**Commands.** A request that changes something is refused when a browser says
+it comes from another site (`senderOf` in `apps/web/lib/owner/sender.ts`). A
+request with neither `Sec-Fetch-Site` nor `Origin`, as a terminal sends it, is
+only taken with the owner's session, or where there is no lock.
+
+**In the browser.** When a request or the live stream is refused because the
+session has ended, the page goes to the sign-in page, which leads back
+afterwards (`apps/web/lib/owner/leave.ts`). The status bar has a "Sign out"
+button when there is a lock.
+
+`getViewer()` in `packages/db` is unchanged: it says who the owner is, for the
+jobs and the bot. The lock says whether the request at hand comes from them.
+
 ## More than one person later
 
-There is one owner and no sign-in today. Three seams keep it cheap to change:
+There is one owner, and the lock above knows one secret. Three seams keep it
+cheap to change:
 
 - `getViewer()` is the only place that decides who is looking. Every personal
   row has a `user_id`, and every query for one takes a viewer.
@@ -239,9 +322,13 @@ to sign a data license. Opening this to other people needs consent from all thre
 | `BLOB_STORE_ID`                                       | web      | What was learned, backtest data, bot control       |
 | `BLOB_READ_WRITE_TOKEN`                               | bot      | The same store, from outside Vercel                |
 | `CRON_SECRET`                                         | web      | Scheduled jobs                                     |
+| `OWNER_ACCESS_KEY`                                    | web      | Signing in. At least 32 characters                 |
+| `OWNER_LOCK`                                          | web      | `off` opens a production build on your own machine |
 | `BOT_ALLOW_LIVE`, `BOT_MAX_*`                         | bot      | Real-money permission and hard ceilings            |
 
-Every one is optional. The page shows what is missing and what it would add.
+Every one is optional but `OWNER_ACCESS_KEY` on a production build: without it
+the app stays locked for everybody (see "The owner lock"). `pnpm dev` is open
+without it. For the rest, the page shows what is missing and what it would add.
 Vercel sets `DATABASE_URL` and `BLOB_STORE_ID` itself when a store is connected, and
 the Blob library then signs in with the deployment's own identity. The storage code
 must accept either Blob setting.

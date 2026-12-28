@@ -42,11 +42,16 @@ const PARTS = [
 export type Fetch = (
   url: string,
   init: { signal: AbortSignal }
-) => Promise<Pick<Response, "ok" | "json">>
+) => Promise<Pick<Response, "ok" | "json"> & { status?: number }>
+
+/** What the server answers once the owner's session has ended. */
+export const SIGNED_OUT_STATUS = 401
 
 export interface StartLoaderOptions {
   url: string
   onData(inputs: Partial<EngineInputs>): void
+  /** Called when the server says that the owner's session has ended. */
+  onSignedOut?(): void
   /** The browser's own unless given. */
   fetch?: Fetch
 }
@@ -61,6 +66,7 @@ export interface StartLoader {
 export function createStartLoader({
   url,
   onData,
+  onSignedOut,
   fetch = (input, init) => globalThis.fetch(input, init),
 }: StartLoaderOptions): StartLoader {
   const missing = new Set<string>(PARTS.map(({ part }) => part))
@@ -85,7 +91,7 @@ export function createStartLoader({
         for (const part of Object.keys(inputs)) missing.delete(part)
         answeredTs = Math.min(answeredTs, Date.now())
         isAnswered = true
-      }
+      } else if (response.status === SIGNED_OUT_STATUS) onSignedOut?.()
     } catch {
       // No connection, too slow or unreadable: the same as no answer.
     }

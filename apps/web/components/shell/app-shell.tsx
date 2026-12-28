@@ -1,9 +1,34 @@
+"use client"
+
+import { usePathname } from "next/navigation"
+
 import { NavRail } from "@/components/shell/nav-rail"
 import { StatusBar } from "@/components/shell/status-bar"
 import { TabBar } from "@/components/shell/tab-bar"
+import { SIGN_IN_PATH } from "@/lib/owner/gate"
 
-/** Rail and status bar on a desktop, status bar and tabs on a phone, the page in between. */
-export function AppShell({ children }: { children: React.ReactNode }) {
+/**
+ * Rail and status bar on a desktop, status bar and tabs on a phone, the page
+ * in between. The sign-in page stands alone: nobody has signed in yet, so
+ * there is nowhere to go and no price to show, and no live data is asked for.
+ */
+export function AppShell({
+  account,
+  children,
+}: {
+  /** What the owner can do about their session. It sits at the end of the status bar. */
+  account?: React.ReactNode
+  children: React.ReactNode
+}) {
+  if (usePathname() === SIGN_IN_PATH)
+    return (
+      <main
+        id="content"
+        className="grid min-h-dvh place-items-center px-4 pt-[max(2.5rem,env(safe-area-inset-top))] pb-[max(2.5rem,env(safe-area-inset-bottom))]"
+      >
+        <div className="w-full max-w-md">{children}</div>
+      </main>
+    )
   return (
     <>
       <a
@@ -15,7 +40,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="flex min-h-dvh">
         <NavRail />
         <div className="flex min-w-0 flex-1 flex-col">
-          <StatusBar />
+          <StatusBar account={account} />
           {/* Without scripts the page would say "Connecting" for ever. */}
           <noscript>
             <p className="border-b bg-warn-wash px-4 py-1.5 text-xs md:px-6">

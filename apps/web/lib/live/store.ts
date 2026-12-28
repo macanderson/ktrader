@@ -32,6 +32,8 @@ export interface StoreOptions {
   page(): PageLike
   /** Told about new alerts at once, before anything is drawn. */
   onAlerts?(alerts: readonly Alert[]): void
+  /** Told when the server says that the owner's session has ended. The worker is stopped by then. */
+  onSignedOut?(): void
 }
 
 export interface PageLike {
@@ -77,6 +79,7 @@ export function createLiveStore({
   settings,
   page,
   onAlerts,
+  onSignedOut,
 }: StoreOptions): LiveStore {
   const listeners = new Set<() => void>()
   let state = NOTHING_YET
@@ -150,7 +153,18 @@ export function createLiveStore({
     if (state.problem === "broken") set({ ...state, problem: null })
   }
 
-  function receive({ desk, alerts = [], orders = [] }: Update): void {
+  function receive({
+    desk,
+    alerts = [],
+    orders = [],
+    signedOut,
+  }: Update): void {
+    if (signedOut) {
+      // Asking again gets the same answer until the owner has signed in.
+      stop()
+      onSignedOut?.()
+      return
+    }
     const known = new Set(state.alerts.map(({ id }) => id))
     const news = alerts.filter(({ id }) => !known.has(id))
     if (news.length > 0) onAlerts?.(news)

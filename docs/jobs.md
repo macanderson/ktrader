@@ -54,8 +54,8 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   well before it. A second day of bulk reading only starts with 200 seconds left.
 - **Secrets.** No job logs anything. Every string in an answer passes through
   `withoutSecrets`, which hides the values of `CRON_SECRET`, `DATABASE_URL`,
-  `BLOB_*`, `KALSHI_*`, `POSTGRES_*`, `PG*`, `RECORDER_SECOND_BLOB_TOKEN` and
-  `RECORDER_NOTIFY_URL`.
+  `BLOB_*`, `KALSHI_*`, `POSTGRES_*`, `PG*`, `RECORDER_SECOND_BLOB_TOKEN`,
+  `RECORDER_NOTIFY_URL` and `OWNER_ACCESS_KEY`.
 - **Kalshi's allowance.** Kalshi counts requests by address. The jobs use two
   clients (`packages/live/src/jobs/kalshi.ts`): one for bulk reading at 20 tokens a
   second, one for the few quick reads at 10. With the recorder's shifts at 8 that is 38, below
@@ -188,7 +188,8 @@ and what to check on the first deployment. In short:
   The run at 06:10 UTC also runs the recorder's nightly check, under the same
   lease as the other bulk readers.
 - `GET /api/recorder/health` is not a job. It tells the owner how the shifts
-  are doing.
+  are doing. It needs the owner's session, or `CRON_SECRET` sent the way the
+  jobs get it, so that a monitor can ask.
 
 Both answer with the report every job gives. Neither can place an order.
 

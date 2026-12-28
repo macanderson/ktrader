@@ -10,6 +10,7 @@
  */
 import type { Alert, Desk, ParentOrder } from "@ktrader/core"
 import * as React from "react"
+import { leaveForSignIn } from "../owner/leave"
 import { alertsOf, deskOf, ordersOf, problemOf, sourceOf } from "./live"
 import type { Live, LiveSource } from "./live"
 import { browserBanner, createChime, createNotifier } from "./notify"
@@ -36,6 +37,7 @@ const store = createLiveStore({
     }),
   settings,
   page: () => window,
+  onSignedOut: () => leaveForSignIn(),
   onAlerts: createNotifier({
     settings,
     chime,

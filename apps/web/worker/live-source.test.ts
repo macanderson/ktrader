@@ -307,3 +307,95 @@ it("closes every connection, and starts over with fresh data", async () => {
   await wait(SECOND)
   expect([streams.length, sockets.length, asked.length]).toEqual([2, 4, 2])
 })
+
+describe("a session that has ended", () => {
+  /** A server whose stream breaks, and that answers the question why with this status. */
+  function broken(session: number | Error, startStatus = 200) {
+    const { EventSource, made: streams } = fakeEventSources()
+    const { WebSocket } = fakeSockets()
+    const onSignedOut = vi.fn<() => void>()
+    const asked: string[] = []
+    const engine = createEngine({
+      closes: [],
+      learned: {},
+      events: [],
+      settings: { bankroll: 1_000_000_000, risk: "standard" },
+    })
+    const source = createLiveSource(engine, {
+      origin: "https://ktrader.test",
+      onSignedOut,
+      EventSource,
+      WebSocket,
+      fetch: (url) => {
+        asked.push(url)
+        if (!url.endsWith("/api/session"))
+          return Promise.resolve({
+            ok: startStatus === 200,
+            status: startStatus,
+            json: () => Promise.resolve(start),
+          })
+        if (session instanceof Error) return Promise.reject(session)
+        return Promise.resolve({
+          ok: session === 200,
+          status: session,
+          json: () => Promise.resolve({}),
+        })
+      },
+    })
+    open = source
+    source.open()
+    const sessionAsked = () =>
+      asked.filter((url) => url === "https://ktrader.test/api/session").length
+    return { streams, onSignedOut, sessionAsked }
+  }
+
+  it("is found out by asking the server why the stream broke", async () => {
+    const { streams, onSignedOut, sessionAsked } = broken(401)
+    expect(sessionAsked()).toBe(0)
+    streams.at(-1)?.emit("error")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sessionAsked()).toBe(1)
+    expect(onSignedOut).toHaveBeenCalledTimes(1)
+  })
+
+  it("is not assumed while the session stands, or the server is in trouble", async () => {
+    for (const status of [200, 500, 503, 403]) {
+      const { streams, onSignedOut, sessionAsked } = broken(status)
+      streams.at(-1)?.emit("error")
+      await vi.advanceTimersByTimeAsync(0)
+      expect(sessionAsked()).toBe(1)
+      expect(onSignedOut, String(status)).not.toHaveBeenCalled()
+      open?.close()
+    }
+  })
+
+  it("is not assumed when the server cannot be reached, and the stream keeps trying", async () => {
+    const { streams, onSignedOut, sessionAsked } = broken(
+      new TypeError("Failed to fetch")
+    )
+    streams.at(-1)?.emit("error")
+    await vi.advanceTimersByTimeAsync(SECOND)
+    expect(onSignedOut).not.toHaveBeenCalled()
+    expect(streams).toHaveLength(2)
+    streams.at(-1)?.emit("error")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sessionAsked()).toBe(2)
+  })
+
+  it("is not asked about while the stream works", async () => {
+    const { streams, onSignedOut, sessionAsked } = broken(401)
+    streams.at(-1)?.say(hello())
+    await vi.advanceTimersByTimeAsync(30 * SECOND)
+    expect(sessionAsked()).toBe(0)
+    expect(onSignedOut).not.toHaveBeenCalled()
+  })
+
+  it("is also heard from the start data", async () => {
+    const { onSignedOut } = broken(200, 401)
+    for (let passed = 0; passed < 2 * SECOND; passed += 250) {
+      open?.advance(null)
+      await vi.advanceTimersByTimeAsync(250)
+    }
+    expect(onSignedOut).toHaveBeenCalled()
+  })
+})

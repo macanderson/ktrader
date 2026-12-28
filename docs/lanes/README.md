@@ -21,6 +21,7 @@ Strategy tests are not in this public repository. Their plans are in the private
 | J    | [Backtest page](j-backtest.md)                               | 2     | Done, merged |
 | K    | [Bot page](k-bot-page.md)                                    | 2     | Done, merged |
 | L    | [Recorder on Vercel, without a server](l-recorder-vercel.md) | 2     | Done, merged |
+| M    | [Owner lock](m-owner-lock.md)                                | 3     | In review    |
 
 Phase 2 starts when phase 1 is merged: its lanes build on the jobs' readers (`docs/jobs.md`), the stricter limits and the
 live pages.
