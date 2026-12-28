@@ -75,7 +75,8 @@ sealed weeks, which follows its own plan.
   from it, goes to a customer only when the source rights table allows that use
   and names the document that says so. No row means no: the data is then for the
   owner alone, and customers get practice data. Code checks this with
-  `rightsProblem`. Never commit Kalshi's data or republish it.
+  `rightsProblem`. Never commit Kalshi's data, and never republish it
+  without that right.
 - **Launch gates.** Signals, bots and profit share for customers are off until an
   operator opens each gate with its evidence. The server checks the gate. Never
   open one in a migration, a default, a script or a test against real storage.
@@ -98,9 +99,9 @@ sealed weeks, which follows its own plan.
   network or the DOM. Time and randomness are arguments. Lint enforces this. The
   models of contract types follow the same rule.
 - **Numbers.** Every probability, edge or size shown to the user is computed in
-  `packages/core` or by a contract type's model, and covered by a test. Prices, quantities and cash are
-  integers (`units.ts`: 1/10,000 dollar, 1/100 contract, 1/1,000,000 dollar),
-  never floating-point dollars. Prices are YES prices unless named otherwise.
+  `packages/core` or by a contract type's model, and covered by a test. Prices,
+  quantities and cash are integers (`units.ts`: 1/10,000 dollar, 1/100 contract,
+  1/1,000,000 dollar), never floating-point dollars. Prices are YES prices unless named otherwise.
 - **No look-ahead.** A feature used for a prediction at time t may only use
   data with a timestamp at or before t. Tests guard the boundary.
 - **Ownership.** Rows that belong to a customer carry `account_id` and have

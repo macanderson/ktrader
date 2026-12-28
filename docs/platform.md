@@ -206,7 +206,7 @@ cash stay integers, with the units in `packages/core/src/units.ts`.
 A customer's own rule uses the rate of the contract type.
 
 Each account has one **profit group** for each contract type. It keeps a running total of net profit and the
-highest total that was ever billed up to, the high-water mark. Once a month `closeProfitMonth` closes it:
+high-water mark, which is the highest that this total has been at the end of any month. Once a month `closeProfitMonth` closes it:
 
 1. Net profit is trade profit, minus Kalshi's fees, plus corrections, over all bots and strategies of the contract type,
    losses included. The month's flat fees for bot trading and strategies are taken off. The signals fee is not.
@@ -270,15 +270,15 @@ The gates are for customers. The owner's own bot follows the rules in `docs/arch
 
 ## 13. Performance numbers
 
-Any backtest or paper result carries the notice of CFTC Rule 4.41 for simulated results right beside it. That holds for
+Any backtest or paper result shown to a customer or in public carries the notice of CFTC Rule 4.41 for simulated results right beside it. That holds for
 a page, an email, an image and a post. A notice on another page or behind a link is not enough. On a page, the numbers and
 the notice are one component, so that nobody can show one without the other. Every performance number says whether it
 comes from a backtest, from paper trading or from real fills.
 
 ## 14. The code
 
-`macanderson/ktrader` stays public. Anybody may read how the app, the bot, the limits and the billing work. ktrader's
-models and strategies are not in it:
+`macanderson/ktrader` stays public. Anybody may read how the app, the bot, the limits and the billing work. What customers pay
+for is developed elsewhere:
 
 | Repository                      | What it holds                                                                                                              |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
@@ -286,6 +286,7 @@ models and strategies are not in it:
 | `macanderson/ktrader-contracts` | Private. ktrader's contract types, models and strategies, published as `@macanderson/ktrader-contracts`                    |
 | `macanderson/ktrader-data`      | Private. Research data and results, permissions, legal questions and customer matters                                      |
 
+- Today's models and strategies are still in this repository. A later lane moves them. No new paid one is added here.
 - The private package has the same shape as the sample. The engine and the bot load it by name from a setting when they
   start. They refuse to start when a named package is missing.
 - The web app and the stream never load it. They read names and versions from Postgres. A customer can read a
@@ -304,17 +305,17 @@ that is still open.
 
 `AGENTS.md` has one row for every app and package. This table says what the new ones may import. Lint enforces it.
 
-| Package                   | Owns                                                                                  | May import                                                                                                         |
-| ------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `packages/core/platform`  | The shared types, access, prices, profit share, allocation, sale rule, source rights  | nothing outside core                                                                                               |
-| `packages/contracts`      | The registry and loader of contract types, and the sample                             | core, kalshi, feeds                                                                                                |
-| `packages/billing`        | Stripe: checkout, subscriptions, invoices, events                                     | core, db                                                                                                           |
-| `packages/vault`          | Customers' Kalshi keys. Encrypting and decrypting are separate entry points           | core, db, kalshi                                                                                                   |
-| `packages/platform-tests` | Tests that need several parts at once                                                 | anything. Nothing imports it                                                                                       |
-| `apps/engine`             | Market work                                                                           | core, contracts, kalshi, feeds, live, db                                                                           |
-| `apps/stream`             | Signals to browsers                                                                   | core, db                                                                                                           |
-| `apps/bot`                | Trading                                                                               | core, contracts, kalshi, live, db, vault. Today's bot also needs feeds, until it takes its signals from the engine |
-| `infra`                   | The AWS setup. A project of its own with its own lockfile, outside the pnpm workspace | nothing from the workspace                                                                                         |
+| Package                      | Owns                                                                                  | May import                                                                                                         |
+| ---------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `packages/core/src/platform` | The shared types, access, prices, profit share, allocation, sale rule, source rights  | nothing outside core                                                                                               |
+| `packages/contracts`         | The registry and loader of contract types, and the sample                             | core, kalshi, feeds                                                                                                |
+| `packages/billing`           | Stripe: checkout, subscriptions, invoices, events                                     | core, db                                                                                                           |
+| `packages/vault`             | Customers' Kalshi keys. Encrypting and decrypting are separate entry points           | core, db, kalshi                                                                                                   |
+| `packages/platform-tests`    | Tests that need several parts at once                                                 | anything. Nothing imports it                                                                                       |
+| `apps/engine`                | Market work                                                                           | core, contracts, kalshi, feeds, live, db                                                                           |
+| `apps/stream`                | Signals to browsers                                                                   | core, db                                                                                                           |
+| `apps/bot`                   | Trading                                                                               | core, contracts, kalshi, live, db, vault. Today's bot also needs feeds, until it takes its signals from the engine |
+| `infra`                      | The AWS setup. A project of its own with its own lockfile, outside the pnpm workspace | nothing from the workspace                                                                                         |
 
 Only `apps/bot` may import the order gateway or the part of `packages/vault` that decrypts.
 
