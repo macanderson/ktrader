@@ -125,7 +125,7 @@ export class ServicesStack extends Stack {
 
   private service(service: ServiceName, role: iam.Role): ecs.FargateService {
     const { name, services } = this.settings
-    const { settingsKey, serviceGroups, network } = this.foundation
+    const { settingsKey, serviceGroups } = this.foundation
     const size = services[service]
 
     // No default: whoever deploys has to say which bytes run. A later
