@@ -1,0 +1,31 @@
+{
+  "name": "@ktrader/billing",
+  "version": "0.0.0",
+  "description": "Catalog, checkout and access: what a customer pays for and what that allows",
+  "type": "module",
+  "private": true,
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests --testTimeout 60000"
+  },
+  "dependencies": {
+    "@ktrader/core": "workspace:*",
+    "@ktrader/db": "workspace:*",
+    "@valkey/valkey-glide": "catalog:",
+    "stripe": "catalog:"
+  },
+  "devDependencies": {
+    "@ktrader/eslint-config": "workspace:*",
+    "@ktrader/typescript-config": "workspace:*",
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
