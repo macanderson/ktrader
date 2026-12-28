@@ -4,6 +4,12 @@ import { PRICE_ONE } from "./units"
 import type { Price } from "./units"
 
 export const WHOLE_CENTS: PriceBand[] = [{ from: 100, to: 9_900, step: 100 }]
+/** The 15-minute contracts. */
+export const FINE_TAILS: PriceBand[] = [
+  { from: 10, to: 1_000, step: 10 },
+  { from: 1_000, to: 9_000, step: 100 },
+  { from: 9_000, to: 9_990, step: 10 },
+]
 
 const inside = (price: number, band: PriceBand): boolean =>
   price >= band.from && price <= band.to

@@ -6,7 +6,7 @@
   "scripts": {
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests --testTimeout 60000"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",

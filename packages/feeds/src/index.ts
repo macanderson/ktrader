@@ -1,8 +1,9 @@
 /**
- * @ktrader/feeds: public exchange market data.
+ * @ktrader/feeds: Bitcoin prices from public exchanges, the index estimate, news
+ * and the calendar.
  *
- * Adapters for each exchange's documented public WebSocket and the Bitcoin
- * index estimate that is built from them when the official index is not
- * available.
+ * Import by path. `news/poll` and `calendar/load` are server only: most offices do
+ * not let a browser read them. Everything else is safe in the browser:
+ * `exchanges/watch`, `index-estimate`, `history` and `calendar/event`.
  */
-export const FEEDS_PACKAGE = "@ktrader/feeds"
+export {}

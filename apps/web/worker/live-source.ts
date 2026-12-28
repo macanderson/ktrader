@@ -1,0 +1,130 @@
+/**
+ * The real market: Kalshi's prices and the official index from our own server.
+ * While that index is missing, an estimate straight from the exchanges fills in.
+ */
+import type { FeedHealth, LiveEvent } from "@ktrader/core"
+import type { SocketConstructor } from "@ktrader/feeds/exchanges/socket"
+import { watchExchanges } from "@ktrader/feeds/exchanges/watch"
+import type { ExchangeWatch } from "@ktrader/feeds/exchanges/watch"
+import { createIndexEstimator } from "@ktrader/feeds/index-estimate"
+import type { IndexReading } from "@ktrader/feeds/index-estimate"
+import { createClock } from "./clock"
+import type { Intake, Source } from "./source"
+import { createStartLoader } from "./start-data"
+import type { Fetch } from "./start-data"
+import { createStream } from "./stream"
+import type { EventSourceConstructor } from "./stream"
+
+export interface LiveOptions {
+  /** Address of our server. */
+  origin: string
+  /** The browser's own unless given. */
+  EventSource?: EventSourceConstructor
+  WebSocket?: SocketConstructor
+  fetch?: Fetch
+}
+
+export function createLiveSource(
+  engine: Intake,
+  { origin, EventSource, WebSocket, fetch }: LiveOptions
+): Source {
+  const clock = createClock()
+  const estimator = createIndexEstimator()
+  const stream = createStream({
+    url: `${origin}/api/stream`,
+    onEvent: receive,
+    EventSource,
+  })
+  let start = loader()
+  let exchanges: ExchangeWatch | null = null
+  /** How the server's own sources are doing. */
+  let server: FeedHealth[] = []
+  let second = 0
+
+  function loader() {
+    return createStartLoader({
+      url: `${origin}/api/start`,
+      onData: (inputs) => engine.update(inputs),
+      fetch,
+    })
+  }
+
+  function receive(event: LiveEvent): void {
+    if (event.type === "hello") clock.set(event.now)
+    if (event.type === "quotes")
+      for (const { ts } of event.quotes) clock.heard(ts)
+    if (event.type === "index") {
+      clock.heard(event.tick.ts)
+      if (event.tick.source === "official")
+        estimator.addOfficial(event.tick, Date.now())
+    }
+    if (event.type === "markets")
+      for (const { kind, closeTs, settledAt } of event.markets)
+        if (kind === "updown" && settledAt !== null)
+          estimator.addSettlement(closeTs, settledAt)
+    if (event.type === "health") server = event.feeds
+    else engine.push(event)
+  }
+
+  function addEstimate(reading: IndexReading): void {
+    if (reading.source !== "estimate") return
+    // Dated by a clock that nobody has checked yet, it could stand in the future and block what comes after it.
+    if (clock.offset === null) return
+    const venues = reading.used.length
+    // Exchanges that contradict each other do not tell a price.
+    if (reading.confidence === "poor" && venues > 1) return
+    const ts = reading.ts + clock.offset
+    const tick = { ts, value: reading.value, source: reading.source, venues }
+    engine.push({ type: "index", tick })
+  }
+
+  return {
+    open() {
+      stream.open()
+      exchanges ??= watchExchanges({
+        onQuote: (quote) => estimator.addQuote(quote),
+        WebSocket,
+      })
+      // Whatever was loaded before the break is old by now.
+      start = loader()
+    },
+    close() {
+      stream.close()
+      exchanges?.stop()
+      exchanges = null
+    },
+    advance(last) {
+      start.check(last?.index?.sd15m === null)
+      const now = clock.now()
+      const thisSecond = Math.floor(now / 1_000)
+      if (thisSecond === second) return now
+      second = thisSecond
+
+      const reading = estimator.read(Date.now())
+      if (reading) addEstimate(reading)
+      const trouble = stream.trouble()
+      const doubt = reading && doubtAbout(reading)
+      const feeds = [
+        ...(trouble ? [trouble] : server),
+        ...start.trouble(),
+        ...(exchanges?.health() ?? []),
+        ...(doubt ? [doubt] : []),
+      ]
+      engine.push({ type: "health", feeds })
+      return now
+    },
+  }
+}
+
+/** What there is to say against the current Bitcoin price, whichever source it has. */
+function doubtAbout({ note, confidence, ts }: IndexReading): FeedHealth | null {
+  if (note === null) return null
+  return {
+    id: "price-check",
+    label: "Price check",
+    state: confidence === "poor" ? "down" : "delayed",
+    lastTs: ts,
+    delayMs: null,
+    note,
+  }
+}

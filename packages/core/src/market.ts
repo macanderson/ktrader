@@ -107,9 +107,12 @@ export interface IndexTick {
   venues?: number
 }
 
-/** The middle of the spread, as Kalshi's implied odds of YES. Null without a two-sided quote. */
+/** Best prices further apart than this, 10¢, belong to an almost empty book. Their middle is not a price. */
+const WIDEST_SPREAD: Price = 1_000
+
+/** The middle of the spread, as Kalshi's implied odds of YES. Null when one side is missing or far away. */
 export function impliedOdds(quote: Pick<Quote, "bid" | "ask">): number | null {
-  return quote.bid === null || quote.ask === null
-    ? null
-    : (quote.bid + quote.ask) / 20_000
+  const { bid, ask } = quote
+  if (bid === null || ask === null || ask - bid > WIDEST_SPREAD) return null
+  return (bid + ask) / 20_000
 }

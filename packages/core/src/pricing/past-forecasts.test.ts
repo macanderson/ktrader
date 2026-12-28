@@ -1,0 +1,211 @@
+import { describe, expect, it } from "vitest"
+
+import { createBitcoin } from "../live/bitcoin"
+import { createRandom } from "../testing/random"
+import { fairValue } from "./fair-value"
+import { pastForecasts } from "./past-forecasts"
+import type { PastMarket } from "./past-forecasts"
+import { addReading, createWindow, forecastAverage } from "./settlement"
+import { createVolatility, returnVariance } from "./volatility"
+import type { MinuteClose } from "./volatility"
+
+const MINUTE = 60_000
+const OPEN = Date.UTC(2026, 9, 14, 15)
+const DAY = 1_440
+
+/** A day and more of minutes before the open, and an hour after it. */
+function minutes(seed: number): MinuteClose[] {
+  const random = createRandom(seed)
+  let close = 50_000
+  return Array.from({ length: DAY + 120 }, (_, i) => {
+    close *= Math.exp(random.normal() * 6e-4)
+    return { ts: OPEN + (i - DAY - 59) * MINUTE, close, moved: 3.6e-7 }
+  })
+}
+
+const priceAt = (closes: readonly MinuteClose[], ts: number): number =>
+  closes.find((one) => one.ts === ts)?.close ?? 0
+
+function marketFrom(
+  closes: readonly MinuteClose[],
+  changes: Partial<PastMarket> = {}
+): PastMarket {
+  const openTs = changes.openTs ?? OPEN
+  return {
+    kind: "updown",
+    openTs,
+    closeTs: openTs + 15 * MINUTE,
+    floorStrike: priceAt(closes, openTs),
+    capStrike: null,
+    stepMs: MINUTE,
+    index: Float64Array.from({ length: 15 }, (_, bar) =>
+      priceAt(closes, openTs + (bar + 1) * MINUTE)
+    ),
+    ...changes,
+  }
+}
+
+/** The same question put to the pieces the live page uses. */
+function liveOdds(
+  market: PastMarket,
+  closes: readonly MinuteClose[],
+  bar: number
+): number {
+  const { openTs, closeTs, kind, floorStrike, capStrike } = market
+  const ts = openTs + (bar + 1) * MINUTE
+  const volatility = createVolatility(closes.filter((one) => one.ts <= ts))
+  const window = addReading(createWindow(closeTs), {
+    ts,
+    value: priceAt(closes, ts),
+    source: "official",
+  })
+  const forecast = volatility && forecastAverage(window, volatility)
+  const contract = { ticker: "", kind, closeTs, floorStrike, capStrike }
+  const fair =
+    forecast &&
+    fairValue({ ...contract, floorInclusive: kind !== "above" }, forecast)
+  // 0 means that there are no odds, so even a sure thing is one step away from it.
+  return fair
+    ? Math.min(9_999, Math.max(1, Math.round(fair.yes * 10_000)))
+    : NaN
+}
+
+const pastOdds = (
+  markets: readonly PastMarket[],
+  closes: readonly MinuteClose[]
+) => pastForecasts(markets, closes).map(({ odds }) => odds)
+
+describe("pastForecasts", () => {
+  it("gives the odds the page would have shown", () => {
+    const closes = minutes(1)
+    const next = marketFrom(closes, { openTs: OPEN + 15 * MINUTE })
+    const level = marketFrom(closes, {
+      kind: "above",
+      closeTs: OPEN + 60 * MINUTE,
+      floorStrike: priceAt(closes, OPEN) + 100,
+      index: Float64Array.from({ length: 60 }, (_, bar) =>
+        priceAt(closes, OPEN + (bar + 1) * MINUTE)
+      ),
+    })
+    const markets = [marketFrom(closes), next, level]
+    const odds = pastOdds(markets, closes)
+    markets.forEach((market, i) => {
+      const last = market.index.length - 1
+      for (const bar of [0, 1, 7, last - 1])
+        expect(odds[i]?.[bar]).toBe(liveOdds(market, closes, bar))
+      // At the close the result is known, and nobody trades on odds any more.
+      expect(odds[i]?.[last]).toBe(0)
+    })
+  })
+
+  it("never uses anything that happened later", () => {
+    const closes = minutes(2)
+    const market = marketFrom(closes)
+    const [before] = pastOdds([market], closes)
+    const now = OPEN + 6 * MINUTE
+    const later = closes.map((one) =>
+      one.ts > now ? { ...one, close: one.close * 1.1, moved: 1e-3 } : one
+    )
+    const index = Float64Array.from(market.index, (value, bar) =>
+      bar > 5 ? value * 1.1 : value
+    )
+    const [after] = pastOdds([{ ...market, index }], later)
+    expect(after?.slice(0, 6)).toEqual(before?.slice(0, 6))
+    expect(after?.slice(6, 14)).not.toEqual(before?.slice(6, 14))
+  })
+
+  describe("with a bar every second", () => {
+    const closes = minutes(3)
+    const strike = 50_000
+    /** The odds after each second when the index stands at `price(bar)`. */
+    const oddsOf = (
+      price: (bar: number) => number,
+      changes: Partial<PastMarket> = {}
+    ) => {
+      const index = Float64Array.from({ length: 900 }, (_, bar) => price(bar))
+      const market = marketFrom(closes, {
+        stepMs: 1_000,
+        floorStrike: strike,
+        index,
+        ...changes,
+      })
+      return pastOdds([market], closes)[0] ?? []
+    }
+
+    it("counts the seconds of the last minute that are already known", () => {
+      // Above the strike for the first half of the last minute, then further below it.
+      const odds = oddsOf((bar) => (bar < 870 ? strike + 20 : strike - 30))
+      expect(odds[868]).toBeGreaterThan(9_900)
+      // Halfway through, one low price does not decide it yet.
+      expect(odds[870]).toBeGreaterThan(1)
+      // With 59 seconds known, the average ends below the strike whatever the last one does.
+      expect(odds[898]).toBe(1)
+      expect(oddsOf(() => strike + 20)[898]).toBe(9_999)
+    })
+
+    it("knows which contracts pay when Bitcoin ends exactly on the strike", () => {
+      expect(oddsOf(() => strike)[898]).toBeGreaterThan(5_000)
+      expect(oddsOf(() => strike, { kind: "above" })[898]).toBeLessThan(5_000)
+    })
+  })
+
+  it("says nothing without a price, a strike or a day of history", () => {
+    const closes = minutes(4)
+    const market = marketFrom(closes)
+    const index = Float64Array.from(market.index, (value, bar) =>
+      bar === 3 ? 0 : value
+    )
+    const [odds] = pastOdds([{ ...market, index }], closes)
+    expect(odds?.[3]).toBe(0)
+    expect(odds?.[4]).toBeGreaterThan(0)
+    expect(pastOdds([{ ...market, floorStrike: 0 }], closes)[0]?.[5]).toBe(0)
+    expect(pastOdds([market], closes.slice(100))[0]?.[5]).toBe(0)
+  })
+
+  it("knows how lively Bitcoin seemed when each market opened", () => {
+    const closes = minutes(6)
+    const openTs = OPEN + 15 * MINUTE
+    const level = {
+      kind: "above",
+      openTs,
+      closeTs: openTs + 60 * MINUTE,
+    } as const
+    const [window, hour] = pastForecasts(
+      [marketFrom(closes, { openTs }), marketFrom(closes, level)],
+      closes
+    )
+    const bitcoin = createBitcoin()
+    bitcoin.addHistory(closes.filter(({ ts }) => ts <= openTs))
+    const move = bitcoin.windowBefore(openTs)
+    expect(move).not.toBeNull()
+    expect(window?.lastWindowSd).toBeCloseTo(move ?? NaN, 10)
+    const volatility = bitcoin.volatility(openTs)
+    const expected = (closeTs: number): number =>
+      volatility ? Math.sqrt(returnVariance(volatility, openTs, closeTs)) : NaN
+    expect(window?.expectedMove).toBeCloseTo(expected(openTs + 15 * MINUTE), 12)
+    expect(hour?.expectedMove).toBeCloseTo(expected(openTs + 60 * MINUTE), 12)
+    // There is no window before an hourly contract.
+    expect(hour?.lastWindowSd).toBeNull()
+  })
+
+  it("starts again after a hole in the history", () => {
+    const closes = minutes(5)
+    const hole = closes.filter(
+      ({ ts }) => ts < OPEN - 30 * MINUTE || ts > OPEN - 10 * MINUTE
+    )
+    const [after] = pastForecasts([marketFrom(closes)], hole)
+    expect(after?.odds[5]).toBeGreaterThan(0)
+    expect(after?.expectedMove).toBeGreaterThan(0)
+    // The price a quarter of an hour before the open fell into the hole.
+    expect(after?.lastWindowSd).toBeNull()
+
+    // Up to six minutes after the last price the forecast still counts.
+    const opened = (minutesLate: number): number | null | undefined =>
+      pastForecasts(
+        [marketFrom(closes, { index: new Float64Array(15) })],
+        closes.filter(({ ts }) => ts <= OPEN - minutesLate * MINUTE)
+      )[0]?.expectedMove
+    expect(opened(6)).toBeGreaterThan(0)
+    expect(opened(7)).toBeNull()
+  })
+})

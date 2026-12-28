@@ -25,6 +25,8 @@ export type NoTradeReason =
   | "just_opened"
   | "closing"
   | "news_window"
+  /** Worth it, but the bankroll and the limits leave less than one contract. */
+  | "no_room"
 
 export type Verdict =
   | {
@@ -36,6 +38,7 @@ export type Verdict =
       maxPrice: Price
       /** Expected profit per contract after the fee, in price units (100 = 1¢). */
       edge: number
+      /** Whole contracts, at least one. */
       contracts: number
     }
   | { kind: "wait"; reason: NoTradeReason }
@@ -48,11 +51,11 @@ export interface Score {
   /** Kalshi's implied odds of YES. */
   market: number | null
   /**
-   * The two combined, weighted by how well each has actually predicted. Verdicts
-   * use this one, so a model that has not beaten Kalshi's price cannot trigger a trade.
+   * Kalshi's odds, moved towards ktrader's as far as results have backed those up.
+   * Verdicts use this one, so odds that have not beaten Kalshi's price cannot trigger a trade.
    */
   blended: number | null
-  /** Weight the model's disagreement currently gets, 0 (ignore it) to 1 (trust it fully). */
+  /** The share of the gap between the two that counts: 0 ignores ktrader's odds, 1 follows them. Below 0 they have misled. */
   modelWeight: number
   /** Expected profit per contract after the fee if bought at market now, in price units. */
   edgeYes: number | null

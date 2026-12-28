@@ -23,15 +23,21 @@ export interface MarketBars {
   /** Lowest and highest price traded inside the bar: what a waiting order could have received. */
   low: Uint16Array
   high: Uint16Array
-  /** Contracts bought by takers inside the bar. */
-  yesQty: Float32Array
-  noQty: Float32Array
+  /** ktrader's own odds of YES at the end of the bar, worked out again as they were then. Always 0 at the close. */
+  odds: Uint16Array
   /** Net dollars of big orders inside the bar, YES positive. All zero when the source has no order sizes. */
   bigNet: Float32Array
   /** Bitcoin index estimate at the end of the bar. */
   index: Float64Array
-  /** Index readings from before the open, same spacing, oldest first: volatility and previous-window signals need them. */
+  /** Index readings from before the open, same spacing, oldest first. The last one is the one at the open. */
   history: Float64Array
+  /**
+   * How far Bitcoin was expected to move between open and close: one standard
+   * deviation, as a share of the price. Null while that could not be said.
+   */
+  expectedMove: number | null
+  /** How far Bitcoin moved in the window before, in standard deviations. Null when unknown, and for the hourly markets. */
+  lastWindowSd: number | null
 }
 
 export interface DatasetInfo {

@@ -45,6 +45,48 @@ export function readingsFromAverage(averages: ArrayLike<number>): Float64Array {
   return moved.map((value, t) => value + (start[t % MINUTE] ?? 0) + level)
 }
 
+/** One finished minute of the index. */
+export interface IndexMinute {
+  /** The end of the minute. */
+  ts: number
+  /** The reading at its end. */
+  close: number
+  /** How much the price moved on the way: `squaredMoves` of the readings 15 seconds apart. */
+  moved: number
+}
+
+/** The whole minutes in readings one second apart. The first reading was known at `ts`, a full second. */
+export function minutesFromReadings(
+  ts: number,
+  readings: ArrayLike<number>
+): IndexMinute[] {
+  const minutes: IndexMinute[] = []
+  const secondsIn = (ts / 1_000) % MINUTE
+  const first = secondsIn === 0 ? 0 : MINUTE - secondsIn
+  for (let end = first + MINUTE; end < readings.length; end += MINUTE) {
+    const prices = [60, 45, 30, 15, 0].map((ago) => readings[end - ago] ?? 0)
+    minutes.push({
+      ts: ts + end * 1_000,
+      close: readings[end] ?? 0,
+      moved: squaredMoves(prices),
+    })
+  }
+  return minutes
+}
+
+/**
+ * Steps of the log price, squared and added up. Over a minute that measures how
+ * lively the price was far better than the distance between start and end does.
+ */
+export function squaredMoves(prices: readonly number[]): number {
+  let sum = 0
+  prices.forEach((price, i) => {
+    const step = Math.log(price / (prices[i - 1] ?? price))
+    sum += step * step
+  })
+  return sum
+}
+
 /** Shrugs off real price jumps, which a mean would spread over the whole minute. */
 function median(values: number[]): number {
   const sorted = values.toSorted((a, b) => a - b)

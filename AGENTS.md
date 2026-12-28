@@ -4,6 +4,7 @@ Real-time signal terminal for Kalshi's Bitcoin contracts: the 15-minute up/down
 markets and the hourly price-level ladders. It shows signals, links to the
 contract, backtests rules and can run one through a separate, guarded bot.
 
+New here? Start with `docs/handoff.md`: what is finished, what is not, and what comes next.
 Read `docs/architecture.md` before changing how parts talk to each other.
 
 ## Layout

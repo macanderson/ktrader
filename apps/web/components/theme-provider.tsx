@@ -3,69 +3,36 @@
 import * as React from "react"
 import { ThemeProvider as NextThemesProvider, useTheme } from "next-themes"
 
-function ThemeProvider({
-  children,
-  ...props
-}: React.ComponentProps<typeof NextThemesProvider>) {
+import { THEME_COLORS } from "@/lib/theme-colors"
+
+// The script sets the theme before the first paint. React complains when it
+// meets a runnable script on the client, where this one has nothing left to do.
+const scriptProps = {
+  type: typeof window === "undefined" ? "text/javascript" : "text/plain",
+}
+
+export function ThemeProvider({ children }: { children: React.ReactNode }) {
   return (
     <NextThemesProvider
       attribute="class"
       defaultTheme="system"
       enableSystem
       disableTransitionOnChange
-      {...props}
+      scriptProps={scriptProps}
     >
-      <ThemeHotkey />
+      <BrowserBarColor />
       {children}
     </NextThemesProvider>
   )
 }
 
-function isTypingTarget(target: EventTarget | null) {
-  if (!(target instanceof HTMLElement)) {
-    return false
-  }
-
-  return (
-    target.isContentEditable ||
-    target.tagName === "INPUT" ||
-    target.tagName === "TEXTAREA" ||
-    target.tagName === "SELECT"
-  )
-}
-
-function ThemeHotkey() {
-  const { resolvedTheme, setTheme } = useTheme()
-
+/** Somebody who picks dark on a light phone should not keep a light address bar. */
+function BrowserBarColor() {
+  const { resolvedTheme } = useTheme()
   React.useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.repeat) {
-        return
-      }
-
-      if (event.metaKey || event.ctrlKey || event.altKey) {
-        return
-      }
-
-      if (event.key.toLowerCase() !== "d") {
-        return
-      }
-
-      if (isTypingTarget(event.target)) {
-        return
-      }
-
-      setTheme(resolvedTheme === "dark" ? "light" : "dark")
-    }
-
-    window.addEventListener("keydown", onKeyDown)
-
-    return () => {
-      window.removeEventListener("keydown", onKeyDown)
-    }
-  }, [resolvedTheme, setTheme])
-
+    if (resolvedTheme !== "light" && resolvedTheme !== "dark") return
+    for (const meta of document.querySelectorAll('meta[name="theme-color"]'))
+      meta.setAttribute("content", THEME_COLORS[resolvedTheme])
+  }, [resolvedTheme])
   return null
 }
-
-export { ThemeProvider }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { Book, LiveEvent, Print, Quote } from "@ktrader/core"
 import { createConflator } from "./conflate"
 import { encodeEvent, STREAM_PREAMBLE } from "./sse"
+import type { PrintsEvent } from "./tape"
 
 const quote = (ticker: string, bid: number): Quote => ({
   ticker,
@@ -55,6 +56,26 @@ describe("createConflator", () => {
     merged.push({ type: "prints", prints: [print("2")] })
     expect(sent).toEqual([{ type: "prints", prints: [print("1")] }])
     expect(merged.drain()).toEqual([{ type: "prints", prints: [print("2")] }])
+    expect(merged.drain()).toEqual([])
+  })
+
+  it("passes on from when the trades are complete, the latest word per contract", () => {
+    const merged = createConflator()
+    const say = (completeFrom: PrintsEvent["completeFrom"], id?: string) => {
+      const prints = id === undefined ? [] : [print(id)]
+      const event: PrintsEvent = { type: "prints", prints, completeFrom }
+      merged.push(event)
+    }
+    say({ A: 1, B: 1 })
+    say({ A: 5 }, "1")
+    expect(merged.drain()).toEqual([
+      { type: "prints", prints: [print("1")], completeFrom: { A: 5, B: 1 } },
+    ])
+    // Even without a trade it is worth an event, but only once.
+    say({ B: 7 })
+    expect(merged.drain()).toEqual([
+      { type: "prints", prints: [], completeFrom: { B: 7 } },
+    ])
     expect(merged.drain()).toEqual([])
   })
 

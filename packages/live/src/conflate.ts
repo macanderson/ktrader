@@ -11,6 +11,9 @@ import type {
   Print,
   Quote,
 } from "@ktrader/core"
+import type { CompleteFrom } from "@ktrader/core/live/trades"
+
+import type { PrintsEvent } from "./tape"
 
 export interface Conflator {
   push(event: LiveEvent): void
@@ -25,6 +28,7 @@ export function createConflator(): Conflator {
   let markets: MarketSpec[] | null = null
   let health: FeedHealth[] | null = null
   let prints: Print[] = []
+  let completeFrom: CompleteFrom = {}
   const quotes = new Map<string, Quote>()
   const books = new Map<string, Book>()
 
@@ -43,9 +47,12 @@ export function createConflator(): Conflator {
         case "book":
           books.set(event.book.ticker, event.book)
           break
-        case "prints":
-          prints.push(...event.prints)
+        case "prints": {
+          const batch: PrintsEvent = event
+          prints.push(...batch.prints)
+          completeFrom = { ...completeFrom, ...batch.completeFrom }
           break
+        }
         case "index":
           index.push(event)
           break
@@ -64,7 +71,12 @@ export function createConflator(): Conflator {
       if (quotes.size > 0)
         out.push({ type: "quotes", quotes: [...quotes.values()] })
       for (const book of books.values()) out.push({ type: "book", book })
-      if (prints.length > 0) out.push({ type: "prints", prints })
+      const hasNews = Object.keys(completeFrom).length > 0
+      if (prints.length > 0 || hasNews) {
+        const batch: PrintsEvent = { type: "prints", prints }
+        if (hasNews) batch.completeFrom = completeFrom
+        out.push(batch)
+      }
       if (health) out.push({ type: "health", feeds: health })
       out.push(...last)
 
@@ -74,6 +86,7 @@ export function createConflator(): Conflator {
       markets = null
       health = null
       prints = []
+      completeFrom = {}
       quotes.clear()
       books.clear()
       return out

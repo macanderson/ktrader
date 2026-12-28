@@ -1,0 +1,104 @@
+/**
+ * What happens inside the worker: feeds the engine, reads it a few times a
+ * second and posts the result to the page.
+ */
+import type { Desk, ParentOrder } from "@ktrader/core"
+import { createEngine } from "@ktrader/core/live/engine"
+import type { ToWorker, Update } from "../lib/live/messages"
+import type { Settings } from "../lib/live/settings"
+import type { Intake, Source } from "./source"
+
+const SECOND = 1_000
+/** Four pictures a second are as many as an eye can use. */
+const VISIBLE_MS = 250
+/** Out of sight only the alerts count, and an edge has to hold for two seconds anyway. */
+const HIDDEN_MS = SECOND
+/** Even when nothing arrives, time passes and prices get old. */
+const IDLE_MS = SECOND
+/** Whoever looked away for this long can wait a moment for the market to come back. */
+const AWAY_MS = 120 * SECOND
+/** The most orders to hold back for a page that nobody sees. */
+const ORDERS_KEPT = 3_000
+
+export interface SessionOptions {
+  settings: Settings
+  visible: boolean
+  createSource(engine: Intake): Source
+  post(update: Update): void
+}
+
+export interface Session {
+  receive(message: Exclude<ToWorker, { type: "start" }>): void
+  stop(): void
+}
+
+export function startSession(options: SessionOptions): Session {
+  let { settings } = options
+  let hiddenSince = options.visible ? null : Date.now()
+  /** Null while nothing is running. */
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let hasNews = false
+  let readAt = 0
+  let desk: Desk | null = null
+  let orders: ParentOrder[] = []
+
+  const engine = createEngine({ closes: [], learned: {}, events: [], settings })
+  const source = options.createSource({
+    push(event) {
+      hasNews = true
+      engine.push(event)
+    },
+    update(inputs) {
+      hasNews = true
+      engine.update(inputs)
+    },
+  })
+
+  const isNeeded = (): boolean =>
+    hiddenSince === null ||
+    settings.backgroundAlerts ||
+    Date.now() - hiddenSince < AWAY_MS
+
+  function stop(): void {
+    if (timer === null) return
+    clearTimeout(timer)
+    timer = null
+    source.close()
+  }
+
+  /** Runs now and then again and again, for as long as somebody needs it. */
+  function tick(): void {
+    if (!isNeeded()) return stop()
+    if (timer === null) source.open()
+    else clearTimeout(timer)
+    timer = setTimeout(tick, hiddenSince === null ? VISIBLE_MS : HIDDEN_MS)
+
+    const now = source.advance(desk)
+    if (!hasNews && Date.now() - readAt < IDLE_MS) return
+    hasNews = false
+    readAt = Date.now()
+    const { alerts, ...reading } = engine.read(now)
+    desk = reading.desk
+    orders = [...orders, ...reading.orders].slice(-ORDERS_KEPT)
+    if (hiddenSince !== null) {
+      if (alerts.length > 0) options.post({ alerts })
+      return
+    }
+    options.post({ desk, alerts, orders })
+    orders = []
+  }
+
+  tick()
+  return {
+    receive(message) {
+      if (message.type === "settings") {
+        settings = message.settings
+        engine.update({ settings })
+      } else if (message.visible) hiddenSince = null
+      else hiddenSince ??= Date.now()
+      hasNews = true
+      tick()
+    },
+    stop,
+  }
+}

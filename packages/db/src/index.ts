@@ -1,6 +1,94 @@
 /**
  * @ktrader/db: storage and ownership. Postgres holds the permanent journal and
  * everything personal; a private Blob store holds what changes every minute.
- * Server only.
+ *
+ * Server only. A browser may load one part of it, `@ktrader/db/bars`, to unpack
+ * the backtest data.
+ *
+ * In Next.js, a page or GET handler that uses any of this has to `await
+ * connection()` (from `next/server`) first. Otherwise the build can run it once,
+ * without a database, and visitors keep getting that answer.
  */
-export {}
+export { type Db, getDb } from "./client"
+export {
+  blobStore,
+  type DocumentStore,
+  folderStore,
+  getDocuments,
+  memoryStore,
+  openDocuments,
+  type StoredDocument,
+} from "./blob"
+export { packBars, unpackBars } from "./bars"
+export {
+  changeBotControl,
+  type ControlReading,
+  type DatasetManifest,
+  type DatasetShard,
+  isLocked,
+  type JsonDocument,
+  jsonDocument,
+  listDatasets,
+  loadDataset,
+  type Loaded,
+  publishDataset,
+  readBotControl,
+  readBotStatus,
+  readShard,
+  saveShard,
+  updateDocument,
+  writeBotStatus,
+} from "./documents"
+export {
+  flushJournal,
+  type FlushReport,
+  type Minute,
+  readMinutes,
+  recordMinute,
+} from "./journal"
+export {
+  type JournalEntry,
+  listNews,
+  listPredictions,
+  listTierDays,
+  listWhaleOrders,
+  type PredictionQuery,
+  type TierDay,
+} from "./journal-queries"
+export type { Page, PageRequest } from "./paging"
+export {
+  type ApiCredential,
+  type BotHistory,
+  type BotRun,
+  commitRule,
+  countTried,
+  deleteRule,
+  findLockedTrial,
+  listAlerts,
+  listCredentials,
+  listEquity,
+  listFills,
+  listOrders,
+  listRules,
+  listRuns,
+  listTrials,
+  readSettings,
+  recordTrial,
+  saveAlerts,
+  saveBotHistory,
+  saveCredential,
+  type SavedRule,
+  saveRule,
+  saveSetting,
+} from "./personal"
+export {
+  type ApiKey,
+  can,
+  type CredentialVault,
+  environmentVault,
+  type Feature,
+  getViewer,
+  type KeyHandle,
+  type KeyPurpose,
+  type Viewer,
+} from "./viewer"

@@ -18,22 +18,27 @@ export interface Recent {
 export function createRecent(spanMs = 3_900_000, staleMs = 15_000): Recent {
   const size = Math.ceil(spanMs / SECOND)
   const values = new Float64Array(size)
-  const seconds = new Float64Array(size).fill(-1)
+  /** When each of them was read. */
+  const times = new Float64Array(size).fill(-1)
   let last: { ts: number; value: number } | null = null
 
   return {
     add({ ts, value }) {
       if (last && ts < last.ts) return
-      const second = Math.floor(ts / SECOND)
-      values[second % size] = value
-      seconds[second % size] = second
+      const place = Math.floor(ts / SECOND) % size
+      values[place] = value
+      times[place] = ts
       last = { ts, value }
     },
     at(ts) {
       const second = Math.floor(ts / SECOND)
       const oldest = Math.max(second - staleMs / SECOND, 0)
-      for (let s = second; s >= oldest; s--)
-        if (seconds[s % size] === s) return values[s % size] ?? null
+      for (let s = second; s >= oldest; s--) {
+        const readTs = times[s % size] ?? -1
+        // One from later in the same second was not known yet.
+        if (readTs <= ts && Math.floor(readTs / SECOND) === s)
+          return values[s % size] ?? null
+      }
       return null
     },
     get last() {

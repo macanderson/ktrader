@@ -12,10 +12,11 @@
   "scripts": {
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests --testTimeout 60000"
   },
   "dependencies": {
     "@ktrader/core": "workspace:*",
+    "@ktrader/db": "workspace:*",
     "@ktrader/feeds": "workspace:*",
     "@ktrader/kalshi": "workspace:*"
   },

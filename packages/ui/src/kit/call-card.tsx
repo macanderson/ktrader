@@ -1,0 +1,281 @@
+"use client"
+
+import { cost, qtyFromContracts } from "@ktrader/core/units"
+
+import { useSteady } from "@ktrader/ui/hooks/use-steady"
+import { FINAL_MINUTE } from "@ktrader/ui/kit/countdown"
+import { LampCard, type Tone } from "@ktrader/ui/kit/lamp-card"
+import { reasonWords, TitleAndDetail } from "@ktrader/ui/kit/reason-text"
+import { ContractButton, TradeButton } from "@ktrader/ui/kit/trade-button"
+import type {
+  MarketName,
+  NoTradeReason,
+  Quote,
+  Score,
+  Side,
+} from "@ktrader/ui/lib/contract"
+import {
+  cents,
+  centsValue,
+  contracts,
+  dollars,
+  hourOfDay,
+  oddsValue,
+  signedCentsValue,
+  signedDollars,
+  timeRange,
+} from "@ktrader/ui/lib/format"
+import { betterSide, oddsOf, priceOf } from "@ktrader/ui/lib/score"
+import { cn } from "@ktrader/ui/lib/utils"
+import { callWord, KIND_WORDS, type Words } from "@ktrader/ui/lib/words"
+
+const SIDES: Side[] = ["yes", "no"]
+const ENDED: Words = {
+  title: "The contract has ended",
+  detail: "The average of the last 60 seconds decides the result.",
+}
+/** These can swap places with every tick, so the text follows only once one of them has lasted. */
+const CLOSE_CALLS: NoTradeReason[] = ["fair_price", "unproven", "wide_spread"]
+const LASTS = 2_000
+
+const isCloseCall = (reason: NoTradeReason | null): boolean =>
+  reason !== null && CLOSE_CALLS.includes(reason)
+
+function windowName(market: MarketName): string {
+  return market.kind === "updown"
+    ? `${timeRange(market.openTs, market.closeTs)} ET`
+    : `${market.label} at ${hourOfDay(market.closeTs)} ET`
+}
+
+function Figure({
+  label,
+  value,
+  unit,
+  className,
+}: {
+  label: React.ReactNode
+  value: string | null
+  unit: string
+  className?: string
+}) {
+  return (
+    <div className={cn("min-w-0", className)}>
+      <dt className="eyebrow whitespace-nowrap">{label}</dt>
+      <dd className="mt-2 text-[clamp(1.625rem,8.6cqi,3.125rem)] leading-none display whitespace-nowrap">
+        {value === null ? (
+          <span className="opacity-50">
+            <span aria-hidden="true">–</span>
+            <span className="sr-only">not available</span>
+          </span>
+        ) : (
+          <>
+            {value}
+            <span className="ml-[0.04em] text-[0.62em]">{unit}</span>
+          </>
+        )}
+      </dd>
+    </div>
+  )
+}
+
+export interface CallCardProps {
+  market: MarketName
+  quote: Pick<Quote, "bid" | "ask">
+  score: Score
+  /** The current time. Null while it is still unknown. */
+  now: number | null
+  /** This exact contract on Kalshi. The side is picked there. */
+  href: string
+  className?: string
+}
+
+/**
+ * The answer to "should I buy, and which side?".
+ *
+ * It lights up only for a trade. Waiting is the normal answer, so it is quiet,
+ * says why, and shows the same three numbers.
+ */
+export function CallCard({
+  market,
+  quote,
+  score,
+  now,
+  href,
+  className,
+}: CallCardProps) {
+  const { verdict } = score
+  const closed = now !== null && now >= market.closeTs
+  const notOpen = now !== null && now < market.openTs
+  // A call for a contract that has ended is no call at all.
+  const trade = verdict.kind === "trade" && !closed ? verdict : null
+  const reason = verdict.kind === "wait" ? verdict.reason : null
+  const lasting = useSteady(reason, LASTS)
+  const shownReason =
+    isCloseCall(reason) && isCloseCall(lasting) ? lasting : reason
+  const text = closed
+    ? ENDED
+    : shownReason && reasonWords({ about: "wait", reason: shownReason })
+  const stale = reason === "stale_data"
+  const quantity = qtyFromContracts(trade?.contracts ?? 0)
+  const side = betterSide(score) ?? "yes"
+  const tone: Tone = trade ? (trade.side === "yes" ? "up" : "down") : "wait"
+  const word = trade
+    ? callWord(market.kind, trade.side)
+    : closed
+      ? "CLOSED"
+      : "WAIT"
+
+  const odds = oddsOf(side, score)
+  const price = trade ? trade.price : priceOf(side, quote)
+  const edge = trade
+    ? trade.edge
+    : closed
+      ? null
+      : side === "yes"
+        ? score.edgeYes
+        : score.edgeNo
+  const until = notOpen ? market.openTs : market.closeTs
+  const finalMinute = now !== null && !closed && until - now <= FINAL_MINUTE
+
+  return (
+    <article
+      data-tone={tone}
+      aria-label={`${KIND_WORDS[market.kind]}, ${windowName(market)}`}
+      className={cn("@container/call grid gap-4", className)}
+    >
+      <LampCard
+        tone={tone}
+        kind={KIND_WORDS[market.kind]}
+        name={windowName(market)}
+        from={market.openTs}
+        until={market.closeTs}
+        countTo={until}
+        countLabel={
+          closed
+            ? "closed"
+            : notOpen
+              ? "to open"
+              : finalMinute
+                ? "final minute"
+                : "to close"
+        }
+        now={now}
+        answer={word}
+        reason={
+          text && (
+            // Room for the longest text, so that the buttons below stay where they are.
+            <TitleAndDetail
+              {...text}
+              className="max-w-[46ch] text-sm [&>p:first-child]:text-lg [&>p:first-child]:tracking-tight [&>p:last-child]:min-h-[3lh] @min-[21rem]/call:[&>p:last-child]:min-h-[2lh]"
+            />
+          )
+        }
+      >
+        <dl
+          className={cn(
+            "-mt-1 -mr-2 -mb-2 grid grid-cols-[auto_auto_auto] items-end justify-between gap-x-3 @min-[18.5rem]/lamp:grid-cols-[1fr_1fr_auto] @md/call:-mr-3 @md/call:-mb-3",
+            stale && "[&_dd]:text-(--lamp-soft)"
+          )}
+        >
+          <Figure
+            className="pb-3 [&>dt]:text-(--lamp-soft)"
+            label={
+              market.kind === "updown"
+                ? `Odds ${callWord("updown", side).toLowerCase()}`
+                : `Odds ${callWord(market.kind, side)}`
+            }
+            value={odds === null ? null : oddsValue(odds)}
+            unit="%"
+          />
+          <Figure
+            className="pb-3 [&>dt]:text-(--lamp-soft)"
+            label={
+              <>
+                Kalshi
+                <span className="@max-[18.5rem]/lamp:sr-only"> price</span>
+              </>
+            }
+            value={price === null ? null : centsValue(price)}
+            unit="¢"
+          />
+          <Figure
+            className={cn(
+              "rounded-[1.125rem] px-4 pt-3 pb-3",
+              tone === "wait"
+                ? "bg-muted [&>dt]:text-muted-foreground"
+                : "bg-(--lamp-ink) text-(--lamp-fill)"
+            )}
+            label={
+              <>
+                Edge
+                <span className="@max-[21rem]/lamp:sr-only"> after fees</span>
+              </>
+            }
+            value={edge === null ? null : signedCentsValue(edge)}
+            unit="¢"
+          />
+        </dl>
+      </LampCard>
+
+      {trade && (
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 px-1 py-1 @min-[21rem]/call:flex @min-[21rem]/call:flex-wrap @min-[21rem]/call:justify-between @md/call:px-2">
+          <Fact label="Pay up to">{cents(trade.maxPrice)}</Fact>
+          <Fact label="Contracts">{contracts(quantity)}</Fact>
+          <Fact label="Costs">
+            {dollars(cost(trade.price, quantity))}
+            <span className="ml-1 text-xs font-normal text-muted-foreground">
+              + fee
+            </span>
+          </Fact>
+          <Fact label="Expected">
+            {signedDollars(cost(trade.edge, quantity))}
+          </Fact>
+        </dl>
+      )}
+
+      {closed ? (
+        <ContractButton href={href} className="h-14 rounded-xl text-base">
+          See the result on Kalshi
+        </ContractButton>
+      ) : (
+        <div className="grid grid-cols-2 gap-2.5">
+          {SIDES.map((option) => (
+            <TradeButton
+              key={option}
+              side={option}
+              price={stale ? null : priceOf(option, quote)}
+              note={stale ? "Price out of date" : undefined}
+              href={href}
+              emphasis={trade?.side === option ? "solid" : "quiet"}
+            />
+          ))}
+        </div>
+      )}
+
+      <p aria-live="polite" className="sr-only">
+        {trade
+          ? `The call is ${word}.`
+          : closed
+            ? "This contract has closed."
+            : "The call is wait."}
+      </p>
+    </article>
+  )
+}
+
+function Fact({
+  label,
+  children,
+}: {
+  label: string
+  children: React.ReactNode
+}) {
+  return (
+    <div>
+      <dt className="eyebrow text-muted-foreground">{label}</dt>
+      <dd className="mt-1 text-lg leading-tight display @md/call:text-xl">
+        {children}
+      </dd>
+    </div>
+  )
+}

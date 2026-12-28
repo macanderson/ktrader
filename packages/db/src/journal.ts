@@ -1,0 +1,546 @@
+/**
+ * The journal: what was predicted every minute, and what came of it.
+ *
+ * Each minute becomes one small document in the document store, which can take a
+ * write a minute for cents a month. Every quarter of an hour the new documents
+ * are copied to Postgres, where the permanent journal lives, so that the database
+ * can sleep in between. A document stays for some hours after it was copied, so
+ * that the newest predictions and their results can be shown without waking it.
+ *
+ * Every step can be repeated: rows have natural keys, a row that is already there
+ * wins, and nothing is deleted before Postgres has confirmed it.
+ */
+import type {
+  Impact,
+  MarketKind,
+  NewsItem,
+  NewsTopic,
+  Outcome,
+  ParentOrder,
+  Prediction,
+  Side,
+  SizeTier,
+  TierResult,
+  Verdict,
+} from "@ktrader/core"
+import { predictionId } from "@ktrader/core/records/prediction"
+import { sql } from "drizzle-orm"
+
+import type { DocumentStore } from "./blob"
+import {
+  byKind,
+  type Check,
+  isBoolean,
+  isCount,
+  isId,
+  isInteger,
+  isMoment,
+  isNumber,
+  isOdds,
+  isPrice,
+  isText,
+  listOf,
+  oneOf,
+  orNull,
+  recordOf,
+  shape,
+} from "./check"
+import { type Db, getDb, sqlState } from "./client"
+import {
+  fromJson,
+  jsonDocument,
+  type JsonDocument,
+  updateDocument,
+} from "./documents"
+import { chunks, incoming, ROWS_AT_ONCE } from "./rows"
+import {
+  newsItems,
+  outcomes,
+  predictions,
+  tierResults,
+  whaleOrders,
+} from "./schema"
+
+export interface Minute {
+  predictions: Prediction[]
+  outcomes: Outcome[]
+  tierResults: TierResult[]
+  whaleOrders: ParentOrder[]
+  news: NewsItem[]
+}
+
+const isKind = oneOf<MarketKind>({
+  updown: true,
+  above: true,
+  range: true,
+  other: true,
+})
+const isSide = oneOf<Side>({ yes: true, no: true })
+const isTier = oneOf<SizeTier>({
+  retail: true,
+  mid: true,
+  whale: true,
+  mega: true,
+})
+
+const hasPredictionFields = shape<Prediction>({
+  id: isId,
+  ticker: isId,
+  eventTicker: isId,
+  seriesTicker: isId,
+  kind: isKind,
+  ts: isMoment,
+  closeTs: isMoment,
+  floorStrike: orNull(isNumber),
+  capStrike: orNull(isNumber),
+  index: orNull(isNumber),
+  indexSource: oneOf({ official: true, estimate: true }),
+  bid: orNull(isPrice),
+  ask: orNull(isPrice),
+  model: isOdds,
+  market: orNull(isOdds),
+  blended: isOdds,
+  verdict: byKind<Verdict>({
+    trade: {
+      side: isSide,
+      price: isPrice,
+      maxPrice: isPrice,
+      edge: isNumber,
+      contracts: isNumber,
+    },
+    wait: {
+      reason: oneOf({
+        fair_price: true,
+        unproven: true,
+        no_quote: true,
+        wide_spread: true,
+        stale_data: true,
+        just_opened: true,
+        closing: true,
+        news_window: true,
+        no_room: true,
+      }),
+    },
+  }),
+  features: listOf(isNumber),
+  featureVersion: isCount,
+  modelVersion: isText,
+})
+/** Postgres keeps the ticker and the minute instead of the id, so the id may not say anything else. */
+const isPrediction: Check<Prediction> = (value): value is Prediction =>
+  hasPredictionFields(value) &&
+  value.id === predictionId(value.ticker, value.ts)
+
+const isOutcome = shape<Outcome>({
+  ticker: isId,
+  eventTicker: isId,
+  seriesTicker: isId,
+  kind: isKind,
+  openTs: isMoment,
+  closeTs: isMoment,
+  floorStrike: orNull(isNumber),
+  capStrike: orNull(isNumber),
+  settledAt: orNull(isNumber),
+  result: isSide,
+  volume: isNumber,
+  settledTs: isMoment,
+})
+
+const isTierResult = shape<TierResult>({
+  ticker: isId,
+  closeTs: isMoment,
+  tier: isTier,
+  orders: isCount,
+  yes: isInteger,
+  no: isInteger,
+  profit: isInteger,
+  after60s: orNull(isNumber),
+})
+
+const isOrder = shape<ParentOrder>({
+  id: isId,
+  ticker: isId,
+  ts: isMoment,
+  taker: isSide,
+  qty: isInteger,
+  avgPrice: isNumber,
+  worstPrice: isPrice,
+  cost: isInteger,
+  effective: isInteger,
+  tier: isTier,
+  prints: isCount,
+  levels: isCount,
+  sweep: isBoolean,
+  tail: isBoolean,
+  direction: (value): value is 1 | -1 | 0 =>
+    value === 1 || value === -1 || value === 0,
+  msToClose: isInteger,
+})
+
+const isNews = shape<NewsItem>({
+  id: isId,
+  ts: isMoment,
+  seenTs: isMoment,
+  source: isText,
+  title: isText,
+  url: isText,
+  impact: (value): value is Impact => value === 1 || value === 2 || value === 3,
+  topics: listOf(
+    oneOf<NewsTopic>({
+      rates: true,
+      inflation: true,
+      jobs: true,
+      regulation: true,
+      exchange: true,
+      network: true,
+      options: true,
+      politics: true,
+      market: true,
+    })
+  ),
+})
+
+const isMinute: Check<Minute> = shape<Minute>({
+  predictions: listOf(isPrediction),
+  outcomes: listOf(isOutcome),
+  tierResults: listOf(isTierResult),
+  whaleOrders: listOf(isOrder),
+  news: listOf(isNews),
+})
+
+const parseMinute = (saved: unknown): Minute | null =>
+  isMinute(saved) ? saved : null
+
+const MINUTE_MS = 60_000
+const PREFIX = "journal/"
+
+/** "journal/2026-12-28/13-05.json", in UTC: by name is by time. */
+const nameOf = (ts: number): string => {
+  const [day = "", time = ""] = new Date(ts).toISOString().split("T")
+  return `${PREFIX}${day}/${time.slice(0, 5).replace(":", "-")}.json`
+}
+
+/** The start of the minute a document is about. NaN when the name is not one of ours. */
+const minuteOf = (name: string): number =>
+  Date.parse(
+    name
+      .slice(PREFIX.length, -".json".length)
+      .replace(/^(\d{4}-\d\d-\d\d)\/(\d\d)-(\d\d)$/, "$1T$2:$3:00Z")
+  )
+
+const documentOf = (ts: number): JsonDocument<Minute> =>
+  jsonDocument(nameOf(ts), parseMinute)
+
+/** The rows that are fit to store. The keys of the others are added to `rejected`. */
+function fit<T>(
+  rows: readonly T[] | undefined,
+  check: Check<T>,
+  keyOf: (row: T) => string,
+  rejected: string[]
+): T[] {
+  return (rows ?? []).filter((row) => {
+    const good = check(row)
+    if (!good) rejected.push(keyOf(row))
+    return good
+  })
+}
+
+/** One row per key: the first one. */
+function firsts<T>(rows: readonly T[], keyOf: (row: T) => string): T[] {
+  const kept = new Map<string, T>()
+  for (const row of rows) if (!kept.has(keyOf(row))) kept.set(keyOf(row), row)
+  return [...kept.values()]
+}
+
+const byId = ({ id }: { id: string }): string => id
+const byTicker = ({ ticker }: { ticker: string }): string => ticker
+const byTier = ({ ticker, tier }: TierResult): string => `${ticker} ${tier}`
+
+/** Everything in one, with one row per key. */
+const join = (minutes: readonly Minute[]): Minute => ({
+  predictions: firsts(
+    minutes.flatMap((m) => m.predictions),
+    byId
+  ),
+  outcomes: firsts(
+    minutes.flatMap((m) => m.outcomes),
+    byTicker
+  ),
+  tierResults: firsts(
+    minutes.flatMap((m) => m.tierResults),
+    byTier
+  ),
+  whaleOrders: firsts(
+    minutes.flatMap((m) => m.whaleOrders),
+    byId
+  ),
+  news: firsts(
+    minutes.flatMap((m) => m.news),
+    byId
+  ),
+})
+
+const rowsIn = (m: Minute): number =>
+  m.predictions.length +
+  m.outcomes.length +
+  m.tierResults.length +
+  m.whaleOrders.length +
+  m.news.length
+
+/**
+ * Adds rows to the journal of the minute that contains `now`. Running it again
+ * changes nothing, and what was predicted first stays. A broken row, say one with
+ * a number that is not finite, is left out so that it cannot take the rest with
+ * it, and its key is returned.
+ */
+export async function recordMinute(
+  store: DocumentStore,
+  now: number,
+  input: Partial<Minute>
+): Promise<{ rejected: string[] }> {
+  const rejected: string[] = []
+  const added: Minute = {
+    predictions: fit(
+      input.predictions?.map((row): Prediction =>
+        row.indexSource === "official" ? { ...row, index: null } : row
+      ),
+      isPrediction,
+      byId,
+      rejected
+    ),
+    outcomes: fit(input.outcomes, isOutcome, byTicker, rejected),
+    tierResults: fit(input.tierResults, isTierResult, byTier, rejected),
+    whaleOrders: fit(input.whaleOrders, isOrder, byId, rejected),
+    news: fit(input.news, isNews, byId, rejected),
+  }
+  await updateDocument(store, documentOf(now), (saved) => {
+    const before = join(saved ? [saved] : [])
+    const after = join([before, added])
+    return rowsIn(after) > rowsIn(before) ? after : null
+  })
+  return { rejected }
+}
+
+/**
+ * Everything recorded from the minute of `from` up to and including the minute of
+ * `to`, joined. Costs one read per minute and only reaches back some hours: older
+ * minutes are in Postgres.
+ */
+export async function readMinutes(
+  store: DocumentStore,
+  from: number,
+  to: number
+): Promise<Minute> {
+  const first = Math.floor(from / MINUTE_MS)
+  const count = Math.floor(to / MINUTE_MS) - first + 1
+  const starts = Array.from(
+    { length: count },
+    (_, i) => (first + i) * MINUTE_MS
+  )
+  const found: Minute[] = []
+  for (const some of chunks(starts, 10)) {
+    const loaded = await Promise.all(
+      some.map((ts) => documentOf(ts).load(store))
+    )
+    found.push(...loaded.flatMap(({ value }) => value ?? []))
+  }
+  return join(found)
+}
+
+const WINDOW_MS = 15 * MINUTE_MS
+/** Results can come six hours late, and the first prediction of an hourly contract is made an hour before it closes. */
+const KEEP_MS = 8 * 60 * MINUTE_MS
+/** Progress is saved after every batch, so a run that is cut off still gets somewhere. */
+const BATCH = 25
+const MOST_BATCHES = 8
+/** Neon's free plan refuses writes at 1 GB. The rest is for rules, trials and the bot's history. */
+const FULL_BYTES = 900_000_000
+
+interface Progress {
+  /** The quarter of an hour somebody last started a run in. */
+  window: number
+  /** Which version of each document is in Postgres. */
+  done: Record<string, string>
+}
+
+const progress = jsonDocument<Progress>("journal-progress.json", (saved) =>
+  shape<Progress>({ window: isInteger, done: recordOf(isText) })(saved)
+    ? saved
+    : null
+)
+
+export interface FlushReport {
+  status:
+    | "done"
+    /** Somebody already took care of this quarter of an hour. */
+    | "not_due"
+    /** None is connected. The documents wait until there is one. */
+    | "no_database"
+    /** Postgres is nearly out of space. The documents stay where they are. */
+    | "database_full"
+  /** Documents copied by this call, and how many still have to be. */
+  copied: number
+  waiting: number
+  /** Documents that could not be used. They were moved to `journal-damaged/`. */
+  damaged: string[]
+}
+
+/**
+ * Copies the journal to Postgres. Call it every minute: it does something once
+ * per quarter of an hour and otherwise costs one small read. That also keeps a
+ * database that is down from being woken every minute.
+ *
+ * It may stop anywhere, also by throwing when the database cannot be reached.
+ * What was not marked as done is copied again next time, which changes nothing.
+ */
+export async function flushJournal(
+  store: DocumentStore,
+  now: number,
+  openDb: () => Promise<Db | null> = getDb
+): Promise<FlushReport> {
+  const report: FlushReport = {
+    status: "not_due",
+    copied: 0,
+    waiting: 0,
+    damaged: [],
+  }
+  const window = Math.floor(now / WINDOW_MS)
+  const last = await progress.load(store)
+  if (last.value?.window === window) return report
+  // Two functions can get here together. Only the one that writes this first goes on.
+  let done = last.value?.done ?? {}
+  let version = await progress.replace(store, { window, done }, last.etag)
+  if (version === null) return report
+
+  const { documents } = await store.list(PREFIX)
+  const waiting = documents.filter(({ name, etag }) => done[name] !== etag)
+  // Only documents that still exist need their mark.
+  done = Object.fromEntries(
+    documents.flatMap(({ name, etag }) =>
+      done[name] === etag ? [[name, etag]] : []
+    )
+  )
+  report.waiting = waiting.length
+  const isOld = (name: string): boolean => minuteOf(name) < now - KEEP_MS
+
+  if (waiting.length > 0) {
+    const db = await openDb()
+    if (!db) {
+      // Memory is the one place where keeping everything for later would end badly.
+      if (store.kind === "memory")
+        await store.remove(documents.map((d) => d.name).filter(isOld))
+      return { ...report, status: "no_database" }
+    }
+    if ((await bytesUsed(db)) > FULL_BYTES)
+      return { ...report, status: "database_full" }
+
+    for (const batch of chunks(waiting, BATCH).slice(0, MOST_BATCHES)) {
+      for (const { name, etag } of batch) {
+        report.waiting -= 1
+        if (await copyDocument(store, db, name)) {
+          report.copied += 1
+          done[name] = etag
+        } else report.damaged.push(name)
+      }
+      version = await progress.replace(store, { window, done }, version)
+      // This took so long that the next run has started. It carries on from here.
+      if (version === null) return { ...report, status: "done" }
+    }
+  }
+  await store.remove(Object.keys(done).filter(isOld))
+  return { ...report, status: "done" }
+}
+
+async function bytesUsed(db: Db): Promise<number> {
+  const [row] = await db
+    .select({
+      bytes: sql`pg_database_size(current_database())`.mapWith(Number),
+    })
+    .from(sql`(select 1) as one`)
+  return row?.bytes ?? 0
+}
+
+/** False when the document could not be used and was moved aside. */
+async function copyDocument(
+  store: DocumentStore,
+  db: Db,
+  name: string
+): Promise<boolean> {
+  const found = await store.read(name)
+  if (!found) return true
+  const minute = parseMinute(fromJson(found.body))
+  const recordedTs = minuteOf(name)
+  if (minute && Number.isFinite(recordedTs)) {
+    try {
+      await insertMinute(db, minute, recordedTs)
+      return true
+    } catch (error) {
+      if (!isAboutTheData(error)) throw error
+    }
+  }
+  // One bad document must not hold up all the ones after it.
+  await store.write(`journal-damaged/${name.slice(PREFIX.length)}`, found.body)
+  await store.remove([name])
+  return false
+}
+
+/** Postgres looked at the rows and refused them: trying again would end the same way. */
+const isAboutTheData = (error: unknown): boolean =>
+  ["21", "22", "23", "54"].includes(sqlState(error)?.slice(0, 2) ?? "")
+
+/** All of it or nothing. */
+async function insertMinute(
+  db: Db,
+  minute: Minute,
+  recordedTs: number
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    for (const rows of chunks(minute.predictions, ROWS_AT_ONCE))
+      await tx.insert(predictions).values(rows.map(toRow)).onConflictDoNothing()
+    for (const rows of chunks(minute.outcomes, ROWS_AT_ONCE))
+      await tx
+        .insert(outcomes)
+        .values(rows.map((row) => ({ ...row, recordedTs })))
+        .onConflictDoUpdate({
+          target: outcomes.ticker,
+          set: incoming(outcomes),
+          setWhere: sql`excluded.recorded_ts > ${outcomes.recordedTs}`,
+        })
+    for (const rows of chunks(minute.tierResults, ROWS_AT_ONCE))
+      await tx
+        .insert(tierResults)
+        .values(rows.map((row) => ({ ...row, recordedTs })))
+        .onConflictDoUpdate({
+          target: [tierResults.ticker, tierResults.tier],
+          set: incoming(tierResults),
+          setWhere: sql`excluded.recorded_ts > ${tierResults.recordedTs}`,
+        })
+    for (const rows of chunks(minute.whaleOrders, ROWS_AT_ONCE))
+      await tx.insert(whaleOrders).values(rows).onConflictDoNothing()
+    for (const rows of chunks(minute.news, ROWS_AT_ONCE))
+      await tx.insert(newsItems).values(rows).onConflictDoNothing()
+  })
+}
+
+function toRow({
+  id: _id,
+  index,
+  verdict,
+  ...row
+}: Prediction): typeof predictions.$inferInsert {
+  return {
+    ...row,
+    minute: Math.floor(row.ts / MINUTE_MS),
+    indexValue: index,
+    ...(verdict.kind === "trade"
+      ? {
+          verdict: "trade",
+          side: verdict.side,
+          price: verdict.price,
+          maxPrice: verdict.maxPrice,
+          edge: verdict.edge,
+          contracts: verdict.contracts,
+        }
+      : { verdict: verdict.reason }),
+  }
+}

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest"
-import { readingsFromAverage } from "./readings"
+import {
+  minutesFromReadings,
+  readingsFromAverage,
+  squaredMoves,
+} from "./readings"
 import { createRandom } from "./testing/random"
 
 /** Three hours of a price that moves about $4 a second, and its running 60-second average. */
@@ -47,5 +51,45 @@ describe("readingsFromAverage", () => {
 
   it("refuses a stretch that is too short to be sure", () => {
     expect(() => readingsFromAverage(new Array(3_599).fill(1))).toThrow("hour")
+  })
+})
+
+describe("minutesFromReadings", () => {
+  const at = (minute: number, second = 0) =>
+    Date.UTC(2026, 11, 28, 14, minute, second)
+  const flat = (seconds: number) => new Array<number>(seconds).fill(100)
+
+  it("ends a minute with the reading known on the minute", () => {
+    // Known at 14:00:00, 14:00:01 and so on up to 14:02:00.
+    const readings = Array.from({ length: 121 }, (_, i) => 100 + i)
+    expect(
+      minutesFromReadings(at(0), readings).map(({ ts, close }) => [ts, close])
+    ).toEqual([
+      [at(1), 160],
+      [at(2), 220],
+    ])
+  })
+
+  it("leaves out minutes it saw only a part of", () => {
+    // From 14:00:20 to 14:02:59: only the minute from 14:01 to 14:02 is complete.
+    const minutes = minutesFromReadings(at(0, 20), flat(160))
+    expect(minutes.map(({ ts }) => ts)).toEqual([at(2)])
+    expect(minutesFromReadings(at(0), flat(60))).toEqual([])
+  })
+
+  it("counts a move there and back, which the price at the end does not show", () => {
+    const readings = flat(61)
+    readings.fill(101, 20, 50)
+    const [minute] = minutesFromReadings(at(0), readings)
+    expect(minute?.close).toBe(100)
+    expect(minute?.moved).toBeCloseTo(2 * Math.log(1.01) ** 2, 12)
+  })
+})
+
+describe("squaredMoves", () => {
+  it("adds up the squared steps of the log price", () => {
+    expect(squaredMoves([100, 100])).toBe(0)
+    expect(squaredMoves([100, 200, 100])).toBeCloseTo(2 * Math.log(2) ** 2, 12)
+    expect(squaredMoves([])).toBe(0)
   })
 })

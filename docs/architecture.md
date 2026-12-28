@@ -28,7 +28,7 @@ flowchart LR
 | `packages/core`   | Every number: odds, fees, edges, flow, learning, rules, simulator, limits             | nothing                       |
 | `packages/kalshi` | Kalshi's wire format, tickers, links, REST and socket clients, signing, order gateway | core                          |
 | `packages/feeds`  | Exchange prices, the Bitcoin index estimate, news and calendar sources                | core                          |
-| `packages/live`   | The hub: joins Kalshi and the exchanges into one `LiveEvent` stream                   | core, kalshi, feeds           |
+| `packages/live`   | The hub: one `LiveEvent` stream from Kalshi and the exchanges. Finished markets       | core, kalshi, feeds, db       |
 | `packages/db`     | Storage: Neon tables, the private Blob store, who is looking                          | core                          |
 | `packages/ui`     | Theme, shadcn/ui primitives, the ktrader component kit                                | core (types and formatting)   |
 | `apps/web`        | Pages, route handlers, the worker, scheduled jobs                                     | everything above              |
@@ -78,8 +78,9 @@ for an index, a fair value, a derived work or a trading algorithm without consen
 
 1. `pricing/` turns Bitcoin's price, the strike, the time left and recent
    volatility into odds. Kalshi's price is not an input.
-2. `learn/` combines those odds with Kalshi's, weighted by how well each has
-   really predicted. Until the model has proved better, its weight is near zero.
+2. `learning/trust.ts` starts from Kalshi's price and moves it part of the way towards
+   those odds. How far is learned from results, anew every night and separately for five
+   parts of a contract's life. Where past results do not support our odds, the price stays.
 3. `decide.ts` subtracts the fee and the spread. The answer is `trade` only when
    the remaining edge is larger than its own uncertainty. Otherwise it is `wait`,
    with the reason.
@@ -148,17 +149,45 @@ group on start, which cancels the bot's own leftovers and nothing placed by hand
 reads positions back before its first order. Vercel functions stop after minutes and
 cannot do this job.
 
+## The playbook
+
+Markets change, so one rule for all times is not enough, and switching rules by feel is
+how people fool themselves. The playbook does it by record:
+
+- Every rule in it is followed on paper all the time. Each finished window is replayed with
+  the backtester's own code (`playWindow`), fifteen minutes after the bot could have traded it.
+- What is known about a rule is an estimate of what it makes per contract after fees, with
+  its doubt, separately for calm and wild markets (`playbook/belief.ts`). It starts as a
+  loser, because nearly every rule we tested was one, and old results fade.
+- Before a window opens at most one rule is picked: the one with the best outlook in the
+  market of that moment, and only when it is at least 95% likely to earn money. Its size
+  grows with the evidence. Otherwise nobody trades, which is the normal answer.
+- A rule keeps the window it was picked for and closes what it opened.
+
+`advancePlaybook` in `packages/live/src/playbook.ts` keeps the record in the document store,
+once a minute with the other jobs. All of it can be worked out again from Kalshi's past
+prices, so losing the document costs a few minutes and nothing else. While the record is
+behind or belongs to other rules, nobody trades.
+
+A result is known about ten seconds after a window closes, when the next one is already
+open. So the newest result a pick can use is from the window before the last.
+
 ## Records and learning
 
 Every minute a scheduled job writes a `Prediction` for each contract being
 followed, before the result is known. When a contract settles it writes the
 `Outcome` and a `TierResult` for each order size. Predictions are never edited.
 
-- **Private Blob store**: the learner's state and the last hours of the journal. Written every minute.
+- **Private Blob store**: what was learned, the playbook's record and the last hours of
+  the journal. Checked every minute.
 - **Neon Postgres**: the permanent journal and everything personal. Written in
   batches every 15 minutes, so the database can sleep in between.
 
-Learning uses the inputs saved with each prediction and never recomputes them.
+`advanceTrust` in `packages/live/src/trust.ts` learns from finished contracts, for each
+series on its own. It needs no journal: like the playbook's record, everything it knows
+can be worked out again from Kalshi's past prices. A backtest learns the same way as it
+goes along, so on every day it knows only what was known then.
+
 The app runs without either store: predictions are then kept in memory and the
 page says they are not being saved.
 
@@ -187,7 +216,7 @@ to sign a data license. Opening this to other people needs consent from all thre
 | `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY`   | bot      | Practice trading on Kalshi's demo exchange         |
 | `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | bot      | Real orders. Never needed by the web app           |
 | `DATABASE_URL`                                        | web, bot | Permanent journal, saved rules, bot history        |
-| `BLOB_STORE_ID`                                       | web      | Learner state, backtest data, bot control          |
+| `BLOB_STORE_ID`                                       | web      | What was learned, backtest data, bot control       |
 | `BLOB_READ_WRITE_TOKEN`                               | bot      | The same store, from outside Vercel                |
 | `CRON_SECRET`                                         | web      | Scheduled jobs                                     |
 | `BOT_ALLOW_LIVE`, `BOT_MAX_*`                         | bot      | Real-money permission and hard ceilings            |

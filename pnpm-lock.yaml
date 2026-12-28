@@ -341,6 +341,9 @@ importers:
       '@ktrader/core':
         specifier: workspace:*
         version: link:../core
+      '@ktrader/db':
+        specifier: workspace:*
+        version: link:../db
       '@ktrader/feeds':
         specifier: workspace:*
         version: link:../feeds

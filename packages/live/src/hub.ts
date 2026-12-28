@@ -1,0 +1,371 @@
+/**
+ * Joins Kalshi, and where there is no browser also the exchanges, into one
+ * stream of events. It remembers how things stand, so that a listener can join
+ * at any moment and be caught up at once.
+ */
+import type {
+  Book,
+  FeedHealth,
+  FeedMode,
+  IndexTick,
+  LiveEvent,
+  Quote,
+} from "@ktrader/core"
+import type { CompleteFrom } from "@ktrader/core/live/trades"
+import type {
+  ExchangeWatch,
+  watchExchanges,
+} from "@ktrader/feeds/exchanges/watch"
+import { createIndexEstimator } from "@ktrader/feeds/index-estimate"
+import type { KalshiRest } from "@ktrader/kalshi/rest"
+
+import { systemClock } from "./clock"
+import type { Clock } from "./clock"
+import type { Feed, OpenFeed, Sink } from "./feed"
+import { follow, FOLLOWING_NOTHING } from "./follow"
+import { explain, indexHealth, liveHealth, pollHealth } from "./health"
+import type { PollStatus } from "./health"
+import { createListing } from "./listing"
+import { POLL_EVERY, startPolling } from "./poll"
+import type { Poller } from "./poll"
+import { createTape } from "./tape"
+import type { PrintsEvent } from "./tape"
+
+const SECOND = 1_000
+const MINUTE = 60 * SECOND
+
+const PULSE = 100
+const HEALTH_EVERY = 5 * SECOND
+/** Enough to draw the window that is running. */
+const INDEX_KEPT = 20 * MINUTE
+/** An older reading no longer says where on the ladders the price is. */
+const PRICE_FRESH = 2 * MINUTE
+/** How long the live feed may be gone before the public endpoints take over. */
+const PATIENCE = 10 * SECOND
+/** The live feed announces a pause or a new strike. Without it we have to go and look. */
+const REFRESH_EVERY = {
+  socket: { window: 5 * MINUTE, hourly: 5 * MINUTE },
+  poll: { window: 15 * SECOND, hourly: MINUTE },
+}
+
+export type Listener = (event: LiveEvent) => void
+
+export interface Hub {
+  start(): void
+  /** For good: to start again, create a new hub. */
+  stop(): void
+  /** Calls the listener with every event from now on. Returns the way out. */
+  on(listener: Listener): () => void
+  /** How things stand, for a listener that joins late. Begins with `hello`. */
+  snapshot(): LiveEvent[]
+}
+
+export type HubRest = Pick<KalshiRest, "event" | "books" | "list">
+
+export interface HubOptions {
+  rest: HubRest
+  /** Kalshi's live feed. Null reads the public endpoints every few seconds. */
+  openFeed: OpenFeed | null
+  /** Why there is no live feed, as one sentence for the page. */
+  whyPolling?: string
+  /** Also listens to the exchanges and estimates the index. For the bot and for scheduled jobs: a browser does this itself. */
+  watchExchanges?: typeof watchExchanges
+  clock?: Clock
+  pollEvery?: typeof POLL_EVERY
+}
+
+export function createHub(options: HubOptions): Hub {
+  const { rest, clock = systemClock, pollEvery = POLL_EVERY } = options
+  const listeners = new Set<Listener>()
+  let cancelPulse: (() => void) | null = null
+
+  let mode: FeedMode = options.openFeed ? "socket" : "poll"
+  let feed: Feed | null = null
+  /** When the live feed last worked. */
+  let feedTs = 0
+  let poller: Poller | null = null
+  const polled: PollStatus = {
+    okTs: null,
+    problem: null,
+    trades: { okTs: null, problem: null },
+  }
+  let exchanges: ExchangeWatch | null = null
+  const estimator = createIndexEstimator()
+
+  let following = FOLLOWING_NOTHING
+  let followed: ReadonlySet<string> = new Set()
+  const quotes = new Map<string, Quote>()
+  const books = new Map<string, Book>()
+  const tape = createTape()
+  const index: IndexTick[] = []
+  /** Prices that came with the list of contracts, for as long as there are no better ones. */
+  const listed = new Map<string, Quote>()
+  let told = { ts: 0, summary: "" }
+
+  const emit = (event: LiveEvent): void => {
+    for (const listener of listeners) listener(event)
+  }
+
+  const listing = createListing({
+    rest,
+    clock,
+    refreshEvery: (series) =>
+      REFRESH_EVERY[mode][series === "KXBTC15M" ? "window" : "hourly"],
+    onRead(rows) {
+      answered()
+      for (const { spec, quote } of rows) listed.set(spec.ticker, quote)
+      refollow()
+    },
+    onProblem: (problem) => (polled.problem = problem),
+  })
+
+  /** Whether a price is newer than the last one and from before the close. After that nobody can trade at it. */
+  const isNews = (
+    { ticker, ts }: Quote | Book,
+    last: Quote | Book | undefined
+  ): boolean =>
+    followed.has(ticker) &&
+    ts >= (last?.ts ?? 0) &&
+    ts < (listing.specs.get(ticker)?.closeTs ?? 0)
+
+  const sink: Sink = {
+    quotes(some) {
+      const news = some.filter((quote) =>
+        isNews(quote, quotes.get(quote.ticker))
+      )
+      if (news.length === 0) return
+      for (const quote of news) quotes.set(quote.ticker, quote)
+      emit({ type: "quotes", quotes: news })
+    },
+    book(book) {
+      if (!isNews(book, books.get(book.ticker))) return
+      books.set(book.ticker, book)
+      emit({ type: "book", book })
+    },
+    trades({ prints, completeFrom }) {
+      const event = tape.add(prints, completeFrom)
+      if (event) emit(event)
+    },
+    knownUntil: (ticker) => tape.knownUntil(ticker),
+    index(tick) {
+      const last = index.findLast(({ source }) => source === tick.source)
+      if (last && last.ts >= tick.ts) return
+      if (tick.source === "official") estimator.addOfficial(tick, clock.now())
+      index.push(tick)
+      while (index[0] && index[0].ts < tick.ts - INDEX_KEPT) index.shift()
+      emit({ type: "index", tick })
+    },
+    change(ticker, change) {
+      if (listing.change(ticker, change)) refollow()
+    },
+    reread: () => listing.reread(),
+  }
+
+  function answered(): void {
+    polled.okTs = clock.now()
+    polled.problem = null
+  }
+
+  /** Where Bitcoin is, roughly. A window's strike is the index at its open, so the newest one will do. */
+  function price(now: number): number | null {
+    const last = index.at(-1)
+    if (last && now - last.ts < PRICE_FRESH) return last.value
+    const windows = [...listing.specs.values()]
+      .filter((spec) => spec.kind === "updown" && spec.floorStrike !== null)
+      .sort((a, b) => b.openTs - a.openTs)
+    return windows[0]?.floorStrike ?? null
+  }
+
+  /** Works out which contracts matter now, and tells everyone when that has changed. */
+  function refollow(): void {
+    const now = clock.now()
+    const before = following
+    following = follow(listing.specs.values(), price(now), now, before)
+    const { markets } = following
+    feed?.follow(markets, now)
+    const isSame =
+      markets.length === before.markets.length &&
+      markets.every((spec, i) => spec === before.markets[i])
+    if (isSame) return
+
+    followed = new Set(markets.map(({ ticker }) => ticker))
+    tape.keep(followed)
+    keepOnly(quotes, followed)
+    keepOnly(books, followed)
+    keepOnly(listed, listing.specs)
+    emit({ type: "markets", markets })
+    const unpriced = markets.filter(({ ticker }) => !quotes.has(ticker))
+    sink.quotes(unpriced.flatMap(({ ticker }) => listed.get(ticker) ?? []))
+    for (const { kind, closeTs, settledAt } of markets)
+      if (kind === "updown" && settledAt !== null)
+        estimator.addSettlement(closeTs, settledAt)
+    if (!poller) return
+    const unread: PrintsEvent = {
+      type: "prints",
+      prints: [],
+      completeFrom: unreadTrades(),
+    }
+    emit(unread)
+    poller.readNow()
+  }
+
+  /**
+   * Fifty hourly contracts are too many to read their trades every few seconds.
+   * This says that all of them are missing, or no news would pass for a quiet market.
+   */
+  function unreadTrades(): CompleteFrom {
+    const hourly = following.markets.filter(({ kind }) => kind !== "updown")
+    return Object.fromEntries(
+      mode === "poll" ? hourly.map((spec) => [spec.ticker, spec.closeTs]) : []
+    )
+  }
+
+  function bestPrices({ ticker, ts, bids, asks }: Book): Quote {
+    const [[bid], [ask]] = [bids, asks]
+    return {
+      ticker,
+      ts,
+      bid: bid?.price ?? null,
+      bidQty: bid?.qty ?? 0,
+      ask: ask?.price ?? null,
+      askQty: ask?.qty ?? 0,
+      last: tape.lastPrice(ticker) ?? listed.get(ticker)?.last ?? null,
+    }
+  }
+
+  const startPoller = (): Poller =>
+    startPolling({
+      rest,
+      clock,
+      every: pollEvery,
+      markets: () => following.markets,
+      knownUntil: (ticker) => tape.knownUntil(ticker),
+      onBooks(some) {
+        answered()
+        sink.quotes(some.map(bestPrices))
+        // Of the hourly contracts only the best prices are shown.
+        for (const book of some)
+          if (listing.specs.get(book.ticker)?.kind === "updown") sink.book(book)
+      },
+      onTrades(history) {
+        answered()
+        polled.trades = { okTs: clock.now(), problem: null }
+        sink.trades(history)
+      },
+      onProblem(what, error) {
+        polled.problem = explain(error)
+        if (what === "trades") polled.trades.problem = polled.problem
+      },
+    })
+
+  /** Reads the public endpoints while the live feed is gone, and stops once it is back. */
+  function chooseMode(now: number): void {
+    if (!feed) return
+    const { isLive, isRefused } = feed.status()
+    if (isLive) feedTs = now
+    const isGone = isRefused || now - feedTs >= PATIENCE
+    const next = isLive ? "socket" : isGone ? "poll" : mode
+    if (next === mode) return
+    mode = next
+    poller?.stop()
+    poller = next === "poll" ? startPoller() : null
+    // Everyone starts over from how things stand now.
+    snapshot().forEach(emit)
+  }
+
+  function estimateIndex(now: number): void {
+    const reading = exchanges && estimator.read(now)
+    if (reading?.source !== "estimate") return
+    const { ts, value, source, venues } = reading
+    sink.index({ ts, value, source, venues })
+  }
+
+  function health(now: number): FeedHealth[] {
+    const status = feed?.status() ?? null
+    const why = status
+      ? `${status.problem ?? "The live feed is down."} Until it works, prices are read every few seconds.`
+      : (options.whyPolling ?? "Prices are read every few seconds.")
+    return [
+      status && mode === "socket"
+        ? liveHealth(status, now)
+        : pollHealth(polled, why, now),
+      indexHealth(status?.index ?? null, now),
+      ...(exchanges?.health() ?? []),
+    ]
+  }
+
+  function reportHealth(now: number): void {
+    const feeds = health(now)
+    const summary = feeds.map(({ state, note }) => state + note).join()
+    if (summary === told.summary && now - told.ts < HEALTH_EVERY) return
+    told = { ts: now, summary }
+    emit({ type: "health", feeds })
+  }
+
+  function snapshot(): LiveEvent[] {
+    const now = clock.now()
+    const { markets } = following
+    const trades = tape.snapshot()
+    trades.completeFrom = { ...trades.completeFrom, ...unreadTrades() }
+    return [
+      { type: "hello", mode, now, lifetimeMs: Number.MAX_SAFE_INTEGER },
+      ...(markets.length > 0 ? [{ type: "markets", markets } as const] : []),
+      ...index.map((tick) => ({ type: "index", tick }) as const),
+      { type: "quotes", quotes: [...quotes.values()] },
+      ...Array.from(
+        books.values(),
+        (book) => ({ type: "book", book }) as const
+      ),
+      trades,
+      { type: "health", feeds: health(now) },
+    ]
+  }
+
+  function everySecond(): void {
+    const now = clock.now()
+    listing.check()
+    refollow()
+    chooseMode(now)
+    estimateIndex(now)
+    reportHealth(now)
+  }
+
+  return {
+    start() {
+      let second = 0
+      // Contracts open and close on the second, so the second has to be noticed in time.
+      const pulse = (): void => {
+        const thisSecond = Math.floor(clock.now() / SECOND)
+        if (thisSecond === second) return
+        second = thisSecond
+        everySecond()
+      }
+      cancelPulse = clock.every(PULSE, pulse)
+      exchanges =
+        options.watchExchanges?.({
+          onQuote: (quote) => estimator.addQuote(quote),
+        }) ?? null
+      feedTs = clock.now()
+      if (options.openFeed) feed = options.openFeed(sink)
+      else poller = startPoller()
+      pulse()
+    },
+    stop() {
+      cancelPulse?.()
+      listeners.clear()
+      for (const source of [listing, poller, feed, exchanges]) source?.stop()
+    },
+    on(listener) {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+    snapshot,
+  }
+}
+
+function keepOnly(
+  map: Map<string, unknown>,
+  keys: { has(key: string): boolean }
+): void {
+  for (const key of map.keys()) if (!keys.has(key)) map.delete(key)
+}

@@ -1,0 +1,436 @@
+/**
+ * Replays one finished market, bar by bar, with a rule trading in it.
+ *
+ * The rule decides at the end of a bar and knows nothing newer than that bar. What
+ * it sends arrives after the reaction time. It hears of its own trades at once, but
+ * sees no new price before the next bar ends. So a bar a minute means a look at the
+ * stop once a minute. What bars do not show is settled like this:
+ *
+ * - An order that trades at once gets the price of the moment it arrives, better or
+ *   worse. That is at least a second later, taken on a straight line between two bars.
+ *   If the price has passed its limit by then, nothing fills. Live such an order stays
+ *   in the book until the rule looks again, and now and then somebody takes it.
+ * - An entry with a target waiting right behind it gets nothing better than the last
+ *   price before the bar. The line leans to where the bar ends, and so would the target.
+ * - A waiting order fills at its price, and only when a trade went strictly through it.
+ * - When both of two quotes could have filled in one bar, only the worse one did.
+ * - Orders fill whole, because bars do not say how much was on offer. A quote that
+ *   ends a trade fills for what is held.
+ */
+import type { BacktestTrade, ExitReason, MarketBars } from "../backtest"
+import type { Lookback, MarketView } from "../engine"
+import { combine } from "../learning/trust"
+import type { Trust } from "../learning/trust"
+import { impliedOdds } from "../market"
+import type { FeeSchedule, MarketSpec, PriceBand, Side } from "../market"
+import type { BookSide, Order, OrderRequest, Position } from "../orders"
+import {
+  applyFill,
+  feeOnFill,
+  flatPosition,
+  settlePosition,
+} from "../risk/account"
+import type { Rule } from "../rule"
+import { onYesScale } from "../rules/side"
+import { snapDown, snapUp } from "../ticks"
+import { DOLLAR, PRICE_ONE } from "../units"
+import type { Micros, Price, Qty } from "../units"
+import { NEW_RULE_STATE, stepRule } from "./rule-engine"
+import type { RuleState } from "./rule-engine"
+
+export interface ReplaySettings {
+  rule: Rule
+  /** Milliseconds from a decision to its effect. */
+  delayMs: number
+  fees: FeeSchedule
+  bands: PriceBand[]
+  /** How far our own odds were trusted on that day. */
+  trust: Trust
+  /** Whether a moment is too close to scheduled news. */
+  isQuiet: (ts: number) => boolean
+}
+
+export interface Replay {
+  /** In the order they ended. */
+  trades: BacktestTrade[]
+  /** Waiting orders to get in that never filled. */
+  unfilled: number
+}
+
+/** An order on its way that will trade at once, for the price of the moment `pricedAt`. */
+interface Arriving {
+  order: Order
+  at: number
+  pricedAt: number
+}
+
+/** An order that waits at the exchange, or is on its way there. */
+interface Waiting {
+  order: Order
+  isEntry: boolean
+  from: number
+  until: number
+}
+
+/** The trade that is open, with the money that went each way so far, fees excluded. */
+interface OpenTrade {
+  side: Side
+  ts: number
+  waited: boolean
+  qty: Qty
+  paid: Micros
+  received: Micros
+  before: Position
+}
+
+interface Run {
+  state: RuleState
+  position: Position
+  trade: OpenTrade | null
+  /** One at most: the rule sends nothing new before it knows what became of it. */
+  arriving: Arriving | null
+  waiting: Waiting[]
+  unfilled: number
+}
+
+/** The price has at least this long to move before an order trades, however quick the bot is. */
+const LEAST_DELAY_MS = 1_000
+/** How much of a bar an order has to be there for. A moment is enough to be hit on the way in. A profit needs most of it. */
+const SHARE_TO_ENTER = 0.1
+const SHARE_TO_LEAVE = 0.75
+
+export function replayMarket(
+  bars: MarketBars,
+  { rule, delayMs, fees, bands, trust, isQuiet }: ReplaySettings
+): Replay {
+  const { ticker, openTs, closeTs, stepMs, result } = bars
+  const { target, targetStyle } = rule.exit
+  const targetWaits = target !== null && targetStyle === "wait"
+  const trades: BacktestTrade[] = []
+  const run: Run = {
+    state: NEW_RULE_STATE,
+    position: flatPosition(ticker),
+    trade: null,
+    arriving: null,
+    waiting: [],
+    unfilled: 0,
+  }
+  let sent = 0
+  /** `bar` is the last one that is finished. */
+  const now = { ts: openTs, bar: -1 }
+  const view: MarketView = {
+    ts: openTs,
+    spec: specOf(bars, fees, bands),
+    bid: null,
+    ask: null,
+    bidQty: 0,
+    askQty: 0,
+    quoteAgeMs: 0,
+    model: null,
+    blended: null,
+    lastWindowSd: bars.lastWindowSd,
+    newsWindow: false,
+    past: pastOf(bars, now),
+    position: run.position,
+    orders: [],
+  }
+
+  const endOf = (bar: number): number =>
+    Math.min(closeTs, openTs + (bar + 1) * stepMs)
+  /** Whether an order works against what is held. */
+  const leaves = (book: BookSide): boolean =>
+    book === "ask" ? run.position.qty > 0 : run.position.qty < 0
+
+  function decide(ts: number, isBarEnd: boolean): void {
+    now.ts = ts
+    view.ts = ts
+    view.bid = isBarEnd ? priceIn(bars.bid, now.bar) : null
+    view.ask = isBarEnd ? priceIn(bars.ask, now.bar) : null
+    view.newsWindow = isQuiet(ts)
+    view.model = oddsIn(bars.odds, now.bar)
+    const market = impliedOdds(view)
+    view.blended =
+      view.model === null || market === null
+        ? null
+        : combine(trust, bars, ts, view.model, market).odds
+    view.position = run.position
+    view.orders = [
+      ...run.waiting.map(({ order, from }): Order =>
+        from > ts ? order : { ...order, status: "resting" }
+      ),
+      ...(run.arriving ? [run.arriving.order] : []),
+    ]
+    const step = stepRule(rule, run.state, view)
+    run.state = step.state
+    for (const intent of step.intents) {
+      if (intent.kind === "place") send(intent.request)
+      else
+        for (const one of run.waiting)
+          if (one.order.clientId === intent.clientId)
+            one.until = Math.min(one.until, ts + delayMs)
+    }
+  }
+
+  function send(request: Omit<OrderRequest, "clientId">): void {
+    const at = now.ts + delayMs
+    if (at >= closeTs) return
+    const order: Order = {
+      ...request,
+      clientId: String(++sent),
+      orderId: null,
+      status: "pending",
+      filledQty: 0,
+      avgPrice: null,
+      fees: 0,
+      createdTs: at,
+      updatedTs: at,
+      error: null,
+    }
+    if (!request.postOnly) {
+      const pricedAt = Math.max(at, now.ts + LEAST_DELAY_MS)
+      run.arriving = { order, at, pricedAt }
+      return
+    }
+    // It lives as long as the rule wanted, only everything happens later.
+    const until = Math.min((request.expiresTs ?? closeTs) + delayMs, closeTs)
+    const isEntry = run.position.qty === 0
+    run.waiting.push({ order, isEntry, from: at, until })
+  }
+
+  function arrive({ order, at, pricedAt }: Arriving): void {
+    const { book, reduceOnly, price: limit } = order
+    const held = leaves(book) ? Math.abs(run.position.qty) : 0
+    const qty = reduceOnly ? Math.min(order.qty, held) : order.qty
+    const passed = Math.min(1, (pricedAt - endOf(now.bar)) / stepMs)
+    const { last, price } = priceOnArrival(bars, book, now.bar, passed)
+    if (last === null || qty === 0) return
+    // Inside a bar the line points to where the price will end up. Were it to decide
+    // what fills, orders would miss when the price went their way and fill when not.
+    if (book === "bid" ? last > limit : last < limit) return
+    // And were it to make an entry cheaper, a target set from there would be hit too often.
+    const isCheaper = book === "bid" ? price < last : price > last
+    const isTooGood = isCheaper && targetWaits && !leaves(book)
+    fill(order, nearest(isTooGood ? last : price, book, bands) ?? last, qty, at)
+    decide(at, false)
+  }
+
+  /** What happened to the waiting orders in the bar after the last finished one. */
+  function workWaiting(bar: number): void {
+    const [start, end] = [endOf(bar - 1), endOf(bar)]
+    const [bid, ask] = [priceIn(bars.bid, bar - 1), priceIn(bars.ask, bar - 1)]
+    const [low, high] = [priceIn(bars.low, bar), priceIn(bars.high, bar)]
+
+    // The exchange refuses one that would trade at once.
+    const accepted = run.waiting.filter(
+      ({ order: { book, price }, from }) =>
+        from < start ||
+        from >= end ||
+        (book === "bid" ? price < (ask ?? PRICE_ONE) : price > (bid ?? 0))
+    )
+    let filled = accepted.filter(({ order, isEntry, from, until }) => {
+      const isExit = leaves(order.book)
+      // The trade that it was meant to end is over, and it goes before that happens.
+      if (!isEntry && !isExit) return false
+      const share = (Math.min(until, end) - Math.max(from, start)) / stepMs
+      if (share < (isExit ? SHARE_TO_LEAVE : SHARE_TO_ENTER)) return false
+      return order.book === "bid"
+        ? low !== null && low < order.price
+        : high !== null && high > order.price
+    })
+    if (run.position.qty === 0 && filled.length > 1) {
+      const lastBid = priceIn(bars.bid, bar) ?? 0
+      const lastAsk = priceIn(bars.ask, bar) ?? PRICE_ONE
+      const middle = (lastBid + lastAsk) / 2
+      const gain = ({ order: { book, price } }: Waiting): number =>
+        book === "bid" ? middle - price : price - middle
+      filled = filled.toSorted((a, b) => gain(a) - gain(b)).slice(0, 1)
+    }
+    const left = accepted.filter(
+      (one) => one.until > end && !filled.includes(one)
+    )
+    run.unfilled += run.waiting.filter(
+      (one) => one.isEntry && !left.includes(one) && !filled.includes(one)
+    ).length
+    run.waiting = left
+    for (const { order } of filled) {
+      const held = Math.abs(run.position.qty)
+      const qty = leaves(order.book) ? Math.min(order.qty, held) : order.qty
+      fill(order, order.price, qty, end)
+    }
+  }
+
+  function fill(order: Order, price: Price, qty: Qty, ts: number): void {
+    const { book, postOnly } = order
+    const isExit = leaves(book)
+    const before = run.position
+    const fee = feeOnFill(book, price, qty, fees, postOnly ? "maker" : "taker")
+    run.position = applyFill(before, { book, price, qty, fee })
+    run.trade ??= {
+      side: book === "bid" ? "yes" : "no",
+      ts,
+      waited: postOnly,
+      qty: 0,
+      paid: 0,
+      received: 0,
+      before,
+    }
+    const money = onYesScale(run.trade.side, price) * qty
+    if (isExit) run.trade.received += money
+    else {
+      run.trade.qty += qty
+      run.trade.paid += money
+    }
+    if (run.position.qty !== 0) return
+    const { trade } = run.state
+    finish(run.trade, ts, postOnly ? "target" : (trade?.leaving ?? "target"))
+  }
+
+  function finish(trade: OpenTrade, exitTs: number, exit: ExitReason): void {
+    const { side, ts, waited, qty, paid, received, before } = trade
+    const { realized, fees: allFees } = run.position
+    trades.push({
+      ticker,
+      side,
+      entryTs: ts,
+      entryPrice: Math.round(paid / qty),
+      exitTs,
+      exitPrice: Math.round(received / qty),
+      exit,
+      qty,
+      fees: allFees - before.fees,
+      pnl: realized - allFees - (before.realized - before.fees),
+      waited,
+    })
+    run.trade = null
+  }
+
+  for (let bar = 0; endOf(bar - 1) < closeTs; bar++) {
+    const end = endOf(bar)
+    while (run.arriving && run.arriving.at < end) {
+      const next = run.arriving
+      run.arriving = null
+      arrive(next)
+    }
+    if (run.waiting.length > 0) workWaiting(bar)
+    if (end >= closeTs) break
+    now.bar = bar
+    decide(end, true)
+    const isDone = run.state.entries >= rule.maxEntries
+    if (isDone && !run.trade && !run.arriving && run.waiting.length === 0) break
+  }
+  if (run.trade) {
+    const { qty } = run.position
+    if (qty > 0 === (result === "yes"))
+      run.trade.received += Math.abs(qty) * PRICE_ONE
+    run.position = settlePosition(run.position, result)
+    finish(run.trade, closeTs, "result")
+  }
+  return { trades, unfilled: run.unfilled }
+}
+
+/** A price from one of the columns, where 0 means that there was none. */
+function priceIn(column: Uint16Array, bar: number): Price | null {
+  const price = column[bar] ?? 0
+  return price > 0 ? price : null
+}
+
+function oddsIn(column: Uint16Array, bar: number): number | null {
+  const price = priceIn(column, bar)
+  return price === null ? null : price / PRICE_ONE
+}
+
+/** The bars seen from `now`. Nothing after `now.bar` ever comes out of here. */
+function pastOf(
+  bars: MarketBars,
+  now: Readonly<{ ts: number; bar: number }>
+): Lookback {
+  /** The last bar that was finished this many seconds ago. -1 is the open, and what is below lies before it. */
+  const barBefore = (secondsAgo: number): number =>
+    Math.min(
+      now.bar,
+      Math.floor((now.ts - secondsAgo * 1_000 - bars.openTs) / bars.stepMs) - 1
+    )
+  return {
+    mid(secondsAgo) {
+      const bar = barBefore(secondsAgo)
+      const [bid, ask] = [priceIn(bars.bid, bar), priceIn(bars.ask, bar)]
+      return bid === null || ask === null ? null : (bid + ask) / 2
+    },
+    index(secondsAgo) {
+      const bar = barBefore(secondsAgo)
+      // The last reading of the history is the one at the open.
+      const reading =
+        bar < 0 ? bars.history[bars.history.length + bar] : bars.index[bar]
+      return reading !== undefined && reading > 0 ? reading : null
+    },
+    bigNet(seconds) {
+      let sum = 0
+      for (let i = Math.max(-1, barBefore(seconds)) + 1; i <= now.bar; i++)
+        sum += bars.bigNet[i] ?? 0
+      return Math.round(sum * DOLLAR)
+    },
+  }
+}
+
+/**
+ * The price an order that trades at once finds, and the last one that is known for
+ * sure by then. `bar` is the last one before it arrives, `passed` the share of the
+ * next one that is over: on average a price has made that share of its way. If
+ * nobody is left on that side by the end of the bar, it was on its way to the worst
+ * price there is.
+ */
+function priceOnArrival(
+  bars: MarketBars,
+  book: BookSide,
+  bar: number,
+  passed: number
+): { last: Price | null; price: number } {
+  const [column, worst] = book === "bid" ? [bars.ask, PRICE_ONE] : [bars.bid, 0]
+  const before = priceIn(column, bar)
+  const after = priceIn(column, bar + 1)
+  const from = before ?? worst
+  return {
+    last: passed < 1 ? before : after,
+    price: from + ((after ?? worst) - from) * passed,
+  }
+}
+
+/** The closest price the market takes. Halfway between two it is the worse one. */
+function nearest(
+  price: number,
+  book: BookSide,
+  bands: readonly PriceBand[]
+): Price | null {
+  const [down, up] = [snapDown(price, bands), snapUp(price, bands)]
+  if (down === null || up === null) return down ?? up
+  if (price - down === up - price) return book === "bid" ? up : down
+  return price - down < up - price ? down : up
+}
+
+function specOf(
+  bars: MarketBars,
+  fees: FeeSchedule,
+  bands: PriceBand[]
+): MarketSpec {
+  const { ticker, kind, openTs, closeTs, floorStrike, capStrike } = bars
+  return {
+    ticker,
+    eventTicker: ticker,
+    seriesTicker: ticker.split("-")[0] ?? ticker,
+    kind,
+    title: ticker,
+    label: ticker,
+    openTs,
+    closeTs,
+    floorStrike,
+    capStrike,
+    floorInclusive: kind !== "above",
+    bands,
+    fees,
+    shard: 0,
+    // As it was then. Nobody knew the result.
+    status: "open",
+    result: null,
+    settledAt: null,
+  }
+}

@@ -1,0 +1,463 @@
+/**
+ * A rule at work on one market.
+ *
+ * `stepRule` gets the market as it is now and answers with what to do. What it has
+ * to remember is in `RuleState`, plain data that can be saved and picked up again.
+ * The backtest, the paper account and the bot all run this same function.
+ *
+ * Whoever runs it has to
+ * - save the new state before sending anything,
+ * - carry out the intents in order, each one after the last has been answered,
+ * - put only what this rule bought into `view.position`: it sells what it finds there,
+ * - keep an order in `view.orders` until it can trade no more and all of its fills
+ *   are part of `view.position`. Otherwise the rule could buy twice.
+ */
+import type { ExitReason } from "../backtest"
+import type { Intent, MarketView } from "../engine"
+import type { Side } from "../market"
+import type { Order, OrderRequest } from "../orders"
+import type { Entry, Filters, Rule } from "../rule"
+import {
+  edgeAt,
+  entryPrice,
+  entrySignal,
+  entrySize,
+  riseInBps,
+} from "../rules/signal"
+import { bestBid, onGrid, onYesScale, otherSide } from "../rules/side"
+import { newYork } from "../time"
+import { CENT, PRICE_ONE, priceFromCents } from "../units"
+import type { Micros, Price, Qty } from "../units"
+
+export interface RuleState {
+  /** Trades started on this market. Attempts that never filled do not count. */
+  readonly entries: number
+  /** Orders placed so far, which gives every order a number of its own. */
+  readonly sent: number
+  /** No new entry before this time. */
+  readonly pausedUntil: number
+  readonly attempt: Attempt | null
+  readonly trade: Trade | null
+  /** Profit locked in on this market when it was last flat. A change shows a trade that came and went between two looks. */
+  readonly realized: Micros
+  /** When each order that is still listed was asked to go. */
+  readonly canceled: Readonly<Record<string, number>>
+}
+
+/** The order, or pair of orders, that is trying to get in. */
+interface Attempt {
+  readonly side: Side | "both"
+  readonly ts: number
+  /** Bitcoin at that moment. */
+  readonly index: number | null
+}
+
+/** Reasons to get out at any price. The profit target is not one: it insists on its price. */
+type LeaveReason = Exclude<ExitReason, "target" | "result">
+
+/** The trade that is open. */
+interface Trade {
+  readonly side: Side
+  readonly since: number
+  /** Set once the rule has to get out. From then on it sells until nothing is left. */
+  readonly leaving: LeaveReason | null
+  /** When the last order to sell went out. */
+  readonly triedTs: number
+}
+
+export interface RuleStep {
+  readonly state: RuleState
+  readonly intents: readonly Intent[]
+}
+
+export const NEW_RULE_STATE: RuleState = {
+  entries: 0,
+  sent: 0,
+  pausedUntil: 0,
+  attempt: null,
+  trade: null,
+  realized: 0,
+  canceled: {},
+}
+
+/** How long an order meant to trade at once may exist. It needs an expiry in case its answer gets lost. */
+const TAKE_LIFE_MS = 3_000
+/** Pause after an entry that did not fill or was refused. */
+const BUY_AGAIN_MS = 2_000
+const SELL_AGAIN_MS = 1_000
+const CANCEL_AGAIN_MS = 2_000
+/** How far below the best bid a sale may go when the rule has to get out. */
+const EXIT_SLIPPAGE = 5 * CENT
+
+const ENTRY_WORDS: Record<Entry["kind"], string> = {
+  edge: "The odds beat the price.",
+  price_move: "The contract made its move.",
+  bitcoin_move: "Bitcoin made its move.",
+  leader: "The price shows who is ahead.",
+  last_window: "The last window made a large move.",
+  big_orders: "Big orders bought one side.",
+  always: "The rule always wants this side.",
+}
+
+const LEAVE_WORDS: Record<LeaveReason, string> = {
+  stop: "The stop is reached.",
+  time: "The holding time is over.",
+  before_close: "The close is near.",
+  reversal: "The signal turned around.",
+}
+
+export function stepRule(
+  rule: Rule,
+  before: RuleState,
+  view: MarketView
+): RuleStep {
+  const step: RuleStep = { state: notice(rule, before, view), intents: [] }
+  const { spec, ts, orders } = view
+  if (spec.status !== "open" || ts >= spec.closeTs) return step
+  // An order is on its way, or its fills are. Whatever is decided now could be wrong a moment later.
+  if (orders.some(({ status }) => status !== "resting" && status !== "unknown"))
+    return step
+  const { trade } = step.state
+  if (trade) return manageTrade(rule, step, trade, view)
+  // An order that nobody can account for may still turn into a position.
+  if (orders.some(({ status }) => status === "unknown")) return step
+  return orders.length > 0
+    ? pullOrders(rule, step, orders, view)
+    : enter(rule, step, view)
+}
+
+/** Brings the state up to date with what happened to the position and the orders. */
+function notice(rule: Rule, before: RuleState, view: MarketView): RuleState {
+  const { ts, position, orders } = view
+  const state = forgetCanceled(before, orders)
+  const { attempt, trade } = state
+
+  if (position.qty !== 0) {
+    const side = position.qty > 0 ? "yes" : "no"
+    if (trade?.side === side) return state
+    // The clock of an order that trades at once starts when it is sent. For one that waited it starts when the fill is seen.
+    const since = attempt && rule.order.kind === "take" ? attempt.ts : ts
+    return {
+      ...state,
+      entries: state.entries + 1,
+      trade: { side, since, leaving: null, triedTs: 0 },
+    }
+  }
+
+  if (trade || position.realized !== state.realized)
+    return {
+      ...state,
+      entries: trade ? state.entries : state.entries + 1,
+      pausedUntil: ts + rule.cooldown * 1_000,
+      attempt: null,
+      trade: null,
+      realized: position.realized,
+    }
+  if (attempt && orders.length === 0)
+    return { ...state, attempt: null, pausedUntil: ts + BUY_AGAIN_MS }
+  return state
+}
+
+function forgetCanceled(state: RuleState, orders: readonly Order[]): RuleState {
+  const all = Object.entries(state.canceled)
+  const listed = all.filter(([id]) => orders.some((o) => o.clientId === id))
+  return listed.length === all.length
+    ? state
+    : { ...state, canceled: Object.fromEntries(listed) }
+}
+
+/* Getting in */
+
+function enter(rule: Rule, step: RuleStep, view: MarketView): RuleStep {
+  const { state } = step
+  const { ts, past } = view
+  if (state.entries >= rule.maxEntries || ts < state.pausedUntil) return step
+  if (!mayEnter(rule.filters, view)) return step
+  const index = past.index(0)
+  if (index === null && watchesBitcoin(rule)) return step
+  const signal = entrySignal(rule, view)
+  if (signal === null) return step
+
+  const sides: Side[] = signal === "both" ? ["yes", "no"] : [signal]
+  const requests = sides.map((side) => entryOrder(rule, side, view))
+  // Quoting both sides means both or none: one alone would be a bet on that side.
+  if (!requests.every((request) => request !== null)) return step
+  const [bid, offer] = requests
+  if (bid && offer && bid.price >= offer.price) return step
+  return requests.reduce(place, {
+    ...step,
+    state: { ...state, attempt: { side: signal, ts, index } },
+  })
+}
+
+/** Whether a move of Bitcoin pulls the orders of this rule. Then they may not wait while nobody can see it. */
+const watchesBitcoin = ({ order }: Rule): boolean =>
+  order.kind === "wait" && order.cancelOnMove !== null
+
+function mayEnter(filters: Filters, view: MarketView): boolean {
+  const { secondsLeft, maxSpread, hours, skipNews } = filters
+  const left = (view.spec.closeTs - view.ts) / 1_000
+  if (left < secondsLeft.min || left > secondsLeft.max) return false
+  if (skipNews && view.newsWindow) return false
+  const spread = (view.ask ?? PRICE_ONE) - (view.bid ?? 0)
+  if (!(spread > 0 && spread <= priceFromCents(maxSpread))) return false
+  if (hours === null) return true
+  const { hour } = newYork(view.ts)
+  return hours.from < hours.to
+    ? hour >= hours.from && hour < hours.to
+    : hour >= hours.from || hour < hours.to
+}
+
+function entryOrder(rule: Rule, side: Side, view: MarketView): NewOrder | null {
+  const { filters, order } = rule
+  const { spec, ts } = view
+  const lowest = priceFromCents(filters.price.min)
+  const highest = priceFromCents(filters.price.max)
+  const price = entryPrice(rule, side, view)
+  if (price === null || price < lowest || price > highest) return null
+  const qty = entrySize(rule, side, price, view)
+  if (!(qty > 0)) return null
+
+  const waits = order.kind === "wait"
+  const worst = waits
+    ? price
+    : Math.min(price + priceFromCents(order.maxSlippage), highest)
+  const limit = onGrid(side, worst, "down", view)
+  // An order may not fill once it is too late to get in. The time to get out before the close comes after that.
+  const expiresTs = wholeSecond(
+    waits
+      ? Math.min(
+          ts + order.cancelAfter * 1_000,
+          spec.closeTs - filters.secondsLeft.min * 1_000
+        )
+      : Math.min(ts + TAKE_LIFE_MS + 999, spec.closeTs)
+  )
+  if (limit === null || expiresTs <= ts) return null
+  return {
+    ticker: spec.ticker,
+    book: side === "yes" ? "bid" : "ask",
+    price: onYesScale(side, limit),
+    qty,
+    tif: "gtc",
+    postOnly: waits,
+    reduceOnly: false,
+    expiresTs,
+    reason: ENTRY_WORDS[rule.entry.kind],
+  }
+}
+
+/** Pulls the entries that no longer make sense and lets the others wait. */
+function pullOrders(
+  rule: Rule,
+  step: RuleStep,
+  orders: readonly Order[],
+  view: MarketView
+): RuleStep {
+  return orders.reduce((soFar, order) => {
+    const reason = whyPull(rule, step.state.attempt, order, view)
+    return reason === null ? soFar : cancel(soFar, order, view.ts, reason)
+  }, step)
+}
+
+function whyPull(
+  rule: Rule,
+  attempt: Attempt | null,
+  order: Order,
+  view: MarketView
+): string | null {
+  const { entry, filters } = rule
+  const { ts, spec, past } = view
+  if (attempt === null) return "It is left over from a finished trade."
+  if (rule.order.kind === "take") return "It did not trade at once."
+  const { cancelAfter, cancelOnMove } = rule.order
+  if (ts - order.createdTs >= cancelAfter * 1_000)
+    return "It has waited long enough."
+  if (filters.skipNews && view.newsWindow) return "News is due."
+
+  const side = order.book === "bid" ? "yes" : "no"
+  if (cancelOnMove !== null) {
+    const index = past.index(0)
+    if (index === null || attempt.index === null)
+      return "Nobody can say how Bitcoin moves."
+    const rise = riseInBps(attempt.index, index)
+    // Bitcoin can leave a range in both directions.
+    const against =
+      spec.kind === "range" ? Math.abs(rise) : side === "yes" ? -rise : rise
+    if (!(against < cancelOnMove)) return "Bitcoin moved against it."
+  }
+  if (entrySignal(rule, view) === otherSide(side))
+    return "The signal turned around."
+  if (entry.kind === "edge") {
+    const price = onYesScale(side, order.price)
+    const edge = edgeAt(rule, side, price, view, entry.odds)
+    if (edge === null) return "The odds are not known."
+    if (!(edge > 0)) return "The odds no longer beat its price."
+  }
+  return null
+}
+
+/* Getting out */
+
+function manageTrade(
+  rule: Rule,
+  step: RuleStep,
+  trade: Trade,
+  view: MarketView
+): RuleStep {
+  const { ts, position, orders } = view
+  const held = Math.abs(position.qty)
+  const paid = position.cost / held
+  const bid = bestBid(trade.side, view)
+
+  const leaving = trade.leaving ?? whyLeave(rule, trade, paid, bid, view)
+  if (leaving !== null) {
+    const now: Trade = { ...trade, leaving }
+    const going: RuleStep = { ...step, state: { ...step.state, trade: now } }
+    const reason = LEAVE_WORDS[leaving]
+    // The rule's own orders have to go first, or the sale could meet them in the book.
+    const cleared = orders
+      .filter(({ status }) => status === "resting")
+      .reduce((soFar, order) => cancel(soFar, order, ts, reason), going)
+    if (bid === null) return cleared
+    const lowest = Math.max(1, bid - EXIT_SLIPPAGE)
+    const limit = onGrid(trade.side, lowest, "up", view)
+    return sellNow(cleared, now, held, limit, reason, view)
+  }
+  // Only selling everything is safe while there may be an order that nobody can see.
+  if (orders.some(({ status }) => status === "unknown")) return step
+
+  const buying = trade.side === "yes" ? "bid" : "ask"
+  const entries = orders.filter(({ book }) => book === buying)
+  const offers = orders.filter(({ book }) => book !== buying)
+  const pulled = pullOrders(rule, step, entries, view)
+  return workTarget(rule, pulled, trade, offers, paid, view)
+}
+
+function whyLeave(
+  rule: Rule,
+  trade: Trade,
+  paid: number,
+  bid: Price | null,
+  view: MarketView
+): LeaveReason | null {
+  const { stop, beforeClose, after, onReversal } = rule.exit
+  const { spec, ts } = view
+  if (stop !== null && bid !== null && bid <= paid - priceFromCents(stop))
+    return "stop"
+  if (beforeClose !== null && spec.closeTs - ts <= beforeClose * 1_000)
+    return "before_close"
+  if (after !== null && ts - trade.since >= after * 1_000) return "time"
+  if (onReversal && entrySignal(rule, view) === otherSide(trade.side))
+    return "reversal"
+  return null
+}
+
+/** Makes sure that all contracts held are on offer at the target, and that nothing else is. */
+function workTarget(
+  rule: Rule,
+  step: RuleStep,
+  trade: Trade,
+  offers: readonly Order[],
+  paid: number,
+  view: MarketView
+): RuleStep {
+  const { exit } = rule
+  const { ts, spec, position } = view
+  const { side } = trade
+  const target =
+    exit.target === null
+      ? null
+      : onGrid(side, paid + priceFromCents(exit.target), "up", view)
+  const waits = target !== null && exit.targetStyle === "wait"
+
+  const held = Math.abs(position.qty)
+  const offered = offers.reduce((sum, o) => sum + o.qty - o.filledQty, 0)
+  const wrong = offers.filter(
+    ({ price }) =>
+      !waits || offered > held || onYesScale(side, price) !== target
+  )
+  if (wrong.length > 0)
+    return wrong.reduce(
+      (soFar, order) =>
+        cancel(soFar, order, ts, "It does not match what is held."),
+      step
+    )
+  const rest = held - offered
+  if (target === null || rest === 0) return step
+
+  const bid = bestBid(side, view)
+  if (bid !== null && bid >= target)
+    return sellNow(step, trade, rest, target, "The target is reached.", view)
+  if (!waits || ts - trade.triedTs < SELL_AGAIN_MS) return step
+  return sell(step, trade, ts, {
+    ticker: spec.ticker,
+    book: side === "yes" ? "ask" : "bid",
+    price: onYesScale(side, target),
+    qty: rest,
+    tif: "gtc",
+    postOnly: true,
+    reduceOnly: false,
+    expiresTs: spec.closeTs - (exit.beforeClose ?? 0) * 1_000,
+    reason: "Waiting at the profit target.",
+  })
+}
+
+/** Sells at once, at `limit` or better. What is left is tried again a second later. */
+function sellNow(
+  step: RuleStep,
+  trade: Trade,
+  qty: Qty,
+  limit: Price | null,
+  reason: string,
+  view: MarketView
+): RuleStep {
+  if (limit === null || view.ts - trade.triedTs < SELL_AGAIN_MS) return step
+  return sell(step, trade, view.ts, {
+    ticker: view.spec.ticker,
+    book: trade.side === "yes" ? "ask" : "bid",
+    price: onYesScale(trade.side, limit),
+    qty,
+    tif: "ioc",
+    postOnly: false,
+    reduceOnly: true,
+    expiresTs: null,
+    reason,
+  })
+}
+
+function sell(
+  step: RuleStep,
+  trade: Trade,
+  ts: number,
+  request: NewOrder
+): RuleStep {
+  const state = { ...step.state, trade: { ...trade, triedTs: ts } }
+  return place({ ...step, state }, request)
+}
+
+/* Orders */
+
+type NewOrder = Omit<OrderRequest, "clientId">
+
+const place = (step: RuleStep, request: NewOrder): RuleStep => ({
+  state: { ...step.state, sent: step.state.sent + 1 },
+  intents: [...step.intents, { kind: "place", request }],
+})
+
+/** Asks once, and leaves some time for it to happen before asking again. */
+function cancel(
+  step: RuleStep,
+  { clientId }: Order,
+  ts: number,
+  reason: string
+): RuleStep {
+  const { canceled } = step.state
+  const asked = canceled[clientId]
+  if (asked !== undefined && ts - asked < CANCEL_AGAIN_MS) return step
+  return {
+    state: { ...step.state, canceled: { ...canceled, [clientId]: ts } },
+    intents: [...step.intents, { kind: "cancel", clientId, reason }],
+  }
+}
+
+const wholeSecond = (ts: number): number => Math.floor(ts / 1_000) * 1_000

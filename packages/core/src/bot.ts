@@ -17,6 +17,9 @@ import type {
 import type { Rule } from "./rule"
 import type { Micros } from "./units"
 
+/** One rule all the time, or before every window the one that the playbook picks. */
+export type BotPlan = { kind: "rule"; rule: Rule } | { kind: "playbook" }
+
 /** What the owner wants. The bot polls it every few seconds. */
 export interface BotControl {
   /** Increases with every change. */
@@ -25,7 +28,8 @@ export interface BotControl {
   /** False stops the bot: cancel every order, open nothing. This is also what a missing document means. */
   enabled: boolean
   mode: RunMode
-  rule: Rule | null
+  /** Null trades nothing. */
+  plan: BotPlan | null
   limits: RiskLimits
   /** Permission to trade runs out at this time and has to be given again. */
   armedUntil: number

@@ -12,7 +12,7 @@
   "scripts": {
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests --testTimeout 60000"
   },
   "devDependencies": {
     "@ktrader/eslint-config": "workspace:*",

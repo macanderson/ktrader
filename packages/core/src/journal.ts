@@ -19,8 +19,8 @@ export interface Prediction {
   closeTs: number
   floorStrike: number | null
   capStrike: number | null
-  /** Bitcoin when the prediction was made, and where that reading came from. */
-  index: number
+  /** Bitcoin when the prediction was made. The official index may be used but not kept, so storage makes it null. */
+  index: number | null
   indexSource: "official" | "estimate"
   bid: Price | null
   ask: Price | null
@@ -29,11 +29,9 @@ export interface Prediction {
   market: number | null
   blended: number
   verdict: Verdict
-  /** Learner inputs exactly as they were, in `FEATURES` order. Learning later uses these and never recomputes them. */
+  /** What the odds rested on, exactly as it was, in `FEATURES` order. Later learning uses these and never works them out again. */
   features: number[]
   featureVersion: number
-  /** Each expert's odds, by expert id. */
-  experts: Record<string, number>
   modelVersion: string
 }
 
@@ -69,9 +67,12 @@ export interface TierResult {
   after60s: number | null
 }
 
+/** ktrader's own odds, Kalshi's price, or both combined. */
+export type OddsSource = "blended" | "kalshi" | "model"
+
 /** How well one source of odds has done. Lower scores are better. */
 export interface ScoreLine {
-  source: string
+  source: OddsSource
   label: string
   n: number
   /** Independent days behind the numbers. */

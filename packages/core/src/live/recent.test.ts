@@ -10,6 +10,7 @@ describe("createRecent", () => {
     recent.add({ ts: T + 3_200, value: 4 })
     expect(recent.at(T - 1)).toBeNull()
     expect(recent.at(T + 2_900)).toBe(1)
+    expect(recent.at(T + 3_199)).toBe(1)
     expect(recent.at(T + 3_900)).toBe(4)
     expect(recent.last).toEqual({ ts: T + 3_200, value: 4 })
   })

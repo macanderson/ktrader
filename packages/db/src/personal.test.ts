@@ -1,0 +1,568 @@
+import type { Alert, Fill, Order } from "@ktrader/core"
+import { ruleHash } from "@ktrader/core/rules/schema"
+import { is } from "drizzle-orm"
+import { getTableConfig, PgTable } from "drizzle-orm/pg-core"
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+
+import { type Db, ensureSchema } from "./client"
+import type { Page } from "./paging"
+import * as personal from "./personal"
+import * as schema from "./schema"
+import { openTestDatabase, type TestDatabase } from "./testing/database"
+import { fill, newsItem, NOW, order, RULE, run, trial } from "./testing/samples"
+import type { Viewer } from "./viewer"
+
+const first: Viewer = { userId: "first", role: "owner" }
+const second: Viewer = { userId: "second", role: "member" }
+const stranger: Viewer = { userId: "stranger", role: "member" }
+
+let test: TestDatabase
+let db: Db
+beforeAll(async () => {
+  test = await openTestDatabase()
+  db = test.db
+  await ensureSchema(db)
+})
+afterAll(() => test.close())
+// Everything personal hangs off its owner.
+beforeEach(() => test.postgres.exec("delete from ktrader.users"))
+
+const alert = (id: string, ts: number, title: string): Alert => ({
+  id,
+  ts,
+  kind: "news",
+  item: newsItem({ title }),
+})
+const ruleOf = (n: number) => ({ ...RULE, cooldown: n })
+const hashOf = (n: number) => ruleHash(ruleOf(n))
+
+/** Both people use the same ids and names. Only `n`, and so the contents, can differ. */
+const writes: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
+  saveSetting: (who, n) =>
+    personal.saveSetting(db, who, "theme", { of: `person ${n}` }, NOW + n),
+  saveRule: (who, n) =>
+    personal.saveRule(
+      db,
+      who,
+      { id: "rule", name: `person ${n}`, rule: ruleOf(n) },
+      NOW + n
+    ),
+  commitRule: (who, n) =>
+    personal.commitRule(db, who, "rule", hashOf(n), NOW + n),
+  recordTrial: (who, n) =>
+    personal.recordTrial(db, who, {
+      ...trial(),
+      rule: ruleOf(n),
+      locked: true,
+      datasetVersion: `person ${n}`,
+    }),
+  saveBotHistory: (who, n) =>
+    personal.saveBotHistory(db, who, {
+      run: run({ pnl: n }),
+      orders: [order({ reason: `person ${n}` })],
+      fills: [fill({ ticker: `person ${n}` })],
+      equity: [{ ts: NOW, pnl: n }],
+    }),
+  saveAlerts: (who, n) =>
+    personal.saveAlerts(db, who, [alert("alert", NOW, `person ${n}`)]),
+  saveCredential: (who, n) =>
+    personal.saveCredential(db, who, {
+      vaultEntry: "env:TEST",
+      exchange: "kalshi",
+      permission: "read",
+      createdTs: NOW + n,
+      checkedTs: null,
+    }),
+}
+/** These need something to work on. */
+const deletions: typeof writes = {
+  saveSetting: (who) => personal.saveSetting(db, who, "theme", null, NOW),
+  deleteRule: (who) => personal.deleteRule(db, who, "rule"),
+}
+
+const reads: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
+  readSettings: (who) => personal.readSettings(db, who),
+  listRules: (who) => personal.listRules(db, who),
+  countTried: (who) => personal.countTried(db, who, "windows"),
+  findLockedTrial: (who, n) =>
+    personal.findLockedTrial(db, who, "windows", hashOf(n)),
+  listTrials: (who) => personal.listTrials(db, who),
+  listRuns: (who) => personal.listRuns(db, who),
+  listOrders: (who) => personal.listOrders(db, who, "run-1"),
+  listFills: (who) => personal.listFills(db, who, "run-1"),
+  listEquity: (who) => personal.listEquity(db, who, "run-1"),
+  listAlerts: (who) => personal.listAlerts(db, who),
+  listCredentials: (who) => personal.listCredentials(db, who),
+}
+
+describe("every function", () => {
+  const personalTables = Object.values(schema)
+    .filter((table) => is(table, PgTable))
+    .map((table) => getTableConfig(table))
+    .filter(({ columns }) => columns.some(({ name }) => name === "user_id"))
+    .map(({ name }) => name)
+  type Rows = { user_id: string }[]
+  /** Every row somebody owns, table by table. */
+  const everything = async (): Promise<Rows[]> =>
+    (
+      await test.postgres.exec(
+        personalTables
+          .map((name) => `select * from ktrader.${name} order by user_id;`)
+          .join("")
+      )
+    ).map(({ rows }) => rows as Rows)
+  const without = (tables: Rows[], { userId }: Viewer): Rows[] =>
+    tables.map((rows) => rows.filter((row) => row.user_id !== userId))
+
+  it("is in one of the lists above", () => {
+    expect(Object.keys({ ...writes, ...deletions, ...reads }).sort()).toEqual(
+      Object.keys(personal).sort()
+    )
+    expect(personalTables).toHaveLength(9)
+  })
+
+  it.each([
+    ["different things", 2],
+    ["exactly the same", 1],
+  ])(
+    "writes only its owner's rows, and the same ones when it runs twice (two people save %s)",
+    async (_, other) => {
+      const check = async (list: typeof writes) => {
+        for (const [name, write] of Object.entries(list))
+          for (const [who, n] of [
+            [first, 1],
+            [second, other],
+          ] as const) {
+            const before = await everything()
+            await write(who, n)
+            const after = await everything()
+            expect(after, `${name} did nothing`).not.toEqual(before)
+            expect(without(after, who), `${name} for others`).toEqual(
+              without(before, who)
+            )
+            await write(who, n)
+            expect(await everything(), `${name} twice`).toEqual(after)
+          }
+      }
+      await check(writes)
+      // Now each of them has one row in every table.
+      for (const who of [first, second])
+        expect(
+          without(await everything(), who).map((rows) => rows.length)
+        ).toEqual(personalTables.map(() => 1))
+      await check(deletions)
+    }
+  )
+
+  it("reads only its owner's rows", async () => {
+    for (const write of Object.values(writes)) {
+      await write(first, 1)
+      await write(second, 2)
+    }
+    // One more rule for the second person, so that the counts differ as well.
+    await personal.recordTrial(db, second, {
+      ...trial(),
+      id: "trial-2",
+      rule: ruleOf(3),
+      datasetVersion: "person 2",
+    })
+
+    for (const [name, read] of Object.entries(reads)) {
+      const [one, two, none] = [
+        await read(first, 1),
+        await read(second, 2),
+        await read(stranger, 1),
+      ].map((answer) => JSON.stringify(answer))
+      expect(["{}", "[]", "0", "null", '{"rows":[],"next":null}']).toContain(
+        none
+      )
+      expect(one, name).not.toBe(none)
+      expect(two, name).not.toBe(none)
+      expect(one, name).not.toBe(two)
+      expect(one, name).not.toMatch(/person 2|"second"/)
+      expect(two, name).not.toMatch(/person 1|"first"/)
+    }
+    // Knowing the hash of somebody else's rule does not help.
+    expect(await reads.findLockedTrial?.(first, 2)).toBe(null)
+    expect(await personal.countTried(db, first, "windows")).toBe(1)
+    expect(await personal.countTried(db, second, "windows")).toBe(2)
+  })
+})
+
+/** Follows `next` to the end. */
+async function all<T>(
+  read: (cursor: string | null) => Promise<Page<T>>
+): Promise<T[]> {
+  const rows: T[] = []
+  let cursor: string | null = null
+  do {
+    const page: Page<T> = await read(cursor)
+    rows.push(...page.rows)
+    cursor = page.next
+  } while (cursor !== null && rows.length < 10_000)
+  return rows
+}
+
+it("creates the owner with the first thing they save, and stores nothing about them", async () => {
+  await personal.saveSetting(db, first, "a", 1, NOW)
+  const { rows } = await test.postgres.query("select * from ktrader.users")
+  expect(rows).toEqual([
+    { id: "first", role: "owner", created_ts: expect.any(Date) as Date },
+  ])
+})
+
+describe("settings", () => {
+  it("keep any JSON value, and null brings back the default", async () => {
+    const values = { a: "x", b: 0, c: false, d: [1, { e: null }], f: "" }
+    for (const [key, value] of Object.entries(values))
+      await personal.saveSetting(db, first, key, value, NOW)
+    expect(await personal.readSettings(db, first)).toEqual(values)
+
+    await personal.saveSetting(db, first, "a", "y", NOW)
+    await personal.saveSetting(db, first, "b", null, NOW)
+    expect(await personal.readSettings(db, first)).toEqual({
+      a: "y",
+      c: false,
+      d: [1, { e: null }],
+      f: "",
+    })
+  })
+})
+
+describe("rules", () => {
+  const save = (id: string, n: number, now: number, name = "Name") =>
+    personal.saveRule(db, first, { id, name, rule: ruleOf(n) }, now)
+
+  it("are listed with the last changed one first", async () => {
+    await save("a", 1, NOW)
+    await save("b", 2, NOW + 1)
+    await save("a", 3, NOW + 2, "New name")
+    expect(await personal.listRules(db, first)).toEqual([
+      {
+        id: "a",
+        name: "New name",
+        rule: ruleOf(3),
+        ruleHash: hashOf(3),
+        createdTs: NOW,
+        updatedTs: NOW + 2,
+        committedTs: null,
+      },
+      {
+        id: "b",
+        name: "Name",
+        rule: ruleOf(2),
+        ruleHash: hashOf(2),
+        createdTs: NOW + 1,
+        updatedTs: NOW + 1,
+        committedTs: null,
+      },
+    ])
+  })
+
+  it("stay final when renamed, and become drafts again when changed", async () => {
+    const committed = async () =>
+      (await personal.listRules(db, first))[0]?.committedTs
+    const commit = (n: number, now: number) =>
+      personal.commitRule(db, first, "a", hashOf(n), now)
+
+    expect(await commit(1, NOW)).toBe(false)
+    await save("a", 1, NOW)
+    expect(await commit(2, NOW)).toBe(false)
+    expect(await committed()).toBe(null)
+    expect(await commit(1, NOW + 5)).toBe(true)
+    // The first time is the one that counts.
+    expect(await commit(1, NOW + 9)).toBe(true)
+    expect(await committed()).toBe(NOW + 5)
+
+    await save("a", 1, NOW + 10, "Other name")
+    expect(await committed()).toBe(NOW + 5)
+    await save("a", 2, NOW + 11)
+    expect(await committed()).toBe(null)
+  })
+
+  it("have to be valid", async () => {
+    const broken = { ...RULE, maxEntries: 0 }
+    await expect(
+      personal.saveRule(db, first, { id: "a", name: "", rule: broken }, NOW)
+    ).rejects.toThrow("not a valid rule")
+    await expect(
+      personal.recordTrial(db, first, { ...trial(), rule: broken })
+    ).rejects.toThrow("not a valid rule")
+    expect(await personal.listRules(db, first)).toEqual([])
+  })
+
+  it("leave their trials behind when they are deleted", async () => {
+    await save("a", 1, NOW)
+    await personal.recordTrial(db, first, { ...trial(), rule: ruleOf(1) })
+    await personal.deleteRule(db, first, "a")
+    expect(await personal.listRules(db, first)).toEqual([])
+    expect(await personal.countTried(db, first, "windows")).toBe(1)
+  })
+})
+
+describe("trials", () => {
+  const record = (id: string, n: number, more = {}) =>
+    personal.recordTrial(db, first, {
+      ...trial(),
+      id,
+      rule: ruleOf(n),
+      ...more,
+    })
+
+  it("count different rules, per dataset", async () => {
+    expect(await record("a", 1)).toEqual({ recorded: true, tried: 1 })
+    expect(await record("b", 1)).toEqual({ recorded: true, tried: 1 })
+    expect(await record("c", 2)).toEqual({ recorded: true, tried: 2 })
+    // New weeks were added: still the same history, so still the same count.
+    expect(await record("d", 3, { datasetVersion: "v2" })).toEqual({
+      recorded: true,
+      tried: 3,
+    })
+    expect(await record("e", 1, { datasetId: "hourly" })).toEqual({
+      recorded: true,
+      tried: 1,
+    })
+    // The same rule with its parts in another order is not another rule.
+    const { cooldown, ...rest } = ruleOf(1)
+    expect(await record("f", 1, { rule: { cooldown, ...rest } })).toEqual({
+      recorded: true,
+      tried: 3,
+    })
+  })
+
+  it("never change once they are there", async () => {
+    await record("a", 1)
+    await record("a", 2, { verdict: "promising" })
+    const { rows } = await personal.listTrials(db, first)
+    expect(rows).toEqual([
+      {
+        ...trial(),
+        id: "a",
+        userId: "first",
+        rule: ruleOf(1),
+        ruleHash: hashOf(1),
+      },
+    ])
+  })
+
+  it("allow one look at the locked weeks per rule and dataset", async () => {
+    const locked = { locked: true }
+    expect((await record("a", 1)).recorded).toBe(true)
+    expect(
+      await personal.findLockedTrial(db, first, "windows", hashOf(1))
+    ).toBe(null)
+    expect((await record("b", 1, locked)).recorded).toBe(true)
+    expect((await record("c", 1, locked)).recorded).toBe(false)
+    // Sending the first one again is not a second look.
+    expect((await record("b", 1, locked)).recorded).toBe(true)
+    expect((await record("d", 2, locked)).recorded).toBe(true)
+    expect(
+      (await record("e", 1, { ...locked, datasetId: "hourly" })).recorded
+    ).toBe(true)
+    expect((await record("f", 1)).recorded).toBe(true)
+    expect(
+      (await personal.findLockedTrial(db, first, "windows", hashOf(1)))?.id
+    ).toBe("b")
+  })
+
+  it("are not mixed up with somebody else's trial of the same name", async () => {
+    const locked = { ...trial(), rule: ruleOf(1), locked: true }
+    await personal.recordTrial(db, second, { ...locked, id: "same" })
+    await personal.recordTrial(db, first, { ...locked, id: "mine" })
+    expect(
+      await personal.recordTrial(db, first, { ...locked, id: "same" })
+    ).toEqual({ recorded: false, tried: 1 })
+  })
+
+  it("are listed page by page, all or for one dataset", async () => {
+    for (let i = 0; i < 7; i++)
+      await record(`t${i}`, i, {
+        ts: NOW + Math.floor(i / 3),
+        datasetId: i % 2 ? "hourly" : "windows",
+      })
+    const ids = async (datasetId?: string) =>
+      (
+        await all((cursor) =>
+          personal.listTrials(db, first, {
+            limit: 2,
+            cursor,
+            ...(datasetId === undefined ? {} : { datasetId }),
+          })
+        )
+      ).map((row) => row.id)
+    expect(await ids()).toEqual(["t6", "t5", "t4", "t3", "t2", "t1", "t0"])
+    expect(await ids("hourly")).toEqual(["t5", "t3", "t1"])
+  })
+})
+
+describe("the bot's history", () => {
+  const save = (history: Partial<personal.BotHistory>) =>
+    personal.saveBotHistory(db, first, { run: run(), ...history })
+  const orders = () => personal.listOrders(db, first, "run-1")
+
+  it("moves runs and orders forward, never back", async () => {
+    const filled: Partial<Order> = {
+      status: "filled",
+      orderId: "exchange-1",
+      filledQty: 1_000,
+      avgPrice: 5_600.5,
+      updatedTs: NOW + 10,
+    }
+    await save({ orders: [order()] })
+    const resting = { status: "resting", updatedTs: NOW + 5 } as const
+    await save({
+      run: run({ pnl: 5, updatedTs: NOW + 10, endedTs: NOW + 10 }),
+      // Two states of one order at once: the later one counts, in either order.
+      orders: [
+        order(filled),
+        order(resting),
+        order({ ...resting, clientId: "order-2" }),
+        order({ ...filled, clientId: "order-2" }),
+      ],
+    })
+    await save({
+      run: run({ pnl: -9 }),
+      orders: [order({ status: "canceled", updatedTs: NOW + 9 })],
+    })
+    expect((await orders()).rows).toEqual([
+      order({ ...filled, clientId: "order-2" }),
+      order(filled),
+    ])
+    expect((await personal.listRuns(db, first)).rows).toEqual([
+      run({ pnl: 5, updatedTs: NOW + 10, endedTs: NOW + 10 }),
+    ])
+  })
+
+  it("keeps the first version of a fill and of a point in time", async () => {
+    await save({ fills: [fill()], equity: [{ ts: NOW, pnl: 1 }] })
+    await save({
+      fills: [fill({ price: 1 }), fill({ id: "fill-2" })],
+      equity: [
+        { ts: NOW, pnl: 2 },
+        { ts: NOW + 1, pnl: 3 },
+      ],
+    })
+    expect((await personal.listFills(db, first, "run-1")).rows).toEqual([
+      fill({ id: "fill-2" }),
+      fill(),
+    ])
+    expect((await personal.listEquity(db, first, "run-1")).rows).toEqual([
+      { ts: NOW + 1, pnl: 3 },
+      { ts: NOW, pnl: 1 },
+    ])
+  })
+
+  it("saves all of it or nothing", async () => {
+    await expect(
+      save({ orders: [order()], fills: [fill({ qty: 0.5 })] })
+    ).rejects.toThrow()
+    expect((await personal.listRuns(db, first)).rows).toEqual([])
+    expect((await orders()).rows).toEqual([])
+  })
+
+  it("takes a long outage at once and pages through it without gaps", async () => {
+    const fills: Fill[] = Array.from({ length: 1_203 }, (_, i) =>
+      fill({ id: `fill-${i}`, ts: NOW + Math.floor(i / 4) })
+    )
+    const equity = fills.map((_, i) => ({ ts: NOW + i, pnl: 1 - i }))
+    const many = fills.map((_, i) =>
+      order({ clientId: `order-${i}`, createdTs: NOW + i })
+    )
+    await save({ fills, equity, orders: many })
+    const found = await all((cursor) =>
+      personal.listFills(db, first, "run-1", { limit: 100, cursor })
+    )
+    expect(found.map((row) => row.ts)).toEqual(
+      fills.map((row) => row.ts).toReversed()
+    )
+    expect(new Set(found.map((row) => row.id)).size).toBe(1_203)
+    expect(
+      await all((cursor) =>
+        personal.listEquity(db, first, "run-1", { limit: 500, cursor })
+      )
+    ).toEqual(equity.toReversed())
+    expect(
+      await all((cursor) =>
+        personal.listOrders(db, first, "run-1", { limit: 500, cursor })
+      )
+    ).toEqual(many.toReversed())
+  })
+
+  it("lists runs newest first, page by page", async () => {
+    for (let i = 0; i < 5; i++)
+      await save({ run: run({ id: `run-${i}`, startedTs: NOW + i }) })
+    const found = await all((cursor) =>
+      personal.listRuns(db, first, { limit: 2, cursor })
+    )
+    expect(found.map((row) => row.id)).toEqual([
+      "run-4",
+      "run-3",
+      "run-2",
+      "run-1",
+      "run-0",
+    ])
+  })
+
+  it("cannot be attached to somebody else's run, not even by hand", async () => {
+    await save({})
+    await personal.saveSetting(db, second, "a", 1, NOW)
+    await expect(
+      db
+        .insert(schema.botEquity)
+        .values({ userId: "second", runId: "run-1", ts: NOW, pnl: 1 })
+    ).rejects.toThrow()
+  })
+})
+
+describe("alerts", () => {
+  it("are kept once and listed page by page", async () => {
+    const list = Array.from({ length: 5 }, (_, i) =>
+      alert(`a${i}`, NOW + Math.floor(i / 2), "Test")
+    )
+    await personal.saveAlerts(db, first, list.slice(0, 3))
+    await personal.saveAlerts(db, first, [...list, ...list])
+    await personal.saveAlerts(db, first, [])
+    expect(
+      await all((cursor) =>
+        personal.listAlerts(db, first, { limit: 2, cursor })
+      )
+    ).toEqual(list.toReversed())
+  })
+})
+
+describe("connected keys", () => {
+  const credential: personal.ApiCredential = {
+    vaultEntry: "env:TEST_KEY_ID",
+    exchange: "kalshi",
+    permission: "read",
+    createdTs: NOW,
+    checkedTs: null,
+  }
+
+  it("are noted with what they may do and when that was last checked", async () => {
+    await personal.saveCredential(db, first, credential)
+    const checked = {
+      ...credential,
+      permission: "trade",
+      checkedTs: NOW + 9,
+    } as const
+    await personal.saveCredential(db, first, { ...checked, createdTs: NOW + 9 })
+    expect(await personal.listCredentials(db, first)).toEqual([checked])
+  })
+
+  it("never include the key", async () => {
+    for (const vaultEntry of [
+      "-----BEGIN PRIVATE KEY-----",
+      "env:-----BEGIN PRIVATE KEY-----\nMC4CAQAw",
+      "env:MC4CAQAwBQYDK2VwBCIEIA+/=",
+      "0d6e8a52-0000-4000-8000-000000000000",
+      `env:${"A".repeat(65)}`,
+      "env:",
+      "",
+    ])
+      await expect(
+        personal.saveCredential(db, first, { ...credential, vaultEntry })
+      ).rejects.toThrow("not the name of a vault entry")
+    expect(await personal.listCredentials(db, first)).toEqual([])
+  })
+})
