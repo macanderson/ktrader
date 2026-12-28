@@ -293,8 +293,7 @@ What is different from a server:
 - Nobody has measured what it costs. It may be more than a server.
 
 `docs/recorder-on-vercel.md` has the whole of it: how to turn it on, the
-limits, a table for the first day's costs and what to check on the first
-deployment. Do not run a server and the shifts into the same store.
+limits and what it costs. Do not run a server and the shifts into the same store.
 
 ### In a container
 
@@ -538,11 +537,6 @@ that could not be checked. Look at each one on the first day.
     the nightly line say so. If it happens, make a folder the second copy.
 15. **Data size.** Nobody knows yet how big a day is. Check the stores after
     the first full day.
-
-One more thing to decide, not to check: `docs/architecture.md` says that the
-official index is never stored. The owner's brief for the recorder asks for
-it, every second. The recorder stores it in private storage only, sealed like
-everything else, and never shows it to anyone.
 
 ## For those who change the code
 

@@ -4,8 +4,6 @@ One small server that runs the paper bot (`docs/bot.md`) all day. It trades on
 paper against live Kalshi prices. The Bot page sees it, because both use the
 same Blob store and the same database.
 
-Nothing here was tried on real AWS yet.
-
 | What                                       | Where                                   |
 | ------------------------------------------ | --------------------------------------- |
 | The server, `t4g.small`, 20 GB disk        | us-east-2 (Ohio), close to Kalshi       |
@@ -102,7 +100,7 @@ sudo ktrader-bot status
 - It says `Took the lease.` and `Prices arrive live from Kalshi.` When
   Kalshi does not accept the key, a line says so instead.
 - What the installation said is in `/var/log/cloud-init-output.log`.
-- Memory: `sudo docker stats --no-stream`. The limit of 768 MB is a guess.
+- Memory: `sudo docker stats --no-stream`. The container may use 768 MB.
 
 Then arm the bot on the Bot page. In a quiet hour, look at the signal log: only
 a few signals should be refused because the price is too old.

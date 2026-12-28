@@ -5,7 +5,7 @@ markets and the hourly price-level ladders. It shows signals, links to the
 contract, backtests rules and can run one through a separate, guarded bot.
 Today it serves its owner. It is becoming a paid product for many customers.
 
-New here? Start with `docs/handoff.md`: what is finished, what is not, and what comes next.
+New here? If there is a `handoff/` folder, start with `handoff/README.md`: what is unfinished and what comes next.
 Read `docs/architecture.md` before changing how parts talk to each other: it
 describes what runs today. Read `docs/platform.md` before any work for customers:
 accounts, access, prices, contract types, strategies, the engine, the stream or
@@ -31,6 +31,7 @@ customers' bots.
 | `packages/ui`                   | `src/components`: shadcn/ui primitives written by the CLI. `src/kit`: components built for this project                                                                          |
 | `packages/platform-tests`       | Tests that need several parts of the platform at once                                                                                                                            |
 | `infra`                         | The AWS setup as code (AWS CDK). A project of its own, outside the pnpm workspace                                                                                                |
+| `handoff/`                      | Open work only. May be missing: see "Docs and handoff" below                                                                                                                     |
 | `research/`                     | Python: data download, studies, model fitting. `data/` is git-ignored                                                                                                            |
 | `macanderson/ktrader-contracts` | A private repository: ktrader's own contract types, models and strategies, published as a private package                                                                        |
 | `macanderson/ktrader-data`      | A private repository: research data and results, permissions, legal questions, customer matters                                                                                  |
@@ -59,6 +60,10 @@ sealed weeks, which follows its own plan.
 
 ## Rules
 
+- **Docs and handoff.** `docs/` holds what stays true: how things work, how to run them, the design and the brand.
+  No status, dates of progress, to-do lists, first-run results or test counts. Those go to `handoff/`, which the owner may
+  delete at any time. So nothing outside it may link to it or need it, and a rule or a warning never lives only there.
+  Delete an item from `handoff/` in the pull request that finishes it. Finished plans are deleted, not kept.
 - **Secrets.** Never commit keys, `.env` files or anything under `data/`. The
   repository is public. ktrader's own API keys are read from server-side
   environment variables only. A customer's Kalshi key is kept encrypted through
@@ -112,6 +117,15 @@ sealed weeks, which follows its own plan.
   from before the platform still does, until it has moved there.
 - **Performance numbers.** A backtest or paper result shown to a customer or in
   public carries the notice of CFTC Rule 4.41 right beside it.
+- **Tests.** Every behaviour gets one. Never weaken, skip or delete a test to get
+  green. Use the stand-ins the packages have (`src/testing`, `?practice` in the web
+  app, `memoryStore()`). Do not measure wall-clock time: count processor time, or
+  wait for the event itself.
+- **Frozen research files.** Some files under `research/` may not change until two
+  tests have run. `research/README.md` lists them.
+- **Words for people.** Pages, errors, comments, docs and commit messages: plain
+  words, short sentences, sentence case, verbs on buttons, one name per thing, no
+  exclamation marks. An error says what went wrong and what to do now.
 - **UI primitives.** Add them with `pnpm dlx shadcn@latest add <name> -c apps/web`.
   Do not hand-edit `packages/ui/src/components`; extend in `src/kit` with `cva`.
 - **Accessibility.** Up and down are never colour alone: add a sign, an icon or

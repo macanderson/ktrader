@@ -115,9 +115,9 @@ written.
 
 ## The scan job
 
-`runScan` in `jobs/scan.ts`. The handoff only names it. The code it points to is
-`findTwins` in `packages/core/src/twins.ts`, the locks the engine already finds on
-every hour's ladder, and `MarketKind` `other`. So the scan does three things:
+`runScan` in `jobs/scan.ts`. It uses `findTwins` in `packages/core/src/twins.ts`,
+the locks the engine already finds on every hour's ladder, and `MarketKind`
+`other`. It does three things:
 
 - **Twins.** The 15-minute window that closes on the hour and that hour's nearest
   "above" level are almost the same bet. The scan says which is cheaper and by how
@@ -148,10 +148,9 @@ document with the latest finds and a log of the last 300.
   four weeks. A shard that ends after it is locked (`isLocked`): a rule may see it
   once, after its owner has committed to it. When a new week begins the datasets
   are published again with the new date, without reading anything.
-- **The sealed weeks** (`jobs/seal.ts`). 15-minute windows from 6 December 2026 were
-  set aside for one test, and hourly contracts from 17 December. The owner opened
-  both on 28 December 2026. Since then nothing is held back, and the job catches up
-  with those days by itself.
+- **The sealed weeks** (`jobs/seal.ts`). Weeks can be set aside for one test of a
+  rule. The job leaves them out while they are sealed. Once `jobs/seal.ts` opens
+  them, it catches up with those days by itself.
 
 ## The archive job
 
@@ -169,8 +168,7 @@ for about seven weeks. The archive saves them before that, for:
 - A series that had no market on any day of a run is named in the report under
   `empty`. A name Kalshi does not know looks the same.
 - The sealed weeks are saved like any other day, because they would be gone
-  otherwise. `readArchiveDay` gives nobody a sealed day before it is opened. None is
-  sealed since 28 December 2026.
+  otherwise. `readArchiveDay` gives nobody a sealed day before it is opened.
 - **Tidying up.** The journal removes its own minutes from the Blob store eight
   hours after they were copied (`flushJournal`). What it could not read it moves
   to `journal-damaged/`. Once a day the archive job removes what has been there
@@ -183,8 +181,8 @@ may be shown to anyone else.
 ## The record and pack jobs
 
 `runRecord` and `runPack` in `jobs/record`. Together they are the recorder
-without a server: `docs/recorder-on-vercel.md` says how it works, what it needs
-and what to check on the first deployment. In short:
+without a server: `docs/recorder-on-vercel.md` says how it works and what it
+needs. In short:
 
 - **Record** runs one shift (`apps/recorder/src/shift/shift.ts`). It opens its
   own connections to Kalshi, Kraken and Bitstamp, records for 11 minutes
@@ -286,12 +284,12 @@ Notes for whoever wires a page:
   for another moment, `days` for another stretch (30 by default) and `entries` for
   which predictions to list. For the newest minutes, which Neon does not have yet,
   add `loadRecentJournal`.
-- **Flow.** `sumTiers` (new, in `packages/db/src/tier-totals.ts`) adds a size class
+- **Flow.** `sumTiers` (in `packages/db/src/tier-totals.ts`) adds a size class
   up over any stretch of time, in Postgres, with the move after 60 seconds weighed
   by dollars. `loadFlowHistory` covers 30 New York trading days, today included,
   so its totals and its days are about the same markets.
-- **The sealed weeks.** Nothing is sealed since 28 December 2026, so everything below
-  shows in full. This is what the readers do when `jobs/seal.ts` says otherwise.
+- **The sealed weeks.** This is what the readers do with weeks that `jobs/seal.ts`
+  seals. When it seals none, everything shows in full.
   `loadJournal`, `loadScores`, `loadRecentJournal`,
   `loadFlowHistory`, `loadWeights` and `loadPlaybook` leave them out by `now`, on
   the server: contracts that closed after the dates in `jobs/seal.ts` are in no

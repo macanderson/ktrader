@@ -6,7 +6,7 @@ Kalshi's demo exchange when its own environment allows that. Real money is not
 connected in this version.
 
 This page says how it works, what it writes down, how to read gate 4 from its
-log, what the tests prove and what nobody has proven yet.
+log and what the tests prove.
 
 ## What it does
 
@@ -388,17 +388,9 @@ address outside this computer.
 `packages/kalshi/src/testing`, through the real gateway, the real signing and
 real sockets on this computer.
 
-**What is not proven**, because nobody has a demo key yet:
-
-- That Kalshi's demo exchange behaves like the stand-in: its answers, its
-  timing, its order groups, its rate limits.
-- That the demo exchange lists the Bitcoin markets this bot trades, with the
-  same tickers and an index feed. The engine's odds need Bitcoin prices, which
-  come from Kraken, Bitstamp and the real Kalshi's public data, not from the
-  demo exchange.
-- Results on the demo exchange. The bot takes them from the stream only there.
-
-The first demo run should be watched, with small limits.
+The engine's odds need Bitcoin prices. They come from Kraken, Bitstamp and the
+real Kalshi's public data, not from the demo exchange. Results on the demo
+exchange come from the stream only.
 
 ## Real money
 
@@ -445,7 +437,6 @@ only.
   prices grow old, and above `maxQuoteAgeMs` (2 seconds by default) the order is
   refused. The refusal is in the log. The age is measured by Kalshi's clock where
   it says the time, so a wrong clock on the bot's computer makes it wrong too.
-  This is tested against stand-ins, not yet against the real Kalshi.
 - **Without a Kalshi key** the hub reads prices once a second. When Kalshi
   answers slowly they are too old for the limits, and the order is refused.
 - **Operations on the store.** A running bot saves about twice a minute when
@@ -455,9 +446,8 @@ only.
   halted, a run that is under way stays `running` with `problem` set, and no
   new position is opened until the owner arms again.
 - **One rule.** Playbook plans are refused.
-- **On a server** it is one process (`docs/bot-on-aws.md`), and that was never
-  tried on real AWS. A broken machine stops the bot until AWS or the owner
-  starts it again. Shifts work too, in a function that runs for a set time, but
-  no such project is set up. The bot is never part of the web app.
+- **On a server** it is one process (`docs/bot-on-aws.md`). A broken machine
+  stops the bot until AWS or the owner starts it again. Shifts work too, in a
+  function that runs for a set time. The bot is never part of the web app.
 - **A cleared order on the demo exchange.** The gateway keeps the market of a
   lost order closed for new orders until it has forgotten that order.

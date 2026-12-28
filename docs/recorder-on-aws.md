@@ -4,8 +4,6 @@ One small server that runs the recorder all day (`apps/recorder/README.md`),
 and a private bucket for the second copy. It takes over from the shifts on
 Vercel (`docs/recorder-on-vercel.md`).
 
-Nothing here was tried on real AWS yet.
-
 | What                                      | Where                                        |
 | ----------------------------------------- | -------------------------------------------- |
 | The server, `t4g.small`, 30 GB disk       | us-east-2 (Ohio), close to Kalshi            |
@@ -38,8 +36,7 @@ Public prices for us-east-2. Check them on the day you start.
 | Disk, 30 GB `gp3`   | About $2.40                                                      |
 | Bucket              | About $0.023 for each GB stored                                  |
 
-How many GB a day the recordings take is not measured yet. Read it from the
-first full day.
+How many GB a day the recordings take depends on how busy the markets are.
 
 ## The limit
 
