@@ -1,6 +1,6 @@
 /** What the modules for customers do, and what Postgres refuses whoever asks. */
 import type { SignalEntry } from "@ktrader/core"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import {
   findSubscription,
@@ -104,7 +104,11 @@ import {
   trade,
   TYPE,
 } from "./testing/accounts"
-import { openTestDatabase, type TestDatabase } from "./testing/database"
+import {
+  openTestDatabase,
+  startOver,
+  type TestDatabase,
+} from "./testing/database"
 import { fill, NOW, order, run } from "./testing/samples"
 
 const one = customer(1)
@@ -112,13 +116,16 @@ const two = customer(2)
 
 let test: TestDatabase
 let db: Db
-beforeEach(async () => {
+beforeAll(async () => {
   test = await openTestDatabase()
   db = test.db
   await ensureSchema(db)
+})
+afterAll(() => test.close())
+beforeEach(async () => {
+  await startOver(test)
   await fillCatalog(db)
 })
-afterEach(() => test.close())
 
 const asOne = <T>(work: (scope: AccountScope) => Promise<T>) =>
   withAccount(one, work, db)

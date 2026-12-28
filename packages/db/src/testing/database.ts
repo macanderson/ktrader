@@ -35,6 +35,24 @@ export const signInAsOwner = ({ postgres }: TestDatabase): Promise<unknown> =>
     end $$;
     set session authorization table_owner;`)
 
+/**
+ * Empties every table, but for the one account that the migrations make. Much
+ * faster than a new database. The triggers rest meanwhile: some tables are only
+ * ever added to.
+ */
+export const startOver = ({ postgres }: TestDatabase): Promise<unknown> =>
+  postgres.exec(`
+    set session_replication_role = replica;
+    do $$ begin
+      execute (
+        select 'truncate ' || string_agg(format('ktrader.%I', tablename), ', ')
+        from pg_tables where schemaname = 'ktrader');
+    end $$;
+    set session_replication_role = origin;
+    insert into ktrader.accounts values ('owner', 'Owner', 'active', now());
+    insert into ktrader.users (id, role) values ('owner', 'owner');
+    insert into ktrader.members values ('owner', 'owner', 'owner');`)
+
 /** `around` is called for every SQL statement, BEGIN and COMMIT included. */
 export async function openTestDatabase(
   around: Around = (work) => work()

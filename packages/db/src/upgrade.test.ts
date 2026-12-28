@@ -7,8 +7,11 @@ import { readFileSync } from "node:fs"
 
 import { afterEach, beforeEach, expect, it } from "vitest"
 
+import { listMemberships } from "./accounts"
 import { ensureSchema } from "./client"
 import { MIGRATIONS } from "./migrations"
+import { withOperator } from "./tenancy"
+import { OPERATOR } from "./testing/accounts"
 import {
   openTestDatabase,
   signInAsOwner,
@@ -72,11 +75,8 @@ beforeEach(async () => {
 })
 afterEach(() => test.close())
 
-it("knows the fifteen tables of the version before", () => {
-  expect(old).toHaveLength(15)
-})
-
 it("lets the version before accounts write and read as before", async () => {
+  expect(old).toHaveLength(15)
   await ensureSchema(test.db)
   for (const table of old) {
     await test.postgres.exec(save(table))
@@ -108,9 +108,13 @@ it("gives every row from before to the owner's account, and changes nothing else
     expect(rows, name).toEqual([{ account_id: "owner" }])
   }
   // Who belongs to an account is not for the owner of the tables to see.
-  await test.postgres.exec("reset session authorization")
-  const { rows } = await test.postgres.query("select * from ktrader.members")
-  expect(rows).toEqual([
-    { account_id: "owner", user_id: "owner", role: "owner" },
+  const found = await withOperator(
+    OPERATOR,
+    "test",
+    (scope) => listMemberships(scope, "owner"),
+    test.db
+  )
+  expect(found).toEqual([
+    { accountId: "owner", userId: "owner", role: "owner" },
   ])
 })
