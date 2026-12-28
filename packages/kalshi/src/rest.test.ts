@@ -597,6 +597,24 @@ describe("trades", () => {
     expect(requests[0]?.url.searchParams.get("max_ts")).toBe("1799180001")
   })
 
+  it("hands over every page that has more behind it, inside the period", async () => {
+    const pages = [
+      [trade("d", 4), trade("c", 3)],
+      [trade("b", 2), trade("a", 1)],
+      [trade("z", 0)],
+    ]
+    const { rest } = connect((_, nth) => ({
+      body: { trades: pages[nth - 1], cursor: nth < 3 ? `more ${nth}` : "" },
+    }))
+    const seen: string[][] = []
+    const prints = await rest.trades("T", {
+      toTs: 1_799_180_000_003,
+      onPage: (page) => seen.push(page.map(({ id }) => id)),
+    })
+    expect(seen).toEqual([["c"], ["b", "a"]])
+    expect(prints.map(({ id }) => id)).toEqual(["z", "a", "b", "c"])
+  })
+
   it("can take only the latest ones, or read the archive", async () => {
     const pages = [
       [trade("d", 4), trade("c", 3)],
