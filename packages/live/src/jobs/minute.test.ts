@@ -1,6 +1,6 @@
 import { FEATURES } from "@ktrader/core/learning/features"
 import { memoryStore, readMinutes } from "@ktrader/db"
-import type { DocumentStore } from "@ktrader/db"
+import type { Db, DocumentStore } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db/viewer"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -346,6 +346,24 @@ describe("runMinute", { timeout: 60_000 }, () => {
     // It is not tried again in the same quarter of an hour, so the next minute is a good one.
     const next = await run(store, fakeMarket(), START + MINUTE)
     expect(next.failed).toBeUndefined()
+  })
+
+  it("has failed when the database is full, with the odds safe in the journal", async () => {
+    const store = blobLike()
+    // The job asks for the size first, and for nothing else once it is too big.
+    const sizes = [{ bytes: 900_000_001 }]
+    const full = { select: () => ({ from: () => Promise.resolve(sizes) }) }
+    const report = await run(store, fakeMarket(), START, {
+      openDb: () => Promise.resolve(full as unknown as Db),
+    })
+    expect(report.did.journal).toMatchObject({
+      status: "database_full",
+      copied: 0,
+    })
+    expect(report.failed).toBe(
+      "The database has reached the journal's limit, so nothing more is copied into it."
+    )
+    expect(report.did.predictions).toBeGreaterThan(0)
   })
 
   it("does not wait for a Bitcoin history that never comes", async () => {

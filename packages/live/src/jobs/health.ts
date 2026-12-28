@@ -18,6 +18,7 @@ import { DATASETS, newestDay, newestFullDay } from "./history"
 import { loadFreshness } from "./readers"
 import type { Freshness } from "./readers"
 import type { Missing } from "./report"
+import { readResultsState } from "./results"
 import { JOBS, readRuns } from "./runs"
 import type { JobName, JobRun } from "./runs"
 
@@ -42,6 +43,12 @@ export const LATE_AFTER_MS: Readonly<Record<JobName, number>> = {
 const COPY_LATE_MS = HOUR
 /** Learning waits three hours for a result, and reads in steps after that. */
 const LEARNING_LATE_MS = 6 * HOUR
+/**
+ * Results come within minutes, except in Kalshi's weekly maintenance. This has to be
+ * well below `RESULT_WAIT_MS`: an event that is given up is no longer on the list, and
+ * by then the next one has to be on it for this long, or a stop would go unsaid.
+ */
+const RESULTS_LATE_MS = 2 * HOUR
 /** A day of hourly contracts takes a run of its own, and the bulk readers take turns. */
 const DAYS_LATE_MS = 12 * HOUR
 
@@ -98,10 +105,11 @@ export async function jobsHealth({
       freshness: null,
     }
 
-  const [runs, journal, freshness] = await Promise.all([
+  const [runs, journal, freshness, results] = await Promise.all([
     readRuns(store),
     readJournalState(store),
     loadFreshness(store),
+    readResultsState(store),
   ])
   const late = new Set<JobName>()
   const problems: string[] = []
@@ -138,6 +146,20 @@ export async function jobsHealth({
           ? `Nothing has been learned from ${series} yet.`
           : `Learning from ${series} has only come to ${when(through)}.`
       )
+  // Counted from Kalshi's first answer without a result. While it has not answered
+  // at all, from the moment the event was first due.
+  const unresolved = results.events.filter(
+    ({ open, missedTs, nextTs }) =>
+      open.length > 0 && now - (missedTs ?? nextTs) > RESULTS_LATE_MS
+  )
+  if (unresolved.length > 0) {
+    const events = unresolved.length === 1 ? "event has" : "events have"
+    const oldest = Math.min(...unresolved.map(({ closeTs }) => closeTs))
+    markLate(
+      "minute",
+      `${unresolved.length} finished ${events} waited more than two hours for a result. The oldest closed at ${when(oldest)}.`
+    )
+  }
   for (const plan of DATASETS)
     if (
       (freshness.datasets[plan.id] ?? 0) < newestDay(plan, now - DAYS_LATE_MS)

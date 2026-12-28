@@ -1,11 +1,15 @@
+import { prediction } from "@ktrader/core/records/testing"
 import type { DocumentStore } from "@ktrader/db"
 import { memoryStore } from "@ktrader/db"
+import { KalshiError } from "@ktrader/kalshi/rest"
 import { beforeEach, describe, expect, it } from "vitest"
 
+import { systemClock } from "../clock"
 import { fakePast } from "../testing/fake-past"
 import { advanceTrust } from "../trust"
 import { ARCHIVE_SERIES } from "./archive"
 import { jobsHealth, LATE_AFTER_MS } from "./health"
+import { collectResults, followPredictions } from "./results"
 import { JOBS, readRuns, saveRun } from "./runs"
 import { blobLike } from "./testing/market"
 
@@ -58,6 +62,33 @@ const copied = (ts: number, megabytes: number): Promise<unknown> =>
       copiedTs: ts,
     })
   )
+/** One contract that got a prediction before it closed. */
+const follow = (closeTs: number): Promise<void> =>
+  followPredictions(
+    store,
+    [
+      prediction(0, 5, {
+        ticker: `T${closeTs}`,
+        eventTicker: `E${closeTs}`,
+        closeTs,
+      }),
+    ],
+    closeTs - MINUTE
+  )
+/** Looks results up the way the minute job does, with a Kalshi that answers this. */
+async function lookUp(ts: number, failure: Error): Promise<number> {
+  const { report, commit } = await collectResults({
+    store,
+    rest: {
+      event: () => Promise.reject(failure),
+      trades: () => Promise.reject(failure),
+    },
+    clock: { ...systemClock, now: () => ts },
+    until: ts + MINUTE,
+  })
+  await commit()
+  return report.gaveUp
+}
 const look = (now = NOW, hasDatabase = true) =>
   jobsHealth({ store, now, hasDatabase })
 
@@ -125,6 +156,37 @@ describe("jobsHealth", () => {
     expect(unlearned.problems).toEqual([
       "Nothing has been learned from KXBTCD yet.",
     ])
+  })
+
+  it("says so when results cannot be looked up", async () => {
+    // Two hours are how long Kalshi's maintenance takes.
+    await follow(NOW - 2 * HOUR)
+    await lookUp(NOW, new Error("Kalshi is away."))
+    expect((await look()).ok).toBe(true)
+
+    await follow(NOW - 3 * HOUR)
+    await follow(NOW - 4 * HOUR)
+    await lookUp(NOW, new Error("Kalshi is away."))
+    const health = await look()
+    expect(health.ok).toBe(false)
+    expect(health.late).toEqual(["minute"])
+    expect(health.problems).toEqual([
+      "2 finished events have waited more than two hours for a result. The oldest closed at 2026-12-28 13:02 UTC.",
+    ])
+  })
+
+  it("keeps saying so while one contract after the other is given up", async () => {
+    const first = NOW - 8 * HOUR
+    const none = new KalshiError("Kalshi has no such event.", 404, "not_found")
+    let gaveUp = 0
+    const step = 5 * MINUTE
+    for (let ts = first - step; ts <= NOW; ts += step) {
+      // One contract closes every hour, and none of them ever gets a result.
+      if ((ts + step - first) % HOUR === 0) await follow(ts + step)
+      gaveUp += await lookUp(ts, none)
+      expect((await look(ts)).ok).toBe(ts <= first + 2 * HOUR)
+    }
+    expect(gaveUp).toBeGreaterThan(3)
   })
 
   it("says so when the journal does not reach the database", async () => {

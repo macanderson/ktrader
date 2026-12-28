@@ -127,8 +127,8 @@ describe("the scheduled jobs", () => {
   it("answer with what is missing when no storage is connected", async () => {
     for (const job of Object.keys(ROUTES)) {
       const { status, report } = await call<unknown>(job)
-      // Without a price from anywhere there are no odds, which is what the minute job is for.
-      expect(status).toBe(job === "minute" ? 500 : 200)
+      // Nothing can be reached either, so there are no odds and no headlines.
+      expect(status).toBe(["minute", "news"].includes(job) ? 500 : 200)
       expect(report.job).toBe(job)
       expect(report.startedTs).toBeGreaterThanOrEqual(NOW)
       expect(report.missing).toContain("file_storage")
@@ -202,11 +202,13 @@ describe("GET /api/cron/minute", () => {
 })
 
 describe("GET /api/cron/news", () => {
-  it("saves the dates it knows by heart when no source answers", async () => {
+  it("answers 500 when no source answers, and saves the dates it knows by heart", async () => {
     const store = blobLike()
     connect(store)
     const { status, report } = await call<NewsDid>("news")
-    expect(status).toBe(200)
+    expect(status).toBe(500)
+    expect(report.failed).toBe("No source of headlines could be read.")
+    expect(logError).toHaveBeenCalledTimes(1)
     expect(report.missing).toEqual([])
     expect(report.did).toMatchObject({
       newItems: 0,

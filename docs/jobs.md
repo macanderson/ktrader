@@ -47,16 +47,19 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   | Job              | Has failed when                                                                                  |
   | ---------------- | ------------------------------------------------------------------------------------------------ |
   | minute           | no odds were written down, or the journal could not be copied into the database, or that is full |
-  | news             | the headlines and dates could not be read or saved                                               |
+  | news             | no source of headlines could be read, or nothing could be saved                                  |
   | history, archive | something went wrong before a single day was added                                               |
   | repair           | the database or the store did not answer                                                         |
 
   Something smaller that went wrong is in `problems` or `problem`, and the answer
   stays `200`. So does the answer of a job that has nothing to work with because
-  something is not connected. A job that breaks also answers `500`, and one that
-  runs out of time answers `504` two seconds before the function's limit. Both say
-  `{ error, tookMs }`. The record and pack jobs only fail in those two ways:
-  `GET /api/recorder/health` says how they are doing.
+  something is not connected. Results that do not come in are something smaller too:
+  the next run asks again, and `GET /api/jobs/health` says so when that goes on.
+
+  A job that breaks also answers `500`, and one that runs out of time answers `504`
+  two seconds before the function's limit. Both say `{ error, tookMs }`. The record
+  and pack jobs only fail in those two ways: `GET /api/recorder/health` says how they
+  are doing.
 
 - **The log.** Every run leaves one line of JSON in Vercel's log: `event` is
   `job_run`, then the job's `name`, the `status` it answered, Vercel's `requestId`
@@ -145,6 +148,10 @@ every six hours, or every hour while one of the offices did not answer. New
 headlines go into the journal first (`recordMinute`, so they reach Neon with the
 next flush). Then the page's document is replaced. When nothing changed, nothing is
 written.
+
+A run has failed when every source of headlines that has been asked failed the last
+time. The page still gets the dates and which sources are away. One source that
+answers makes it a good run, and `failing` in the report names the others.
 
 ## The history job
 
@@ -262,6 +269,9 @@ interface JobsHealth {
 - It is also late when its runs end well and its work falls behind all the same:
   learning by more than six hours, the journal's copy by more than one, finished days
   of the datasets or the archive by more than twelve.
+- The minute job is late as well when a finished event has waited more than two hours
+  for a result, because the lookups fail or because Kalshi has none. An event is given
+  up after three, so while no results come in there is always one that says so.
 - `ok` is also false once the database holds 70% of what the journal may fill.
 - It needs the owner's session, or `CRON_SECRET` sent the way the jobs get it. The
   sign-in gate (`apps/web/lib/owner/gate.ts`) does not let the secret through to this
