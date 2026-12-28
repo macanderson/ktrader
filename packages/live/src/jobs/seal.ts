@@ -1,27 +1,25 @@
 /**
- * The weeks the research set aside for one honest test of the strategy:
- * 15-minute windows from 6 December 2026 and hourly contracts from 17 December
- * 2026. Until that test has been run, nothing may look at them: no backtest, no
- * chart, no summary.
+ * The weeks the research set aside for one test of the strategy: 15-minute
+ * windows from 6 December 2026. They were to stay shut until that test is due,
+ * on 17 January 2027. The owner opened them on 28 December 2026, and the hourly
+ * contracts on the same day, so nothing is held back any more.
  *
- * They are still saved, unopened, because Kalshi forgets its minute prices
- * after about seven weeks.
+ * The test itself is still run on its day, with the rule as it was frozen. It is
+ * no longer a blind one.
  */
 const DAY = 24 * 60 * 60_000
 
-/** The day the test is due. From then on these weeks are data like any other. */
-export const SEALED_UNTIL = Date.UTC(2027, 0, 17)
+/** The day the owner opened them. From then on these weeks are data like any other. */
+export const SEALED_UNTIL = Date.UTC(2026, 11, 28)
 
 const SEALED_FROM: Record<string, number> = {
   KXBTC15M: Date.UTC(2026, 11, 6),
-  KXBTCD: Date.UTC(2026, 11, 17),
-  KXBTC: Date.UTC(2026, 11, 17),
 }
 
 /**
  * What is sealed at `now`: every series with sealed markets, each with the
  * moment after which its markets are sealed. One that closes at the moment is
- * not. Empty once the test is due, and the same before the weeks began: what
+ * not. Empty once they are opened, and the same before the weeks began: what
  * will be sealed already is.
  *
  * Everything below asks this. A query takes it as `leftOut` and hands it to
@@ -50,7 +48,7 @@ export const isSealedDay = (
 
 /** What is held back at the moment, for a page to say so. */
 export interface HeldBack {
-  /** The day the test is due, in epoch ms. From then on nothing is held back. */
+  /** The day they are opened, in epoch ms. From then on nothing is held back. */
   until: number
   /** By series: its markets that close after this moment are left out. */
   from: Readonly<Record<string, number>>

@@ -1,0 +1,281 @@
+/**
+ * Every setting there is, in one list. The sidebar, the addresses, the page
+ * titles, the forms, the defaults, what is read from storage and what the
+ * server accepts all come from here.
+ *
+ * To add a setting, add one entry to a section. To add a page, add one entry to
+ * a domain. `docs/architecture.md`, "The settings area", has the steps.
+ */
+import { DOLLAR } from "@ktrader/core/units"
+import type { LucideIcon } from "lucide-react"
+import { BellIcon, CircleUserIcon, SunMoonIcon, WalletIcon } from "lucide-react"
+
+import type {
+  ChoiceField,
+  CustomField,
+  Field,
+  InfoField,
+  MoneyField,
+  SwitchField,
+  ValueField,
+} from "./fields"
+
+export interface SettingsSection<F extends Field = Field> {
+  readonly title: string
+  readonly fields: readonly F[]
+}
+
+export interface SettingsPage<F extends Field = Field> {
+  /** Its address: /settings/<slug>. The domain is not part of it, so a page can move to another one. */
+  readonly slug: string
+  readonly title: string
+  readonly description: string
+  readonly icon: LucideIcon
+  readonly sections: readonly SettingsSection<F>[]
+}
+
+/** One subject. Its name stands above its pages in the sidebar. */
+export interface SettingsDomain<F extends Field = Field> {
+  readonly id: string
+  readonly title: string
+  readonly pages: readonly SettingsPage<F>[]
+}
+
+const LISTED = [
+  {
+    id: "trading",
+    title: "Trading",
+    pages: [
+      {
+        slug: "position-size",
+        title: "Position size",
+        description: "How many contracts ktrader suggests.",
+        icon: WalletIcon,
+        sections: [
+          {
+            title: "Money",
+            fields: [
+              {
+                type: "money",
+                key: "bankroll",
+                label: "Bankroll",
+                help: "The money you set aside for trading. Suggested sizes are a share of it. ktrader does not read your Kalshi balance.",
+                default: 1_000 * DOLLAR,
+                min: DOLLAR,
+                max: 10_000_000 * DOLLAR,
+                scope: "account",
+                needs: "live",
+              },
+              {
+                type: "choice",
+                key: "risk",
+                label: "Size",
+                help: "Standard is already the most that the research supports, so there is no larger choice.",
+                default: "standard",
+                options: [
+                  {
+                    value: "careful",
+                    label: "Careful",
+                    detail: "Sizes for half of your bankroll.",
+                  },
+                  {
+                    value: "standard",
+                    label: "Standard",
+                    detail: "Sizes for all of your bankroll.",
+                  },
+                ],
+                scope: "account",
+                needs: "live",
+              },
+              {
+                type: "info",
+                key: "most-at-risk",
+                label: "Most at risk at once",
+                help: "For all suggestions that close at the same time, together. Cheap contracts get less. The bot has its own limits, on the Bot page.",
+                shows: "most_at_risk",
+                needs: "live",
+              },
+            ],
+          },
+        ],
+      },
+      {
+        slug: "alerts",
+        title: "Alerts",
+        description:
+          "What ktrader does when a call, a scheduled event, big news or a result comes in.",
+        icon: BellIcon,
+        sections: [
+          {
+            title: "Ways to alert you",
+            fields: [
+              {
+                type: "switch",
+                key: "sound",
+                label: "Sound",
+                help: "Two short tones, rising for yes and falling for no. One tone for everything else.",
+                default: false,
+                scope: "device",
+                needs: "live",
+              },
+              {
+                type: "switch",
+                key: "notifications",
+                label: "Browser notifications",
+                help: "Shown only while you look at another window or tab.",
+                default: false,
+                permission: "notifications",
+                scope: "device",
+                needs: "live",
+              },
+              {
+                type: "switch",
+                key: "backgroundAlerts",
+                label: "Keep watching in the background",
+                help: "Without it, alerts stop two minutes after ktrader goes out of sight. It uses more battery and data. It does nothing while sound and notifications are both off.",
+                default: false,
+                scope: "device",
+                needs: "live",
+              },
+            ],
+          },
+          {
+            title: "Test",
+            fields: [
+              {
+                type: "custom",
+                key: "alert-test",
+                label: "Try an alert",
+                help: "If you hear nothing, check the volume and whether this tab is muted.",
+                control: "alert_test",
+                needs: "live",
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: "account",
+    title: "Account",
+    pages: [
+      {
+        slug: "profile",
+        title: "Profile",
+        description: "Who uses this ktrader.",
+        icon: CircleUserIcon,
+        sections: [
+          {
+            title: "You",
+            fields: [
+              {
+                type: "info",
+                key: "avatar",
+                label: "Avatar",
+                help: "Shown at the top of every page.",
+                shows: "avatar",
+                needs: null,
+              },
+              {
+                type: "info",
+                key: "name",
+                label: "Name",
+                help: "Shown in the menu at the top of every page.",
+                shows: "name",
+                needs: null,
+              },
+            ],
+          },
+        ],
+      },
+      {
+        slug: "appearance",
+        title: "Appearance",
+        description: "How ktrader looks.",
+        icon: SunMoonIcon,
+        sections: [
+          {
+            title: "Display",
+            fields: [
+              {
+                type: "custom",
+                key: "theme",
+                label: "Theme",
+                help: "System follows the setting of your device.",
+                control: "theme",
+                needs: null,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+] as const satisfies readonly SettingsDomain[]
+
+type ListedField =
+  (typeof LISTED)[number]["pages"][number]["sections"][number]["fields"][number]
+type ListedValue = Extract<ListedField, { type: ValueField["type"] }>
+
+/** The type of a setting's value, from its entry above. */
+type ValueOf<F> = F extends {
+  type: "choice"
+  options: readonly { value: infer V }[]
+}
+  ? V
+  : F extends { type: "money" }
+    ? number
+    : F extends { type: "switch" }
+      ? boolean
+      : never
+
+/** The name of every setting that holds a value. */
+export type SettingKey = ListedValue["key"]
+
+/** Every choice somebody can make, by name. */
+export type Settings = {
+  [F in ListedValue as F["key"]]: ValueOf<F>
+}
+
+/** The names of the settings of one kind. */
+type KeyOf<T extends ValueField["type"]> = Extract<
+  ListedValue,
+  { type: T }
+>["key"]
+
+/** A field that holds a value. Its key fits its kind: `settings[field.key]` of a switch is a boolean. */
+export type SettingField =
+  | MoneyField<KeyOf<"money">>
+  | ChoiceField<KeyOf<"choice">>
+  | SwitchField<KeyOf<"switch">>
+export type SettingsField = SettingField | InfoField | CustomField
+
+export const SETTINGS_DOMAINS: readonly SettingsDomain<SettingsField>[] = LISTED
+
+export const SETTINGS_PAGES: readonly SettingsPage<SettingsField>[] =
+  SETTINGS_DOMAINS.flatMap(({ pages }) => pages)
+
+export const fieldsOf = ({
+  sections,
+}: SettingsPage<SettingsField>): readonly SettingsField[] =>
+  sections.flatMap(({ fields }) => fields)
+
+const holdsValue = (field: SettingsField): field is SettingField =>
+  field.type !== "info" && field.type !== "custom"
+
+/** The fields that hold a value, in the order of the pages. */
+export const SETTING_FIELDS: readonly SettingField[] =
+  SETTINGS_PAGES.flatMap(fieldsOf).filter(holdsValue)
+
+export const findPage = (
+  slug: string
+): SettingsPage<SettingsField> | undefined =>
+  SETTINGS_PAGES.find((page) => page.slug === slug)
+
+export const SETTINGS_PATH = "/settings"
+export const settingsPath = (slug: string) =>
+  `${SETTINGS_PATH}/${slug}` as const
+
+/** Where "Settings" leads: the first page of the first domain. */
+export const FIRST_PAGE = LISTED[0].pages[0].slug

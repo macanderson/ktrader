@@ -195,7 +195,7 @@ test.describe("Flow with a history", () => {
       await expect(made).toHaveText(/^[+−-]\$|^\$0/)
 
     await expect(main(page)).toContainText(
-      "Left out until Jan 16, 2027, 7:00 PM ET: 15-minute windows that closed after Dec 5, 7:00 PM, and hourly contracts that closed after Dec 16, 7:00 PM."
+      "Left out until Dec 27, 2026, 7:00 PM ET: 15-minute windows that closed after Dec 5, 7:00 PM. They"
     )
 
     const liveBox = await boxOf(live)

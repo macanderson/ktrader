@@ -4,6 +4,7 @@ import { connection } from "next/server"
 import { Suspense } from "react"
 
 import { backtestTools } from "@/app/api/backtest/tools"
+import { Bench } from "@/app/backtest/bench"
 import { SetupStatus } from "@/components/setup"
 import {
   BacktestHeader,
@@ -11,8 +12,6 @@ import {
   BacktestView,
 } from "@/components/views/backtest"
 import { readSetup } from "@/lib/backtest/server/service"
-
-import { Bench } from "./bench"
 
 export const metadata: Metadata = { title: "Backtest" }
 

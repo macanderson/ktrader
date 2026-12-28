@@ -22,7 +22,7 @@ lock"). Without that setting in Vercel the app shows "ktrader is locked" to ever
 | `packages/live`   | The hub, the stream to the browser, the scheduled jobs (`jobs/`), the sealed weeks (`jobs/seal.ts`), the recorder's jobs (`jobs/record/`)                                                                                                                                  |
 | `packages/feeds`  | Kraken and Bitstamp, the index estimate, news and calendar                                                                                                                                                                                                                 |
 | `packages/db`     | Neon tables, the document store, the private Blob store, the filter that leaves sealed markets out (`left-out.ts`)                                                                                                                                                         |
-| `apps/web`        | Now, Levels, Flow, Markets, Backtest, News, Journal, Lab and Bot on live and stored data. The scheduled jobs under `/api/cron`. The Bot page reads the bot's documents and writes arm, disarm, stop, limits and cleared orders to its control document. It places no order |
+| `apps/web`        | Now, Levels, Flow, Markets, Backtest, News, Journal, Lab and Bot on live and stored data. The scheduled jobs under `/api/cron`. The Bot page reads the bot's documents and writes arm, disarm, stop, limits and cleared orders to its control document. It places no order. Settings under `/settings`, from the account menu: bankroll, size, alerts, theme and profile (`docs/architecture.md`, "The settings area") |
 | `apps/recorder`   | Two ways to run it. On a server: `apps/recorder/README.md` and `docs/recorder-on-aws.md`. On Vercel, as overlapping shifts: `docs/recorder-on-vercel.md`                                                                                                                   |
 | `apps/bot`        | The paper bot (`docs/bot.md`): one trader for paper and for Kalshi's demo exchange, every order through `checkOrder`, a frozen rule with a checksum, a chained signal log, shifts with a lease. Real money is not connected                                                |
 
@@ -36,8 +36,9 @@ lock"). Without that setting in Vercel the app shows "ktrader is locked" to ever
 3. **The strategy tests** in `ktrader-data/notes/specs`. Each has a plan written before its data was
    opened, and every try goes into `LEDGER.md`. Two tests wait for dates: the coin test and the sealed
    weeks.
-4. **17 January 2027.** On that day the app shows the sealed weeks by itself. Run the sealed-weeks test
-   from `ktrader-data/notes/specs/SEALED-WEEKS-PLAN.md` before you open the Journal.
+4. **17 January 2027.** Run the sealed-weeks test from `ktrader-data/notes/specs/SEALED-WEEKS-PLAN.md`,
+   with the rule as it was frozen. The owner opened these weeks in the app on 28 December 2026, so it is
+   no longer a blind test. Say so in its report.
 5. `/api/kalshi/check` should ask `can()` and use the vault instead of reading the key itself.
 
 ## Not proven
@@ -59,6 +60,10 @@ lock"). Without that setting in Vercel the app shows "ktrader is locked" to ever
 - The owner lock was tried on Vercel in production only: it refuses a wrong key and the owner's key signs
   in. No preview was tried. The state without a key is proven with `VERCEL=1 next start` and with a bare
   `next start`, not on a real deployment.
+- Saving settings to an account never ran against the real Neon database. Its tests use Postgres inside the
+  test process. On the deployed app, change the bankroll, then open ktrader in a second browser: it should
+  show the same amount.
+- A plan that leaves a setting out exists in the code and in the gallery only: the owner may use everything.
 - The Bot page never ran against a real bot, Vercel Blob or Neon. Its tests use an in-memory store and
   documents written by the database package's own writers.
 - The bot never traded against live Kalshi prices, and `apps/bot/src/main.ts` was started once by hand
@@ -102,9 +107,10 @@ where they stopped. Run them with `uv run --with httpx --with pandas --with pyar
 
 ## Traps
 
-- 15-minute windows from 6 December 2026 and hourly contracts from 17 December 2026 are **sealed** until
-  17 January 2027. Do not load, plot or summarise them before the written test plan says so. The jobs
-  may learn from them. No page, reader or answer gives a score, total or chart from them.
+- Nothing is held back in the app any more. The owner opened the hourly contracts and the 15-minute
+  windows from 6 December 2026 on 28 December 2026. Do not use what they show to change the 15-minute
+  rule before its test, which is still due on 17 January 2027. In `research/study` the windows stay out
+  until then: `HOLDOUT_15M` and `HOLDOUT_HOURLY` in `common.py` stay as they are, because that file is frozen.
 - Do not change `research/study/{adaptive,official,common,waiting,touch}.py` or `research/fetch/average.py`
   before the sealed weeks and the coin test have been run. Their checksums are in the test plans.
 - Deribit's options data is for research only. It is never an input to a trading rule or a page.

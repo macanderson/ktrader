@@ -42,9 +42,8 @@ const RESULT = /^(UP|DOWN|YES|NO)\b/
 const resultsIn = (table: Locator): Promise<string[]> =>
   table.locator("tbody tr > :last-child").allInnerTexts()
 
-const HELD = "Held back until Jan 17, 2027."
-const WHICH =
-  "15-minute windows from Dec 6, 2026 and hourly contracts from Dec 17, 2026 are set aside"
+const HELD = "Held back until Dec 28, 2026."
+const WHICH = "15-minute windows from Dec 6, 2026 are set aside"
 const MADE_UP = "These records are made up for a test."
 
 test.describe("Journal", () => {
@@ -63,16 +62,16 @@ test.describe("Journal", () => {
     await expect(main).toContainText(HELD)
     await expect(main).toContainText(WHICH)
 
-    // The score counts the 127 contracts that are not sealed.
+    // The score counts the 151 contracts that are not sealed.
     const record = main.getByRole("region", { name: /Kalshi's price$/ })
-    await expect(record).toContainText("127")
+    await expect(record).toContainText("151")
     const list = main.getByRole("table", { name: /predictions/i })
     const results = await resultsIn(list)
     expect(results.length).toBeGreaterThan(100)
-    // The newest are all from the sealed weeks: not one result among them.
-    expect(new Set(results.slice(0, 59))).toEqual(new Set(["Held back"]))
-    // Older ones, from before the seal, have theirs.
-    expect(results.some((result) => RESULT.test(result))).toBe(true)
+    // The newest are from the sealed weeks: windows without a result, hourly contracts with theirs.
+    const newest = results.slice(0, 59)
+    expect(newest).toContain("Held back")
+    expect(newest.some((result) => RESULT.test(result))).toBe(true)
 
     await expect(
       main.getByRole("heading", { name: "Who was right, by order size" })
@@ -178,14 +177,14 @@ test.describe("Lab", () => {
     await expect(windows).toContainText("nights after that are held back")
     await expect(windows).toContainText("Minutes 12 to 13")
     const hourly = main.getByRole("region", { name: "Hourly levels" })
-    await expect(hourly).toContainText("As it stood on Dec 16, 2026")
+    await expect(hourly).toContainText("As it stood on Dec 20, 2026")
+    await expect(hourly).not.toContainText("held back")
     await expect(hourly).toContainText("80% to 87% of its time")
 
     // The chart's numbers are there as a table for whoever cannot see it.
     await hourly.getByText("Show as a table").click()
     const nights = hourly.getByRole("table", { name: /night by night/ })
-    await expect(nights.getByRole("row").last()).toContainText("Dec 16, 2026")
-    await expect(nights).not.toContainText("Dec 17, 2026")
+    await expect(nights.getByRole("row").last()).toContainText("Dec 20, 2026")
 
     const scores = main.getByRole("table", { name: /odds/i }).last()
     await expect(scores).toContainText("Kalshi")

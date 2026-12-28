@@ -37,8 +37,8 @@ const MINUTE = 60_000
 const WINDOW = 15 * MINUTE
 const HOUR = 60 * MINUTE
 
-/** The sealed weeks end at this moment. */
-const OPENING = Date.UTC(2027, 0, 17)
+/** Weeks after the owner opened the sealed weeks, on 28 December 2026. */
+const LATER = Date.UTC(2027, 0, 17)
 /** A Sunday in the middle of the sealed weeks, seven minutes past noon in New York. */
 const SEALED = Date.UTC(2026, 11, 20, 17, 7)
 
@@ -48,8 +48,8 @@ export const SAMPLE_CLOCKS = {
   sealed: SEALED,
   /** The same records an hour on, when no job has run since. */
   behind: SEALED + HOUR,
-  /** Seven minutes after the sealed weeks ended. */
-  opened: OPENING + 7 * MINUTE,
+  /** When nothing has been sealed for weeks. */
+  opened: LATER + 7 * MINUTE,
   /** No store answers. */
   failed: SEALED,
 } as const
@@ -211,8 +211,8 @@ function rowsFor(
 
 /**
  * Writes the journal the way the minute job does, a minute at a time, after
- * `from` and up to `until`: the half day before each kind of contract is
- * sealed, and the eight hours before `until`.
+ * `from` and up to `until`: the half day before the windows are sealed, half a
+ * day in which only they are, and the eight hours before `until`.
  */
 async function writeJournal(
   store: DocumentStore,
@@ -223,9 +223,9 @@ async function writeJournal(
   const contracts = [
     // Before 6 December: nothing is sealed yet.
     ...contractsBetween(Date.UTC(2026, 11, 5, 12), Date.UTC(2026, 11, 6)),
-    // From 6 December the windows are sealed, the hourly contracts not before the 17th.
+    // From 6 December the windows are sealed. The hourly contracts never are.
     ...contractsBetween(Date.UTC(2026, 11, 16, 12), Date.UTC(2026, 11, 17)),
-    // The last hours. In the sealed weeks all of them are sealed.
+    // The last hours. In the sealed weeks their windows are sealed.
     ...contractsBetween(
       Math.floor(now / HOUR) * HOUR - 8 * HOUR,
       Math.floor(now / WINDOW) * WINDOW + WINDOW

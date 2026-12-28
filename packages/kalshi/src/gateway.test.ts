@@ -34,6 +34,8 @@ const TIMING = {
 }
 
 const CREATE = "POST /portfolio/events/orders"
+const CREATE_GROUP = "POST /portfolio/order_groups/create"
+const LIST_GROUPS = "GET /portfolio/order_groups"
 
 const running: { stop: () => unknown }[] = []
 afterEach(async () => {
@@ -350,15 +352,6 @@ describe("starting", () => {
     expect(floor.groups.size).toBe(1)
   })
 
-  it("notices a stop that comes while it starts", async () => {
-    const setting = await openExchange()
-    const { gateway } = connect(setting)
-    const starting = gateway.start()
-    await gateway.halt()
-    await starting
-    expect(gateway.halted).toBe("Trading was stopped.")
-  })
-
   it("notices a stop from another process that comes while it starts", async () => {
     const setting = await openExchange()
     const { exchange } = setting
@@ -408,13 +401,142 @@ describe("starting", () => {
     const { gateway } = connect(setting)
     const starting = gateway.start()
     gateway.stop()
-    await Promise.all([starting, gateway.start()])
+    await Promise.all([
+      expect(starting).rejects.toThrow("stopped while it started"),
+      gateway.start(),
+    ])
+    // Breaking off a start is no stop of trading.
+    expect(gateway.halted).toBeNull()
     gateway.stop()
     await later(50)
     const { requests } = setting.exchange
     const asked = requests.length
     await later(TIMING.routineMs * 2)
     expect(requests).toHaveLength(asked)
+  })
+})
+
+describe("a stop while it starts", () => {
+  const STOPPED = "Trading was stopped."
+  const BY_KALSHI =
+    "Kalshi stopped the order group: someone tripped it, or too much filled at once."
+
+  /** Every step of a start at which a stop can come, in their order. */
+  const MOMENTS = [
+    ["before its group exists", CREATE_GROUP, "request"],
+    ["before it knows its group", CREATE_GROUP, "answer"],
+    ["before the groups are read", LIST_GROUPS, "request"],
+    ["after the groups were read", LIST_GROUPS, "answer"],
+    ["once it listens", "GET /exchange/user_data_timestamp", "answer"],
+  ] as const
+
+  /** A gateway whose start waits at one of these moments. */
+  async function startUpTo(call: string, what: "request" | "answer") {
+    const setting = await openExchange()
+    const { exchange } = setting
+    const connected = connect(setting)
+    const { arrived, release } = exchange.hold(call, what)
+    const starting = connected.gateway.start()
+    await arrived
+    if (call.startsWith("GET /exchange"))
+      await eventually(() => {
+        expect(JSON.stringify(exchange.commands)).toContain(
+          "order_group_updates"
+        )
+      })
+    return { ...setting, ...connected, setting, starting, release }
+  }
+
+  const untripped = ({ floor }: MockExchange) =>
+    [...floor.groups.values()].filter(({ tripped }) => !tripped)
+
+  it.each(MOMENTS)("is noticed %s", async (_, call, what) => {
+    const { gateway, exchange, halts, setting, starting, release } =
+      await startUpTo(call, what)
+    await gateway.halt()
+    release()
+    await starting
+    expect(gateway.halted).toBe(STOPPED)
+    // Whoever calls it knows about it.
+    expect(halts).toEqual([])
+    expect(untripped(exchange)).toEqual([])
+
+    // It still knows after a crash.
+    const next = connect(setting).gateway
+    await next.start()
+    expect(next.halted).toBe(STOPPED)
+    next.stop()
+
+    await gateway.resume()
+    expect(gateway.halted).toBeNull()
+    expect(untripped(exchange)).toHaveLength(1)
+  })
+
+  it.each([
+    [...MOMENTS[1], STOPPED],
+    [...MOMENTS[2], STOPPED],
+    [...MOMENTS[3], BY_KALSHI],
+    [...MOMENTS[4], BY_KALSHI],
+  ] as const)(
+    "is noticed %s when it comes from another process",
+    async (_, call, what, why) => {
+      const { gateway, exchange, halts, setting, starting, release } =
+        await startUpTo(call, what)
+      await connect(setting).gateway.halt()
+      release()
+      await starting
+      expect(gateway.halted).toBe(why)
+      expect(halts).toEqual(why === BY_KALSHI ? [why] : [])
+      expect(untripped(exchange)).toEqual([])
+    }
+  )
+
+  it("counts as well when it came before the start and Kalshi had nothing to stop", async () => {
+    const setting = await openExchange()
+    const { gateway } = connect(setting)
+    await gateway.halt()
+    expect(setting.exchange.floor.groups.size).toBe(0)
+    await gateway.start()
+    expect(gateway.halted).toBe(STOPPED)
+    expect(untripped(setting.exchange)).toEqual([])
+    await gateway.resume()
+    expect(gateway.halted).toBeNull()
+  })
+
+  it("outlasts a start that fails", async () => {
+    const setting = await openExchange()
+    const { exchange } = setting
+    exchange.trouble(CREATE_GROUP, {
+      kind: "refused",
+      status: 400,
+      code: "invalid_parameters",
+    })
+    const { gateway } = connect(setting)
+    const starting = gateway.start()
+    const stopping = gateway.halt()
+    await expect(starting).rejects.toThrow("invalid parameters")
+    await stopping
+    expect(gateway.halted).toBe("The gateway is not running.")
+    await gateway.start()
+    expect(gateway.halted).toBe(STOPPED)
+  })
+
+  it("is not hidden by an earlier start that was broken off", async () => {
+    const { gateway, exchange, setting, starting, release } = await startUpTo(
+      LIST_GROUPS,
+      "request"
+    )
+    gateway.stop()
+    await gateway.start()
+    expect(gateway.halted).toBeNull()
+    // Only the lists can tell, and the old start reads them too.
+    exchange.muted.add("order_group_updates")
+    await connect(setting).gateway.halt()
+    release()
+    await expect(starting).rejects.toThrow("stopped while it started")
+    await eventually(() => {
+      expect(gateway.halted).toBe(BY_KALSHI)
+    })
   })
 })
 

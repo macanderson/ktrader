@@ -28,8 +28,20 @@ const WRONG_KEY =
 const field = (page: Page) => page.getByLabel("Access key")
 const signInButton = (page: Page) =>
   page.getByRole("button", { name: "Sign in" })
-const signOutButton = (page: Page) =>
-  page.getByRole("button", { name: "Sign out" })
+/** The menu with the owner's name, at the end of the status bar. */
+const userMenu = (page: Page) =>
+  seen(page.getByRole("button", { name: "Mac Anderson, account menu" }))
+const signOutItem = (page: Page) =>
+  page.getByRole("menuitem", { name: "Sign out" })
+
+/** Opens the menu. A click before the page's scripts have started does nothing, so it tries again. */
+async function openUserMenu(page: Page): Promise<void> {
+  const settings = page.getByRole("menuitem", { name: "Settings" })
+  await expect(async () => {
+    if (!(await settings.isVisible())) await userMenu(page).click()
+    await expect(settings).toBeVisible({ timeout: 2_000 })
+  }).toPass()
+}
 
 async function signIn(page: Page, key = MADE_UP_KEY): Promise<void> {
   await field(page).fill(key)
@@ -62,7 +74,7 @@ test.describe("locked with a key", () => {
     await expect(page.getByRole("navigation")).toHaveCount(0)
     await expect(page.getByRole("banner")).toHaveCount(0)
     await expect(page.getByRole("link")).toHaveCount(0)
-    await expect(signOutButton(page)).toHaveCount(0)
+    await expect(userMenu(page)).toHaveCount(0)
     await expect(field(page)).toHaveAttribute("type", "password")
 
     await signIn(page)
@@ -70,7 +82,7 @@ test.describe("locked with a key", () => {
     await expect(
       seen(page.getByRole("main")).getByRole("heading", { name: "Bot" })
     ).toBeVisible()
-    await expect(signOutButton(page)).toBeVisible()
+    await expect(userMenu(page)).toBeVisible()
 
     // The session is a cookie that no script can read, and it is not the key.
     const cookies = await page.context().cookies()
@@ -101,6 +113,8 @@ test.describe("locked with a key", () => {
       "/lab",
       "/kit",
       "/kit/now",
+      "/settings",
+      "/settings/position-size",
       "/a-page-nobody-wrote",
     ]) {
       await page.goto(path)
@@ -136,7 +150,7 @@ test.describe("locked with a key", () => {
     // And the right key still works afterwards.
     await signIn(page)
     await page.waitForURL("**/journal")
-    await expect(signOutButton(page)).toBeVisible()
+    await expect(userMenu(page)).toBeVisible()
   })
 
   test("signing in never leads to another site", async ({ page }) => {
@@ -164,6 +178,7 @@ test.describe("locked with a key", () => {
       "/api/start",
       "/api/stream",
       "/api/session",
+      "/api/settings",
       "/api/nothing-here",
     ]) {
       const response = await request.get(path, { maxRedirects: 0 })
@@ -230,7 +245,8 @@ test.describe("locked with a key", () => {
     expect(stands.status()).toBe(200)
     expect(await stands.json()).toEqual({ lock: "locked" })
 
-    await signOutButton(page).click()
+    await openUserMenu(page)
+    await signOutItem(page).click()
     await page.waitForURL("**/sign-in")
     await expect(field(page)).toBeVisible()
     expect(
@@ -241,7 +257,21 @@ test.describe("locked with a key", () => {
     expect(where(page)).toBe("/sign-in?next=%2Fbot")
     // Going back does not show the page that was left.
     await page.goBack()
-    await expect(signOutButton(page)).toHaveCount(0)
+    await expect(userMenu(page)).toHaveCount(0)
+  })
+
+  test("the settings have the way out too", async ({ page }) => {
+    await page.goto("/settings/profile")
+    await signIn(page)
+    await page.waitForURL("**/settings/profile")
+    await expect(page.getByText("Loading settings")).toHaveCount(0)
+    // On a phone the menu is at the foot of the list.
+    const list = page.getByRole("button", { name: "All settings" })
+    if (await list.isVisible()) await list.click()
+    await openUserMenu(page)
+    await signOutItem(page).click()
+    await page.waitForURL("**/sign-in")
+    expect((await page.request.get("/api/settings")).status()).toBe(401)
   })
 
   test("a page goes to the sign-in page when the server refuses what it asks for", async ({
@@ -281,7 +311,7 @@ test.describe("locked with a key", () => {
     await page.goto("/levels")
     await signIn(page)
     await page.waitForURL("**/levels")
-    await expect(signOutButton(page)).toBeVisible()
+    await expect(userMenu(page)).toBeVisible()
     // The stream of prices is open. The session ends, and then the connection breaks.
     await context.clearCookies({ name: SESSION })
     await context.setOffline(true)
@@ -319,7 +349,7 @@ test.describe("locked with a key", () => {
 
       await signIn(page)
       await page.waitForURL("**/bot")
-      await expect(signOutButton(page)).toBeVisible()
+      await expect(userMenu(page)).toBeVisible()
       expect(await accessibilityProblems(page)).toEqual([])
       await page.screenshot({
         path: `${SCREENS}/signed-in-${info.project.name}-${scheme}.png`,
@@ -333,6 +363,22 @@ test.describe("locked with a key", () => {
     await page.keyboard.type(MADE_UP_KEY)
     await page.keyboard.press("Enter")
     await page.waitForURL("**/levels")
+  })
+})
+
+test.describe("locked, in a browser without JavaScript", () => {
+  test.use({ baseURL: addressOf(LOCKED_PORT), javaScriptEnabled: false })
+
+  test("there is still a way out", async ({ page }) => {
+    // The sign-in form needs scripts, so the session is made directly.
+    const response = await page.request.post("/api/session", {
+      data: { key: MADE_UP_KEY },
+    })
+    expect(response.ok()).toBe(true)
+    await page.goto("/levels")
+    await page.getByRole("button", { name: "Sign out" }).click()
+    await page.waitForURL("**/sign-in")
+    expect((await page.request.get("/api/bot")).status()).toBe(401)
   })
 })
 
@@ -480,7 +526,8 @@ test.describe("a production build started with OWNER_LOCK=off", () => {
     await expect(
       seen(page.getByRole("main")).getByRole("heading", { name: "Bot" })
     ).toBeVisible()
-    await expect(signOutButton(page)).toHaveCount(0)
+    await openUserMenu(page)
+    await expect(signOutItem(page)).toHaveCount(0)
     expect(await (await request.get("/api/session")).json()).toEqual({
       lock: "open",
     })

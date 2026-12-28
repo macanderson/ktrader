@@ -32,6 +32,7 @@ import { GET as getKalshiCheck } from "./kalshi/check/route"
 import { GET as getPlaybook } from "./playbook/route"
 import { GET as getHealth } from "./recorder/health/route"
 import { GET as getSession } from "./session/route"
+import { GET as getSettings, POST as postSettings } from "./settings/route"
 import { GET as getStart } from "./start/route"
 import { GET as getStream } from "./stream/route"
 
@@ -129,6 +130,14 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
   ["GET /api/start", () => getStart()],
   ["GET /api/stream", () => getStream(get("/api/stream"))],
   ["GET /api/session", () => getSession()],
+  ["GET /api/settings", () => getSettings()],
+  [
+    "POST /api/settings",
+    () =>
+      postSettings(
+        post("/api/settings", { values: { risk: "careful" } }, SAME_SITE)
+      ),
+  ],
 ]
 
 beforeEach(() => {
@@ -247,6 +256,23 @@ describe("a command for the bot, with the lock on", () => {
     }
     expect(getViewer).not.toHaveBeenCalled()
     expect(await written()).toEqual([])
+  })
+})
+
+describe("a change of the settings, with the lock on", () => {
+  it("is refused from another site, even with the owner's session", async () => {
+    carry(await ownersSession())
+    const response = await postSettings(
+      post(
+        "/api/settings",
+        { values: { risk: "careful" } },
+        { "sec-fetch-site": "cross-site" }
+      )
+    )
+    expect(response.status).toBe(403)
+    expect(await response.json()).toMatchObject({ reason: "other_site" })
+    expect(getViewer).not.toHaveBeenCalled()
+    expect(getDb).not.toHaveBeenCalled()
   })
 })
 

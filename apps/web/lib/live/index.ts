@@ -10,10 +10,17 @@
  */
 import type { Alert, Desk, ParentOrder } from "@ktrader/core"
 import * as React from "react"
-import { leaveForSignIn } from "../owner/leave"
+import { leaveForSignIn, ownerFetch } from "../owner/leave"
+import { createAccountSettings } from "../settings/account"
+import type { AccountState } from "../settings/account"
 import { alertsOf, deskOf, ordersOf, problemOf, sourceOf } from "./live"
 import type { Live, LiveSource } from "./live"
-import { browserBanner, createChime, createNotifier } from "./notify"
+import {
+  browserBanner,
+  createChime,
+  createNotifier,
+  notificationAccess,
+} from "./notify"
 import { createSettingsStore, DEFAULT_SETTINGS } from "./settings"
 import type { Settings } from "./settings"
 import { createLiveStore, createReader } from "./store"
@@ -21,7 +28,7 @@ import type { Problem } from "./store"
 
 export { fixedSource } from "./live"
 export type { Live, LiveSource } from "./live"
-export { notificationAccess } from "./notify"
+export type { AccountState } from "../settings/account"
 export type { Settings } from "./settings"
 export type { Problem } from "./store"
 
@@ -29,6 +36,19 @@ export type { Problem } from "./store"
 const browser = typeof window === "undefined" ? null : window
 
 const settings = createSettingsStore(findStorage(), browser)
+const account = createAccountSettings({
+  settings,
+  storage: findStorage(),
+  send: ownerFetch,
+  // The address decides once, as it does for the prices in `store.ts`.
+  practice:
+    browser !== null &&
+    new URLSearchParams(browser.location.search).has("practice"),
+  now: () => Date.now(),
+})
+// What could not be saved while there was no network is saved when it is back.
+browser?.addEventListener("online", () => void account.retry())
+
 const chime = createChime()
 const store = createLiveStore({
   createWorker: () =>
@@ -138,7 +158,7 @@ export function useOrders(): readonly ParentOrder[] {
 }
 
 /**
- * The owner's choices and how to change them. Turning on sound or notifications
+ * Everybody's own choices and how to change them. Turning on sound or notifications
  * must happen in a click: the browser then allows them, or asks. When the answer
  * is no, `notifications` turns itself off again.
  */
@@ -148,5 +168,59 @@ export function useSettings(): [Settings, (change: Partial<Settings>) => void] {
     settings.get,
     () => DEFAULT_SETTINGS
   )
-  return [current, settings.change]
+  return [current, account.change]
 }
+
+const ASKING: AccountState = { kind: "asking" }
+
+/** Whether the choices that follow the person have reached their account. */
+export const useAccountState = (): AccountState =>
+  React.useSyncExternalStore(account.subscribe, account.get, () => ASKING)
+
+/** Brings the choices from the account. Asking again within a minute does nothing. */
+export const refreshSettings = (): Promise<void> => account.refresh()
+/** Reads and saves again after something went wrong. */
+export const retrySettings = (): Promise<void> => account.retry()
+
+type NotificationAccess = ReturnType<typeof notificationAccess>
+
+/** The browser's answer can change here, in its own menus, or by the question it asks. */
+function onAccessChange(listener: () => void): () => void {
+  const leave = settings.subscribe(listener)
+  let status: PermissionStatus | null = null
+  let isGone = false
+  navigator.permissions
+    ?.query({ name: "notifications" })
+    .then((found) => {
+      if (isGone) return
+      status = found
+      found.addEventListener("change", listener)
+      listener()
+    })
+    // Not every browser answers this. The settings and the way back to the page still tell.
+    .catch(() => undefined)
+  window.addEventListener("focus", listener)
+  return () => {
+    isGone = true
+    leave()
+    status?.removeEventListener("change", listener)
+    window.removeEventListener("focus", listener)
+  }
+}
+
+/** What the browser says about notifications from this site, kept up to date. */
+export const useNotificationAccess = (): NotificationAccess =>
+  React.useSyncExternalStore(
+    onAccessChange,
+    notificationAccess,
+    () => "default" as const
+  )
+
+/** Plays the tones of a call for yes. Call it from a click. */
+export async function playTestSound(): Promise<void> {
+  await chime.wake()
+  chime.play("up")
+}
+
+/** Shows the first notification once more. False when the browser did not show it. */
+export const showTestNotification = (): Promise<boolean> => browserBanner.ask()
