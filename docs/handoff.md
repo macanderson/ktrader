@@ -73,8 +73,6 @@ lock"). Without that setting in Vercel the app shows "ktrader is locked" to ever
 - On a server, `Contracts.lose` writes no second gap while a whole gap is open. Shifts on Vercel do.
 - Do not run the server recorder and the shifts into the same Blob store, except for the switch in
   `docs/recorder-on-aws.md`, which starts at the first hour of a day.
-- The bot measures a quote's age from the last change of the best prices. In a quiet market most
-  signals are then refused as too old. The refusals are in the log. The fix belongs in the hub.
 - The owner lock has no rate limit: a wrong key costs half a second and nothing more. The key is at
   least 32 characters, so guessing is not practical. One session cannot be ended alone; a new key ends all.
 - A Vercel variable in a local env file (`vercel env pull` may write `VERCEL` or `VERCEL_ENV`) shuts

@@ -591,6 +591,26 @@ describe("with a key", () => {
     expect(feed.sink?.knownUntil(FIRST)).toBe(early?.ts)
   })
 
+  it("passes on that a price still stands", async () => {
+    const feed = fakeFeed()
+    const { events } = start(NOON + 5 * MINUTE, { openFeed: feed.open })
+    await pass(SECOND)
+    const quote = {
+      ticker: FIRST,
+      bid: 4_000,
+      bidQty: 1,
+      ask: null,
+      askQty: 0,
+      last: null,
+    }
+    for (let i = 0; i < 3; i++) {
+      const ts = Date.now()
+      feed.sink?.quotes([{ ...quote, ts }])
+      expect(picture(events).quotes[FIRST]).toEqual({ ...quote, ts })
+      await pass(SECOND)
+    }
+  })
+
   it("ignores prices that are older than what it has", async () => {
     const feed = fakeFeed()
     const { events } = start(NOON + 5 * MINUTE, { openFeed: feed.open })

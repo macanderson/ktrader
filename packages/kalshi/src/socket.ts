@@ -6,6 +6,7 @@
  */
 import type { Agent } from "node:http"
 
+import { isSamePrice } from "@ktrader/core"
 import type {
   Book,
   FeeSchedule,
@@ -51,6 +52,13 @@ const BOOK_WAIT = 2 * SECOND
 const PATIENCE = 3 * SECOND
 /** How long nothing may arrive about any order book before we ask whether the channel is still there. */
 const BOOK_QUIET = 10 * SECOND
+/**
+ * How long no message at all may arrive before we ask for one. Without a word
+ * from Kalshi nobody knows whether a price still stands, and one that is two
+ * seconds old is too old to trade on. A little more than a second, because the
+ * index comes that often and is word enough.
+ */
+const LINE_QUIET = 1.25 * SECOND
 /** Kalshi pings after 10 quiet seconds. */
 const QUIET = 12 * SECOND
 const LATE = 1.5 * SECOND
@@ -67,8 +75,9 @@ const INDEX = "cfbenchmarks_value"
 
 export type SocketEvent =
   /**
-   * Prices that changed, at once. Every second also all the others, because
-   * their time says until when they are known to be right.
+   * Prices that changed, at once. All the others come again as soon as Kalshi
+   * has sent anything newer, ten times a second at most, because their time says
+   * until when they are known to be right.
    */
   | { type: "quotes"; quotes: Quote[] }
   /** A whole order book, a few times a second while it changes. */
@@ -148,6 +157,8 @@ export class KalshiSocket {
   private readonly unconfirmed = new Map<string, number>()
   /** When the last message about an order book arrived, or when we last asked for one because none did. */
   private booksTs = 0
+  /** When we last asked for an order book to hear whether anything has changed. */
+  private askedTs = 0
   /** Kalshi's own summaries, for markets without a book. */
   private readonly summaries = new Map<string, Quote>()
   private readonly lastPrices = new Map<string, Price>()
@@ -384,10 +395,11 @@ export class KalshiSocket {
     if (now - this.secondTs >= SECOND) {
       this.secondTs = now
       this.askForBooks()
-      this.checkBooks()
       this.noteUnconfirmed()
-      this.confirmPrices()
+      for (const ticker of this.books.keys()) this.changedBooks.add(ticker)
     }
+    this.checkBooks()
+    this.confirmPrices()
     for (const ticker of this.changedBooks) {
       const book = this.book(ticker)
       if (book) this.emit({ type: "book", book })
@@ -428,13 +440,16 @@ export class KalshiSocket {
    * A channel that Kalshi closed without our hearing of it looks just like a
    * quiet market, and so does a last change that got lost. Asking for one book
    * again tells them apart: the answer shows a hole in the numbering, or says
-   * that the channel is gone.
+   * that the channel is gone. When nothing arrives about anything, the answer is
+   * also the only word on whether the prices still stand.
    */
   private checkBooks(): void {
     const now = this.now()
     const [ticker] = this.books.keys()
-    if (ticker === undefined || now - this.booksTs < BOOK_QUIET) return
-    this.booksTs = now
+    if (ticker === undefined) return
+    const wordTs = Math.max(this.connection.messageTs ?? 0, this.askedTs)
+    if (now - this.booksTs < BOOK_QUIET && now - wordTs < LINE_QUIET) return
+    this.booksTs = this.askedTs = now
     this.connection.refresh(BOOKS, [ticker])
   }
 
@@ -481,20 +496,23 @@ export class KalshiSocket {
 
   private requote(ticker: string): void {
     const quote = this.quote(ticker)
-    if (!quote || isSame(quote, this.told.get(ticker))) return
+    const told = this.told.get(ticker)
+    if (!quote || (told && isSamePrice(quote, told))) return
     this.told.set(ticker, quote)
     this.emit({ type: "quotes", quotes: [quote] })
   }
 
+  /** Says again what still stands, once for every newer word from Kalshi. A price is then never taken for older than it is. */
   private confirmPrices(): void {
     if (!this.connection.isOpen) return
+    const ts = this.asOf()
     const quotes: Quote[] = []
     for (const ticker of new Set([...this.booked, ...this.quoted])) {
+      if (this.told.get(ticker)?.ts === ts) continue
       const quote = this.quote(ticker)
       if (!quote) continue
       this.told.set(ticker, quote)
       quotes.push(quote)
-      if (this.books.has(ticker)) this.changedBooks.add(ticker)
     }
     if (quotes.length > 0) this.emit({ type: "quotes", quotes })
   }
@@ -554,10 +572,3 @@ function keepOnly(
 ): void {
   for (const ticker of map.keys()) if (!tickers.has(ticker)) map.delete(ticker)
 }
-
-const isSame = (a: Quote, b: Quote | undefined): boolean =>
-  a.bid === b?.bid &&
-  a.bidQty === b.bidQty &&
-  a.ask === b.ask &&
-  a.askQty === b.askQty &&
-  a.last === b.last

@@ -206,6 +206,8 @@ export class Connection {
   isOpen = false
   /** When the last message or ping arrived. */
   heardTs: number | null = null
+  /** When the last message arrived. A ping is none: it says that the line works, and nothing about prices. */
+  messageTs: number | null = null
   /** When Kalshi sent the last message on this connection, by its own clock. Null when it did not say. */
   sentTs: number | null = null
   /** Why the last attempt failed, as one sentence. */
@@ -319,7 +321,7 @@ export class Connection {
         this.problem = null
         this.sentTs = null
         this.delays = []
-        this.openedTs = this.heardTs = this.now()
+        this.openedTs = this.heardTs = this.messageTs = this.now()
         this.stopTicking = this.timers.every(this.timing.tickMs, () => {
           this.tick()
         })
@@ -520,7 +522,7 @@ export class Connection {
   }
 
   private receive(text: string): void {
-    this.heardTs = this.now()
+    this.heardTs = this.messageTs = this.now()
     let frame: Frame
     try {
       frame = readFrame(text)

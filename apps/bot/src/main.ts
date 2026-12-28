@@ -65,7 +65,7 @@ async function main(): Promise<number> {
   if (!key.credentials)
     log(
       "warn",
-      "Prices that are read every few seconds are too old for the limits most of the time, so the bot will rarely trade."
+      "Without a key, prices are read once a second. When Kalshi answers slowly they are too old for the limits, and orders are refused."
     )
   const hub = openHub({
     ...key,

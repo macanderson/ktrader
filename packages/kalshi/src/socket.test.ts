@@ -121,7 +121,7 @@ describe("order books", () => {
   })
 
   it("quote every change of the best prices at once, and nothing for changes below", async () => {
-    // A clock that stands still, because prices are repeated once a second.
+    // A clock that stands still, because prices are repeated with every newer word from Kalshi.
     const now = () => NOON + 60_000
     const { exchange, quotes, only, socket } = await setUp(
       { books: [A] },
@@ -206,7 +206,7 @@ describe("order books", () => {
 
   it("are not quoted while they are crossed, which cannot be true", async () => {
     const { exchange, socket, quotes, clock } = await setUp({ books: [A] })
-    await eventually(() => expect(quotes(A)).toHaveLength(1))
+    await eventually(() => expect(quotes(A)).not.toEqual([]))
     exchange.floor.setBook(A, { bid: [[4_800, 100]], ask: [[4_700, 100]] })
     await eventually(() => expect(socket.book(A)).toBeNull())
     clock.jump(1_100)
@@ -300,11 +300,11 @@ describe("following", () => {
     async (_, saysWhen) => {
       const { exchange, socket, quotes, clock } = await setUp({ books: [A] })
       exchange.saysWhen = saysWhen
-      await eventually(() => expect(quotes(A)).toHaveLength(1))
+      await eventually(() => expect(quotes(A)).not.toEqual([]))
       exchange.silent = true
       const heard = clock.now()
       clock.jump(5_000)
-      await eventually(() => expect(quotes(A).length).toBeGreaterThan(1))
+      await later(250)
       expect(quotes(A).at(-1)?.ts).toBeLessThanOrEqual(heard)
       expect(socket.status().isLive).toBe(true)
       clock.jump(8_000)
@@ -705,6 +705,21 @@ describe("message by message", () => {
     const wait = (ms: number): void => {
       clock.runUntil(clock.now() + ms)
     }
+    /** One reading of the index, which has nothing to do with any market. */
+    const index = (): void => {
+      const data = JSON.stringify({ time: clock.now(), value: "60000.00" })
+      hear("cfbenchmarks_value", "cfbenchmarks_value", {
+        index_id: "BRTI",
+        data,
+      })
+    }
+    /** Whole seconds in which nothing but the index arrives, as on a line that works. */
+    const calm = (seconds: number): void => {
+      for (let i = 0; i < seconds; i++) {
+        wait(1_000)
+        index()
+      }
+    }
     const bids = (ticker: string) =>
       socket.book(ticker)?.bids.map(({ price, qty }) => [price, qty]) ?? null
     const only = <T extends SocketEvent["type"]>(type: T) =>
@@ -726,6 +741,8 @@ describe("message by message", () => {
       change,
       ok,
       wait,
+      index,
+      calm,
       bids,
       only,
       asked,
@@ -734,8 +751,18 @@ describe("message by message", () => {
   }
 
   it("builds no book from what Kalshi sends about a market on its way out", () => {
-    const { line, socket, snapshot, change, ok, wait, bids, asked, hear } =
-      script({ books: [A, B] })
+    const {
+      line,
+      socket,
+      snapshot,
+      change,
+      ok,
+      wait,
+      calm,
+      bids,
+      asked,
+      hear,
+    } = script({ books: [A, B] })
     snapshot(A, ["0.4500", "10.00"])
     snapshot(B, ["0.4000", "10.00"])
     expect(bids(A)).toEqual([[4_500, 1_000]])
@@ -765,7 +792,7 @@ describe("message by message", () => {
     expect(bids(A)).toBeNull()
 
     // Kalshi did not send the book by itself, so it is asked for.
-    wait(3_000)
+    calm(3)
     expect(asked().at(-1)).toBe("get_snapshot A")
     snapshot(A, ["0.4500", "25.00"], { id: line.lastId })
     change(A, "0.4500", "-5.00")
@@ -785,14 +812,16 @@ describe("message by message", () => {
   })
 
   it("asks whether a quiet book channel is still there, and opens it again when it is not", () => {
-    const { line, snapshot, wait, bids, asked, open } = script({ books: [A] })
+    const { line, snapshot, wait, calm, bids, asked, open } = script({
+      books: [A],
+    })
     snapshot(A, ["0.4500", "10.00"])
     // Kalshi closed the channel, and its word about that never arrived.
-    wait(9_000)
+    calm(9)
     expect(asked().filter((what) => what.startsWith("get_snapshot"))).toEqual(
       []
     )
-    wait(2_000)
+    calm(2)
     expect(asked().at(-1)).toBe("get_snapshot A")
     const msg = { code: 7, msg: "Unknown subscription ID" }
     line.hear({ id: line.lastId, type: "error", msg })
@@ -806,11 +835,11 @@ describe("message by message", () => {
   })
 
   it("leaves a quiet book channel alone when it answers", () => {
-    const { line, snapshot, change, wait, bids, asked } = script({
+    const { line, snapshot, change, wait, calm, bids, asked } = script({
       books: [A],
     })
     snapshot(A, ["0.4500", "10.00"])
-    wait(11_000)
+    calm(11)
     expect(asked().at(-1)).toBe("get_snapshot A")
     snapshot(A, ["0.4500", "10.00"], { id: line.lastId })
     change(A, "0.4500", "5.00")
@@ -821,6 +850,80 @@ describe("message by message", () => {
       change(A, "0.4500", "1.00")
     }
     expect(asked().filter((what) => what === "get_snapshot A")).toHaveLength(1)
+  })
+
+  /**
+   * Runs the clock while the price of A stays the same and Kalshi answers every
+   * question at once. Returns the oldest that the price ever was.
+   */
+  const oldest = (
+    { clock, only, line, asked, snapshot }: ReturnType<typeof script>,
+    ms: number,
+    everyLook: () => void = () => undefined
+  ): number => {
+    let most = 0
+    let answered = line.sent.length
+    for (const end = clock.now() + ms; clock.now() < end;) {
+      clock.runUntil(clock.now() + 100)
+      if (line.sent.length > answered) {
+        answered = line.sent.length
+        expect(asked().at(-1)).toBe("get_snapshot A")
+        snapshot(A, ["0.4500", "10.00"], { id: line.lastId })
+      }
+      everyLook()
+      const ts = only("quotes").at(-1)?.quotes.at(-1)?.ts ?? -Infinity
+      most = Math.max(most, clock.now() - ts)
+    }
+    return most
+  }
+
+  it("knows a price that stays the same to be as new as Kalshi's last word", () => {
+    const test = script({ books: [A] })
+    const { snapshot, clock, index, only, asked } = test
+    snapshot(A, ["0.4500", "10.00"])
+    let spokeTs = clock.now()
+    // A minute without a single change. Only the index arrives, at no round moment.
+    const age = oldest(test, 60_000, () => {
+      if (clock.now() - spokeTs < 700) return
+      index()
+      spokeTs = clock.now()
+    })
+    // Its word is passed on at the next look, a tenth of a second later.
+    expect(age).toBeLessThanOrEqual(800)
+    const [first] = only("quotes")[0]?.quotes ?? []
+    for (const { quotes } of only("quotes"))
+      expect(quotes).toMatchObject([{ bid: first?.bid, ask: first?.ask }])
+    // Kalshi spoke often enough, so only the check of the channel asked for a book.
+    expect(
+      asked().filter((what) => what === "get_snapshot A").length
+    ).toBeLessThanOrEqual(6)
+  })
+
+  it("says a price again only when Kalshi has said something newer", () => {
+    const { snapshot, wait, index, only } = script({ books: [A] })
+    snapshot(A, ["0.4500", "10.00"])
+    wait(1_000)
+    expect(only("quotes")).toHaveLength(1)
+    index()
+    wait(200)
+    expect(only("quotes")).toHaveLength(2)
+  })
+
+  it("asks for the book when nothing at all arrives, so that a steady price stays fresh", () => {
+    const test = script({ books: [A] })
+    test.snapshot(A, ["0.4500", "10.00"])
+    // Well within the two seconds that a price may be old.
+    expect(oldest(test, 60_000)).toBeLessThanOrEqual(1_500)
+  })
+
+  it("lets a price grow old when Kalshi does not answer", () => {
+    const { snapshot, wait, only, asked, clock } = script({ books: [A] })
+    const heard = clock.now()
+    snapshot(A, ["0.4500", "10.00"])
+    wait(4_000)
+    // One question at a time, however long the answer takes.
+    expect(asked().filter((what) => what === "get_snapshot A")).toHaveLength(1)
+    expect(only("quotes").at(-1)?.quotes).toMatchObject([{ ts: heard }])
   })
 
   it("passes on each trade and each index reading once", () => {

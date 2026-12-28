@@ -61,6 +61,10 @@ connection about ten seconds before the function limit with `bye`; the browser
 reconnects and starts again from fresh snapshots. The server merges updates (at
 most four quotes a second per market) so a phone is never flooded.
 
+The `ts` of a quote says when it was last known to be right, not when it last
+changed. A quote that stays the same is repeated with a newer `ts` whenever Kalshi
+has sent anything newer. A browser gets such a repeat about once a second.
+
 A browser gets the best 25 prices of each side of an order book. The book says in
 `rest` what waits beyond them, so a missing price is never taken for an empty
 market. The bot and the scheduled jobs listen to the hub in the same process and
