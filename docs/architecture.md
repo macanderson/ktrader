@@ -326,12 +326,12 @@ to sign a data license. Opening this to other people needs consent from all thre
 Each part of the app brings its own frame, so moving between them keeps the
 live data running:
 
-| Folder               | Frame                                                                     |
-| -------------------- | ------------------------------------------------------------------------- |
-| `app/(app)/`         | Rail, status bar and tabs (`components/shell/app-shell.tsx`)              |
-| `app/settings/`      | The settings' own sidebar and page (`components/settings/shell.tsx`)      |
-| `app/sign-in/`       | None: one thing in the middle (`components/shell/stand-alone.tsx`)        |
-| `not-found`, `error` | None at the root. `(app)` and `settings` show an error in their own frame |
+| Folder               | Frame                                                                                                   |
+| -------------------- | ------------------------------------------------------------------------------------------------------- |
+| `app/(app)/`         | Rail, status bar and tabs (`components/shell/app-shell.tsx`)                                            |
+| `app/settings/`      | The settings' own sidebar and page (`components/settings/shell.tsx`)                                    |
+| `app/sign-in/`       | None: the brand on black beside the form (`app/sign-in/layout.tsx`)                                     |
+| `not-found`, `error` | `components/shell/stand-alone.tsx` at the root. `(app)` and `settings` show an error in their own frame |
 
 The brackets keep `(app)` out of the address: `app/(app)/levels/page.tsx` is
 `/levels`. Only route files live there. What a page needs besides stays in
