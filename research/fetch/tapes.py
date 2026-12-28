@@ -228,6 +228,7 @@ def main() -> int:
     ap.add_argument("--tokens", type=float, default=90, help="rate-limit tokens per second to use (public limit: 200)")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--flush", type=int, default=100, help="jobs per output part")
+    ap.add_argument("--archived", action="store_true", help="only windows already in the archive, which cost a fifth as much per page")
     args = ap.parse_args()
     if args.tokens > 150:
         ap.error("--tokens above 150 would crowd out other users of the public API")
@@ -239,9 +240,6 @@ def main() -> int:
     jobs = PLANS[args.plan](np.random.default_rng(SEED))
     total = len(jobs)
     jobs = jobs[~jobs["ticker"].isin(done)]
-    if args.max_jobs:
-        jobs = jobs.head(args.max_jobs)
-    print(f"{args.plan}: queue {total:,}, done {len(done):,}, this run up to {len(jobs):,}", flush=True)
 
     stop, budget = threading.Event(), Budget(args.tokens)
     for s in (signal.SIGINT, signal.SIGTERM):
@@ -249,12 +247,17 @@ def main() -> int:
     limits = httpx.Limits(max_connections=args.workers, max_keepalive_connections=args.workers)
     client = httpx.Client(timeout=30, limits=limits, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
     cutoff = pd.Timestamp(get(client, budget, stop, "/historical/cutoff", {}, 10)["trades_created_ts"])
+    if args.archived:
+        jobs = jobs[jobs["close"] < cutoff]
+    if args.max_jobs:
+        jobs = jobs.head(args.max_jobs)
+    print(f"{args.plan}: queue {total:,}, done {len(done):,}, this run up to {len(jobs):,}", flush=True)
     work: queue.Queue = queue.Queue()
     for job in jobs.itertuples(index=False):
         work.put(job)
     lock, chunks, lines = threading.Lock(), [], []
     deadline = time.monotonic() + args.max_minutes * 60
-    counts = {"jobs": 0, "trades": 0, "parts": 0}
+    counts = {"jobs": 0, "trades": 0, "parts": 0, "gave up": 0}
     failure: list[BaseException] = []
 
     def flush() -> None:
@@ -280,6 +283,10 @@ def main() -> int:
                 trades, pages = fetch(client, budget, stop, job, cutoff)
             except InterruptedError:
                 return
+            except TimeoutError:  # the shared limit never let it through; a later run picks it up again
+                with lock:
+                    counts["gave up"] += 1
+                continue
             except BaseException as error:  # noqa: BLE001 - reported by the main thread
                 failure.append(error)
                 stop.set()
