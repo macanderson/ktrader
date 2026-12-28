@@ -166,7 +166,7 @@ async function run(
       notifyTopic: null,
       healthPort: 0,
       copyFrom: null,
-      publishHealth: false,
+      healthStore: null,
       restPerSecond: 30,
       secrets: ["key-id-0001"],
       ...change,
@@ -446,11 +446,12 @@ describe("the recorder as a whole", () => {
     )
   })
 
-  it("leaves its health report in the primary store, and a last one when it stops", async () => {
-    const test = await run({ publishHealth: true })
+  it("leaves its health report in the store for it, and a last one when it stops", async () => {
+    const store = testStore("health store")
+    const test = await run({ healthStore: store })
     await flowing(test)
     const report = async (): Promise<PublishedHealth | null> => {
-      const body = await test.primary.read(SERVER_HEALTH)
+      const body = await store.read(SERVER_HEALTH)
       return (
         body && (JSON.parse(new TextDecoder().decode(body)) as PublishedHealth)
       )
@@ -458,12 +459,13 @@ describe("the recorder as a whole", () => {
     test.clock.jump(MINUTE)
     await until(async () => (await report()) !== null, "the first report")
     expect(await report()).toMatchObject({ recording: true, secondCopy: true })
+    expect(await test.primary.read(SERVER_HEALTH)).toBeNull()
     // A store that is down does not disturb the recording.
-    test.primary.down = true
+    store.down = true
     test.clock.jump(MINUTE)
     await test.recorder.settled()
     expect(test.recorder.health().recording).toBe(true)
-    test.primary.down = false
+    store.down = false
     await test.recorder.stop("it was told to with SIGTERM")
     expect(await report()).toMatchObject({ recording: false })
   })
@@ -946,7 +948,7 @@ describe("exchanges this project may not use", () => {
           notifyTopic: null,
           healthPort: 0,
           copyFrom: null,
-          publishHealth: false,
+          healthStore: null,
           restPerSecond: 30,
         },
         socketUrl: test.exchange.hosts.socket,

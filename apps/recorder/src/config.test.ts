@@ -105,7 +105,7 @@ describe("the recorder's settings", () => {
   it("say from which hour on files are kept, and publish health where the web app can read it", () => {
     const local = readConfig(env())
     expect(local.copyFrom).toBeNull()
-    expect(local.publishHealth).toBe(false)
+    expect(local.healthStore).toBeNull()
     const server = readConfig(
       env({
         RECORDER_PRIMARY: "blob",
@@ -116,12 +116,36 @@ describe("the recorder's settings", () => {
       })
     )
     expect(server.copyFrom).toBe("2026-12-30T00")
-    expect(server.publishHealth).toBe(true)
+    expect(server.healthStore).toBe(server.primary)
     expect(server.second?.kind).toBe("s3")
     for (const wrong of ["2026-12-30", "midnight", "2026-13-30T00"])
       expect(problemsOf({ RECORDER_COPY_FROM: wrong })).toContain(
         "Set it to an hour in UTC, such as 2026-12-30T00"
       )
+  })
+
+  it("keep the recordings in S3 only, and the health report where the web app reads it", () => {
+    const change = {
+      RECORDER_PRIMARY: "s3:my-bucket",
+      RECORDER_SECOND_COPY: "none",
+      AWS_REGION: "us-east-2",
+    }
+    const config = readConfig(
+      env({
+        ...change,
+        RECORDER_HEALTH_STORE: "blob",
+        BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_abc_def",
+      })
+    )
+    expect(config.primary.kind).toBe("s3")
+    expect(config.second).toBeNull()
+    expect(config.healthStore?.kind).toBe("blob")
+    expect(
+      readConfig(env({ ...change, RECORDER_HEALTH_STORE: "none" })).healthStore
+    ).toBeNull()
+    expect(problemsOf({ ...change, RECORDER_HEALTH_STORE: "blob" })).toContain(
+      'RECORDER_HEALTH_STORE is "blob", but BLOB_READ_WRITE_TOKEN is not set.'
+    )
   })
 
   it("know which texts must never leave the machine", () => {
