@@ -3,6 +3,16 @@
   "ui": "tui",
   "globalEnv": ["NODE_ENV"],
   "globalPassThroughEnv": [
+    "AUTH_*",
+    "AWS_*",
+    "BETTER_AUTH_*",
+    "CONTRACT_PACKAGES",
+    "ENGINE_*",
+    "OTEL_*",
+    "STREAM_*",
+    "STRIPE_*",
+    "VALKEY_*",
+    "VAULT_*",
     "KALSHI_*",
     "DATABASE_URL",
     "BLOB_*",
@@ -37,6 +47,14 @@
       "env": ["SIM_SEEDS"]
     },
     "@ktrader/eslint-config#test": {
+      "dependsOn": ["transit"],
+      "cache": false
+    },
+    "@ktrader/platform-tests#lint": {
+      "dependsOn": ["transit"],
+      "cache": false
+    },
+    "@ktrader/platform-tests#test": {
       "dependsOn": ["transit"],
       "cache": false
     },

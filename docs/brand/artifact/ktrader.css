@@ -15,7 +15,7 @@
   --control: #5f727e;
   --ring: light-dark(#1c74bd, #8ccbff);
 
-  /* Money only. --arm is for the logo and the cropped k. */
+  /* Money only. --arm is for the logo and the big k. */
   --up: light-dark(#007257, #3dffc9);
   --down: light-dark(#c0233c, #ff6b7d);
   --warn: light-dark(#8a5a00, #ffc857);
@@ -169,7 +169,7 @@ button.main:hover {
   background: var(--soft);
 }
 
-/* Opening section, with the cropped k on wide screens */
+/* Opening section, with the big k on wide screens */
 .hero {
   position: relative;
   padding-block: 56px 44px;
@@ -178,24 +178,28 @@ button.main:hover {
   font-size: 19px;
 }
 @media screen and (min-width: 1080px) {
+  /* Room for the whole k: 44px above it, 240px of k, 44px below. */
+  .hero {
+    min-height: 328px;
+  }
   .hero::before,
   .hero::after {
     content: "";
     position: absolute;
-    top: 0;
-    right: 0;
-    width: 330px;
-    height: 266px;
+    top: 44px;
+    right: 20px;
+    width: 196px;
+    height: 240px;
     pointer-events: none;
   }
   .hero::before {
     background: var(--text);
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 30 72 58'%3E%3Cpath d='M0 0L18 0L18 88L0 88Z'/%3E%3Cpath d='M41.4 71.4L52 58.1L72 88L51.4 88Z'/%3E%3C/svg%3E")
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 72 88'%3E%3Cpath d='M0 0L18 0L18 88L0 88Z'/%3E%3Cpath d='M41.4 71.4L52 58.1L72 88L51.4 88Z'/%3E%3C/svg%3E")
       center / contain no-repeat;
   }
   .hero::after {
     background: var(--arm);
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 30 72 58'%3E%3Cpath d='M26 54L50.4 23.5L72 23.5L39.17 64.54Z'/%3E%3C/svg%3E")
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 72 88'%3E%3Cpath d='M26 54L50.4 23.5L72 23.5L39.17 64.54Z'/%3E%3C/svg%3E")
       center / contain no-repeat;
   }
   .hero > * {
