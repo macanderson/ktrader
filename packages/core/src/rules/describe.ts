@@ -2,8 +2,13 @@
 import type { Entry, ExitPlan, Filters, Rule, RuleMarket } from "../rule"
 
 export function describeRule(rule: Rule): string {
-  const { market, entry, filters, order, exit } = rule
-  const buys = order.kind === "take" ? "Buys" : "Waits to buy"
+  const { market, entry, filters, order, exit, every, maxEntries } = rule
+  const buys =
+    every !== undefined
+      ? `Every ${time(every)}, up to ${maxEntries} times, buys`
+      : order.kind === "take"
+        ? "Buys"
+        : "Waits to buy"
   return `${buys} ${entryWords(entry, market)} ${filterWords(filters)}. ${exitWords(exit)}.`
 }
 
