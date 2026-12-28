@@ -141,8 +141,9 @@ describe("signing in", () => {
         return response
       }
     )
+    // Checking the key takes as long as the machine needs. Then the answer gets time to come too early.
+    await vi.waitFor(() => expect(wait).toHaveBeenCalledOnce(), 10_000)
     await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(wait).toHaveBeenCalledOnce()
     expect(answered).toBe(false)
     finish()
     expect((await answer).status).toBe(401)
