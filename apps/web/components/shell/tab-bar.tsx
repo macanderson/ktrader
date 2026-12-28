@@ -25,7 +25,7 @@ import { ThemeChoice } from "@/components/theme-switch"
 const TAB =
   "relative flex h-14 w-full flex-col items-center justify-center gap-1 text-2xs font-medium text-muted-foreground transition-colors duration-150"
 const CURRENT_TAB =
-  "text-foreground before:absolute before:inset-x-5 before:top-0 before:h-[3px] before:rounded-b-full before:bg-foreground"
+  "text-foreground before:absolute before:top-0 before:left-1/2 before:h-1 before:w-7 before:-translate-x-1/2 before:-skew-x-[39deg] before:bg-foreground"
 
 /** Phone navigation, in reach of the thumb. */
 export function TabBar() {
@@ -82,7 +82,7 @@ export function TabBar() {
                         isCurrent(href, pathname) ? "page" : undefined
                       }
                       onNavigate={() => setOpen(false)}
-                      className="flex h-12 items-center gap-3 rounded-lg px-3 text-base font-medium text-soft aria-[current=page]:bg-muted aria-[current=page]:text-foreground"
+                      className="flex h-12 items-center gap-3 rounded-lg px-3 text-base font-medium text-soft aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground"
                     >
                       <Icon aria-hidden="true" className="size-5" />
                       {label}

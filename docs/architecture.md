@@ -274,8 +274,9 @@ parts are in `apps/web/lib/owner/session.ts` and take the time as an argument.
    every file that reaches storage, and fails when one does not ask.
 
 **What needs no session:** the sign-in page, `/api/session` and
-`/api/session/sign-out`, Next's built files, the icons and the manifest, and
-`/api/cron/*`. The jobs keep their own check: Vercel calls them with
+`/api/session/sign-out`, Next's built files, the files listed in
+`apps/web/lib/public-files.ts` (icons, manifest, start screens, link preview,
+offline page and service worker), and `/api/cron/*`. The jobs keep their own check: Vercel calls them with
 `CRON_SECRET` and without a cookie. `/api/recorder/health` needs a session or
 `CRON_SECRET`, so that a monitor can ask. The sample gallery under `/kit` needs
 a session like any page: it shows made-up data, but it sits in the app's frame,

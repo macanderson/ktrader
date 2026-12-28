@@ -3,9 +3,9 @@
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 
+import { BrandMark } from "@ktrader/ui/kit/brand"
 import { cn } from "@ktrader/ui/lib/utils"
 
-import { BrandMark } from "@/components/shell/brand"
 import { isCurrent, SECTIONS } from "@/components/shell/sections"
 import { ThemeMenu } from "@/components/theme-switch"
 
@@ -23,7 +23,7 @@ export function NavRail() {
       <Link
         href="/"
         aria-label="ktrader, back to Now"
-        className="mb-1 grid h-12 place-items-center rounded-lg"
+        className="mb-3 grid h-14 place-items-center rounded-lg"
       >
         <BrandMark />
       </Link>
@@ -38,7 +38,7 @@ export function NavRail() {
                 className={cn(
                   RAIL_ITEM,
                   current &&
-                    "bg-muted text-foreground before:absolute before:inset-y-3 before:-left-2 before:w-[3px] before:rounded-r-full before:bg-foreground"
+                    "bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground"
                 )}
               >
                 <Icon aria-hidden="true" className="size-5" />

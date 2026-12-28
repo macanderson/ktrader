@@ -1,0 +1,168 @@
+/*
+ * ktrader color, type and spacing tokens for any project.
+ * Written by docs/brand/source/tokens.py. Change the script, not this file.
+ *
+ * Dark is the default. Add data-theme="light" to <html> for light.
+ * Mint means money. Do not use it for links, borders or decoration.
+ */
+:root {
+  --kt-ink-1000: #020405;
+  --kt-ink-950: #05080b;
+  --kt-ink-900: #080d11;
+  --kt-ink-850: #0d141a;
+  --kt-ink-800: #131c23;
+  --kt-ink-700: #1d2a33;
+  --kt-ink-600: #33434e;
+  --kt-ink-500: #5f727e;
+  --kt-ink-400: #8497a2;
+  --kt-ink-300: #a9b9c1;
+  --kt-ink-200: #d0dbe0;
+  --kt-ink-100: #e4ecef;
+  --kt-ink-50: #f1f7f7;
+
+  --kt-mint-50: #e9fff8;
+  --kt-mint-100: #d0fff1;
+  --kt-mint-200: #a3ffe4;
+  --kt-mint-300: #74ffd7;
+  --kt-mint-400: #3dffc9;
+  --kt-mint-500: #13e3af;
+  --kt-mint-600: #00b88c;
+  --kt-mint-700: #008f6e;
+  --kt-mint-800: #007257;
+  --kt-mint-900: #004d3b;
+  --kt-mint-950: #002b21;
+
+  --kt-coral-100: #ffe3e6;
+  --kt-coral-300: #ff9ca8;
+  --kt-coral-400: #ff6b7d;
+  --kt-coral-500: #f2465c;
+  --kt-coral-700: #c0233c;
+  --kt-coral-950: #33060e;
+
+  --kt-amber-400: #ffc857;
+  --kt-amber-700: #8a5a00;
+
+  --kt-sky-200: #c9e8ff;
+  --kt-sky-300: #8ccbff;
+  --kt-sky-400: #54aef5;
+  --kt-sky-600: #1c74bd;
+  --kt-sky-800: #0e4476;
+
+  --kt-font-sans:
+    "Mona Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Arial,
+    sans-serif;
+  --kt-font-mono:
+    "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --kt-radius-sm: 6px;
+  --kt-radius-md: 8px;
+  --kt-radius-lg: 10px;
+  --kt-radius-xl: 14px;
+  --kt-radius-2xl: 20px;
+
+  --kt-space-1: 4px;
+  --kt-space-2: 8px;
+  --kt-space-3: 12px;
+  --kt-space-4: 16px;
+  --kt-space-6: 24px;
+  --kt-space-8: 32px;
+  --kt-space-12: 48px;
+  --kt-space-16: 64px;
+
+  --kt-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --kt-fast: 120ms;
+  --kt-normal: 220ms;
+}
+
+:root {
+  color-scheme: dark;
+  --kt-background: #05080b;
+  --kt-card: #080d11;
+  --kt-popover: #0d141a;
+  --kt-muted: #0d141a;
+  --kt-raised: #131c23;
+  --kt-foreground: #f1f7f7;
+  --kt-soft: #a9b9c1;
+  --kt-muted-foreground: #8497a2;
+  --kt-faint: #5f727e;
+  --kt-input: #5f727e;
+  --kt-ring: #8ccbff;
+  --kt-up: #3dffc9;
+  --kt-up-mark: #3dffc9;
+  --kt-up-solid: #3dffc9;
+  --kt-up-ink: #002b21;
+  --kt-up-ink-soft: #004d3b;
+  --kt-down: #ff6b7d;
+  --kt-down-mark: #ff6b7d;
+  --kt-down-solid: #ff6b7d;
+  --kt-down-ink: #33060e;
+  --kt-down-ink-soft: #4a0c18;
+  --kt-up-art: #74ffd7;
+  --kt-down-art: #ff9ca8;
+  --kt-model-mark: #f1f7f7;
+  --kt-market: #8497a2;
+  --kt-size-retail: #1c74bd;
+  --kt-size-mid: #54aef5;
+  --kt-size-whale: #8ccbff;
+  --kt-size-mega: #c9e8ff;
+  --kt-warn: #ffc857;
+  --kt-warn-solid: #ffc857;
+  --kt-border: rgb(241 247 247 / 0.1);
+  --kt-border-strong: rgb(241 247 247 / 0.18);
+  --kt-up-wash: rgb(61 255 201 / 0.12);
+  --kt-down-wash: rgb(255 107 125 / 0.14);
+  --kt-warn-wash: rgb(255 200 87 / 0.12);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --kt-background: #f1f7f7;
+  --kt-card: #ffffff;
+  --kt-popover: #ffffff;
+  --kt-muted: #e4ecef;
+  --kt-raised: #d0dbe0;
+  --kt-foreground: #05080b;
+  --kt-soft: #33434e;
+  --kt-muted-foreground: #4e606b;
+  --kt-faint: #7c8f9a;
+  --kt-input: #5f727e;
+  --kt-ring: #1c74bd;
+  --kt-up: #007257;
+  --kt-up-mark: #008f6e;
+  --kt-up-solid: #3dffc9;
+  --kt-up-ink: #002b21;
+  --kt-up-ink-soft: #004d3b;
+  --kt-down: #c0233c;
+  --kt-down-mark: #c0233c;
+  --kt-down-solid: #c0233c;
+  --kt-down-ink: #ffffff;
+  --kt-down-ink-soft: #ffe3e6;
+  --kt-up-art: #74ffd7;
+  --kt-down-art: #a81a31;
+  --kt-model-mark: #05080b;
+  --kt-market: #5f727e;
+  --kt-size-retail: #8ccbff;
+  --kt-size-mid: #3a8acb;
+  --kt-size-whale: #1c74bd;
+  --kt-size-mega: #0e4476;
+  --kt-warn: #8a5a00;
+  --kt-warn-solid: #ffc857;
+  --kt-border: rgb(5 8 11 / 0.12);
+  --kt-border-strong: rgb(5 8 11 / 0.2);
+  --kt-up-wash: rgb(19 227 175 / 0.18);
+  --kt-down-wash: rgb(242 70 92 / 0.1);
+  --kt-warn-wash: rgb(255 200 87 / 0.24);
+}
+
+/* Screens that can show it get a stronger mint. */
+@media (color-gamut: p3) {
+  :root {
+    --kt-mint-400: color(display-p3 0.42 1 0.8);
+  }
+
+  :root:not([data-theme="light"]) {
+    --kt-up: var(--kt-mint-400);
+    --kt-up-mark: var(--kt-mint-400);
+    --kt-up-solid: var(--kt-mint-400);
+  }
+}

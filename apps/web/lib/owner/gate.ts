@@ -5,6 +5,7 @@
  * Everything needs a session unless it is on the short list below. A new
  * address is therefore locked without anybody thinking of it.
  */
+import { PUBLIC_FILES } from "../public-files"
 import type { LockFacts, OwnerRefusal } from "./lock"
 import { refusalFor } from "./lock"
 
@@ -19,7 +20,7 @@ export const HEALTH_PATH = "/api/recorder/health"
 const HOME = "/"
 
 export type RouteClass =
-  /** Next's own files, the icons and the manifest. They say nothing about a market. */
+  /** Next's own files and those in `PUBLIC_FILES`. They say nothing about a market. */
   | "static"
   /** The sign-in page. */
   | "sign_in"
@@ -33,17 +34,6 @@ export type RouteClass =
   | "api"
   /** Everything else: the pages, the sample gallery, and what does not exist. */
   | "page"
-
-/** The icons and the manifest, which a browser asks for before anybody has signed in. */
-const PUBLIC_FILES = new Set([
-  "/favicon.ico",
-  "/icon.svg",
-  "/apple-icon.png",
-  "/manifest.webmanifest",
-  "/icon-192.png",
-  "/icon-512.png",
-  "/icon-maskable-512.png",
-])
 
 /** One plain name after /api/cron/. Anything encoded or nested is not a job. */
 const CRON = /^\/api\/cron\/[a-z0-9-]+$/

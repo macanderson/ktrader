@@ -226,9 +226,9 @@ export function CallCard({
           />
           <Figure
             className={cn(
-              "rounded-[1.125rem] px-4 pt-3 pb-3",
+              "rounded-lg px-4 pt-3 pb-3",
               tone === "wait"
-                ? "bg-muted [&>dt]:text-muted-foreground"
+                ? "bg-raised [&>dt]:text-muted-foreground"
                 : "bg-(--lamp-ink) text-(--lamp-fill)"
             )}
             label={
@@ -260,7 +260,7 @@ export function CallCard({
       )}
 
       {closed ? (
-        <ContractButton href={href} className="h-14 rounded-xl text-base">
+        <ContractButton href={href} className="h-14 rounded-lg text-base">
           See the result on Kalshi
         </ContractButton>
       ) : (

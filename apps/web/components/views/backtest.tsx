@@ -10,6 +10,7 @@ import { describeRule } from "@ktrader/core/rules/describe"
 import type { TriesBar } from "@ktrader/core/tries"
 import { Badge } from "@ktrader/ui/components/badge"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
+import { CroppedMark } from "@ktrader/ui/kit/brand"
 import {
   DIRECTION_TEXT,
   directionOf,
@@ -275,13 +276,14 @@ function Verdict({ result, bar }: { result: BacktestResult; bar?: TriesBar }) {
   return (
     <section
       aria-label="Result"
-      className="grid gap-x-12 gap-y-7 rounded-3xl border bg-card p-5 md:p-7 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]"
+      className="relative isolate grid gap-x-12 gap-y-7 overflow-hidden rounded-xl border bg-card p-5 md:p-7 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]"
     >
+      <CroppedMark className="-top-[42%] -right-[8%] h-[180%] text-muted" />
       <div>
-        <p className="eyebrow text-xs">Made per contract, after fees</p>
+        <p className="eyebrow text-sm">Made per contract, after fees</p>
         <p
           className={cn(
-            "mt-4 flex items-baseline gap-2.5 text-[clamp(3rem,14cqi,4.5rem)] leading-none display",
+            "mt-4 flex items-baseline gap-2.5 text-[clamp(3rem,14cqi,5rem)] leading-none display",
             direction && DIRECTION_TEXT[direction]
           )}
         >
@@ -540,7 +542,7 @@ function Trades({ result: { trades, all } }: { result: BacktestResult }) {
 /** A rule spelled out, so its owner can check that it says what they meant. */
 export function RuleSummary({ rule }: { rule: BacktestResult["rule"] }) {
   return (
-    <dl className="divide-y rounded-2xl border bg-card px-4 text-ui">
+    <dl className="divide-y rounded-xl border bg-card px-4 text-ui">
       {ruleWords(rule).map(({ label, text }) => (
         <div key={label} className="grid grid-cols-[6rem_1fr] gap-3 py-2.5">
           <dt className="text-muted-foreground">{label}</dt>
@@ -606,9 +608,9 @@ export function BacktestHeader() {
 export function BacktestSkeleton() {
   return (
     <div role="status" aria-label="Loading" className="grid gap-10">
-      <Skeleton className="h-64 rounded-3xl" />
+      <Skeleton className="h-64 rounded-xl" />
       <div className={COLUMNS}>
-        <Skeleton className="h-80 rounded-2xl" />
+        <Skeleton className="h-80 rounded-xl" />
         <RowsSkeleton rows={7} />
       </div>
     </div>

@@ -117,7 +117,7 @@ export function LandingChart({
                 key={i}
                 aria-hidden="true"
                 className={cn(
-                  "absolute bottom-0 max-w-6 -translate-x-1/2 rounded-t-sm",
+                  "absolute bottom-0 max-w-6 -translate-x-1/2",
                   i === here ? "bg-market" : "bg-market/45"
                 )}
                 style={{
@@ -162,16 +162,16 @@ export function LandingChart({
         items={[
           hasMarket && {
             label: "Kalshi",
-            mark: <span className="size-2.5 rounded-[2px] bg-market/45" />,
+            mark: <span className="size-2.5 bg-market/45" />,
           },
           hasMarket &&
             here !== -1 && {
               label: "Kalshi, where Bitcoin is now",
-              mark: <span className="size-2.5 rounded-[2px] bg-market" />,
+              mark: <span className="size-2.5 bg-market" />,
             },
           line.length > 0 && {
             label: "ktrader",
-            mark: <span className="h-0.5 w-3.5 rounded-full bg-model-mark" />,
+            mark: <span className="h-0.5 w-3.5 bg-model-mark" />,
           },
         ].filter((item) => item !== false)}
       />

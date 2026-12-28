@@ -56,17 +56,14 @@ export function WindowBar({
       : Math.min(1, Math.max(0, (now - from) / length))
   const notch = length > FINAL_MINUTE ? 1 - FINAL_MINUTE / length : null
   return (
-    <div
-      aria-hidden="true"
-      className={cn("relative h-[3px] rounded-full", className)}
-    >
-      <div className="absolute inset-0 rounded-full bg-current opacity-20" />
+    <div aria-hidden="true" className={cn("relative h-1", className)}>
+      <div className="absolute inset-0 bg-current opacity-20" />
       <div
-        className="absolute inset-y-0 left-0 rounded-full bg-current"
+        className="absolute inset-y-0 left-0 bg-current"
         style={{ width: `${share * 100}%` }}
       />
       <div
-        className="absolute -inset-y-[5px] -ml-px w-[3px] rounded-full bg-current"
+        className="absolute -inset-y-1.5 -ml-0.5 w-1 -skew-x-[39deg] bg-current"
         style={{ left: `${share * 100}%` }}
       />
       {notch !== null && (

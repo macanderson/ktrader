@@ -130,12 +130,12 @@ export function createPriceChart({
       baseValue: { type: "price", price: strike ?? 0 },
       topLineColor: color.line,
       bottomLineColor: color.line,
-      topFillColor1: strike === null ? "transparent" : faded(color.up, 0.34),
-      topFillColor2: strike === null ? "transparent" : faded(color.up, 0.16),
+      topFillColor1: strike === null ? "transparent" : faded(color.up, 0.26),
+      topFillColor2: strike === null ? "transparent" : faded(color.up, 0.06),
       bottomFillColor1:
-        strike === null ? "transparent" : faded(color.down, 0.16),
+        strike === null ? "transparent" : faded(color.down, 0.06),
       bottomFillColor2:
-        strike === null ? "transparent" : faded(color.down, 0.34),
+        strike === null ? "transparent" : faded(color.down, 0.26),
       lineWidth: 2,
       priceLineVisible: false,
       crosshairMarkerRadius: 4,

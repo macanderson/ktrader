@@ -1,4 +1,4 @@
-import { Skeleton } from "@ktrader/ui/components/skeleton"
+import { LoadingMark } from "@ktrader/ui/kit/brand"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { LockIcon } from "lucide-react"
 import type { Metadata, Route } from "next"
@@ -6,7 +6,6 @@ import { redirect } from "next/navigation"
 import { connection } from "next/server"
 import { Suspense } from "react"
 
-import { BrandMark } from "@/components/shell/brand"
 import { nextPath } from "@/lib/owner/gate"
 import { deploymentLock } from "@/lib/owner/deployment"
 import { howToUnlock } from "@/lib/owner/lock"
@@ -21,21 +20,19 @@ export const metadata: Metadata = {
 
 export default function SignInPage({ searchParams }: PageProps<"/sign-in">) {
   return (
-    <>
-      <p className="mb-8 flex items-center gap-2 text-base font-semibold tracking-tight">
-        <BrandMark />
-        ktrader
-      </p>
-      <Suspense
-        fallback={
-          <div role="status" aria-label="Loading the sign-in page">
-            <Skeleton className="h-64 rounded-2xl" />
-          </div>
-        }
-      >
-        <SignIn searchParams={searchParams} />
-      </Suspense>
-    </>
+    <Suspense
+      fallback={
+        <div
+          role="status"
+          aria-label="Loading the sign-in page"
+          className="grid h-64 place-items-center"
+        >
+          <LoadingMark />
+        </div>
+      }
+    >
+      <SignIn searchParams={searchParams} />
+    </Suspense>
   )
 }
 
@@ -65,8 +62,8 @@ async function SignIn({
     )
   return (
     <>
-      <h1 className="text-2xl font-semibold tracking-tight">Sign in</h1>
-      <p className="mt-1 mb-6 text-muted-foreground">
+      <h1 className="text-3xl headline">Sign in</h1>
+      <p className="mt-2 mb-6 text-muted-foreground">
         ktrader shows its owner&apos;s markets and gives commands to their bot,
         so it only opens for the owner.
       </p>

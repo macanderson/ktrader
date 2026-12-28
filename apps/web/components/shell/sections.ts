@@ -1,34 +1,34 @@
-import type { LucideIcon } from "lucide-react"
 import {
-  BookOpenIcon,
+  BacktestIcon,
   BotIcon,
-  FlaskConicalIcon,
-  HistoryIcon,
-  LayersIcon,
-  ListIcon,
-  NewspaperIcon,
-  WavesIcon,
-  ZapIcon,
-} from "lucide-react"
+  FlowIcon,
+  type Icon,
+  JournalIcon,
+  LabIcon,
+  LevelsIcon,
+  MarketsIcon,
+  NewsIcon,
+  NowIcon,
+} from "@ktrader/ui/kit/icons"
 import type { Route } from "next"
 
 export interface Section {
   href: Route
   label: string
-  icon: LucideIcon
+  icon: Icon
 }
 
 /** Every page, in the order of the rail. */
 export const SECTIONS: Section[] = [
-  { href: "/", label: "Now", icon: ZapIcon },
-  { href: "/levels", label: "Levels", icon: LayersIcon },
-  { href: "/flow", label: "Flow", icon: WavesIcon },
-  { href: "/markets", label: "Markets", icon: ListIcon },
-  { href: "/backtest", label: "Backtest", icon: HistoryIcon },
+  { href: "/", label: "Now", icon: NowIcon },
+  { href: "/levels", label: "Levels", icon: LevelsIcon },
+  { href: "/flow", label: "Flow", icon: FlowIcon },
+  { href: "/markets", label: "Markets", icon: MarketsIcon },
+  { href: "/backtest", label: "Backtest", icon: BacktestIcon },
   { href: "/bot", label: "Bot", icon: BotIcon },
-  { href: "/news", label: "News", icon: NewspaperIcon },
-  { href: "/journal", label: "Journal", icon: BookOpenIcon },
-  { href: "/lab", label: "Lab", icon: FlaskConicalIcon },
+  { href: "/news", label: "News", icon: NewsIcon },
+  { href: "/journal", label: "Journal", icon: JournalIcon },
+  { href: "/lab", label: "Lab", icon: LabIcon },
 ]
 
 const ON_TABS = new Set(["/", "/levels", "/flow", "/bot"])

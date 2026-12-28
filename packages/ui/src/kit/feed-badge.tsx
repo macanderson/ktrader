@@ -11,7 +11,7 @@ const feedDot = cva("inline-block size-2 shrink-0", {
     state: {
       connecting:
         "rounded-full border-2 border-faint motion-safe:animate-pulse",
-      live: "rounded-full bg-up-mark ring-2 ring-up-mark/30",
+      live: "rounded-full bg-foreground ring-2 ring-foreground/25",
       delayed: "rounded-[2px] bg-warn-solid ring-1 ring-warn",
       down: "-m-px size-2.5 rounded-full border-2 border-dashed border-down",
     },

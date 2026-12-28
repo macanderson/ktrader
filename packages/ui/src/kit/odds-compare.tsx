@@ -60,10 +60,7 @@ export function OddsCompare({
       <dl className="mt-3 grid grid-cols-[auto_auto_auto] justify-between gap-x-3">
         <div>
           <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <span
-              aria-hidden="true"
-              className="h-3 w-[3px] rounded-full bg-model-mark"
-            />
+            <span aria-hidden="true" className="h-3 w-[3px] bg-model-mark" />
             ktrader
           </dt>
           <dd className="mt-1 text-xl leading-tight display">
@@ -72,10 +69,7 @@ export function OddsCompare({
         </div>
         <div>
           <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <span
-              aria-hidden="true"
-              className="h-2 w-3 rounded-[2px] bg-market"
-            />
+            <span aria-hidden="true" className="h-2 w-3 bg-market" />
             Kalshi
           </dt>
           <dd className="mt-1 text-xl leading-tight display whitespace-nowrap">

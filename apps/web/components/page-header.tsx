@@ -11,9 +11,9 @@ export function PageHeader({
   return (
     <header className="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-4 md:mb-8">
       <div className="min-w-0">
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+        <h1 className="text-3xl headline md:text-4xl">{title}</h1>
         {description && (
-          <p className="mt-1 max-w-[62ch] text-muted-foreground">
+          <p className="mt-2 max-w-[62ch] text-muted-foreground md:text-base">
             {description}
           </p>
         )}

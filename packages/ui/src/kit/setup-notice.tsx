@@ -30,9 +30,9 @@ export function SetupNotice({
   return (
     <section
       aria-label="Setup"
-      className={cn("self-start rounded-2xl border bg-card p-4", className)}
+      className={cn("self-start rounded-xl border bg-card p-4", className)}
     >
-      <h2 className="font-semibold">
+      <h2 className="text-lg headline">
         {COUNTED[missing.length - 1] ?? `${missing.length} things are`} switched
         off
       </h2>

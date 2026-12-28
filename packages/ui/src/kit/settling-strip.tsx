@@ -26,7 +26,7 @@ export function SettlingStrip({
   return (
     <section
       aria-label="Final minute"
-      className={cn("rounded-2xl border bg-card p-4", className)}
+      className={cn("rounded-xl border bg-card p-4", className)}
     >
       <div className="flex items-baseline justify-between gap-3">
         <h2 className="font-semibold">Final minute</h2>
@@ -36,13 +36,10 @@ export function SettlingStrip({
       </div>
       <div
         aria-hidden="true"
-        className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-raised"
+        className="mt-2.5 h-1.5 overflow-hidden bg-raised"
       >
         <div
-          className={cn(
-            "h-full rounded-full",
-            above ? "bg-up-mark" : "bg-down-mark"
-          )}
+          className={cn("h-full", above ? "bg-up-mark" : "bg-down-mark")}
           style={{ width: `${(readings / READINGS) * 100}%` }}
         />
       </div>

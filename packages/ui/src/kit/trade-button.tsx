@@ -9,7 +9,7 @@ import { cn } from "@ktrader/ui/lib/utils"
 import { sideWord } from "@ktrader/ui/lib/words"
 
 const tradeButton = cva(
-  "@container/trade flex min-h-14 min-w-0 items-center rounded-xl border px-3 transition-[background-color,border-color,translate] duration-150 active:translate-y-px sm:px-4",
+  "@container/trade flex min-h-14 min-w-0 items-center rounded-lg border px-3 transition-[background-color,border-color,translate] duration-150 active:translate-y-px sm:px-4",
   {
     variants: {
       side: { yes: "", no: "" },
@@ -75,7 +75,7 @@ export function TradeButton({
           className="@max-[10.5rem]/trade:hidden"
         />
         <span className="min-w-0 flex-1 leading-tight">
-          <span className="block text-base font-semibold whitespace-nowrap">
+          <span className="block text-base font-bold whitespace-nowrap">
             Buy {sideWord(side)}
           </span>
           <span
@@ -86,7 +86,7 @@ export function TradeButton({
           </span>
         </span>
         {price !== null && (
-          <span className="text-lg font-semibold whitespace-nowrap tabular-nums @max-[7.5rem]/trade:text-base">
+          <span className="text-xl display whitespace-nowrap @max-[7.5rem]/trade:text-base">
             {cents(price)}
           </span>
         )}

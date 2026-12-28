@@ -1,19 +1,21 @@
 import type { Metadata, Viewport } from "next"
-import { Inter, JetBrains_Mono } from "next/font/google"
+import { JetBrains_Mono, Mona_Sans } from "next/font/google"
 
 import "@ktrader/ui/globals.css"
 
 import { LiveFeed } from "@/components/live-feed"
+import { ServiceWorker } from "@/components/service-worker"
 import { Account } from "@/components/shell/account"
 import { AppShell } from "@/components/shell/app-shell"
 import { ThemeProvider } from "@/components/theme-provider"
+import { START_SCREENS } from "@/lib/public-files"
 import { THEME_COLORS } from "@/lib/theme-colors"
 
-// The optical size axis gives large words and numbers their tighter display shapes.
-const inter = Inter({
+// The width axis makes the headlines wider than the text.
+const monaSans = Mona_Sans({
   subsets: ["latin"],
-  axes: ["opsz"],
-  variable: "--font-inter",
+  axes: ["wdth"],
+  variable: "--font-mona-sans",
 })
 
 const jetBrainsMono = JetBrains_Mono({
@@ -24,9 +26,18 @@ const jetBrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   title: { default: "ktrader", template: "%s · ktrader" },
   description:
-    "Live odds, edges after fees and order flow for Kalshi's Bitcoin contracts.",
+    "The price is wrong. Signals and bots for Kalshi: live odds, edges after fees and order flow.",
   applicationName: "ktrader",
-  appleWebApp: { capable: true, title: "ktrader", statusBarStyle: "default" },
+  appleWebApp: {
+    capable: true,
+    title: "ktrader",
+    // Dark on light and light on dark. The other styles only suit one of the themes.
+    statusBarStyle: "default",
+    startupImage: START_SCREENS,
+  },
+  // The picture is app/opengraph-image.png.
+  openGraph: { siteName: "ktrader", type: "website" },
+  twitter: { card: "summary_large_image" },
   // Prices are not phone numbers.
   formatDetection: { telephone: false },
 }
@@ -44,7 +55,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html
       lang="en"
       suppressHydrationWarning
-      className={`${inter.variable} ${jetBrainsMono.variable}`}
+      className={`${monaSans.variable} ${jetBrainsMono.variable}`}
     >
       <body>
         <ThemeProvider>
@@ -52,6 +63,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <AppShell account={<Account />}>{children}</AppShell>
           </LiveFeed>
         </ThemeProvider>
+        <ServiceWorker />
       </body>
     </html>
   )

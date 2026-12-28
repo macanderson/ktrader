@@ -37,13 +37,13 @@ export function Segmented<T extends string>({
         )
         if (picked) onChange(picked.value)
       }}
-      className={cn("rounded-[0.625rem] bg-muted p-0.5", className)}
+      className={cn("rounded-lg bg-muted p-0.5", className)}
     >
       {segments.map((segment) => (
         <ToggleGroupItem
           key={segment.value}
           value={segment.value}
-          className="h-7 flex-auto rounded-lg! px-2.5! text-ui text-muted-foreground touch-target hover:bg-transparent aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs sm:px-3! dark:aria-pressed:bg-raised"
+          className="h-7 flex-auto rounded-md! px-2.5! text-ui text-muted-foreground touch-target hover:bg-transparent aria-pressed:bg-primary aria-pressed:text-primary-foreground sm:px-3!"
         >
           {segment.label}
         </ToggleGroupItem>

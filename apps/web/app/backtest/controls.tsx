@@ -121,7 +121,7 @@ export function Controls({
   return (
     <section
       aria-label="Test settings"
-      className="@container/settings rounded-3xl border bg-card p-5 md:p-7"
+      className="@container/settings rounded-xl border bg-card p-5 md:p-7"
     >
       <div className="grid gap-x-6 gap-y-5 @2xl/settings:grid-cols-2 @5xl/settings:grid-cols-4">
         <SelectField
@@ -374,7 +374,7 @@ function RunNote({ note: { kind, text, lookUsed } }: { note: Note }) {
   return (
     <div
       role={kind === "stopped" ? "status" : "alert"}
-      className="flex gap-3 rounded-2xl border bg-background p-4 text-ui"
+      className="flex gap-3 rounded-xl border bg-background p-4 text-ui"
     >
       <CircleAlertIcon
         aria-hidden="true"
@@ -408,7 +408,7 @@ function Saving({
   return (
     <div
       role="alert"
-      className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-2xl border bg-background p-4 text-ui"
+      className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-xl border bg-background p-4 text-ui"
     >
       <div className="min-w-0 flex-1 basis-64">
         <p className="font-medium">The result below is not saved</p>

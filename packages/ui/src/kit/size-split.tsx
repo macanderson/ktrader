@@ -60,9 +60,7 @@ export function SizeSplit({
                 <span
                   className={cn(
                     "absolute inset-y-0.5 motion-safe:transition-[width] motion-safe:duration-300",
-                    net >= 0
-                      ? "left-1/2 rounded-r-sm bg-up-mark"
-                      : "right-1/2 rounded-l-sm bg-down-mark"
+                    net >= 0 ? "left-1/2 bg-up-mark" : "right-1/2 bg-down-mark"
                   )}
                   style={{ width: `${(Math.abs(net) / widest) * 50}%` }}
                 />

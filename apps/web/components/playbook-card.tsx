@@ -95,7 +95,7 @@ export function PlaybookCard() {
         />
       ) : (
         <div role="status" aria-label="Loading the playbook">
-          <Skeleton className="h-28 rounded-2xl" />
+          <Skeleton className="h-28 rounded-xl" />
         </div>
       )}
     </Panel>

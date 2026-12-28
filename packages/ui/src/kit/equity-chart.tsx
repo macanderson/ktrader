@@ -156,13 +156,20 @@ export function EquityChart({
           vectorEffect="non-scaling-stroke"
           className="fill-none stroke-faint [stroke-dasharray:4_4]"
         />
-        <path
-          d={linePath(line)}
-          vectorEffect="non-scaling-stroke"
-          strokeWidth={2}
-          strokeLinejoin="round"
-          className="fill-none stroke-foreground"
-        />
+        {(["won", "lost"] as const).map((part) => (
+          <path
+            key={part}
+            d={linePath(line)}
+            clipPath={`url(#${id}-${part})`}
+            vectorEffect="non-scaling-stroke"
+            strokeWidth={2.5}
+            strokeLinejoin="miter"
+            className={cn(
+              "fill-none",
+              part === "won" ? "stroke-up-mark" : "stroke-down-mark"
+            )}
+          />
+        ))}
       </Plot>
       {table && (
         <ChartTable

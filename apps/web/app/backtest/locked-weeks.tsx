@@ -71,7 +71,7 @@ export function LockedWeeks({
   const days = daysWords(first.day, last.day)
   return (
     <Panel title="Locked weeks">
-      <div className="rounded-2xl border bg-card p-4 text-ui">
+      <div className="rounded-xl border bg-card p-4 text-ui">
         <p className="flex items-start gap-2.5 font-medium">
           <LockIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
           <span>

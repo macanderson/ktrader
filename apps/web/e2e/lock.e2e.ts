@@ -211,6 +211,10 @@ test.describe("locked with a key", () => {
       "/apple-icon.png",
       "/manifest.webmanifest",
       "/icon-192.png",
+      "/opengraph-image.png",
+      "/sw.js",
+      "/offline.html",
+      "/splash/1170x2532.png",
     ])
       expect((await request.get(path)).status(), path).toBe(200)
   })
