@@ -15,6 +15,8 @@ import {
   MAX_ORDER_LIFE_MS,
 } from "./limits"
 import type { OrderContext } from "./limits"
+import { noteFill, openOrders, startOrder } from "./order-machine"
+import type { OrderLedger } from "./order-machine"
 
 const { ts: NOW } = viewWith()
 
@@ -506,6 +508,70 @@ describe("each limit", () => {
     expect(at(0, { book: "bid" })).toBeNull()
     expect(at(0, { ticker: "TEST-2" })).toBeNull()
     expect(at(0, { tif: "ioc", reduceOnly: true })).toBeNull()
+  })
+
+  it("sees a new bet behind an order that has just traded", () => {
+    // Two quotes went out: buy five at 50¢, sell five at 54¢. The first one traded.
+    const quotes = [
+      requestWith({ clientId: "buy", qty: 500 }),
+      requestWith({ clientId: "sell", book: "ask", price: 5_400, qty: 500 }),
+    ]
+    const sent = quotes.reduce<OrderLedger>(
+      (ledger, request) =>
+        startOrder(ledger, { request, until: request.expiresTs }, NOW) ??
+        ledger,
+      {}
+    )
+    // The trade is in the account. The exchange has not said yet that the order is over.
+    const noted = noteFill(sent, {
+      clientId: "buy",
+      ticker: "TEST-1",
+      book: "bid",
+      qty: 500,
+    })
+    expect(openOrders(noted).map(({ clientId }) => clientId)).toEqual([
+      "buy",
+      "sell",
+    ])
+    const stop = { ...SELL_ALL, clientId: "stop", price: 4_000 }
+    const at = (ledger: OrderLedger): string | null =>
+      reasonFor(stop, {
+        account: HOLDING,
+        orders: openOrders(ledger),
+        limits: limits({ maxMarketLoss: 2_990_939 }),
+      })
+    // With all five sold at 40¢, the five on offer at 54¢ would be a bet against YES.
+    expect(at(noted)).toMatch(/on this market to \$2\.99/)
+    // The limits go by the orders they are given. An order that still counts in full
+    // after its trade is in the account looks like five more to buy, and hides the bet.
+    expect(at(sent)).toBeNull()
+  })
+
+  it("counts two orders that close the same contracts once", () => {
+    // Five are held. One order sells them at 54¢ or better, another at 40¢ or better.
+    const closing = (clientId: string, price: number): Order =>
+      orderWith({
+        ...SELL_ALL,
+        clientId,
+        price,
+        tif: "gtc",
+        expiresTs: NOW + 5_000,
+      })
+    const orders = [closing("target", 5_400), closing("stop", 4_000)]
+    // $2.50 is the most that the five can lose. An order on another market adds $0.5275.
+    const all = 2_500_000 + 527_500
+    const at = (maxOpenLoss: number): string | null =>
+      reasonFor(
+        { ticker: "TEST-2" },
+        {
+          spec: market({ ticker: "TEST-2" }),
+          account: HOLDING,
+          orders,
+          limits: limits({ maxOpenLoss }),
+        }
+      )
+    expect(at(all)).toBeNull()
+    expect(at(all - 1)).toMatch(/across everything open to \$3\.03/)
   })
 
   it("does not sell what is not held", () => {

@@ -183,6 +183,88 @@ describe("the books", () => {
     expectToAddUp(late)
   })
 
+  it("counts a trade that is reported after the result on its own day", () => {
+    const DAY = 24 * 3_600_000
+    // One YES contract bought at 50¢ in the evening. YES wins the morning after.
+    const bought = trade("bid", 50, 1)
+    const inTime = recordResult(booked([bought]), "TEST-1", "yes", OPEN + DAY)
+    const late = recordFill(
+      recordResult(openAccount(100 * DOLLAR), "TEST-1", "yes", OPEN + DAY),
+      bought
+    )
+    expect(pnlOnDay(late, OPEN)).toBe(-bought.fee)
+    expect(pnlOnDay(late, OPEN + DAY)).toBe(500_000)
+    expect(late).toEqual(inTime)
+  })
+
+  it("does not take a step between two bookings for a best point", () => {
+    // One YES contract bought at 50¢ and sold at 80¢, and YES wins. The sale is reported after the result.
+    const fees = { fee: 0 }
+    const [bought, sold] = [
+      trade("bid", 50, 1, fees),
+      trade("ask", 80, 1, fees),
+    ]
+    const early = recordResult(booked([bought]), "TEST-1", "yes", OPEN + 60_000)
+    expect([early.peak, totalPnl(early)]).toEqual([500_000, 500_000])
+    const late = recordFill(early, sold)
+    // The books stood at 50¢ ahead for a while. They never stood at 80¢, which is the sale without the result taken back.
+    expect([late.peak, totalPnl(late)]).toEqual([500_000, 300_000])
+    expect(late.settled).toEqual({
+      "TEST-1": { ts: OPEN + 60_000, qty: 0, cost: 0 },
+    })
+    // A late fill that adds profit moves the best point up to where the books stand now.
+    const more = recordFill(early, trade("bid", 10, 1, fees))
+    expect([more.peak, totalPnl(more)]).toEqual([1_400_000, 1_400_000])
+  })
+
+  it("keeps what each market held at its result through a save", () => {
+    const account = recordResult(
+      booked([trade("bid", 50, 3)]),
+      "TEST-1",
+      "no",
+      OPEN + 60_000
+    )
+    expect(account.settled).toEqual({
+      "TEST-1": { ts: OPEN + 60_000, qty: 300, cost: 1_500_000 },
+    })
+    const saved = JSON.parse(JSON.stringify(account)) as Account
+    const late = trade("ask", 60, 1)
+    expect(recordFill(saved, late)).toEqual(recordFill(account, late))
+    // A market that held nothing has that written down too.
+    const empty = recordResult(openAccount(DOLLAR), "TEST-2", "yes", OPEN)
+    expect(empty.settled).toEqual({ "TEST-2": { ts: OPEN, qty: 0, cost: 0 } })
+  })
+
+  it("ends up with the same books whether the last fills come before the result or after it", () => {
+    const random = createRandom(13)
+    const pick = (limit: number): number => Math.floor(random.uniform() * limit)
+    const DAY = 24 * 3_600_000
+    let moved = 0
+    for (let run = 0; run < 300; run++) {
+      const fills = Array.from({ length: 2 + pick(4) }, (_, n) =>
+        trade(pick(2) ? "bid" : "ask", 1 + pick(99), 1 + pick(5), {
+          ts: OPEN + n * 60_000,
+        })
+      )
+      const result = pick(2) ? "yes" : "no"
+      const settle = (account: Account): Account =>
+        recordResult(account, "TEST-1", result, OPEN + DAY)
+      const inTime = settle(booked(fills))
+      for (let late = 1; late <= fills.length; late++) {
+        const early = settle(booked(fills.slice(0, -late)))
+        const after = fills.slice(-late).reduce(recordFill, early)
+        // The best point is the one thing that remembers what the books showed in between.
+        expect({ ...after, peak: 0 }).toEqual({ ...inTime, peak: 0 })
+        expect(after.peak).toBeGreaterThanOrEqual(early.peak)
+        expect(after.peak).toBeGreaterThanOrEqual(totalPnl(after))
+        expectToAddUp(after)
+        if (pnlOnDay(early, OPEN + DAY) !== pnlOnDay(after, OPEN + DAY)) moved++
+      }
+    }
+    // Most of the time the late fills change what the result pays, on the day of the result.
+    expect(moved).toBeGreaterThan(500)
+  })
+
   it("starts a new day at midnight in New York", () => {
     const midnight = Date.UTC(2026, 11, 28, 5)
     const account = booked([
@@ -454,6 +536,31 @@ describe("what can still be lost", () => {
     expect(marketRisk(flat, [filled])).toBe(0)
   })
 
+  it("counts orders that only close for no more than they can close", () => {
+    // Ten YES contracts bought at 45¢. The worst is that all of them end worthless.
+    const held = applyFill(flat, trade("bid", 45, 10))
+    const close = (book: BookSide, cents: number) => ({
+      ...order(book, cents, 10),
+      reduceOnly: true,
+    })
+    expect(marketRisk(held, [])).toBe(4_500_000)
+    expect(marketRisk(held, [close("ask", 40)])).toBe(4_500_000)
+    // Two of them cannot sell twenty, because the exchange caps them at the position.
+    const twice = [close("ask", 40), close("ask", 30)]
+    expect(marketRisk(held, twice)).toBe(4_500_000)
+    // Two plain offers can. Ten are sold at 30¢ for a loss of $1.50, and ten more
+    // at 40¢ that nobody holds. Those can lose 60¢ each. Fees come on top.
+    const plain = twice.map((one) => ({ ...one, reduceOnly: false }))
+    expect(marketRisk(held, plain)).toBeGreaterThan(7_500_000)
+    // With nothing to close they do nothing.
+    expect(marketRisk(flat, twice)).toBe(0)
+    expect(marketRisk(held, [close("bid", 40)])).toBe(4_500_000)
+    // Next to a plain offer the one that only closes can still sell first. Then the plain one opens a bet.
+    expect(marketRisk(held, [close("ask", 30), order("ask", 40, 10)])).toBe(
+      marketRisk(held, [order("ask", 30, 10), order("ask", 40, 10)])
+    )
+  })
+
   it("keeps the orders and positions of each market together", () => {
     const yes = applyFill(flat, trade("bid", 45, 10))
     const no = applyFill(flatPosition("TEST-2"), trade("ask", 60, 10))
@@ -487,6 +594,160 @@ describe("what can still be lost", () => {
     expect(totalRisk([other], [order("bid", 45, 10)])).toBe(
       1_000_000 + 4_683_250
     )
+  })
+
+  it("counts an order that only closes together with the order that has to trade before it", () => {
+    // Nothing is held. A bid for two at 22¢ waits, and an order to sell two at 16¢ that only closes.
+    const bid = order("bid", 22, 2)
+    const stop = { ...order("ask", 16, 2), reduceOnly: true }
+    // The worst is still that the two are bought and end worthless.
+    expect(marketRisk(flat, [bid, stop])).toBe(marketRisk(flat, [bid]))
+    expect(marketRisk(flat, [bid])).toBeLessThan(500_000)
+    // Sold short, the same two contracts could lose 84¢ each.
+    const short = { ...stop, reduceOnly: false }
+    expect(marketRisk(flat, [bid, short])).toBeGreaterThan(1_680_000)
+    // Bought at 90¢ and sold again at 16¢ is a loss of 74¢ each when YES wins, but not more than the 90¢ when NO does.
+    const dear = order("bid", 90, 2)
+    expect(marketRisk(flat, [dear, stop])).toBe(marketRisk(flat, [dear]))
+    // The other way round: sold at 16¢ and bought back at 90¢ loses no more than the short sale alone.
+    const cover = { ...order("bid", 90, 2), reduceOnly: true }
+    expect(marketRisk(flat, [short, cover])).toBe(marketRisk(flat, [short]))
+  })
+
+  it("lets orders that only close clear the way for each other", () => {
+    // Two are held at 72¢. Three are on offer at 19¢, and three more at 12¢ that only
+    // close. Two are bid for at 62¢, and three at 84¢ that only close.
+    const held = applyFill(flat, trade("bid", 72, 2))
+    const orders = [
+      order("ask", 19, 3),
+      { ...order("ask", 12, 3), reduceOnly: true },
+      order("bid", 62, 2),
+      { ...order("bid", 84, 3), reduceOnly: true },
+    ]
+    // The worst: the two are sold at 12¢, three are sold short at 19¢ and bought back
+    // at 84¢, two are bought at 62¢, and NO wins.
+    const worst = 1_440_000 - 2 * 120_000 + 3 * (840_000 - 190_000) + 1_240_000
+    const fees = [
+      trade("ask", 12, 2),
+      trade("ask", 19, 3),
+      trade("bid", 84, 3),
+      trade("bid", 62, 2),
+    ].reduce((sum, { fee }) => sum + fee, 0)
+    expect(worst + fees).toBe(4_498_500)
+    const risk = marketRisk(held, orders)
+    expect(risk).toBeGreaterThanOrEqual(worst + fees)
+    expect(risk).toBeLessThan(worst + fees + 500_000)
+  })
+
+  it("counts what an order that only closes may have closed before the books changed", () => {
+    // Half a contract is sold short. An order to buy five back is still out. Before
+    // it went out five were sold short, and another order has bought four and a half since.
+    const short = applyFill(flat, trade("ask", 52, 0.5))
+    const cover = { ...order("bid", 59, 5), reduceOnly: true }
+    // As the books stand it can buy half a contract and end the position.
+    expect(marketRisk(short, [cover])).toBeLessThan(400_000)
+    // If it traded first, it bought all five, and the other four and a half are held now.
+    const before = { ...cover, mayHaveClosed: 450 }
+    expect(marketRisk(short, [before])).toBe(
+      marketRisk(short, [{ ...cover, reduceOnly: false }])
+    )
+    expect(marketRisk(short, [before])).toBeGreaterThan(2_700_000)
+    // Two of them share what there was to close.
+    expect(marketRisk(short, [before, { ...cover, mayHaveClosed: 100 }])).toBe(
+      marketRisk(short, [before])
+    )
+    // It means nothing for an order that can open a position anyway.
+    const plain = { ...order("bid", 59, 5), mayHaveClosed: 450 }
+    expect(marketRisk(short, [plain])).toBe(
+      marketRisk(short, [order("bid", 59, 5)])
+    )
+  })
+
+  it("is never less than the worst that can happen with orders that only close, and hardly more", () => {
+    const random = createRandom(4)
+    const pick = (limit: number): number => Math.floor(random.uniform() * limit)
+    /** Every order in which `items` can come. */
+    const orderings = <T>(items: readonly T[]): T[][] =>
+      items.length === 0
+        ? [[]]
+        : items.flatMap((item, i) =>
+            orderings(items.filter((_, j) => j !== i)).map((rest) => [
+              item,
+              ...rest,
+            ])
+          )
+    /** Every way to fill these orders in part: nothing, one contract, two, and so on up to all. */
+    const amounts = (sizes: readonly number[]): number[][] =>
+      sizes.reduce<number[][]>(
+        (all, size) =>
+          all.flatMap((some) =>
+            Array.from({ length: size + 1 }, (_, n) => [...some, n])
+          ),
+        [[]]
+      )
+    const RUNS = 2_000
+    let capped = 0
+    let paired = 0
+    let close = 0
+    for (let run = 0; run < RUNS; run++) {
+      const position =
+        pick(4) === 0
+          ? flat
+          : applyFill(
+              flat,
+              trade(pick(2) === 0 ? "bid" : "ask", 1 + pick(99), 1 + pick(4))
+            )
+      const orders = Array.from({ length: 1 + pick(4) }, (_, id) => ({
+        ...order(pick(2) === 0 ? "bid" : "ask", 1 + pick(99), 1 + pick(3)),
+        reduceOnly: pick(2) === 0,
+        id,
+      }))
+      const before = position.realized - position.fees
+      const fills = amounts(orders.map(({ qty }) => qty / CONTRACT))
+      let worst = 0
+      // Every part of every order that can fill, in every order, with both results.
+      for (const sequence of orderings(orders))
+        for (const filled of fills) {
+          let now = position
+          for (const { book, price, reduceOnly, id } of sequence) {
+            // The exchange lets an order that only closes trade what is held, and no more.
+            const closable = Math.max(0, book === "ask" ? now.qty : -now.qty)
+            const wanted = (filled[id] ?? 0) * CONTRACT
+            const size = reduceOnly ? Math.min(wanted, closable) : wanted
+            if (size > 0)
+              now = applyFill(now, trade(book, price / 100, size / CONTRACT))
+          }
+          for (const result of ["yes", "no"] as const) {
+            const after = settlePosition(now, result)
+            worst = Math.max(worst, before - after.realized + after.fees)
+          }
+        }
+      const risk = marketRisk(position, orders)
+      const plain = orders.map((one) => ({ ...one, reduceOnly: false }))
+      expect(risk).toBeGreaterThanOrEqual(worst)
+      expect(risk).toBeLessThanOrEqual(marketRisk(position, plain))
+      // What it counts on top are fees that may not be paid, and some cents of rounding for each order.
+      const fees = orders.reduce(
+        (sum, { price, qty }) =>
+          sum +
+          2 * (feeOnFill("bid", price, qty, STANDARD_FEES, "taker") + 20_000),
+        0
+      )
+      if (risk - worst <= fees) close++
+      if (risk < marketRisk(position, plain)) capped++
+      const closing = orders.filter(({ reduceOnly }) => reduceOnly)
+      if (
+        closing.some(({ book }) =>
+          orders.some((other) => !other.reduceOnly && other.book !== book)
+        )
+      )
+        paired++
+    }
+    // Where a position stands in the way of orders that close the other side, it
+    // counts some more: it leaves out what selling that position would bring in.
+    expect(close).toBeGreaterThan(RUNS * 0.97)
+    expect(capped).toBeGreaterThan(RUNS / 6)
+    expect(paired).toBeGreaterThan(RUNS / 6)
   })
 
   it("is never less than the worst that can happen, and hardly more", () => {

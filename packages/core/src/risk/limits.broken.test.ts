@@ -3,12 +3,12 @@ import { describe, expect, it } from "vitest"
 
 import { DEFAULT_LIMITS } from "../bot"
 import type { Side } from "../market"
-import type { BookSide, Order, OrderRequest } from "../orders"
+import type { BookSide, OrderRequest } from "../orders"
 import { market, OPEN, orderWith, requestWith } from "../sim/testing"
 import { createRandom } from "../testing/random"
 import { CONTRACT, DOLLAR, PRICE_ONE } from "../units"
 import { openAccount, recordFill, recordResult, totalPnl } from "./account"
-import type { Account } from "./account"
+import type { Account, OpenOrder } from "./account"
 import { checkOrder } from "./limits"
 import type { OrderContext } from "./limits"
 
@@ -278,6 +278,25 @@ function waysToBreak({
       ["results", spec.ticker],
       ["yes", "no"],
     ],
+    [["settled"], NO_RECORD],
+    [
+      ["settled", "TEST-8"],
+      [MISSING, undefined, null, 7, "x", []],
+    ],
+    // A market without a result cannot have been paid out.
+    [["settled", "TEST-7"], [{ ts: 0, qty: 0, cost: 0 }]],
+    [
+      ["settled", "TEST-8", "ts"],
+      [...NO_NUMBER, 0.5],
+    ],
+    [
+      ["settled", "TEST-8", "qty"],
+      [...NO_NUMBER, 0.5],
+    ],
+    [
+      ["settled", "TEST-8", "cost"],
+      [...NO_NUMBER, -1, 0.5, 3 * CONTRACT * PRICE_ONE + 1],
+    ],
     [["fillIds"], NO_LIST],
     ...held.flatMap((ticker): [Path, readonly unknown[]][] => {
       const at = account.positions[ticker]
@@ -312,7 +331,7 @@ function waysToBreak({
     }),
   ]
 
-  const inOrder: [keyof Order, readonly unknown[]][] = [
+  const inOrder: [keyof OpenOrder, readonly unknown[]][] = [
     ["clientId", [...NO_TEXT, request.clientId]],
     ["ticker", NO_TEXT],
     ["book", [...NO_TEXT, "buy", "BID", true]],
@@ -327,6 +346,11 @@ function waysToBreak({
     ["filledQty", [...NO_NUMBER, -1, 0.5, other.qty + 1, 2 ** 53]],
     ["status", [...NO_TEXT, "open", "RESTING", "done", true]],
     ["reduceOnly", NO_SWITCH],
+    // This one may be missing. It may not be anything else than a count.
+    [
+      "mayHaveClosed",
+      [null, NaN, Infinity, "1", true, {}, [], -1, 0.5, 2 ** 53],
+    ],
   ]
 
   const inContext: [Path, readonly unknown[]][] = [
@@ -497,8 +521,9 @@ describe("a good order with one thing broken", () => {
     expect(reasonFor(["context", "spec", "result"], "yes")).toBe(
       "The market is not open."
     )
+    // A result that was never booked is not a result. It is a hole in the books.
     expect(reasonFor(["context", "account", "results", "TEST-1"], "yes")).toBe(
-      "This market already has a result."
+      "The account contains a number that makes no sense."
     )
     expect(reasonFor(["request"], null)).toBe(
       "The order or the account could not be read."

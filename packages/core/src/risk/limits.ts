@@ -15,7 +15,6 @@
 import type { FeeSchedule, MarketSpec, PriceBand, Side } from "../market"
 import type {
   BookSide,
-  Order,
   OrderRequest,
   OrderStatus,
   Position,
@@ -34,7 +33,7 @@ import {
   totalPnl,
   totalRisk,
 } from "./account"
-import type { Account } from "./account"
+import type { Account, OpenOrder, SettledMarket } from "./account"
 
 /** A waiting order expires this soon unless it is renewed, so it does not outlive the bot for long. */
 export const MAX_ORDER_LIFE_MS = 10_000
@@ -50,8 +49,8 @@ export interface OrderContext {
   /** Age of the price this order was decided on. Null when there is none. */
   quoteAgeMs: number | null
   account: Account
-  /** Every own order on any market that may still trade: pending, resting and unknown. */
-  orders: readonly Order[]
+  /** Every own order on any market that may still trade: pending, resting and unknown. `openOrders` of the order machine lists them. */
+  orders: readonly OpenOrder[]
   /** When orders were sent, at least for the last minute. Renewals do not count. */
   sentTimes: readonly number[]
   /** Null when no limits could be read. */
@@ -244,11 +243,12 @@ function booksProblem({
 }
 
 function isSoundAccount(account: Unchecked<Account>): boolean {
-  const { start, cash, fees, peak, positions, days, results, fillIds } = account
+  const { start, cash, fees, peak, positions, days, fillIds } = account
+  const { results, settled } = account
   if (!isWhole(start) || !isWhole(cash) || !isWhole(fees) || !isWhole(peak))
     return false
-  if (!isRecord(positions) || !isRecord(days) || !isRecord(results))
-    return false
+  if (!isRecord(positions) || !isRecord(days)) return false
+  if (!isRecord(results) || !isRecord(settled)) return false
   let booked = 0
   for (const profit of Object.values(days)) {
     if (!isWhole(profit)) return false
@@ -258,10 +258,24 @@ function isSoundAccount(account: Unchecked<Account>): boolean {
     // The best point is never below the start, and the books are never above it.
     peak >= Math.max(0, booked) &&
     Object.entries(positions).every(isSoundPosition) &&
-    Object.values(results).every(isSide) &&
+    // Every result was booked at some moment, and nothing was booked without one.
+    Object.keys(settled).length === Object.keys(results).length &&
+    Object.entries(results).every(
+      ([ticker, side]) => isSide(side) && isSoundSettled(settled[ticker])
+    ) &&
     Array.isArray(fillIds)
   )
 }
+
+function isSoundSettled(market: unknown): boolean {
+  if (!isRecord(market)) return false
+  const { ts, qty, cost }: Unchecked<SettledMarket> = market
+  return isWhole(ts) && isWhole(qty) && isHeldCost(cost, qty)
+}
+
+/** What is held was paid for, and nobody pays more than a dollar for a contract. */
+const isHeldCost = (cost: unknown, qty: number): boolean =>
+  isWhole(cost) && cost >= 0 && cost <= Math.abs(qty) * PRICE_ONE
 
 function isSoundPosition([key, position]: [string, unknown]): boolean {
   if (!isRecord(position)) return false
@@ -269,12 +283,9 @@ function isSoundPosition([key, position]: [string, unknown]): boolean {
   return (
     ticker === key &&
     isWhole(qty) &&
-    isWhole(cost) &&
+    isHeldCost(cost, qty) &&
     isWhole(realized) &&
-    isWhole(fees) &&
-    // What is held was paid for, and nobody pays more than a dollar for a contract.
-    cost >= 0 &&
-    cost <= Math.abs(qty) * PRICE_ONE
+    isWhole(fees)
   )
 }
 
@@ -289,8 +300,11 @@ function isSoundOrder(order: unknown): boolean {
     filledQty,
     status,
     reduceOnly,
-  }: Unchecked<Order> = order
+    mayHaveClosed,
+  }: Unchecked<OpenOrder> = order
   return (
+    (mayHaveClosed === undefined ||
+      (isWhole(mayHaveClosed) && mayHaveClosed >= 0)) &&
     isText(clientId) &&
     isText(ticker) &&
     isBookSide(book) &&

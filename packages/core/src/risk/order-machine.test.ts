@@ -1,16 +1,18 @@
 import { describe, expect, it } from "vitest"
 
 import type { Intent } from "../engine"
-import type { Order, OrderRequest, OrderStatus } from "../orders"
+import type { Fill, Order, OrderRequest, OrderStatus } from "../orders"
 import { NEW_RULE_STATE } from "../sim/rule-engine"
 import type { RuleStep } from "../sim/rule-engine"
 import { OPEN, orderWith, requestWith } from "../sim/testing"
 import { createRandom } from "../testing/random"
 import {
+  canSettle,
   commandsOf,
   endOrder,
   forgetOrders,
   newClientId,
+  noteFill,
   noteOrder,
   openOrders,
   ordersToRenew,
@@ -126,7 +128,13 @@ describe("the life of an order", () => {
     ["rejected", ["resting", "filled", "canceled"]],
   ])("goes from %s only to %j", (status, next) => {
     for (const seen of ALL) {
-      const ledger = { "run-1": { order: orderWith({ status }), until: null } }
+      const tracked = {
+        order: orderWith({ status }),
+        until: null,
+        booked: 0,
+        mayHaveClosed: 0,
+      }
+      const ledger = { "run-1": tracked }
       const after = only(noteOrder(ledger, orderWith({ status: seen })))?.status
       expect(after).toBe(next.includes(seen) ? seen : status)
     }
@@ -176,6 +184,87 @@ describe("the life of an order", () => {
     ])
   })
 
+  it("counts a fill that is in the account, before the exchange says so", () => {
+    const part = { ticker: "TEST-1", book: "bid" } as const
+    const fill = { ...part, clientId: "run-1", qty: 30 }
+    const once = noteFill(started({ qty: 100 }), fill)
+    expect(only(once)).toMatchObject({ status: "pending", filledQty: 30 })
+    expect(only(noteFill(once, fill))?.filledQty).toBe(60)
+    // The exchange reports the same contracts, and not more of them.
+    const said = noteOrder(once, orderWith({ qty: 100, filledQty: 30 }))
+    expect(only(said)).toMatchObject({ status: "resting", filledQty: 30 })
+    // It knows of a fill that the account has not seen yet.
+    const ahead = noteOrder(once, orderWith({ qty: 100, filledQty: 50 }))
+    expect(only(ahead)?.filledQty).toBe(50)
+    expect(only(noteFill(ahead, { ...fill, qty: 20 }))?.filledQty).toBe(50)
+    expect(only(noteFill(ahead, { ...fill, qty: 40 }))?.filledQty).toBe(70)
+    // A restart keeps the count.
+    expect(only(noteFill(recoverLedger(once), fill))?.filledQty).toBe(60)
+    expect(noteFill(once, { ...fill, clientId: "other-9" })).toEqual(once)
+  })
+
+  it("remembers what an order that only closes may have closed before", () => {
+    // Five are sold short. One order buys them back and can do no more than that.
+    const cover = { clientId: "cover", qty: 500, reduceOnly: true } as const
+    const short = started({
+      ...cover,
+      tif: "ioc",
+      postOnly: false,
+      expiresTs: null,
+    })
+    const bought: Pick<Fill, "clientId" | "ticker" | "book" | "qty"> = {
+      clientId: "run-9",
+      ticker: "TEST-1",
+      book: "bid",
+      qty: 300,
+    }
+    const seen = (ledger: OrderLedger): (number | undefined)[] =>
+      openOrders(ledger).map(({ mayHaveClosed }) => mayHaveClosed)
+    expect(seen(short)).toEqual([undefined])
+    // Another order buys three. Whether that was before the five were bought back or after, nobody knows yet.
+    const beside = noteFill(short, bought)
+    expect(seen(beside)).toEqual([300])
+    expect(seen(noteFill(beside, bought))).toEqual([600])
+    expect(seen(recoverLedger(beside))).toEqual([300])
+    // Trades the other way, on another market or of the order itself say nothing about that.
+    for (const other of [
+      { book: "ask" },
+      { ticker: "TEST-2" },
+      { clientId: "cover" },
+    ] as const)
+      expect(seen(noteFill(short, { ...bought, ...other }))).toEqual([
+        undefined,
+      ])
+    // An order that only closes cannot have opened anything, so it changes nothing for the other.
+    const two = startOrder(
+      short,
+      { request: requestWith({ ...cover, clientId: "cover-2" }), until: null },
+      NOW
+    )
+    if (!two) throw new Error("The order was not started.")
+    const closed = noteFill(two, { ...bought, clientId: "cover-2" })
+    expect(seen(closed)).toEqual([undefined, undefined])
+    // An order that can open a position has no use for it, and one that is over does not count any more.
+    expect(seen(noteFill(started(), bought))).toEqual([undefined])
+    const over = noteOrder(short, orderWith({ ...cover, status: "canceled" }))
+    expect(noteFill(over, bought)).toEqual(over)
+  })
+
+  it("lets a market be paid out only once all of its orders are over", () => {
+    const pending = started()
+    expect(canSettle({}, "TEST-1")).toBe(true)
+    expect(canSettle(pending, "TEST-1")).toBe(false)
+    expect(canSettle(pending, "TEST-2")).toBe(true)
+    // An order that nobody can account for may still turn into a fill. So may one that was asked to go.
+    expect(canSettle(recoverLedger(pending), "TEST-1")).toBe(false)
+    const resting = noteOrder(pending, orderWith())
+    expect(canSettle(endOrder(resting, "run-1", NOW), "TEST-1")).toBe(false)
+    for (const status of ["filled", "canceled", "rejected"] as const)
+      expect(
+        canSettle(noteOrder(pending, orderWith({ status })), "TEST-1")
+      ).toBe(true)
+  })
+
   it("forgets what ended long ago and nothing else", () => {
     let ledger = started()
     for (const [clientId, status, updatedTs] of [
@@ -194,7 +283,7 @@ describe("the life of an order", () => {
 
 describe("renewing a waiting order", () => {
   const ledgerWith = (until: number, changes: Partial<Order> = {}) => ({
-    "run-1": { order: orderWith(changes), until },
+    "run-1": { order: orderWith(changes), until, booked: 0, mayHaveClosed: 0 },
   })
   const renewals = (ledger: OrderLedger, now: number) =>
     ordersToRenew(ledger, now).map(({ expiresTs }) => expiresTs)

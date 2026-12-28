@@ -27,7 +27,8 @@
       "dependsOn": ["transit"]
     },
     "test": {
-      "dependsOn": ["transit"]
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"]
     },
     "dev": {
       "cache": false,
