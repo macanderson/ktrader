@@ -1,61 +1,25 @@
-/** The owner's choices, kept in this browser and nowhere else. */
-import { DOLLAR } from "@ktrader/core"
-import type { Micros } from "@ktrader/core"
-import { RISK_PROFILES } from "@ktrader/core/live/risk-profile"
-import type { RiskProfile } from "@ktrader/core/live/risk-profile"
+/**
+ * Everybody's choices as this browser knows them. This copy is what the page and
+ * the worker go by, so a change counts at once and without a network. What
+ * follows the person is also kept in their account: see `../settings/account.ts`.
+ */
+import { DEFAULT_SETTINGS, validSettings } from "../settings/values"
+import type { Settings } from "../settings/values"
 
-export interface Settings {
-  /** Money set aside for trading. Suggested sizes are a share of it. */
-  bankroll: Micros
-  risk: RiskProfile
-  sound: boolean
-  notifications: boolean
-  /** Keep watching the market while the page is out of sight, to go on alerting. */
-  backgroundAlerts: boolean
-}
-
-export const DEFAULT_SETTINGS: Settings = {
-  bankroll: 1_000 * DOLLAR,
-  risk: "standard",
-  sound: false,
-  notifications: false,
-  backgroundAlerts: false,
-}
+export { DEFAULT_SETTINGS } from "../settings/values"
+export type { Settings } from "../settings/values"
 
 const KEY = "ktrader.settings"
 
-const isAmount = (value: unknown): value is Micros =>
-  Number.isSafeInteger(value) && Number(value) >= 0
-const isRisk = (value: unknown): value is RiskProfile =>
-  typeof value === "string" && Object.hasOwn(RISK_PROFILES, value)
-const isSwitch = (value: unknown): value is boolean =>
-  typeof value === "boolean"
-
 /** Reads what was saved, field by field: anything missing or damaged falls back to its default. */
 export function readSettings(saved: string | null): Settings {
-  let fields: Partial<Record<keyof Settings, unknown>> = {}
+  let fields: unknown = null
   try {
-    fields = Object(JSON.parse(saved ?? "null")) as typeof fields
+    fields = JSON.parse(saved ?? "null")
   } catch {
     // Damaged as a whole, so all fields are missing.
   }
-  const pick = <T>(
-    key: keyof Settings,
-    isValid: (value: unknown) => value is T,
-    fallback: T
-  ): T => {
-    const value = fields[key]
-    return isValid(value) ? value : fallback
-  }
-  const { bankroll, risk, sound, notifications, backgroundAlerts } =
-    DEFAULT_SETTINGS
-  return {
-    bankroll: pick("bankroll", isAmount, bankroll),
-    risk: pick("risk", isRisk, risk),
-    sound: pick("sound", isSwitch, sound),
-    notifications: pick("notifications", isSwitch, notifications),
-    backgroundAlerts: pick("backgroundAlerts", isSwitch, backgroundAlerts),
-  }
+  return { ...DEFAULT_SETTINGS, ...validSettings(fields) }
 }
 
 export interface SettingsStore {

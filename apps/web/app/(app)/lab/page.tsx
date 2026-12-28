@@ -8,10 +8,9 @@ import { Suspense } from "react"
 import { cachedScores } from "@/app/journal/cached"
 import { SampleNote } from "@/app/journal/sample-note"
 import { requestSources } from "@/app/journal/sources"
+import { readLab } from "@/app/lab/load"
 import { SetupStatus } from "@/components/setup"
 import { LabHeader, LabSkeleton, LabView } from "@/components/views/lab"
-
-import { readLab } from "./load"
 
 export const metadata: Metadata = { title: "Lab" }
 

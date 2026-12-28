@@ -22,7 +22,7 @@ lock"). Without that setting in Vercel the app shows "ktrader is locked" to ever
 | `packages/live`   | The hub, the stream to the browser, the scheduled jobs (`jobs/`), the sealed weeks (`jobs/seal.ts`), the recorder's jobs (`jobs/record/`)                                                                                                                                  |
 | `packages/feeds`  | Kraken and Bitstamp, the index estimate, news and calendar                                                                                                                                                                                                                 |
 | `packages/db`     | Neon tables, the document store, the private Blob store, the filter that leaves sealed markets out (`left-out.ts`)                                                                                                                                                         |
-| `apps/web`        | Now, Levels, Flow, Markets, Backtest, News, Journal, Lab and Bot on live and stored data. The scheduled jobs under `/api/cron`. The Bot page reads the bot's documents and writes arm, disarm, stop, limits and cleared orders to its control document. It places no order |
+| `apps/web`        | Now, Levels, Flow, Markets, Backtest, News, Journal, Lab and Bot on live and stored data. The scheduled jobs under `/api/cron`. The Bot page reads the bot's documents and writes arm, disarm, stop, limits and cleared orders to its control document. It places no order. Settings under `/settings`, from the account menu: bankroll, size, alerts, theme and profile (`docs/architecture.md`, "The settings area") |
 | `apps/recorder`   | Two ways to run it. On a server: `apps/recorder/README.md` and `docs/recorder-on-aws.md`. On Vercel, as overlapping shifts: `docs/recorder-on-vercel.md`                                                                                                                   |
 | `apps/bot`        | The paper bot (`docs/bot.md`): one trader for paper and for Kalshi's demo exchange, every order through `checkOrder`, a frozen rule with a checksum, a chained signal log, shifts with a lease. Real money is not connected                                                |
 
@@ -59,6 +59,10 @@ lock"). Without that setting in Vercel the app shows "ktrader is locked" to ever
 - The owner lock was tried on Vercel in production only: it refuses a wrong key and the owner's key signs
   in. No preview was tried. The state without a key is proven with `VERCEL=1 next start` and with a bare
   `next start`, not on a real deployment.
+- Saving settings to an account never ran against the real Neon database. Its tests use Postgres inside the
+  test process. On the deployed app, change the bankroll, then open ktrader in a second browser: it should
+  show the same amount.
+- A plan that leaves a setting out exists in the code and in the gallery only: the owner may use everything.
 - The Bot page never ran against a real bot, Vercel Blob or Neon. Its tests use an in-memory store and
   documents written by the database package's own writers.
 - The bot never traded against live Kalshi prices, and `apps/bot/src/main.ts` was started once by hand

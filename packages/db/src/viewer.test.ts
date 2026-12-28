@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest"
 import {
   can,
   environmentVault,
+  getProfile,
   getViewer,
   type KeyHandle,
   type Viewer,
@@ -32,6 +33,13 @@ describe("getViewer and can", () => {
       expect(can(member, feature)).toBe(false)
     expect(can(member, "practice_bot") || can(member, "real_money")).toBe(false)
   })
+})
+
+it("getProfile says what to call the owner, apart from who they are", async () => {
+  const viewer = await getViewer()
+  expect(await getProfile(viewer)).toEqual({ name: "Mac Anderson" })
+  // The viewer goes into every query and every log, so it holds no name.
+  expect(JSON.stringify(viewer)).not.toContain("Mac")
 })
 
 describe("environmentVault", () => {

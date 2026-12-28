@@ -1,8 +1,9 @@
 /**
  * Who is looking, what they may do, and where their keys are. Server only.
  *
- * There is one owner and no sign-in yet, so whoever can open the app is the
- * owner. When that changes, `getViewer` and `can` are the two places to change.
+ * There is one owner and no accounts yet, so whoever can open the app is the
+ * owner. When that changes, `getViewer`, `getProfile` and `can` are the places
+ * to change.
  */
 
 export interface Viewer {
@@ -19,6 +20,22 @@ const OWNER: Viewer = { userId: "owner", role: "owner" }
  */
 export function getViewer(): Promise<Viewer> {
   return Promise.resolve(OWNER)
+}
+
+/** What the app calls somebody. */
+export interface Profile {
+  /** First and last name. */
+  readonly name: string
+}
+
+const OWNER_PROFILE: Profile = { name: "Mac Anderson" }
+
+/**
+ * The only place that knows what somebody is called. With one owner everybody
+ * who gets this far is the same person. With accounts it reads the viewer's own.
+ */
+export function getProfile(_viewer: Viewer): Promise<Profile> {
+  return Promise.resolve(OWNER_PROFILE)
 }
 
 export type Feature =

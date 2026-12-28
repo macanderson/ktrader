@@ -39,8 +39,8 @@ import { isQuiet, nextEvent } from "./calendar"
 import { hourView, QUOTE_MS } from "./hour"
 import { createRecent } from "./recent"
 import type { Recent } from "./recent"
-import { RISK_PROFILES } from "./risk-profile"
-import type { RiskProfile } from "./risk-profile"
+import { sizingBankroll } from "./risk-profile"
+import type { Sizing } from "./risk-profile"
 import { createTrades } from "./trades"
 
 const SECOND = 1_000
@@ -53,11 +53,7 @@ const NEWS_MS = 30 * SECOND
 /** With more seconds missing than this, the settlement average so far is a guess. */
 const MOST_MISSING = 5
 
-export interface EngineSettings {
-  /** Money set aside for trading. */
-  bankroll: Micros
-  risk: RiskProfile
-}
+export type EngineSettings = Sizing
 
 export interface EngineInputs {
   /** Bitcoin at the end of every minute, oldest first. Odds need at least the last 24 hours. */
@@ -264,7 +260,7 @@ export function createEngine(inputs: EngineInputs): Engine {
   function assessor(now: number) {
     const index = indexAt(now)
     const newsWindow = isQuiet(events, now)
-    const bankroll = settings.bankroll * RISK_PROFILES[settings.risk]
+    const bankroll = sizingBankroll(settings)
     /** One exchange alone can be wrong without anyone noticing. */
     const isConfirmed = bitcoin.latest(now)?.venues !== 1
     const trusts = new Map(

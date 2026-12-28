@@ -6,6 +6,12 @@ import Link from "next/link"
 import { connection } from "next/server"
 import { Suspense } from "react"
 
+import { journalPath, journalRequest, type Show } from "@/app/journal/address"
+import { cachedJournal } from "@/app/journal/cached"
+import { JournalFilter } from "@/app/journal/filter"
+import { type JournalRead, readJournal } from "@/app/journal/load"
+import { SampleNote } from "@/app/journal/sample-note"
+import { requestSources } from "@/app/journal/sources"
 import { SetupStatus } from "@/components/setup"
 import {
   JournalHeader,
@@ -14,13 +20,6 @@ import {
   JournalView,
 } from "@/components/views/journal"
 import { dayAndTime } from "@/lib/records"
-
-import { cachedJournal } from "./cached"
-import { journalPath, journalRequest, type Show } from "./address"
-import { JournalFilter } from "./filter"
-import { type JournalRead, readJournal } from "./load"
-import { SampleNote } from "./sample-note"
-import { requestSources } from "./sources"
 
 export const metadata: Metadata = { title: "Journal" }
 

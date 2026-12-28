@@ -56,6 +56,8 @@ import {
   windowSpec,
 } from "@/app/kit/samples"
 import { PriceChart } from "@/components/price-chart"
+import { SettingsFieldView } from "@/components/settings/fields"
+import { SETTING_FIELDS } from "@/lib/settings/registry"
 import { missingSettings } from "@/lib/setup"
 
 const HREF = contractUrl(windowSpec)
@@ -446,6 +448,18 @@ export function Gallery() {
         {keysOf(BACKTEST_WORDS).map((reason) => (
           <State key={reason} name={`Backtest: ${reason}`}>
             <ReasonText about="backtest" reason={reason} />
+          </State>
+        ))}
+      </Group>
+
+      <Group title="Settings that a plan does not include">
+        {SETTING_FIELDS.map((field) => (
+          <State key={field.key} name={field.label}>
+            <SettingsFieldView
+              field={field}
+              isLocked
+              profile={{ name: "Sample Person" }}
+            />
           </State>
         ))}
       </Group>

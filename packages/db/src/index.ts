@@ -119,8 +119,10 @@ export {
   type CredentialVault,
   environmentVault,
   type Feature,
+  getProfile,
   getViewer,
   type KeyHandle,
   type KeyPurpose,
+  type Profile,
   type Viewer,
 } from "./viewer"
