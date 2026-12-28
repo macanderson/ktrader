@@ -134,7 +134,7 @@ export function readConfig(env: Env): Config {
   )
   if (primary === null && env.RECORDER_PRIMARY?.trim() === "none")
     problems.push(
-      'RECORDER_PRIMARY is "none". The recorder needs a place to keep its files: set it to "folder:/a/mounted/disk" or to "blob".'
+      'RECORDER_PRIMARY is "none". The recorder needs a place to keep its files: set it to "folder:/a/mounted/disk", to "blob" or to "s3:bucket/folder".'
     )
   const [first, other] = [env.RECORDER_PRIMARY, env.RECORDER_SECOND_COPY].map(
     (setting) => setting?.trim()

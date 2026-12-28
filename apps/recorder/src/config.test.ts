@@ -188,7 +188,7 @@ describe("settings that are wrong", () => {
     ],
     [
       { RECORDER_PRIMARY: "none" },
-      'RECORDER_PRIMARY is "none". The recorder needs a place to keep its files: set it to "folder:/a/mounted/disk" or to "blob".',
+      'RECORDER_PRIMARY is "none". The recorder needs a place to keep its files: set it to "folder:/a/mounted/disk", to "blob" or to "s3:bucket/folder".',
     ],
     [
       {
@@ -199,7 +199,7 @@ describe("settings that are wrong", () => {
     ],
     [
       { RECORDER_PRIMARY: "s3://bucket" },
-      'RECORDER_PRIMARY is "s3://bucket", which is not a place to keep files. Set RECORDER_PRIMARY to "folder:/a/mounted/disk" or to "blob". The folder must be a full path.',
+      'RECORDER_PRIMARY is "s3://bucket", which is not a place to keep files. Set RECORDER_PRIMARY to "folder:/a/mounted/disk", to "blob" or to "s3:bucket/folder". The folder must be a full path.',
     ],
     [{ RECORDER_PRIMARY: "folder:relative/path" }, "RECORDER_PRIMARY"],
     [
