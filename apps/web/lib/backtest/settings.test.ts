@@ -73,7 +73,8 @@ const saved = (
 
 describe("the rules to start from", () => {
   it("are the owner's own, then the ready-made ones, for this kind of market only", () => {
-    const hourly = PRESETS.find(({ rule }) => rule.market === "above")
+    const forHours = PRESETS.filter(({ rule }) => rule.market === "above")
+    const [hourly] = forHours
     if (!hourly) throw new Error("no hourly preset")
     const rules = [saved("a"), saved("b", hourly.rule, 5)]
 
@@ -93,7 +94,7 @@ describe("the rules to start from", () => {
     const hour = ruleChoices(dataset("above"), rules)
     expect(hour.map(({ value }) => value)).toEqual([
       "saved:b",
-      `preset:${hourly.id}`,
+      ...forHours.map(({ id }) => `preset:${id}`),
     ])
     expect(hour[0]?.note).toMatch(/^Committed\./)
     expect(hour[1]?.note).toBe(hourly.note)

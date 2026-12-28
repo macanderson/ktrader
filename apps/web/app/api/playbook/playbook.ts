@@ -9,11 +9,9 @@ import { loadPlaybook } from "@ktrader/live/jobs/readers"
 import type { PlaybookReading } from "@ktrader/live/jobs/readers"
 import { PLAYBOOKS } from "@ktrader/live/playbook"
 import type { Playbook } from "@ktrader/live/playbook"
-import { connection } from "next/server"
 
-import { requestSources } from "@/app/journal/sources"
-import type { Sources } from "@/app/journal/sources"
-import { requireOwner } from "@/app/owner"
+import { requestSources } from "../../journal/sources"
+import type { Sources } from "../../journal/sources"
 
 export type PlaybookAnswer =
   | {
@@ -44,11 +42,11 @@ export async function readPlaybookAnswer(
 
 const HEADERS = { "Cache-Control": "no-store" }
 
-/** Answers the owner about one playbook. One read from file storage. */
+/**
+ * What a route answers about one playbook, with one read from file storage. The
+ * route has to ask for the owner first: nothing in here does.
+ */
 export async function answerPlaybook(playbook: Playbook): Promise<Response> {
-  await connection()
-  const stranger = await requireOwner()
-  if (stranger) return stranger
   try {
     const sources = await requestSources()
     if (!can(sources.viewer, "practice_bot"))
