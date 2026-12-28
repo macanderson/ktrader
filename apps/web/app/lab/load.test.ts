@@ -6,11 +6,13 @@ import type { Sources } from "../journal/sources"
 import { readLab, SCORES_PROBLEM, WEIGHTS_PROBLEM } from "./load"
 
 const DAY = 24 * 60 * 60_000
-/** The sealed weeks end at this moment. */
-const OPENING = Date.UTC(2027, 0, 17)
+/** The owner opened the sealed weeks on this day. */
+const OPENING = Date.UTC(2026, 11, 28)
+/** The last midnight before the newest records of `opened`. */
+const NEWEST = Date.UTC(2027, 0, 17)
 const WINDOWS_SEALED_FROM = Date.UTC(2026, 11, 6)
 
-/** Made-up records, written by the real writers: in the sealed weeks, and just after them. */
+/** Made-up records, written by the real writers: in the sealed weeks, and after they were opened. */
 let stored: Sources
 let opened: Sources
 beforeAll(async () => {
@@ -19,22 +21,23 @@ beforeAll(async () => {
 }, 120_000)
 
 describe("the lab and the sealed weeks", () => {
-  it("opens them at midnight on 17 January 2027, and not a millisecond before", async () => {
+  it("opens them on 28 December 2026, and not a millisecond before", async () => {
     // The same stored records, read with two clocks.
     const before = await readLab({ ...opened, now: OPENING - 1 })
     const after = await readLab({ ...opened, now: OPENING })
 
     expect(before.held?.until).toBe(OPENING)
-    // Of the last 30 days only the hourly contracts count: three levels in each of eight hours.
+    // The windows of 5 December, the hourly contracts of the 5th and the 16th,
+    // and three levels in each of the last eight hours.
     expect(before.scores?.find(({ source }) => source === "blended")?.n).toBe(
-      8 * 3
+      49 + 39 + 39 + 8 * 3
     )
     const [windows, hourly] = before.weights
     expect(windows?.series).toBe("KXBTC15M")
     expect(hourly?.series).toBe("KXBTCD")
     // A night says what was learned up to its midnight. The one that begins the seal is kept back too.
     expect(windows?.nights.at(-1)?.ts).toBe(WINDOWS_SEALED_FROM - DAY)
-    expect(hourly?.nights.at(-1)?.ts).toBe(OPENING - DAY)
+    expect(hourly?.nights.at(-1)?.ts).toBe(NEWEST - DAY)
     expect(windows?.held).toBeGreaterThan(40)
     expect(hourly?.held).toBe(0)
 
@@ -42,7 +45,7 @@ describe("the lab and the sealed weeks", () => {
     expect(after.scores?.map(({ source }) => source)).toContain("blended")
     for (const { nights, held } of after.weights) {
       expect(held).toBe(0)
-      expect(nights.at(-1)?.ts).toBe(OPENING - DAY)
+      expect(nights.at(-1)?.ts).toBe(NEWEST - DAY)
     }
     expect(after.weights[0]?.nights.length).toBe(
       (windows?.nights.length ?? 0) + (windows?.held ?? 0)

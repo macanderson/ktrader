@@ -51,8 +51,8 @@ const CLOSE = Date.UTC(2026, 11, 28, 17, 15)
 const END = CLOSE + 2 * MINUTE
 const WINDOW = "KXBTC15M-26DEC281215-15"
 /**
- * The jobs run in the sealed weeks: until 17 January 2027 nothing that came of
- * that window may be shown. `OPENED` is the first moment it may.
+ * The jobs run on the day the owner opened the sealed weeks. Read with a clock
+ * before `OPENED`, nothing that came of that window may be shown.
  */
 const OPENED = SEALED_UNTIL
 const HELD = {
@@ -137,19 +137,21 @@ describe("the readers, after the jobs have run", () => {
     const times = recent.entries.map(({ prediction }) => prediction.ts)
     expect(times).toEqual([...times].sort((a, b) => b - a))
 
-    // Ten predictions for the window, one a minute. Its result came later and
-    // is in storage, but the window is sealed: nobody gets to see it yet.
+    // Ten predictions for the window, one a minute, each with the result that
+    // came later.
     const window = recent.entries.filter(
       ({ prediction }) => prediction.ticker === WINDOW
     )
     expect(window).toHaveLength(10)
     for (const { prediction, outcome: result, held } of window) {
       expect(prediction.ts).toBeLessThan(CLOSE)
-      expect(result).toBeNull()
-      expect(held).toBe(true)
+      expect(result).toMatchObject({ result: "yes", settledAt: 50_010 })
+      expect(held).toBe(false)
     }
-    expect(recent.entries.every((entry) => entry.outcome === null)).toBe(true)
-    expect(recent.tierResults).toEqual([])
+    // The hourly contracts have not finished yet.
+    for (const { prediction, outcome: result } of recent.entries)
+      if (prediction.ticker !== WINDOW) expect(result).toBeNull()
+    expect(recent.tierResults).toHaveLength(4)
 
     // One minute only: one read, and only what was written in it.
     const last = await loadRecentJournal(store, END, 1)
@@ -192,8 +194,8 @@ describe("the readers, after the jobs have run", () => {
       })
   })
 
-  it("loadJournal keeps the sealed weeks shut until 17 January 2027", async () => {
-    for (const now of [END, OPENED - 1]) {
+  it("loadJournal keeps the sealed weeks shut until they are opened", async () => {
+    for (const now of [OPENED - DAY, OPENED - 1]) {
       const page = await loadJournal(db, now)
       // The predictions are listed as they were written. What came of them is not.
       expect(page.entries).toHaveLength(200)
@@ -246,8 +248,8 @@ describe("the readers, after the jobs have run", () => {
       null
     )
 
-    // Until 17 January 2027 the sealed window is not even read.
-    expect(await loadScores(db, END)).toEqual(nothing)
+    // Until the weeks are opened the sealed window is not even read.
+    expect(await loadScores(db, OPENED - DAY)).toEqual(nothing)
     expect(await loadScores(db, OPENED - 1)).toEqual(nothing)
     expect(
       await loadScores(db, OPENED - 1, {
@@ -259,7 +261,7 @@ describe("the readers, after the jobs have run", () => {
 
   it("loadWeights leaves out every night that rests on sealed markets", async () => {
     const first = Date.UTC(2026, 11, 6)
-    const sealed = await loadWeights(store, END)
+    const sealed = await loadWeights(store, OPENED - 1)
     expect(sealed.map(({ series }) => series)).toEqual(["KXBTC15M", "KXBTCD"])
     const [windows, hours] = sealed
     // Learning went on all the time. Shown is what was known before the seal.
@@ -269,7 +271,7 @@ describe("the readers, after the jobs have run", () => {
     // The hourly contracts are not sealed, so every night of theirs is there.
     expect(hours?.held).toBe(0)
     expect(hours?.nights.at(-1)?.ts).toBeGreaterThan(Date.UTC(2026, 11, 27))
-    expect(await loadWeights(store, OPENED - 1)).toEqual(sealed)
+    expect(await loadWeights(store, OPENED - DAY)).toEqual(sealed)
 
     const open = await loadWeights(store, OPENED)
     for (const [i, { nights, held }] of open.entries()) {
@@ -286,7 +288,7 @@ describe("the readers, after the jobs have run", () => {
     expect(await loadWeights(blobLike(), END)).toEqual([])
   })
 
-  it("loadPlaybook says who is on duty, and holds the paper results back", async () => {
+  it("loadPlaybook says who is on duty, and how the rules did on paper", async () => {
     const playbook: Playbook = {
       rules: PLAYBOOK_RULES,
       settings: PLAYBOOK_SETTINGS,
@@ -299,24 +301,25 @@ describe("the readers, after the jobs have run", () => {
         calm: { ruleId: "learned-odds" },
         wild: { ruleId: "learned-odds" },
       },
-      // How the rules did rests on sealed windows.
-      choice: null,
-      held: HELD,
+      choice: { ruleId: "learned-odds" },
+      held: null,
     })
+    expect(reading?.choice?.standings).toHaveLength(PLAYBOOK_RULES.length)
     expect(reading?.duty?.calm.share).toBeGreaterThan(0.5)
     expect(reading?.duty?.calm.share).toBeLessThanOrEqual(1)
     // It has been picked window after window for days, up to the one that is open.
     expect(reading?.since).toBeLessThan(CLOSE - DAY)
     expect((reading?.since ?? 1) % (15 * MINUTE)).toBe(0)
     expect(reading?.through).toBeGreaterThan(START - 60 * MINUTE)
-    expect(JSON.stringify(reading)).not.toContain("standings")
-    expect(
-      await loadPlaybook(store, viewer, playbook, OPENED - 1)
-    ).toMatchObject({ choice: null, held: HELD })
 
-    // On 17 January the same record may be read in full. By then it is weeks
-    // behind, and while it is behind nobody trades.
-    const late = await loadPlaybook(store, viewer, playbook, OPENED)
+    // Before the weeks were opened, how the rules did rested on sealed windows.
+    const shut = await loadPlaybook(store, viewer, playbook, OPENED - 1)
+    expect(shut).toMatchObject({ choice: null, held: HELD })
+    expect(JSON.stringify(shut)).not.toContain("standings")
+
+    // A day on, without a run in between, the record is behind. While it is
+    // behind nobody trades.
+    const late = await loadPlaybook(store, viewer, playbook, END + DAY)
     expect(late).toMatchObject({ duty: null, since: null, held: null })
     expect(late?.choice).toBeNull()
 
@@ -333,10 +336,10 @@ describe("the readers, after the jobs have run", () => {
   })
 
   it("loadFlowHistory gives the Flow page the size classes day by day", async () => {
-    // The window is one of the sealed weeks, so it only shows from the day the test is due.
+    // The window is one of the sealed weeks, so it only shows from the day they are opened.
     const flow = await loadFlowHistory(db, SEALED_UNTIL)
-    // 30 trading days in New York, the one of the 16th of January included.
-    expect(flow.from).toBe(Date.UTC(2026, 11, 18, 5))
+    // 30 trading days in New York, the one of the 27th of December included.
+    expect(flow.from).toBe(Date.UTC(2026, 10, 28, 5))
     expect(flow.totals.find(({ tier }) => tier === "retail")).toMatchObject({
       markets: 1,
       orders: 4_500,
@@ -354,8 +357,12 @@ describe("the readers, after the jobs have run", () => {
     ).toEqual([])
   })
 
-  it("loadFlowHistory keeps a sealed window to itself until the day the test is due", async () => {
-    for (const now of [END, END + 10 * DAY, SEALED_UNTIL - 1])
+  it("loadFlowHistory keeps a sealed window to itself until the day it is opened", async () => {
+    for (const now of [
+      SEALED_UNTIL - 10 * DAY,
+      SEALED_UNTIL - DAY,
+      SEALED_UNTIL - 1,
+    ])
       expect(await loadFlowHistory(db, now)).toMatchObject({
         totals: [],
         days: [],
@@ -384,8 +391,8 @@ describe("the readers, after the jobs have run", () => {
       "btc-15m",
       "btc-hourly",
     ])
-    // The sealed weeks stay out: the 15-minute data ends on 6 December.
-    expect(datasets[0]?.through).toBe(Date.UTC(2026, 11, 6))
+    // Nothing is held back: up to the last full day.
+    expect(datasets[0]?.through).toBe(Date.UTC(2026, 11, 28))
 
     const scan = await loadScan(store)
     expect(scan?.ts).toBeGreaterThanOrEqual(END)
@@ -412,8 +419,7 @@ describe("the readers, after the jobs have run", () => {
       expect(through).toBeLessThanOrEqual(END)
     }
     expect(fresh.datasets).toEqual({
-      "btc-15m": Date.UTC(2026, 11, 6),
-      // Not held back: up to the last full day.
+      "btc-15m": Date.UTC(2026, 11, 28),
       "btc-hourly": Date.UTC(2026, 11, 28),
     })
     expect(fresh.archive).toEqual({})
@@ -493,9 +499,12 @@ describe("loadJournal, on rows of its own", () => {
 })
 
 describe("the sealed weeks, on rows of their own", () => {
-  const SEALED = "KXBTC15M-26DEC281215-15"
-  const HOURLY = "KXBTCD-26DEC2813-T87999.99"
-  const OTHER = "KXETH15M-26DEC281215-15"
+  /** The day before they were opened: a close, and two minutes after it. */
+  const LAST = CLOSE - DAY
+  const SHUT = END - DAY
+  const SEALED = "KXBTC15M-26DEC271215-15"
+  const HOURLY = "KXBTCD-26DEC2713-T87999.99"
+  const OTHER = "KXETH15M-26DEC271215-15"
   const made = (ticker: string, closeTs: number) =>
     prediction({
       ticker,
@@ -508,15 +517,15 @@ describe("the sealed weeks, on rows of their own", () => {
 
   it("loadRecentJournal holds back what came of a sealed contract, and nothing else", async () => {
     const rows = memoryStore()
-    await recordMinute(rows, END, {
-      predictions: [SEALED, HOURLY, OTHER].map((ticker) => made(ticker, CLOSE)),
-      outcomes: [SEALED, HOURLY, OTHER].map((ticker) => known(ticker, CLOSE)),
+    await recordMinute(rows, SHUT, {
+      predictions: [SEALED, HOURLY, OTHER].map((ticker) => made(ticker, LAST)),
+      outcomes: [SEALED, HOURLY, OTHER].map((ticker) => known(ticker, LAST)),
       tierResults: [SEALED, HOURLY, OTHER].map((ticker) =>
-        tierResult("whale", { ticker, closeTs: CLOSE })
+        tierResult("whale", { ticker, closeTs: LAST })
       ),
-      whaleOrders: [whaleOrder({ id: "print-1", ticker: SEALED, ts: END })],
+      whaleOrders: [whaleOrder({ id: "print-1", ticker: SEALED, ts: SHUT })],
     })
-    const recent = await loadRecentJournal(rows, END, 5)
+    const recent = await loadRecentJournal(rows, SHUT, 5)
     expect(
       recent.entries.map(
         ({ prediction: { ticker }, outcome: result, held }) => [
@@ -541,10 +550,10 @@ describe("the sealed weeks, on rows of their own", () => {
     expect(JSON.stringify(recent).split('"settledAt"')).toHaveLength(3)
   })
 
-  it("loadRecentJournal shows everything from 17 January 2027 on", async () => {
+  it("loadRecentJournal shows everything from the day they are opened", async () => {
     const rows = memoryStore()
     const close = OPENED + 15 * MINUTE
-    const late = "KXBTC15M-27JAN161915-15"
+    const late = "KXBTC15M-26DEC271915-15"
     await recordMinute(rows, close, {
       predictions: [made(late, close)],
       outcomes: [known(late, close)],
@@ -572,7 +581,7 @@ describe("the sealed weeks, on rows of their own", () => {
       ["early", "KXBTC15M-26DEC051915-15", sixth - 5 * MINUTE, 20 * MINUTE],
       // In the window that closed at the very moment they began.
       ["last", "KXBTC15M-26DEC051900-00", sixth - 5 * MINUTE, 5 * MINUTE],
-      ["window", SEALED, CLOSE - 5 * MINUTE, 5 * MINUTE],
+      ["window", SEALED, LAST - 5 * MINUTE, 5 * MINUTE],
       ["hour-before", "KXBTCD-26DEC1619-T94999.99", seventeenth - HOUR, HOUR],
       ["hour-after", "KXBTCD-26DEC1620-T94999.99", seventeenth, HOUR],
       [
@@ -582,7 +591,7 @@ describe("the sealed weeks, on rows of their own", () => {
         HOUR - MINUTE,
       ],
       // Never set aside: the research was about Bitcoin.
-      ["other", OTHER, CLOSE - 5 * MINUTE, 5 * MINUTE],
+      ["other", OTHER, LAST - 5 * MINUTE, 5 * MINUTE],
     ]
     const ids = async (recordedAt: number, now: number) => {
       const rows = memoryStore()
@@ -597,7 +606,7 @@ describe("the sealed weeks, on rows of their own", () => {
     }
     // Newest first.
     const shut = ["other", "range-after", "hour-after", "hour-before", "last"]
-    expect(await ids(END, END)).toEqual(shut)
+    expect(await ids(SHUT, SHUT)).toEqual(shut)
     expect(await ids(OPENED - MINUTE, OPENED - 1)).toEqual(shut)
     // The same rows, one millisecond later.
     expect((await ids(OPENED - MINUTE, OPENED)).sort()).toEqual(
@@ -655,7 +664,7 @@ describe("the sealed weeks, on rows of their own", () => {
         held: ["KXBTC15M-AFTER"],
         results: 5,
       }
-      expect(await read(END)).toEqual(shut)
+      expect(await read(OPENED - DAY)).toEqual(shut)
       expect(await read(OPENED - 1)).toEqual(shut)
       expect(await read(OPENED)).toEqual({
         scored: 6,
@@ -735,8 +744,8 @@ describe("loadFlowHistory and the sealed weeks", () => {
   it("leaves the sealed markets out of every total, day and list", async () => {
     expect(open).toHaveLength(7)
     for (const now of [
-      Date.UTC(2026, 11, 28, 17, 30),
-      Date.UTC(2027, 0, 10),
+      Date.UTC(2026, 11, 10),
+      Date.UTC(2026, 11, 27, 17, 30),
       SEALED_UNTIL - 1,
     ])
       expect(await shown(now)).toEqual({
@@ -757,7 +766,7 @@ describe("loadFlowHistory and the sealed weeks", () => {
     ])
   })
 
-  it("shows them from the day the test is due", async () => {
+  it("shows them from the day they are opened", async () => {
     for (const now of [SEALED_UNTIL, SEALED_UNTIL + 30 * DAY])
       expect(await shown(now)).toEqual({
         total: all.length,
@@ -772,8 +781,9 @@ describe("loadFlowHistory and the sealed weeks", () => {
     // 30 trading days back from the 10th of January is the 12th of December.
     const flow = await loadFlowHistory(own.db, Date.UTC(2027, 0, 10, 17))
     expect(flow.from).toBe(Date.UTC(2026, 11, 12, 5))
-    expect(flow.totals).toMatchObject([{ tier: "whale", markets: 5 }])
+    expect(flow.totals).toMatchObject([{ tier: "whale", markets: 6 }])
     expect(flow.days.map(({ day, markets }) => [day, markets])).toEqual([
+      ["2026-12-28", 1],
       ["2026-12-20", 1],
       ["2026-12-16", 4],
     ])

@@ -102,7 +102,7 @@ export const lockedFromAt = (now: number): number =>
 
 /**
  * The end of the last day that can be saved now. The sealed weeks stay out of
- * every dataset, locked or not, until their test has been run. After that the
+ * every dataset, locked or not, until they are opened. After that the
  * job catches up with them like with any other day.
  */
 const newestDay = ({ series }: DatasetPlan, now: number): number =>

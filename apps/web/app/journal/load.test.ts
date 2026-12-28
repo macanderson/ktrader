@@ -18,13 +18,13 @@ import {
 } from "./sources"
 
 const MINUTE = 60_000
-/** The sealed weeks end at this moment. */
-const OPENING = Date.UTC(2027, 0, 17)
+/** The owner opened the sealed weeks on this day. */
+const OPENING = Date.UTC(2026, 11, 28)
 const WINDOWS_SEALED_FROM = Date.UTC(2026, 11, 6)
 
 const NEWEST = journalRequest({})
 
-/** Made-up records, written by the real writers: in the sealed weeks, and just after them. */
+/** Made-up records, written by the real writers: in the sealed weeks, and after they were opened. */
 let stored: Sources
 let opened: Sources
 beforeAll(async () => {
@@ -43,7 +43,7 @@ const counted = (read: JournalRead): number =>
   (read.data?.bins ?? []).reduce((all, { n }) => all + n, 0)
 
 describe("the journal and the sealed weeks", () => {
-  it("opens them at midnight on 17 January 2027, and not a millisecond before", async () => {
+  it("opens them on 28 December 2026, and not a millisecond before", async () => {
     // The same stored records, read with two clocks.
     const before = await readJournal({ ...opened, now: OPENING - 1 }, NEWEST)
     const after = await readJournal({ ...opened, now: OPENING }, NEWEST)
@@ -52,9 +52,10 @@ describe("the journal and the sealed weeks", () => {
       until: OPENING,
       from: { KXBTC15M: WINDOWS_SEALED_FROM },
     })
-    // Of the last 30 days only the hourly contracts count: three levels in each of eight hours.
-    expect(before.data?.score?.n).toBe(8 * 3)
-    expect(counted(before)).toBe(8 * 3)
+    // The windows of 5 December, the hourly contracts of the 5th and the 16th,
+    // and three levels in each of the last eight hours.
+    expect(before.data?.score?.n).toBe(49 + 39 + 39 + 8 * 3)
+    expect(counted(before)).toBe(49 + 39 + 39 + 8 * 3)
     const held = entriesOf(before).filter(isSealed)
     expect(held.length).toBeGreaterThan(75)
     for (const entry of entriesOf(before)) {
@@ -68,7 +69,7 @@ describe("the journal and the sealed weeks", () => {
     ).toBeGreaterThan(10)
 
     expect(after.held).toBeNull()
-    expect(after.data?.score?.n).toBeGreaterThan(40)
+    expect(after.data?.score?.n).toBeGreaterThan(49 + 39 + 39 + 8 * 3)
     expect(counted(after)).toBe(after.data?.score?.n)
     expect(after.data?.tiers).toHaveLength(4)
     expect(entriesOf(after).some((entry) => entry.held)).toBe(false)

@@ -10,7 +10,7 @@
  * In Next.js, `await connection()` comes first. See `@ktrader/db`.
  *
  * The sealed weeks (`seal.ts`) stay shut here, so that no page has to think of
- * them: until their test is due, `loadRecentJournal`, `loadScores`,
+ * them: until they are opened, `loadRecentJournal`, `loadScores`,
  * `loadJournal`, `loadFlowHistory`, `loadWeights` and `loadPlaybook` give out
  * no score, total, order or history that rests on a sealed market, and no
  * result of one. `loadArchiveDay` gives out no sealed day. Each goes by the
@@ -279,7 +279,7 @@ export interface FlowHistory {
  * included, and 50 orders unless said otherwise.
  *
  * Markets of the sealed weeks are in no total, no day and no list before the
- * day their test is due (`sealedSeries`). An order counts by the moment its
+ * day they are opened (`sealedSeries`). An order counts by the moment its
  * market closed, not by when it was placed.
  */
 export async function loadFlowHistory(

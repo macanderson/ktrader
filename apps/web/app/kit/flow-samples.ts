@@ -16,7 +16,7 @@ const dollars = (value: number) => Math.round(value * 1_000_000)
 
 /** As on the real page at the sample's clock: the weeks that are set aside. */
 const SEALED = {
-  until: Date.UTC(2027, 0, 17),
+  until: Date.UTC(2026, 11, 28),
   windowsFrom: Date.UTC(2026, 11, 6),
 }
 
