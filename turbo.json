@@ -8,6 +8,7 @@
     "BLOB_*",
     "CRON_SECRET",
     "BOT_*",
+    "E2E_*",
     "VERCEL",
     "VERCEL_*"
   ],
