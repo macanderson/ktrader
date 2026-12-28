@@ -23,12 +23,18 @@ const TEXT: [string, string[]][] = [
   ),
   ["foreground", ["raised"]],
   ["soft", ["raised"]],
+  ["muted-foreground", ["raised"]],
   ["primary-foreground", ["primary"]],
   ["primary-foreground", ["background", "primary/80"]],
   ["up-ink", ["up-solid"]],
   ["up-ink-soft", ["up-solid"]],
   ["down-ink", ["down-solid"]],
   ["down-ink-soft", ["down-solid"]],
+  // The words of the call card may lie on the cropped k.
+  ["up-ink", ["up-art"]],
+  ["up-ink-soft", ["up-art"]],
+  ["down-ink", ["down-art"]],
+  ["down-ink-soft", ["down-art"]],
   ["wait-ink", ["wait-solid"]],
   ["wait-ink-soft", ["wait-solid"]],
   // The dark tile inside a coloured call card swaps ink and fill.
@@ -50,7 +56,11 @@ const TEXT: [string, string[]][] = [
   ]),
 ]
 
-/** Marks, borders of controls and the focus ring: 3:1. */
+/**
+ * Marks, borders of controls and the focus ring: 3:1. The fills `up-solid` and
+ * `down-solid` are not here. They always carry words, and those are checked
+ * above. What stands alone uses `up-mark` and `down-mark`.
+ */
 const MARKS: [string, string[]][] = ["background", "card"].flatMap(
   (surface): [string, string[]][] => [
     ["ring", [surface]],
@@ -58,8 +68,6 @@ const MARKS: [string, string[]][] = ["background", "card"].flatMap(
     ["faint", [surface]],
     ["up-mark", [surface]],
     ["down-mark", [surface]],
-    ["up-solid", [surface]],
-    ["down-solid", [surface]],
     ["model-mark", [surface]],
     ["market", [surface]],
     ["size-mid", [surface]],

@@ -11,6 +11,18 @@ const nextConfig: NextConfig = {
     turbopackRustReactCompiler: true,
   },
   typedRoutes: true,
+  // A browser must always ask for the newest service worker, never a kept copy.
+  headers: async () => [
+    {
+      source: "/sw.js",
+      headers: [
+        {
+          key: "Cache-Control",
+          value: "no-cache, no-store, must-revalidate",
+        },
+      ],
+    },
+  ],
 }
 
 export default nextConfig

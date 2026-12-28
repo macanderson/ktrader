@@ -259,7 +259,7 @@ function LevelsSkeleton() {
       <div role="status" aria-label="Loading prices" className={COLUMNS}>
         <RowsSkeleton rows={15} />
         <div className="grid content-start gap-10">
-          <Skeleton className="h-72 rounded-2xl" />
+          <Skeleton className="h-72 rounded-xl" />
           <RowsSkeleton rows={3} />
         </div>
       </div>

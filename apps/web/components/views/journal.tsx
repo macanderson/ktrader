@@ -388,7 +388,7 @@ export function JournalSkeleton() {
         <Skeleton className="h-24" />
         <RowsSkeleton rows={10} />
       </div>
-      <Skeleton className="h-96 rounded-2xl" />
+      <Skeleton className="h-96 rounded-xl" />
     </div>
   )
 }

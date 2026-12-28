@@ -5,6 +5,7 @@ import type { Qty } from "@ktrader/core/units"
 import { Badge } from "@ktrader/ui/components/badge"
 import { Button } from "@ktrader/ui/components/button"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
+import { CroppedMark } from "@ktrader/ui/kit/brand"
 import { directionOf } from "@ktrader/ui/kit/direction"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { EquityChart } from "@ktrader/ui/kit/equity-chart"
@@ -219,13 +220,14 @@ function Status({
     return (
       <section
         aria-label="Bot status"
-        className="grid gap-7 rounded-3xl border bg-card p-5 md:p-7"
+        className="relative isolate grid gap-7 overflow-hidden rounded-xl border bg-card p-5 md:p-7"
       >
+        <CroppedMark className="-top-[42%] -right-[8%] h-[180%] text-muted" />
         <div>
           <Badge variant="outline" className="h-6 px-2.5">
             {MODE_WORDS[control.mode]}
           </Badge>
-          <p className="mt-5 flex items-center gap-4 text-[clamp(2.25rem,8vw,3.5rem)] leading-none font-bold tracking-[-0.035em]">
+          <p className="mt-5 flex items-center gap-4 text-[clamp(2.25rem,8vw,3.5rem)] headline leading-none">
             <FeedDot state="connecting" className="size-4 border-[3px]" />
             No bot yet
           </p>
@@ -258,10 +260,11 @@ function Status({
     <section
       aria-label="Bot status"
       className={cn(
-        "grid gap-7 rounded-3xl border bg-card p-5 md:p-7",
+        "relative isolate grid gap-7 overflow-hidden rounded-xl border bg-card p-5 md:p-7",
         trouble && "border-down-mark/50"
       )}
     >
+      <CroppedMark className="-top-[42%] -right-[8%] h-[180%] text-muted" />
       <div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <Badge
@@ -282,7 +285,7 @@ function Status({
             </span>
           )}
         </div>
-        <p className="mt-5 flex items-center gap-4 text-[clamp(2.25rem,8vw,3.5rem)] leading-none font-bold tracking-[-0.035em]">
+        <p className="mt-5 flex items-center gap-4 text-[clamp(2.25rem,8vw,3.5rem)] headline leading-none">
           <FeedDot state={dot} className="size-4 border-[3px]" />
           {word}
         </p>
@@ -498,7 +501,7 @@ function Profit({
       <div className={CHART_ROOM}>
         {orders === null ? (
           <NotRead failed={failed} what="the profit">
-            <Skeleton className="h-56 rounded-2xl" />
+            <Skeleton className="h-56 rounded-xl" />
           </NotRead>
         ) : orders.state === "no_database" ? (
           <EmptyState size="small" {...NO_DATABASE} />
@@ -679,7 +682,7 @@ function CheckResult({
       <div
         // A check that is under way is one of the page's placeholders.
         role={isChecking ? "status" : undefined}
-        className="flex gap-3 rounded-2xl border bg-card p-4 text-ui"
+        className="flex gap-3 rounded-xl border bg-card p-4 text-ui"
       >
         <CircleDashedIcon
           aria-hidden="true"
@@ -701,7 +704,7 @@ function CheckResult({
   return (
     <div
       className={cn(
-        "flex gap-3 rounded-2xl border bg-card p-4 text-ui",
+        "flex gap-3 rounded-xl border bg-card p-4 text-ui",
         !ok && "border-down-mark/50"
       )}
     >
@@ -815,7 +818,7 @@ const STOP_NAMES: Record<StopDistance["stop"], string> = {
   drawdown: "Fall from the best point",
 }
 
-const ROWS = "divide-y rounded-2xl border bg-card px-4 text-ui"
+const ROWS = "divide-y rounded-xl border bg-card px-4 text-ui"
 
 function Stops({ reading, now }: { reading: BotReading; now: number }) {
   const { stops, control, permission } = reading
@@ -1065,9 +1068,9 @@ export function BotHeader() {
 export function BotSkeleton() {
   return (
     <div role="status" aria-label="Loading the bot" className="grid gap-10">
-      <Skeleton className="h-72 rounded-3xl" />
+      <Skeleton className="h-72 rounded-xl" />
       <div className={COLUMNS}>
-        <Skeleton className="h-72 rounded-2xl" />
+        <Skeleton className="h-72 rounded-xl" />
         <RowsSkeleton rows={9} />
       </div>
     </div>

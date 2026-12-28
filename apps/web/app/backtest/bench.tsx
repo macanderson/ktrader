@@ -150,7 +150,7 @@ export function Bench({
             <p
               key={problem}
               role="alert"
-              className="rounded-2xl border bg-card p-4 text-ui"
+              className="rounded-xl border bg-card p-4 text-ui"
             >
               {problem}
             </p>

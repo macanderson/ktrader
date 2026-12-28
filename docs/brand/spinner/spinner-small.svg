@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="28" viewBox="0 0 32 28" role="img" aria-label="Loading"><style>
+path{animation:step .9s linear infinite}path:nth-of-type(2){animation-delay:.15s}path:nth-of-type(3){animation-delay:.3s}
+@keyframes step{0%,60%,100%{opacity:.22}20%{opacity:1}}
+@media (prefers-reduced-motion:reduce){path{animation-duration:2.4s}}
+</style><path fill="currentColor" d="M0.4 20L10 8h5.600L6 20Z"/><path fill="currentColor" d="M8.4 20L18 8h5.600L14 20Z"/><path fill="currentColor" d="M16.4 20L26 8h5.600L22 20Z"/></svg>

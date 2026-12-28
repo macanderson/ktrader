@@ -44,6 +44,8 @@ export default defineConfig({
   use: {
     baseURL: addressOf(PORT),
     trace: "retain-on-failure",
+    // Its own test allows it: see `e2e/offline.e2e.ts`.
+    serviceWorkers: "block",
   },
   projects: [
     { name: "phone", use: { ...devices["Pixel 7"] } },

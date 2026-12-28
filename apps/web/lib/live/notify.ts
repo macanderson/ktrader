@@ -3,6 +3,7 @@ import type { Alert } from "@ktrader/core"
 import { contractUrl } from "@ktrader/kalshi/links"
 import { alertLine } from "../alert-line"
 import type { AlertLine } from "../alert-line"
+import { NOTIFICATION_BADGE, NOTIFICATION_ICON } from "../public-files"
 import type { SettingsStore } from "./settings"
 
 /** Rising for up and yes, falling for down and no. */
@@ -162,7 +163,9 @@ async function display(
     renotify: true,
     // The sound setting decides about noise, so these make none of their own.
     silent: true,
-    icon: "/icon-192.png",
+    icon: NOTIFICATION_ICON,
+    // The small mark in the status bar of an Android phone.
+    badge: NOTIFICATION_BADGE,
     data: { url },
   }
   try {

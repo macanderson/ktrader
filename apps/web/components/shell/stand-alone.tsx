@@ -1,4 +1,4 @@
-/** One thing in the middle of the screen, with nothing of the app around it: signing in, a wrong address. */
+/** One thing in the middle of the screen, with nothing of the app around it: a wrong address, a page that broke. */
 export function StandAlone({ children }: { children: React.ReactNode }) {
   return (
     <main

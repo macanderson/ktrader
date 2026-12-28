@@ -29,8 +29,8 @@ const rung = cva(
   {
     variants: {
       call: {
-        yes: "[--call-mark:var(--up-solid)]",
-        no: "[--call-mark:var(--down-solid)]",
+        yes: "[--call-mark:var(--up-mark)]",
+        no: "[--call-mark:var(--down-mark)]",
         none: "text-soft",
       },
       /** Nearly certain or without a price: there to complete the picture, not to act on. */
@@ -167,11 +167,11 @@ export function LadderTable({
         items={[
           {
             label: "Kalshi, bid to ask",
-            mark: <span className="h-1.5 w-3 rounded-[1px] bg-market" />,
+            mark: <span className="h-1.5 w-3 bg-market" />,
           },
           {
             label: "ktrader's odds",
-            mark: <span className="h-3 w-0.5 rounded-full bg-model-mark" />,
+            mark: <span className="h-3 w-0.5 bg-model-mark" />,
           },
           {
             label: "Edge: odds minus price minus fee",
@@ -214,7 +214,7 @@ function Rung({
         className={cn(
           "relative pl-3 text-left font-medium whitespace-nowrap",
           call !== null &&
-            "before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-(--call-mark)"
+            "before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:bg-(--call-mark)"
         )}
       >
         {name}

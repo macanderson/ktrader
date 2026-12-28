@@ -2,6 +2,7 @@
 
 import type { Desk, FeedHealth } from "@ktrader/core"
 import { currentWindow, nextWindow } from "@ktrader/kalshi/tickers"
+import { BrandMark } from "@ktrader/ui/kit/brand"
 import { Countdown } from "@ktrader/ui/kit/countdown"
 import {
   DIRECTION_TEXT,
@@ -21,7 +22,6 @@ import { TimerIcon } from "lucide-react"
 import Link from "next/link"
 
 import { useClock } from "@/components/live-provider"
-import { BrandMark } from "@/components/shell/brand"
 import { isPractice, worstFeed } from "@/lib/feeds"
 import { type Problem, useDesk, useLiveState, useProblem } from "@/lib/live"
 
@@ -33,13 +33,13 @@ import { type Problem, useDesk, useLiveState, useProblem } from "@/lib/live"
 export function StatusBar({ account }: { account?: React.ReactNode }) {
   return (
     <header className="sticky top-0 z-30 border-b bg-background pt-[env(safe-area-inset-top)]">
-      <div className="flex h-12 items-center gap-x-2.5 pr-[max(1rem,env(safe-area-inset-right))] pl-4 text-xs sm:gap-x-6 md:h-11 md:px-6">
+      <div className="flex h-12 items-center gap-x-2.5 pr-[max(1rem,env(safe-area-inset-right))] pl-4 text-xs sm:gap-x-6 md:px-6">
         <Link
           href="/"
           aria-label="ktrader, back to Now"
           className="-ml-2 grid size-11 shrink-0 place-items-center md:hidden"
         >
-          <BrandMark className="size-6" />
+          <BrandMark className="h-6" />
         </Link>
         <FeedStatus />
         <BitcoinPrice />
@@ -70,7 +70,7 @@ function TimeLeftInWindow() {
       <Countdown
         until={until}
         now={now}
-        className="text-sm font-semibold text-foreground"
+        className="text-base display text-foreground"
       />
       <span className={cn(hasPrice && "max-sm:sr-only")}>
         {closeTs === null ? "to open" : "to close"}
@@ -181,9 +181,7 @@ function BitcoinPrice() {
       <span className="sr-only sm:not-sr-only sm:text-muted-foreground">
         {index.source === "official" ? "Bitcoin index" : "Bitcoin, estimate"}
       </span>
-      <span className="text-sm font-semibold tabular-nums">
-        {bitcoin(index.value)}
-      </span>
+      <span className="text-base display">{bitcoin(index.value)}</span>
       {move !== null && (
         <span
           className={cn(

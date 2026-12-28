@@ -1,0 +1,160 @@
+/*
+ * Turns a plain page built on --bg, --ink, --soft, --plane, --line and --hot
+ * into a ktrader page. reskin.py adds this after the page's own styles.
+ */
+:root {
+  --bg: light-dark(#f1f7f7, #05080b);
+  --ink: light-dark(#05080b, #f1f7f7);
+  --soft: light-dark(#4e606b, #a9b9c1);
+  --plane: light-dark(#ffffff, #0d141a);
+  --line: light-dark(#d5dadb, #1d2a33);
+  --hot: #131c23;
+  --control: #5f727e;
+  --ring: light-dark(#1c74bd, #8ccbff);
+  --arm: light-dark(#008f6e, #3dffc9);
+}
+:root[data-kt-theme="light"] {
+  color-scheme: light !important;
+}
+:root[data-kt-theme="dark"] {
+  color-scheme: dark !important;
+}
+body {
+  font-family: "Mona Sans", system-ui, Arial, sans-serif;
+  font-weight: 420;
+}
+code,
+kbd {
+  font-family: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  font-size: 0.92em;
+}
+h1,
+h2 {
+  font-weight: 700;
+  font-stretch: 112%;
+  letter-spacing: -0.03em;
+}
+h1 {
+  font-size: clamp(36px, 5.2vw, 60px);
+  line-height: 1;
+}
+.kt-bar .w {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 20px;
+  padding-block: 10px;
+}
+.kt-bar {
+  border-bottom: 1px solid var(--line);
+}
+.kt-logo {
+  color: var(--ink);
+}
+.kt-logo svg {
+  display: block;
+  width: auto;
+  height: 24px;
+}
+.kt-logo .gf {
+  fill: var(--arm);
+}
+.kt-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+#kt-notice {
+  position: fixed;
+  top: 72px;
+  right: 20px;
+  z-index: 6;
+  max-width: min(360px, calc(100vw - 40px));
+  margin: 0;
+  padding: 16px;
+  border: 1px solid var(--control);
+  border-radius: 10px;
+  background: var(--plane);
+}
+#kt-notice[hidden] {
+  display: none;
+}
+.now {
+  border: 1px solid #33434e;
+  border-radius: 14px;
+  color: #f1f7f7;
+}
+.now small,
+.now dt {
+  color: #a9b9c1;
+}
+.now b {
+  font-weight: 700;
+  font-stretch: 112%;
+}
+button,
+.o span,
+.t {
+  border-radius: 8px;
+}
+button.q,
+.o span,
+.t {
+  border-color: var(--control);
+}
+.tag {
+  border-color: var(--control);
+  border-radius: 6px;
+}
+pre {
+  border-radius: 10px;
+}
+.o input:focus-visible + span,
+button:focus-visible,
+.t:focus-visible,
+a:focus-visible {
+  outline-color: var(--ring);
+}
+
+@page {
+  margin: 18mm 16mm 20mm;
+}
+@media print {
+  :root,
+  :root[data-theme],
+  :root[data-kt-theme] {
+    color-scheme: light !important;
+    --bg: #ffffff;
+  }
+  body {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  nav,
+  button,
+  #kt-notice {
+    display: none !important;
+  }
+  .w {
+    max-width: none;
+    padding-inline: 0;
+  }
+  section {
+    padding-block: 20px;
+  }
+  pre {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  .now,
+  tr,
+  fieldset,
+  .lane {
+    break-inside: avoid;
+  }
+  h1,
+  h2,
+  h3 {
+    break-after: avoid;
+  }
+}

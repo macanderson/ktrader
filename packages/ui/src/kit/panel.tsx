@@ -25,16 +25,16 @@ export function Panel({
     >
       <header
         className={cn(
-          "mb-3 flex items-end justify-between gap-4",
+          "mb-4 flex items-end justify-between gap-4",
           action && "min-h-9"
         )}
       >
         <div className="min-w-0 self-start">
-          <h2 id={id} className="text-base font-semibold tracking-tight">
+          <h2 id={id} className="text-xl headline">
             {title}
           </h2>
           {description && (
-            <p className="text-ui text-muted-foreground">{description}</p>
+            <p className="mt-1 text-ui text-muted-foreground">{description}</p>
           )}
         </div>
         {action && <div className="shrink-0">{action}</div>}

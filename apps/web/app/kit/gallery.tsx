@@ -77,9 +77,7 @@ export function Gallery() {
   return (
     <div className="grid gap-14">
       <header className="grid gap-4">
-        <h1 className="text-2xl font-semibold tracking-tight">
-          Component gallery
-        </h1>
+        <h1 className="text-3xl headline md:text-4xl">Component gallery</h1>
         <nav aria-label="Whole pages with sample data">
           <ul className="flex flex-wrap gap-2">
             {SAMPLE_NAMES.map((name) => (

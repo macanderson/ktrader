@@ -171,7 +171,7 @@ function SeriesWeights({
   return (
     <section aria-labelledby={id} className="grid gap-3">
       <div>
-        <h3 id={id} className="font-semibold tracking-tight">
+        <h3 id={id} className="text-lg headline">
           {title}
         </h3>
         <p className="text-ui text-muted-foreground">
@@ -280,17 +280,17 @@ function Sparkline({
 function HowItDecides() {
   return (
     <Panel title="From a price to a call">
-      <ol className="grid gap-px overflow-hidden rounded-3xl border bg-border @2xl/panel:grid-cols-2">
+      <ol className="grid gap-px overflow-hidden rounded-xl border bg-border @2xl/panel:grid-cols-2">
         {STEPS.map(({ title, text }, i) => (
           <li key={title} className="flex gap-4 bg-card p-5 md:p-6">
             <span
               aria-hidden="true"
-              className="text-2xl leading-none display text-faint"
+              className="text-3xl leading-none display text-faint"
             >
               {i + 1}
             </span>
             <div>
-              <h3 className="font-semibold tracking-tight">{title}</h3>
+              <h3 className="text-lg headline">{title}</h3>
               <p className="mt-1.5 text-muted-foreground">{text}</p>
             </div>
           </li>
@@ -398,7 +398,7 @@ export function LabSkeleton() {
       aria-label="Loading"
       className="grid gap-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,30rem)]"
     >
-      <Skeleton className="h-96 rounded-3xl" />
+      <Skeleton className="h-96 rounded-xl" />
       <RowsSkeleton rows={6} />
     </div>
   )

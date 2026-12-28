@@ -1,0 +1,397 @@
+/*
+ * ktrader styles for artifacts and other single web pages.
+ * Use it with template.html. The rules are in README.md.
+ */
+:root {
+  color-scheme: dark light;
+  --page: light-dark(#f1f7f7, #05080b);
+  --card: light-dark(#ffffff, #080d11);
+  --inset: light-dark(#e4ecef, #0d141a);
+  --raised: light-dark(#d0dbe0, #131c23);
+  --text: light-dark(#05080b, #f1f7f7);
+  --soft: light-dark(#33434e, #a9b9c1);
+  --muted: light-dark(#4e606b, #8497a2);
+  --line: light-dark(#d5dadb, #1d2023);
+  --control: #5f727e;
+  --ring: light-dark(#1c74bd, #8ccbff);
+
+  /* Money only. --arm is for the logo and the cropped k. */
+  --up: light-dark(#007257, #3dffc9);
+  --down: light-dark(#c0233c, #ff6b7d);
+  --warn: light-dark(#8a5a00, #ffc857);
+  --arm: light-dark(#008f6e, #3dffc9);
+
+  --sans: "Mona Sans", system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+/* The reader's own pick wins over the viewer's theme. */
+:root[data-kt-theme="light"] {
+  color-scheme: light !important;
+}
+:root[data-kt-theme="dark"] {
+  color-scheme: dark !important;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  min-width: 0;
+}
+[hidden] {
+  display: none !important;
+}
+html {
+  scroll-padding-top: 84px;
+  -webkit-text-size-adjust: 100%;
+}
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--soft);
+  font: 420 16px/1.55 var(--sans);
+  font-variant-numeric: tabular-nums;
+  overflow-x: clip;
+  overflow-wrap: break-word;
+}
+.wrap {
+  max-width: 1180px;
+  margin: auto;
+  padding-inline: 20px;
+}
+h1,
+h2,
+h3 {
+  margin: 0;
+  color: var(--text);
+  font-weight: 700;
+  font-stretch: 112%;
+  text-wrap: balance;
+}
+h1 {
+  max-width: 18ch;
+  font-size: clamp(36px, 5.4vw, 64px);
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+h2 {
+  font-size: clamp(26px, 3vw, 36px);
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+h3 {
+  font-size: 18px;
+  line-height: 1.3;
+}
+p {
+  max-width: 68ch;
+  margin: 12px 0 0;
+}
+a {
+  color: var(--text);
+  text-underline-offset: 0.2em;
+}
+code,
+kbd,
+.ticker {
+  font-family: var(--mono);
+  font-size: 0.92em;
+}
+small,
+.muted {
+  color: var(--muted);
+  font-size: 14px;
+}
+:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* Top bar */
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--page);
+  border-bottom: 1px solid var(--line);
+}
+.bar .wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 20px;
+  padding-block: 10px;
+}
+.logo {
+  color: var(--text);
+}
+.logo svg {
+  display: block;
+  width: auto;
+  height: 24px;
+}
+.logo .arm {
+  fill: var(--arm);
+}
+.bar .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* Buttons. A mint button is only for a buy. */
+button {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--control);
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font: 600 15px/1 var(--sans);
+  cursor: pointer;
+}
+button:hover {
+  background: var(--raised);
+}
+button.main {
+  border-color: transparent;
+  background: var(--text);
+  color: var(--page);
+}
+button.main:hover {
+  background: var(--soft);
+}
+
+/* Opening section, with the cropped k on wide screens */
+.hero {
+  position: relative;
+  padding-block: 56px 44px;
+}
+.hero p {
+  font-size: 19px;
+}
+@media screen and (min-width: 1080px) {
+  .hero::before,
+  .hero::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 330px;
+    height: 266px;
+    pointer-events: none;
+  }
+  .hero::before {
+    background: var(--text);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 30 72 58'%3E%3Cpath d='M0 0L18 0L18 88L0 88Z'/%3E%3Cpath d='M41.4 71.4L52 58.1L72 88L51.4 88Z'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+  .hero::after {
+    background: var(--arm);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 30 72 58'%3E%3Cpath d='M26 54L50.4 23.5L72 23.5L39.17 64.54Z'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+  .hero > * {
+    max-width: 720px;
+  }
+}
+
+section {
+  padding-block: 44px;
+  border-top: 1px solid var(--line);
+}
+
+/* Cards and numbers */
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: 16px;
+  margin-top: 24px;
+}
+.card {
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+}
+.stat b {
+  display: block;
+  color: var(--text);
+  font: 700 clamp(32px, 4vw, 48px) / 1 var(--sans);
+  font-stretch: 112%;
+  letter-spacing: -0.03em;
+}
+.stat .up,
+.up {
+  color: var(--up);
+}
+.stat .down,
+.down {
+  color: var(--down);
+}
+.up::before {
+  content: "▲ ";
+  font-size: 0.7em;
+}
+.down::before {
+  content: "▼ ";
+  font-size: 0.7em;
+}
+.tag {
+  display: inline-block;
+  padding: 3px 8px;
+  border: 1px solid var(--control);
+  border-radius: 6px;
+  color: var(--soft);
+  font: 500 13px/1.3 var(--mono);
+}
+.tag.warn {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+/* Tables */
+.table {
+  margin-top: 24px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+th,
+td {
+  padding: 11px 16px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+thead th {
+  border-top: 0;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+}
+tbody th {
+  color: var(--text);
+  font-weight: 600;
+}
+.num {
+  text-align: right;
+}
+
+/* Text to copy */
+.copy {
+  margin-top: 20px;
+}
+.copy > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+pre {
+  max-height: 420px;
+  margin: 12px 0 0;
+  padding: 16px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--inset);
+  color: var(--soft);
+  font: 500 14px/1.55 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#notice {
+  position: fixed;
+  top: 76px;
+  right: 20px;
+  z-index: 6;
+  max-width: min(360px, calc(100vw - 40px));
+  margin: 0;
+  padding: 16px;
+  border: 1px solid var(--control);
+  border-radius: 10px;
+  background: var(--inset);
+  color: var(--text);
+}
+footer {
+  padding-block: 32px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 14px;
+}
+
+@media (max-width: 600px) {
+  .bar {
+    position: static;
+  }
+  html {
+    scroll-padding-top: 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@page {
+  margin: 18mm 16mm 20mm;
+}
+@media print {
+  :root,
+  :root[data-theme],
+  :root[data-kt-theme] {
+    color-scheme: light !important;
+    --page: #ffffff;
+  }
+  body {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .bar {
+    position: static;
+  }
+  button,
+  #notice {
+    display: none !important;
+  }
+  .wrap {
+    max-width: none;
+    padding: 0;
+  }
+  .hero,
+  section {
+    padding-block: 20px;
+  }
+  pre,
+  .table {
+    max-height: none;
+    overflow: visible;
+  }
+  .card,
+  tr,
+  svg,
+  img {
+    break-inside: avoid;
+  }
+  h1,
+  h2,
+  h3 {
+    break-after: avoid;
+  }
+}

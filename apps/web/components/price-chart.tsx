@@ -138,18 +138,18 @@ export function PriceChart({
         items={[
           {
             label: `ktrader ${orDash(shown?.model ?? null)}`,
-            mark: <span className="h-0.5 w-3.5 rounded-full bg-model-mark" />,
+            mark: <span className="h-0.5 w-3.5 bg-model-mark" />,
           },
           {
             label: `Kalshi ${orDash(shown?.market ?? null)}`,
-            mark: <span className="h-0.5 w-3.5 rounded-full bg-market" />,
+            mark: <span className="h-0.5 w-3.5 bg-market" />,
           },
           ...(landing
             ? [
                 {
                   label: "Likely range at the close",
                   mark: (
-                    <span className="h-2.5 w-3.5 rounded-[2px] border border-faint/80 bg-faint/15" />
+                    <span className="h-2.5 w-3.5 border border-faint/80 bg-faint/15" />
                   ),
                 },
               ]

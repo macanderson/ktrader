@@ -1,0 +1,237 @@
+/*
+ * ktrader theme for shadcn/ui with Tailwind CSS 4.
+ * Written by docs/brand/source/tokens.py. Change the script, not this file.
+ *
+ * Import it after "tailwindcss". The names match packages/ui/src/styles/globals.css,
+ * so the two color blocks can replace the ones there.
+ *
+ * Mint means money: up, up-mark and up-solid. The primary button is not mint.
+ */
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  color-scheme: light;
+
+  --background: oklch(0.9716 0.0064 197.05);
+  --foreground: oklch(0.1316 0.0096 242.74);
+  --soft: oklch(0.3735 0.028 238.52);
+  --muted-foreground: oklch(0.4782 0.0283 235.01);
+  --faint: oklch(0.6387 0.0274 233.25);
+
+  --card: oklch(1 0 89.88);
+  --card-foreground: var(--foreground);
+  --popover: oklch(1 0 89.88);
+  --popover-foreground: var(--foreground);
+  --muted: oklch(0.9379 0.0095 222.06);
+  --raised: oklch(0.8845 0.0138 226.58);
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --accent: var(--muted);
+  --accent-foreground: var(--foreground);
+  --primary: oklch(0.1316 0.0096 242.74);
+  --primary-foreground: oklch(0.9716 0.0064 197.05);
+
+  --border: oklch(0.1316 0.0096 242.74 / 0.12);
+  --border-strong: oklch(0.1316 0.0096 242.74 / 0.2);
+  --input: oklch(0.5409 0.0294 235.81);
+  --ring: oklch(0.5469 0.1384 249.17);
+
+  --up: oklch(0.4907 0.0981 169.11);
+  --up-mark: oklch(0.5778 0.1154 169.19);
+  --up-solid: oklch(0.8947 0.1669 168.93);
+  --up-ink: oklch(0.2577 0.0496 172.77);
+  --up-ink-soft: oklch(0.3739 0.0737 170.43);
+  --up-art: oklch(0.9119 0.1348 171.62);
+  --up-wash: oklch(0.8146 0.1621 168.42 / 0.18);
+  --down: oklch(0.5269 0.19 19.12);
+  --down-mark: oklch(0.5269 0.19 19.12);
+  --down-solid: oklch(0.5269 0.19 19.12);
+  --down-ink: oklch(1 0 89.88);
+  --down-ink-soft: oklch(0.9395 0.031 10.34);
+  --down-art: oklch(0.4746 0.1744 19.57);
+  --down-wash: oklch(0.6475 0.2072 18.19 / 0.1);
+  --wait-solid: var(--card);
+  --wait-ink: var(--foreground);
+  --wait-ink-soft: var(--muted-foreground);
+  --destructive: var(--down);
+
+  --model-mark: oklch(0.1316 0.0096 242.74);
+  --market: oklch(0.5409 0.0294 235.81);
+
+  --size-retail: oklch(0.8188 0.0979 244.29);
+  --size-mid: oklch(0.614 0.1256 246.43);
+  --size-whale: oklch(0.5469 0.1384 249.17);
+  --size-mega: oklch(0.3814 0.1008 251.29);
+
+  --warn: oklch(0.5078 0.108 73.3);
+  --warn-solid: oklch(0.8615 0.1423 82.66);
+  --warn-wash: oklch(0.8615 0.1423 82.66 / 0.24);
+
+  --chart-1: var(--model-mark);
+  --chart-2: var(--market);
+  --chart-3: var(--up-mark);
+  --chart-4: var(--down-mark);
+  --chart-5: var(--size-mid);
+
+  --sidebar: var(--background);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--muted);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+
+  --radius: 0.625rem;
+}
+
+.dark {
+  color-scheme: dark;
+
+  --background: oklch(0.1316 0.0096 242.74);
+  --foreground: oklch(0.9716 0.0064 197.05);
+  --soft: oklch(0.7759 0.0211 229.13);
+  --muted-foreground: oklch(0.6651 0.0271 233.21);
+  --faint: oklch(0.5409 0.0294 235.81);
+
+  --card: oklch(0.1556 0.0119 241.97);
+  --card-foreground: var(--foreground);
+  --popover: oklch(0.1871 0.0163 244.69);
+  --popover-foreground: var(--foreground);
+  --muted: oklch(0.1871 0.0163 244.69);
+  --raised: oklch(0.221 0.019 242.08);
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --accent: var(--muted);
+  --accent-foreground: var(--foreground);
+  --primary: oklch(0.9716 0.0064 197.05);
+  --primary-foreground: oklch(0.1316 0.0096 242.74);
+
+  --border: oklch(0.9716 0.0064 197.05 / 0.1);
+  --border-strong: oklch(0.9716 0.0064 197.05 / 0.18);
+  --input: oklch(0.5409 0.0294 235.81);
+  --ring: oklch(0.8188 0.0979 244.29);
+
+  --up: oklch(0.8947 0.1669 168.93);
+  --up-mark: oklch(0.8947 0.1669 168.93);
+  --up-solid: oklch(0.8947 0.1669 168.93);
+  --up-ink: oklch(0.2577 0.0496 172.77);
+  --up-ink-soft: oklch(0.3739 0.0737 170.43);
+  --up-art: oklch(0.9119 0.1348 171.62);
+  --up-wash: oklch(0.8947 0.1669 168.93 / 0.12);
+  --down: oklch(0.7153 0.1804 15.52);
+  --down-mark: oklch(0.7153 0.1804 15.52);
+  --down-solid: oklch(0.7153 0.1804 15.52);
+  --down-ink: oklch(0.2144 0.0715 15.35);
+  --down-ink-soft: oklch(0.2729 0.0914 15.14);
+  --down-art: oklch(0.797 0.1187 12.27);
+  --down-wash: oklch(0.7153 0.1804 15.52 / 0.14);
+  --wait-solid: var(--card);
+  --wait-ink: var(--foreground);
+  --wait-ink-soft: var(--muted-foreground);
+  --destructive: var(--down);
+
+  --model-mark: oklch(0.9716 0.0064 197.05);
+  --market: oklch(0.6651 0.0271 233.21);
+
+  --size-retail: oklch(0.5469 0.1384 249.17);
+  --size-mid: oklch(0.726 0.1347 245.06);
+  --size-whale: oklch(0.8188 0.0979 244.29);
+  --size-mega: oklch(0.9158 0.0454 240.16);
+
+  --warn: oklch(0.8615 0.1423 82.66);
+  --warn-solid: oklch(0.8615 0.1423 82.66);
+  --warn-wash: oklch(0.8615 0.1423 82.66 / 0.12);
+
+  --chart-1: var(--model-mark);
+  --chart-2: var(--market);
+  --chart-3: var(--up-mark);
+  --chart-4: var(--down-mark);
+  --chart-5: var(--size-mid);
+
+  --sidebar: var(--background);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--muted);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+}
+
+@theme inline {
+  --font-sans:
+    var(--font-mona-sans), "Mona Sans", ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", sans-serif;
+  --font-mono:
+    var(--font-jetbrains-mono), "JetBrains Mono", ui-monospace, "SF Mono",
+    Menlo, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-raised: var(--raised);
+  --color-soft: var(--soft);
+  --color-faint: var(--faint);
+  --color-up: var(--up);
+  --color-up-mark: var(--up-mark);
+  --color-up-solid: var(--up-solid);
+  --color-up-ink: var(--up-ink);
+  --color-up-ink-soft: var(--up-ink-soft);
+  --color-down: var(--down);
+  --color-down-mark: var(--down-mark);
+  --color-down-solid: var(--down-solid);
+  --color-down-ink: var(--down-ink);
+  --color-down-ink-soft: var(--down-ink-soft);
+  --color-up-art: var(--up-art);
+  --color-down-art: var(--down-art);
+  --color-model-mark: var(--model-mark);
+  --color-market: var(--market);
+  --color-size-retail: var(--size-retail);
+  --color-size-mid: var(--size-mid);
+  --color-size-whale: var(--size-whale);
+  --color-size-mega: var(--size-mega);
+  --color-warn: var(--warn);
+  --color-warn-solid: var(--warn-solid);
+  --color-border-strong: var(--border-strong);
+  --color-up-wash: var(--up-wash);
+  --color-down-wash: var(--down-wash);
+  --color-warn-wash: var(--warn-wash);
+  --color-wait-solid: var(--wait-solid);
+  --color-wait-ink: var(--wait-ink);
+  --color-wait-ink-soft: var(--wait-ink-soft);
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 2);
+}

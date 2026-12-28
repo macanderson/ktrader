@@ -1,5 +1,6 @@
 import { cva } from "class-variance-authority"
 
+import { CroppedMark } from "@ktrader/ui/kit/brand"
 import { Countdown, WindowBar } from "@ktrader/ui/kit/countdown"
 import { HeavyArrow } from "@ktrader/ui/kit/direction"
 import { cn } from "@ktrader/ui/lib/utils"
@@ -7,22 +8,22 @@ import { cn } from "@ktrader/ui/lib/utils"
 /** `up` and `down` light the card. Everything else stays dark. */
 export type Tone = "up" | "down" | "wait"
 
-/** The card sets three colours once; everything inside it uses those three. */
+/** The card sets four colours once; everything inside it uses those four. */
 const lamp = cva(
-  "@container/lamp relative grid gap-[clamp(1.25rem,5cqi,1.75rem)] overflow-hidden rounded-3xl p-5 @md/call:p-7",
+  "@container/lamp relative isolate grid gap-[clamp(1.25rem,5cqi,1.75rem)] overflow-hidden rounded-xl p-5 @md/call:p-7",
   {
     variants: {
       tone: {
-        up: "bg-(--lamp-fill) text-(--lamp-ink) [--lamp-fill:var(--up-solid)] [--lamp-ink:var(--up-ink)] [--lamp-soft:var(--up-ink-soft)]",
-        down: "bg-(--lamp-fill) text-(--lamp-ink) [--lamp-fill:var(--down-solid)] [--lamp-ink:var(--down-ink)] [--lamp-soft:var(--down-ink-soft)]",
-        wait: "border bg-(--lamp-fill) text-(--lamp-ink) [--lamp-fill:var(--wait-solid)] [--lamp-ink:var(--wait-ink)] [--lamp-soft:var(--wait-ink-soft)]",
+        up: "bg-(--lamp-fill) text-(--lamp-ink) [--lamp-art:var(--up-art)] [--lamp-fill:var(--up-solid)] [--lamp-ink:var(--up-ink)] [--lamp-soft:var(--up-ink-soft)]",
+        down: "bg-(--lamp-fill) text-(--lamp-ink) [--lamp-art:var(--down-art)] [--lamp-fill:var(--down-solid)] [--lamp-ink:var(--down-ink)] [--lamp-soft:var(--down-ink-soft)]",
+        wait: "border bg-(--lamp-fill) text-(--lamp-ink) [--lamp-art:var(--muted)] [--lamp-fill:var(--wait-solid)] [--lamp-ink:var(--wait-ink)] [--lamp-soft:var(--wait-ink-soft)]",
       },
     },
   }
 )
 
 const word = cva(
-  "flex items-baseline gap-[0.1em] leading-none font-extrabold",
+  "flex items-baseline gap-[0.1em] leading-none font-extrabold font-stretch-normal",
   {
     variants: {
       size: {
@@ -68,9 +69,10 @@ export function LampCard({
   const size = tone === "wait" ? "quiet" : answer.length <= 3 ? "short" : "long"
   return (
     <div className={lamp({ tone })}>
+      <CroppedMark className="-top-[34%] -right-[22%] h-[168%] text-(--lamp-art)" />
       <header className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="eyebrow text-xs">{kind}</p>
+          <p className="eyebrow text-sm">{kind}</p>
           <p className="mt-1 text-sm text-(--lamp-soft) @md/call:text-base">
             {name}
           </p>

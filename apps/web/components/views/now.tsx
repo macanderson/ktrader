@@ -288,7 +288,7 @@ function NoWindow({
           answer="NO CALL"
           reason={
             <div className="max-w-[46ch] text-sm">
-              <p className="text-lg font-semibold tracking-tight">{title}</p>
+              <p className="text-lg headline">{title}</p>
               <p className="mt-1 text-muted-foreground">{detail}</p>
             </div>
           }
@@ -362,8 +362,8 @@ function NowSkeleton() {
       <Columns
         main={
           <>
-            <Skeleton className="h-[30rem] rounded-3xl" />
-            <Skeleton className="h-80 rounded-2xl" />
+            <Skeleton className="h-[30rem] rounded-xl" />
+            <Skeleton className="h-80 rounded-xl" />
           </>
         }
         signals={<RowsSkeleton rows={6} />}

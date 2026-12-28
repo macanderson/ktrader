@@ -18,8 +18,8 @@ const percent = (share: number) =>
   `${Math.min(1, Math.max(0, share)) * 100}%` as const
 
 /**
- * Two opinions on one line from 0 to 100: Kalshi's bid to ask as a grey block,
- * ktrader's odds as a violet tick, and the gap between them tinted by the side it
+ * Two opinions on one line from 0 to 100: Kalshi's bid to ask as a steel block,
+ * ktrader's odds as the brightest tick, and the gap between them tinted by the side it
  * favours. The numbers are always printed beside it.
  */
 export function OddsMark({
@@ -57,13 +57,13 @@ export function OddsMark({
       )}
       {quoted && (
         <span
-          className="absolute inset-y-(--band-inset) min-w-0.5 rounded-[1px] bg-market"
+          className="absolute inset-y-(--band-inset) min-w-0.5 bg-market"
           style={{ left: percent(from), width: percent(to - from) }}
         />
       )}
       {odds !== null && (
         <span
-          className="absolute inset-y-0 w-(--tick) -translate-x-1/2 rounded-full bg-model-mark"
+          className="absolute inset-y-0 w-(--tick) -translate-x-1/2 bg-model-mark"
           style={{ left: percent(odds) }}
         />
       )}

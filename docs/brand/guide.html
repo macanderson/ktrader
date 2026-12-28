@@ -1,0 +1,2788 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>ktrader brand guide</title>
+    <meta
+      name="claude:search"
+      content="Brand guide for ktrader, which makes signals and bots for Kalshi. It covers the logo, near-black and mint colors, type, icons, spinner, wallpapers, social images, brand voice and Office templates. A style guide or brand book with light and dark views."
+    />
+    <!-- Written by source/guide.py. Change the script, not this file. -->
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" href="pwa/favicon.svg" type="image/svg+xml" />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&family=Mona+Sans:wdth,wght@75..125,200..900&display=swap"
+    />
+    <style>
+      :root {
+        color-scheme: dark;
+        --background: #05080b;
+        --card: #080d11;
+        --popover: #0d141a;
+        --muted: #0d141a;
+        --raised: #131c23;
+        --foreground: #f1f7f7;
+        --soft: #a9b9c1;
+        --muted-foreground: #8497a2;
+        --faint: #5f727e;
+        --input: #5f727e;
+        --ring: #8ccbff;
+        --up: #3dffc9;
+        --up-mark: #3dffc9;
+        --up-solid: #3dffc9;
+        --up-ink: #002b21;
+        --up-ink-soft: #004d3b;
+        --down: #ff6b7d;
+        --down-mark: #ff6b7d;
+        --down-solid: #ff6b7d;
+        --down-ink: #33060e;
+        --down-ink-soft: #4a0c18;
+        --up-art: #74ffd7;
+        --down-art: #ff9ca8;
+        --model-mark: #f1f7f7;
+        --market: #8497a2;
+        --size-retail: #1c74bd;
+        --size-mid: #54aef5;
+        --size-whale: #8ccbff;
+        --size-mega: #c9e8ff;
+        --warn: #ffc857;
+        --warn-solid: #ffc857;
+        --border: rgb(241 247 247 / 0.1);
+        --border-strong: rgb(241 247 247 / 0.18);
+        --up-wash: rgb(61 255 201 / 0.12);
+        --down-wash: rgb(255 107 125 / 0.14);
+        --warn-wash: rgb(255 200 87 / 0.12);
+      }
+      @media (prefers-color-scheme: light) {
+        :root:not([data-theme], [data-kt-theme]) {
+          color-scheme: light;
+          --background: #f1f7f7;
+          --card: #ffffff;
+          --popover: #ffffff;
+          --muted: #e4ecef;
+          --raised: #d0dbe0;
+          --foreground: #05080b;
+          --soft: #33434e;
+          --muted-foreground: #4e606b;
+          --faint: #7c8f9a;
+          --input: #5f727e;
+          --ring: #1c74bd;
+          --up: #007257;
+          --up-mark: #008f6e;
+          --up-solid: #3dffc9;
+          --up-ink: #002b21;
+          --up-ink-soft: #004d3b;
+          --down: #c0233c;
+          --down-mark: #c0233c;
+          --down-solid: #c0233c;
+          --down-ink: #ffffff;
+          --down-ink-soft: #ffe3e6;
+          --up-art: #74ffd7;
+          --down-art: #a81a31;
+          --model-mark: #05080b;
+          --market: #5f727e;
+          --size-retail: #8ccbff;
+          --size-mid: #3a8acb;
+          --size-whale: #1c74bd;
+          --size-mega: #0e4476;
+          --warn: #8a5a00;
+          --warn-solid: #ffc857;
+          --border: rgb(5 8 11 / 0.12);
+          --border-strong: rgb(5 8 11 / 0.2);
+          --up-wash: rgb(19 227 175 / 0.18);
+          --down-wash: rgb(242 70 92 / 0.1);
+          --warn-wash: rgb(255 200 87 / 0.24);
+        }
+      }
+      :root[data-theme="light"]:not([data-kt-theme]) {
+        color-scheme: light;
+        --background: #f1f7f7;
+        --card: #ffffff;
+        --popover: #ffffff;
+        --muted: #e4ecef;
+        --raised: #d0dbe0;
+        --foreground: #05080b;
+        --soft: #33434e;
+        --muted-foreground: #4e606b;
+        --faint: #7c8f9a;
+        --input: #5f727e;
+        --ring: #1c74bd;
+        --up: #007257;
+        --up-mark: #008f6e;
+        --up-solid: #3dffc9;
+        --up-ink: #002b21;
+        --up-ink-soft: #004d3b;
+        --down: #c0233c;
+        --down-mark: #c0233c;
+        --down-solid: #c0233c;
+        --down-ink: #ffffff;
+        --down-ink-soft: #ffe3e6;
+        --up-art: #74ffd7;
+        --down-art: #a81a31;
+        --model-mark: #05080b;
+        --market: #5f727e;
+        --size-retail: #8ccbff;
+        --size-mid: #3a8acb;
+        --size-whale: #1c74bd;
+        --size-mega: #0e4476;
+        --warn: #8a5a00;
+        --warn-solid: #ffc857;
+        --border: rgb(5 8 11 / 0.12);
+        --border-strong: rgb(5 8 11 / 0.2);
+        --up-wash: rgb(19 227 175 / 0.18);
+        --down-wash: rgb(242 70 92 / 0.1);
+        --warn-wash: rgb(255 200 87 / 0.24);
+      }
+      :root[data-kt-theme="light"] {
+        color-scheme: light !important;
+        --background: #f1f7f7;
+        --card: #ffffff;
+        --popover: #ffffff;
+        --muted: #e4ecef;
+        --raised: #d0dbe0;
+        --foreground: #05080b;
+        --soft: #33434e;
+        --muted-foreground: #4e606b;
+        --faint: #7c8f9a;
+        --input: #5f727e;
+        --ring: #1c74bd;
+        --up: #007257;
+        --up-mark: #008f6e;
+        --up-solid: #3dffc9;
+        --up-ink: #002b21;
+        --up-ink-soft: #004d3b;
+        --down: #c0233c;
+        --down-mark: #c0233c;
+        --down-solid: #c0233c;
+        --down-ink: #ffffff;
+        --down-ink-soft: #ffe3e6;
+        --up-art: #74ffd7;
+        --down-art: #a81a31;
+        --model-mark: #05080b;
+        --market: #5f727e;
+        --size-retail: #8ccbff;
+        --size-mid: #3a8acb;
+        --size-whale: #1c74bd;
+        --size-mega: #0e4476;
+        --warn: #8a5a00;
+        --warn-solid: #ffc857;
+        --border: rgb(5 8 11 / 0.12);
+        --border-strong: rgb(5 8 11 / 0.2);
+        --up-wash: rgb(19 227 175 / 0.18);
+        --down-wash: rgb(242 70 92 / 0.1);
+        --warn-wash: rgb(255 200 87 / 0.24);
+      }
+      :root[data-kt-theme="dark"] {
+        color-scheme: dark !important;
+      }
+      @media print {
+        :root:root:root {
+          color-scheme: light !important;
+          --background: #f1f7f7;
+          --card: #ffffff;
+          --popover: #ffffff;
+          --muted: #e4ecef;
+          --raised: #d0dbe0;
+          --foreground: #05080b;
+          --soft: #33434e;
+          --muted-foreground: #4e606b;
+          --faint: #7c8f9a;
+          --input: #5f727e;
+          --ring: #1c74bd;
+          --up: #007257;
+          --up-mark: #008f6e;
+          --up-solid: #3dffc9;
+          --up-ink: #002b21;
+          --up-ink-soft: #004d3b;
+          --down: #c0233c;
+          --down-mark: #c0233c;
+          --down-solid: #c0233c;
+          --down-ink: #ffffff;
+          --down-ink-soft: #ffe3e6;
+          --up-art: #74ffd7;
+          --down-art: #a81a31;
+          --model-mark: #05080b;
+          --market: #5f727e;
+          --size-retail: #8ccbff;
+          --size-mid: #3a8acb;
+          --size-whale: #1c74bd;
+          --size-mega: #0e4476;
+          --warn: #8a5a00;
+          --warn-solid: #ffc857;
+          --border: rgb(5 8 11 / 0.12);
+          --border-strong: rgb(5 8 11 / 0.2);
+          --up-wash: rgb(19 227 175 / 0.18);
+          --down-wash: rgb(242 70 92 / 0.1);
+          --warn-wash: rgb(255 200 87 / 0.24);
+          --background: #fff;
+        }
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      html {
+        scroll-padding-top: 84px;
+        -webkit-text-size-adjust: 100%;
+      }
+      body {
+        margin: 0;
+        background: var(--background);
+        color: var(--foreground);
+        font:
+          420 17px/1.55 "Mona Sans",
+          system-ui,
+          Arial,
+          sans-serif;
+        overflow-x: clip;
+      }
+
+      /* Bar */
+      .top {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        background: var(--background);
+        border-bottom: 1px solid var(--border);
+      }
+      .top > div {
+        max-width: 1240px;
+        margin: auto;
+        padding: 10px 24px;
+        display: flex;
+        gap: 20px;
+        align-items: center;
+      }
+      .top .name {
+        height: 24px;
+        width: auto;
+        flex: none;
+        display: block;
+      }
+      .top nav {
+        display: flex;
+        gap: 2px;
+        overflow-x: auto;
+        flex: 1;
+        scrollbar-width: none;
+      }
+      .top nav a {
+        flex: none;
+        padding: 10px;
+        color: var(--soft);
+        text-decoration: none;
+        font-size: 15px;
+      }
+      .top nav a:hover {
+        color: var(--foreground);
+      }
+      button {
+        font:
+          600 16px/1 "Mona Sans",
+          system-ui,
+          sans-serif;
+        min-height: 44px;
+        padding: 0 18px;
+        border-radius: 8px;
+        border: 1px solid var(--border-strong);
+        background: none;
+        color: var(--foreground);
+        cursor: pointer;
+      }
+      .top button {
+        flex: none;
+        font-size: 15px;
+        padding: 0 12px;
+      }
+      :focus-visible {
+        outline: 3px solid var(--ring);
+        outline-offset: 2px;
+      }
+      #notice {
+        position: fixed;
+        top: 76px;
+        right: 24px;
+        margin: 0;
+        max-width: 360px;
+        background: var(--popover);
+        border: 1px solid var(--border-strong);
+        border-radius: 10px;
+        padding: 14px 16px;
+        font-size: 15px;
+        z-index: 6;
+      }
+
+      /* Opening */
+      .hero {
+        position: relative;
+        background: #05080b;
+        color: #f1f7f7;
+        overflow: hidden;
+        min-height: min(82vh, 820px);
+        display: flex;
+        align-items: flex-end;
+      }
+      .hero > svg {
+        position: absolute;
+        height: 178%;
+        top: -46%;
+        right: -15%;
+        width: auto;
+      }
+      .hero > div {
+        position: relative;
+        width: 100%;
+        max-width: 1240px;
+        margin: auto auto 0;
+        padding: 120px 24px 72px;
+      }
+      h1 {
+        font-size: clamp(60px, 11vw, 150px);
+        font-weight: 700;
+        font-stretch: 115%;
+        letter-spacing: -0.045em;
+        line-height: 0.92;
+        margin: 0 0 28px;
+      }
+      .hero p {
+        font-size: clamp(20px, 2.4vw, 28px);
+        margin: 0;
+        color: #d0dbe0;
+      }
+
+      /* Sections */
+      section {
+        max-width: 1240px;
+        margin: auto;
+        padding: 104px 24px 0;
+      }
+      section > header {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 24px;
+        align-items: end;
+        margin-bottom: 40px;
+      }
+      h2 {
+        font-size: clamp(38px, 5.4vw, 64px);
+        font-weight: 700;
+        font-stretch: 112%;
+        letter-spacing: -0.035em;
+        line-height: 1;
+        margin: 0;
+        text-wrap: balance;
+      }
+      header p {
+        margin: 0;
+        color: var(--soft);
+        font-size: 19px;
+        max-width: 34em;
+      }
+      h3 {
+        font-size: 24px;
+        font-weight: 650;
+        letter-spacing: -0.015em;
+        margin: 56px 0 18px;
+        line-height: 1.2;
+      }
+      figure {
+        margin: 0;
+      }
+      figcaption,
+      .note,
+      small {
+        display: block;
+        color: var(--muted-foreground);
+        font-size: 15px;
+        line-height: 1.45;
+      }
+      figcaption {
+        margin-top: 10px;
+      }
+      .note {
+        margin: 16px 0 0;
+      }
+      img {
+        display: block;
+        max-width: 100%;
+        height: auto;
+      }
+      code {
+        font:
+          500 0.88em "JetBrains Mono",
+          ui-monospace,
+          monospace;
+        overflow-wrap: anywhere;
+      }
+      .g2,
+      .g3,
+      .g5,
+      .g6 {
+        display: grid;
+        gap: 24px;
+        grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+      }
+      .g2 {
+        --cols: 2;
+      }
+      .g3 {
+        --cols: 3;
+      }
+      .g5 {
+        --cols: 5;
+        margin-top: 32px;
+        align-items: start;
+      }
+      .g6 {
+        --cols: 6;
+        gap: 16px;
+      }
+      .g2 + .g2 {
+        margin-top: 24px;
+      }
+
+      /* Logo */
+      .panel {
+        display: grid;
+        place-items: center;
+        aspect-ratio: 2 / 1;
+        border-radius: 14px;
+        border: 1px solid var(--border);
+        padding: 28px;
+      }
+      .panel .name {
+        width: 64%;
+      }
+      .panel svg {
+        max-width: 100%;
+      }
+      .panel.small {
+        aspect-ratio: 1;
+        padding: 16px;
+      }
+      .panel.small svg {
+        height: 64px;
+      }
+      .panel.sizes {
+        display: flex;
+        justify-content: center;
+        align-items: end;
+        gap: 36px;
+        color: #a9b9c1;
+        font-size: 14px;
+      }
+      .sizes span {
+        display: grid;
+        justify-items: center;
+        gap: 12px;
+      }
+
+      /* The idea */
+      .idea {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+        gap: 64px;
+        align-items: center;
+      }
+      .bigk svg {
+        height: 300px;
+        width: auto;
+        display: block;
+      }
+      .bars {
+        display: grid;
+        gap: 14px;
+      }
+      .bars p {
+        color: var(--muted-foreground);
+        font-size: 15px;
+        margin: 12px 0 0;
+        max-width: 40em;
+      }
+      .bar {
+        display: grid;
+        grid-template-columns: 92px minmax(0, 1fr) 76px;
+        gap: 16px;
+        align-items: center;
+      }
+      .bar div {
+        position: relative;
+        height: 44px;
+      }
+      .bar i {
+        position: absolute;
+        inset-block: 0;
+      }
+      .bar b {
+        font-size: 28px;
+        font-variant-numeric: tabular-nums;
+        font-weight: 650;
+      }
+      .bar span {
+        color: var(--soft);
+      }
+
+      /* Color */
+      .fields {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        grid-auto-rows: minmax(150px, auto);
+        border-radius: 14px;
+        overflow: hidden;
+        border: 1px solid var(--border);
+      }
+      .fields div {
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        font-size: 15px;
+        line-height: 1.4;
+      }
+      .fields b {
+        font-size: 24px;
+        line-height: 1.15;
+      }
+      .fields span {
+        margin-top: auto;
+        padding-top: 20px;
+      }
+      .f-black {
+        grid-column: span 3;
+        min-height: 300px;
+      }
+      .f-mint {
+        grid-column: span 2;
+      }
+      .notes {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 32px;
+        margin-top: 28px;
+      }
+      .notes p {
+        margin: 0;
+        color: var(--soft);
+      }
+      .notes b {
+        color: var(--foreground);
+        display: block;
+      }
+      .scale {
+        display: flex;
+        margin-top: 10px;
+        border-radius: 8px;
+        overflow: hidden;
+        border: 1px solid var(--border);
+      }
+      .scale span {
+        flex: 1;
+        padding: 36px 0 8px;
+        text-align: center;
+        font-size: 13px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 16px;
+      }
+      th {
+        text-align: start;
+        font-weight: 600;
+        color: var(--muted-foreground);
+        font-size: 15px;
+      }
+      td,
+      th {
+        padding: 12px 16px 12px 0;
+        border-bottom: 1px solid var(--border);
+        vertical-align: top;
+        font-variant-numeric: tabular-nums;
+      }
+      .chip {
+        display: inline-block;
+        width: 18px;
+        height: 18px;
+        border-radius: 4px;
+        border: 1px solid var(--border-strong);
+        vertical-align: -4px;
+        margin-right: 8px;
+      }
+
+      /* Type */
+      .spec {
+        padding: 28px 0;
+        border-bottom: 1px solid var(--border);
+      }
+      .spec p {
+        margin: 0 0 14px;
+        line-height: 1.12;
+        letter-spacing: -0.025em;
+        max-width: 22em;
+      }
+      .spec .body {
+        line-height: 1.55;
+        letter-spacing: 0;
+        max-width: 36em;
+      }
+      .spec .nums {
+        font-size: clamp(34px, 6vw, 64px);
+        font-weight: 650;
+        font-variant-numeric: tabular-nums;
+      }
+      .spec .mono {
+        font:
+          500 34px/1.2 "JetBrains Mono",
+          monospace;
+        letter-spacing: 0;
+      }
+
+      /* Icons */
+      .icons {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: grid;
+        grid-template-columns: repeat(8, minmax(0, 1fr));
+        gap: 36px 12px;
+      }
+      .icons li {
+        display: grid;
+        justify-items: center;
+        gap: 12px;
+        font-size: 15px;
+        color: var(--soft);
+      }
+      .icons svg {
+        width: 44px;
+        height: 44px;
+        color: var(--foreground);
+      }
+      .icons .down svg {
+        color: var(--down-mark);
+      }
+      .apps {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 20px;
+      }
+      .app {
+        width: 112px;
+        border-radius: 24px;
+        border: 1px solid var(--border-strong);
+      }
+
+      /* Calls */
+      .call {
+        border-radius: 14px;
+        padding: 24px;
+        display: flex;
+        flex-direction: column;
+        min-height: 230px;
+      }
+      .call div {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        font-size: 18px;
+      }
+      .call svg {
+        width: 26px;
+        height: 26px;
+      }
+      .call p {
+        font-size: 36px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        line-height: 1.05;
+        margin: auto 0 12px;
+      }
+      .call small {
+        color: inherit;
+      }
+      .call.up,
+      .b2 {
+        background: var(--up-solid);
+        color: var(--up-ink);
+      }
+      .call.wait {
+        background: var(--raised);
+      }
+      .call.down {
+        background: var(--down-solid);
+        color: var(--down-ink);
+      }
+      .buttons {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-top: 28px;
+      }
+      .b1 {
+        background: var(--foreground);
+        color: var(--background);
+      }
+
+      /* Pictures */
+      .walls {
+        display: grid;
+        grid-template-columns: minmax(0, 323fr) minmax(0, 846fr);
+        gap: 24px;
+      }
+      .desk {
+        display: grid;
+        gap: 16px;
+      }
+      .phones {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 24px;
+      }
+      .desk img,
+      #social img,
+      #templates img {
+        border-radius: 10px;
+        border: 1px solid var(--border);
+      }
+      .phones img {
+        border-radius: 22px;
+        border: 1px solid var(--border);
+      }
+      #social .round img {
+        border-radius: 50%;
+      }
+      .pages {
+        margin-top: 24px;
+      }
+
+      /* Voice */
+      .slogan {
+        background: #3dffc9;
+        color: #05080b;
+        border-radius: 14px;
+        padding: 64px 40px 36px;
+      }
+      .slogan p {
+        font-size: clamp(46px, 9.4vw, 122px);
+        font-weight: 700;
+        font-stretch: 115%;
+        letter-spacing: -0.045em;
+        line-height: 0.95;
+        margin: 0 0 24px;
+      }
+      .slogan span {
+        font-size: 22px;
+        font-weight: 500;
+      }
+      .traits {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 24px;
+        margin: 56px 0 0;
+      }
+      .traits dt {
+        font-size: 26px;
+        font-weight: 650;
+        letter-spacing: -0.02em;
+      }
+      .traits dd {
+        margin: 6px 0 0;
+        color: var(--soft);
+      }
+      blockquote {
+        margin: 0;
+        background: var(--muted);
+        border-radius: 14px;
+        padding: 24px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 28px;
+      }
+      blockquote p {
+        margin: 0;
+        font-size: 22px;
+        line-height: 1.3;
+        font-weight: 560;
+        letter-spacing: -0.01em;
+      }
+      cite {
+        font-style: normal;
+        color: var(--muted-foreground);
+        font-size: 15px;
+      }
+      .text {
+        gap: 56px;
+      }
+      .text ul {
+        margin: 0;
+        padding-left: 20px;
+        display: grid;
+        gap: 11px;
+      }
+      .legal {
+        font-size: 19px;
+        max-width: 46em;
+        margin: 0;
+      }
+      footer {
+        max-width: 1240px;
+        margin: 104px auto 0;
+        padding: 28px 24px 48px;
+        border-top: 1px solid var(--border);
+        color: var(--muted-foreground);
+        font-size: 15px;
+      }
+      #contents {
+        display: none;
+      }
+
+      @media screen and (max-width: 900px) {
+        .g3 {
+          --cols: 1;
+        }
+        .g5,
+        .g6,
+        .pages {
+          --cols: 3;
+        }
+        .notes,
+        .walls,
+        .idea {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .idea {
+          gap: 36px;
+        }
+        .bigk svg {
+          height: 200px;
+        }
+        .traits,
+        .fields {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .icons {
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+        }
+        .f-black,
+        .f-mint,
+        .fields div:last-child {
+          grid-column: span 2;
+          min-height: 180px;
+        }
+        .call {
+          min-height: 190px;
+        }
+        .top nav {
+          display: none;
+        }
+        .top .name {
+          margin-right: auto;
+        }
+      }
+
+      @media screen and (max-width: 640px) {
+        section {
+          padding: 76px 18px 0;
+        }
+        section > header {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .g2 {
+          --cols: 1;
+        }
+        .g5,
+        .g6 {
+          --cols: 2;
+        }
+        .hero > div {
+          padding: 120px 18px 48px;
+        }
+        .hero > svg {
+          right: -52%;
+          top: -62%;
+        }
+        .top > div {
+          padding: 8px 18px;
+          gap: 10px;
+        }
+        .panel.sizes {
+          gap: 18px;
+        }
+        .scale span {
+          font-size: 0;
+          padding: 26px 0;
+        }
+        .bar {
+          grid-template-columns: 76px minmax(0, 1fr) 62px;
+          gap: 10px;
+        }
+        .bar b {
+          font-size: 22px;
+        }
+        .slogan {
+          padding: 48px 22px 26px;
+        }
+        thead {
+          display: none;
+        }
+        tr {
+          display: grid;
+          padding-block: 10px;
+          border-bottom: 1px solid var(--border);
+        }
+        td {
+          border: 0;
+          padding: 3px 0 3px 9em;
+        }
+        td::before {
+          content: attr(data-l);
+          float: left;
+          width: 8.5em;
+          margin-left: -9em;
+          color: var(--muted-foreground);
+        }
+      }
+
+      @media (prefers-reduced-motion: no-preference) {
+        .hero .edge {
+          animation: slide 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+        }
+      }
+      @keyframes slide {
+        from {
+          transform: translate(-9px, 11px);
+          opacity: 0;
+        }
+      }
+
+      @page {
+        size: letter;
+        margin: 18mm 16mm 20mm;
+        @bottom-left {
+          content: "ktrader brand guide";
+          font: 9pt Arial;
+          color: #4e606b;
+        }
+        @bottom-right {
+          content: "Page " counter(page) " of " counter(pages);
+          font: 9pt Arial;
+          color: #4e606b;
+        }
+      }
+      @media print {
+        * {
+          print-color-adjust: exact;
+          -webkit-print-color-adjust: exact;
+          animation: none !important;
+        }
+        body {
+          font-size: 11pt;
+        }
+        .top,
+        #notice,
+        footer {
+          display: none;
+        }
+        .hero {
+          min-height: 0;
+          height: 225mm;
+          break-after: page;
+        }
+        .hero > svg {
+          height: 120%;
+          top: -20%;
+          right: -30%;
+        }
+        .hero > div {
+          padding: 0 12mm 14mm;
+        }
+        h1 {
+          font-size: 78pt;
+        }
+        #contents {
+          display: block;
+        }
+        #contents a {
+          display: block;
+          color: inherit;
+          text-decoration: none;
+          padding: 9pt 0;
+          border-bottom: 1px solid var(--border);
+          font-size: 14pt;
+        }
+        section {
+          padding: 0;
+          max-width: none;
+          break-before: page;
+        }
+        section > header {
+          margin-bottom: 20pt;
+        }
+        h2 {
+          font-size: 32pt;
+        }
+        h3 {
+          margin: 20pt 0 8pt;
+          font-size: 15pt;
+          break-after: avoid;
+        }
+        header p {
+          font-size: 12pt;
+        }
+        figure,
+        tr,
+        blockquote,
+        .call,
+        .scale,
+        .spec,
+        .fields,
+        .slogan,
+        .notes {
+          break-inside: avoid;
+        }
+        .g2,
+        .g3,
+        .g5,
+        .g6,
+        .notes,
+        .traits {
+          gap: 12pt;
+        }
+        .g2 + .g2 {
+          margin-top: 12pt;
+        }
+        .traits {
+          margin-top: 22pt;
+        }
+        .icons {
+          gap: 16pt 6pt;
+        }
+        .panel {
+          padding: 14px;
+        }
+        .panel.small {
+          padding: 8px;
+        }
+        .panel.small svg {
+          height: 40px;
+        }
+        .panel.sizes {
+          gap: 18px;
+        }
+        figcaption,
+        .note,
+        small,
+        .icons li,
+        .traits dd,
+        table,
+        .fields div {
+          font-size: 9pt;
+        }
+        .traits dt,
+        .fields b {
+          font-size: 14pt;
+        }
+        .fields {
+          grid-auto-rows: minmax(110px, auto);
+        }
+        .fields div {
+          padding: 12px;
+        }
+        .f-black {
+          min-height: 170px;
+        }
+        .bigk svg {
+          height: 170px;
+        }
+        .idea,
+        .text {
+          gap: 24pt;
+        }
+        .call {
+          min-height: 140px;
+          padding: 14px;
+        }
+        .call p {
+          font-size: 19pt;
+        }
+        blockquote {
+          padding: 14px;
+          gap: 12pt;
+        }
+        blockquote p {
+          font-size: 12pt;
+        }
+        .app {
+          width: 76px;
+          border-radius: 16px;
+        }
+        .spec {
+          padding: 14pt 0;
+        }
+        .slogan {
+          padding: 30px 22px 20px;
+        }
+        .slogan p {
+          font-size: 52pt;
+        }
+        .panel:not(.small) {
+          aspect-ratio: 5 / 2;
+        }
+        .pages {
+          margin-top: 12pt;
+        }
+        #templates .pages img {
+          max-height: 200px;
+          width: auto;
+        }
+      }
+    </style>
+    <script>
+      try {
+        const t = localStorage.getItem("ktrader:theme")
+        if (t === "light" || t === "dark")
+          document.documentElement.dataset.ktTheme = t
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <div class="top">
+      <div>
+        <svg
+          class="name"
+          viewBox="0 0 453.5 89.5"
+          role="img"
+          aria-label="ktrader"
+        >
+          <g transform="translate(0 0) scale(1)">
+            <path fill="currentColor" d="M0 0L18 0L18 88L0 88Z" />
+            <path
+              fill="var(--up-mark)"
+              d="M26 54L50.4 23.5L72 23.5L39.17 64.54Z"
+            />
+            <path fill="currentColor" d="M41.4 71.4L52 58.1L72 88L51.4 88Z" />
+            <path
+              fill="currentColor"
+              d="M105.34 88.00C99.88 88.00 95.78 86.61 93.03 83.82C90.27 81.03 88.90 76.93 88.90 71.53L88.90 37.68L76.60 37.68L76.60 23.50L88.90 23.50L88.90 6.73L107.33 3.16L107.33 23.50L123.60 23.50L123.60 37.68L107.33 37.68L107.33 66.28C107.33 68.40 107.83 69.89 108.83 70.74C109.83 71.59 111.29 72.01 113.21 72.01L123.60 72.01L123.60 88.00ZM129.15 88.00L129.15 23.50L146.13 23.50L146.84 34.03L147.55 34.03C148.92 30.52 151.15 27.73 154.25 25.67C157.35 23.60 161.06 22.57 165.36 22.57C166.47 22.57 167.49 22.60 168.41 22.66C169.32 22.72 170.15 22.82 170.86 22.95L170.86 39.87C169.98 39.65 169.03 39.50 167.99 39.40C166.96 39.31 165.94 39.26 164.94 39.26C161.53 39.26 158.57 39.85 156.06 41.04C153.55 42.23 151.60 44.08 150.18 46.58C148.77 49.09 148.00 52.32 147.85 56.29L147.85 88.00ZM201.40 89.16C196.66 89.16 192.33 88.39 188.44 86.83C184.54 85.27 181.18 83.03 178.38 80.09C175.57 77.16 173.41 73.65 171.89 69.56C170.38 65.47 169.62 60.89 169.62 55.80C169.62 48.95 170.95 43.03 173.61 38.05C176.26 33.06 179.99 29.22 184.78 26.53C189.57 23.83 195.10 22.49 201.38 22.49C205.63 22.49 209.36 22.98 212.57 23.95C215.78 24.93 218.53 26.29 220.81 28.03C223.09 29.77 224.86 31.80 226.12 34.14L226.88 34.14L227.44 23.50L245.24 23.50L245.24 88.00L226.49 88.00L226.49 77.04L225.74 77.04C223.73 80.74 220.53 83.68 216.14 85.87C211.75 88.07 206.84 89.16 201.40 89.16ZM207.09 74.89C211.12 74.89 214.58 74.10 217.49 72.50C220.39 70.91 222.61 68.78 224.13 66.13C225.66 63.47 226.42 60.54 226.42 57.35L226.42 53.83C226.42 50.66 225.66 47.78 224.13 45.21C222.61 42.63 220.39 40.58 217.49 39.05C214.58 37.52 211.12 36.76 207.09 36.76C203.40 36.76 200.17 37.49 197.39 38.95C194.62 40.42 192.44 42.57 190.86 45.41C189.28 48.24 188.49 51.71 188.49 55.80C188.49 59.78 189.26 63.21 190.80 66.07C192.35 68.94 194.51 71.13 197.29 72.63C200.08 74.14 203.34 74.89 207.09 74.89ZM282.20 89.27C277.43 89.27 273.08 88.49 269.18 86.94C265.28 85.38 261.91 83.13 259.07 80.18C256.24 77.23 254.06 73.69 252.53 69.57C251.01 65.44 250.24 60.84 250.24 55.78C250.24 48.97 251.58 43.07 254.24 38.07C256.92 33.07 260.67 29.20 265.51 26.45C270.36 23.71 275.97 22.33 282.36 22.33C286.01 22.33 289.41 22.81 292.54 23.77C295.67 24.72 298.42 26.10 300.78 27.91C303.13 29.72 304.98 31.90 306.32 34.46L307.11 34.46L307.11 0.00L325.86 0.00L325.86 88.00L307.96 88.00L307.50 77.22L306.71 77.22C304.83 80.76 301.83 83.66 297.73 85.90C293.63 88.14 288.45 89.27 282.20 89.27ZM287.92 75.00C291.84 75.00 295.24 74.25 298.11 72.77C300.97 71.28 303.18 69.21 304.72 66.55C306.26 63.89 307.04 60.86 307.04 57.45L307.04 54.15C307.04 50.71 306.26 47.68 304.72 45.07C303.18 42.45 300.99 40.39 298.14 38.91C295.31 37.42 291.90 36.68 287.92 36.68C284.04 36.68 280.69 37.43 277.87 38.94C275.06 40.44 272.89 42.62 271.38 45.46C269.86 48.30 269.11 51.74 269.11 55.78C269.11 59.73 269.86 63.15 271.38 66.04C272.89 68.92 275.06 71.13 277.87 72.68C280.69 74.23 284.04 75.00 287.92 75.00ZM369.19 89.11C361.26 89.11 354.45 87.73 348.76 84.98C343.06 82.23 338.69 78.38 335.63 73.44C332.57 68.49 331.03 62.71 331.03 56.10C331.03 49.08 332.61 43.07 335.75 38.06C338.90 33.04 343.34 29.19 349.09 26.50C354.84 23.80 361.58 22.45 369.32 22.45C377.84 22.45 384.99 24.00 390.76 27.10C396.52 30.19 400.76 34.54 403.47 40.14C406.18 45.74 407.17 52.34 406.44 59.96L350.66 59.96C350.78 63.39 351.64 66.28 353.26 68.64C354.88 71.00 357.14 72.79 360.05 74.03C362.96 75.27 366.33 75.89 370.16 75.89C374.38 75.89 378.10 75.11 381.31 73.56C384.52 72.00 386.54 69.97 387.39 67.48L405.86 67.48C405.04 71.99 402.96 75.86 399.61 79.09C396.26 82.33 391.98 84.81 386.76 86.53C381.54 88.25 375.68 89.11 369.19 89.11ZM350.17 50.60L349.49 49.39L388.52 49.39L387.61 50.53C387.60 47.22 386.86 44.41 385.41 42.11C383.96 39.81 381.87 38.07 379.15 36.88C376.43 35.70 373.15 35.11 369.32 35.11C365.51 35.11 362.21 35.74 359.42 36.99C356.63 38.25 354.45 40.04 352.89 42.36C351.34 44.67 350.43 47.42 350.17 50.60ZM411.76 88.00L411.76 23.50L428.74 23.50L429.45 34.03L430.16 34.03C431.53 30.52 433.76 27.73 436.86 25.67C439.97 23.60 443.67 22.57 447.98 22.57C449.09 22.57 450.10 22.60 451.02 22.66C451.94 22.72 452.76 22.82 453.47 22.95L453.47 39.87C452.60 39.65 451.64 39.50 450.60 39.40C449.57 39.31 448.55 39.26 447.55 39.26C444.14 39.26 441.19 39.85 438.67 41.04C436.17 42.23 434.21 44.08 432.80 46.58C431.38 49.09 430.61 52.32 430.46 56.29L430.46 88.00Z"
+            />
+          </g>
+        </svg>
+        <nav aria-label="Sections">
+          <a href="#logo">Logo</a><a href="#color">Color</a
+          ><a href="#type">Type</a><a href="#icons">Icons</a
+          ><a href="#social">Social</a><a href="#voice">Voice</a
+          ><a href="#templates">Templates</a><a href="#files">Files</a>
+        </nav>
+        <button type="button" id="theme">Light</button
+        ><button type="button" id="print">Print PDF</button>
+      </div>
+    </div>
+    <p id="notice" role="status" hidden>
+      This viewer can’t print. Use <code>docs/brand/guide.pdf</code>, or open
+      <code>guide.html</code> in your browser and print it there.
+    </p>
+    <main>
+      <div class="hero">
+        <svg viewBox="0 0 72 88" aria-hidden="true">
+          <path fill="#080D11" d="M0 0L18 0L18 88L0 88Z" />
+          <path fill="#0D141A" d="M41.4 71.4L52 58.1L72 88L51.4 88Z" />
+          <path
+            class="edge"
+            fill="#3DFFC9"
+            d="M26 54L50.4 23.5L72 23.5L39.17 64.54Z"
+          />
+        </svg>
+        <div>
+          <h1>The price<br />is wrong.</h1>
+          <p>Signals and bots for Kalshi</p>
+        </div>
+      </div>
+      <section id="contents">
+        <header><h2>Contents</h2></header>
+        <a href="#idea">The idea</a><a href="#logo">Logo</a
+        ><a href="#color">Color</a><a href="#type">Type</a
+        ><a href="#icons">Icons and spinner</a
+        ><a href="#app">Calls in the app</a><a href="#wallpapers">Wallpapers</a
+        ><a href="#social">Social images</a><a href="#voice">Voice</a
+        ><a href="#templates">Templates</a><a href="#files">Files</a>
+      </section>
+      <section id="idea">
+        <header>
+          <h2>The idea</h2>
+          <p>
+            A price can be off. The mint piece of the k is that gap, and so is
+            the edge.
+          </p>
+        </header>
+        <div class="idea">
+          <div class="bigk">
+            <svg viewBox="0 0 72 88" aria-hidden="true" style="">
+              <path fill="var(--foreground)" d="M0 0L18 0L18 88L0 88Z" />
+              <path
+                fill="var(--up-mark)"
+                d="M26 54L50.4 23.5L72 23.5L39.17 64.54Z"
+              />
+              <path
+                fill="var(--foreground)"
+                d="M41.4 71.4L52 58.1L72 88L51.4 88Z"
+              />
+            </svg>
+          </div>
+          <div class="bars">
+            <div class="bar">
+              <span>Our odds</span>
+              <div>
+                <i
+                  style="left: 0%; width: 96.67%; background: var(--model-mark)"
+                ></i>
+              </div>
+              <b style="color: var(--foreground)">58¢</b>
+            </div>
+            <div class="bar">
+              <span>The price</span>
+              <div>
+                <i style="left: 0%; width: 85%; background: var(--market)"></i>
+              </div>
+              <b style="color: var(--soft)">51¢</b>
+            </div>
+            <div class="bar">
+              <span>The fee</span>
+              <div>
+                <i
+                  style="left: 85%; width: 3.33%; background: var(--market)"
+                ></i>
+              </div>
+              <b style="color: var(--soft)">2¢</b>
+            </div>
+            <div class="bar">
+              <span>The edge</span>
+              <div>
+                <i
+                  style="left: 88.33%; width: 8.33%; background: var(--up-mark)"
+                ></i>
+              </div>
+              <b style="color: var(--up)">+5¢</b>
+            </div>
+            <p>
+              Example numbers. These colors stay the same everywhere: ktrader’s
+              odds are white or black, the market’s price is gray, and the edge
+              is mint.
+            </p>
+          </div>
+        </div>
+      </section>
+      <section id="logo">
+        <header>
+          <h2>Logo</h2>
+          <p>
+            The k is the first letter of the name. Use the full name when
+            there’s room and the k alone when there isn’t.
+          </p>
+        </header>
+        <div class="g2">
+          <figure class="">
+            <div class="panel" style="background: #05080b">
+              <svg
+                class="name"
+                viewBox="0 0 453.5 89.5"
+                role="img"
+                aria-label="ktrader"
+              >
+                <g transform="translate(0 0) scale(1)">
+                  <path fill="#F1F7F7" d="M0 0L18 0L18 88L0 88Z" />
+                  <path
+                    fill="#3DFFC9"
+                    d="M26 54L50.4 23.5L72 23.5L39.17 64.54Z"
+                  />
+                  <path fill="#F1F7F7" d="M41.4 71.4L52 58.1L72 88L51.4 88Z" />
+                  <path
+                    fill="#F1F7F7"
+                    d="M105.34 88.00C99.88 88.00 95.78 86.61 93.03 83.82C90.27 81.03 88.90 76.93 88.90 71.53L88.90 37.68L76.60 37.68L76.60 23.50L88.90 23.50L88.90 6.73L107.33 3.16L107.33 23.50L123.60 23.50L123.60 37.68L107.33 37.68L107.33 66.28C107.33 68.40 107.83 69.89 108.83 70.74C109.83 71.59 111.29 72.01 113.21 72.01L123.60 72.01L123.60 88.00ZM129.15 88.00L129.15 23.50L146.13 23.50L146.84 34.03L147.55 34.03C148.92 30.52 151.15 27.73 154.25 25.67C157.35 23.60 161.06 22.57 165.36 22.57C166.47 22.57 167.49 22.60 168.41 22.66C169.32 22.72 170.15 22.82 170.86 22.95L170.86 39.87C169.98 39.65 169.03 39.50 167.99 39.40C166.96 39.31 165.94 39.26 164.94 39.26C161.53 39.26 158.57 39.85 156.06 41.04C153.55 42.23 151.60 44.08 150.18 46.58C148.77 49.09 148.00 52.32 147.85 56.29L147.85 88.00ZM201.40 89.16C196.66 89.16 192.33 88.39 188.44 86.83C184.54 85.27 181.18 83.03 178.38 80.09C175.57 77.16 173.41 73.65 171.89 69.56C170.38 65.47 169.62 60.89 169.62 55.80C169.62 48.95 170.95 43.03 173.61 38.05C176.26 33.06 179.99 29.22 184.78 26.53C189.57 23.83 195.10 22.49 201.38 22.49C205.63 22.49 209.36 22.98 212.57 23.95C215.78 24.93 218.53 26.29 220.81 28.03C223.09 29.77 224.86 31.80 226.12 34.14L226.88 34.14L227.44 23.50L245.24 23.50L245.24 88.00L226.49 88.00L226.49 77.04L225.74 77.04C223.73 80.74 220.53 83.68 216.14 85.87C211.75 88.07 206.84 89.16 201.40 89.16ZM207.09 74.89C211.12 74.89 214.58 74.10 217.49 72.50C220.39 70.91 222.61 68.78 224.13 66.13C225.66 63.47 226.42 60.54 226.42 57.35L226.42 53.83C226.42 50.66 225.66 47.78 224.13 45.21C222.61 42.63 220.39 40.58 217.49 39.05C214.58 37.52 211.12 36.76 207.09 36.76C203.40 36.76 200.17 37.49 197.39 38.95C194.62 40.42 192.44 42.57 190.86 45.41C189.28 48.24 188.49 51.71 188.49 55.80C188.49 59.78 189.26 63.21 190.80 66.07C192.35 68.94 194.51 71.13 197.29 72.63C200.08 74.14 203.34 74.89 207.09 74.89ZM282.20 89.27C277.43 89.27 273.08 88.49 269.18 86.94C265.28 85.38 261.91 83.13 259.07 80.18C256.24 77.23 254.06 73.69 252.53 69.57C251.01 65.44 250.24 60.84 250.24 55.78C250.24 48.97 251.58 43.07 254.24 38.07C256.92 33.07 260.67 29.20 265.51 26.45C270.36 23.71 275.97 22.33 282.36 22.33C286.01 22.33 289.41 22.81 292.54 23.77C295.67 24.72 298.42 26.10 300.78 27.91C303.13 29.72 304.98 31.90 306.32 34.46L307.11 34.46L307.11 0.00L325.86 0.00L325.86 88.00L307.96 88.00L307.50 77.22L306.71 77.22C304.83 80.76 301.83 83.66 297.73 85.90C293.63 88.14 288.45 89.27 282.20 89.27ZM287.92 75.00C291.84 75.00 295.24 74.25 298.11 72.77C300.97 71.28 303.18 69.21 304.72 66.55C306.26 63.89 307.04 60.86 307.04 57.45L307.04 54.15C307.04 50.71 306.26 47.68 304.72 45.07C303.18 42.45 300.99 40.39 298.14 38.91C295.31 37.42 291.90 36.68 287.92 36.68C284.04 36.68 280.69 37.43 277.87 38.94C275.06 40.44 272.89 42.62 271.38 45.46C269.86 48.30 269.11 51.74 269.11 55.78C269.11 59.73 269.86 63.15 271.38 66.04C272.89 68.92 275.06 71.13 277.87 72.68C280.69 74.23 284.04 75.00 287.92 75.00ZM369.19 89.11C361.26 89.11 354.45 87.73 348.76 84.98C343.06 82.23 338.69 78.38 335.63 73.44C332.57 68.49 331.03 62.71 331.03 56.10C331.03 49.08 332.61 43.07 335.75 38.06C338.90 33.04 343.34 29.19 349.09 26.50C354.84 23.80 361.58 22.45 369.32 22.45C377.84 22.45 384.99 24.00 390.76 27.10C396.52 30.19 400.76 34.54 403.47 40.14C406.18 45.74 407.17 52.34 406.44 59.96L350.66 59.96C350.78 63.39 351.64 66.28 353.26 68.64C354.88 71.00 357.14 72.79 360.05 74.03C362.96 75.27 366.33 75.89 370.16 75.89C374.38 75.89 378.10 75.11 381.31 73.56C384.52 72.00 386.54 69.97 387.39 67.48L405.86 67.48C405.04 71.99 402.96 75.86 399.61 79.09C396.26 82.33 391.98 84.81 386.76 86.53C381.54 88.25 375.68 89.11 369.19 89.11ZM350.17 50.60L349.49 49.39L388.52 49.39L387.61 50.53C387.60 47.22 386.86 44.41 385.41 42.11C383.96 39.81 381.87 38.07 379.15 36.88C376.43 35.70 373.15 35.11 369.32 35.11C365.51 35.11 362.21 35.74 359.42 36.99C356.63 38.25 354.45 40.04 352.89 42.36C351.34 44.67 350.43 47.42 350.17 50.60ZM411.76 88.00L411.76 23.50L428.74 23.50L429.45 34.03L430.16 34.03C431.53 30.52 433.76 27.73 436.86 25.67C439.97 23.60 443.67 22.57 447.98 22.57C449.09 22.57 450.10 22.60 451.02 22.66C451.94 22.72 452.76 22.82 453.47 22.95L453.47 39.87C452.60 39.65 451.64 39.50 450.60 39.40C449.57 39.31 448.55 39.26 447.55 39.26C444.14 39.26 441.19 39.85 438.67 41.04C436.17 42.23 434.21 44.08 432.80 46.58C431.38 49.09 430.61 52.32 430.46 56.29L430.46 88.00Z"
+                  />
+                </g>
+              </svg>
+            </div>
+            <figcaption>On black. Use this one first.</figcaption>
+          </figure>
+          <figure class="">
+            <div class="panel" style="background: #ffffff">
+              <svg
+                class="name"
+                viewBox="0 0 453.5 89.5"
+                role="img"
+                aria-label="ktrader"
+              >
+                <g transform="translate(0 0) scale(1)">
+                  <path fill="#05080B" d="M0 0L18 0L18 88L0 88Z" />
+                  <path
+                    fill="#008F6E"
+                    d="M26 54L50.4 23.5L72 23.5L39.17 64.54Z"
+                  />
+                  <path fill="#05080B" d="M41.4 71.4L52 58.1L72 88L51.4 88Z" />
+                  <path
+                    fill="#05080B"
+                    d="M105.34 88.00C99.88 88.00 95.78 86.61 93.03 83.82C90.27 81.03 88.90 76.93 88.90 71.53L88.90 37.68L76.60 37.68L76.60 23.50L88.90 23.50L88.90 6.73L107.33 3.16L107.33 23.50L123.60 23.50L123.60 37.68L107.33 37.68L107.33 66.28C107.33 68.40 107.83 69.89 108.83 70.74C109.83 71.59 111.29 72.01 113.21 72.01L123.60 72.01L123.60 88.00ZM129.15 88.00L129.15 23.50L146.13 23.50L146.84 34.03L147.55 34.03C148.92 30.52 151.15 27.73 154.25 25.67C157.35 23.60 161.06 22.57 165.36 22.57C166.47 22.57 167.49 22.60 168.41 22.66C169.32 22.72 170.15 22.82 170.86 22.95L170.86 39.87C169.98 39.65 169.03 39.50 167.99 39.40C166.96 39.31 165.94 39.26 164.94 39.26C161.53 39.26 158.57 39.85 156.06 41.04C153.55 42.23 151.60 44.08 150.18 46.58C148.77 49.09 148.00 52.32 147.85 56.29L147.85 88.00ZM201.40 89.16C196.66 89.16 192.33 88.39 188.44 86.83C184.54 85.27 181.18 83.03 178.38 80.09C175.57 77.16 173.41 73.65 171.89 69.56C170.38 65.47 169.62 60.89 169.62 55.80C169.62 48.95 170.95 43.03 173.61 38.05C176.26 33.06 179.99 29.22 184.78 26.53C189.57 23.83 195.10 22.49 201.38 22.49C205.63 22.49 209.36 22.98 212.57 23.95C215.78 24.93 218.53 26.29 220.81 28.03C223.09 29.77 224.86 31.80 226.12 34.14L226.88 34.14L227.44 23.50L245.24 23.50L245.24 88.00L226.49 88.00L226.49 77.04L225.74 77.04C223.73 80.74 220.53 83.68 216.14 85.87C211.75 88.07 206.84 89.16 201.40 89.16ZM207.09 74.89C211.12 74.89 214.58 74.10 217.49 72.50C220.39 70.91 222.61 68.78 224.13 66.13C225.66 63.47 226.42 60.54 226.42 57.35L226.42 53.83C226.42 50.66 225.66 47.78 224.13 45.21C222.61 42.63 220.39 40.58 217.49 39.05C214.58 37.52 211.12 36.76 207.09 36.76C203.40 36.76 200.17 37.49 197.39 38.95C194.62 40.42 192.44 42.57 190.86 45.41C189.28 48.24 188.49 51.71 188.49 55.80C188.49 59.78 189.26 63.21 190.80 66.07C192.35 68.94 194.51 71.13 197.29 72.63C200.08 74.14 203.34 74.89 207.09 74.89ZM282.20 89.27C277.43 89.27 273.08 88.49 269.18 86.94C265.28 85.38 261.91 83.13 259.07 80.18C256.24 77.23 254.06 73.69 252.53 69.57C251.01 65.44 250.24 60.84 250.24 55.78C250.24 48.97 251.58 43.07 254.24 38.07C256.92 33.07 260.67 29.20 265.51 26.45C270.36 23.71 275.97 22.33 282.36 22.33C286.01 22.33 289.41 22.81 292.54 23.77C295.67 24.72 298.42 26.10 300.78 27.91C303.13 29.72 304.98 31.90 306.32 34.46L307.11 34.46L307.11 0.00L325.86 0.00L325.86 88.00L307.96 88.00L307.50 77.22L306.71 77.22C304.83 80.76 301.83 83.66 297.73 85.90C293.63 88.14 288.45 89.27 282.20 89.27ZM287.92 75.00C291.84 75.00 295.24 74.25 298.11 72.77C300.97 71.28 303.18 69.21 304.72 66.55C306.26 63.89 307.04 60.86 307.04 57.45L307.04 54.15C307.04 50.71 306.26 47.68 304.72 45.07C303.18 42.45 300.99 40.39 298.14 38.91C295.31 37.42 291.90 36.68 287.92 36.68C284.04 36.68 280.69 37.43 277.87 38.94C275.06 40.44 272.89 42.62 271.38 45.46C269.86 48.30 269.11 51.74 269.11 55.78C269.11 59.73 269.86 63.15 271.38 66.04C272.89 68.92 275.06 71.13 277.87 72.68C280.69 74.23 284.04 75.00 287.92 75.00ZM369.19 89.11C361.26 89.11 354.45 87.73 348.76 84.98C343.06 82.23 338.69 78.38 335.63 73.44C332.57 68.49 331.03 62.71 331.03 56.10C331.03 49.08 332.61 43.07 335.75 38.06C338.90 33.04 343.34 29.19 349.09 26.50C354.84 23.80 361.58 22.45 369.32 22.45C377.84 22.45 384.99 24.00 390.76 27.10C396.52 30.19 400.76 34.54 403.47 40.14C406.18 45.74 407.17 52.34 406.44 59.96L350.66 59.96C350.78 63.39 351.64 66.28 353.26 68.64C354.88 71.00 357.14 72.79 360.05 74.03C362.96 75.27 366.33 75.89 370.16 75.89C374.38 75.89 378.10 75.11 381.31 73.56C384.52 72.00 386.54 69.97 387.39 67.48L405.86 67.48C405.04 71.99 402.96 75.86 399.61 79.09C396.26 82.33 391.98 84.81 386.76 86.53C381.54 88.25 375.68 89.11 369.19 89.11ZM350.17 50.60L349.49 49.39L388.52 49.39L387.61 50.53C387.60 47.22 386.86 44.41 385.41 42.11C383.96 39.81 381.87 38.07 379.15 36.88C376.43 35.70 373.15 35.11 369.32 35.11C365.51 35.11 362.21 35.74 359.42 36.99C356.63 38.25 354.45 40.04 352.89 42.36C351.34 44.67 350.43 47.42 350.17 50.60ZM411.76 88.00L411.76 23.50L428.74 23.50L429.45 34.03L430.16 34.03C431.53 30.52 433.76 27.73 436.86 25.67C439.97 23.60 443.67 22.57 447.98 22.57C449.09 22.57 450.10 22.60 451.02 22.66C451.94 22.72 452.76 22.82 453.47 22.95L453.47 39.87C452.60 39.65 451.64 39.50 450.60 39.40C449.57 39.31 448.55 39.26 447.55 39.26C444.14 39.26 441.19 39.85 438.67 41.04C436.17 42.23 434.21 44.08 432.80 46.58C431.38 49.09 430.61 52.32 430.46 56.29L430.46 88.00Z"
+                  />
+                </g>
+              </svg>
+            </div>
+            <figcaption>
+              On white. The mint is darker so it stays clear.
+            </figcaption>
+          </figure>
+          <figure class="">
+            <div class="panel" style="background: #3dffc9">
+              <svg
+                class="name"
+                viewBox="0 0 453.5 89.5"
+                role="img"
+                aria-label="ktrader"
+              >
+                <g transform="translate(0 0) scale(1)">
+                  <path fill="#05080B" d="M0 0L18 0L18 88L0 88Z" />
+                  <path
+                    fill="#05080B"
+                    d="M26 54L50.4 23.5L72 23.5L39.17 64.54Z"
+                  />
+                  <path fill="#05080B" d="M41.4 71.4L52 58.1L72 88L51.4 88Z" />
+                  <path
+                    fill="#05080B"
+                    d="M105.34 88.00C99.88 88.00 95.78 86.61 93.03 83.82C90.27 81.03 88.90 76.93 88.90 71.53L88.90 37.68L76.60 37.68L76.60 23.50L88.90 23.50L88.90 6.73L107.33 3.16L107.33 23.50L123.60 23.50L123.60 37.68L107.33 37.68L107.33 66.28C107.33 68.40 107.83 69.89 108.83 70.74C109.83 71.59 111.29 72.01 113.21 72.01L123.60 72.01L123.60 88.00ZM129.15 88.00L129.15 23.50L146.13 23.50L146.84 34.03L147.55 34.03C148.92 30.52 151.15 27.73 154.25 25.67C157.35 23.60 161.06 22.57 165.36 22.57C166.47 22.57 167.49 22.60 168.41 22.66C169.32 22.72 170.15 22.82 170.86 22.95L170.86 39.87C169.98 39.65 169.03 39.50 167.99 39.40C166.96 39.31 165.94 39.26 164.94 39.26C161.53 39.26 158.57 39.85 156.06 41.04C153.55 42.23 151.60 44.08 150.18 46.58C148.77 49.09 148.00 52.32 147.85 56.29L147.85 88.00ZM201.40 89.16C196.66 89.16 192.33 88.39 188.44 86.83C184.54 85.27 181.18 83.03 178.38 80.09C175.57 77.16 173.41 73.65 171.89 69.56C170.38 65.47 169.62 60.89 169.62 55.80C169.62 48.95 170.95 43.03 173.61 38.05C176.26 33.06 179.99 29.22 184.78 26.53C189.57 23.83 195.10 22.49 201.38 22.49C205.63 22.49 209.36 22.98 212.57 23.95C215.78 24.93 218.53 26.29 220.81 28.03C223.09 29.77 224.86 31.80 226.12 34.14L226.88 34.14L227.44 23.50L245.24 23.50L245.24 88.00L226.49 88.00L226.49 77.04L225.74 77.04C223.73 80.74 220.53 83.68 216.14 85.87C211.75 88.07 206.84 89.16 201.40 89.16ZM207.09 74.89C211.12 74.89 214.58 74.10 217.49 72.50C220.39 70.91 222.61 68.78 224.13 66.13C225.66 63.47 226.42 60.54 226.42 57.35L226.42 53.83C226.42 50.66 225.66 47.78 224.13 45.21C222.61 42.63 220.39 40.58 217.49 39.05C214.58 37.52 211.12 36.76 207.09 36.76C203.40 36.76 200.17 37.49 197.39 38.95C194.62 40.42 192.44 42.57 190.86 45.41C189.28 48.24 188.49 51.71 188.49 55.80C188.49 59.78 189.26 63.21 190.80 66.07C192.35 68.94 194.51 71.13 197.29 72.63C200.08 74.14 203.34 74.89 207.09 74.89ZM282.20 89.27C277.43 89.27 273.08 88.49 269.18 86.94C265.28 85.38 261.91 83.13 259.07 80.18C256.24 77.23 254.06 73.69 252.53 69.57C251.01 65.44 250.24 60.84 250.24 55.78C250.24 48.97 251.58 43.07 254.24 38.07C256.92 33.07 260.67 29.20 265.51 26.45C270.36 23.71 275.97 22.33 282.36 22.33C286.01 22.33 289.41 22.81 292.54 23.77C295.67 24.72 298.42 26.10 300.78 27.91C303.13 29.72 304.98 31.90 306.32 34.46L307.11 34.46L307.11 0.00L325.86 0.00L325.86 88.00L307.96 88.00L307.50 77.22L306.71 77.22C304.83 80.76 301.83 83.66 297.73 85.90C293.63 88.14 288.45 89.27 282.20 89.27ZM287.92 75.00C291.84 75.00 295.24 74.25 298.11 72.77C300.97 71.28 303.18 69.21 304.72 66.55C306.26 63.89 307.04 60.86 307.04 57.45L307.04 54.15C307.04 50.71 306.26 47.68 304.72 45.07C303.18 42.45 300.99 40.39 298.14 38.91C295.31 37.42 291.90 36.68 287.92 36.68C284.04 36.68 280.69 37.43 277.87 38.94C275.06 40.44 272.89 42.62 271.38 45.46C269.86 48.30 269.11 51.74 269.11 55.78C269.11 59.73 269.86 63.15 271.38 66.04C272.89 68.92 275.06 71.13 277.87 72.68C280.69 74.23 284.04 75.00 287.92 75.00ZM369.19 89.11C361.26 89.11 354.45 87.73 348.76 84.98C343.06 82.23 338.69 78.38 335.63 73.44C332.57 68.49 331.03 62.71 331.03 56.10C331.03 49.08 332.61 43.07 335.75 38.06C338.90 33.04 343.34 29.19 349.09 26.50C354.84 23.80 361.58 22.45 369.32 22.45C377.84 22.45 384.99 24.00 390.76 27.10C396.52 30.19 400.76 34.54 403.47 40.14C406.18 45.74 407.17 52.34 406.44 59.96L350.66 59.96C350.78 63.39 351.64 66.28 353.26 68.64C354.88 71.00 357.14 72.79 360.05 74.03C362.96 75.27 366.33 75.89 370.16 75.89C374.38 75.89 378.10 75.11 381.31 73.56C384.52 72.00 386.54 69.97 387.39 67.48L405.86 67.48C405.04 71.99 402.96 75.86 399.61 79.09C396.26 82.33 391.98 84.81 386.76 86.53C381.54 88.25 375.68 89.11 369.19 89.11ZM350.17 50.60L349.49 49.39L388.52 49.39L387.61 50.53C387.60 47.22 386.86 44.41 385.41 42.11C383.96 39.81 381.87 38.07 379.15 36.88C376.43 35.70 373.15 35.11 369.32 35.11C365.51 35.11 362.21 35.74 359.42 36.99C356.63 38.25 354.45 40.04 352.89 42.36C351.34 44.67 350.43 47.42 350.17 50.60ZM411.76 88.00L411.76 23.50L428.74 23.50L429.45 34.03L430.16 34.03C431.53 30.52 433.76 27.73 436.86 25.67C439.97 23.60 443.67 22.57 447.98 22.57C449.09 22.57 450.10 22.60 451.02 22.66C451.94 22.72 452.76 22.82 453.47 22.95L453.47 39.87C452.60 39.65 451.64 39.50 450.60 39.40C449.57 39.31 448.55 39.26 447.55 39.26C444.14 39.26 441.19 39.85 438.67 41.04C436.17 42.23 434.21 44.08 432.80 46.58C431.38 49.09 430.61 52.32 430.46 56.29L430.46 88.00Z"
+                  />
+                </g>
+              </svg>
+            </div>
+            <figcaption>On mint. One color.</figcaption>
+          </figure>
+          <figure class="">
+            <div class="panel" style="background: #0e4476">
+              <svg
+                class="name"
+                viewBox="0 0 453.5 89.5"
+                role="img"
+                aria-label="ktrader"
+              >
+                <g transform="translate(0 0) scale(1)">
+                  <path fill="#FFFFFF" d="M0 0L18 0L18 88L0 88Z" />
+                  <path
+                    fill="#FFFFFF"
+                    d="M26 54L50.4 23.5L72 23.5L39.17 64.54Z"
+                  />
+                  <path fill="#FFFFFF" d="M41.4 71.4L52 58.1L72 88L51.4 88Z" />
+                  <path
+                    fill="#FFFFFF"
+                    d="M105.34 88.00C99.88 88.00 95.78 86.61 93.03 83.82C90.27 81.03 88.90 76.93 88.90 71.53L88.90 37.68L76.60 37.68L76.60 23.50L88.90 23.50L88.90 6.73L107.33 3.16L107.33 23.50L123.60 23.50L123.60 37.68L107.33 37.68L107.33 66.28C107.33 68.40 107.83 69.89 108.83 70.74C109.83 71.59 111.29 72.01 113.21 72.01L123.60 72.01L123.60 88.00ZM129.15 88.00L129.15 23.50L146.13 23.50L146.84 34.03L147.55 34.03C148.92 30.52 151.15 27.73 154.25 25.67C157.35 23.60 161.06 22.57 165.36 22.57C166.47 22.57 167.49 22.60 168.41 22.66C169.32 22.72 170.15 22.82 170.86 22.95L170.86 39.87C169.98 39.65 169.03 39.50 167.99 39.40C166.96 39.31 165.94 39.26 164.94 39.26C161.53 39.26 158.57 39.85 156.06 41.04C153.55 42.23 151.60 44.08 150.18 46.58C148.77 49.09 148.00 52.32 147.85 56.29L147.85 88.00ZM201.40 89.16C196.66 89.16 192.33 88.39 188.44 86.83C184.54 85.27 181.18 83.03 178.38 80.09C175.57 77.16 173.41 73.65 171.89 69.56C170.38 65.47 169.62 60.89 169.62 55.80C169.62 48.95 170.95 43.03 173.61 38.05C176.26 33.06 179.99 29.22 184.78 26.53C189.57 23.83 195.10 22.49 201.38 22.49C205.63 22.49 209.36 22.98 212.57 23.95C215.78 24.93 218.53 26.29 220.81 28.03C223.09 29.77 224.86 31.80 226.12 34.14L226.88 34.14L227.44 23.50L245.24 23.50L245.24 88.00L226.49 88.00L226.49 77.04L225.74 77.04C223.73 80.74 220.53 83.68 216.14 85.87C211.75 88.07 206.84 89.16 201.40 89.16ZM207.09 74.89C211.12 74.89 214.58 74.10 217.49 72.50C220.39 70.91 222.61 68.78 224.13 66.13C225.66 63.47 226.42 60.54 226.42 57.35L226.42 53.83C226.42 50.66 225.66 47.78 224.13 45.21C222.61 42.63 220.39 40.58 217.49 39.05C214.58 37.52 211.12 36.76 207.09 36.76C203.40 36.76 200.17 37.49 197.39 38.95C194.62 40.42 192.44 42.57 190.86 45.41C189.28 48.24 188.49 51.71 188.49 55.80C188.49 59.78 189.26 63.21 190.80 66.07C192.35 68.94 194.51 71.13 197.29 72.63C200.08 74.14 203.34 74.89 207.09 74.89ZM282.20 89.27C277.43 89.27 273.08 88.49 269.18 86.94C265.28 85.38 261.91 83.13 259.07 80.18C256.24 77.23 254.06 73.69 252.53 69.57C251.01 65.44 250.24 60.84 250.24 55.78C250.24 48.97 251.58 43.07 254.24 38.07C256.92 33.07 260.67 29.20 265.51 26.45C270.36 23.71 275.97 22.33 282.36 22.33C286.01 22.33 289.41 22.81 292.54 23.77C295.67 24.72 298.42 26.10 300.78 27.91C303.13 29.72 304.98 31.90 306.32 34.46L307.11 34.46L307.11 0.00L325.86 0.00L325.86 88.00L307.96 88.00L307.50 77.22L306.71 77.22C304.83 80.76 301.83 83.66 297.73 85.90C293.63 88.14 288.45 89.27 282.20 89.27ZM287.92 75.00C291.84 75.00 295.24 74.25 298.11 72.77C300.97 71.28 303.18 69.21 304.72 66.55C306.26 63.89 307.04 60.86 307.04 57.45L307.04 54.15C307.04 50.71 306.26 47.68 304.72 45.07C303.18 42.45 300.99 40.39 298.14 38.91C295.31 37.42 291.90 36.68 287.92 36.68C284.04 36.68 280.69 37.43 277.87 38.94C275.06 40.44 272.89 42.62 271.38 45.46C269.86 48.30 269.11 51.74 269.11 55.78C269.11 59.73 269.86 63.15 271.38 66.04C272.89 68.92 275.06 71.13 277.87 72.68C280.69 74.23 284.04 75.00 287.92 75.00ZM369.19 89.11C361.26 89.11 354.45 87.73 348.76 84.98C343.06 82.23 338.69 78.38 335.63 73.44C332.57 68.49 331.03 62.71 331.03 56.10C331.03 49.08 332.61 43.07 335.75 38.06C338.90 33.04 343.34 29.19 349.09 26.50C354.84 23.80 361.58 22.45 369.32 22.45C377.84 22.45 384.99 24.00 390.76 27.10C396.52 30.19 400.76 34.54 403.47 40.14C406.18 45.74 407.17 52.34 406.44 59.96L350.66 59.96C350.78 63.39 351.64 66.28 353.26 68.64C354.88 71.00 357.14 72.79 360.05 74.03C362.96 75.27 366.33 75.89 370.16 75.89C374.38 75.89 378.10 75.11 381.31 73.56C384.52 72.00 386.54 69.97 387.39 67.48L405.86 67.48C405.04 71.99 402.96 75.86 399.61 79.09C396.26 82.33 391.98 84.81 386.76 86.53C381.54 88.25 375.68 89.11 369.19 89.11ZM350.17 50.60L349.49 49.39L388.52 49.39L387.61 50.53C387.60 47.22 386.86 44.41 385.41 42.11C383.96 39.81 381.87 38.07 379.15 36.88C376.43 35.70 373.15 35.11 369.32 35.11C365.51 35.11 362.21 35.74 359.42 36.99C356.63 38.25 354.45 40.04 352.89 42.36C351.34 44.67 350.43 47.42 350.17 50.60ZM411.76 88.00L411.76 23.50L428.74 23.50L429.45 34.03L430.16 34.03C431.53 30.52 433.76 27.73 436.86 25.67C439.97 23.60 443.67 22.57 447.98 22.57C449.09 22.57 450.10 22.60 451.02 22.66C451.94 22.72 452.76 22.82 453.47 22.95L453.47 39.87C452.60 39.65 451.64 39.50 450.60 39.40C449.57 39.31 448.55 39.26 447.55 39.26C444.14 39.26 441.19 39.85 438.67 41.04C436.17 42.23 434.21 44.08 432.80 46.58C431.38 49.09 430.61 52.32 430.46 56.29L430.46 88.00Z"
+                  />
+                </g>
+              </svg>
+            </div>
+            <figcaption>On a photo or another color. One color.</figcaption>
+          </figure>
+        </div>
+        <div class="g2">
+          <figure class="">
+            <div class="panel" style="background: #05080b">
+              <svg
+                viewBox="-24 -24 501.5 136"
+                role="img"
+                aria-label="The logo with clear space on every side"
+              >
+                <rect
+                  x="-18"
+                  y="-18"
+                  width="489.5"
+                  height="124"
+                  fill="#1D2A33"
+                />
+                <rect width="453.5" height="88" fill="#05080B" />
+                <g transform="translate(0 0) scale(1)">
+                  <path fill="#F1F7F7" d="M0 0L18 0L18 88L0 88Z" />
+                  <path
+                    fill="#3DFFC9"
+                    d="M26 54L50.4 23.5L72 23.5L39.17 64.54Z"
+                  />
+                  <path fill="#F1F7F7" d="M41.4 71.4L52 58.1L72 88L51.4 88Z" />
+                  <path
+                    fill="#F1F7F7"
+                    d="M105.34 88.00C99.88 88.00 95.78 86.61 93.03 83.82C90.27 81.03 88.90 76.93 88.90 71.53L88.90 37.68L76.60 37.68L76.60 23.50L88.90 23.50L88.90 6.73L107.33 3.16L107.33 23.50L123.60 23.50L123.60 37.68L107.33 37.68L107.33 66.28C107.33 68.40 107.83 69.89 108.83 70.74C109.83 71.59 111.29 72.01 113.21 72.01L123.60 72.01L123.60 88.00ZM129.15 88.00L129.15 23.50L146.13 23.50L146.84 34.03L147.55 34.03C148.92 30.52 151.15 27.73 154.25 25.67C157.35 23.60 161.06 22.57 165.36 22.57C166.47 22.57 167.49 22.60 168.41 22.66C169.32 22.72 170.15 22.82 170.86 22.95L170.86 39.87C169.98 39.65 169.03 39.50 167.99 39.40C166.96 39.31 165.94 39.26 164.94 39.26C161.53 39.26 158.57 39.85 156.06 41.04C153.55 42.23 151.60 44.08 150.18 46.58C148.77 49.09 148.00 52.32 147.85 56.29L147.85 88.00ZM201.40 89.16C196.66 89.16 192.33 88.39 188.44 86.83C184.54 85.27 181.18 83.03 178.38 80.09C175.57 77.16 173.41 73.65 171.89 69.56C170.38 65.47 169.62 60.89 169.62 55.80C169.62 48.95 170.95 43.03 173.61 38.05C176.26 33.06 179.99 29.22 184.78 26.53C189.57 23.83 195.10 22.49 201.38 22.49C205.63 22.49 209.36 22.98 212.57 23.95C215.78 24.93 218.53 26.29 220.81 28.03C223.09 29.77 224.86 31.80 226.12 34.14L226.88 34.14L227.44 23.50L245.24 23.50L245.24 88.00L226.49 88.00L226.49 77.04L225.74 77.04C223.73 80.74 220.53 83.68 216.14 85.87C211.75 88.07 206.84 89.16 201.40 89.16ZM207.09 74.89C211.12 74.89 214.58 74.10 217.49 72.50C220.39 70.91 222.61 68.78 224.13 66.13C225.66 63.47 226.42 60.54 226.42 57.35L226.42 53.83C226.42 50.66 225.66 47.78 224.13 45.21C222.61 42.63 220.39 40.58 217.49 39.05C214.58 37.52 211.12 36.76 207.09 36.76C203.40 36.76 200.17 37.49 197.39 38.95C194.62 40.42 192.44 42.57 190.86 45.41C189.28 48.24 188.49 51.71 188.49 55.80C188.49 59.78 189.26 63.21 190.80 66.07C192.35 68.94 194.51 71.13 197.29 72.63C200.08 74.14 203.34 74.89 207.09 74.89ZM282.20 89.27C277.43 89.27 273.08 88.49 269.18 86.94C265.28 85.38 261.91 83.13 259.07 80.18C256.24 77.23 254.06 73.69 252.53 69.57C251.01 65.44 250.24 60.84 250.24 55.78C250.24 48.97 251.58 43.07 254.24 38.07C256.92 33.07 260.67 29.20 265.51 26.45C270.36 23.71 275.97 22.33 282.36 22.33C286.01 22.33 289.41 22.81 292.54 23.77C295.67 24.72 298.42 26.10 300.78 27.91C303.13 29.72 304.98 31.90 306.32 34.46L307.11 34.46L307.11 0.00L325.86 0.00L325.86 88.00L307.96 88.00L307.50 77.22L306.71 77.22C304.83 80.76 301.83 83.66 297.73 85.90C293.63 88.14 288.45 89.27 282.20 89.27ZM287.92 75.00C291.84 75.00 295.24 74.25 298.11 72.77C300.97 71.28 303.18 69.21 304.72 66.55C306.26 63.89 307.04 60.86 307.04 57.45L307.04 54.15C307.04 50.71 306.26 47.68 304.72 45.07C303.18 42.45 300.99 40.39 298.14 38.91C295.31 37.42 291.90 36.68 287.92 36.68C284.04 36.68 280.69 37.43 277.87 38.94C275.06 40.44 272.89 42.62 271.38 45.46C269.86 48.30 269.11 51.74 269.11 55.78C269.11 59.73 269.86 63.15 271.38 66.04C272.89 68.92 275.06 71.13 277.87 72.68C280.69 74.23 284.04 75.00 287.92 75.00ZM369.19 89.11C361.26 89.11 354.45 87.73 348.76 84.98C343.06 82.23 338.69 78.38 335.63 73.44C332.57 68.49 331.03 62.71 331.03 56.10C331.03 49.08 332.61 43.07 335.75 38.06C338.90 33.04 343.34 29.19 349.09 26.50C354.84 23.80 361.58 22.45 369.32 22.45C377.84 22.45 384.99 24.00 390.76 27.10C396.52 30.19 400.76 34.54 403.47 40.14C406.18 45.74 407.17 52.34 406.44 59.96L350.66 59.96C350.78 63.39 351.64 66.28 353.26 68.64C354.88 71.00 357.14 72.79 360.05 74.03C362.96 75.27 366.33 75.89 370.16 75.89C374.38 75.89 378.10 75.11 381.31 73.56C384.52 72.00 386.54 69.97 387.39 67.48L405.86 67.48C405.04 71.99 402.96 75.86 399.61 79.09C396.26 82.33 391.98 84.81 386.76 86.53C381.54 88.25 375.68 89.11 369.19 89.11ZM350.17 50.60L349.49 49.39L388.52 49.39L387.61 50.53C387.60 47.22 386.86 44.41 385.41 42.11C383.96 39.81 381.87 38.07 379.15 36.88C376.43 35.70 373.15 35.11 369.32 35.11C365.51 35.11 362.21 35.74 359.42 36.99C356.63 38.25 354.45 40.04 352.89 42.36C351.34 44.67 350.43 47.42 350.17 50.60ZM411.76 88.00L411.76 23.50L428.74 23.50L429.45 34.03L430.16 34.03C431.53 30.52 433.76 27.73 436.86 25.67C439.97 23.60 443.67 22.57 447.98 22.57C449.09 22.57 450.10 22.60 451.02 22.66C451.94 22.72 452.76 22.82 453.47 22.95L453.47 39.87C452.60 39.65 451.64 39.50 450.60 39.40C449.57 39.31 448.55 39.26 447.55 39.26C444.14 39.26 441.19 39.85 438.67 41.04C436.17 42.23 434.21 44.08 432.80 46.58C431.38 49.09 430.61 52.32 430.46 56.29L430.46 88.00Z"
+                  />
+                </g>
+              </svg>
+            </div>
+            <figcaption>
+              Keep space on every side as wide as the k’s upright.
+            </figcaption>
+          </figure>
+          <figure class="">
+            <div class="panel sizes" style="background: #05080b">
+              <span
+                ><svg
+                  viewBox="0 0 72 88"
+                  aria-hidden="true"
+                  style="height: 96px; width: auto"
+                >
+                  <path fill="#F1F7F7" d="M0 0L18 0L18 88L0 88Z" />
+                  <path
+                    fill="#3DFFC9"
+                    d="M26 54L50.4 23.5L72 23.5L39.17 64.54Z"
+                  />
+                  <path
+                    fill="#F1F7F7"
+                    d="M41.4 71.4L52 58.1L72 88L51.4 88Z"
+                  /></svg
+                >96px</span
+              ><span
+                ><svg
+                  viewBox="0 0 72 88"
+                  aria-hidden="true"
+                  style="height: 48px; width: auto"
+                >
+                  <path fill="#F1F7F7" d="M0 0L18 0L18 88L0 88Z" />
+                  <path
+                    fill="#3DFFC9"
+                    d="M26 54L50.4 23.5L72 23.5L39.17 64.54Z"
+                  />
+                  <path
+                    fill="#F1F7F7"
+                    d="M41.4 71.4L52 58.1L72 88L51.4 88Z"
+                  /></svg
+                >48px</span
+              ><span
+                ><svg
+                  viewBox="0 0 72 88"
+                  aria-hidden="true"
+                  style="height: 32px; width: auto"
+                >
+                  <path fill="#F1F7F7" d="M0 0L18 0L18 88L0 88Z" />
+                  <path
+                    fill="#3DFFC9"
+                    d="M26 54L50.4 23.5L72 23.5L39.17 64.54Z"
+                  />
+                  <path
+                    fill="#F1F7F7"
+                    d="M41.4 71.4L52 58.1L72 88L51.4 88Z"
+                  /></svg
+                >32px</span
+              ><span
+                ><svg
+                  viewBox="0 0 72 88"
+                  aria-hidden="true"
+                  style="height: 16px; width: auto"
+                >
+                  <path fill="#F1F7F7" d="M0 0L18 0L18 88L0 88Z" />
+                  <path
+                    fill="#3DFFC9"
+                    d="M26 54L50.4 23.5L72 23.5L39.17 64.54Z"
+                  />
+                  <path
+                    fill="#F1F7F7"
+                    d="M41.4 71.4L52 58.1L72 88L51.4 88Z"
+                  /></svg
+                >16px</span
+              >
+            </div>
+            <figcaption>
+              Smallest sizes: 16 pixels high for the k, 80 pixels wide for the
+              full name.
+            </figcaption>
+          </figure>
+        </div>
+        <h3>Don’t</h3>
+        <div class="g6">
+          <figure class="">
+            <div class="panel small" style="background: #05080b">
+              <svg viewBox="0 0 72 88" aria-hidden="true" style="">
+                <path fill="#F1F7F7" d="M0 0L18 0L18 88L0 88Z" />
+                <path
+                  fill="#FF6B7D"
+                  d="M26 54L50.4 23.5L72 23.5L39.17 64.54Z"
+                />
+                <path fill="#F1F7F7" d="M41.4 71.4L52 58.1L72 88L51.4 88Z" />
+              </svg>
+            </div>
+            <figcaption>Change the mint piece to another color</figcaption>
+          </figure>
+          <figure class="">
+            <div class="panel small" style="background: #05080b">
+              <svg viewBox="0 0 72 88" aria-hidden="true" style="">
+                <path fill="#3DFFC9" d="M0 0L18 0L18 88L0 88Z" />
+                <path
+                  fill="#3DFFC9"
+                  d="M26 54L50.4 23.5L72 23.5L39.17 64.54Z"
+                />
+                <path fill="#3DFFC9" d="M41.4 71.4L52 58.1L72 88L51.4 88Z" />
+              </svg>
+            </div>
+            <figcaption>Make the whole k mint</figcaption>
+          </figure>
+          <figure class="">
+            <div class="panel small" style="background: #05080b">
+              <svg
+                viewBox="0 0 72 88"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+                style="width: 120px; height: 56px"
+              >
+                <path fill="#F1F7F7" d="M0 0L18 0L18 88L0 88Z" />
+                <path
+                  fill="#3DFFC9"
+                  d="M26 54L50.4 23.5L72 23.5L39.17 64.54Z"
+                />
+                <path fill="#F1F7F7" d="M41.4 71.4L52 58.1L72 88L51.4 88Z" />
+              </svg>
+            </div>
+            <figcaption>Stretch it</figcaption>
+          </figure>
+          <figure class="">
+            <div class="panel small" style="background: #05080b">
+              <svg
+                viewBox="0 0 72 88"
+                aria-hidden="true"
+                style="transform: rotate(-18deg)"
+              >
+                <path fill="#F1F7F7" d="M0 0L18 0L18 88L0 88Z" />
+                <path
+                  fill="#3DFFC9"
+                  d="M26 54L50.4 23.5L72 23.5L39.17 64.54Z"
+                />
+                <path fill="#F1F7F7" d="M41.4 71.4L52 58.1L72 88L51.4 88Z" />
+              </svg>
+            </div>
+            <figcaption>Tilt it</figcaption>
+          </figure>
+          <figure class="">
+            <div class="panel small" style="background: #05080b">
+              <svg viewBox="0 0 72 88" aria-hidden="true">
+                <path fill="#F1F7F7" d="M0 0L18 0L18 88L0 88Z" />
+                <path
+                  fill="#3DFFC9"
+                  d="M18 54L42.4 23.5L64 23.5L31.17 64.54Z"
+                />
+                <path fill="#F1F7F7" d="M31.4 66.4L42 53.1L62 83L41.4 83Z" />
+              </svg>
+            </div>
+            <figcaption>Close the gaps</figcaption>
+          </figure>
+          <figure class="">
+            <div class="panel small" style="background: #05080b">
+              <svg
+                viewBox="0 0 557.5 89.5"
+                aria-hidden="true"
+                style="width: 84%; height: auto"
+              >
+                <path fill="#F1F7F7" d="M0 0L18 0L18 88L0 88Z" />
+                <path
+                  fill="#3DFFC9"
+                  d="M26 54L50.4 23.5L72 23.5L39.17 64.54Z"
+                />
+                <path fill="#F1F7F7" d="M41.4 71.4L52 58.1L72 88L51.4 88Z" />
+                <g transform="translate(104 0) scale(1)">
+                  <path fill="#F1F7F7" d="M0 0L18 0L18 88L0 88Z" />
+                  <path
+                    fill="#3DFFC9"
+                    d="M26 54L50.4 23.5L72 23.5L39.17 64.54Z"
+                  />
+                  <path fill="#F1F7F7" d="M41.4 71.4L52 58.1L72 88L51.4 88Z" />
+                  <path
+                    fill="#F1F7F7"
+                    d="M105.34 88.00C99.88 88.00 95.78 86.61 93.03 83.82C90.27 81.03 88.90 76.93 88.90 71.53L88.90 37.68L76.60 37.68L76.60 23.50L88.90 23.50L88.90 6.73L107.33 3.16L107.33 23.50L123.60 23.50L123.60 37.68L107.33 37.68L107.33 66.28C107.33 68.40 107.83 69.89 108.83 70.74C109.83 71.59 111.29 72.01 113.21 72.01L123.60 72.01L123.60 88.00ZM129.15 88.00L129.15 23.50L146.13 23.50L146.84 34.03L147.55 34.03C148.92 30.52 151.15 27.73 154.25 25.67C157.35 23.60 161.06 22.57 165.36 22.57C166.47 22.57 167.49 22.60 168.41 22.66C169.32 22.72 170.15 22.82 170.86 22.95L170.86 39.87C169.98 39.65 169.03 39.50 167.99 39.40C166.96 39.31 165.94 39.26 164.94 39.26C161.53 39.26 158.57 39.85 156.06 41.04C153.55 42.23 151.60 44.08 150.18 46.58C148.77 49.09 148.00 52.32 147.85 56.29L147.85 88.00ZM201.40 89.16C196.66 89.16 192.33 88.39 188.44 86.83C184.54 85.27 181.18 83.03 178.38 80.09C175.57 77.16 173.41 73.65 171.89 69.56C170.38 65.47 169.62 60.89 169.62 55.80C169.62 48.95 170.95 43.03 173.61 38.05C176.26 33.06 179.99 29.22 184.78 26.53C189.57 23.83 195.10 22.49 201.38 22.49C205.63 22.49 209.36 22.98 212.57 23.95C215.78 24.93 218.53 26.29 220.81 28.03C223.09 29.77 224.86 31.80 226.12 34.14L226.88 34.14L227.44 23.50L245.24 23.50L245.24 88.00L226.49 88.00L226.49 77.04L225.74 77.04C223.73 80.74 220.53 83.68 216.14 85.87C211.75 88.07 206.84 89.16 201.40 89.16ZM207.09 74.89C211.12 74.89 214.58 74.10 217.49 72.50C220.39 70.91 222.61 68.78 224.13 66.13C225.66 63.47 226.42 60.54 226.42 57.35L226.42 53.83C226.42 50.66 225.66 47.78 224.13 45.21C222.61 42.63 220.39 40.58 217.49 39.05C214.58 37.52 211.12 36.76 207.09 36.76C203.40 36.76 200.17 37.49 197.39 38.95C194.62 40.42 192.44 42.57 190.86 45.41C189.28 48.24 188.49 51.71 188.49 55.80C188.49 59.78 189.26 63.21 190.80 66.07C192.35 68.94 194.51 71.13 197.29 72.63C200.08 74.14 203.34 74.89 207.09 74.89ZM282.20 89.27C277.43 89.27 273.08 88.49 269.18 86.94C265.28 85.38 261.91 83.13 259.07 80.18C256.24 77.23 254.06 73.69 252.53 69.57C251.01 65.44 250.24 60.84 250.24 55.78C250.24 48.97 251.58 43.07 254.24 38.07C256.92 33.07 260.67 29.20 265.51 26.45C270.36 23.71 275.97 22.33 282.36 22.33C286.01 22.33 289.41 22.81 292.54 23.77C295.67 24.72 298.42 26.10 300.78 27.91C303.13 29.72 304.98 31.90 306.32 34.46L307.11 34.46L307.11 0.00L325.86 0.00L325.86 88.00L307.96 88.00L307.50 77.22L306.71 77.22C304.83 80.76 301.83 83.66 297.73 85.90C293.63 88.14 288.45 89.27 282.20 89.27ZM287.92 75.00C291.84 75.00 295.24 74.25 298.11 72.77C300.97 71.28 303.18 69.21 304.72 66.55C306.26 63.89 307.04 60.86 307.04 57.45L307.04 54.15C307.04 50.71 306.26 47.68 304.72 45.07C303.18 42.45 300.99 40.39 298.14 38.91C295.31 37.42 291.90 36.68 287.92 36.68C284.04 36.68 280.69 37.43 277.87 38.94C275.06 40.44 272.89 42.62 271.38 45.46C269.86 48.30 269.11 51.74 269.11 55.78C269.11 59.73 269.86 63.15 271.38 66.04C272.89 68.92 275.06 71.13 277.87 72.68C280.69 74.23 284.04 75.00 287.92 75.00ZM369.19 89.11C361.26 89.11 354.45 87.73 348.76 84.98C343.06 82.23 338.69 78.38 335.63 73.44C332.57 68.49 331.03 62.71 331.03 56.10C331.03 49.08 332.61 43.07 335.75 38.06C338.90 33.04 343.34 29.19 349.09 26.50C354.84 23.80 361.58 22.45 369.32 22.45C377.84 22.45 384.99 24.00 390.76 27.10C396.52 30.19 400.76 34.54 403.47 40.14C406.18 45.74 407.17 52.34 406.44 59.96L350.66 59.96C350.78 63.39 351.64 66.28 353.26 68.64C354.88 71.00 357.14 72.79 360.05 74.03C362.96 75.27 366.33 75.89 370.16 75.89C374.38 75.89 378.10 75.11 381.31 73.56C384.52 72.00 386.54 69.97 387.39 67.48L405.86 67.48C405.04 71.99 402.96 75.86 399.61 79.09C396.26 82.33 391.98 84.81 386.76 86.53C381.54 88.25 375.68 89.11 369.19 89.11ZM350.17 50.60L349.49 49.39L388.52 49.39L387.61 50.53C387.60 47.22 386.86 44.41 385.41 42.11C383.96 39.81 381.87 38.07 379.15 36.88C376.43 35.70 373.15 35.11 369.32 35.11C365.51 35.11 362.21 35.74 359.42 36.99C356.63 38.25 354.45 40.04 352.89 42.36C351.34 44.67 350.43 47.42 350.17 50.60ZM411.76 88.00L411.76 23.50L428.74 23.50L429.45 34.03L430.16 34.03C431.53 30.52 433.76 27.73 436.86 25.67C439.97 23.60 443.67 22.57 447.98 22.57C449.09 22.57 450.10 22.60 451.02 22.66C451.94 22.72 452.76 22.82 453.47 22.95L453.47 39.87C452.60 39.65 451.64 39.50 450.60 39.40C449.57 39.31 448.55 39.26 447.55 39.26C444.14 39.26 441.19 39.85 438.67 41.04C436.17 42.23 434.21 44.08 432.80 46.58C431.38 49.09 430.61 52.32 430.46 56.29L430.46 88.00Z"
+                  />
+                </g>
+              </svg>
+            </div>
+            <figcaption>Put the k next to the full name</figcaption>
+          </figure>
+        </div>
+      </section>
+      <section id="color">
+        <header>
+          <h2>Color</h2>
+          <p>
+            Mostly black, with a little mint. Mint means money, so when it shows
+            up, it matters.
+          </p>
+        </header>
+        <div class="fields">
+          <div class="f-black" style="background: #05080b; color: #f1f7f7">
+            <b>Black</b><code>#05080B</code
+            ><span>The background. It leans blue, so it looks cold.</span>
+          </div>
+          <div class="f-mint" style="background: #3dffc9; color: #002b21">
+            <b>Mint</b><code>#3DFFC9</code
+            ><span
+              >Money: gains, prices going up, the edge and the buy button.</span
+            >
+          </div>
+          <div class="" style="background: #f1f7f7; color: #05080b">
+            <b>Ice</b><code>#F1F7F7</code
+            ><span>Main text, and ktrader’s own odds.</span>
+          </div>
+          <div class="" style="background: #8497a2; color: #05080b">
+            <b>Steel</b><code>#8497A2</code
+            ><span>The market’s price, and labels.</span>
+          </div>
+          <div class="" style="background: #ff6b7d; color: #33060e">
+            <b>Coral</b><code>#FF6B7D</code
+            ><span>Losses and prices going down.</span>
+          </div>
+          <div class="" style="background: #ffc857; color: #05080b">
+            <b>Amber</b><code>#FFC857</code><span>Warnings only.</span>
+          </div>
+          <div class="" style="background: #8ccbff; color: #05080b">
+            <b>Sky</b><code>#8CCBFF</code
+            ><span>The focus ring and order sizes.</span>
+          </div>
+        </div>
+        <div class="notes">
+          <p>
+            <b>Keep mint for money.</b> Don’t use it for links, borders or
+            decoration. The logo and the big cropped k are the only exceptions.
+          </p>
+          <p>
+            <b>Never use color alone.</b> Up and down also get a sign, an arrow
+            or a word.
+          </p>
+          <p>
+            <b>Main buttons are ice on black.</b> On a light page, they’re
+            black. Only a buy button is mint.
+          </p>
+        </div>
+        <h3>Scales</h3>
+        <div class="scale" role="img" aria-label="Ink scale">
+          <span style="background: #020405; color: #f1f7f7">1000</span
+          ><span style="background: #05080b; color: #f1f7f7">950</span
+          ><span style="background: #080d11; color: #f1f7f7">900</span
+          ><span style="background: #0d141a; color: #f1f7f7">850</span
+          ><span style="background: #131c23; color: #f1f7f7">800</span
+          ><span style="background: #1d2a33; color: #f1f7f7">700</span
+          ><span style="background: #33434e; color: #f1f7f7">600</span
+          ><span style="background: #5f727e; color: #f1f7f7">500</span
+          ><span style="background: #8497a2; color: #05080b">400</span
+          ><span style="background: #a9b9c1; color: #05080b">300</span
+          ><span style="background: #d0dbe0; color: #05080b">200</span
+          ><span style="background: #e4ecef; color: #05080b">100</span
+          ><span style="background: #f1f7f7; color: #05080b">50</span>
+        </div>
+        <div class="scale" role="img" aria-label="Mint scale">
+          <span style="background: #e9fff8; color: #05080b">50</span
+          ><span style="background: #d0fff1; color: #05080b">100</span
+          ><span style="background: #a3ffe4; color: #05080b">200</span
+          ><span style="background: #74ffd7; color: #05080b">300</span
+          ><span style="background: #3dffc9; color: #05080b">400</span
+          ><span style="background: #13e3af; color: #05080b">500</span
+          ><span style="background: #00b88c; color: #05080b">600</span
+          ><span style="background: #008f6e; color: #05080b">700</span
+          ><span style="background: #007257; color: #f1f7f7">800</span
+          ><span style="background: #004d3b; color: #f1f7f7">900</span
+          ><span style="background: #002b21; color: #f1f7f7">950</span>
+        </div>
+        <h3>Text colors</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Role</th>
+              <th>Use</th>
+              <th>Dark</th>
+              <th>Dark contrast</th>
+              <th>Light</th>
+              <th>Light contrast</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-l="Role"><code>foreground</code></td>
+              <td data-l="Use">Main text</td>
+              <td data-l="Dark">
+                <i class="chip" style="background: #f1f7f7"></i
+                ><code>#f1f7f7</code>
+              </td>
+              <td data-l="Dark contrast">18.5</td>
+              <td data-l="Light">
+                <i class="chip" style="background: #05080b"></i
+                ><code>#05080b</code>
+              </td>
+              <td data-l="Light contrast">18.5</td>
+            </tr>
+            <tr>
+              <td data-l="Role"><code>soft</code></td>
+              <td data-l="Use">Second text</td>
+              <td data-l="Dark">
+                <i class="chip" style="background: #a9b9c1"></i
+                ><code>#a9b9c1</code>
+              </td>
+              <td data-l="Dark contrast">9.9</td>
+              <td data-l="Light">
+                <i class="chip" style="background: #33434e"></i
+                ><code>#33434e</code>
+              </td>
+              <td data-l="Light contrast">9.4</td>
+            </tr>
+            <tr>
+              <td data-l="Role"><code>muted-foreground</code></td>
+              <td data-l="Use">Labels and captions</td>
+              <td data-l="Dark">
+                <i class="chip" style="background: #8497a2"></i
+                ><code>#8497a2</code>
+              </td>
+              <td data-l="Dark contrast">6.6</td>
+              <td data-l="Light">
+                <i class="chip" style="background: #4e606b"></i
+                ><code>#4e606b</code>
+              </td>
+              <td data-l="Light contrast">6.0</td>
+            </tr>
+            <tr>
+              <td data-l="Role"><code>up</code></td>
+              <td data-l="Use">Money made and prices up, as text</td>
+              <td data-l="Dark">
+                <i class="chip" style="background: #3dffc9"></i
+                ><code>#3dffc9</code>
+              </td>
+              <td data-l="Dark contrast">15.6</td>
+              <td data-l="Light">
+                <i class="chip" style="background: #007257"></i
+                ><code>#007257</code>
+              </td>
+              <td data-l="Light contrast">5.5</td>
+            </tr>
+            <tr>
+              <td data-l="Role"><code>down</code></td>
+              <td data-l="Use">Money lost and prices down, as text</td>
+              <td data-l="Dark">
+                <i class="chip" style="background: #ff6b7d"></i
+                ><code>#ff6b7d</code>
+              </td>
+              <td data-l="Dark contrast">7.3</td>
+              <td data-l="Light">
+                <i class="chip" style="background: #c0233c"></i
+                ><code>#c0233c</code>
+              </td>
+              <td data-l="Light contrast">5.5</td>
+            </tr>
+            <tr>
+              <td data-l="Role"><code>warn</code></td>
+              <td data-l="Use">Warnings, as text</td>
+              <td data-l="Dark">
+                <i class="chip" style="background: #ffc857"></i
+                ><code>#ffc857</code>
+              </td>
+              <td data-l="Dark contrast">13.1</td>
+              <td data-l="Light">
+                <i class="chip" style="background: #8a5a00"></i
+                ><code>#8a5a00</code>
+              </td>
+              <td data-l="Light contrast">5.5</td>
+            </tr>
+            <tr>
+              <td data-l="Role"><code>market</code></td>
+              <td data-l="Use">The market’s price</td>
+              <td data-l="Dark">
+                <i class="chip" style="background: #8497a2"></i
+                ><code>#8497a2</code>
+              </td>
+              <td data-l="Dark contrast">6.6</td>
+              <td data-l="Light">
+                <i class="chip" style="background: #5f727e"></i
+                ><code>#5f727e</code>
+              </td>
+              <td data-l="Light contrast">4.6</td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="note">
+          Contrast compares each color with the page behind it. Text needs 4.5
+          or more. The market color is for marks in charts, which need 3.
+        </p>
+      </section>
+      <section id="type">
+        <header>
+          <h2>Type</h2>
+          <p>
+            Mona Sans does almost everything. It’s free to use and comes from
+            Google Fonts.
+          </p>
+        </header>
+        <div class="spec">
+          <p
+            style="
+              font-size: clamp(44px, 8vw, 92px);
+              font-weight: 700;
+              font-stretch: 115%;
+            "
+          >
+            The price is wrong.
+          </p>
+          <small
+            >Mona Sans, weight 700, width 115. Slogans and page titles.</small
+          >
+        </div>
+        <div class="spec">
+          <p style="font-size: 30px; font-weight: 650; font-stretch: 106%">
+            Wait. Nothing’s cheap right now.
+          </p>
+          <small
+            >Mona Sans, weight 650. Headings, always in sentence case.</small
+          >
+        </div>
+        <div class="spec">
+          <p class="body">
+            Every 15 minutes, a new market asks if Bitcoin will be up or down.
+            We work out our own odds and show you the gap.
+          </p>
+          <small
+            >Mona Sans, weight 420, 16 or 17 pixels, up to 70 characters a
+            line.</small
+          >
+        </div>
+        <div class="spec">
+          <p class="nums">58% 51¢ +5¢ −$5.10</p>
+          <small
+            >Tabular figures, so columns line up and digits don’t jump.</small
+          >
+        </div>
+        <div class="spec">
+          <p class="mono">KXBTC15M</p>
+          <small>JetBrains Mono, for tickers and code only.</small>
+        </div>
+        <p class="note">
+          PowerPoint and Word files use Arial, because almost every computer has
+          it.
+        </p>
+      </section>
+      <section id="icons">
+        <header>
+          <h2>Icons and spinner</h2>
+          <p>
+            Icons are 24 pixels square with 2-pixel lines and sharp corners.
+            Money icons get mint. The rest match the text.
+          </p>
+        </header>
+        <ul class="icons">
+          <li class="now" style="--icon-accent: currentColor">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <g
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="miter"
+                stroke-miterlimit="10"
+              >
+                <circle cx="12" cy="12" r="9" />
+                <path
+                  fill="var(--icon-accent, currentColor)"
+                  stroke="none"
+                  d="M7.6 16L14 8h2.8L10.4 16Z"
+                />
+              </g></svg
+            >Now
+          </li>
+          <li class="levels" style="--icon-accent: currentColor">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <g
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="miter"
+                stroke-miterlimit="10"
+              >
+                <path d="M3 5h18M3 19h18M3 12h3.500M17.500 12H21" />
+                <path
+                  fill="var(--icon-accent, currentColor)"
+                  stroke="none"
+                  d="M7.9 15L12.7 9h3.4L11.3 15Z"
+                />
+              </g></svg
+            >Levels
+          </li>
+          <li class="flow" style="--icon-accent: currentColor">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <g
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="miter"
+                stroke-miterlimit="10"
+              >
+                <path d="M3 8h15M14 3.500 18.500 8 14 12.500" />
+                <path
+                  stroke="var(--icon-accent, currentColor)"
+                  d="M21 17H6M10 12.500 5.500 17 10 21.500"
+                />
+              </g></svg
+            >Flow
+          </li>
+          <li class="markets" style="--icon-accent: currentColor">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <g
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="miter"
+                stroke-miterlimit="10"
+              >
+                <path d="M3 4h18v16H3zM3 9.500h18M9 9.500V20" />
+                <path
+                  fill="var(--icon-accent, currentColor)"
+                  stroke="none"
+                  d="M12.2 17.5L16.2 12.5h2.8L15 17.5Z"
+                />
+              </g></svg
+            >Markets
+          </li>
+          <li class="backtest" style="--icon-accent: currentColor">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <g
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="miter"
+                stroke-miterlimit="10"
+              >
+                <path d="M3 4v5h5" />
+                <path d="M3.600 9A9 9 0 1 1 3 12.500" />
+                <path
+                  stroke="var(--icon-accent, currentColor)"
+                  d="M12 7v5.500l4 2.500"
+                />
+              </g></svg
+            >Backtest
+          </li>
+          <li class="bot" style="--icon-accent: currentColor">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <g
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="miter"
+                stroke-miterlimit="10"
+              >
+                <path d="M4 8h16v12H4zM12 8V3M9 3h6M1.500 12v4M22.500 12v4" />
+                <path
+                  fill="var(--icon-accent, currentColor)"
+                  stroke="none"
+                  d="M7.2 16.5L10.8 12h1.7L8.9 16.5Z"
+                />
+                <path
+                  fill="var(--icon-accent, currentColor)"
+                  stroke="none"
+                  d="M12.7 16.5L16.3 12h1.7L14.4 16.5Z"
+                />
+              </g></svg
+            >Bot
+          </li>
+          <li class="news" style="--icon-accent: currentColor">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <g
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="miter"
+                stroke-miterlimit="10"
+              >
+                <path d="M4 3h16v18H4zM8 13h8M8 17h5" />
+                <path
+                  fill="var(--icon-accent, currentColor)"
+                  stroke="none"
+                  d="M8 6h8v4H8z"
+                />
+              </g></svg
+            >News
+          </li>
+          <li class="journal" style="--icon-accent: currentColor">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <g
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="miter"
+                stroke-miterlimit="10"
+              >
+                <path d="M5 3h14v18H5zM9 3v18" />
+                <path
+                  stroke="var(--icon-accent, currentColor)"
+                  d="M12.500 8H16M12.500 12H16"
+                />
+              </g></svg
+            >Journal
+          </li>
+          <li class="lab" style="--icon-accent: currentColor">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <g
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="miter"
+                stroke-miterlimit="10"
+              >
+                <path d="M8 3h8M10 3v6L4 21h16L14 9V3" />
+                <path
+                  fill="var(--icon-accent, currentColor)"
+                  stroke="none"
+                  d="M9.200 13.500h5.600l2.500 5.500H6.700z"
+                />
+              </g></svg
+            >Lab
+          </li>
+          <li class="up" style="--icon-accent: var(--up-mark)">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <g
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="miter"
+                stroke-miterlimit="10"
+              >
+                <path
+                  stroke="var(--icon-accent, currentColor)"
+                  d="M12 21V4M5 11l7-7 7 7"
+                />
+              </g></svg
+            >Up
+          </li>
+          <li class="down" style="--icon-accent: currentColor">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <g
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="miter"
+                stroke-miterlimit="10"
+              >
+                <path d="M12 3v17M5 13l7 7 7-7" />
+              </g></svg
+            >Down
+          </li>
+          <li class="wait" style="--icon-accent: currentColor">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <g
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="miter"
+                stroke-miterlimit="10"
+              >
+                <path d="M8 4v16M16 4v16" />
+              </g></svg
+            >Wait
+          </li>
+          <li class="edge" style="--icon-accent: var(--up-mark)">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <g
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="miter"
+                stroke-miterlimit="10"
+              >
+                <path d="M4 3v18M20 3v18" />
+                <path
+                  fill="var(--icon-accent, currentColor)"
+                  stroke="none"
+                  d="M6.8 17.5L15.6 6.5h1.6L8.4 17.5Z"
+                />
+              </g></svg
+            >Edge
+          </li>
+          <li class="money" style="--icon-accent: var(--up-mark)">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <g
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="miter"
+                stroke-miterlimit="10"
+              >
+                <circle cx="12" cy="12" r="9" />
+                <path
+                  stroke="var(--icon-accent, currentColor)"
+                  d="M15.500 9H10.500a1.500 1.500 0 0 0 0 3h3a1.500 1.500 0 0 1 0 3H8.500M12 6.500V9M12 15v2.500"
+                />
+              </g></svg
+            >Money
+          </li>
+          <li class="stop" style="--icon-accent: currentColor">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <g
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="miter"
+                stroke-miterlimit="10"
+              >
+                <path d="M8 3h8l5 5v8l-5 5H8l-5-5V8zM9 9l6 6M15 9l-6 6" />
+              </g></svg
+            >Stop
+          </li>
+          <li class="alert" style="--icon-accent: currentColor">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <g
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="miter"
+                stroke-miterlimit="10"
+              >
+                <path
+                  d="M5 18V10a7 7 0 0 1 14 0v8M2.500 18h19M9.500 21.500h5"
+                />
+              </g></svg
+            >Alert
+          </li>
+        </ul>
+        <h3>Spinner</h3>
+        <div class="g2">
+          <figure class="">
+            <div class="panel" style="background: #05080b">
+              <img
+                src="spinner/spinner-on-dark.svg"
+                alt="Spinner"
+                width="72"
+                height="88"
+              />
+            </div>
+            <figcaption>
+              The mint piece slides through the k. For people who turn off
+              motion, it fades instead.
+            </figcaption>
+          </figure>
+          <figure class="">
+            <div class="panel" style="background: #ffffff">
+              <img
+                src="spinner/spinner-on-light.svg"
+                alt="Spinner"
+                width="72"
+                height="88"
+              />
+            </div>
+            <figcaption>
+              The light version. A small one takes the color of the text around
+              it.
+            </figcaption>
+          </figure>
+        </div>
+        <h3>App icons</h3>
+        <div class="apps">
+          <img
+            class="app"
+            src="pwa/icon-192.png"
+            alt="App icon"
+            width="192"
+            height="192"
+          /><img
+            class="app"
+            src="pwa/icon-maskable-192.png"
+            alt="Android app icon"
+            width="192"
+            height="192"
+          /><img
+            class="app"
+            src="pwa/shortcut-now.png"
+            alt="Now shortcut"
+            width="96"
+            height="96"
+          /><img
+            class="app"
+            src="pwa/shortcut-levels.png"
+            alt="Levels shortcut"
+            width="96"
+            height="96"
+          /><img
+            class="app"
+            src="pwa/shortcut-bot.png"
+            alt="Bot shortcut"
+            width="96"
+            height="96"
+          /><img
+            class="app"
+            src="pwa/shortcut-journal.png"
+            alt="Journal shortcut"
+            width="96"
+            height="96"
+          />
+        </div>
+      </section>
+      <section id="app">
+        <header>
+          <h2>Calls in the app</h2>
+          <p>
+            A call, a wait and a loss get the same space and the same type size.
+          </p>
+        </header>
+        <div class="g3">
+          <div class="call up">
+            <div>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <g
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linejoin="miter"
+                  stroke-miterlimit="10"
+                >
+                  <path
+                    stroke="var(--icon-accent, currentColor)"
+                    d="M12 21V4M5 11l7-7 7 7"
+                  />
+                </g></svg
+              ><b>Up</b>
+            </div>
+            <p>5¢ cheap</p>
+            <small>Our odds 58%, price 51¢, fee 2¢</small>
+          </div>
+          <div class="call wait">
+            <div>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <g
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linejoin="miter"
+                  stroke-miterlimit="10"
+                >
+                  <path d="M8 4v16M16 4v16" />
+                </g></svg
+              ><b>Wait</b>
+            </div>
+            <p>The price is fair</p>
+            <small>Our odds 52%, price 51¢, fee 2¢</small>
+          </div>
+          <div class="call down">
+            <div>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <g
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linejoin="miter"
+                  stroke-miterlimit="10"
+                >
+                  <path d="M12 3v17M5 13l7 7 7-7" />
+                </g></svg
+              ><b>Loss</b>
+            </div>
+            <p>−$5.10</p>
+            <small>The call was 58%. This was the other 42%.</small>
+          </div>
+        </div>
+        <div class="buttons">
+          <button type="button" class="b1">Open on Kalshi</button
+          ><button type="button" class="b2">Buy up at 51¢</button
+          ><button type="button">See the math</button>
+        </div>
+        <p class="note">
+          Example numbers. The first button is the main one, the second is for
+          buying, and the third is for everything else.
+        </p>
+      </section>
+      <section id="wallpapers">
+        <header>
+          <h2>Wallpapers</h2>
+          <p>
+            Three designs for phones and desktops: cut, levels and quiet. Phone
+            versions stay calm behind the clock.
+          </p>
+        </header>
+        <div class="walls">
+          <div class="desk">
+            <img
+              class=""
+              src="wallpapers/desktop/ktrader-cut-4k-3840x2160.png"
+              alt="Cut desktop wallpaper"
+              width="3840"
+              height="2160"
+            /><img
+              class=""
+              src="wallpapers/desktop/ktrader-levels-4k-3840x2160.png"
+              alt="Levels desktop wallpaper"
+              width="3840"
+              height="2160"
+            /><img
+              class=""
+              src="wallpapers/desktop/ktrader-quiet-4k-3840x2160.png"
+              alt="Quiet desktop wallpaper"
+              width="3840"
+              height="2160"
+            />
+          </div>
+          <div class="phones">
+            <img
+              class=""
+              src="wallpapers/phone/ktrader-cut-iphone-1320x2868.png"
+              alt="Cut phone wallpaper"
+              width="1320"
+              height="2868"
+            /><img
+              class=""
+              src="wallpapers/phone/ktrader-levels-iphone-1320x2868.png"
+              alt="Levels phone wallpaper"
+              width="1320"
+              height="2868"
+            /><img
+              class=""
+              src="wallpapers/phone/ktrader-quiet-iphone-1320x2868.png"
+              alt="Quiet phone wallpaper"
+              width="1320"
+              height="2868"
+            />
+          </div>
+        </div>
+      </section>
+      <section id="social">
+        <header>
+          <h2>Social images</h2>
+          <p>
+            Words stay clear of the profile photo and the buttons that each site
+            puts on top.
+          </p>
+        </header>
+        <div class="g3">
+          <figure class="">
+            <img
+              class=""
+              src="social/x/ktrader-x-header-1500x500.png"
+              alt="X header, 1500 × 500"
+              width="1500"
+              height="500"
+            />
+            <figcaption>X header, 1500 × 500</figcaption>
+          </figure>
+          <figure class="">
+            <img
+              class=""
+              src="social/linkedin/ktrader-linkedin-personal-1584x396.png"
+              alt="LinkedIn personal banner, 1584 × 396"
+              width="1584"
+              height="396"
+            />
+            <figcaption>LinkedIn personal banner, 1584 × 396</figcaption>
+          </figure>
+          <figure class="">
+            <img
+              class=""
+              src="social/linkedin/ktrader-linkedin-company-1128x191.png"
+              alt="LinkedIn company cover, 1128 × 191"
+              width="1128"
+              height="191"
+            />
+            <figcaption>LinkedIn company cover, 1128 × 191</figcaption>
+          </figure>
+          <figure class="">
+            <img
+              class=""
+              src="social/link-preview/link-preview-1200x630.png"
+              alt="Link preview, 1200 × 630"
+              width="1200"
+              height="630"
+            />
+            <figcaption>Link preview, 1200 × 630</figcaption>
+          </figure>
+          <figure class="">
+            <img
+              class=""
+              src="social/youtube/ktrader-youtube-banner-2560x1440.png"
+              alt="YouTube banner, 2560 × 1440. Phones show only the middle."
+              width="2560"
+              height="1440"
+            />
+            <figcaption>
+              YouTube banner, 2560 × 1440. Phones show only the middle.
+            </figcaption>
+          </figure>
+          <figure class="">
+            <img
+              class=""
+              src="social/youtube/ktrader-youtube-thumbnail-1280x720.png"
+              alt="YouTube thumbnail, 1280 × 720"
+              width="1280"
+              height="720"
+            />
+            <figcaption>YouTube thumbnail, 1280 × 720</figcaption>
+          </figure>
+        </div>
+        <div class="g5">
+          <figure class="">
+            <img
+              class=""
+              src="social/tiktok/ktrader-tiktok-cover-1080x1920.png"
+              alt="TikTok cover. TikTok has no banner."
+              width="1080"
+              height="1920"
+            />
+            <figcaption>TikTok cover. TikTok has no banner.</figcaption>
+          </figure>
+          <figure class="">
+            <img
+              class=""
+              src="social/tiktok/ktrader-tiktok-end-card-1080x1920.png"
+              alt="TikTok end card"
+              width="1080"
+              height="1920"
+            />
+            <figcaption>TikTok end card</figcaption>
+          </figure>
+          <figure class="">
+            <img
+              class=""
+              src="social/post/ktrader-post-example-1080x1350.png"
+              alt="Post, 1080 × 1350"
+              width="1080"
+              height="1350"
+            />
+            <figcaption>Post, 1080 × 1350</figcaption>
+          </figure>
+          <figure class="round">
+            <img
+              class=""
+              src="social/avatar/ktrader-avatar-black-1024.png"
+              alt="Profile photo"
+              width="1024"
+              height="1024"
+            />
+            <figcaption>Profile photo</figcaption>
+          </figure>
+          <figure class="round">
+            <img
+              class=""
+              src="social/avatar/ktrader-avatar-mint-1024.png"
+              alt="Second profile photo"
+              width="1024"
+              height="1024"
+            />
+            <figcaption>Second profile photo</figcaption>
+          </figure>
+        </div>
+      </section>
+      <section id="voice">
+        <header>
+          <h2>Voice</h2>
+          <p>
+            For people aged 18 to 34 who are new to trading, live on their
+            phones and spot hype fast. Talk like the friend who checked the
+            math.
+          </p>
+        </header>
+        <div class="slogan">
+          <p>The price is wrong.</p>
+          <span>Signals and bots for Kalshi</span>
+        </div>
+        <div class="notes">
+          <p>
+            <b>Aim it at the price.</b> Never at a person, and never at Kalshi.
+          </p>
+          <p>
+            <b>Don’t promise after it.</b> “The price is wrong” is fine. “So
+            you’ll win” is not.
+          </p>
+          <p>
+            <b>Keep it for the brand.</b> For a call, give the number: “Up looks
+            5¢ cheap.”
+          </p>
+        </div>
+        <dl class="traits">
+          <div>
+            <dt>Quick</dt>
+            <dd>The answer first. The reason in one line.</dd>
+          </div>
+          <div>
+            <dt>Plain</dt>
+            <dd>Words a friend would use.</dd>
+          </div>
+          <div>
+            <dt>Straight</dt>
+            <dd>Losses get the same size and words as wins.</dd>
+          </div>
+          <div>
+            <dt>Dry</dt>
+            <dd>A light joke is fine. Never about a loss.</dd>
+          </div>
+          <div>
+            <dt>Open</dt>
+            <dd>We show the math and say what we don’t know.</dd>
+          </div>
+        </dl>
+        <h3>Sample lines</h3>
+        <div class="g3">
+          <blockquote>
+            <p>The price is wrong. By 5¢, after fees.</p>
+            <cite>X</cite>
+          </blockquote>
+          <blockquote>
+            <p>We said wait 40 times today. Here’s the one time we didn’t.</p>
+            <cite>TikTok</cite>
+          </blockquote>
+          <blockquote>
+            <p>Up looks 5¢ cheap at 51¢. 9 min left.</p>
+            <cite>Alert</cite>
+          </blockquote>
+          <blockquote>
+            <p>Down $5.10. The call was 58%, and this was the other 42%.</p>
+            <cite>A loss</cite>
+          </blockquote>
+          <blockquote>
+            <p>58% is not a promise. It’s 42% wrong, on purpose.</p>
+            <cite>X</cite>
+          </blockquote>
+          <blockquote>
+            <p>You hit your $60 stop. The bot is off until tomorrow.</p>
+            <cite>Daily stop</cite>
+          </blockquote>
+        </div>
+        <p class="note">All numbers are examples.</p>
+        <div class="g2 text">
+          <div>
+            <h3>Words</h3>
+            <table>
+              <thead>
+                <tr>
+                  <th>Say</th>
+                  <th>Not</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td data-l="Say"><b>edge</b></td>
+                  <td data-l="Not">alpha, free money, sure thing</td>
+                </tr>
+                <tr>
+                  <td data-l="Say"><b>call</b></td>
+                  <td data-l="Not">tip, pick, lock</td>
+                </tr>
+                <tr>
+                  <td data-l="Say"><b>wait</b></td>
+                  <td data-l="Not">no signal, hold off</td>
+                </tr>
+                <tr>
+                  <td data-l="Say"><b>up, down</b></td>
+                  <td data-l="Not">bullish, bearish, moon, dump</td>
+                </tr>
+                <tr>
+                  <td data-l="Say"><b>what you can lose</b></td>
+                  <td data-l="Not">downside exposure</td>
+                </tr>
+                <tr>
+                  <td data-l="Say"><b>practice money</b></td>
+                  <td data-l="Not">paper, simulated capital</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div>
+            <h3>Never</h3>
+            <ul>
+              <li>Promise a profit, or call a trade safe or sure.</li>
+              <li>Show wins without the losses, or made-up results as real.</li>
+              <li>Rush anyone. No “last chance” and no “don’t miss out.”</li>
+              <li>Reward trading more. No streaks, confetti or badges.</li>
+              <li>Tell someone to win back a loss.</li>
+              <li>Suggest that Kalshi runs, backs or approves ktrader.</li>
+              <li>Write for anyone under 18.</li>
+            </ul>
+          </div>
+        </div>
+        <h3>Small print</h3>
+        <p class="legal">
+          18+ only. Trading can lose money, including all you put in. Past
+          results don’t tell you what comes next. ktrader is not part of Kalshi
+          and doesn’t give financial advice.
+        </p>
+        <p class="note">
+          Put this on every ad, video description and results page. Have a
+          lawyer read ads before they run. The full guide is in
+          <code>voice.md</code>.
+        </p>
+      </section>
+      <section id="templates">
+        <header>
+          <h2>Templates</h2>
+          <p>
+            PowerPoint comes in dark and light, each with 20 layouts: the 11
+            standard ones, plus 9 more. Word has a cover, contents, tables and
+            callouts.
+          </p>
+        </header>
+        <div class="g2">
+          <figure class="">
+            <img
+              class=""
+              src="templates/preview/deck-title.png"
+              alt="Title slide"
+              width="1200"
+              height="675"
+            />
+            <figcaption>Title slide</figcaption>
+          </figure>
+          <figure class="">
+            <img
+              class=""
+              src="templates/preview/deck-number.png"
+              alt="Big number"
+              width="1200"
+              height="675"
+            />
+            <figcaption>Big number</figcaption>
+          </figure>
+          <figure class="">
+            <img
+              class=""
+              src="templates/preview/deck-chart.png"
+              alt="Chart and note"
+              width="1200"
+              height="675"
+            />
+            <figcaption>Chart and note</figcaption>
+          </figure>
+          <figure class="">
+            <img
+              class=""
+              src="templates/preview/deck-light.png"
+              alt="Table, light version"
+              width="1200"
+              height="675"
+            />
+            <figcaption>Table, light version</figcaption>
+          </figure>
+        </div>
+        <div class="g3 pages">
+          <figure class="">
+            <img
+              class=""
+              src="templates/preview/doc-cover.png"
+              alt="Word cover"
+              width="800"
+              height="1036"
+            />
+            <figcaption>Word cover</figcaption>
+          </figure>
+          <figure class="">
+            <img
+              class=""
+              src="templates/preview/doc-text.png"
+              alt="Word page with text and lists"
+              width="800"
+              height="1036"
+            />
+            <figcaption>Word page with text and lists</figcaption>
+          </figure>
+          <figure class="">
+            <img
+              class=""
+              src="templates/preview/doc-page.png"
+              alt="Word page with a table"
+              width="800"
+              height="1036"
+            />
+            <figcaption>Word page with a table</figcaption>
+          </figure>
+        </div>
+      </section>
+      <section id="files">
+        <header>
+          <h2>Files</h2>
+          <p>
+            Everything is in <code>docs/brand</code> in the ktrader repository.
+          </p>
+        </header>
+        <table>
+          <thead>
+            <tr>
+              <th>Path</th>
+              <th>Contents</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-l="Path"><code>logo/</code></td>
+              <td data-l="Contents">The full name and the k, as SVG and PNG</td>
+            </tr>
+            <tr>
+              <td data-l="Path"><code>icons/</code></td>
+              <td data-l="Contents">16 interface icons, as SVG and PNG</td>
+            </tr>
+            <tr>
+              <td data-l="Path"><code>spinner/</code></td>
+              <td data-l="Contents">Animated SVGs and a GIF</td>
+            </tr>
+            <tr>
+              <td data-l="Path"><code>pwa/</code></td>
+              <td data-l="Contents">
+                Favicons, app icons, start screens, web manifest, offline page
+                and head tags
+              </td>
+            </tr>
+            <tr>
+              <td data-l="Path"><code>tokens/</code></td>
+              <td data-l="Contents">
+                Color tokens for shadcn/ui, for any other project, and as JSON
+              </td>
+            </tr>
+            <tr>
+              <td data-l="Path"><code>wallpapers/</code></td>
+              <td data-l="Contents">Phone and desktop</td>
+            </tr>
+            <tr>
+              <td data-l="Path"><code>social/</code></td>
+              <td data-l="Contents">
+                X, LinkedIn, TikTok, YouTube, link preview and posts
+              </td>
+            </tr>
+            <tr>
+              <td data-l="Path"><code>templates/</code></td>
+              <td data-l="Contents">PowerPoint and Word</td>
+            </tr>
+            <tr>
+              <td data-l="Path"><code>voice.md</code></td>
+              <td data-l="Contents">The full voice guide</td>
+            </tr>
+            <tr>
+              <td data-l="Path"><code>source/</code></td>
+              <td data-l="Contents">The scripts that make all of this</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </main>
+    <footer>
+      ktrader brand guide, December 2026. ktrader is not part of Kalshi.
+    </footer>
+    <script>
+      {
+        const root = document.documentElement
+        const theme = document.getElementById("theme")
+        const notice = document.getElementById("notice")
+        const system = matchMedia("(prefers-color-scheme: light)")
+        const now = () =>
+          root.dataset.ktTheme ||
+          root.dataset.theme ||
+          (system.matches ? "light" : "dark")
+        const label = () => {
+          theme.textContent = now() === "dark" ? "Light" : "Dark"
+        }
+        theme.addEventListener("click", () => {
+          const next = now() === "dark" ? "light" : "dark"
+          root.dataset.ktTheme = next
+          try {
+            localStorage.setItem("ktrader:theme", next)
+          } catch {}
+          label()
+        })
+        new MutationObserver(label).observe(root, {
+          attributes: true,
+          attributeFilter: ["data-theme"],
+        })
+        system.addEventListener("change", label)
+        label()
+        let timer
+        document.getElementById("print").addEventListener("click", () => {
+          if (self === top) return print()
+          notice.hidden = false
+          clearTimeout(timer)
+          timer = setTimeout(() => {
+            notice.hidden = true
+          }, 9000)
+        })
+      }
+    </script>
+  </body>
+</html>
