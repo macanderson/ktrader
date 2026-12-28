@@ -163,10 +163,11 @@ export class ServicesStack extends Stack {
     const parameterArns = secrets.map(({ parameter }) => parameter.parameterArn)
 
     // What starts a task, before any of our code runs. The container never has this role.
+    // AWS documents the condition on the account for a task's own role and not for this one.
     const starter = new iam.Role(this, `${service}-starter`, {
       roleName: `ktrader-${name}-${service}-start`,
       description: `Fetches the ${service}'s image and secrets, and opens its log`,
-      assumedBy: this.tasks(),
+      assumedBy: new iam.ServicePrincipal("ecs-tasks.amazonaws.com"),
       inlinePolicies: {
         start: new iam.PolicyDocument({
           statements: [

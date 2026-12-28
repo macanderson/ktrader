@@ -50,6 +50,21 @@ aws iam create-service-linked-role --profile ktrader --aws-service-name elasticl
 aws iam create-service-linked-role --profile ktrader --aws-service-name elasticache.amazonaws.com
 ```
 
+AWS limits how many processors an account may use at once on Fargate, the service
+that runs our containers. The [standard limit](https://docs.aws.amazon.com/general/latest/gr/ecs-service.html)
+is 6 in each region, and a new account can start with less. Staging needs 2.5 and
+production 8, and twice as much while a new version replaces an old one. That is 21
+together. Read the limit:
+
+```bash
+aws service-quotas list-service-quotas --profile ktrader --region us-east-2 --service-code fargate --query "Quotas[?QuotaName=='Fargate On-Demand vCPU resource count'].Value" --output text
+```
+
+If it is below 32, ask for 32 in the console: Service Quotas, AWS Fargate, "Fargate
+On-Demand vCPU resource count". Do it now, because AWS can take days to answer.
+Staging needs at least 5. Without the higher limit, production's tasks do not all start and
+CloudFormation takes the services back.
+
 ## 2. The shared stack and the foundation
 
 CDK shows what it will change in permissions and asks before it goes on. Read it.
@@ -91,6 +106,10 @@ parameter that uses that key.
 
 Staging needs a database of its own, never the one of production. `openssl rand -hex 32`
 makes a good password.
+
+If you change Valkey's password before step 5, the parameter gets a new version. Put that number
+into `valkeyPasswordVersion` in `src/settings.ts` first. Otherwise Valkey starts with the old
+password, the services with the new one, and none of them can sign in.
 
 Then the certificate, which proves to browsers that the address is yours:
 
@@ -146,7 +165,7 @@ app never needs an AWS key.
 | Name               | Value                                |
 | ------------------ | ------------------------------------ |
 | `AWS_ROLE_ARN`     | `WebRoleArn` from the foundation     |
-| `CUSTOMER_KEY_ARN` | `CustomerKeyArn` from the foundation |
+| `VAULT_KMS_KEY_ID` | `CustomerKeyArn` from the foundation |
 
 AWS knows the web app by the names of the Vercel team and project. If either gets
 a new name or the project moves to another team, change `VERCEL` in
@@ -166,6 +185,8 @@ a new name or the project moves to another team, change `VERCEL` in
   `RELEASE_SUBJECT` expects. If AWS refuses one, its message says which.
 
 ## 9. Production
+
+Check first that the limit from step 1 is at least 32.
 
 Repeat steps 2, 3, 5, 6 and 7 with `production` in place of `staging`. The shared stack
 is there already. Use the hashes that you tried on staging. Production has its own
@@ -201,6 +222,10 @@ aws ecs update-service --profile ktrader --region us-east-2 --cluster ktrader-st
 
 Between these steps a task that starts may have the wrong password. It ends and is started again
 until the two match. This was not tried yet.
+
+AWS can keep the old password valid beside the new one. If the old one leaked, do all three steps
+twice, each time with a new password. Valkey accepts two passwords at most, so the leaked one is
+then gone.
 
 **Another size.** Change `src/settings.ts`, look at `pnpm cdk diff`, merge, then deploy.
 

@@ -74,6 +74,8 @@ const allows = (statement: Statement, action: string) =>
   statement.Action.some((pattern) => covers(pattern, action))
 
 const text = (value: Json | undefined) => JSON.stringify(value ?? null)
+/** The order in a policy means nothing, and CDK sorts some lists and not others. */
+const sorted = (value: Json | undefined) => list<Json>(value).map(text).sort()
 
 let shared: Fields
 let environments: {
@@ -155,6 +157,29 @@ describe.each(
     return found[0] as [string, Fields]
   }
 
+  /** The parts of the network of one kind, by their names in the foundation. */
+  const subnets = (kind: "Public" | "Private" | "Isolated") => {
+    const found = find(here().foundation, "AWS::EC2::Subnet")
+      .filter(([, subnet]) =>
+        (subnet["Tags"] as Fields[]).some(
+          (tag) => tag["Key"] === "aws-cdk:subnet-type" && tag["Value"] === kind
+        )
+      )
+      .map(([id]) => id)
+    expect(found, kind).toHaveLength(here().settings.zones.length)
+    return found
+  }
+  /** Checks that a list names exactly these parts of the foundation, once each. */
+  const names = (value: Json | undefined, ids: string[]) => {
+    const items = list<Json>(value).map(text)
+    expect(items).toHaveLength(ids.length)
+    for (const id of ids) {
+      expect(items.filter((item) => item.includes(id))).toHaveLength(1)
+    }
+  }
+  const securityGroup = (part: string) =>
+    only(here().foundation, "AWS::EC2::SecurityGroup", part)[0]
+
   describe("the key for customers' Kalshi keys", () => {
     const key = () => only(here().foundation, "AWS::KMS::Key", "CustomerKey")
     const policy = () => statementsOf(key()[1]["KeyPolicy"])
@@ -171,17 +196,23 @@ describe.each(
       expect(web[0]?.Effect).toBe("Allow")
     })
 
-    it("lets only the bot decrypt", () => {
+    it("lets only the web app encrypt and only the bot decrypt", () => {
+      const holders = new Map([
+        ["kms:Encrypt", "WebRole"],
+        ["kms:Decrypt", "BotRole"],
+      ])
       for (const action of [
-        "kms:Decrypt",
+        ...holders.keys(),
         "kms:ReEncryptFrom",
+        "kms:ReEncryptTo",
+        "kms:GenerateDataKey",
         "kms:CreateGrant",
       ]) {
         const who = policy().filter((statement) => allows(statement, action))
-        const expected =
-          action === "kms:Decrypt"
-            ? [{ AWS: { "Fn::GetAtt": [role("BotRole"), "Arn"] } }]
-            : []
+        const holder = holders.get(action)
+        const expected = holder
+          ? [{ AWS: { "Fn::GetAtt": [role(holder), "Arn"] } }]
+          : []
         expect(
           who.map((statement) => statement.Principal),
           action
@@ -303,6 +334,10 @@ describe.each(
 
       const doors = find(services, "AWS::ElasticLoadBalancingV2::LoadBalancer")
       expect(doors).toHaveLength(1)
+      names(doors[0]?.[1]["SecurityGroups"], [
+        securityGroup("LoadBalancerGroup"),
+      ])
+      names(doors[0]?.[1]["Subnets"], subnets("Public"))
       const listeners = find(services, "AWS::ElasticLoadBalancingV2::Listener")
       expect(listeners).toHaveLength(1)
       expect(listeners[0]?.[1]).toMatchObject({
@@ -333,12 +368,22 @@ describe.each(
         }
       }
       const all = find(services, "AWS::ECS::Service")
+      const groupOf = new Map([
+        ["engine", "EngineGroup"],
+        ["stream", "StreamGroup"],
+        ["bot", "BotGroup"],
+      ])
       expect(all).toHaveLength(SERVICES.length)
       for (const [, service] of all) {
         expect(service["NetworkConfiguration"]).toMatchObject({
           AwsvpcConfiguration: { AssignPublicIp: "DISABLED" },
         })
-        expect(text(service["NetworkConfiguration"])).not.toMatch(/public/)
+        const { AwsvpcConfiguration: place } = service[
+          "NetworkConfiguration"
+        ] as { AwsvpcConfiguration: Fields }
+        const group = groupOf.get(service["ServiceName"] as string)
+        names(place["SecurityGroups"], [securityGroup(group ?? "None")])
+        names(place["Subnets"], subnets("Private"))
         const behind = list(service["LoadBalancers"] as Fields | Fields[])
         expect(behind.length).toBe(service["ServiceName"] === "stream" ? 1 : 0)
       }
@@ -407,15 +452,65 @@ describe.each(
         "AWS::IAM::Role",
         `${service}starter`
       )
-      const read = statementsOf(
-        (starter["Policies"] as Fields[])[0]?.["PolicyDocument"]
-      ).find((statement) => statement.Action.includes("ssm:GetParameters"))
-      expect(read?.Resource.length).toBeGreaterThan(0)
       const secrets = task(service).container["Secrets"] as Fields[]
-      expect(read?.Resource).toHaveLength(secrets.length)
-      for (const resource of read?.Resource ?? []) {
-        expect(allowed.some((path) => text(resource).includes(path))).toBe(true)
+      const parameters = secrets.map((secret) => secret["ValueFrom"] ?? null)
+      expect(parameters.length).toBeGreaterThan(0)
+      for (const parameter of parameters) {
+        expect(allowed.some((path) => text(parameter).includes(path))).toBe(
+          true
+        )
       }
+
+      // Everything that the role may do, and not only the part about secrets.
+      expect(starter["ManagedPolicyArns"]).toBeUndefined()
+      expect(find(here().services, "AWS::IAM::Policy")).toEqual([])
+      expect(find(here().services, "AWS::IAM::ManagedPolicy")).toEqual([])
+      const policies = starter["Policies"] as Fields[]
+      expect(policies).toHaveLength(1)
+      const statements = statementsOf(policies[0]?.["PolicyDocument"])
+      expect(statements).toHaveLength(5)
+      const may = (...actions: string[]) => {
+        const found = statements.filter(
+          (statement) =>
+            text(sorted(statement.Action)) === text(sorted(actions))
+        )
+        expect(found, actions.join()).toHaveLength(1)
+        expect(found[0]?.Effect).toBe("Allow")
+        return found[0] as Statement
+      }
+      const signIn = may("ecr:GetAuthorizationToken")
+      expect(signIn.Resource).toEqual(["*"])
+      const pull = may(
+        "ecr:BatchCheckLayerAvailability",
+        "ecr:BatchGetImage",
+        "ecr:GetDownloadUrlForLayer"
+      )
+      expect(pull.Resource).toHaveLength(1)
+      expect(text(pull.Resource)).toContain(`:repository/ktrader/${service}"`)
+      const write = may("logs:CreateLogStream", "logs:PutLogEvents")
+      const [log] = only(
+        here().services,
+        "AWS::Logs::LogGroup",
+        `${service}log`
+      )
+      expect(write.Resource).toEqual([{ "Fn::GetAtt": [log, "Arn"] }])
+      const read = may("ssm:GetParameters")
+      expect(sorted(read.Resource)).toEqual(sorted(parameters))
+      const open = may("kms:Decrypt")
+      const [settingsKey] = only(
+        here().foundation,
+        "AWS::KMS::Key",
+        "SettingsKey"
+      )
+      names(open.Resource, [settingsKey])
+      expect(Object.keys(open.Condition ?? {})).toEqual(["StringEquals"])
+      const when: Fields = open.Condition?.["StringEquals"] ?? {}
+      const { "kms:EncryptionContext:PARAMETER_ARN": context, ...others } = when
+      expect(others).toEqual({
+        "kms:ViaService": `ssm.${REGION}.amazonaws.com`,
+      })
+      expect(sorted(context)).toEqual(sorted(parameters))
+
       // A secret must never sit in the template as a plain setting.
       const plain = task(service).container["Environment"] as Fields[]
       for (const setting of plain) {
@@ -465,7 +560,15 @@ describe.each(
       AtRestEncryptionEnabled: true,
       AuthToken: `{{resolve:ssm-secure:/ktrader/${name}/valkey/AUTH_TOKEN:1}}`,
     })
-    const [group] = only(foundation, "AWS::EC2::SecurityGroup", "ValkeyGroup")
+    const group = securityGroup("ValkeyGroup")
+    names(valkey["SecurityGroupIds"], [group])
+    const [place, where] = only(
+      services,
+      "AWS::ElastiCache::SubnetGroup",
+      "ValkeySubnets"
+    )
+    expect(valkey["CacheSubnetGroupName"]).toEqual({ Ref: place })
+    names(where["SubnetIds"], subnets("Isolated"))
     const rules = find(foundation, "AWS::EC2::SecurityGroupIngress").filter(
       ([, rule]) => text(rule["GroupId"]).includes(group)
     )
