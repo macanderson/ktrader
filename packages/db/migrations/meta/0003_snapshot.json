@@ -1,6 +1,6 @@
 {
-  "id": "5aa4cdda-4ce3-4ce0-bdcf-2b74f4ee4a6d",
-  "prevId": "a4bb804c-a068-4059-9c4d-c2a7a9db8d5b",
+  "id": "85b421c5-b86d-43dc-b510-cf6655e639d3",
+  "prevId": "b87c5da6-40c8-43c9-932d-8d496f088aa3",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3979,7 +3979,7 @@
           "to": [
             "ktrader_app"
           ],
-          "using": "exists (select 1 from ktrader.access_grants g where g.account_id = (select nullif(current_setting('app.account_id', true), '')) and g.contract_type_id = \"ktrader\".\"signals\".\"contract_type_id\" and g.feature = 'signals' and g.from_ts <= now() and (g.until_ts is null or g.until_ts > now())) and (exists (select 1 from ktrader.strategy_state s where s.strategy_id = \"ktrader\".\"signals\".\"strategy_id\" and s.on_sale) or exists (select 1 from ktrader.access_grants g where g.account_id = (select nullif(current_setting('app.account_id', true), '')) and g.contract_type_id = \"ktrader\".\"signals\".\"contract_type_id\" and g.strategy_id = \"ktrader\".\"signals\".\"strategy_id\" and g.from_ts <= now() and (g.until_ts is null or g.until_ts > now())))"
+          "using": "exists (select 1 from ktrader.access_grants g where g.account_id = (select nullif(current_setting('app.account_id', true), '')) and g.contract_type_id = \"ktrader\".\"signals\".\"contract_type_id\" and g.feature = 'signals' and g.from_ts <= now() and (g.until_ts is null or g.until_ts > now())) and exists (select 1 from ktrader.access_grants g where g.account_id = (select nullif(current_setting('app.account_id', true), '')) and g.contract_type_id = \"ktrader\".\"signals\".\"contract_type_id\" and g.strategy_id = \"ktrader\".\"signals\".\"strategy_id\" and g.from_ts <= now() and (g.until_ts is null or g.until_ts > now()))"
         },
         "operator": {
           "name": "operator",
@@ -4496,179 +4496,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "ktrader.strategy_packages": {
-      "name": "strategy_packages",
-      "schema": "ktrader",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "version": {
-          "name": "version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "contract_type_id": {
-          "name": "contract_type_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "account_id": {
-          "name": "account_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "manifest": {
-          "name": "manifest",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "checksum": {
-          "name": "checksum",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "state": {
-          "name": "state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_ts": {
-          "name": "created_ts",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "strategy_packages_account": {
-          "name": "strategy_packages_account",
-          "columns": [
-            {
-              "expression": "account_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "with": {},
-          "method": "btree",
-          "concurrently": false
-        }
-      },
-      "foreignKeys": {
-        "strategy_packages_account_id_accounts_id_fk": {
-          "name": "strategy_packages_account_id_accounts_id_fk",
-          "tableFrom": "strategy_packages",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "tableTo": "accounts",
-          "schemaTo": "ktrader",
-          "columnsTo": [
-            "id"
-          ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "strategy_packages_id_version_pk": {
-          "name": "strategy_packages_id_version_pk",
-          "columns": [
-            "id",
-            "version"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {
-        "account": {
-          "name": "account",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
-          "using": "\"ktrader\".\"strategy_packages\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
-          "withCheck": "\"ktrader\".\"strategy_packages\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
-        },
-        "operator": {
-          "name": "operator",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
-          "using": "true",
-          "withCheck": "true"
-        }
-      },
-      "checkConstraints": {
-        "strategy_packages_state": {
-          "name": "strategy_packages_state",
-          "value": "\"ktrader\".\"strategy_packages\".\"state\" in ('draft', 'published')"
-        },
-        "strategy_packages_version": {
-          "name": "strategy_packages_version",
-          "value": "\"ktrader\".\"strategy_packages\".\"version\" > 0"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "ktrader.strategy_state": {
-      "name": "strategy_state",
-      "schema": "ktrader",
-      "columns": {
-        "strategy_id": {
-          "name": "strategy_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "on_sale": {
-          "name": "on_sale",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "places": {
-          "name": "places",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "changed_ts": {
-          "name": "changed_ts",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "ktrader.subscription_items": {
       "name": "subscription_items",
       "schema": "ktrader",
@@ -5028,44 +4855,7 @@
   "schemas": {
     "ktrader": "ktrader"
   },
-  "views": {
-    "ktrader.strategy_names": {
-      "name": "strategy_names",
-      "schema": "ktrader",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "version": {
-          "name": "version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "contract_type_id": {
-          "name": "contract_type_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "definition": "select id, version, contract_type_id, name from ktrader.strategy_packages where account_id is null and state = 'published'",
-      "materialized": false,
-      "with": {
-        "securityBarrier": true
-      },
-      "isExisting": false
-    }
-  },
+  "views": {},
   "sequences": {},
   "roles": {},
   "policies": {},

@@ -35,7 +35,6 @@ import {
   type StatementTrade,
 } from "../profit"
 import type { StoredSignal } from "../signals"
-import { saveStrategy } from "../strategies"
 import { type Operator, withAccount, withOperator } from "../tenancy"
 import type { AccountViewer } from "../viewer"
 import { fill, newsItem, NOW, order, RULE, run, trial } from "./samples"
@@ -193,18 +192,6 @@ export async function fillAccount(db: Db, n: number): Promise<AccountViewer> {
       await writeStatus(scope, "bot", { ts: NOW, body: { n } })
       await saveControl(scope, "bot", { version: null, body: { n } }, NOW)
       await appendLog(scope, "bot", [chainSignal(NO_SIGNALS, line(NOW + n))])
-      await saveStrategy(
-        scope,
-        {
-          id: `own-${n}`,
-          version: 1,
-          contractTypeId: TYPE,
-          name: `Own ${n}`,
-          manifest: { n },
-          checksum: "c",
-        },
-        NOW
-      )
       await saveSetting(tx, viewer, "theme", n, NOW)
       await saveRule(tx, viewer, { id: "rule", name: "", rule: RULE }, NOW)
       await recordTrial(tx, viewer, trial())

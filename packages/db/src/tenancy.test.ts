@@ -76,7 +76,7 @@ describe("every table with an account", () => {
     expect([...rows.map(({ name }) => name), "accounts"].sort()).toEqual(
       customerTables
     )
-    expect(customerTables.length).toBeGreaterThan(25)
+    expect(customerTables.length).toBeGreaterThan(20)
   })
 
   it("has row-level security with a policy for each role", async () => {
@@ -162,11 +162,10 @@ describe("every table with an account", () => {
         sql`update ktrader.${name} set ${account} = 'account-2'`,
       ]) {
         // The role may not do this at all, or it finds nothing, or the new row is refused.
-        // For a strategy the trigger refuses it first, because its id has one publisher.
         const code = await codeOf(
           withAccount(one, (scope) => scope.db.execute(attempt), db)
         )
-        expect([null, "42501", "23505"], table).toContain(code)
+        expect([null, "42501"], table).toContain(code)
         expect(await count(), table).toBe(before)
       }
     }

@@ -7,8 +7,8 @@
  *
  * What belongs to customers is not listed here. Open a scope with `withAccount` or
  * `withOperator` and hand it to the functions of `@ktrader/db/accounts`, `audit`,
- * `access`, `catalog`, `connections`, `customer-bots`, `gates`, `profit`,
- * `signals` and `strategies`.
+ * `access`, `catalog`, `connections`, `customer-bots`, `gates`, `profit` and
+ * `signals`.
  *
  * In Next.js, a page or GET handler that uses any of this has to `await
  * connection()` (from `next/server`) first. Otherwise the build can run it once,

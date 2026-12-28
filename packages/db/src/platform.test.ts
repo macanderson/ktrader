@@ -31,12 +31,10 @@ import {
   listProducts,
   publishPrice,
   readContractTypeStates,
-  readStrategyStates,
   retirePrice,
   savePrice,
   saveContractTypeState,
   saveProduct,
-  saveStrategyState,
 } from "./catalog"
 import { isNumber, shape } from "./check"
 import { type Db, ensureSchema, sqlState } from "./client"
@@ -86,14 +84,6 @@ import {
 } from "./profit"
 import { signalResults } from "./schema"
 import { listSignals, recordSignalResults, recordSignals } from "./signals"
-import {
-  deleteStrategyDraft,
-  listStrategies,
-  listStrategyNames,
-  publishStrategy,
-  readStrategy,
-  saveStrategy,
-} from "./strategies"
 import {
   type AccountScope,
   type OperatorScope,
@@ -323,84 +313,8 @@ describe("the catalog", () => {
     await asOperator(async (scope) => {
       await saveContractTypeState(scope, TYPE, { ...state, onSale: false })
       await saveContractTypeState(scope, TYPE, state)
-      await saveStrategyState(scope, "sold", { ...state, places: null })
     })
     expect(await asOne(readContractTypeStates)).toEqual({ [TYPE]: state })
-    expect(await asOne(readStrategyStates)).toEqual({
-      sold: { ...state, places: null },
-    })
-  })
-})
-
-describe("strategies", () => {
-  const strategy = (id: string, version = 1) => ({
-    id,
-    version,
-    contractTypeId: TYPE,
-    name: `Name of ${id}`,
-    manifest: { secret: "rule" },
-    checksum: "c",
-  })
-  beforeEach(async () => {
-    await fillAccount(db, 1)
-    await fillAccount(db, 2)
-  })
-
-  it("of ktrader show customers their name and nothing else", async () => {
-    await asOperator(async (scope) => {
-      await saveStrategy(scope, strategy("ours"), NOW)
-      await saveStrategy(scope, strategy("ours", 2), NOW)
-      await publishStrategy(scope, "ours", 1)
-    })
-    const name = {
-      id: "ours",
-      version: 1,
-      contractTypeId: TYPE,
-      name: "Name of ours",
-    }
-    expect(await asOne(listStrategyNames)).toEqual([name])
-    expect(await asOne((s) => readStrategy(s, "ours", 1))).toBe(null)
-    expect((await asOne(listStrategies)).map(({ id }) => id)).toEqual(["own-1"])
-    // An operator's own list is ktrader's, without those of customers.
-    expect(
-      (await asOperator(listStrategies)).map(({ version }) => version)
-    ).toEqual([2, 1])
-  })
-
-  it("never change once published, and can be thrown away before", async () => {
-    await asOne((s) =>
-      saveStrategy(s, { ...strategy("own-1"), name: "B" }, NOW)
-    )
-    expect(await asOne((s) => publishStrategy(s, "own-1", 1))).toBe(true)
-    expect(await asOne((s) => publishStrategy(s, "own-1", 1))).toBe(false)
-    expect(
-      await codeOf(asOne((s) => saveStrategy(s, strategy("own-1"), NOW)))
-    ).toBe(REFUSED)
-    expect(
-      await codeOf(
-        test.postgres.exec(
-          "delete from ktrader.strategy_packages where id = 'own-1'"
-        )
-      )
-    ).toBe(REFUSED)
-    expect(await asOne((s) => deleteStrategyDraft(s, "own-1", 1))).toBe(false)
-    expect(await asOne((s) => readStrategy(s, "own-1", 1))).toMatchObject({
-      name: "B",
-      state: "published",
-      accountId: "account-1",
-    })
-    await asOne((s) => saveStrategy(s, strategy("own-1", 2), NOW))
-    expect(await asOne((s) => deleteStrategyDraft(s, "own-1", 2))).toBe(true)
-  })
-
-  it("keep their id for one publisher", async () => {
-    await asOperator((s) => saveStrategy(s, strategy("ours"), NOW))
-    for (const attempt of [
-      asOne((s) => saveStrategy(s, strategy("ours", 7), NOW)),
-      asTwo((s) => saveStrategy(s, strategy("own-1"), NOW)),
-      asOperator((s) => saveStrategy(s, strategy("own-1", 3), NOW)),
-    ])
-      expect(await codeOf(attempt)).toBe(TAKEN)
   })
 })
 
@@ -528,37 +442,60 @@ describe("signals", () => {
     expect(missed.rows.map(({ id }) => id)).toEqual(["signal-2"])
   })
 
-  it("go to whoever has a live grant, for strategies on sale or given by name", async () => {
+  it("go only to whoever has a grant for signals and one that names the strategy", async () => {
     await fillAccount(db, 1)
     await fillAccount(db, 2)
     await recordSignals(db, [
-      signal({ id: "sold" }),
-      signal({ id: "new", strategyId: "new" }),
-      signal({ id: "other", contractTypeId: "other" }),
+      signal({ id: "one" }),
+      signal({ id: "two", strategyId: "second" }),
+      signal({ id: "elsewhere", contractTypeId: "other" }),
     ])
-    await recordSignalResults(db, [
-      { signalId: "new", result: "no", profit: 0, settledTs: NOW },
-    ])
-    expect(await idsFor(asOne)).toEqual([])
-    const sale = { onSale: true, places: null, changedTs: NOW }
+    await recordSignalResults(
+      db,
+      ["one", "two", "elsewhere"].map((signalId) => ({
+        signalId,
+        result: "no" as const,
+        profit: 0,
+        settledTs: NOW,
+      }))
+    )
     const give = (changes: Parameters<typeof grant>[0]) =>
       asOperator((scope) => saveGrant(scope, grant(changes)))
-    await asOperator((scope) => saveStrategyState(scope, "sold", sale))
-    expect(await idsFor(asOne)).toEqual(["sold"])
-
-    await give({ id: "by-name", feature: "strategy", strategyId: "new" })
-    expect((await idsFor(asOne)).sort()).toEqual(["new", "sold"])
-    expect(await idsFor(asTwo)).toEqual(["sold"])
-    // Nor does the result of a signal say more than the signal may.
+    // The result of a signal never says more than the signal may.
     const results = (who: typeof asOne) =>
-      who(async (scope) => (await scope.db.select().from(signalResults)).length)
-    expect([await results(asOne), await results(asTwo)]).toEqual([1, 0])
+      who(async (scope) => {
+        const rows = await scope.db.select().from(signalResults)
+        return rows.map(({ signalId }) => signalId)
+      })
+    const shows = async (who: typeof asOne, ids: string[]) => {
+      expect(await idsFor(who)).toEqual(ids)
+      expect(await results(who)).toEqual(ids)
+    }
 
-    // Without signals a strategy's grant opens nothing, and a grant that is over or not begun does not count.
-    await give({ untilTs: 1 })
-    expect(await idsFor(asOne)).toEqual([])
-    await give({ fromTs: Date.UTC(2200, 0) })
-    expect(await idsFor(asOne)).toEqual([])
+    // Both accounts have a live grant for signals. That is not enough, because
+    // nothing says yet which strategies are on sale.
+    expect(await asOne(listGrants)).toEqual([grant()])
+    await shows(asOne, [])
+
+    const named = {
+      id: "by-name",
+      feature: "strategy" as const,
+      strategyId: "second",
+    }
+    await give(named)
+    await shows(asOne, ["two"])
+    await shows(asTwo, [])
+
+    // Neither of the two counts when it is over or has not begun.
+    for (const dead of [{ untilTs: 1 }, { fromTs: Date.UTC(2200, 0) }]) {
+      await give({ ...named, ...dead })
+      await shows(asOne, [])
+      await give(named)
+      await give(dead)
+      await shows(asOne, [])
+      await give({})
+      await shows(asOne, ["two"])
+    }
   })
 })
 

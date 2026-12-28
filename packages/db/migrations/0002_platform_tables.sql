@@ -272,29 +272,6 @@ CREATE TABLE "ktrader"."statement_trades" (
 );
 --> statement-breakpoint
 ALTER TABLE "ktrader"."statement_trades" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
-CREATE TABLE "ktrader"."strategy_packages" (
-	"id" text NOT NULL,
-	"version" integer NOT NULL,
-	"contract_type_id" text NOT NULL,
-	"account_id" text,
-	"name" text NOT NULL,
-	"manifest" jsonb NOT NULL,
-	"checksum" text NOT NULL,
-	"state" text NOT NULL,
-	"created_ts" timestamp with time zone NOT NULL,
-	CONSTRAINT "strategy_packages_id_version_pk" PRIMARY KEY("id","version"),
-	CONSTRAINT "strategy_packages_state" CHECK ("ktrader"."strategy_packages"."state" in ('draft', 'published')),
-	CONSTRAINT "strategy_packages_version" CHECK ("ktrader"."strategy_packages"."version" > 0)
-);
---> statement-breakpoint
-ALTER TABLE "ktrader"."strategy_packages" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
-CREATE TABLE "ktrader"."strategy_state" (
-	"strategy_id" text PRIMARY KEY NOT NULL,
-	"on_sale" boolean NOT NULL,
-	"places" integer,
-	"changed_ts" timestamp with time zone NOT NULL
-);
---> statement-breakpoint
 CREATE TABLE "ktrader"."subscription_items" (
 	"account_id" text NOT NULL,
 	"subscription_id" text NOT NULL,
@@ -396,7 +373,6 @@ ALTER TABLE "ktrader"."statement_trades" ADD CONSTRAINT "statement_trades_accoun
 ALTER TABLE "ktrader"."statement_trades" ADD CONSTRAINT "statement_trades_price_id_prices_id_fk" FOREIGN KEY ("price_id") REFERENCES "ktrader"."prices"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ktrader"."statement_trades" ADD CONSTRAINT "statement_trades_account_id_statement_id_profit_statements_account_id_id_fk" FOREIGN KEY ("account_id","statement_id") REFERENCES "ktrader"."profit_statements"("account_id","id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ktrader"."statement_trades" ADD CONSTRAINT "statement_trades_account_id_bot_id_bots_account_id_id_fk" FOREIGN KEY ("account_id","bot_id") REFERENCES "ktrader"."bots"("account_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "ktrader"."strategy_packages" ADD CONSTRAINT "strategy_packages_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ktrader"."subscription_items" ADD CONSTRAINT "subscription_items_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ktrader"."subscription_items" ADD CONSTRAINT "subscription_items_price_id_prices_id_fk" FOREIGN KEY ("price_id") REFERENCES "ktrader"."prices"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ktrader"."subscription_items" ADD CONSTRAINT "subscription_items_account_id_subscription_id_subscriptions_account_id_id_fk" FOREIGN KEY ("account_id","subscription_id") REFERENCES "ktrader"."subscriptions"("account_id","id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -411,7 +387,6 @@ CREATE INDEX "signals_contract_type" ON "ktrader"."signals" USING btree ("contra
 CREATE INDEX "signals_strategy" ON "ktrader"."signals" USING btree ("strategy_id","ts");--> statement-breakpoint
 CREATE INDEX "statement_adjustments_statement" ON "ktrader"."statement_adjustments" USING btree ("account_id","statement_id");--> statement-breakpoint
 CREATE INDEX "statement_trades_statement" ON "ktrader"."statement_trades" USING btree ("account_id","statement_id");--> statement-breakpoint
-CREATE INDEX "strategy_packages_account" ON "ktrader"."strategy_packages" USING btree ("account_id");--> statement-breakpoint
 ALTER TABLE "ktrader"."alerts" ADD CONSTRAINT "alerts_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ktrader"."api_credentials" ADD CONSTRAINT "api_credentials_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ktrader"."bot_equity" ADD CONSTRAINT "bot_equity_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
@@ -425,7 +400,6 @@ ALTER TABLE "ktrader"."bot_runs" ADD CONSTRAINT "bot_runs_account_id_bot_id_bots
 ALTER TABLE "ktrader"."saved_rules" ADD CONSTRAINT "saved_rules_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ktrader"."settings" ADD CONSTRAINT "settings_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ktrader"."trials" ADD CONSTRAINT "trials_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-CREATE VIEW "ktrader"."strategy_names" WITH (security_barrier = true) AS (select id, version, contract_type_id, name from ktrader.strategy_packages where account_id is null and state = 'published');--> statement-breakpoint
 CREATE POLICY "account" ON "ktrader"."alerts" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."alerts"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."alerts"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
 CREATE POLICY "operator" ON "ktrader"."alerts" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
 CREATE POLICY "account" ON "ktrader"."api_credentials" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."api_credentials"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."api_credentials"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
@@ -478,7 +452,7 @@ CREATE POLICY "account" ON "ktrader"."profit_statements" AS PERMISSIVE FOR ALL T
 CREATE POLICY "operator" ON "ktrader"."profit_statements" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
 CREATE POLICY "account" ON "ktrader"."signal_results" AS PERMISSIVE FOR SELECT TO "ktrader_app" USING (exists (select 1 from ktrader.signals s where s.id = "ktrader"."signal_results"."signal_id"));--> statement-breakpoint
 CREATE POLICY "operator" ON "ktrader"."signal_results" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
-CREATE POLICY "account" ON "ktrader"."signals" AS PERMISSIVE FOR SELECT TO "ktrader_app" USING (exists (select 1 from ktrader.access_grants g where g.account_id = (select nullif(current_setting('app.account_id', true), '')) and g.contract_type_id = "ktrader"."signals"."contract_type_id" and g.feature = 'signals' and g.from_ts <= now() and (g.until_ts is null or g.until_ts > now())) and (exists (select 1 from ktrader.strategy_state s where s.strategy_id = "ktrader"."signals"."strategy_id" and s.on_sale) or exists (select 1 from ktrader.access_grants g where g.account_id = (select nullif(current_setting('app.account_id', true), '')) and g.contract_type_id = "ktrader"."signals"."contract_type_id" and g.strategy_id = "ktrader"."signals"."strategy_id" and g.from_ts <= now() and (g.until_ts is null or g.until_ts > now()))));--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."signals" AS PERMISSIVE FOR SELECT TO "ktrader_app" USING (exists (select 1 from ktrader.access_grants g where g.account_id = (select nullif(current_setting('app.account_id', true), '')) and g.contract_type_id = "ktrader"."signals"."contract_type_id" and g.feature = 'signals' and g.from_ts <= now() and (g.until_ts is null or g.until_ts > now())) and exists (select 1 from ktrader.access_grants g where g.account_id = (select nullif(current_setting('app.account_id', true), '')) and g.contract_type_id = "ktrader"."signals"."contract_type_id" and g.strategy_id = "ktrader"."signals"."strategy_id" and g.from_ts <= now() and (g.until_ts is null or g.until_ts > now())));--> statement-breakpoint
 CREATE POLICY "operator" ON "ktrader"."signals" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
 CREATE POLICY "account" ON "ktrader"."statement_adjustments" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."statement_adjustments"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."statement_adjustments"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
 CREATE POLICY "operator" ON "ktrader"."statement_adjustments" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
@@ -486,8 +460,6 @@ CREATE POLICY "account" ON "ktrader"."statement_parts" AS PERMISSIVE FOR ALL TO 
 CREATE POLICY "operator" ON "ktrader"."statement_parts" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
 CREATE POLICY "account" ON "ktrader"."statement_trades" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."statement_trades"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."statement_trades"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
 CREATE POLICY "operator" ON "ktrader"."statement_trades" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
-CREATE POLICY "account" ON "ktrader"."strategy_packages" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."strategy_packages"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."strategy_packages"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
-CREATE POLICY "operator" ON "ktrader"."strategy_packages" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
 CREATE POLICY "account" ON "ktrader"."subscription_items" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."subscription_items"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."subscription_items"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
 CREATE POLICY "operator" ON "ktrader"."subscription_items" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
 CREATE POLICY "account" ON "ktrader"."subscriptions" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."subscriptions"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."subscriptions"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint

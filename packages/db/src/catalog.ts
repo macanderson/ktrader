@@ -13,13 +13,7 @@ import type {
   ProductState,
 } from "./platform-words"
 import { incoming, omit } from "./rows"
-import {
-  contractTypeState,
-  prices,
-  productGrants,
-  products,
-  strategyState,
-} from "./schema"
+import { contractTypeState, prices, productGrants, products } from "./schema"
 import type { OperatorScope, Scope } from "./tenancy"
 
 /** What a grant opens. */
@@ -190,35 +184,6 @@ export async function saveContractTypeState(
   await noteForOperator(scope, {
     action: "contract_type.state",
     target: contractTypeId,
-    detail: { ...state },
-  })
-}
-
-/** By strategy. The signals of one that is not in here do not go to customers. */
-export async function readStrategyStates({
-  db,
-}: Scope): Promise<Record<string, SaleState>> {
-  const rows = await db.select().from(strategyState)
-  return Object.fromEntries(
-    rows.map(({ strategyId, ...state }) => [strategyId, state])
-  )
-}
-
-export async function saveStrategyState(
-  scope: OperatorScope,
-  strategyId: string,
-  state: SaleState
-): Promise<void> {
-  await scope.db
-    .insert(strategyState)
-    .values({ ...state, strategyId })
-    .onConflictDoUpdate({
-      target: strategyState.strategyId,
-      set: incoming(strategyState),
-    })
-  await noteForOperator(scope, {
-    action: "strategy.state",
-    target: strategyId,
     detail: { ...state },
   })
 }

@@ -9,7 +9,7 @@
  *   `account_id`. Customers see the part that `shownWhen` says.
  *
  * What may never change (signals, consents, the audit log, a bot's signal log,
- * published prices and strategies, final statements) is guarded by triggers.
+ * published prices, final statements) is guarded by triggers.
  * They and the rights of the two roles are in the migrations, because drizzle
  * has no words for them.
  */
@@ -38,7 +38,6 @@ import type {
   Gate,
   GrantFeature,
   GrantSource,
-  PackageState,
   PriceInterval,
   PriceKind,
   ProductState,
@@ -384,59 +383,6 @@ export const contractTypeState = ktrader.table("contract_type_state", {
   changedTs: moment("changed_ts").notNull(),
 })
 
-export const strategyState = ktrader.table("strategy_state", {
-  strategyId: text("strategy_id").primaryKey(),
-  onSale: boolean("on_sale").notNull(),
-  /** See `contractTypeState.places`. */
-  places: integer("places"),
-  changedTs: moment("changed_ts").notNull(),
-})
-
-/**
- * Strategies as portable packages. A published version never changes, and every
- * version of a strategy has the same publisher. ktrader's own have no account,
- * and customers cannot see those rows: `strategyNames` is what they get.
- */
-export const strategyPackages = ktrader.table(
-  "strategy_packages",
-  {
-    id: text("id").notNull(),
-    version: integer("version").notNull(),
-    contractTypeId: text("contract_type_id").notNull(),
-    /** Null for ktrader's own. */
-    accountId: text("account_id").references(() => accounts.id),
-    name: text("name").notNull(),
-    /** The whole package, as `strategyProblem` in core accepts it. */
-    manifest: jsonb("manifest").$type<Record<string, unknown>>().notNull(),
-    checksum: text("checksum").notNull(),
-    state: text("state").$type<PackageState>().notNull(),
-    createdTs: moment("created_ts").notNull(),
-  },
-  (t) => [
-    primaryKey({ columns: [t.id, t.version] }),
-    index("strategy_packages_account").on(t.accountId),
-    words<PackageState>("strategy_packages_state", t.state, {
-      draft: true,
-      published: true,
-    }),
-    check("strategy_packages_version", sql`${t.version} > 0`),
-    ...ownedBy(t.accountId),
-  ]
-)
-
-/** What a customer may know about ktrader's published strategies. The view reads with its owner's rights. */
-export const strategyNames = ktrader
-  .view("strategy_names", {
-    id: text("id").notNull(),
-    version: integer("version").notNull(),
-    contractTypeId: text("contract_type_id").notNull(),
-    name: text("name").notNull(),
-  })
-  .with({ securityBarrier: true })
-  .as(
-    sql`select id, version, contract_type_id, name from ktrader.strategy_packages where account_id is null and state = 'published'`
-  )
-
 /* Market work: the same for everybody */
 
 /** Every signal ever given. Never changed and never removed. */
@@ -464,9 +410,10 @@ export const signals = ktrader.table(
   (t) => [
     index("signals_contract_type").on(t.contractTypeId, t.ts),
     index("signals_strategy").on(t.strategyId, t.ts),
-    // Whoever may have signals gets those of the strategies on sale, and a strategy they were given by name.
+    // It takes a grant for signals and one that names the strategy. Whether a strategy
+    // is on sale is not known here yet, so the first alone shows nothing.
     ...shownWhen(
-      sql`exists (select 1 from ktrader.access_grants g where g.account_id = ${currentAccount} and g.contract_type_id = ${t.contractTypeId} and g.feature = 'signals' and g.from_ts <= now() and (g.until_ts is null or g.until_ts > now())) and (exists (select 1 from ktrader.strategy_state s where s.strategy_id = ${t.strategyId} and s.on_sale) or exists (select 1 from ktrader.access_grants g where g.account_id = ${currentAccount} and g.contract_type_id = ${t.contractTypeId} and g.strategy_id = ${t.strategyId} and g.from_ts <= now() and (g.until_ts is null or g.until_ts > now())))`
+      sql`exists (select 1 from ktrader.access_grants g where g.account_id = ${currentAccount} and g.contract_type_id = ${t.contractTypeId} and g.feature = 'signals' and g.from_ts <= now() and (g.until_ts is null or g.until_ts > now())) and exists (select 1 from ktrader.access_grants g where g.account_id = ${currentAccount} and g.contract_type_id = ${t.contractTypeId} and g.strategy_id = ${t.strategyId} and g.from_ts <= now() and (g.until_ts is null or g.until_ts > now()))`
     ),
   ]
 )

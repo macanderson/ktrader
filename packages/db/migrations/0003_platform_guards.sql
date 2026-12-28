@@ -43,33 +43,6 @@ END $$;
 CREATE TRIGGER "published_is_final" BEFORE UPDATE OR DELETE ON "ktrader"."prices" FOR EACH ROW EXECUTE FUNCTION "ktrader"."guard_price"();
 --> statement-breakpoint
 
--- A published version of a strategy never changes, and all versions of a
--- strategy have one publisher. The second needs a look at everybody's rows, so
--- this function runs with the rights of its owner. It only answers yes or no.
-CREATE FUNCTION "ktrader"."guard_strategy"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
-BEGIN
-	IF TG_OP <> 'INSERT' THEN
-		IF OLD.state = 'published' AND (TG_OP = 'DELETE' OR NEW IS DISTINCT FROM OLD) THEN
-			RAISE EXCEPTION 'version % of strategy % is published and cannot change', OLD.version, OLD.id USING ERRCODE = 'restrict_violation';
-		END IF;
-	END IF;
-	IF TG_OP = 'DELETE' THEN
-		RETURN OLD;
-	END IF;
-	-- Two publishers who pick the same id at the same moment take turns.
-	PERFORM pg_advisory_xact_lock(hashtextextended('ktrader.strategy:' || NEW.id, 0));
-	IF EXISTS (
-		SELECT FROM ktrader.strategy_packages p
-		WHERE p.id = NEW.id AND p.account_id IS DISTINCT FROM NEW.account_id
-	) THEN
-		RAISE EXCEPTION 'the strategy id % is taken', NEW.id USING ERRCODE = 'unique_violation';
-	END IF;
-	RETURN NEW;
-END $$;
---> statement-breakpoint
-CREATE TRIGGER "published_is_final" BEFORE INSERT OR UPDATE OR DELETE ON "ktrader"."strategy_packages" FOR EACH ROW EXECUTE FUNCTION "ktrader"."guard_strategy"();
---> statement-breakpoint
-
 -- A final statement gets its invoice and is then charged. Nothing else about it changes.
 CREATE FUNCTION "ktrader"."guard_statement"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
@@ -124,7 +97,7 @@ CREATE TRIGGER "final_is_final" BEFORE INSERT OR UPDATE OR DELETE ON "ktrader"."
 
 -- What a customer's work may do. The policies say with which rows.
 GRANT SELECT, INSERT, UPDATE, DELETE ON
-	"ktrader"."settings", "ktrader"."saved_rules", "ktrader"."strategy_packages"
+	"ktrader"."settings", "ktrader"."saved_rules"
 TO "ktrader_app";
 --> statement-breakpoint
 GRANT SELECT, INSERT, UPDATE ON
@@ -139,9 +112,9 @@ TO "ktrader_app";
 --> statement-breakpoint
 GRANT SELECT ON
 	"ktrader"."accounts", "ktrader"."members", "ktrader"."users",
-	"ktrader"."products", "ktrader"."product_grants", "ktrader"."prices", "ktrader"."strategy_names",
+	"ktrader"."products", "ktrader"."product_grants", "ktrader"."prices",
 	"ktrader"."subscriptions", "ktrader"."subscription_items", "ktrader"."access_grants",
-	"ktrader"."contract_type_state", "ktrader"."strategy_state",
+	"ktrader"."contract_type_state",
 	"ktrader"."signals", "ktrader"."signal_results",
 	"ktrader"."profit_groups", "ktrader"."profit_statements", "ktrader"."statement_parts",
 	"ktrader"."statement_trades", "ktrader"."statement_adjustments"
@@ -163,9 +136,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
 	"ktrader"."settings", "ktrader"."saved_rules", "ktrader"."trials", "ktrader"."alerts", "ktrader"."api_credentials",
 	"ktrader"."bot_runs", "ktrader"."bot_orders", "ktrader"."bot_fills", "ktrader"."bot_equity",
 	"ktrader"."accounts", "ktrader"."users", "ktrader"."members",
-	"ktrader"."products", "ktrader"."product_grants", "ktrader"."prices", "ktrader"."strategy_packages",
+	"ktrader"."products", "ktrader"."product_grants", "ktrader"."prices",
 	"ktrader"."subscriptions", "ktrader"."subscription_items", "ktrader"."access_grants", "ktrader"."billing_events",
-	"ktrader"."source_rights", "ktrader"."launch_gates", "ktrader"."contract_type_state", "ktrader"."strategy_state",
+	"ktrader"."source_rights", "ktrader"."launch_gates", "ktrader"."contract_type_state",
 	"ktrader"."trading_connections", "ktrader"."bots", "ktrader"."bot_state", "ktrader"."bot_status", "ktrader"."bot_control",
 	"ktrader"."profit_groups", "ktrader"."profit_statements", "ktrader"."statement_parts",
 	"ktrader"."statement_trades", "ktrader"."statement_adjustments"
@@ -176,26 +149,35 @@ GRANT SELECT, INSERT ON
 	"ktrader"."signals", "ktrader"."signal_results"
 TO "ktrader_operator";
 --> statement-breakpoint
-GRANT SELECT ON "ktrader"."strategy_names" TO "ktrader_operator";
---> statement-breakpoint
 
--- The owner of a table is not bound by its policies unless they are forced. The
--- version of the app from before there were accounts works as the owner, and all
--- it knows is the account named owner. So that is the one account left to it.
--- A login with BYPASSRLS, and a superuser, still sees everything.
+-- The owner of a table is not bound by its policies unless they are forced.
+-- (A superuser and a login with BYPASSRLS never are.)
 DO $$
 DECLARE
 	name text;
-	col text;
 BEGIN
-	FOR name, col IN
-		SELECT c.table_name, c.column_name
+	FOR name IN
+		SELECT c.table_name
 		FROM information_schema.columns c
 		JOIN information_schema.tables t USING (table_schema, table_name)
 		WHERE c.table_schema = 'ktrader' AND t.table_type = 'BASE TABLE'
 			AND (c.column_name = 'account_id' OR (c.table_name = 'accounts' AND c.column_name = 'id'))
 	LOOP
 		EXECUTE format('ALTER TABLE ktrader.%I FORCE ROW LEVEL SECURITY', name);
-		EXECUTE format('CREATE POLICY "before_accounts" ON ktrader.%I TO CURRENT_USER USING (%I = ''owner'') WITH CHECK (%I = ''owner'')', name, col, col);
+	END LOOP;
+END $$;
+--> statement-breakpoint
+-- The version of the app from before there were accounts works as the owner of the
+-- tables, and all it knows is the account named owner. That account in these nine
+-- tables is what is left to it, until the app takes a role for this work too.
+DO $$
+DECLARE
+	name text;
+BEGIN
+	FOREACH name IN ARRAY ARRAY[
+		'settings', 'saved_rules', 'trials', 'alerts', 'api_credentials',
+		'bot_runs', 'bot_orders', 'bot_fills', 'bot_equity'
+	] LOOP
+		EXECUTE format('CREATE POLICY "before_accounts" ON ktrader.%I TO CURRENT_USER USING (account_id = ''owner'') WITH CHECK (account_id = ''owner'')', name);
 	END LOOP;
 END $$;

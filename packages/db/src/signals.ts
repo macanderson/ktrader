@@ -61,9 +61,8 @@ export interface SignalQuery extends PageRequest {
 }
 
 /**
- * Newest first. Customers get what Postgres lets them see: with a live signals
- * grant for the contract type, the signals of its strategies on sale and of a
- * strategy they hold a grant for.
+ * Newest first. Customers get what Postgres lets them see: it takes a live grant
+ * for the signals of the contract type and a live grant that names the strategy.
  */
 export async function listSignals(
   { db }: Scope,

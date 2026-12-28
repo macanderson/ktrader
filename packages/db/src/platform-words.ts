@@ -27,6 +27,4 @@ export type ConnectionState = "active" | "failing" | "revoked"
 /** A bot that was put away keeps its history, because statements refer to it. */
 export type BotPlace = "active" | "archived"
 
-export type PackageState = "draft" | "published"
-
 export type StatementState = "draft" | "in_review" | "final" | "charged"

@@ -152,8 +152,8 @@ describe("ensureSchema", () => {
       "trials",
     ])
     const accounts = tables.filter(({ name, columns }) => {
-      // The log has lines about no account, and the id of a strategy is the same for everybody.
-      if (["audit_log", "strategy_packages"].includes(name)) return false
+      // The log has lines about no account.
+      if (name === "audit_log") return false
       return columns.some((column) => column.name === "account_id")
     })
     // Tables from before there were accounts still begin with the person.
