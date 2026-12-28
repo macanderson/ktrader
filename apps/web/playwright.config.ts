@@ -6,6 +6,8 @@ import {
   LOCKED_PORT,
   MADE_UP_KEY,
   NO_KEY_PORT,
+  NO_LOCK,
+  NOT_ON_VERCEL,
   PORT,
 } from "./e2e/servers"
 
@@ -21,15 +23,6 @@ import {
  * E2E_LOCKED_PORT, E2E_NO_KEY_PORT and E2E_BARE_PORT.
  */
 const next = "node_modules/.bin/next"
-
-/** Whatever the shell has set, a server only shows a sign of Vercel when its entry says so. */
-const NOT_ON_VERCEL = {
-  VERCEL: "",
-  VERCEL_ENV: "",
-  VERCEL_URL: "",
-  VERCEL_REGION: "",
-  VERCEL_DEPLOYMENT_ID: "",
-}
 
 /** What all four servers have in common. They start one after the other. */
 const server = (port: number, env: Record<string, string>) => ({
@@ -67,11 +60,8 @@ export default defineConfig({
       ...server(PORT, {
         // Lets a test ask for made-up records by name: see `app/journal/sources.ts`.
         KTRADER_SAMPLE_RECORDS: "1",
-        // A production build without a key is locked for everybody. This one
-        // runs on the machine of whoever tests, and says so: it has no lock.
-        OWNER_LOCK: "off",
-        OWNER_ACCESS_KEY: "",
-        ...NOT_ON_VERCEL,
+        // No key, and the lock taken off: the tests of the pages need no sign-in.
+        ...NO_LOCK,
       }),
       command: `${next} build && ${next} start -p ${PORT}`,
     },
