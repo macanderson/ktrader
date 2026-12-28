@@ -5,6 +5,8 @@ import { DOLLAR } from "../units"
 import { describeRule } from "./describe"
 import { PRESETS } from "./presets"
 import { parseRule, ruleHash } from "./schema"
+import { kellyMoney } from "./size"
+import { tradeHash } from "./trade-hash"
 
 describe("the ready-made rules", () => {
   it.each(PRESETS)("$name is a valid rule", ({ rule }) => {
@@ -26,6 +28,7 @@ describe("the ready-made rules", () => {
       PRESETS.map(({ id }) => id),
       PRESETS.map(({ name }) => name),
       PRESETS.map(({ rule }) => ruleHash(rule)),
+      PRESETS.map(({ rule }) => tradeHash(rule)),
     ])
       expect(new Set(names).size).toBe(PRESETS.length)
   })
@@ -39,7 +42,7 @@ describe("the ready-made rules", () => {
         ? size.contracts * (most + 0.02)
         : size.kind === "dollars"
           ? size.dollars
-          : size.fraction * size.maxDollars
+          : size.fraction * kellyMoney(size).bankroll
     // One entry has to fit for sure. Kelly stakes a small part of its bankroll at most.
     if (size.kind !== "kelly")
       expect(stake * DOLLAR).toBeLessThan(DEFAULT_LIMITS.maxMarketLoss)

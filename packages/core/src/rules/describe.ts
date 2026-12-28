@@ -1,11 +1,169 @@
-/** Any rule in one or two plain sentences, so its owner can see at a glance what it does. */
-import type { Entry, ExitPlan, Filters, Rule, RuleMarket } from "../rule"
+/**
+ * Any rule in words, so that its owner can check it before trusting it: part by
+ * part under a label each, and as one or two plain sentences. This is the only
+ * place that puts a rule into words.
+ */
+import type {
+  Entry,
+  ExitPlan,
+  Filters,
+  OrderStyle,
+  Rule,
+  RuleMarket,
+} from "../rule"
+import { kellyMoney } from "./size"
 
-export function describeRule(rule: Rule): string {
-  const { market, entry, filters, order, exit } = rule
-  const buys = order.kind === "take" ? "Buys" : "Waits to buy"
-  return `${buys} ${entryWords(entry, market)} ${filterWords(filters)}. ${exitWords(exit)}.`
+export interface RuleWords {
+  /** One line for each part of the rule. */
+  parts: { label: string; text: string }[]
+  sentence: string
 }
+
+export function ruleInWords(rule: Rule): RuleWords {
+  const { market, entry, filters, order, exit, size } = rule
+  const { maxEntries, cooldown } = rule
+  const buys = order.kind === "take" ? "Buys" : "Waits to buy"
+  const only = filterWords(filters)
+  return {
+    parts: [
+      { label: "Market", text: MARKETS[market] },
+      { label: "Buys when", text: entryPart(entry) },
+      { label: "Only with", text: only.map(({ part }) => part).join(", ") },
+      { label: "Orders", text: orderPart(order) },
+      { label: "Sells", text: exitPart(exit) },
+      { label: "Size", text: sizePart(size) },
+      {
+        label: "How often",
+        text:
+          maxEntries === 1
+            ? "Once per contract"
+            : `Up to ${maxEntries} times per contract, ${span(cooldown)} apart`,
+      },
+    ],
+    sentence: `${buys} ${entryWords(entry, market)}${only.map(({ words }) => words).join("")}. ${exitWords(exit)}.`,
+  }
+}
+
+/** The sentence alone. */
+export const describeRule = (rule: Rule): string => ruleInWords(rule).sentence
+
+const MARKETS: Record<RuleMarket, string> = {
+  updown: "15-minute up or down",
+  above: "Hourly levels",
+  range: "Hourly ranges",
+}
+
+/* Filters */
+
+interface FilterWords {
+  /** For the list of parts. */
+  part: string
+  /** How the sentence goes on. */
+  words: string
+}
+
+/**
+ * Every filter, in the order in which it is said. A new filter does not compile
+ * until it has words here, so none can be left out. Null when it is off.
+ */
+const FILTERS: {
+  [Name in keyof Filters]: (value: Filters[Name]) => FilterWords | null
+} = {
+  price: ({ min, max }) => ({
+    part: `price ${min}¢ to ${max}¢`,
+    words: ` when it costs ${min} to ${max} cents`,
+  }),
+  secondsLeft: (left) => ({
+    part: `${span(left.min)} to ${span(left.max)} left`,
+    words: ` with ${timeRange(left)} left`,
+  }),
+  maxSpread: (most) => ({
+    part: `spread at most ${most}¢`,
+    words: ` and a spread of at most ${cents(most)}`,
+  }),
+  hours: (hours) =>
+    hours && {
+      part: `${hour(hours.from)} to ${hour(hours.to)} New York time`,
+      words: `, from ${hour(hours.from)} to ${hour(hours.to)} New York time`,
+    },
+  skipNews: (skips) =>
+    skips
+      ? {
+          part: "no scheduled news close by",
+          words: ", but not around scheduled news",
+        }
+      : null,
+}
+
+function filterWords(filters: Filters): FilterWords[] {
+  const say = <Name extends keyof Filters>(name: Name): FilterWords | null =>
+    FILTERS[name](filters[name])
+  return (Object.keys(FILTERS) as (keyof Filters)[])
+    .map((name) => say(name))
+    .filter((words) => words !== null)
+}
+
+/* The parts */
+
+function entryPart(entry: Entry): string {
+  switch (entry.kind) {
+    case "edge":
+      return `${entry.odds === "blended" ? "The combined odds beat" : "ktrader's own odds beat"} the price by ${entry.minEdge}¢ or more after the fee`
+    case "price_move":
+      return `The contract moved ${entry.move}¢ within ${span(entry.seconds)}: ${entry.stance === "follow" ? "go with it" : "bet that it snaps back"}`
+    case "bitcoin_move":
+      return `Bitcoin moved ${percent(entry.bps)} within ${span(entry.seconds)}: ${entry.stance === "follow" ? "go with it" : "bet that it snaps back"}`
+    case "leader":
+      return `Buy the side that is ${entry.pick === "leader" ? "ahead" : "behind"}`
+    case "last_window":
+      return `The last window moved ${entry.sd} standard deviations or more: bet that it ${entry.stance === "follow" ? "goes on" : "turns around"}`
+    case "big_orders":
+      return `Big orders bought ${dollars(entry.dollars)} more of one side within ${span(entry.seconds)}: ${entry.stance === "follow" ? "join them" : "bet against them"}`
+    case "always":
+      return entry.side === "both"
+        ? "No signal: offer to buy both sides"
+        : `No signal: always buy ${entry.side === "yes" ? "YES" : "NO"}`
+  }
+}
+
+function orderPart(order: OrderStyle): string {
+  if (order.kind === "take")
+    return `At once, up to ${order.maxSlippage}¢ above the best offer`
+  const pulled =
+    order.cancelOnMove === null
+      ? ""
+      : `, or once Bitcoin moves ${percent(order.cancelOnMove)} against it`
+  return `Waits ${order.offset}¢ better than the best bid, gone after ${span(order.cancelAfter)}${pulled}`
+}
+
+function exitPart(exit: ExitPlan): string {
+  const ways = [
+    exit.target !== null && `up ${exit.target}¢`,
+    exit.stop !== null && `down ${exit.stop}¢`,
+    exit.after !== null && `after ${span(exit.after)}`,
+    exit.beforeClose !== null && `${span(exit.beforeClose)} before the close`,
+    exit.onReversal && "when the signal turns",
+  ].filter((way) => way !== false)
+  return ways.length === 0
+    ? "Never early: hold to the result"
+    : `Whatever comes first: ${ways.join(", ")}`
+}
+
+function sizePart(size: Rule["size"]): string {
+  switch (size.kind) {
+    case "contracts":
+      return `${size.contracts} contracts`
+    case "dollars":
+      return dollars(size.dollars)
+    case "kelly": {
+      const { bankroll, cap } = kellyMoney(size)
+      const most = cap === null ? "" : `, at most ${dollars(cap)} an order`
+      return `${size.fraction} of the Kelly stake for a bankroll of ${dollars(bankroll)}${most}`
+    }
+  }
+}
+
+/* The sentences */
 
 function entryWords(entry: Entry, market: RuleMarket): string {
   const [yes, no] = market === "updown" ? ["UP", "DOWN"] : ["YES", "NO"]
@@ -35,13 +193,6 @@ function entryWords(entry: Entry, market: RuleMarket): string {
     case "always":
       return { yes, no, both: `both ${yes} and ${no}` }[entry.side]
   }
-}
-
-function filterWords({ price, secondsLeft, hours }: Filters): string {
-  const clock = hours
-    ? `, from ${hour(hours.from)} to ${hour(hours.to)} New York time`
-    : ""
-  return `when it costs ${price.min} to ${price.max} cents with ${timeRange(secondsLeft)} left${clock}`
 }
 
 function exitWords(exit: ExitPlan): string {
@@ -86,6 +237,12 @@ const percent = (bps: number): string => `${Number((bps / 100).toFixed(4))}%`
 function time(seconds: number): string {
   if (seconds >= 120 && seconds % 60 === 0) return `${seconds / 60} minutes`
   return seconds === 1 ? "1 second" : `${seconds} seconds`
+}
+
+/** Shorter, for the parts: "45 s", "10 min", "1 h". */
+function span(seconds: number): string {
+  if (seconds < 60 || seconds % 60 !== 0) return `${seconds} s`
+  return seconds < 3_600 ? `${seconds / 60} min` : `${seconds / 3_600} h`
 }
 
 function timeRange({ min, max }: { min: number; max: number }): string {

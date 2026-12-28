@@ -74,7 +74,12 @@ export interface ExitPlan {
 export type Sizing =
   | { kind: "contracts"; contracts: number }
   | { kind: "dollars"; dollars: number }
-  /** A fraction of the Kelly stake for the current edge, capped in dollars. */
+  /**
+   * A fraction of the Kelly stake for the current edge. The stake is a share of
+   * `bankroll`, and one order never costs more than `cap`. Null for no cap.
+   */
+  | { kind: "kelly"; fraction: number; bankroll: number; cap: number | null }
+  /** The same as it was saved before there was a cap. `maxDollars` has always been used as the bankroll. */
   | { kind: "kelly"; fraction: number; maxDollars: number }
 
 export interface Rule {

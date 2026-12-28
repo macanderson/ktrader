@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest"
 
-import type { Entry, Rule } from "../rule"
-import { ruleWith } from "../sim/testing"
-import { describeRule } from "./describe"
+import type { Entry, Filters, Rule } from "../rule"
+import { NO_EXIT, ruleWith } from "../sim/testing"
+import { describeRule, ruleInWords } from "./describe"
+import { PRESETS } from "./presets"
 
 const FILTERS = {
   secondsLeft: { min: 120, max: 300 },
   price: { min: 70, max: 90 },
 }
-const FILTER_WORDS = "when it costs 70 to 90 cents with 2 to 5 minutes left"
+const FILTER_WORDS =
+  "when it costs 70 to 90 cents with 2 to 5 minutes left and a spread of at most 10 cents"
 
 describe("describeRule", () => {
   it("says it all in two sentences", () => {
@@ -18,7 +20,7 @@ describe("describeRule", () => {
       exit: { target: 4, stop: 6, after: 60 },
     })
     expect(describeRule(rule)).toBe(
-      "Buys the side that is ahead when it costs 70 to 90 cents with 2 to 5 minutes left. Sells after a 4 cent gain, a 6 cent loss or 60 seconds."
+      "Buys the side that is ahead when it costs 70 to 90 cents with 2 to 5 minutes left and a spread of at most 10 cents. Sells after a 4 cent gain, a 6 cent loss or 60 seconds."
     )
   })
 
@@ -125,5 +127,167 @@ describe("describeRule", () => {
     expect(describeRule(ruleWith({ filters: { secondsLeft } }))).toContain(
       words
     )
+  })
+})
+
+/** A line of the parts, by its label. */
+const say = (label: string, change: Parameters<typeof ruleWith>[0] = {}) =>
+  ruleInWords(ruleWith(change)).parts.find((part) => part.label === label)?.text
+
+describe("the filters in words", () => {
+  /** A few settings of every filter. A new filter does not compile until it is here. */
+  const settings: { [Name in keyof Filters]: Filters[Name][] } = {
+    secondsLeft: [
+      { min: 0, max: 900 },
+      { min: 1, max: 900 },
+      { min: 60, max: 900 },
+      { min: 60, max: 120 },
+      { min: 60, max: 121 },
+      { min: 90, max: 600 },
+    ],
+    price: [
+      { min: 10, max: 90 },
+      { min: 10.5, max: 90 },
+      { min: 10, max: 89 },
+    ],
+    maxSpread: [10, 3, 2.5, 1],
+    hours: [
+      null,
+      { from: 0, to: 12 },
+      { from: 12, to: 0 },
+      { from: 9, to: 17 },
+      { from: 9, to: 18 },
+    ],
+    skipNews: [false, true],
+  }
+  const names = Object.keys(settings) as (keyof Filters)[]
+
+  it.each(names)("never sound the same when %s differs", (name) => {
+    const rules = settings[name].map((value) =>
+      ruleWith({ filters: { [name]: value } })
+    )
+    const count = settings[name].length
+    expect(new Set(rules.map(describeRule)).size).toBe(count)
+    const parts = rules.map((rule) => JSON.stringify(ruleInWords(rule).parts))
+    expect(new Set(parts).size).toBe(count)
+  })
+
+  it("are all in the sentence", () => {
+    const filters: Filters = {
+      ...FILTERS,
+      maxSpread: 1,
+      hours: { from: 9, to: 17 },
+      skipNews: true,
+    }
+    expect(describeRule(ruleWith({ filters }))).toBe(
+      "Buys UP when it costs 70 to 90 cents with 2 to 5 minutes left and a spread of at most 1 cent, from 9 AM to 5 PM New York time, but not around scheduled news. Holds to the result."
+    )
+  })
+
+  it("are all in the list of parts, and only those that are on", () => {
+    const filters = { secondsLeft: { min: 45, max: 600 }, maxSpread: 2 }
+    expect(say("Only with", { filters })).toBe(
+      "price 10¢ to 90¢, 45 s to 10 min left, spread at most 2¢"
+    )
+    const more = { hours: { from: 9, to: 12 }, skipNews: true }
+    expect(say("Only with", { filters: more })).toContain(
+      "9 AM to 12 PM New York time, no scheduled news close by"
+    )
+    const night = { hours: { from: 22, to: 0 } }
+    expect(say("Only with", { filters: night })).toContain("10 PM to 12 AM")
+  })
+})
+
+describe("the parts of a rule", () => {
+  it.each<[Entry, string]>([
+    [
+      { kind: "edge", minEdge: 3, odds: "blended" },
+      "The combined odds beat the price by 3¢ or more after the fee",
+    ],
+    [
+      { kind: "edge", minEdge: 1.5, odds: "model" },
+      "ktrader's own odds beat the price by 1.5¢ or more after the fee",
+    ],
+    [
+      { kind: "price_move", move: 8, seconds: 60, stance: "fade" },
+      "The contract moved 8¢ within 1 min: bet that it snaps back",
+    ],
+    [
+      { kind: "bitcoin_move", bps: 7, seconds: 30, stance: "follow" },
+      "Bitcoin moved 0.07% within 30 s: go with it",
+    ],
+    [{ kind: "leader", pick: "leader" }, "Buy the side that is ahead"],
+    [{ kind: "leader", pick: "trailer" }, "Buy the side that is behind"],
+    [
+      { kind: "last_window", sd: 2, stance: "fade" },
+      "The last window moved 2 standard deviations or more: bet that it turns around",
+    ],
+    [
+      { kind: "big_orders", dollars: 5000, seconds: 90, stance: "follow" },
+      "Big orders bought $5,000 more of one side within 90 s: join them",
+    ],
+    [{ kind: "always", side: "both" }, "No signal: offer to buy both sides"],
+    [{ kind: "always", side: "no" }, "No signal: always buy NO"],
+  ])("say when it buys: %o", (entry, text) => {
+    expect(say("Buys when", { entry })).toBe(text)
+  })
+
+  it("say how the order works", () => {
+    const take = { kind: "take", maxSlippage: 1 } as const
+    expect(say("Orders", { order: take })).toBe(
+      "At once, up to 1¢ above the best offer"
+    )
+    const wait = { kind: "wait", offset: 1, cancelAfter: 60 } as const
+    expect(say("Orders", { order: { ...wait, cancelOnMove: 5 } })).toBe(
+      "Waits 1¢ better than the best bid, gone after 1 min, or once Bitcoin moves 0.05% against it"
+    )
+    expect(say("Orders", { order: { ...wait, cancelOnMove: null } })).toBe(
+      "Waits 1¢ better than the best bid, gone after 1 min"
+    )
+  })
+
+  it("say what ends the trade", () => {
+    expect(say("Sells")).toBe("Never early: hold to the result")
+    const exit = { target: 4, stop: 6, beforeClose: 30 }
+    expect(say("Sells", { exit })).toBe(
+      "Whatever comes first: up 4¢, down 6¢, 30 s before the close"
+    )
+    // Zero seconds before the close is a plan, not a missing one.
+    expect(say("Sells", { exit: { ...NO_EXIT, beforeClose: 0 } })).toBe(
+      "Whatever comes first: 0 s before the close"
+    )
+  })
+
+  it("say how much, with the bankroll and the cap apart", () => {
+    expect(say("Size", { size: { kind: "contracts", contracts: 25 } })).toBe(
+      "25 contracts"
+    )
+    const kelly = { kind: "kelly", fraction: 0.25 } as const
+    expect(say("Size", { size: { ...kelly, bankroll: 1_000, cap: 5 } })).toBe(
+      "0.25 of the Kelly stake for a bankroll of $1,000, at most $5 an order"
+    )
+    // What was saved as "at most" was always the bankroll.
+    for (const size of [
+      { ...kelly, bankroll: 20, cap: null },
+      { ...kelly, maxDollars: 20 },
+    ])
+      expect(say("Size", { size })).toBe(
+        "0.25 of the Kelly stake for a bankroll of $20"
+      )
+  })
+
+  it("say how often", () => {
+    expect(say("How often")).toBe("Once per contract")
+    expect(say("How often", { maxEntries: 3, cooldown: 120 })).toBe(
+      "Up to 3 times per contract, 2 min apart"
+    )
+  })
+
+  it("leave no gap in any ready-made rule", () => {
+    for (const { id, rule } of PRESETS)
+      for (const { label, text } of ruleInWords(rule).parts)
+        expect(`${id} ${label}: ${text}`).not.toMatch(
+          /undefined|null|NaN|false|: $|, ,/
+        )
   })
 })
