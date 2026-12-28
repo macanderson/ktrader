@@ -123,7 +123,10 @@ async function run(seed: number): Promise<Tally> {
     }
     const isLate = chance(0.3)
     if (isLate) tally.late++
-    const ts = begin + n * EVERY + (isLate ? (1 + pick(300)) * STEP : 0)
+    const ts = Math.min(
+      begin + n * EVERY + (isLate ? (1 + pick(300)) * STEP : 0),
+      begin + DAY - STEP
+    )
     const isDouble = chance(0.3)
     if (isDouble) tally.double++
     for (const twin of isDouble ? ["a", "b"] : ["a"])
@@ -133,6 +136,9 @@ async function run(seed: number): Promise<Tally> {
         diesAfter: chance(0.3) ? (1 + pick(SHIFT / STEP)) * STEP : null,
       })
   }
+
+  // A start can be so late that the next one overtakes it.
+  starts.sort((a, b) => a.ts - b.ts)
 
   let alive: Shift[] = []
   const start = (
