@@ -272,7 +272,7 @@ describe("the recorder's health, with the lock on", () => {
 
 describe("with a key that cannot be used", () => {
   beforeEach(() => {
-    // Too short to be a key. That shuts the app as it does on Vercel without one.
+    // Too short to be a key. That shuts the app as a production build without one is shut.
     vi.stubEnv("OWNER_ACCESS_KEY", "too-short-to-be-a-key")
   })
 

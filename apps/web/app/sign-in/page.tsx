@@ -8,9 +8,10 @@ import { Suspense } from "react"
 
 import { BrandMark } from "@/components/shell/brand"
 import { nextPath } from "@/lib/owner/gate"
-import { HOW_TO_UNLOCK } from "@/lib/owner/lock"
+import { deploymentLock } from "@/lib/owner/deployment"
+import { howToUnlock } from "@/lib/owner/lock"
 
-import { lockState, ownerRefusal } from "../owner"
+import { ownerRefusal } from "../owner"
 import { SignInForm } from "./form"
 
 export const metadata: Metadata = {
@@ -49,7 +50,8 @@ async function SignIn({
   const next = nextPath(first((await searchParams).next))
   // Nothing to sign in to, or signed in already: on to the page that was asked for.
   if ((await ownerRefusal()) === null) redirect(next as Route)
-  if (lockState() === "no_key")
+  const lock = deploymentLock()
+  if (lock.state === "no_key")
     return (
       <>
         <h1 className="sr-only">ktrader is locked</h1>
@@ -57,7 +59,7 @@ async function SignIn({
           size="page"
           icon={<LockIcon />}
           title="ktrader is locked"
-          description={`Nobody can sign in yet, because this deployment has no access key. ${HOW_TO_UNLOCK}`}
+          description={`Nobody can sign in yet, because this ${lock.onVercel ? "deployment" : "server"} has no access key. ${howToUnlock(lock.onVercel)}`}
         />
       </>
     )

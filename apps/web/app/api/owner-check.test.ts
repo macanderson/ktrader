@@ -165,7 +165,7 @@ describe("every route under /api", () => {
         pathname: addressOf(file),
         search: "",
         method,
-        lock: "locked",
+        lock: { state: "locked" },
         hasSession: false,
         hasJobSecret: false,
       })

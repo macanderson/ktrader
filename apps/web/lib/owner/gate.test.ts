@@ -13,8 +13,8 @@ import {
   SIGN_OUT_PATH,
   signInPath,
 } from "./gate"
-import type { LockState } from "./lock"
-import { NO_KEY, SIGNED_OUT } from "./lock"
+import type { LockFacts, LockState } from "./lock"
+import { noKey, SIGNED_OUT } from "./lock"
 
 /** Addresses of every kind. The first of each is the plain case. */
 const ADDRESSES: Record<RouteClass, string[]> = {
@@ -76,12 +76,27 @@ const ADDRESSES: Record<RouteClass, string[]> = {
 
 const KINDS = Object.keys(ADDRESSES) as RouteClass[]
 
-const ask = (pathname: string, parts: Partial<Asked> = {}): Decision =>
+/** The three states. Where nobody can sign in, this one is on Vercel. */
+const FACTS: Record<LockState, LockFacts> = {
+  open: { state: "open" },
+  locked: { state: "locked" },
+  no_key: { state: "no_key", onVercel: true },
+}
+
+const ask = (
+  pathname: string,
+  {
+    lock = "locked",
+    ...parts
+  }: Partial<Omit<Asked, "lock">> & {
+    lock?: LockState
+  } = {}
+): Decision =>
   decide({
     pathname,
     search: "",
     method: "GET",
-    lock: "locked",
+    lock: FACTS[lock],
     hasSession: false,
     hasJobSecret: false,
     ...parts,
@@ -92,7 +107,7 @@ const toSignIn = (to: string): Decision => ({ do: "go", to })
 const refused = (lock: LockState): Decision => ({
   do: "refuse",
   status: 401,
-  refusal: lock === "no_key" ? NO_KEY : SIGNED_OUT,
+  refusal: lock === "no_key" ? noKey(true) : SIGNED_OUT,
 })
 
 describe("routeClassOf", () => {
@@ -312,6 +327,35 @@ describe("decide: locked and nobody can sign in", () => {
     const decision = ask("/api/bot", { lock: "no_key" })
     expect(decision).toMatchObject({ do: "refuse", status: 401 })
     expect(JSON.stringify(decision)).toContain("OWNER_ACCESS_KEY")
+  })
+
+  it("is the same off Vercel, with the words for a server of one's own", () => {
+    const elsewhere = (pathname: string, hasSession = false): Decision =>
+      decide({
+        pathname,
+        search: "",
+        method: "GET",
+        lock: { state: "no_key", onVercel: false },
+        hasSession,
+        hasJobSecret: false,
+      })
+    for (const hasSession of [false, true]) {
+      for (const pathname of [...ADDRESSES.api, HEALTH_PATH])
+        expect(elsewhere(pathname, hasSession), pathname).toEqual({
+          do: "refuse",
+          status: 401,
+          refusal: noKey(false),
+        })
+      for (const pathname of ADDRESSES.page)
+        expect(elsewhere(pathname, hasSession), pathname).toMatchObject({
+          do: "go",
+        })
+      expect(elsewhere(SIGN_IN_PATH, hasSession)).toEqual(PASS)
+    }
+    expect(JSON.stringify(elsewhere("/api/bot"))).toContain(
+      "restart the server"
+    )
+    expect(JSON.stringify(elsewhere("/api/bot"))).not.toContain("Vercel")
   })
 })
 

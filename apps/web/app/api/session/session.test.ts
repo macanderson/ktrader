@@ -187,7 +187,9 @@ describe("signing in", () => {
 
   it("lets nobody in where no key is set, whatever is typed", async () => {
     for (const key of [MADE_UP_KEY, "", "undefined", "null"]) {
-      const response = await signInWith({ state: "no_key" })(post({ key }))
+      const response = await signInWith({ state: "no_key", onVercel: true })(
+        post({ key })
+      )
       expect(response.status).toBe(401)
       expect(response.headers.get("set-cookie")).toBeNull()
       const answer = (await response.json()) as {

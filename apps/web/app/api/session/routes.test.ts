@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { VERCEL_SIGNS } from "../../../lib/owner/lock"
 import { SESSION_COOKIE } from "../../../lib/owner/session"
 import { MADE_UP_KEY, OTHER_MADE_UP_KEY } from "../../../lib/owner/testing"
 
@@ -45,7 +46,9 @@ const sessionOf = (response: Response): string | null =>
 beforeEach(() => {
   // Each test loads the routes as a server does that was started with its settings.
   vi.resetModules()
-  vi.stubEnv("VERCEL", "")
+  for (const name of VERCEL_SIGNS) vi.stubEnv(name, "")
+  vi.stubEnv("OWNER_LOCK", "")
+  vi.stubEnv("NODE_ENV", "test")
   vi.stubEnv("OWNER_ACCESS_KEY", MADE_UP_KEY)
   cookies.mockReset()
   carry(null)
@@ -102,7 +105,46 @@ describe("/api/session", () => {
     const response = await POST(post({ key: MADE_UP_KEY }))
     expect(response.status).toBe(401)
     expect(response.headers.get("set-cookie")).toBeNull()
+    const answer = (await response.json()) as { reason: string; error: string }
+    expect(answer.reason).toBe("locked")
+    expect(answer.error).toContain("on Vercel, then deploy again")
+  })
+
+  it("is shut on a production build with no key, no sign of Vercel and no OWNER_LOCK", async () => {
+    vi.stubEnv("OWNER_ACCESS_KEY", "")
+    vi.stubEnv("NODE_ENV", "production")
+    const { GET, POST } = await import("./route")
+    const stands = await GET()
+    expect(stands.status).toBe(401)
+    expect(await stands.json()).toEqual({
+      reason: "locked",
+      error:
+        "ktrader is locked and nobody can sign in, because it has no access key. Set OWNER_ACCESS_KEY to a secret of at least 32 characters in the server's environment, then restart the server.",
+    })
+    const response = await POST(post({ key: MADE_UP_KEY }))
+    expect(response.status).toBe(401)
+    expect(response.headers.get("set-cookie")).toBeNull()
     expect(await response.json()).toMatchObject({ reason: "locked" })
+  })
+
+  it("is open on a production build that was started with OWNER_LOCK=off, and not on Vercel", async () => {
+    vi.stubEnv("OWNER_ACCESS_KEY", "")
+    vi.stubEnv("NODE_ENV", "production")
+    vi.stubEnv("OWNER_LOCK", "off")
+    const open = await import("./route")
+    expect(await (await open.GET()).json()).toEqual({ lock: "open" })
+    vi.resetModules()
+    vi.stubEnv("VERCEL_ENV", "production")
+    const onVercel = await import("./route")
+    expect((await onVercel.GET()).status).toBe(401)
+  })
+
+  it("is locked by a key on a production build, whatever OWNER_LOCK says", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.stubEnv("OWNER_LOCK", "off")
+    const { GET, POST } = await import("./route")
+    expect(await (await GET()).json()).toMatchObject({ reason: "signed_out" })
+    expect((await POST(post({ key: MADE_UP_KEY }))).status).toBe(200)
   })
 })
 

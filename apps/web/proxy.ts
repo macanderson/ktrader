@@ -27,7 +27,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     pathname,
     search,
     method: request.method,
-    lock: lock.state,
+    lock,
     hasSession:
       lock.state === "locked" &&
       (await verifySession(

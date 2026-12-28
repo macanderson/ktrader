@@ -5,7 +5,7 @@
  * Everything needs a session unless it is on the short list below. A new
  * address is therefore locked without anybody thinking of it.
  */
-import type { LockState, OwnerRefusal } from "./lock"
+import type { LockFacts, OwnerRefusal } from "./lock"
 import { refusalFor } from "./lock"
 
 export const SIGN_IN_PATH = "/sign-in"
@@ -107,7 +107,8 @@ export interface Asked {
   /** With its question mark, or empty. */
   search: string
   method: string
-  lock: LockState
+  /** How the app is locked. The key itself is not needed here. */
+  lock: LockFacts
   /** Whether the request carries a session that this deployment's key signed. */
   hasSession: boolean
   /** Whether it carries the secret of the scheduled jobs. */

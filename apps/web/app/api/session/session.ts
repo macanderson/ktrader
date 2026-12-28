@@ -3,7 +3,7 @@
  * The key is compared and forgotten: it is never stored, logged or sent back.
  */
 import { SIGN_IN_PATH } from "../../../lib/owner/gate"
-import { NO_KEY } from "../../../lib/owner/lock"
+import { noKey } from "../../../lib/owner/lock"
 import type { Lock, OwnerRefusal } from "../../../lib/owner/lock"
 import { senderOf } from "../../../lib/owner/sender"
 import {
@@ -78,7 +78,7 @@ export function createSignIn({
       return refuse(403, OTHER_SITE)
     const lock = lockNow()
     if (lock.state === "open") return refuse(409, NOT_LOCKED)
-    if (lock.state === "no_key") return refuse(401, NO_KEY)
+    if (lock.state === "no_key") return refuse(401, noKey(lock.onVercel))
     const typed = await typedKey(request)
     // Nothing typed is a wrong key like any other: the answer says nothing about what was sent.
     if (!(await isAccessKey(typed ?? "", lock.key))) {

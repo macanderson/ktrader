@@ -29,12 +29,9 @@ const HEADERS = { "Cache-Control": "no-store" }
  */
 export async function ownerRefusal(): Promise<OwnerRefusal | null> {
   const lock = deploymentLock()
-  if (lock.state !== "locked") return refusalFor(lock.state, false)
+  if (lock.state !== "locked") return refusalFor(lock, false)
   const cookie = (await cookies()).get(SESSION_COOKIE)?.value
-  return refusalFor(
-    lock.state,
-    await verifySession(lock.key, cookie, Date.now())
-  )
+  return refusalFor(lock, await verifySession(lock.key, cookie, Date.now()))
 }
 
 /** How this deployment is locked. For what the page shows, never for a decision about data. */

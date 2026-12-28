@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { NO_KEY, SIGNED_OUT } from "../lib/owner/lock"
+import { noKey, SIGNED_OUT, VERCEL_SIGNS } from "../lib/owner/lock"
 import { makeSession, SESSION_COOKIE, SESSION_MS } from "../lib/owner/session"
 import {
   MADE_UP_JOB_SECRET,
@@ -46,8 +46,11 @@ async function startedWith(settings: Record<string, string>) {
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW })
+  // Whatever the shell has set: no key, no sign of Vercel, no switch, and not a production build.
   vi.stubEnv("OWNER_ACCESS_KEY", "")
-  vi.stubEnv("VERCEL", "")
+  for (const name of VERCEL_SIGNS) vi.stubEnv(name, "")
+  vi.stubEnv("OWNER_LOCK", "")
+  vi.stubEnv("NODE_ENV", "test")
   vi.stubEnv("CRON_SECRET", "")
   cookies.mockReset().mockRejectedValue(new Error("No cookie is read here."))
   headers.mockReset().mockRejectedValue(new Error("No header is read here."))
@@ -58,9 +61,15 @@ afterEach(() => {
   vi.unstubAllEnvs()
 })
 
-describe("no lock, on a developer's machine", () => {
+describe.each<[string, Record<string, string>]>([
+  ["not built for production, as next dev and these tests", {}],
+  [
+    "a production build with OWNER_LOCK=off",
+    { NODE_ENV: "production", OWNER_LOCK: "off" },
+  ],
+])("no lock: %s", (_, settings) => {
   it("takes everybody for the owner, without reading a cookie or a header", async () => {
-    const owner = await startedWith({})
+    const owner = await startedWith(settings)
     expect(owner.lockState()).toBe("open")
     expect(await owner.ownerRefusal()).toBeNull()
     expect(await owner.requireOwner()).toBeNull()
@@ -167,25 +176,61 @@ describe("the secret of the scheduled jobs", () => {
   })
 })
 
-describe.each<[string, Record<string, string>]>([
-  ["on Vercel without a key", { VERCEL: "1" }],
-  ["on Vercel with an empty key", { VERCEL: "1", OWNER_ACCESS_KEY: "  " }],
-  ["with a key that is too short", { OWNER_ACCESS_KEY: "k".repeat(31) }],
+const PRODUCTION = { NODE_ENV: "production" }
+
+describe.each<[string, Record<string, string>, boolean]>([
+  ["a production build without a key", PRODUCTION, false],
+  [
+    "a production build with an empty key",
+    { ...PRODUCTION, OWNER_ACCESS_KEY: "  " },
+    false,
+  ],
+  [
+    "a production build with another value of OWNER_LOCK",
+    { ...PRODUCTION, OWNER_LOCK: "on" },
+    false,
+  ],
+  ["with a key that is too short", { OWNER_ACCESS_KEY: "k".repeat(31) }, false],
+  [
+    "a production build with a key that is too short and OWNER_LOCK=off",
+    { ...PRODUCTION, OWNER_ACCESS_KEY: "k".repeat(31), OWNER_LOCK: "off" },
+    false,
+  ],
+  ["on Vercel without a key", { ...PRODUCTION, VERCEL: "1" }, true],
+  [
+    "on Vercel where only the region shows",
+    { ...PRODUCTION, VERCEL_REGION: "iad1" },
+    true,
+  ],
+  [
+    "with a sign of Vercel and not built for production",
+    { VERCEL_ENV: "preview" },
+    true,
+  ],
+  [
+    "on Vercel with OWNER_LOCK=off",
+    { ...PRODUCTION, VERCEL: "1", OWNER_LOCK: "off" },
+    true,
+  ],
   [
     "on Vercel with a key that is too short",
-    { VERCEL: "1", OWNER_ACCESS_KEY: "short" },
+    { ...PRODUCTION, VERCEL: "1", OWNER_ACCESS_KEY: "short" },
+    true,
   ],
-])("locked for everybody: %s", (_, settings) => {
+])("locked for everybody: %s", (_, settings, onVercel) => {
   it("refuses whoever asks, with the setting to add", async () => {
     const owner = await startedWith(settings)
     expect(owner.lockState()).toBe("no_key")
-    expect(await owner.ownerRefusal()).toEqual(NO_KEY)
+    expect(await owner.ownerRefusal()).toEqual(noKey(onVercel))
     const response = await owner.requireOwner()
     expect(response?.status).toBe(401)
     const answer = (await response?.json()) as { reason: string; error: string }
     expect(answer.reason).toBe("locked")
     expect(answer.error).toContain("OWNER_ACCESS_KEY")
-    expect(answer.error).toContain("deploy again")
+    expect(answer.error).toContain(
+      onVercel ? "on Vercel, then deploy again" : "then restart the server"
+    )
+    expect(answer.error).not.toContain("OWNER_LOCK")
     await expect(owner.requireOwnerPage()).rejects.toThrow(
       "redirect to /sign-in"
     )
@@ -201,18 +246,41 @@ describe.each<[string, Record<string, string>]>([
       "null",
     ]) {
       carry(await makeSession(key, NOW + SESSION_MS))
-      expect(await owner.ownerRefusal()).toEqual(NO_KEY)
+      expect(await owner.ownerRefusal()).toEqual(noKey(onVercel))
     }
+  })
+
+  it("is not opened by the jobs' secret either, but for the recorder's health", async () => {
+    const owner = await startedWith({
+      ...settings,
+      CRON_SECRET: MADE_UP_JOB_SECRET,
+    })
+    carry(null, `Bearer ${MADE_UP_JOB_SECRET}`)
+    expect((await owner.requireOwner())?.status).toBe(401)
+    expect(await owner.requireOwnerOrJob()).toBeNull()
   })
 })
 
-describe("where the app runs", () => {
+describe("how and where the app runs", () => {
   it("is settled when the server starts, and a key still locks it later", async () => {
     const owner = await startedWith({})
     vi.stubEnv("VERCEL", "1")
+    vi.stubEnv("NODE_ENV", "production")
     expect(owner.lockState()).toBe("open")
     vi.stubEnv("OWNER_ACCESS_KEY", MADE_UP_KEY)
     expect(owner.lockState()).toBe("locked")
+  })
+
+  it("stays shut on a production build when the key is taken away or the switch is set later", async () => {
+    const owner = await startedWith({
+      ...PRODUCTION,
+      OWNER_ACCESS_KEY: MADE_UP_KEY,
+    })
+    expect(owner.lockState()).toBe("locked")
+    vi.stubEnv("OWNER_ACCESS_KEY", "")
+    expect(owner.lockState()).toBe("no_key")
+    vi.stubEnv("OWNER_LOCK", "off")
+    expect(owner.lockState()).toBe("no_key")
   })
 
   it("stays shut on Vercel when the key is taken away", async () => {
@@ -223,5 +291,16 @@ describe("where the app runs", () => {
     expect(owner.lockState()).toBe("locked")
     vi.stubEnv("OWNER_ACCESS_KEY", "")
     expect(owner.lockState()).toBe("no_key")
+  })
+
+  it("locks with a key on a production build, whatever OWNER_LOCK says", async () => {
+    const owner = await startedWith({
+      ...PRODUCTION,
+      OWNER_ACCESS_KEY: MADE_UP_KEY,
+      OWNER_LOCK: "off",
+    })
+    expect(owner.lockState()).toBe("locked")
+    carry(null)
+    expect((await owner.requireOwner())?.status).toBe(401)
   })
 })
