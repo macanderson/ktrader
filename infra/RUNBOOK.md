@@ -13,7 +13,9 @@ them, but a first deployment always shows more. So start with staging.
 - A domain name of yours for the stream's address, such as `stream.example.com`.
 - The three images: engine, stream and bot.
 
-Everything until step 4 can be done before the images exist.
+**Steps 1 to 3 can be done now. Step 5 has to wait** until the engine and the stream
+have work to do. Today they only read their settings and end, and AWS takes a
+deployment back when its tasks keep ending.
 
 ## 1. The account
 
@@ -83,6 +85,9 @@ parameter that uses that key.
 | `/ktrader/staging/stream/DATABASE_URL`            | The connection string for the stream                                            |
 | `/ktrader/staging/stream/STREAM_TOKEN_PUBLIC_KEY` | The public half of the web app's token key, in PEM form. Never the private half |
 | `/ktrader/staging/bot/DATABASE_URL`               | The connection string for the bot                                               |
+| `/ktrader/staging/bot/BLOB_READ_WRITE_TOKEN`      | The read-write token of a Blob store for staging only                           |
+| `/ktrader/staging/bot/KALSHI_API_KEY_ID`          | The ID of a **read-only** Kalshi key, best one of its own                       |
+| `/ktrader/staging/bot/KALSHI_PRIVATE_KEY`         | The whole content of that key's file                                            |
 
 Staging needs a database of its own, never the one of production. `openssl rand -hex 32`
 makes a good password.

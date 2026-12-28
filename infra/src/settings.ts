@@ -88,7 +88,14 @@ export const SECRETS: Record<ServiceName, string[]> = {
   engine: ["DATABASE_URL", "KALSHI_API_KEY_ID", "KALSHI_PRIVATE_KEY"],
   // Not a secret, but it is kept with the others: it checks the web app's tokens.
   stream: ["DATABASE_URL", "STREAM_TOKEN_PUBLIC_KEY"],
-  bot: ["DATABASE_URL"],
+  // The last three are what today's bot reads. They go once it takes its prices
+  // from the engine and keeps its books in Postgres.
+  bot: [
+    "DATABASE_URL",
+    "BLOB_READ_WRITE_TOKEN",
+    "KALSHI_API_KEY_ID",
+    "KALSHI_PRIVATE_KEY",
+  ],
 }
 
 /** Seconds between "stop" and the end. A bot cancels its waiting orders in this time. */
