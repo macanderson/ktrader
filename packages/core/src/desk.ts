@@ -115,7 +115,7 @@ export type Alert = { id: string; ts: number } & (
   | { kind: "edge_gone"; spec: MarketSpec }
   | { kind: "big_order"; spec: MarketSpec; order: ParentOrder }
   | { kind: "opened"; spec: MarketSpec }
-  /** `call` is what the last verdict before the close said. Null when it said wait. */
+  /** `call` is the side of the last edge announced on this contract. Null when there was none. */
   | { kind: "settled"; spec: MarketSpec; result: Side; call: Side | null }
   | { kind: "event"; event: CalendarEvent }
   | { kind: "news"; item: NewsItem }
