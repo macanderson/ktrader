@@ -1,0 +1,32 @@
+# Left out of the image. Docker reads this file because it is named after the Dockerfile.
+# The last line that fits a path decides.
+
+# Only the engine and the packages it uses go in.
+# The other package.json files are needed to check the lockfile.
+apps/*/*
+packages/*/*
+!apps/*/package.json
+!packages/*/package.json
+!apps/engine/**
+!packages/contracts/**
+!packages/core/**
+!packages/db/**
+!packages/feeds/**
+!packages/kalshi/**
+!packages/live/**
+
+.git
+**/node_modules
+**/.next
+**/.turbo
+**/coverage
+**/dist
+.claude
+
+# Secrets and data never go into an image.
+**/.env*
+**/*.pem
+**/*.key
+**/data
+research
+journal
