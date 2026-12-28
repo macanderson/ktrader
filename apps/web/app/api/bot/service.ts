@@ -8,8 +8,8 @@
  *
  * - **Who may.** Every read and every command takes a viewer and asks `can()`.
  * - **What is written down.** A command goes into the list of commands before
- *   it is carried out. A command that can add risk (arm, new limits) is not
- *   carried out when it cannot be written down. One that only takes risk away
+ *   it is carried out. A command that can add risk (arm, new limits, clearing an
+ *   order) is not carried out when it cannot be written down. One that only takes risk away
  *   (disarm, stop) is carried out all the same, and the answer says so.
  * - **Real money stays off.** This version of the bot does not trade it, so no
  *   command arms it.
@@ -29,6 +29,7 @@ import {
   armBot,
   can,
   checkSignalLog,
+  clearBotOrder,
   disarmBot,
   listEquity,
   listOrders,
@@ -39,6 +40,7 @@ import {
   setBotLimits,
   stopBot,
 } from "@ktrader/db"
+import { isId } from "@ktrader/db/check"
 
 import type {
   BotCommand,
@@ -54,7 +56,7 @@ import type {
   RefusalReason,
 } from "../../bot/api"
 import { limitsProblem } from "../../bot/limits"
-import { readingOf } from "../../bot/reading"
+import { lostOrders, readingOf } from "../../bot/reading"
 import {
   commandsName,
   readCommands,
@@ -306,6 +308,10 @@ function parseCommand(body: unknown): BotCommand | Answer<never> {
         ? { kind: "limits", limits: sent.limits as BotControl["limits"] }
         : no(400, "bad_limits", problem)
     }
+    case "clear": {
+      const { clientId } = sent
+      return isId(clientId) ? { kind: "clear", clientId } : BAD_REQUEST
+    }
     default:
       return BAD_REQUEST
   }
@@ -315,6 +321,8 @@ function parseCommand(body: unknown): BotCommand | Answer<never> {
 const TAKES_RISK_AWAY: Record<BotCommand["kind"], boolean> = {
   arm: false,
   limits: false,
+  // Without the order in its books the bot can be armed again.
+  clear: false,
   disarm: true,
   stop: true,
 }
@@ -373,6 +381,27 @@ async function carryOut(
     case "limits":
       await setBotLimits(store, viewer, now, command.limits)
       break
+    case "clear": {
+      const { clientId } = command
+      const control = await controlNow(store, viewer)
+      // Given twice, it is done already.
+      if (control.clearedOrders.includes(clientId)) break
+      const status = await readBotStatus(store, viewer)
+      const isOpen = status?.openOrders.some((one) => one.clientId === clientId)
+      if (!isOpen)
+        throw new Refused(
+          "no_such_order",
+          "The bot's last status shows no such order, so there is nothing to clear."
+        )
+      const lost = lostOrders({ status, control }, now)
+      if (!lost.some((one) => one.clientId === clientId))
+        throw new Refused(
+          "not_lost",
+          "This order can still get an answer. It can be cleared once it has had none for two minutes after its last chance to trade."
+        )
+      await clearBotOrder(store, viewer, now, clientId)
+      break
+    }
   }
   return (await controlNow(store, viewer)).revision
 }

@@ -39,6 +39,7 @@ const control = (changes: Partial<BotControl> = {}): BotControl => ({
   armedTs: NOW - 60_000,
   armedUntil: NOW + HOUR,
   flattenOnStop: false,
+  clearedOrders: [],
   ...changes,
 })
 

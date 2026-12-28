@@ -189,6 +189,9 @@ export class ShakyKalshi {
       send: (text) => {
         this.hear(line, text)
       },
+      ping: (text) => {
+        this.answerPing(line, text)
+      },
       cut: () => {
         this.note?.("we hang up")
         this.end(line, null)
@@ -364,6 +367,16 @@ export class ShakyKalshi {
       if (!line.isUp) return
       this.note?.(`carry out ${text}`)
       this.obey(line, JSON.parse(text) as Row)
+    })
+  }
+
+  /** An answer to a ping never overtakes a message that was sent before it. */
+  private answerPing(line: ServerLine, text: string): void {
+    const now = this.clock.now()
+    if (!line.isUp || now < line.darkUntil) return
+    line.arriveAt = Math.max(line.arriveAt, now + 2 * TRANSIT)
+    this.clock.at(line.arriveAt, () => {
+      if (line.isUp) line.events.onPong(text)
     })
   }
 

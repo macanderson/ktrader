@@ -30,7 +30,7 @@ import { sideWord, STOP_WORDS } from "@ktrader/ui/lib/words"
 
 import { tickerName } from "../../lib/records"
 
-import type { BotReading, CommandEntry, LogCheck } from "./api"
+import type { BotCommand, BotReading, CommandEntry, LogCheck } from "./api"
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -225,9 +225,16 @@ const nobodyThere = (reading: BotReading, now: number): string | null =>
       ? "The bot is not running, so nobody carries this out now. It waits in file storage until a bot starts and reads it. Orders that still wait at the exchange expire within seconds by themselves."
       : null
 
+/** Where to look before an order is given up for lost. */
+const LOOK_FIRST: Record<RunMode, string> = {
+  paper: "It was an order on paper, so no real money is in it.",
+  demo: "Look at your demo account first: the order should neither wait nor have traded there.",
+  live: "Look at your account on Kalshi first: the order should neither wait nor have traded there.",
+}
+
 /** What each action will do, said before it is done. A paragraph each. */
 export function actionWords(
-  action: "arm" | "disarm" | "stop" | "limits",
+  action: BotCommand["kind"],
   reading: BotReading,
   now: number
 ): string[] {
@@ -265,6 +272,14 @@ export function actionWords(
         return [
           "New limits apply from the bot's next look, also to a run that is under way.",
           "The bot goes by the stricter of these and the ceilings in its own environment, value by value.",
+          nobody,
+        ]
+      case "clear":
+        return [
+          "Clearing tells the bot to count this order as over, with nothing more traded. Nothing is sent to the exchange.",
+          // The order was sent where the bot trades, whatever was chosen since.
+          LOOK_FIRST[reading.status?.mode ?? control.mode],
+          "If a trade turns up later all the same, the bot still books it. It trades again only after you arm it again.",
           nobody,
         ]
     }
@@ -406,6 +421,8 @@ export function commandWords({ command, outcome }: CommandEntry): LogWords {
         return "Stop now"
       case "limits":
         return "Change limits"
+      case "clear":
+        return "Clear a lost order"
     }
   })()
   const detail = ((): string => {

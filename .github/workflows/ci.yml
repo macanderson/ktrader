@@ -60,3 +60,34 @@ jobs:
           grep -q KALSHI_API_KEY_ID out.txt
           # The S3 setting itself must be understood.
           if grep -q RECORDER_PRIMARY out.txt; then exit 1; fi
+
+  bot-image:
+    name: The bot's image
+    # The server in AWS has the same processor.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: shellcheck apps/bot/deploy/aws/ktrader-bot.sh
+      - run: pipx run cfn-lint==1.64.0 apps/bot/deploy/aws/stack.yaml
+      - run: docker build -f apps/bot/deploy/Dockerfile -t ktrader-bot .
+      # Started like on the server, but without its keys. It must say what is
+      # missing and end with 78, before it connects to anything.
+      - name: Starts, reads its settings and refuses to run without its keys
+        run: |
+          refuses() {
+            code=0
+            docker run --rm --network none --read-only --tmpfs /tmp \
+              --cap-drop ALL --security-opt no-new-privileges --memory 768m \
+              --volume "$PWD/bot.env:/run/ktrader/bot.env:ro" \
+              ktrader-bot \
+              node --env-file=/run/ktrader/bot.env --import tsx src/main.ts \
+              > out.txt 2>&1 || code=$?
+            cat out.txt
+            test "$code" = 78
+            grep -q "$1" out.txt
+          }
+          echo "BOT_PAPER_CASH=1000" > bot.env
+          refuses BLOB_READ_WRITE_TOKEN
+          echo "BLOB_READ_WRITE_TOKEN=not-a-real-token" >> bot.env
+          refuses KALSHI_PRIVATE_KEY

@@ -1,0 +1,16 @@
+# Left out of the image. Docker reads this file because it is named after the Dockerfile.
+.git
+**/node_modules
+**/.next
+**/.turbo
+**/coverage
+**/dist
+.claude
+
+# Secrets and data never go into an image.
+**/.env*
+**/*.pem
+**/*.key
+**/data
+research
+journal

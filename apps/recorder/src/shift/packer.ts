@@ -21,8 +21,15 @@
  * To carry gaps and open markets over from the hour before, and to leave out
  * what that hour already holds, the packer reads the hour before from the
  * store. Nothing of it leaves this file.
+ *
+ * A busy hour is far more text than there is memory for. So the parts stay
+ * compressed in memory, and every file is written and read a piece at a time.
+ * Between the pieces others get a turn: Vercel may run the shifts that are
+ * recording at this moment in the same process, and they stamp what they hear.
  */
-import { gunzipSync, gzipSync } from "node:zlib"
+import { Readable } from "node:stream"
+import { setImmediate as others } from "node:timers/promises"
+import { createGunzip, createGzip } from "node:zlib"
 
 import type { DocumentStore } from "@ktrader/db/blob"
 
@@ -49,10 +56,11 @@ import type { Log } from "../log"
 import { hourCounter } from "../pack"
 import type { HourStats } from "../pack"
 import { sha256 } from "../stores"
-import { carryOf, joinHour } from "./join"
-import type { Carry, ShiftLines } from "./join"
+import type { Block } from "./blocks"
+import { carryReader, joinBlocks } from "./join"
+import type { Carry, ShiftBlocks } from "./join"
 import { parsePartName, PARTS, SHIFTS, unpackPart } from "./parts"
-import type { Part, PartName } from "./parts"
+import type { PartMeta, PartName } from "./parts"
 
 /**
  * An hour is packed once it has been over for this long. A shift that began in
@@ -66,6 +74,8 @@ export const FIRST_DAY = `${SHIFTS}/first-day.json`
 /** A shift's own note about itself is of no use after a day. */
 const KEEP_STATUS = 24 * HOUR
 const READ_AT_ONCE = 16
+/** Files are compressed and unpacked in pieces of this many bytes. */
+const PIECE = 256 * 1024
 
 export interface PackOptions {
   primary: DocumentStore
@@ -142,6 +152,24 @@ export async function listParts(store: DocumentStore): Promise<Listed> {
   return listed
 }
 
+/** A part that is whole, still compressed. */
+interface StoredPart extends Block {
+  meta: PartMeta
+}
+
+/** Counts a stored hour. Null unless it is a whole file of this stream and hour. */
+async function countPacked(
+  body: Uint8Array,
+  stream: string,
+  hour: string
+): Promise<HourStats | null> {
+  const counter = hourCounter(hour)
+  const isWhole = await readPacked(body, stream, hour, (lines) => {
+    for (const line of lines) counter.add(line)
+  })
+  return isWhole ? counter.done() : null
+}
+
 /** Runs `work` on every item, a few at a time, and keeps the order. */
 async function pool<T, R>(
   items: readonly T[],
@@ -159,42 +187,104 @@ async function pool<T, R>(
   return results
 }
 
-/** The plain lines of a stored hour. Null unless it is a whole file of this stream and hour. */
-export function readPacked(
+/**
+ * Reads a stored hour and hands its plain lines to `take`, some at a time. False
+ * unless it is a whole file of this stream and hour: then whatever was handed
+ * out has to be forgotten.
+ */
+export async function readPacked(
   body: Uint8Array,
   stream: string,
+  hour: string,
+  take: (lines: readonly string[]) => void
+): Promise<boolean> {
+  const plain = Readable.from([body]).pipe(createGunzip({ chunkSize: PIECE }))
+  const pieces = plain[Symbol.asyncIterator]() as AsyncIterator<Buffer>
+  const decoder = new TextDecoder()
+  let rest = ""
+  let count = 0
+  let last = ""
+  try {
+    for (;;) {
+      let piece: IteratorResult<Buffer>
+      try {
+        piece = await pieces.next()
+      } catch {
+        // Damaged, or cut short.
+        return false
+      }
+      if (piece.done) break
+      const lines = (
+        rest + decoder.decode(piece.value, { stream: true })
+      ).split("\n")
+      rest = lines.pop() ?? ""
+      if (lines.length === 0) continue
+      if (count === 0) {
+        const first = lineOrNull(lines[0])
+        if (
+          first?.t !== "header" ||
+          first.stream !== stream ||
+          first.hour !== hour
+        )
+          return false
+      }
+      count += lines.length
+      last = lines.at(-1) ?? ""
+      take(lines)
+    }
+  } finally {
+    plain.destroy()
+  }
+  // A whole file ends with a line break.
+  if (rest !== "") return false
+  const end = lineOrNull(last)
+  return end?.t === "end" && end.lines === count - 1
+}
+
+function lineOrNull(text = ""): Line | null {
+  try {
+    return readLine(text)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * A stored hour as its bytes: the lines, each with its line break, compressed.
+ * They come some at a time, and are counted on the way.
+ */
+export async function packLines(
+  pieces: Iterable<readonly string[]>,
   hour: string
-): string[] | null {
-  let lines: string[]
-  try {
-    lines = gunzipSync(body).toString("utf8").split("\n")
-  } catch {
-    return null
-  }
-  if (lines.pop() !== "") return null
-  try {
-    const first = readLine(lines[0] ?? "")
-    const last = readLine(lines.at(-1) ?? "")
-    if (first.t !== "header" || last.t !== "end") return null
-    if (first.stream !== stream || first.hour !== hour) return null
-    return last.lines === lines.length - 1 ? lines : null
-  } catch {
-    return null
-  }
-}
-
-/** A stored hour as its bytes: the lines, each with its line break, compressed. */
-export const packLines = (lines: readonly string[]): Uint8Array =>
-  new Uint8Array(gzipSync(`${lines.join("\n")}\n`))
-
-function* parsed(lines: readonly string[]): Generator<Line> {
-  for (const line of lines) yield readLine(line)
-}
-
-function statsOf(lines: readonly string[], hour: string): HourStats {
+): Promise<{ body: Uint8Array; stats: HourStats }> {
   const counter = hourCounter(hour)
-  for (const line of lines) counter.add(line)
-  return counter.done()
+  const gzip = createGzip({ chunkSize: PIECE })
+  const packed: Buffer[] = []
+  gzip.on("data", (some: Buffer) => packed.push(some))
+  // What goes wrong is told to whoever writes or waits for the end.
+  gzip.on("error", () => undefined)
+  try {
+    for (const lines of pieces) {
+      if (lines.length === 0) {
+        await others()
+        continue
+      }
+      for (const line of lines) counter.add(line)
+      const text = `${lines.join("\n")}\n`
+      await new Promise<void>((resolve, reject) => {
+        gzip.write(text, (error) => {
+          if (error) reject(error)
+          else resolve()
+        })
+      })
+    }
+    await new Promise<void>((resolve, reject) => {
+      gzip.once("end", resolve).once("error", reject).end()
+    })
+  } finally {
+    gzip.destroy()
+  }
+  return { body: new Uint8Array(Buffer.concat(packed)), stats: counter.done() }
 }
 
 const freshManifest = (day: string): Manifest => ({
@@ -367,29 +457,33 @@ export async function packHours(options: PackOptions): Promise<PackReport> {
     }
 
     let shifts = 0
-    let lines: string[] | null = null
+    let stats: HourStats | null = null
     let body = (await primary.read(name))?.body ?? null
-    if (body) lines = readPacked(body, stream, hour)
-    if (!body || !lines) {
+    if (body) stats = await countPacked(body, stream, hour)
+    if (!body || !stats) {
       const damaged = body !== null
       const inputs = await readShifts(stream, hour)
       shifts = inputs.length
-      lines = joinHour(stream, hour, inputs, await carryFor(stream, hour))
-      const joined = packLines(lines)
+      const carry = await carryFor(stream, hour)
+      const joined = await packLines(
+        joinBlocks(stream, hour, inputs, carry),
+        hour
+      )
       // Whoever creates the file first decides what the hour holds.
       const created = damaged
-        ? await primary.write(name, joined)
-        : await primary.compareAndSwap(name, joined, null)
-      body = joined
+        ? await primary.write(name, joined.body)
+        : await primary.compareAndSwap(name, joined.body, null)
+      body = joined.body
+      stats = joined.stats
       if (created === null) {
         const theirs = (await primary.read(name))?.body ?? null
-        const other = theirs && readPacked(theirs, stream, hour)
+        const other = theirs && (await countPacked(theirs, stream, hour))
         if (!theirs || !other)
           throw new Error(
             "another run wrote the hour at the same time and what it left cannot be read"
           )
         body = theirs
-        lines = other
+        stats = other
         shifts = 0
       }
     }
@@ -412,7 +506,6 @@ export async function packHours(options: PackOptions): Promise<PackReport> {
         log("warn", problem)
       }
 
-    const stats = statsOf(lines, hour)
     const entry: FileEntry = {
       name,
       kind: "hour",
@@ -471,8 +564,11 @@ export async function packHours(options: PackOptions): Promise<PackReport> {
     for (const store of [primary, second]) {
       const body = (await store?.read(name))?.body
       if (!body || sha256(body) !== entry.sha256) continue
-      const lines = readPacked(body, stream, before)
-      if (lines) return carryOf(parsed(lines))
+      const reader = carryReader()
+      const isWhole = await readPacked(body, stream, before, (lines) => {
+        for (const line of lines) reader.add(readLine(line))
+      })
+      if (isWhole) return reader.done()
     }
     throw new Error(
       `the hour before, ${before}, cannot be read from any store, or is damaged`
@@ -483,10 +579,10 @@ export async function packHours(options: PackOptions): Promise<PackReport> {
   async function readShifts(
     stream: string,
     hour: string
-  ): Promise<ShiftLines[]> {
+  ): Promise<ShiftBlocks[]> {
     const end = hourStart(hour) + HOUR - 1
     const after = hourOf(end + 1)
-    const inputs: ShiftLines[] = []
+    const inputs: ShiftBlocks[] = []
     for (const [shift, parts] of listed.get(stream)?.get(hour) ?? []) {
       const mine = await readRun(parts)
       report.badParts += parts.size - mine.length
@@ -505,8 +601,8 @@ export async function packHours(options: PackOptions): Promise<PackReport> {
       inputs.push({
         shift,
         startedTs: last.meta.startedTs,
-        lines: mine.flatMap((part) => part.lines),
-        later: later.flatMap((part) => part.lines),
+        lines: mine,
+        later,
         toTs: tail.meta.toTs,
         provenTs: tail.meta.provenTs,
       })
@@ -517,15 +613,23 @@ export async function packHours(options: PackOptions): Promise<PackReport> {
   /** Parts 1, 2, 3 and so on of one shift, up to the first that is missing, damaged or does not follow on. */
   async function readRun(
     parts: Map<number, PartName>,
-    before?: Part
-  ): Promise<Part[]> {
+    before?: StoredPart
+  ): Promise<StoredPart[]> {
     const names: PartName[] = []
     for (let n = 1; parts.has(n); n++) names.push(parts.get(n) as PartName)
     const read = await pool(names, async (name) => {
-      const stored = await primary.read(name.name)
-      return stored && unpackPart(stored.body, name)
+      const body = (await primary.read(name.name))?.body
+      await others()
+      const part = body && unpackPart(body, name)
+      if (!part) return null
+      // Only the compressed part is kept. It was whole just now, so it unpacks again.
+      return {
+        meta: part.meta,
+        count: part.lines.length,
+        read: () => unpackPart(body, name)?.lines ?? [],
+      }
     })
-    const run: Part[] = []
+    const run: StoredPart[] = []
     let reached = before?.meta.toTs ?? null
     for (const part of read) {
       if (!part || (reached !== null && part.meta.fromTs !== reached)) break

@@ -30,7 +30,7 @@ import type { ReadKey } from "@ktrader/live/open-hub"
 import { readLearned } from "@ktrader/live/trust"
 
 import { ConfigError, readConfig } from "./config"
-import { consoleLog, reasonOf, sentence } from "./log"
+import { consoleLog, priceNews, reasonOf, sentence } from "./log"
 import { Trader } from "./trader"
 import { venueOpener } from "./venues"
 
@@ -61,6 +61,11 @@ async function main(): Promise<number> {
 
   // Prices come from the exchange that is traded on: the demo exchange has books of its own.
   const key = await findKey(viewer, switches.allowDemo ? "demo" : "read")
+  // On a server nobody reads a warning. A bot without a key would run for weeks and hardly trade.
+  if (!key.credentials && process.env.NODE_ENV === "production")
+    throw new ConfigError(
+      `On a server the bot does not start without live prices. ${key.whyPolling ?? ""} Set ${switches.allowDemo ? "KALSHI_DEMO_API_KEY_ID and KALSHI_DEMO_PRIVATE_KEY to a key of the demo exchange" : "KALSHI_API_KEY_ID and KALSHI_PRIVATE_KEY to a read-only key"}.`
+    )
   if (key.whyPolling) log("warn", key.whyPolling)
   if (!key.credentials)
     log(
@@ -144,7 +149,9 @@ async function main(): Promise<number> {
       "BOT_ALLOW_LIVE is set, but this version of the bot does not trade with real money."
     )
 
+  const tellOfPrices = priceNews(log)
   const hear = (event: LiveEvent): void => {
+    tellOfPrices(event)
     trader.hear(event, Date.now())
   }
   hub.snapshot().forEach(hear)

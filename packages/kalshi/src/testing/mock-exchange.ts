@@ -125,7 +125,7 @@ export class MockExchange {
   /** A key made for this run. */
   readonly credentials: KalshiCredentials
   hosts: KalshiHosts = { read: "", write: "", socket: "" }
-  /** Nothing is sent any more, not even a ping. */
+  /** Nothing is sent any more, not even a ping or the answer to one. */
   silent = false
   /** Answer the next connection attempts with this status. */
   refuse: number | null = null
@@ -151,7 +151,11 @@ export class MockExchange {
   private readonly server = createServer((request, response) => {
     void this.serve(request, response)
   })
-  private readonly sockets = new WebSocketServer({ noServer: true })
+  /** Answers pings itself, so that it can stop. */
+  private readonly sockets = new WebSocketServer({
+    noServer: true,
+    autoPong: false,
+  })
   private timer: NodeJS.Timeout | undefined
 
   private constructor(private readonly options: MockOptions) {
@@ -782,6 +786,9 @@ export class MockExchange {
       this.connections += 1
       this.clients.add(client)
       ws.on("close", () => this.clients.delete(client))
+      ws.on("ping", (data: Buffer) => {
+        if (!this.silent) ws.pong(data)
+      })
       ws.on("message", (data: Buffer) => {
         const command = parseJson(data.toString("utf8"), "command")
         this.commands.push(command)

@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest"
 import { INDEX_STREAM, SPOT_STREAM } from "../families"
 import { HOUR, hourOf, hourStart, MINUTE, SECOND } from "../format"
 import { hourCounter } from "../pack"
-import { carryOf, joinHour } from "./join"
+import type { Block } from "./blocks"
+import { carryOf, joinBlocks, joinHour as joinAtOnce } from "./join"
 import type { Carry, ShiftLines } from "./join"
 import {
   bidAt,
@@ -59,6 +60,32 @@ function fresh(
     toTs,
     provenTs,
   }
+}
+
+/** The lines in blocks of one, two and three, as if every part held next to nothing. */
+function blocksOf(lines: readonly string[]): Block[] {
+  const blocks: Block[] = []
+  let first = 0
+  while (first < lines.length) {
+    const some = lines.slice(first, first + (blocks.length % 3) + 1)
+    blocks.push({ count: some.length, read: () => some })
+    first += some.length
+  }
+  return blocks
+}
+
+/** Joins an hour twice: from whole lists of lines, and from small blocks. Both have to give the same file. */
+function joinHour(
+  ...[stream, hour, shifts, carry]: Parameters<typeof joinAtOnce>
+): string[] {
+  const lines = joinAtOnce(stream, hour, shifts, carry)
+  const parts = shifts.map((shift) => ({
+    ...shift,
+    lines: blocksOf(shift.lines),
+    later: blocksOf(shift.later),
+  }))
+  expect([...joinBlocks(stream, hour, parts, carry)].flat()).toEqual(lines)
+  return lines
 }
 
 const join = (shifts: ShiftLines[], carry: Carry | null = null): string[] =>

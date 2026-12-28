@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 
+import { BULK_PACE } from "@ktrader/live/jobs/kalshi"
 import { STARTS_EVERY } from "@ktrader/live/jobs/record/plan"
 import { LATEST_END, PACK_AFTER } from "recorder/shift"
 import { describe, expect, it, vi } from "vitest"
@@ -82,6 +83,19 @@ describe("vercel.json", () => {
       const { maxDuration } = await load()
       expect(settings.functions[file]?.maxDuration).toBe(maxDuration)
       expect(maxDuration).toBeLessThanOrEqual(LONGEST)
+    }
+  })
+
+  it("gives the jobs that read whole days the time a day takes", async () => {
+    // A day of hourly contracts, the largest there is, in Kalshi's tokens.
+    const seconds = 5_400 / BULK_PACE.perSecond
+    for (const job of [
+      "app/api/cron/history/route.ts",
+      "app/api/cron/archive/route.ts",
+    ]) {
+      const maxDuration = (await LIMITS[job]?.())?.maxDuration ?? 0
+      // Refused requests and slow answers come on top.
+      expect(maxDuration).toBeGreaterThan(1.5 * seconds)
     }
   })
 

@@ -38,13 +38,18 @@ BOT_SHIFT_MINUTES=50 pnpm --filter bot start   # a shift of 50 minutes
 `SIGTERM` or `SIGINT` ends it cleanly: it stops placing orders, cancels what
 waits, saves, gives the lease up and exits.
 
+`docs/bot-on-aws.md` puts it on a server in AWS, which is where the paper bot
+is meant to run.
+
 The bot is off until the owner arms it. It never takes a command from the
 browser. The web app writes `control.json`, and the bot reads it.
 
 ### Settings
 
 All of them are read from the bot's own environment at start. A setting that is
-wrong stops the start with exit code 78 and a list of what to fix.
+wrong stops the start with exit code 78 and a list of what to fix. With
+`NODE_ENV=production`, as in the image for the server, the bot also refuses to
+start without the Blob store or without a Kalshi key.
 
 | Setting                                             | Default | Meaning                                                             |
 | --------------------------------------------------- | ------- | ------------------------------------------------------------------- |
@@ -90,7 +95,7 @@ The list of commands is the page's audit log (`apps/web/app/api/bot/audit.ts`).
 The bot never reads it. A command is written there before `control.json` is
 changed, and what came of it is added afterwards: done, refused or failed. A
 line without an outcome means the answer got lost, so the command may or may
-not have arrived. Arm and new limits are not carried out when they cannot be
+not have arrived. Arm, new limits and clearing an order are not carried out when they cannot be
 written down. Disarm and stop are carried out all the same, and the page says
 that they are missing from the list.
 
@@ -104,12 +109,13 @@ The Bot page calls these functions of `@ktrader/db`. Each one changes
 | `armBot(store, viewer, now, forMs)`                           | Switches the bot on and gives the permission to trade until `now + forMs`. With no rule chosen, chooses `learned-odds` |
 | `disarmBot(store, viewer, now)`                               | Takes the permission back (`armedUntil: 0`). The run ends as `expired`, and what waits is canceled                     |
 | `stopBot(store, viewer, now)`                                 | Switches the bot off (`enabled: false`). The run ends as `stopped_by_owner`, and what waits is canceled                |
+| `clearBotOrder(store, viewer, now, clientId)`                 | Gives an order without an answer up for lost. See "Orders"                                                             |
 | `setBotLimits(store, viewer, now, limits)`                    | New limits. They apply at the next look, also to a run that is under way                                               |
 | `setBotPlan(store, viewer, now, {mode, plan, flattenOnStop})` | The rule, where to trade it, and whether a stop also sells. A new rule or mode ends the run                            |
 | `readBotControl(store, viewer)`                               | The commands as the bot reads them. A missing or damaged document reads as off                                         |
 | `readBotStatus(store, viewer)`                                | The bot's last status. Null when it never wrote one                                                                    |
 
-After either one the bot holds its positions to the result, unless
+After a disarm or a stop the bot holds its positions to the result, unless
 `flattenOnStop` is set. It trades again only after a new `armBot`.
 
 **The rule on duty** is `learned-odds` as the presets have it
@@ -210,8 +216,15 @@ than the best bid. Without it positions are held to the result.
   as open. Arming again does not help while it is there: the new run ends at
   once for the same reason. On paper, a restart of the process ends the order.
   On an exchange the gateway keeps asking, and writes the order off once the
-  exchange's lists prove that it never arrived. There is no command yet with
-  which the owner can say "I looked, it is gone".
+  exchange's lists prove that it never arrived.
+- The owner can also clear such an order on the Bot page ("Clear this order",
+  below the waiting orders). Look at the exchange first. The page writes the
+  order's id into `clearedOrders` in `control.json`. The bot then counts the
+  order as over, with a line in the signal log, and can be armed again. It goes
+  by its own books: it clears only an order without an answer, two minutes after
+  its last chance to trade, and only once the run has ended. It sends nothing to
+  the exchange. The id stays used, and a trade that turns up later is still
+  booked.
 - On an exchange, the books are compared with the exchange's positions every 30
   seconds. A difference that is still there at the next comparison ends the run
   (`position_mismatch`).
@@ -244,6 +257,11 @@ with every save, at least every 30 seconds. It lasts 90 seconds.
   nothing more.
 
 A run goes on across shifts: the same run id, the same books, the same log.
+
+An update on the server is such a handover too. The new version starts next to
+the old one and waits, and then the old one is told to stop.
+`src/handover.test.ts` plays days on which shifts start late, twice or not at
+all, and die: never two traders, no order lost or sent twice, one unbroken log.
 
 On paper, an order that waited ends with the process that placed it, because
 the paper exchange lives inside that process. The next shift sees it as
@@ -408,12 +426,13 @@ only.
 
 - **The age of a quote** is the time since Kalshi's last word, not since the
   price last changed. Every message on the connection shows that all prices up
-  to then have arrived, so a steady price stays fresh. When nothing arrives for
-  1.25 seconds, the feed asks Kalshi for an order book again, and the answer
-  confirms the prices. If Kalshi does not answer, the age grows, and above
-  `maxQuoteAgeMs` (2 seconds by default) the order is refused. The refusal is in
-  the log. The age is measured from the time in Kalshi's message, so a wrong
-  clock on the bot's computer makes it wrong too.
+  to then have arrived, so a steady price stays fresh. When no message comes, the
+  feed pings Kalshi about once a second, and the answer moves that time on. When
+  Kalshi does not answer, or has been silent about order books for 13 seconds,
+  prices grow old, and above `maxQuoteAgeMs` (2 seconds by default) the order is
+  refused. The refusal is in the log. The age is measured by Kalshi's clock where
+  it says the time, so a wrong clock on the bot's computer makes it wrong too.
+  This is tested against stand-ins, not yet against the real Kalshi.
 - **Without a Kalshi key** the hub reads prices once a second. When Kalshi
   answers slowly they are too old for the limits, and the order is refused.
 - **Operations on the store.** A running bot saves about twice a minute when
@@ -423,5 +442,9 @@ only.
   halted, a run that is under way stays `running` with `problem` set, and no
   new position is opened until the owner arms again.
 - **One rule.** Playbook plans are refused.
-- **Deploying it** is a later lane. A shift fits a function that runs for a set
-  time. The bot must be its own project and never part of the web app.
+- **On a server** it is one process (`docs/bot-on-aws.md`), and that was never
+  tried on real AWS. A broken machine stops the bot until AWS or the owner
+  starts it again. Shifts work too, in a function that runs for a set time, but
+  no such project is set up. The bot is never part of the web app.
+- **A cleared order on the demo exchange.** The gateway keeps the market of a
+  lost order closed for new orders until it has forgotten that order.

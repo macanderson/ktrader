@@ -43,6 +43,7 @@ const CONTROL: BotControl = {
   armedTs: NOW - HOUR,
   armedUntil: NOW + 3 * HOUR,
   flattenOnStop: false,
+  clearedOrders: [],
 }
 
 const STATUS: BotStatus = {
@@ -231,6 +232,21 @@ describe("what an action will do", () => {
     ])
     expect(actionWords("arm", reading({}, { mode: "demo" }), NOW)[0]).toContain(
       "play money on Kalshi's demo exchange"
+    )
+  })
+
+  it("says what clearing an order does, and where to look first", () => {
+    expect(actionWords("clear", reading(), NOW)).toEqual([
+      "Clearing tells the bot to count this order as over, with nothing more traded. Nothing is sent to the exchange.",
+      "It was an order on paper, so no real money is in it.",
+      "If a trade turns up later all the same, the bot still books it. It trades again only after you arm it again.",
+    ])
+    // The order went where the bot trades, not where the next run will.
+    expect(
+      actionWords("clear", reading({ mode: "demo" }, { mode: "paper" }), NOW)[1]
+    ).toContain("Look at your demo account first")
+    expect(actionWords("clear", reading(), NOW + 2 * MINUTE).at(-1)).toContain(
+      "The bot is not running, so nobody carries this out now."
     )
   })
 
@@ -546,6 +562,14 @@ describe("a line of the list of commands", () => {
     expect(
       commandWords(entry({ kind: "stop" }, { kind: "failed", ts: NOW })).detail
     ).toBe("File storage did not take it. It may or may not have arrived.")
+    expect(
+      commandWords(
+        entry(
+          { kind: "clear", clientId: "run-1-A-1" },
+          { kind: "done", ts: NOW, revision: 8 }
+        )
+      ).title
+    ).toBe("Clear a lost order")
     expect(commandWords(entry({ kind: "disarm" }, null))).toEqual({
       title: "Disarm",
       detail:

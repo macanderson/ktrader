@@ -41,6 +41,7 @@ const reading = (
       armedTs: 0,
       armedUntil: 0,
       flattenOnStop: false,
+      clearedOrders: [],
     },
     controlProblem: "missing",
     status: {

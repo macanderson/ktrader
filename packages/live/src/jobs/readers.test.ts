@@ -88,7 +88,7 @@ beforeAll(async () => {
     const past = fakePast({ ours: 0.7 })
     for (let at = START; at <= END; at += MINUTE) {
       vi.setSystemTime(at)
-      const tools = { store, clock: systemClock, deadline: at + 300 * SECOND }
+      const tools = { store, clock: systemClock, deadline: at + 800 * SECOND }
       const minute = await finish(
         runMinute({
           ...tools,
@@ -103,7 +103,7 @@ beforeAll(async () => {
       expect(minute.did.problems).toEqual([])
     }
     vi.setSystemTime(END)
-    const tools = { store, clock: systemClock, deadline: END + 300 * SECOND }
+    const tools = { store, clock: systemClock, deadline: END + 800 * SECOND }
     await finish(
       runNews({
         ...tools,

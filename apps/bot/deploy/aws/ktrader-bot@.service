@@ -1,0 +1,38 @@
+# The paper bot on its server in AWS, in a container. See docs/bot-on-aws.md.
+# There are two places for it, "a" and "b". One is in use. An update starts the
+# new version in the other one, and the lease moves the trading over.
+
+[Unit]
+Description=ktrader paper bot, place %i
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+# Keep trying for as long as it takes.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# Fetches the keys from Parameter Store into memory (/run).
+ExecStartPre=/usr/local/bin/ktrader-bot secrets %i
+ExecStartPre=-/usr/bin/docker rm -f ktrader-bot-%i
+# Node reads the keys itself. Given to Docker as settings, they would be written
+# into Docker's own files on the disk.
+ExecStart=/usr/bin/docker run --rm --name ktrader-bot-%i \
+  --read-only --tmpfs /tmp \
+  --cap-drop ALL --security-opt no-new-privileges \
+  --memory 768m --ulimit nofile=65536 --log-driver none \
+  --volume /run/ktrader/bot-%i.env:/run/ktrader/bot.env:ro \
+  ktrader-bot:%i \
+  node --env-file=/run/ktrader/bot.env --import tsx src/main.ts
+# SIGTERM ends it cleanly. It takes up to 30 seconds to cancel what waits, then it saves and gives the lease back.
+ExecStop=/usr/bin/docker stop --time 60 ktrader-bot-%i
+TimeoutStartSec=120
+TimeoutStopSec=90
+
+# Start again after any end, except wrong settings (exit code 78): those need a person.
+Restart=always
+RestartSec=10
+RestartPreventExitStatus=78
+
+[Install]
+WantedBy=multi-user.target

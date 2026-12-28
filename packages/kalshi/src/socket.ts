@@ -52,13 +52,8 @@ const BOOK_WAIT = 2 * SECOND
 const PATIENCE = 3 * SECOND
 /** How long nothing may arrive about any order book before we ask whether the channel is still there. */
 const BOOK_QUIET = 10 * SECOND
-/**
- * How long no message at all may arrive before we ask for one. Without a word
- * from Kalshi nobody knows whether a price still stands, and one that is two
- * seconds old is too old to trade on. A little more than a second, because the
- * index comes that often and is word enough.
- */
-const LINE_QUIET = 1.25 * SECOND
+/** Prices whose time is older than this are checked with a ping. */
+const PING_AFTER = SECOND / 2
 /** Kalshi pings after 10 quiet seconds. */
 const QUIET = 12 * SECOND
 const LATE = 1.5 * SECOND
@@ -157,8 +152,8 @@ export class KalshiSocket {
   private readonly unconfirmed = new Map<string, number>()
   /** When the last message about an order book arrived, or when we last asked for one because none did. */
   private booksTs = 0
-  /** When we last asked for an order book to hear whether anything has changed. */
-  private askedTs = 0
+  /** When the last message about an order book arrived. */
+  private booksHeardTs = 0
   /** Kalshi's own summaries, for markets without a book. */
   private readonly summaries = new Map<string, Quote>()
   private readonly lastPrices = new Map<string, Price>()
@@ -179,6 +174,10 @@ export class KalshiSocket {
       url: url ?? LIVE_HOSTS.socket,
       now: this.now,
       channels: this.channels(),
+      onPong: () => {
+        this.repeatBooks()
+        this.confirmPrices()
+      },
     })
   }
 
@@ -330,15 +329,14 @@ export class KalshiSocket {
     ]
   }
 
-  /** When Kalshi sent the last message, whatever it was about. Until then we know all there is to know. */
+  /** Up to when we know all there is to know. */
   private asOf(): number {
-    const { sentTs, heardTs } = this.connection
     // Never simply the current time: a price would look fresh although nothing arrives any more.
-    return sentTs ?? heardTs ?? this.now()
+    return this.connection.asOfTs ?? this.now()
   }
 
   private onBook({ type, msg }: Frame): void {
-    this.booksTs = this.now()
+    this.booksTs = this.booksHeardTs = this.now()
     const row = asRow(msg, type)
     const ticker = readText(row, "market_ticker")
     if (!this.booked.has(ticker)) return
@@ -395,10 +393,11 @@ export class KalshiSocket {
     if (now - this.secondTs >= SECOND) {
       this.secondTs = now
       this.askForBooks()
+      this.checkBooks()
       this.noteUnconfirmed()
-      for (const ticker of this.books.keys()) this.changedBooks.add(ticker)
+      this.repeatBooks()
+      this.checkLine()
     }
-    this.checkBooks()
     this.confirmPrices()
     for (const ticker of this.changedBooks) {
       const book = this.book(ticker)
@@ -440,17 +439,27 @@ export class KalshiSocket {
    * A channel that Kalshi closed without our hearing of it looks just like a
    * quiet market, and so does a last change that got lost. Asking for one book
    * again tells them apart: the answer shows a hole in the numbering, or says
-   * that the channel is gone. When nothing arrives about anything, the answer is
-   * also the only word on whether the prices still stand.
+   * that the channel is gone.
    */
   private checkBooks(): void {
     const now = this.now()
     const [ticker] = this.books.keys()
-    if (ticker === undefined) return
-    const wordTs = Math.max(this.connection.messageTs ?? 0, this.askedTs)
-    if (now - this.booksTs < BOOK_QUIET && now - wordTs < LINE_QUIET) return
-    this.booksTs = this.askedTs = now
+    if (ticker === undefined || now - this.booksTs < BOOK_QUIET) return
+    this.booksTs = now
     this.connection.refresh(BOOKS, [ticker])
+  }
+
+  /**
+   * In a quiet market nothing arrives for seconds, and the prices would seem to
+   * grow old although they are right. The answer to a ping says that they are.
+   * It speaks for the line only: while the order books have been silent for longer
+   * than `checkBooks` allows, their channel may be gone, and nobody asks.
+   */
+  private checkLine(): void {
+    const now = this.now()
+    const silentMs = now - this.booksHeardTs
+    if (this.books.size > 0 && silentMs > BOOK_QUIET + PATIENCE) return
+    if (now - this.asOf() >= PING_AFTER) this.connection.ping()
   }
 
   /** Whether Kalshi has yet to confirm a market for its prices or its trades. Until it does, nothing about it arrives. */
@@ -500,6 +509,12 @@ export class KalshiSocket {
     if (!quote || (told && isSamePrice(quote, told))) return
     this.told.set(ticker, quote)
     this.emit({ type: "quotes", quotes: [quote] })
+  }
+
+  /** Has every book sent again at the next look, with the time until when it is known to be right. */
+  private repeatBooks(): void {
+    if (!this.connection.isOpen) return
+    for (const ticker of this.books.keys()) this.changedBooks.add(ticker)
   }
 
   /** Says again what still stands, once for every newer word from Kalshi. A price is then never taken for older than it is. */
