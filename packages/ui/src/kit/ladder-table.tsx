@@ -20,6 +20,10 @@ const bidAsk = (isRange: boolean) =>
     ? "hidden @min-[22rem]/ladder:table-cell"
     : "hidden @min-[19rem]/ladder:table-cell"
 
+/** As wide as the longer of the two words, YES. */
+const SIDE_WORD =
+  "inline-block min-w-6 font-sans text-2xs font-medium text-muted-foreground"
+
 const rung = cva(
   "group/rung relative h-8 transition-colors duration-150 pointer-coarse:h-11",
   {
@@ -236,11 +240,10 @@ function Rung({
         {quote?.ask == null ? "–" : centsValue(quote.ask)}
       </td>
       <td className={cn(NARROW_ONLY, "pl-2 text-right whitespace-nowrap")}>
-        {edge !== null && isGain(edge) && (
-          <span className="font-sans text-2xs font-medium text-muted-foreground">
-            {sideWord(side)}{" "}
-          </span>
-        )}
+        {/* The word keeps its room while it is not there. Columns that move with every price are hard to read. */}
+        <span className={SIDE_WORD}>
+          {edge !== null && isGain(edge) && sideWord(side)}
+        </span>{" "}
         <EdgeChip edge={edge} side={side} call={call !== null} />
       </td>
       <td className={cn(WIDE_ONLY, "pl-3 text-right")}>

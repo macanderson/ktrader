@@ -3,7 +3,7 @@ import { Inter, JetBrains_Mono } from "next/font/google"
 
 import "@ktrader/ui/globals.css"
 
-import { LiveProvider } from "@/components/live-provider"
+import { LiveFeed } from "@/components/live-feed"
 import { AppShell } from "@/components/shell/app-shell"
 import { ThemeProvider } from "@/components/theme-provider"
 import { THEME_COLORS } from "@/lib/theme-colors"
@@ -47,9 +47,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body>
         <ThemeProvider>
-          <LiveProvider live={{ state: "off" }}>
+          <LiveFeed>
             <AppShell>{children}</AppShell>
-          </LiveProvider>
+          </LiveFeed>
         </ThemeProvider>
       </body>
     </html>

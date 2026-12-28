@@ -87,7 +87,7 @@ describe("CallCard", () => {
   ) => (
     <CallCard
       market={updown}
-      quote={quote}
+      quote={{ ...quote, ts: score.ts }}
       score={score}
       now={now}
       href={HREF}
@@ -306,6 +306,18 @@ describe("LadderTable", () => {
     expect(text(6)).toContain("YES +0.1")
     expect(text(4)).not.toContain("YES 0.0")
     expect(text(4)).toContain(" 0.0 ")
+  })
+
+  it("keeps room for the side in a narrow table, so that the columns stay where they are", () => {
+    const room = (edgeYes: number) => {
+      const level = row(50_300)
+      const score = { ...level.score, edgeYes }
+      return renderToStaticMarkup(table([{ ...level, score }], null)).match(
+        /<span class="inline-block min-w-6 [^"]*">([^<]*)<\/span>/
+      )?.[1]
+    }
+    expect(room(6)).toBe("YES")
+    expect(room(4)).toBe("")
   })
 
   it("fills the edge only of a contract worth buying", () => {

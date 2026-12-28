@@ -16,6 +16,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <NavRail />
         <div className="flex min-w-0 flex-1 flex-col">
           <StatusBar />
+          {/* Without scripts the page would say "Connecting" for ever. */}
+          <noscript>
+            <p className="border-b bg-warn-wash px-4 py-1.5 text-xs md:px-6">
+              <strong className="font-semibold">
+                Live prices need JavaScript.
+              </strong>{" "}
+              Turn it on in your browser, then load the page again.
+            </p>
+          </noscript>
           <main
             id="content"
             tabIndex={-1}

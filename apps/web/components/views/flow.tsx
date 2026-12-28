@@ -1,6 +1,6 @@
 "use client"
 
-import type { FlowStats, ParentOrder } from "@ktrader/core"
+import type { FlowStats } from "@ktrader/core"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { Panel } from "@ktrader/ui/kit/panel"
@@ -19,10 +19,11 @@ import {
 import { WavesIcon } from "lucide-react"
 import * as React from "react"
 
-import { useLive } from "@/components/live-provider"
 import { MoreLink } from "@/components/more-link"
 import { PageHeader } from "@/components/page-header"
 import { RowsSkeleton } from "@/components/views/now"
+import { useDesk, useLiveState, useOrders } from "@/lib/live"
+import { flowWindow } from "@/lib/live/parts"
 
 const COLUMNS =
   "grid gap-x-10 gap-y-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"
@@ -45,12 +46,11 @@ const ORDERS_SHOWN = 40
 
 /** Who is buying what in the current window, and how big their orders are. */
 export function FlowView({ setup }: { setup?: React.ReactNode }) {
-  const live = useLive()
+  const state = useLiveState()
   const [span, setSpan] = React.useState<Span>("five")
-  if (live.state === "connecting") return <FlowSkeleton />
-
-  const window = live.state === "ready" ? live.desk.current : null
-  if (live.state === "off" || !window?.flow)
+  const current = useDesk(flowWindow)
+  if (state === "connecting") return <FlowSkeleton />
+  if (!current)
     return (
       <>
         <FlowHeader />
@@ -59,7 +59,9 @@ export function FlowView({ setup }: { setup?: React.ReactNode }) {
             size="page"
             icon={<WavesIcon />}
             title={
-              live.state === "off" ? "No trades yet" : "Waiting for trades"
+              state === "off"
+                ? "Live prices are not connected"
+                : "Waiting for trades"
             }
             description="Big orders against small ones: who buys YES, who buys NO, and how much money is behind each side."
           />
@@ -68,7 +70,7 @@ export function FlowView({ setup }: { setup?: React.ReactNode }) {
       </>
     )
 
-  const { spec, flow, flowFrom } = window
+  const { ticker, openTs, closeTs, flow, flowFrom } = current
   return (
     <>
       <FlowHeader
@@ -83,7 +85,7 @@ export function FlowView({ setup }: { setup?: React.ReactNode }) {
       />
       <div className={COLUMNS}>
         <Panel
-          title={`${timeRange(spec.openTs, spec.closeTs)} window`}
+          title={`${timeRange(openTs, closeTs)} window`}
           description={
             flowFrom !== null && span === "all"
               ? `Counted since ${timeOfDay(flowFrom)}. Trades from before are missing`
@@ -94,9 +96,7 @@ export function FlowView({ setup }: { setup?: React.ReactNode }) {
           <SizeSplit flow={flow[span]} />
           <FlowNumbers flow={flow[span]} />
         </Panel>
-        <Orders
-          orders={live.orders.filter(({ ticker }) => ticker === spec.ticker)}
-        />
+        <Orders ticker={ticker} />
       </div>
     </>
   )
@@ -135,10 +135,12 @@ function FlowNumbers({ flow }: { flow: FlowStats }) {
   )
 }
 
-/** The orders of one window, newest first. */
-function Orders({ orders }: { orders: readonly ParentOrder[] }) {
+/** The orders of one window, newest first. Drawn again when an order comes in, not with every price. */
+function Orders({ ticker }: { ticker: string }) {
+  const orders = useOrders()
   const [size, setSize] = React.useState<Size>("big")
   const shown = orders
+    .filter((order) => order.ticker === ticker)
     .filter(({ tier }) => size === "all" || isBig(tier))
     .slice(0, ORDERS_SHOWN)
   return (

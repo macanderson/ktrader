@@ -16,6 +16,7 @@ const isPlain = (value: unknown): value is Fields =>
 
 /** Returns `before` when both hold the same data. Otherwise `next`, which it changes in place, with every equal part taken from `before`. */
 export function share<T>(before: unknown, next: T): T {
+  if (Object.is(before, next)) return next
   if (!isPlain(before) || !isPlain(next)) return next
   if (Array.isArray(before) !== Array.isArray(next)) return next
 

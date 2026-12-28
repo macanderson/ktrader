@@ -54,9 +54,9 @@ export function TradeButton({
   className,
 }: {
   side: Side
-  /** What that side costs now, or null when nobody is selling. */
+  /** What that side costs now. Null when nobody is selling, or when the price is too old to show. */
   price: Price | null
-  /** The small line under the words. */
+  /** The small line under the words. Without a price it says why there is none. */
   note?: string
   href: string
   emphasis?: "solid" | "quiet"

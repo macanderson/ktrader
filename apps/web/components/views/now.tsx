@@ -209,7 +209,7 @@ function CurrentWindow({
     <>
       <CallCard
         market={spec}
-        quote={quote ?? { bid: null, ask: null }}
+        quote={quote}
         score={score}
         now={now}
         href={contractUrl(spec)}
