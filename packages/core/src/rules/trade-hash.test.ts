@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { PARTS } from "../learning/trust"
 import type { Rule } from "../rule"
 import { replayMarket } from "../sim/replay"
 import { barsFrom, fairMarkets, ruleWith } from "../sim/testing"
@@ -23,7 +24,15 @@ const move = (cents: number) =>
 const bitcoin = (bps: number) =>
   ({ kind: "bitcoin_move", bps, seconds: 60, stance: "follow" }) as const
 const kelly = (changes: object) =>
-  ({ kind: "kelly", fraction: 0.25, bankroll: 100, cap: 5, ...changes }) as const
+  ({
+    kind: "kelly",
+    fraction: 0.25,
+    bankroll: 100,
+    cap: 5,
+    ...changes,
+  }) as const
+const NARROW = { price: { min: 86, max: 90 } }
+const SHORT = { secondsLeft: { min: 60, max: 300 } }
 
 describe("tradeHash", () => {
   it.each<[string, Change, Change]>([
@@ -54,13 +63,13 @@ describe("tradeHash", () => {
     ],
     [
       "more slippage than the highest price allows",
-      { order: { kind: "take", maxSlippage: 5 }, filters: { price: { min: 86, max: 90 } } },
-      { order: { kind: "take", maxSlippage: 20 }, filters: { price: { min: 86, max: 90 } } },
+      { order: { kind: "take", maxSlippage: 5 }, filters: NARROW },
+      { order: { kind: "take", maxSlippage: 20 }, filters: NARROW },
     ],
     [
       "waiting past the last moment to get in",
-      { order: wait({ cancelAfter: 240 }), filters: { secondsLeft: { min: 60, max: 300 } } },
-      { order: wait({ cancelAfter: 3_600 }), filters: { secondsLeft: { min: 60, max: 300 } } },
+      { order: wait({ cancelAfter: 240 }), filters: SHORT },
+      { order: wait({ cancelAfter: 3_600 }), filters: SHORT },
     ],
     [
       "a cap that the stake never reaches",
@@ -89,11 +98,7 @@ describe("tradeHash", () => {
       { exit: { target: 4, targetStyle: "wait" } },
       { exit: { target: 4, targetStyle: "take" } },
     ],
-    [
-      "a hundredth of a cent",
-      { entry: move(8) },
-      { entry: move(8.01) },
-    ],
+    ["a hundredth of a cent", { entry: move(8) }, { entry: move(8.01) }],
     [
       "how long an order waits",
       { order: wait() },
@@ -186,7 +191,7 @@ describe("plainRule", () => {
             delayMs: 250,
             fees: { kind: "quadratic", multiplier: 1 },
             bands: FINE_TAILS,
-            trust: [],
+            trust: PARTS.map(() => ({ share: 1, error: 0 })),
             isQuiet: () => false,
           })
         const made = replay(rule)

@@ -10,6 +10,8 @@ import { getDb, getDocuments, getViewer } from "@ktrader/db"
 import type { Refusal } from "@/lib/backtest/api"
 import type { Answer, BacktestTools } from "@/lib/backtest/server/service"
 
+import { senderOf } from "../../../lib/owner/sender"
+
 import { requireOwnerPage } from "../../owner"
 
 const HEADERS = { "Cache-Control": "no-store" }
@@ -18,6 +20,17 @@ const NO_ANSWER: Refusal = {
   reason: "unreachable",
   error: "The storage did not answer. Try again in a moment.",
 }
+
+const OTHER_SITE: Refusal = {
+  reason: "other_site",
+  error: "Backtests can only be started and saved on ktrader's own pages.",
+}
+
+/** The answer for a page of another site, which may change nothing here. Null for anybody else. */
+export const refuseOtherSite = ({ headers }: Request): Response | null =>
+  senderOf(headers) === "other_site"
+    ? Response.json(OTHER_SITE, { status: 403, headers: HEADERS })
+    : null
 
 /** The storage for the request at hand, for the owner only: anybody else is sent to the sign-in page. */
 export async function backtestTools(): Promise<BacktestTools> {

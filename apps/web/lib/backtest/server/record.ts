@@ -18,6 +18,7 @@ import type {
   Rule,
 } from "@ktrader/core"
 import { parseRule } from "@ktrader/core/rules/schema"
+import { tradeHash } from "@ktrader/core/rules/trade-hash"
 import type { DocumentStore, JsonDocument, Viewer } from "@ktrader/db"
 import { jsonDocument } from "@ktrader/db"
 import {
@@ -173,19 +174,26 @@ export type Started =
   /** A look at the locked weeks is for a rule that has shown a result on the open ones. */
   | "not_tried"
 
-/** Writes a run down before it gets any data. A locked run is refused when its rule has had its look. */
+/**
+ * Writes a run down before it gets any data. A locked run is refused when its
+ * rule has had its look. Rules with the same `nameOf` are one rule. The name is
+ * worked out from each stored rule and not read from its `ruleHash`, so a look
+ * stays spent however rules were hashed when it was taken.
+ */
 export async function recordStart(
   store: DocumentStore,
   viewer: Viewer,
   datasetId: string,
-  run: RunView
+  run: RunView,
+  nameOf: (rule: Rule) => string = (rule) => tradeHash(rule)
 ): Promise<Started> {
   const changed = await change(store, viewer, datasetId, (record) => {
     const { runs } = record
     // After a lost answer this very run can be there already.
     if (runs.some(({ id }) => id === run.id)) return record
-    const same = runs.filter(({ ruleHash }) => ruleHash === run.ruleHash)
     if (run.locked) {
+      const name = nameOf(run.rule)
+      const same = runs.filter(({ rule }) => nameOf(rule) === name)
       if (same.some(({ locked }) => locked)) return "already_looked"
       if (!same.some(({ locked, end }) => !locked && end?.kind === "result"))
         return "not_tried"

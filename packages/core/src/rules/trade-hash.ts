@@ -13,7 +13,7 @@ import { withBankroll } from "./size"
 
 /** To the engine's unit of a price: 1/100 of a cent. */
 const cents = (value: number): number => priceToCents(priceFromCents(value))
-/** For dollars, standard deviations and hundredths of a percent. The engine has no unit for them, and less than this decides nothing. */
+/** For dollars, standard deviations and hundredths of a percent. The engine has no unit for them, and nobody means less than this. */
 const hundredths = (value: number): number => Math.round(value * 100) / 100
 const share = (value: number): number => Math.round(value * 10_000) / 10_000
 

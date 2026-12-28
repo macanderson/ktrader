@@ -103,12 +103,18 @@ export function Controls({
   const [first, last] = [open[0]?.day, open.at(-1)?.day]
   const change = (path: string, value: unknown): void =>
     onSettings({ ...settings, draft: withValue(draft, path, value) })
-  const size = (path: string, label: string, unit?: string) => {
+  const size = (
+    path: string,
+    label: string,
+    unit?: string,
+    hint?: string
+  ) => {
     const value = valueAt(draft, path)
     return (
       <NumberField
         label={label}
         unit={unit}
+        hint={hint}
         value={typeof value === "number" ? value : null}
         error={problems.get(path)}
         onChange={(next) => change(path, next)}
@@ -201,9 +207,10 @@ export function Controls({
         {draft.size.kind === "contracts" && size("size.contracts", "Contracts")}
         {draft.size.kind === "dollars" && size("size.dollars", "Dollars", "$")}
         {draft.size.kind === "kelly" && (
-          <div className="grid grid-cols-2 gap-x-4">
+          <div className="grid grid-cols-2 gap-x-4 gap-y-5">
             {size("size.fraction", "Share")}
-            {size("size.maxDollars", "At most", "$")}
+            {size("size.bankroll", "Bankroll", "$")}
+            {size("size.cap", "At most", "$", "An order. Empty for no limit.")}
           </div>
         )}
         <div className="grid min-w-0 content-start gap-1.5 @5xl/settings:col-span-2">
