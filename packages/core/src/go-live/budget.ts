@@ -6,8 +6,7 @@
  * profit gives back what was lost before, and never adds to what was accepted.
  */
 import type { Micros } from "../units"
-import { isMoment, isName, isRecord, isWhole } from "./values"
-import type { Unchecked } from "./values"
+import { copyOf, isId, isMoment, isRuleChecksum, isWhole } from "./values"
 
 /** What the owner accepted: to lose this much in total, with this rule, at this order size. */
 export interface RiskAcceptance {
@@ -28,31 +27,33 @@ export interface LiveBooks {
   booked: Micros
 }
 
-/** Whether every field makes sense. The size may still be larger than what is allowed. */
-export function isSoundAcceptance(value: unknown): value is RiskAcceptance {
-  if (!isRecord(value)) return false
-  const {
-    id,
-    acceptedTs,
-    budget,
-    maxOrderContracts,
-    ruleChecksum,
-  }: Unchecked<RiskAcceptance> = value
-  return (
-    isName(id) &&
+/** A part of the facts: a sound copy of it, or why there is none. */
+export type Part<T> = T | "missing" | "broken"
+
+/** The acceptance, when every field of it makes sense. Its size may still be larger than what is allowed. */
+export function readAcceptance(value: unknown): Part<RiskAcceptance> {
+  if (value == null) return "missing"
+  const { id, acceptedTs, budget, maxOrderContracts, ruleChecksum } = copyOf(
+    value,
+    ["id", "acceptedTs", "budget", "maxOrderContracts", "ruleChecksum"]
+  )
+  return isId(id) &&
     isMoment(acceptedTs) &&
     isWhole(budget) &&
     budget > 0 &&
     isWhole(maxOrderContracts) &&
     maxOrderContracts > 0 &&
-    isName(ruleChecksum)
-  )
+    isRuleChecksum(ruleChecksum)
+    ? { id, acceptedTs, budget, maxOrderContracts, ruleChecksum }
+    : "broken"
 }
 
-export function isSoundBooks(value: unknown): value is LiveBooks {
-  if (!isRecord(value)) return false
-  const { acceptanceId, booked }: Unchecked<LiveBooks> = value
-  return isName(acceptanceId) && isWhole(booked)
+export function readBooks(value: unknown): Part<LiveBooks> {
+  if (value == null) return "missing"
+  const { acceptanceId, booked } = copyOf(value, ["acceptanceId", "booked"])
+  return isId(acceptanceId) && isWhole(booked)
+    ? { acceptanceId, booked }
+    : "broken"
 }
 
 /**
@@ -64,13 +65,10 @@ export function budgetLeft(
   acceptance: RiskAcceptance | null,
   books: LiveBooks | null
 ): Micros {
-  try {
-    if (!isSoundAcceptance(acceptance) || !isSoundBooks(books)) return 0
-    if (books.acceptanceId !== acceptance.id) return 0
-    const { budget } = acceptance
-    return Math.min(budget, Math.max(0, budget + books.booked))
-  } catch {
-    // Input that cannot even be read leaves nothing to lose.
-    return 0
-  }
+  const accepted = readAcceptance(acceptance)
+  const run = readBooks(books)
+  if (typeof accepted === "string" || typeof run === "string") return 0
+  if (run.acceptanceId !== accepted.id) return 0
+  const { budget } = accepted
+  return Math.min(budget, Math.max(0, budget + run.booked))
 }

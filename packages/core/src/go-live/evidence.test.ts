@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { DEFAULT_LIMITS, SIGNAL_GENESIS } from "../bot"
 import type { QuoteAfterMs, SignalEntry, SignalLine } from "../bot"
+import { errorsFor95 } from "../learning/margins"
 import { openAccount } from "../risk/account"
 import { checkOrder } from "../risk/limits"
 import { market, requestWith } from "../sim/testing"
@@ -311,5 +312,81 @@ describe("the margin of the gain", () => {
       ])
     )
     expect(gain3mMargin).toBe(PRICE_ONE)
+  })
+
+  /** Days of one signal each, with this many contracts and this gain. */
+  const uneven = (
+    days: readonly [contracts: number, gain: number][]
+  ): ReturnType<typeof liveEvidence> =>
+    liveEvidence(
+      log(
+        days.flatMap(([contracts, gain], index) => {
+          const seq = index * 3 + 1
+          return [
+            signal(NOW + index * DAY),
+            fill(seq, 4_300, contracts),
+            later(seq, 4_300 + gain),
+          ]
+        })
+      )
+    )
+
+  it("is wide when one day holds nearly all contracts", () => {
+    const { meanGain3m, gain3mMargin } = uneven([
+      [1_000, 0],
+      [1, 1_000],
+    ])
+    expect(meanGain3m).toBeCloseTo(1, 1)
+    // Two days that are 1,000 apart differ by 707 as a rule. With two days that takes 12.7 times as much.
+    expect(gain3mMargin).toBeCloseTo((12.70620474 * 1_000) / Math.SQRT2, -2)
+  })
+
+  it("does not take many quiet days for as many busy ones", () => {
+    const quiet = [100, 200, 300, 400].map((gain): [number, number] => [
+      1,
+      gain,
+    ])
+    // The mean is hardly more than the one busy day, so t is the one of two days.
+    const all = uneven([[50, 250], ...quiet])
+    const spread = Math.sqrt(12_500)
+    const weight = Math.sqrt(50 ** 2 + 4) / 54
+    expect(all.gain3mMargin).toBeCloseTo(12.70620474 * spread * weight, 3)
+  })
+
+  it("goes by the contracts when the busy days are the ones that differ", () => {
+    const quiet = Array.from({ length: 40 }, (): [number, number] => [1, 0])
+    const busy: [number, number][] = [
+      [20, 2_000],
+      [20, -2_000],
+      [20, 2_000],
+      [20, -2_000],
+    ]
+    const { meanGain3m, gain3mMargin } = uneven([...busy, ...quiet])
+    expect(meanGain3m).toBeCloseTo(0, 6)
+    // 120² / 1,640: 8.78 days stand behind the mean, and t goes by eight of them.
+    const days = 120 ** 2 / 1_640
+    const error = Math.sqrt((4 * 40_000 ** 2 * days) / (days - 1)) / 120
+    expect(gain3mMargin).toBeCloseTo(errorsFor95(8) * error, 6)
+  })
+
+  it("is known for two days of exactly the same weight", () => {
+    for (const contracts of [1, 3, 7, 333])
+      expect(
+        uneven([
+          [contracts, 100],
+          [contracts, 120],
+        ]).gain3mMargin,
+        `${contracts}`
+      ).toBeCloseTo(12.70620474 * 10, 6)
+  })
+
+  it("is not known when all days gained the same", () => {
+    expect(
+      uneven([
+        [3, 100],
+        [7, 100],
+        [1, 100],
+      ])
+    ).toMatchObject({ meanGain3m: 100, gain3mMargin: null })
   })
 })
