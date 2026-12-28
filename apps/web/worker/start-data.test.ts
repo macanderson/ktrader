@@ -111,3 +111,33 @@ it("survives an answer that is not what it should be", async () => {
     expect(missing()).toHaveLength(3)
   }
 })
+
+it("says so when the server answers that the owner's session has ended", async () => {
+  const onSignedOut = vi.fn<() => void>()
+  const statuses = [500, 403, 401]
+  const loader = createStartLoader({
+    url: "https://ktrader.test/api/start",
+    onData: () => undefined,
+    onSignedOut,
+    fetch: () =>
+      Promise.resolve({
+        ok: false,
+        status: statuses.shift() ?? 401,
+        json: () => Promise.resolve({ reason: "signed_out" }),
+      }),
+  })
+  // A server in trouble and a refusal for another reason are not an ended session.
+  loader.check(false)
+  await vi.advanceTimersByTimeAsync(250)
+  expect(onSignedOut).not.toHaveBeenCalled()
+  for (let passed = 0; passed < 2_500; passed += 250) {
+    loader.check(false)
+    await vi.advanceTimersByTimeAsync(250)
+  }
+  expect(onSignedOut).not.toHaveBeenCalled()
+  for (let passed = 0; passed < 5 * MINUTE; passed += 250) {
+    loader.check(false)
+    await vi.advanceTimersByTimeAsync(250)
+  }
+  expect(onSignedOut).toHaveBeenCalled()
+})

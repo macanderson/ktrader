@@ -4,6 +4,7 @@ import * as React from "react"
 
 import { useClock } from "@/components/live-provider"
 import { BotView } from "@/components/views/bot"
+import { ownerFetch } from "@/lib/owner/leave"
 
 import type { BotReading } from "./api"
 import { createApi } from "./client"
@@ -18,7 +19,7 @@ export function Desk({ initial }: { initial: BotReading }) {
   const [desk] = React.useState(() =>
     createDesk({
       initial,
-      api: createApi((input, init) => fetch(input, init)),
+      api: createApi(ownerFetch),
       isSeen: () => document.visibilityState === "visible",
       onSeen(listener) {
         document.addEventListener("visibilitychange", listener)

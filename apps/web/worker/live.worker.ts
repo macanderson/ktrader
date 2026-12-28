@@ -24,7 +24,10 @@ scope.onmessage = ({ data }) => {
     createSource: (engine) =>
       practice
         ? createPracticeSource(engine)
-        : createLiveSource(engine, { origin }),
+        : createLiveSource(engine, {
+            origin,
+            onSignedOut: () => scope.postMessage({ signedOut: true }),
+          }),
     post: (update) => scope.postMessage(update),
   })
 }

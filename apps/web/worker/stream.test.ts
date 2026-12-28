@@ -193,3 +193,52 @@ describe("the connection to the server", () => {
     expect(made).toHaveLength(2)
   })
 })
+
+describe("a connection that breaks", () => {
+  function watched() {
+    const { EventSource, made } = fakeEventSources()
+    const onBroken = vi.fn<() => void>()
+    const stream = createStream({
+      url: "https://app.test/api/stream",
+      onEvent: () => undefined,
+      onBroken,
+      EventSource,
+    })
+    return { stream, made, onBroken }
+  }
+
+  it("is reported every time, so that somebody can ask the server why", () => {
+    const { stream, made, onBroken } = watched()
+    stream.open()
+    expect(onBroken).not.toHaveBeenCalled()
+    made.at(-1)?.emit("error")
+    expect(onBroken).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(SECOND)
+    expect(made).toHaveLength(2)
+    made.at(-1)?.emit("error")
+    expect(onBroken).toHaveBeenCalledTimes(2)
+  })
+
+  it("is not reported for a connection that was replaced already, or after closing", () => {
+    const { stream, made, onBroken } = watched()
+    stream.open()
+    made.at(-1)?.emit("error")
+    vi.advanceTimersByTime(SECOND)
+    made[0]?.emit("error")
+    expect(onBroken).toHaveBeenCalledTimes(1)
+    stream.close()
+    made.at(-1)?.emit("error")
+    expect(onBroken).toHaveBeenCalledTimes(1)
+  })
+
+  it("is not reported when the server only says bye or goes silent", () => {
+    const { stream, made, onBroken } = watched()
+    stream.open()
+    made.at(-1)?.say(hello)
+    vi.advanceTimersByTime(20 * SECOND)
+    made.at(-1)?.say(bye)
+    vi.advanceTimersByTime(SILENCE_MS + 2 * SECOND)
+    expect(made.length).toBeGreaterThan(2)
+    expect(onBroken).not.toHaveBeenCalled()
+  })
+})

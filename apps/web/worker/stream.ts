@@ -22,6 +22,11 @@ export type EventSourceConstructor = new (url: string) => EventSourceLike
 export interface StreamOptions {
   url: string
   onEvent(event: LiveEvent): void
+  /**
+   * Called when a connection breaks or cannot be made. The browser does not
+   * say why, so whoever needs to know has to ask the server.
+   */
+  onBroken?(): void
   /** The browser's own unless given. */
   EventSource?: EventSourceConstructor
 }
@@ -58,6 +63,7 @@ const EVENTS: Record<LiveEventType, true> = {
 export function createStream({
   url,
   onEvent,
+  onBroken,
   EventSource = globalThis.EventSource,
 }: StreamOptions): Stream {
   let source: EventSourceLike | null = null
@@ -80,7 +86,9 @@ export function createStream({
         if (source === current) receive(data)
       })
     current.addEventListener("error", () => {
-      if (source === current) lost("The connection to the server broke.")
+      if (source !== current) return
+      lost("The connection to the server broke.")
+      onBroken?.()
     })
   }
 

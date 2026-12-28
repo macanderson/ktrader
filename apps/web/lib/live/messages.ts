@@ -23,4 +23,6 @@ export interface Update {
   alerts?: Alert[]
   /** Oldest first. One that has grown since comes again with the same id. */
   orders?: ParentOrder[]
+  /** The server says that the owner's session has ended. Nothing more will come from it. */
+  signedOut?: true
 }
