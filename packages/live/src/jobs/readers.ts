@@ -8,9 +8,16 @@
  * instead of asking on every visit.
  *
  * In Next.js, `await connection()` comes first. See `@ktrader/db`.
+ *
+ * The sealed weeks (`seal.ts`) stay shut here, so that no page has to think of
+ * them: until their test is due, `loadRecentJournal`, `loadScores`,
+ * `loadJournal`, `loadWeights` and `loadPlaybook` give out no score, total or
+ * history that rests on a sealed market, and no result of one. `loadArchiveDay`
+ * gives out no sealed day. `loadFlowHistory` does not know the seal yet.
  */
 import type {
   CalibrationBin,
+  Choice,
   MarketKind,
   ParentOrder,
   ScoreLine,
@@ -18,6 +25,7 @@ import type {
 } from "@ktrader/core"
 import { calibrationBins } from "@ktrader/core/learning/calibration"
 import { scoreboard } from "@ktrader/core/learning/scoreboard"
+import type { Night } from "@ktrader/core/learning/trust"
 import { joinOutcomes } from "@ktrader/core/records/prediction"
 import type {
   Db,
@@ -26,6 +34,7 @@ import type {
   PredictionQuery,
   TierDay,
   TierTotal,
+  Viewer,
 } from "@ktrader/db"
 import {
   listPredictions,
@@ -36,6 +45,9 @@ import {
 } from "@ktrader/db"
 
 import { PAST_SERIES } from "../bars"
+import type { PastSeries } from "../bars"
+import { choiceFor, readPlaybook } from "../playbook"
+import type { Pick as PlaybookPick, Playbook } from "../playbook"
 import { readTrust } from "../trust"
 import { readArchiveDay, readArchiveState } from "./archive"
 import type { ArchiveDay, ArchiveState } from "./archive"
@@ -45,6 +57,8 @@ import { readNewsDocument } from "./news"
 import type { NewsPage } from "./news"
 import { readScan } from "./scan"
 import type { ScanDocument } from "./scan"
+import { heldBack, isSealedMarket, sealedFrom, sealedSeries } from "./seal"
+import type { HeldBack } from "./seal"
 
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
@@ -72,10 +86,31 @@ export async function loadNews(
   return { ts, page }
 }
 
+/** A prediction with its result, as a page may show it. */
+export interface JournalLine extends JournalEntry {
+  /** True while the result is held back, because the contract is sealed. The result is null then. */
+  held: boolean
+}
+
+/** Takes the result off a prediction about a sealed contract. */
+const withoutSealed =
+  (now: number) =>
+  ({ prediction, outcome }: JournalEntry): JournalLine => {
+    const held = isSealedMarket(
+      prediction.seriesTicker,
+      prediction.closeTs,
+      now
+    )
+    return { prediction, outcome: held ? null : outcome, held }
+  }
+
+/** "KXBTC15M-26DEC281215-15" is of the series "KXBTC15M". */
+const seriesOf = (ticker: string): string => ticker.split("-", 1)[0] ?? ""
+
 export interface RecentJournal {
-  /** Newest first. The result is null while it is not known, or was found before this stretch. */
-  entries: JournalEntry[]
-  /** What each size class did in the markets that finished in this stretch. */
+  /** Newest first. The result is null while it is not known, was found before this stretch, or is held back. */
+  entries: JournalLine[]
+  /** What each size class did in the markets that finished in this stretch. Sealed markets are left out. */
   tierResults: TierResult[]
   /** Orders of the two biggest size classes in those markets, newest first. */
   whaleOrders: ParentOrder[]
@@ -100,6 +135,7 @@ export async function loadRecentJournal(
       prediction,
       outcome: results.get(prediction.ticker) ?? null,
     }))
+    .map(withoutSealed(now))
     .sort(
       (a, b) =>
         b.prediction.ts - a.prediction.ts ||
@@ -107,7 +143,9 @@ export async function loadRecentJournal(
     )
   return {
     entries,
-    tierResults: found.tierResults,
+    tierResults: found.tierResults.filter(
+      ({ ticker, closeTs }) => !isSealedMarket(seriesOf(ticker), closeTs, now)
+    ),
     whaleOrders: [...found.whaleOrders].sort((a, b) => b.ts - a.ts),
     ts: entries[0]?.prediction.ts ?? null,
   }
@@ -134,7 +172,8 @@ export interface Scores {
 
 /**
  * How good the odds have been, from Postgres. For the Lab page, and part of the
- * Journal page. Reads one prediction per finished contract.
+ * Journal page. Reads one prediction per finished contract. Sealed contracts are
+ * not read, so they are in no score.
  */
 export async function loadScores(
   db: Db,
@@ -152,6 +191,7 @@ export async function loadScores(
       settled: true,
       features: false,
       secondsLeft,
+      leftOut: sealedSeries(now),
     })
     settled.push(...rows)
     cursor = next
@@ -177,11 +217,11 @@ export interface JournalQuery extends ScoresQuery {
 
 /** Fits `JournalData` of the Journal page as it is. */
 export interface JournalPage extends Pick<Scores, "score" | "bins"> {
-  /** Newest first. */
-  entries: JournalEntry[]
+  /** Newest first. A prediction about a sealed contract comes without its result. */
+  entries: JournalLine[]
   /** For the next page of entries. Null on the last one. */
   next: string | null
-  /** Largest size first, over the same days as the score. */
+  /** Largest size first, over the same days as the score. Sealed contracts are not counted. */
   tiers: TierTotal[]
   /** When the newest prediction in Postgres was made: a quarter of an hour old at most while the jobs run. */
   ts: number | null
@@ -190,7 +230,7 @@ export interface JournalPage extends Pick<Scores, "score" | "bins"> {
 /**
  * The Journal page, from Postgres: the score, the predictions with their
  * results, and big orders against small ones. For the newest minutes, add
- * `loadRecentJournal`.
+ * `loadRecentJournal`. Ask `heldBack(now)` what to say about the sealed weeks.
  */
 export async function loadJournal(
   db: Db,
@@ -201,13 +241,13 @@ export async function loadJournal(
   const [scores, listed, tiers, newest] = await Promise.all([
     loadScores(db, now, query),
     listPredictions(db, { limit: 200, features: false, kind, ...entries }),
-    sumTiers(db, { from: now - days * DAY, kind }),
+    sumTiers(db, { from: now - days * DAY, kind, leftOut: sealedSeries(now) }),
     listPredictions(db, { limit: 1, features: false }),
   ])
   return {
     score: scores.score,
     bins: scores.bins,
-    entries: listed.rows,
+    entries: listed.rows.map(withoutSealed(now)),
     next: listed.next,
     tiers,
     ts: newest.rows[0]?.prediction.ts ?? null,
@@ -307,4 +347,136 @@ export async function loadFreshness(store: DocumentStore): Promise<Freshness> {
     datasets: history.through,
     archive: archive.through,
   }
+}
+
+/** How far our own odds were trusted on one series, night by night. */
+export interface Weights {
+  series: PastSeries
+  /**
+   * Oldest first. Each night says what was learned from the days before it. A
+   * night that rests on sealed markets is left out. So is the night that
+   * begins with the seal: a market that was open across that midnight may have
+   * counted towards it.
+   */
+  nights: Night[]
+  /** Nights that were left out. */
+  held: number
+}
+
+/**
+ * The nightly learner's weights with their history, for the Lab page: one entry
+ * for every series that something was learned about. Two small reads from file
+ * storage.
+ */
+export async function loadWeights(
+  store: DocumentStore,
+  now: number
+): Promise<Weights[]> {
+  const found = await Promise.all(
+    PAST_SERIES.map(async (series) => ({
+      series,
+      state: await readTrust(store, series),
+    }))
+  )
+  return found.flatMap(({ series, state }) => {
+    if (!state) return []
+    const nights = state.nights.filter(({ ts }) => ts < sealedFrom(series, now))
+    return [{ series, nights, held: state.nights.length - nights.length }]
+  })
+}
+
+/** The series whose windows the playbook's rules are followed on. */
+const PLAYBOOK_SERIES = "KXBTC15M"
+const WINDOW = 15 * MINUTE
+
+/** A rule and the part of its full size it may trade. Nobody when the rule is null. */
+export interface Duty {
+  ruleId: string | null
+  share: number
+}
+
+export interface PlaybookReading {
+  /** Every window that closed by then has been counted. */
+  through: number
+  /** When the window opened that is open at `now`: the one the pick is for. */
+  openTs: number
+  /**
+   * Who may trade that window, in a calm market and in a wild one. Null while
+   * the record is behind: nobody trades then.
+   */
+  duty: { calm: Duty; wild: Duty } | null
+  /**
+   * The open of the first window of the unbroken run that `duty` belongs to.
+   * Null when that cannot be said: the record is behind, a calm and a wild
+   * market differ, or nobody was picked for as long as the record goes back.
+   */
+  since: number | null
+  /**
+   * How each rule did on paper, as its outlook in a usual market, the best
+   * first. Null while the record is behind, and while it rests on sealed
+   * windows: then `held` says until when.
+   */
+  choice: Choice | null
+  held: HeldBack | null
+}
+
+/**
+ * Which rule of the playbook is on duty, since when, and how each one did on
+ * paper. For the card on the Now page and for the Bot page. Null when there is
+ * no record yet, or it was made with other rules. One read from file storage.
+ */
+export async function loadPlaybook(
+  store: DocumentStore,
+  viewer: Viewer,
+  playbook: Playbook,
+  now: number
+): Promise<PlaybookReading | null> {
+  const state = await readPlaybook(store, viewer, playbook)
+  if (!state) return null
+  const openTs = Math.floor(now / WINDOW) * WINDOW
+  const at = (move: number | null): Choice | null =>
+    choiceFor(state, playbook, openTs, move)
+  const [calm, wild, usual] = [at(0), at(Infinity), at(null)]
+  const duty = calm && wild ? { calm: dutyOf(calm), wild: dutyOf(wild) } : null
+  // The record counts a sealed window as soon as it goes past the seal.
+  const isSealed = state.through > sealedFrom(PLAYBOOK_SERIES, now)
+  return {
+    through: state.through,
+    openTs,
+    duty,
+    since:
+      duty && duty.calm.ruleId === duty.wild.ruleId
+        ? sinceWhen(state.picks, duty.calm.ruleId, openTs)
+        : null,
+    choice: isSealed ? null : usual,
+    held: isSealed ? heldBack(now) : null,
+  }
+}
+
+const dutyOf = ({ ruleId, share }: Choice): Duty => ({ ruleId, share })
+
+/**
+ * The picks only name the windows somebody was picked for, and end with the
+ * last window whose result is in: one or two before the open one.
+ */
+function sinceWhen(
+  picks: readonly PlaybookPick[],
+  ruleId: string | null,
+  openTs: number
+): number | null {
+  const last = picks.at(-1)
+  if (ruleId === null)
+    return last ? Math.min(last.openTs + WINDOW, openTs) : null
+  let since = openTs
+  for (let i = picks.length - 1; i >= 0; i--) {
+    const pick = picks[i]
+    // A window in between that nobody was picked for ends the run.
+    const isNext =
+      i === picks.length - 1
+        ? pick !== undefined && pick.openTs >= openTs - 2 * WINDOW
+        : pick?.openTs === since - WINDOW
+    if (!pick || !isNext || pick.ruleId !== ruleId) break
+    since = pick.openTs
+  }
+  return since
 }

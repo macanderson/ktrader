@@ -118,6 +118,21 @@ describe("sumTiers", () => {
     expect(await sumTiers(db, { from: NOW + 2 * HOUR })).toEqual([])
   })
 
+  it("leaves out the contracts of a series that close after a moment", async () => {
+    const whales = async (leftOut: Record<string, number>) =>
+      (await sumTiers(db, { leftOut })).find(({ tier }) => tier === "whale")
+        ?.markets
+    // The series is the start of the ticker: all three are of TEST.
+    expect(await whales({ TEST: NOW - 1 })).toBeUndefined()
+    expect(await whales({ TEST: NOW })).toBe(1)
+    expect(await whales({ TEST: NOW + HOUR })).toBe(2)
+    expect(await whales({ TES: 0, "TEST-A": 0, OTHER: 0 })).toBe(3)
+    expect(await whales({})).toBe(3)
+    expect(
+      await sumTiers(db, { leftOut: { TEST: NOW }, kind: "above" })
+    ).toEqual([])
+  })
+
   it("can keep to one kind of market", async () => {
     expect(await sumTiers(db, { kind: "above" })).toEqual([
       expect.objectContaining({ tier: "whale", markets: 1, no: 3_000_000 }),
