@@ -1,0 +1,237 @@
+import { type Db, memoryStore } from "@ktrader/db"
+import { beforeAll, describe, expect, it } from "vitest"
+
+import { sampleSources } from "../../e2e/journal-lab-samples"
+
+import { journalPath, journalRequest } from "./address"
+import {
+  DATABASE_PROBLEM,
+  type JournalRead,
+  readJournal,
+  STORAGE_PROBLEM,
+} from "./load"
+import {
+  openSources,
+  quarterOf,
+  samplesAllowed,
+  type Sources,
+} from "./sources"
+
+const MINUTE = 60_000
+/** The sealed weeks end at this moment. */
+const OPENING = Date.UTC(2027, 0, 17)
+const WINDOWS_SEALED_FROM = Date.UTC(2026, 11, 6)
+const HOURLY_SEALED_FROM = Date.UTC(2026, 11, 17)
+
+const NEWEST = journalRequest({})
+
+/** Made-up records, written by the real writers: in the sealed weeks, and just after them. */
+let stored: Sources
+let opened: Sources
+beforeAll(async () => {
+  stored = await sampleSources("sealed")
+  opened = await sampleSources("opened")
+}, 120_000)
+
+const entriesOf = (read: JournalRead) => read.data?.entries ?? []
+
+const isSealed = ({
+  prediction: { ticker, closeTs },
+}: ReturnType<typeof entriesOf>[number]): boolean =>
+  closeTs >
+  (ticker.startsWith("KXBTC15M-") ? WINDOWS_SEALED_FROM : HOURLY_SEALED_FROM)
+
+const counted = (read: JournalRead): number =>
+  (read.data?.bins ?? []).reduce((all, { n }) => all + n, 0)
+
+describe("the journal and the sealed weeks", () => {
+  it("opens them at midnight on 17 January 2027, and not a millisecond before", async () => {
+    // The same stored records, read with two clocks.
+    const before = await readJournal({ ...opened, now: OPENING - 1 }, NEWEST)
+    const after = await readJournal({ ...opened, now: OPENING }, NEWEST)
+
+    expect(before.held).toEqual({
+      until: OPENING,
+      from: {
+        KXBTC15M: WINDOWS_SEALED_FROM,
+        KXBTCD: HOURLY_SEALED_FROM,
+        KXBTC: HOURLY_SEALED_FROM,
+      },
+    })
+    // Everything that finished in the last 30 days is sealed: no score, no total, no chart.
+    expect(before.data).toMatchObject({ score: null, bins: [], tiers: [] })
+    const held = entriesOf(before).filter(isSealed)
+    expect(held.length).toBeGreaterThan(100)
+    for (const entry of entriesOf(before)) {
+      expect(entry.held).toBe(isSealed(entry))
+      if (isSealed(entry)) expect(entry.outcome).toBeNull()
+    }
+    // What closed before the seal is older than the scores go back, and keeps its result.
+    expect(
+      entriesOf(before).filter((entry) => !isSealed(entry) && entry.outcome)
+        .length
+    ).toBeGreaterThan(10)
+
+    expect(after.held).toBeNull()
+    expect(after.data?.score?.n).toBeGreaterThan(40)
+    expect(counted(after)).toBe(after.data?.score?.n)
+    expect(after.data?.tiers).toHaveLength(4)
+    expect(entriesOf(after).some((entry) => entry.held)).toBe(false)
+    expect(
+      entriesOf(after).filter((entry) => isSealed(entry) && entry.outcome)
+        .length
+    ).toBeGreaterThan(100)
+  })
+
+  it("counts what is not sealed while they last", async () => {
+    const read = await readJournal(stored, NEWEST)
+    expect(read.held?.until).toBe(OPENING)
+    // On 5 December 49 windows and 39 hourly contracts finished. On the 16th
+    // as many again, and of those the windows were sealed already.
+    expect(read.data?.score?.n).toBe(49 + 39 + 39)
+    expect(counted(read)).toBe(49 + 39 + 39)
+    expect(read.data?.tiers).toHaveLength(4)
+    const withResult = entriesOf(read).filter(({ outcome }) => outcome)
+    expect(withResult.length).toBeGreaterThan(0)
+    expect(withResult.some(isSealed)).toBe(false)
+    expect(entriesOf(read).filter(isSealed).length).toBeGreaterThan(80)
+  })
+})
+
+describe("the list of predictions", () => {
+  it("puts the minutes that are not in the database yet on top, once", async () => {
+    const read = await readJournal(stored, NEWEST)
+    const times = entriesOf(read).map(({ prediction }) => prediction.ts)
+    expect(read.from).toBe("database")
+    // It is 17:07 and the last copy was at 16:45. What closes at 17:00 was predicted at 16:55.
+    expect(times[0]).toBe(stored.now - 12 * MINUTE)
+    expect(times[4]).toBeLessThan(stored.now - 22 * MINUTE)
+    expect(read.ts).toBe(stored.now - 2 * MINUTE)
+    expect(times).toEqual([...times].sort((a, b) => b - a))
+    const ids = entriesOf(read).map(({ prediction }) => prediction.id)
+    expect(new Set(ids).size).toBe(ids.length)
+    // One for each contract: the prediction with five minutes left.
+    for (const { prediction } of entriesOf(read))
+      expect(prediction.closeTs - prediction.ts).toBe(5 * MINUTE)
+  })
+
+  it("shows only the calls, or every minute, when asked", async () => {
+    const scored = entriesOf(await readJournal(stored, NEWEST))
+    const calls = entriesOf(
+      await readJournal(stored, journalRequest({ show: "calls" }))
+    )
+    const all = await readJournal(stored, journalRequest({ show: "all" }))
+    expect(calls.length).toBeGreaterThan(0)
+    expect(calls.length).toBeLessThan(scored.length)
+    for (const { prediction } of calls)
+      expect(prediction.verdict.kind).toBe("trade")
+    expect(entriesOf(all)).toHaveLength(200)
+    expect(all.older).not.toBeNull()
+
+    const older = await readJournal(
+      stored,
+      journalRequest({ show: "all", before: all.older ?? undefined })
+    )
+    const last = entriesOf(all).at(-1)?.prediction
+    const first = entriesOf(older)[0]?.prediction
+    expect(first?.id).not.toBe(last?.id)
+    expect(first?.ts).toBeLessThanOrEqual(last?.ts ?? 0)
+    // The scores are about the same days whichever page is shown.
+    expect(older.data?.score).toEqual(all.data?.score)
+  })
+
+  it("reads an address it does not know as the first page", () => {
+    expect(journalRequest({ show: "everything", before: "" })).toEqual(NEWEST)
+    expect(journalRequest({ show: ["calls", "all"] })).toEqual(NEWEST)
+    expect(journalRequest({ show: "all", before: "abc" })).toEqual({
+      show: "all",
+      before: "abc",
+    })
+  })
+
+  it("writes the address the way it reads it", () => {
+    expect(journalPath("scored")).toBe("/journal")
+    expect(journalPath("calls")).toBe("/journal?show=calls")
+    expect(journalPath("all", "a b")).toBe("/journal?show=all&before=a+b")
+    const address = new URL(journalPath("all", "a b"), "http://localhost")
+    expect(
+      journalRequest(Object.fromEntries(address.searchParams))
+    ).toEqual({ show: "all", before: "a b" })
+  })
+})
+
+describe("a journal that cannot be read", () => {
+  it("says there is nothing yet when no storage is connected", async () => {
+    const read = await readJournal(
+      {
+        ...stored,
+        store: memoryStore(),
+        openDb: () => Promise.resolve(null),
+      },
+      NEWEST
+    )
+    expect(read).toEqual({
+      data: null,
+      held: expect.anything() as unknown,
+      problems: [],
+      older: null,
+      ts: null,
+      from: "recent",
+      storage: "memory",
+    })
+  })
+
+  it("shows the last hour from file storage when there is no database", async () => {
+    const read = await readJournal(
+      { ...stored, openDb: () => Promise.resolve(null) },
+      NEWEST
+    )
+    expect(read.from).toBe("recent")
+    expect(read.problems).toEqual([])
+    expect(read.data?.score).toBeNull()
+    expect(read.data?.tiers).toEqual([])
+    const entries = entriesOf(read)
+    expect(entries.length).toBeGreaterThan(0)
+    for (const { prediction, held, outcome } of entries) {
+      expect(prediction.ts).toBeGreaterThan(stored.now - 60 * MINUTE)
+      // The last hour is in the sealed weeks.
+      expect(held).toBe(true)
+      expect(outcome).toBeNull()
+    }
+  })
+
+  it("names each store that does not answer and still shows the rest", async () => {
+    const down = (): Promise<Db> => Promise.reject(new Error("secret://host"))
+    const withoutDatabase = await readJournal(
+      { ...stored, openDb: down },
+      NEWEST
+    )
+    expect(withoutDatabase.problems).toEqual([DATABASE_PROBLEM])
+    expect(entriesOf(withoutDatabase).length).toBeGreaterThan(0)
+
+    const nothing = await readJournal(await sampleSources("failed"), NEWEST)
+    expect(nothing.data).toBeNull()
+    expect(nothing.problems).toEqual([DATABASE_PROBLEM, STORAGE_PROBLEM])
+    expect(JSON.stringify(nothing)).not.toContain("stand-in does not answer")
+  })
+})
+
+describe("where the pages read from", () => {
+  it("reads stand-ins only on a server that was started for it, never on Vercel", async () => {
+    expect(samplesAllowed({})).toBe(false)
+    expect(samplesAllowed({ KTRADER_SAMPLE_RECORDS: "true" })).toBe(false)
+    expect(samplesAllowed({ KTRADER_SAMPLE_RECORDS: "1" })).toBe(true)
+    expect(samplesAllowed({ KTRADER_SAMPLE_RECORDS: "1", VERCEL: "1" })).toBe(
+      false
+    )
+    // This process was not: asking by name is refused.
+    await expect(openSources("sealed")).rejects.toThrow(/stand-in/)
+    await expect(sampleSources("anything")).rejects.toThrow(/no stand-in/)
+  })
+
+  it("names what it keeps by the quarter of an hour", () => {
+    expect(quarterOf(OPENING - 1)).toBe(OPENING - 15 * MINUTE)
+    expect(quarterOf(OPENING)).toBe(OPENING)
+    expect(quarterOf(OPENING + 14 * MINUTE + 59_999)).toBe(OPENING)
+  })
+})

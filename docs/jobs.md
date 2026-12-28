@@ -220,6 +220,8 @@ quarter of an hour, the data does not change faster.
 | `loadJournal(db, now, query?)`            | Journal         | Neon  | `JournalPage`: fits `JournalData`, plus `next` and `ts`                 |
 | `loadScores(db, now, query?)`             | Lab, Journal    | Neon  | `{ scores, score, bins, scored }`. `scores` fits `LabView`              |
 | `loadFlowHistory(db, now, query?)`        | Flow            | Neon  | `{ totals, days, whales }`                                              |
+| `loadWeights(store, now)`                 | Lab             | Blob  | `{ series, nights, held }[]`: the learner's trust, night by night       |
+| `loadPlaybook(store, viewer, pb, now)`    | Now             | Blob  | `PlaybookReading`: who is on duty, since when, how each rule did        |
 | `loadDatasets(store)`                     | Backtest        | Blob  | `{ manifest, through }[]`                                               |
 | `loadScan(store)`                         | Markets, Levels | Blob  | `ScanDocument`. Null before the first scan                              |
 | `loadArchive(store)`                      | Status          | Blob  | `ArchiveState`                                                          |
@@ -243,6 +245,15 @@ Notes for whoever wires a page:
   for another moment, `days` for another stretch (30 by default) and `entries` for
   which predictions to list. For the newest minutes, which Neon does not have yet,
   add `loadRecentJournal`.
+- **The sealed weeks.** `loadJournal`, `loadScores`, `loadRecentJournal`,
+  `loadWeights` and `loadPlaybook` leave them out by `now`, on the server:
+  contracts that closed after the dates in `jobs/seal.ts` are in no score, total
+  or chart, a prediction about one is listed without its result (`held: true`),
+  nights that learned from them are not handed out, and the playbook's paper
+  results are withheld (`held`) while its record reaches into them.
+  `heldBack(now)` says what is held back and until when, for the page to say it.
+  `listPredictions` and `sumTiers` take `leftOut` for this. `loadFlowHistory`
+  and the `whaleOrders` of `loadRecentJournal` do not know the seal yet.
 - **Flow.** `sumTiers` (new, in `packages/db/src/tier-totals.ts`) adds a size class
   up over any stretch of time, in Postgres, with the move after 60 seconds weighed
   by dollars.

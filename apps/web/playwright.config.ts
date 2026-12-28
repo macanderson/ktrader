@@ -39,5 +39,7 @@ export default defineConfig({
     url: `http://localhost:${PORT}`,
     timeout: 240_000,
     reuseExistingServer: false,
+    // Lets a test ask for made-up records by name: see `app/journal/sources.ts`.
+    env: { KTRADER_SAMPLE_RECORDS: "1" },
   },
 })

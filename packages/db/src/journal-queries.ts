@@ -16,6 +16,7 @@ import {
 import { predictionId } from "@ktrader/core/records/prediction"
 import {
   and,
+  type Column,
   desc,
   eq,
   getTableColumns,
@@ -24,6 +25,8 @@ import {
   isNotNull,
   lt,
   lte,
+  not,
+  type SQL,
   sql,
 } from "drizzle-orm"
 
@@ -51,6 +54,28 @@ export interface JournalEntry {
   outcome: Outcome | null
 }
 
+/**
+ * Contracts to leave out, by series: those that close after the given moment, in
+ * epoch ms. For data that is set aside and may not be read yet.
+ */
+export type LeftOut = Readonly<Record<string, number>>
+
+/** Everything but the contracts in `leftOut`. Nothing to add when that is empty. */
+export const withoutLeftOut = (
+  series: Column | SQL,
+  closeTs: Column,
+  leftOut: LeftOut | undefined
+): SQL | undefined =>
+  and(
+    ...Object.entries(leftOut ?? {}).map(([name, from]) =>
+      not(sql`(${series} = ${name} and ${gt(closeTs, from)})`)
+    )
+  )
+
+/** The series of a contract, read from its ticker: "KXBTC15M-26DEC281215-15" is of "KXBTC15M". */
+export const seriesOfTicker = (ticker: Column): SQL =>
+  sql`split_part(${ticker}, '-', 1)`
+
 export interface PredictionQuery extends PageRequest {
   /** When they were made, in epoch ms: from (inclusive) to (exclusive). */
   from?: number
@@ -65,6 +90,8 @@ export interface PredictionQuery extends PageRequest {
   secondsLeft?: { min: number; max: number }
   /** False leaves out what the odds rested on (`features` is then empty), a third of the transfer. */
   features?: boolean
+  /** Predictions about these contracts are not read. */
+  leftOut?: LeftOut
 }
 
 /**
@@ -105,7 +132,12 @@ export async function listPredictions(
         query.trades ? eq(predictions.verdict, "trade") : undefined,
         query.settled ? isNotNull(outcomes.ticker) : undefined,
         secondsLeft &&
-          sql`extract(epoch from ${predictions.closeTs} - ${predictions.ts}) between ${secondsLeft.min} and ${secondsLeft.max}`
+          sql`extract(epoch from ${predictions.closeTs} - ${predictions.ts}) between ${secondsLeft.min} and ${secondsLeft.max}`,
+        withoutLeftOut(
+          predictions.seriesTicker,
+          predictions.closeTs,
+          query.leftOut
+        )
       )
     )
     .orderBy(...newestFirst(predictions.ts, predictions.ticker))

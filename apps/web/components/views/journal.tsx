@@ -30,9 +30,16 @@ import { callWord, sideWord } from "@ktrader/ui/lib/words"
 import { BookOpenIcon, CheckIcon, XIcon } from "lucide-react"
 
 import { DataTable } from "@/components/data-table"
+import { HeldBackNote, Problems } from "@/components/held-back"
 import { PageHeader } from "@/components/page-header"
 import { RowsSkeleton } from "@/components/views/now"
-import { predictedContract, type TierRecord, versusKalshi } from "@/lib/records"
+import {
+  type HeldBack,
+  heldBackWords,
+  predictedContract,
+  type TierRecord,
+  versusKalshi,
+} from "@/lib/records"
 
 interface Entry {
   prediction: Pick<
@@ -48,8 +55,10 @@ interface Entry {
     | "market"
     | "verdict"
   >
-  /** Null until the contract has settled. */
+  /** Null until the contract has settled, and while the result is held back. */
   outcome: Pick<Outcome, "result"> | null
+  /** True while the result is held back. */
+  held?: boolean
 }
 
 export interface JournalData {
@@ -62,67 +71,141 @@ export interface JournalData {
   tiers: TierRecord[]
 }
 
+/** How the list of predictions was put together, in the page's words and controls. */
+export interface JournalList {
+  /** Above the table: which predictions these are, and where they come from. */
+  note?: string
+  /** At the end of the heading: which predictions to show. */
+  action?: React.ReactNode
+  /** Under the table: the way to older predictions. */
+  footer?: React.ReactNode
+  /** Why the list is empty, when it is. */
+  empty?: string
+}
+
+const NO_PREDICTIONS = {
+  title: "No predictions yet",
+  description:
+    "Every prediction is written down before the result is known and never changed. After a day there is enough to see how good the odds are.",
+}
+
 /** What was predicted, and what happened. */
 export function JournalView({
   data,
   setup,
+  held,
+  problems = [],
+  list = {},
+  empty = NO_PREDICTIONS,
 }: {
   data: JournalData | null
   setup?: React.ReactNode
+  /** Set while some days are held back: the page then says which, and until when. */
+  held?: HeldBack | null
+  /** What could not be read, and what to do about it. */
+  problems?: readonly string[]
+  list?: JournalList
+  /** What to say in place of a journal without a single prediction. */
+  empty?: { title: string; description: string }
 }) {
-  if (!data || data.entries.length === 0)
-    return (
-      <div className="grid gap-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
-        <EmptyState
-          size="page"
-          icon={<BookOpenIcon />}
-          title="No predictions yet"
-          description="Every prediction is written down before the result is known and never changed. After a day there is enough to see how good the odds are."
+  const notes = (problems.length > 0 || held) && (
+    <div className="mb-8 grid gap-3">
+      <Problems problems={problems} />
+      {held && (
+        <HeldBackNote
+          held={held}
+          what="Until then they are in no score, total or chart on this page, and their results are not shown."
         />
-        {setup}
-      </div>
+      )}
+    </div>
+  )
+  if (!data)
+    return (
+      <>
+        {notes}
+        <div className="grid gap-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
+          <EmptyState
+            size="page"
+            icon={<BookOpenIcon />}
+            title={empty.title}
+            description={empty.description}
+          />
+          {setup}
+        </div>
+      </>
     )
   const { score, bins, entries, tiers } = data
+  const notEnough = held
+    ? `Nothing that may be counted has finished in the last 30 days. The rest is held back until ${heldBackWords(held).until}.`
+    : null
   return (
-    <div className="grid gap-x-10 gap-y-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,30rem)]">
-      <div className="grid min-w-0 content-start gap-10">
-        {score && <TrackRecord score={score} />}
-        <Panel title="Latest predictions" description="Newest first">
-          <Predictions entries={entries} />
-        </Panel>
+    <>
+      {notes}
+      <div className="grid gap-x-10 gap-y-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,30rem)]">
+        <div className="grid min-w-0 content-start gap-10">
+          {score && <TrackRecord score={score} />}
+          <Panel
+            title="Latest predictions"
+            description="Newest first"
+            action={list.action}
+          >
+            {list.note && (
+              <p className="mb-3 max-w-[70ch] text-ui text-muted-foreground">
+                {list.note}
+              </p>
+            )}
+            {entries.length > 0 ? (
+              <Predictions entries={entries} />
+            ) : (
+              <EmptyState
+                size="small"
+                title="Nothing to list"
+                description={
+                  list.empty ?? "No prediction of this kind has been written."
+                }
+              />
+            )}
+            {list.footer}
+          </Panel>
+        </div>
+        <div className="grid min-w-0 content-start gap-10">
+          <Panel
+            title="Do the odds mean what they say?"
+            description="Of the times ktrader said 70%, about 70% should happen"
+          >
+            {bins.length > 0 ? (
+              <CalibrationChart bins={bins} />
+            ) : (
+              <EmptyState
+                size="small"
+                title="Not enough results"
+                description={
+                  notEnough ?? "This needs about a day of settled contracts."
+                }
+              />
+            )}
+          </Panel>
+          <Panel
+            title="Who was right, by order size"
+            description="Profit after fees if every order was held to the result"
+          >
+            {tiers.length > 0 ? (
+              <Tiers tiers={tiers} />
+            ) : (
+              <EmptyState
+                size="small"
+                title="Not enough results"
+                description={
+                  notEnough ??
+                  "Each finished contract adds one line for every order size."
+                }
+              />
+            )}
+          </Panel>
+          {setup}
+        </div>
       </div>
-      <div className="grid min-w-0 content-start gap-10">
-        <Panel
-          title="Do the odds mean what they say?"
-          description="Of the times ktrader said 70%, about 70% should happen"
-        >
-          {bins.length > 0 ? (
-            <CalibrationChart bins={bins} />
-          ) : (
-            <EmptyState
-              size="small"
-              title="Not enough results"
-              description="This needs about a day of settled contracts."
-            />
-          )}
-        </Panel>
-        <Panel
-          title="Who was right, by order size"
-          description="Profit after fees if every order was held to the result"
-        >
-          {tiers.length > 0 ? (
-            <Tiers tiers={tiers} />
-          ) : (
-            <EmptyState
-              size="small"
-              title="Not enough results"
-              description="Each finished contract adds one line for every order size."
-            />
-          )}
-        </Panel>
-        {setup}
-      </div>
-    </div>
+    </>
   )
 }
 
@@ -212,7 +295,8 @@ function Predictions({ entries }: { entries: readonly Entry[] }) {
   )
 }
 
-function Result({ entry: { prediction, outcome } }: { entry: Entry }) {
+function Result({ entry: { prediction, outcome, held } }: { entry: Entry }) {
+  if (held) return <span className="text-muted-foreground">Held back</span>
   if (!outcome) return <span className="text-muted-foreground">Open</span>
   const word =
     prediction.kind === "updown"

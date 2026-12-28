@@ -1,0 +1,38 @@
+/**
+ * The Journal page's address: which predictions it lists and from where on.
+ * For the server, which reads it, and for the browser, which writes it.
+ */
+import type { Route } from "next"
+
+/** Which predictions the list shows: one for each contract, the calls, or every minute. */
+export const SHOWS = ["scored", "calls", "all"] as const
+export type Show = (typeof SHOWS)[number]
+
+export interface JournalRequest {
+  show: Show
+  /** `older` of the page before. Null for the newest predictions. */
+  before: string | null
+}
+
+/** Turns the page's address into a request. Anything unknown means the default. */
+export function journalRequest(
+  params: Readonly<Record<string, string | string[] | undefined>>
+): JournalRequest {
+  const one = (name: string): string | null => {
+    const value = params[name]
+    return typeof value === "string" && value !== "" ? value : null
+  }
+  return {
+    show: SHOWS.find((show) => show === one("show")) ?? "scored",
+    before: one("before"),
+  }
+}
+
+/** Where the list of one kind of prediction is. Older pages hang on `before`. */
+export function journalPath(show: Show, before: string | null = null): Route {
+  const query = new URLSearchParams({
+    ...(show !== "scored" && { show }),
+    ...(before !== null && { before }),
+  }).toString()
+  return (query ? `/journal?${query}` : "/journal") as Route
+}

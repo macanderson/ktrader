@@ -8,6 +8,7 @@ import { SIZE_TIERS } from "@ktrader/core"
 import { and, eq, gt, lte, sql } from "drizzle-orm"
 
 import type { Db } from "./client"
+import { type LeftOut, seriesOfTicker, withoutLeftOut } from "./journal-queries"
 import { outcomes, tierResults } from "./schema"
 
 /** What one size class did over all markets that closed in a stretch of time. */
@@ -29,12 +30,14 @@ export interface TierTotalsQuery {
   from?: number
   to?: number
   kind?: MarketKind
+  /** These contracts are not added up. */
+  leftOut?: LeftOut
 }
 
 /** Largest size first. A class without a single order in the stretch is left out. */
 export async function sumTiers(
   db: Db,
-  { from, to, kind }: TierTotalsQuery = {}
+  { from, to, kind, leftOut }: TierTotalsQuery = {}
 ): Promise<TierTotal[]> {
   const spent = sql`(${tierResults.yes} + ${tierResults.no})`
   const total = (value: typeof tierResults.yes | typeof tierResults.orders) =>
@@ -58,7 +61,12 @@ export async function sumTiers(
       and(
         from === undefined ? undefined : gt(tierResults.closeTs, from),
         to === undefined ? undefined : lte(tierResults.closeTs, to),
-        kind && eq(outcomes.kind, kind)
+        kind && eq(outcomes.kind, kind),
+        withoutLeftOut(
+          seriesOfTicker(tierResults.ticker),
+          tierResults.closeTs,
+          leftOut
+        )
       )
     )
     .groupBy(tierResults.tier)

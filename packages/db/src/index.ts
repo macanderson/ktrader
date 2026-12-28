@@ -48,6 +48,7 @@ export {
 } from "./journal"
 export {
   type JournalEntry,
+  type LeftOut,
   listNews,
   listPredictions,
   listTierDays,

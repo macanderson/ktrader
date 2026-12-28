@@ -165,6 +165,20 @@ describe("listPredictions", () => {
     expect(await find({ ticker: "' or true --" })).toEqual([])
   })
 
+  it("leaves out the contracts of a series that close after a moment", async () => {
+    const close = NOW + 10 * MINUTE
+    // Every row is about a contract of the series TESTS that closes then.
+    expect(await find({ leftOut: { TESTS: close - 1 } })).toEqual([])
+    expect(await find({ leftOut: { TESTS: close } })).toEqual(newest)
+    expect(await find({ leftOut: { OTHER: 0, TEST: 0 } })).toEqual(newest)
+    expect(await find({ leftOut: { OTHER: 0, TESTS: 0 } })).toEqual([])
+    expect(await find({ leftOut: {} })).toEqual(newest)
+    expect(await find({ leftOut: { "' or true --": 0 } })).toEqual(newest)
+    expect(
+      await find({ leftOut: { TESTS: close - 1 }, settled: true, limit: 2 })
+    ).toEqual([])
+  })
+
   it("filters and pages at the same time", async () => {
     const pages = await all((cursor) =>
       listPredictions(db, { limit: 2, cursor, kind: "above" })

@@ -3,11 +3,15 @@ import { scoreboard } from "@ktrader/core/learning/scoreboard"
 import { describe, expect, it } from "vitest"
 
 import {
+  dayAndTime,
+  heldBackWords,
   isKalshi,
   predictedContract,
   tickerName,
   tradeWords,
+  utcDate,
   versusKalshi,
+  weightLines,
 } from "./records"
 
 /** 9 December 2026, 3 PM in New York. */
@@ -125,5 +129,93 @@ describe("tradeWords", () => {
       side: "no",
       price: 4500,
     })
+  })
+})
+
+describe("the days that are held back", () => {
+  const held = {
+    until: Date.UTC(2027, 0, 17),
+    from: {
+      KXBTC15M: Date.UTC(2026, 11, 6),
+      KXBTCD: Date.UTC(2026, 11, 17),
+      KXBTC: Date.UTC(2026, 11, 17),
+    },
+  }
+
+  it("are named by kind of contract, earliest first, each kind once", () => {
+    expect(heldBackWords(held)).toEqual({
+      what: "15-minute windows from Dec 6, 2026 and hourly contracts from Dec 17, 2026",
+      until: "Jan 17, 2027",
+    })
+  })
+
+  it("are named by ticker for a series without a name here", () => {
+    expect(
+      heldBackWords({
+        until: held.until,
+        from: { ...held.from, KXETH15M: Date.UTC(2026, 11, 1) },
+      }).what
+    ).toBe(
+      "KXETH15M from Dec 1, 2026, 15-minute windows from Dec 6, 2026 and hourly contracts from Dec 17, 2026"
+    )
+  })
+
+  it("have their dates in UTC, where the seal begins and ends", () => {
+    // In New York this moment is the evening of the 16th.
+    expect(utcDate(Date.UTC(2027, 0, 17))).toBe("Jan 17, 2027")
+    expect(utcDate(Date.UTC(2027, 0, 17) - 1)).toBe("Jan 16, 2027")
+  })
+})
+
+describe("the learner's weights as lines", () => {
+  const NIGHT = Date.UTC(2026, 11, 1)
+  const DAY = 24 * 60 * 60_000
+  const trust = (share: number) =>
+    [0, 1, 2, 3, 4].map((part) => ({ share: share + part / 8, error: 0.05 }))
+  const nights = [
+    { ts: NIGHT, trust: [] },
+    { ts: NIGHT + DAY, trust: trust(0.25) },
+    { ts: NIGHT + 2 * DAY, trust: trust(0.5) },
+  ]
+
+  it("give each part of a 15-minute window its minutes, its newest share and its history", () => {
+    const lines = weightLines(nights, 15)
+    expect(lines.map(({ part, when }) => `${part}: ${when}`)).toEqual([
+      "Start: Minutes 1 to 3",
+      "Early: Minutes 4 to 6",
+      "Middle: Minutes 7 to 9",
+      "Late: Minutes 10 to 11",
+      "Near the end: Minutes 12 to 13",
+    ])
+    expect(lines[4]?.now).toEqual({ share: 1, error: 0.05 })
+    // A night without any trust is not a point on the line.
+    expect(lines[4]?.history).toEqual([
+      { ts: NIGHT + DAY, share: 0.75 },
+      { ts: NIGHT + 2 * DAY, share: 1 },
+    ])
+  })
+
+  it("name the parts of a contract without a fixed length by their share of its time", () => {
+    expect(weightLines(nights, null).map(({ when }) => when)).toEqual([
+      "7% to 20% of its time",
+      "27% to 40% of its time",
+      "47% to 60% of its time",
+      "67% to 73% of its time",
+      "80% to 87% of its time",
+    ])
+  })
+
+  it("have no share while our odds are not used", () => {
+    const lines = weightLines(nights.slice(0, 1), 15)
+    expect(lines.map(({ now }) => now)).toEqual([null, null, null, null, null])
+    expect(
+      weightLines([], 15).every(({ history }) => history.length === 0)
+    ).toBe(true)
+  })
+})
+
+describe("a day and a time", () => {
+  it("is in New York", () => {
+    expect(dayAndTime(Date.UTC(2026, 11, 28, 17, 15))).toBe("Dec 28, 12:15 PM")
   })
 })
