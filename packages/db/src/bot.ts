@@ -1,0 +1,354 @@
+/**
+ * The two documents the page and the bot talk through.
+ *
+ * - `bot/<owner>/control.json`: what the owner wants (`BotControl`). The page
+ *   writes it with the commands below. The bot reads it every few seconds and
+ *   changes it in one case only: after it stopped itself it clears `enabled`.
+ * - `bot/<owner>/status.json`: what the bot says about itself (`BotStatus`).
+ *   Only the bot writes it.
+ *
+ * The bot never takes a command from a browser. A damaged or missing control
+ * document means "off". The bot's own books are in `bot-state.ts`, the signal
+ * log is in `bot-signals.ts`.
+ */
+import {
+  type BotControl,
+  type BotPlan,
+  type BotRule,
+  type BotShift,
+  type BotState,
+  type BotStatus,
+  DEFAULT_LIMITS,
+  type Fill,
+  type Order,
+  type OrderStatus,
+  type Position,
+  type RiskLimits,
+  type RunMode,
+  type SignalHead,
+  type StopReason,
+} from "@ktrader/core"
+
+import type { DocumentStore } from "./blob"
+import {
+  type Check,
+  exactly,
+  isAmount,
+  isBoolean,
+  isCount,
+  isId,
+  isInteger,
+  isMoment,
+  isNumber,
+  isPrice,
+  isText,
+  listOf,
+  oneOf,
+  orNull,
+  shape,
+} from "./check"
+import {
+  isRule,
+  type JsonDocument,
+  jsonDocument,
+  updateDocument,
+} from "./documents"
+import type { Viewer } from "./viewer"
+
+export const isMode = oneOf<RunMode>({ paper: true, demo: true, live: true })
+
+export const isLimits = exactly<RiskLimits>({
+  maxOrderContracts: isAmount,
+  maxMarketLoss: isAmount,
+  maxOpenLoss: isAmount,
+  maxDailyLoss: isAmount,
+  maxTotalLoss: isAmount,
+  maxDrawdown: isAmount,
+  maxOrdersPerMinute: isAmount,
+  maxOpenOrders: isAmount,
+  maxQuoteAgeMs: isAmount,
+  minSecondsToClose: isAmount,
+})
+
+export const isStopReason = oneOf<StopReason>({
+  stopped_by_owner: true,
+  daily_loss: true,
+  total_loss: true,
+  drawdown: true,
+  stale_data: true,
+  too_many_errors: true,
+  unknown_order: true,
+  position_mismatch: true,
+  expired: true,
+  shutdown: true,
+})
+
+export const isOrderStatus = oneOf<OrderStatus>({
+  pending: true,
+  resting: true,
+  filled: true,
+  canceled: true,
+  rejected: true,
+  unknown: true,
+})
+
+export const isOrder = shape<Order>({
+  clientId: isId,
+  ticker: isId,
+  book: oneOf({ bid: true, ask: true }),
+  price: isPrice,
+  qty: isInteger,
+  tif: oneOf({ ioc: true, gtc: true }),
+  postOnly: isBoolean,
+  reduceOnly: isBoolean,
+  expiresTs: orNull(isMoment),
+  reason: isText,
+  orderId: orNull(isId),
+  status: isOrderStatus,
+  filledQty: isInteger,
+  avgPrice: orNull(isNumber),
+  fees: isInteger,
+  createdTs: isMoment,
+  updatedTs: isMoment,
+  error: orNull(isText),
+})
+
+export const isFill = shape<Fill>({
+  id: isId,
+  // A paper order that never arrived has none.
+  orderId: isText,
+  clientId: isId,
+  ticker: isId,
+  book: oneOf({ bid: true, ask: true }),
+  price: isPrice,
+  qty: isInteger,
+  maker: isBoolean,
+  fee: isInteger,
+  ts: isMoment,
+})
+
+export const isPosition = shape<Position>({
+  ticker: isId,
+  qty: isInteger,
+  cost: isInteger,
+  realized: isInteger,
+  fees: isInteger,
+})
+
+/** A checksum as `ruleChecksum` makes it. */
+export const isChecksum: Check<string> = (value): value is string =>
+  typeof value === "string" && /^r\d{1,3}-[0-9a-f]{28}$/.test(value)
+
+const isRulePlan = exactly<Extract<BotPlan, { kind: "rule" }>>({
+  kind: oneOf({ rule: true }),
+  rule: isRule,
+  counted: isBoolean,
+  checksum: orNull(isChecksum),
+})
+const isPlaybookPlan = exactly<Extract<BotPlan, { kind: "playbook" }>>({
+  kind: oneOf({ playbook: true }),
+})
+export const isPlan: Check<BotPlan> = (value): value is BotPlan =>
+  isRulePlan(value) || isPlaybookPlan(value)
+
+const isControl = exactly<BotControl>({
+  revision: isInteger,
+  updatedTs: isMoment,
+  enabled: isBoolean,
+  mode: isMode,
+  plan: orNull(isPlan),
+  limits: isLimits,
+  armedTs: isMoment,
+  armedUntil: isMoment,
+  flattenOnStop: isBoolean,
+})
+
+/** A new one every time: nobody can turn "off" into something else by changing what they were given. */
+const off = (): BotControl => ({
+  revision: 0,
+  updatedTs: 0,
+  enabled: false,
+  mode: "paper",
+  plan: null,
+  limits: { ...DEFAULT_LIMITS },
+  armedTs: 0,
+  armedUntil: 0,
+  flattenOnStop: false,
+})
+
+const parseWith =
+  <T>(check: Check<T>) =>
+  (saved: unknown): T | null =>
+    check(saved) ? saved : null
+
+const controlOf = ({ userId }: Viewer): JsonDocument<BotControl> =>
+  jsonDocument(`bot/${userId}/control.json`, parseWith(isControl))
+
+export interface ControlReading {
+  /** Whenever there is a problem this says "off", on paper and without a plan. */
+  control: BotControl
+  problem: "missing" | "damaged" | "unreachable" | null
+}
+
+/** Never throws: whatever goes wrong, the answer is "off". */
+export async function readBotControl(
+  store: DocumentStore,
+  viewer: Viewer
+): Promise<ControlReading> {
+  try {
+    const { value, etag } = await controlOf(viewer).load(store)
+    if (value) return { control: value, problem: null }
+    return { control: off(), problem: etag === null ? "missing" : "damaged" }
+  } catch {
+    return { control: off(), problem: "unreachable" }
+  }
+}
+
+/**
+ * The page and the bot both change this document, and neither may undo what the
+ * other just did. So `change` gets the newest version, may be asked again when
+ * that changes in between, and returns null to leave it alone. Starts from "off"
+ * when there is no usable document.
+ */
+export async function changeBotControl(
+  store: DocumentStore,
+  viewer: Viewer,
+  now: number,
+  change: (
+    current: BotControl
+  ) => Partial<Omit<BotControl, "revision" | "updatedTs">> | null
+): Promise<void> {
+  await updateDocument(store, controlOf(viewer), (saved) => {
+    const current = saved ?? off()
+    const changes = change(current)
+    if (!changes) return null
+    // Never repeats, not even after a damaged document made the count start over.
+    const revision = Math.max(current.revision + 1, now)
+    return { ...current, ...changes, revision, updatedTs: now }
+  })
+}
+
+/* The commands. Each is one change of the control document, safe to send twice. */
+
+/**
+ * Gives the bot permission to trade for `forMs` from now and switches it on.
+ * Whether it then trades is for the bot to say: `permission` in core tells what
+ * else it needs, such as its own switch for real money.
+ */
+export const armBot = (
+  store: DocumentStore,
+  viewer: Viewer,
+  now: number,
+  forMs: number
+): Promise<void> =>
+  changeBotControl(store, viewer, now, () => ({
+    enabled: true,
+    armedTs: now,
+    armedUntil: now + forMs,
+  }))
+
+/** Takes the permission back. The bot cancels what waits and opens nothing new. */
+export const disarmBot = (
+  store: DocumentStore,
+  viewer: Viewer,
+  now: number
+): Promise<void> =>
+  changeBotControl(store, viewer, now, ({ armedUntil }) =>
+    armedUntil === 0 ? null : { armedUntil: 0 }
+  )
+
+/** Stop now: the bot cancels every order and, if `flattenOnStop` is set, sells what it holds. */
+export const stopBot = (
+  store: DocumentStore,
+  viewer: Viewer,
+  now: number
+): Promise<void> =>
+  changeBotControl(store, viewer, now, ({ enabled }) =>
+    enabled ? { enabled: false } : null
+  )
+
+/** New limits. The bot applies them at its next look, together with its own ceilings. */
+export const setBotLimits = (
+  store: DocumentStore,
+  viewer: Viewer,
+  now: number,
+  limits: RiskLimits
+): Promise<void> => changeBotControl(store, viewer, now, () => ({ limits }))
+
+/**
+ * What to trade, where, and what to do with positions at a stop. A run that is
+ * under way ends when the rule, whether it counts, or the place to trade
+ * changes: a run trades one rule from start to end. The new plan needs a new
+ * arm. `flattenOnStop` alone changes nothing about a run and applies at once.
+ */
+export const setBotPlan = (
+  store: DocumentStore,
+  viewer: Viewer,
+  now: number,
+  plan: Pick<BotControl, "mode" | "plan" | "flattenOnStop">
+): Promise<void> =>
+  changeBotControl(store, viewer, now, () => ({
+    mode: plan.mode,
+    plan: plan.plan,
+    flattenOnStop: plan.flattenOnStop,
+  }))
+
+/* Status */
+
+/** 64 hexadecimal digits. */
+export const isHash: Check<string> = (value): value is string =>
+  typeof value === "string" && /^[0-9a-f]{64}$/.test(value)
+
+export const isSignalHead = shape<SignalHead>({ seq: isCount, hash: isHash })
+
+const isStatus = shape<BotStatus>({
+  runId: orNull(isId),
+  heartbeatTs: isMoment,
+  revision: isInteger,
+  mode: isMode,
+  state: oneOf<BotState>({
+    off: true,
+    starting: true,
+    running: true,
+    stopping: true,
+    halted: true,
+  }),
+  stopReason: orNull(isStopReason),
+  note: isText,
+  liveAllowed: isBoolean,
+  limits: isLimits,
+  cash: isInteger,
+  atRisk: isInteger,
+  pnlToday: isInteger,
+  pnlTotal: isInteger,
+  feesTotal: isInteger,
+  drawdown: isInteger,
+  openOrders: listOf(isOrder),
+  positions: listOf(isPosition),
+  armedUntil: isMoment,
+  rule: orNull(shape<BotRule>({ checksum: isChecksum, counted: isBoolean })),
+  shift: shape<BotShift>({
+    holder: isId,
+    startedTs: isMoment,
+    endsTs: orNull(isMoment),
+    leaseUntil: isMoment,
+  }),
+  signals: isSignalHead,
+  problem: orNull(isText),
+})
+
+const statusOf = ({ userId }: Viewer): JsonDocument<BotStatus> =>
+  jsonDocument(`bot/${userId}/status.json`, parseWith(isStatus))
+
+/** Only the bot calls this. */
+export const writeBotStatus = (
+  store: DocumentStore,
+  viewer: Viewer,
+  status: BotStatus
+): Promise<void> => statusOf(viewer).save(store, status)
+
+/** Null when the bot has never run, or left something unreadable. */
+export const readBotStatus = async (
+  store: DocumentStore,
+  viewer: Viewer
+): Promise<BotStatus | null> => (await statusOf(viewer).load(store)).value

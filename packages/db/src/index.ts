@@ -21,8 +21,40 @@ export {
 } from "./blob"
 export { packBars, unpackBars } from "./bars"
 export {
+  armBot,
   changeBotControl,
   type ControlReading,
+  disarmBot,
+  readBotControl,
+  readBotStatus,
+  setBotLimits,
+  setBotPlan,
+  stopBot,
+  writeBotStatus,
+} from "./bot"
+export {
+  appendSignals,
+  chainSignal,
+  checkSignalLog,
+  checkSignals,
+  NO_SIGNALS,
+  readSignalLines,
+  readSignals,
+  type SignalCheck,
+  SignalConflict,
+} from "./bot-signals"
+export {
+  type BotSaved,
+  type LeaseAnswer,
+  readBotState,
+  replaceBotState,
+  type SavedRun,
+  type SavedSignals,
+  type StateReading,
+  takeBotLease,
+  type WatchedSignal,
+} from "./bot-state"
+export {
   type DatasetManifest,
   type DatasetShard,
   isLocked,
@@ -32,12 +64,9 @@ export {
   loadDataset,
   type Loaded,
   publishDataset,
-  readBotControl,
-  readBotStatus,
   readShard,
   saveShard,
   updateDocument,
-  writeBotStatus,
 } from "./documents"
 export {
   flushJournal,

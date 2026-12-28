@@ -1,0 +1,418 @@
+import {
+  type BotControl,
+  type BotStatus,
+  DEFAULT_LIMITS,
+  defaultPlan,
+  ruleChecksum,
+  SIGNAL_GENESIS,
+} from "@ktrader/core"
+import { beforeEach, describe, expect, it } from "vitest"
+
+import { type DocumentStore, memoryStore } from "./blob"
+import {
+  armBot,
+  changeBotControl,
+  disarmBot,
+  readBotControl,
+  readBotStatus,
+  setBotLimits,
+  setBotPlan,
+  stopBot,
+  writeBotStatus,
+} from "./bot"
+import { NOW, order, RULE } from "./testing/samples"
+import type { Viewer } from "./viewer"
+
+const owner: Viewer = { userId: "owner", role: "owner" }
+const other: Viewer = { userId: "other", role: "member" }
+
+let store: DocumentStore
+beforeEach(() => {
+  store = memoryStore()
+})
+
+describe("the bot's control document", () => {
+  const FILE = "bot/owner/control.json"
+  const armed: BotControl = {
+    revision: 7,
+    updatedTs: NOW,
+    enabled: true,
+    mode: "live",
+    plan: {
+      kind: "rule",
+      rule: RULE,
+      counted: true,
+      checksum: ruleChecksum(RULE),
+    },
+    limits: DEFAULT_LIMITS,
+    armedTs: NOW - 60_000,
+    armedUntil: NOW + 3_600_000,
+    flattenOnStop: true,
+  }
+  const off: BotControl = {
+    revision: 0,
+    updatedTs: 0,
+    enabled: false,
+    mode: "paper",
+    plan: null,
+    limits: DEFAULT_LIMITS,
+    armedTs: 0,
+    armedUntil: 0,
+    flattenOnStop: false,
+  }
+
+  it("is read back as it was written", async () => {
+    await store.write(FILE, JSON.stringify(armed))
+    expect(await readBotControl(store, owner)).toEqual({
+      control: armed,
+      problem: null,
+    })
+  })
+
+  it("can leave the choice of a rule to the playbook", async () => {
+    const picked: BotControl = { ...armed, plan: { kind: "playbook" } }
+    await store.write(FILE, JSON.stringify(picked))
+    expect(await readBotControl(store, owner)).toEqual({
+      control: picked,
+      problem: null,
+    })
+  })
+
+  it("means off when it is missing", async () => {
+    expect(await readBotControl(store, owner)).toEqual({
+      control: off,
+      problem: "missing",
+    })
+  })
+
+  it("means off when any part of it is gone or of the wrong kind", async () => {
+    const paths = (value: unknown, path: string[] = []): string[][] =>
+      typeof value === "object" && value !== null
+        ? [
+            ...(path.length > 0 ? [path] : []),
+            ...Object.entries(value).flatMap(([key, item]) =>
+              paths(item, [...path, key])
+            ),
+          ]
+        : [path]
+    const change = (path: string[], to: unknown): string => {
+      const copy = structuredClone(armed) as unknown as Record<string, unknown>
+      let at = copy
+      for (const key of path.slice(0, -1)) at = at[key] as typeof copy
+      at[path.at(-1) ?? ""] = to
+      return JSON.stringify(copy)
+    }
+
+    const all = paths(armed)
+    expect(all.length).toBeGreaterThan(45)
+    for (const path of all)
+      // An undefined field disappears from the JSON. No field may hold a list.
+      for (const broken of [undefined, [], "?", -Infinity, { kind: "?" }]) {
+        const text = change(path, broken)
+        // Infinity becomes null, which is a proper value for a few of the fields.
+        if (broken === -Infinity && isNullable(path)) continue
+        await store.write(FILE, text)
+        expect(await readBotControl(store, owner), text).toEqual({
+          control: off,
+          problem: "damaged",
+        })
+      }
+  })
+
+  it("means off when it was saved before the limit for the fall from the best point existed", async () => {
+    const { maxDrawdown: _, ...older } = DEFAULT_LIMITS
+    await store.write(FILE, JSON.stringify({ ...armed, limits: older }))
+    expect(await readBotControl(store, owner)).toEqual({
+      control: off,
+      problem: "damaged",
+    })
+  })
+
+  const isNullable = (path: string[]): boolean =>
+    [
+      "plan",
+      "plan.checksum",
+      "plan.rule.filters.hours",
+      "plan.rule.order.cancelOnMove",
+      "plan.rule.exit.target",
+      "plan.rule.exit.stop",
+      "plan.rule.exit.after",
+      "plan.rule.exit.beforeClose",
+    ].includes(path.join("."))
+
+  it("means off when it asks for something this version does not know", async () => {
+    const { filters, exit } = RULE
+    const withRule = (changes: object) => ({
+      ...armed,
+      plan: { ...armed.plan, rule: { ...RULE, ...changes } },
+    })
+    for (const newer of [
+      { ...armed, pausedUntil: NOW },
+      { ...armed, limits: { ...DEFAULT_LIMITS, maxFees: 1 } },
+      { ...armed, plan: { kind: "all-rules" } },
+      { ...armed, plan: { kind: "playbook", rule: RULE } },
+      // A plan from before the frozen rule: nothing says whether the run counts.
+      { ...armed, plan: { kind: "rule", rule: RULE } },
+      withRule({ version: 2 }),
+      withRule({ filters: { ...filters, weekends: false } }),
+      // Fine field by field, but a contract bought at 10 cents cannot fall by 50.
+      withRule({ exit: { ...exit, stop: 50 } }),
+    ]) {
+      await store.write(FILE, JSON.stringify(newer))
+      expect(await readBotControl(store, owner)).toEqual({
+        control: off,
+        problem: "damaged",
+      })
+    }
+  })
+
+  it("means off when it is not the JSON it should be", async () => {
+    const text = JSON.stringify(armed)
+    for (const broken of [
+      "",
+      "null",
+      "true",
+      "[]",
+      "{}",
+      `[${text}]`,
+      text.slice(0, -1),
+      `${text}}`,
+      text.replace('"live"', '"LIVE"'),
+      "<!doctype html>",
+    ]) {
+      await store.write(FILE, broken)
+      const { control, problem } = await readBotControl(store, owner)
+      expect([broken, problem, control.enabled]).toEqual([
+        broken,
+        "damaged",
+        false,
+      ])
+    }
+  })
+
+  it("means off when the store cannot be reached", async () => {
+    store.read = () => Promise.reject(new Error("no connection"))
+    expect(await readBotControl(store, owner)).toEqual({
+      control: off,
+      problem: "unreachable",
+    })
+  })
+
+  it("cannot be switched on by changing an answer", async () => {
+    const { control } = await readBotControl(store, owner)
+    control.enabled = true
+    control.limits.maxOpenLoss = 1e12
+    expect((await readBotControl(store, owner)).control).toEqual(off)
+  })
+
+  it("belongs to one person", async () => {
+    await changeBotControl(store, owner, NOW, () => ({ enabled: true }))
+    expect((await readBotControl(store, owner)).control.enabled).toBe(true)
+    expect((await readBotControl(store, other)).problem).toBe("missing")
+  })
+
+  it("starts from off and counts every change", async () => {
+    await changeBotControl(store, owner, NOW, () => ({ mode: "demo" }))
+    const first = (await readBotControl(store, owner)).control
+    expect(first).toEqual({
+      ...off,
+      mode: "demo",
+      revision: NOW,
+      updatedTs: NOW,
+    })
+    // The clock went back a little, the count does not.
+    await changeBotControl(store, owner, NOW - 5, () => ({ enabled: true }))
+    expect((await readBotControl(store, owner)).control).toEqual({
+      ...first,
+      enabled: true,
+      revision: NOW + 1,
+      updatedTs: NOW - 5,
+    })
+  })
+
+  it("is repaired by the next change, which starts from off again", async () => {
+    await store.write(FILE, JSON.stringify(armed).slice(0, -1))
+    await changeBotControl(store, owner, NOW, ({ enabled }) => ({
+      enabled,
+      flattenOnStop: true,
+    }))
+    expect(await readBotControl(store, owner)).toEqual({
+      control: { ...off, flattenOnStop: true, revision: NOW, updatedTs: NOW },
+      problem: null,
+    })
+  })
+
+  it("keeps what somebody else changed in the meantime", async () => {
+    await store.write(FILE, JSON.stringify(armed))
+    let stopped = false
+    // The owner presses stop while the bot is about to write.
+    await changeBotControl(store, owner, NOW, ({ enabled }) => {
+      if (!stopped) {
+        stopped = true
+        void store.write(FILE, JSON.stringify({ ...armed, enabled: false }))
+      }
+      return { enabled, armedUntil: 0 }
+    })
+    const { control } = await readBotControl(store, owner)
+    expect([control.enabled, control.armedUntil]).toEqual([false, 0])
+  })
+
+  it("is left alone when there is nothing to change", async () => {
+    await store.write(FILE, JSON.stringify(armed))
+    const before = await store.read(FILE)
+    await changeBotControl(store, owner, NOW, () => null)
+    expect(await store.read(FILE)).toEqual(before)
+  })
+
+  it("does not accept a change that could not be read back", async () => {
+    await expect(
+      changeBotControl(store, owner, NOW, () => ({ armedUntil: Infinity }))
+    ).rejects.toThrow("refused")
+    expect(await store.read(FILE)).toBe(null)
+  })
+})
+
+describe("the bot's status", () => {
+  const status: BotStatus = {
+    runId: "run-1",
+    heartbeatTs: NOW,
+    revision: 7,
+    mode: "paper",
+    state: "running",
+    stopReason: null,
+    note: "Waiting for a better price.",
+    liveAllowed: false,
+    limits: DEFAULT_LIMITS,
+    cash: 100_000_000,
+    atRisk: 5_600_000,
+    pnlToday: -1,
+    pnlTotal: 2,
+    feesTotal: 3,
+    drawdown: 4,
+    armedUntil: NOW + 3_600_000,
+    rule: { checksum: ruleChecksum(RULE), counted: true },
+    shift: {
+      holder: "shift-1",
+      startedTs: NOW - 60_000,
+      endsTs: null,
+      leaseUntil: NOW + 30_000,
+    },
+    signals: { seq: 0, hash: SIGNAL_GENESIS },
+    problem: null,
+    openOrders: [order(), order({ clientId: "b", avgPrice: 5_600.5 })],
+    positions: [
+      { ticker: "TEST-A", qty: -300, cost: 1_200_000, realized: -5, fees: 0 },
+    ],
+  }
+
+  it("is read back as it was written, by its owner only", async () => {
+    await writeBotStatus(store, owner, status)
+    expect(await readBotStatus(store, owner)).toEqual(status)
+    expect(await readBotStatus(store, other)).toBe(null)
+  })
+
+  it("can say that the run fell too far from its best point", async () => {
+    const stopped: BotStatus = {
+      ...status,
+      state: "halted",
+      stopReason: "drawdown",
+    }
+    await writeBotStatus(store, owner, stopped)
+    expect(await readBotStatus(store, owner)).toEqual(stopped)
+  })
+
+  it("is nothing when it is damaged", async () => {
+    for (const broken of [
+      "{",
+      JSON.stringify({ ...status, openOrders: [{}] }),
+      JSON.stringify({ ...status, state: "flying" }),
+    ]) {
+      await store.write("bot/owner/status.json", broken)
+      expect(await readBotStatus(store, owner)).toBe(null)
+    }
+  })
+
+  it("is not saved when it holds a number that is none", async () => {
+    await expect(
+      writeBotStatus(store, owner, { ...status, cash: NaN })
+    ).rejects.toThrow("refused")
+  })
+})
+
+describe("the commands", () => {
+  const read = async (): Promise<BotControl> =>
+    (await readBotControl(store, owner)).control
+
+  it("arm the bot for a set time, from now", async () => {
+    await armBot(store, owner, NOW, 3_600_000)
+    expect(await read()).toMatchObject({
+      enabled: true,
+      armedTs: NOW,
+      armedUntil: NOW + 3_600_000,
+      // What to trade was not said: an arm alone trades nothing.
+      plan: null,
+      mode: "paper",
+    })
+    // Armed again later, the permission is a new one.
+    await armBot(store, owner, NOW + 60_000, 3_600_000)
+    expect(await read()).toMatchObject({
+      armedTs: NOW + 60_000,
+      armedUntil: NOW + 3_660_000,
+    })
+  })
+
+  it("take the permission back without switching the bot off", async () => {
+    await armBot(store, owner, NOW, 3_600_000)
+    await disarmBot(store, owner, NOW + 1)
+    expect(await read()).toMatchObject({
+      enabled: true,
+      armedTs: NOW,
+      armedUntil: 0,
+    })
+    const before = await store.read("bot/owner/control.json")
+    await disarmBot(store, owner, NOW + 2)
+    expect(await store.read("bot/owner/control.json")).toEqual(before)
+  })
+
+  it("stop the bot, and leave it stopped when sent twice", async () => {
+    await armBot(store, owner, NOW, 3_600_000)
+    await stopBot(store, owner, NOW + 1)
+    expect((await read()).enabled).toBe(false)
+    const before = await store.read("bot/owner/control.json")
+    await stopBot(store, owner, NOW + 2)
+    expect(await store.read("bot/owner/control.json")).toEqual(before)
+  })
+
+  it("set the limits and leave the rest alone", async () => {
+    await armBot(store, owner, NOW, 3_600_000)
+    const limits = { ...DEFAULT_LIMITS, maxOrderContracts: 2 }
+    await setBotLimits(store, owner, NOW + 1, limits)
+    expect(await read()).toMatchObject({ enabled: true, armedTs: NOW, limits })
+    await expect(
+      setBotLimits(store, owner, NOW + 2, { ...limits, maxDailyLoss: -1 })
+    ).rejects.toThrow("refused")
+    expect((await read()).limits).toEqual(limits)
+  })
+
+  it("set what to trade without arming", async () => {
+    const plan = { ...defaultPlan(), counted: true }
+    const frozen = { ...plan, checksum: ruleChecksum(plan.rule) }
+    await setBotPlan(store, owner, NOW, {
+      mode: "demo",
+      plan: frozen,
+      flattenOnStop: true,
+    })
+    expect(await read()).toMatchObject({
+      enabled: false,
+      armedUntil: 0,
+      mode: "demo",
+      plan: frozen,
+      flattenOnStop: true,
+    })
+  })
+
+  it("belong to one person", async () => {
+    await armBot(store, owner, NOW, 3_600_000)
+    expect((await readBotControl(store, other)).problem).toBe("missing")
+  })
+})
