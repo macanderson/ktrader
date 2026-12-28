@@ -174,6 +174,7 @@ test.describe("locked with a key", () => {
       "/api/backtest/shards/set/part",
       "/api/kalshi/check",
       "/api/playbook",
+      "/api/playbook/hourly",
       "/api/recorder/health",
       "/api/start",
       "/api/stream",

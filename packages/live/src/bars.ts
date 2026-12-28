@@ -33,7 +33,10 @@ export type BarsRest = Pick<
 export const PAST_SERIES = ["KXBTC15M", "KXBTCD"] as const
 export type PastSeries = (typeof PAST_SERIES)[number]
 /** The time from one close to the next. */
-const STEPS: Record<PastSeries, number> = { KXBTC15M: WINDOW, KXBTCD: HOUR }
+export const STEPS: Record<PastSeries, number> = {
+  KXBTC15M: WINDOW,
+  KXBTCD: HOUR,
+}
 
 export interface BarsRequest {
   series: PastSeries
@@ -172,6 +175,21 @@ export async function nextBars(
         through: counted,
         isBehind: to < newest,
       }
+}
+
+/**
+ * When the market before the one that opened at `openTs` opened. The hour that
+ * ends at 5 PM in New York is skipped: its price levels trade for a day or a week.
+ */
+export function openBefore(series: PastSeries, openTs: number): number {
+  let before = openTs - STEPS[series]
+  if (series === "KXBTCD") while (!isPlainHour(before + HOUR)) before -= HOUR
+  return before
+}
+
+function isPlainHour(closeTs: number): boolean {
+  const [next] = nextEvents("KXBTCD", closeTs - 1, 1)
+  return next?.closeTs === closeTs && next.length === "hour"
 }
 
 type Finished = MarketSpec & { floorStrike: number; result: Side }

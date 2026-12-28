@@ -14,10 +14,6 @@ import { DOLLAR } from "@ktrader/core"
 import { FEATURE_VERSION } from "@ktrader/core/learning/features"
 import { createEngine } from "@ktrader/core/live/engine"
 import type { Engine, EngineSettings } from "@ktrader/core/live/engine"
-import {
-  PLAYBOOK_RULES,
-  PLAYBOOK_SETTINGS,
-} from "@ktrader/core/playbook/defaults"
 import { buildPrediction } from "@ktrader/core/records/prediction"
 import type { Db, FlushReport, Minute } from "@ktrader/db"
 import { flushJournal, recordMinute } from "@ktrader/db"
@@ -26,6 +22,7 @@ import type { Viewer } from "@ktrader/db/viewer"
 import type { BarsLoader } from "../bars"
 import type { MinuteHistory } from "../history"
 import type { Hub } from "../hub"
+import { PLAYBOOKS } from "../playbook"
 import { readLearned } from "../trust"
 import { readDesk } from "./desk"
 import { learn, sentenceOf } from "./learn"
@@ -105,7 +102,7 @@ export async function runMinute(
     store,
     load: request.load,
     viewer,
-    playbook: { rules: PLAYBOOK_RULES, settings: PLAYBOOK_SETTINGS },
+    playbooks: Object.values(PLAYBOOKS),
     clock,
     until: end - END_MARGIN_MS,
     signal,
