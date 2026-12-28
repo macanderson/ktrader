@@ -1,0 +1,122 @@
+/**
+ * Orders, fills, positions and limits: the vocabulary shared by the simulator,
+ * the paper account and the real order API.
+ *
+ * One convention removes most sign errors: every order is a bid for YES or an
+ * offer of YES, at a YES price. Buying NO at 40¢ is offering YES at 60¢, and
+ * selling a YES contract you own is the same order. A position is one signed
+ * number: above zero holds YES, below zero holds NO.
+ */
+import type { Side } from "./market"
+import type { Micros, Price, Qty } from "./units"
+
+export type BookSide = "bid" | "ask"
+
+/** Where orders go. `live` spends real money. */
+export type RunMode = "paper" | "demo" | "live"
+
+export interface OrderRequest {
+  /** Our own id, unique per account. Sending the same id twice can never create two orders. */
+  clientId: string
+  ticker: string
+  book: BookSide
+  /** YES price. */
+  price: Price
+  qty: Qty
+  /** `ioc` fills now or is dropped; `gtc` waits in the book. */
+  tif: "ioc" | "gtc"
+  /** Reject instead of trading at once, so a waiting order never pays the taker fee. Only with `gtc`. */
+  postOnly: boolean
+  /** Never open or flip a position. Only with `ioc`. */
+  reduceOnly: boolean
+  /** The exchange cancels it at this time (epoch ms), even if we are offline. */
+  expiresTs: number | null
+  /** Plain words for the log: why this order exists. */
+  reason: string
+}
+
+export type OrderStatus =
+  /** Created here, not yet acknowledged. */
+  | "pending"
+  | "resting"
+  | "filled"
+  | "canceled"
+  | "rejected"
+  /** The request may or may not have arrived. Nothing new is sent for this market until it is resolved. */
+  | "unknown"
+
+export interface Order extends OrderRequest {
+  /** The exchange's id, once known. */
+  orderId: string | null
+  status: OrderStatus
+  filledQty: Qty
+  /** Size-weighted average YES price of the fills, or null. */
+  avgPrice: number | null
+  fees: Micros
+  createdTs: number
+  updatedTs: number
+  error: string | null
+}
+
+export interface Fill {
+  id: string
+  orderId: string
+  clientId: string
+  ticker: string
+  book: BookSide
+  /** YES price. */
+  price: Price
+  qty: Qty
+  maker: boolean
+  fee: Micros
+  ts: number
+}
+
+export interface Position {
+  ticker: string
+  /** Signed contracts: YES above zero, NO below. */
+  qty: Qty
+  /** What the open contracts cost, fees excluded. Never negative. */
+  cost: Micros
+  /** Profit already locked in by closing trades and settlement, fees excluded. */
+  realized: Micros
+  fees: Micros
+}
+
+/** Limits for one run. The bot also has hard ceilings from its own environment; the lower one always wins. */
+export interface RiskLimits {
+  maxOrderContracts: number
+  /** Most that can be lost on one contract market. */
+  maxMarketLoss: Micros
+  /** Most that can be lost across everything open. */
+  maxOpenLoss: Micros
+  /** The run stops for the day (New York time) after losing this much. */
+  maxDailyLoss: Micros
+  /** The run stops for good after losing this much in total. */
+  maxTotalLoss: Micros
+  maxOrdersPerMinute: number
+  maxOpenOrders: number
+  /** No new orders when the price being acted on is older than this. */
+  maxQuoteAgeMs: number
+  /** No new positions with less time than this left. */
+  minSecondsToClose: number
+}
+
+export type StopReason =
+  | "stopped_by_owner"
+  | "daily_loss"
+  | "total_loss"
+  | "stale_data"
+  | "too_many_errors"
+  | "unknown_order"
+  | "position_mismatch"
+  | "expired"
+  | "shutdown"
+
+/** What a trade was, in the words a person uses. */
+export interface TradeWords {
+  verb: "Buy" | "Sell"
+  side: Side
+  /** The price of that side, not the YES price. */
+  price: Price
+}

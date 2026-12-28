@@ -1,7 +1,7 @@
 {
   "name": "@ktrader/feeds",
   "version": "0.0.0",
-  "description": "Exchange market-data adapters and the index estimate built from them",
+  "description": "Exchange prices, the Bitcoin index estimate, news and calendar sources",
   "type": "module",
   "private": true,
   "sideEffects": false,
@@ -17,8 +17,13 @@
   "devDependencies": {
     "@ktrader/eslint-config": "workspace:*",
     "@ktrader/typescript-config": "workspace:*",
+    "@types/node": "catalog:",
     "eslint": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
+  },
+  "dependencies": {
+    "@ktrader/core": "workspace:*",
+    "fast-xml-parser": "^5.12.2"
   }
 }

@@ -1,0 +1,150 @@
+# Architecture
+
+ktrader watches Kalshi's Bitcoin contracts, works out its own odds for each one,
+compares them with Kalshi's price after fees, and records every prediction with
+its real result. A rule that survives testing can be traded by a separate bot.
+
+This document is the contract between the parts. The types it refers to are in
+`packages/core/src/*.ts` and are the source of truth.
+
+## The parts
+
+```mermaid
+flowchart LR
+  K[Kalshi API] --> live
+  X[Public exchanges] --> live
+  live["@ktrader/live<br/>one normalized stream"] --> sse["/api/stream"]
+  live --> bot["apps/bot<br/>always on, optional"]
+  sse --> worker["Browser worker<br/>runs the engine"] --> ui["Pages"]
+  cron["/api/cron/*"] --> store[("Blob + Neon")]
+  store --> ui
+  bot --> store
+  bot -->|orders| K
+  core["@ktrader/core<br/>odds, signals, rules, simulator"] -.-> worker & cron & bot
+```
+
+| Package           | Owns                                                                                  | May import                    |
+| ----------------- | ------------------------------------------------------------------------------------- | ----------------------------- |
+| `packages/core`   | Every number: odds, fees, edges, flow, learning, rules, simulator, limits             | nothing                       |
+| `packages/kalshi` | Kalshi's wire format, tickers, links, REST and socket clients, signing, order gateway | core                          |
+| `packages/feeds`  | Exchange prices, the Bitcoin index estimate, news and calendar sources                | core                          |
+| `packages/live`   | The hub: joins Kalshi and the exchanges into one `LiveEvent` stream                   | core, kalshi, feeds           |
+| `packages/db`     | Storage: Neon tables, the private Blob store, who is looking                          | core                          |
+| `packages/ui`     | Theme, shadcn/ui primitives, the ktrader component kit                                | core (types and formatting)   |
+| `apps/web`        | Pages, route handlers, the worker, scheduled jobs                                     | everything above              |
+| `apps/bot`        | The trading process                                                                   | core, kalshi, feeds, live, db |
+
+`packages/kalshi`, `packages/live` and `packages/db` have server-only modules.
+They import `server-only` or `node:` modules, so a client bundle that reaches
+them fails to build.
+
+## Conventions
+
+- **Units.** Price is an integer in 1/10,000 of a dollar (1¢ = 100). Quantity is
+  an integer in 1/100 of a contract. Cash is an integer in millionths of a
+  dollar. Price × quantity is therefore exact cash.
+- **YES scale.** Every price is a YES price unless its name says otherwise.
+  Buying NO at 40¢ is selling YES at 60¢.
+- **Time.** Epoch milliseconds, always passed in. `packages/core` cannot read a clock.
+- **No look-ahead.** A value used at time _t_ carries a timestamp at or before _t_.
+
+## Live data
+
+`@ktrader/live` produces `LiveEvent`s from one of two sources:
+
+- **socket**: Kalshi's WebSocket, when `KALSHI_API_KEY_ID` and `KALSHI_PRIVATE_KEY` are set.
+- **poll**: Kalshi's public endpoints every few seconds. Slower, but the app
+  works with no key at all. The page says which one it is on.
+
+`GET /api/stream` sends them as server-sent events. The route ends each
+connection about ten seconds before the function limit with `bye`; the browser
+reconnects and starts again from fresh snapshots. The server merges updates (at
+most four quotes a second per market) so a phone is never flooded.
+
+One worker in the browser owns the stream and connects to public exchanges
+directly, so public data never passes through our server. It runs the engine and
+posts a compact snapshot to the page. The page never computes a number.
+
+**The index.** These contracts settle on a 60-second average of the CF Benchmarks
+real-time index. If the key is entitled to it we use it (`official`). Otherwise we
+use the median of several exchanges (`estimate`), and the page says so. The
+official index is never stored or republished.
+
+## From price to verdict
+
+1. `pricing/` turns Bitcoin's price, the strike, the time left and recent
+   volatility into odds. Kalshi's price is not an input.
+2. `learn/` combines those odds with Kalshi's, weighted by how well each has
+   really predicted. Until the model has proved better, its weight is near zero.
+3. `decide.ts` subtracts the fee and the spread. The answer is `trade` only when
+   the remaining edge is larger than its own uncertainty. Otherwise it is `wait`,
+   with the reason.
+
+"Wait" is the normal answer. The interface treats it as a result, not an error.
+
+## Rules, backtests and the bot
+
+A `Rule` is plain data: when to enter, how to order, when to get out, how much.
+`stepRule(rule, state, view)` turns it into `Intent`s. The backtester, the paper
+account, the demo account and the real account all call that one function.
+
+**Backtests** run in a browser worker on datasets the deployment builds itself
+from Kalshi's public API and keeps in private storage. Two protections against
+fooling ourselves:
+
+- The newest weeks are locked. A rule can be run on them once, after its owner commits to it.
+- Every run is counted. The more rules have been tried, the stronger a result has to be.
+
+**The bot** is a separate process. The web app writes a `BotControl` document;
+the bot reads it every few seconds and writes `BotStatus`.
+
+| Layer       | What it does                                                                                        |
+| ----------- | --------------------------------------------------------------------------------------------------- |
+| Default     | Off, and on paper. A missing or unreadable control document means off                               |
+| Real money  | Needs `BOT_ALLOW_LIVE=true` in the bot's own environment, a live rule and a fresh arm from the page |
+| Ceilings    | Hard limits in the bot's environment. The lower of those and the page's limits applies              |
+| Arming      | Runs out by itself                                                                                  |
+| Every order | Checked against limits, quote age, time to close and existing positions before it is sent           |
+| Expiry      | Waiting orders carry an exchange-side expiry, so they die even if the bot does                      |
+| Stop        | Trips Kalshi's order group, which cancels everything and refuses new orders, then clears `enabled`  |
+| Doubt       | An order whose fate is unknown freezes that market until the exchange's own list settles it         |
+
+## Records and learning
+
+Every minute a scheduled job writes a `Prediction` for each contract being
+followed, before the result is known. When a contract settles it writes the
+`Outcome` and a `TierResult` for each order size. Predictions are never edited.
+
+- **Private Blob store**: the learner's state and the last hours of the journal. Written every minute.
+- **Neon Postgres**: the permanent journal and everything personal. Written in
+  batches every 15 minutes, so the database can sleep in between.
+
+Learning uses the inputs saved with each prediction and never recomputes them.
+The app runs without either store: predictions are then kept in memory and the
+page says they are not being saved.
+
+## More than one person later
+
+There is one owner and no sign-in today. Three seams keep it cheap to change:
+
+- `getViewer()` is the only place that decides who is looking. Every personal
+  row has a `user_id`, and every query for one takes a viewer.
+- `can(viewer, feature)` is the only place that decides what they may use.
+- Keys are read through a `CredentialVault`. Today it reads environment variables.
+
+Market data and predictions are shared. Keys, rules, limits, trades and bot runs
+belong to one person. The bot runs one isolated account at a time.
+
+## Settings
+
+| Variable                                              | Where    | Needed for                                         |
+| ----------------------------------------------------- | -------- | -------------------------------------------------- |
+| `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY`             | web, bot | Live prices. A read-only key is enough for the web |
+| `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY`   | bot      | Practice trading on Kalshi's demo exchange         |
+| `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | bot      | Real orders. Never needed by the web app           |
+| `DATABASE_URL`                                        | web, bot | Permanent journal, saved rules, bot history        |
+| `BLOB_READ_WRITE_TOKEN`                               | web, bot | Learner state, backtest data, bot control          |
+| `CRON_SECRET`                                         | web      | Scheduled jobs                                     |
+| `BOT_ALLOW_LIVE`, `BOT_MAX_*`                         | bot      | Real-money permission and hard ceilings            |
+
+Every one is optional. The page shows what is missing and what it would add.

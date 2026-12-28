@@ -1,0 +1,96 @@
+/**
+ * The prediction journal. A prediction is written before the result is known and
+ * never edited; the outcome is a separate record. Every later claim about how
+ * good the odds are comes from joining the two.
+ */
+import type { SizeTier } from "./flow"
+import type { MarketKind, Side } from "./market"
+import type { Verdict } from "./score"
+import type { Micros, Price } from "./units"
+
+export interface Prediction {
+  /** `<ticker>@<minute>`: writing the same one twice changes nothing. */
+  id: string
+  ticker: string
+  eventTicker: string
+  seriesTicker: string
+  kind: MarketKind
+  ts: number
+  closeTs: number
+  floorStrike: number | null
+  capStrike: number | null
+  /** Bitcoin when the prediction was made, and where that reading came from. */
+  index: number
+  indexSource: "official" | "estimate"
+  bid: Price | null
+  ask: Price | null
+  /** Odds of YES: ktrader's own, Kalshi's, and the blend the verdict used. */
+  model: number
+  market: number | null
+  blended: number
+  verdict: Verdict
+  /** Learner inputs exactly as they were, in `FEATURES` order. Learning later uses these and never recomputes them. */
+  features: number[]
+  featureVersion: number
+  /** Each expert's odds, by expert id. */
+  experts: Record<string, number>
+  modelVersion: string
+}
+
+export interface Outcome {
+  ticker: string
+  eventTicker: string
+  seriesTicker: string
+  kind: MarketKind
+  openTs: number
+  closeTs: number
+  floorStrike: number | null
+  capStrike: number | null
+  /** The index average the market settled on. */
+  settledAt: number | null
+  result: Side
+  /** Contracts traded, in whole contracts. */
+  volume: number
+  settledTs: number
+}
+
+/** What one size class did in one finished market, and how it turned out. */
+export interface TierResult {
+  ticker: string
+  closeTs: number
+  tier: SizeTier
+  orders: number
+  /** Dollars spent on each side. */
+  yes: Micros
+  no: Micros
+  /** What the class made after fees if everything was held to the result. */
+  profit: Micros
+  /** Size-weighted price move in their favour 60 seconds after each order, in price units. */
+  after60s: number | null
+}
+
+/** How well one source of odds has done. Lower scores are better. */
+export interface ScoreLine {
+  source: string
+  label: string
+  n: number
+  /** Independent days behind the numbers. */
+  days: number
+  brier: number
+  logLoss: number
+  /** Log loss minus Kalshi's on the same predictions, and the half-width of its 95% interval. Below zero beats Kalshi. */
+  versusMarket: number
+  margin: number
+}
+
+export interface CalibrationBin {
+  from: number
+  to: number
+  n: number
+  /** Average odds given, and how often YES really won. */
+  predicted: number
+  actual: number
+  /** 95% interval for `actual`. */
+  low: number
+  high: number
+}

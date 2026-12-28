@@ -1,0 +1,30 @@
+{
+  "name": "@ktrader/live",
+  "version": "0.0.0",
+  "description": "The hub: joins Kalshi and the exchanges into one normalized stream",
+  "type": "module",
+  "private": true,
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@ktrader/core": "workspace:*",
+    "@ktrader/feeds": "workspace:*",
+    "@ktrader/kalshi": "workspace:*"
+  },
+  "devDependencies": {
+    "@ktrader/eslint-config": "workspace:*",
+    "@ktrader/typescript-config": "workspace:*",
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

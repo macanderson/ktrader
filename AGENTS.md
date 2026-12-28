@@ -1,17 +1,22 @@
 # ktrader: working agreements
 
 Real-time signal terminal for Kalshi's Bitcoin contracts: the 15-minute up/down
-markets and the hourly price-level ladders. It shows signals and links to the
-contract. It never places orders.
+markets and the hourly price-level ladders. It shows signals, links to the
+contract, backtests rules and can run one through a separate, guarded bot.
+
+Read `docs/architecture.md` before changing how parts talk to each other.
 
 ## Layout
 
 | Path              | What lives there                                                                                        |
 | ----------------- | ------------------------------------------------------------------------------------------------------- |
-| `apps/web`        | Next.js 16 App Router: UI, Route Handlers, the Web Worker that runs the engine                          |
-| `packages/core`   | The engine. Pure and deterministic: probability models, signals, flow analytics, online learning        |
-| `packages/kalshi` | Kalshi wire types and parsers, ticker grammar, fees, deep links, request signing                        |
-| `packages/feeds`  | Public exchange adapters and the index estimate built from them                                         |
+| `apps/web`        | Next.js 16 App Router: UI, Route Handlers, scheduled jobs, the Web Worker that runs the engine          |
+| `apps/bot`        | The trading process. Paper by default                                                                   |
+| `packages/core`   | The engine. Pure and deterministic: odds, fees, signals, flow, learning, rules, simulator, limits       |
+| `packages/kalshi` | Kalshi wire types and parsers, tickers, deep links, signing, REST and socket clients, order gateway     |
+| `packages/feeds`  | Exchange adapters, the index estimate, news and calendar sources                                        |
+| `packages/live`   | The hub that joins Kalshi and the exchanges into one stream of `LiveEvent`s                             |
+| `packages/db`     | Neon tables, the private Blob store, `getViewer()`                                                      |
 | `packages/ui`     | `src/components`: shadcn/ui primitives written by the CLI. `src/kit`: components built for this project |
 | `research/`       | Python: data download, studies, model fitting. `data/` is git-ignored                                   |
 
@@ -34,14 +39,20 @@ separate invocations (they race on `apps/web/.next`).
   variables only and never reach the browser.
 - **Access.** Use documented public APIs only. Do not scrape kalshi.com and do
   not work around rate limits, geo-blocks or bot protection.
-- **No orders.** Signals and deep links only.
+- **Orders.** Only `apps/bot` may place one, and only through an `OrderGateway`
+  behind the limits in `packages/core/src/risk`. The web app never does. Real
+  money needs `BOT_ALLOW_LIVE=true` in the bot's environment and a fresh arm by
+  the owner. Never place a real order in a test, a script or a check.
 - **Determinism.** `packages/core` never reads the clock, a random source, the
   network or the DOM. Time and randomness are arguments. Lint enforces this.
 - **Numbers.** Every probability, edge or size shown to the user is computed in
-  `packages/core` and covered by a test. Prices are integers (tenths of a
-  cent) inside the engine, never floating-point dollars.
+  `packages/core` and covered by a test. Prices, quantities and cash are
+  integers (`units.ts`: 1/10,000 dollar, 1/100 contract, 1/1,000,000 dollar),
+  never floating-point dollars. Prices are YES prices unless named otherwise.
 - **No look-ahead.** A feature used for a prediction at time t may only use
   data with a timestamp at or before t. Tests guard the boundary.
+- **Ownership.** Rows that belong to a person carry `user_id`, and every query
+  for one takes a viewer.
 - **UI primitives.** Add them with `pnpm dlx shadcn@latest add <name> -c apps/web`.
   Do not hand-edit `packages/ui/src/components`; extend in `src/kit` with `cva`.
 - **Accessibility.** Up and down are never colour alone: add a sign, an icon or

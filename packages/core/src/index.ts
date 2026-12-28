@@ -3,6 +3,22 @@
  *
  * Nothing in this package reads a clock, a random source, the network or the
  * DOM. Every function takes its inputs as arguments, so the same code runs in
- * the browser worker, on the server and in a backtest and gives the same answer.
+ * the browser worker, on the server, in the bot and in a backtest and gives the
+ * same answer.
+ *
+ * The shared vocabulary is exported here. Implementations are imported by path,
+ * for example `@ktrader/core/pricing/fair-value`.
  */
+export * from "./units"
+export * from "./market"
+export * from "./flow"
+export * from "./score"
+export * from "./rule"
+export * from "./orders"
+export * from "./engine"
+export * from "./backtest"
+export * from "./journal"
+export * from "./news"
+export * from "./stream"
+export * from "./bot"
 export { normCdf, normInv, normPdf, normSf } from "./math/normal"
