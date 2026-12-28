@@ -1,0 +1,62 @@
+# The ktrader recorder as a systemd service.
+#
+# Put this file in /etc/systemd/system/, the settings in
+# /etc/ktrader/recorder.env (owned by root, mode 600), and run:
+#
+#   systemctl daemon-reload
+#   systemctl enable --now ktrader-recorder
+#
+# apps/recorder/README.md has every setting and the steps in full.
+
+[Unit]
+Description=ktrader recorder: order books, trades, the official index and exchange prices
+Documentation=file:///opt/ktrader/apps/recorder/README.md
+After=network-online.target
+Wants=network-online.target
+# Keep trying for as long as it takes. A recorder that gives up records nothing.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=ktrader
+Group=ktrader
+WorkingDirectory=/opt/ktrader/apps/recorder
+# The key and the settings. Nothing secret is written in this unit.
+EnvironmentFile=/etc/ktrader/recorder.env
+Environment=NODE_ENV=production
+Environment=RECORDER_DATA_DIR=/var/lib/ktrader-recorder
+ExecStart=/usr/bin/node --import tsx src/main.ts
+
+# Start again after any end that systemd did not ask for, except wrong settings
+# (exit code 78): those need a person, not another try.
+Restart=always
+RestartSec=5
+RestartPreventExitStatus=78
+
+# SIGTERM ends it cleanly: a last line in every file, everything on disk, the lock given back.
+KillSignal=SIGTERM
+TimeoutStopSec=60
+
+# Makes /var/lib/ktrader-recorder and gives it to the user above.
+StateDirectory=ktrader-recorder
+StateDirectoryMode=0700
+
+# It needs the network and its own folders, and nothing else.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+# Add the folder of each copy that is a mounted disk, such as /mnt/recordings.
+ReadWritePaths=/var/lib/ktrader-recorder
+# Memory stays flat at well under this. More means something is wrong: start again.
+MemoryMax=768M
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

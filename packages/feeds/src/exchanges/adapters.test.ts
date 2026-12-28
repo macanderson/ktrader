@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
-import { bitstamp } from "./bitstamp"
-import { kraken } from "./kraken"
+import { bitstamp, bitstampSpot } from "./bitstamp"
+import { kraken, krakenSpot } from "./kraken"
 
 // Made-up prices in the exact shape each exchange sends.
 const krakenTicker = (over: object = {}) => ({
@@ -164,5 +164,51 @@ describe("bitstamp", () => {
     expect(say("bts:request_reconnect")).toMatchObject({ kind: "restart" })
     expect(say("bts:error")).toMatchObject({ kind: "restart" })
     expect(say("bts:subscription_succeeded")).toBeNull()
+  })
+})
+
+describe("the other coins", () => {
+  it("asks Kraken for the pair it was made for and reads it the same way", () => {
+    const ether = krakenSpot("ETH/USD")
+    expect(ether.subscribe.map((s) => JSON.parse(s) as unknown)).toEqual([
+      {
+        method: "subscribe",
+        params: {
+          channel: "ticker",
+          symbol: ["ETH/USD"],
+          event_trigger: "bbo",
+        },
+      },
+    ])
+    expect(
+      ether.read(krakenTicker({ symbol: "ETH/USD", bid: 3000.1, ask: 3000.2 }))
+    ).toMatchObject({ kind: "book", bid: 3000.1, ask: 3000.2 })
+    expect(ether).toMatchObject({ id: "kraken", url: kraken.url })
+  })
+
+  it("asks Bitstamp for the pair it was made for and reads it the same way", () => {
+    const solana = bitstampSpot("solusd")
+    expect(solana.subscribe.map((s) => JSON.parse(s) as unknown)).toEqual([
+      { event: "bts:subscribe", data: { channel: "order_book_solusd" } },
+      { event: "bts:subscribe", data: { channel: "live_trades_solusd" } },
+    ])
+    expect(
+      solana.read({
+        event: "data",
+        channel: "order_book_solusd",
+        data: {
+          microtimestamp: "1799159400123456",
+          bids: [["150.10", "5"]],
+          asks: [["150.20", "5"]],
+        },
+      })
+    ).toEqual({
+      kind: "book",
+      ts: 1799159400123,
+      bid: 150.1,
+      ask: 150.2,
+      last: null,
+    })
+    expect(solana).toMatchObject({ id: "bitstamp", url: bitstamp.url })
   })
 })
