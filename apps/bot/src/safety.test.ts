@@ -236,9 +236,10 @@ describe("the history", () => {
     const first = before.state?.run?.id
     const markets = [market(), market({ ticker: "TEST-2" })] as const
     desk.list(...markets)
-    desk.quote("TEST-2", 48, 50)
     await desk.arm(TAKE)
-    await desk.run(8_000)
+    await desk.run(6_000)
+    desk.quote("TEST-2", 48, 50)
+    await desk.run(4_000)
     const second = before.state?.run?.id
     expect(second).not.toBe(first)
     expect(before.state?.account.positions["TEST-2"]?.qty).toBe(CONTRACT)
@@ -331,9 +332,10 @@ describe("the history", () => {
     const losing = trader.state?.run?.id ?? ""
 
     desk.list(second)
-    desk.quote("TEST-2", 48, 50)
     await desk.arm(TAKE)
-    await desk.run(8_000)
+    await desk.run(6_000)
+    desk.quote("TEST-2", 48, 50)
+    await desk.run(4_000)
     desk.list({ ...second, status: "determined", result: "yes" })
     await desk.run(4_000)
     const winning = trader.state?.run?.id ?? ""
