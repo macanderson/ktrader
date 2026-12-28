@@ -29,8 +29,6 @@ ALTER TABLE "ktrader"."bot_orders" VALIDATE CONSTRAINT "bot_orders_price";
 --> statement-breakpoint
 ALTER TABLE "ktrader"."bot_orders" VALIDATE CONSTRAINT "bot_orders_avg_price";
 --> statement-breakpoint
-ALTER TABLE "ktrader"."bot_orders" VALIDATE CONSTRAINT "bot_orders_qty";
---> statement-breakpoint
 ALTER TABLE "ktrader"."bot_orders" VALIDATE CONSTRAINT "bot_orders_filled_qty";
 --> statement-breakpoint
 ALTER TABLE "ktrader"."bot_runs" VALIDATE CONSTRAINT "bot_runs_mode";

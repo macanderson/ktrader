@@ -464,7 +464,7 @@ export const botOrders = ktrader.table(
     }),
     isPrice("bot_orders_price", t.price),
     isPrice("bot_orders_avg_price", t.avgPrice),
-    notNegative("bot_orders_qty", t.qty),
+    // Which also keeps `qty` from being negative.
     check(
       "bot_orders_filled_qty",
       sql`${t.filledQty} >= 0 and ${t.filledQty} <= ${t.qty}`

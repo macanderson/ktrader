@@ -1,5 +1,5 @@
 /** What 0001 and 0002 do to a database that is in use, and what it refuses from then on. */
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { deploy } from "../scripts/migrate"
 import { appliedMigrations, ensureSchema, sqlState } from "./client"
@@ -164,7 +164,6 @@ const REFUSED: Record<string, [table: Table, change: Row]> = {
   bot_orders_status: ["bot_orders", { status: "''" }],
   bot_orders_price: ["bot_orders", { price: "10001" }],
   bot_orders_avg_price: ["bot_orders", { avg_price: "-0.5" }],
-  bot_orders_qty: ["bot_orders", { qty: "-1", filled_qty: "-1" }],
   bot_orders_filled_qty: ["bot_orders", { filled_qty: "301" }],
   bot_fills_book: ["bot_fills", { book: "'no'" }],
   bot_fills_price: ["bot_fills", { price: "-1" }],
@@ -196,10 +195,14 @@ const REFUSED: Record<string, [table: Table, change: Row]> = {
 }
 
 let test: TestDatabase
-beforeEach(async () => {
+beforeAll(async () => {
   test = await openTestDatabase()
 })
-afterEach(() => test.close())
+afterAll(() => test.close())
+// Opening another one would take much longer.
+beforeEach(() =>
+  test.postgres.exec("drop schema if exists ktrader, drizzle cascade")
+)
 
 const put = (table: Table, change: Row = {}) => {
   const row: Row = { ...ROWS[table], ...change }

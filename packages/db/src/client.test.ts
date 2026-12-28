@@ -8,6 +8,7 @@ import {
   afterAll,
   afterEach,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   it,
@@ -58,11 +59,19 @@ describe("migrations", () => {
 })
 
 let test: TestDatabase
+/** Starts every test without tables. */
+let own: TestDatabase
 beforeAll(async () => {
   test = await openTestDatabase()
   await Promise.all([ensureSchema(test.db), ensureSchema(test.db)])
 })
-afterAll(() => test.close())
+beforeAll(async () => {
+  own = await openTestDatabase()
+})
+afterAll(() => Promise.all([test.close(), own.close()]))
+beforeEach(() =>
+  own.postgres.exec("drop schema if exists ktrader, drizzle cascade")
+)
 
 describe("onPool", () => {
   it("uses a connection again, unless a transaction failed on it", async () => {
@@ -136,42 +145,32 @@ describe("ensureSchema", () => {
   })
 
   it("keeps the migrations that worked when a later one fails", async () => {
-    const own = await openTestDatabase()
-    try {
-      const good = later("good", 1, "create table ktrader.good (id int)")
-      const bad = later("bad", 2, "alter table ktrader.nothing add x int")
-      await expect(
-        ensureSchema(own.db, [...MIGRATIONS, good, bad])
-      ).rejects.toThrow("ktrader.nothing")
-      await checkSchema(own.db, [...MIGRATIONS, good])
-      await expect(
-        checkSchema(own.db, [...MIGRATIONS, good, bad])
-      ).rejects.toThrow("migration bad")
-    } finally {
-      await own.close()
-    }
+    const good = later("good", 1, "create table ktrader.good (id int)")
+    const bad = later("bad", 2, "alter table ktrader.nothing add x int")
+    await expect(
+      ensureSchema(own.db, [...MIGRATIONS, good, bad])
+    ).rejects.toThrow("ktrader.nothing")
+    await checkSchema(own.db, [...MIGRATIONS, good])
+    await expect(
+      checkSchema(own.db, [...MIGRATIONS, good, bad])
+    ).rejects.toThrow("migration bad")
   })
 
   it("names an older migration that arrives after a newer one, and does not apply it", async () => {
-    const own = await openTestDatabase()
-    try {
-      const older = later("older", 1, "create table ktrader.older (id int)")
-      const newer = later("newer", 2, "create table ktrader.newer (id int)")
-      await ensureSchema(own.db, [...MIGRATIONS, newer])
-      for (const all of [
-        [...MIGRATIONS, older, newer],
-        [...MIGRATIONS, newer, older],
-        [...MIGRATIONS, older],
-      ])
-        for (const work of [ensureSchema, checkSchema])
-          await expect(work(own.db, all)).rejects.toThrow("Migration older")
-      const { rows } = await own.postgres.query(
-        "select to_regclass('ktrader.older') as older"
-      )
-      expect(rows).toEqual([{ older: null }])
-    } finally {
-      await own.close()
-    }
+    const older = later("older", 1, "create table ktrader.older (id int)")
+    const newer = later("newer", 2, "create table ktrader.newer (id int)")
+    await ensureSchema(own.db, [...MIGRATIONS, newer])
+    for (const all of [
+      [...MIGRATIONS, older, newer],
+      [...MIGRATIONS, newer, older],
+      [...MIGRATIONS, older],
+    ])
+      for (const work of [ensureSchema, checkSchema])
+        await expect(work(own.db, all)).rejects.toThrow("Migration older")
+    const { rows } = await own.postgres.query(
+      "select to_regclass('ktrader.older') as older"
+    )
+    expect(rows).toEqual([{ older: null }])
   })
 
   it("starts the key of every personal table with its owner", async () => {
@@ -289,26 +288,16 @@ describe("pendingMigrations", () => {
 
 describe("checkSchema", () => {
   it("refuses an empty database and leaves it empty", async () => {
-    const own = await openTestDatabase()
-    try {
-      await expect(checkSchema(own.db)).rejects.toThrow("0000_init")
-      const { rows } = await own.postgres.query(
-        "select nspname from pg_namespace where nspname in ('ktrader', 'drizzle')"
-      )
-      expect(rows).toEqual([])
-    } finally {
-      await own.close()
-    }
+    await expect(checkSchema(own.db)).rejects.toThrow("0000_init")
+    const { rows } = await own.postgres.query(
+      "select nspname from pg_namespace where nspname in ('ktrader', 'drizzle')"
+    )
+    expect(rows).toEqual([])
   })
 
   it("lets the app run before the migrations that can wait", async () => {
-    const own = await openTestDatabase()
-    try {
-      await ensureSchema(own.db, MIGRATIONS.slice(0, 1))
-      await checkSchema(own.db, MIGRATIONS.slice(0, 3))
-    } finally {
-      await own.close()
-    }
+    await ensureSchema(own.db, MIGRATIONS.slice(0, 1))
+    await checkSchema(own.db, MIGRATIONS.slice(0, 3))
   })
 })
 

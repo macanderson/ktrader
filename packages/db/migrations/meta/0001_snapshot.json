@@ -487,10 +487,6 @@
           "name": "bot_orders_avg_price",
           "value": "\"ktrader\".\"bot_orders\".\"avg_price\" between 0 and 10000"
         },
-        "bot_orders_qty": {
-          "name": "bot_orders_qty",
-          "value": "\"ktrader\".\"bot_orders\".\"qty\" >= 0"
-        },
         "bot_orders_filled_qty": {
           "name": "bot_orders_filled_qty",
           "value": "\"ktrader\".\"bot_orders\".\"filled_qty\" >= 0 and \"ktrader\".\"bot_orders\".\"filled_qty\" <= \"ktrader\".\"bot_orders\".\"qty\""

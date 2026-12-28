@@ -39,8 +39,6 @@ ALTER TABLE "ktrader"."bot_orders" ADD CONSTRAINT "bot_orders_price" CHECK ("ktr
 --> statement-breakpoint
 ALTER TABLE "ktrader"."bot_orders" ADD CONSTRAINT "bot_orders_avg_price" CHECK ("ktrader"."bot_orders"."avg_price" between 0 and 10000) NOT VALID;
 --> statement-breakpoint
-ALTER TABLE "ktrader"."bot_orders" ADD CONSTRAINT "bot_orders_qty" CHECK ("ktrader"."bot_orders"."qty" >= 0) NOT VALID;
---> statement-breakpoint
 ALTER TABLE "ktrader"."bot_orders" ADD CONSTRAINT "bot_orders_filled_qty" CHECK ("ktrader"."bot_orders"."filled_qty" >= 0 and "ktrader"."bot_orders"."filled_qty" <= "ktrader"."bot_orders"."qty") NOT VALID;
 --> statement-breakpoint
 ALTER TABLE "ktrader"."bot_runs" ADD CONSTRAINT "bot_runs_mode" CHECK ("ktrader"."bot_runs"."mode" in ('paper', 'demo', 'live')) NOT VALID;
