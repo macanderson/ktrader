@@ -119,8 +119,8 @@ describe("CallCard", () => {
       "Kalshi price 55¢",
       "+6.3¢",
       "Likely finish up 63% likely",
-      "Buy up at 58¢ or less",
-      "Sell up at 65¢ or more",
+      "Buy YES at 58¢ or less",
+      "Sell YES at 65¢ or more",
       "Contracts 160",
       "Costs $88.00 + fee",
       "Expected +$10.03",
@@ -200,8 +200,8 @@ describe("CallCard", () => {
         "Kalshi price 47¢",
         "+1.2¢",
         "Likely finish down 70% likely",
-        "Buy down at 67¢ or less",
-        "Sell down at 72¢ or more",
+        "Buy NO at 67¢ or less",
+        "Sell NO at 72¢ or more",
         "The call is wait.",
       ])
         expect(text).toContain(part)
@@ -225,12 +225,12 @@ describe("CallCard", () => {
     it("tells to hold when no price beats the result, and shows no price it cannot rely on", () => {
       const held = { ...down, sellFrom: null }
       expect(words(card(waiting, { plan: held }))).toContain(
-        "Sell down at Hold to the result"
+        "Sell NO at Hold to the result"
       )
       const none = { ...held, buyUpTo: null }
       const text = words(card(waiting, { plan: none }))
-      expect(text).toContain("Buy down at – not available")
-      expect(text).toContain("Sell down at – not available")
+      expect(text).toContain("Buy NO at – not available")
+      expect(text).toContain("Sell NO at – not available")
     })
   })
 
@@ -463,10 +463,10 @@ describe("PickTable", () => {
     expect(words(table([row(likelyNo, buy)]))).toContain("Buy YES 27¢")
   })
 
-  it("speaks of up and down for a 15-minute contract", () => {
+  it("says up for a 15-minute contract, and which side to buy on Kalshi", () => {
     const text = words(table([row(planUp, undefined, { kind: "updown" })]))
     expect(text).toContain("UP 63%")
-    expect(text).toContain("up 58¢ 65¢")
+    expect(text).toContain("YES 58¢ 65¢")
   })
 
   it("marks prices that rest on odds without results behind them", () => {

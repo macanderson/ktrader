@@ -13,7 +13,7 @@ import {
   callWord,
   contractName,
   levelName,
-  sideName,
+  sideWord,
 } from "@ktrader/ui/lib/words"
 
 /** The columns that a phone does without. */
@@ -69,7 +69,7 @@ export function PickTable({
         <table className="w-full border-separate border-spacing-0 figure text-ui">
           <caption className="sr-only">{caption}</caption>
           <thead className="font-sans text-muted-foreground">
-            <tr className="[&>th]:border-b [&>th]:border-border-strong [&>th]:pb-2 [&>th]:pl-2.5 [&>th]:text-right [&>th]:eyebrow [&>th]:whitespace-nowrap">
+            <tr className="[&>th]:border-b [&>th]:border-border-strong [&>th]:pb-2 [&>th]:pl-1.5 [&>th]:text-right [&>th]:eyebrow [&>th]:whitespace-nowrap @min-[26rem]/picks:[&>th]:pl-2.5">
               <th scope="col" className="pl-0! text-left!">
                 {kind === "above"
                   ? "Above"
@@ -137,12 +137,16 @@ function Pick({
   return (
     <tr
       className={cn(
-        "group/pick h-9 hover:bg-muted/60 pointer-coarse:h-11 [&>*]:border-b [&>td]:pl-2.5 [&>td]:text-right [&>td]:whitespace-nowrap",
+        "group/pick h-9 hover:bg-muted/60 pointer-coarse:h-11 [&>*]:border-b [&>td]:pl-1.5 [&>td]:text-right [&>td]:whitespace-nowrap @min-[26rem]/picks:[&>td]:pl-2.5",
         settled && "text-muted-foreground",
         here && "bg-muted"
       )}
     >
-      <th scope="row" className="text-left font-medium whitespace-nowrap">
+      {/* On a phone a long name takes two lines, so that both prices stay in sight. */}
+      <th
+        scope="row"
+        className="text-left font-medium @min-[26rem]/picks:whitespace-nowrap"
+      >
         <a
           href={href}
           target="_blank"
@@ -185,7 +189,7 @@ function Pick({
           ) : (
             <>
               {call !== null && "Buy "}
-              {sideName(kind, plan.side)} {cents(plan.buyUpTo)}
+              {sideWord(plan.side)} {cents(plan.buyUpTo)}
               {!plan.proven && "*"}
             </>
           )}

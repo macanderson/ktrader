@@ -6,7 +6,7 @@ import {
 import type { MarketKind, Plan, Side } from "@ktrader/ui/lib/contract"
 import { cents, odds } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
-import { sideName } from "@ktrader/ui/lib/words"
+import { sideName, sideWord } from "@ktrader/ui/lib/words"
 
 const directionOfSide = (side: Side): Direction =>
   side === "yes" ? "up" : "down"
@@ -37,7 +37,8 @@ export function PlanStrip({
   plan: Plan | null
   className?: string
 }) {
-  const side = plan && sideName(kind, plan.side)
+  // As on the buttons, which open the same side on Kalshi.
+  const side = plan && sideWord(plan.side)
   return (
     <div className={cn("rounded-xl border bg-card px-4 py-3.5", className)}>
       <dl className="grid grid-cols-[auto_auto_auto] justify-between gap-x-3">
@@ -47,7 +48,7 @@ export function PlanStrip({
             plan && (
               <span
                 className={cn(
-                  "inline-flex items-center gap-1.5 capitalize",
+                  "flex items-center gap-1.5 capitalize",
                   DIRECTION_TEXT[directionOfSide(plan.finish)]
                 )}
               >
