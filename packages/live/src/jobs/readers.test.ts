@@ -413,7 +413,8 @@ describe("the readers, after the jobs have run", () => {
     }
     expect(fresh.datasets).toEqual({
       "btc-15m": Date.UTC(2026, 11, 6),
-      "btc-hourly": Date.UTC(2026, 11, 17),
+      // Not held back: up to the last full day.
+      "btc-hourly": Date.UTC(2026, 11, 28),
     })
     expect(fresh.archive).toEqual({})
 
