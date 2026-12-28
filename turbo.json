@@ -7,6 +7,7 @@
     "DATABASE_URL",
     "BLOB_*",
     "CRON_SECRET",
+    "OWNER_ACCESS_KEY",
     "BOT_*",
     "E2E_*",
     "RECORDER_*",
