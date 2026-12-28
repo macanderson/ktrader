@@ -288,6 +288,7 @@ describe("findsOn", () => {
     book: null,
     flow: null,
     flowFrom: null,
+    flowState: "unknown",
   }
   const hour: HourView = {
     eventTicker: "KXBTCD-26DEC2813",
