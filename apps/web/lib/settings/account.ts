@@ -122,8 +122,9 @@ export function createAccountSettings({
   function setUnsaved(keys: Iterable<SettingKey>): void {
     unsavedHere = [...new Set(keys)]
     try {
-      if (place !== null) storage?.setItem(place, JSON.stringify(unsavedHere))
-      isKept = true
+      isKept = settings.mayKeep()
+      if (isKept && place !== null)
+        storage?.setItem(place, JSON.stringify(unsavedHere))
     } catch {
       // Full or blocked. It is still sent for as long as the page is open.
       isKept = false

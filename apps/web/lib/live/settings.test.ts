@@ -73,7 +73,7 @@ describe("readSettings", () => {
 describe("createSettingsStore", () => {
   it("saves a change, tells everyone, and finds it the next time", () => {
     const { storage } = browser()
-    const store = createSettingsStore(storage, null, "owner")
+    const store = createSettingsStore(storage, null, () => "owner")
     expect(store.get()).toEqual(DEFAULT_SETTINGS)
     let told = 0
     const leave = store.subscribe(() => told++)
@@ -83,7 +83,7 @@ describe("createSettingsStore", () => {
     leave()
     store.change({ bankroll: 5_000_000 })
     expect(told).toBe(1)
-    expect(createSettingsStore(storage, null, "owner").get()).toEqual({
+    expect(createSettingsStore(storage, null, () => "owner").get()).toEqual({
       ...DEFAULT_SETTINGS,
       sound: true,
       bankroll: 5_000_000,
@@ -92,7 +92,7 @@ describe("createSettingsStore", () => {
 
   it("follows changes made in another tab", () => {
     const { storage, tabs, otherTab } = browser(JSON.stringify(chosen))
-    const store = createSettingsStore(storage, tabs, "owner")
+    const store = createSettingsStore(storage, tabs, () => "owner")
     let told = 0
     store.subscribe(() => told++)
     otherTab(OWNERS, JSON.stringify({ ...chosen, sound: false }))
@@ -116,7 +116,7 @@ describe("createSettingsStore", () => {
       removeItem: refuse,
     }
     for (const storage of [null, blocked]) {
-      const store = createSettingsStore(storage, null, "owner")
+      const store = createSettingsStore(storage, null, () => "owner")
       store.change({ risk: "careful" })
       expect(store.get()).toEqual({ ...DEFAULT_SETTINGS, risk: "careful" })
     }
@@ -124,10 +124,25 @@ describe("createSettingsStore", () => {
 
   it("keeps nothing while nobody is signed in", () => {
     const { kept, storage } = browser()
-    const store = createSettingsStore(storage, null, null)
+    const store = createSettingsStore(storage, null, () => null)
     store.change({ risk: "careful" })
     expect(store.get().risk).toBe("careful")
     expect(store.account).toBeNull()
     expect([...kept]).toEqual([])
+  })
+
+  it("keeps nothing more in an old tab once they have signed out", () => {
+    const { kept, storage } = browser()
+    let here: string | null = "owner"
+    const store = createSettingsStore(storage, null, () => here)
+    store.change({ risk: "careful" })
+    expect([...kept.keys()]).toEqual([OWNERS])
+    for (const next of [null, "somebody-else"]) {
+      here = next
+      kept.clear()
+      store.change({ sound: true })
+      expect(store.get().sound).toBe(true)
+      expect([...kept]).toEqual([])
+    }
   })
 })

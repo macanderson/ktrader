@@ -26,6 +26,11 @@ export function readSettings(saved: string | null): Settings {
 export interface SettingsStore {
   /** Whose settings these are. Null while nobody is signed in. */
   readonly account: string | null
+  /**
+   * Whether this browser may still keep something for that account. Not once
+   * they have signed out, or somebody else has signed in, in another tab.
+   */
+  mayKeep(): boolean
   /** The same object until something changes. */
   get(): Settings
   change(part: Partial<Settings>): void
@@ -38,9 +43,12 @@ export function createSettingsStore(
   storage: SettingsStorage | null,
   /** Where the browser announces changes made in other tabs. */
   tabs: Pick<Window, "addEventListener"> | null = null,
-  /** Whose settings. Without one the choices last until the page is closed. */
-  account: string | null = accountHere()
+  /** Who is signed in at this moment. With nobody the choices last until the page is closed. */
+  whoIsHere: () => string | null = accountHere
 ): SettingsStore {
+  /** Whom this page was served for. It stays theirs until it is loaded again. */
+  const account = whoIsHere()
+  const mayKeep = () => account !== null && whoIsHere() === account
   const listeners = new Set<() => void>()
   const place = account === null ? null : settingsKey(account)
   try {
@@ -70,11 +78,13 @@ export function createSettingsStore(
 
   return {
     account,
+    mayKeep,
     get: () => current,
     change(part) {
       const next = { ...current, ...part }
       try {
-        if (place !== null) storage?.setItem(place, JSON.stringify(next))
+        if (place !== null && mayKeep())
+          storage?.setItem(place, JSON.stringify(next))
       } catch {
         // Full or blocked. The choice still counts until the page is closed.
       }

@@ -17,6 +17,7 @@ function start({
   practice = false,
   who = "owner",
   session = who,
+  here = () => who,
 }: {
   kept?: Map<string, string>
   account?: Partial<Settings>
@@ -25,6 +26,8 @@ function start({
   who?: string
   /** Whose session its requests carry. */
   session?: string
+  /** Who is signed in when the browser is asked. */
+  here?: () => string
 } = {}) {
   const storage = fakeStorage(kept)
   const world = {
@@ -61,7 +64,7 @@ function start({
       })
     )
   }
-  const settings = createSettingsStore(storage, null, who)
+  const settings = createSettingsStore(storage, null, here)
   const synced = createAccountSettings({
     settings,
     storage,
@@ -305,7 +308,7 @@ describe("without an account to save to", () => {
     }
     const sent: string[] = []
     const synced = createAccountSettings({
-      settings: createSettingsStore(storage, null, "owner"),
+      settings: createSettingsStore(storage, null, () => "owner"),
       storage,
       send: (_input, init) => {
         sent.push(init?.method ?? "GET")
@@ -403,6 +406,18 @@ describe("two people in one browser", () => {
     await settle()
     expect(world.asked).toEqual(["GET", "GET"])
     expect(world.held).toEqual({ bankroll: 5_000 * DOLLAR })
+  })
+
+  it("keeps nothing for the first from a tab that is still open", async () => {
+    const kept = new Map<string, string>()
+    let here = A
+    const first = start({ kept, who: A, here: () => here })
+    here = B
+    start({ kept, who: B })
+    first.world.answer = offline
+    first.synced.change({ bankroll: 50_000 * DOLLAR })
+    await settle()
+    expect([...kept.keys()].filter((key) => key.includes(A))).toEqual([])
   })
 
   it("names its account with every change, so that the server can refuse it", async () => {
