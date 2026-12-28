@@ -1,5 +1,6 @@
 /** What a playbook starts with, and which rules it can take. */
 import type { MarketBars } from "../backtest"
+import type { MarketKind } from "../market"
 import type { PlaybookRule } from "../playbook"
 import type { Rule } from "../rule"
 import { PRESETS } from "../rules/presets"
@@ -19,36 +20,42 @@ export const PLAYBOOK_SETTINGS: PlaybookSettings = {
   trust: 0.95,
 }
 
-const BARS = 15
-/** What is known about a finished window: one price a minute, no order sizes, and our own odds as they were then. */
-const EXAMPLE: MarketBars = {
+/** What is known about a finished market: one price a minute, no order sizes, and our own odds as they were then. */
+const example = (kind: MarketKind, minutes: number): MarketBars => ({
   ticker: "",
-  kind: "updown",
+  kind,
   openTs: 0,
-  closeTs: BARS * 60_000,
+  closeTs: minutes * 60_000,
   floorStrike: 1,
   capStrike: null,
   result: "yes",
   stepMs: 60_000,
-  bid: new Uint16Array(BARS),
-  ask: new Uint16Array(BARS),
-  low: new Uint16Array(BARS),
-  high: new Uint16Array(BARS),
-  odds: new Uint16Array(BARS).fill(1),
-  bigNet: new Float32Array(BARS),
-  index: new Float64Array(BARS),
+  bid: new Uint16Array(minutes),
+  ask: new Uint16Array(minutes),
+  low: new Uint16Array(minutes),
+  high: new Uint16Array(minutes),
+  odds: new Uint16Array(minutes).fill(1),
+  bigNet: new Float32Array(minutes),
+  index: new Float64Array(minutes).fill(1),
   history: new Float64Array(1),
   expectedMove: 0,
   lastWindowSd: 0,
-}
+})
+const EXAMPLES = [example("updown", 15), example("above", 60)]
 
-/** Why the playbook cannot judge a rule, in words for its owner. Null when it can. */
+/** Why no playbook can judge a rule, in words for its owner. Null when one can. */
 export const playbookProblem = (rule: Rule): string | null =>
-  rule.market === "updown"
-    ? backtestProblem(rule, [EXAMPLE])
-    : "The playbook works with the 15-minute windows only."
+  rule.market === "range"
+    ? "The playbooks work with the 15-minute windows and the hourly price levels only."
+    : backtestProblem(rule, EXAMPLES)
 
-/** The ready-made rules it can judge. */
-export const PLAYBOOK_RULES: readonly PlaybookRule[] = PRESETS.filter(
-  ({ rule }) => playbookProblem(rule) === null
-).map(({ id, name, rule }) => ({ id, name, rule }))
+const rulesFor = (kind: MarketKind): readonly PlaybookRule[] =>
+  PRESETS.filter(
+    ({ rule }) => rule.market === kind && playbookProblem(rule) === null
+  ).map(({ id, name, rule }) => ({ id, name, rule }))
+
+/** The ready-made rules for the 15-minute windows that a playbook can judge. */
+export const PLAYBOOK_RULES = rulesFor("updown")
+
+/** The same for the hourly price levels. */
+export const HOURLY_PLAYBOOK_RULES = rulesFor("above")

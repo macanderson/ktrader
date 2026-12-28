@@ -46,7 +46,7 @@ import {
   sumTiers,
 } from "@ktrader/db"
 
-import { PAST_SERIES } from "../bars"
+import { openBefore, PAST_SERIES, STEPS } from "../bars"
 import type { PastSeries } from "../bars"
 import { choiceFor, readPlaybook } from "../playbook"
 import type { Pick as PlaybookPick, Playbook } from "../playbook"
@@ -412,10 +412,6 @@ export async function loadWeights(
   })
 }
 
-/** The series whose windows the playbook's rules are followed on. */
-const PLAYBOOK_SERIES = "KXBTC15M"
-const WINDOW = 15 * MINUTE
-
 /** A rule and the part of its full size it may trade. Nobody when the rule is null. */
 export interface Duty {
   ruleId: string | null
@@ -460,20 +456,21 @@ export async function loadPlaybook(
 ): Promise<PlaybookReading | null> {
   const state = await readPlaybook(store, viewer, playbook)
   if (!state) return null
-  const openTs = Math.floor(now / WINDOW) * WINDOW
+  const { series } = playbook
+  const openTs = Math.floor(now / STEPS[series]) * STEPS[series]
   const at = (move: number | null): Choice | null =>
     choiceFor(state, playbook, openTs, move)
   const [calm, wild, usual] = [at(0), at(Infinity), at(null)]
   const duty = calm && wild ? { calm: dutyOf(calm), wild: dutyOf(wild) } : null
   // The record counts a sealed window as soon as it goes past the seal.
-  const isSealed = state.through > sealedFrom(PLAYBOOK_SERIES, now)
+  const isSealed = state.through > sealedFrom(series, now)
   return {
     through: state.through,
     openTs,
     duty,
     since:
       duty && duty.calm.ruleId === duty.wild.ruleId
-        ? sinceWhen(state.picks, duty.calm.ruleId, openTs)
+        ? sinceWhen(series, state.picks, duty.calm.ruleId, openTs)
         : null,
     choice: isSealed ? null : usual,
     held: isSealed ? heldBack(now) : null,
@@ -487,21 +484,23 @@ const dutyOf = ({ ruleId, share }: Choice): Duty => ({ ruleId, share })
  * last window whose result is in: one or two before the open one.
  */
 function sinceWhen(
+  series: PastSeries,
   picks: readonly PlaybookPick[],
   ruleId: string | null,
   openTs: number
 ): number | null {
   const last = picks.at(-1)
   if (ruleId === null)
-    return last ? Math.min(last.openTs + WINDOW, openTs) : null
+    return last ? Math.min(last.openTs + STEPS[series], openTs) : null
   let since = openTs
+  const oldest = openBefore(series, openBefore(series, openTs))
   for (let i = picks.length - 1; i >= 0; i--) {
     const pick = picks[i]
     // A window in between that nobody was picked for ends the run.
     const isNext =
       i === picks.length - 1
-        ? pick !== undefined && pick.openTs >= openTs - 2 * WINDOW
-        : pick?.openTs === since - WINDOW
+        ? pick !== undefined && pick.openTs >= oldest
+        : pick?.openTs === openBefore(series, since)
     if (!pick || !isNext || pick.ruleId !== ruleId) break
     since = pick.openTs
   }

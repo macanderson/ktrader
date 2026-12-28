@@ -13,6 +13,7 @@ import {
 import { sampleSources } from "../../../e2e/journal-lab-samples"
 import type { Sources } from "../../journal/sources"
 import type { PlaybookAnswer } from "./playbook"
+import { GET as getHourly } from "./hourly/route"
 import { readPlaybookAnswer } from "./playbook"
 import { GET } from "./route"
 
@@ -72,6 +73,20 @@ describe("GET /api/playbook", () => {
       // The record is kept by person. Somebody else has none.
       getViewer.mockResolvedValue({ userId: "someone", role: "owner" })
       expect(await (await GET()).json()).toMatchObject({ state: "no_record" })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("answers for the hourly price levels from a record of their own", async () => {
+    getDocuments.mockReturnValue(opened.store)
+    vi.useFakeTimers({ now: OPENING + 7 * MINUTE, toFake: ["Date"] })
+    try {
+      expect(await (await GET()).json()).toMatchObject({ state: "ready" })
+      // The made-up records hold none for the hours.
+      expect(await (await getHourly()).json()).toMatchObject({
+        state: "no_record",
+      })
     } finally {
       vi.useRealTimers()
     }

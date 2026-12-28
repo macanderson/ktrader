@@ -29,6 +29,7 @@ import { POST as postCommand } from "./bot/commands/route"
 import { GET as getBotHistory } from "./bot/history/route"
 import { GET as getBot } from "./bot/route"
 import { GET as getKalshiCheck } from "./kalshi/check/route"
+import { GET as getHourlyPlaybook } from "./playbook/hourly/route"
 import { GET as getPlaybook } from "./playbook/route"
 import { GET as getHealth } from "./recorder/health/route"
 import { GET as getSession } from "./session/route"
@@ -125,6 +126,7 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
   ],
   ["GET /api/kalshi/check", () => getKalshiCheck()],
   ["GET /api/playbook", () => getPlaybook()],
+  ["GET /api/playbook/hourly", () => getHourlyPlaybook()],
   ["GET /api/recorder/health", () => getHealth()],
   ["GET /api/start", () => getStart()],
   ["GET /api/stream", () => getStream(get("/api/stream"))],

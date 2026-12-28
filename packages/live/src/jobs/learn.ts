@@ -1,6 +1,6 @@
 /**
  * Keeps what ktrader has learned up to date: how far to trust its own odds on
- * each series, and which rule the playbook would pick. Both read finished
+ * each series, and which rule each playbook would pick. Both read finished
  * markets from Kalshi, a day at a time at most, and save after every step.
  */
 import type { DocumentStore } from "@ktrader/db"
@@ -31,7 +31,7 @@ export interface LearnRequest {
   store: DocumentStore
   load: BarsLoader
   viewer: Viewer
-  playbook: Playbook
+  playbooks: readonly Playbook[]
   clock: Clock
   /** Stop reading from Kalshi at this moment. */
   until: number
@@ -56,7 +56,7 @@ export interface LearnReport {
 class Busy extends Error {}
 
 export async function learn(request: LearnRequest): Promise<LearnReport> {
-  const { store, viewer, playbook, clock, until } = request
+  const { store, viewer, playbooks, clock, until } = request
   if (store.kind === "memory")
     return { steps: 0, state: "no_file_storage", problem: null }
 
@@ -84,7 +84,10 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
     ...PAST_SERIES.map(
       (series) => () => advanceTrust(store, series, load, now(), signal)
     ),
-    () => advancePlaybook(store, viewer, playbook, load, now(), signal),
+    ...playbooks.map(
+      (playbook) => () =>
+        advancePlaybook(store, viewer, playbook, load, now(), signal)
+    ),
   ]
   const report: LearnReport = { steps: 0, state: "up_to_date", problem: null }
   try {

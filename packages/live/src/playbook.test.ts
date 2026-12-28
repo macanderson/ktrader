@@ -1,4 +1,4 @@
-import type { PlaybookRule, Rule } from "@ktrader/core"
+import type { MarketBars, PlaybookRule, Rule } from "@ktrader/core"
 import { learnFrom, trustOn } from "@ktrader/core/learning/trust"
 import { follow, newMemory } from "@ktrader/core/playbook/memory"
 import { replayPlaybook } from "@ktrader/core/playbook/replay"
@@ -11,6 +11,7 @@ import {
   advancePlaybook,
   choiceFor,
   type Playbook,
+  PLAYBOOKS,
   readPlaybook,
 } from "./playbook"
 import { fakePast, windowAt } from "./testing/fake-past"
@@ -54,6 +55,7 @@ const rules: PlaybookRule[] = [
   { id: "down", name: "Always down", rule: always("no") },
 ]
 const playbook: Playbook = {
+  series: "KXBTC15M",
   rules,
   settings: {
     start: [-150, 0],
@@ -272,5 +274,75 @@ describe("choiceFor", () => {
     // The result of the window before is never known in time.
     expect(at(CLOSE + WINDOW)?.ruleId).toBe("up")
     expect(at(CLOSE + 2 * WINDOW)).toBeNull()
+  })
+})
+
+describe("the hourly playbook", () => {
+  const HOUR = 60 * MINUTE
+  /** Two price levels that go together: both win or both lose. */
+  const levels = (closeTs: number): MarketBars[] =>
+    [50_000, 50_100].map((floorStrike) => {
+      const column = (value: number) => new Uint16Array(60).fill(value)
+      return {
+        ...windowAt(closeTs),
+        ticker: `ABOVE-${closeTs}-${floorStrike}`,
+        kind: "above",
+        openTs: closeTs - HOUR,
+        floorStrike,
+        bid: column(4_900),
+        ask: column(5_000),
+        low: column(0),
+        high: column(0),
+        odds: column(5_000),
+        bigNet: new Float32Array(60),
+        index: new Float64Array(60).fill(50_000),
+      }
+    })
+  const load: BarsLoader = ({ from, to }) => {
+    const bars: MarketBars[] = []
+    for (let closeTs = from; closeTs <= to; closeTs += HOUR)
+      bars.push(...levels(closeTs))
+    return Promise.resolve(bars)
+  }
+  const hourly: Playbook = {
+    ...playbook,
+    series: "KXBTCD",
+    rules: rules.map((one) => ({
+      ...one,
+      rule: { ...one.rule, market: "above" },
+    })),
+  }
+
+  it("counts an hour once, however many price levels it has, in a record of its own", async () => {
+    const store = memoryStore()
+    while (await advanceTrust(store, "KXBTCD", load, NOW));
+    while (await advancePlaybook(store, ME, hourly, load, NOW));
+    const state = await readPlaybook(store, ME, hourly)
+    expect(state?.through).toBe(CLOSE)
+    const waiting = state?.memory.news.filter(({ ruleId }) => ruleId === "up")
+    const learned = state?.memory.beliefs.get("up")?.results ?? 0
+    expect(learned + (waiting?.length ?? 0)).toBe(45 * 24)
+    // The 15-minute record is another document, and nobody touched it.
+    expect(await store.read("playbook/me.json")).toBeNull()
+    expect(await store.read("playbook/KXBTCD/me.json")).not.toBeNull()
+  })
+
+  it("picks for an hour until the one before the last is missing", async () => {
+    const store = memoryStore()
+    while (await advanceTrust(store, "KXBTCD", load, NOW));
+    while (await advancePlaybook(store, ME, hourly, load, NOW));
+    const state = await readPlaybook(store, ME, hourly)
+    if (!state) throw new Error("there is nothing to choose from")
+    const at = (openTs: number) => choiceFor(state, hourly, openTs, 0.002)
+    expect(at(CLOSE + HOUR)).not.toBeNull()
+    expect(at(CLOSE + 2 * HOUR)).toBeNull()
+  })
+
+  it("has rules for its own contracts only", () => {
+    for (const { series, rules: own } of Object.values(PLAYBOOKS)) {
+      expect(own.length).toBeGreaterThan(0)
+      for (const { rule } of own)
+        expect(rule.market).toBe(series === "KXBTCD" ? "above" : "updown")
+    }
   })
 })
