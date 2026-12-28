@@ -32,8 +32,9 @@ flowchart LR
 | `packages/live`   | The hub: one `LiveEvent` stream from Kalshi and the exchanges. Finished markets       | core, kalshi, feeds, db       |
 | `packages/db`     | Storage: Neon tables, the private Blob store, who is looking                          | core                          |
 | `packages/ui`     | Theme, shadcn/ui primitives, the ktrader component kit                                | core (types and formatting)   |
-| `apps/web`        | Pages, route handlers, the worker, scheduled jobs                                     | everything above              |
+| `apps/web`        | Pages, route handlers, the worker, scheduled jobs                                     | everything above, recorder    |
 | `apps/bot`        | The trading process                                                                   | core, kalshi, feeds, live, db |
+| `apps/recorder`   | Order books, trades and the index, written down as they happen                        | core, kalshi, feeds, live, db |
 
 `packages/kalshi`, `packages/live` and `packages/db` have server-only modules.
 `packages/kalshi` closes its own to a browser in `package.json`, where their entry under
@@ -360,7 +361,7 @@ types, the defaults, what is read from storage and what the server accepts.
 | `lib/settings/registry.ts`       | The list, and the `Settings` type worked out from it                          |
 | `lib/settings/fields.ts`         | The kinds of field and what each accepts: money, choice, switch, info, custom |
 | `lib/settings/values.ts`         | Defaults, and what is let in from storage or a request                        |
-| `lib/settings/access.ts`         | What somebody's plan includes. Server only                                    |
+| `lib/settings/access.ts`         | What somebody's plan includes. Asked on the server                            |
 | `lib/settings/account.ts`        | Keeps the browser and the account in step                                     |
 | `components/settings/fields.tsx` | One renderer for each kind of field                                           |
 | `app/api/settings/`              | Reads and saves what belongs to the account                                   |

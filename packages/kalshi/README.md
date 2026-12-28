@@ -6,13 +6,13 @@ Everything specific to Kalshi's API. There is no index file. Import each part by
 
 These need Node, and most of them hold the private key.
 
-| Part                    | What it does                                                   |
-| ----------------------- | -------------------------------------------------------------- |
-| `sign`, `check`         | Sign requests, and try out whether a key works                 |
-| `socket`, `connection`  | Live quotes, order books, trades and the official index        |
-| `gateway`               | Orders                                                         |
-| `testing/mock-exchange` | A stand-in for Kalshi on this computer, for tests              |
-| `testing/storm` | Runs the socket through made-up faults, for its test |
+| Part                    | What it does                                            |
+| ----------------------- | ------------------------------------------------------- |
+| `sign`, `check`         | Sign requests, and try out whether a key works          |
+| `socket`, `connection`  | Live quotes, order books, trades and the official index |
+| `gateway`               | Orders                                                  |
+| `testing/mock-exchange` | A stand-in for Kalshi on this computer, for tests       |
+| `testing/storm`         | Runs the socket through made-up faults, for its test    |
 
 `package.json` closes them to a browser: their entry under `exports` is `null` for the `browser` condition, so a bundle for
 the browser cannot resolve them. They do not import `server-only`, because the bot and the recorder load them outside
