@@ -164,8 +164,12 @@ to sign a data license. Opening this to other people needs consent from all thre
 | `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY`   | bot      | Practice trading on Kalshi's demo exchange         |
 | `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | bot      | Real orders. Never needed by the web app           |
 | `DATABASE_URL`                                        | web, bot | Permanent journal, saved rules, bot history        |
-| `BLOB_READ_WRITE_TOKEN`                               | web, bot | Learner state, backtest data, bot control          |
+| `BLOB_STORE_ID`                                       | web      | Learner state, backtest data, bot control          |
+| `BLOB_READ_WRITE_TOKEN`                               | bot      | The same store, from outside Vercel                |
 | `CRON_SECRET`                                         | web      | Scheduled jobs                                     |
 | `BOT_ALLOW_LIVE`, `BOT_MAX_*`                         | bot      | Real-money permission and hard ceilings            |
 
 Every one is optional. The page shows what is missing and what it would add.
+Vercel sets `DATABASE_URL` and `BLOB_STORE_ID` itself when a store is connected, and
+the Blob library then signs in with the deployment's own identity. The storage code
+must accept either Blob setting.
