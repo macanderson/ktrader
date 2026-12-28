@@ -1,0 +1,53 @@
+name: Infra
+
+# The AWS setup in infra/ is a project of its own, with its own lockfile.
+on:
+  push:
+    branches: [main]
+    paths: [infra/**, .github/workflows/infra.yml]
+  pull_request:
+    paths: [infra/**, .github/workflows/infra.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: infra-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: infra
+
+jobs:
+  check:
+    name: Lint, type-check, test, synth
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # No AWS account is involved. Nothing here may look for one either.
+      AWS_EC2_METADATA_DISABLED: "true"
+      AWS_CONFIG_FILE: /dev/null
+      AWS_SHARED_CREDENTIALS_FILE: /dev/null
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: infra/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: infra/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - name: Synth without AWS credentials
+        run: |
+          if env | grep -E '^AWS_(ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN|PROFILE)='; then exit 1; fi
+          pnpm synth
+          ls cdk.out/*.template.json
+      # Checks the templates against AWS's own description of every resource.
+      - run: pipx run cfn-lint==1.64.0 --regions us-east-2 --template "cdk.out/*.template.json"
