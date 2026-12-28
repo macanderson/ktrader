@@ -282,7 +282,9 @@ export function replayMarket(
     }
     if (run.position.qty !== 0) return
     const { trade } = run.state
-    finish(run.trade, ts, postOnly ? "target" : (trade?.leaving ?? "target"))
+    // A rule that buys in turns only gets flat by buying the other side.
+    const reason = rule.every === undefined ? "target" : "reversal"
+    finish(run.trade, ts, postOnly ? "target" : (trade?.leaving ?? reason))
   }
 
   function finish(trade: OpenTrade, exitTs: number, exit: ExitReason): void {

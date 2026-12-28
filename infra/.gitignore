@@ -1,0 +1,3 @@
+cdk.out/
+# Answers looked up in an account. This app looks nothing up, and the file would hold the account's number.
+cdk.context.json
