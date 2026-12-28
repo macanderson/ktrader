@@ -13,6 +13,7 @@ Read `docs/architecture.md` before changing how parts talk to each other.
 | ----------------- | ------------------------------------------------------------------------------------------------------- |
 | `apps/web`        | Next.js 16 App Router: UI, Route Handlers, scheduled jobs, the Web Worker that runs the engine          |
 | `apps/bot`        | The trading process. Paper by default                                                                   |
+| `apps/recorder`   | The recorder. Writes down order books, trades and the index as they happen. Only reads                  |
 | `packages/core`   | The engine. Pure and deterministic: odds, fees, signals, flow, learning, rules, simulator, limits       |
 | `packages/kalshi` | Kalshi wire types and parsers, tickers, deep links, signing, REST and socket clients, order gateway     |
 | `packages/feeds`  | Exchange adapters, the index estimate, news and calendar sources                                        |

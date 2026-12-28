@@ -78,7 +78,9 @@ posts a compact snapshot to the page. The page never computes a number.
 **The index.** These contracts settle on a 60-second average of the CF Benchmarks
 real-time index. If the key is entitled to it we use it (`official`). Otherwise we
 use the median of several exchanges (`estimate`), and the page says so. The
-official index is never stored or republished.
+official index is never republished or shown to anyone but the account holder. The web app does not store it. Only
+the recorder does, in the owner's private storage and for the owner's own research, because a rule that is tested on
+recorded order books needs the index of the same second.
 
 **Which exchanges.** Kraken and Bitstamp. Coinbase, Gemini, Crypto.com and Bullish
 are left out of the app and the research: their terms rule out using their prices

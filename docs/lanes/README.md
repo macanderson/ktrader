@@ -14,7 +14,7 @@ Strategy tests are not in this public repository. Their plans are in the private
 | C    | [Smaller live stream](c-stream.md)                           | 1     | Done, merged              |
 | D    | [Live data in the pages](d-live-pages.md)                    | 1     | Done, merged              |
 | E    | [Scheduled jobs](e-jobs.md)                                  | 1     | Done, merged              |
-| F    | [Recorder](f-recorder.md)                                    | 1     | In progress               |
+| F    | [Recorder](f-recorder.md)                                    | 1     | Done, merged              |
 | G    | [Paper bot](g-bot.md)                                        | 2     | Not started               |
 | H    | [Journal, Lab and the playbook card](h-journal-lab.md)       | 2     | In progress               |
 | I    | [News and Flow pages](i-news-flow.md)                        | 2     | In progress               |
