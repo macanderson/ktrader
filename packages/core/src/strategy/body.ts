@@ -12,7 +12,7 @@ import { roundBody } from "./canonical"
 /**
  * The shape in which bodies are written today. It goes up by one when a field is
  * renamed, removed, required or read in a new way, together with a step in
- * `upgrade.ts`, a rounding in `canonical.ts` and an example in `frozen.json`.
+ * `upgrade.ts`, a rounding in `canonical.ts` and an example in `frozen.ts`.
  */
 export const SCHEMA_VERSION = 1
 
@@ -26,11 +26,12 @@ export type StrategyBody = Omit<Rule, "size"> & {
 /** The body of a rule. Its size is left out: it can be kept as a suggestion. */
 export function toBody(rule: Rule, contractTypeId: string): StrategyBody {
   const { size: _size, ...settings } = rule
-  return roundBody({
+  const body: StrategyBody = {
     ...settings,
     schemaVersion: SCHEMA_VERSION,
     contractTypeId,
-  })
+  }
+  return roundBody(body)
 }
 
 /**
@@ -57,32 +58,35 @@ const ANY_SIZE: Sizing = { kind: "contracts", contracts: 1 }
  * before a body is saved. What was saved before is read with `readBody`.
  */
 export function parseBody(input: unknown): ParsedBody {
-  const no = (field: string, message: string): ParsedBody => ({
-    ok: false,
-    problems: [{ field, message }],
-  })
-  if (typeof input !== "object" || input === null || Array.isArray(input))
-    return no("", "This is not a strategy.")
-  const { schemaVersion, contractTypeId, ...settings }: Record<string, unknown> =
-    { ...input }
+  if (!isRecord(input)) return badBody("", "This is not a strategy.")
+  const { schemaVersion, contractTypeId, ...settings } = input
   if (schemaVersion !== SCHEMA_VERSION)
-    return no("schemaVersion", `Has to be ${SCHEMA_VERSION}.`)
+    return badBody("schemaVersion", `Has to be ${SCHEMA_VERSION}.`)
   if (!isSlug(contractTypeId))
-    return no(
+    return badBody(
       "contractTypeId",
       "Has to be lowercase words with hyphens, 64 characters at most."
     )
   if (Object.hasOwn(settings, "size"))
-    return no("size", "A strategy has no size. Each bot has its own.")
+    return badBody("size", "A strategy has no size. Each bot has its own.")
   // Checked as it will trade: rounding can bring two prices together.
-  const parsed = parseRule({
-    ...withoutVersion(roundBody({ ...settings, schemaVersion })),
-    size: ANY_SIZE,
+  const { schemaVersion: _schemaVersion, ...rounded } = roundBody({
+    ...settings,
+    schemaVersion: SCHEMA_VERSION,
   })
+  const parsed = parseRule({ ...rounded, size: ANY_SIZE })
   return parsed.ok
     ? { ok: true, body: toBody(parsed.rule, contractTypeId) }
     : parsed
 }
+
+export const badBody = (field: string, message: string): ParsedBody => ({
+  ok: false,
+  problems: [{ field, message }],
+})
+
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
 
 const isSlug = (value: unknown): value is string =>
   typeof value === "string" &&
