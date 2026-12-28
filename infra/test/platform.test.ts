@@ -128,8 +128,9 @@ describe("the app", () => {
       join(ROOT, "README.md"),
       join(ROOT, "cdk.json"),
     ].map((file) => readFileSync(file, "utf8"))
+    // CDK puts hashes into names, and a hash can have many digits in a row.
     for (const content of [...files, ...templates().map(text)]) {
-      expect(content).not.toMatch(/(?<![0-9a-f])\d{12}(?![0-9a-f])/)
+      expect(content).not.toMatch(/(?<![0-9a-z])\d{12}(?![0-9a-z])/i)
     }
   })
 

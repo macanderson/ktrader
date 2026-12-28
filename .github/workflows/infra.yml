@@ -56,5 +56,6 @@ jobs:
           pnpm synth
           ls cdk.out/*.template.json
       # Checks the templates against AWS's own description of every resource.
-      - run: pipx run cfn-lint==1.64.0 --regions us-east-2 --template "cdk.out/*.template.json"
+      # W3005: CDK writes a dependency down that CloudFormation would also see by itself.
+      - run: pipx run cfn-lint==1.64.0 --regions us-east-2 --ignore-checks W3005 --template "cdk.out/*.template.json"
         if: ${{ !cancelled() && steps.synth.outcome == 'success' }}
