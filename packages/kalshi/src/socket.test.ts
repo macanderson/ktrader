@@ -823,6 +823,85 @@ describe("message by message", () => {
     expect(asked().filter((what) => what === "get_snapshot A")).toHaveLength(1)
   })
 
+  describe("prices in a quiet market", () => {
+    /** Runs the clock and answers pings after a moment, as Kalshi does. Returns how old the price of A got. */
+    function pass(
+      { line, clock, wait, only }: ReturnType<typeof script>,
+      ms: number,
+      onStep: () => void = () => undefined
+    ): number {
+      let oldest = 0
+      let answered = line.pings.length
+      const until = clock.now() + ms
+      while (clock.now() < until) {
+        wait(50)
+        while (answered < line.pings.length) line.pong(line.pings[answered++])
+        onStep()
+        const quote = only("quotes").at(-1)?.quotes.at(-1)
+        oldest = Math.max(oldest, clock.now() - (quote?.ts ?? 0))
+      }
+      return oldest
+    }
+
+    it("stay young while Kalshi answers, for as long as it lasts", () => {
+      const test = script({ books: [A] })
+      const { line, snapshot, asked, only, clock } = test
+      snapshot(A, ["0.4500", "10.00"])
+      let answered = line.sent.length
+      const oldest = pass(test, 60_000, () => {
+        // Nothing but the book that is asked for now and then.
+        if (line.sent.length === answered) return
+        answered = line.sent.length
+        expect(asked().at(-1)).toBe("get_snapshot A")
+        snapshot(A, ["0.4500", "10.00"], { id: line.lastId })
+      })
+      // Two seconds is what the bot allows. The rest is for the way here and for its own look.
+      expect(oldest).toBeLessThan(1_500)
+      expect(only("quotes").at(-1)?.quotes).toMatchObject([
+        { ticker: A, bid: 4_500 },
+      ])
+      // No more than one question a second.
+      expect(line.pings.length).toBeLessThanOrEqual(61)
+      // The time is never one that has not come yet.
+      for (const { quotes } of only("quotes"))
+        for (const { ts } of quotes) expect(ts).toBeLessThan(clock.now())
+    })
+
+    it("grow old from the moment Kalshi stops answering", () => {
+      const test = script({ books: [A] })
+      const { snapshot, wait, only, clock } = test
+      snapshot(A, ["0.4500", "10.00"])
+      pass(test, 5_000)
+      const heardTs = clock.now()
+      wait(5_000)
+      expect(only("quotes").at(-1)?.quotes[0]?.ts).toBeLessThanOrEqual(heardTs)
+    })
+
+    it("grow old when Kalshi answers and has nothing to say about order books any more", () => {
+      const test = script({ books: [A] })
+      const { snapshot, asked, only, clock } = test
+      snapshot(A, ["0.4500", "10.00"])
+      const heardTs = clock.now()
+      // The channel is gone, and nobody answers when we ask for the book.
+      pass(test, 18_000)
+      expect(asked().at(-1)).toBe("get_snapshot A")
+      const ts = only("quotes").at(-1)?.quotes[0]?.ts ?? 0
+      expect(ts).toBeGreaterThan(heardTs + 11_000)
+      expect(ts).toBeLessThan(heardTs + 14_000)
+    })
+
+    it("are not asked about while messages say that they are right", () => {
+      const test = script({ books: [A] })
+      const { line, snapshot, change, wait } = test
+      snapshot(A, ["0.4500", "10.00"])
+      for (let i = 0; i < 50; i++) {
+        wait(200)
+        change(A, "0.4500", "1.00")
+      }
+      expect(line.pings).toEqual([])
+    })
+  })
+
   it("passes on each trade and each index reading once", () => {
     const { hear, only, clock } = script({ trades: [A] })
     const trade = {

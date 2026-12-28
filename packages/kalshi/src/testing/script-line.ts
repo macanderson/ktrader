@@ -9,6 +9,8 @@ import type { Row } from "../wire"
 export class ScriptLine {
   /** Every command we sent, oldest first, over all lines. */
   readonly sent: Row[] = []
+  /** The text of every ping we sent, oldest first, over all lines. */
+  readonly pings: string[] = []
   /** How many lines were dialed so far. */
   dialed = 0
   private events: LineEvents | null = null
@@ -19,6 +21,9 @@ export class ScriptLine {
     return {
       send: (text) => {
         this.sent.push(JSON.parse(text) as Row)
+      },
+      ping: (text) => {
+        this.pings.push(text)
       },
       cut: () => {
         if (this.events === events) this.drop()
@@ -34,6 +39,11 @@ export class ScriptLine {
   /** A message from Kalshi. */
   hear(message: Row): void {
     this.events?.onMessage(JSON.stringify(message))
+  }
+
+  /** Kalshi answers a ping, the last one unless told otherwise. */
+  pong(text = this.pings.at(-1) ?? ""): void {
+    this.events?.onPong(text)
   }
 
   /** The line ends. With a status when Kalshi turned it down. */

@@ -406,11 +406,13 @@ only.
 
 ## Known limits
 
-- **Quiet markets.** The hub passes a quote on when the best prices or sizes
-  change. The age of a quote is the time since that change. In a quiet market a
-  quote is soon older than `maxQuoteAgeMs` (2 seconds by default), and the
-  order is refused. The refusal is in the log. If this refuses too much, the
-  answer is a hub that also says "still the same", not a looser limit.
+- **Quiet markets.** The live feed repeats every price once a second. Its time
+  is the moment up to which everything Kalshi sent has arrived. When no message
+  comes, the feed pings Kalshi, and the answer moves that time on. So a price in
+  a quiet market stays under `maxQuoteAgeMs` (2 seconds by default). When Kalshi
+  does not answer, or has been silent about order books for 13 seconds, prices
+  grow old and orders are refused. The refusal is in the log. This is tested
+  against stand-ins, not yet against the real Kalshi.
 - **Without a Kalshi key** the hub reads prices every few seconds. They are too
   old for the limits most of the time, so the bot rarely trades.
 - **Operations on the store.** A running bot saves about twice a minute when
