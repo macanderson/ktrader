@@ -90,11 +90,15 @@ describe("playWindow", () => {
 })
 
 describe("playEvent", () => {
-  /** An hour of one price level that costs `ask` cents and trades down to `low` in its 11th minute. */
+  /**
+   * An hour of one price level that costs `ask` cents and trades down to `low` in its
+   * 12th minute. The rule has a bid out then: with a look a minute it bids for one
+   * minute in three, from the sixth on.
+   */
   const level = (ask: number, low: number, result: "yes" | "no") =>
     barsFrom(
       Array.from({ length: 60 }, (_, i) =>
-        i === 10
+        i === 11
           ? ([ask - 1, ask, low, ask] as const)
           : ([ask - 1, ask] as const)
       ),

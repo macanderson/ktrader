@@ -201,7 +201,9 @@ at 5 PM in New York is left out, because its levels trade for a day or a week.
 
 The hourly rules are followed on paper only. `Hourly patient favorite` waits in the order
 book, and one price a minute cannot say where it stood in the queue. The playbook counts it as
-last in line: it fills only when a trade goes through its price. Recorded order books have to
+last in line: it fills only when a trade goes through its price. The playbook also looks once a
+minute, so the rule has a bid out in only one minute of three, where the bot would bid again
+within seconds. Its paper record therefore has fewer fills than the bot would get. Recorded order books have to
 show what it would really have made before anyone trusts it with money.
 
 ## Records and learning
