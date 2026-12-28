@@ -100,6 +100,59 @@ describe("specFrom", () => {
   })
 
   it.each([
+    ["10,000 times too small", 6.12345],
+    ["10,000 times too large", 612_345_000],
+    ["a dollar off", 61_235.5],
+  ])("takes the strike in words when the number is %s", (_, floor_strike) => {
+    const market = { ...window, floor_strike }
+    expect(specFrom(market, { fees }).floorStrike).toBe(61_234.5)
+  })
+
+  it.each([
+    ["has more digits than the words", 61_234.504, "Target Price: $61,234.50"],
+    ["is a cent above the words", 61_234.5, "Target Price: $61,234.49"],
+    ["is a cent below the words", 61_234.5, "Target Price: $61,234.51"],
+  ])("keeps the number when it %s", (_, floor_strike, yes_sub_title) => {
+    const market = { ...window, floor_strike, yes_sub_title }
+    expect(specFrom(market, { fees }).floorStrike).toBe(floor_strike)
+  })
+
+  it.each([
+    ["say there is none yet", "Target price: TBD"],
+    ["name no dollars", "Target Price: 61,300.00"],
+    ["name no amount", "Target Price: $"],
+    ["say zero", "Target Price: $0.00"],
+    ["name two amounts", "$61,300.00 or $61,400.00"],
+    ["are missing", undefined],
+    ["are null", null],
+    ["are empty", ""],
+  ])("keeps the number when the words %s", (_, yes_sub_title) => {
+    const market = { ...window, yes_sub_title }
+    expect(specFrom(market, { fees }).floorStrike).toBe(61_234.5)
+  })
+
+  it.each([
+    ["say there is none yet", "Target price: TBD"],
+    ["say zero", "Target Price: $0.00"],
+    ["name two amounts", "$61,300.00 or $61,400.00"],
+  ])("knows no strike without a number when the words %s", (_, words) => {
+    const market = { ...window, floor_strike: undefined, yes_sub_title: words }
+    expect(specFrom(market, { fees }).floorStrike).toBeNull()
+  })
+
+  it("keeps the number of a market whose words name a rung, not one strike", () => {
+    const rung = {
+      ...bucket,
+      event_ticker: "KXBTCD-27JAN0515",
+      strike_type: "greater",
+      floor_strike: 61_199.99,
+      cap_strike: undefined,
+      yes_sub_title: "$62,000 or above",
+    }
+    expect(specFrom(rung, { fees }).floorStrike).toBe(61_199.99)
+  })
+
+  it.each([
     [
       "an hourly rung",
       {
@@ -461,6 +514,24 @@ describe("marketChangeFrom", () => {
         floor_strike: 61_234.5,
       },
       { floorStrike: 61_234.5, floorInclusive: true },
+    ],
+    [
+      "the strike in words when the number says something else",
+      {
+        event_type: "metadata_updated",
+        floor_strike: 6.12345,
+        yes_sub_title: "Target Price: $61,234.50",
+      },
+      { floorStrike: 61_234.5 },
+    ],
+    [
+      "the strike as a number when the words cannot be read",
+      {
+        event_type: "metadata_updated",
+        floor_strike: 61_234.5,
+        yes_sub_title: "Target price: TBD",
+      },
+      { floorStrike: 61_234.5 },
     ],
     ["a pause", { event_type: "deactivated" }, { status: "paused" }],
     ["the end of a pause", { event_type: "activated" }, { status: "open" }],

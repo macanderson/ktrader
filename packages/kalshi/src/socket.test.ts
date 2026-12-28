@@ -1,3 +1,5 @@
+import { generateKeyPairSync } from "node:crypto"
+
 import type { Book, BookSide, Price, Qty } from "@ktrader/core"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { WebSocketServer } from "ws"
@@ -8,11 +10,15 @@ import type { Followed, SocketEvent, SocketOptions } from "./socket"
 import { NOON, testClock, windowSpec } from "./testing/markets"
 import { MockExchange } from "./testing/mock-exchange"
 import type { MockOptions } from "./testing/mock-exchange"
+import { ScriptLine } from "./testing/script-line"
+import { StepClock } from "./testing/step-clock"
 
 const market = (n: number) => windowSpec(NOON + n * 900_000)
 /** The contract that is trading, and the next one. */
 const A = market(0).ticker
 const B = market(1).ticker
+/** Never used to sign anything: a scripted line needs no signature. */
+const KEY = generateKeyPairSync("ed25519").privateKey
 
 /** Quick enough for tests. They move the clock ahead, which must not look like silence. */
 const TIMING = {
@@ -604,5 +610,275 @@ describe("speed", () => {
     })
     // A busy market sends a thousand a second.
     expect(performance.now() - started).toBeLessThan(MESSAGES / 5)
+  })
+})
+
+/** Kalshi's side written out message by message, on a clock that only moves when told to. */
+describe("message by message", () => {
+  const BOOKS = "orderbook_delta"
+  /** Hourly contracts, which count as open all the time. */
+  const H1 = "KXBTCD-27JAN0513-T60000"
+  const H2 = "KXBTCD-27JAN0513-T60250"
+  /** One whose hour ended a minute ago. */
+  const CLOSED = "KXBTCD-27JAN0512-T60000"
+  const names = new Map([
+    [A, "A"],
+    [B, "B"],
+    [H1, "H1"],
+    [H2, "H2"],
+    [CLOSED, "CLOSED"],
+  ])
+
+  function script(followed: Followed) {
+    const clock = new StepClock(NOON + 60_000)
+    const line = new ScriptLine()
+    const events: SocketEvent[] = []
+    const socket = new KalshiSocket({
+      credentials: { keyId: "script", privateKey: KEY },
+      url: "wss://script.test",
+      now: clock.now,
+      // The longest pause each time.
+      random: () => 1,
+      dial: line.dial,
+      timers: clock.timers,
+      onEvent: (event) => events.push(event),
+    })
+    socket.follow(followed)
+    socket.start()
+    line.open()
+    const sids = new Map<string, number>()
+    let answered = 0
+    /** Kalshi opens every channel that was asked for since the last time. Its number is the command's. */
+    const open = (): void => {
+      for (const { id, cmd, params } of line.sent.slice(answered)) {
+        if (cmd !== "subscribe") continue
+        const [channel] = (params as { channels: string[] }).channels
+        sids.set(channel ?? "", Number(id))
+        line.hear({ id, type: "subscribed", msg: { channel, sid: id } })
+      }
+      answered = line.sent.length
+    }
+    open()
+    const numbers = new Map<string, number>()
+    /** A message on a channel, with the next number of that channel unless told otherwise. */
+    const hear = (
+      channel: string,
+      type: string,
+      msg: Record<string, unknown>,
+      extra: { seq?: number; id?: number } = {}
+    ): void => {
+      const seq = extra.seq ?? (numbers.get(channel) ?? 0) + 1
+      numbers.set(channel, Math.max(seq, numbers.get(channel) ?? 0))
+      const sid = sids.get(channel)
+      line.hear({ type, sid, seq, msg, sending_ts_ms: clock.now(), ...extra })
+    }
+    const snapshot = (
+      ticker: string,
+      bid: [string, string],
+      extra: { seq?: number; id?: number } = {}
+    ): void => {
+      const book = {
+        yes_dollars_fp: [bid],
+        no_dollars_fp: [["0.6000", "5.00"]],
+      }
+      hear(
+        BOOKS,
+        "orderbook_snapshot",
+        { market_ticker: ticker, ...book },
+        extra
+      )
+    }
+    /** More or fewer contracts bid at a price. */
+    const change = (ticker: string, price: string, delta: string): void => {
+      const level = { price_dollars: price, delta_fp: delta, side: "yes" }
+      hear(BOOKS, "orderbook_delta", { market_ticker: ticker, ...level })
+    }
+    const ok = (channel: string): void => {
+      hear(channel, "ok", {}, { id: line.lastId })
+    }
+    const wait = (ms: number): void => {
+      clock.runUntil(clock.now() + ms)
+    }
+    const bids = (ticker: string) =>
+      socket.book(ticker)?.bids.map(({ price, qty }) => [price, qty]) ?? null
+    const only = <T extends SocketEvent["type"]>(type: T) =>
+      events.filter(
+        (event): event is Extract<SocketEvent, { type: T }> =>
+          event.type === type
+      )
+    const asked = (): string[] => line.asked(names)
+    /** The number of a command, as `asked` names it, to answer it. */
+    const idOf = (what: string): number =>
+      Number(line.sent[asked().lastIndexOf(what)]?.id)
+    return {
+      clock,
+      line,
+      socket,
+      open,
+      hear,
+      snapshot,
+      change,
+      ok,
+      wait,
+      bids,
+      only,
+      asked,
+      idOf,
+    }
+  }
+
+  it("builds no book from what Kalshi sends about a market on its way out", () => {
+    const { line, socket, snapshot, change, ok, wait, bids, asked, hear } =
+      script({ books: [A, B] })
+    snapshot(A, ["0.4500", "10.00"])
+    snapshot(B, ["0.4000", "10.00"])
+    expect(bids(A)).toEqual([[4_500, 1_000]])
+    // The list of markets is read twice within a moment: A is dropped and wanted again.
+    socket.follow({ books: [B] })
+    socket.follow({ books: [A, B] })
+    expect(bids(A)).toBeNull()
+
+    // A message went missing, so all books are asked for again. Not A's: Kalshi is about to stop sending it.
+    hear(BOOKS, "orderbook_delta", {}, { seq: 4 })
+    wait(500)
+    expect(asked().at(-1)).toBe("get_snapshot B")
+    // Even if Kalshi sends A's book, it is no ground to build on.
+    snapshot(A, ["0.4500", "10.00"])
+    snapshot(B, ["0.4000", "10.00"], { id: line.lastId })
+    expect(bids(A)).toBeNull()
+    expect(bids(B)).toEqual([[4_000, 1_000]])
+
+    wait(500)
+    expect(asked().at(-1)).toBe("delete_markets A")
+    ok(BOOKS)
+    // While A is off the list its book changes, and nobody tells us.
+    wait(500)
+    expect(asked().at(-1)).toBe("add_markets A")
+    ok(BOOKS)
+    change(A, "0.4500", "5.00")
+    expect(bids(A)).toBeNull()
+
+    // Kalshi did not send the book by itself, so it is asked for.
+    wait(3_000)
+    expect(asked().at(-1)).toBe("get_snapshot A")
+    snapshot(A, ["0.4500", "25.00"], { id: line.lastId })
+    change(A, "0.4500", "-5.00")
+    expect(bids(A)).toEqual([[4_500, 2_000]])
+  })
+
+  it("does not go back to a book that is older than what it has", () => {
+    const { snapshot, change, bids, asked } = script({ books: [A] })
+    snapshot(A, ["0.4500", "10.00"])
+    change(A, "0.4500", "5.00")
+    // The first book again, late or for the second time.
+    snapshot(A, ["0.4500", "10.00"], { seq: 1 })
+    expect(bids(A)).toEqual([[4_500, 1_500]])
+    expect(asked().filter((what) => what.startsWith("get_snapshot"))).toEqual(
+      []
+    )
+  })
+
+  it("asks whether a quiet book channel is still there, and opens it again when it is not", () => {
+    const { line, snapshot, wait, bids, asked, open } = script({ books: [A] })
+    snapshot(A, ["0.4500", "10.00"])
+    // Kalshi closed the channel, and its word about that never arrived.
+    wait(9_000)
+    expect(asked().filter((what) => what.startsWith("get_snapshot"))).toEqual(
+      []
+    )
+    wait(2_000)
+    expect(asked().at(-1)).toBe("get_snapshot A")
+    const msg = { code: 7, msg: "Unknown subscription ID" }
+    line.hear({ id: line.lastId, type: "error", msg })
+    expect(bids(A)).toBeNull()
+
+    wait(1_000)
+    expect(asked().at(-1)).toBe("subscribe A")
+    open()
+    snapshot(A, ["0.4500", "30.00"], { seq: 1 })
+    expect(bids(A)).toEqual([[4_500, 3_000]])
+  })
+
+  it("leaves a quiet book channel alone when it answers", () => {
+    const { line, snapshot, change, wait, bids, asked } = script({
+      books: [A],
+    })
+    snapshot(A, ["0.4500", "10.00"])
+    wait(11_000)
+    expect(asked().at(-1)).toBe("get_snapshot A")
+    snapshot(A, ["0.4500", "10.00"], { id: line.lastId })
+    change(A, "0.4500", "5.00")
+    expect(bids(A)).toEqual([[4_500, 1_500]])
+    // Changes are coming in, so there is nothing to ask.
+    for (let i = 0; i < 30; i++) {
+      wait(1_000)
+      change(A, "0.4500", "1.00")
+    }
+    expect(asked().filter((what) => what === "get_snapshot A")).toHaveLength(1)
+  })
+
+  it("passes on each trade and each index reading once", () => {
+    const { hear, only, clock } = script({ trades: [A] })
+    const trade = {
+      trade_id: "one",
+      market_ticker: A,
+      ts_ms: clock.now(),
+      yes_price_dollars: "0.4700",
+      count_fp: "1.00",
+      taker_outcome_side: "yes",
+    }
+    hear("trade", "trade", trade)
+    hear("trade", "trade", trade, { seq: 1 })
+    expect(only("prints")).toHaveLength(1)
+
+    const reading = (time: number) => ({
+      index_id: "BRTI",
+      data: JSON.stringify({ time, value: "60000.00" }),
+    })
+    const first = clock.now()
+    hear("cfbenchmarks_value", "cfbenchmarks_value", reading(first))
+    // The same reading under a new number, as when the channel starts again.
+    hear("cfbenchmarks_value", "cfbenchmarks_value", reading(first))
+    hear("cfbenchmarks_value", "cfbenchmarks_value", reading(first + 1_000))
+    expect(only("index").map(({ tick }) => tick.ts)).toEqual([
+      first,
+      first + 1_000,
+    ])
+  })
+
+  /** Follows a market that Kalshi does not know, and says so every time it is asked. */
+  const followUnknown = (ticker: string): boolean[] => {
+    const { line, socket, wait, asked } = script({ quotes: [H1] })
+    socket.follow({ quotes: [H1, ticker] })
+    return [500, 5_500].map((ms) => {
+      wait(ms)
+      expect(asked().at(-1)).toBe(`add_markets ${names.get(ticker) ?? ""}`)
+      const msg = { code: 16, msg: "Market not found" }
+      line.hear({ id: line.lastId, type: "error", msg })
+      return socket.status().isLive
+    })
+  }
+
+  it("does not count as live while Kalshi has not confirmed a followed market", () => {
+    // Live at first, because Kalshi may take a moment.
+    expect(followUnknown(H2)).toEqual([true, false])
+  })
+
+  it("does not wait for Kalshi's word on a market that has closed", () => {
+    // Nothing new can come about it, so nothing is missing.
+    expect(followUnknown(CLOSED)).toEqual([true, true])
+  })
+
+  it("says what it is waiting for, and is live again once Kalshi confirms it", () => {
+    const { socket, wait, ok } = script({ quotes: [H1] })
+    socket.follow({ quotes: [H1, H2] })
+    wait(4_000)
+    expect(socket.status()).toMatchObject({
+      isLive: false,
+      problem: "Kalshi has not started sending one of the markets yet.",
+    })
+    // At once, not at the next look a second later.
+    ok("ticker")
+    expect(socket.status()).toMatchObject({ isLive: true, problem: null })
   })
 })

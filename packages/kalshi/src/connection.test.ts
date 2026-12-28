@@ -1,3 +1,5 @@
+import { generateKeyPairSync } from "node:crypto"
+
 import type { MarketSpec } from "@ktrader/core"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -6,6 +8,8 @@ import type { Channel, Timing } from "./connection"
 import { NOON, testClock, windowSpec } from "./testing/markets"
 import { MockExchange } from "./testing/mock-exchange"
 import type { MockOptions } from "./testing/mock-exchange"
+import { ScriptLine } from "./testing/script-line"
+import { StepClock } from "./testing/step-clock"
 import { asRow, readText } from "./wire"
 import type { Frame } from "./wire"
 
@@ -29,6 +33,8 @@ const names = new Map([
   [B, "B"],
   [C, "C"],
 ])
+/** Never used to sign anything: a scripted line needs no signature. */
+const KEY = generateKeyPairSync("ed25519").privateKey
 const named = (tickers: string[] = []): string =>
   tickers.map((ticker) => names.get(ticker) ?? ticker).join("+")
 
@@ -679,5 +685,212 @@ describe("Connection", () => {
     exchange.refuse = null
     await later(300)
     expect(exchange.connections).toBe(0)
+  })
+})
+
+/** Kalshi's side written out message by message, on a clock that only moves when told to. */
+describe("Connection, message by message", () => {
+  const BOOKS = "orderbook_delta"
+  const TIMING = { answerMs: 1_000, spacingMs: 50, tickMs: 50 }
+
+  function script(channels: Channel[]) {
+    const clock = new StepClock(NOON)
+    const line = new ScriptLine()
+    const connection = new Connection({
+      url: "wss://script.test",
+      credentials: { keyId: "script", privateKey: KEY },
+      channels,
+      now: clock.now,
+      // The longest pause each time.
+      random: () => 1,
+      dial: line.dial,
+      timers: clock.timers,
+      timing: { ...QUICK, ...TIMING },
+    })
+    const wait = (ms: number): void => {
+      clock.runUntil(clock.now() + ms)
+    }
+    const subscribed = (sid: number, id = line.lastId, channel = BOOKS) => {
+      line.hear({ id, type: "subscribed", msg: { channel, sid } })
+    }
+    /** A message about a market, as a change to its order book would be. */
+    const change = (sid: number, seq: number, ticker: string): void => {
+      const msg = { market_ticker: ticker }
+      line.hear({ type: "orderbook_delta", sid, seq, msg })
+    }
+    const ok = (sid: number, seq: number, id = line.lastId): void => {
+      line.hear({ id, sid, seq, type: "ok", msg: {} })
+    }
+    return { clock, line, connection, wait, subscribed, change, ok }
+  }
+
+  /** Notes which market each message was about. */
+  function listenToMarkets() {
+    const book = listenTo(BOOKS)
+    const about = (): string[] =>
+      book.frames.map(({ msg }) =>
+        named([readText(asRow(msg, "msg"), "market_ticker")])
+      )
+    return { ...book, about }
+  }
+
+  it("takes a late answer for the command it answers, not for the one that waits", () => {
+    const book = listenToMarkets()
+    const { line, connection, wait, subscribed, change, ok } = script([
+      book.channel,
+    ])
+    connection.want(BOOKS, [A])
+    connection.start()
+    line.open()
+    // Kalshi takes its time, and meanwhile another market is wanted.
+    wait(500)
+    connection.want(BOOKS, [B])
+    wait(700)
+    expect(line.asked(names)).toEqual(["subscribe A", "subscribe B"])
+
+    subscribed(1, 1)
+    expect(book.heard).toEqual(["open A"])
+    expect(connection.has(BOOKS, A)).toBe(true)
+    expect(connection.has(BOOKS, B)).toBe(false)
+    // Kalshi does not send B yet, so what it says about B cannot be complete.
+    change(1, 1, B)
+    expect(book.about()).toEqual([])
+
+    // The second command joins the channel that is open by now.
+    ok(1, 2)
+    expect(book.heard).toEqual(["open A", "open B"])
+    change(1, 3, B)
+    expect(book.about()).toEqual(["B"])
+    wait(1_000)
+    expect(line.asked(names).slice(2)).toEqual(["delete_markets A"])
+  })
+
+  it("closes a second subscription that Kalshi opened for one channel", () => {
+    const book = listenToMarkets()
+    const { line, connection, wait, subscribed, change } = script([
+      book.channel,
+    ])
+    connection.want(BOOKS, [A])
+    connection.start()
+    line.open()
+    wait(2_100)
+    expect(line.asked(names)).toEqual(["subscribe A", "subscribe A"])
+    // Both commands are carried out after all, each with a subscription of its own.
+    subscribed(1, 1)
+    subscribed(2, 2)
+    change(1, 1, A)
+    change(2, 1, A)
+    change(1, 2, A)
+    change(2, 2, A)
+    // Each change once, from the subscription that came first.
+    expect(book.heard).toEqual(["open A", "orderbook_delta", "orderbook_delta"])
+
+    wait(100)
+    expect(line.sent.at(-1)).toMatchObject({
+      cmd: "unsubscribe",
+      params: { sids: [2] },
+    })
+    line.hear({ id: line.lastId, sid: 2, seq: 3, type: "unsubscribed" })
+    change(1, 3, A)
+    wait(2_000)
+    // The one that is left goes on, and nothing is asked twice.
+    expect(book.heard).toEqual([
+      "open A",
+      "orderbook_delta",
+      "orderbook_delta",
+      "orderbook_delta",
+    ])
+    expect(line.sent).toHaveLength(3)
+    expect(connection.has(BOOKS, A)).toBe(true)
+  })
+
+  it("does not pass on a message twice, nor one that later ones overtook", () => {
+    const book = listenToMarkets()
+    const { line, connection, subscribed, change } = script([book.channel])
+    connection.want(BOOKS, [A, B])
+    connection.start()
+    line.open()
+    subscribed(1)
+    change(1, 1, A)
+    change(1, 2, B)
+    change(1, 2, B)
+    change(1, 3, A)
+    change(1, 1, A)
+    expect(book.heard).toEqual([
+      "open A+B",
+      "orderbook_delta",
+      "orderbook_delta",
+      "orderbook_delta",
+    ])
+    expect(book.about()).toEqual(["A", "B", "A"])
+
+    // One was held back: the hole shows at once, and when it comes after all it is too old to use.
+    change(1, 5, A)
+    change(1, 4, B)
+    change(1, 6, B)
+    expect(book.heard.slice(4)).toEqual([
+      "break",
+      "orderbook_delta",
+      "orderbook_delta",
+    ])
+    expect(book.about().slice(3)).toEqual(["A", "B"])
+  })
+
+  it("starts over when Kalshi has a subscription whose number never arrived", () => {
+    const book = listenToMarkets()
+    const { line, connection, wait } = script([book.channel])
+    connection.want(BOOKS, [A])
+    connection.start()
+    line.open()
+    // The first answer is lost for good, and to the second Kalshi says "already subscribed".
+    wait(2_100)
+    expect(line.asked(names)).toEqual(["subscribe A", "subscribe A"])
+    const msg = { code: 6, msg: "Already subscribed" }
+    line.hear({ id: line.lastId, type: "error", msg })
+    expect(connection.isOpen).toBe(false)
+    wait(1_000)
+    expect(line.dialed).toBe(2)
+  })
+
+  it("does not build on a market that is on its way out", () => {
+    const book = listenToMarkets()
+    const { line, connection, wait, subscribed, change, ok } = script([
+      book.channel,
+    ])
+    connection.want(BOOKS, [A, B])
+    connection.start()
+    line.open()
+    subscribed(1)
+    change(1, 1, A)
+    // Dropped and wanted again at once: the caller has forgotten A, and Kalshi stops sending it for a moment.
+    connection.want(BOOKS, [B])
+    connection.want(BOOKS, [A, B])
+    change(1, 2, A)
+    change(1, 3, B)
+    expect(book.about()).toEqual(["A", "B"])
+
+    // Its book is not asked for either: Kalshi would send one that goes out of date without a word.
+    connection.refresh(BOOKS, [A, B])
+    wait(100)
+    expect(line.asked(names).slice(1)).toEqual(["get_snapshot B"])
+    line.hear({
+      id: line.lastId,
+      type: "orderbook_snapshot",
+      sid: 1,
+      seq: 4,
+      msg: { market_ticker: B },
+    })
+    wait(100)
+    expect(line.asked(names).slice(2)).toEqual(["delete_markets A"])
+    ok(1, 5)
+    wait(100)
+    expect(line.asked(names).slice(3)).toEqual(["add_markets A"])
+    // Only Kalshi's answer says that A is complete from here on.
+    change(1, 6, A)
+    expect(book.about()).toEqual(["A", "B", "B"])
+    ok(1, 7)
+    change(1, 8, A)
+    expect(book.about()).toEqual(["A", "B", "B", "A"])
+    expect(book.heard.filter((what) => what === "break")).toEqual([])
   })
 })
