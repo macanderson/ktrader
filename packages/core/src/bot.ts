@@ -91,6 +91,8 @@ export const DEFAULT_LIMITS: RiskLimits = {
   maxOpenLoss: 25_000_000,
   maxDailyLoss: 25_000_000,
   maxTotalLoss: 100_000_000,
+  // The same as the total loss: a run that is ahead may give back as much as a new run may lose, and no more.
+  maxDrawdown: 100_000_000,
   maxOrdersPerMinute: 30,
   maxOpenOrders: 10,
   maxQuoteAgeMs: 2_000,

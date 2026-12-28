@@ -14,12 +14,21 @@ export const FINE_TAILS: PriceBand[] = [
 const inside = (price: number, band: PriceBand): boolean =>
   price >= band.from && price <= band.to
 
+/**
+ * Whether an order can be sent at this price. Some lists of valid prices start at 0
+ * and end at $1. Those two are the ends of the scale: a contract cannot trade at either.
+ */
 export function isValidPrice(
   price: Price,
   bands: readonly PriceBand[]
 ): boolean {
-  return bands.some(
-    (band) => inside(price, band) && (price - band.from) % band.step === 0
+  return (
+    Number.isInteger(price) &&
+    price > 0 &&
+    price < PRICE_ONE &&
+    bands.some(
+      (band) => inside(price, band) && (price - band.from) % band.step === 0
+    )
   )
 }
 
@@ -30,12 +39,11 @@ export function snapDown(
 ): Price | null {
   let best: Price | null = null
   for (const band of bands) {
-    if (price < band.from) continue
-    const steps = Math.floor(
-      (Math.min(price, band.to) - band.from) / band.step + 1e-9
-    )
+    const top = Math.min(price, band.to, PRICE_ONE - 1)
+    if (top < band.from) continue
+    const steps = Math.floor((top - band.from) / band.step + 1e-9)
     const snapped = band.from + steps * band.step
-    if (best === null || snapped > best) best = snapped
+    if (snapped > 0 && (best === null || snapped > best)) best = snapped
   }
   return best
 }
@@ -47,12 +55,12 @@ export function snapUp(
 ): Price | null {
   let best: Price | null = null
   for (const band of bands) {
-    if (price > band.to) continue
-    const steps = Math.ceil(
-      (Math.max(price, band.from) - band.from) / band.step - 1e-9
-    )
+    const bottom = Math.max(price, band.from, 1)
+    if (bottom > band.to) continue
+    const steps = Math.ceil((bottom - band.from) / band.step - 1e-9)
     const snapped = band.from + steps * band.step
-    if (snapped <= band.to && (best === null || snapped < best)) best = snapped
+    const isValid = snapped <= band.to && snapped < PRICE_ONE
+    if (isValid && (best === null || snapped < best)) best = snapped
   }
   return best
 }

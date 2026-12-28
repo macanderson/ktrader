@@ -1,0 +1,227 @@
+import { describe, expect, it } from "vitest"
+
+import { Following, LEAD, listedFrom, TAIL, UNLISTED_FOR } from "./following"
+import type { Listed } from "./following"
+import { MINUTE, SECOND } from "./format"
+
+const T = Date.parse("2027-01-05T17:00:00Z")
+const QUARTER = 15 * MINUTE
+
+const market = (ticker: string, openTs: number, closeTs: number): Listed => ({
+  ticker,
+  openTs,
+  closeTs,
+  ended: false,
+})
+const tickers = (following: Following, now: number): string[] =>
+  following
+    .wanted(now)
+    .map(({ ticker }) => ticker)
+    .sort()
+
+describe("reading Kalshi's list of markets", () => {
+  it("takes the ticker, the times and whether the result is known", () => {
+    expect(
+      listedFrom({
+        ticker: "KXETH15M-A",
+        open_time: "2027-01-05T17:00:00Z",
+        close_time: "2027-01-05T17:15:00Z",
+        status: "active",
+        something_new: { nested: true },
+      })
+    ).toEqual({
+      ticker: "KXETH15M-A",
+      openTs: T,
+      closeTs: T + QUARTER,
+      ended: false,
+    })
+    expect(listedFrom({ ticker: "KXETH15M-A", status: "finalized" })).toEqual({
+      ticker: "KXETH15M-A",
+      openTs: null,
+      closeTs: null,
+      ended: true,
+    })
+  })
+
+  it("does not stumble over a row it cannot read", () => {
+    expect(listedFrom({})).toBeNull()
+    expect(listedFrom({ ticker: 7 })).toBeNull()
+    expect(listedFrom({ ticker: "KXETH15M-A", open_time: "soon" })).toEqual({
+      ticker: "KXETH15M-A",
+      openTs: null,
+      closeTs: null,
+      ended: false,
+    })
+  })
+})
+
+describe("which markets to record", () => {
+  it("follows a market from two minutes before it opens until two minutes after it closed", () => {
+    const following = new Following(["KXBTC15M"])
+    following.list("KXBTC15M", [market("KXBTC15M-B", T, T + QUARTER)], T - HOUR)
+    expect(tickers(following, T - LEAD - 1)).toEqual([])
+    expect(tickers(following, T - LEAD)).toEqual(["KXBTC15M-B"])
+    expect(tickers(following, T + QUARTER + TAIL - 1)).toEqual(["KXBTC15M-B"])
+    expect(tickers(following, T + QUARTER + TAIL)).toEqual([])
+    expect(following.size).toBe(0)
+  })
+
+  it("follows new markets as they open and drops closed ones, quarter after quarter", () => {
+    const following = new Following(["KXBTC15M", "KXBTCD"])
+    const seen: string[][] = []
+    for (let i = 0; i < 8; i++) {
+      const now = T + i * QUARTER
+      following.list(
+        "KXBTC15M",
+        // Kalshi lists the one that just closed, the running one and the next.
+        [-1, 0, 1].map((k) =>
+          market(
+            `KXBTC15M-${i + k}`,
+            now + k * QUARTER,
+            now + (k + 1) * QUARTER
+          )
+        ),
+        now
+      )
+      seen.push(tickers(following, now + MINUTE))
+    }
+    expect(seen[0]).toEqual(["KXBTC15M--1", "KXBTC15M-0"])
+    // Just after a close the market that ended is still followed, for its last news.
+    expect(seen[3]).toEqual(["KXBTC15M-2", "KXBTC15M-3"])
+    expect(seen[7]).toEqual(["KXBTC15M-6", "KXBTC15M-7"])
+    expect(following.size).toBeLessThanOrEqual(3)
+  })
+
+  it("follows a market at once when the news names it, before any list has it", () => {
+    const following = new Following(["KXSOL15M"])
+    const news = { event_type: "created", market_ticker: "KXSOL15M-NEW" }
+    expect(following.announce(news, T)).toBe("KXSOL15M")
+    expect(tickers(following, T)).toEqual(["KXSOL15M-NEW"])
+    // Told twice, it is news only once.
+    expect(following.announce(news, T + 1)).toBeNull()
+  })
+
+  it("takes the opening and closing time from the news when it has them", () => {
+    const following = new Following(["KXSOL15M"])
+    following.announce(
+      {
+        event_type: "created",
+        market_ticker: "KXSOL15M-NEW",
+        open_ts: (T + QUARTER) / SECOND,
+        close_ts: (T + 2 * QUARTER) / SECOND,
+      },
+      T
+    )
+    expect(following.wanted(T)).toEqual([])
+    expect(following.wanted(T + QUARTER - LEAD)).toEqual([
+      { ticker: "KXSOL15M-NEW", openTs: T + QUARTER, closeTs: T + 2 * QUARTER },
+    ])
+  })
+
+  it("ignores news about other families and about markets that are already over", () => {
+    const following = new Following(["KXSOL15M"])
+    expect(
+      following.announce(
+        { event_type: "created", market_ticker: "KXDOGE-A" },
+        T
+      )
+    ).toBeNull()
+    expect(
+      following.announce(
+        { event_type: "settled", market_ticker: "KXSOL15M-OLD" },
+        T
+      )
+    ).toBeNull()
+    expect(following.announce({ event_type: "created" }, T)).toBeNull()
+    expect(following.wanted(T)).toEqual([])
+  })
+
+  it("drops a market two minutes after its result was announced", () => {
+    const following = new Following(["KXBTCD"])
+    following.list(
+      "KXBTCD",
+      [{ ...market("KXBTCD-A", T, T), closeTs: null }],
+      T
+    )
+    following.announce(
+      { event_type: "determined", market_ticker: "KXBTCD-A" },
+      T + MINUTE
+    )
+    expect(tickers(following, T + MINUTE + TAIL - 1)).toEqual(["KXBTCD-A"])
+    expect(tickers(following, T + MINUTE + TAIL)).toEqual([])
+  })
+
+  it("forgets a market that Kalshi no longer lists", () => {
+    const following = new Following(["KXBTCD"])
+    following.list("KXBTCD", [market("KXBTCD-A", T, T + HOUR)], T)
+    following.list("KXBTCD", [], T + MINUTE)
+    expect(following.wanted(T + MINUTE)).toEqual([])
+  })
+
+  it("keeps a market that was just announced even when the list does not have it yet", () => {
+    const following = new Following(["KXBTCD"])
+    following.announce({ event_type: "created", market_ticker: "KXBTCD-N" }, T)
+    following.list("KXBTCD", [], T + 5 * SECOND)
+    expect(tickers(following, T + 5 * SECOND)).toEqual(["KXBTCD-N"])
+    // A list that still lacks it a minute later settles it.
+    following.list("KXBTCD", [], T + 61 * SECOND)
+    expect(following.wanted(T + 61 * SECOND)).toEqual([])
+  })
+
+  it("forgets a market that was announced but never listed, so nothing piles up", () => {
+    const following = new Following(["KXBTCD"])
+    following.announce({ event_type: "created", market_ticker: "KXBTCD-N" }, T)
+    expect(tickers(following, T + UNLISTED_FOR - 1)).toEqual(["KXBTCD-N"])
+    expect(tickers(following, T + UNLISTED_FOR)).toEqual([])
+    expect(following.size).toBe(0)
+  })
+
+  it("keeps a list's row of another family out", () => {
+    const following = new Following(["KXBTCD"])
+    following.list("KXBTCD", [market("KXETH15M-A", T, T + HOUR)], T)
+    expect(following.wanted(T)).toEqual([])
+  })
+})
+
+describe("when to read a family's list again", () => {
+  const EVERY = 5 * MINUTE
+
+  it("reads it every five minutes when nothing is about to close", () => {
+    const following = new Following(["KXBTCD"])
+    following.list("KXBTCD", [market("KXBTCD-A", T, T + HOUR)], T)
+    expect(following.nextList("KXBTCD", T, EVERY)).toBe(T + EVERY)
+  })
+
+  it("reads it a minute before a market closes, to learn about the next one", () => {
+    const following = new Following(["KXBTC15M"])
+    following.list("KXBTC15M", [market("KXBTC15M-A", T, T + QUARTER)], T)
+    const at = T + QUARTER - 3 * MINUTE
+    expect(following.nextList("KXBTC15M", at, EVERY)).toBe(T + QUARTER - MINUTE)
+  })
+
+  it("reads it again right after the close until the next market is known", () => {
+    const following = new Following(["KXBTC15M"])
+    const close = T + QUARTER
+    following.list("KXBTC15M", [market("KXBTC15M-A", T, close)], T)
+    expect(following.nextList("KXBTC15M", close - MINUTE, EVERY)).toBe(
+      close + 2 * SECOND
+    )
+    expect(following.nextList("KXBTC15M", close + 2 * SECOND, EVERY)).toBe(
+      close + 10 * SECOND
+    )
+    following.list(
+      "KXBTC15M",
+      [
+        market("KXBTC15M-A", T, close),
+        market("KXBTC15M-B", close, close + QUARTER),
+      ],
+      close + 10 * SECOND
+    )
+    // The next one is known. The following check is the one before it closes.
+    expect(following.nextList("KXBTC15M", close + 10 * SECOND, EVERY)).toBe(
+      close + 10 * SECOND + EVERY
+    )
+  })
+})
+
+const HOUR = 60 * MINUTE

@@ -79,6 +79,11 @@ export const STOP_WORDS: Record<StopReason, Words> = {
     detail:
       "This run lost as much as you allowed in total. Look at the trades before you start another one.",
   },
+  drawdown: {
+    title: "Too far below its best point",
+    detail:
+      "This run is as far below its best point as you allowed. Look at the trades before you start another one.",
+  },
   stale_data: {
     title: "Prices stopped arriving",
     detail: "It never trades on old prices, so it stopped.",

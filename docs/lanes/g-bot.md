@@ -22,3 +22,19 @@ has armed it freshly. Read "Bot" in `docs/architecture.md` and step 7 of `docs/h
 8. Tests with the mock exchange in `packages/kalshi/src/testing`: lost connections, late and repeated answers, refused
    orders, part fills, a restart in the middle of an order, a stop that fires while orders are open. No test places a
    real order, and a test proves that live mode is refused without the switch and a fresh arm.
+
+## Added on 28 December 2026
+
+9. **What lane A changed.** Call `noteFill(ledger, fill)` for every fill the account newly books. Book a result only
+   when `canSettle(ledger, ticker)` is true. Build the gate's `orders` from `openOrders(ledger)`. An account or ledger
+   saved without `settled`, `peak`, `booked` or `mayHaveClosed` is refused by the gate: say so plainly at start.
+10. **The price really paid.** The research cannot tell from minute data what a signal really costs. For every signal
+    the log also holds: the quote at the decision, the best prices and sizes of the book at that moment, the paper fill
+    price, and the quote 1, 3 and 5 minutes later. `docs/bot.md` says how gate 4 of the proof plan is read from the log
+    (the price 3 minutes later against the price paid).
+11. **Shifts.** The owner wants no server if Vercel can do the job. So the bot can run as one long process, or as a
+    shift that ends cleanly after a set time (`BOT_SHIFT_MINUTES`). A lease in the bot's documents makes sure that
+    exactly one process trades at a time. A new shift takes over only after it has read the open orders and positions
+    back, and the old one stops placing orders before it gives the lease up. Test the handover: no order twice, no
+    signal lost, no signal logged twice. Deploying the bot (its own Vercel project, never inside the web app) is a
+    later lane.
