@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test"
 
 import {
   addressOf,
+  BARE_PORT,
   LOCKED_PORT,
   MADE_UP_KEY,
   NO_KEY_PORT,
@@ -11,9 +12,10 @@ import {
 import { accessibilityProblems, SCHEMES, seen } from "./support"
 
 /**
- * The owner lock, in a real browser. The same build runs three times: with a
- * made-up access key, as on Vercel without a key, and with neither. Nothing
- * here asks Kalshi, and the key opens nothing outside this test.
+ * The owner lock, in a real browser. The same build runs four times: with a
+ * made-up access key, as on Vercel without a key, with nothing set at all, and
+ * with `OWNER_LOCK=off`. Nothing here asks Kalshi, and the key opens nothing
+ * outside this test.
  *
  * These tests expect answers of 401, so they do not use the shared `test`
  * that fails on every refused request. A script that throws still fails them.
@@ -349,6 +351,7 @@ test.describe("locked, and nobody can sign in", () => {
       await expect(main).toContainText(
         "Set OWNER_ACCESS_KEY to a secret of at least 32 characters in the project's environment variables on Vercel, then deploy again."
       )
+      await expect(main).not.toContainText("OWNER_LOCK")
       // There is nothing to type a key into, and nothing of the app.
       await expect(page.getByRole("textbox")).toHaveCount(0)
       await expect(field(page)).toHaveCount(0)
@@ -398,7 +401,70 @@ test.describe("locked, and nobody can sign in", () => {
   })
 })
 
-test.describe("no key and not on Vercel", () => {
+test.describe("a production build with no key, not on Vercel", () => {
+  test.use({ baseURL: addressOf(BARE_PORT) })
+
+  test("every page says that the app is locked, and to set the key and restart", async ({
+    page,
+  }, info) => {
+    for (const path of ["/", "/bot", "/journal", "/kit"]) {
+      await page.goto(path)
+      expect(new URL(page.url()).pathname, path).toBe("/sign-in")
+      await expect(
+        page.getByRole("heading", { name: "ktrader is locked" })
+      ).toBeVisible()
+      const main = page.getByRole("main")
+      await expect(main).toContainText(
+        "Nobody can sign in yet, because this server has no access key."
+      )
+      await expect(main).toContainText(
+        "Set OWNER_ACCESS_KEY to a secret of at least 32 characters in the server's environment, then restart the server."
+      )
+      // Nothing about Vercel here, and nothing about the switch that takes the lock off.
+      await expect(main).not.toContainText("Vercel")
+      await expect(main).not.toContainText("OWNER_LOCK")
+      await expect(page.getByRole("textbox")).toHaveCount(0)
+      await expect(page.getByRole("button")).toHaveCount(0)
+      await expect(page.getByRole("navigation")).toHaveCount(0)
+    }
+    expect(await accessibilityProblems(page)).toEqual([])
+    await page.screenshot({
+      path: `${SCREENS}/locked-elsewhere-${info.project.name}.png`,
+    })
+  })
+
+  test("no address under /api answers, and no key signs in", async ({
+    request,
+  }) => {
+    for (const path of [
+      "/api/bot",
+      "/api/stream",
+      "/api/start",
+      "/api/session",
+      "/api/recorder/health",
+    ]) {
+      const response = await request.get(path)
+      expect(response.status(), path).toBe(401)
+      expect(await response.json(), path).toEqual({
+        reason: "locked",
+        error:
+          "ktrader is locked and nobody can sign in, because it has no access key. Set OWNER_ACCESS_KEY to a secret of at least 32 characters in the server's environment, then restart the server.",
+      })
+    }
+    const command = await request.post("/api/bot/commands", {
+      data: { kind: "stop" },
+    })
+    expect(command.status()).toBe(401)
+    for (const key of [MADE_UP_KEY, "", "off"]) {
+      const response = await request.post("/api/session", { data: { key } })
+      expect(response.status()).toBe(401)
+      expect(response.headers()["set-cookie"]).toBeUndefined()
+      expect(await response.json()).toMatchObject({ reason: "locked" })
+    }
+  })
+})
+
+test.describe("a production build started with OWNER_LOCK=off", () => {
   test.use({ baseURL: addressOf(PORT) })
 
   test("there is no lock: nothing to sign in to and nothing to sign out of", async ({

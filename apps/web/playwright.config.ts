@@ -2,6 +2,7 @@ import { defineConfig, devices } from "@playwright/test"
 
 import {
   addressOf,
+  BARE_PORT,
   LOCKED_PORT,
   MADE_UP_KEY,
   NO_KEY_PORT,
@@ -16,12 +17,21 @@ import {
  *
  * The tests always build and start their own servers, so they never run
  * against another build. If the port is taken, set E2E_PORT to a free one. The
- * two servers for the owner lock take the next two ports, or E2E_LOCKED_PORT
- * and E2E_NO_KEY_PORT.
+ * three servers for the owner lock take the next three ports, or
+ * E2E_LOCKED_PORT, E2E_NO_KEY_PORT and E2E_BARE_PORT.
  */
 const next = "node_modules/.bin/next"
 
-/** What all three servers have in common. They start one after the other. */
+/** Whatever the shell has set, a server only shows a sign of Vercel when its entry says so. */
+const NOT_ON_VERCEL = {
+  VERCEL: "",
+  VERCEL_ENV: "",
+  VERCEL_URL: "",
+  VERCEL_REGION: "",
+  VERCEL_DEPLOYMENT_ID: "",
+}
+
+/** What all four servers have in common. They start one after the other. */
 const server = (port: number, env: Record<string, string>) => ({
   url: addressOf(port),
   timeout: 240_000,
@@ -57,9 +67,11 @@ export default defineConfig({
       ...server(PORT, {
         // Lets a test ask for made-up records by name: see `app/journal/sources.ts`.
         KTRADER_SAMPLE_RECORDS: "1",
-        // No key and not on Vercel, whatever the shell has set: this server has no lock.
+        // A production build without a key is locked for everybody. This one
+        // runs on the machine of whoever tests, and says so: it has no lock.
+        OWNER_LOCK: "off",
         OWNER_ACCESS_KEY: "",
-        VERCEL: "",
+        ...NOT_ON_VERCEL,
       }),
       command: `${next} build && ${next} start -p ${PORT}`,
     },
@@ -76,6 +88,15 @@ export default defineConfig({
       // As on Vercel when the key was forgotten: locked for everybody.
       ...server(NO_KEY_PORT, { OWNER_ACCESS_KEY: "", VERCEL: "1" }),
       command: `${next} start -p ${NO_KEY_PORT}`,
+    },
+    {
+      // As on any other host when the key was forgotten: no key, no sign of Vercel, no switch.
+      ...server(BARE_PORT, {
+        OWNER_ACCESS_KEY: "",
+        OWNER_LOCK: "",
+        ...NOT_ON_VERCEL,
+      }),
+      command: `${next} start -p ${BARE_PORT}`,
     },
   ],
 })
