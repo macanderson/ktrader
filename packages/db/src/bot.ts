@@ -162,6 +162,7 @@ const isControl = exactly<BotControl>({
   armedTs: isMoment,
   armedUntil: isMoment,
   flattenOnStop: isBoolean,
+  clearedOrders: listOf(isId),
 })
 
 /** A new one every time: nobody can turn "off" into something else by changing what they were given. */
@@ -175,7 +176,17 @@ const off = (): BotControl => ({
   armedTs: 0,
   armedUntil: 0,
   flattenOnStop: false,
+  clearedOrders: [],
 })
+
+/** A document from before orders could be cleared has no list of them. That is the one part that may be missing. */
+const parseControl = (saved: unknown): BotControl | null => {
+  const whole: unknown =
+    typeof saved === "object" && saved !== null
+      ? { clearedOrders: [], ...saved }
+      : saved
+  return isControl(whole) ? whole : null
+}
 
 const parseWith =
   <T>(check: Check<T>) =>
@@ -183,7 +194,7 @@ const parseWith =
     check(saved) ? saved : null
 
 const controlOf = ({ userId }: Viewer): JsonDocument<BotControl> =>
-  jsonDocument(`bot/${userId}/control.json`, parseWith(isControl))
+  jsonDocument(`bot/${userId}/control.json`, parseControl)
 
 export interface ControlReading {
   /** Whenever there is a problem this says "off", on paper and without a plan. */
@@ -268,6 +279,25 @@ export const stopBot = (
 ): Promise<void> =>
   changeBotControl(store, viewer, now, ({ enabled }) =>
     enabled ? { enabled: false } : null
+  )
+
+/** As many cleared orders as are remembered. An id is never used twice, so an old one does no harm. */
+const MOST_CLEARED = 50
+
+/**
+ * Gives an order up for lost that nobody can find. The bot decides whether it can
+ * be cleared: only one without an answer, long after its last chance to trade.
+ */
+export const clearBotOrder = (
+  store: DocumentStore,
+  viewer: Viewer,
+  now: number,
+  clientId: string
+): Promise<void> =>
+  changeBotControl(store, viewer, now, ({ clearedOrders }) =>
+    clearedOrders.includes(clientId)
+      ? null
+      : { clearedOrders: [...clearedOrders, clientId].slice(-MOST_CLEARED) }
   )
 
 /** New limits. The bot applies them at its next look, together with its own ceilings. */

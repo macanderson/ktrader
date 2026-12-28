@@ -15,21 +15,21 @@ Lint, types, 4,119 tests, the production build and 169 browser tests pass on `ma
 The deployed app is locked. The owner signs in with `OWNER_ACCESS_KEY` (`docs/architecture.md`, "The owner
 lock"). Without that setting in Vercel the app shows "ktrader is locked" to everybody.
 
-| Part              | State                                                                                                                                                                                                                                                      |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/core`   | Odds, fees, signals, sizing, flow tiers, rules, simulator, the learner (`learning/trust.ts`), the rule picker (`playbook/`), order limits with a drawdown stop (`risk/`), the count of tries (`tries.ts`)                                                  |
-| `packages/kalshi` | Prices, trades, books, signing, order gateway. Public reads were tried live. Orders were only ever sent to the stand-in exchange in `src/testing`                                                                                                          |
-| `packages/live`   | The hub, the stream to the browser, the scheduled jobs (`jobs/`), the sealed weeks (`jobs/seal.ts`), the recorder's jobs (`jobs/record/`)                                                                                                                  |
-| `packages/feeds`  | Kraken and Bitstamp, the index estimate, news and calendar                                                                                                                                                                                                 |
-| `packages/db`     | Neon tables, the document store, the private Blob store, the filter that leaves sealed markets out (`left-out.ts`)                                                                                                                                         |
-| `apps/web`        | Now, Levels, Flow, Markets, Backtest, News, Journal, Lab and Bot on live and stored data. The scheduled jobs under `/api/cron`. The Bot page reads the bot's documents and writes arm, disarm, stop and limits to its control document. It places no order |
-| `apps/recorder`   | Two ways to run it. On a server: `apps/recorder/README.md` and `docs/recorder-on-aws.md`. On Vercel, as overlapping shifts: `docs/recorder-on-vercel.md`                                                                                                   |
-| `apps/bot`        | The paper bot (`docs/bot.md`): one trader for paper and for Kalshi's demo exchange, every order through `checkOrder`, a frozen rule with a checksum, a chained signal log, shifts with a lease. Real money is not connected                                |
+| Part              | State                                                                                                                                                                                                                                                                      |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/core`   | Odds, fees, signals, sizing, flow tiers, rules, simulator, the learner (`learning/trust.ts`), the rule picker (`playbook/`), order limits with a drawdown stop (`risk/`), the count of tries (`tries.ts`)                                                                  |
+| `packages/kalshi` | Prices, trades, books, signing, order gateway. Public reads were tried live. Orders were only ever sent to the stand-in exchange in `src/testing`                                                                                                                          |
+| `packages/live`   | The hub, the stream to the browser, the scheduled jobs (`jobs/`), the sealed weeks (`jobs/seal.ts`), the recorder's jobs (`jobs/record/`)                                                                                                                                  |
+| `packages/feeds`  | Kraken and Bitstamp, the index estimate, news and calendar                                                                                                                                                                                                                 |
+| `packages/db`     | Neon tables, the document store, the private Blob store, the filter that leaves sealed markets out (`left-out.ts`)                                                                                                                                                         |
+| `apps/web`        | Now, Levels, Flow, Markets, Backtest, News, Journal, Lab and Bot on live and stored data. The scheduled jobs under `/api/cron`. The Bot page reads the bot's documents and writes arm, disarm, stop, limits and cleared orders to its control document. It places no order |
+| `apps/recorder`   | Two ways to run it. On a server: `apps/recorder/README.md` and `docs/recorder-on-aws.md`. On Vercel, as overlapping shifts: `docs/recorder-on-vercel.md`                                                                                                                   |
+| `apps/bot`        | The paper bot (`docs/bot.md`): one trader for paper and for Kalshi's demo exchange, every order through `checkOrder`, a frozen rule with a checksum, a chained signal log, shifts with a lease. Real money is not connected                                                |
 
 ## Next steps, in order
 
-1. **Run the paper bot.** It needs a place to run: its own Vercel project as shifts, or a small server.
-   Then the demo exchange, which needs a demo key and was only ever tried against the stand-in.
+1. **Run the paper bot** on a small server in AWS: `docs/bot-on-aws.md` has the steps. The code and the
+   template are ready, and nothing exists in AWS yet. Then the demo exchange, which needs a demo key and was only ever tried against the stand-in.
 2. **Move the recorder to AWS**, with the second copy in S3: `docs/recorder-on-aws.md` has the steps.
    The code and the template are ready, and nothing exists in AWS yet. Until the switch the shifts on
    Vercel record: work through "Check on first deployment" in `docs/recorder-on-vercel.md`.
@@ -51,6 +51,9 @@ lock"). Without that setting in Vercel the app shows "ktrader is locked" to ever
   call after call, is not known.
 - The template, the script and the S3 store for AWS never ran against real AWS. CI builds the image and
   tests the store against a stand-in.
+- The same goes for the bot's template and script. CI builds its image and checks that it refuses to start
+  without its keys. The handover during an update is tested with made-up time, not with two containers.
+- That a ping keeps prices young in a quiet market is tested against stand-ins, not against the real Kalshi.
 - The kept reading of the Flow history (`use cache: remote`) has only run without a database.
 - `lossStop` is covered by unit tests only, not by the test with the unreliable exchange.
 - The owner lock was tried on Vercel in production only: it refuses a wrong key and the owner's key signs
@@ -73,8 +76,6 @@ lock"). Without that setting in Vercel the app shows "ktrader is locked" to ever
 - On a server, `Contracts.lose` writes no second gap while a whole gap is open. Shifts on Vercel do.
 - Do not run the server recorder and the shifts into the same Blob store, except for the switch in
   `docs/recorder-on-aws.md`, which starts at the first hour of a day.
-- The bot measures a quote's age from the last change of the best prices. In a quiet market most
-  signals are then refused as too old. The refusals are in the log. The fix belongs in the hub.
 - The owner lock has no rate limit: a wrong key costs half a second and nothing more. The key is at
   least 32 characters, so guessing is not practical. One session cannot be ended alone; a new key ends all.
 - A Vercel variable in a local env file (`vercel env pull` may write `VERCEL` or `VERCEL_ENV`) shuts
@@ -83,8 +84,6 @@ lock"). Without that setting in Vercel the app shows "ktrader is locked" to ever
   plan the control document holds, and the default plan when there is none.
 - The list of commands is in file storage (`bot/<userId>/commands/<YYYY-MM>.json`), not in the database.
   A refused request from another account is not written to it.
-- There is no command to clear an unknown order. A run that ended with one cannot be armed again until
-  the order resolves.
 - The signal log's chain shows tampering but is not a signature. Keep its head somewhere else from time
   to time.
 - `normalize.ts` `floorFrom`: prefer the strike in Kalshi's words when it differs from the number.
@@ -109,8 +108,8 @@ where they stopped. Run them with `uv run --with httpx --with pandas --with pyar
 - Do not change `research/study/{adaptive,official,common,waiting,touch}.py` or `research/fetch/average.py`
   before the sealed weeks and the coin test have been run. Their checksums are in the test plans.
 - Deribit's options data is for research only. It is never an input to a trading rule or a page.
-- A bot that trades real money should be one always-on process near Kalshi. On Vercel the paper bot
-  runs as shifts with a lease, in its own project, never inside the web app.
+- A bot that trades real money should be one always-on process near Kalshi. The bot never runs inside the
+  web app.
 - Tests that measure time on the wall clock fail on a busy machine. Count processor time, or wait for
   the event itself.
 - `pnpm exec` starts an install when it thinks the workspace changed. In a copy, call `node_modules/.bin/*`.
@@ -119,6 +118,7 @@ where they stopped. Run them with `uv run --with httpx --with pandas --with pyar
 
 - An AWS account of its own for the recorder, and three parameters in it: `docs/recorder-on-aws.md`.
   Until the switch there is one copy of each recording, in the first Blob store.
+- Four parameters in that account for the bot, and its stack: `docs/bot-on-aws.md`.
 - One look at the cron logs in Vercel: `/api/cron/minute` should answer 200 every minute.
 - A key for Kalshi's demo exchange, for the paper bot.
 - One click on each kind of contract link, and a license for the repository.

@@ -696,6 +696,8 @@ describe("Connection, message by message", () => {
   function script(channels: Channel[]) {
     const clock = new StepClock(NOON)
     const line = new ScriptLine()
+    /** What `asOfTs` was at every answer to a ping. */
+    const answers: (number | null)[] = []
     const connection = new Connection({
       url: "wss://script.test",
       credentials: { keyId: "script", privateKey: KEY },
@@ -706,6 +708,7 @@ describe("Connection, message by message", () => {
       dial: line.dial,
       timers: clock.timers,
       timing: { ...QUICK, ...TIMING },
+      onPong: () => answers.push(connection.asOfTs),
     })
     const wait = (ms: number): void => {
       clock.runUntil(clock.now() + ms)
@@ -721,8 +724,155 @@ describe("Connection, message by message", () => {
     const ok = (sid: number, seq: number, id = line.lastId): void => {
       line.hear({ id, sid, seq, type: "ok", msg: {} })
     }
-    return { clock, line, connection, wait, subscribed, change, ok }
+    /** A message that says when it left, `transitMs` ago by a clock that is `aheadMs` ahead of ours. */
+    const say = (transitMs: number, aheadMs = 0): void => {
+      const sentTs = clock.now() - transitMs + aheadMs
+      line.hear({ type: "hello", msg: {}, sending_ts_ms: sentTs })
+    }
+    return {
+      clock,
+      line,
+      connection,
+      wait,
+      subscribed,
+      change,
+      ok,
+      say,
+      answers,
+    }
   }
+
+  describe("the answer to a ping", () => {
+    /** A line that has just opened. */
+    function opened() {
+      const test = script([])
+      expect(test.connection.asOfTs).toBeNull()
+      test.connection.start()
+      test.line.open()
+      return test
+    }
+
+    it("says up to when everything has arrived, by Kalshi's clock", () => {
+      const { clock, line, connection, wait, say, answers } = opened()
+      const AHEAD = 3_000
+      say(40, AHEAD)
+      expect(connection.asOfTs).toBe(clock.now() - 40 + AHEAD)
+      wait(5_000)
+      const askedTs = clock.now()
+      connection.ping()
+      wait(80)
+      expect(connection.asOfTs).toBe(askedTs - 5_000 - 40 + AHEAD)
+      line.pong()
+      // From when the ping left, not from when the answer came.
+      expect(connection.asOfTs).toBe(askedTs - 40 + AHEAD)
+      expect(answers).toEqual([askedTs - 40 + AHEAD])
+      // It is no message, so what the last message said stays as it is.
+      expect(connection.sentTs).toBe(askedTs - 5_000 - 40 + AHEAD)
+    })
+
+    it("is not held back by one message that took long", () => {
+      const { clock, line, connection, wait, say } = opened()
+      say(40)
+      wait(100)
+      say(4_000)
+      wait(1_000)
+      const askedTs = clock.now()
+      connection.ping()
+      line.pong()
+      expect(connection.asOfTs).toBe(askedTs - 40)
+    })
+
+    it("never makes the time run back", () => {
+      const { clock, line, connection, wait, say } = opened()
+      say(40)
+      wait(1_000)
+      connection.ping()
+      wait(500)
+      say(10)
+      const saidTs = clock.now() - 10
+      line.pong()
+      expect(connection.asOfTs).toBe(saidTs)
+      wait(1_000)
+      connection.ping()
+      line.pong()
+      const provenTs = connection.asOfTs
+      // A message that left before the ping and was overtaken.
+      say(900)
+      expect(connection.asOfTs).toBe(provenTs)
+    })
+
+    it("goes by our own clock until Kalshi says the time", () => {
+      const { clock, line, connection, wait, say } = opened()
+      expect(connection.asOfTs).toBe(clock.now())
+      wait(2_000)
+      const askedTs = clock.now()
+      connection.ping()
+      wait(50)
+      line.pong()
+      expect(connection.asOfTs).toBe(askedTs)
+      // Kalshi's clock turns out to be behind. From here on it is the only one that counts.
+      say(40, -10_000)
+      expect(connection.asOfTs).toBe(clock.now() - 40 - 10_000)
+    })
+
+    it("counts only when it answers the question that is open", () => {
+      const { clock, line, connection, wait, answers } = opened()
+      const openedTs = clock.now()
+      line.pong("never asked")
+      wait(100)
+      connection.ping()
+      // One at a time.
+      connection.ping()
+      expect(line.pings).toHaveLength(1)
+      line.pong("something else")
+      expect(connection.asOfTs).toBe(openedTs)
+
+      // No answer for as long as an answer may take, so it asks again. The old answer is worth nothing then.
+      wait(TIMING.answerMs)
+      connection.ping()
+      expect(line.pings).toHaveLength(2)
+      line.pong(line.pings[0])
+      expect(connection.asOfTs).toBe(openedTs)
+      line.pong()
+      expect(connection.asOfTs).toBe(clock.now())
+      // The same answer twice.
+      wait(100)
+      line.pong()
+      expect(answers).toHaveLength(1)
+    })
+
+    it("does not carry over to the next connection", () => {
+      const { clock, line, connection, wait, say } = opened()
+      say(40, 60_000)
+      connection.ping()
+      line.pong()
+      connection.ping()
+      line.drop()
+      // Nobody to ask.
+      connection.ping()
+      expect(line.pings).toHaveLength(2)
+      wait(QUICK.longestRetryMs)
+      line.open()
+      const openedTs = clock.now()
+      expect(connection.asOfTs).toBe(openedTs)
+      wait(100)
+      line.pong()
+      expect(connection.asOfTs).toBe(openedTs)
+      connection.ping()
+      expect(line.pings).toHaveLength(3)
+    })
+
+    it("does not count as a sign that Kalshi still talks to us", () => {
+      const { clock, line, connection, wait } = opened()
+      const openedTs = clock.now()
+      wait(1_000)
+      connection.ping()
+      line.pong()
+      expect(connection.heardTs).toBe(openedTs)
+      wait(QUICK.silenceMs)
+      expect(connection.isOpen).toBe(false)
+    })
+  })
 
   /** Notes which market each message was about. */
   function listenToMarkets() {

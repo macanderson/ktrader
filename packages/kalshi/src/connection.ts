@@ -66,6 +66,8 @@ const TIMING: Timing = {
 /** One open line to Kalshi. */
 export interface Line {
   send: (text: string) => void
+  /** Asks Kalshi for a sign of life. It sends the text back in a pong. */
+  ping: (text: string) => void
   /** Hangs up without a goodbye. `onClose` follows. */
   cut: () => void
 }
@@ -75,6 +77,8 @@ export interface LineEvents {
   onOpen: () => void
   /** Kalshi is there and has nothing to say. */
   onPing: () => void
+  /** Kalshi's answer to our own ping, with the text we sent. */
+  onPong: (text: string) => void
   onMessage: (text: string) => void
   /** The end, once. With the status when Kalshi turned the line down. */
   onClose: (refusal: number | null) => void
@@ -122,6 +126,8 @@ export interface ConnectionOptions {
   dial?: Dial
   timers?: Timers
   timing?: Partial<Timing>
+  /** Kalshi answered a `ping`, so `asOfTs` has moved on. */
+  onPong?: () => void
 }
 
 type Action =
@@ -221,8 +227,14 @@ export class Connection {
   private attempts = 0
   private openedTs = 0
   private lastId = 0
+  private lastPing = 0
   /** How often in a row Kalshi turned the key down. */
   private refusals = 0
+  /** Our ping that has no answer yet, and when it left. */
+  private asked: { text: string; ts: number } | null = null
+  /** The latest moment that an answered ping vouches for. */
+  private provenTs: number | null = null
+  /** Between Kalshi's clock when it sent a message and ours when it came, for the latest ones. Below zero when our clock is behind. */
   private delays: number[] = []
   private stopTicking: (() => void) | undefined
   private stopRetrying: (() => void) | undefined
@@ -269,7 +281,34 @@ export class Connection {
   /** How long the latest messages were on their way. */
   get delayMs(): number | null {
     const sorted = [...this.delays].sort((a, b) => a - b)
-    return sorted[Math.floor(sorted.length / 2)] ?? null
+    const middle = sorted[Math.floor(sorted.length / 2)]
+    return middle === undefined ? null : Math.max(0, middle)
+  }
+
+  /**
+   * Up to when everything Kalshi sent has arrived, by its own clock where it
+   * says the time. A message moves this on, and so does the answer to a `ping`.
+   * Null before the first connection.
+   */
+  get asOfTs(): number | null {
+    const { sentTs, heardTs, provenTs } = this
+    const saidTs = sentTs ?? heardTs
+    return saidTs === null ? null : Math.max(saidTs, provenTs ?? -Infinity)
+  }
+
+  /**
+   * Asks whether Kalshi has sent anything that is not here yet. On a quiet line
+   * nothing else tells "no news" from "no connection". Messages and answers come
+   * in the order in which they were sent, so an answer means that all from before
+   * the question has arrived. One question at a time.
+   */
+  ping(): void {
+    const now = this.now()
+    const { asked, line } = this
+    if (!this.isOpen || !line) return
+    if (asked && now - asked.ts < this.timing.answerMs) return
+    this.asked = { text: String(++this.lastPing), ts: now }
+    line.ping(this.asked.text)
   }
 
   /**
@@ -317,7 +356,7 @@ export class Connection {
         this.isOpen = true
         this.refusals = 0
         this.problem = null
-        this.sentTs = null
+        this.sentTs = this.provenTs = this.asked = null
         this.delays = []
         this.openedTs = this.heardTs = this.now()
         this.stopTicking = this.timers.every(this.timing.tickMs, () => {
@@ -327,6 +366,9 @@ export class Connection {
       },
       onPing: () => {
         this.heardTs = this.now()
+      },
+      onPong: (text) => {
+        if (this.line === line) this.answered(text)
       },
       onMessage: (text) => {
         // Several messages arrive in one piece, and handling one of them may have stopped us.
@@ -352,6 +394,9 @@ export class Connection {
     })
     socket.on("open", events.onOpen)
     socket.on("ping", events.onPing)
+    socket.on("pong", (data) => {
+      events.onPong(data.toString("utf8"))
+    })
     socket.on("message", (data) => {
       events.onMessage((data as Buffer).toString("utf8"))
     })
@@ -367,6 +412,9 @@ export class Connection {
     return {
       send: (text) => {
         socket.send(text)
+      },
+      ping: (text) => {
+        socket.ping(text)
       },
       cut: () => {
         socket.terminate()
@@ -519,6 +567,23 @@ export class Connection {
     this.line?.send(JSON.stringify(message))
   }
 
+  /**
+   * Kalshi had our ping after it left here, so its answer vouches for that
+   * moment and not for a later one. The shortest delay we know turns it into
+   * Kalshi's time. No message is faster than that, so the result is never too late.
+   *
+   * This does not count as having heard something: Kalshi goes on pinging a quiet
+   * line by itself, and when it stops doing so something is wrong.
+   */
+  private answered(text: string): void {
+    const { asked, delays, provenTs } = this
+    if (asked?.text !== text) return
+    this.asked = null
+    const ts = asked.ts - (delays.length > 0 ? Math.min(...delays) : 0)
+    this.provenTs = Math.max(ts, provenTs ?? -Infinity)
+    this.options.onPong?.()
+  }
+
   private receive(text: string): void {
     this.heardTs = this.now()
     let frame: Frame
@@ -529,8 +594,10 @@ export class Connection {
       return
     }
     if (frame.sentTs !== null) {
+      // Until now the only clock was ours, and what it said does not compare.
+      if (this.sentTs === null) this.provenTs = null
       this.sentTs = frame.sentTs
-      this.delays.push(Math.max(0, this.heardTs - frame.sentTs))
+      this.delays.push(this.heardTs - frame.sentTs)
       if (this.delays.length > DELAYS_KEPT) this.delays.shift()
     }
     const owner = [...this.subscriptions.values()].find(

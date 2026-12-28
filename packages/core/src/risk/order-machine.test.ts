@@ -8,6 +8,9 @@ import { OPEN, orderWith, requestWith } from "../sim/testing"
 import { createRandom } from "../testing/random"
 import {
   canSettle,
+  givenUp,
+  hopelessFrom,
+  isHopeless,
   commandsOf,
   endOrder,
   forgetOrders,
@@ -278,6 +281,75 @@ describe("the life of an order", () => {
       "run-3",
       "run-4",
     ])
+  })
+})
+
+describe("an order that is given up for lost", () => {
+  const lost = (changes: Partial<Order> = {}): Order =>
+    orderWith({ status: "unknown", createdTs: NOW, ...changes })
+
+  it("is hopeless two minutes after its last chance to trade, and not before", () => {
+    const order = lost({ expiresTs: NOW + 10_000 })
+    expect(hopelessFrom(order)).toBe(NOW + 130_000)
+    expect(isHopeless(order, NOW + 130_000)).toBe(false)
+    expect(isHopeless(order, NOW + 130_001)).toBe(true)
+    // Without an expiry its last chance is the moment its answer was due.
+    expect(hopelessFrom(lost({ expiresTs: null }))).toBe(NOW + 135_000)
+    expect(hopelessFrom(order, { answerMs: 1, doubtMs: 5 })).toBe(NOW + 10_005)
+  })
+
+  it("is only ever one without an answer", () => {
+    const statuses: OrderStatus[] = [
+      "pending",
+      "resting",
+      "filled",
+      "canceled",
+      "rejected",
+    ]
+    for (const status of statuses)
+      expect(isHopeless(lost({ status }), NOW + 3_600_000)).toBe(false)
+  })
+
+  it("is over, keeps its id, and lets its market be settled", () => {
+    const ledger = recoverLedger(started({ expiresTs: NOW + 10_000 }))
+    const order = only(ledger)
+    if (!order) throw new Error("There is no order.")
+    expect(canSettle(ledger, order.ticker)).toBe(false)
+    const cleared = noteOrder(ledger, givenUp(order, NOW + 200_000))
+    expect(only(cleared)).toMatchObject({
+      status: "rejected",
+      filledQty: 0,
+      updatedTs: NOW + 200_000,
+    })
+    expect(only(cleared)?.error).toContain("The owner cleared it")
+    expect(openOrders(cleared)).toEqual([])
+    expect(canSettle(cleared, order.ticker)).toBe(true)
+    // The id stays taken: nothing can send this order again.
+    expect(
+      startOrder(
+        cleared,
+        { request: requestWith({ clientId: order.clientId }), until: null },
+        NOW + 200_000
+      )
+    ).toBe(null)
+  })
+
+  it("counts as canceled when a part of it had traded", () => {
+    const order = lost({ filledQty: 100, avgPrice: 5_000 })
+    expect(givenUp(order, NOW + 200_000)).toMatchObject({
+      status: "canceled",
+      filledQty: 100,
+      avgPrice: 5_000,
+    })
+  })
+
+  it("is taken back when it turns up after all", () => {
+    const ledger = recoverLedger(started({ expiresTs: NOW + 10_000 }))
+    const order = only(ledger)
+    if (!order) throw new Error("There is no order.")
+    const cleared = noteOrder(ledger, givenUp(order, NOW + 200_000))
+    const found = noteOrder(cleared, { ...order, status: "resting" })
+    expect(openOrders(found)).toHaveLength(1)
   })
 })
 

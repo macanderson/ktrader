@@ -14,6 +14,8 @@ import { SelectField, TextField } from "@ktrader/ui/kit/field"
 import { cn } from "@ktrader/ui/lib/utils"
 import * as React from "react"
 
+import { tickerName } from "@/lib/records"
+
 import type { BotCommand, BotReading } from "./api"
 import {
   LIMIT_FIELDS,
@@ -22,6 +24,7 @@ import {
   type LimitTexts,
   parseLimits,
 } from "./limits"
+import { lostOrders } from "./reading"
 import type { Sent } from "./store"
 import { actionWords, NO_REAL_MONEY } from "./words"
 
@@ -229,6 +232,89 @@ export function BotActions({
               className="touch-target"
             >
               {isSending ? "Stopping" : "Stop the bot now"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+
+/**
+ * One line and one button for every order that nobody can find. The bot stays
+ * stopped until each of them is cleared, and only the owner can do that.
+ */
+export function ClearOrders({
+  reading,
+  now,
+  onCommand,
+}: {
+  reading: BotReading
+  now: number
+  onCommand: SendCommand
+}) {
+  const [asked, setAsked] = React.useState<string | null>(null)
+  const [done, setDone] = React.useState<string | null>(null)
+  const { isSending, problem, send, forget } = useSend(onCommand, (sent) => {
+    setAsked(null)
+    setDone(sent.text)
+  })
+  const lost = lostOrders(reading, now)
+  return (
+    <div
+      className={cn("grid gap-3", (lost.length > 0 || done !== null) && "mt-4")}
+    >
+      {lost.map(({ clientId, ticker }) => (
+        <div
+          key={clientId}
+          className="flex flex-wrap items-center justify-between gap-3"
+        >
+          <p className="max-w-[62ch] text-ui text-muted-foreground">
+            Nobody can say what became of the order on {tickerName(ticker)}. The
+            bot does not trade until you clear it.
+          </p>
+          <Button
+            variant="outline"
+            onClick={() => {
+              forget()
+              setDone(null)
+              setAsked(clientId)
+            }}
+            className="touch-target"
+          >
+            Clear this order
+          </Button>
+        </div>
+      ))}
+      <p
+        aria-live="polite"
+        className={cn("text-ui font-medium", done === null && "sr-only")}
+      >
+        {done}
+      </p>
+      <Dialog
+        open={asked !== null}
+        onOpenChange={(isOpen) => {
+          if (!isOpen && !isSending) setAsked(null)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Clear a lost order</DialogTitle>
+            <Words lines={actionWords("clear", reading, now)} />
+          </DialogHeader>
+          <Problem problem={problem} />
+          <DialogFooter>
+            <NotNow />
+            <Button
+              disabled={isSending}
+              onClick={() => {
+                if (asked !== null)
+                  void send({ kind: "clear", clientId: asked })
+              }}
+              className="touch-target"
+            >
+              {isSending ? "Clearing" : "Clear the order"}
             </Button>
           </DialogFooter>
         </DialogContent>

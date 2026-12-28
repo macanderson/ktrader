@@ -6,11 +6,13 @@ import {
   BOT_SILENT_MS,
   type BotControl,
   type BotStatus,
+  type Order,
   permission,
   planProblem,
   ruleChecksum,
   stopDistances,
 } from "@ktrader/core"
+import { isHopeless } from "@ktrader/core/risk/order-machine"
 
 import type { BotReading } from "./api"
 
@@ -24,6 +26,16 @@ export interface ReadingParts {
   status: BotStatus | null
   statusUnreachable: boolean
 }
+
+/** The orders that nobody can find any more and that the owner has not cleared yet. */
+export const lostOrders = (
+  { status, control }: Pick<BotReading, "status" | "control">,
+  now: number
+): Order[] =>
+  (status?.openOrders ?? []).filter(
+    (order) =>
+      isHopeless(order, now) && !control.clearedOrders.includes(order.clientId)
+  )
 
 export function readingOf(parts: ReadingParts): BotReading {
   const { control, status, now } = parts

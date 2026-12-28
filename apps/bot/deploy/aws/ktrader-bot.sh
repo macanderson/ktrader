@@ -1,0 +1,157 @@
+#!/bin/bash
+# Runs the paper bot on its server in AWS. `ktrader-bot help` says how.
+# docs/bot-on-aws.md has the steps in order. No secret is ever printed or
+# written to the disk: the keys come from Parameter Store at every start and
+# live in memory only.
+#
+# It trades on paper only. The four settings below are all the bot gets, and
+# there is no way here to give it another one.
+set -euo pipefail
+
+CODE=/opt/ktrader
+HERE=$CODE/apps/bot/deploy/aws
+PARAMETERS=/ktrader/bot
+
+say() { echo "ktrader-bot: $*"; }
+fail() {
+  say "$*" >&2
+  exit 1
+}
+
+parameter() {
+  aws ssm get-parameter --region "$REGION" --with-decryption \
+    --name "$PARAMETERS/$1" --query Parameter.Value --output text
+}
+
+# Called by systemd before every start.
+secrets() {
+  local file=/run/ktrader/bot-$1.env id key token database
+  id=$(parameter KALSHI_API_KEY_ID)
+  key=$(parameter KALSHI_PRIVATE_KEY)
+  token=$(parameter BLOB_READ_WRITE_TOKEN)
+  database=$(parameter DATABASE_URL)
+  # An environment file has one line for each setting, and a PEM file has many.
+  [[ $key == -----BEGIN* ]] && key=$(base64 -w0 <<<"$key")
+  umask 077
+  mkdir -p "$(dirname "$file")"
+  rm -f "$file"
+  {
+    echo "KALSHI_API_KEY_ID=$id"
+    echo "KALSHI_PRIVATE_KEY=$key"
+    echo "BLOB_READ_WRITE_TOKEN=$token"
+    # In quotes, because a "#" would start a comment.
+    echo "DATABASE_URL='$database'"
+  } >"$file"
+  # 1000 is the user "node" in the container, which reads it. Nobody can change it.
+  chown 1000:1000 "$file"
+  chmod 400 "$file"
+}
+
+# The place in use: the one that systemd starts with the server.
+place() {
+  if systemctl is-enabled --quiet ktrader-bot@b; then echo b; else echo a; fi
+}
+
+build() {
+  docker build -f "$CODE/apps/bot/deploy/Dockerfile" \
+    --label "commit=$(git -C "$CODE" rev-parse HEAD)" -t "ktrader-bot:$1" "$CODE"
+  docker image prune -f >/dev/null
+}
+
+setup() {
+  install -m 755 "$HERE/ktrader-bot.sh" /usr/local/bin/ktrader-bot
+  install -m 644 "$HERE/ktrader-bot@.service" /etc/systemd/system/
+  systemctl daemon-reload
+}
+
+pid_of() { systemctl show --property MainPID --value "ktrader-bot@$1"; }
+
+# True once the bot in this place has read its books and holds the lease or
+# waits for it, and has then stayed up for a while.
+comes_up() {
+  local since=$2 pid
+  for _ in {1..90}; do
+    if grep -qE "Took the lease|Waiting for its lease" \
+      < <(journalctl --unit "ktrader-bot@$1" --since "@$since" --output cat); then
+      pid=$(pid_of "$1")
+      sleep 15
+      [[ $pid != 0 && $(pid_of "$1") == "$pid" ]]
+      return
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+case "${1:-help}" in
+install)
+  setup
+  build a
+  systemctl enable ktrader-bot@a
+  # Without its keys it tries again every ten seconds, so they may also come later.
+  systemctl start --no-block ktrader-bot@a
+  say "started. Look at it with: ktrader-bot status"
+  ;;
+start)
+  systemctl enable --now "ktrader-bot@$(place)"
+  say "started. Look at it with: ktrader-bot status"
+  ;;
+restart)
+  systemctl restart "ktrader-bot@$(place)"
+  say "started again with the keys that are in Parameter Store now."
+  ;;
+stop)
+  # The place stays enabled, so the bot is back after the server starts again.
+  systemctl stop ktrader-bot@a ktrader-bot@b
+  say "stopped. What waited is canceled, and positions are held to their results."
+  ;;
+update)
+  commit=${2:-}
+  [[ $commit =~ ^[0-9a-f]{40}$ ]] || fail "give the full hash of a commit on main."
+  git -C "$CODE" fetch origin main
+  git -C "$CODE" merge-base --is-ancestor "$commit" origin/main ||
+    fail "$commit is not on main."
+  git -C "$CODE" checkout --detach "$commit"
+  # The new script takes over from here. The old bot trades until the new one is ready.
+  exec bash "$HERE/ktrader-bot.sh" finish-update
+  ;;
+finish-update)
+  setup
+  old=$(place)
+  if [[ $old == a ]]; then new=b; else new=a; fi
+  systemctl stop "ktrader-bot@$new"
+  build "$new"
+  since=$(date +%s)
+  if ! systemctl start "ktrader-bot@$new" || ! comes_up "$new" "$since"; then
+    systemctl stop "ktrader-bot@$new"
+    fail "the new version did not come up, so the old one goes on. Look at: journalctl -u ktrader-bot@$new -n 50"
+  fi
+  systemctl enable "ktrader-bot@$new"
+  systemctl disable "ktrader-bot@$old"
+  # The old one gives the lease back, and the new one takes it within some seconds.
+  systemctl stop "ktrader-bot@$old"
+  say "updated. Look at it with: ktrader-bot status"
+  ;;
+secrets)
+  [[ ${2:-} == [ab] ]] || fail "say which place: a or b."
+  # shellcheck source=/dev/null
+  . /etc/ktrader/aws.conf
+  secrets "$2"
+  ;;
+status)
+  now=$(place)
+  say "commit $(docker image inspect --format '{{index .Config.Labels "commit"}}' "ktrader-bot:$now")"
+  say "$(systemctl is-active "ktrader-bot@$now" || true) in place $now"
+  journalctl --unit "ktrader-bot@$now" --lines 20 --output cat --no-pager
+  ;;
+*)
+  cat <<HELP
+ktrader-bot status             which version runs, and its last lines
+ktrader-bot stop               end it cleanly until "start" or until the server starts again
+ktrader-bot start              start it again
+ktrader-bot restart            end it cleanly and start it with changed keys
+ktrader-bot update <commit>    run another commit of main. The old version trades until the new one is ready
+journalctl -fu 'ktrader-bot@*'  what it says
+HELP
+  ;;
+esac
