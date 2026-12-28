@@ -19,6 +19,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request is checked out as its merge with main. The commit before
+          # that is main, which says which files the pull request changes.
+          fetch-depth: 2
       # Reads the pnpm version from the "packageManager" field of package.json.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -26,6 +30,11 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: The files that a pull request changes are formatted
+        if: github.event_name == 'pull_request'
+        run: |
+          git diff --name-only --diff-filter=d -z HEAD^1 HEAD > changed.txt
+          xargs -0 -r pnpm exec prettier --check --ignore-unknown < changed.txt
       # Checks and build are separate steps: `next build` rewrites .next while
       # the type-checker reads it, so they must not run in the same invocation.
       - run: pnpm exec turbo run lint typecheck test --ui=stream
@@ -91,3 +100,77 @@ jobs:
           refuses BLOB_READ_WRITE_TOKEN
           echo "BLOB_READ_WRITE_TOKEN=not-a-real-token" >> bot.env
           refuses KALSHI_PRIVATE_KEY
+
+  engine-image:
+    name: The engine's image
+    # The servers in AWS have the same processor.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -f apps/engine/deploy/Dockerfile -t ktrader-engine .
+      # Started like in AWS, but without its settings. It must list everything that
+      # is missing and end with 78, before it connects to anything.
+      - name: Starts, reads its settings and refuses to run without them
+        run: |
+          refuses() {
+            code=0
+            docker run --rm --network none --read-only --tmpfs /tmp \
+              --cap-drop ALL --security-opt no-new-privileges --memory 1g \
+              "$@" ktrader-engine > out.txt 2>&1 || code=$?
+            cat out.txt
+            test "$code" = 78
+            for name in DATABASE_URL VALKEY_URL VALKEY_AUTH_TOKEN KALSHI_API_KEY_ID KALSHI_PRIVATE_KEY; do
+              grep -q "$name" out.txt
+            done
+          }
+          refuses
+          grep -q "CONTRACT_PACKAGES is not set" out.txt
+          # The sample is in the image. ktrader's own package is not.
+          refuses --env CONTRACT_PACKAGES=@ktrader/contracts/sample
+          if grep -q CONTRACT_PACKAGES out.txt; then exit 1; fi
+          refuses --env CONTRACT_PACKAGES=@macanderson/ktrader-contracts
+          grep -q "@macanderson/ktrader-contracts, which is not installed here" out.txt
+
+  stream-image:
+    name: The stream's image
+    # The servers in AWS have the same processor.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -f apps/stream/deploy/Dockerfile -t ktrader-stream .
+      # Started like in AWS, but without its settings. It must list everything that
+      # is missing and end with 78, before it connects to anything.
+      - name: Starts, reads its settings and refuses to run without them
+        run: |
+          code=0
+          docker run --rm --network none --read-only --tmpfs /tmp \
+            --cap-drop ALL --security-opt no-new-privileges --memory 512m \
+            ktrader-stream > out.txt 2>&1 || code=$?
+          cat out.txt
+          test "$code" = 78
+          for name in DATABASE_URL VALKEY_URL VALKEY_AUTH_TOKEN STREAM_TOKEN_PUBLIC_KEY; do
+            grep -q "$name" out.txt
+          done
+      # Nothing that only the web app needs, and no model or strategy.
+      - name: Holds its own packages and nothing else
+        run: |
+          docker run --rm --network none ktrader-stream node -e '
+            const { readdirSync, readFileSync } = require("node:fs")
+            const read = (path) =>
+              JSON.parse(readFileSync(`/app/${path}/package.json`, "utf8")).dependencies
+            const own = { ...read("apps/stream"), ...read("packages/core"), ...read("packages/db") }
+            const inStore = readdirSync("/app/node_modules/.pnpm")
+            const web = Object.keys({ ...read("apps/web"), ...read("packages/ui") })
+              .filter((name) => !(name in own))
+              .filter((name) =>
+                inStore.some((one) => one.startsWith(`${name.replace("/", "+")}@`)))
+            const sources = ["apps", "packages"].flatMap((folder) =>
+              readdirSync(`/app/${folder}`)
+                .filter((name) => readdirSync(`/app/${folder}/${name}`).length > 1)
+                .map((name) => `${folder}/${name}`))
+            console.log({ web, sources })
+            const allowed = ["apps/stream", "packages/core", "packages/db"]
+            process.exit(web.length === 0 && sources.join() === allowed.join() ? 0 : 1)
+          '
