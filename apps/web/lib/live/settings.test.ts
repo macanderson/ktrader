@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest"
+
+import { fakeStorage } from "../settings/testing"
 import { createSettingsStore, DEFAULT_SETTINGS, readSettings } from "./settings"
+
+const OWNERS = "ktrader.account.owner.settings"
 
 const chosen = {
   bankroll: 250_000_000,
@@ -12,15 +16,12 @@ const chosen = {
 /** What a browser keeps for one site, and a way to pretend that another tab changed it. */
 function browser(saved?: string) {
   const kept = new Map<string, string>(
-    saved === undefined ? [] : [["ktrader.settings", saved]]
+    saved === undefined ? [] : [[OWNERS, saved]]
   )
   let announce = (_event: { key: string | null }) => {}
   return {
     kept,
-    storage: {
-      getItem: (key: string) => kept.get(key) ?? null,
-      setItem: (key: string, value: string) => void kept.set(key, value),
-    },
+    storage: fakeStorage(kept),
     tabs: {
       addEventListener(_type: string, listener: unknown) {
         announce = listener as typeof announce
@@ -72,7 +73,7 @@ describe("readSettings", () => {
 describe("createSettingsStore", () => {
   it("saves a change, tells everyone, and finds it the next time", () => {
     const { storage } = browser()
-    const store = createSettingsStore(storage)
+    const store = createSettingsStore(storage, null, "owner")
     expect(store.get()).toEqual(DEFAULT_SETTINGS)
     let told = 0
     const leave = store.subscribe(() => told++)
@@ -82,7 +83,7 @@ describe("createSettingsStore", () => {
     leave()
     store.change({ bankroll: 5_000_000 })
     expect(told).toBe(1)
-    expect(createSettingsStore(storage).get()).toEqual({
+    expect(createSettingsStore(storage, null, "owner").get()).toEqual({
       ...DEFAULT_SETTINGS,
       sound: true,
       bankroll: 5_000_000,
@@ -91,10 +92,10 @@ describe("createSettingsStore", () => {
 
   it("follows changes made in another tab", () => {
     const { storage, tabs, otherTab } = browser(JSON.stringify(chosen))
-    const store = createSettingsStore(storage, tabs)
+    const store = createSettingsStore(storage, tabs, "owner")
     let told = 0
     store.subscribe(() => told++)
-    otherTab("ktrader.settings", JSON.stringify({ ...chosen, sound: false }))
+    otherTab(OWNERS, JSON.stringify({ ...chosen, sound: false }))
     expect(store.get()).toEqual({ ...chosen, sound: false })
     otherTab("somebody.else", "1")
     expect(told).toBe(1)
@@ -107,10 +108,26 @@ describe("createSettingsStore", () => {
     const refuse = () => {
       throw new Error("blocked")
     }
-    for (const storage of [null, { getItem: refuse, setItem: refuse }]) {
-      const store = createSettingsStore(storage)
+    const blocked = {
+      length: 0,
+      key: refuse,
+      getItem: refuse,
+      setItem: refuse,
+      removeItem: refuse,
+    }
+    for (const storage of [null, blocked]) {
+      const store = createSettingsStore(storage, null, "owner")
       store.change({ risk: "careful" })
       expect(store.get()).toEqual({ ...DEFAULT_SETTINGS, risk: "careful" })
     }
+  })
+
+  it("keeps nothing while nobody is signed in", () => {
+    const { kept, storage } = browser()
+    const store = createSettingsStore(storage, null, null)
+    store.change({ risk: "careful" })
+    expect(store.get().risk).toBe("careful")
+    expect(store.account).toBeNull()
+    expect([...kept]).toEqual([])
   })
 })
