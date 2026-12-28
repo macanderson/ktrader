@@ -22,6 +22,7 @@ import type { Construct } from "constructs"
 import type { FoundationStack } from "./foundation-stack"
 import {
   certificateName,
+  CONTRACT_PACKAGES,
   type EnvironmentSettings,
   repositoryName,
   secretName,
@@ -230,11 +231,13 @@ export class ServicesStack extends Stack {
       ),
       environment: {
         KTRADER_ENVIRONMENT: name,
-        VALKEY_HOST: this.valkeyHost,
-        VALKEY_PORT: String(VALKEY_PORT),
-        ...(service === "stream" ? { PORT: String(STREAM_PORT) } : {}),
+        // Without the password, which comes as a secret beside it.
+        VALKEY_URL: `rediss://${this.valkeyHost}:${VALKEY_PORT}`,
+        ...(service === "stream"
+          ? { STREAM_PORT: String(STREAM_PORT) }
+          : { CONTRACT_PACKAGES }),
         ...(service === "bot"
-          ? { CUSTOMER_KEY_ARN: this.foundation.customerKey.keyArn }
+          ? { VAULT_KMS_KEY_ID: this.foundation.customerKey.keyArn }
           : {}),
       },
       secrets: Object.fromEntries(

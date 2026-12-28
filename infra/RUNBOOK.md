@@ -74,14 +74,15 @@ For the secrets, choose the type **SecureString** and the key
 `alias/ktrader-staging-settings`. **Not** `alias/aws/ssm`: a service cannot read a
 parameter that uses that key.
 
-| Name                                         | Value                                                   |
-| -------------------------------------------- | ------------------------------------------------------- |
-| `/ktrader/staging/valkey/AUTH_TOKEN`         | A new password: 64 characters, only letters and numbers |
-| `/ktrader/staging/engine/DATABASE_URL`       | The connection string for the engine                    |
-| `/ktrader/staging/engine/KALSHI_API_KEY_ID`  | The ID of a **read-only** Kalshi key                    |
-| `/ktrader/staging/engine/KALSHI_PRIVATE_KEY` | The whole content of that key's file                    |
-| `/ktrader/staging/stream/DATABASE_URL`       | The connection string for the stream                    |
-| `/ktrader/staging/bot/DATABASE_URL`          | The connection string for the bot                       |
+| Name                                              | Value                                                                           |
+| ------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `/ktrader/staging/valkey/AUTH_TOKEN`              | A new password: 64 characters, only letters and numbers                         |
+| `/ktrader/staging/engine/DATABASE_URL`            | The connection string for the engine                                            |
+| `/ktrader/staging/engine/KALSHI_API_KEY_ID`       | The ID of a **read-only** Kalshi key                                            |
+| `/ktrader/staging/engine/KALSHI_PRIVATE_KEY`      | The whole content of that key's file                                            |
+| `/ktrader/staging/stream/DATABASE_URL`            | The connection string for the stream                                            |
+| `/ktrader/staging/stream/STREAM_TOKEN_PUBLIC_KEY` | The public half of the web app's token key, in PEM form. Never the private half |
+| `/ktrader/staging/bot/DATABASE_URL`               | The connection string for the bot                                               |
 
 Staging needs a database of its own, never the one of production. `openssl rand -hex 32`
 makes a good password.

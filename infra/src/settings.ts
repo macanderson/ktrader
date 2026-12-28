@@ -86,7 +86,8 @@ export const ENVIRONMENTS: EnvironmentSettings[] = [
  */
 export const SECRETS: Record<ServiceName, string[]> = {
   engine: ["DATABASE_URL", "KALSHI_API_KEY_ID", "KALSHI_PRIVATE_KEY"],
-  stream: ["DATABASE_URL"],
+  // Not a secret, but it is kept with the others: it checks the web app's tokens.
+  stream: ["DATABASE_URL", "STREAM_TOKEN_PUBLIC_KEY"],
   bot: ["DATABASE_URL"],
 }
 
@@ -97,6 +98,9 @@ export const STOP_SECONDS: Record<ServiceName, number> = {
   // The most that Fargate allows.
   bot: 120,
 }
+
+/** The private package with the paid models. The engine and the bot load it by name. */
+export const CONTRACT_PACKAGES = "@macanderson/ktrader-contracts"
 
 export const STREAM_PORT = 8080
 export const STREAM_HEALTH_PATH = "/healthz"

@@ -42,15 +42,17 @@ change, without any AWS account.
 A service needs these in its environment. Every secret is a parameter with the
 same name, at `/ktrader/<environment>/<service>/<name>`.
 
-| Name                                      | Who gets it | What it is                                     |
-| ----------------------------------------- | ----------- | ---------------------------------------------- |
-| `KTRADER_ENVIRONMENT`                     | All         | `staging` or `production`                      |
-| `VALKEY_HOST`, `VALKEY_PORT`              | All         | Where Valkey is. It only speaks TLS            |
-| `VALKEY_AUTH_TOKEN`                       | All         | Valkey's password                              |
-| `DATABASE_URL`                            | All         | Neon. Each service has a parameter of its own  |
-| `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY` | Engine      | A Kalshi key that can only read                |
-| `PORT`                                    | Stream      | 8080. The health check is `GET /healthz`       |
-| `CUSTOMER_KEY_ARN`                        | Bot         | The KMS key that opens a customer's Kalshi key |
+| Name                                      | Who gets it | What it is                                                                          |
+| ----------------------------------------- | ----------- | ----------------------------------------------------------------------------------- |
+| `KTRADER_ENVIRONMENT`                     | All         | `staging` or `production`                                                           |
+| `VALKEY_URL`                              | All         | Valkey's address, `rediss://host:6379`, without the password                        |
+| `VALKEY_AUTH_TOKEN`                       | All         | Valkey's password                                                                   |
+| `DATABASE_URL`                            | All         | Neon. Each service has a parameter of its own                                       |
+| `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY` | Engine      | A Kalshi key that can only read                                                     |
+| `STREAM_TOKEN_PUBLIC_KEY`                 | Stream      | The public half of the key with which the web app makes the tokens of its customers |
+| `STREAM_PORT`                             | Stream      | 8080. The health check is `GET /healthz`                                            |
+| `CONTRACT_PACKAGES`                       | Engine, bot | The name of the private package with the paid models                                |
+| `VAULT_KMS_KEY_ID`                        | Bot         | The KMS key that opens a customer's Kalshi key                                      |
 
 To add a secret, add its name to `SECRETS` in `src/settings.ts`, and make the
 parameter before you deploy. A task does not start while one is missing.
