@@ -1,0 +1,31 @@
+import { getViewer } from "@ktrader/db"
+import { watchExchanges } from "@ktrader/feeds/exchanges/watch"
+import { createBarsLoader } from "@ktrader/live/bars"
+import { createMinuteHistory } from "@ktrader/live/history"
+import { bulkRest, quickRest } from "@ktrader/live/jobs/kalshi"
+import { runMinute } from "@ktrader/live/jobs/minute"
+import { openHub } from "@ktrader/live/open-hub"
+
+import { cronJob, readKey } from "../cron"
+
+/** Learning a day of hourly contracts takes about three minutes. Most runs are done in twenty seconds. */
+export const maxDuration = 300
+
+/** Learning reads whole days. The odds of this minute do not wait behind it. */
+const load = createBarsLoader(bulkRest())
+const rest = quickRest()
+const history = createMinuteHistory(rest)
+
+/** Every minute: learns from what has finished, writes the odds down and looks up results. */
+export const GET = cronJob(maxDuration, async (tools) => {
+  const [key, viewer] = await Promise.all([readKey(), getViewer()])
+  return runMinute({
+    ...tools,
+    openHub: () => openHub({ ...key, watchExchanges }),
+    rest,
+    load,
+    history,
+    viewer,
+    hasDatabase: Boolean(process.env.DATABASE_URL),
+  })
+})

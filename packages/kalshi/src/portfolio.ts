@@ -1,0 +1,186 @@
+/**
+ * Our own account over REST: orders, fills, positions, money and order groups, on
+ * one of Kalshi's exchanges and in one subaccount. It passes on what Kalshi says
+ * and decides nothing. Like `rest.ts` it holds no key itself, but every call here
+ * needs a signature.
+ */
+import { CONTRACT, formatQtyWire } from "@ktrader/core"
+import type { Micros, Order, OrderRequest, Position } from "@ktrader/core"
+
+import { wait } from "./budget"
+import {
+  groupFrom,
+  newOrderBody,
+  positionFrom,
+  renewalBody,
+} from "./order-wire"
+import type { OrderGroup } from "./order-wire"
+import { isOk, KalshiError, worthRetrying } from "./rest"
+import type { Answer, Call, KalshiRest } from "./rest"
+import { asRow, readMoney, readText, readTime } from "./wire"
+import type { Row } from "./wire"
+
+export class Portfolio {
+  /** Left out, Kalshi would mean exchange 0 when writing and all subaccounts when reading. */
+  private readonly place: { exchange_index: number; subaccount: number }
+
+  constructor(
+    private readonly rest: KalshiRest,
+    /** Kalshi runs several exchanges side by side: `MarketSpec.shard`. */
+    private readonly shard: number,
+    /** 0 is the main account. */
+    private readonly subaccount: number
+  ) {
+    this.place = { exchange_index: shard, subaccount }
+  }
+
+  /** Sends an order, once. */
+  create(request: OrderRequest, groupId: string | null): Promise<Answer> {
+    const { shard, subaccount } = this
+    return this.rest.send({
+      method: "POST",
+      path: "/portfolio/events/orders",
+      body: newOrderBody(request, { shard, subaccount, groupId }),
+    })
+  }
+
+  /** Moves the time at which a waiting order ends by itself. */
+  renew(orderId: string, order: Order, expiresTs: number): Promise<Answer> {
+    return this.rest.send({
+      method: "POST",
+      path: "/portfolio/events/orders/{order_id}/amend",
+      params: { order_id: orderId },
+      query: { subaccount: this.subaccount },
+      body: renewalBody(order, expiresTs, this.shard),
+    })
+  }
+
+  cancel(orderId: string, ticker: string): Promise<Answer> {
+    return this.insist({
+      method: "DELETE",
+      path: "/portfolio/events/orders/{order_id}",
+      params: { order_id: orderId },
+      query: { ...this.place, market_ticker: ticker },
+    })
+  }
+
+  /** Orders from `fromTs` on, or those that wait in a book. The newest come first. */
+  orders(filter: { fromTs?: number; status?: "resting" }): Promise<Row[]> {
+    const { fromTs, status } = filter
+    const min_ts = fromTs === undefined ? null : Math.floor(fromTs / 1_000)
+    return this.rest.list("/portfolio/orders", "orders", {
+      query: { ...this.place, limit: 1_000, min_ts, status },
+    })
+  }
+
+  async order(orderId: string): Promise<Row> {
+    const body = await this.rest.read("/portfolio/orders/{order_id}", {
+      params: { order_id: orderId },
+    })
+    return asRow(body.order, "order")
+  }
+
+  fills(filter: { orderId?: string; ticker?: string }): Promise<Row[]> {
+    const { orderId, ticker } = filter
+    return this.rest.list("/portfolio/fills", "fills", {
+      query: { ...this.place, limit: 1_000, order_id: orderId, ticker },
+    })
+  }
+
+  /** What is held on markets that have not settled yet. */
+  async positions(ticker?: string): Promise<Position[]> {
+    const rows = await this.rest.list(
+      "/portfolio/positions",
+      "market_positions",
+      {
+        query: {
+          ...this.place,
+          limit: 1_000,
+          count_filter: "position",
+          ticker,
+        },
+      }
+    )
+    return rows.map(positionFrom)
+  }
+
+  async balance(): Promise<Micros> {
+    const body = await this.rest.read("/portfolio/balance", {
+      query: this.place,
+    })
+    return readMoney(body, "balance_dollars")
+  }
+
+  /** Up to when the lists above are complete, by Kalshi's own clock and in its own words approximately. */
+  async asOf(): Promise<number> {
+    return readTime(
+      await this.rest.read("/exchange/user_data_timestamp"),
+      "as_of_time"
+    )
+  }
+
+  async groups(): Promise<OrderGroup[]> {
+    const { subaccount, shard } = this
+    const rows = await this.rest.list(
+      "/portfolio/order_groups",
+      "order_groups",
+      {
+        query: { subaccount },
+      }
+    )
+    return rows
+      .map(groupFrom)
+      .filter((group) => (group.shard ?? shard) === shard)
+  }
+
+  /** Makes a group that Kalshi trips when more than `contracts` fill within 15 seconds. */
+  async createGroup(contracts: number): Promise<string> {
+    const answer = await this.rest.send({
+      method: "POST",
+      path: "/portfolio/order_groups/create",
+      body: {
+        ...this.place,
+        contracts_limit_fp: formatQtyWire(contracts * CONTRACT),
+      },
+    })
+    return readText(asRow(accepted(answer).body, "group"), "order_group_id")
+  }
+
+  /** Cancels every order in a group and turns away new ones. */
+  async tripGroup(id: string): Promise<void> {
+    accepted(await this.changeGroup("PUT", "/trigger", id))
+  }
+
+  /** Cancels every order in a group and removes it. */
+  async deleteGroup(id: string): Promise<void> {
+    const answer = await this.changeGroup("DELETE", "", id)
+    if (answer.status !== 404) accepted(answer)
+  }
+
+  private changeGroup(
+    method: "PUT" | "DELETE",
+    action: string,
+    id: string
+  ): Promise<Answer> {
+    return this.insist({
+      method,
+      path: `/portfolio/order_groups/{order_group_id}${action}`,
+      params: { order_group_id: id },
+      query: this.place,
+    })
+  }
+
+  /** For requests that end something. They do not wait for the budget, and arriving twice does no harm. */
+  private async insist(call: Call): Promise<Answer> {
+    for (let attempt = 1; ; attempt++) {
+      const answer = await this.rest.send({ ...call, urgent: true })
+      if (attempt === 3 || !worthRetrying(answer)) return answer
+      await wait(250 * attempt ** 2)
+    }
+  }
+}
+
+function accepted(answer: Answer): Answer {
+  if (isOk(answer)) return answer
+  throw new KalshiError(answer.message, answer.status, answer.code)
+}

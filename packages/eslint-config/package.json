@@ -1,0 +1,23 @@
+{
+  "name": "@ktrader/eslint-config",
+  "version": "0.0.0",
+  "type": "module",
+  "private": true,
+  "exports": {
+    "./base": "./base.js",
+    "./library": "./library.js",
+    "./next-js": "./next.js",
+    "./react-internal": "./react-internal.js"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10",
+    "@next/eslint-plugin-next": "^16.5.3",
+    "eslint": "catalog:",
+    "eslint-config-prettier": "^10.2.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-turbo": "^2.11.17",
+    "globals": "^17.15.0",
+    "typescript": "catalog:",
+    "typescript-eslint": "^8.77.0"
+  }
+}

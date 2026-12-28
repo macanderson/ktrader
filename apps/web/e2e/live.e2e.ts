@@ -1,0 +1,234 @@
+import { expect, test as plain } from "@playwright/test"
+
+import {
+  accessibilityProblems,
+  bitcoin,
+  expectLive,
+  openPractice,
+  PAGES,
+  SCHEMES,
+  seen,
+  statusBar,
+  test,
+  wordsOf,
+} from "./support"
+
+/** Where the pictures of every page go. Playwright empties the folder before a run. */
+const SCREENS = "test-results/screens"
+
+/** What each page must show once it is live. */
+const CONTENT = {
+  Now: /Odds (up|down)\s*[\d.]+%/,
+  Markets: /Yes bid \/ ask|Edge ¢/i,
+  Levels: /Bitcoin above a level at/,
+  Flow: /Orders a second/,
+} as const
+
+/**
+ * Runs in the page. Adds up how far things moved by themselves, as the browser
+ * measures it for "cumulative layout shift", and says what moved.
+ *
+ * News is left out: a new call changes the card, and the page announces it. A
+ * list under the heading `comesAndGoes` is news from top to bottom.
+ */
+function stability({
+  comesAndGoes,
+  time,
+}: {
+  comesAndGoes: string
+  time: number
+}): Promise<{ total: number; moved: string[] }> {
+  interface Shift extends PerformanceEntry {
+    value: number
+    sources: {
+      node: Node | null
+      previousRect: DOMRectReadOnly
+      currentRect: DOMRectReadOnly
+    }[]
+  }
+  const ANNOUNCED_MS = 500
+  const size = ({ width, height }: DOMRectReadOnly) => width * height
+  const place = ({ x, y, width, height }: DOMRectReadOnly) =>
+    [x, y, width, height].map(Math.round).join(" ")
+
+  const lists = [...document.querySelectorAll("section")].filter(
+    (section) => section.querySelector("h2")?.textContent === comesAndGoes
+  )
+  const announced: number[] = []
+  const announcements = new MutationObserver(() => {
+    announced.push(performance.now())
+  })
+  for (const region of document.querySelectorAll("main [aria-live]"))
+    announcements.observe(region, {
+      characterData: true,
+      childList: true,
+      subtree: true,
+    })
+
+  return new Promise((resolve) => {
+    let total = 0
+    const moved: string[] = []
+    new PerformanceObserver((list) => {
+      for (const {
+        value,
+        sources,
+        startTime,
+      } of list.getEntries() as Shift[]) {
+        // What moved the most is what the number is about.
+        const [most] = sources.toSorted(
+          (a, b) =>
+            size(b.previousRect) +
+            size(b.currentRect) -
+            size(a.previousRect) -
+            size(a.currentRect)
+        )
+        const isNews =
+          lists.some((section) => section.contains(most?.node ?? null)) ||
+          announced.some((at) => Math.abs(at - startTime) < ANNOUNCED_MS)
+        if (isNews) continue
+        total += value
+        if (most && value > 0.001)
+          moved.push(
+            `${value.toFixed(3)} "${most.node?.textContent?.slice(0, 80) ?? ""}" from ${place(most.previousRect)} to ${place(most.currentRect)}`
+          )
+      }
+    }).observe({ type: "layout-shift" })
+    setTimeout(() => resolve({ total, moved }), time)
+  })
+}
+
+for (const { name, path, loading } of PAGES) {
+  test.describe(name, () => {
+    test("arrives with its layout in place, then shows live numbers that change", async ({
+      page,
+      request,
+    }) => {
+      // What the server sends is the page with placeholders, before any script has run.
+      const html = await (await request.get(path)).text()
+      expect(html).toContain(`aria-label="${loading}"`)
+      expect(html).toContain("Skip to the page")
+
+      await openPractice(page, path)
+      const main = seen(page.getByRole("main"))
+      await expect(main).toContainText(CONTENT[name])
+
+      const price = await bitcoin(page).innerText()
+      await expect(bitcoin(page)).not.toHaveText(price)
+      const words = await wordsOf(page)
+      await expect.poll(() => wordsOf(page)).not.toBe(words)
+    })
+
+    for (const scheme of SCHEMES)
+      test(`passes the accessibility checks in ${scheme}`, async ({ page }, {
+        project,
+      }) => {
+        await page.emulateMedia({ colorScheme: scheme })
+        await openPractice(page, path)
+        await expect(page.locator("html")).toHaveClass(new RegExp(scheme))
+        expect(await accessibilityProblems(page)).toEqual([])
+        // For looking at: test-results/screens/phone/levels-dark.png and so on.
+        await page.screenshot({
+          path: `${SCREENS}/${project.name}/${name.toLowerCase()}-${scheme}.png`,
+          fullPage: true,
+        })
+      })
+
+    test("does not jump while the numbers change", async ({ page }) => {
+      await openPractice(page, path)
+      const { total, moved } = await page.evaluate(stability, {
+        // Sets of contradicting prices come and go by the second.
+        comesAndGoes: "Contradicting prices",
+        time: 8_000,
+      })
+      // Google calls a page stable below 0.1. Numbers that keep their width stay far under it.
+      expect(total, moved.join("\n")).toBeLessThan(0.01)
+    })
+  })
+}
+
+test("moving between pages keeps the made-up market", async ({
+  page,
+  isMobile,
+}) => {
+  const asked: string[] = []
+  page.on("request", (request) => asked.push(new URL(request.url()).pathname))
+  await openPractice(page, "/")
+
+  for (const { name, path } of [...PAGES.slice(1), PAGES[0]]) {
+    const links = seen(page.getByRole("navigation", { name: "Pages" }))
+    const more = links.getByRole("button", { name: "More" })
+    const menu = seen(page.getByRole("dialog", { name: "More" }))
+    // A phone has room for four tabs. Markets is behind "More".
+    const behindMore = isMobile && name === "Markets"
+    if (behindMore) await more.click()
+    await seen(page.getByRole("link", { name, exact: true }))
+      .first()
+      .click()
+    await expect(page).toHaveURL(path)
+    if (behindMore) {
+      // Following a link closes the menu. Its mark is seen by opening the menu again.
+      await expect(menu).toHaveCount(0)
+      await more.click()
+    }
+    await expect(
+      seen(page.getByRole("link", { name, exact: true })).first()
+    ).toHaveAttribute("aria-current", "page")
+    if (behindMore) {
+      await page.keyboard.press("Escape")
+      await expect(menu).toHaveCount(0)
+    }
+    await expectLive(page)
+    const price = await bitcoin(page).innerText()
+    await expect(bitcoin(page)).not.toHaveText(price)
+  }
+  // Real prices would have been asked for from the server.
+  expect(asked.filter((pathname) => pathname.startsWith("/api/"))).toEqual([])
+})
+
+test("says so where the browser cannot run live prices", async ({ page }) => {
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(window, "Worker")
+  })
+  await page.goto("/markets")
+  await expect(statusBar(page).getByText("Not connected")).toBeVisible()
+  await expect(statusBar(page).getByRole("alert")).toHaveText(
+    "Live prices cannot run in this browser. Open ktrader in a newer browser."
+  )
+  await expect(seen(page.getByRole("main"))).toContainText(
+    "Live prices are not connected"
+  )
+  expect(await accessibilityProblems(page)).toEqual([])
+})
+
+// The plain test: a browser without scripts refuses every script file, and that is no fault of the page.
+plain.describe("without JavaScript", () => {
+  plain.use({ javaScriptEnabled: false })
+
+  plain("says what is missing and what to do", async ({ page }) => {
+    await page.goto("/levels")
+    const note = page.locator("noscript p")
+    await expect(note).toBeVisible()
+    await expect(note).toHaveText(
+      "Live prices need JavaScript. Turn it on in your browser, then load the page again."
+    )
+    await expect(page.getByRole("heading", { name: "Levels" })).toBeVisible()
+  })
+})
+
+test("the gallery shows its own samples under a clock that stands still", async ({
+  page,
+}) => {
+  await openPractice(page, "/kit/now")
+  // The sample has a status bar of its own, below the one of the made-up market.
+  const sample = seen(page.getByRole("main"))
+  const bar = sample.locator("header").first()
+  await expect(bar).toContainText("$50,113.42")
+  await expect(bar.getByRole("timer")).toHaveText(/^\d\d:\d\d/)
+  await expect(sample).toContainText(/Odds (up|down)\s*[\d.]+%/)
+
+  const words = await sample.innerText()
+  const price = await bitcoin(page).innerText()
+  await expect(bitcoin(page)).not.toHaveText(price)
+  await page.waitForTimeout(2_000)
+  expect(await sample.innerText()).toBe(words)
+})

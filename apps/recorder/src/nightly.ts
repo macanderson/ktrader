@@ -1,0 +1,639 @@
+/**
+ * The nightly check. For one day (UTC) it fetches what Kalshi publishes about
+ * every contract, the minute prices and the official results, saves that next
+ * to the day's files and compares it with what was recorded: missing hours,
+ * gaps, trades that do not add up and markets only one side knows.
+ *
+ * The answer is one line: complete, or what is missing. The line holds names,
+ * hours and counts. Never a price, never a ticker, never a key.
+ *
+ * Only the manifests are read, which hold counts. The recorded hours themselves
+ * stay sealed.
+ */
+import { mkdir, rename, writeFile } from "node:fs/promises"
+import { dirname, join } from "node:path"
+import { promisify } from "node:util"
+import { gzip } from "node:zlib"
+
+import type { KalshiRest } from "@ktrader/kalshi/rest"
+import { optional, readText, readTime } from "@ktrader/kalshi/wire"
+import type { Row } from "@ktrader/kalshi/wire"
+
+import type { FileEntry, Manifest } from "./archive"
+import { INDEX_STREAM, SPOT_STREAM } from "./families"
+import {
+  DAY,
+  dayAt,
+  dayStart,
+  HOUR,
+  hoursOf,
+  hourStart,
+  MINUTE,
+  nightlyName,
+  REPORT,
+  SECOND,
+} from "./format"
+import type { GapCause } from "./format"
+import { reasonOf, sentence } from "./log"
+import type { Log } from "./log"
+
+const pack = promisify(gzip)
+
+/** The longest any of these contracts trades is a week and an hour. */
+const HORIZON = 8 * DAY
+/** Minute prices are asked for in pieces this long, so that many markets fit into one request. */
+const PIECE = 2 * HOUR
+/** The index may miss this many seconds of a day before it is worth a word. */
+const INDEX_SLACK = 30
+/** An exchange that sent nothing for this long was not recorded. */
+const SPOT_QUIET = 5 * MINUTE
+
+export interface NightlyOptions {
+  /** The day to check, "2026-12-27" (UTC). */
+  day: string
+  /** The contract families that are recorded. */
+  families: readonly string[]
+  /** Families whose minute prices and results are saved without being recorded live. */
+  extraFamilies?: readonly string[]
+  coins: readonly string[]
+  /** "kraken:BTC" and so on: every exchange and coin whose prices are recorded. */
+  spot: readonly string[]
+  rest: Pick<KalshiRest, "list" | "candles" | "trades">
+  /** A day's manifest. Null when nothing was stored for it. */
+  manifest: (day: string) => Promise<Manifest | null>
+  /** The folder that mirrors the stores. What was fetched is written there. */
+  dir: string
+  /** Hands a file in that folder to the archive, to be copied like an hour. */
+  save: (name: string) => Promise<void>
+  hasSecondCopy: boolean
+  now: () => number
+  log: Log
+  /** Markets whose trades are fetched one by one when their volume does not match. */
+  maxTradeChecks?: number
+  signal?: AbortSignal
+}
+
+export interface Finding {
+  /** A family, INDEX, SPOT or COPIES. */
+  stream: string
+  kind:
+    | "hours"
+    | "gaps"
+    | "markets"
+    | "trades"
+    | "results"
+    | "index"
+    | "spot"
+    | "copies"
+    | "fetch"
+  /** For the line. No ticker and no price. */
+  text: string
+  /** For the report: the markets or hours it is about. */
+  details?: string[]
+}
+
+export interface NightlyReport {
+  day: string
+  checkedTs: number
+  complete: boolean
+  /** The one line for the owner. */
+  line: string
+  findings: Finding[]
+  /** What is unusual but expected, such as Kalshi's weekly maintenance. */
+  notes: string[]
+  /** Files and lines counted for the day. */
+  files: number
+  lines: number
+}
+
+interface Official {
+  ticker: string
+  openTs: number | null
+  closeTs: number | null
+  result: string | null
+}
+
+function officialFrom(row: Row): Official | null {
+  const time = (field: string): number | null => {
+    try {
+      return optional(readTime, row, field)
+    } catch {
+      return null
+    }
+  }
+  const ticker = row.ticker
+  if (typeof ticker !== "string" || ticker === "") return null
+  const result = optional(readText, row, "result")
+  return {
+    ticker,
+    openTs: time("open_time"),
+    closeTs: time("close_time"),
+    result: result === "yes" || result === "no" ? result : null,
+  }
+}
+
+const plural = (count: number, one: string, many = `${one}s`): string =>
+  `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`
+
+/** "95 s", "14 min", "2 h 3 min". */
+export function span(ms: number): string {
+  const seconds = Math.round(ms / SECOND)
+  if (seconds < 120) return `${seconds} s`
+  const minutes = Math.round(seconds / 60)
+  if (minutes < 120) return `${minutes} min`
+  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`
+}
+
+/** "03", "03 and 04", "03, 04 and 3 more". */
+function listOf(items: readonly string[], most = 3): string {
+  if (items.length <= 1) return items.join("")
+  if (items.length > most)
+    return `${items.slice(0, most - 1).join(", ")} and ${items.length - most + 1} more`
+  return `${items.slice(0, -1).join(", ")} and ${items.at(-1) ?? ""}`
+}
+
+export async function runNightly(
+  options: NightlyOptions
+): Promise<NightlyReport> {
+  const { day, families, coins, now, log } = options
+  const [from, to] = [dayStart(day), dayStart(day) + DAY]
+  const today = await options.manifest(day)
+  // A trade or a result of the last seconds of a day arrives in the first file of the next one.
+  const tomorrow = await options.manifest(dayAt(to))
+  const hours = (today?.files ?? []).filter(isHour)
+  const late = (tomorrow?.files ?? []).filter(isHour)
+  const findings: Finding[] = []
+  const notes: string[] = []
+
+  const streams = [...families, INDEX_STREAM, SPOT_STREAM]
+  for (const stream of streams) {
+    const mine = hours.filter((entry) => entry.stream === stream)
+    findings.push(...hourFindings(stream, day, mine))
+    const { finding, note } = gapFindings(stream, mine, from, to)
+    if (finding) findings.push(finding)
+    if (note !== null) notes.push(note)
+  }
+
+  for (const family of families) {
+    const mine = [...hours, ...late].filter((entry) => entry.stream === family)
+    try {
+      findings.push(...(await checkFamily(options, family, mine)))
+    } catch (error) {
+      options.signal?.throwIfAborted()
+      findings.push({
+        stream: family,
+        kind: "fetch",
+        text: "Kalshi could not be asked, so its trades and markets are unchecked",
+        details: [sentence(reasonOf(error))],
+      })
+      log(
+        "warn",
+        `The nightly check could not read ${family} from Kalshi: ${sentence(reasonOf(error))}`
+      )
+    }
+  }
+  for (const family of options.extraFamilies ?? [])
+    await fetchFamily(options, family).catch((error: unknown) => {
+      options.signal?.throwIfAborted()
+      log(
+        "warn",
+        `The nightly check could not save ${family}: ${sentence(reasonOf(error))}`
+      )
+    })
+
+  findings.push(...indexFindings(hours, coins))
+  findings.push(...spotFindings(hours, options.spot))
+  findings.push(...copyFindings(hours, options.hasSecondCopy))
+
+  const report: NightlyReport = {
+    day,
+    checkedTs: now(),
+    complete: findings.length === 0,
+    line: "",
+    findings,
+    notes,
+    files: hours.length,
+    lines: hours.reduce((sum, { stats }) => sum + (stats?.lines ?? 0), 0),
+  }
+  report.line = lineOf(report, streams, options.hasSecondCopy)
+  const name = nightlyName(day, REPORT)
+  await writeAtomic(join(options.dir, name), JSON.stringify(report, null, 2))
+  await options.save(name)
+  return report
+}
+
+const isHour = (entry: FileEntry): boolean => entry.kind === "hour"
+
+function hourFindings(
+  stream: string,
+  day: string,
+  entries: readonly FileEntry[]
+): Finding[] {
+  const found = new Map(entries.map((entry) => [entry.hour, entry]))
+  const clock = (hour: string): string => hour.slice(11)
+  const missing = hoursOf(day).filter((hour) => !found.has(hour))
+  const short = hoursOf(day).filter(
+    (hour) => found.get(hour)?.stats?.ended === false
+  )
+  const findings: Finding[] = []
+  if (missing.length === 24)
+    findings.push({ stream, kind: "hours", text: "nothing was recorded" })
+  else if (missing.length > 0)
+    findings.push({
+      stream,
+      kind: "hours",
+      text: `${missing.length === 1 ? "hour" : "hours"} ${listOf(missing.map(clock))} not recorded`,
+      details: missing,
+    })
+  if (short.length > 0)
+    findings.push({
+      stream,
+      kind: "hours",
+      text: `${short.length === 1 ? "hour" : "hours"} ${listOf(short.map(clock))} ${short.length === 1 ? "stops" : "stop"} short`,
+      details: short,
+    })
+  return findings
+}
+
+/**
+ * The time a stream was not whole, cut to the day. A gap that several files
+ * repeat counts once, and gaps that overlap count as one stretch.
+ */
+function gapFindings(
+  stream: string,
+  entries: readonly FileEntry[],
+  from: number,
+  to: number
+): { finding: Finding | null; note: string | null } {
+  interface Stretch {
+    cause: GapCause
+    fromTs: number
+    toTs: number | null
+    lastHourEnd: number
+  }
+  const gaps = new Map<string, Stretch>()
+  for (const entry of entries) {
+    const hourEnd = hourStart(entry.hour ?? "") + HOUR
+    for (const gap of entry.stats?.gaps ?? []) {
+      const known = gaps.get(gap.id)
+      gaps.set(gap.id, {
+        cause: gap.cause,
+        fromTs: known?.fromTs ?? gap.fromTs ?? gap.seenTs,
+        toTs: gap.toTs ?? known?.toTs ?? null,
+        lastHourEnd: Math.max(hourEnd, known?.lastHourEnd ?? 0),
+      })
+    }
+  }
+  const sum = (wanted: (cause: GapCause) => boolean) => {
+    const spans = [...gaps.values()]
+      .filter(({ cause }) => wanted(cause))
+      // A gap that was still open when its last file ended lasted at least until then.
+      .map(({ fromTs, toTs, lastHourEnd }) => ({
+        start: Math.max(from, fromTs),
+        end: Math.min(to, toTs ?? lastHourEnd),
+      }))
+      .filter(({ start, end }) => end > start || (start >= from && start < to))
+      .sort((a, b) => a.start - b.start)
+    let [count, ms, reach] = [0, 0, -Infinity]
+    for (const { start, end } of spans) {
+      if (start > reach) count += 1
+      ms += Math.max(0, end - Math.max(start, reach))
+      reach = Math.max(reach, end)
+    }
+    const causes = new Set(
+      [...gaps.values()].map(({ cause }) => cause).filter(wanted)
+    )
+    return { count, ms, causes: [...causes] }
+  }
+  const lost = sum((cause) => cause !== "maintenance")
+  const planned = sum((cause) => cause === "maintenance")
+  return {
+    finding:
+      lost.count === 0
+        ? null
+        : {
+            stream,
+            kind: "gaps",
+            text: `${plural(lost.count, "gap")}, ${span(lost.ms)} (${lost.causes.join(", ")})`,
+          },
+    note:
+      planned.count === 0
+        ? null
+        : `${stream}: ${span(planned.ms)} of Kalshi's weekly maintenance`,
+  }
+}
+
+/** Fetches a family's markets and minute prices and saves them next to the day's files. */
+async function fetchFamily(
+  options: NightlyOptions,
+  family: string
+): Promise<{
+  /** Every market Kalshi lists that could have traded on the day. */
+  listed: Official[]
+  /** Those that were open at some moment of the day. */
+  active: Official[]
+  /** Contracts traded on the day by market, in hundredths, from the minute prices. */
+  volume: Map<string, number>
+}> {
+  const { day, rest, signal } = options
+  const [from, to] = [dayStart(day), dayStart(day) + DAY]
+  const rows = await rest.list("/markets", "markets", {
+    query: {
+      series_ticker: family,
+      limit: 1_000,
+      min_close_ts: Math.floor(from / SECOND),
+      max_close_ts: Math.ceil((to + HORIZON) / SECOND),
+    },
+    signal,
+  })
+  await store(options, `${family}.markets.json.gz`, JSON.stringify(rows))
+  const listed = rows.flatMap((row) => officialFrom(row) ?? [])
+  const active = listed.filter(
+    ({ openTs, closeTs }) =>
+      (openTs === null || openTs < to) && (closeTs === null || closeTs > from)
+  )
+
+  // Markets that lived inside the same two hours share one request.
+  const groups = new Map<number, Official[]>()
+  for (const market of active) {
+    const start = Math.max(from, market.openTs ?? from)
+    const end = Math.min(to, market.closeTs ?? to)
+    const piece = from + Math.floor((start - from) / PIECE) * PIECE
+    const key = end <= piece + PIECE ? piece : from - 1
+    groups.set(key, [...(groups.get(key) ?? []), market])
+  }
+  const volume = new Map<string, number>()
+  const lines: string[] = []
+  for (const [key, markets] of [...groups].sort(([a], [b]) => a - b)) {
+    const period =
+      key < from
+        ? { fromTs: from, toTs: to }
+        : { fromTs: key, toTs: Math.min(to, key + PIECE) }
+    const candles = await rest.candles(
+      markets.map(({ ticker }) => ticker),
+      { ...period, minutes: 1 },
+      signal
+    )
+    for (const [ticker, minutes] of candles) {
+      lines.push(JSON.stringify({ ticker, candles: minutes }))
+      const traded = minutes
+        .filter(({ endTs }) => endTs > from && endTs <= to)
+        .reduce((sum, { qty }) => sum + qty, 0)
+      volume.set(ticker, (volume.get(ticker) ?? 0) + traded)
+    }
+  }
+  await store(options, `${family}.candles.ndjson.gz`, lines.join("\n"))
+  return { listed, active, volume }
+}
+
+async function checkFamily(
+  options: NightlyOptions,
+  family: string,
+  entries: readonly FileEntry[]
+): Promise<Finding[]> {
+  const { day, rest, signal, maxTradeChecks = 100 } = options
+  const [from, to] = [dayStart(day), dayStart(day) + DAY]
+  const { listed, active, volume } = await fetchFamily(options, family)
+  const findings: Finding[] = []
+  const ofDay = entries.filter(
+    (entry) => entry.hour !== undefined && hourStart(entry.hour) < to
+  )
+
+  if (listed.length === 0)
+    findings.push({
+      stream: family,
+      kind: "markets",
+      text: "Kalshi lists no contracts of this family (check its name)",
+    })
+  const recorded = new Set(ofDay.flatMap((entry) => entry.stats?.markets ?? []))
+  const unrecorded = active.filter(({ ticker }) => !recorded.has(ticker))
+  const unlisted = [...recorded].filter(
+    (ticker) => !listed.some((market) => market.ticker === ticker)
+  )
+  if (unrecorded.length > 0)
+    findings.push({
+      stream: family,
+      kind: "markets",
+      text: `${plural(unrecorded.length, "market")} never recorded`,
+      details: unrecorded.map(({ ticker }) => ticker),
+    })
+  if (unlisted.length > 0)
+    findings.push({
+      stream: family,
+      kind: "markets",
+      text: `${plural(unlisted.length, "market")} recorded that Kalshi does not list`,
+      details: unlisted,
+    })
+
+  // Trades are counted by the day Kalshi stamped, wherever the file is they arrived in.
+  const traded = new Map<string, [count: number, qty: number]>()
+  const results = new Map<string, string>()
+  for (const entry of entries) {
+    for (const [ticker, byDay] of Object.entries(entry.stats?.trades ?? {})) {
+      const [count, qty] = byDay[day] ?? [0, 0]
+      const sum = traded.get(ticker) ?? [0, 0]
+      traded.set(ticker, [sum[0] + count, sum[1] + qty])
+    }
+    for (const [ticker, result] of Object.entries(entry.stats?.results ?? {}))
+      results.set(ticker, result)
+  }
+
+  const suspects = active
+    .map(({ ticker }) => ({
+      ticker,
+      off: Math.abs((volume.get(ticker) ?? 0) - (traded.get(ticker)?.[1] ?? 0)),
+    }))
+    .filter(({ off }) => off > 0)
+    .sort((a, b) => b.off - a.off)
+  // The minute prices only say that something differs. The list of trades says what.
+  const differing: string[] = []
+  const fetched: string[] = []
+  let fewer = 0
+  for (const { ticker } of suspects.slice(0, maxTradeChecks)) {
+    const official = (
+      await rest.trades(ticker, { fromTs: from, toTs: to }, signal)
+    ).filter(({ ts }) => ts >= from && ts < to)
+    fetched.push(JSON.stringify({ ticker, trades: official }))
+    const [count, qty] = traded.get(ticker) ?? [0, 0]
+    const officialQty = official.reduce((sum, print) => sum + print.qty, 0)
+    if (official.length === count && officialQty === qty) continue
+    differing.push(ticker)
+    fewer += official.length - count
+  }
+  if (fetched.length > 0)
+    await store(options, `${family}.trades.ndjson.gz`, fetched.join("\n"))
+  if (differing.length > 0)
+    findings.push({
+      stream: family,
+      kind: "trades",
+      text: `trades differ in ${plural(differing.length, "market")} (${
+        fewer >= 0
+          ? `${plural(fewer, "trade")} fewer recorded than Kalshi lists`
+          : `${plural(-fewer, "trade")} more recorded than Kalshi lists`
+      })`,
+      details: differing,
+    })
+  if (suspects.length > maxTradeChecks)
+    findings.push({
+      stream: family,
+      kind: "trades",
+      text: `volume differs in ${plural(suspects.length - maxTradeChecks, "more market")} that were not checked trade by trade`,
+      details: suspects.slice(maxTradeChecks).map(({ ticker }) => ticker),
+    })
+
+  const wrong = listed.filter(
+    ({ ticker, result }) =>
+      result !== null && results.has(ticker) && results.get(ticker) !== result
+  )
+  if (wrong.length > 0)
+    findings.push({
+      stream: family,
+      kind: "results",
+      text: `${plural(wrong.length, "recorded result")} differ from the official one`,
+      details: wrong.map(({ ticker }) => ticker),
+    })
+  return findings
+}
+
+function indexFindings(
+  hours: readonly FileEntry[],
+  coins: readonly string[]
+): Finding[] {
+  const mine = hours.filter((entry) => entry.stream === INDEX_STREAM)
+  if (mine.length === 0) return []
+  const seconds = (coin: string): number =>
+    mine.reduce((sum, entry) => sum + (entry.stats?.indexSeconds[coin] ?? 0), 0)
+  const whole = DAY / SECOND
+  const none = coins.filter((coin) => seconds(coin) === 0)
+  const some = coins.filter(
+    (coin) => seconds(coin) > 0 && seconds(coin) < whole - INDEX_SLACK
+  )
+  const findings: Finding[] = []
+  if (none.length > 0)
+    findings.push({
+      stream: INDEX_STREAM,
+      kind: "index",
+      text: `no official index for ${listOf(none, 4)}`,
+    })
+  if (some.length > 0)
+    findings.push({
+      stream: INDEX_STREAM,
+      kind: "index",
+      text: `${listOf(
+        some.map(
+          (coin) =>
+            `${coin} has ${Math.floor((seconds(coin) / whole) * 1000) / 10}%`
+        ),
+        4
+      )} of the day's seconds`,
+    })
+  return findings
+}
+
+function spotFindings(
+  hours: readonly FileEntry[],
+  keys: readonly string[]
+): Finding[] {
+  const mine = hours.filter((entry) => entry.stream === SPOT_STREAM)
+  if (mine.length === 0) return []
+  const words = (key: string): string => key.replace(":", " ")
+  const quiet = (key: string): number =>
+    Math.max(
+      ...mine.map((entry) =>
+        entry.stats?.spot[key]
+          ? entry.stats.spot[key].longestQuietMs
+          : // An hour without a single line was quiet from start to end.
+            HOUR
+      )
+    )
+  const lines = (key: string): number =>
+    mine.reduce((sum, entry) => sum + (entry.stats?.spot[key]?.lines ?? 0), 0)
+  const none = keys.filter((key) => lines(key) === 0)
+  const slow = keys.filter((key) => lines(key) > 0 && quiet(key) > SPOT_QUIET)
+  const findings: Finding[] = []
+  if (none.length > 0)
+    findings.push({
+      stream: SPOT_STREAM,
+      kind: "spot",
+      text: `no prices from ${listOf(none.map(words), 4)}`,
+    })
+  if (slow.length > 0)
+    findings.push({
+      stream: SPOT_STREAM,
+      kind: "spot",
+      text: `${listOf(
+        slow.map((key) => `${words(key)} was quiet for ${span(quiet(key))}`),
+        4
+      )}`,
+    })
+  return findings
+}
+
+/**
+ * Hours of the day that are not yet where they belong. What this check itself
+ * just saved is on its way and does not count. Without a second copy the line
+ * says "one copy each" instead.
+ */
+function copyFindings(
+  hours: readonly FileEntry[],
+  hasSecondCopy: boolean
+): Finding[] {
+  const findings: Finding[] = []
+  const add = (text: string): void => {
+    findings.push({ stream: "COPIES", kind: "copies", text })
+  }
+  const first = hours.filter((entry) => !entry.copies.primary)
+  const second = hours.filter((entry) => !entry.copies.second)
+  if (first.length > 0)
+    add(`${plural(first.length, "file")} not yet in the primary store`)
+  if (hasSecondCopy && second.length > 0)
+    add(`${plural(second.length, "file")} not yet in the second copy`)
+  return findings
+}
+
+/** The one line. Short enough for a phone, and safe to send anywhere. */
+function lineOf(
+  report: NightlyReport,
+  streams: readonly string[],
+  hasSecondCopy: boolean
+): string {
+  const head = `ktrader recorder ${report.day}:`
+  const notes =
+    report.notes.length === 0 ? "" : ` Expected: ${report.notes.join("; ")}.`
+  if (report.complete)
+    return `${head} complete. ${plural(report.files, "file")} for ${streams.length} streams, ${hasSecondCopy ? "two copies each" : "one copy each"}.${notes}`
+  // In the order of the streams, whatever order the checks ran in.
+  const byStream = new Map<string, string[]>(
+    streams
+      .filter((stream) => report.findings.some((one) => one.stream === stream))
+      .map((stream) => [stream, []])
+  )
+  for (const { stream, text } of report.findings)
+    byStream.set(stream, [...(byStream.get(stream) ?? []), text])
+  const parts = [...byStream].map(
+    ([stream, texts]) => `${stream}: ${texts.join("; ")}.`
+  )
+  const line = `${head} missing. ${parts.join(" ")}${notes}`
+  const longest = 900
+  return line.length <= longest
+    ? line
+    : `${line.slice(0, longest).replace(/\s+\S*$/, "")} … and more: see the report next to the day's files.`
+}
+
+async function writeAtomic(path: string, body: string | Uint8Array) {
+  await mkdir(dirname(path), { recursive: true })
+  await writeFile(`${path}.tmp`, body)
+  await rename(`${path}.tmp`, path)
+}
+
+/** Saves what was fetched, compressed, next to the day's files. */
+async function store(
+  options: NightlyOptions,
+  file: string,
+  text: string
+): Promise<void> {
+  const name = nightlyName(options.day, file)
+  const body = file.endsWith(".gz") ? await pack(text) : text
+  await writeAtomic(join(options.dir, name), body)
+  await options.save(name)
+}

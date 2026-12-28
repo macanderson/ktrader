@@ -1,0 +1,563 @@
+/**
+ * Kalshi's live market data over one connection: exact order books, prices,
+ * trades, news about markets and, when the key may read it, the official Bitcoin
+ * index. Reconnects, skipped messages and refusals are dealt with here. Whoever
+ * listens gets plain events and one answer to "can I trust this now?". Server only.
+ */
+import type { Agent } from "node:http"
+
+import type {
+  Book,
+  FeeSchedule,
+  IndexTick,
+  Price,
+  Print,
+  Quote,
+} from "@ktrader/core"
+
+import { Connection, REAL_TIMERS } from "./connection"
+import type { Channel, Dial, Timers, Timing } from "./connection"
+import { LIVE_HOSTS } from "./hosts"
+import {
+  eventFeesFrom,
+  indexTickFrom,
+  marketChangeFrom,
+  printFrom,
+  quoteFromTicker,
+} from "./normalize"
+import type { MarketChange } from "./normalize"
+import { LiveBook } from "./orderbook"
+import type { KalshiCredentials } from "./sign"
+import { BITCOIN_SERIES, parseMarket } from "./tickers"
+import {
+  asRow,
+  optional,
+  readLevels,
+  readNumber,
+  readPrice,
+  readQty,
+  readSide,
+  readText,
+} from "./wire"
+import type { Frame } from "./wire"
+
+const SECOND = 1_000
+
+/** Whole order books are handed out at most this often. The best prices never wait. */
+const BOOK_EVERY = 100
+/** How long Kalshi may take to send a book before we ask for it again. */
+const BOOK_WAIT = 2 * SECOND
+/** How long a book or Kalshi's word on a market may be missing before the feed no longer counts as live. */
+const PATIENCE = 3 * SECOND
+/** How long nothing may arrive about any order book before we ask whether the channel is still there. */
+const BOOK_QUIET = 10 * SECOND
+/** Kalshi pings after 10 quiet seconds. */
+const QUIET = 12 * SECOND
+const LATE = 1.5 * SECOND
+/** The index comes once a second. */
+const INDEX_QUIET = 5 * SECOND
+/** A trade can be published a moment after it was made. */
+const TRADE_OVERLAP = 2 * SECOND
+
+const BOOKS = "orderbook_delta"
+const PRICES = "ticker"
+const TRADES = "trade"
+const NEWS = "market_lifecycle_v2"
+const INDEX = "cfbenchmarks_value"
+
+export type SocketEvent =
+  /**
+   * Prices that changed, at once. Every second also all the others, because
+   * their time says until when they are known to be right.
+   */
+  | { type: "quotes"; quotes: Quote[] }
+  /** A whole order book, a few times a second while it changes. */
+  | { type: "book"; book: Book }
+  | { type: "prints"; prints: Print[] }
+  /**
+   * Trades between these moments may have been missed. Everything after `toTs`
+   * arrives here, so read the rest over REST. `fromTs` is null when nothing
+   * before `toTs` is known. Comes for every market when its trades start.
+   */
+  | { type: "gap"; ticker: string; fromTs: number | null; toTs: number }
+  | { type: "index"; tick: IndexTick }
+  /** News about a Bitcoin market, followed or not. */
+  | ({ type: "market" } & MarketChange)
+  /** An event got fees of its own, or with null those of its series again. */
+  | { type: "fees"; eventTicker: string; fees: FeeSchedule | null }
+  /** News may have been missed. Read the markets again. */
+  | { type: "missed" }
+
+export interface SocketOptions {
+  credentials: KalshiCredentials
+  onEvent: (event: SocketEvent) => void
+  /** The real exchange unless told otherwise. */
+  url?: string
+  /** For networks that need a proxy. */
+  agent?: Agent
+  now?: () => number
+  /** From 0 up to 1, for the pauses between attempts. The real thing unless told otherwise. */
+  random?: () => number
+  /** Kalshi's socket at `url` unless told otherwise. */
+  dial?: Dial
+  timers?: Timers
+  timing?: Partial<Timing>
+}
+
+export interface Followed {
+  /** Markets whose whole order book to keep. Their prices are read from it. */
+  books?: Iterable<string>
+  /** Markets of which the best prices are enough. */
+  quotes?: Iterable<string>
+  trades?: Iterable<string>
+}
+
+export interface SocketStatus {
+  /** Connected, and everything followed is complete and up to date. */
+  isLive: boolean
+  /** Kalshi turned the key down, so trying again will hardly help. */
+  isRefused: boolean
+  /** When anything last arrived. */
+  lastTs: number | null
+  /** How long messages take to get here. */
+  delayMs: number | null
+  /** What is wrong, as one sentence. */
+  problem: string | null
+  /** The official index, which not every key may read. */
+  index: Pick<SocketStatus, "lastTs" | "delayMs" | "problem">
+}
+
+export class KalshiSocket {
+  private readonly connection: Connection
+  private readonly now: () => number
+  private readonly emit: (event: SocketEvent) => void
+  private readonly timers: Timers
+  private stopTicking: (() => void) | undefined
+  private secondTs = 0
+
+  private booked: ReadonlySet<string> = new Set()
+  private quoted: ReadonlySet<string> = new Set()
+  private taped: ReadonlySet<string> = new Set()
+
+  /** Only books that are exact. After a gap they are dropped until Kalshi has sent them again. */
+  private readonly books = new Map<string, LiveBook>()
+  /** Books that should be here and are not: since when, and when to ask for them. */
+  private readonly missing = new Map<string, { since: number; askAt: number }>()
+  private readonly changedBooks = new Set<string>()
+  /** Markets whose prices or trades Kalshi has yet to confirm, and since when. */
+  private readonly unconfirmed = new Map<string, number>()
+  /** When the last message about an order book arrived, or when we last asked for one because none did. */
+  private booksTs = 0
+  /** Kalshi's own summaries, for markets without a book. */
+  private readonly summaries = new Map<string, Quote>()
+  private readonly lastPrices = new Map<string, Price>()
+  private readonly told = new Map<string, Quote>()
+  /** Up to when all trades of a market are known. Infinity while they are coming in. */
+  private readonly tradesUntil = new Map<string, number>()
+  /** When Kalshi sent the last message about trades that followed on the one before. */
+  private tradesTs = 0
+  private indexTs: number | null = null
+  private indexDelayMs: number | null = null
+
+  constructor({ onEvent, url, now, ...options }: SocketOptions) {
+    this.now = now ?? Date.now
+    this.emit = onEvent
+    this.timers = options.timers ?? REAL_TIMERS
+    this.connection = new Connection({
+      ...options,
+      url: url ?? LIVE_HOSTS.socket,
+      now: this.now,
+      channels: this.channels(),
+    })
+  }
+
+  start(): void {
+    this.connection.start()
+    this.stopTicking ??= this.timers.every(BOOK_EVERY, () => {
+      this.tick()
+    })
+  }
+
+  stop(): void {
+    this.stopTicking?.()
+    this.stopTicking = undefined
+    this.connection.stop()
+  }
+
+  /**
+   * What to receive from now on. Call it as often as you like. New markets are
+   * added before the old ones are dropped, so moving on to the next contract
+   * leaves no hole.
+   */
+  follow({ books = [], quotes = [], trades = [] }: Followed): void {
+    this.booked = new Set(books)
+    this.quoted = new Set(quotes)
+    this.taped = new Set(trades)
+    keepOnly(this.books, this.booked)
+    keepOnly(this.missing, this.booked)
+    keepOnly(this.summaries, this.quoted)
+    keepOnly(this.tradesUntil, this.taped)
+    const priced = new Set([...this.booked, ...this.quoted])
+    keepOnly(this.lastPrices, priced)
+    keepOnly(this.told, priced)
+    this.connection.want(BOOKS, this.booked)
+    this.connection.want(PRICES, this.quoted)
+    this.connection.want(TRADES, this.taped)
+  }
+
+  /** The order book as it is now. Null while it is not known exactly: do not trade on what it was. */
+  book(ticker: string): Book | null {
+    return this.exact(ticker)?.read(this.asOf()) ?? null
+  }
+
+  status(): SocketStatus {
+    const { isRefused, heardTs, delayMs } = this.connection
+    const problem = this.problem(this.now())
+    return {
+      isLive: problem === null,
+      isRefused,
+      lastTs: heardTs,
+      delayMs,
+      problem,
+      index: {
+        lastTs: this.indexTs,
+        delayMs: this.indexDelayMs,
+        problem: this.indexProblem(this.now()),
+      },
+    }
+  }
+
+  private channels(): Channel[] {
+    return [
+      {
+        name: BOOKS,
+        byMarket: true,
+        // Both sides on the YES scale. Kalshi will make this the default.
+        params: { use_yes_price: true },
+        onMessage: (frame) => {
+          this.onBook(frame)
+        },
+        onBreak: () => {
+          for (const ticker of this.booked) this.dropBook(ticker)
+          this.askForBooks()
+        },
+      },
+      {
+        name: PRICES,
+        byMarket: true,
+        params: { send_initial_snapshot: true },
+        addParams: { send_initial_snapshot: true },
+        onMessage: ({ msg }) => {
+          const summary = quoteFromTicker(asRow(msg, PRICES))
+          const { ticker, last } = summary
+          if (!this.quoted.has(ticker)) return
+          this.summaries.set(ticker, summary)
+          // Trades say it sooner.
+          if (last !== null && this.tradesUntil.get(ticker) !== Infinity)
+            this.lastPrices.set(ticker, last)
+          this.requote(ticker)
+        },
+        onBreak: () => {
+          this.summaries.clear()
+        },
+      },
+      {
+        name: TRADES,
+        byMarket: true,
+        onMessage: ({ msg }) => {
+          const print = printFrom(msg)
+          this.tradesTs = this.asOf()
+          if (!this.taped.has(print.ticker)) return
+          this.emit({ type: "prints", prints: [print] })
+          // Block trades are agreed on privately, at a price of their own.
+          if (print.block) return
+          this.lastPrices.set(print.ticker, print.price)
+          this.requote(print.ticker)
+        },
+        onOpen: (tickers) => {
+          this.tradesTs = this.asOf()
+          this.reportGaps(tickers)
+        },
+        onBreak: () => {
+          const running = [...this.tradesUntil].filter(
+            ([, ts]) => ts === Infinity
+          )
+          for (const [ticker] of running)
+            this.tradesUntil.set(ticker, this.tradesTs - TRADE_OVERLAP)
+          this.reportGaps(
+            running
+              .map(([ticker]) => ticker)
+              .filter((ticker) => this.connection.has(TRADES, ticker))
+          )
+        },
+      },
+      {
+        name: NEWS,
+        onMessage: (frame) => {
+          this.onNews(frame)
+        },
+        onOpen: () => {
+          this.emit({ type: "missed" })
+        },
+        onBreak: () => {
+          // After a disconnect `onOpen` says so, once the news is coming in again.
+          if (this.connection.has(NEWS)) this.emit({ type: "missed" })
+        },
+      },
+      {
+        name: INDEX,
+        params: { index_ids: ["BRTI"] },
+        onMessage: ({ msg }) => {
+          const tick = indexTickFrom(msg)
+          // The same reading once more, as after a new start of the channel.
+          if (this.indexTs !== null && tick.ts <= this.indexTs) return
+          this.indexTs = tick.ts
+          this.indexDelayMs = Math.max(0, this.now() - tick.ts)
+          this.emit({ type: "index", tick })
+        },
+      },
+    ]
+  }
+
+  /** When Kalshi sent the last message, whatever it was about. Until then we know all there is to know. */
+  private asOf(): number {
+    const { sentTs, heardTs } = this.connection
+    // Never simply the current time: a price would look fresh although nothing arrives any more.
+    return sentTs ?? heardTs ?? this.now()
+  }
+
+  private onBook({ type, msg }: Frame): void {
+    this.booksTs = this.now()
+    const row = asRow(msg, type)
+    const ticker = readText(row, "market_ticker")
+    if (!this.booked.has(ticker)) return
+    if (type === "orderbook_snapshot") {
+      const bids = readLevels(row, "yes_dollars_fp")
+      const asks = readLevels(row, "no_dollars_fp")
+      this.books.set(ticker, new LiveBook(ticker, bids, asks, this.asOf()))
+      this.missing.delete(ticker)
+    } else {
+      const book = this.books.get(ticker)
+      // Its snapshot is on the way and includes this change.
+      if (!book) return
+      const side = readSide(row, "side") === "yes" ? "bid" : "ask"
+      const price = readPrice(row, "price_dollars")
+      const delta = readQty(row, "delta_fp")
+      const ts = optional(readNumber, row, "ts_ms") ?? this.asOf()
+      if (!book.change(side, price, delta, ts)) {
+        this.dropBook(ticker)
+        this.askForBooks()
+        return
+      }
+    }
+    this.changedBooks.add(ticker)
+    this.requote(ticker)
+  }
+
+  private onNews({ type, msg }: Frame): void {
+    const row = asRow(msg, type)
+    // Everything that happens on Kalshi passes through here.
+    const ticker = row.market_ticker ?? row.event_ticker
+    const series = typeof ticker === "string" ? ticker.split("-")[0] : null
+    if (!BITCOIN_SERIES.some((ours) => ours === series)) return
+    if (type === "event_fee_update") {
+      const eventTicker = readText(row, "event_ticker")
+      this.emit({ type: "fees", eventTicker, fees: eventFeesFrom(row) })
+    } else if (type === NEWS) {
+      const news = marketChangeFrom(row)
+      if (news) this.emit({ type: "market", ...news })
+    }
+  }
+
+  private reportGaps(tickers: string[]): void {
+    const toTs = this.asOf()
+    for (const ticker of tickers) {
+      if (!this.taped.has(ticker)) continue
+      const fromTs = this.tradesUntil.get(ticker) ?? null
+      this.tradesUntil.set(ticker, Infinity)
+      this.emit({ type: "gap", ticker, fromTs, toTs })
+    }
+  }
+
+  private tick(): void {
+    const now = this.now()
+    if (now - this.secondTs >= SECOND) {
+      this.secondTs = now
+      this.askForBooks()
+      this.checkBooks()
+      this.noteUnconfirmed()
+      this.confirmPrices()
+    }
+    for (const ticker of this.changedBooks) {
+      const book = this.book(ticker)
+      if (book) this.emit({ type: "book", book })
+    }
+    this.changedBooks.clear()
+  }
+
+  /** A book we can vouch for. One that is crossed for a moment comes right by itself. */
+  private exact(ticker: string): LiveBook | null {
+    const book = this.books.get(ticker)
+    return book && !book.isCrossed ? book : null
+  }
+
+  private dropBook(ticker: string): void {
+    const now = this.now()
+    this.books.delete(ticker)
+    this.missing.set(ticker, { since: now, askAt: now })
+  }
+
+  private askForBooks(): void {
+    const now = this.now()
+    const due: string[] = []
+    for (const ticker of this.booked) {
+      const entry = this.missing.get(ticker)
+      if (this.exact(ticker)) this.missing.delete(ticker)
+      // A market that was only just added may get its book without asking.
+      else if (!entry)
+        this.missing.set(ticker, { since: now, askAt: now + BOOK_WAIT })
+      else if (now >= entry.askAt) {
+        entry.askAt = now + BOOK_WAIT
+        due.push(ticker)
+      }
+    }
+    if (due.length > 0) this.connection.refresh(BOOKS, due)
+  }
+
+  /**
+   * A channel that Kalshi closed without our hearing of it looks just like a
+   * quiet market, and so does a last change that got lost. Asking for one book
+   * again tells them apart: the answer shows a hole in the numbering, or says
+   * that the channel is gone.
+   */
+  private checkBooks(): void {
+    const now = this.now()
+    const [ticker] = this.books.keys()
+    if (ticker === undefined || now - this.booksTs < BOOK_QUIET) return
+    this.booksTs = now
+    this.connection.refresh(BOOKS, [ticker])
+  }
+
+  /** Whether Kalshi has yet to confirm a market for its prices or its trades. Until it does, nothing about it arrives. */
+  private isUnconfirmed(ticker: string): boolean {
+    const { connection } = this
+    return (
+      (this.quoted.has(ticker) && !connection.has(PRICES, ticker)) ||
+      (this.taped.has(ticker) && !connection.has(TRADES, ticker))
+    )
+  }
+
+  /** Notes since when each market waits for Kalshi's word. */
+  private noteUnconfirmed(): void {
+    const { unconfirmed } = this
+    const now = this.now()
+    for (const ticker of unconfirmed.keys())
+      if (!this.isUnconfirmed(ticker)) unconfirmed.delete(ticker)
+    for (const ticker of new Set([...this.quoted, ...this.taped]))
+      if (this.isUnconfirmed(ticker) && !unconfirmed.has(ticker))
+        unconfirmed.set(ticker, now)
+  }
+
+  /** The best prices as they are now. Null when we cannot vouch for them. */
+  private quote(ticker: string): Quote | null {
+    const last = this.lastPrices.get(ticker) ?? null
+    const ts = this.asOf()
+    const book = this.exact(ticker)
+    if (!book) {
+      const summary = this.summaries.get(ticker)
+      return summary ? { ...summary, ts, last } : null
+    }
+    const [bid, ask] = [book.top("bid"), book.top("ask")]
+    return {
+      ticker,
+      ts,
+      bid: bid?.price ?? null,
+      bidQty: bid?.qty ?? 0,
+      ask: ask?.price ?? null,
+      askQty: ask?.qty ?? 0,
+      last,
+    }
+  }
+
+  private requote(ticker: string): void {
+    const quote = this.quote(ticker)
+    if (!quote || isSame(quote, this.told.get(ticker))) return
+    this.told.set(ticker, quote)
+    this.emit({ type: "quotes", quotes: [quote] })
+  }
+
+  private confirmPrices(): void {
+    if (!this.connection.isOpen) return
+    const quotes: Quote[] = []
+    for (const ticker of new Set([...this.booked, ...this.quoted])) {
+      const quote = this.quote(ticker)
+      if (!quote) continue
+      this.told.set(ticker, quote)
+      quotes.push(quote)
+      if (this.books.has(ticker)) this.changedBooks.add(ticker)
+    }
+    if (quotes.length > 0) this.emit({ type: "quotes", quotes })
+  }
+
+  private problem(now: number): string | null {
+    const { connection } = this
+    const { isOpen, heardTs, delayMs } = connection
+    if (!isOpen) return connection.problem ?? "Connecting to Kalshi."
+    if (heardTs !== null && now - heardTs > QUIET)
+      return "Kalshi has gone quiet."
+    if (delayMs !== null && delayMs > LATE)
+      return `Kalshi's messages arrive ${(delayMs / SECOND).toFixed(1)} seconds late.`
+    const isWaiting =
+      (this.booked.size > 0 && !connection.has(BOOKS)) ||
+      (this.quoted.size > 0 && !connection.has(PRICES)) ||
+      (this.taped.size > 0 && !connection.has(TRADES))
+    if (isWaiting) return "Kalshi has not started sending prices yet."
+    for (const [ticker, { since }] of this.missing)
+      if (now - since > PATIENCE && hasOpened(ticker, now))
+        return "An order book is incomplete and is being read again."
+    for (const [ticker, since] of this.unconfirmed)
+      if (
+        now - since > PATIENCE &&
+        isTrading(ticker, now) &&
+        this.isUnconfirmed(ticker)
+      )
+        return "Kalshi has not started sending one of the markets yet."
+    return null
+  }
+
+  private indexProblem(now: number): string | null {
+    if (this.connection.refusal(INDEX) !== null)
+      return "This API key may not read the official index."
+    return this.indexTs !== null && now - this.indexTs > INDEX_QUIET
+      ? "The official index has stopped arriving."
+      : null
+  }
+}
+
+/** The next window is followed before it opens. Until then its book may not exist. */
+function hasOpened(ticker: string, now: number): boolean {
+  const market = parseMarket(ticker)
+  return (
+    market?.series !== "KXBTC15M" || now >= market.closeTs - 15 * 60 * SECOND
+  )
+}
+
+/** Whether there can be news about a market. After its close Kalshi has nothing more to send. */
+function isTrading(ticker: string, now: number): boolean {
+  const closeTs = parseMarket(ticker)?.closeTs
+  return hasOpened(ticker, now) && (closeTs === undefined || now < closeTs)
+}
+
+function keepOnly(
+  map: Map<string, unknown>,
+  tickers: ReadonlySet<string>
+): void {
+  for (const ticker of map.keys()) if (!tickers.has(ticker)) map.delete(ticker)
+}
+
+const isSame = (a: Quote, b: Quote | undefined): boolean =>
+  a.bid === b?.bid &&
+  a.bidQty === b.bidQty &&
+  a.ask === b.ask &&
+  a.askQty === b.askQty &&
+  a.last === b.last

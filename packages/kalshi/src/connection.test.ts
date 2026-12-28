@@ -1,0 +1,896 @@
+import { generateKeyPairSync } from "node:crypto"
+
+import type { MarketSpec } from "@ktrader/core"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+import { Connection } from "./connection"
+import type { Channel, Timing } from "./connection"
+import { NOON, testClock, windowSpec } from "./testing/markets"
+import { MockExchange } from "./testing/mock-exchange"
+import type { MockOptions } from "./testing/mock-exchange"
+import { ScriptLine } from "./testing/script-line"
+import { StepClock } from "./testing/step-clock"
+import { asRow, readText } from "./wire"
+import type { Frame } from "./wire"
+
+const QUICK: Timing = {
+  silenceMs: 10_000,
+  answerMs: 60,
+  retryMs: 10,
+  longestRetryMs: 40,
+  refusedMs: 80,
+  spacingMs: 5,
+  stableMs: 10_000,
+  tickMs: 5,
+}
+
+const market = (n: number): MarketSpec => windowSpec(NOON + n * 900_000)
+const A = market(0).ticker
+const B = market(1).ticker
+const C = market(2).ticker
+const names = new Map([
+  [A, "A"],
+  [B, "B"],
+  [C, "C"],
+])
+/** Never used to sign anything: a scripted line needs no signature. */
+const KEY = generateKeyPairSync("ed25519").privateKey
+const named = (tickers: string[] = []): string =>
+  tickers.map((ticker) => names.get(ticker) ?? ticker).join("+")
+
+const running: { stop: () => unknown }[] = []
+afterEach(async () => {
+  vi.restoreAllMocks()
+  for (const item of running.splice(0).reverse()) await item.stop()
+})
+
+/** Notes what one channel hears, in order. */
+function listenTo(name: string, extra: Partial<Channel> = {}) {
+  const heard: string[] = []
+  const frames: Frame[] = []
+  const channel: Channel = {
+    name,
+    byMarket: true,
+    onMessage: (frame) => {
+      frames.push(frame)
+      heard.push(frame.type)
+    },
+    onOpen: (tickers) => heard.push(`open ${named(tickers)}`),
+    onBreak: () => heard.push("break"),
+    ...extra,
+  }
+  return { channel, heard, frames }
+}
+
+async function setUp(
+  channels: Channel[],
+  options: MockOptions = {},
+  timing: Partial<Timing> = {}
+) {
+  const clock = testClock(NOON + 60_000)
+  const { now } = clock
+  const exchange = await MockExchange.start({ now, ...options })
+  for (const n of [0, 1, 2]) exchange.floor.addMarket(market(n))
+  const connection = new Connection({
+    url: exchange.hosts.socket,
+    credentials: exchange.credentials,
+    channels,
+    now,
+    timing: { ...QUICK, ...timing },
+  })
+  running.push(exchange, connection)
+  return { clock, exchange, connection }
+}
+
+/** Notes how long the connection waits before each new attempt. Chance is taken out of it. */
+function notePauses(): () => unknown[] {
+  vi.spyOn(Math, "random").mockReturnValue(1)
+  const timeouts = vi.spyOn(globalThis, "setTimeout")
+  return () => timeouts.mock.calls.map(([, ms]) => ms)
+}
+
+/** The commands so far, as "add_markets B+C". */
+const asked = (exchange: MockExchange): string[] =>
+  exchange.commands.map(({ cmd, params }) => {
+    const { action, market_tickers } = params as {
+      action?: string
+      market_tickers?: string[]
+    }
+    return `${action ?? String(cmd)} ${named(market_tickers)}`.trim()
+  })
+
+const later = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+const eventually = (check: () => void) =>
+  vi.waitFor(check, { interval: 5, timeout: 2_000 })
+
+describe("Connection", () => {
+  it("opens each channel with a command of its own", async () => {
+    const params = { use_yes_price: true }
+    const book = listenTo("orderbook_delta", { params })
+    const news = listenTo("market_lifecycle_v2", { byMarket: false })
+    const { exchange, connection } = await setUp([book.channel, news.channel])
+    connection.want("orderbook_delta", [A])
+    connection.start()
+    await eventually(() => {
+      expect(book.heard).toEqual(["open A", "orderbook_snapshot"])
+      expect(news.heard).toEqual(["open "])
+    })
+    expect(exchange.commands).toEqual([
+      {
+        id: 1,
+        cmd: "subscribe",
+        params: {
+          channels: ["orderbook_delta"],
+          use_yes_price: true,
+          market_tickers: [A],
+        },
+      },
+      {
+        id: 2,
+        cmd: "subscribe",
+        params: { channels: ["market_lifecycle_v2"] },
+      },
+    ])
+    expect(connection.has("orderbook_delta", A)).toBe(true)
+    expect(connection.has("orderbook_delta", B)).toBe(false)
+  })
+
+  it("adds the next market before it drops the last one", async () => {
+    const trades = listenTo("trade", { addParams: { extra: 1 } })
+    const { exchange, connection } = await setUp([trades.channel])
+    connection.want("trade", [A])
+    connection.start()
+    await eventually(() => expect(trades.heard).toEqual(["open A"]))
+    connection.want("trade", [B])
+    await eventually(() => {
+      expect(asked(exchange)).toEqual([
+        "subscribe A",
+        "add_markets B",
+        "delete_markets A",
+      ])
+    })
+    expect(exchange.commands[1]?.params).toMatchObject({ extra: 1 })
+    await eventually(() => expect(connection.has("trade", A)).toBe(false))
+    expect(trades.heard).toEqual(["open A", "open B"])
+
+    // Nothing wanted: close the channel. An empty filter would let in every market there is.
+    connection.want("trade", [])
+    await eventually(() => expect(connection.has("trade")).toBe(false))
+    connection.want("trade", [C])
+    await eventually(() => expect(connection.has("trade", C)).toBe(true))
+    expect(asked(exchange).slice(3)).toEqual(["unsubscribe", "subscribe C"])
+  })
+
+  it("adds first also when other markets stay", async () => {
+    const trades = listenTo("trade")
+    const { exchange, connection } = await setUp([trades.channel])
+    connection.want("trade", [A, C])
+    connection.start()
+    await eventually(() => expect(trades.heard).toEqual(["open A+C"]))
+    connection.want("trade", [B, C])
+    await eventually(() => {
+      expect(asked(exchange).slice(1)).toEqual([
+        "add_markets B",
+        "delete_markets A",
+      ])
+    })
+  })
+
+  it("keeps the old market when the next one is refused, and tries again later", async () => {
+    const trades = listenTo("trade")
+    const { exchange, connection } = await setUp(
+      [trades.channel],
+      {},
+      { answerMs: 200 }
+    )
+    connection.want("trade", [A])
+    connection.start()
+    await eventually(() => expect(trades.heard).toEqual(["open A"]))
+    exchange.refuseCommand("add_markets", 11)
+    connection.want("trade", [B])
+    await later(100)
+    expect(asked(exchange)).toEqual(["subscribe A", "add_markets B"])
+    expect(connection.has("trade", A)).toBe(true)
+    await eventually(() => expect(connection.has("trade", A)).toBe(false))
+    expect(asked(exchange)).toEqual([
+      "subscribe A",
+      "add_markets B",
+      "add_markets B",
+      "delete_markets A",
+    ])
+  })
+
+  it("does not let one unknown market keep a whole ladder out", async () => {
+    const trades = listenTo("trade")
+    // Long enough that no command is repeated for lack of an answer on a slow computer.
+    const timing = { answerMs: 3_000 }
+    const { exchange, connection } = await setUp([trades.channel], {}, timing)
+    const ladder = Array.from({ length: 100 }, (_, i) => `RUNG-${i}`)
+    for (const ticker of ladder)
+      exchange.floor.addMarket({ ...market(0), ticker })
+    connection.want("trade", [
+      ...ladder.slice(0, 60),
+      "NO-SUCH-MARKET",
+      ...ladder.slice(60),
+    ])
+    connection.start()
+    await eventually(() => {
+      expect(ladder.every((rung) => connection.has("trade", rung))).toBe(true)
+    })
+    expect(connection.has("trade", "NO-SUCH-MARKET")).toBe(false)
+    // One by one it would take a hundred.
+    expect(exchange.commands.length).toBeLessThan(25)
+  })
+
+  it("asks once for books to be sent again, and only for those it still follows", async () => {
+    const book = listenTo("orderbook_delta")
+    const { clock, exchange, connection } = await setUp(
+      [book.channel],
+      {},
+      { spacingMs: 10_000, answerMs: 60_000, silenceMs: 1e9 }
+    )
+    connection.want("orderbook_delta", [A, B])
+    connection.start()
+    await eventually(() => expect(book.heard).toHaveLength(3))
+    // All of this has to wait for the pause between two commands.
+    connection.refresh("orderbook_delta", [A, B, C])
+    connection.want("orderbook_delta", [A, C])
+    const after = async (check: () => void) => {
+      clock.jump(10_000)
+      await eventually(check)
+    }
+    await after(() => expect(book.heard).toHaveLength(4))
+    await after(() => expect(connection.has("orderbook_delta", C)).toBe(true))
+    await after(() => expect(connection.has("orderbook_delta", B)).toBe(false))
+    clock.jump(10_000)
+    await later(50)
+    expect(asked(exchange)).toEqual([
+      "subscribe A+B",
+      "get_snapshot A",
+      "add_markets C",
+      "delete_markets B",
+    ])
+  })
+
+  it("does not keep asking to remove a market that Kalshi has dropped by itself", async () => {
+    const trades = listenTo("trade")
+    const { exchange, connection } = await setUp([trades.channel])
+    connection.want("trade", [A, B])
+    connection.start()
+    await eventually(() => expect(trades.heard).toEqual(["open A+B"]))
+    exchange.refuseCommand("delete_markets", 11)
+    connection.want("trade", [B])
+    await eventually(() => expect(connection.has("trade", A)).toBe(false))
+    await later(50)
+    expect(asked(exchange)).toEqual(["subscribe A+B", "delete_markets A"])
+  })
+
+  it("notices a skipped message at the next one", async () => {
+    const book = listenTo("orderbook_delta")
+    const { exchange, connection } = await setUp([book.channel])
+    connection.want("orderbook_delta", [A])
+    connection.start()
+    await eventually(() => expect(book.heard).toHaveLength(2))
+    exchange.floor.setBook(A, { bid: [[4_000, 100]] })
+    exchange.skip("orderbook_delta")
+    exchange.floor.setBook(A, { bid: [[4_000, 200]] })
+    await later(20)
+    expect(book.heard.slice(2)).toEqual(["orderbook_delta"])
+    exchange.floor.setBook(A, { bid: [[4_000, 300]] })
+    await eventually(() => {
+      expect(book.heard.slice(2)).toEqual([
+        "orderbook_delta",
+        "break",
+        "orderbook_delta",
+      ])
+    })
+    connection.refresh("orderbook_delta", [A, B])
+    await eventually(() => expect(book.heard.at(-1)).toBe("orderbook_snapshot"))
+    // B was never confirmed, so asking for its book would be an error.
+    expect(asked(exchange).at(-1)).toBe("get_snapshot A")
+  })
+
+  it("counts the answers to its own commands too", async () => {
+    const trades = listenTo("trade")
+    const { exchange, connection } = await setUp([trades.channel])
+    connection.want("trade", [A])
+    connection.start()
+    await eventually(() => expect(trades.heard).toHaveLength(1))
+    exchange.floor.setBook(A, { ask: [[5_000, 1_000]] })
+    exchange.floor.trade(A, "yes", 5_000, 100)
+    connection.want("trade", [A, B])
+    await eventually(() => expect(connection.has("trade", B)).toBe(true))
+    exchange.floor.trade(A, "yes", 5_000, 100)
+    await eventually(() =>
+      expect(trades.heard).toEqual(["open A", "trade", "open B", "trade"])
+    )
+  })
+
+  it.each([
+    ["with a goodbye", true],
+    ["without one", false],
+  ])("opens a channel again when Kalshi ends it %s", async (_, goodbye) => {
+    const book = listenTo("orderbook_delta")
+    const news = listenTo("market_lifecycle_v2", { byMarket: false })
+    const { exchange, connection } = await setUp([book.channel, news.channel])
+    connection.want("orderbook_delta", [A])
+    connection.start()
+    await eventually(() => expect(book.heard).toHaveLength(2))
+    exchange.endChannel("orderbook_delta", goodbye)
+    await eventually(() => {
+      expect(book.heard).toEqual([
+        "open A",
+        "orderbook_snapshot",
+        "break",
+        "open A",
+        "orderbook_snapshot",
+      ])
+    })
+    expect(news.heard).toEqual(["open "])
+  })
+
+  it("opens a channel again when Kalshi no longer knows it", async () => {
+    const trades = listenTo("trade")
+    const { exchange, connection } = await setUp([trades.channel])
+    connection.want("trade", [A])
+    connection.start()
+    await eventually(() => expect(trades.heard).toEqual(["open A"]))
+    exchange.refuseCommand("add_markets", 7)
+    connection.want("trade", [A, B])
+    await eventually(() =>
+      expect(trades.heard).toEqual(["open A", "break", "open A+B"])
+    )
+    expect(connection.has("trade", B)).toBe(true)
+    expect(asked(exchange)).toEqual([
+      "subscribe A",
+      "add_markets B",
+      "subscribe A+B",
+    ])
+  })
+
+  it("survives an answer that it cannot read", async () => {
+    const news = listenTo("market_lifecycle_v2", { byMarket: false })
+    const { exchange, connection } = await setUp([news.channel])
+    // JSON has no such number, so this arrives as an error without a code.
+    exchange.refuseCommand("subscribe", NaN)
+    connection.start()
+    await eventually(() => expect(news.heard).toEqual(["break", "open "]))
+    exchange.announce({}, "subscribed")
+    exchange.announce({ event_type: "created" })
+    await eventually(() =>
+      expect(news.heard.slice(2)).toEqual(["break", "market_lifecycle_v2"])
+    )
+    expect(exchange.connections).toBe(1)
+  })
+
+  it("repeats a command that Kalshi did not get round to", async () => {
+    const trades = listenTo("trade")
+    const { exchange, connection } = await setUp([trades.channel])
+    connection.want("trade", [A])
+    connection.start()
+    await eventually(() => expect(trades.heard).toEqual(["open A"]))
+    exchange.refuseCommand("add_markets", 18)
+    connection.want("trade", [A, B, C])
+    await eventually(() => expect(trades.heard).toEqual(["open A", "open B+C"]))
+    expect(asked(exchange).slice(1)).toEqual([
+      "add_markets B+C",
+      "add_markets B+C",
+    ])
+  })
+
+  it("starts over after a disconnect", async () => {
+    const book = listenTo("orderbook_delta")
+    const { exchange, connection } = await setUp([book.channel])
+    connection.want("orderbook_delta", [A, B])
+    connection.start()
+    await eventually(() => expect(book.heard).toHaveLength(3))
+    exchange.refuse = 503
+    exchange.disconnect()
+    await eventually(() =>
+      expect(connection.problem).toBe("Kalshi refused the connection (503).")
+    )
+    expect(connection.isOpen).toBe(false)
+    expect(connection.has("orderbook_delta", A)).toBe(false)
+    exchange.refuse = null
+    await eventually(() => expect(book.heard).toHaveLength(7))
+    expect(book.heard.slice(3, 5)).toEqual(["break", "open A+B"])
+    expect(connection.problem).toBeNull()
+  })
+
+  it("hangs up on a connection that has gone silent, but not on a quiet one", async () => {
+    const news = listenTo("market_lifecycle_v2", { byMarket: false })
+    const { exchange, connection } = await setUp(
+      [news.channel],
+      { pingMs: 20 },
+      { silenceMs: 100 }
+    )
+    connection.start()
+    await eventually(() => expect(news.heard).toEqual(["open "]))
+    // Only pings arrive.
+    await later(250)
+    expect(news.heard).toEqual(["open "])
+    exchange.silent = true
+    await eventually(() => expect(news.heard).toEqual(["open ", "break"]))
+    exchange.silent = false
+    await eventually(() => expect(news.heard.at(-1)).toBe("open "))
+  })
+
+  it("waits longer after each failure, and starts over once a connection was good", async () => {
+    const pauses = notePauses()
+    const { clock, exchange, connection } = await setUp(
+      [],
+      {},
+      { retryMs: 10, longestRetryMs: 35, silenceMs: 1e9 }
+    )
+    exchange.refuse = 503
+    connection.start()
+    await eventually(() => expect(pauses().length).toBeGreaterThan(3))
+    expect(pauses().slice(0, 4)).toEqual([10, 20, 35, 35])
+
+    const nextPause = async (openMs: number) => {
+      exchange.refuse = null
+      await eventually(() => expect(connection.isOpen).toBe(true))
+      clock.jump(openMs)
+      const before = pauses().length
+      exchange.refuse = 503
+      exchange.disconnect()
+      await eventually(() => expect(pauses().length).toBeGreaterThan(before))
+      return pauses()[before]
+    }
+    expect(await nextPause(0)).toBe(35)
+    expect(await nextPause(QUICK.stableMs)).toBe(10)
+  })
+
+  it.each([
+    [503, "Kalshi refused the connection (503).", [10, 20]],
+    [429, "Kalshi says there are too many connections.", [80, 80]],
+    [
+      401,
+      "Kalshi refused the API key, or this computer's clock is wrong.",
+      [10, 80],
+    ],
+  ])("says why and comes back in time after a %i", async (code, why, then) => {
+    const pauses = notePauses()
+    const { exchange, connection } = await setUp([])
+    exchange.refuse = code
+    connection.start()
+    await eventually(() => expect(pauses().length).toBeGreaterThan(1))
+    expect(pauses().slice(0, 2)).toEqual(then)
+    expect(connection.problem).toBe(why)
+  })
+
+  it("tries a refused key once more at once, and then only now and then", async () => {
+    const news = listenTo("market_lifecycle_v2", { byMarket: false })
+    const { exchange, connection } = await setUp([news.channel])
+    exchange.refuse = 401
+    connection.start()
+    await eventually(() =>
+      expect(connection.problem).toMatch(/refused the API key/)
+    )
+    await eventually(() => expect(connection.isRefused).toBe(true))
+    exchange.refuse = null
+    await later(40)
+    expect(connection.isOpen).toBe(false)
+    await eventually(() => expect(connection.isOpen).toBe(true))
+    expect(connection.isRefused).toBe(false)
+  })
+
+  it("signs each attempt afresh", async () => {
+    // Half a minute later the first signature would no longer be good.
+    const clock = testClock(NOON)
+    const exchange = await MockExchange.start({ now: clock.now })
+    const connection = new Connection({
+      url: exchange.hosts.socket,
+      credentials: exchange.credentials,
+      channels: [],
+      now: clock.now,
+      timing: { ...QUICK, silenceMs: 1e9 },
+    })
+    running.push(exchange, connection)
+    connection.start()
+    await eventually(() => expect(connection.isOpen).toBe(true))
+    clock.jump(3_600_000)
+    exchange.refuse = 503
+    exchange.disconnect()
+    await eventually(() => expect(connection.problem).toMatch(/503/))
+    exchange.refuse = null
+    await eventually(() => expect(connection.isOpen).toBe(true))
+  })
+
+  it("goes on without a channel the key may not read", async () => {
+    const index = listenTo("cfbenchmarks_value", { byMarket: false })
+    const news = listenTo("market_lifecycle_v2", { byMarket: false })
+    const { exchange, connection } = await setUp(
+      [index.channel, news.channel],
+      { notAllowed: ["cfbenchmarks_value"] }
+    )
+    connection.start()
+    await eventually(() => {
+      expect(connection.refusal("cfbenchmarks_value")).toBe("Error 9")
+      expect(news.heard).toEqual(["open "])
+    })
+    await later(100)
+    expect(asked(exchange)).toEqual(["subscribe", "subscribe"])
+    expect(connection.refusal("market_lifecycle_v2")).toBeNull()
+  })
+
+  it("slows down when Kalshi says so", async () => {
+    const book = listenTo("orderbook_delta")
+    const { exchange, connection } = await setUp(
+      [book.channel],
+      {},
+      { spacingMs: 20 }
+    )
+    exchange.refuseCommand("subscribe", 27)
+    connection.want("orderbook_delta", [A, B])
+    const started = performance.now()
+    connection.start()
+    await eventually(() => expect(book.heard[0]).toBe("open A+B"))
+    expect(performance.now() - started).toBeGreaterThanOrEqual(80)
+  })
+
+  it("asks again when there is no answer, and gives up on a connection that never answers", async () => {
+    const trades = listenTo("trade")
+    const timing = { answerMs: 200 }
+    const { exchange, connection } = await setUp([trades.channel], {}, timing)
+    connection.want("trade", [A])
+    exchange.refuseCommand("subscribe", null)
+    connection.start()
+    await eventually(() => expect(trades.heard).toEqual(["open A"]))
+    expect(asked(exchange)).toEqual(["subscribe A", "subscribe A"])
+
+    const dead = listenTo("trade")
+    const other = await setUp([dead.channel], {}, timing)
+    other.connection.want("trade", [A])
+    for (let i = 0; i < 3; i++) other.exchange.refuseCommand("subscribe", null)
+    other.connection.start()
+    await eventually(() => expect(dead.heard).toEqual(["open A"]))
+    // Three went unanswered, and the fourth went over a new connection.
+    expect(other.exchange.commands).toHaveLength(4)
+    expect(other.exchange.connections).toBe(2)
+  })
+
+  it("opens a channel when the answer comes late", async () => {
+    const news = listenTo("market_lifecycle_v2", { byMarket: false })
+    const { exchange, connection } = await setUp(
+      [news.channel],
+      { answerDelayMs: 90 },
+      { spacingMs: 1_000 }
+    )
+    connection.start()
+    await eventually(() => expect(news.heard).toEqual(["open "]))
+    expect(asked(exchange)).toEqual(["subscribe"])
+    expect(connection.has("market_lifecycle_v2")).toBe(true)
+  })
+
+  it("treats a message it cannot read as a missed one", async () => {
+    const news = listenTo("market_lifecycle_v2", {
+      byMarket: false,
+      onMessage: ({ msg }) => {
+        readText(asRow(msg, "news"), "market_ticker")
+      },
+    })
+    const { exchange, connection } = await setUp([news.channel])
+    connection.start()
+    await eventually(() => expect(news.heard).toEqual(["open "]))
+    exchange.announce({ event_type: "created" })
+    await eventually(() => expect(news.heard).toEqual(["open ", "break"]))
+  })
+
+  it("knows Kalshi's time only from the connection it has", async () => {
+    const news = listenTo("market_lifecycle_v2", { byMarket: false })
+    const { exchange, connection } = await setUp([news.channel])
+    expect(connection.sentTs).toBeNull()
+    connection.start()
+    await eventually(() => expect(news.heard).toEqual(["open "]))
+    expect(connection.sentTs).toBeGreaterThan(NOON)
+    exchange.saysWhen = false
+    exchange.disconnect()
+    await eventually(() => {
+      expect(news.heard).toEqual(["open ", "break", "open "])
+    })
+    expect(connection.sentTs).toBeNull()
+  })
+
+  it("knows how late messages are, and does not mind a single one", async () => {
+    const news = listenTo("market_lifecycle_v2", { byMarket: false })
+    const { exchange, connection } = await setUp([news.channel])
+    connection.start()
+    await eventually(() => expect(news.heard).toEqual(["open "]))
+    const hear = async (count: number) => {
+      const before = news.heard.length
+      for (let i = 0; i < count; i++)
+        exchange.announce({ event_type: "created" })
+      await eventually(() => expect(news.heard).toHaveLength(before + count))
+    }
+    await hear(30)
+    exchange.transitMs = 5_000
+    await hear(1)
+    expect(connection.delayMs).toBeLessThan(2_500)
+    await hear(20)
+    expect(connection.delayMs).toBeGreaterThanOrEqual(5_000)
+    // The next connection is judged by its own messages.
+    exchange.transitMs = 0
+    exchange.disconnect()
+    await eventually(() => expect(news.heard.at(-1)).toBe("open "))
+    expect(connection.delayMs).toBeLessThan(2_500)
+  })
+
+  it("starts afresh after a stop", async () => {
+    const news = listenTo("market_lifecycle_v2", { byMarket: false })
+    const { exchange, connection } = await setUp([news.channel])
+    exchange.refuse = 401
+    connection.start()
+    await eventually(() => expect(connection.isRefused).toBe(true))
+    connection.stop()
+    exchange.refuse = null
+    connection.start()
+    expect(connection.isRefused).toBe(false)
+    expect(connection.problem).toBeNull()
+    await eventually(() => expect(news.heard).toEqual(["open "]))
+
+    connection.stop()
+    connection.start()
+    // It is running already.
+    connection.start()
+    const heard = ["open ", "break", "open "]
+    await eventually(() => expect(news.heard).toEqual(heard))
+    await later(100)
+    expect(news.heard).toEqual(heard)
+    expect(exchange.connections).toBe(2)
+  })
+
+  it("stops for good", async () => {
+    const news = listenTo("market_lifecycle_v2", { byMarket: false })
+    const { exchange, connection } = await setUp([news.channel])
+    connection.start()
+    await eventually(() => expect(news.heard).toEqual(["open "]))
+    connection.stop()
+    expect(news.heard).toEqual(["open ", "break"])
+    await later(100)
+    expect(exchange.commands).toHaveLength(1)
+    expect(connection.isOpen).toBe(false)
+  })
+
+  it("pays no attention to what was still on its way when it stopped", async () => {
+    let isFirst = true
+    const trades = listenTo("trade")
+    const news = listenTo("market_lifecycle_v2", {
+      byMarket: false,
+      // The answer for the other channel is already here, right behind this one.
+      onOpen: () => {
+        if (isFirst) connection.stop()
+        isFirst = false
+      },
+    })
+    const { connection } = await setUp([news.channel, trades.channel])
+    connection.want("trade", [A])
+    connection.start()
+    await eventually(() => expect(isFirst).toBe(false))
+    await later(20)
+    expect(connection.has("trade")).toBe(false)
+    connection.start()
+    await eventually(() => expect(trades.heard).toEqual(["open A"]))
+  })
+
+  it("does not come back when it is stopped while it waits for the next attempt", async () => {
+    notePauses()
+    const timing = { retryMs: 200, longestRetryMs: 200 }
+    const { exchange, connection } = await setUp([], {}, timing)
+    exchange.refuse = 503
+    connection.start()
+    await eventually(() => expect(connection.problem).toMatch(/503/))
+    connection.stop()
+    exchange.refuse = null
+    await later(300)
+    expect(exchange.connections).toBe(0)
+  })
+})
+
+/** Kalshi's side written out message by message, on a clock that only moves when told to. */
+describe("Connection, message by message", () => {
+  const BOOKS = "orderbook_delta"
+  const TIMING = { answerMs: 1_000, spacingMs: 50, tickMs: 50 }
+
+  function script(channels: Channel[]) {
+    const clock = new StepClock(NOON)
+    const line = new ScriptLine()
+    const connection = new Connection({
+      url: "wss://script.test",
+      credentials: { keyId: "script", privateKey: KEY },
+      channels,
+      now: clock.now,
+      // The longest pause each time.
+      random: () => 1,
+      dial: line.dial,
+      timers: clock.timers,
+      timing: { ...QUICK, ...TIMING },
+    })
+    const wait = (ms: number): void => {
+      clock.runUntil(clock.now() + ms)
+    }
+    const subscribed = (sid: number, id = line.lastId, channel = BOOKS) => {
+      line.hear({ id, type: "subscribed", msg: { channel, sid } })
+    }
+    /** A message about a market, as a change to its order book would be. */
+    const change = (sid: number, seq: number, ticker: string): void => {
+      const msg = { market_ticker: ticker }
+      line.hear({ type: "orderbook_delta", sid, seq, msg })
+    }
+    const ok = (sid: number, seq: number, id = line.lastId): void => {
+      line.hear({ id, sid, seq, type: "ok", msg: {} })
+    }
+    return { clock, line, connection, wait, subscribed, change, ok }
+  }
+
+  /** Notes which market each message was about. */
+  function listenToMarkets() {
+    const book = listenTo(BOOKS)
+    const about = (): string[] =>
+      book.frames.map(({ msg }) =>
+        named([readText(asRow(msg, "msg"), "market_ticker")])
+      )
+    return { ...book, about }
+  }
+
+  it("takes a late answer for the command it answers, not for the one that waits", () => {
+    const book = listenToMarkets()
+    const { line, connection, wait, subscribed, change, ok } = script([
+      book.channel,
+    ])
+    connection.want(BOOKS, [A])
+    connection.start()
+    line.open()
+    // Kalshi takes its time, and meanwhile another market is wanted.
+    wait(500)
+    connection.want(BOOKS, [B])
+    wait(700)
+    expect(line.asked(names)).toEqual(["subscribe A", "subscribe B"])
+
+    subscribed(1, 1)
+    expect(book.heard).toEqual(["open A"])
+    expect(connection.has(BOOKS, A)).toBe(true)
+    expect(connection.has(BOOKS, B)).toBe(false)
+    // Kalshi does not send B yet, so what it says about B cannot be complete.
+    change(1, 1, B)
+    expect(book.about()).toEqual([])
+
+    // The second command joins the channel that is open by now.
+    ok(1, 2)
+    expect(book.heard).toEqual(["open A", "open B"])
+    change(1, 3, B)
+    expect(book.about()).toEqual(["B"])
+    wait(1_000)
+    expect(line.asked(names).slice(2)).toEqual(["delete_markets A"])
+  })
+
+  it("closes a second subscription that Kalshi opened for one channel", () => {
+    const book = listenToMarkets()
+    const { line, connection, wait, subscribed, change } = script([
+      book.channel,
+    ])
+    connection.want(BOOKS, [A])
+    connection.start()
+    line.open()
+    wait(2_100)
+    expect(line.asked(names)).toEqual(["subscribe A", "subscribe A"])
+    // Both commands are carried out after all, each with a subscription of its own.
+    subscribed(1, 1)
+    subscribed(2, 2)
+    change(1, 1, A)
+    change(2, 1, A)
+    change(1, 2, A)
+    change(2, 2, A)
+    // Each change once, from the subscription that came first.
+    expect(book.heard).toEqual(["open A", "orderbook_delta", "orderbook_delta"])
+
+    wait(100)
+    expect(line.sent.at(-1)).toMatchObject({
+      cmd: "unsubscribe",
+      params: { sids: [2] },
+    })
+    line.hear({ id: line.lastId, sid: 2, seq: 3, type: "unsubscribed" })
+    change(1, 3, A)
+    wait(2_000)
+    // The one that is left goes on, and nothing is asked twice.
+    expect(book.heard).toEqual([
+      "open A",
+      "orderbook_delta",
+      "orderbook_delta",
+      "orderbook_delta",
+    ])
+    expect(line.sent).toHaveLength(3)
+    expect(connection.has(BOOKS, A)).toBe(true)
+  })
+
+  it("does not pass on a message twice, nor one that later ones overtook", () => {
+    const book = listenToMarkets()
+    const { line, connection, subscribed, change } = script([book.channel])
+    connection.want(BOOKS, [A, B])
+    connection.start()
+    line.open()
+    subscribed(1)
+    change(1, 1, A)
+    change(1, 2, B)
+    change(1, 2, B)
+    change(1, 3, A)
+    change(1, 1, A)
+    expect(book.heard).toEqual([
+      "open A+B",
+      "orderbook_delta",
+      "orderbook_delta",
+      "orderbook_delta",
+    ])
+    expect(book.about()).toEqual(["A", "B", "A"])
+
+    // One was held back: the hole shows at once, and when it comes after all it is too old to use.
+    change(1, 5, A)
+    change(1, 4, B)
+    change(1, 6, B)
+    expect(book.heard.slice(4)).toEqual([
+      "break",
+      "orderbook_delta",
+      "orderbook_delta",
+    ])
+    expect(book.about().slice(3)).toEqual(["A", "B"])
+  })
+
+  it("starts over when Kalshi has a subscription whose number never arrived", () => {
+    const book = listenToMarkets()
+    const { line, connection, wait } = script([book.channel])
+    connection.want(BOOKS, [A])
+    connection.start()
+    line.open()
+    // The first answer is lost for good, and to the second Kalshi says "already subscribed".
+    wait(2_100)
+    expect(line.asked(names)).toEqual(["subscribe A", "subscribe A"])
+    const msg = { code: 6, msg: "Already subscribed" }
+    line.hear({ id: line.lastId, type: "error", msg })
+    expect(connection.isOpen).toBe(false)
+    wait(1_000)
+    expect(line.dialed).toBe(2)
+  })
+
+  it("does not build on a market that is on its way out", () => {
+    const book = listenToMarkets()
+    const { line, connection, wait, subscribed, change, ok } = script([
+      book.channel,
+    ])
+    connection.want(BOOKS, [A, B])
+    connection.start()
+    line.open()
+    subscribed(1)
+    change(1, 1, A)
+    // Dropped and wanted again at once: the caller has forgotten A, and Kalshi stops sending it for a moment.
+    connection.want(BOOKS, [B])
+    connection.want(BOOKS, [A, B])
+    change(1, 2, A)
+    change(1, 3, B)
+    expect(book.about()).toEqual(["A", "B"])
+
+    // Its book is not asked for either: Kalshi would send one that goes out of date without a word.
+    connection.refresh(BOOKS, [A, B])
+    wait(100)
+    expect(line.asked(names).slice(1)).toEqual(["get_snapshot B"])
+    line.hear({
+      id: line.lastId,
+      type: "orderbook_snapshot",
+      sid: 1,
+      seq: 4,
+      msg: { market_ticker: B },
+    })
+    wait(100)
+    expect(line.asked(names).slice(2)).toEqual(["delete_markets A"])
+    ok(1, 5)
+    wait(100)
+    expect(line.asked(names).slice(3)).toEqual(["add_markets A"])
+    // Only Kalshi's answer says that A is complete from here on.
+    change(1, 6, A)
+    expect(book.about()).toEqual(["A", "B", "B"])
+    ok(1, 7)
+    change(1, 8, A)
+    expect(book.about()).toEqual(["A", "B", "B", "A"])
+    expect(book.heard.filter((what) => what === "break")).toEqual([])
+  })
+})

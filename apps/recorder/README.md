@@ -1,0 +1,584 @@
+# The recorder
+
+Kalshi does not publish past order books. What is not recorded while it happens
+is lost. The recorder is a small program that runs all the time on one server
+near Kalshi and writes down what cannot be downloaded later.
+
+It only reads. It uses a read-only Kalshi key and has no code that can place an
+order.
+
+## What it records
+
+| What                                           | From                             | Stream            |
+| ---------------------------------------------- | -------------------------------- | ----------------- |
+| Every order book change and every trade        | Kalshi's socket                  | one per family    |
+| News about each market: opened, closed, result | Kalshi's socket                  | the family's file |
+| The official index of each coin, every second  | Kalshi's socket, which relays it | `INDEX`           |
+| Best bid, best ask and last trade              | Kraken and Bitstamp              | `SPOT`            |
+
+The families are `KXBTC15M`, `KXBTCD`, `KXETH15M`, `KXSOL15M`, `KXXRP15M` and
+`KXCRYPTOLEAD15M`. The coins are BTC, ETH, SOL and XRP.
+
+Every line has two times: `ts`, the time the sender stamped, and `seenTs`, the
+time the line arrived here. Lines from Kalshi also have `sentTs`, the time
+Kalshi sent the message, and `seq`, its number on the channel.
+
+Prices from Coinbase, Gemini, Crypto.com and Bullish are never recorded. Their
+terms do not allow what this project does with prices. The code refuses them in
+five places: when the settings are read, when a feed is set up, when a line is
+written, when a file is read and before the nightly line is sent. Tests cover
+all five.
+
+## What it writes
+
+One file for each stream and hour (UTC, by arrival time), compressed with gzip
+when the hour is over:
+
+```
+recordings/2026-12-28/2026-12-28T15.KXBTC15M.ndjson.gz
+recordings/2026-12-28/2026-12-28T15.INDEX.ndjson.gz
+recordings/2026-12-28/manifest.json
+recordings/2026-12-28/nightly/report.json
+```
+
+Sorting the names sorts by time. Each file is lines of JSON. The first line is a
+header: format version, stream, hour, recorder version and when the seal ends.
+The last line is `end` with the number of lines before it. A file without `end`
+stops short.
+
+The kinds of lines (`t`):
+
+| `t`        | What it is                                                                                    |
+| ---------- | --------------------------------------------------------------------------------------------- |
+| `header`   | First line of a file                                                                          |
+| `snapshot` | A whole order book. `src` is `kalshi`, `checkpoint` (ours, at the top of an hour), `handover` |
+| `delta`    | One change to an order book, as Kalshi sent it                                                |
+| `trade`    | One trade, as Kalshi sent it                                                                  |
+| `market`   | News about a market or an event, as Kalshi sent it                                            |
+| `follow`   | A market is recorded from here on                                                             |
+| `unfollow` | A market is no longer recorded                                                                |
+| `index`    | One reading of the official index, as Kalshi sent it, with the coin                           |
+| `spot`     | Best bid, best ask and last trade on one exchange for one coin                                |
+| `halt`     | An exchange stopped matching orders, or started again                                         |
+| `gap`      | Data is missing from `fromTs` on. It has a cause and sometimes a scope                        |
+| `resume`   | The gap with the same `id` ended at `toTs`                                                    |
+| `stop`     | The recorder was told to stop                                                                 |
+| `end`      | Last line of a file                                                                           |
+
+Both sides of every order book are YES prices. An offer to sell YES at 60 cents
+is `0.6000` on the `no` side.
+
+Each day has a manifest: every file with its size, its SHA-256, its line
+counts, its gaps, the markets in it, when its seal ends and which copies are
+confirmed. A manifest holds counts, never a price.
+
+### Nothing is lost quietly
+
+- Every message goes to a write-ahead file on the local disk first. The file is
+  flushed and synced every `RECORDER_FLUSH_MS` (200 ms). A crash loses at most
+  that much.
+- After a crash the next start cuts off a half-written line, marks the time
+  since the last whole line as a gap and goes on in the same file.
+- A gap is data. It has the time it began, the time it ended, the stream, a
+  cause and sometimes a scope (one market, one coin, one exchange).
+- After every gap the whole order book is read again from Kalshi and written as
+  a `snapshot`. The gap ends only when every market of the family has a fresh
+  book.
+- Every new hour starts with the books as they stand, so one file is enough to
+  rebuild them.
+- Every five minutes (`RECORDER_VERIFY_SECONDS`) a fresh book from Kalshi is
+  compared with ours. This catches a loss that Kalshi's numbering did not show.
+
+The causes of a gap:
+
+| Cause             | What happened                                                                |
+| ----------------- | ---------------------------------------------------------------------------- |
+| `lost connection` | The connection broke, or went silent                                         |
+| `restart`         | The recorder was not running, or has just started                            |
+| `sequence gap`    | Kalshi's numbering skipped a message                                         |
+| `slow consumer`   | Kalshi closed a channel on us, or the disk could not keep up with writing    |
+| `disk full`       | The disk was nearly full, so recording stopped                               |
+| `book mismatch`   | Our copy of a book did not match a fresh one, or a change did not fit        |
+| `maintenance`     | Kalshi's weekly maintenance, Thursdays 3:00 to 5:00 AM in New York. Expected |
+| `quiet`           | The official index stopped coming though the connection was open             |
+| `refused`         | Kalshi does not let this key read the channel                                |
+
+### From a finished hour to two copies
+
+1. The hour's write-ahead file is compressed under a temporary name and then
+   renamed. A file under its final name is always complete.
+2. The file is entered in the day's manifest.
+3. It is copied to the primary store and to the second copy. Each store works
+   on its own. A store that fails is tried again with longer and longer waits
+   (2 seconds up to 5 minutes). Recording never waits for a copy.
+4. Each copy is read back and its SHA-256 compared with the manifest.
+5. The local file is deleted only when both copies are confirmed.
+
+## The seal
+
+The newest four weeks are sealed. An honest test needs fresh data that nobody
+has looked at. Recording sealed data is fine. Reading it is not.
+
+- A file is sealed until 28 days after its hour ended. The header of each file
+  and the manifest say when.
+- The rule itself is written in every manifest.
+- Read recordings through `src/reader.ts` or the `read` command only. Both
+  refuse a sealed file.
+- To open a sealed file anyway, give a written reason of at least 20
+  characters. The reason is logged and saved for good in the store, under
+  `recordings/unsealed/`, before the first byte is read.
+- Manifests and the nightly report hold counts only and are never sealed. What
+  the nightly check fetched (minute prices, results, trades) is sealed like the
+  hours.
+
+Do not unseal a file to look at prices. Fixing a damaged file is a good reason.
+Curiosity is not.
+
+## What it costs
+
+The smallest server that can run it, on AWS in Ohio (us-east-2), is about $5 a
+month. `docs/recorder-on-aws.md` uses a larger one and lists its costs.
+
+| What                               | About         |
+| ---------------------------------- | ------------- |
+| One `t4g.nano` server (0.5 GB RAM) | $3.10 a month |
+| A 20 GB `gp3` disk                 | $1.60 a month |
+
+The second copy costs extra if it is a second disk or a storage service. The
+recorder itself needs little: memory stays flat at well under 300 MB, and the
+local disk only holds the running hour and files that wait to be copied.
+
+How much the stores grow depends on how busy the markets are. Nobody has
+measured it yet. Look at the size of the first full day and plan from there.
+
+## Settings
+
+Everything comes from the environment. Nothing secret is ever written to a
+file by the recorder, shown in a log or sent in the nightly line.
+
+| Variable                          | Needed     | Default                     | What it is                                                                                                      |
+| --------------------------------- | ---------- | --------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `KALSHI_API_KEY_ID`               | yes        |                             | The ID of a read-only Kalshi API key                                                                            |
+| `KALSHI_PRIVATE_KEY`              | yes        |                             | The key file's content. Easiest on one line: `base64 -w0 kalshi-key.pem`                                        |
+| `RECORDER_PRIMARY`                | yes        |                             | Where finished files go: `folder:/a/mounted/disk`, `blob` or `s3:bucket/folder`                                 |
+| `RECORDER_SECOND_COPY`            | yes        |                             | Where the second copy goes: `folder:/another/disk`, `blob`, `s3:bucket/folder`, or `none` to keep one copy only |
+| `BLOB_READ_WRITE_TOKEN`           | for `blob` |                             | The token of the project's private Blob store                                                                   |
+| `AWS_REGION`                      | for `s3:`  |                             | The region of the bucket, such as `us-east-2`                                                                   |
+| `RECORDER_COPY_FROM`              | no         | every hour                  | The first hour (UTC) to keep, such as `2027-01-02T00`. See "Taking over from another recorder"                  |
+| `RECORDER_DATA_DIR`               | no         | `/var/lib/ktrader-recorder` | Local folder for write-ahead files, files that wait to be copied, the lock and the status files                 |
+| `RECORDER_NOTIFY_URL`             | no         | none                        | A webhook that gets the nightly line as JSON                                                                    |
+| `RECORDER_NOTIFY_TOPIC`           | no         | none                        | Set it for ntfy: the topic to publish to. Without it the body is Slack's                                        |
+| `RECORDER_HEALTH_PORT`            | no         | `8787`                      | Port of the health endpoint on 127.0.0.1. `0` turns it off                                                      |
+| `RECORDER_FLUSH_MS`               | no         | `200`                       | How often the write-ahead files are synced to disk. A crash loses at most this much                             |
+| `RECORDER_MIN_FREE_MB`            | no         | `1024`                      | Below this much free disk, recording stops. It starts again at a quarter more                                   |
+| `RECORDER_VERIFY_SECONDS`         | no         | `300`                       | How often every book is compared with a fresh one from Kalshi. `0` for never                                    |
+| `RECORDER_NIGHTLY_UTC_HOUR`       | no         | `6`                         | The hour (UTC) at which the day before is checked                                                               |
+| `RECORDER_FAMILIES`               | no         | the six families            | Contract families to record, with commas between them                                                           |
+| `RECORDER_NIGHTLY_EXTRA_FAMILIES` | no         | none                        | Families whose minute prices and results the nightly check saves without recording them live                    |
+| `RECORDER_INDEX_IDS`              | no         | see "Check on first run"    | Kalshi's name for each coin's index, such as `BTC=BRTI,ETH=ETHUSD_RTI`                                          |
+| `RECORDER_REST_TOKENS_PER_SECOND` | no         | `30`                        | How fast Kalshi's REST API is asked, from 5 to 40. Kalshi allows 200 a second, and the project stays below 40   |
+
+`memory` is also accepted for a store. It keeps nothing and is only for trying
+things out.
+
+Wrong settings are all listed at once when the recorder starts, each with what
+to set. The recorder then ends with exit code 78, which tells systemd not to
+start it again and again.
+
+### The two copies
+
+A folder is a mounted disk. `blob` is the project's private Blob store, the
+same one the web app uses (`packages/db/src/blob.ts`). Put the two copies in
+two different places: two disks that do not fail together, or one disk and the
+Blob store. The recorder refuses two settings that name the same place.
+
+### S3
+
+`s3:bucket` or `s3:bucket/folder` is a private S3 bucket (`src/s3.ts`). Set
+`AWS_REGION` to the bucket's region. There is no setting for a key: on a server
+in AWS the access comes from the server's role, and elsewhere from the usual
+places AWS's own tools look in. The role needs `s3:PutObject`, `s3:GetObject`
+and `s3:ListBucket`, and no right to delete.
+
+### Taking over from another recorder
+
+`RECORDER_COPY_FROM=2027-01-02T00` keeps the hours from that one on and throws
+the earlier ones away. Start the server some minutes before the hour, and there
+is no gap and no hour with two files. Use the first hour of a day (UTC),
+because each day has one manifest and one recorder writes it.
+
+## How to start it
+
+### On AWS
+
+`docs/recorder-on-aws.md` has the steps: a template for the server and the
+bucket, a trial beside Vercel and the switch.
+
+### On another server, with systemd
+
+On a new server (Amazon Linux 2023 or Ubuntu) in us-east-2:
+
+```bash
+# Node 22 and pnpm
+curl -fsSL https://rpm.nodesource.com/setup_22.x | sudo bash -   # or the deb script on Ubuntu
+sudo dnf install -y nodejs git                                    # or apt-get
+sudo corepack enable
+
+# The code
+sudo git clone https://github.com/<owner>/ktrader.git /opt/ktrader
+cd /opt/ktrader
+sudo pnpm install --frozen-lockfile --prod --filter "recorder..."
+
+# A user that owns nothing but the recordings
+sudo useradd --system --home-dir /var/lib/ktrader-recorder --shell /usr/sbin/nologin ktrader
+sudo mkdir -p /mnt/recordings /mnt/recordings-copy
+sudo chown ktrader:ktrader /mnt/recordings /mnt/recordings-copy
+
+# The settings. Only root may read them.
+sudo mkdir -p /etc/ktrader
+sudo tee /etc/ktrader/recorder.env > /dev/null <<EOF
+KALSHI_API_KEY_ID=<the key ID>
+KALSHI_PRIVATE_KEY=$(base64 -w0 kalshi-key.pem)
+RECORDER_PRIMARY=folder:/mnt/recordings
+RECORDER_SECOND_COPY=folder:/mnt/recordings-copy
+RECORDER_NOTIFY_URL=<your webhook>
+EOF
+sudo chmod 600 /etc/ktrader/recorder.env
+shred -u kalshi-key.pem
+
+# The service
+sudo cp apps/recorder/deploy/ktrader-recorder.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now ktrader-recorder
+```
+
+In the unit, add each copy's folder to `ReadWritePaths`, such as
+`ReadWritePaths=/var/lib/ktrader-recorder /mnt/recordings /mnt/recordings-copy`.
+Check that `ExecStart` points at your `node` (`which node`).
+
+Keep the server's clock right. The arrival times are only as good as the clock.
+Amazon Linux syncs with the Amazon Time Sync Service by default.
+
+`systemctl stop ktrader-recorder` sends SIGTERM. The recorder then writes a last
+line to every file, syncs everything to disk, gives the lock back and ends with
+exit code 0. The next start goes on in the same files and marks the time in
+between as a gap.
+
+### On Vercel, without a server
+
+The recorder can also run as a relay of functions on Vercel, with no server to
+look after. Every five minutes a function starts one shift (`src/shift`). A
+shift is this recorder with the same feeds and the same lines, but without a
+disk: it records for 11 minutes and puts what it heard into the Blob store
+every 15 seconds. Two or three shifts record at any moment, each on its own.
+Once an hour a second function joins their parts into the hourly files
+described above and writes them to two Blob stores.
+
+The files are the same. The reader, the seal, the replay and the nightly check
+work on them unchanged, and tests prove it with this folder's own code. The one
+new thing in a file is a `snapshot` line with `src: "handover"` and the name of
+a shift: from there on the hour follows another shift's copy of that book. An
+order book is never mixed from two shifts.
+
+What is different from a server:
+
+- A shift that dies loses up to 15 seconds, not 200 milliseconds. Another shift
+  normally has them.
+- The settings for a disk (`RECORDER_PRIMARY`, `RECORDER_SECOND_COPY`,
+  `RECORDER_DATA_DIR`, `RECORDER_FLUSH_MS`, `RECORDER_MIN_FREE_MB`,
+  `RECORDER_HEALTH_PORT`) do nothing there. The second copy is a second Blob
+  store, `RECORDER_SECOND_BLOB_TOKEN`.
+- Health is `GET /api/recorder/health` in the web app, for the owner.
+- It uses more connections to Kalshi: two for each shift.
+- Nobody has measured what it costs. It may be more than a server.
+
+`docs/recorder-on-vercel.md` has the whole of it: how to turn it on, the
+limits, a table for the first day's costs and what to check on the first
+deployment. Do not run a server and the shifts into the same store.
+
+### In a container
+
+Build from the root of the repository:
+
+```bash
+docker build -f apps/recorder/deploy/Dockerfile -t ktrader-recorder .
+
+docker run -d --name ktrader-recorder --restart unless-stopped --stop-timeout 60 \
+  --env-file /etc/ktrader/recorder.env \
+  -e RECORDER_PRIMARY=folder:/recordings \
+  -e RECORDER_SECOND_COPY=blob \
+  -v ktrader-recorder-data:/var/lib/ktrader-recorder \
+  -v /mnt/recordings:/recordings \
+  ktrader-recorder
+```
+
+The container runs as the user `node` (uid 1000), so that user must be able to
+write to the mounted folders. The local folder must be a volume: it holds the
+write-ahead files, and they must outlive the container.
+
+### Only one at a time
+
+A lock in `RECORDER_DATA_DIR` keeps two recorders from writing the same files.
+A second one ends at once and says who holds the lock. A lock whose owner died
+is taken over after 15 seconds. Two recorders with two data folders must also
+have two different stores.
+
+## How to check that it is healthy
+
+```bash
+curl -s http://127.0.0.1:8787/health          # 200 when all is well, 503 when not
+cat /var/lib/ktrader-recorder/status/health.json
+journalctl -u ktrader-recorder -f
+```
+
+The endpoint listens on 127.0.0.1 only. Nothing is offered to the network. The
+answer and the file hold the same thing: whether it is recording, what is wrong
+in plain sentences, when Kalshi, each index and each exchange were last heard,
+free disk space, how many files wait for each copy, and the last nightly line.
+Times and counts only. No price, no ticker and no key.
+
+When the primary store is not a folder, the same report also goes there once a
+minute, as `recordings/server/health.json`. The web app's
+`GET /api/recorder/health` answers from it. A report older than three minutes
+counts as a server that is down.
+
+A problem that lasts is also written to the log, once, and so is the moment
+everything is fine again.
+
+When the disk is nearly full (`RECORDER_MIN_FREE_MB`), the recorder stops
+recording and says so in the log and in health. It does not write half a line.
+Free some space and it starts again by itself, with a `disk full` gap and fresh
+order books.
+
+During Kalshi's weekly maintenance (Thursdays, 3:00 to 5:00 AM in New York) the
+connection is down. Health says that this is expected, and the gap's cause is
+`maintenance`.
+
+## How to read a recorded hour
+
+Set `RECORDER_PRIMARY` (and `RECORDER_SECOND_COPY`) as the recorder has them,
+then:
+
+```bash
+# What was stored on a day, with sizes, gaps, copies and seals
+pnpm --filter recorder read -- list 2026-11-20
+
+# Every line of one hour of one stream
+pnpm --filter recorder read -- lines KXBTC15M 2026-11-20T15
+
+# One order book at one moment, rebuilt from snapshots and changes
+pnpm --filter recorder read -- book KXBTC15M 2026-11-20T15 KXBTC15M-26NOV201515-15 2026-11-20T15:07:30Z
+
+# The second copy instead of the primary one
+pnpm --filter recorder read -- list 2026-11-20 --from second
+
+# A sealed file, with a reason that is kept for good
+pnpm --filter recorder read -- lines KXBTC15M 2026-12-28T15 \
+  --unseal "The checksum of this hour differs between the two copies." --who "<your name>"
+```
+
+`book` answers "not known exactly" for a moment inside a gap. It never guesses.
+
+In code, use the reader. It checks the seal and the checksum, and it never
+hands out a line from an exchange the project may not use:
+
+```ts
+import { readHour } from "./src/reader"
+import { bookAt, replayBooks } from "./src/replay"
+import { folderFiles } from "./src/stores"
+
+const store = folderFiles("/mnt/recordings")
+const hour = await readHour(store, "KXBTC15M", "2026-11-20T15", {
+  now: Date.now(),
+})
+
+// One book at one moment. Null inside a gap.
+const book = await bookAt(
+  hour.lines(),
+  ticker,
+  Date.parse("2026-11-20T15:07:30Z"),
+  hour.laterDoubts
+)
+
+// Or every book, line by line.
+const replay = replayBooks()
+for await (const line of hour.lines()) {
+  replay.apply(line)
+  // replay.book(ticker) is the exact book after this line, or null
+}
+```
+
+`laterDoubts` are gaps that were only found in the next hour and reach back
+into this one. Pass them on, or a book may be claimed for a time that is in
+doubt.
+
+## The nightly line
+
+Each night at `RECORDER_NIGHTLY_UTC_HOUR` the recorder checks the day before
+(UTC). It asks Kalshi's REST API for every market of each family, their minute
+prices and their official results, and saves all of it next to the day's files
+under `recordings/<day>/nightly/`. Then it compares that with what was
+recorded and sends one line.
+
+```
+ktrader recorder 2026-12-27: complete. 192 files for 8 streams, two copies each.
+ktrader recorder 2026-12-27: missing. KXBTC15M: hours 03 and 04 not recorded; 2 gaps, 14 min (lost connection). SPOT: bitstamp ETH was quiet for 9 min.
+```
+
+"Send" means two things. The line is written to
+`<RECORDER_DATA_DIR>/status/nightly.txt` (and added to `nightly.log`). If
+`RECORDER_NOTIFY_URL` is set, it is also posted there as JSON: `{"text": ...}`
+for a Slack-style webhook, or `{"topic", "title", "message"}` for ntfy when
+`RECORDER_NOTIFY_TOPIC` is set (use `https://ntfy.sh` as the URL). The line
+holds names of families, hours and counts. It never holds a ticker, a price or
+a secret. A line that would is not sent. A line that only says to read the
+report goes out in its place.
+
+The check only reads the manifests, which hold counts. It does not open the
+sealed hours.
+
+To run the check again by hand for one day, with the recorder's settings in
+the environment:
+
+```bash
+pnpm --filter recorder nightly -- 2026-12-27          # prints the line
+pnpm --filter recorder nightly -- 2026-12-27 --send   # and sends it
+```
+
+A run by hand asks Kalshi slowly, because the recorder is asking at the same
+time. It does not change the stores. What it fetched goes to
+`<RECORDER_DATA_DIR>/recheck/`.
+
+### What to do when the line says something is missing
+
+The full findings, with the tickers and hours they are about, are in
+`recordings/<day>/nightly/report.json`. That file is never sealed.
+
+| The line says                                              | What it means                                                       | What to do                                                                                                                                                             |
+| ---------------------------------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hours 03 and 04 not recorded`                             | No file for those hours. The recorder was not running               | Look at `journalctl -u ktrader-recorder` for that time. Order books of those hours are lost. Minute prices and results are saved by the nightly check all the same     |
+| `nothing was recorded`                                     | A whole stream has no file for the day                              | On the first day this is normal for the hours before the start. Otherwise check health                                                                                 |
+| `hour 07 stops short`                                      | The file has no `end` line: a crash                                 | Nothing to repair. The next file starts with a `restart` gap                                                                                                           |
+| `2 gaps, 14 min (lost connection)`                         | Data is missing for that long. Books were read again after each gap | Short gaps happen. Many of them, or `slow consumer`, mean the server or the network is too weak. `book mismatch` more than now and then is worth a look at the log     |
+| `3 markets never recorded`                                 | Kalshi lists markets that have no line in the files                 | Read `report.json` for which. If it is every market of a family, see "Check on first run": the family's name or the news channel may differ                            |
+| `1 market recorded that Kalshi does not list`              | Kalshi's list no longer has it                                      | Harmless if rare. Kalshi sometimes removes a market                                                                                                                    |
+| `trades differ in 2 markets (5 trades fewer recorded ...)` | The recorded trades do not add up to Kalshi's list of trades        | The official trades of those markets were saved in `nightly/<family>.trades.ndjson.gz`. If there was no gap at that time, tell whoever maintains the recorder          |
+| `1 recorded result differ from the official one`           | The result heard on the socket is not the official one              | Trust the official one, which is saved in `nightly/<family>.markets.json.gz`. Kalshi may have corrected it                                                             |
+| `no official index for ETH`                                | Not one reading for that coin                                       | See "Check on first run": the index name is probably wrong. Set `RECORDER_INDEX_IDS`                                                                                   |
+| `BTC has 97.2% of the day's seconds`                       | Readings of the index are missing                                   | Compare with the gaps of `INDEX`. Without gaps, Kalshi did not send them                                                                                               |
+| `no prices from kraken ETH`, `... was quiet for 9 min`     | An exchange sent nothing                                            | Check the exchange's status page. If it never sends, the symbol may be wrong: see "Check on first run"                                                                 |
+| `5 files not yet in the second copy`                       | Copies are behind                                                   | Check health for the reason: a disk that is not mounted, a wrong token. The files stay on the local disk until both copies are confirmed, so nothing is lost meanwhile |
+| `Kalshi could not be asked ...`                            | The REST API failed during the check                                | Run the check again by hand later                                                                                                                                      |
+
+## Check on first run
+
+This was built on a machine that cannot reach Kalshi, Kraken or Bitstamp. It
+is tested against fakes that behave as the documentation and the rest of
+ktrader say. The first live run is the first real test. These are the things
+that could not be checked. Look at each one on the first day.
+
+1. **The index names of the other coins.** Only `BRTI` (Bitcoin) was ever
+   seen on Kalshi's `cfbenchmarks_value` channel. `ETHUSD_RTI`, `SOLUSD_RTI`
+   and `XRPUSD_RTI` are the names CF Benchmarks uses, and a guess for Kalshi.
+   If Kalshi does not accept them within 20 seconds, the recorder goes on with
+   `BRTI` alone and says so in the log and in health. Fix the names with
+   `RECORDER_INDEX_IDS`.
+2. **Several index names in one subscription.** The recorder sends
+   `index_ids` with four names. Whether Kalshi takes more than one is not
+   known. Whether the key may read this channel at all is not known either.
+3. **The series names.** `KXETH15M`, `KXSOL15M`, `KXXRP15M` and
+   `KXCRYPTOLEAD15M` are taken from the brief. If Kalshi lists nothing under a
+   name, the nightly line says "Kalshi lists no contracts of this family (check
+   its name)".
+4. **Finding new markets.** New markets are found two ways: through the
+   `market_lifecycle_v2` channel (`market_ticker`, `event_type`, and
+   `open_ts` and `close_ts` in seconds when present) and through
+   `GET /markets` with `series_ticker`, `min_close_ts` and `max_close_ts`,
+   read every five minutes and a minute before each close. The recorder does
+   not parse tickers of the new families, so their format does not matter.
+   That the list accepts these filters together without a `status` was not
+   checked. Rows are expected to have `ticker`, `open_time`, `close_time`,
+   `status` and `result`.
+5. **Reading a book again.** The recorder asks for whole books with
+   `update_subscription` and the action `get_snapshot`, as the rest of ktrader
+   does, and expects an `orderbook_snapshot` in the order of the channel.
+6. **YES prices on both sides.** The book channel is subscribed with
+   `use_yes_price: true`. The header of each file says `bookPrices: "yes"`.
+   Compare one book with Kalshi's site.
+7. **The goodbye book.** The fake exchange sends an empty book when a market
+   is settled. The recorder does not treat that as a fault. If Kalshi behaves
+   differently, expect a `book mismatch` gap at each settlement, which is
+   harmless but noisy.
+8. **Why a channel ends.** A channel that Kalshi closes while the connection
+   stays open is recorded as `slow consumer`. Kalshi may close a channel for
+   other reasons.
+9. **Minute prices and volume.** The nightly check adds up `volume` of the
+   one-minute candles and compares it with the recorded trades. It assumes a
+   candle covers the minute that ends at its end time, and that block trades
+   count the same way in both. A market whose volume differs is then checked
+   trade by trade, so a wrong assumption costs requests, not truth.
+10. **The rate budget.** The nightly check for six families needs a few
+    hundred requests. It runs at 30 tokens a second at most. Watch the first
+    night for "429" in the log.
+11. **Kraken and Bitstamp for the other coins.** The symbols are `ETH/USD`,
+    `SOL/USD` and `XRP/USD` on Kraken and the channels `order_book_ethusd`,
+    `order_book_solusd` and `order_book_xrpusd` (and `live_trades_...`) on
+    Bitstamp. They follow the Bitcoin ones, which the web app uses. Health
+    shows when each last sent a price.
+12. **The maintenance window.** Thursdays 3:00 to 5:00 AM in New York, five
+    minutes more on each side. Outside it a lost connection counts as a
+    problem.
+13. **The webhook bodies.** `{"text": ...}` for Slack and
+    `{"topic", "title", "message"}` for ntfy. Run
+    `pnpm --filter recorder nightly -- <day> --send` once to see the line
+    arrive.
+14. **Large hours and the Blob store.** The Blob store's client gives each
+    upload ten seconds and holds the file in memory. A very busy hour could
+    be too big for that. The file then stays on the local disk and health and
+    the nightly line say so. If it happens, make a folder the second copy.
+15. **Data size.** Nobody knows yet how big a day is. Check the stores after
+    the first full day.
+
+One more thing to decide, not to check: `docs/architecture.md` says that the
+official index is never stored. The owner's brief for the recorder asks for
+it, every second. The recorder stores it in private storage only, sealed like
+everything else, and never shows it to anyone.
+
+## For those who change the code
+
+| File                                          | What it does                                                                |
+| --------------------------------------------- | --------------------------------------------------------------------------- |
+| `src/main.ts`                                 | The process: settings, signals, exit codes                                  |
+| `src/recorder.ts`                             | Puts everything together: feeds, files, copies, health, lock, nightly check |
+| `src/kalshi-feed.ts`, `src/contracts.ts`      | Order books, trades and news from Kalshi. Gaps and fresh books              |
+| `src/following.ts`                            | Which markets to record right now                                           |
+| `src/index-feed.ts`, `src/spot-feed.ts`       | The official index, and prices from Kraken and Bitstamp                     |
+| `src/sources.ts`                              | The guard against exchanges the project may not use                         |
+| `src/format.ts`                               | The lines, the names of files and the seal                                  |
+| `src/journal.ts`                              | The write-ahead files                                                       |
+| `src/pack.ts`, `src/archive.ts`               | Compressing an hour, the manifest, the two copies                           |
+| `src/stores.ts`                               | A folder, the Blob store, memory                                            |
+| `src/reader.ts`, `src/replay.ts`              | Reading with the seal. Rebuilding order books                               |
+| `src/nightly.ts`, `src/notify.ts`             | The nightly check and its one line                                          |
+| `src/lock.ts`, `src/health.ts`, `src/disk.ts` | One recorder at a time, health, free disk space                             |
+| `src/cli/`                                    | The `read` and `nightly` commands                                           |
+| `deploy/`                                     | The Dockerfile and the systemd unit                                         |
+
+Tests run against fakes: the fake Kalshi in
+`packages/kalshi/src/testing/mock-exchange.ts`, fake sockets for the exchanges
+and a fake Blob service. Among them:
+
+- `src/kalshi-feed.test.ts` rebuilds order books from what was recorded and
+  compares them with the fake exchange's true books at random moments, across
+  lost connections, skipped messages and closed channels.
+- `src/soak.test.ts` runs four days on a fake clock and proves that memory
+  stays flat.
+- `src/recorder.test.ts` runs the whole recorder: copies, lock, health, full
+  disk, clean stop, restart, crash and the nightly line.
+
+```bash
+node_modules/.bin/turbo run lint typecheck test --filter recorder --ui=stream
+```
+
+Nothing recorded may be committed or published. Kalshi's data is for the
+account holder's own use.

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+  <channel>
+    <title>"bitcoin when:1d" - Google News</title>
+    <link>https://news.google.com/search?q=bitcoin+when:1d&amp;hl=en-US&amp;gl=US&amp;ceid=US:en</link>
+    <language>en-US</language>
+    <item>
+      <title>Made-up exchange Kraken halts withdrawals for an hour - Example Wire</title>
+      <link>https://news.google.com/rss/articles/made-up-1?oc=5</link>
+      <guid isPermaLink="false">made-up-1</guid>
+      <pubDate>Sun, 27 Dec 2026 21:20:00 GMT</pubDate>
+      <description>&lt;a href="https://news.google.com/rss/articles/made-up-1?oc=5"&gt;Made-up&lt;/a&gt;</description>
+      <source url="https://wire.example.com">Example Wire</source>
+    </item>
+    <item>
+      <title>Five made-up tips - and one more - Example Daily</title>
+      <link>https://news.google.com/rss/articles/made-up-2?oc=5</link>
+      <guid isPermaLink="false">made-up-2</guid>
+      <pubDate>Sun, 27 Dec 2026 20:05:00 GMT</pubDate>
+      <source url="https://daily.example.com">Example Daily</source>
+    </item>
+    <item>
+      <title>Bitcoin jumps in this made-up story from the future - Example Daily</title>
+      <link>https://news.google.com/rss/articles/made-up-3?oc=5</link>
+      <guid isPermaLink="false">made-up-3</guid>
+      <pubDate>Tue, 29 Dec 2026 08:00:00 GMT</pubDate>
+      <source url="https://daily.example.com">Example Daily</source>
+    </item>
+  </channel>
+</rss>

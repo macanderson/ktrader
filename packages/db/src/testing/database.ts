@@ -1,0 +1,70 @@
+/**
+ * A real Postgres inside the test process, reached through the same driver as in
+ * production, so numbers, arrays and times are read back the way they will be.
+ */
+import { PGlite } from "@electric-sql/pglite"
+import { createPgConfig } from "@electric-sql/pglite/node-postgres"
+import { Client, Pool } from "pg"
+import { vi } from "vitest"
+
+import { type Db, onPool } from "../client"
+
+// It has to share the processor, so on a busy machine everything it does takes long.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
+
+/** Does `work`, or not: a test can break the connection here. */
+export type Around = <T>(work: () => Promise<T>) => Promise<T>
+
+export interface TestDatabase {
+  db: Db
+  postgres: PGlite
+  /** How many connections have been made so far. */
+  connections(): number
+  close(): Promise<void>
+}
+
+/** `around` is called for every SQL statement, BEGIN and COMMIT included. */
+export async function openTestDatabase(
+  around: Around = (work) => work()
+): Promise<TestDatabase> {
+  const postgres = await PGlite.create()
+  let connections = 0
+  type Query = (...args: unknown[]) => Promise<unknown>
+  const guarded = (target: object & { query: unknown }): void => {
+    const query = (target.query as Query).bind(target)
+    target.query = (...args: unknown[]) =>
+      // `pool.query` hands a callback on to its client: that one was counted already.
+      typeof args.at(-1) === "function"
+        ? query(...args)
+        : around(() => query(...args))
+  }
+  class InProcessClient extends Client {
+    constructor() {
+      const config = createPgConfig(postgres)
+      const parse = config.connection.parse.bind(config.connection)
+      // Drizzle puts its result parsers in `types`, where PGlite's adapter expects a list of type ids.
+      config.connection.parse = (query: object) => {
+        parse({ ...query, types: undefined })
+      }
+      super(config)
+      connections += 1
+      guarded(this)
+    }
+  }
+  // One at a time: every connection ends up in the same single session.
+  const pool = new Pool({
+    Client: InProcessClient,
+    max: 1,
+    idleTimeoutMillis: 0,
+  })
+  guarded(pool)
+  return {
+    db: onPool(pool),
+    postgres,
+    connections: () => connections,
+    async close() {
+      await pool.end()
+      await postgres.close()
+    },
+  }
+}

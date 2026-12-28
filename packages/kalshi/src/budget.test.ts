@@ -1,0 +1,135 @@
+import { describe, expect, it } from "vitest"
+
+import { createBudget, wait } from "./budget"
+
+/** A clock that only moves when someone sleeps. */
+function clock() {
+  let ts = 0
+  const slept: number[] = []
+  return {
+    slept,
+    now: () => ts,
+    advance: (ms: number) => (ts += ms),
+    sleep: (ms: number, signal?: AbortSignal) => {
+      signal?.throwIfAborted()
+      slept.push(ms)
+      ts += ms
+      return Promise.resolve()
+    },
+  }
+}
+
+describe("createBudget", () => {
+  it("lets a burst through, then holds the pace", async () => {
+    const time = clock()
+    const budget = createBudget({ capacity: 100, perSecond: 50, ...time })
+    await budget.take(60)
+    await budget.take(40)
+    expect(time.slept).toEqual([])
+    await budget.take(10)
+    expect(time.slept).toEqual([200])
+    await budget.take(100)
+    expect(time.slept).toEqual([200, 2_000])
+  })
+
+  it("never saves up more than the bucket holds", async () => {
+    const time = clock()
+    const budget = createBudget({ capacity: 100, perSecond: 50, ...time })
+    await budget.take(100)
+    time.advance(60_000)
+    await budget.take(100)
+    await budget.take(50)
+    expect(time.slept).toEqual([1_000])
+  })
+
+  it("never spends faster than the pace, however requests arrive", async () => {
+    const time = clock()
+    const budget = createBudget({ capacity: 100, perSecond: 50, ...time })
+    const costs = Array.from({ length: 200 }, (_, i) => 1 + ((i * 7) % 100))
+    await Promise.all(costs.map((cost) => budget.take(cost)))
+    const spent = costs.reduce((sum, cost) => sum + cost, 0)
+    expect(spent).toBeLessThanOrEqual(100 + (time.now() / 1_000) * 50)
+    expect(time.now()).toBeLessThan(((spent - 100) / 50) * 1_000 + 1_000)
+  })
+
+  it("serves callers in order, and someone giving up does not block the rest", async () => {
+    const time = clock()
+    const budget = createBudget({ capacity: 10, perSecond: 10, ...time })
+    const order: string[] = []
+    const gone = new AbortController()
+    gone.abort(new Error("no longer needed"))
+    const results = await Promise.allSettled([
+      budget.take(10).then(() => order.push("first")),
+      budget.take(10, gone.signal).then(() => order.push("gone")),
+      budget.take(10).then(() => order.push("third")),
+    ])
+    expect(order).toEqual(["first", "third"])
+    expect(results[1]).toMatchObject({
+      status: "rejected",
+      reason: new Error("no longer needed"),
+    })
+    // The one that left took nothing with it.
+    expect(time.now()).toBe(1_000)
+  })
+
+  it("does not let a small request overtake a big one that waits", async () => {
+    const time = clock()
+    const budget = createBudget({ capacity: 10, perSecond: 10, ...time })
+    const order: string[] = []
+    await budget.take(8)
+    await Promise.all([
+      budget.take(10).then(() => order.push("big")),
+      budget.take(1).then(() => order.push("small")),
+    ])
+    expect(order).toEqual(["big", "small"])
+  })
+
+  it("takes nothing for someone who has already given up", async () => {
+    const time = clock()
+    const budget = createBudget({ capacity: 10, perSecond: 10, ...time })
+    await expect(budget.take(10, AbortSignal.abort())).rejects.toThrow()
+    await budget.take(10)
+    expect(time.slept).toEqual([])
+  })
+
+  it("believes Kalshi when it says fewer are left, and only then", async () => {
+    const time = clock()
+    const budget = createBudget({ capacity: 100, perSecond: 50, ...time })
+    await budget.take(60)
+    budget.correct(500)
+    await budget.take(50)
+    expect(time.slept).toEqual([200])
+    // Refused. The second before that no longer counts.
+    time.advance(1_000)
+    budget.correct(0)
+    await budget.take(50)
+    expect(time.slept).toEqual([200, 1_000])
+  })
+
+  it("goes on at the same pace when the computer's clock is set back", async () => {
+    const time = clock()
+    const budget = createBudget({ capacity: 100, perSecond: 50, ...time })
+    await budget.take(100)
+    time.advance(-3_600_000)
+    await budget.take(50)
+    expect(time.slept).toEqual([1_000])
+  })
+
+  it("does not wait for ever for more than the bucket holds", async () => {
+    const time = clock()
+    const budget = createBudget({ capacity: 50, perSecond: 50, ...time })
+    await budget.take(200)
+    expect(time.slept).toEqual([])
+  })
+})
+
+describe("wait", () => {
+  it("ends early when it is called off", async () => {
+    const stop = new AbortController()
+    const waiting = wait(60_000, stop.signal)
+    stop.abort(new Error("called off"))
+    await expect(waiting).rejects.toThrow("called off")
+    await expect(wait(60_000, stop.signal)).rejects.toThrow("called off")
+    await expect(wait(1)).resolves.toBeUndefined()
+  })
+})

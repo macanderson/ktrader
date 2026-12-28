@@ -1,0 +1,890 @@
+import { generateKeyPairSync } from "node:crypto"
+
+import type { Book, BookSide, Price, Qty } from "@ktrader/core"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { WebSocketServer } from "ws"
+import type { WebSocket } from "ws"
+
+import { KalshiSocket } from "./socket"
+import type { Followed, SocketEvent, SocketOptions } from "./socket"
+import { NOON, testClock, windowSpec } from "./testing/markets"
+import { MockExchange } from "./testing/mock-exchange"
+import type { MockOptions } from "./testing/mock-exchange"
+import { ScriptLine } from "./testing/script-line"
+import { StepClock } from "./testing/step-clock"
+
+const market = (n: number) => windowSpec(NOON + n * 900_000)
+/** The contract that is trading, and the next one. */
+const A = market(0).ticker
+const B = market(1).ticker
+/** Never used to sign anything: a scripted line needs no signature. */
+const KEY = generateKeyPairSync("ed25519").privateKey
+
+/** Quick enough for tests. They move the clock ahead, which must not look like silence. */
+const TIMING = {
+  silenceMs: 1e9,
+  retryMs: 10,
+  longestRetryMs: 40,
+  spacingMs: 5,
+  tickMs: 5,
+}
+
+const running: { stop: () => unknown }[] = []
+afterEach(async () => {
+  for (const item of running.splice(0).reverse()) await item.stop()
+})
+
+const eventually = (check: () => void) =>
+  vi.waitFor(check, { interval: 5, timeout: 3_000 })
+const later = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function setUp(
+  followed: Followed = {},
+  options: MockOptions = {},
+  extra: Partial<SocketOptions> = {}
+) {
+  const clock = testClock(NOON + 60_000)
+  const exchange = await MockExchange.start({ now: clock.now, ...options })
+  for (const n of [0, 1]) exchange.floor.addMarket(market(n))
+  exchange.floor.setBook(A, {
+    bid: [
+      [4_500, 1_000],
+      [4_400, 2_000],
+    ],
+    ask: [
+      [4_700, 500],
+      [4_800, 700],
+    ],
+  })
+  const events: SocketEvent[] = []
+  const socket = new KalshiSocket({
+    credentials: exchange.credentials,
+    url: exchange.hosts.socket,
+    now: clock.now,
+    timing: TIMING,
+    onEvent: (event) => events.push(event),
+    ...extra,
+  })
+  running.push(exchange, socket)
+  socket.follow(followed)
+  socket.start()
+  const only = <T extends SocketEvent["type"]>(type: T) =>
+    events.filter(
+      (event): event is Extract<SocketEvent, { type: T }> => event.type === type
+    )
+  const quotes = (ticker: string) =>
+    only("quotes").flatMap((event) =>
+      event.quotes.filter((quote) => quote.ticker === ticker)
+    )
+  return { clock, exchange, socket, events, only, quotes }
+}
+
+/** The book as the exchange has it. */
+const truth = (exchange: MockExchange, ticker: string) => ({
+  bids: exchange.floor.levels(ticker, "bid"),
+  asks: exchange.floor.levels(ticker, "ask"),
+})
+const plain = (book: Book | null) =>
+  book && {
+    bids: book.bids.map(({ price, qty }) => [price, qty]),
+    asks: book.asks.map(({ price, qty }) => [price, qty]),
+  }
+
+describe("order books", () => {
+  it("stay the same as Kalshi's through thousands of changes", async () => {
+    const { exchange, socket } = await setUp({ books: [A] })
+    await eventually(() => expect(socket.book(A)).not.toBeNull())
+    let seed = 7
+    const random = (below: number): number => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+      return seed % below
+    }
+    const levels: Record<BookSide, Map<Price, Qty>> = {
+      bid: new Map(),
+      ask: new Map(),
+    }
+    for (let i = 0; i < 3_000; i++) {
+      const side = random(2) === 0 ? "bid" : "ask"
+      const price = (side === "bid" ? 1 + random(45) : 50 + random(45)) * 100
+      levels[side].set(price, random(4) === 0 ? 0 : 1 + random(9_999))
+      exchange.floor.setBook(A, {
+        bid: [...levels.bid],
+        ask: [...levels.ask],
+      })
+    }
+    await eventually(() =>
+      expect(plain(socket.book(A))).toEqual(truth(exchange, A))
+    )
+    expect(exchange.commands.map(({ cmd }) => cmd)).not.toContain(
+      "update_subscription"
+    )
+  })
+
+  it("quote every change of the best prices at once, and nothing for changes below", async () => {
+    // A clock that stands still, because prices are repeated once a second.
+    const now = () => NOON + 60_000
+    const { exchange, quotes, only, socket } = await setUp(
+      { books: [A] },
+      { now },
+      { now }
+    )
+    await eventually(() => expect(only("book")).toHaveLength(1))
+    const before = quotes(A).length - 1
+    expect(quotes(A)[0]).toMatchObject({
+      ticker: A,
+      bid: 4_500,
+      bidQty: 1_000,
+      ask: 4_700,
+      askQty: 500,
+      last: null,
+    })
+    exchange.floor.setBook(A, {
+      bid: [
+        [4_500, 1_000],
+        [4_400, 9_999],
+      ],
+      ask: [[4_600, 100]],
+    })
+    await eventually(() =>
+      expect(quotes(A).at(-1)).toMatchObject({ ask: 4_600, askQty: 100 })
+    )
+    const asks = quotes(A)
+      .slice(before)
+      .map(({ ask }) => ask)
+    // The offers at 47 and 48 cents went away first, and nobody was selling for a moment.
+    expect(asks).toEqual([4_700, 4_800, null, 4_600])
+    await eventually(() =>
+      expect(plain(only("book").at(-1)?.book ?? null)).toEqual(
+        truth(exchange, A)
+      )
+    )
+    expect(socket.status()).toMatchObject({ isLive: true, problem: null })
+  })
+
+  it("are withheld from a skipped message until Kalshi has sent them again", async () => {
+    const { exchange, socket, clock, quotes } = await setUp({ books: [A] })
+    await eventually(() => expect(socket.book(A)).not.toBeNull())
+    // The new snapshot takes its time.
+    exchange.refuseCommand("get_snapshot", null)
+    exchange.skip("orderbook_delta")
+    exchange.floor.setBook(A, { bid: [[4_500, 1]], ask: [[4_700, 500]] })
+    await eventually(() => expect(socket.book(A)).toBeNull())
+    const before = quotes(A).length
+    clock.jump(1_900)
+    await later(150)
+    expect(quotes(A)).toHaveLength(before)
+    clock.jump(1_900)
+    await eventually(() =>
+      expect(socket.status()).toMatchObject({
+        isLive: false,
+        problem: "An order book is incomplete and is being read again.",
+      })
+    )
+    clock.jump(1_900)
+    await eventually(() =>
+      expect(plain(socket.book(A))).toEqual(truth(exchange, A))
+    )
+    expect(socket.status().isLive).toBe(true)
+  })
+
+  it("are read again when a change does not fit, even if the numbering shows nothing", async () => {
+    const { exchange, socket } = await setUp({ books: [A] })
+    await eventually(() => expect(socket.book(A)).not.toBeNull())
+    exchange.skip("orderbook_delta", false)
+    exchange.floor.setBook(A, { bid: [[4_500, 5_000]] })
+    // More goes away than we ever knew to be there.
+    exchange.floor.setBook(A, {})
+    await eventually(() =>
+      expect(exchange.commands.at(-1)?.params).toMatchObject({
+        action: "get_snapshot",
+      })
+    )
+    await eventually(() =>
+      expect(plain(socket.book(A))).toEqual({ bids: [], asks: [] })
+    )
+  })
+
+  it("are not quoted while they are crossed, which cannot be true", async () => {
+    const { exchange, socket, quotes, clock } = await setUp({ books: [A] })
+    await eventually(() => expect(quotes(A)).toHaveLength(1))
+    exchange.floor.setBook(A, { bid: [[4_800, 100]], ask: [[4_700, 100]] })
+    await eventually(() => expect(socket.book(A)).toBeNull())
+    clock.jump(1_100)
+    await later(150)
+    expect(
+      quotes(A).every(({ bid, ask }) => (bid ?? 0) < (ask ?? 10_000))
+    ).toBe(true)
+    exchange.floor.setBook(A, { bid: [[4_600, 100]], ask: [[4_700, 100]] })
+    await eventually(() =>
+      expect(quotes(A).at(-1)).toMatchObject({ bid: 4_600, ask: 4_700 })
+    )
+  })
+})
+
+describe("following", () => {
+  it.each([
+    ["sends its book by itself", true],
+    ["has to be asked for the book", false],
+  ])(
+    "moves on to the next contract without a hole when Kalshi %s",
+    async (_, booksOnAdd) => {
+      const { exchange, socket, clock } = await setUp(
+        { books: [A], trades: [A] },
+        { booksOnAdd }
+      )
+      exchange.floor.setBook(B, { bid: [[5_000, 100]], ask: [[5_100, 100]] })
+      await eventually(() => expect(socket.book(A)).not.toBeNull())
+      socket.follow({ books: [A, B], trades: [A, B] })
+      if (!booksOnAdd) {
+        // Kalshi says nothing the first time we ask.
+        exchange.refuseCommand("get_snapshot", null)
+        clock.jump(1_100)
+        await later(150)
+        clock.jump(3_500)
+        await later(150)
+        // The next contract opens in a quarter of an hour, so this is no trouble yet.
+        expect(socket.book(B)).toBeNull()
+        expect(socket.status().isLive).toBe(true)
+        clock.jump(3_500)
+      }
+      await eventually(() =>
+        expect(plain(socket.book(B))).toEqual(truth(exchange, B))
+      )
+      expect(socket.book(A)).not.toBeNull()
+
+      socket.follow({ books: [B], trades: [B] })
+      expect(socket.book(A)).toBeNull()
+      await eventually(() => {
+        const actions = exchange.commands.map(({ params }) => {
+          const { action, market_tickers } = params as Record<string, unknown>
+          return [action, market_tickers]
+        })
+        expect(actions).toContainEqual(["delete_markets", [A]])
+      })
+      exchange.floor.setBook(B, { bid: [[5_050, 100]], ask: [[5_100, 100]] })
+      await eventually(() =>
+        expect(plain(socket.book(B))).toEqual(truth(exchange, B))
+      )
+      expect(exchange.connections).toBe(1)
+    }
+  )
+
+  it("quotes markets without a book from Kalshi's summaries", async () => {
+    const { exchange, quotes, only, clock } = await setUp({ quotes: [A] })
+    await eventually(() =>
+      expect(quotes(A)[0]).toMatchObject({ bid: 4_500, ask: 4_700 })
+    )
+    exchange.floor.trade(A, "yes", 4_700, 100)
+    await eventually(() =>
+      expect(quotes(A).at(-1)).toMatchObject({ askQty: 400, last: 4_700 })
+    )
+    expect(only("book")).toEqual([])
+    expect(only("prints")).toEqual([])
+
+    // Nothing changes, so the price is as good as new for as long as anything is heard.
+    const told = quotes(A).length
+    clock.jump(5_000)
+    const heard = clock.now()
+    exchange.index(60_000)
+    await eventually(() =>
+      expect(quotes(A).at(-1)?.ts).toBeGreaterThanOrEqual(heard)
+    )
+    expect(quotes(A).length).toBeGreaterThan(told)
+  })
+
+  it.each([
+    ["Kalshi says when it sent something", true],
+    ["it does not", false],
+  ])(
+    "lets prices grow old when nothing is heard any more, %s",
+    async (_, saysWhen) => {
+      const { exchange, socket, quotes, clock } = await setUp({ books: [A] })
+      exchange.saysWhen = saysWhen
+      await eventually(() => expect(quotes(A)).toHaveLength(1))
+      exchange.silent = true
+      const heard = clock.now()
+      clock.jump(5_000)
+      await eventually(() => expect(quotes(A).length).toBeGreaterThan(1))
+      expect(quotes(A).at(-1)?.ts).toBeLessThanOrEqual(heard)
+      expect(socket.status().isLive).toBe(true)
+      clock.jump(8_000)
+      expect(socket.status()).toMatchObject({
+        isLive: false,
+        problem: "Kalshi has gone quiet.",
+      })
+    }
+  )
+})
+
+describe("trades", () => {
+  it("arrive once each, oldest first, and set the last price", async () => {
+    const { exchange, only, quotes } = await setUp({
+      books: [A],
+      trades: [A],
+    })
+    await eventually(() => expect(only("gap")).toHaveLength(1))
+    // Whatever happened before is for REST to say.
+    expect(only("gap")[0]).toMatchObject({ ticker: A, fromTs: null })
+    exchange.floor.trade(A, "yes", 4_800, 700)
+    await eventually(() => expect(only("prints")).toHaveLength(2))
+    expect(
+      only("prints").flatMap(({ prints }) =>
+        prints.map(({ price, qty, taker }) => [price, qty, taker])
+      )
+    ).toEqual([
+      [4_700, 500, "yes"],
+      [4_800, 200, "yes"],
+    ])
+    await eventually(() =>
+      expect(quotes(A).at(-1)).toMatchObject({ last: 4_800, ask: 4_800 })
+    )
+  })
+
+  it("that two others agreed on in private do not set the last price", async () => {
+    const { exchange, only, quotes } = await setUp({
+      books: [A],
+      trades: [A],
+    })
+    await eventually(() => expect(only("gap")).toHaveLength(1))
+    exchange.floor.blockTrade(A, "yes", 6_000, 90_000)
+    exchange.floor.trade(A, "yes", 4_700, 100)
+    await eventually(() => expect(only("prints")).toHaveLength(2))
+    expect(only("prints")[0]?.prints).toMatchObject([
+      { price: 6_000, block: true },
+    ])
+    await eventually(() => expect(quotes(A).at(-1)?.last).toBe(4_700))
+    expect(quotes(A).map(({ last }) => last)).not.toContain(6_000)
+  })
+
+  it("say between which moments some were missed", async () => {
+    const { exchange, only, clock } = await setUp({ trades: [A] })
+    await eventually(() => expect(only("gap")).toHaveLength(1))
+    exchange.floor.trade(A, "yes", 4_700, 100)
+    await eventually(() => expect(only("prints")).toHaveLength(1))
+    const known = only("prints")[0]?.prints[0]?.ts ?? 0
+
+    clock.jump(60_000)
+    exchange.skip("trade")
+    exchange.floor.trade(A, "yes", 4_700, 100)
+    const missedTs = clock.now()
+    clock.jump(60_000)
+    exchange.floor.trade(A, "yes", 4_700, 100)
+    await eventually(() => expect(only("gap")).toHaveLength(2))
+    const gap = only("gap")[1]
+    expect(gap?.fromTs).toBeLessThan(known)
+    expect(gap?.toTs).toBeGreaterThan(missedTs)
+    // The one that showed the hole is not lost.
+    expect(only("prints")).toHaveLength(2)
+    expect(exchange.connections).toBe(1)
+  })
+})
+
+describe("a slow start", () => {
+  it("does not count as live until everything followed is coming in", async () => {
+    const { exchange, socket } = await setUp({ books: [A], trades: [A] })
+    // The answer to the first command goes missing. The other channels are fine.
+    exchange.refuseCommand("subscribe", null)
+    await eventually(() => {
+      expect(exchange.commands).toHaveLength(4)
+      expect(socket.status().lastTs).not.toBeNull()
+    })
+    expect(socket.status()).toMatchObject({
+      isLive: false,
+      problem: "Kalshi has not started sending prices yet.",
+    })
+  })
+})
+
+describe("a slow connection", () => {
+  it("does not count as live, because the prices are old", async () => {
+    const { exchange, socket } = await setUp({ books: [A] })
+    await eventually(() => expect(socket.status().isLive).toBe(true))
+    exchange.transitMs = 2_000
+    for (let i = 1; i <= 30; i++)
+      exchange.floor.setBook(A, { bid: [[4_500, i * 100]] })
+    await eventually(() => {
+      expect(socket.status()).toMatchObject({
+        isLive: false,
+        problem: "Kalshi's messages arrive 2.0 seconds late.",
+      })
+    })
+  })
+})
+
+describe("a lost connection", () => {
+  it("is made good as far as the socket can", async () => {
+    const { exchange, socket, only, clock } = await setUp({
+      books: [A],
+      trades: [A],
+    })
+    await eventually(() => {
+      expect(socket.status().isLive).toBe(true)
+      expect(only("missed")).toHaveLength(1)
+    })
+    exchange.floor.trade(A, "yes", 4_700, 100)
+    await eventually(() => expect(only("prints")).toHaveLength(1))
+    const known = only("prints")[0]?.prints[0]?.ts ?? 0
+
+    exchange.refuse = 503
+    exchange.disconnect()
+    await eventually(() =>
+      expect(socket.status()).toMatchObject({
+        isLive: false,
+        isRefused: false,
+        problem: "Kalshi refused the connection (503).",
+      })
+    )
+    expect(socket.book(A)).toBeNull()
+    clock.jump(30_000)
+    exchange.floor.trade(A, "yes", 4_700, 100)
+    const missedTs = clock.now()
+    exchange.refuse = null
+
+    await eventually(() =>
+      expect(socket.status()).toMatchObject({ isLive: true, problem: null })
+    )
+    expect(plain(socket.book(A))).toEqual(truth(exchange, A))
+    expect(only("missed")).toHaveLength(2)
+    const gap = only("gap").at(-1)
+    expect(only("gap")).toHaveLength(2)
+    expect(gap?.fromTs).toBeLessThan(known)
+    expect(gap?.toTs).toBeGreaterThanOrEqual(missedTs)
+  })
+
+  it("says when the key is to blame", async () => {
+    const { exchange, socket } = await setUp({ books: [A] })
+    await eventually(() => expect(socket.status().isLive).toBe(true))
+    exchange.refuse = 401
+    exchange.disconnect()
+    await eventually(() => expect(socket.status().problem).toMatch(/API key/))
+    await eventually(() =>
+      expect(socket.status()).toMatchObject({ isLive: false, isRefused: true })
+    )
+  })
+})
+
+describe("the index", () => {
+  it("arrives with the time it was read", async () => {
+    const { exchange, socket, only, clock } = await setUp()
+    await eventually(() => expect(only("missed")).toHaveLength(1))
+    const ts = clock.now() - 30
+    await eventually(() => {
+      if (only("index").length === 0) exchange.index(60_123.45, ts)
+      expect(only("index")[0]?.tick).toEqual({
+        ts,
+        value: 60_123.45,
+        source: "official",
+      })
+    })
+    const { index } = socket.status()
+    expect(index).toMatchObject({ lastTs: ts, problem: null })
+    expect(index.delayMs).toBeGreaterThanOrEqual(30)
+    clock.jump(6_000)
+    expect(socket.status().index.problem).toBe(
+      "The official index has stopped arriving."
+    )
+  })
+
+  it("is not missed by the rest when the key may not read it", async () => {
+    const { socket } = await setUp(
+      { books: [A] },
+      { notAllowed: ["cfbenchmarks_value"] }
+    )
+    await eventually(() =>
+      expect(socket.status()).toMatchObject({
+        isLive: true,
+        problem: null,
+        index: { problem: "This API key may not read the official index." },
+      })
+    )
+  })
+})
+
+describe("news", () => {
+  it("covers Bitcoin markets and nothing else", async () => {
+    const { exchange, only } = await setUp()
+    await eventually(() => expect(only("missed")).toHaveLength(1))
+    const { eventTicker } = market(1)
+    exchange.announce({ event_type: "settled", market_ticker: "KXHIGHNY-1" })
+    exchange.announce({ event_type: "nonsense", market_ticker: "KXBTCMAX-1" })
+    exchange.announce({
+      event_type: "metadata_updated",
+      market_ticker: B,
+      floor_strike: 60_250.5,
+      strike_type: "greater_or_equal",
+      yes_sub_title: "Target Price: $60,250.50",
+    })
+    exchange.announce(
+      {
+        event_ticker: eventTicker,
+        fee_type_override: "quadratic",
+        fee_multiplier_override: 0.5,
+      },
+      "event_fee_update"
+    )
+    exchange.settle(A, "yes")
+    await eventually(() => expect(only("market")).toHaveLength(3))
+    expect(
+      only("market").map(({ ticker, change }) => [ticker, change])
+    ).toEqual([
+      [B, { floorStrike: 60_250.5, floorInclusive: true }],
+      [A, { status: "determined", result: "yes" }],
+      [A, { status: "settled" }],
+    ])
+    expect(only("fees")).toEqual([
+      {
+        type: "fees",
+        eventTicker,
+        fees: { kind: "quadratic", multiplier: 0.5 },
+      },
+    ])
+    expect(only("missed")).toHaveLength(1)
+  })
+
+  it("asks to read the markets again when some of it was lost or unreadable", async () => {
+    const { exchange, only } = await setUp()
+    await eventually(() => expect(only("missed")).toHaveLength(1))
+    // The first message only says where the numbering starts.
+    exchange.announce({ event_type: "settled", market_ticker: "KXHIGHNY-1" })
+    exchange.skip("market_lifecycle_v2")
+    exchange.announce({ event_type: "deactivated", market_ticker: A })
+    exchange.announce({ event_type: "settled", market_ticker: "KXHIGHNY-1" })
+    await eventually(() => expect(only("missed")).toHaveLength(2))
+    exchange.announce({ event_type: "close_date_updated", market_ticker: A })
+    await eventually(() => expect(only("missed")).toHaveLength(3))
+  })
+})
+
+describe("speed", () => {
+  it("keeps up with many times a busy market", async () => {
+    const MESSAGES = 20_000
+    const { credentials } = await setUp().then(({ exchange }) => exchange)
+    const server = new WebSocketServer({ port: 0, host: "127.0.0.1" })
+    running.push({ stop: () => server.close() })
+    await new Promise((resolve) => server.on("listening", resolve))
+    const send = (client: WebSocket, message: object): void => {
+      client.send(JSON.stringify({ sending_ts_ms: NOON, sid: 1, ...message }))
+    }
+    server.on("connection", (client) => {
+      client.on("message", (data: Buffer) => {
+        if (!data.toString("utf8").includes("orderbook_delta")) return
+        const { id } = JSON.parse(data.toString("utf8")) as { id: number }
+        const msg = { channel: "orderbook_delta", sid: 1 }
+        send(client, { id, type: "subscribed", msg })
+        const book = { market_ticker: A }
+        send(client, { type: "orderbook_snapshot", seq: 1, msg: book })
+        for (let i = 0; i < MESSAGES; i++) {
+          const price_dollars = `0.${10 + (i % 80)}00`
+          const side = i % 80 < 40 ? "yes" : "no"
+          send(client, {
+            type: "orderbook_delta",
+            seq: i + 2,
+            msg: {
+              ...book,
+              side,
+              price_dollars,
+              delta_fp: "1.00",
+              ts_ms: NOON,
+            },
+          })
+        }
+      })
+    })
+    const { port } = server.address() as { port: number }
+    const events: SocketEvent[] = []
+    const socket = new KalshiSocket({
+      credentials,
+      url: `ws://127.0.0.1:${port}`,
+      onEvent: (event) => events.push(event),
+    })
+    running.push(socket)
+    socket.follow({ books: [A] })
+    // The work is counted in processor time. The clock on the wall also counts the time
+    // that other programs on the same machine take, and that says nothing about this code.
+    const started = process.cpuUsage()
+    socket.start()
+    await vi.waitFor(
+      () => {
+        const total = [
+          ...(socket.book(A)?.bids ?? []),
+          ...(socket.book(A)?.asks ?? []),
+        ].reduce((sum, { qty }) => sum + qty, 0)
+        expect(total).toBe(MESSAGES * 100)
+      },
+      { interval: 5, timeout: 30_000 }
+    )
+    const { user, system } = process.cpuUsage(started)
+    // A busy market sends a thousand a second.
+    expect((user + system) / 1_000).toBeLessThan(MESSAGES / 5)
+  }, 60_000)
+})
+
+/** Kalshi's side written out message by message, on a clock that only moves when told to. */
+describe("message by message", () => {
+  const BOOKS = "orderbook_delta"
+  /** Hourly contracts, which count as open all the time. */
+  const H1 = "KXBTCD-27JAN0513-T60000"
+  const H2 = "KXBTCD-27JAN0513-T60250"
+  /** One whose hour ended a minute ago. */
+  const CLOSED = "KXBTCD-27JAN0512-T60000"
+  const names = new Map([
+    [A, "A"],
+    [B, "B"],
+    [H1, "H1"],
+    [H2, "H2"],
+    [CLOSED, "CLOSED"],
+  ])
+
+  function script(followed: Followed) {
+    const clock = new StepClock(NOON + 60_000)
+    const line = new ScriptLine()
+    const events: SocketEvent[] = []
+    const socket = new KalshiSocket({
+      credentials: { keyId: "script", privateKey: KEY },
+      url: "wss://script.test",
+      now: clock.now,
+      // The longest pause each time.
+      random: () => 1,
+      dial: line.dial,
+      timers: clock.timers,
+      onEvent: (event) => events.push(event),
+    })
+    socket.follow(followed)
+    socket.start()
+    line.open()
+    const sids = new Map<string, number>()
+    let answered = 0
+    /** Kalshi opens every channel that was asked for since the last time. Its number is the command's. */
+    const open = (): void => {
+      for (const { id, cmd, params } of line.sent.slice(answered)) {
+        if (cmd !== "subscribe") continue
+        const [channel] = (params as { channels: string[] }).channels
+        sids.set(channel ?? "", Number(id))
+        line.hear({ id, type: "subscribed", msg: { channel, sid: id } })
+      }
+      answered = line.sent.length
+    }
+    open()
+    const numbers = new Map<string, number>()
+    /** A message on a channel, with the next number of that channel unless told otherwise. */
+    const hear = (
+      channel: string,
+      type: string,
+      msg: Record<string, unknown>,
+      extra: { seq?: number; id?: number } = {}
+    ): void => {
+      const seq = extra.seq ?? (numbers.get(channel) ?? 0) + 1
+      numbers.set(channel, Math.max(seq, numbers.get(channel) ?? 0))
+      const sid = sids.get(channel)
+      line.hear({ type, sid, seq, msg, sending_ts_ms: clock.now(), ...extra })
+    }
+    const snapshot = (
+      ticker: string,
+      bid: [string, string],
+      extra: { seq?: number; id?: number } = {}
+    ): void => {
+      const book = {
+        yes_dollars_fp: [bid],
+        no_dollars_fp: [["0.6000", "5.00"]],
+      }
+      hear(
+        BOOKS,
+        "orderbook_snapshot",
+        { market_ticker: ticker, ...book },
+        extra
+      )
+    }
+    /** More or fewer contracts bid at a price. */
+    const change = (ticker: string, price: string, delta: string): void => {
+      const level = { price_dollars: price, delta_fp: delta, side: "yes" }
+      hear(BOOKS, "orderbook_delta", { market_ticker: ticker, ...level })
+    }
+    const ok = (channel: string): void => {
+      hear(channel, "ok", {}, { id: line.lastId })
+    }
+    const wait = (ms: number): void => {
+      clock.runUntil(clock.now() + ms)
+    }
+    const bids = (ticker: string) =>
+      socket.book(ticker)?.bids.map(({ price, qty }) => [price, qty]) ?? null
+    const only = <T extends SocketEvent["type"]>(type: T) =>
+      events.filter(
+        (event): event is Extract<SocketEvent, { type: T }> =>
+          event.type === type
+      )
+    const asked = (): string[] => line.asked(names)
+    /** The number of a command, as `asked` names it, to answer it. */
+    const idOf = (what: string): number =>
+      Number(line.sent[asked().lastIndexOf(what)]?.id)
+    return {
+      clock,
+      line,
+      socket,
+      open,
+      hear,
+      snapshot,
+      change,
+      ok,
+      wait,
+      bids,
+      only,
+      asked,
+      idOf,
+    }
+  }
+
+  it("builds no book from what Kalshi sends about a market on its way out", () => {
+    const { line, socket, snapshot, change, ok, wait, bids, asked, hear } =
+      script({ books: [A, B] })
+    snapshot(A, ["0.4500", "10.00"])
+    snapshot(B, ["0.4000", "10.00"])
+    expect(bids(A)).toEqual([[4_500, 1_000]])
+    // The list of markets is read twice within a moment: A is dropped and wanted again.
+    socket.follow({ books: [B] })
+    socket.follow({ books: [A, B] })
+    expect(bids(A)).toBeNull()
+
+    // A message went missing, so all books are asked for again. Not A's: Kalshi is about to stop sending it.
+    hear(BOOKS, "orderbook_delta", {}, { seq: 4 })
+    wait(500)
+    expect(asked().at(-1)).toBe("get_snapshot B")
+    // Even if Kalshi sends A's book, it is no ground to build on.
+    snapshot(A, ["0.4500", "10.00"])
+    snapshot(B, ["0.4000", "10.00"], { id: line.lastId })
+    expect(bids(A)).toBeNull()
+    expect(bids(B)).toEqual([[4_000, 1_000]])
+
+    wait(500)
+    expect(asked().at(-1)).toBe("delete_markets A")
+    ok(BOOKS)
+    // While A is off the list its book changes, and nobody tells us.
+    wait(500)
+    expect(asked().at(-1)).toBe("add_markets A")
+    ok(BOOKS)
+    change(A, "0.4500", "5.00")
+    expect(bids(A)).toBeNull()
+
+    // Kalshi did not send the book by itself, so it is asked for.
+    wait(3_000)
+    expect(asked().at(-1)).toBe("get_snapshot A")
+    snapshot(A, ["0.4500", "25.00"], { id: line.lastId })
+    change(A, "0.4500", "-5.00")
+    expect(bids(A)).toEqual([[4_500, 2_000]])
+  })
+
+  it("does not go back to a book that is older than what it has", () => {
+    const { snapshot, change, bids, asked } = script({ books: [A] })
+    snapshot(A, ["0.4500", "10.00"])
+    change(A, "0.4500", "5.00")
+    // The first book again, late or for the second time.
+    snapshot(A, ["0.4500", "10.00"], { seq: 1 })
+    expect(bids(A)).toEqual([[4_500, 1_500]])
+    expect(asked().filter((what) => what.startsWith("get_snapshot"))).toEqual(
+      []
+    )
+  })
+
+  it("asks whether a quiet book channel is still there, and opens it again when it is not", () => {
+    const { line, snapshot, wait, bids, asked, open } = script({ books: [A] })
+    snapshot(A, ["0.4500", "10.00"])
+    // Kalshi closed the channel, and its word about that never arrived.
+    wait(9_000)
+    expect(asked().filter((what) => what.startsWith("get_snapshot"))).toEqual(
+      []
+    )
+    wait(2_000)
+    expect(asked().at(-1)).toBe("get_snapshot A")
+    const msg = { code: 7, msg: "Unknown subscription ID" }
+    line.hear({ id: line.lastId, type: "error", msg })
+    expect(bids(A)).toBeNull()
+
+    wait(1_000)
+    expect(asked().at(-1)).toBe("subscribe A")
+    open()
+    snapshot(A, ["0.4500", "30.00"], { seq: 1 })
+    expect(bids(A)).toEqual([[4_500, 3_000]])
+  })
+
+  it("leaves a quiet book channel alone when it answers", () => {
+    const { line, snapshot, change, wait, bids, asked } = script({
+      books: [A],
+    })
+    snapshot(A, ["0.4500", "10.00"])
+    wait(11_000)
+    expect(asked().at(-1)).toBe("get_snapshot A")
+    snapshot(A, ["0.4500", "10.00"], { id: line.lastId })
+    change(A, "0.4500", "5.00")
+    expect(bids(A)).toEqual([[4_500, 1_500]])
+    // Changes are coming in, so there is nothing to ask.
+    for (let i = 0; i < 30; i++) {
+      wait(1_000)
+      change(A, "0.4500", "1.00")
+    }
+    expect(asked().filter((what) => what === "get_snapshot A")).toHaveLength(1)
+  })
+
+  it("passes on each trade and each index reading once", () => {
+    const { hear, only, clock } = script({ trades: [A] })
+    const trade = {
+      trade_id: "one",
+      market_ticker: A,
+      ts_ms: clock.now(),
+      yes_price_dollars: "0.4700",
+      count_fp: "1.00",
+      taker_outcome_side: "yes",
+    }
+    hear("trade", "trade", trade)
+    hear("trade", "trade", trade, { seq: 1 })
+    expect(only("prints")).toHaveLength(1)
+
+    const reading = (time: number) => ({
+      index_id: "BRTI",
+      data: JSON.stringify({ time, value: "60000.00" }),
+    })
+    const first = clock.now()
+    hear("cfbenchmarks_value", "cfbenchmarks_value", reading(first))
+    // The same reading under a new number, as when the channel starts again.
+    hear("cfbenchmarks_value", "cfbenchmarks_value", reading(first))
+    hear("cfbenchmarks_value", "cfbenchmarks_value", reading(first + 1_000))
+    expect(only("index").map(({ tick }) => tick.ts)).toEqual([
+      first,
+      first + 1_000,
+    ])
+  })
+
+  /** Follows a market that Kalshi does not know, and says so every time it is asked. */
+  const followUnknown = (ticker: string): boolean[] => {
+    const { line, socket, wait, asked } = script({ quotes: [H1] })
+    socket.follow({ quotes: [H1, ticker] })
+    return [500, 5_500].map((ms) => {
+      wait(ms)
+      expect(asked().at(-1)).toBe(`add_markets ${names.get(ticker) ?? ""}`)
+      const msg = { code: 16, msg: "Market not found" }
+      line.hear({ id: line.lastId, type: "error", msg })
+      return socket.status().isLive
+    })
+  }
+
+  it("does not count as live while Kalshi has not confirmed a followed market", () => {
+    // Live at first, because Kalshi may take a moment.
+    expect(followUnknown(H2)).toEqual([true, false])
+  })
+
+  it("does not wait for Kalshi's word on a market that has closed", () => {
+    // Nothing new can come about it, so nothing is missing.
+    expect(followUnknown(CLOSED)).toEqual([true, true])
+  })
+
+  it("says what it is waiting for, and is live again once Kalshi confirms it", () => {
+    const { socket, wait, ok } = script({ quotes: [H1] })
+    socket.follow({ quotes: [H1, H2] })
+    wait(4_000)
+    expect(socket.status()).toMatchObject({
+      isLive: false,
+      problem: "Kalshi has not started sending one of the markets yet.",
+    })
+    // At once, not at the next look a second later.
+    ok("ticker")
+    expect(socket.status()).toMatchObject({ isLive: true, problem: null })
+  })
+})

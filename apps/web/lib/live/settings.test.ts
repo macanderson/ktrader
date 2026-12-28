@@ -1,0 +1,114 @@
+import { describe, expect, it } from "vitest"
+import { createSettingsStore, DEFAULT_SETTINGS, readSettings } from "./settings"
+
+const chosen = {
+  bankroll: 250_000_000,
+  risk: "careful",
+  sound: true,
+  notifications: true,
+  backgroundAlerts: true,
+}
+
+/** What a browser keeps for one site, and a way to pretend that another tab changed it. */
+function browser(saved?: string) {
+  const kept = new Map<string, string>(
+    saved === undefined ? [] : [["ktrader.settings", saved]]
+  )
+  let announce = (_event: { key: string | null }) => {}
+  return {
+    kept,
+    storage: {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+    },
+    tabs: {
+      addEventListener(_type: string, listener: unknown) {
+        announce = listener as typeof announce
+      },
+    },
+    otherTab(key: string | null, value?: string) {
+      if (value === undefined) kept.clear()
+      else kept.set(String(key), value)
+      announce({ key })
+    },
+  }
+}
+
+describe("readSettings", () => {
+  it("reads what was saved", () => {
+    expect(readSettings(JSON.stringify(chosen))).toEqual(chosen)
+  })
+
+  it.each([null, "", "{", "null", "[]", "7", '"sound"', '{"other":1}'])(
+    "falls back to the defaults for %s",
+    (saved) => {
+      expect(readSettings(saved)).toEqual(DEFAULT_SETTINGS)
+    }
+  )
+
+  it("replaces only the fields that are damaged", () => {
+    const damaged = [
+      { bankroll: -1 },
+      { bankroll: 0.5 },
+      { bankroll: "1000" },
+      { bankroll: null },
+      { risk: "bold" },
+      { risk: "toString" },
+      { sound: 1 },
+      { notifications: "yes" },
+    ]
+    for (const part of damaged) {
+      const [field] = Object.keys(part) as (keyof typeof DEFAULT_SETTINGS)[]
+      expect(readSettings(JSON.stringify({ ...chosen, ...part }))).toEqual({
+        ...chosen,
+        ...(field && { [field]: DEFAULT_SETTINGS[field] }),
+      })
+    }
+  })
+})
+
+describe("createSettingsStore", () => {
+  it("saves a change, tells everyone, and finds it the next time", () => {
+    const { storage } = browser()
+    const store = createSettingsStore(storage)
+    expect(store.get()).toEqual(DEFAULT_SETTINGS)
+    let told = 0
+    const leave = store.subscribe(() => told++)
+    store.change({ sound: true })
+    expect(store.get()).toEqual({ ...DEFAULT_SETTINGS, sound: true })
+    expect(store.get()).toBe(store.get())
+    leave()
+    store.change({ bankroll: 5 })
+    expect(told).toBe(1)
+    expect(createSettingsStore(storage).get()).toEqual({
+      ...DEFAULT_SETTINGS,
+      sound: true,
+      bankroll: 5,
+    })
+  })
+
+  it("follows changes made in another tab", () => {
+    const { storage, tabs, otherTab } = browser(JSON.stringify(chosen))
+    const store = createSettingsStore(storage, tabs)
+    let told = 0
+    store.subscribe(() => told++)
+    otherTab("ktrader.settings", JSON.stringify({ ...chosen, sound: false }))
+    expect(store.get()).toEqual({ ...chosen, sound: false })
+    otherTab("somebody.else", "1")
+    expect(told).toBe(1)
+    // Cleared by the browser's own menu.
+    otherTab(null)
+    expect(store.get()).toEqual(DEFAULT_SETTINGS)
+  })
+
+  it("works without a storage, and with one that refuses", () => {
+    const refuse = () => {
+      throw new Error("blocked")
+    }
+    for (const storage of [null, { getItem: refuse, setItem: refuse }]) {
+      const store = createSettingsStore(storage)
+      store.change({ risk: "careful" })
+      expect(store.get()).toEqual({ ...DEFAULT_SETTINGS, risk: "careful" })
+    }
+  })
+})

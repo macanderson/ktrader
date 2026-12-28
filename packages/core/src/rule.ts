@@ -1,0 +1,100 @@
+/**
+ * A trading rule as plain data.
+ *
+ * The backtester, the paper account, the demo account and the live bot all run
+ * the same rule through the same code, so what was tested is what trades. A rule
+ * can hold to the final result or get out early: both are just an `ExitPlan`.
+ *
+ * Amounts in a rule are the units a person types: cents, dollars, seconds.
+ */
+
+export type RuleMarket = "updown" | "above" | "range"
+
+/** Follow a move, or bet that it snaps back. */
+export type Stance = "follow" | "fade"
+
+/** What makes the rule want to buy, and which side. */
+export type Entry =
+  /** ktrader's odds beat the price by at least `minEdge` cents after the fee. */
+  | { kind: "edge"; minEdge: number; odds: "blended" | "model" }
+  /** The contract itself moved at least `move` cents within `seconds`. */
+  | { kind: "price_move"; move: number; seconds: number; stance: Stance }
+  /** Bitcoin moved at least `bps` hundredths of a percent within `seconds`. */
+  | { kind: "bitcoin_move"; bps: number; seconds: number; stance: Stance }
+  /** Buy whichever side is ahead, or whichever is behind. */
+  | { kind: "leader"; pick: "leader" | "trailer" }
+  /** The previous window moved at least `sd` standard deviations: bet it reverses, or continues. */
+  | { kind: "last_window"; sd: number; stance: Stance }
+  /** Big orders bought at least `dollars` more of one side than the other within `seconds`. */
+  | { kind: "big_orders"; dollars: number; seconds: number; stance: Stance }
+  /** No signal: always want this side, or quote both sides at once (waiting orders only). */
+  | { kind: "always"; side: "yes" | "no" | "both" }
+
+export interface Filters {
+  /** Only enter while this many seconds are left. */
+  secondsLeft: { min: number; max: number }
+  /** Only pay between these prices, in cents, for the side being bought. */
+  price: { min: number; max: number }
+  /** Skip when bid and ask are further apart than this, in cents. */
+  maxSpread: number
+  /** Hours of the day in New York time, 0 to 23, from (inclusive) to (exclusive). Null for all day. */
+  hours: { from: number; to: number } | null
+  /** Stay out around scheduled news. */
+  skipNews: boolean
+}
+
+export type OrderStyle =
+  /** Buy at once at the best price on offer. Pays the fee and the spread. */
+  | { kind: "take"; maxSlippage: number }
+  /** Leave an order waiting `offset` cents better than the best bid for that side. No fee on the Bitcoin series, but it may never fill. */
+  | {
+      kind: "wait"
+      offset: number
+      cancelAfter: number
+      /** Pull the order when Bitcoin moves this many hundredths of a percent against it. Null to leave it. */
+      cancelOnMove: number | null
+    }
+
+/** Whatever happens first ends the trade. With everything null it is held to the result. */
+export interface ExitPlan {
+  /** Sell once it is up this many cents. */
+  target: number | null
+  /** Sell once it is down this many cents. */
+  stop: number | null
+  /** Sell after this many seconds. */
+  after: number | null
+  /** Sell this many seconds before the close, so the final result never matters. */
+  beforeClose: number | null
+  /** Sell when the entry signal points the other way. */
+  onReversal: boolean
+  /** Work the profit target as a waiting order (no fee, may miss) or sell at once when it is reached. */
+  targetStyle: "wait" | "take"
+}
+
+export type Sizing =
+  | { kind: "contracts"; contracts: number }
+  | { kind: "dollars"; dollars: number }
+  /** A fraction of the Kelly stake for the current edge, capped in dollars. */
+  | { kind: "kelly"; fraction: number; maxDollars: number }
+
+export interface Rule {
+  version: 1
+  market: RuleMarket
+  entry: Entry
+  filters: Filters
+  order: OrderStyle
+  exit: ExitPlan
+  size: Sizing
+  /** Most entries per contract, and the pause between them in seconds. */
+  maxEntries: number
+  cooldown: number
+}
+
+/** How quickly orders reach the exchange. Every result states the reaction time it assumed. */
+export interface Reaction {
+  kind: "bot" | "hand"
+  /** Milliseconds from the signal to the order being live. */
+  delayMs: number
+}
+export const BOT_REACTION: Reaction = { kind: "bot", delayMs: 250 }
+export const HAND_REACTION: Reaction = { kind: "hand", delayMs: 6_000 }

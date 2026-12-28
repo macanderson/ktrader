@@ -1,0 +1,189 @@
+/**
+ * What the Backtest page and its server say to each other. Types only, so this
+ * file is at home on both sides.
+ *
+ * The server decides what is locked and counts every run. The page asks for a
+ * run, gets a ticket that lists what it may load, and reports what came of it.
+ */
+import type {
+  BacktestStats,
+  BacktestVerdict,
+  DatasetInfo,
+  Reaction,
+  Rule,
+} from "@ktrader/core"
+
+/** One day of a dataset: one file to load. */
+export interface DayView {
+  /** The name of its file. Made from the contents, so it never changes. */
+  name: string
+  /** The UTC day it holds, as "2026-11-30". */
+  day: string
+  /** Epoch ms of the first open and the last close. */
+  from: number
+  to: number
+  markets: number
+  bytes: number
+  /** Decided by the server. A locked day is only handed out for the one look of a committed rule. */
+  locked: boolean
+}
+
+/** How a run ended. A run without an end was stopped, or its page was closed. */
+export type RunEnd =
+  | {
+      kind: "result"
+      ts: number
+      stats: BacktestStats
+      verdict: BacktestVerdict
+    }
+  /** It could not run at all, for example because the data lacks what the rule needs. Such a run is not a try. */
+  | { kind: "problem"; ts: number; problem: string }
+
+/** One line of the record of runs. Written when the run starts, before any data is handed out. */
+export interface RunView {
+  id: string
+  /** When it started, by the server's clock. */
+  ts: number
+  datasetVersion: string
+  ruleHash: string
+  rule: Rule
+  reaction: Reaction
+  /** True for the one look at the locked weeks. */
+  locked: boolean
+  /** The days it ran on: closes after `from`, up to `to`. */
+  from: number
+  to: number
+  end: RunEnd | null
+}
+
+export interface DatasetView {
+  info: DatasetInfo
+  /** Oldest first. */
+  days: DayView[]
+  /** When the oldest locked week opens. Null when nothing is locked. */
+  opensTs: number | null
+  /** The end of the last UTC day the history job has looked at. Null when it never ran. */
+  through: number | null
+  /** Runs that count on this data so far. */
+  tries: number
+  /** The newest runs that count, newest first. */
+  runs: RunView[]
+  /** Hashes of the rules that have shown a result on open days. Only such a rule gets a look at the locked weeks. */
+  tested: string[]
+  /** Every look at the locked weeks so far, newest first. A rule gets one. */
+  looks: RunView[]
+  /** The record of runs cannot be read. Until it can, no run can be counted, so none starts. */
+  damaged: boolean
+}
+
+export interface SavedRuleView {
+  id: string
+  name: string
+  rule: Rule
+  ruleHash: string
+  updatedTs: number
+  /** When its owner called it final. Null while it is a draft. */
+  committedTs: number | null
+}
+
+export type MissingStorage = "file_storage" | "database"
+
+/** Everything the page needs before a run. */
+export interface BacktestSetup {
+  /** What is not connected. */
+  missing: MissingStorage[]
+  /** What could not be read just now, in plain words. */
+  problems: string[]
+  datasets: DatasetView[]
+  rules: SavedRuleView[]
+}
+
+export type StartRequest =
+  /** Any rule, on open days. */
+  | {
+      datasetId: string
+      locked: false
+      rule: Rule
+      reaction: Reaction
+      /** Days that close after `from`, up to `to`. */
+      from: number
+      to: number
+    }
+  /** The one look at the locked weeks, for a saved rule exactly as it was committed. */
+  | { datasetId: string; locked: true; ruleId: string; reaction: Reaction }
+
+/** The server's yes to a run, with everything the run needs. */
+export interface RunTicket {
+  run: RunView
+  /** Runs that count on this data so far, this one included. */
+  tried: number
+  dataset: Pick<DatasetInfo, "id" | "title" | "version" | "lockedFrom"> & {
+    from: number
+    to: number
+  }
+  /** What to load, oldest first. A locked run also gets the open days: what it learns, it learns from them. */
+  days: DayView[]
+}
+
+/** How a run ended, as the page reports it. */
+export type EndReport =
+  | { kind: "result"; stats: BacktestStats; verdict: BacktestVerdict }
+  | { kind: "problem"; problem: string }
+
+export interface FinishRequest {
+  datasetId: string
+  end: EndReport
+}
+
+export interface FinishAnswer {
+  /** The dataset with this run in its record. */
+  dataset: DatasetView
+}
+
+export interface CommitRequest {
+  name: string
+  rule: Rule
+}
+
+export interface CommitAnswer {
+  rule: SavedRuleView
+  rules: SavedRuleView[]
+}
+
+export type RefusalReason =
+  | "not_allowed"
+  | "bad_request"
+  | "no_file_storage"
+  | "no_database"
+  | "unreachable"
+  | "no_dataset"
+  | "damaged_record"
+  | "wrong_market"
+  | "no_days"
+  | "not_saved"
+  | "not_committed"
+  | "not_tried"
+  | "already_looked"
+  | "nothing_locked"
+  | "locked"
+  | "no_run"
+  | "data_changed"
+
+/** The server's no: what went wrong and what to do now. */
+export interface Refusal {
+  reason: RefusalReason
+  error: string
+}
+
+/** Where the page finds the server. */
+export const PATHS = {
+  setup: "/api/backtest",
+  runs: "/api/backtest/runs",
+  rules: "/api/backtest/rules",
+  result: (runId: string) =>
+    `/api/backtest/runs/${encodeURIComponent(runId)}/result`,
+  shard: (datasetId: string, name: string, runId: string | null) =>
+    `/api/backtest/shards/${encodeURIComponent(datasetId)}/${encodeURIComponent(name)}${
+      runId === null ? "" : `?run=${encodeURIComponent(runId)}`
+    }`,
+} as const

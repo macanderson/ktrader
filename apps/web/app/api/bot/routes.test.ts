@@ -1,0 +1,217 @@
+import { DEFAULT_LIMITS, type BotStatus } from "@ktrader/core"
+import type { DocumentStore, Viewer } from "@ktrader/db"
+import type * as Db from "@ktrader/db"
+import { memoryStore, NO_SIGNALS, writeBotStatus } from "@ktrader/db"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+import type {
+  BotCommand,
+  BotHistory,
+  BotReading,
+  CommandAnswer,
+  Refusal,
+} from "../../bot/api"
+import { PATHS } from "../../bot/api"
+import { POST as postCommand } from "./commands/route"
+import { GET as getHistory } from "./history/route"
+import { GET as getReading } from "./route"
+
+const { getViewer, getDocuments, getDb } = vi.hoisted(() => ({
+  getViewer: vi.fn<typeof Db.getViewer>(),
+  getDocuments: vi.fn<typeof Db.getDocuments>(),
+  getDb: vi.fn<typeof Db.getDb>(),
+}))
+vi.mock("next/server", () => ({ connection: () => Promise.resolve() }))
+vi.mock("next/headers", () => ({
+  cookies: () => Promise.reject(new Error("No test reads a cookie.")),
+}))
+vi.mock("@ktrader/db", async (original) => ({
+  ...(await original<typeof Db>()),
+  getViewer,
+  getDocuments,
+  getDb,
+}))
+
+const ORIGIN = "https://ktrader.test"
+const HOUR = 3_600_000
+
+const owner: Viewer = { userId: "owner", role: "owner" }
+const member: Viewer = { userId: "someone", role: "member" }
+
+const STATUS: BotStatus = {
+  runId: null,
+  heartbeatTs: Date.UTC(2026, 11, 28, 19),
+  revision: 0,
+  mode: "paper",
+  state: "off",
+  stopReason: null,
+  note: "The bot is switched off.",
+  liveAllowed: false,
+  limits: DEFAULT_LIMITS,
+  cash: 1_000_000_000,
+  atRisk: 0,
+  pnlToday: 0,
+  pnlTotal: 0,
+  feesTotal: 0,
+  drawdown: 0,
+  openOrders: [],
+  positions: [],
+  armedUntil: 0,
+  rule: null,
+  shift: {
+    holder: "shift-1",
+    startedTs: Date.UTC(2026, 11, 28, 18),
+    endsTs: null,
+    leaseUntil: Date.UTC(2026, 11, 28, 19, 2),
+  },
+  signals: NO_SIGNALS,
+  problem: null,
+}
+
+const COMMANDS: BotCommand[] = [
+  { kind: "arm", forMs: 4 * HOUR },
+  { kind: "disarm" },
+  { kind: "stop" },
+  { kind: "limits", limits: { ...DEFAULT_LIMITS, maxDailyLoss: 10_000_000 } },
+]
+
+let store: DocumentStore
+
+beforeEach(() => {
+  store = { ...memoryStore(), kind: "blob" }
+  getViewer.mockReset().mockResolvedValue(owner)
+  getDocuments.mockReset().mockImplementation(() => store)
+  getDb.mockReset().mockResolvedValue(null)
+})
+
+const post = (body: unknown, headers: Record<string, string> = {}): Request =>
+  new Request(ORIGIN + PATHS.commands, {
+    method: "POST",
+    headers,
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  })
+
+const history = (query = ""): Promise<Response> =>
+  getHistory(new Request(ORIGIN + PATHS.history + query))
+
+describe("GET /api/bot", () => {
+  it("answers the owner with the bot as it stands, and is never kept", async () => {
+    await writeBotStatus(store, owner, STATUS)
+    const response = await getReading()
+    expect(response.status).toBe(200)
+    expect(response.headers.get("Cache-Control")).toBe("no-store")
+    const reading = (await response.json()) as BotReading
+    expect(reading.status).toEqual(STATUS)
+    expect(reading.storage).toBe("blob")
+    expect(getViewer).toHaveBeenCalledTimes(1)
+  })
+
+  it("refuses somebody who may not use the bot", async () => {
+    getViewer.mockResolvedValue(member)
+    const response = await getReading()
+    expect(response.status).toBe(403)
+    expect(((await response.json()) as Refusal).reason).toBe("not_allowed")
+  })
+
+  it("reads the documents of whoever asks, and of nobody else", async () => {
+    await writeBotStatus(store, { userId: "other", role: "owner" }, STATUS)
+    const reading = (await (await getReading()).json()) as BotReading
+    expect(reading.status).toBeNull()
+  })
+
+  it("says so without leaking why when the viewer cannot be told", async () => {
+    getViewer.mockRejectedValue(new Error("secret://database is down"))
+    const response = await getReading()
+    expect(response.status).toBe(503)
+    const text = await response.text()
+    expect(text).not.toContain("secret")
+    expect((JSON.parse(text) as Refusal).reason).toBe("unreachable")
+  })
+})
+
+describe("GET /api/bot/history", () => {
+  it("answers the owner, with the check only when it is asked for", async () => {
+    const without = (await (await history()).json()) as BotHistory
+    expect(without.check).toBeNull()
+    expect(without.orders).toEqual({ state: "no_database" })
+    const response = await history("?check=1")
+    expect(response.headers.get("Cache-Control")).toBe("no-store")
+    const checked = (await response.json()) as BotHistory
+    expect(checked.check).toMatchObject({ ok: true, count: 0 })
+  })
+
+  it("refuses somebody who may not use the bot", async () => {
+    getViewer.mockResolvedValue(member)
+    const response = await history("?check=1")
+    expect(response.status).toBe(403)
+    expect(((await response.json()) as Refusal).reason).toBe("not_allowed")
+  })
+})
+
+describe("POST /api/bot/commands", () => {
+  it.each(COMMANDS)(
+    "carries out $kind for the owner and writes it down",
+    async (command) => {
+      const response = await postCommand(post(command))
+      expect(response.status).toBe(200)
+      expect(response.headers.get("Cache-Control")).toBe("no-store")
+      const answer = (await response.json()) as CommandAnswer
+      expect(answer.entry).toMatchObject({
+        userId: "owner",
+        command,
+        outcome: { kind: "done" },
+      })
+      expect(answer.logged).toBe(true)
+      expect(answer.commands).toMatchObject({
+        state: "ready",
+        entries: [{ id: answer.entry.id }],
+      })
+    }
+  )
+
+  it.each(COMMANDS)(
+    "refuses $kind from somebody who may not use the bot, and writes nothing",
+    async (command) => {
+      getViewer.mockResolvedValue(member)
+      const response = await postCommand(post(command))
+      expect(response.status).toBe(403)
+      expect(((await response.json()) as Refusal).reason).toBe("not_allowed")
+      expect((await store.list("", null)).documents).toEqual([])
+    }
+  )
+
+  it("refuses what is no JSON", async () => {
+    const response = await postCommand(post("{ arm"))
+    expect(response.status).toBe(400)
+    expect(((await response.json()) as Refusal).reason).toBe("bad_request")
+  })
+
+  it.each([
+    [{ "sec-fetch-site": "cross-site" }],
+    [{ "sec-fetch-site": "same-site" }],
+    [{ origin: "https://elsewhere.test", host: "ktrader.test" }],
+    [{ origin: "null", host: "ktrader.test" }],
+  ])("refuses a command that another site sent: %j", async (headers) => {
+    const response = await postCommand(post({ kind: "stop" }, headers))
+    expect(response.status).toBe(403)
+    expect(((await response.json()) as Refusal).reason).toBe("other_site")
+    expect(getViewer).not.toHaveBeenCalled()
+    expect((await store.list("", null)).documents).toEqual([])
+  })
+
+  it.each([
+    [{ "sec-fetch-site": "same-origin" }],
+    [{ origin: ORIGIN, host: "ktrader.test" }],
+    [{ origin: ORIGIN, "x-forwarded-host": "ktrader.test", host: "internal" }],
+  ])("takes a command from its own page: %j", async (headers) => {
+    const response = await postCommand(post({ kind: "stop" }, headers))
+    expect(response.status).toBe(200)
+  })
+
+  it("refuses every command without file storage", async () => {
+    store = memoryStore()
+    const response = await postCommand(post({ kind: "arm", forMs: HOUR }))
+    expect(response.status).toBe(503)
+    expect(((await response.json()) as Refusal).reason).toBe("no_file_storage")
+  })
+})

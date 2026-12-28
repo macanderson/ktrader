@@ -1,0 +1,39 @@
+{
+  "name": "recorder",
+  "version": "0.1.0",
+  "description": "Records what cannot be downloaded later: order books, trades, the official index and exchange prices. It only reads",
+  "type": "module",
+  "private": true,
+  "exports": {
+    "./shift": "./src/shift/index.ts",
+    "./shift/testing/*": "./src/shift/testing/*.ts"
+  },
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "nightly": "tsx src/cli/nightly.ts",
+    "read": "tsx src/cli/read.ts",
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests --testTimeout 60000"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1197.0",
+    "@ktrader/core": "workspace:*",
+    "@ktrader/db": "workspace:*",
+    "@ktrader/feeds": "workspace:*",
+    "@ktrader/kalshi": "workspace:*",
+    "@ktrader/live": "workspace:*",
+    "tsx": "^4.23.16"
+  },
+  "devDependencies": {
+    "@ktrader/eslint-config": "workspace:*",
+    "@ktrader/typescript-config": "workspace:*",
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "engines": {
+    "node": "22.x"
+  }
+}

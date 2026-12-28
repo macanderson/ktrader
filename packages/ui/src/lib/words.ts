@@ -1,0 +1,194 @@
+/**
+ * The interface's vocabulary. One place, so the same thing is always called the
+ * same thing, and a new reason in the contract does not compile until it has words.
+ */
+import type {
+  BacktestVerdict,
+  FeedState,
+  MarketKind,
+  MarketName,
+  NoTradeReason,
+  Side,
+  SizeTier,
+  StopReason,
+} from "@ktrader/ui/lib/contract"
+import { hourOfDay, strike, timeRange } from "@ktrader/ui/lib/format"
+
+export interface Words {
+  /** A few words, for a heading. */
+  title: string
+  /** One or two sentences: what it means and what happens next. */
+  detail: string
+}
+
+export const NO_TRADE_WORDS: Record<NoTradeReason, Words> = {
+  fair_price: {
+    title: "The price is fair",
+    detail: "After Kalshi's fee, neither side pays enough to be worth buying.",
+  },
+  unproven: {
+    title: "The edge is not proven",
+    detail:
+      "ktrader's odds differ from Kalshi's, but it has not been right often enough yet.",
+  },
+  no_quote: {
+    title: "No price right now",
+    detail:
+      "Buyers or sellers are missing on Kalshi, so there is nothing to compare with.",
+  },
+  wide_spread: {
+    title: "The spread is too wide",
+    detail:
+      "Buyers and sellers are far apart, so buying now would cost more than the likely gain.",
+  },
+  stale_data: {
+    title: "Prices are out of date",
+    detail: "The feed has gone quiet. The next call waits for fresh prices.",
+  },
+  just_opened: {
+    title: "The contract just opened",
+    detail: "The first trades jump around too much to judge.",
+  },
+  closing: {
+    title: "Too close to the end",
+    detail: "There is not enough time left to get a good price.",
+  },
+  news_window: {
+    title: "Too close to an event",
+    detail:
+      "Something on the calendar can move Bitcoin within seconds. Calls start again a few minutes after it.",
+  },
+  no_room: {
+    title: "No room for it",
+    detail:
+      "Your limits leave less than one contract. Everything that closes at the same time shares one limit.",
+  },
+}
+
+export const STOP_WORDS: Record<StopReason, Words> = {
+  stopped_by_owner: {
+    title: "You stopped it",
+    detail: "It opens nothing new until you start it again.",
+  },
+  daily_loss: {
+    title: "Daily loss limit reached",
+    detail: "It lost as much as you allowed for one day, so it stopped.",
+  },
+  total_loss: {
+    title: "Total loss limit reached",
+    detail:
+      "This run lost as much as you allowed in total. Look at the trades before you start another one.",
+  },
+  drawdown: {
+    title: "Too far below its best point",
+    detail:
+      "This run is as far below its best point as you allowed. Look at the trades before you start another one.",
+  },
+  stale_data: {
+    title: "Prices stopped arriving",
+    detail: "It never trades on old prices, so it stopped.",
+  },
+  too_many_errors: {
+    title: "Too many errors",
+    detail: "Several requests to Kalshi failed in a row.",
+  },
+  unknown_order: {
+    title: "An order is unaccounted for",
+    detail:
+      "Kalshi has not confirmed whether an order arrived. Check your orders on Kalshi before you start again.",
+  },
+  position_mismatch: {
+    title: "Positions do not match",
+    detail:
+      "Kalshi shows different holdings than the bot recorded. Check your positions on Kalshi before you start again.",
+  },
+  expired: {
+    title: "Permission ran out",
+    detail: "The time you allowed it to trade is over.",
+  },
+  shutdown: {
+    title: "The bot was shut down",
+    detail:
+      "Its process ended. Orders still waiting on Kalshi expire by themselves.",
+  },
+}
+
+export const BACKTEST_WORDS: Record<BacktestVerdict, Words> = {
+  loses: {
+    title: "Loses money",
+    detail: "The average trade lost money after fees.",
+  },
+  too_few: {
+    title: "Too little to go on",
+    detail: "There are not enough days or trades to say anything yet.",
+  },
+  could_be_luck: {
+    title: "Could be luck",
+    detail:
+      "It made money, but not enough to rule out luck after this many tries.",
+  },
+  promising: {
+    title: "Promising",
+    detail:
+      "It clears the bar in both halves of the data. Next come the locked weeks and a run on paper.",
+  },
+}
+
+/** Classes describe the size of one order, never a person: the tape carries no names. */
+export const TIER_WORDS: Record<SizeTier, string> = {
+  retail: "Retail",
+  mid: "Mid",
+  whale: "Whale",
+  mega: "Mega",
+}
+
+export const FEED_WORDS: Record<FeedState, string> = {
+  connecting: "Connecting",
+  live: "Live",
+  delayed: "Delayed",
+  down: "Down",
+}
+
+export const sideWord = (side: Side): "YES" | "NO" =>
+  side === "yes" ? "YES" : "NO"
+
+/** The one word on the call card. Only the 15-minute contract is a bet on up or down. */
+export function callWord(
+  kind: MarketKind,
+  side: Side
+): "UP" | "DOWN" | "YES" | "NO" {
+  if (kind !== "updown") return sideWord(side)
+  return side === "yes" ? "UP" : "DOWN"
+}
+
+/** The price region a contract is about: "$50,300" for a level, "$50,100–50,200" for a range. */
+export function levelName(market: MarketName): string {
+  const { kind, floorStrike: floor, capStrike: cap, label } = market
+  if (kind !== "range") return floor === null ? label : strike(floor)
+  if (floor === null) return cap === null ? label : `under ${strike(cap)}`
+  return cap === null
+    ? `${strike(floor)} or more`
+    : `${strike(floor)}–${strike(cap).slice(1)}`
+}
+
+/** A contract in the words of a sentence: "3 PM above $50,300", "2:15 – 2:30 PM". */
+export function contractName(market: MarketName): string {
+  switch (market.kind) {
+    case "updown":
+      return timeRange(market.openTs, market.closeTs)
+    case "above":
+      return `${hourOfDay(market.closeTs)} above ${levelName(market)}`
+    case "range":
+      return `${hourOfDay(market.closeTs)} ${levelName(market)}`
+    case "other":
+      return market.label
+  }
+}
+
+/** What a contract is, in the space of a heading. */
+export const KIND_WORDS: Record<MarketKind, string> = {
+  updown: "BTC 15 min",
+  above: "BTC hourly level",
+  range: "BTC hourly range",
+  other: "Kalshi market",
+}

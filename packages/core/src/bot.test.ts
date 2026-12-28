@@ -1,0 +1,467 @@
+import { describe, expect, it } from "vitest"
+
+import {
+  BOT_SILENT_MS,
+  type BotControl,
+  canonicalJson,
+  DEFAULT_LIMITS,
+  defaultPlan,
+  isBotSilent,
+  LONGEST_ARM_MS,
+  permission,
+  planProblem,
+  probeAnswers,
+  ruleChecksum,
+  SIGNAL_GENESIS,
+  type SignalEntry,
+  type SignalLine,
+  signalCosts,
+  signalText,
+  stopDistances,
+} from "./bot"
+import { drawdown, openAccount, pnlOnDay, totalPnl } from "./risk/account"
+import { lossStop } from "./risk/limits"
+import type { Rule } from "./rule"
+import { PRESETS } from "./rules/presets"
+import { newYorkDay } from "./time"
+
+const NOW = Date.UTC(2026, 11, 28, 15)
+const HOUR = 3_600_000
+const RULE = defaultPlan().rule
+
+const control = (changes: Partial<BotControl> = {}): BotControl => ({
+  revision: 1,
+  updatedTs: NOW - 60_000,
+  enabled: true,
+  mode: "paper",
+  plan: defaultPlan(),
+  limits: DEFAULT_LIMITS,
+  armedTs: NOW - 60_000,
+  armedUntil: NOW + HOUR,
+  flattenOnStop: false,
+  ...changes,
+})
+
+const frozen = (rule: Rule = RULE): BotControl["plan"] => ({
+  kind: "rule",
+  rule,
+  counted: true,
+  checksum: ruleChecksum(rule),
+})
+
+const BOTH = { allowLive: true, allowDemo: true }
+const NEITHER = { allowLive: false, allowDemo: false }
+
+describe("the permission to trade", () => {
+  it("is given on paper when the bot is on, has a rule and a fresh arm", () => {
+    expect(permission(control(), NEITHER, 0, NOW)).toEqual({ ok: true })
+  })
+
+  it("is refused when the bot is off, has no rule or was given the playbook", () => {
+    for (const changes of [
+      { enabled: false },
+      { plan: null },
+      { plan: { kind: "playbook" } },
+    ] satisfies Partial<BotControl>[]) {
+      const answer = permission(control(changes), BOTH, 0, NOW)
+      expect(answer).toMatchObject({ ok: false, stop: "stopped_by_owner" })
+    }
+  })
+
+  it("is refused for real money without the bot's own switch", () => {
+    const live = control({ mode: "live", plan: frozen() })
+    expect(permission(live, BOTH, 0, NOW)).toEqual({ ok: true })
+    const answer = permission(
+      live,
+      { allowLive: false, allowDemo: true },
+      0,
+      NOW
+    )
+    expect(answer).toEqual({
+      ok: false,
+      stop: "stopped_by_owner",
+      reason:
+        "Real money is not allowed here. Set BOT_ALLOW_LIVE=true in the bot's environment.",
+    })
+  })
+
+  it("is refused for real money without a fresh arm, whatever the switch says", () => {
+    const live = (changes: Partial<BotControl>): BotControl =>
+      control({ mode: "live", plan: frozen(), ...changes })
+    for (const stale of [
+      // Never armed.
+      { armedTs: 0, armedUntil: 0 },
+      // Ran out a second ago.
+      { armedUntil: NOW - 1_000 },
+      // Runs out this very moment.
+      { armedUntil: NOW },
+      // Armed for longer than real money allows.
+      { armedTs: NOW - HOUR, armedUntil: NOW + 12 * HOUR },
+      // Armed "for ever" long ago.
+      { armedTs: NOW - 400 * 24 * HOUR, armedUntil: NOW + 400 * 24 * HOUR },
+      // Dated ahead of the clock.
+      { armedTs: NOW + HOUR, armedUntil: NOW + 2 * HOUR },
+      { armedTs: NaN },
+      { armedUntil: NaN },
+    ]) {
+      const answer = permission(live(stale), BOTH, 0, NOW)
+      expect(answer, JSON.stringify(stale)).toMatchObject({
+        ok: false,
+        stop: "expired",
+      })
+    }
+    expect(LONGEST_ARM_MS.live).toBe(12 * HOUR)
+  })
+
+  it("is refused for real money when the rule is not frozen", () => {
+    const loose = control({ mode: "live" })
+    expect(permission(loose, BOTH, 0, NOW)).toMatchObject({
+      ok: false,
+      reason:
+        "Real money needs a frozen rule: a plan that counts, with its checksum.",
+    })
+  })
+
+  it("is refused for the demo exchange without its switch", () => {
+    const demo = control({ mode: "demo" })
+    expect(permission(demo, BOTH, 0, NOW)).toEqual({ ok: true })
+    expect(
+      permission(demo, { allowLive: true, allowDemo: false }, 0, NOW)
+    ).toMatchObject({ ok: false, stop: "stopped_by_owner" })
+  })
+
+  it("does not take a run up again with the arm it ended under", () => {
+    const armed = control({ armedTs: NOW - 10 * 60_000 })
+    // The run ended after that arm: by a stop, by a loss, by anything.
+    const ended = NOW - 5 * 60_000
+    expect(permission(armed, BOTH, ended, NOW)).toEqual({
+      ok: false,
+      stop: null,
+      reason: "The last run has ended. Arm the bot again to start a new one.",
+    })
+    // Ended at the very moment of the arm: still not newer.
+    expect(permission(armed, BOTH, armed.armedTs, NOW).ok).toBe(false)
+    const again = control({ armedTs: ended + 1 })
+    expect(permission(again, BOTH, ended, NOW)).toEqual({ ok: true })
+  })
+})
+
+describe("the checksum of a rule", () => {
+  it("is the same however the rule's parts are ordered", () => {
+    const backwards = JSON.parse(
+      JSON.stringify(RULE, Object.keys(flat(RULE)).reverse())
+    ) as Rule
+    expect(Object.keys(backwards)).not.toEqual(Object.keys(RULE))
+    expect(ruleChecksum(backwards)).toBe(ruleChecksum(RULE))
+  })
+
+  it("changes with every setting of the rule", () => {
+    const { filters, entry, order, exit } = RULE
+    const changed: Rule[] = [
+      { ...RULE, cooldown: RULE.cooldown + 1 },
+      { ...RULE, maxEntries: RULE.maxEntries + 1 },
+      { ...RULE, filters: { ...filters, maxSpread: filters.maxSpread + 1 } },
+      { ...RULE, filters: { ...filters, skipNews: !filters.skipNews } },
+      {
+        ...RULE,
+        filters: { ...filters, price: { ...filters.price, min: 3 } },
+      },
+      { ...RULE, exit: { ...exit, beforeClose: 60 } },
+      { ...RULE, size: { kind: "contracts", contracts: 2 } },
+      { ...RULE, order: { ...order, kind: "take", maxSlippage: 1 } },
+      ...(entry.kind === "edge"
+        ? [{ ...RULE, entry: { ...entry, minEdge: entry.minEdge + 0.5 } }]
+        : []),
+    ]
+    expect(changed.length).toBe(9)
+    const sums = new Set([RULE, ...changed].map(ruleChecksum))
+    expect(sums.size).toBe(10)
+  })
+
+  it("is different for every rule in the presets", () => {
+    const sums = new Set(PRESETS.map(({ rule }) => ruleChecksum(rule)))
+    expect(sums.size).toBe(PRESETS.length)
+  })
+
+  it("is made of markets on which the rule both acts and waits", () => {
+    const answers = probeAnswers(RULE)
+    const acted = answers.filter(([fresh]) => JSON.stringify(fresh) !== "[]")
+    expect(answers.length).toBe(240)
+    expect(acted.length).toBeGreaterThan(40)
+    expect(answers.length - acted.length).toBeGreaterThan(40)
+    // Both sides are bought, and no two markets are the same.
+    const texts = acted.map(([fresh]) => JSON.stringify(fresh))
+    expect(texts.some((text) => text.includes('"book":"bid"'))).toBe(true)
+    expect(texts.some((text) => text.includes('"book":"ask"'))).toBe(true)
+    const different = new Set(answers.map((answer) => JSON.stringify(answer)))
+    expect(different.size).toBeGreaterThan(230)
+  })
+
+  /*
+   * The rule on duty, as this code trades it. This line fails when the rule's
+   * settings change, and also when the rule engine or the blending of odds
+   * starts to decide differently with the same settings. Change it only when
+   * that is what you meant to do: a run that counts has to start over then.
+   */
+  it("of the learned-odds rule is the one that was frozen", () => {
+    expect(ruleChecksum(RULE)).toBe("r1-1b6d588ca912fe0f84f8644cd82d")
+  })
+
+  it("lets a counted plan pass only with the checksum of its own rule", () => {
+    expect(planProblem(defaultPlan())).toBe(null)
+    expect(planProblem(frozen())).toBe(null)
+    expect(planProblem(null)).toBe("No rule is chosen.")
+    expect(planProblem({ kind: "playbook" })).toContain("Choose a rule")
+    const other = { ...RULE, cooldown: RULE.cooldown + 1 }
+    for (const wrong of [
+      { ...defaultPlan(), counted: true },
+      { ...defaultPlan(), counted: true, checksum: "" },
+      { ...defaultPlan(), counted: true, checksum: ruleChecksum(other) },
+      // The plan was frozen, then the rule in it was changed.
+      {
+        kind: "rule",
+        rule: other,
+        counted: true,
+        checksum: ruleChecksum(RULE),
+      },
+    ] satisfies BotControl["plan"][])
+      expect(planProblem(wrong)).toContain(
+        "A run that counts needs the same rule."
+      )
+  })
+})
+
+function flat(value: unknown, into: Record<string, true> = {}) {
+  if (typeof value === "object" && value !== null)
+    for (const [key, inner] of Object.entries(value)) {
+      into[key] = true
+      flat(inner, into)
+    }
+  return into
+}
+
+describe("the text a hash is made of", () => {
+  it("does not depend on the order of keys, and does on everything else", () => {
+    expect(canonicalJson({ b: 1, a: [{ d: null, c: "x" }] })).toBe(
+      '{"a":[{"c":"x","d":null}],"b":1}'
+    )
+    const line: SignalLine = {
+      kind: "stop",
+      ts: NOW,
+      runId: "run-1",
+      reason: "expired",
+      note: "",
+    }
+    const text = signalText(3, SIGNAL_GENESIS, line)
+    expect(text).toBe(
+      `3\n${SIGNAL_GENESIS}\n{"kind":"stop","note":"","reason":"expired","runId":"run-1","ts":${NOW}}`
+    )
+    expect(signalText(4, SIGNAL_GENESIS, line)).not.toBe(text)
+    expect(signalText(3, "1".repeat(64), line)).not.toBe(text)
+    expect(signalText(3, SIGNAL_GENESIS, { ...line, ts: NOW + 1 })).not.toBe(
+      text
+    )
+  })
+})
+
+describe("what a signal cost", () => {
+  const entry = (seq: number, line: SignalLine): SignalEntry => ({
+    seq,
+    prev: SIGNAL_GENESIS,
+    hash: SIGNAL_GENESIS,
+    line,
+  })
+  const signal = (side: "yes" | "no", clientId: string | null): SignalLine => ({
+    kind: "signal",
+    ts: NOW,
+    runId: "run-1",
+    ticker: "TEST-1",
+    closeTs: NOW + 600_000,
+    side,
+    reason: "An edge.",
+    quote: { ts: NOW - 200, bid: 4_000, bidQty: 500, ask: 4_300, askQty: 700 },
+    book: null,
+    model: 0.5,
+    blended: 0.48,
+    index: 50_000,
+    order: clientId
+      ? { clientId, book: "bid", price: 4_300, qty: 300, expiresTs: null }
+      : null,
+    refused: clientId ? null : "Too close to the close.",
+  })
+  const fill = (
+    seq: number,
+    price: number,
+    qty: number,
+    fee: number
+  ): SignalLine => ({
+    kind: "fill",
+    ts: NOW + 300,
+    signal: seq,
+    clientId: "a",
+    price,
+    qty,
+    fee,
+    maker: false,
+    fillTs: NOW + 250,
+  })
+  const quote = (
+    seq: number,
+    afterMs: 60_000 | 180_000 | 300_000,
+    bid: number | null,
+    ask: number | null
+  ): SignalLine => ({
+    kind: "quote",
+    ts: NOW + afterMs,
+    signal: seq,
+    ticker: "TEST-1",
+    afterMs,
+    quote: { ts: NOW + afterMs, bid, bidQty: 100, ask, askQty: 100 },
+    why: null,
+  })
+
+  it("is the price 3 minutes later against the price paid, fee included", () => {
+    const [cost] = signalCosts([
+      entry(1, signal("yes", "a")),
+      // Two contracts at 43 cents and one at 44, with 2 cents of fees on each.
+      // A price times a quantity is cash: 1/10,000 dollar times 1/100 contract.
+      entry(2, fill(1, 4_300, 200, 200 * 200)),
+      entry(3, fill(1, 4_400, 100, 200 * 100)),
+      entry(4, quote(1, 60_000, 4_400, 4_600)),
+      entry(5, quote(1, 180_000, 4_700, 4_900)),
+      entry(6, quote(1, 300_000, null, 5_000)),
+    ])
+    expect(cost).toEqual({
+      seq: 1,
+      ts: NOW,
+      ticker: "TEST-1",
+      side: "yes",
+      quoted: 4_300,
+      filledQty: 300,
+      paid: (4_300 * 2 + 4_400) / 3,
+      paidWithFee: (4_300 * 2 + 4_400) / 3 + 200,
+      after: { 60000: 4_500, 180000: 4_800, 300000: null },
+      gain3m: 4_800 - ((4_300 * 2 + 4_400) / 3 + 200),
+    })
+  })
+
+  it("reads a buy of NO in the price of NO", () => {
+    const [cost] = signalCosts([
+      entry(1, signal("no", "a")),
+      // NO bought where YES sells at 40 cents: 60 cents a contract.
+      entry(2, fill(1, 4_000, 100, 0)),
+      entry(3, quote(1, 180_000, 3_600, 3_800)),
+    ])
+    expect(cost).toMatchObject({
+      side: "no",
+      quoted: 6_000,
+      paid: 6_000,
+      after: { 180000: 6_300 },
+      gain3m: 300,
+    })
+  })
+
+  it("has no gain for a signal that did not fill or had no price later, and leaves refused ones out", () => {
+    const costs = signalCosts([
+      entry(1, signal("yes", "a")),
+      entry(2, signal("yes", null)),
+      entry(3, signal("yes", "b")),
+      entry(4, quote(1, 180_000, 4_700, 4_900)),
+      { ...entry(5, fill(3, 4_300, 100, 0)) },
+    ])
+    expect(costs.map(({ seq, gain3m }) => [seq, gain3m])).toEqual([
+      [1, null],
+      [3, null],
+    ])
+  })
+})
+
+describe("the silence of a bot", () => {
+  it("begins after a minute without a sign of life", () => {
+    expect(BOT_SILENT_MS).toBe(60_000)
+    expect(isBotSilent(NOW, NOW)).toBe(false)
+    expect(isBotSilent(NOW - 60_000, NOW)).toBe(false)
+    expect(isBotSilent(NOW - 60_001, NOW)).toBe(true)
+  })
+
+  it("does not begin because the bot's clock is ahead of the page's", () => {
+    expect(isBotSilent(NOW + 5_000, NOW)).toBe(false)
+  })
+
+  it("is assumed when a time is no number", () => {
+    expect(isBotSilent(Number.NaN, NOW)).toBe(true)
+    expect(isBotSilent(NOW, Number.NaN)).toBe(true)
+  })
+})
+
+describe("the distance to each stop", () => {
+  const limits = {
+    ...DEFAULT_LIMITS,
+    maxDailyLoss: 25_000_000,
+    maxTotalLoss: 100_000_000,
+    maxDrawdown: 40_000_000,
+  }
+
+  it("is what the run can still lose before the stop ends it", () => {
+    expect(
+      stopDistances({
+        limits,
+        pnlToday: -4_250_000,
+        pnlTotal: 12_600_000,
+        drawdown: 9_000_000,
+      })
+    ).toEqual([
+      { stop: "daily_loss", limit: 25_000_000, left: 20_750_000 },
+      // A run that is ahead can lose what it won on top of the limit.
+      { stop: "total_loss", limit: 100_000_000, left: 112_600_000 },
+      { stop: "drawdown", limit: 40_000_000, left: 31_000_000 },
+    ])
+  })
+
+  it("is zero or less exactly when the bot's own stop fires", () => {
+    const day = newYorkDay(NOW)
+    const books = (
+      today: number,
+      before: number,
+      peak: number
+    ): ReturnType<typeof openAccount> =>
+      openAccount(1_000_000_000, {
+        days: { "2026-12-01": before, [day]: today },
+        peak,
+      })
+    // The fall from the best point is kept out of the way while the other two are tried.
+    const wide = { ...limits, maxDrawdown: 500_000_000 }
+    const cases = [
+      { account: books(-24_999_999, 0, 0), within: wide, stop: null },
+      { account: books(-25_000_000, 0, 0), within: wide, stop: "daily_loss" },
+      { account: books(-10_000_000, -89_999_999, 0), within: wide, stop: null },
+      {
+        account: books(-10_000_000, -90_000_000, 0),
+        within: wide,
+        stop: "total_loss",
+      },
+      {
+        account: books(-5_000_000, 20_000_000, 54_999_999),
+        within: limits,
+        stop: null,
+      },
+      {
+        account: books(-5_000_000, 20_000_000, 55_000_000),
+        within: limits,
+        stop: "drawdown",
+      },
+    ] as const
+    for (const { account, within, stop } of cases) {
+      expect(lossStop(account, within, NOW)).toBe(stop)
+      const reached = stopDistances({
+        limits: within,
+        pnlToday: pnlOnDay(account, NOW),
+        pnlTotal: totalPnl(account),
+        drawdown: drawdown(account),
+      })
+        .filter(({ left }) => left <= 0)
+        .map((distance) => distance.stop)
+      expect(reached).toEqual(stop === null ? [] : [stop])
+    }
+  })
+})

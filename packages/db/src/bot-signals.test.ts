@@ -1,0 +1,431 @@
+import {
+  DEFAULT_LIMITS,
+  SIGNAL_GENESIS,
+  type SignalEntry,
+  type SignalHead,
+  type SignalLine,
+} from "@ktrader/core"
+import { beforeEach, describe, expect, it } from "vitest"
+
+import { type DocumentStore, memoryStore } from "./blob"
+import {
+  appendSignals,
+  chainSignal,
+  checkSignalLog,
+  checkSignals,
+  NO_SIGNALS,
+  readSignalLines,
+  readSignals,
+  SEGMENT,
+  SignalConflict,
+} from "./bot-signals"
+import { NOW } from "./testing/samples"
+import type { Viewer } from "./viewer"
+
+const owner: Viewer = { userId: "owner", role: "owner" }
+const other: Viewer = { userId: "other", role: "member" }
+
+let store: DocumentStore
+beforeEach(() => {
+  store = memoryStore()
+})
+
+const signal = (n: number): SignalLine => ({
+  kind: "signal",
+  ts: NOW + n * 1_000,
+  runId: "run-1",
+  ticker: `TEST-${n}`,
+  closeTs: NOW + n * 1_000 + 300_000,
+  side: n % 2 === 0 ? "yes" : "no",
+  reason: "The odds are better than the price.",
+  quote: { ts: NOW, bid: 4_000, bidQty: 500, ask: 4_300, askQty: 700 },
+  book: {
+    ts: NOW,
+    bids: [
+      [4_000, 500],
+      [3_900, 1_000],
+    ],
+    asks: [[4_300, 700]],
+  },
+  model: 0.5,
+  blended: 0.48,
+  index: 50_010.5,
+  order: {
+    clientId: `run-1-TEST-${n}-1`,
+    book: "bid",
+    price: 4_300,
+    qty: 100,
+    expiresTs: NOW + 10_000,
+  },
+  refused: null,
+})
+
+const others: SignalLine[] = [
+  {
+    kind: "run",
+    ts: NOW,
+    runId: "run-1",
+    mode: "paper",
+    rule: { checksum: "r1-0f3a9c2d41b7e85c6a1d9e04b3f7", counted: true },
+    limits: DEFAULT_LIMITS,
+  },
+  {
+    kind: "fill",
+    ts: NOW,
+    signal: 2,
+    clientId: "run-1-TEST-2-1",
+    price: 4_300,
+    qty: 100,
+    fee: 17_200,
+    maker: false,
+    fillTs: NOW - 5,
+  },
+  {
+    kind: "order",
+    ts: NOW,
+    signal: 2,
+    clientId: "run-1-TEST-2-1",
+    status: "filled",
+    filledQty: 100,
+    error: null,
+  },
+  {
+    kind: "quote",
+    ts: NOW,
+    signal: 2,
+    ticker: "TEST-2",
+    afterMs: 180_000,
+    quote: null,
+    why: "The market had closed.",
+  },
+  {
+    kind: "stop",
+    ts: NOW,
+    runId: "run-1",
+    reason: "drawdown",
+    note: "The run fell too far from its best point.",
+  },
+]
+
+/** A chain of every kind of line, then signals up to `count` lines. */
+function chain(count: number): SignalEntry[] {
+  const entries: SignalEntry[] = []
+  let head: SignalHead = NO_SIGNALS
+  for (let n = 1; n <= count; n++) {
+    const entry = chainSignal(head, others[n - 1] ?? signal(n))
+    entries.push(entry)
+    head = { seq: entry.seq, hash: entry.hash }
+  }
+  return entries
+}
+
+const headOf = (entries: SignalEntry[]): SignalHead => {
+  const last = entries.at(-1)
+  return last ? { seq: last.seq, hash: last.hash } : NO_SIGNALS
+}
+
+describe("the chain of the signal log", () => {
+  it("starts at 64 zeros and numbers the lines from 1", () => {
+    const [first, second] = chain(2)
+    expect(NO_SIGNALS).toEqual({ seq: 0, hash: SIGNAL_GENESIS })
+    expect(first).toMatchObject({ seq: 1, prev: "0".repeat(64) })
+    expect(first?.hash).toMatch(/^[0-9a-f]{64}$/)
+    expect(second).toMatchObject({ seq: 2, prev: first?.hash })
+  })
+
+  it("adds up for a log that was left alone", () => {
+    const entries = chain(12)
+    expect(checkSignals(entries, headOf(entries))).toEqual({
+      ok: true,
+      count: 12,
+      head: headOf(entries),
+      at: null,
+      problem: null,
+    })
+    expect(checkSignals([])).toMatchObject({ ok: true, head: NO_SIGNALS })
+    expect(checkSignals([], NO_SIGNALS).ok).toBe(true)
+  })
+
+  it("finds a changed line, whatever was changed in it", () => {
+    const entries = chain(12)
+    const paths = (value: unknown, path: string[] = []): string[][] =>
+      typeof value === "object" && value !== null
+        ? Object.entries(value).flatMap(([key, item]) =>
+            paths(item, [...path, key])
+          )
+        : [path]
+    let tried = 0
+    for (const [index, entry] of entries.entries())
+      for (const path of paths(entry)) {
+        const copy = structuredClone(entries) as unknown as Record<
+          string,
+          unknown
+        >[]
+        let at = copy[index] ?? {}
+        for (const key of path.slice(0, -1)) at = at[key] as typeof at
+        const last = path.at(-1) ?? ""
+        const was = at[last]
+        // A little more, another word, or the other answer.
+        at[last] =
+          typeof was === "number"
+            ? was + 1
+            : typeof was === "string"
+              ? was.replace(/.$/, (end) => (end === "0" ? "1" : "0"))
+              : typeof was === "boolean"
+                ? !was
+                : 0
+        const check = checkSignals(copy, headOf(entries))
+        expect([path.join("."), check.ok, check.at]).toEqual([
+          path.join("."),
+          false,
+          // A changed number makes the line look like another one. Anything else is found on the line itself.
+          entry.seq,
+        ])
+        tried++
+      }
+    expect(tried).toBeGreaterThan(150)
+  })
+
+  it("finds a changed line even when its own hash was made to fit", () => {
+    const entries = chain(6)
+    const second = entries[1]
+    if (!second || second.line.kind !== "fill") throw new Error("no fill")
+    // The fill is made a cent cheaper, and the line hashed again as the bot would.
+    const forged = chainSignal(
+      { seq: 1, hash: second.prev },
+      { ...second.line, price: second.line.price - 100 }
+    )
+    const changed = entries.map((entry) => (entry.seq === 2 ? forged : entry))
+    expect(checkSignals(changed)).toMatchObject({
+      ok: false,
+      at: 3,
+      problem:
+        "Line 3 does not follow the line before it: that line was changed, removed or moved.",
+    })
+  })
+
+  it("finds a removed line", () => {
+    const entries = chain(8)
+    for (const gone of [1, 4, 7]) {
+      const rest = entries.filter(({ seq }) => seq !== gone)
+      expect(checkSignals(rest, headOf(entries))).toMatchObject({
+        ok: false,
+        at: gone,
+        problem: `Line ${gone} is missing: line ${gone + 1} comes in its place.`,
+      })
+    }
+  })
+
+  it("finds lines cut off the end, as long as the bot's count is at hand", () => {
+    const entries = chain(8)
+    const cut = entries.slice(0, 6)
+    expect(checkSignals(cut, headOf(entries))).toMatchObject({
+      ok: false,
+      at: null,
+      problem:
+        "The log ends at line 6, but the bot has written 8: lines are missing at the end.",
+    })
+    // Without the count the rest is a sound chain, which is why the count is kept elsewhere.
+    expect(checkSignals(cut).ok).toBe(true)
+    expect(checkSignals([], headOf(entries)).ok).toBe(false)
+  })
+
+  it("finds two lines that changed places", () => {
+    const entries = chain(8)
+    const swapped = entries.map((entry, n) =>
+      n === 3 ? entries[4] : n === 4 ? entries[3] : entry
+    )
+    expect(checkSignals(swapped, headOf(entries))).toMatchObject({
+      ok: false,
+      at: 4,
+    })
+    const moved = [...entries.slice(1), entries[0]]
+    expect(checkSignals(moved, headOf(entries))).toMatchObject({
+      ok: false,
+      at: 1,
+    })
+  })
+
+  it("finds a line that was put in, a line twice and a line that is none", () => {
+    const entries = chain(8)
+    const extra = chainSignal(headOf(entries.slice(0, 3)), signal(99))
+    const withExtra = [...entries.slice(0, 3), extra, ...entries.slice(3)]
+    expect(checkSignals(withExtra)).toMatchObject({ ok: false, at: 5 })
+    const twice = [...entries.slice(0, 3), ...entries.slice(2)]
+    expect(checkSignals(twice)).toMatchObject({ ok: false, at: 4 })
+    for (const broken of [null, {}, "line", { ...entries[2], line: {} }]) {
+      const damaged = entries.map((entry, n) => (n === 2 ? broken : entry))
+      expect(checkSignals(damaged)).toMatchObject({
+        ok: false,
+        at: 3,
+        problem: "Line 3 is damaged: it is not a signal line.",
+      })
+    }
+  })
+
+  it("finds a log that was written anew from some line on", () => {
+    const entries = chain(8)
+    // Everything from line 5 on is replaced by a chain that adds up.
+    let head = headOf(entries.slice(0, 4))
+    const rewritten = entries.slice(0, 4)
+    for (let n = 5; n <= 8; n++) {
+      const entry = chainSignal(head, signal(n + 100))
+      rewritten.push(entry)
+      head = { seq: entry.seq, hash: entry.hash }
+    }
+    expect(checkSignals(rewritten).ok).toBe(true)
+    expect(checkSignals(rewritten, headOf(entries))).toMatchObject({
+      ok: false,
+      at: 8,
+      problem:
+        "Line 8 is not the one the bot wrote last: the log was rewritten.",
+    })
+    // Longer than the bot's count, and different at that count.
+    const longer = [...rewritten, chainSignal(head, signal(200))]
+    expect(checkSignals(longer, headOf(entries)).ok).toBe(false)
+    // The bot's count may lag behind the log, never differ from it.
+    expect(checkSignals(entries, headOf(entries.slice(0, 5))).ok).toBe(true)
+  })
+
+  it("finds a signal that is dated after its window closed", () => {
+    const late = signal(1)
+    if (late.kind !== "signal") throw new Error("no signal")
+    for (const ts of [late.closeTs, late.closeTs + 1]) {
+      const entry = chainSignal(NO_SIGNALS, { ...late, ts })
+      expect(checkSignals([entry])).toMatchObject({
+        ok: false,
+        at: 1,
+        problem: "Line 1 is a signal dated after its window closed.",
+      })
+    }
+    const inTime = chainSignal(NO_SIGNALS, { ...late, ts: late.closeTs - 1 })
+    expect(checkSignals([inTime]).ok).toBe(true)
+  })
+})
+
+describe("the signal log in the store", () => {
+  it("is read back as it was written, across several files", async () => {
+    const entries = chain(2 * SEGMENT + 7)
+    await appendSignals(store, owner, entries.slice(0, 3))
+    await appendSignals(store, owner, entries.slice(3, SEGMENT + 2))
+    await appendSignals(store, owner, entries.slice(SEGMENT + 2))
+    expect(await readSignals(store, owner)).toEqual(entries)
+    const { documents } = await store.list("bot/owner/signals/")
+    expect(documents.map(({ name }) => name)).toEqual([
+      "bot/owner/signals/0000000001.jsonl",
+      `bot/owner/signals/${String(SEGMENT + 1).padStart(10, "0")}.jsonl`,
+      `bot/owner/signals/${String(2 * SEGMENT + 1).padStart(10, "0")}.jsonl`,
+    ])
+    expect(await checkSignalLog(store, owner, headOf(entries))).toMatchObject({
+      ok: true,
+      count: entries.length,
+    })
+    expect(await readSignals(store, owner, SEGMENT - 1, SEGMENT + 2)).toEqual(
+      entries.slice(SEGMENT - 2, SEGMENT + 2)
+    )
+  })
+
+  it("belongs to one person", async () => {
+    await appendSignals(store, owner, chain(3))
+    expect(await readSignals(store, other)).toEqual([])
+  })
+
+  it("takes the same lines twice and keeps them once", async () => {
+    const entries = chain(9)
+    await appendSignals(store, owner, entries.slice(0, 6))
+    // After a crash the bot hands in what it had not seen arrive.
+    await appendSignals(store, owner, entries.slice(4, 9))
+    await appendSignals(store, owner, entries)
+    await appendSignals(store, owner, [])
+    expect(await readSignals(store, owner)).toEqual(entries)
+  })
+
+  it("refuses another line under a number that is taken", async () => {
+    const entries = chain(5)
+    await appendSignals(store, owner, entries)
+    const rival = chainSignal(headOf(entries.slice(0, 4)), signal(77))
+    await expect(appendSignals(store, owner, [rival])).rejects.toThrow(
+      SignalConflict
+    )
+    expect(await readSignals(store, owner)).toEqual(entries)
+  })
+
+  it("refuses a line that does not follow the last one", async () => {
+    const entries = chain(8)
+    await appendSignals(store, owner, entries.slice(0, 3))
+    // Line 4 is left out.
+    await expect(
+      appendSignals(store, owner, entries.slice(4, 6))
+    ).rejects.toThrow(SignalConflict)
+    // The right number, but after another line 3.
+    const stray = chainSignal({ seq: 3, hash: "f".repeat(64) }, signal(4))
+    await expect(appendSignals(store, owner, [stray])).rejects.toThrow(
+      SignalConflict
+    )
+    expect(await readSignals(store, owner)).toEqual(entries.slice(0, 3))
+  })
+
+  it("adds nothing to a file that was tampered with", async () => {
+    const entries = chain(5)
+    await appendSignals(store, owner, entries.slice(0, 4))
+    const name = "bot/owner/signals/0000000001.jsonl"
+    const text = new TextDecoder().decode((await store.read(name))?.body)
+    await store.write(name, text.split("\n").slice(1).join("\n"))
+    await expect(appendSignals(store, owner, entries.slice(4))).rejects.toThrow(
+      SignalConflict
+    )
+  })
+
+  it("writes again when its first try met another writer, and keeps both", async () => {
+    const entries = chain(6)
+    await appendSignals(store, owner, entries.slice(0, 2))
+    const swap = store.compareAndSwap.bind(store)
+    let lost = 0
+    // The answer to the first write is lost: it arrived, and the store says "somebody else was first".
+    store.compareAndSwap = async (name, body, expected) => {
+      const etag = await swap(name, body, expected)
+      return lost++ === 0 ? null : etag
+    }
+    await appendSignals(store, owner, entries.slice(2))
+    expect(await readSignals(store, owner)).toEqual(entries)
+  })
+
+  it("shows a damaged file to the check as it is", async () => {
+    const entries = chain(5)
+    await appendSignals(store, owner, entries)
+    const name = "bot/owner/signals/0000000001.jsonl"
+    const lines = new TextDecoder()
+      .decode((await store.read(name))?.body)
+      .split("\n")
+    lines[2] = lines[2]?.slice(0, -3) ?? ""
+    await store.write(name, lines.join("\n"))
+    expect((await readSignalLines(store, owner))[2]).toBe(null)
+    expect(await checkSignalLog(store, owner, headOf(entries))).toMatchObject({
+      ok: false,
+      at: 3,
+    })
+    // Only sound lines are shown.
+    expect((await readSignals(store, owner)).map(({ seq }) => seq)).toEqual([
+      1, 2, 4, 5,
+    ])
+  })
+
+  it("finds a whole file that was taken away", async () => {
+    const entries = chain(2 * SEGMENT + 3)
+    await appendSignals(store, owner, entries)
+    await store.remove([
+      `bot/owner/signals/${String(SEGMENT + 1).padStart(10, "0")}.jsonl`,
+    ])
+    expect(await checkSignalLog(store, owner, headOf(entries))).toMatchObject({
+      ok: false,
+      at: SEGMENT + 1,
+    })
+    await store.remove([
+      `bot/owner/signals/${String(2 * SEGMENT + 1).padStart(10, "0")}.jsonl`,
+    ])
+    expect(await checkSignalLog(store, owner, headOf(entries))).toMatchObject({
+      ok: false,
+      at: null,
+    })
+  })
+})

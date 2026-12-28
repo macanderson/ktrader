@@ -1,0 +1,20 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# One place for the versions every workspace must agree on ("typescript": "catalog:").
+catalog:
+  typescript: 6.0.3
+  eslint: ^10.17.0
+  vitest: ^5.1.2
+  "@types/node": ^22.19.0
+  zod: ^4.6.7
+  ws: ^8.23.4
+  "@types/ws": ^8.18.2
+  https-proxy-agent: ^9.1.1
+
+allowBuilds:
+  esbuild: true
+  sharp: true
+  unrs-resolver: true
+  msw: false

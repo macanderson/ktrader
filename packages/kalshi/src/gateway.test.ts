@@ -1,0 +1,1548 @@
+import type { BookSide, Fill, Order, OrderRequest } from "@ktrader/core"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+import { KalshiGateway } from "./gateway"
+import type { GatewayOptions } from "./gateway"
+import { LIVE_HOSTS } from "./hosts"
+import { NOON, testClock, windowSpec } from "./testing/markets"
+import { MockExchange } from "./testing/mock-exchange"
+import type { MockOptions } from "./testing/mock-exchange"
+
+const market = (n: number) => windowSpec(NOON + n * 900_000)
+const A = market(0).ticker
+/** A second contract that trades at the same time. */
+const other = windowSpec(NOON, {
+  ticker: "KXBTCD-27JAN0513-T60000",
+  eventTicker: "KXBTCD-27JAN0513",
+  seriesTicker: "KXBTCD",
+  closeTs: NOON + 3_600_000,
+})
+const B = other.ticker
+
+/** Quick enough for tests. They move the clock ahead, which must not look like silence. */
+const TIMING = {
+  silenceMs: 1e9,
+  retryMs: 10,
+  longestRetryMs: 40,
+  spacingMs: 5,
+  tickMs: 5,
+  answerMs: 3_000,
+  graceMs: 150,
+  unclearMs: 20,
+  routineMs: 200,
+  stopMs: 2_000,
+}
+
+const CREATE = "POST /portfolio/events/orders"
+
+const running: { stop: () => unknown }[] = []
+afterEach(async () => {
+  vi.unstubAllGlobals()
+  for (const item of running.splice(0).reverse()) await item.stop()
+})
+
+const eventually = (check: () => void) =>
+  vi.waitFor(check, { interval: 5, timeout: 3_000 })
+const later = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function openExchange(options: MockOptions = {}) {
+  const clock = testClock(NOON + 60_000)
+  const exchange = await MockExchange.start({ now: clock.now, ...options })
+  running.push(exchange)
+  for (const spec of [market(0), other]) {
+    exchange.floor.addMarket(spec)
+    exchange.floor.setBook(spec.ticker, {
+      bid: [
+        [4_500, 1_000],
+        [4_400, 2_000],
+      ],
+      ask: [
+        [4_700, 500],
+        [4_800, 2_000],
+      ],
+    })
+  }
+  return { clock, exchange }
+}
+
+type Setting = Awaited<ReturnType<typeof openExchange>>
+
+/** A gateway and everything it reports. */
+function connect(
+  { clock, exchange }: Setting,
+  extra: Partial<GatewayOptions> = {}
+) {
+  const gateway = new KalshiGateway({
+    mode: "demo",
+    credentials: exchange.credentials,
+    hosts: exchange.hosts,
+    now: clock.now,
+    timing: TIMING,
+    ...extra,
+  })
+  running.push(gateway)
+  const fills: Fill[] = []
+  const orders: Order[] = []
+  const halts: string[] = []
+  gateway.onFill((fill) => fills.push(fill))
+  gateway.onOrder((order) => orders.push(order))
+  gateway.onHalt((why) => halts.push(why))
+  const latest = (clientId: string) =>
+    orders.findLast((order) => order.clientId === clientId)
+  return { gateway, fills, orders, halts, latest }
+}
+
+async function setUp(
+  options: MockOptions = {},
+  extra: Partial<GatewayOptions> = {}
+) {
+  const setting = await openExchange(options)
+  const { clock, exchange } = setting
+  const connected = connect(setting, extra)
+  await connected.gateway.start()
+  let made = 0
+  /** Waits at 45 cents for ten seconds, unless told otherwise. */
+  const request = (change: Partial<OrderRequest> = {}): OrderRequest => ({
+    clientId: `order-${++made}`,
+    ticker: A,
+    book: "bid",
+    price: 4_500,
+    qty: 500,
+    tif: "gtc",
+    postOnly: true,
+    reduceOnly: false,
+    expiresTs: inSeconds(clock.now(), 10),
+    reason: "test",
+    ...change,
+  })
+  /** Takes what is offered. */
+  const entry = (qty: number, change: Partial<OrderRequest> = {}) =>
+    request({ price: 4_800, postOnly: false, qty, ...change })
+  /** Closes what is held. */
+  const exit = (qty: number, change: Partial<OrderRequest> = {}) =>
+    request({
+      book: "ask",
+      price: 4_400,
+      qty,
+      tif: "ioc",
+      postOnly: false,
+      reduceOnly: true,
+      expiresTs: null,
+      ...change,
+    })
+  const created = () =>
+    exchange.requests.filter(({ call }) => call === CREATE).length
+  return { ...setting, ...connected, request, entry, exit, created }
+}
+
+/** Checks something again and again for as long as the clock is before `end`. */
+async function whileBefore(
+  end: number,
+  now: () => number,
+  check: () => void
+): Promise<void> {
+  while (now() < end) {
+    check()
+    await later(5)
+  }
+}
+
+/** Waits until the gateway has compared the fills of a market with the position twice more. */
+async function comparedAgain({ requests }: MockExchange): Promise<void> {
+  const from = requests.length
+  const positions = () =>
+    requests
+      .slice(from)
+      .filter(({ call }) => call === "GET /portfolio/positions")
+  await eventually(() => {
+    expect(positions().length).toBeGreaterThan(2)
+  })
+}
+
+const inSeconds = (now: number, seconds: number): number =>
+  Math.floor(now / 1_000 + seconds) * 1_000
+
+/** An order placed by hand, on Kalshi's own page. */
+const byHand = (
+  exchange: MockExchange,
+  change: { book?: BookSide; price?: number; qty?: number } = {}
+) =>
+  exchange.floor.place({
+    clientId: "",
+    ticker: A,
+    book: "bid",
+    price: 4_300,
+    qty: 100,
+    tif: "gtc",
+    postOnly: false,
+    reduceOnly: false,
+    expiresTs: null,
+    groupId: null,
+    ...change,
+  })
+
+describe("real money", () => {
+  const make = async (extra: Partial<GatewayOptions>) => {
+    const { exchange } = await openExchange()
+    const { credentials, hosts } = exchange
+    return new KalshiGateway({ mode: "demo", credentials, hosts, ...extra })
+  }
+
+  it("needs exactly allowLive: true", async () => {
+    await expect(make({ mode: "live" })).rejects.toThrow("not allowed")
+    await expect(make({ mode: "live", allowLive: false })).rejects.toThrow()
+    const truthy = "true" as unknown as boolean
+    await expect(make({ mode: "live", allowLive: truthy })).rejects.toThrow()
+    expect((await make({ mode: "live", allowLive: true })).mode).toBe("live")
+    expect((await make({ mode: "demo", allowLive: true })).mode).toBe("demo")
+  })
+
+  it("accepts no mode it does not know", async () => {
+    const mode = "paper" as "demo"
+    await expect(make({ mode })).rejects.toThrow('called "paper"')
+    await expect(make({ mode, hosts: undefined })).rejects.toThrow("paper")
+  })
+
+  it("sends orders to Kalshi or to this computer, nowhere else", async () => {
+    const { hosts } = (await openExchange()).exchange
+    for (const change of [
+      { read: "https://example.com/trade-api/v2" },
+      { write: "https://external-api.kalshi.com/trade-api/v2" },
+      { socket: "wss://127.0.0.1.example.com/trade-api/ws/v2" },
+    ])
+      await expect(make({ hosts: { ...hosts, ...change } })).rejects.toThrow(
+        "nowhere else"
+      )
+  })
+
+  it("keeps the practice exchange and the real one apart", async () => {
+    const asked: string[] = []
+    vi.stubGlobal("fetch", (url: URL) => {
+      asked.push(url.host)
+      return Promise.resolve(Response.json({ balance_dollars: "12.3400" }))
+    })
+    const demo = await make({ hosts: undefined })
+    const live = await make({ mode: "live", allowLive: true, hosts: undefined })
+    expect(await demo.balance()).toBe(12_340_000)
+    expect(await live.balance()).toBe(12_340_000)
+    expect(asked).toEqual([
+      "external-api-read.demo.kalshi.co",
+      "external-api-read.kalshi.com",
+    ])
+  })
+
+  it("stays locked when the addresses change after the check", async () => {
+    const fetch = vi.fn()
+    vi.stubGlobal("fetch", fetch)
+    const hosts = { ...(await openExchange()).exchange.hosts }
+    const gateway = await make({ hosts })
+    Object.assign(hosts, LIVE_HOSTS)
+    await expect(gateway.start()).rejects.toThrow("not allowed")
+    expect(fetch).not.toHaveBeenCalled()
+  })
+})
+
+describe("starting", () => {
+  it("cancels what the last run left waiting and nothing placed by hand", async () => {
+    const setting = await openExchange()
+    const { floor } = setting.exchange
+    const old = floor.createGroup(3_000)
+    const place = (groupId: string | null, clientId: string) =>
+      floor.place({
+        clientId,
+        ticker: A,
+        book: "bid",
+        price: 4_300,
+        qty: 100,
+        tif: "gtc",
+        postOnly: true,
+        reduceOnly: false,
+        expiresTs: null,
+        groupId,
+      })
+    const leftover = place(old.id, "last run")
+    const hand = byHand(setting.exchange)
+    const { gateway } = connect(setting, { groupLimit: 40 })
+    expect(gateway.halted).toBe("The gateway is not running.")
+    await gateway.start()
+
+    expect(gateway.halted).toBeNull()
+    expect(floor.resting().map(({ orderId }) => orderId)).toEqual([
+      hand.orderId,
+    ])
+    expect(leftover.status).toBe("canceled")
+    const groups = [...floor.groups.values()]
+    expect(groups.map(({ limit, tripped }) => [limit, tripped])).toEqual([
+      [4_000, false],
+    ])
+    expect(groups[0]?.id).not.toBe(old.id)
+  })
+
+  it("leaves the order groups of Kalshi's other exchanges alone", async () => {
+    const setting = await openExchange()
+    const { floor } = setting.exchange
+    const elsewhere = floor.createGroup(3_000, 0)
+    floor.trip(elsewhere.id)
+    const { gateway } = connect(setting)
+    await gateway.start()
+    expect(gateway.halted).toBeNull()
+    await gateway.halt()
+    await gateway.resume()
+    expect(floor.groups.has(elsewhere.id)).toBe(true)
+  })
+
+  it("names the exchange and the subaccount every time", async () => {
+    const { gateway, exchange, request } = await setUp()
+    const order = await gateway.place(request())
+    await gateway.renew(order, order.expiresTs ?? 0)
+    await gateway.cancel(order)
+    await gateway.positions()
+    await gateway.openOrders()
+    await gateway.balance()
+    await gateway.halt()
+    const own = exchange.requests.filter(({ call }) =>
+      call.includes("/portfolio/")
+    )
+    expect(own.length).toBeGreaterThan(8)
+    for (const { call, query, body } of own) {
+      const said = { ...query, ...body }
+      expect(String(said.subaccount), call).toBe("0")
+      // Order groups are listed for all exchanges at once.
+      if (call !== "GET /portfolio/order_groups")
+        expect(String(said.exchange_index), call).toBe("2")
+    }
+  })
+
+  it("fails at once when the key may not see our own orders", async () => {
+    const setting = await openExchange({ notAllowed: ["fill"] })
+    const { gateway } = connect(setting)
+    await expect(gateway.start()).rejects.toThrow("Error 9")
+    expect(gateway.halted).toBe("The gateway is not running.")
+    // It has let go of everything, so that it can be tried again.
+    await expect(gateway.start()).rejects.toThrow("Error 9")
+  })
+
+  it("fails at once when Kalshi refuses the key", async () => {
+    const setting = await openExchange()
+    const strange = (await openExchange()).exchange.credentials
+    const { gateway } = connect(setting, { credentials: strange })
+    await expect(gateway.start()).rejects.toThrow("401")
+
+    setting.exchange.refuse = 401
+    const second = connect(setting, { timing: { ...TIMING, refusedMs: 10 } })
+    await expect(second.gateway.start()).rejects.toThrow("refused the API key")
+  })
+
+  it("stays stopped after a stop until someone lifts it", async () => {
+    const setting = await openExchange()
+    const { floor } = setting.exchange
+    const stopped = floor.createGroup(3_000)
+    floor.trip(stopped.id)
+    const { gateway } = connect(setting)
+    await gateway.start()
+    expect(gateway.halted).toBe("Trading was stopped.")
+    // A crash now must not make it forget.
+    expect([...floor.groups.keys()]).toEqual([stopped.id])
+
+    await gateway.resume()
+    expect(gateway.halted).toBeNull()
+    expect(floor.groups.has(stopped.id)).toBe(false)
+    expect(floor.groups.size).toBe(1)
+  })
+
+  it("notices a stop that comes while it starts", async () => {
+    const setting = await openExchange()
+    const { gateway } = connect(setting)
+    const starting = gateway.start()
+    await gateway.halt()
+    await starting
+    expect(gateway.halted).toBe("Trading was stopped.")
+  })
+
+  it("notices a stop from another process that comes while it starts", async () => {
+    const setting = await openExchange()
+    const { exchange } = setting
+    exchange.floor.createGroup(3_000)
+    const create = "POST /portfolio/order_groups/create"
+    exchange.trouble(create, { kind: "request slow", ms: 200 })
+    const { gateway } = connect(setting)
+    const starting = gateway.start()
+    await later(50)
+    await connect(setting).gateway.halt()
+    await starting
+    await eventually(() => {
+      expect(gateway.halted).toContain("stopped")
+    })
+    // And it still knows after a crash.
+    const next = connect(setting).gateway
+    await next.start()
+    expect(next.halted).toBe("Trading was stopped.")
+  })
+
+  it("waits for newer lists when Kalshi does not say what time it is", async () => {
+    const setting = await openExchange()
+    setting.exchange.saysWhen = false
+    const { gateway } = connect(setting)
+    let isUp = false
+    const starting = gateway.start().then(() => {
+      isUp = true
+    })
+    await later(150)
+    // The clocks may differ by five seconds.
+    expect(isUp).toBe(false)
+    setting.clock.jump(5_000)
+    await starting
+  })
+
+  it("starts once at a time", async () => {
+    const setting = await openExchange()
+    const { gateway } = connect(setting)
+    const starting = gateway.start()
+    await expect(gateway.start()).rejects.toThrow("running already")
+    await starting
+    expect(setting.exchange.floor.groups.size).toBe(1)
+  })
+
+  it("leaves nothing running when it is broken off and tried again at once", async () => {
+    const setting = await openExchange()
+    const { gateway } = connect(setting)
+    const starting = gateway.start()
+    gateway.stop()
+    await Promise.all([starting, gateway.start()])
+    gateway.stop()
+    await later(50)
+    const { requests } = setting.exchange
+    const asked = requests.length
+    await later(TIMING.routineMs * 2)
+    expect(requests).toHaveLength(asked)
+  })
+})
+
+describe("placing", () => {
+  it("says exactly this for an order that waits", async () => {
+    const { gateway, exchange, request } = await setUp()
+    const asked = request({ clientId: "one", price: 4_510, qty: 250 })
+    const order = await gateway.place({ ...asked, price: 4_500 })
+    const [group] = exchange.floor.groups.keys()
+    const sent = exchange.requests.find(({ call }) => call === CREATE)
+    expect(sent?.body).toEqual({
+      ticker: A,
+      client_order_id: "one",
+      side: "bid",
+      count: "2.50",
+      price: "0.4500",
+      time_in_force: "good_till_canceled",
+      expiration_time: (asked.expiresTs ?? 0) / 1_000,
+      self_trade_prevention_type: "taker_at_cross",
+      post_only: true,
+      reduce_only: false,
+      cancel_order_on_pause: true,
+      order_group_id: group,
+      subaccount: 0,
+      exchange_index: 2,
+    })
+    const [there] = exchange.floor.resting()
+    expect(order).toMatchObject({
+      status: "resting",
+      orderId: there?.orderId,
+      filledQty: 0,
+      avgPrice: null,
+      error: null,
+    })
+  })
+
+  it("reports the fills before the order that contains them", async () => {
+    const { gateway, exchange, clock, entry, exit } = await setUp()
+    const news: string[] = []
+    gateway.onFill(({ qty, price, maker }) =>
+      news.push(`fill ${qty} at ${price}${maker ? " as maker" : ""}`)
+    )
+    gateway.onOrder(({ status, filledQty }) =>
+      news.push(`${status} ${filledQty}`)
+    )
+    const bought = await gateway.place(entry(800))
+    expect(bought).toMatchObject({ status: "filled", filledQty: 800 })
+    // 5 at 47 cents and 3 at 48.
+    expect(bought.avgPrice).toBe((500 * 4_700 + 300 * 4_800) / 800)
+    expect(news.filter((item) => item.startsWith("fill "))).toEqual([
+      "fill 500 at 4700",
+      "fill 300 at 4800",
+    ])
+    expect(news.at(-1)).toBe("filled 800")
+    // Until all of it is in, the order must not look finished.
+    expect(news.indexOf("filled 800")).toBe(news.length - 1)
+
+    const [held] = await gateway.positions()
+    expect(held).toMatchObject({ ticker: A, qty: 800, fees: bought.fees })
+    expect(held?.cost).toBe(500 * 4_700 + 300 * 4_800)
+    const spent = 1_000_000_000 - exchange.floor.cash
+    expect(bought.fees).toBeGreaterThan(0)
+    expect(spent).toBe((held?.cost ?? 0) + bought.fees)
+    // Kalshi shows money down to a hundredth of a cent.
+    const left = Math.floor((1_000_000_000 - spent) / 100) * 100
+    expect(await gateway.balance()).toBe(left)
+
+    clock.jump(1_000)
+    const sold = await gateway.place(exit(800))
+    expect(sold).toMatchObject({ status: "filled", filledQty: 800 })
+    expect(await gateway.positions()).toEqual([])
+  })
+
+  it("shows what is left of an order that closes more than is held", async () => {
+    const { gateway, entry, exit } = await setUp()
+    await gateway.place(entry(300))
+    const sold = await gateway.place(exit(1_000))
+    expect(sold).toMatchObject({ status: "canceled", filledQty: 300 })
+    expect(await gateway.positions()).toEqual([])
+  })
+
+  it("passes on Kalshi's reason and goes on", async () => {
+    const { gateway, request, halts } = await setUp()
+    const crossing = await gateway.place(request({ price: 4_800 }))
+    expect(crossing).toMatchObject({ status: "rejected", orderId: null })
+    expect(crossing.error).toContain("post only cross")
+    expect((await gateway.place(request())).status).toBe("resting")
+    expect(halts).toEqual([])
+  })
+
+  it("never sends what could outlive us or makes no sense", async () => {
+    const { gateway, clock, request, exit, created } = await setUp()
+    const now = clock.now()
+    const wrong: [Partial<OrderRequest>, string][] = [
+      [{ expiresTs: null }, "needs an expiry"],
+      [{ expiresTs: inSeconds(now, 10) + 1 }, "whole seconds"],
+      [{ expiresTs: inSeconds(now, 10) / 1_000 }, "whole seconds"],
+      [{ expiresTs: inSeconds(now, 0) }, "already expired"],
+      [{ expiresTs: inSeconds(now, 13) }, "may wait 10 seconds"],
+      [{ tif: "ioc", postOnly: false, expiresTs: null }, "needs an expiry"],
+      [{ reduceOnly: true }, "limited to closing"],
+      [{ clientId: "" }, "no usable id"],
+      [{ clientId: "with space" }, "no usable id"],
+      [{ qty: 0 }, "no valid size"],
+      [{ qty: 1.5 }, "no valid size"],
+      [{ qty: Number.NaN }, "no valid size"],
+      [{ price: 0 }, "no valid price"],
+      [{ price: 10_000 }, "no valid price"],
+      [{ price: 45.5 }, "no valid price"],
+    ]
+    for (const [change, reason] of wrong) {
+      const order = await gateway.place(request(change))
+      expect(order.status, reason).toBe("rejected")
+      expect(order.error).toContain(reason)
+    }
+    const waiting = await gateway.place(exit(100, { postOnly: true }))
+    expect(waiting.error).toContain("neither wait nor expire")
+    const late = await gateway.place(exit(100, { expiresTs: now }))
+    expect(late.error).toContain("neither wait nor expire")
+    expect(created()).toBe(0)
+  })
+
+  it("sends an id once, however often it is asked for", async () => {
+    const { gateway, exchange, request, created } = await setUp()
+    exchange.trouble(CREATE, { kind: "answer late", ms: 50 })
+    const asked = request()
+    const [first, second] = await Promise.all([
+      gateway.place(asked),
+      gateway.place({ ...asked }),
+    ])
+    expect(second).toBe(first)
+    expect((await gateway.place(asked)).orderId).toBe(first.orderId)
+    expect(created()).toBe(1)
+  })
+
+  it("forgets orders an hour after their end", async () => {
+    const { gateway, clock, request } = await setUp()
+    const order = await gateway.place(request())
+    await gateway.cancel(order)
+    clock.jump(59 * 60_000)
+    await later(30)
+    expect((await gateway.renew(order, 0)).status).toBe("canceled")
+    clock.jump(61_000)
+    await later(30)
+    await expect(gateway.renew(order, 0)).rejects.toThrow("no order")
+  })
+
+  it("lets one order at a time out to a market", async () => {
+    const timing = { ...TIMING, graceMs: 2_000 }
+    const { gateway, exchange, request, latest } = await setUp({}, { timing })
+    exchange.trouble(CREATE, { kind: "answer late", ms: 300 })
+    // Its news is slower still, so that only the answer frees the market.
+    exchange.muted.add("user_orders")
+    const statuses: (string | undefined)[] = []
+    const first = request()
+    const answered = gateway.place(first)
+    const second = gateway.place(request()).then((order) => {
+      statuses.push(latest(first.clientId)?.status)
+      return order
+    })
+    const elsewhere = await gateway.place(request({ ticker: B }))
+    expect(elsewhere.status).toBe("resting")
+    expect(latest(first.clientId)).toBeUndefined()
+    expect((await answered).status).toBe("resting")
+    expect((await second).status).toBe("resting")
+    expect(statuses).toEqual(["resting"])
+  })
+
+  it("does nothing before the start and after the end", async () => {
+    const setting = await openExchange()
+    const { gateway } = connect(setting)
+    const ask = (clientId: string): Promise<Order> =>
+      gateway.place({
+        clientId,
+        ticker: A,
+        book: "ask",
+        price: 4_400,
+        qty: 100,
+        tif: "ioc",
+        postOnly: false,
+        reduceOnly: true,
+        expiresTs: null,
+        reason: "test",
+      })
+    expect((await ask("early")).error).toBe("The gateway is not running.")
+    await gateway.start()
+    gateway.stop()
+    expect((await ask("late")).error).toBe("The gateway is not running.")
+    await expect(gateway.resume()).rejects.toThrow("not running")
+  })
+})
+
+describe("a lost answer", () => {
+  it("is made up for by the socket", async () => {
+    const { gateway, exchange, request, entry, created } = await setUp()
+    exchange.trouble(CREATE, { kind: "answer lost" }, 2)
+    const waiting = await gateway.place(request())
+    expect(waiting).toMatchObject({ status: "resting", error: null })
+    expect(waiting.orderId).not.toBeNull()
+    const bought = await gateway.place(entry(200, { ticker: B }))
+    expect(bought).toMatchObject({ status: "filled", filledQty: 200 })
+    expect(created()).toBe(2)
+  })
+
+  it("is made up for by the lists when the socket says nothing either", async () => {
+    const { gateway, exchange, entry, fills, latest } = await setUp()
+    exchange.muted.add("user_orders").add("fill")
+    exchange.trouble(CREATE, { kind: "answer lost" })
+    const order = await gateway.place(entry(800))
+    await eventually(() => {
+      expect(latest(order.clientId)).toMatchObject({
+        status: "filled",
+        filledQty: 800,
+      })
+    })
+    expect(fills.map(({ qty }) => qty).sort()).toEqual([300, 500])
+    expect(fills.every(({ clientId }) => clientId === order.clientId)).toBe(
+      true
+    )
+  })
+
+  it.each([408, 500, 502, 503, 504])(
+    "can also be a %i, although the order was accepted",
+    async (status) => {
+      const { gateway, exchange, request, created, latest } = await setUp()
+      exchange.trouble(CREATE, { kind: "answer wrong", status })
+      const order = await gateway.place(request())
+      await eventually(() => {
+        expect(latest(order.clientId)?.status).toBe("resting")
+      })
+      expect(created()).toBe(1)
+      expect(exchange.floor.resting()).toHaveLength(1)
+    }
+  )
+
+  it("holds up the market until the order's fate is certain", async () => {
+    const { gateway, exchange, clock, request, exit, entry, latest, halts } =
+      await setUp()
+    await gateway.place(entry(300))
+    exchange.trouble(CREATE, { kind: "request lost" })
+    const lost = await gateway.place(request())
+    expect(lost).toMatchObject({ status: "unknown", orderId: null })
+
+    const next = await gateway.place(request())
+    expect(next.status).toBe("rejected")
+    expect(next.error).toContain("not known yet what became")
+    const elsewhere = await gateway.place(request({ ticker: B }))
+    expect(elsewhere.status).toBe("resting")
+    // Getting out has to stay possible.
+    expect((await gateway.place(exit(300))).status).toBe("filled")
+
+    // Ten seconds after its last possible moment, and not before.
+    const end = (lost.expiresTs ?? 0) + 10_000
+    clock.jump(end - 150 - clock.now())
+    await whileBefore(end, clock.now, () => {
+      expect(latest(lost.clientId)?.status).toBe("unknown")
+    })
+    await eventually(() => {
+      expect(latest(lost.clientId)).toMatchObject({
+        status: "rejected",
+        filledQty: 0,
+        error: "Kalshi never answered, and the order never turned up.",
+      })
+    })
+    expect((await gateway.place(request())).status).toBe("resting")
+    expect(halts).toEqual([])
+  })
+
+  it("needs two lists of different ages, not the same one twice", async () => {
+    const { gateway, exchange, clock, request, latest } = await setUp()
+    exchange.trouble(CREATE, { kind: "request lost" })
+    const lost = await gateway.place(request())
+    const end = (lost.expiresTs ?? 0) + 10_000
+    clock.jump(end + 1 - clock.now())
+    // Kalshi's records stand still a moment after the wait is over.
+    Object.defineProperty(exchange, "lagMs", {
+      configurable: true,
+      get: () => clock.now() - (end + 1),
+    })
+    const before = exchange.requests.length
+    await later(200)
+    expect(exchange.requests.length - before).toBeGreaterThan(6)
+    expect(latest(lost.clientId)?.status).toBe("unknown")
+    Object.defineProperty(exchange, "lagMs", { value: 0 })
+    await eventually(() => {
+      expect(latest(lost.clientId)?.status).toBe("rejected")
+    })
+  })
+
+  it("takes longer to be certain when the socket was away", async () => {
+    const { gateway, exchange, clock, request, latest } = await setUp()
+    exchange.trouble(CREATE, { kind: "request lost" })
+    const lost = await gateway.place(request())
+    exchange.disconnect()
+    await eventually(() => {
+      expect(exchange.connections).toBe(2)
+    })
+    const end = (lost.expiresTs ?? 0) + 30_000
+    clock.jump(end - 200 - clock.now())
+    await whileBefore(end, clock.now, () => {
+      expect(latest(lost.clientId)?.status).toBe("unknown")
+    })
+    await eventually(() => {
+      expect(latest(lost.clientId)?.status).toBe("rejected")
+    })
+  })
+
+  it("does not lose an order that arrives late", async () => {
+    const { gateway, exchange, request, latest, fills } = await setUp()
+    exchange.trouble(CREATE, { kind: "request late", ms: 500 })
+    const order = await gateway.place(request())
+    expect(order.status).toBe("unknown")
+    await eventually(() => {
+      expect(latest(order.clientId)?.status).toBe("resting")
+    })
+    exchange.floor.trade(A, "no", 4_500, 1_200)
+    await eventually(() => {
+      expect(latest(order.clientId)?.filledQty).toBe(200)
+    })
+    expect(fills.map(({ qty, maker }) => [qty, maker])).toEqual([[200, true]])
+    expect((await gateway.place(request())).status).toBe("resting")
+  })
+
+  it("does not matter when the request arrives after the expiry", async () => {
+    const { gateway, exchange, clock, request, latest } = await setUp()
+    exchange.trouble(CREATE, { kind: "request late", ms: 250 })
+    const order = await gateway.place(request())
+    clock.jump((order.expiresTs ?? 0) - clock.now() + 1)
+    await later(150)
+    expect(exchange.floor.resting()).toEqual([])
+    clock.jump(10_000)
+    await eventually(() => {
+      expect(latest(order.clientId)?.status).toBe("rejected")
+    })
+  })
+
+  it("stops everything when an order turns up that was given up for lost", async () => {
+    const setting = await setUp()
+    const { gateway, exchange, clock, request, latest, halts } = setting
+    // The lists are a minute older than Kalshi admits, and the socket keeps quiet.
+    exchange.hiddenLagMs = 60_000
+    exchange.muted.add("user_orders").add("fill")
+    exchange.trouble(CREATE, { kind: "answer lost" })
+    const order = await gateway.place(request())
+    expect(order.status).toBe("unknown")
+    clock.jump((order.expiresTs ?? 0) - clock.now() + 10_001)
+    await eventually(() => {
+      expect(latest(order.clientId)?.status).toBe("rejected")
+    })
+    const waiting = await gateway.place(request({ ticker: B }))
+    expect(waiting.status).toBe("resting")
+    expect(halts).toEqual([])
+
+    exchange.hiddenLagMs = 0
+    await eventually(() => {
+      expect(halts).toEqual([
+        `An order on ${A} that was turned down or given up for lost exists after all.`,
+      ])
+    })
+    expect(latest(order.clientId)?.status).toBe("canceled")
+    expect(gateway.halted).toBe(halts[0])
+    await eventually(() => {
+      expect(exchange.floor.resting()).toEqual([])
+    })
+  })
+
+  it("keeps an order in doubt while the position does not add up, and calls the owner in the end", async () => {
+    const { gateway, exchange, clock, request, latest, halts } = await setUp()
+    // Bought by hand, but the list of fills does not show it.
+    byHand(exchange, { price: 4_700, qty: 200 })
+    const account = exchange.floor.account.bind(exchange.floor)
+    const reads = vi
+      .spyOn(exchange.floor, "account")
+      .mockImplementation((lagMs) => ({ ...account(lagMs), fills: [] }))
+    exchange.trouble(CREATE, { kind: "request lost" })
+    const lost = await gateway.place(request())
+    const end = lost.expiresTs ?? 0
+    clock.jump(end + 60_000 - clock.now())
+    await comparedAgain(exchange)
+    expect(latest(lost.clientId)?.status).toBe("unknown")
+    expect(halts).toEqual([])
+
+    clock.jump(end + 90_000 - clock.now())
+    await eventually(() => {
+      expect(halts).toEqual([
+        `It cannot be found out what became of an order on ${A}.`,
+      ])
+    })
+    expect(gateway.halted).toBe(halts[0])
+    // The owner has looked and wants to go on. The market itself stays closed.
+    await gateway.resume()
+    await comparedAgain(exchange)
+    expect(gateway.halted).toBeNull()
+    expect((await gateway.place(request())).status).toBe("rejected")
+    const elsewhere = await gateway.place(request({ ticker: B }))
+    expect(elsewhere.status).toBe("resting")
+    // Once the lists are whole again the doubt is over.
+    reads.mockRestore()
+    await eventually(() => {
+      expect(latest(lost.clientId)?.status).toBe("rejected")
+    })
+    expect(halts).toHaveLength(1)
+  })
+
+  it("is made up for by a fill when the lists of orders lack it", async () => {
+    const { gateway, exchange, clock, entry, latest, fills, halts } =
+      await setUp()
+    const account = exchange.floor.account.bind(exchange.floor)
+    vi.spyOn(exchange.floor, "account").mockImplementation((lagMs) => {
+      const isList = exchange.requests.at(-1)?.call === "GET /portfolio/orders"
+      return { ...account(lagMs), ...(isList && { orders: [] }) }
+    })
+    exchange.muted.add("user_orders").add("fill")
+    exchange.trouble(CREATE, { kind: "answer lost" })
+    const order = await gateway.place(entry(300))
+    expect(order.status).toBe("unknown")
+    clock.jump((order.expiresTs ?? 0) + 10_001 - clock.now())
+    await eventually(() => {
+      expect(latest(order.clientId)).toMatchObject({
+        status: "filled",
+        filledQty: 300,
+      })
+    })
+    expect(fills.map(({ qty }) => qty)).toEqual([300])
+    expect(halts).toEqual([])
+  })
+
+  it("is certain after the result, although the position is gone then", async () => {
+    const { gateway, exchange, clock, request, latest, halts } = await setUp()
+    const { closeTs } = market(0)
+    byHand(exchange, { price: 4_700, qty: 200 })
+    clock.jump(closeTs - 30_000 - clock.now())
+    exchange.trouble(CREATE, { kind: "request lost" })
+    const lost = await gateway.place(request())
+    exchange.floor.settle(A, "yes")
+    clock.jump(closeTs - 5_000 - clock.now())
+    await comparedAgain(exchange)
+    // The fills still say two contracts, and before the close a missing position explains nothing.
+    expect(latest(lost.clientId)?.status).toBe("unknown")
+    clock.jump(closeTs + 1 - clock.now())
+    await eventually(() => {
+      expect(latest(lost.clientId)?.status).toBe("rejected")
+    })
+    expect(halts).toEqual([])
+  })
+
+  it("waits for the signature to run out when an order cannot expire", async () => {
+    const { gateway, exchange, clock, entry, exit, latest } = await setUp()
+    await gateway.place(entry(300))
+    exchange.trouble(CREATE, { kind: "request lost" })
+    const sentTs = clock.now()
+    const lost = await gateway.place(exit(300))
+    expect(lost.status).toBe("unknown")
+    // A second one cannot sell more than is there.
+    expect((await gateway.place(exit(300))).status).toBe("filled")
+    clock.jump(sentTs + 39_800 - clock.now())
+    await whileBefore(sentTs + 40_000, clock.now, () => {
+      expect(latest(lost.clientId)?.status).toBe("unknown")
+    })
+    await eventually(() => {
+      expect(latest(lost.clientId)?.status).toBe("rejected")
+    })
+  })
+})
+
+describe("stopping", () => {
+  it("cancels everything, refuses new orders and still lets positions be closed", async () => {
+    const { gateway, exchange, request, entry, exit, latest, halts } =
+      await setUp()
+    const { floor } = exchange
+    await gateway.place(entry(300))
+    const first = await gateway.place(request())
+    const second = await gateway.place(request({ ticker: B }))
+    const hand = byHand(exchange)
+    await gateway.halt()
+
+    expect(floor.resting().map(({ orderId }) => orderId)).toEqual([
+      hand.orderId,
+    ])
+    expect([...floor.groups.values()].every(({ tripped }) => tripped)).toBe(
+      true
+    )
+    await eventually(() => {
+      expect(latest(first.clientId)?.status).toBe("canceled")
+      expect(latest(second.clientId)?.status).toBe("canceled")
+    })
+    const refused = await gateway.place(request())
+    expect(refused).toMatchObject({
+      status: "rejected",
+      error: "Trading was stopped.",
+    })
+    const closed = await gateway.place(exit(300))
+    expect(closed).toMatchObject({ status: "filled", filledQty: 300 })
+    expect(exchange.requests.at(-1)?.body).not.toHaveProperty("order_group_id")
+    // Whoever calls it knows about it.
+    expect(halts).toEqual([])
+    await gateway.halt()
+  })
+
+  it("works from another process, which the running one notices", async () => {
+    const { gateway, exchange, clock, request, latest, halts } = await setUp()
+    const order = await gateway.place(request())
+    const button = connect({ clock, exchange })
+    await button.gateway.halt()
+    expect(exchange.floor.resting()).toEqual([])
+    await eventually(() => {
+      expect(halts).toHaveLength(1)
+      expect(latest(order.clientId)?.status).toBe("canceled")
+    })
+    expect(halts[0]).toContain("Kalshi stopped the order group")
+    expect((await gateway.place(request())).error).toBe(halts[0])
+  })
+
+  it("notices a stop although the socket lost the message", async () => {
+    const { gateway, exchange, clock, halts } = await setUp()
+    exchange.muted.add("order_group_updates")
+    await connect({ clock, exchange }).gateway.halt()
+    await eventually(() => {
+      expect(halts).toHaveLength(1)
+    })
+    expect(gateway.halted).toContain("Kalshi stopped the order group")
+  })
+
+  it("gets through when answers and requests get lost", async () => {
+    const { gateway, exchange, request } = await setUp()
+    await gateway.place(request())
+    exchange.trouble("PUT", { kind: "request lost" }, 2)
+    exchange.trouble("PUT", { kind: "answer lost" })
+    exchange.trouble("GET /portfolio/order_groups", { kind: "answer lost" })
+    exchange.trouble("GET /portfolio/orders", {
+      kind: "refused",
+      status: 503,
+      code: "service_unavailable",
+    })
+    await gateway.halt()
+    expect(exchange.floor.resting()).toEqual([])
+  })
+
+  it("trips its own group at once, even when nothing can be read", async () => {
+    const timing = { ...TIMING, stopMs: 100 }
+    const { gateway, exchange, request } = await setUp({}, { timing })
+    await gateway.place(request())
+    const unavailable = {
+      kind: "refused",
+      status: 503,
+      code: "service_unavailable",
+    } as const
+    exchange.trouble("GET", unavailable, 1_000)
+    await expect(gateway.halt()).rejects.toThrow("not confirmed the stop")
+    expect(exchange.floor.resting()).toEqual([])
+    expect((await gateway.place(request())).status).toBe("rejected")
+  })
+
+  it("says so when Kalshi does not confirm it, and sends nothing more", async () => {
+    const timing = { ...TIMING, stopMs: 100 }
+    const { gateway, exchange, request, created } = await setUp({}, { timing })
+    await gateway.place(request())
+    const unavailable = {
+      kind: "refused",
+      status: 503,
+      code: "service_unavailable",
+    } as const
+    exchange.trouble("PUT", unavailable, 1_000)
+    await expect(gateway.halt()).rejects.toThrow("not confirmed the stop")
+    expect((await gateway.place(request())).status).toBe("rejected")
+    expect(created()).toBe(1)
+    expect(exchange.floor.resting()).toEqual([])
+  })
+
+  it("happens by itself when too much fills at once", async () => {
+    const { gateway, exchange, entry, request, halts, latest } = await setUp({
+      groupWindowMs: 15_000,
+    })
+    const waiting = await gateway.place(request({ ticker: B }))
+    exchange.floor.setBook(A, { ask: [[4_700, 10_000]] })
+    // The limit is 30 contracts.
+    expect((await gateway.place(entry(3_000))).status).toBe("filled")
+    expect(halts).toEqual([])
+    await gateway.place(entry(1))
+    await eventually(() => {
+      expect(halts).toHaveLength(1)
+      expect(latest(waiting.clientId)?.status).toBe("canceled")
+    })
+    expect((await gateway.place(request())).status).toBe("rejected")
+  })
+
+  it("turns away an order that was still on its way", async () => {
+    const { gateway, exchange, request, latest, clock } = await setUp()
+    exchange.trouble(CREATE, { kind: "request late", ms: 250 })
+    const asked = request()
+    const placing = gateway.place(asked)
+    await later(20)
+    await gateway.halt()
+    expect((await placing).status).toBe("unknown")
+    await later(150)
+    expect(exchange.floor.resting()).toEqual([])
+    clock.jump(21_000)
+    await eventually(() => {
+      expect(latest(asked.clientId)?.status).toBe("rejected")
+    })
+  })
+
+  it("is no news after the end", async () => {
+    const { gateway, exchange, halts } = await setUp()
+    const list = "GET /portfolio/order_groups"
+    const asked = () =>
+      exchange.requests.filter(({ call }) => call === list).length
+    exchange.muted.add("order_group_updates")
+    const [group = ""] = exchange.floor.groups.keys()
+    exchange.floor.trip(group)
+    exchange.trouble(list, { kind: "answer late", ms: 80 })
+    const before = asked()
+    await eventually(() => {
+      expect(asked()).toBe(before + 1)
+    })
+    gateway.stop()
+    await later(150)
+    expect(halts).toEqual([])
+    expect(gateway.halted).toBe("The gateway is not running.")
+  })
+
+  it("is learned from a refused order when nothing else has told", async () => {
+    const { gateway, exchange, request, halts } = await setUp()
+    exchange.muted.add("order_group_updates")
+    const [group = ""] = exchange.floor.groups.keys()
+    exchange.floor.deleteGroup(group)
+    const order = await gateway.place(request())
+    expect(order.error).toContain("order group not found")
+    expect(halts).toHaveLength(1)
+  })
+})
+
+describe("going on after a stop", () => {
+  it("takes a new group, so that old orders are still turned away", async () => {
+    const { gateway, exchange, request } = await setUp()
+    const { floor } = exchange
+    const [before] = floor.groups.keys()
+    exchange.trouble(CREATE, { kind: "request late", ms: 120 })
+    const placing = gateway.place(request())
+    await later(20)
+    await gateway.halt()
+    await gateway.resume()
+    expect(gateway.halted).toBeNull()
+    expect(floor.groups.size).toBe(1)
+    expect([...floor.groups.keys()]).not.toEqual([before])
+    await placing
+    await later(100)
+    expect(floor.resting()).toEqual([])
+    const order = await gateway.place(request({ ticker: B }))
+    expect(order.status).toBe("resting")
+  })
+
+  it("is not stopped again by an order for the old group", async () => {
+    const { gateway, exchange, request, halts } = await setUp()
+    exchange.trouble(CREATE, { kind: "request slow", ms: 600 })
+    const placing = gateway.place(request())
+    await later(20)
+    await gateway.halt()
+    await gateway.resume()
+    expect((await placing).error).toContain("order group not found")
+    expect(gateway.halted).toBeNull()
+    expect(halts).toEqual([])
+  })
+
+  it("does nothing when trading was not stopped", async () => {
+    const { gateway, exchange } = await setUp()
+    const before = [...exchange.floor.groups.keys()]
+    await gateway.resume()
+    expect([...exchange.floor.groups.keys()]).toEqual(before)
+  })
+
+  it("loses against a stop at the same time", async () => {
+    const { gateway, exchange } = await setUp()
+    await gateway.halt()
+    exchange.trouble("POST /portfolio/order_groups/create", {
+      kind: "answer late",
+      ms: 60,
+    })
+    const resuming = gateway.resume()
+    const stopping = later(30).then(() => gateway.halt())
+    await expect(resuming).rejects.toThrow("stopped again")
+    await stopping
+    expect(gateway.halted).toBe("Trading was stopped.")
+    const groups = [...exchange.floor.groups.values()]
+    expect(groups.every(({ tripped }) => tripped)).toBe(true)
+
+    await gateway.resume()
+    expect(gateway.halted).toBeNull()
+  })
+
+  it("loses against a stop from another process that finds no new group yet", async () => {
+    const setting = await setUp()
+    const { gateway, exchange } = setting
+    await gateway.halt()
+    exchange.trouble("POST /portfolio/order_groups/create", {
+      kind: "request slow",
+      ms: 80,
+    })
+    const resuming = gateway.resume()
+    await connect(setting).gateway.halt()
+    await resuming
+    await eventually(() => {
+      expect(gateway.halted).toContain("Kalshi stopped the order group")
+    })
+    const groups = [...exchange.floor.groups.values()]
+    expect(groups.every(({ tripped }) => tripped)).toBe(true)
+  })
+
+  it("happens once when it is asked for twice", async () => {
+    const { gateway, exchange, request } = await setUp()
+    await gateway.halt()
+    const removal = "DELETE /portfolio/order_groups"
+    exchange.trouble(removal, { kind: "answer late", ms: 60 })
+    const resuming = gateway.resume()
+    await eventually(() => {
+      expect(exchange.requests.at(-1)?.call).toContain(removal)
+    })
+    exchange.trouble("GET /portfolio/order_groups", {
+      kind: "answer late",
+      ms: 150,
+    })
+    const again = gateway.resume()
+    await resuming
+    const order = await gateway.place(request())
+    expect(order.status).toBe("resting")
+    const sent = exchange.requests.find(({ call }) => call === CREATE)
+    expect(sent?.body).toHaveProperty("order_group_id")
+    await again
+    await gateway.halt()
+    expect(exchange.floor.resting()).toEqual([])
+  })
+
+  it("does not outlast the end of the gateway", async () => {
+    const { gateway } = await setUp()
+    await gateway.halt()
+    const resuming = gateway.resume()
+    gateway.stop()
+    await expect(resuming).rejects.toThrow("stopped again")
+    expect(gateway.halted).toBe("The gateway is not running.")
+    await gateway.start()
+    expect(gateway.halted).toBe("Trading was stopped.")
+  })
+
+  it("does not mind that an old group is gone already", async () => {
+    const { gateway, exchange } = await setUp()
+    await gateway.halt()
+    const removal = "DELETE /portfolio/order_groups"
+    exchange.trouble(removal, { kind: "answer lost" })
+    await gateway.resume()
+    const removed = exchange.requests.filter(({ call }) =>
+      call.startsWith(removal)
+    )
+    expect(removed).toHaveLength(2)
+    expect(gateway.halted).toBeNull()
+    expect(exchange.floor.groups.size).toBe(1)
+  })
+
+  it("stays stopped when Kalshi does not play along", async () => {
+    const { gateway, exchange, request } = await setUp()
+    await gateway.halt()
+    exchange.trouble("POST /portfolio/order_groups/create", {
+      kind: "refused",
+      status: 400,
+      code: "invalid_parameters",
+    })
+    await expect(gateway.resume()).rejects.toThrow("invalid parameters")
+    expect((await gateway.place(request())).error).toBe("Trading was stopped.")
+    await gateway.resume()
+    expect((await gateway.place(request())).status).toBe("resting")
+  })
+})
+
+describe("canceling", () => {
+  it("is over when the end of the order is known, with every fill", async () => {
+    const { gateway, exchange, request, latest, fills } = await setUp()
+    const order = await gateway.place(request())
+    exchange.muted.add("fill").add("user_orders")
+    exchange.floor.trade(A, "no", 4_500, 1_200)
+    await gateway.cancel(order)
+    expect(latest(order.clientId)).toMatchObject({
+      status: "canceled",
+      filledQty: 200,
+    })
+    expect(fills.map(({ qty }) => qty)).toEqual([200])
+    // Once more does no harm.
+    await gateway.cancel(order)
+  })
+
+  it("finds out how an order ended that is gone already", async () => {
+    const { gateway, exchange, request, latest } = await setUp()
+    const order = await gateway.place(request())
+    exchange.muted.add("fill").add("user_orders")
+    exchange.floor.trade(A, "no", 4_500, 2_000)
+    await gateway.cancel(order)
+    expect(latest(order.clientId)).toMatchObject({
+      status: "filled",
+      filledQty: 500,
+    })
+  })
+
+  it("waits for the answer to an order that is on its way", async () => {
+    const { gateway, exchange, request } = await setUp()
+    exchange.trouble(CREATE, { kind: "answer late", ms: 80 })
+    exchange.muted.add("user_orders")
+    const asked = request()
+    const placing = gateway.place(asked)
+    await gateway.cancel({ ...asked, orderId: null })
+    expect(exchange.floor.resting()).toEqual([])
+    expect((await placing).orderId).not.toBeNull()
+  })
+
+  it("is repeated when an answer gets lost", async () => {
+    const { gateway, exchange, request, latest } = await setUp()
+    const order = await gateway.place(request())
+    exchange.trouble("DELETE", { kind: "request lost" })
+    exchange.trouble("DELETE", { kind: "answer lost" })
+    await gateway.cancel(order)
+    expect(latest(order.clientId)?.status).toBe("canceled")
+  })
+
+  it("throws when it cannot be done", async () => {
+    const { gateway, exchange, request } = await setUp()
+    const order = await gateway.place(request())
+    exchange.floor.paused = "exchange"
+    await expect(gateway.cancel(order)).rejects.toThrow("exchange is paused")
+    exchange.floor.paused = null
+
+    exchange.trouble(CREATE, { kind: "request lost" })
+    const lost = await gateway.place(request({ ticker: B }))
+    await expect(gateway.cancel(lost)).rejects.toThrow("not known yet")
+  })
+
+  it("does not believe that an order is gone while Kalshi still shows it", async () => {
+    const { gateway, exchange, request, latest } = await setUp()
+    const order = await gateway.place(request())
+    const { orderId, ticker } = byHand(exchange)
+    const notFound = {
+      kind: "refused",
+      status: 404,
+      code: "not_found",
+    } as const
+    exchange.trouble("DELETE", notFound, 2)
+    await expect(gateway.cancel(order)).rejects.toThrow("not found")
+    expect(latest(order.clientId)?.status).toBe("resting")
+    const byNumber = { clientId: "", orderId, ticker }
+    await expect(gateway.cancel(byNumber)).rejects.toThrow("not found")
+
+    await gateway.cancel(order)
+    await gateway.cancel(byNumber)
+    expect(exchange.floor.resting()).toEqual([])
+    // Now both really are gone.
+    await gateway.cancel(byNumber)
+  })
+
+  it("ignores an answer that is about another order", async () => {
+    const { gateway, exchange, request, latest } = await setUp()
+    const order = await gateway.place(request())
+    exchange.muted.add("user_orders")
+    exchange.trouble("DELETE", {
+      kind: "answer wrong",
+      status: 200,
+      body: { order_id: "another", reduced_by: "1.00", ts_ms: 1 },
+    })
+    await gateway.cancel(order)
+    expect(latest(order.clientId)).toMatchObject({
+      status: "canceled",
+      filledQty: 0,
+    })
+    expect((await gateway.place(request())).status).toBe("resting")
+  })
+
+  it("takes an order of an earlier run by its number", async () => {
+    const { gateway, exchange } = await setUp()
+    const { orderId, ticker } = byHand(exchange)
+    await gateway.cancel({ clientId: "earlier", orderId, ticker })
+    expect(exchange.floor.resting()).toEqual([])
+  })
+})
+
+describe("fills", () => {
+  it("come once each, also those from while the socket was away", async () => {
+    const { gateway, exchange, request, fills, latest } = await setUp()
+    const order = await gateway.place(request())
+    const { floor } = exchange
+    floor.trade(A, "no", 4_500, 1_100)
+    await eventually(() => {
+      expect(fills).toHaveLength(1)
+    })
+    exchange.refuse = 503
+    exchange.disconnect()
+    floor.trade(A, "no", 4_500, 100)
+    await later(30)
+    exchange.refuse = null
+    await eventually(() => {
+      expect(latest(order.clientId)?.filledQty).toBe(200)
+    })
+    floor.trade(A, "no", 4_500, 300)
+    await eventually(() => {
+      expect(latest(order.clientId)?.status).toBe("filled")
+    })
+    await later(250)
+    expect(fills.map(({ qty }) => qty)).toEqual([100, 100, 300])
+    expect(new Set(fills.map(({ id }) => id)).size).toBe(3)
+    expect(fills.map(({ fee }) => fee)).toEqual(
+      floor.account(0).fills.map(({ fee }) => fee)
+    )
+  })
+
+  it("are found when the socket loses one without a trace", async () => {
+    const { gateway, exchange, request, fills, latest } = await setUp()
+    const order = await gateway.place(request())
+    exchange.skip("fill")
+    exchange.floor.trade(A, "no", 4_500, 1_500)
+    // The order's own news says that it filled. Without the fill it does not count as over.
+    await later(5)
+    await eventually(() => {
+      expect(latest(order.clientId)?.status).toBe("filled")
+    })
+    expect(fills.map(({ qty }) => qty)).toEqual([500])
+  })
+
+  it("of orders placed by hand are not ours", async () => {
+    const { exchange, fills, orders } = await setUp()
+    byHand(exchange, { price: 4_700, qty: 200 })
+    await later(250)
+    expect(fills).toEqual([])
+    expect(orders).toEqual([])
+  })
+
+  it("stop coming after unsubscribing", async () => {
+    const { gateway, entry, fills } = await setUp()
+    const more: Fill[] = []
+    const stop = gateway.onFill((fill) => more.push(fill))
+    await gateway.place(entry(100))
+    stop()
+    await gateway.place(entry(100))
+    expect([more.length, fills.length]).toEqual([1, 2])
+  })
+})
+
+describe("renewing", () => {
+  it("keeps an order past its first expiry, and only then", async () => {
+    const { gateway, exchange, clock, request, latest } = await setUp()
+    const kept = await gateway.place(request())
+    const left = await gateway.place(request({ ticker: B }))
+    clock.jump(5_000)
+    const until = inSeconds(clock.now(), 10)
+    expect((await gateway.renew(kept, until)).expiresTs).toBe(until)
+    // Asking again for the same changes nothing.
+    expect((await gateway.renew(kept, until)).expiresTs).toBe(until)
+    clock.jump((left.expiresTs ?? 0) - clock.now())
+    await eventually(() => {
+      expect(latest(left.clientId)?.status).toBe("canceled")
+    })
+    expect(exchange.floor.resting().map(({ orderId }) => orderId)).toEqual([
+      kept.orderId,
+    ])
+    expect(latest(kept.clientId)?.status).toBe("resting")
+  })
+
+  it("reckons with the later expiry when the answer gets lost", async () => {
+    const { gateway, exchange, clock, request } = await setUp()
+    const order = await gateway.place(request())
+    clock.jump(3_000)
+    const until = inSeconds(clock.now(), 10)
+    exchange.trouble(CREATE, { kind: "request lost" })
+    expect((await gateway.renew(order, until)).expiresTs).toBe(until)
+  })
+
+  it("lets an order run out when something is wrong", async () => {
+    const { gateway, exchange, clock, request } = await setUp()
+    const order = await gateway.place(request())
+    const { expiresTs } = order
+    clock.jump(3_000)
+    const until = inSeconds(clock.now(), 10)
+    const renewed = async (ts = until) =>
+      (await gateway.renew(order, ts)).expiresTs
+    expect(await renewed(inSeconds(clock.now(), 60))).toBe(expiresTs)
+    expect(await renewed(until + 1)).toBe(expiresTs)
+
+    exchange.floor.paused = "trading"
+    expect(await renewed()).toBe(expiresTs)
+    exchange.floor.paused = null
+
+    exchange.trouble(CREATE, { kind: "request lost" })
+    await gateway.place(request())
+    expect(await renewed()).toBe(expiresTs)
+
+    const elsewhere = await gateway.place(request({ ticker: B }))
+    exchange.refuse = 503
+    exchange.disconnect()
+    await eventually(() => {
+      expect(gateway.problem).not.toBeNull()
+    })
+    expect((await gateway.renew(elsewhere, until + 1_000)).expiresTs).toBe(
+      elsewhere.expiresTs
+    )
+    await expect(gateway.renew({ clientId: "?" }, until)).rejects.toThrow(
+      "no order"
+    )
+  })
+})
+
+describe("without news from Kalshi", () => {
+  it("nothing opens a position, but one can be closed", async () => {
+    const { gateway, exchange, request, entry, exit, fills } = await setUp()
+    await gateway.place(entry(300))
+    exchange.refuse = 503
+    exchange.disconnect()
+    await eventually(() => {
+      expect(gateway.problem).toContain("no news about our own orders")
+    })
+    const refused = await gateway.place(request())
+    expect(refused).toMatchObject({ status: "rejected", orderId: null })
+    expect(refused.error).toContain("no news about our own orders")
+    const sold = await gateway.place(exit(300))
+    expect(sold).toMatchObject({ status: "filled", filledQty: 300 })
+    expect(fills.map(({ qty }) => qty)).toEqual([300, 300])
+
+    exchange.refuse = null
+    await eventually(() => {
+      expect(gateway.problem).toBeNull()
+    })
+    expect(await gateway.place(request())).toMatchObject({ error: null })
+  })
+
+  it("lists that are far behind count as no news", async () => {
+    const { gateway, exchange, request } = await setUp()
+    exchange.lagMs = 6_000
+    await eventually(() => {
+      expect(gateway.problem).toContain("6 seconds behind")
+    })
+    const refused = await gateway.place(request())
+    expect(refused.error).toContain("6 seconds behind")
+    exchange.lagMs = 100
+    await eventually(() => {
+      expect(gateway.problem).toBeNull()
+    })
+    expect(await gateway.place(request())).toMatchObject({ error: null })
+  })
+})
+
+describe("Kalshi's own view", () => {
+  it("shows waiting orders, those placed by hand included", async () => {
+    const { gateway, exchange, request, latest } = await setUp()
+    const order = await gateway.place(request())
+    const hand = byHand(exchange)
+    exchange.floor.trade(A, "no", 4_500, 1_100)
+    await eventually(() => {
+      expect(latest(order.clientId)?.filledQty).toBe(100)
+    })
+    const [other, ours] = await gateway.openOrders()
+    expect(ours).toEqual({
+      ...order,
+      filledQty: 100,
+      avgPrice: 4_500,
+      fees: exchange.floor.account(0).fills[0]?.fee,
+      createdTs: ours?.createdTs,
+      updatedTs: ours?.updatedTs,
+    })
+    expect(other).toMatchObject({
+      clientId: "",
+      orderId: hand.orderId,
+      reason: "Not placed by this run.",
+    })
+  })
+})
+
+describe("after a crash", () => {
+  it("finds out what became of the orders of the last run", async () => {
+    const setting = await setUp()
+    const { gateway, exchange, clock, request, entry } = setting
+    const waiting = await gateway.place(request())
+    gateway.stop()
+    // All this happens while nobody looks.
+    exchange.floor.trade(A, "no", 4_500, 1_200)
+    const asked = entry(300, { ticker: B })
+    clock.jump(60_000)
+
+    const pending: Order = {
+      ...asked,
+      orderId: null,
+      status: "unknown",
+      filledQty: 0,
+      avgPrice: null,
+      fees: 0,
+      createdTs: clock.now() - 60_000,
+      updatedTs: clock.now() - 60_000,
+      error: null,
+    }
+    const second = connect(setting)
+    const settled = await second.gateway.start([waiting, pending])
+    expect(
+      settled.map(({ clientId, status, filledQty }) => [
+        clientId,
+        status,
+        filledQty,
+      ])
+    ).toEqual([
+      [waiting.clientId, "canceled", 200],
+      [asked.clientId, "rejected", 0],
+    ])
+    expect(settled[0]?.avgPrice).toBe(4_500)
+    // The position contains them, so they are not reported a second time.
+    expect(second.fills).toEqual([])
+    expect(await second.gateway.positions()).toMatchObject([{ qty: 200 }])
+    expect(second.gateway.halted).toBeNull()
+    expect((await second.gateway.place(request())).status).toBe("resting")
+  })
+
+  it("does not start while the end of an order that existed is unknown", async () => {
+    const setting = await setUp()
+    const { gateway, exchange, clock, request } = setting
+    const order = await gateway.place(request())
+    gateway.stop()
+    clock.jump(60_000)
+    const account = exchange.floor.account.bind(exchange.floor)
+    const reads = vi
+      .spyOn(exchange.floor, "account")
+      .mockImplementation((lagMs) => ({ ...account(lagMs), orders: [] }))
+    const timing = { ...TIMING, hopelessMs: 400 }
+    const second = connect(setting, { timing })
+    await expect(second.gateway.start([order])).rejects.toThrow(
+      "could not be found out what became of an earlier order"
+    )
+    expect(second.latest(order.clientId)?.status).not.toBe("rejected")
+    reads.mockRestore()
+    const [settled] = await connect(setting).gateway.start([order])
+    expect(settled?.status).toBe("canceled")
+  })
+})

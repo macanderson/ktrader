@@ -1,0 +1,1134 @@
+/**
+ * A stand-in for Kalshi on this machine, for tests: the same REST paths and the
+ * same socket protocol, with faults on demand. It is built from Kalshi's
+ * documentation, so it shows that our code keeps to the documentation, not that
+ * Kalshi does. Where the documentation is silent it takes the harder case.
+ * Server only.
+ */
+import {
+  constants,
+  createPublicKey,
+  generateKeyPairSync,
+  verify,
+} from "node:crypto"
+import type { KeyObject } from "node:crypto"
+import { createServer } from "node:http"
+import type { IncomingMessage, ServerResponse } from "node:http"
+import type { AddressInfo } from "node:net"
+import type { Duplex } from "node:stream"
+
+import { formatPriceWire, formatQtyWire, PRICE_ONE } from "@ktrader/core"
+import type { BookSide, MarketSpec, Micros, Price, Side } from "@ktrader/core"
+import { WebSocketServer } from "ws"
+import type { WebSocket } from "ws"
+
+import type { KalshiHosts } from "../hosts"
+import { SOCKET_SIGN_PATH } from "../sign"
+import type { KalshiCredentials } from "../sign"
+import {
+  optional,
+  parseJson,
+  readList,
+  readNumber,
+  readPrice,
+  readQty,
+  readSeconds,
+  readText,
+  WireError,
+} from "../wire"
+import type { Row } from "../wire"
+import { MemoryExchange, Refusal } from "./memory-exchange"
+import type { MockFill, MockGroup, MockOrder } from "./memory-exchange"
+
+const API = "/trade-api/v2"
+const SIGNATURE_LIFE = 30_000
+
+export interface MockOptions {
+  now?: () => number
+  /** Kalshi pings after 10 seconds without a message. */
+  pingMs?: number
+  /** How far reads of the account trail behind the exchange. */
+  readLagMs?: number
+  /** Order groups count fills over 15 seconds, 3 on the demo exchange. */
+  groupWindowMs?: number
+  /** Not documented: whether a market added to a running channel gets its order book without asking. */
+  booksOnAdd?: boolean
+  /** Channels the key may not read. */
+  notAllowed?: readonly string[]
+  /** How long the socket takes to answer a command. */
+  answerDelayMs?: number
+}
+
+/** What goes wrong with a request. */
+export type Trouble =
+  /** It never arrives. The connection drops. */
+  | { kind: "request lost" }
+  /** It is carried out, but the connection drops before the answer. */
+  | { kind: "answer lost" }
+  /** The connection drops at once, and the request is carried out this much later. */
+  | { kind: "request late"; ms: number }
+  /** It is carried out this much later and then answered. */
+  | { kind: "request slow"; ms: number }
+  /** It is carried out at once and answered this much later. */
+  | { kind: "answer late"; ms: number }
+  /** It is not carried out. */
+  | { kind: "refused"; status: number; code: string }
+  /** It is carried out, but the answer says something else. */
+  | { kind: "answer wrong"; status: number; body?: unknown }
+
+export interface MockRequest {
+  /** "POST /portfolio/events/orders" */
+  call: string
+  query: Record<string, string>
+  body: Row | null
+}
+
+interface Answer {
+  status: number
+  body?: unknown
+}
+
+interface Channel {
+  sid: number
+  seq: number
+  /** Empty means every market, except for order books. */
+  markets: Set<string>
+  yesPrices: boolean
+}
+
+interface Client {
+  socket: WebSocket
+  channels: Map<string, Channel>
+  lastSid: number
+  sentTs: number
+}
+
+const CHANNELS = [
+  "orderbook_delta",
+  "ticker",
+  "trade",
+  "market_lifecycle_v2",
+  "cfbenchmarks_value",
+  "fill",
+  "user_orders",
+  "order_group_updates",
+]
+const UNNUMBERED = new Set(["ticker", "fill", "user_orders"])
+
+export class MockExchange {
+  /** Orders, order books and money. Set books and trade here. */
+  readonly floor: MemoryExchange
+  /** Everything asked over REST, oldest first. */
+  readonly requests: MockRequest[] = []
+  /** Everything asked over the socket, oldest first. */
+  readonly commands: Row[] = []
+  /** A key made for this run. */
+  readonly credentials: KalshiCredentials
+  hosts: KalshiHosts = { read: "", write: "", socket: "" }
+  /** Nothing is sent any more, not even a ping. */
+  silent = false
+  /** Answer the next connection attempts with this status. */
+  refuse: number | null = null
+  /** Channels whose messages all get lost. */
+  readonly muted = new Set<string>()
+  /** Whether socket messages say when they were sent. Kalshi calls that optional. */
+  saysWhen = true
+  /** How long they claim to have been on their way. */
+  transitMs = 0
+  /** How far reads of the account trail behind the exchange, as Kalshi itself says. */
+  lagMs: number
+  /** By how much more they trail without Kalshi saying so. */
+  hiddenLagMs = 0
+  /** How many sockets were opened so far. */
+  connections = 0
+
+  private readonly publicKey: KeyObject
+  private readonly now: () => number
+  private readonly clients = new Set<Client>()
+  private readonly troubles: { call: string; trouble: Trouble }[] = []
+  private readonly refusals: { action: string; code: number | null }[] = []
+  private readonly skips = new Map<string, boolean>()
+  private readonly server = createServer((request, response) => {
+    void this.serve(request, response)
+  })
+  private readonly sockets = new WebSocketServer({ noServer: true })
+  private timer: NodeJS.Timeout | undefined
+
+  private constructor(private readonly options: MockOptions) {
+    this.now = options.now ?? Date.now
+    this.lagMs = options.readLagMs ?? 0
+    const keys = generateKeyPairSync("ed25519")
+    this.publicKey = createPublicKey(keys.privateKey)
+    this.credentials = { keyId: "mock-key", privateKey: keys.privateKey }
+    this.floor = new MemoryExchange(
+      {
+        book: (ticker, side, price, delta) => {
+          this.sendChange(ticker, side, price, delta)
+        },
+        print: (print) => {
+          this.publish("trade", "trade", tradeRow(print), print.ticker)
+          this.sendTicker(print.ticker)
+        },
+        fill: (fill) => {
+          this.publish("fill", "fill", fillMessage(fill), fill.order.ticker)
+        },
+        order: (order) => {
+          this.publish(
+            "user_orders",
+            "user_order",
+            orderMessage(order),
+            order.ticker
+          )
+        },
+        group: (group, event) => {
+          this.publish("order_group_updates", "order_group_updates", {
+            event_type: event,
+            order_group_id: group.id,
+            contracts_limit_fp: formatQtyWire(group.limit),
+            ts_ms: this.now(),
+          })
+        },
+      },
+      this.now,
+      options.groupWindowMs ?? 15_000
+    )
+    this.server.on("upgrade", (request, socket, head) => {
+      this.upgrade(request, socket, head)
+    })
+  }
+
+  static async start(options: MockOptions = {}): Promise<MockExchange> {
+    const exchange = new MockExchange(options)
+    await new Promise<void>((resolve) => {
+      exchange.server.listen(0, "127.0.0.1", resolve)
+    })
+    const { port } = exchange.server.address() as AddressInfo
+    const base = `http://127.0.0.1:${port}${API}`
+    const socket = `ws://127.0.0.1:${port}${SOCKET_SIGN_PATH}`
+    exchange.hosts = { read: base, write: base, socket }
+    const pingMs = options.pingMs ?? 10_000
+    exchange.timer = setInterval(
+      () => {
+        exchange.floor.expire()
+        exchange.ping(pingMs)
+      },
+      Math.min(50, pingMs / 2)
+    )
+    return exchange
+  }
+
+  async stop(): Promise<void> {
+    clearInterval(this.timer)
+    this.disconnect()
+    this.server.closeAllConnections()
+    await new Promise((resolve) => this.server.close(resolve))
+  }
+
+  /** Something goes wrong with the next request that starts with `call`, such as "POST /portfolio/events/orders". */
+  trouble(call: string, trouble: Trouble, times = 1): void {
+    for (let i = 0; i < times; i++) this.troubles.push({ call, trouble })
+  }
+
+  /** The next command of this kind gets an error, such as 27 for "too fast", or with null no answer at all. */
+  refuseCommand(action: string, code: number | null): void {
+    this.refusals.push({ action, code })
+  }
+
+  /** The next message on a channel is lost. When it was not even counted, the numbering does not show it. */
+  skip(channel: string, counted = true): void {
+    this.skips.set(channel, counted)
+  }
+
+  /** Cuts every connection without a goodbye. */
+  disconnect(): void {
+    for (const { socket } of this.clients) socket.terminate()
+  }
+
+  /** Kalshi gives up on a channel whose reader is too slow. The connection stays. */
+  endChannel(name: string, goodbye = true): void {
+    for (const client of this.clients) {
+      const channel = client.channels.get(name)
+      if (!channel) continue
+      const { sid } = channel
+      const msg = { code: 25, msg: "Subscription buffer overflow" }
+      this.send(client, { type: "error", sid, msg })
+      if (goodbye) this.close(client, name, undefined)
+      else client.channels.delete(name)
+    }
+  }
+
+  /** A reading of the Bitcoin index, or of another coin's when `id` names it. */
+  index(value: number, ts = this.now(), id = "BRTI"): void {
+    this.publish("cfbenchmarks_value", "cfbenchmarks_value", {
+      index_id: id,
+      received_at: new Date(this.now()).toISOString(),
+      data: JSON.stringify({
+        type: "value",
+        id,
+        time: ts,
+        value: value.toFixed(2),
+      }),
+    })
+  }
+
+  /** News about a market, in Kalshi's words: { event_type: "metadata_updated", market_ticker, ... }. */
+  announce(msg: Row, type = "market_lifecycle_v2"): void {
+    this.publish("market_lifecycle_v2", type, msg)
+  }
+
+  settle(ticker: string, result: Side): void {
+    this.floor.settle(ticker, result)
+    const news = { market_ticker: ticker, result }
+    this.announce({ event_type: "determined", ...news })
+    // Kalshi sends an empty book and then drops the market from the channel without a word.
+    for (const client of this.clients) {
+      const channel = client.channels.get("orderbook_delta")
+      if (!channel?.markets.has(ticker)) continue
+      this.deliver(client, "orderbook_delta", "orderbook_snapshot", {
+        market_ticker: ticker,
+      })
+      channel.markets.delete(ticker)
+    }
+    this.announce({ event_type: "settled", ...news })
+  }
+
+  // REST
+
+  private async serve(
+    request: IncomingMessage,
+    response: ServerResponse
+  ): Promise<void> {
+    const chunks: Buffer[] = []
+    for await (const chunk of request) chunks.push(chunk as Buffer)
+    const text = Buffer.concat(chunks).toString("utf8")
+    const url = new URL(request.url ?? "/", "http://mock")
+    const path = url.pathname.replace(API, "")
+    const call = `${request.method ?? "GET"} ${path}`
+
+    const found = this.troubles.findIndex((entry) =>
+      call.startsWith(entry.call)
+    )
+    const trouble = this.troubles.splice(found, found < 0 ? 0 : 1)[0]?.trouble
+    const carryOut = (): Answer => this.answer(request, call, url, text)
+    const hangUp = (): void => {
+      response.destroy()
+    }
+    switch (trouble?.kind) {
+      case "request lost":
+        hangUp()
+        return
+      case "request late":
+        hangUp()
+        setTimeout(carryOut, trouble.ms)
+        return
+      case "request slow":
+        setTimeout(() => {
+          reply(response, carryOut())
+        }, trouble.ms)
+        return
+      case "answer lost":
+        carryOut()
+        hangUp()
+        return
+      case "refused":
+        reply(response, refusal(trouble.status, trouble.code))
+        return
+      case "answer wrong":
+        carryOut()
+        reply(response, trouble)
+        return
+      case "answer late": {
+        const answer = carryOut()
+        setTimeout(() => {
+          reply(response, answer)
+        }, trouble.ms)
+        return
+      }
+      case undefined:
+        reply(response, carryOut())
+    }
+  }
+
+  private answer(
+    request: IncomingMessage,
+    call: string,
+    url: URL,
+    text: string
+  ): Answer {
+    const query = Object.fromEntries(url.searchParams)
+    const body = text === "" ? null : parseJson(text, "body")
+    this.requests.push({ call, query, body })
+    // Web pages send this header, and Kalshi turns them away.
+    if (request.headers.origin !== undefined) return { status: 403 }
+    const isPrivate = /^\w+ \/(portfolio|account)/.test(call)
+    if (isPrivate || request.headers["kalshi-access-key"] !== undefined) {
+      const wrong = this.checkSignature(request, url.pathname)
+      if (wrong) return refusal(401, wrong)
+    }
+    try {
+      return this.route(call, url.searchParams, body ?? {})
+    } catch (error) {
+      if (error instanceof Refusal)
+        return refusal(error.status, error.code, error.details)
+      if (error instanceof WireError)
+        return refusal(400, "invalid_parameters", error.message)
+      throw error
+    }
+  }
+
+  /** Null when the signature is good, otherwise Kalshi's code for what is wrong. */
+  private checkSignature(
+    { headers, method = "GET" }: IncomingMessage,
+    path: string
+  ): string | null {
+    const ts = headers["kalshi-access-timestamp"]
+    const signature = headers["kalshi-access-signature"]
+    if (typeof ts !== "string") return "timestamp_is_missing_from_headers"
+    if (typeof signature !== "string")
+      return "signature_is_missing_from_headers"
+    if (!/^\d+$/.test(ts)) return "header_timestamp_is_invalid"
+    if (Math.abs(this.now() - Number(ts)) > SIGNATURE_LIFE)
+      return "header_timestamp_expired"
+    if (headers["kalshi-access-key"] !== this.credentials.keyId)
+      return "authentication_error"
+    const signed = Buffer.from(ts + method + path)
+    const bytes = Buffer.from(signature, "base64")
+    const padding = constants.RSA_PKCS1_PSS_PADDING
+    const good =
+      this.publicKey.asymmetricKeyType === "ed25519"
+        ? verify(null, signed, this.publicKey, bytes)
+        : verify("sha256", signed, { key: this.publicKey, padding }, bytes)
+    return good ? null : "authentication_error"
+  }
+
+  private route(call: string, query: URLSearchParams, body: Row): Answer {
+    const { floor } = this
+    const parts = call.split("/")
+    const id = decodeURIComponent(parts.at(-1) ?? "")
+    const ok = (answer: unknown = {}, status = 200): Answer => ({
+      status,
+      body: answer,
+    })
+    const account = () => floor.account(this.lagMs + this.hiddenLagMs)
+
+    switch (call) {
+      case "GET /exchange/status":
+        return ok(this.statusRow())
+      case "GET /exchange/user_data_timestamp":
+        return ok({
+          as_of_time: new Date(this.now() - this.lagMs).toISOString(),
+        })
+      case "GET /historical/cutoff":
+        return ok({
+          market_settled_ts: "2026-01-01T00:00:00Z",
+          trades_created_ts: "2026-01-01T00:00:00Z",
+        })
+      case "GET /markets":
+        return ok(page("markets", this.listMarkets(query), query))
+      case "GET /markets/orderbooks":
+        return ok({
+          orderbooks: query.getAll("tickers").map((ticker) => ({
+            ticker,
+            orderbook_fp: this.bookRow(ticker),
+          })),
+        })
+      case "GET /markets/trades":
+        return ok(page("trades", this.listTrades(query), query))
+      case "GET /portfolio/balance": {
+        const { cash } = account()
+        const balance = Math.floor(cash / 10_000)
+        return ok({ balance, balance_dollars: money(cash).slice(0, -2) })
+      }
+      case "GET /portfolio/positions": {
+        const ticker = query.get("ticker")
+        const onlyHeld = query.get("count_filter") === "position"
+        const rows = account()
+          .positions.filter(
+            (position) =>
+              (ticker === null || position.ticker === ticker) &&
+              (!onlyHeld || position.qty !== 0)
+          )
+          .map((position) => ({
+            ticker: position.ticker,
+            exchange_index: this.shard(position.ticker),
+            position_fp: formatQtyWire(position.qty),
+            market_exposure_dollars: money(position.cost),
+            realized_pnl_dollars: money(position.realized),
+            fees_paid_dollars: money(position.fees),
+          }))
+        return ok(page("market_positions", rows, query))
+      }
+      case "GET /portfolio/orders":
+        return ok(page("orders", this.listOrders(query), query))
+      case "GET /portfolio/fills": {
+        const after = Number(query.get("min_ts") ?? 0) * 1_000
+        const ticker = query.get("ticker")
+        const orderId = query.get("order_id")
+        const rows = account()
+          .fills.filter(
+            ({ ts, order }) =>
+              ts >= after &&
+              (ticker === null || order.ticker === ticker) &&
+              (orderId === null || order.orderId === orderId)
+          )
+          .reverse()
+          .map(fillRow)
+        return ok(page("fills", rows, query))
+      }
+      case "POST /portfolio/events/orders":
+        return ok(this.create(body), 201)
+      case "DELETE /portfolio/events/orders":
+        for (const { orderId } of floor.resting()) floor.cancel(orderId)
+        return { status: 204 }
+      case "GET /portfolio/order_groups":
+        return ok({ order_groups: [...floor.groups.values()].map(groupRow) })
+      case "POST /portfolio/order_groups/create": {
+        this.checkShard(readNumber(body, "exchange_index"))
+        const limit = readQty(body, "contracts_limit_fp")
+        const group = floor.createGroup(limit)
+        return ok({ order_group_id: group.id, exchange_index: SHARD }, 201)
+      }
+    }
+
+    const amended = /^POST \/portfolio\/events\/orders\/([^/]+)\/amend$/.exec(
+      call
+    )?.[1]
+    if (amended !== undefined) {
+      this.checkShard(readNumber(body, "exchange_index"))
+      const expiresTs = readSeconds(body, "expiration_time")
+      const [price, qty] = [readPrice(body, "price"), readQty(body, "count")]
+      floor.renew(amended, { price, qty, expiresTs })
+      return ok({ order_id: amended, ts_ms: this.now() })
+    }
+
+    const where = parts.slice(0, -1).join("/")
+    if (where === "GET /series") return ok({ series: this.seriesRow(id) })
+    if (where === "GET /events") return ok({ event: this.eventRow(id) })
+    if (where === "GET /markets")
+      return ok({ market: this.marketRow(this.market(id)) })
+    if (where === "GET /portfolio/orders") {
+      const order = account().orders.find(({ orderId }) => orderId === id)
+      if (!order) throw new Refusal(404, "not_found")
+      return ok({ order: orderRow(order) })
+    }
+    if (where === "DELETE /portfolio/events/orders") {
+      this.checkShard(Number(query.get("exchange_index") ?? 0))
+      const left = floor.cancel(id)
+      return ok({ order_id: id, reduced_by: formatQtyWire(left) })
+    }
+
+    const group = /^(\w+) \/portfolio\/order_groups\/([^/]+)(?:\/(\w+))?$/.exec(
+      call
+    )
+    const groupId = group?.[2]
+    if (groupId === undefined) throw new Refusal(404, "not_found")
+    // Left out, this means exchange 0, where our groups are not.
+    if (Number(query.get("exchange_index") ?? 0) !== floor.group(groupId).shard)
+      throw new Refusal(404, "order_group_not_found")
+    switch (`${group?.[1] ?? ""} ${group?.[3] ?? ""}`) {
+      case "GET ":
+        return ok({
+          ...groupRow(floor.group(groupId)),
+          orders: floor.inGroup(groupId).map(({ orderId }) => orderId),
+        })
+      case "PUT trigger":
+        floor.trip(groupId)
+        return ok()
+      case "PUT reset":
+        floor.resetGroup(groupId)
+        return ok()
+      case "DELETE ":
+        floor.deleteGroup(groupId)
+        return ok()
+      default:
+        throw new Refusal(404, "not_found")
+    }
+  }
+
+  private create(body: Row): unknown {
+    const ticker = readText(body, "ticker")
+    const side = readText(body, "side")
+    const tif = readText(body, "time_in_force")
+    readText(body, "self_trade_prevention_type")
+    const expires = optional(readSeconds, body, "expiration_time")
+    // Milliseconds are the classic mistake here.
+    if (expires !== null && (expires % 1_000 !== 0 || expires > 1e13))
+      throw new Refusal(400, "invalid_parameters", "expiration_time")
+    if (side !== "bid" && side !== "ask")
+      throw new Refusal(400, "invalid_parameters", "side")
+    if (tif !== "good_till_canceled" && tif !== "immediate_or_cancel")
+      throw new Refusal(400, "invalid_parameters", "time_in_force")
+    this.checkShard(readNumber(body, "exchange_index"))
+    const order = this.floor.place({
+      clientId: readText(body, "client_order_id"),
+      ticker,
+      book: side,
+      price: readPrice(body, "price"),
+      qty: readQty(body, "count"),
+      tif: tif === "good_till_canceled" ? "gtc" : "ioc",
+      postOnly: body.post_only === true,
+      reduceOnly: body.reduce_only === true,
+      expiresTs: expires,
+      groupId: optional(readText, body, "order_group_id"),
+    })
+    const { filled, spent, fees } = order
+    return {
+      order_id: order.orderId,
+      client_order_id: order.clientId,
+      fill_count: formatQtyWire(filled),
+      remaining_count: formatQtyWire(waiting(order)),
+      ...(filled > 0 && {
+        average_fill_price: (spent.taker / filled / PRICE_ONE).toFixed(6),
+        average_fee_paid: ((fees.taker / filled) * 1e-4).toFixed(6),
+      }),
+      ts_ms: this.now(),
+    }
+  }
+
+  private checkShard(shard: number): void {
+    if (shard !== SHARD && shard !== -1) throw new Refusal(404, "not_found")
+  }
+
+  private shard(ticker: string): number {
+    return this.floor.markets.get(ticker)?.shard ?? 0
+  }
+
+  private market(ticker: string): MarketSpec {
+    const spec = this.floor.markets.get(ticker)
+    if (!spec) throw new Refusal(404, "not_found")
+    return spec
+  }
+
+  private listMarkets(query: URLSearchParams): Row[] {
+    const series = query.get("series_ticker")
+    const event = query.get("event_ticker")
+    const status = query.get("status")
+    const tickers = query.get("tickers")?.split(",")
+    return [...this.floor.markets.values()]
+      .filter(
+        (spec) =>
+          (series === null || spec.seriesTicker === series) &&
+          (event === null || spec.eventTicker === event) &&
+          (tickers === undefined || tickers.includes(spec.ticker))
+      )
+      .map((spec) => this.marketRow(spec))
+      .filter((row) => status === null || STATUS_FILTER[status] === row.status)
+      .reverse()
+  }
+
+  private listTrades(query: URLSearchParams): Row[] {
+    const from = Number(query.get("min_ts") ?? 0) * 1_000
+    const to = Number(query.get("max_ts") ?? Infinity) * 1_000 + 999
+    return this.floor.prints
+      .filter(
+        ({ ticker, ts }) =>
+          ticker === query.get("ticker") && ts >= from && ts <= to
+      )
+      .map((print) => {
+        const { market_ticker, ts_ms: _, ...row } = tradeRow(print)
+        const created_time = new Date(print.ts).toISOString()
+        return { ...row, ticker: market_ticker, created_time }
+      })
+      .reverse()
+  }
+
+  private listOrders(query: URLSearchParams): Row[] {
+    const from = Number(query.get("min_ts") ?? 0) * 1_000
+    const status = query.get("status")
+    const ticker = query.get("ticker")
+    return this.floor
+      .account(this.lagMs + this.hiddenLagMs)
+      .orders.filter(
+        (order) =>
+          order.createdTs >= from &&
+          (ticker === null || order.ticker === ticker) &&
+          (status === null || order.status === status)
+      )
+      .map(orderRow)
+      .reverse()
+  }
+
+  private statusRow(): Row {
+    const { paused } = this.floor
+    const active = {
+      exchange_active: paused !== "exchange",
+      trading_active: paused === null,
+    }
+    return {
+      exchange_active: true,
+      trading_active: true,
+      exchange_index_statuses: [
+        { exchange_index: 0, exchange_active: true, trading_active: true },
+        { exchange_index: SHARD, ...active },
+      ],
+    }
+  }
+
+  private seriesRow(ticker: string): Row {
+    const spec = [...this.floor.markets.values()].find(
+      ({ seriesTicker }) => seriesTicker === ticker
+    )
+    if (!spec) throw new Refusal(404, "not_found")
+    return {
+      ticker,
+      title: ticker,
+      fee_type: spec.fees.kind,
+      fee_multiplier: spec.fees.multiplier,
+      exchange_index: spec.shard,
+    }
+  }
+
+  private eventRow(ticker: string): Row {
+    const specs = [...this.floor.markets.values()].filter(
+      ({ eventTicker }) => eventTicker === ticker
+    )
+    const [first] = specs
+    if (!first) throw new Refusal(404, "not_found")
+    return {
+      event_ticker: ticker,
+      series_ticker: first.seriesTicker,
+      title: first.title,
+      markets: specs.map((spec) => this.marketRow(spec)),
+    }
+  }
+
+  private marketRow(spec: MarketSpec): Row {
+    const now = this.now()
+    const strike = spec.floorStrike
+    const status =
+      spec.status === "settled"
+        ? "finalized"
+        : now < spec.openTs
+          ? "initialized"
+          : now >= spec.closeTs
+            ? "closed"
+            : "active"
+    return {
+      ...this.pricesRow(spec.ticker),
+      ticker: spec.ticker,
+      event_ticker: spec.eventTicker,
+      exchange_index: spec.shard,
+      title: spec.title,
+      yes_sub_title: spec.label,
+      open_time: new Date(spec.openTs).toISOString(),
+      close_time: new Date(spec.closeTs).toISOString(),
+      status,
+      ...(strike !== null && {
+        strike_type: spec.floorInclusive ? "greater_or_equal" : "greater",
+        floor_strike: strike,
+      }),
+      ...(spec.capStrike !== null && {
+        strike_type: "between",
+        cap_strike: spec.capStrike,
+      }),
+      price_ranges: spec.bands.map(({ from, to, step }) => ({
+        start: formatPriceWire(from),
+        end: formatPriceWire(to),
+        step: formatPriceWire(step),
+      })),
+      result: spec.result ?? "",
+    }
+  }
+
+  private pricesRow(ticker: string): Row {
+    const [bid, ask] = (["bid", "ask"] as const).map(
+      (side) => this.floor.levels(ticker, side)[0]
+    )
+    const prints = this.floor.prints.filter((print) => print.ticker === ticker)
+    return {
+      yes_bid_dollars: formatPriceWire(bid?.[0] ?? 0),
+      yes_bid_size_fp: formatQtyWire(bid?.[1] ?? 0),
+      yes_ask_dollars: formatPriceWire(ask?.[0] ?? PRICE_ONE),
+      yes_ask_size_fp: formatQtyWire(ask?.[1] ?? 0),
+      last_price_dollars: formatPriceWire(prints.at(-1)?.price ?? 0),
+    }
+  }
+
+  /** Bids for YES and bids for NO, worst first. An unknown market is simply empty. */
+  private bookRow(ticker: string): Row {
+    const known = this.floor.markets.has(ticker)
+    const side = (name: BookSide): string[][] =>
+      (known ? this.floor.levels(ticker, name) : [])
+        .map(([price, qty]) => [
+          formatPriceWire(name === "bid" ? price : PRICE_ONE - price),
+          formatQtyWire(qty),
+        ])
+        .reverse()
+    return { yes_dollars: side("bid"), no_dollars: side("ask") }
+  }
+
+  // Socket
+
+  private upgrade(request: IncomingMessage, socket: Duplex, head: Buffer) {
+    const { pathname } = new URL(request.url ?? "/", "http://mock")
+    const wrong =
+      pathname === SOCKET_SIGN_PATH
+        ? this.checkSignature(request, pathname)
+        : "not_found"
+    const status = this.refuse ?? (wrong === null ? null : 401)
+    if (status !== null) {
+      // The caller may hang up before it has read this.
+      socket.on("error", () => undefined)
+      socket.end(`HTTP/1.1 ${status} Refused\r\nConnection: close\r\n\r\n`)
+      return
+    }
+    this.sockets.handleUpgrade(request, socket, head, (ws) => {
+      const client: Client = {
+        socket: ws,
+        channels: new Map(),
+        lastSid: 0,
+        sentTs: this.now(),
+      }
+      this.connections += 1
+      this.clients.add(client)
+      ws.on("close", () => this.clients.delete(client))
+      ws.on("message", (data: Buffer) => {
+        const command = parseJson(data.toString("utf8"), "command")
+        this.commands.push(command)
+        const { answerDelayMs = 0 } = this.options
+        if (answerDelayMs === 0) this.obey(client, command)
+        else
+          setTimeout(() => {
+            this.obey(client, command)
+          }, answerDelayMs)
+      })
+    })
+  }
+
+  private obey(client: Client, command: Row): void {
+    const code = this.carryOut(client, command)
+    if (code === null) return
+    const msg = { code, msg: `Error ${code}` }
+    this.send(client, { id: command.id, type: "error", msg })
+  }
+
+  /** Returns the error code when it cannot. */
+  private carryOut(client: Client, command: Row): number | null {
+    const { id } = command
+    const params = (command.params ?? {}) as Row
+    const kind = readText(command, "cmd")
+    const action = optional(readText, params, "action") ?? kind
+    const refused = this.refusals.findIndex((entry) => entry.action === action)
+    if (refused >= 0) return this.refusals.splice(refused, 1)[0]?.code ?? null
+
+    const tickers = (optional(readList, params, "market_tickers") ??
+      []) as string[]
+    if (action === "subscribe") {
+      const [name] = readList(params, "channels") as string[]
+      if (name === undefined || !CHANNELS.includes(name)) return 8
+      if (this.options.notAllowed?.includes(name)) return 9
+      const byMarket = name === "orderbook_delta"
+      if (byMarket && tickers.length === 0) return 2
+      if (!this.known(tickers)) return 11
+      const running = client.channels.get(name)
+      if (running) {
+        for (const ticker of tickers) running.markets.add(ticker)
+        this.confirm(client, running, id, "ok")
+        return null
+      }
+      const channel: Channel = {
+        sid: ++client.lastSid,
+        seq: 0,
+        markets: new Set(tickers),
+        yesPrices: params.use_yes_price === true,
+      }
+      client.channels.set(name, channel)
+      const msg = { channel: name, sid: channel.sid }
+      this.send(client, { id, type: "subscribed", msg })
+      if (byMarket) this.sendBooks(client, tickers)
+      if (params.send_initial_snapshot === true)
+        for (const ticker of tickers) this.sendTicker(ticker, client)
+      return null
+    }
+
+    const [sid] = readList(params, "sids")
+    const found = [...client.channels].find(([, { sid: own }]) => own === sid)
+    if (!found) return 7
+    const [name, channel] = found
+    switch (action) {
+      case "unsubscribe":
+        this.close(client, name, id)
+        return null
+      case "get_snapshot":
+        if (name !== "orderbook_delta") return 13
+        if (tickers.length === 0) return 14
+        this.sendBooks(client, tickers, id)
+        return null
+      case "add_markets":
+        if (!this.known(tickers)) return 11
+        for (const ticker of tickers) channel.markets.add(ticker)
+        this.confirm(client, channel, id, "ok")
+        if (name === "orderbook_delta" && this.options.booksOnAdd !== false)
+          this.sendBooks(client, tickers)
+        if (params.send_initial_snapshot === true)
+          for (const ticker of tickers) this.sendTicker(ticker, client)
+        return null
+      case "delete_markets":
+        if (!tickers.every((ticker) => channel.markets.has(ticker))) return 11
+        for (const ticker of tickers) channel.markets.delete(ticker)
+        this.confirm(client, channel, id, "ok")
+        return null
+      default:
+        return 5
+    }
+  }
+
+  private known(tickers: string[]): boolean {
+    return tickers.every((ticker) => this.floor.markets.has(ticker))
+  }
+
+  private confirm(
+    client: Client,
+    channel: Channel,
+    id: unknown,
+    type: string
+  ): void {
+    channel.seq += 1
+    const { sid, seq, markets } = channel
+    const msg = { market_tickers: [...markets] }
+    this.send(client, { id, sid, seq, type, msg })
+  }
+
+  private close(client: Client, name: string, id: unknown): void {
+    const channel = client.channels.get(name)
+    if (!channel) return
+    client.channels.delete(name)
+    this.confirm(client, channel, id, "unsubscribed")
+  }
+
+  private sendBooks(client: Client, tickers: string[], id?: unknown): void {
+    const yesPrices = client.channels.get("orderbook_delta")?.yesPrices
+    const side = (ticker: string, name: BookSide): string[][] =>
+      this.floor
+        .levels(ticker, name)
+        .map(([price, qty]) => [
+          formatPriceWire(
+            name === "bid" || yesPrices ? price : PRICE_ONE - price
+          ),
+          formatQtyWire(qty),
+        ])
+        .reverse()
+    for (const ticker of tickers) {
+      const [yes, no] = [side(ticker, "bid"), side(ticker, "ask")]
+      this.deliver(
+        client,
+        "orderbook_delta",
+        "orderbook_snapshot",
+        {
+          market_ticker: ticker,
+          // Kalshi leaves an empty side out.
+          ...(yes.length > 0 && { yes_dollars_fp: yes }),
+          ...(no.length > 0 && { no_dollars_fp: no }),
+        },
+        id
+      )
+    }
+  }
+
+  private sendChange(
+    ticker: string,
+    side: BookSide,
+    price: Price,
+    delta: number
+  ): void {
+    for (const client of this.clients) {
+      const channel = client.channels.get("orderbook_delta")
+      if (!channel?.markets.has(ticker)) continue
+      const yes = side === "bid"
+      this.deliver(client, "orderbook_delta", "orderbook_delta", {
+        market_ticker: ticker,
+        price_dollars: formatPriceWire(
+          yes || channel.yesPrices ? price : PRICE_ONE - price
+        ),
+        delta_fp: formatQtyWire(delta),
+        side: yes ? "yes" : "no",
+        ts_ms: this.now(),
+      })
+    }
+    this.sendTicker(ticker)
+  }
+
+  private sendTicker(ticker: string, only?: Client): void {
+    const { last_price_dollars, ...prices } = this.pricesRow(ticker)
+    const msg = {
+      market_ticker: ticker,
+      price_dollars: last_price_dollars,
+      ...prices,
+      ts_ms: this.now(),
+    }
+    if (only) this.deliver(only, "ticker", "ticker", msg)
+    else this.publish("ticker", "ticker", msg, ticker)
+  }
+
+  /** Sends a message to everyone who asked for this channel and this market. */
+  private publish(name: string, type: string, msg: Row, ticker?: string): void {
+    for (const client of this.clients) {
+      const markets = client.channels.get(name)?.markets
+      if (ticker !== undefined && markets?.size && !markets.has(ticker))
+        continue
+      this.deliver(client, name, type, msg)
+    }
+  }
+
+  private deliver(
+    client: Client,
+    name: string,
+    type: string,
+    msg: Row,
+    id?: unknown
+  ): void {
+    const channel = client.channels.get(name)
+    if (!channel || this.muted.has(name)) return
+    const { sid } = channel
+    const numbered = !UNNUMBERED.has(name)
+    const skipped = this.skips.get(name)
+    if (numbered && skipped !== false) channel.seq += 1
+    if (this.skips.delete(name)) return
+    const seq = numbered ? { seq: channel.seq } : {}
+    this.send(client, { id, type, sid, ...seq, msg })
+  }
+
+  private send(client: Client, message: Row): void {
+    if (this.silent) return
+    client.sentTs = this.now()
+    const when = this.saysWhen
+      ? { sending_ts_ms: this.now() - this.transitMs }
+      : {}
+    client.socket.send(JSON.stringify({ ...message, ...when }))
+  }
+
+  private ping(quietMs: number): void {
+    if (this.silent) return
+    for (const client of this.clients)
+      if (this.now() - client.sentTs >= quietMs) {
+        client.sentTs = this.now()
+        client.socket.ping("heartbeat")
+      }
+  }
+}
+
+/** Kalshi keeps the Bitcoin markets on this one. */
+const SHARD = 2
+
+const STATUS_FILTER: Record<string, string> = {
+  unopened: "initialized",
+  open: "active",
+  closed: "closed",
+  settled: "finalized",
+}
+
+const waiting = ({ status, qty, filled }: MockOrder): number =>
+  status === "resting" ? qty - filled : 0
+
+const money = (amount: Micros): string => (amount / 1_000_000).toFixed(6)
+
+const refusal = (status: number, code: string, details?: string): Answer => ({
+  status,
+  body: { error: { code, message: code.replaceAll("_", " "), details } },
+})
+
+function reply(response: ServerResponse, { status, body }: Answer): void {
+  response.writeHead(status, { "content-type": "application/json" })
+  response.end(body === undefined ? undefined : JSON.stringify(body))
+}
+
+/** One page of a list. The cursor is simply where the next one starts. */
+function page(name: string, rows: Row[], query: URLSearchParams): Row {
+  const from = Number(query.get("cursor") ?? 0)
+  const to = from + Number(query.get("limit") ?? 100)
+  return {
+    [name]: rows.slice(from, to),
+    cursor: to < rows.length ? String(to) : "",
+  }
+}
+
+const tradeRow = (print: MemoryExchange["prints"][number]) => ({
+  trade_id: print.id,
+  market_ticker: print.ticker,
+  yes_price_dollars: formatPriceWire(print.price),
+  no_price_dollars: formatPriceWire(PRICE_ONE - print.price),
+  count_fp: formatQtyWire(print.qty),
+  taker_outcome_side: print.taker,
+  taker_book_side: print.taker === "yes" ? "bid" : "ask",
+  is_block_trade: print.block,
+  ts_ms: print.ts,
+})
+
+const fillRow = (fill: MockFill): Row => ({
+  fill_id: fill.id,
+  trade_id: fill.id,
+  order_id: fill.order.orderId,
+  ticker: fill.order.ticker,
+  market_ticker: fill.order.ticker,
+  exchange_index: SHARD,
+  outcome_side: fill.order.book === "bid" ? "yes" : "no",
+  book_side: fill.order.book,
+  count_fp: formatQtyWire(fill.qty),
+  yes_price_dollars: formatPriceWire(fill.price),
+  no_price_dollars: formatPriceWire(PRICE_ONE - fill.price),
+  is_taker: !fill.maker,
+  fee_cost: money(fill.fee),
+  created_time: new Date(fill.ts).toISOString(),
+})
+
+const fillMessage = (fill: MockFill): Row => ({
+  trade_id: fill.id,
+  order_id: fill.order.orderId,
+  client_order_id: fill.order.clientId,
+  market_ticker: fill.order.ticker,
+  exchange_index: SHARD,
+  is_taker: !fill.maker,
+  yes_price_dollars: formatPriceWire(fill.price),
+  count_fp: formatQtyWire(fill.qty),
+  fee_cost: money(fill.fee),
+  ts_ms: fill.ts,
+  post_position_fp: formatQtyWire(fill.position),
+  outcome_side: fill.order.book === "bid" ? "yes" : "no",
+  book_side: fill.order.book,
+})
+
+/** What REST and the socket have in common. */
+const orderCore = (order: MockOrder): Row => ({
+  order_id: order.orderId,
+  client_order_id: order.clientId,
+  ticker: order.ticker,
+  exchange_index: SHARD,
+  outcome_side: order.book === "bid" ? "yes" : "no",
+  book_side: order.book,
+  status: order.status,
+  yes_price_dollars: formatPriceWire(order.price),
+  fill_count_fp: formatQtyWire(order.filled),
+  remaining_count_fp: formatQtyWire(waiting(order)),
+  initial_count_fp: formatQtyWire(order.qty),
+  taker_fill_cost_dollars: money(order.spent.taker),
+  maker_fill_cost_dollars: money(order.spent.maker),
+  taker_fees_dollars: money(order.fees.taker),
+  maker_fees_dollars: money(order.fees.maker),
+  ...(order.groupId !== null && { order_group_id: order.groupId }),
+  subaccount_number: 0,
+})
+
+const orderRow = (order: MockOrder): Row => ({
+  ...orderCore(order),
+  type: "limit",
+  created_time: new Date(order.createdTs).toISOString(),
+  last_update_time: new Date(order.updatedTs).toISOString(),
+  ...(order.expiresTs !== null && {
+    expiration_time: new Date(order.expiresTs).toISOString(),
+  }),
+})
+
+const orderMessage = (order: MockOrder): Row => ({
+  ...orderCore(order),
+  created_ts_ms: order.createdTs,
+  last_updated_ts_ms: order.updatedTs,
+  ...(order.expiresTs !== null && { expiration_ts_ms: order.expiresTs }),
+})
+
+const groupRow = (group: MockGroup): Row => ({
+  id: group.id,
+  contracts_limit_fp: formatQtyWire(group.limit),
+  // Kalshi's name for "has tripped".
+  is_auto_cancel_enabled: group.tripped,
+  exchange_index: group.shard,
+})

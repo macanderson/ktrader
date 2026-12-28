@@ -1,0 +1,67 @@
+/**
+ * Everything the Lab page shows: the score lines from Postgres and the nightly
+ * learner's weights from file storage. A store that is missing or does not
+ * answer leaves its part out and says so in `problems`.
+ */
+import type { ScoreLine } from "@ktrader/core"
+import { loadScores, loadWeights } from "@ktrader/live/jobs/readers"
+import type { Scores, Weights } from "@ktrader/live/jobs/readers"
+import { heldBack } from "@ktrader/live/jobs/seal"
+
+import { quarterOf, type Sources } from "../journal/sources"
+import type { HeldBack } from "@/lib/records"
+
+export interface LabRead {
+  /** One line for every source of odds. Null until results are in. */
+  scores: ScoreLine[] | null
+  /** One entry for every series that something was learned about. */
+  weights: Weights[]
+  held: HeldBack | null
+  /** What could not be read, and what to do about it. */
+  problems: string[]
+  /** Where file storage keeps its documents. `memory` forgets them. */
+  storage: Sources["store"]["kind"]
+}
+
+export const SCORES_PROBLEM =
+  "The permanent journal did not answer, so the scores are missing. Load the page again in a minute. If it stays like this, check the database of this deployment."
+export const WEIGHTS_PROBLEM =
+  "File storage did not answer, so what ktrader has learned is missing. Load the page again in a minute."
+
+/** What Postgres is asked for. `quarter` is its clock: see `quarterOf`. */
+export type ReadScores = (quarter: number) => Promise<Scores | null>
+
+/** Straight from Postgres. Null when no database is connected. */
+export async function scoresFromDatabase(
+  openDb: Sources["openDb"],
+  quarter: number
+): Promise<Scores | null> {
+  const db = await openDb()
+  return db ? loadScores(db, quarter) : null
+}
+
+export async function readLab(
+  sources: Sources,
+  fromDatabase: ReadScores = (quarter) =>
+    scoresFromDatabase(sources.openDb, quarter)
+): Promise<LabRead> {
+  const { now, store } = sources
+  const problems: string[] = []
+  const [scores, weights] = await Promise.all([
+    fromDatabase(quarterOf(now)).catch(() => {
+      problems.push(SCORES_PROBLEM)
+      return null
+    }),
+    loadWeights(store, now).catch(() => {
+      problems.push(WEIGHTS_PROBLEM)
+      return []
+    }),
+  ])
+  return {
+    scores: scores?.scores ?? null,
+    weights,
+    held: heldBack(now),
+    problems,
+    storage: store.kind,
+  }
+}

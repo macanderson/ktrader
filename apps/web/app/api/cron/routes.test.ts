@@ -1,0 +1,242 @@
+import type { DocumentStore } from "@ktrader/db"
+import { memoryStore } from "@ktrader/db"
+import type { HistoryDid } from "@ktrader/live/jobs/history"
+import type { ArchiveDid } from "@ktrader/live/jobs/archive"
+import type { MinuteDid } from "@ktrader/live/jobs/minute"
+import type { NewsDid } from "@ktrader/live/jobs/news"
+import { loadNews, loadScan } from "@ktrader/live/jobs/readers"
+import type { JobReport } from "@ktrader/live/jobs/report"
+import type { ScanDid } from "@ktrader/live/jobs/scan"
+import { blobLike } from "@ktrader/live/jobs/testing/market"
+import type { Hub } from "@ktrader/live/hub"
+import type * as OpenHubModule from "@ktrader/live/open-hub"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+const { openHub } = vi.hoisted(() => ({
+  openHub: vi.fn<typeof OpenHubModule.openHub>(),
+}))
+vi.mock("next/server", () => ({ connection: () => Promise.resolve() }))
+vi.mock("@ktrader/live/open-hub", async (original) => ({
+  ...(await original<typeof OpenHubModule>()),
+  openHub,
+}))
+
+const SECRET = "a-long-secret-for-the-scheduler"
+const NOW = Date.UTC(2026, 11, 28, 17, 5)
+const SECOND = 1_000
+const offline = vi.fn(() => Promise.reject(new Error("No network.")))
+
+type Handler = (request: Request) => Promise<Response>
+/**
+ * Each route keeps clients for the life of its process. They are loaded anew
+ * for every test, after the clock was set: a client keeps the clock it was born with.
+ */
+const ROUTES: Record<string, () => Promise<{ GET: Handler }>> = {
+  minute: () => import("./minute/route"),
+  news: () => import("./news/route"),
+  scan: () => import("./scan/route"),
+  history: () => import("./history/route"),
+  archive: () => import("./archive/route"),
+}
+
+/** Knows nothing but how to say hello. */
+function quietHub(): Hub & { running: number } {
+  const hub = {
+    running: 0,
+    start: () => void (hub.running += 1),
+    stop: () => void (hub.running -= 1),
+    on: () => () => undefined,
+    snapshot: () => [
+      { type: "hello" as const, now: 0, mode: "poll" as const, lifetimeMs: 0 },
+    ],
+  }
+  return hub
+}
+
+/** Calls a job the way Vercel does, and lets the clock run until it answers. */
+async function call<Did>(
+  job: keyof typeof ROUTES,
+  authorization = `Bearer ${SECRET}`
+): Promise<{ status: number; report: JobReport<Did> }> {
+  const { GET } = await (ROUTES[job] ?? ROUTES.news!)()
+  const pending = GET(
+    new Request("https://ktrader.test/api/cron", { headers: { authorization } })
+  )
+  let response: Response | null = null
+  void pending.then((answer) => (response = answer))
+  for (let passed = 0; response === null && passed < 400; passed++)
+    await vi.advanceTimersByTimeAsync(SECOND)
+  if (response === null) throw new Error("The job did not stop by itself.")
+  // What a job gave up waiting for still runs out: the next test starts with nothing in the air.
+  await vi.runAllTimersAsync()
+  const answered = response as Response
+  return {
+    status: answered.status,
+    report: (await answered.json()) as JobReport<Did>,
+  }
+}
+
+const connect = (store: DocumentStore | undefined): void => {
+  ;(globalThis as { ktraderDocuments?: DocumentStore }).ktraderDocuments = store
+}
+
+let hub: ReturnType<typeof quietHub>
+
+beforeEach(() => {
+  vi.resetModules()
+  vi.useFakeTimers()
+  vi.setSystemTime(NOW)
+  offline.mockClear()
+  vi.stubGlobal("fetch", offline)
+  vi.stubEnv("CRON_SECRET", SECRET)
+  for (const name of [
+    "BLOB_STORE_ID",
+    "BLOB_READ_WRITE_TOKEN",
+    "DATABASE_URL",
+    "KALSHI_API_KEY_ID",
+    "KALSHI_PRIVATE_KEY",
+  ])
+    vi.stubEnv(name, undefined)
+  hub = quietHub()
+  openHub.mockReset().mockReturnValue(hub)
+  connect(undefined)
+})
+afterEach(() => {
+  connect(undefined)
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+  vi.useRealTimers()
+})
+
+describe("the scheduled jobs", () => {
+  it("refuse without the secret, before anything is read", async () => {
+    for (const job of Object.keys(ROUTES)) {
+      expect((await call(job, "Bearer something-else")).status).toBe(401)
+      vi.stubEnv("CRON_SECRET", undefined)
+      expect((await call(job)).status).toBe(503)
+      vi.stubEnv("CRON_SECRET", SECRET)
+    }
+    expect(offline).not.toHaveBeenCalled()
+    expect(openHub).not.toHaveBeenCalled()
+  })
+
+  it("answer with what is missing when no storage is connected", async () => {
+    for (const job of Object.keys(ROUTES)) {
+      const { status, report } = await call<unknown>(job)
+      expect(status).toBe(200)
+      expect(report.job).toBe(job)
+      expect(report.startedTs).toBeGreaterThanOrEqual(NOW)
+      expect(report.missing).toContain("file_storage")
+    }
+    expect(hub.running).toBe(0)
+  })
+})
+
+describe("GET /api/cron/minute", () => {
+  it("gets through a minute in which nothing can be reached", async () => {
+    const { status, report } = await call<MinuteDid>("minute")
+    expect(status).toBe(200)
+    expect(report.missing.sort()).toEqual(["database", "file_storage"])
+    expect(report.did).toMatchObject({
+      learning: { state: "no_file_storage", steps: 0 },
+      desk: "partial",
+      predictions: 0,
+    })
+    expect(report.did.problems).toEqual([
+      "Bitcoin's last hours could not be read in time, so this minute has no odds.",
+    ])
+    // It gave the prices 25 seconds, and stopped long before its five minutes were up.
+    expect(report.tookMs).toBeGreaterThanOrEqual(25 * SECOND)
+    expect(report.tookMs).toBeLessThan(120 * SECOND)
+    expect(openHub).toHaveBeenCalledTimes(1)
+    // The hub estimates Bitcoin itself, from the two exchanges.
+    expect(openHub.mock.calls[0]?.[0]).toMatchObject({ credentials: null })
+    expect(openHub.mock.calls[0]?.[0].watchExchanges).toBeTypeOf("function")
+    expect(hub.running).toBe(0)
+  })
+
+  it("says that the database is missing when only file storage is there", async () => {
+    connect(blobLike())
+    const { status, report } = await call<MinuteDid>("minute")
+    expect(status).toBe(200)
+    expect(report.missing).toEqual(["database"])
+    // Kalshi cannot be reached from here, and the job says so instead of failing.
+    expect(report.did.learning.state).toBe("behind")
+    expect(report.did.learning.problem).toBeTypeOf("string")
+    expect(report.did.desk).toBe("partial")
+    expect(report.left).toContain("learn")
+  })
+})
+
+describe("GET /api/cron/news", () => {
+  it("saves the dates it knows by heart when no source answers", async () => {
+    const store = blobLike()
+    connect(store)
+    const { status, report } = await call<NewsDid>("news")
+    expect(status).toBe(200)
+    expect(report.missing).toEqual([])
+    expect(report.did).toMatchObject({
+      newItems: 0,
+      calendarRead: true,
+      saved: true,
+      problem: null,
+    })
+    expect(report.did.failing.length).toBeGreaterThan(0)
+    const saved = await loadNews(store)
+    expect(saved?.page.events.length).toBe(report.did.events)
+    expect(saved?.page.events.length).toBeGreaterThan(0)
+  })
+})
+
+describe("GET /api/cron/scan", () => {
+  it("saves an empty scan and names what it could not read", async () => {
+    const store = blobLike()
+    connect(store)
+    const { status, report } = await call<ScanDid>("scan")
+    expect(status).toBe(200)
+    expect(report.did).toMatchObject({ state: "done", twins: 0, locks: 0 })
+    expect(report.did.problems).toContain(
+      "Kalshi's Bitcoin prices did not arrive in time."
+    )
+    expect(report.left).toBeNull()
+    expect((await loadScan(store))?.others).toEqual([])
+    // It needs no Bitcoin price of its own, so it watches no exchange.
+    expect(openHub.mock.calls[0]?.[0].watchExchanges).toBeUndefined()
+    expect(hub.running).toBe(0)
+  })
+})
+
+describe("GET /api/cron/history and /api/cron/archive", () => {
+  it("leave the work for the next run when Kalshi cannot be reached", async () => {
+    const store = blobLike()
+    connect(store)
+    const built = await call<HistoryDid>("history")
+    expect(built.status).toBe(200)
+    expect(built.report.did).toMatchObject({ state: "behind", days: {} })
+    expect(built.report.did.problem).toBeTypeOf("string")
+    expect(built.report.left).toBe(
+      "There are finished days left to add. The next run carries on."
+    )
+
+    const kept = await call<ArchiveDid>("archive")
+    expect(kept.status).toBe(200)
+    expect(kept.report.did).toMatchObject({ state: "behind", days: {} })
+    expect(kept.report.left).toBe(
+      "There are finished days left to save. The next run carries on."
+    )
+    // Neither left the lease behind: the next job may read Kalshi at once.
+    const lease = await store.read("jobs/leases/kalshi.json")
+    expect(JSON.parse(new TextDecoder().decode(lease?.body))).toMatchObject({
+      until: 0,
+    })
+  })
+
+  it("do nothing without file storage", async () => {
+    connect(memoryStore())
+    for (const job of ["history", "archive"]) {
+      const { report } = await call<HistoryDid | ArchiveDid>(job)
+      expect(report.did.state).toBe("no_file_storage")
+    }
+    expect(offline).not.toHaveBeenCalled()
+  })
+})

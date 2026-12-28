@@ -1,0 +1,92 @@
+/**
+ * The seam between a rule and wherever it trades.
+ *
+ * `stepRule` (see `sim/rule-engine`) looks at a `MarketView` and answers with
+ * `Intent`s. The backtester feeds it history, the paper account and the bot feed
+ * it live data; the rule cannot tell which one it is talking to.
+ */
+import type { MarketSpec } from "./market"
+import type { Order, OrderRequest, Position, RunMode, Fill } from "./orders"
+import type { Micros, Price, Qty } from "./units"
+
+/** The past, seen from the view's `ts`. Implementations must never return anything newer. */
+export interface Lookback {
+  /** Middle of the spread this many seconds ago, in price units. Null when unknown. */
+  mid(secondsAgo: number): number | null
+  /** Bitcoin this many seconds ago. */
+  index(secondsAgo: number): number | null
+  /**
+   * Dollars big orders spent on YES minus NO over the last `seconds`. Null when
+   * the trades of that stretch are not all known: a sum over missing trades
+   * looks like a real one.
+   */
+  bigNet(seconds: number): Micros | null
+}
+
+/** Everything a rule may use at one moment. All of it was known at `ts`. */
+export interface MarketView {
+  ts: number
+  spec: MarketSpec
+  /** Best YES prices. Null when that side of the book is empty. */
+  bid: Price | null
+  ask: Price | null
+  bidQty: Qty
+  askQty: Qty
+  /** Age of the quote in milliseconds. */
+  quoteAgeMs: number
+  /** Odds of YES, 0 to 1. Null when there is no answer yet. */
+  model: number | null
+  blended: number | null
+  /** The previous window's move in standard deviations, signed. Null for the hourly markets. */
+  lastWindowSd: number | null
+  /** Inside the quiet time around a scheduled event. */
+  newsWindow: boolean
+  past: Lookback
+  position: Position
+  /** This rule's own open orders on this market. */
+  orders: readonly Order[]
+}
+
+export type Intent =
+  | { kind: "place"; request: Omit<OrderRequest, "clientId"> }
+  | { kind: "cancel"; clientId: string; reason: string }
+
+/**
+ * Somewhere orders can go: the paper account, Kalshi's demo exchange or the real one.
+ *
+ * Whoever uses one keeps to this order: `start`, then orders, then `halt` and `stop`.
+ * A gateway sends an order once and finds out by itself what became of one whose
+ * answer got lost. It says so through `onOrder`, however long that takes.
+ */
+export interface OrderGateway {
+  readonly mode: RunMode
+  /** Why an order that could open a position would be refused right now, as one sentence. Null when all is well. */
+  readonly problem: string | null
+  /**
+   * Connects, and ends what an earlier run left waiting. Pass it the orders whose end
+   * that run did not see: the answer says what became of each, in the same order.
+   * Their fills are part of that answer (`filledQty`, `avgPrice` and `fees` count all
+   * of them) and are not reported through `onFill` again.
+   */
+  start(unsettled?: readonly Order[]): Promise<Order[]>
+  /** Disconnects. Waiting orders stay until they expire, so call `halt` first when they have to go. */
+  stop(): void
+  /** Resolves once the exchange has answered. An order whose fate is unknown comes back with status `unknown`, never as an exception. */
+  place(request: OrderRequest): Promise<Order>
+  /** Keeps a waiting order alive until `expiresTs`. Resolves with the order as it is afterwards. One that could not be renewed ends on time. */
+  renew(order: Pick<Order, "clientId">, expiresTs: number): Promise<Order>
+  cancel(order: Pick<Order, "clientId" | "orderId" | "ticker">): Promise<void>
+  /** Cancels everything and blocks new orders until `resume`. Safe to call repeatedly and from another process. */
+  halt(): Promise<void>
+  resume(): Promise<void>
+  /** The exchange's own view, used to check ours. */
+  openOrders(): Promise<Order[]>
+  positions(): Promise<Position[]>
+  balance(): Promise<Micros>
+  /** Calls back for every fill exactly once, and before the order that contains it. Returns the unsubscribe function. */
+  onFill(listener: (fill: Fill) => void): () => void
+  /** Calls back for every change of an order placed here, also after `place` has answered. */
+  onOrder(listener: (order: Order) => void): () => void
+  /** Calls back when trading stopped without a call of `halt`. The reason is one sentence. */
+  onHalt(listener: (why: string) => void): () => void
+}

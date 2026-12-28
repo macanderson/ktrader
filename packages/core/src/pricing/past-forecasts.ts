@@ -1,0 +1,124 @@
+/**
+ * What the page would have said about finished markets at the time: our own odds,
+ * and how far Bitcoin was expected to move. Rules that trade on them can then be
+ * tested on the past, and the learner can see how good they were.
+ */
+import type { MarketBars } from "../backtest"
+import { PRICE_ONE } from "../units"
+import type { Price } from "../units"
+import { fairValue } from "./fair-value"
+import { addReading, createWindow, forecastAverage } from "./settlement"
+import {
+  addMinute,
+  createVolatility,
+  HISTORY_MINUTES,
+  LONGEST_GAP,
+  moveBefore,
+  returnVariance,
+} from "./volatility"
+import type { MinuteClose, Volatility } from "./volatility"
+
+export type PastMarket = Pick<
+  MarketBars,
+  "kind" | "openTs" | "closeTs" | "floorStrike" | "capStrike" | "stepMs"
+> & {
+  /** The index at the end of each bar, 0 where unknown. */
+  index: ArrayLike<number>
+}
+
+export type PastForecasts = Pick<
+  MarketBars,
+  "odds" | "expectedMove" | "lastWindowSd"
+>
+
+/** The open (bar -1), or the end of a bar, in one of the markets. */
+interface Moment {
+  ts: number
+  market: number
+  bar: number
+}
+
+/**
+ * `minutes` are oldest first and start at least a day before the first market.
+ * What is later than a moment has no influence on what was said then.
+ */
+export function pastForecasts(
+  markets: readonly PastMarket[],
+  minutes: readonly MinuteClose[]
+): PastForecasts[] {
+  const forecasts = markets.map(({ index }): PastForecasts => ({
+    odds: new Uint16Array(index.length),
+    expectedMove: null,
+    lastWindowSd: null,
+  }))
+  const windows = markets.map(({ closeTs }) => createWindow(closeTs))
+  const volatilityAt = replayVolatility(minutes)
+  const closes = new Map(minutes.map(({ ts, close }) => [ts, close]))
+  const closeAt = (ts: number): number | undefined => closes.get(ts)
+
+  const moments = markets.flatMap(
+    ({ index, openTs, closeTs, stepMs }, market) =>
+      Array.from({ length: index.length + 1 }, (_, i): Moment => {
+        return { ts: openTs + i * stepMs, market, bar: i - 1 }
+      }).filter(({ ts }) => ts < closeTs)
+  )
+  for (const { ts, market, bar } of moments.sort((a, b) => a.ts - b.ts)) {
+    const past = markets[market]
+    const before = windows[market]
+    const said = forecasts[market]
+    if (!past || !before || !said) continue
+    const volatility = volatilityAt(ts)
+    if (bar < 0) {
+      if (!volatility) continue
+      said.expectedMove = Math.sqrt(
+        returnVariance(volatility, ts, past.closeTs)
+      )
+      if (past.kind === "updown")
+        said.lastWindowSd = moveBefore(volatility, ts, closeAt)
+      continue
+    }
+    const value = past.index[bar] ?? 0
+    const window = addReading(before, { ts, value, source: "official" })
+    windows[market] = window
+    const forecast =
+      volatility && value > 0 ? forecastAverage(window, volatility) : null
+    const fair =
+      forecast &&
+      fairValue(
+        { ...past, ticker: "", floorInclusive: past.kind !== "above" },
+        forecast
+      )
+    if (fair) said.odds[bar] = toPrice(fair.yes)
+  }
+  return forecasts
+}
+
+/** Even a sure thing stays a price, because 0 stands for no odds. */
+const toPrice = (odds: number): Price =>
+  Math.min(PRICE_ONE - 1, Math.max(1, Math.round(odds * PRICE_ONE)))
+
+const MINUTE = 60_000
+
+/** The forecast as it was at `ts`, null when it was out of date. Ask in order of time. */
+function replayVolatility(
+  minutes: readonly MinuteClose[]
+): (ts: number) => Volatility | null {
+  let known = 0
+  let volatility: Volatility | null = null
+  return (ts) => {
+    const before = known
+    for (
+      let next = minutes[known];
+      next && next.ts <= ts;
+      next = minutes[++known]
+    )
+      volatility = volatility && addMinute(volatility, next)
+    // At the start, and after a hole in the history.
+    if (known > before)
+      volatility ??= createVolatility(
+        minutes.slice(Math.max(0, known - 2 * HISTORY_MINUTES), known)
+      )
+    const oldest = ts - (LONGEST_GAP + 1) * MINUTE
+    return volatility && volatility.last.ts >= oldest ? volatility : null
+  }
+}

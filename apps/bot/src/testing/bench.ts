@@ -1,0 +1,312 @@
+/** A workbench for tests of the trader: a store, a clock that only moves when told, and a made-up market. Nothing in the app imports this. */
+import type {
+  BotControl,
+  Book,
+  LiveEvent,
+  MarketSpec,
+  MarketView,
+  RiskLimits,
+  Rule,
+  RunMode,
+  SignalEntry,
+} from "@ktrader/core"
+import { CONTRACT, DEFAULT_LIMITS, DOLLAR, ruleChecksum } from "@ktrader/core"
+import type { Engine } from "@ktrader/core/live/engine"
+import type { Account } from "@ktrader/core/risk/account"
+import { market, OPEN, ruleWith } from "@ktrader/core/sim/testing"
+import type { DocumentStore, Viewer } from "@ktrader/db"
+import {
+  changeBotControl,
+  checkSignalLog,
+  memoryStore,
+  readBotStatus,
+  readSignals,
+} from "@ktrader/db"
+
+import { createPaperGateway } from "../paper-gateway"
+import type { PaperGateway } from "../paper-gateway"
+import { Trader } from "../trader"
+import type { TraderOptions, Venue } from "../trader"
+
+export { market, OPEN, ruleWith }
+
+export const OWNER: Viewer = { userId: "owner", role: "owner" }
+export const CASH = 1_000 * DOLLAR
+export const TICK_MS = 500
+
+/** Wide enough not to be in the way, unless a test narrows them. */
+export const LIMITS: RiskLimits = {
+  ...DEFAULT_LIMITS,
+  maxQuoteAgeMs: 5_000,
+  minSecondsToClose: 5,
+}
+
+type View = Omit<MarketView, "position" | "orders">
+
+/**
+ * Stands in for the live engine: it shows a rule the prices it was told, as old
+ * as they are, and the odds a test has set. The real engine needs a day of
+ * Bitcoin prices before it has odds of its own.
+ */
+export function plainEngine() {
+  let specs = new Map<string, MarketSpec>()
+  const quotes = new Map<
+    string,
+    Extract<LiveEvent, { type: "quotes" }>["quotes"][number]
+  >()
+  const middles = new Map<string, { ts: number; mid: number }[]>()
+  const indexes: { ts: number; value: number }[] = []
+  const odds = new Map<string, { model: number; blended: number }>()
+  const engine: Pick<Engine, "push" | "view"> = {
+    push(event) {
+      if (event.type === "hello") quotes.clear()
+      if (event.type === "markets")
+        specs = new Map(event.markets.map((spec) => [spec.ticker, spec]))
+      if (event.type === "index")
+        indexes.push({ ts: event.tick.ts, value: event.tick.value })
+      if (event.type === "quotes")
+        for (const quote of event.quotes) {
+          quotes.set(quote.ticker, quote)
+          if (quote.bid === null || quote.ask === null) continue
+          const history = middles.get(quote.ticker) ?? []
+          history.push({ ts: quote.ts, mid: (quote.bid + quote.ask) / 2 })
+          middles.set(quote.ticker, history)
+        }
+    },
+    view(ticker, now): View | null {
+      const spec = specs.get(ticker)
+      if (!spec) return null
+      const quote = quotes.get(ticker)
+      const known = odds.get(ticker)
+      const before = <T extends { ts: number }>(all: T[], ts: number) =>
+        all.findLast((one) => one.ts <= ts)
+      return {
+        ts: now,
+        spec,
+        bid: quote?.bid ?? null,
+        ask: quote?.ask ?? null,
+        bidQty: quote?.bidQty ?? 0,
+        askQty: quote?.askQty ?? 0,
+        quoteAgeMs: quote ? now - quote.ts : Infinity,
+        model: known?.model ?? null,
+        blended: known?.blended ?? null,
+        lastWindowSd: null,
+        newsWindow: false,
+        past: {
+          mid: (ago) =>
+            before(middles.get(ticker) ?? [], now - ago * 1_000)?.mid ?? null,
+          index: (ago) => before(indexes, now - ago * 1_000)?.value ?? null,
+          bigNet: () => 0,
+        },
+      }
+    },
+  }
+  return {
+    engine,
+    /** Sets the odds of YES that a rule sees on one market. */
+    setOdds: (ticker: string, model: number, blended = model): void => {
+      odds.set(ticker, { model, blended })
+    },
+  }
+}
+
+export interface Bench {
+  store: DocumentStore
+  readonly now: number
+  /** The paper gateways that traders opened, oldest first. */
+  gateways: PaperGateway[]
+  /** What happened, in order: every save of the state, every line added to the log and every order that left. */
+  trail: string[]
+  /** Every order that left, with what the store held at that moment: the order in the saved books, and its signal in the log. */
+  sends: { clientId: string; saved: boolean; logged: boolean }[]
+  setOdds(ticker: string, model: number, blended?: number): void
+  /** A trader on this store. Everything a test does not set is as a paper bot has it. */
+  trader(holder: string, options?: Partial<TraderOptions>): Trader
+  /** The process of this trader is gone without a word: it hears nothing and looks at nothing from now on. */
+  kill(trader: Trader): void
+  /** Sends one event to every trader. */
+  feed(event: LiveEvent): void
+  /** The list of markets, as the stream sends it. */
+  list(...specs: MarketSpec[]): void
+  /** Best prices in cents with `contracts` on each, as a book and as a quote. */
+  quote(ticker: string, bid: number, ask: number, contracts?: number): void
+  /** Lets `ms` pass in steps of half a second. Every trader looks at each step. */
+  run(ms: number): Promise<void>
+  control(
+    change: Partial<Omit<BotControl, "revision" | "updatedTs">>
+  ): Promise<void>
+  /** Switches the bot on with a rule, on paper unless said otherwise. */
+  arm(rule: Rule, changes?: Partial<BotControl>): Promise<void>
+  status(): ReturnType<typeof readBotStatus>
+  signals(): Promise<SignalEntry[]>
+  checkLog(trader: Trader): ReturnType<typeof checkSignalLog>
+}
+
+export function bench(start = OPEN + 60_000): Bench {
+  const store = memoryStore()
+  const { engine, setOdds } = plainEngine()
+  const traders: Trader[] = []
+  const gateways: PaperGateway[] = []
+  const trail: string[] = []
+  const sends: Bench["sends"] = []
+  const inStore = { saved: new Set<string>(), logged: new Set<string>() }
+  let now = start
+  let opened = 0
+
+  // The trail: what reached the store, in the order it did.
+  const swap = store.compareAndSwap.bind(store)
+  store.compareAndSwap = async (name, body, expected) => {
+    const etag = await swap(name, body, expected)
+    if (etag === null) return null
+    const text =
+      typeof body === "string" ? body : new TextDecoder().decode(body)
+    if (name.endsWith("/state.json")) {
+      trail.push("save")
+      const { ledger } = JSON.parse(text) as { ledger: Record<string, unknown> }
+      inStore.saved = new Set(Object.keys(ledger))
+    }
+    if (name.includes("/signals/")) {
+      trail.push("log")
+      for (const row of text.split("\n")) {
+        if (row === "") continue
+        const { line } = JSON.parse(row) as {
+          line: { kind: string; order?: { clientId: string } | null }
+        }
+        if (line.kind === "signal" && line.order)
+          inStore.logged.add(line.order.clientId)
+      }
+    }
+    return etag
+  }
+
+  const paper = (holder: string, account: Account, at: number): Venue => {
+    const gateway = createPaperGateway({
+      account,
+      id: `${holder}-${++opened}`,
+      now: at,
+    })
+    const place = gateway.place.bind(gateway)
+    gateway.place = (request) => {
+      const { clientId } = request
+      trail.push(`place ${clientId}`)
+      sends.push({
+        clientId,
+        saved: inStore.saved.has(clientId),
+        logged: inStore.logged.has(clientId),
+      })
+      return place(request)
+    }
+    gateways.push(gateway)
+    return {
+      gateway,
+      hear: (event, ts) => {
+        gateway.hear(event, ts)
+      },
+      advance: (ts) => {
+        gateway.advance(ts)
+      },
+    }
+  }
+
+  const feed = (event: LiveEvent): void => {
+    for (const trader of traders) trader.hear(event, now)
+  }
+
+  return {
+    store,
+    get now() {
+      return now
+    },
+    gateways,
+    trail,
+    sends,
+    setOdds,
+    trader(holder, options = {}) {
+      const trader = new Trader({
+        store,
+        viewer: OWNER,
+        holder,
+        switches: { allowLive: false, allowDemo: false },
+        ceilings: {
+          ...DEFAULT_LIMITS,
+          maxQuoteAgeMs: 60_000,
+          minSecondsToClose: 0,
+        },
+        paperCash: CASH,
+        shiftEndsTs: null,
+        engine,
+        open(mode: RunMode, account, at) {
+          if (mode !== "paper")
+            throw new Error(`This bench trades on paper only, not on ${mode}.`)
+          return paper(holder, account, at)
+        },
+        ...options,
+      })
+      traders.push(trader)
+      return trader
+    },
+    kill(trader) {
+      traders.splice(traders.indexOf(trader), 1)
+    },
+    feed,
+    list(...specs) {
+      feed({ type: "markets", markets: specs })
+    },
+    quote(ticker, bid, ask, contracts = 100) {
+      const qty = contracts * CONTRACT
+      const book: Book = {
+        ticker,
+        ts: now,
+        bids: [{ price: bid * 100, qty }],
+        asks: [{ price: ask * 100, qty }],
+      }
+      feed({
+        type: "quotes",
+        quotes: [
+          {
+            ticker,
+            ts: now,
+            bid: bid * 100,
+            bidQty: qty,
+            ask: ask * 100,
+            askQty: qty,
+            last: null,
+          },
+        ],
+      })
+      feed({ type: "book", book })
+    },
+    async run(ms) {
+      for (let passed = 0; passed < ms; passed += TICK_MS) {
+        now += TICK_MS
+        for (const trader of [...traders]) await trader.look(now)
+        // Answers of the gateway arrive between two looks.
+        await new Promise((done) => setImmediate(done))
+      }
+    },
+    control: (change) => changeBotControl(store, OWNER, now, () => change),
+    arm: (rule, changes = {}) =>
+      changeBotControl(store, OWNER, now, () => ({
+        enabled: true,
+        mode: "paper",
+        plan: { kind: "rule", rule, counted: false, checksum: null },
+        limits: LIMITS,
+        armedTs: now,
+        armedUntil: now + 3_600_000,
+        flattenOnStop: false,
+        ...changes,
+      })),
+    status: () => readBotStatus(store, OWNER),
+    signals: () => readSignals(store, OWNER),
+    checkLog: (trader) =>
+      checkSignalLog(store, OWNER, trader.status?.signals ?? null),
+  }
+}
+
+/** A plan that counts, with the checksum of its rule. */
+export const frozen = (rule: Rule): BotControl["plan"] => ({
+  kind: "rule",
+  rule,
+  counted: true,
+  checksum: ruleChecksum(rule),
+})

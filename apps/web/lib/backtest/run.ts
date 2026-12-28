@@ -1,0 +1,112 @@
+/**
+ * One run, as it happens inside the worker: loads the days the server allowed,
+ * a few at a time, replays the rule with `runBacktest` and works out what the
+ * tries so far ask of the result. Every number is the engine's.
+ */
+import type { BacktestResult, MarketBars } from "@ktrader/core"
+import { runBacktest } from "@ktrader/core/sim/backtest"
+import { triesBar, verdictAfterTries } from "@ktrader/core/tries"
+import { unpackBars } from "@ktrader/db/bars"
+
+import type { DayView, RunTicket } from "./api"
+import type { FromWorker } from "./messages"
+
+/** Days asked for at once: enough to keep a fast line busy, and few enough for a phone. */
+const AT_ONCE = 3
+
+export interface RunTools {
+  /** One day's packed markets. Rejects with a sentence for the owner. */
+  loadDay(day: DayView): Promise<Uint8Array>
+  post(message: FromWorker): void
+}
+
+const wordsOf = (error: unknown, otherwise: string): string =>
+  error instanceof Error && error.message !== "" ? error.message : otherwise
+
+function unpack(packed: Uint8Array): MarketBars[] {
+  try {
+    return unpackBars(packed)
+  } catch {
+    throw new Error("A day of the data arrived damaged. Start the run again.")
+  }
+}
+
+/** Never rejects: whatever goes wrong is posted as `failed`. */
+export async function runTicket(
+  ticket: RunTicket,
+  { loadDay, post }: RunTools
+): Promise<void> {
+  const { run, days, dataset, tried } = ticket
+  const runId = run.id
+  const total = days.reduce((sum, day) => sum + day.bytes, 0)
+  const byDay = new Array<MarketBars[]>(days.length)
+  let loaded = 0
+  let done = 0
+  let next = 0
+  let failed = false
+  const progress = (): void => {
+    if (failed) return
+    post({
+      type: "loading",
+      runId,
+      loaded,
+      total,
+      days: done,
+      ofDays: days.length,
+    })
+  }
+
+  async function loadNext(): Promise<void> {
+    for (let at = next++; at < days.length; at = next++) {
+      const day = days[at]
+      if (!day) return
+      byDay[at] = unpack(await loadDay(day))
+      loaded += day.bytes
+      done += 1
+      progress()
+    }
+  }
+
+  progress()
+  try {
+    await Promise.all(Array.from({ length: AT_ONCE }, loadNext))
+  } catch (error) {
+    // The others stop asking for more, and say nothing after this.
+    next = days.length
+    failed = true
+    return post({
+      type: "failed",
+      runId,
+      problem: wordsOf(
+        error,
+        "A day of the data could not be loaded. Check the connection and start the run again."
+      ),
+    })
+  }
+
+  post({ type: "running", runId })
+  let result: BacktestResult
+  try {
+    result = runBacktest({
+      rule: run.rule,
+      reaction: run.reaction,
+      dataset,
+      markets: byDay.flat(),
+      locked: run.locked,
+      tried,
+    })
+  } catch (error) {
+    return post({
+      type: "failed",
+      runId,
+      problem: wordsOf(error, "The rule could not be replayed on this data."),
+    })
+  }
+  const bar = triesBar(result.all, tried)
+  post({
+    type: "done",
+    runId,
+    result: { ...result, verdict: verdictAfterTries(result.verdict, bar) },
+    bar,
+  })
+}

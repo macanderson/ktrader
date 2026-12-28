@@ -1,0 +1,613 @@
+import { renderToStaticMarkup } from "react-dom/server"
+import { describe, expect, it } from "vitest"
+
+import { CalibrationChart } from "@ktrader/ui/kit/calibration-chart"
+import { CallCard } from "@ktrader/ui/kit/call-card"
+import { EquityChart } from "@ktrader/ui/kit/equity-chart"
+import { FeedBadge } from "@ktrader/ui/kit/feed-badge"
+import { LadderTable } from "@ktrader/ui/kit/ladder-table"
+import { LandingChart } from "@ktrader/ui/kit/landing-chart"
+import { OddsCompare } from "@ktrader/ui/kit/odds-compare"
+import { ReasonText } from "@ktrader/ui/kit/reason-text"
+import { SettlingStrip } from "@ktrader/ui/kit/settling-strip"
+import { SetupNotice } from "@ktrader/ui/kit/setup-notice"
+import { SizeSplit } from "@ktrader/ui/kit/size-split"
+import { StatTile } from "@ktrader/ui/kit/stat-tile"
+import { TradeTape } from "@ktrader/ui/kit/trade-tape"
+import type {
+  ContractRow,
+  FeedState,
+  MarketName,
+  ParentOrder,
+  Score,
+  Verdict,
+} from "@ktrader/ui/lib/contract"
+import { FEED_WORDS } from "@ktrader/ui/lib/words"
+
+/** 9 December 2026, 2:15 PM in New York. */
+const OPEN = Date.UTC(2026, 11, 9, 19, 15)
+const MINUTE = 60_000
+const HREF = "https://kalshi.com/markets/sample"
+
+/** The words a reader gets, without the markup around them. */
+const plainText = (markup: string): string =>
+  markup
+    .replace(/<[^>]+>/g, " ")
+    .replaceAll("&#x27;", "'")
+    .replace(/\s+/g, " ")
+    .replace(/ (?=[,.%¢])/g, "")
+    .trim()
+
+const words = (element: React.ReactElement): string =>
+  plainText(renderToStaticMarkup(element))
+
+const updown: MarketName = {
+  ticker: "SAMPLE",
+  kind: "updown",
+  title: "",
+  label: "Up",
+  openTs: OPEN,
+  closeTs: OPEN + 15 * MINUTE,
+  floorStrike: 50_000,
+  capStrike: null,
+}
+
+const scoreOf = (verdict: Verdict, over: Partial<Score> = {}): Score => ({
+  ticker: "SAMPLE",
+  ts: OPEN,
+  model: 0.67,
+  market: 0.54,
+  blended: 0.63,
+  modelWeight: 0.6,
+  edgeYes: 627,
+  edgeNo: -1173,
+  verdict,
+  ...over,
+})
+
+const buy: Verdict = {
+  kind: "trade",
+  side: "yes",
+  price: 5500,
+  maxPrice: 5800,
+  edge: 627,
+  contracts: 160,
+}
+
+describe("CallCard", () => {
+  const card = (
+    score: Score,
+    {
+      now = OPEN + 8 * MINUTE,
+      quote = { bid: 5300, ask: 5500 },
+    }: {
+      now?: number | null
+      quote?: { bid: number | null; ask: number | null }
+    } = {}
+  ) => (
+    <CallCard
+      market={updown}
+      quote={{ ...quote, ts: score.ts }}
+      score={score}
+      now={now}
+      href={HREF}
+    />
+  )
+
+  it("says up in a word, with the odds, the price, the edge and what to buy", () => {
+    const text = words(card(scoreOf(buy)))
+    for (const part of [
+      "UP",
+      "Odds up 63%",
+      "Kalshi price 55¢",
+      "+6.3¢",
+      "Pay up to 58¢",
+      "Contracts 160",
+      "Costs $88.00 + fee",
+      "Expected +$10.03",
+      "07:00",
+    ])
+      expect(text).toContain(part)
+  })
+
+  it("turns the odds and the price around for a call on down", () => {
+    const text = words(
+      card(
+        scoreOf(
+          {
+            kind: "trade",
+            side: "no",
+            price: 5900,
+            maxPrice: 6100,
+            edge: 531,
+            contracts: 85,
+          },
+          { blended: 0.34 }
+        ),
+        { quote: { bid: 4100, ask: 4200 } }
+      )
+    )
+    for (const part of ["DOWN", "Odds down 66%", "Kalshi price 59¢", "+5.3¢"])
+      expect(text).toContain(part)
+  })
+
+  it("opens the exact contract from both buttons, in a new tab", () => {
+    const links = [
+      ...renderToStaticMarkup(card(scoreOf(buy))).matchAll(/<a [^>]+>/g),
+    ].map(([link]) => link)
+    expect(links).toHaveLength(2)
+    // Only the side of the call is filled.
+    expect(links[0]).toContain("bg-up-solid")
+    expect(links[1]).not.toContain("bg-down-solid")
+    for (const link of links) {
+      expect(link).toContain(`href="${HREF}"`)
+      expect(link).toContain('target="_blank"')
+      expect(link).toContain('rel="noopener noreferrer"')
+    }
+  })
+
+  it("stays calm and gives the reason while waiting", () => {
+    const element = card(
+      scoreOf(
+        { kind: "wait", reason: "fair_price" },
+        { blended: 0.55, edgeYes: -173, edgeNo: -373 }
+      )
+    )
+    const text = words(element)
+    expect(text).toContain("WAIT The price is fair")
+    expect(text).toContain("−1.7¢")
+    expect(text).not.toContain("Pay up to")
+    expect(renderToStaticMarkup(element)).toContain('data-tone="wait"')
+  })
+
+  it("makes no call on a contract that has ended", () => {
+    const text = words(card(scoreOf(buy), { now: updown.closeTs }))
+    expect(text).toContain("CLOSED The contract has ended")
+    expect(text).toContain("See the result on Kalshi")
+    expect(text).not.toMatch(/Buy YES|Buy NO|Pay up to|\+6\.3/)
+  })
+
+  it("puts no price on the buttons when the prices are out of date", () => {
+    const text = words(card(scoreOf({ kind: "wait", reason: "stale_data" })))
+    const button = "Price out of date (opens in a new tab)"
+    expect(text).toContain(`Buy YES ${button} Buy NO ${button}`)
+  })
+
+  it("says when nobody is selling a side", () => {
+    const text = words(
+      card(scoreOf({ kind: "wait", reason: "no_quote" }), {
+        quote: { bid: null, ask: 5500 },
+      })
+    )
+    expect(text).toContain("Buy NO No offer now")
+    expect(text).toMatch(/Buy YES on Kalshi 55¢/)
+  })
+
+  it("shows no time before the browser knows it", () => {
+    expect(words(card(scoreOf(buy), { now: null }))).not.toMatch(/\d\d:\d\d\b/)
+  })
+})
+
+describe("LadderTable", () => {
+  const row = (
+    floorStrike: number | null,
+    capStrike: number | null = null,
+    verdict: Verdict = { kind: "wait", reason: "fair_price" }
+  ): ContractRow => ({
+    spec: {
+      ...updown,
+      ticker: `SAMPLE-${floorStrike}`,
+      kind: capStrike === null ? "above" : "range",
+      floorStrike,
+      capStrike,
+      closeTs: OPEN + 45 * MINUTE,
+    },
+    quote: {
+      ticker: "SAMPLE",
+      ts: OPEN,
+      bid: 2000,
+      bidQty: 100,
+      ask: 2200,
+      askQty: 100,
+      last: null,
+    },
+    score: scoreOf(verdict, { blended: 0.31, edgeYes: 780, edgeNo: -1210 }),
+  })
+  const levels = [row(50_300), row(50_200), row(50_100)]
+  const table = (rows: ContractRow[], price: number | null) => (
+    <LadderTable
+      rows={rows}
+      price={price}
+      linkTo={(ticker) => `${HREF}/${ticker}`}
+    />
+  )
+  /** The strikes and the Bitcoin line, from top to bottom. */
+  const order = (rows: ContractRow[], price: number) =>
+    [
+      ...words(table(rows, price)).matchAll(
+        /Bitcoin \$[\d,.]+|\$[\d,]+(?:–[\d,]+)?(?= )/g
+      ),
+    ].map(([found]) => found)
+
+  it("puts Bitcoin between the levels it is between", () => {
+    expect(order(levels, 50_113.42)).toEqual([
+      "$50,300",
+      "$50,200",
+      "Bitcoin $50,113.42",
+      "$50,100",
+    ])
+    expect(order(levels, 51_000)[0]).toBe("Bitcoin $51,000.00")
+    expect(order(levels, 49_000).at(-1)).toBe("Bitcoin $49,000.00")
+  })
+
+  it("says which range Bitcoin is in", () => {
+    const ranges = [row(50_200, 50_299.99), row(50_100, 50_199.99)]
+    expect(order(ranges, 50_113.42)).toEqual([
+      "$50,200–50,300",
+      "Bitcoin $50,113.42",
+      "$50,100–50,200",
+    ])
+    expect(words(table(ranges, 50_113.42))).toContain(
+      "$50,113.42 is in the range below"
+    )
+    expect(words(table(ranges, 51_000))).not.toContain("in the range below")
+  })
+
+  describe("with only some of the rows", () => {
+    // $52,500 down to $50,100, like the 25 levels the live feed follows.
+    const many = Array.from({ length: 25 }, (_, i) => row(52_500 - i * 100))
+    const shown = (price: number | null, most = 13) =>
+      words(
+        <LadderTable
+          rows={many}
+          most={most}
+          price={price}
+          linkTo={(ticker) => ticker}
+        />
+      ).match(/\$5\d,\d{3}(?= \d)/g) ?? []
+
+    it("shows the middle and stays there while the price wanders", () => {
+      const middle = shown(51_310)
+      expect(middle).toHaveLength(13)
+      expect(middle.at(0)).toBe("$51,900")
+      expect(middle.at(-1)).toBe("$50,700")
+      for (const price of [50_960, 51_190, 51_610, null])
+        expect(shown(price)).toEqual(middle)
+    })
+
+    it("goes along when the price gets close to the end", () => {
+      expect(shown(50_710)).toContain("$50,500")
+      expect(shown(51_890)).toContain("$52,100")
+      expect(shown(49_000).at(-1)).toBe("$50,100")
+      expect(shown(60_000).at(0)).toBe("$52,500")
+      expect(shown(60_000)).toHaveLength(13)
+    })
+
+    it("shows everything when there is less than that", () => {
+      expect(shown(51_310, 40)).toHaveLength(25)
+    })
+  })
+
+  it("names the side and the price of every link", () => {
+    const markup = renderToStaticMarkup(table(levels, null))
+    expect(markup).toContain(
+      'aria-label="$50,300: YES at 22 cents, opens Kalshi in a new tab"'
+    )
+    expect(markup).toContain(`href="${HREF}/SAMPLE-50300"`)
+    expect(markup).not.toContain("Bitcoin <")
+  })
+
+  it("names no side for an edge that rounds to nothing", () => {
+    const text = (edgeYes: number) => {
+      const level = row(50_300)
+      const score = { ...level.score, edgeYes }
+      return words(table([{ ...level, score }], null))
+    }
+    expect(text(6)).toContain("YES +0.1")
+    expect(text(4)).not.toContain("YES 0.0")
+    expect(text(4)).toContain(" 0.0 ")
+  })
+
+  it("keeps room for the side in a narrow table, so that the columns stay where they are", () => {
+    const room = (edgeYes: number) => {
+      const level = row(50_300)
+      const score = { ...level.score, edgeYes }
+      return renderToStaticMarkup(table([{ ...level, score }], null)).match(
+        /<span class="inline-block min-w-6 [^"]*">([^<]*)<\/span>/
+      )?.[1]
+    }
+    expect(room(6)).toBe("YES")
+    expect(room(4)).toBe("")
+  })
+
+  it("fills the edge only of a contract worth buying", () => {
+    const filled = (verdict: Verdict) =>
+      renderToStaticMarkup(table([row(50_300, null, verdict)], null)).split(
+        "bg-up-solid"
+      ).length - 1
+    // Once in the column of a narrow table, once in the YES column of a wide one.
+    expect(filled(buy)).toBe(2)
+    expect(filled({ kind: "wait", reason: "unproven" })).toBe(0)
+  })
+})
+
+describe("the final minute", () => {
+  const strip = (readings: number, average: number, needed: number | null) =>
+    words(
+      <SettlingStrip
+        settling={{ readings, average, needed }}
+        target={50_075.22}
+      />
+    )
+
+  it("says what could still change the result", () => {
+    expect(strip(28, 50_104.31, 50_049.77)).toContain(
+      "The average so far is $50,104.31, above the target of $50,075.22. To change the result, the rest has to average below $50,049.77."
+    )
+    expect(strip(51, 50_061.4, 50_153.54)).toContain("average above $50,153.54")
+  })
+
+  it("claims nothing is left to change once every reading is in", () => {
+    const text = strip(60, 50_104.31, null)
+    expect(text).toContain("60 of 60")
+    expect(text).toContain("The average is $50,104.31")
+    expect(text).not.toContain("To change")
+    // Two readings were lost, and the minute is over all the same.
+    expect(strip(58, 50_104.31, null)).toContain("The average is")
+  })
+})
+
+describe("numbers that are missing", () => {
+  it("are dashes, never zeros", () => {
+    const empty = { model: null, blended: null, modelWeight: 0 }
+    const text = words(
+      <OddsCompare
+        score={empty}
+        quote={{ bid: null, ask: null }}
+        question="Up?"
+      />
+    )
+    expect(text).toMatch(/ktrader – Kalshi – Both combined –$/)
+    expect(words(<StatTile label="Calls" value={null} />)).toBe(
+      "Calls – not known yet"
+    )
+  })
+
+  it("draw no chart", () => {
+    expect(words(<EquityChart points={[]} />)).toBe("")
+    expect(words(<CalibrationChart bins={[]} />)).toBe("")
+    expect(words(<LandingChart buckets={[]} price={null} />)).toBe("")
+  })
+})
+
+describe("OddsCompare", () => {
+  it("shows tenths of a cent where Kalshi trades in them", () => {
+    const text = words(
+      <OddsCompare
+        score={{ model: 0.991, blended: 0.993, modelWeight: 0.6 }}
+        quote={{ bid: 9950, ask: 9960 }}
+        question="Up?"
+      />
+    )
+    expect(text).toContain("Kalshi 99.5–99.6¢ Both combined 99.3%")
+  })
+
+  it("says how much our own odds count, and in which direction", () => {
+    const said = (modelWeight: number) =>
+      words(
+        <OddsCompare
+          score={{ model: 0.6, blended: 0.55, modelWeight }}
+          quote={{ bid: 5000, ask: 5100 }}
+          question="Up?"
+        />
+      )
+    expect(said(0.3)).toContain("30% of the gap between the two counts")
+    expect(said(-0.12)).toContain(
+      "12% of the gap counts in the other direction"
+    )
+    expect(said(0)).toContain("do not count right now")
+  })
+})
+
+describe("EquityChart", () => {
+  const curve = (...cents: number[]) =>
+    renderToStaticMarkup(
+      <EquityChart
+        points={cents.map((amount, i) => ({
+          ts: OPEN + i * MINUTE,
+          pnl: amount * 10_000,
+        }))}
+      />
+    )
+  /** What stands beside the plot, top to bottom, and below it. */
+  const axes = (markup: string) => {
+    const [, amounts = "", times = ""] =
+      /[AP]M ((?:[+−]?\$[\d.,KM]+ )+)((?:\d+:\d\d [AP]M )+)Show/.exec(
+        plainText(markup)
+      ) ?? []
+    return { amounts: amounts.trim().split(" "), times: times.trim() }
+  }
+
+  it("never labels two lines alike, however small the stakes", () => {
+    for (const cents of [[35], [-20, 35], [120, -70], [250, -90], [990]]) {
+      const { amounts } = axes(curve(...cents))
+      expect(amounts.length).toBeGreaterThan(1)
+      expect(new Set(amounts).size).toBe(amounts.length)
+    }
+    expect(axes(curve(-20, 35)).amounts).toContain("+$0.20")
+    expect(axes(curve(-900, 4_000)).amounts).toContain("+$20")
+  })
+
+  it("keeps the labels of large amounts short", () => {
+    const labels = (cents: number) => axes(curve(cents)).amounts.join(" ")
+    expect(labels(-650_000)).toBe("−$6K −$4K −$2K $0")
+    expect(labels(160_000)).toBe("$0 +$500 +$1K +$1.5K")
+    expect(labels(12_000_000)).toBe("$0 +$50K +$100K")
+  })
+
+  it("has a scale while nothing is won or lost", () => {
+    expect(axes(curve(0, 0)).amounts).toContain("+$0.50")
+  })
+
+  it("shows a single trade as one dot with one time", () => {
+    const markup = curve(431)
+    expect(plainText(markup)).toMatch(/^\+\$4\.31 /)
+    expect(axes(markup).times).toBe("2:15 PM")
+    expect(markup.split("ring-background").length - 1).toBe(1)
+    expect(curve(431, 520)).not.toContain("ring-background")
+  })
+
+  it("names the year once a day could be meant twice", () => {
+    const span = (days: number) =>
+      words(
+        <EquityChart
+          points={[0, days].map((day) => ({
+            ts: OPEN + day * 1440 * MINUTE,
+            pnl: 0,
+          }))}
+        />
+      )
+    expect(span(30)).toMatch(/ Dec 9 Dec 24 Jan 8 Show/)
+    expect(span(365)).toMatch(/ Dec 9, 2026 Jun 10, 2027 Dec 9, 2027 Show/)
+  })
+})
+
+describe("LandingChart", () => {
+  it("names the range Bitcoin is in, also at the open ends", () => {
+    const buckets = [
+      { from: null, to: 50_000, model: 0.2, market: 0.25 },
+      { from: 50_000, to: 50_100, model: 0.5, market: 0.45 },
+      { from: 50_100, to: null, model: 0.3, market: 0.3 },
+    ]
+    const at = (price: number) =>
+      words(<LandingChart buckets={buckets} price={price} />)
+    expect(at(50_000)).toMatch(/^\$50,000 to 50,100 Kalshi 45%, ktrader 50%/)
+    expect(at(49_000)).toMatch(/^Below \$50,000/)
+    expect(at(51_000)).toMatch(/^\$50,100 or more/)
+  })
+
+  describe("along the bottom", () => {
+    const chart = (from: number, step: number, levels: number, model = true) =>
+      words(
+        <LandingChart
+          price={null}
+          buckets={Array.from({ length: levels + 1 }, (_, i) => ({
+            from: i === 0 ? null : from + (i - 1) * step,
+            to: i === levels ? null : from + i * step,
+            model: model ? 0.1 : null,
+            market: model ? null : 0.1,
+          }))}
+        />
+      )
+    /** The labels come right after the shares and before the legend. */
+    const labels = (text: string) =>
+      /% ((?:\$[\d,]+ )+)(?:ktrader|Kalshi)/.exec(text)?.[1]?.trim()
+
+    it("has a few round prices, whatever the number of levels", () => {
+      expect(labels(chart(49_900, 100, 25))).toBe("$50,000 $51,000 $52,000")
+      expect(labels(chart(49_700, 100, 8))).toBe(
+        "$49,800 $50,000 $50,200 $50,400"
+      )
+      expect(labels(chart(49_900, 100, 5))).toBe("$49,900 $50,100 $50,300")
+      expect(labels(chart(61_250, 250, 9))).toBe(
+        "$61,500 $62,000 $62,500 $63,000"
+      )
+      expect(labels(chart(50_000, 100, 1))).toBe("$50,000")
+    })
+
+    it("explains only what is drawn", () => {
+      const legend = (text: string) =>
+        /\$[\d,]+ ((?:Kalshi|ktrader|, where Bitcoin is now| )+) Show/.exec(
+          text
+        )?.[1]
+      expect(legend(chart(49_900, 100, 25))).toBe("ktrader")
+      expect(legend(chart(49_900, 100, 25, false))).toBe("Kalshi")
+    })
+  })
+})
+
+describe("flow", () => {
+  const order: ParentOrder = {
+    id: "1",
+    ticker: "SAMPLE",
+    ts: OPEN,
+    taker: "no",
+    qty: 1_200_000,
+    avgPrice: 4950,
+    worstPrice: 4900,
+    cost: 6_060_000_000,
+    effective: 6_060_000_000,
+    tier: "mega",
+    prints: 9,
+    levels: 3,
+    sweep: true,
+    tail: false,
+    direction: -1,
+    msToClose: 5 * MINUTE,
+  }
+
+  it("shows what a buyer of NO paid, not the YES price", () => {
+    const text = words(<TradeTape orders={[order]} />)
+    expect(text).toContain("NO")
+    expect(text).toContain("12,000 50.5¢ $6.06K")
+  })
+
+  it("says both sides of every size in words", () => {
+    const none = { yes: 0, no: 0, orders: 0 }
+    const text = words(
+      <SizeSplit
+        flow={{
+          tiers: {
+            mega: { yes: 6_000_000_000, no: 0, orders: 1 },
+            whale: none,
+            mid: none,
+            retail: { yes: 400_000_000, no: 1_300_000_000, orders: 212 },
+          },
+        }}
+      />
+    )
+    expect(text).toContain("$6.00K on YES, $0 on NO, from 1 order +$6.00K")
+    expect(text).toContain("$400 on YES, $1.30K on NO, from 212 orders −$900")
+  })
+})
+
+describe("states", () => {
+  it.each(Object.keys(FEED_WORDS) as FeedState[])(
+    "a feed that is %s says so in a word",
+    (state) => {
+      const feed = { label: "Kalshi", state, delayMs: 7, note: null }
+      expect(words(<FeedBadge feed={feed} />)).toContain(
+        `Kalshi ${FEED_WORDS[state]}`
+      )
+    }
+  )
+
+  it("lists what is switched off, and nothing when all is set", () => {
+    const missing = (id: string) => ({
+      id,
+      title: id,
+      adds: "Adds something.",
+      variables: ["SOME_KEY"],
+    })
+    expect(words(<SetupNotice missing={[]} />)).toBe("")
+    expect(words(<SetupNotice missing={[missing("a")]} />)).toMatch(
+      /^One thing is switched off/
+    )
+    const five = ["a", "b", "c", "d", "e"].map(missing)
+    expect(words(<SetupNotice missing={five} />)).toMatch(
+      /^5 things are switched off/
+    )
+  })
+
+  it("explains every kind of reason", () => {
+    expect(words(<ReasonText about="wait" reason="closing" />)).toContain(
+      "Too close to the end"
+    )
+    expect(words(<ReasonText about="stop" reason="stale_data" />)).toContain(
+      "Prices stopped arriving"
+    )
+    expect(words(<ReasonText about="backtest" reason="loses" />)).toContain(
+      "Loses money"
+    )
+  })
+})

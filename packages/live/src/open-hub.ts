@@ -1,0 +1,112 @@
+/**
+ * Puts a hub together for a server: Kalshi's clients, the request budget and the
+ * key, if there is one. For the web app, the scheduled jobs and the bot.
+ */
+import { validateHeaderValue } from "node:http"
+import type { Agent } from "node:http"
+
+import { createBudget } from "@ktrader/kalshi/budget"
+import { LIVE_HOSTS } from "@ktrader/kalshi/hosts"
+import type { KalshiHosts } from "@ktrader/kalshi/hosts"
+import { KalshiRest } from "@ktrader/kalshi/rest"
+import {
+  authHeaders,
+  CredentialError,
+  credentialsFrom,
+} from "@ktrader/kalshi/sign"
+import type { KalshiCredentials } from "@ktrader/kalshi/sign"
+
+import { systemClock } from "./clock"
+import type { Feed, OpenFeed } from "./feed"
+import { createHub } from "./hub"
+import type { Hub, HubOptions } from "./hub"
+import { kalshiFeed } from "./kalshi-feed"
+
+/**
+ * Kalshi gives an address 200 tokens a second, but a server can share its address
+ * with strangers. The capacity is what a start costs: the contracts and five
+ * pages of trades.
+ */
+const BUDGET = { capacity: 300, perSecond: 50 }
+
+export interface ReadKey {
+  /** Null reads Kalshi's public endpoints every few seconds. */
+  credentials: KalshiCredentials | null
+  /** Why there is no key, as one sentence for the page. */
+  whyPolling?: string
+}
+
+/** A key as it was saved. A half that is missing is empty. */
+export interface SavedKey {
+  keyId: string
+  privateKey: string
+}
+
+/** A key can look right and still be too short to sign, or have a character in its ID that no request may carry. */
+function tryOut(credentials: KalshiCredentials): void {
+  try {
+    const headers = authHeaders(credentials, "GET", "/")
+    for (const [name, value] of Object.entries(headers))
+      validateHeaderValue(name, value)
+  } catch {
+    throw new CredentialError(
+      "The API key cannot be used. Copy its ID and the private key again."
+    )
+  }
+}
+
+/** Makes a saved key usable, or says why prices have to do without one. The sentence never holds a part of it. */
+export function parseKey(saved: SavedKey | null): ReadKey {
+  try {
+    const credentials = credentialsFrom(saved?.keyId, saved?.privateKey)
+    if (credentials) tryOut(credentials)
+    return credentials
+      ? { credentials }
+      : {
+          credentials,
+          whyPolling:
+            "There is no API key, so prices are read every few seconds.",
+        }
+  } catch (error) {
+    if (!(error instanceof CredentialError)) throw error
+    const whyPolling = `${error.message} Until that is fixed, prices are read every few seconds.`
+    return { credentials: null, whyPolling }
+  }
+}
+
+export interface OpenHubOptions
+  extends ReadKey, Pick<HubOptions, "watchExchanges" | "clock" | "pollEvery"> {
+  /** The real exchange unless told otherwise. */
+  hosts?: KalshiHosts
+  /** Both are for networks that need a proxy. */
+  agent?: Agent
+  fetch?: typeof globalThis.fetch
+}
+
+export function openHub(options: OpenHubOptions): Hub {
+  const { credentials, hosts = LIVE_HOSTS, agent, fetch, ...rest } = options
+  const { clock = systemClock } = options
+  const now = (): number => clock.now()
+  let feed: Feed | null = null
+
+  const client = new KalshiRest({
+    hosts,
+    fetch,
+    now,
+    budget: createBudget({ ...BUDGET, now }),
+    // Whatever fails is asked again soon anyway.
+    tries: 2,
+    timeoutMs: 5_000,
+    // A signed request counts against the account and not against a shared address.
+    // But Kalshi turns down everything a wrong key has signed, so it has to prove itself first.
+    sign: (method, path, ts) =>
+      credentials && feed?.status().isLive
+        ? authHeaders(credentials, method, path, ts)
+        : {},
+  })
+  const live = { credentials, rest: client, url: hosts.socket, agent, now }
+  const openFeed: OpenFeed | null = credentials
+    ? (sink) => (feed = kalshiFeed({ ...live, credentials })(sink))
+    : null
+  return createHub({ ...rest, rest: client, openFeed })
+}

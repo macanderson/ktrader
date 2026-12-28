@@ -1,0 +1,531 @@
+import { BOT_REACTION } from "@ktrader/core"
+import type { BacktestResult } from "@ktrader/core"
+import { PRESETS } from "@ktrader/core/rules/presets"
+import { runBacktest } from "@ktrader/core/sim/backtest"
+import { triesBar } from "@ktrader/core/tries"
+import { cents, signedCentsValue } from "@ktrader/ui/lib/format"
+import { expect } from "@playwright/test"
+import type { Locator, Page } from "@playwright/test"
+
+import type { BacktestSetup, Refusal, RunTicket } from "../lib/backtest/api"
+import { PATHS } from "../lib/backtest/api"
+import { SAMPLE_DATASET } from "../lib/backtest/testing"
+import {
+  DATABASE,
+  LOCKED_DAYS,
+  LOCKED_FROM,
+  OPEN_DAYS,
+  PER_DAY,
+  sampleMarkets,
+  test,
+} from "./backtest-sample"
+import { accessibilityProblems, seen } from "./support"
+
+// One after the other: every test fills the storage of its worker's app anew.
+test.describe.configure({ mode: "default" })
+
+const [preset] = PRESETS
+if (!preset) throw new Error("the presets are gone")
+/** The rule the page opens with. */
+const favorite = preset.rule
+
+/** What the engine makes of that rule on the open days of the sample. */
+function expected(tried: number): BacktestResult {
+  return runBacktest({
+    rule: favorite,
+    reaction: BOT_REACTION,
+    dataset: { id: SAMPLE_DATASET, version: "any", lockedFrom: LOCKED_FROM },
+    markets: sampleMarkets().slice(0, OPEN_DAYS).flat(),
+    locked: false,
+    tried,
+  })
+}
+
+const main = (page: Page): Locator => seen(page.getByRole("main"))
+const settings = (page: Page): Locator =>
+  main(page).getByRole("region", { name: "Test settings" })
+const result = (page: Page): Locator =>
+  main(page).getByRole("region", { name: "Result" })
+const runButton = (page: Page): Locator =>
+  settings(page).getByRole("button", { name: "Run the test" })
+
+async function open(page: Page, origin: string): Promise<void> {
+  await page.goto(`${origin}/backtest`)
+  await expect(runButton(page)).toBeEnabled()
+}
+
+/** Runs the test and waits until the server has the result. */
+async function run(page: Page): Promise<void> {
+  await runButton(page).click()
+  await expect(result(page)).toBeVisible()
+  await expect(runButton(page)).toBeEnabled()
+  await expect(settings(page).getByText("Saving the result.")).toHaveCount(0)
+  await expect(settings(page).getByRole("alert")).toHaveCount(0)
+}
+
+test("says what is missing when there is no storage", async ({
+  page,
+  bare,
+}, testInfo) => {
+  await page.goto(`${bare.origin}/backtest`)
+  await expect(main(page).getByText("No data to test on")).toBeVisible()
+  await expect(
+    main(page).getByText(/Connect a Blob store to the project on Vercel/)
+  ).toBeVisible()
+  const setup = main(page).getByRole("region", { name: "Setup" })
+  await expect(setup.getByText("File storage")).toBeVisible()
+  await expect(setup.getByText("DATABASE_URL")).toBeVisible()
+  // Nothing to run, and nothing that pretends to.
+  await expect(main(page).getByRole("button")).toHaveCount(0)
+  expect(await accessibilityProblems(page)).toEqual([])
+  await page.screenshot({
+    path: testInfo.outputPath("no-storage.png"),
+    fullPage: true,
+  })
+})
+
+test("runs a rule on the sample and shows the engine's numbers", async ({
+  page,
+  sample,
+}, testInfo) => {
+  await open(page, sample.origin)
+  const form = settings(page)
+  await expect(form.getByLabel("Data")).toHaveValue(SAMPLE_DATASET)
+  await expect(form.getByLabel("Rule")).toHaveValue("preset:late-favorite")
+  await expect(form.getByLabel("First day")).toHaveValue("2026-09-07")
+  await expect(form.getByLabel("Last day")).toHaveValue("2026-10-11")
+  await expect(
+    form.getByText(`${OPEN_DAYS} open days, ${LOCKED_DAYS} locked`)
+  ).toBeVisible()
+  await expect(
+    form.getByText(`${OPEN_DAYS} days, ${OPEN_DAYS * PER_DAY} contracts`, {
+      exact: false,
+    })
+  ).toContainText("This will be run number 1 on this data.")
+  await expect(main(page).getByText("No test yet")).toBeVisible()
+  expect(await accessibilityProblems(page)).toEqual([])
+  await page.screenshot({
+    path: testInfo.outputPath("before.png"),
+    fullPage: true,
+  })
+
+  await run(page)
+  const first = expected(1)
+  const bar = triesBar(first.all, 1)
+  if (bar.margin === null) throw new Error("the sample has one day only")
+  expect(first.all.trades).toBeGreaterThan(100)
+  const verdict = result(page)
+  await expect(verdict.getByText("Made per contract, after fees")).toBeVisible()
+  await expect(
+    verdict.getByText(`${signedCentsValue(first.all.net, 2)}¢`, { exact: true })
+  ).toBeVisible()
+  await expect(
+    verdict.getByText(
+      `Give or take ${cents(first.all.margin, 2)}, going by ${first.all.days} days`
+    )
+  ).toBeVisible()
+  await expect(verdict).toContainText("No run came before this one.")
+  await expect(verdict).toContainText(
+    `After 1 try a result has to beat zero by 1.96 standard errors: ${cents(bar.margin, 2)} a contract here.`
+  )
+  await expect(verdict).toContainText(
+    "The newest weeks are locked and not part of this."
+  )
+  await expect(
+    verdict.getByText(first.all.trades.toLocaleString("en-US"), { exact: true })
+  ).toBeVisible()
+  await expect(verdict.getByText("Worst drop")).toBeVisible()
+
+  // The line of the chart, and the same points as a table next to it.
+  await expect(
+    main(page).getByRole("slider", { name: /Profit after fees/ })
+  ).toBeVisible()
+  const table = main(page).getByRole("table", {
+    name: "Profit after fees, point by point",
+  })
+  await expect(table.getByRole("row")).toHaveCount(first.equity.length + 1)
+  await expect(
+    main(page).getByText("Sample contracts, Sep 7 to Oct 11, 2026")
+  ).toBeVisible()
+
+  // It is counted, and the next one knows.
+  const tried = main(page).getByRole("region", { name: "Rules tried" })
+  await expect(tried.getByRole("listitem")).toHaveCount(1)
+  await expect(form).toContainText("This will be run number 2 on this data.")
+  expect(await accessibilityProblems(page)).toEqual([])
+  await page.screenshot({
+    path: testInfo.outputPath("result.png"),
+    fullPage: true,
+  })
+
+  await run(page)
+  const again = triesBar(expected(2).all, 2)
+  await expect(verdict).toContainText("1 run came before this one.")
+  await expect(verdict).toContainText(
+    `After 2 tries a result has to beat zero by 2.24 standard errors: ${cents(again.margin ?? 0, 2)} a contract here.`
+  )
+  await expect(tried.getByRole("listitem")).toHaveCount(2)
+
+  await page.emulateMedia({ colorScheme: "dark" })
+  expect(await accessibilityProblems(page)).toEqual([])
+  await page.screenshot({
+    path: testInfo.outputPath("result-dark.png"),
+    fullPage: true,
+  })
+})
+
+test("stays usable while a run is under way, and stops it", async ({
+  page,
+  sample,
+  problems,
+}, testInfo) => {
+  await open(page, sample.origin)
+  // The days are held back, so the run stays where it can be looked at.
+  let release = (): void => undefined
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route("**/api/backtest/shards/**", async (route) => {
+    await held
+    await route.continue().catch(() => undefined)
+  })
+
+  await runButton(page).click()
+  const form = settings(page)
+  const progress = form.getByRole("progressbar")
+  await expect(progress).toBeVisible()
+  await expect(form).toContainText(`Loading the data: 0 of ${OPEN_DAYS} days`)
+  await expect(runButton(page)).toHaveCount(0)
+  await page.screenshot({
+    path: testInfo.outputPath("running.png"),
+    fullPage: true,
+  })
+
+  // The page answers while the worker waits: the rule's settings open and take a number.
+  await form.getByRole("button", { name: "Change the rule" }).click()
+  const least = form.getByLabel("Price, at least")
+  await least.fill("75")
+  await expect(least).toHaveValue("75")
+  await expect(form.getByLabel("Rule")).toHaveValue("changed")
+  await expect(progress).toBeVisible()
+
+  await form.getByRole("button", { name: "Stop" }).click()
+  await expect(form.getByRole("status")).toContainText("The run was stopped")
+  await expect(progress).toHaveCount(0)
+  await expect(runButton(page)).toBeEnabled()
+  // A run that showed no result is no try.
+  await expect(form).toContainText("This will be run number 1 on this data.")
+  await expect(result(page)).toHaveCount(0)
+  release()
+
+  // The only trouble in the browser is the days that were cut off with the worker.
+  await expect
+    .poll(() =>
+      problems.every((problem) => /shards.*ERR_ABORTED/.test(problem))
+    )
+    .toBe(true)
+  problems.length = 0
+})
+
+test("checks the rule as it is typed, and passes on why a rule cannot run", async ({
+  page,
+  sample,
+}, testInfo) => {
+  await open(page, sample.origin)
+  const form = settings(page)
+  await form.getByRole("button", { name: "Change the rule" }).click()
+  const least = form.getByLabel("Price, at least")
+  await least.fill("95")
+  await expect(least).toHaveAttribute("aria-invalid", "true")
+  await expect(least).toHaveAccessibleDescription(
+    "The lowest price has to be below the highest."
+  )
+  await expect(runButton(page)).toBeDisabled()
+  await expect(form).toContainText("The rule cannot run yet.")
+  expect(await accessibilityProblems(page)).toEqual([])
+  await page.screenshot({
+    path: testInfo.outputPath("rule-form.png"),
+    fullPage: true,
+  })
+  await least.fill("70")
+  await expect(runButton(page)).toBeEnabled()
+
+  // A rule that looks back ten seconds, on data with one price a minute.
+  await form.getByLabel("Rule").selectOption("preset:follow-bitcoin")
+  await runButton(page).click()
+  await expect(form.getByRole("alert")).toContainText(
+    "This data has one price every 60 seconds, too few for this rule. Its signal looks back 10 seconds."
+  )
+  await expect(result(page)).toHaveCount(0)
+  // It could not run, so it is no try either.
+  await expect(form).toContainText("This will be run number 1 on this data.")
+})
+
+test("counts the runs of a second tab", async ({ page, context, sample }) => {
+  await open(page, sample.origin)
+  const second = await context.newPage()
+  await open(second, sample.origin)
+
+  await run(page)
+  await expect(result(page)).toContainText("No run came before this one.")
+  // The second tab was opened before that run, and still its own run is the second.
+  await expect(settings(second)).toContainText(
+    "This will be run number 1 on this data."
+  )
+  await run(second)
+  await expect(result(second)).toContainText("1 run came before this one.")
+  await expect(result(second)).toContainText("2.24 standard errors")
+
+  await page.reload()
+  await expect(settings(page)).toContainText(
+    "This will be run number 3 on this data."
+  )
+  await expect(
+    main(page)
+      .getByRole("region", { name: "Rules tried" })
+      .getByRole("listitem")
+  ).toHaveCount(2)
+})
+
+test("keeps the locked weeks shut, whatever the browser's clock says", async ({
+  page,
+  sample,
+}, testInfo) => {
+  // Years after the locked weeks would have opened.
+  await page.clock.setFixedTime(new Date("2031-06-01T12:00:00Z"))
+  await open(page, sample.origin)
+  expect(await page.evaluate(() => new Date().getUTCFullYear())).toBe(2031)
+
+  const lock = main(page).getByRole("region", { name: "Locked weeks" })
+  await expect(lock).toContainText(
+    `Oct 12 to Oct 15, 2026: ${LOCKED_DAYS} days, ${LOCKED_DAYS * PER_DAY} contracts`
+  )
+  await expect(lock).toContainText("The oldest of them opens on Nov 16, 2026")
+  // Without a database no rule can be committed, so nothing opens them.
+  await expect(lock).toContainText(
+    "A committed rule is kept in the database, and there is none."
+  )
+  await expect(lock.getByRole("button")).toHaveCount(0)
+  await lock.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: testInfo.outputPath("locked-weeks.png") })
+
+  // Asking for the locked days by date gets the open ones only.
+  const form = settings(page)
+  await form.getByLabel("Last day").fill("2026-10-15")
+  await expect(form).toContainText(
+    `${OPEN_DAYS} days, ${OPEN_DAYS * PER_DAY} contracts`
+  )
+  await run(page)
+  await expect(
+    main(page).getByText("Sample contracts, Sep 7 to Oct 11, 2026")
+  ).toBeVisible()
+  await expect(
+    result(page).getByText(expected(1).all.trades.toLocaleString("en-US"), {
+      exact: true,
+    })
+  ).toBeVisible()
+
+  // Past the page, the server says the same.
+  const { origin } = sample
+  const setup = (await (
+    await page.request.get(origin + PATHS.setup)
+  ).json()) as BacktestSetup
+  const [dataset] = setup.datasets
+  const locked = dataset?.days.filter((day) => day.locked) ?? []
+  expect(locked).toHaveLength(LOCKED_DAYS)
+  const openRun = dataset?.runs[0]?.id ?? null
+  expect(openRun).not.toBeNull()
+  for (const day of locked)
+    for (const runId of [null, openRun, "made-up"]) {
+      const answer = await page.request.get(
+        origin + PATHS.shard(SAMPLE_DATASET, day.name, runId)
+      )
+      expect(answer.status()).toBe(403)
+      expect(((await answer.json()) as Refusal).reason).toBe("locked")
+    }
+
+  // A request that claims another time and another lock is given the open days and no more.
+  const forged = await page.request.post(origin + PATHS.runs, {
+    data: {
+      datasetId: SAMPLE_DATASET,
+      locked: false,
+      rule: favorite,
+      reaction: BOT_REACTION,
+      from: 0,
+      to: Date.UTC(2040, 0, 1),
+      now: Date.UTC(2040, 0, 1),
+      lockedFrom: Date.UTC(2040, 0, 1),
+    },
+  })
+  expect(forged.status()).toBe(200)
+  const ticket = (await forged.json()) as RunTicket
+  expect(ticket.days).toHaveLength(OPEN_DAYS)
+  expect(ticket.days.every((day) => !day.locked)).toBe(true)
+  expect(ticket.dataset.lockedFrom).toBe(LOCKED_FROM)
+
+  // And the one way in needs a committed rule, which needs the database.
+  const look = await page.request.post(origin + PATHS.runs, {
+    data: {
+      datasetId: SAMPLE_DATASET,
+      locked: true,
+      ruleId: "rule-made-up",
+      reaction: BOT_REACTION,
+    },
+  })
+  expect(look.status()).toBe(503)
+  expect(((await look.json()) as Refusal).reason).toBe("no_database")
+})
+
+test("takes a committed rule to the locked weeks once, and no second time", async ({
+  page,
+  context,
+  sampleWithDatabase,
+}, testInfo) => {
+  test.skip(
+    DATABASE === "",
+    "A committed rule is kept in a database. Set E2E_DATABASE_URL to one that may be thrown away."
+  )
+  const { origin } = sampleWithDatabase
+  // A rule of its own for every run of this test: the database remembers the looks of earlier ones.
+  const pause = 31 + (Date.now() % 3_500)
+  const rule = { ...favorite, cooldown: pause }
+  const name = `Late favorite, paused ${pause} s`
+
+  await open(page, origin)
+  const form = settings(page)
+  const lock = main(page).getByRole("region", { name: "Locked weeks" })
+  const look = lock.getByRole("button", { name: "Open the locked weeks" })
+  await form.getByRole("button", { name: "Change the rule" }).click()
+  await form.getByLabel("Pause in between").fill(String(pause))
+
+  // Not tested and not committed: there is no way in yet.
+  await expect(lock).toContainText(
+    "This rule has no result on the open days yet."
+  )
+  await expect(look).toHaveCount(0)
+  await run(page)
+  await expect(lock).toContainText("This rule has a result on the open days.")
+  await expect(look).toHaveCount(0)
+
+  await lock.getByRole("button", { name: "Commit this rule" }).click()
+  const commit = page.getByRole("dialog", { name: "Commit this rule" })
+  await expect(commit).toContainText("A committed rule is final.")
+  await commit.getByLabel("Name").fill(name)
+  expect(await accessibilityProblems(page)).toEqual([])
+  await page.screenshot({ path: testInfo.outputPath("commit.png") })
+  await commit.getByRole("button", { name: "Commit the rule" }).click()
+  await expect(commit).toHaveCount(0)
+  await expect(lock).toContainText(`Committed as "${name}"`)
+  await expect(look).toBeVisible()
+
+  // A changed rule is another rule: it has done neither step.
+  const pauseField = form.getByLabel("Pause in between")
+  await pauseField.fill(String(pause + 1))
+  await expect(look).toHaveCount(0)
+  await expect(lock).toContainText(
+    "This rule has no result on the open days yet."
+  )
+  await pauseField.fill(String(pause))
+  await expect(look).toBeVisible()
+
+  // A second tab gets as far as the same button.
+  const second = await context.newPage()
+  await open(second, origin)
+  await settings(second).getByLabel("Rule").selectOption({ label: name })
+  const secondLock = main(second).getByRole("region", { name: "Locked weeks" })
+  const secondLook = secondLock.getByRole("button", {
+    name: "Open the locked weeks",
+  })
+  await expect(secondLook).toBeVisible()
+
+  await look.click()
+  const confirm = page.getByRole("dialog", {
+    name: "Use this rule's one look?",
+  })
+  await expect(confirm).toContainText(
+    `The committed rule runs on the ${LOCKED_DAYS} locked days, Oct 12 to Oct 15, 2026.`
+  )
+  await page.screenshot({ path: testInfo.outputPath("confirm.png") })
+  await confirm.getByRole("button", { name: "Open the locked weeks" }).click()
+  await expect(result(page)).toContainText(
+    "This was the one look at the locked weeks."
+  )
+  await expect(settings(page).getByText("Saving the result.")).toHaveCount(0)
+
+  // The engine's numbers for the locked days alone, as the second run on this data.
+  const expectedLook = runBacktest({
+    rule,
+    reaction: BOT_REACTION,
+    dataset: { id: SAMPLE_DATASET, version: "any", lockedFrom: LOCKED_FROM },
+    markets: sampleMarkets().flat(),
+    locked: true,
+    tried: 2,
+  })
+  expect(expectedLook.all.trades).toBeGreaterThan(0)
+  await expect(
+    result(page).getByText(`${signedCentsValue(expectedLook.all.net, 2)}¢`, {
+      exact: true,
+    })
+  ).toBeVisible()
+  await expect(
+    result(page).getByText(expectedLook.all.trades.toLocaleString("en-US"), {
+      exact: true,
+    })
+  ).toBeVisible()
+  await expect(result(page)).toContainText("1 run came before this one.")
+  await expect(
+    main(page).getByText(
+      "Sample contracts, the locked weeks, Oct 12 to Oct 15, 2026"
+    )
+  ).toBeVisible()
+  await expect(lock).toContainText("This rule has no second look.")
+  await expect(look).toHaveCount(0)
+  await page.screenshot({
+    path: testInfo.outputPath("look.png"),
+    fullPage: true,
+  })
+
+  // The second tab still shows the button. The server says no.
+  await secondLook.click()
+  await second
+    .getByRole("dialog")
+    .getByRole("button", { name: "Open the locked weeks" })
+    .click()
+  await expect(settings(second).getByRole("alert")).toContainText(
+    "This rule has had its look at the locked weeks."
+  )
+  await expect(settings(second).getByRole("alert")).toBeInViewport()
+  await expect(result(second)).toHaveCount(0)
+  await second.screenshot({ path: testInfo.outputPath("second-tab.png") })
+
+  // The same request sent again, and the days of the look asked for after it: both refused.
+  const setup = (await (
+    await page.request.get(origin + PATHS.setup)
+  ).json()) as BacktestSetup
+  const [dataset] = setup.datasets
+  const [used] = dataset?.looks ?? []
+  expect(dataset?.looks).toHaveLength(1)
+  expect(used?.end?.kind).toBe("result")
+  const committed = setup.rules.find((saved) => saved.name === name)
+  const replayed = await page.request.post(origin + PATHS.runs, {
+    data: {
+      datasetId: SAMPLE_DATASET,
+      locked: true,
+      ruleId: committed?.id,
+      reaction: BOT_REACTION,
+    },
+  })
+  expect(replayed.status()).toBe(409)
+  expect(((await replayed.json()) as Refusal).reason).toBe("already_looked")
+  const lockedDay = dataset?.days.find((day) => day.locked)
+  const late = await page.request.get(
+    origin + PATHS.shard(SAMPLE_DATASET, lockedDay?.name ?? "", used?.id ?? "")
+  )
+  expect(late.status()).toBe(403)
+
+  // After a reload the page knows it too.
+  await page.reload()
+  await settings(page).getByLabel("Rule").selectOption({ label: name })
+  await expect(lock).toContainText("This rule has no second look.")
+  await expect(look).toHaveCount(0)
+})

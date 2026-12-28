@@ -1,0 +1,728 @@
+import { existsSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { gunzipSync } from "node:zlib"
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+
+import type { Manifest } from "./archive"
+import { DAY, dayStart, HOUR, MINUTE, nightlyName } from "./format"
+import type { Line } from "./format"
+import { runNightly, span } from "./nightly"
+import type { NightlyOptions, NightlyReport } from "./nightly"
+import { unsafeIn } from "./notify"
+import type { GapStat } from "./pack"
+import { fakeRest } from "./testing/fake-rest"
+import type { FakeMarket, FakeRest } from "./testing/fake-rest"
+import { cleanFolders, tempFolder } from "./testing/files"
+import { recording } from "./testing/stored"
+import type { Recording } from "./testing/stored"
+
+const DAY_NAME = "2027-01-05"
+const NEXT_DAY = "2027-01-06"
+const T = dayStart(DAY_NAME)
+const FAMILY = "KXBTC15M"
+const KEYS = ["kraken:BTC", "bitstamp:BTC"]
+
+/** Three markets of the day: the first, one at noon and the last, whose end falls into the next day's file. */
+const MARKETS: FakeMarket[] = [
+  {
+    ticker: `${FAMILY}-27JAN050015-15`,
+    openTs: T,
+    closeTs: T + 15 * MINUTE,
+    result: "yes",
+    trades: [
+      { ts: T + 60_500, qty: 300 },
+      { ts: T + 61_000, qty: 100 },
+    ],
+  },
+  {
+    ticker: `${FAMILY}-27JAN051215-15`,
+    openTs: T + 12 * HOUR,
+    closeTs: T + 12 * HOUR + 15 * MINUTE,
+    result: "no",
+    trades: [{ ts: T + 12 * HOUR + 5 * MINUTE, qty: 250 }],
+  },
+  {
+    ticker: `${FAMILY}-27JAN060000-00`,
+    openTs: T + DAY - 15 * MINUTE,
+    closeTs: T + DAY,
+    result: "yes",
+    // The last one happened just before midnight and arrived just after.
+    trades: [
+      { ts: T + DAY - 10 * MINUTE, qty: 500 },
+      { ts: T + DAY - 100, qty: 700 },
+    ],
+  },
+]
+
+/** A whole day as the recorder would have written it. */
+function linesOfDay(): [string, Line][] {
+  const lines: [string, Line][] = []
+  const stamped = (ts: number, late = 40) => ({
+    ts,
+    seenTs: ts + late,
+    sentTs: ts + late - 10,
+    seq: 1,
+  })
+  for (const market of MARKETS) {
+    lines.push([
+      FAMILY,
+      {
+        t: "follow",
+        ts: null,
+        seenTs: market.openTs,
+        ticker: market.ticker,
+        openTs: market.openTs,
+        closeTs: market.closeTs,
+      },
+    ])
+    for (const [i, { ts, qty }] of market.trades.entries())
+      lines.push([
+        FAMILY,
+        {
+          t: "trade",
+          // The last trade of the day arrives in the next day's first file.
+          ...stamped(ts, 150),
+          msg: {
+            market_ticker: market.ticker,
+            trade_id: `${market.ticker}-${i}`,
+            count_fp: (qty / 100).toFixed(2),
+            yes_price_dollars: "0.5000",
+          },
+        },
+      ])
+    lines.push([
+      FAMILY,
+      {
+        t: "market",
+        ...stamped(market.closeTs + 30_000),
+        type: "market_lifecycle_v2",
+        msg: {
+          event_type: "determined",
+          market_ticker: market.ticker,
+          result: market.result,
+        },
+      },
+    ])
+  }
+  // The official index once a second, and prices from both exchanges every four minutes.
+  for (let ts = T; ts < T + DAY; ts += 1_000)
+    lines.push(["INDEX", { t: "index", ...stamped(ts), msg: {}, coin: "BTC" }])
+  for (let ts = T + MINUTE; ts < T + DAY; ts += 4 * MINUTE)
+    for (const key of KEYS) {
+      const [venue = "", coin = ""] = key.split(":")
+      lines.push([
+        "SPOT",
+        {
+          t: "spot",
+          ts,
+          seenTs: ts + 20,
+          venue,
+          coin,
+          bid: 1,
+          ask: 2,
+          last: null,
+        },
+      ])
+    }
+  return lines
+}
+
+let recorded: Recording
+
+beforeAll(async () => {
+  recorded = await recording([FAMILY, "INDEX", "SPOT"], `${DAY_NAME}T00`)
+  await recorded.record(linesOfDay(), `${NEXT_DAY}T01`)
+}, 120_000)
+afterAll(cleanFolders)
+
+interface Checked {
+  report: NightlyReport
+  rest: FakeRest
+  saved: string[]
+  logs: string[]
+  dir: string
+  /** What was saved under a name, unpacked. */
+  file: (name: string) => string
+}
+
+/** Runs the check on the recorded day, after `change` altered what Kalshi says or what the manifests hold. */
+async function check(
+  change: {
+    rest?: (rest: FakeRest) => void
+    manifest?: (manifest: Manifest, day: string) => void
+    options?: Partial<NightlyOptions>
+  } = {}
+): Promise<Checked> {
+  const rest = fakeRest({ [FAMILY]: structuredClone(MARKETS) })
+  change.rest?.(rest)
+  const saved: string[] = []
+  const logs: string[] = []
+  const dir = tempFolder()
+  const report = await runNightly({
+    day: DAY_NAME,
+    families: [FAMILY],
+    coins: ["BTC"],
+    spot: KEYS,
+    rest: rest.rest,
+    manifest: async (day) => {
+      const manifest = structuredClone(await recorded.archive.manifest(day))
+      if (manifest) change.manifest?.(manifest, day)
+      return manifest
+    },
+    dir,
+    save: (name) => {
+      saved.push(name)
+      return Promise.resolve()
+    },
+    hasSecondCopy: true,
+    now: () => T + DAY + 6 * HOUR,
+    log: (level, message) => logs.push(`${level}: ${message}`),
+    ...change.options,
+  })
+  return {
+    report,
+    rest,
+    saved,
+    logs,
+    dir,
+    file: (name) => {
+      const body = readFileSync(join(dir, name))
+      return (name.endsWith(".gz") ? gunzipSync(body) : body).toString("utf8")
+    },
+  }
+}
+
+/** Changes the entries of one stream on the day. */
+const entriesOf =
+  (stream: string, edit: (entry: Manifest["files"][number]) => void) =>
+  (manifest: Manifest, day: string): void => {
+    if (day !== DAY_NAME) return
+    for (const entry of manifest.files) if (entry.stream === stream) edit(entry)
+  }
+
+const gap = (
+  id: string,
+  fromTs: number,
+  toTs: number | null,
+  cause: GapStat["cause"] = "lost connection",
+  scope?: string
+): GapStat => ({ id, seenTs: fromTs + 500, cause, fromTs, toTs, scope })
+
+const hourOfDay = (hour: number): string =>
+  `${DAY_NAME}T${String(hour).padStart(2, "0")}`
+
+describe("a day on which nothing is missing", () => {
+  it("is reported as complete in one line", async () => {
+    const { report } = await check()
+    expect(report.line).toBe(
+      "ktrader recorder 2027-01-05: complete. 72 files for 3 streams, two copies each."
+    )
+    expect(report).toMatchObject({
+      day: DAY_NAME,
+      complete: true,
+      findings: [],
+      notes: [],
+      files: 72,
+      checkedTs: T + DAY + 6 * HOUR,
+    })
+    // A header and an end in each file, 86,400 readings, 720 prices, 3 markets, and the
+    // 4 trades and 2 results that arrived before midnight.
+    expect(report.lines).toBe(72 * 2 + 86_400 + 720 + 3 + 4 + 2)
+  })
+
+  it("saves the markets, the minute prices and its own findings next to the day's files", async () => {
+    const { saved, file, rest } = await check()
+    expect(saved).toEqual([
+      nightlyName(DAY_NAME, "KXBTC15M.markets.json.gz"),
+      nightlyName(DAY_NAME, "KXBTC15M.candles.ndjson.gz"),
+      nightlyName(DAY_NAME, "report.json"),
+    ])
+    const [markets, candles, report] = saved.map(file)
+    expect(
+      (JSON.parse(markets ?? "") as { ticker: string; result: string }[]).map(
+        ({ ticker, result }) => [ticker, result]
+      )
+    ).toEqual(MARKETS.map(({ ticker, result }) => [ticker, result]))
+    const minutes = (candles ?? "")
+      .split("\n")
+      .map(
+        (line) =>
+          JSON.parse(line) as { ticker: string; candles: { qty: number }[] }
+      )
+    expect(
+      minutes.map(({ ticker, candles: all }) => [
+        ticker,
+        all.map(({ qty }) => qty),
+      ])
+    ).toEqual([
+      [MARKETS[0]?.ticker, [400]],
+      [MARKETS[1]?.ticker, [250]],
+      [MARKETS[2]?.ticker, [500, 700]],
+    ])
+    expect(JSON.parse(report ?? "")).toMatchObject({
+      complete: true,
+      line: expect.stringContaining("complete") as string,
+    })
+    // One list and three requests for minute prices. No trade lists: every volume matched.
+    expect(rest.calls.map((call) => call.split(" ")[0])).toEqual([
+      "list",
+      "candles",
+      "candles",
+      "candles",
+    ])
+  })
+
+  it("asks Kalshi for the markets that closed on the day or up to eight days later", async () => {
+    const { rest, report } = await check({
+      rest: ({ markets }) => {
+        // Closed the day before: not this day's business.
+        markets.get(FAMILY)?.push({
+          ticker: `${FAMILY}-EARLIER`,
+          openTs: T - HOUR,
+          closeTs: T - 1_000,
+          trades: [{ ts: T - 2_000, qty: 100 }],
+        })
+        // Opens the next day: listed, but not active on this one.
+        markets.get(FAMILY)?.push({
+          ticker: `${FAMILY}-LATER`,
+          openTs: T + DAY,
+          closeTs: T + DAY + 15 * MINUTE,
+          trades: [],
+        })
+      },
+    })
+    expect(report.complete).toBe(true)
+    expect(rest.calls[0]).toBe(`list ${FAMILY}`)
+  })
+
+  it("says one copy each when the owner keeps no second copy", async () => {
+    const { report } = await check({
+      options: { hasSecondCopy: false },
+      manifest: (manifest) => {
+        for (const entry of manifest.files) entry.copies.second = false
+      },
+    })
+    expect(report.line).toBe(
+      "ktrader recorder 2027-01-05: complete. 72 files for 3 streams, one copy each."
+    )
+  })
+
+  it("saves minute prices and results of other families without checking them", async () => {
+    const { report, saved, logs } = await check({
+      options: { extraFamilies: ["KXDOGE15M", "KXBROKEN"] },
+      rest: ({ markets, failing }) => {
+        markets.set("KXDOGE15M", [
+          {
+            ticker: "KXDOGE15M-27JAN051215-15",
+            openTs: T + HOUR,
+            closeTs: T + HOUR + 15 * MINUTE,
+            trades: [{ ts: T + HOUR + 1_000, qty: 100 }],
+          },
+        ])
+        failing.add("list KXBROKEN")
+      },
+    })
+    expect(report.complete).toBe(true)
+    expect(saved).toContain(
+      nightlyName(DAY_NAME, "KXDOGE15M.candles.ndjson.gz")
+    )
+    expect(logs).toEqual([
+      "warn: The nightly check could not save KXBROKEN: Kalshi answered 503 to list.",
+    ])
+  })
+})
+
+describe("what the line says is missing", () => {
+  it("names the hours that were not recorded", async () => {
+    const { report } = await check({
+      manifest: (manifest, day) => {
+        if (day !== DAY_NAME) return
+        manifest.files = manifest.files.filter(
+          ({ stream, hour }) =>
+            stream !== FAMILY ||
+            ![hourOfDay(3), hourOfDay(4)].includes(hour ?? "")
+        )
+      },
+    })
+    expect(report.line).toBe(
+      "ktrader recorder 2027-01-05: missing. KXBTC15M: hours 03 and 04 not recorded."
+    )
+    expect(report.findings).toEqual([
+      {
+        stream: FAMILY,
+        kind: "hours",
+        text: "hours 03 and 04 not recorded",
+        details: [hourOfDay(3), hourOfDay(4)],
+      },
+    ])
+    expect(report.complete).toBe(false)
+  })
+
+  it("keeps a long list of hours short", async () => {
+    const { report } = await check({
+      manifest: (manifest, day) => {
+        if (day !== DAY_NAME) return
+        manifest.files = manifest.files.filter(
+          ({ stream, hour = "" }) => stream !== "SPOT" || hour < hourOfDay(18)
+        )
+      },
+    })
+    expect(report.line).toBe(
+      "ktrader recorder 2027-01-05: missing. SPOT: hours 18, 19 and 4 more not recorded."
+    )
+  })
+
+  it("says so when a stream was not recorded at all, or when there is no manifest", async () => {
+    const one = await check({
+      manifest: (manifest, day) => {
+        if (day !== DAY_NAME) return
+        manifest.files = manifest.files.filter(
+          ({ stream }) => stream !== "INDEX"
+        )
+      },
+    })
+    expect(one.report.line).toBe(
+      "ktrader recorder 2027-01-05: missing. INDEX: nothing was recorded."
+    )
+    const none = await check({
+      options: { manifest: () => Promise.resolve(null) },
+    })
+    expect(none.report.line).toBe(
+      "ktrader recorder 2027-01-05: missing. KXBTC15M: nothing was recorded; 3 markets never recorded; trades differ in 3 markets (5 trades fewer recorded than Kalshi lists). INDEX: nothing was recorded. SPOT: nothing was recorded."
+    )
+  })
+
+  it("names an hour that stops short, as after a crash", async () => {
+    const { report } = await check({
+      manifest: entriesOf("SPOT", (entry) => {
+        if (entry.hour === hourOfDay(7) && entry.stats)
+          entry.stats.ended = false
+      }),
+    })
+    expect(report.line).toBe(
+      "ktrader recorder 2027-01-05: missing. SPOT: hour 07 stops short."
+    )
+  })
+
+  it("adds up the gaps, each once, with their causes", async () => {
+    const { report } = await check({
+      manifest: entriesOf(FAMILY, (entry) => {
+        if (!entry.stats) return
+        if (entry.hour === hourOfDay(5))
+          entry.stats.gaps = [
+            gap("a", T + 5 * HOUR + 60_000, T + 5 * HOUR + 155_000),
+            // One market's book inside the same stretch: not counted twice.
+            gap(
+              "b",
+              T + 5 * HOUR + 70_000,
+              T + 5 * HOUR + 90_000,
+              "book mismatch",
+              "X"
+            ),
+            // Still open when the hour ended. The next file repeats it and closes it.
+            gap("c", T + 6 * HOUR - 30_000, null, "sequence gap"),
+          ]
+        if (entry.hour === hourOfDay(6))
+          entry.stats.gaps = [
+            gap(
+              "c",
+              T + 6 * HOUR - 30_000,
+              T + 6 * HOUR + 30_000,
+              "sequence gap"
+            ),
+          ]
+      }),
+    })
+    expect(report.line).toBe(
+      "ktrader recorder 2027-01-05: missing. KXBTC15M: 2 gaps, 3 min (lost connection, book mismatch, sequence gap)."
+    )
+  })
+
+  it("counts a gap that never ended up to the end of its last file, and cuts gaps to the day", async () => {
+    const { report } = await check({
+      manifest: entriesOf("INDEX", (entry) => {
+        if (!entry.stats) return
+        // Began the day before.
+        if (entry.hour === hourOfDay(0))
+          entry.stats.gaps = [gap("old", T - HOUR, T + 10 * MINUTE, "restart")]
+        if (entry.hour === hourOfDay(23))
+          entry.stats.gaps = [gap("open", T + DAY - 20 * MINUTE, null, "quiet")]
+      }),
+    })
+    expect(report.line).toBe(
+      "ktrader recorder 2027-01-05: missing. INDEX: 2 gaps, 30 min (restart, quiet)."
+    )
+  })
+
+  it("mentions Kalshi's weekly maintenance without calling the day incomplete", async () => {
+    const { report } = await check({
+      manifest: entriesOf(FAMILY, (entry) => {
+        if (entry.hour === hourOfDay(8) && entry.stats)
+          entry.stats.gaps = [
+            gap("m", T + 8 * HOUR, T + 10 * HOUR, "maintenance"),
+          ]
+      }),
+    })
+    expect(report.complete).toBe(true)
+    expect(report.line).toBe(
+      "ktrader recorder 2027-01-05: complete. 72 files for 3 streams, two copies each. Expected: KXBTC15M: 2 h 0 min of Kalshi's weekly maintenance."
+    )
+  })
+
+  it("counts the markets that only Kalshi knows, and those that only the recorder knows", async () => {
+    const { report } = await check({
+      rest: ({ markets }) => {
+        const list = markets.get(FAMILY) ?? []
+        list.push({
+          ticker: `${FAMILY}-27JAN050615-15`,
+          openTs: T + 6 * HOUR,
+          closeTs: T + 6 * HOUR + 15 * MINUTE,
+          trades: [],
+        })
+        // Kalshi no longer lists the market of noon.
+        list.splice(1, 1)
+      },
+    })
+    expect(report.line).toBe(
+      "ktrader recorder 2027-01-05: missing. KXBTC15M: 1 market never recorded; 1 market recorded that Kalshi does not list."
+    )
+    expect(report.findings.map(({ details }) => details)).toEqual([
+      [`${FAMILY}-27JAN050615-15`],
+      [MARKETS[1]?.ticker],
+    ])
+  })
+
+  it("says so when Kalshi lists nothing under a family's name", async () => {
+    const { report } = await check({
+      rest: ({ markets }) => markets.set(FAMILY, []),
+    })
+    expect(report.line).toContain(
+      "KXBTC15M: Kalshi lists no contracts of this family (check its name); 3 markets recorded that Kalshi does not list."
+    )
+  })
+
+  it("fetches the trades of a market whose volume differs, saves them and counts the difference", async () => {
+    const { report, rest, saved, file } = await check({
+      rest: ({ markets }) => {
+        markets
+          .get(FAMILY)?.[1]
+          ?.trades.push(
+            { ts: T + 12 * HOUR + 6 * MINUTE, qty: 100 },
+            { ts: T + 12 * HOUR + 7 * MINUTE, qty: 100 }
+          )
+      },
+    })
+    expect(report.line).toBe(
+      "ktrader recorder 2027-01-05: missing. KXBTC15M: trades differ in 1 market (2 trades fewer recorded than Kalshi lists)."
+    )
+    expect(rest.calls.filter((call) => call.startsWith("trades"))).toEqual([
+      `trades ${MARKETS[1]?.ticker}`,
+    ])
+    const name = nightlyName(DAY_NAME, "KXBTC15M.trades.ndjson.gz")
+    expect(saved).toContain(name)
+    const kept = JSON.parse(file(name)) as { ticker: string; trades: object[] }
+    expect(kept.ticker).toBe(MARKETS[1]?.ticker)
+    expect(kept.trades).toHaveLength(3)
+  })
+
+  it("says when more was recorded than Kalshi lists", async () => {
+    const { report } = await check({
+      rest: ({ markets }) => {
+        markets.get(FAMILY)?.[0]?.trades.pop()
+      },
+    })
+    expect(report.line).toBe(
+      "ktrader recorder 2027-01-05: missing. KXBTC15M: trades differ in 1 market (1 trade more recorded than Kalshi lists)."
+    )
+  })
+
+  it("counts a trade by the day Kalshi stamped, though it arrived in the next day's file", async () => {
+    // Without the next day's first file the last trade of the day is missing.
+    const { report } = await check({
+      manifest: (manifest, day) => {
+        if (day === NEXT_DAY) manifest.files = []
+      },
+    })
+    expect(report.line).toBe(
+      "ktrader recorder 2027-01-05: missing. KXBTC15M: trades differ in 1 market (1 trade fewer recorded than Kalshi lists)."
+    )
+  })
+
+  it("checks only so many markets trade by trade, and says how many it left", async () => {
+    const { report, rest } = await check({
+      options: { maxTradeChecks: 1 },
+      rest: ({ markets }) => {
+        markets.get(FAMILY)?.[0]?.trades.push({ ts: T + 62_000, qty: 100 })
+        markets
+          .get(FAMILY)?.[1]
+          ?.trades.push({ ts: T + 12 * HOUR + 6 * MINUTE, qty: 900 })
+      },
+    })
+    expect(report.line).toBe(
+      "ktrader recorder 2027-01-05: missing. KXBTC15M: trades differ in 1 market (1 trade fewer recorded than Kalshi lists); volume differs in 1 more market that were not checked trade by trade."
+    )
+    // The biggest difference first.
+    expect(rest.calls.at(-1)).toBe(`trades ${MARKETS[1]?.ticker}`)
+  })
+
+  it("compares the recorded results with the official ones", async () => {
+    const { report } = await check({
+      rest: ({ markets }) => {
+        const [first] = markets.get(FAMILY) ?? []
+        if (first) first.result = "no"
+      },
+    })
+    expect(report.line).toBe(
+      "ktrader recorder 2027-01-05: missing. KXBTC15M: 1 recorded result differ from the official one."
+    )
+  })
+
+  it("says how much of the official index is there", async () => {
+    const { report } = await check({
+      options: { coins: ["BTC", "ETH"] },
+      manifest: entriesOf("INDEX", (entry) => {
+        if (entry.hour === hourOfDay(9) && entry.stats)
+          entry.stats.indexSeconds.BTC = 3_000
+      }),
+    })
+    expect(report.line).toBe(
+      "ktrader recorder 2027-01-05: missing. INDEX: no official index for ETH; BTC has 99.3% of the day's seconds."
+    )
+    // A few seconds may be missing without a word.
+    const nearly = await check({
+      manifest: entriesOf("INDEX", (entry) => {
+        if (entry.hour === hourOfDay(9) && entry.stats)
+          entry.stats.indexSeconds.BTC = 3_575
+      }),
+    })
+    expect(nearly.report.complete).toBe(true)
+  })
+
+  it("says which exchange sent no prices, and which was quiet for long", async () => {
+    const { report } = await check({
+      options: { spot: [...KEYS, "kraken:ETH"] },
+      manifest: entriesOf("SPOT", (entry) => {
+        const spot = entry.stats?.spot["bitstamp:BTC"]
+        if (entry.hour === hourOfDay(2) && spot)
+          spot.longestQuietMs = 14 * MINUTE
+      }),
+    })
+    expect(report.line).toBe(
+      "ktrader recorder 2027-01-05: missing. SPOT: no prices from kraken ETH; bitstamp BTC was quiet for 14 min."
+    )
+  })
+
+  it("counts an hour without a single price as quiet from start to end", async () => {
+    const { report } = await check({
+      manifest: entriesOf("SPOT", (entry) => {
+        if (entry.hour === hourOfDay(2) && entry.stats)
+          delete entry.stats.spot["kraken:BTC"]
+      }),
+    })
+    expect(report.line).toContain("SPOT: kraken BTC was quiet for 60 min.")
+  })
+
+  it("says how many files are not yet in each store", async () => {
+    const { report } = await check({
+      manifest: (manifest, day) => {
+        if (day !== DAY_NAME) return
+        for (const entry of manifest.files.slice(0, 5))
+          entry.copies.second = false
+        const [first] = manifest.files
+        if (first) first.copies.primary = false
+      },
+    })
+    expect(report.line).toBe(
+      "ktrader recorder 2027-01-05: missing. COPIES: 1 file not yet in the primary store; 5 files not yet in the second copy."
+    )
+  })
+
+  it("says so when Kalshi could not be asked, and still checks everything else", async () => {
+    const { report, logs, dir } = await check({
+      rest: ({ failing }) => failing.add("candles"),
+      manifest: entriesOf("SPOT", (entry) => {
+        if (entry.hour === hourOfDay(7) && entry.stats)
+          entry.stats.ended = false
+      }),
+    })
+    expect(report.line).toBe(
+      "ktrader recorder 2027-01-05: missing. KXBTC15M: Kalshi could not be asked, so its trades and markets are unchecked. SPOT: hour 07 stops short."
+    )
+    expect(logs).toEqual([
+      "warn: The nightly check could not read KXBTC15M from Kalshi: Kalshi answered 503 to candles.",
+    ])
+    expect(existsSync(join(dir, nightlyName(DAY_NAME, "report.json")))).toBe(
+      true
+    )
+  })
+
+  it("stops at once when the recorder is shutting down", async () => {
+    const stopping = new AbortController()
+    stopping.abort(new Error("stopping"))
+    await expect(
+      check({
+        options: { signal: stopping.signal },
+        rest: ({ failing }) => failing.add("list"),
+      })
+    ).rejects.toThrow("stopping")
+  })
+})
+
+describe("the line itself", () => {
+  it("never holds a ticker, a price or more than one line, whatever is missing", async () => {
+    const { report } = await check({
+      rest: ({ markets }) => {
+        const list = markets.get(FAMILY) ?? []
+        list[0]?.trades.pop()
+        if (list[1]) list[1].result = "yes"
+        list.push({
+          ticker: `${FAMILY}-27JAN050615-15`,
+          openTs: T + 6 * HOUR,
+          closeTs: T + 6 * HOUR + 15 * MINUTE,
+          trades: [],
+        })
+        list.splice(2, 1)
+      },
+      manifest: (manifest, day) => {
+        if (day !== DAY_NAME) return
+        manifest.files = manifest.files.filter(
+          ({ stream, hour }) => stream !== "SPOT" || hour !== hourOfDay(3)
+        )
+        for (const entry of manifest.files) {
+          if (entry.stats && entry.hour === hourOfDay(5))
+            entry.stats.gaps = [gap("a", T + 5 * HOUR, T + 5 * HOUR + 9_000)]
+          entry.copies.second = false
+        }
+      },
+    })
+    expect(report.findings.length).toBeGreaterThan(8)
+    expect(unsafeIn(report.line, [])).toBeNull()
+    for (const { ticker } of MARKETS) expect(report.line).not.toContain(ticker)
+    // The tickers are in the report, which stays in private storage.
+    expect(JSON.stringify(report.findings)).toContain(MARKETS[1]?.ticker)
+  })
+
+  it("is cut when it gets too long for a phone, and says where the rest is", async () => {
+    const families = Array.from({ length: 40 }, (_, i) => `KXFAMILY${i}`)
+    const { report } = await check({ options: { families } })
+    expect(report.line.length).toBeLessThan(1_000)
+    expect(report.line).toMatch(
+      / … and more: see the report next to the day's files\.$/
+    )
+    expect(report.findings.length).toBeGreaterThanOrEqual(80)
+  })
+})
+
+describe("writing a length of time", () => {
+  it.each([
+    [0, "0 s"],
+    [95_000, "95 s"],
+    [119_400, "119 s"],
+    [14 * MINUTE, "14 min"],
+    [119 * MINUTE, "119 min"],
+    [2 * HOUR + 3 * MINUTE, "2 h 3 min"],
+  ])("%d ms is %s", (ms, text) => {
+    expect(span(ms)).toBe(text)
+  })
+})

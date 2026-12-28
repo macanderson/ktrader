@@ -1,0 +1,32 @@
+/** What the Backtest page and its worker say to each other. */
+import type { BacktestResult } from "@ktrader/core"
+import type { TriesBar } from "@ktrader/core/tries"
+
+import type { RunTicket } from "./api"
+
+/** One worker does one run. To stop it, the page ends the worker. */
+export interface ToWorker {
+  type: "run"
+  /** Address of the server. */
+  origin: string
+  /** The server's yes to this run: the rule, the count of tries and the days to load. */
+  ticket: RunTicket
+}
+
+export type FromWorker =
+  /** Days are arriving. Sent once at the start and again after every day. */
+  | {
+      type: "loading"
+      runId: string
+      /** Bytes so far, and of all days together. */
+      loaded: number
+      total: number
+      /** Days so far, and all of them. */
+      days: number
+      ofDays: number
+    }
+  /** Every day is here and the rule is being replayed. No number comes before the end. */
+  | { type: "running"; runId: string }
+  | { type: "done"; runId: string; result: BacktestResult; bar: TriesBar }
+  /** No result. `problem` says why, in words for the owner. */
+  | { type: "failed"; runId: string; problem: string }

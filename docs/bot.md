@@ -1,0 +1,424 @@
+# The bot
+
+The bot is the only part of ktrader that may place an order. It is a process of
+its own (`apps/bot`). It trades one rule on paper. It can trade the same rule on
+Kalshi's demo exchange when its own environment allows that. Real money is not
+connected in this version.
+
+This page says how it works, what it writes down, how to read gate 4 from its
+log, what the tests prove and what nobody has proven yet.
+
+## What it does
+
+The process joins the live stream (`packages/live`), runs the engine, and looks
+at everything four times a second. One look does this, in this order:
+
+1. Holds the lease, or waits for it. Exactly one process trades at a time.
+2. Reads the commands (`control.json`) every five seconds.
+3. Takes in what the gateway reported: fills first, then the state of orders.
+4. Books results of markets, once no order of that market can still trade.
+5. Decides whether a run starts, goes on or ends.
+6. Asks the rule (`stepRule`) what it wants on every open market, and passes
+   every order through `checkOrder` with the limits.
+7. Saves its books with the new orders in them (`state.json`).
+8. Adds the new lines to the signal log.
+9. Only then sends the orders, cancels and renewals.
+10. Writes its status (`status.json`) and, with a database, the run's history.
+
+If step 7 or 8 fails, nothing is sent. The order stays in the books as one that
+never left, and the rule tries again with a new id.
+
+## Starting it
+
+```bash
+pnpm --filter bot start      # one process, until it is told to stop
+BOT_SHIFT_MINUTES=50 pnpm --filter bot start   # a shift of 50 minutes
+```
+
+`SIGTERM` or `SIGINT` ends it cleanly: it stops placing orders, cancels what
+waits, saves, gives the lease up and exits.
+
+The bot is off until the owner arms it. It never takes a command from the
+browser. The web app writes `control.json`, and the bot reads it.
+
+### Settings
+
+All of them are read from the bot's own environment at start. A setting that is
+wrong stops the start with exit code 78 and a list of what to fix.
+
+| Setting                                             | Default | Meaning                                                             |
+| --------------------------------------------------- | ------- | ------------------------------------------------------------------- |
+| `BLOB_READ_WRITE_TOKEN`                             | none    | The web app's Blob store. Needed in production                      |
+| `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY`           | none    | Live prices through the socket. Without them prices are too old     |
+| `BOT_ALLOW_DEMO`                                    | off     | `true` lets this process trade on the demo exchange                 |
+| `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY` | none    | The key for the demo exchange                                       |
+| `BOT_ALLOW_LIVE`                                    | off     | `true` is one of the two things real money needs. See "Real money"  |
+| `BOT_PAPER_CASH`                                    | 1000    | Dollars that new paper books start with                             |
+| `BOT_SHIFT_MINUTES`                                 | none    | 1 to 1440. The process hands over after this long                   |
+| `BOT_MAX_ORDER_CONTRACTS`                           | 10      | Ceiling: contracts in one order                                     |
+| `BOT_MAX_MARKET_LOSS`                               | 10      | Ceiling: dollars that one market may lose                           |
+| `BOT_MAX_OPEN_LOSS`                                 | 25      | Ceiling: dollars that all open positions and orders may lose        |
+| `BOT_MAX_DAILY_LOSS`                                | 25      | Ceiling: dollars lost in one day (New York time)                    |
+| `BOT_MAX_TOTAL_LOSS`                                | 100     | Ceiling: dollars lost in one run                                    |
+| `BOT_MAX_DRAWDOWN`                                  | 100     | Ceiling: dollars that a run may fall from its best point            |
+| `BOT_MAX_ORDERS_PER_MINUTE`, `BOT_MAX_OPEN_ORDERS`  | 30, 10  | Ceilings on how busy the bot may be                                 |
+| `DATABASE_URL`                                      | none    | With it, runs, orders, fills and the equity curve go to the journal |
+
+A switch is on with exactly `true`. Any other value that is not empty or `false`
+is a mistake, and a mistake never switches something on. `BOT_ALLOW_LIVE` and
+`BOT_ALLOW_DEMO` cannot both be set: one process reads the prices of one
+exchange.
+
+Without `BLOB_READ_WRITE_TOKEN`, a process on a developer's computer keeps its
+documents in `data/documents/` of the repository, which the web app in
+development reads too. That folder is git-ignored.
+
+## The documents
+
+All five live under `bot/<user id>/` in the private store. Shapes are in
+`packages/core/src/bot.ts` and `packages/db/src/bot*.ts`.
+
+| Document                       | Written by   | Holds                                                         |
+| ------------------------------ | ------------ | ------------------------------------------------------------- |
+| `control.json`                 | the owner    | `BotControl`: on or off, mode, plan, limits, the permission   |
+| `status.json`                  | the bot      | `BotStatus`: what it is doing, its numbers, why it is stopped |
+| `state.json`                   | the bot      | `BotSaved`: the lease, the books, every order, the log's end  |
+| `signals/<first seq>.jsonl`    | the bot      | The signal log, 200 lines to a file                           |
+| `commands/<year>-<month>.json` | the Bot page | The list of commands: who told the bot what, and the outcome  |
+
+The list of commands is the page's audit log (`apps/web/app/api/bot/audit.ts`).
+The bot never reads it. A command is written there before `control.json` is
+changed, and what came of it is added afterwards: done, refused or failed. A
+line without an outcome means the answer got lost, so the command may or may
+not have arrived. Arm and new limits are not carried out when they cannot be
+written down. Disarm and stop are carried out all the same, and the page says
+that they are missing from the list.
+
+### Commands
+
+The Bot page calls these functions of `@ktrader/db`. Each one changes
+`control.json` and raises its `revision`.
+
+| Function                                                      | What it does                                                                                                           |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `armBot(store, viewer, now, forMs)`                           | Switches the bot on and gives the permission to trade until `now + forMs`. With no rule chosen, chooses `learned-odds` |
+| `disarmBot(store, viewer, now)`                               | Takes the permission back (`armedUntil: 0`). The run ends as `expired`, and what waits is canceled                     |
+| `stopBot(store, viewer, now)`                                 | Switches the bot off (`enabled: false`). The run ends as `stopped_by_owner`, and what waits is canceled                |
+| `setBotLimits(store, viewer, now, limits)`                    | New limits. They apply at the next look, also to a run that is under way                                               |
+| `setBotPlan(store, viewer, now, {mode, plan, flattenOnStop})` | The rule, where to trade it, and whether a stop also sells. A new rule or mode ends the run                            |
+| `readBotControl(store, viewer)`                               | The commands as the bot reads them. A missing or damaged document reads as off                                         |
+| `readBotStatus(store, viewer)`                                | The bot's last status. Null when it never wrote one                                                                    |
+
+After either one the bot holds its positions to the result, unless
+`flattenOnStop` is set. It trades again only after a new `armBot`.
+
+**The rule on duty** is `learned-odds` as the presets have it
+(`defaultPlan()` in `@ktrader/core`), on paper, in a run that does not count.
+`armBot` writes it into the plan when the owner has chosen nothing. A plan that
+was chosen is never replaced.
+
+`permission(control, switches, lastEndTs, now)` in `@ktrader/core` is the one
+function that decides whether the bot may open positions. The page can call it
+to say what an arm would still need. It answers with one sentence.
+
+### Status
+
+The fields the page needs most:
+
+| Field                                                             | Meaning                                                                                    |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `heartbeatTs`                                                     | Last sign of life. Written at least every 30 seconds. Older than a minute: the bot is gone |
+| `state`                                                           | `off`, `starting`, `running`, `stopping`, `halted`                                         |
+| `note`                                                            | One plain sentence: what it is doing, or why it stopped                                    |
+| `stopReason`                                                      | Why the last run ended. Null while it runs                                                 |
+| `problem`                                                         | Why no new position would be opened right now, although the bot may trade. Null when fine  |
+| `revision`                                                        | The revision of the commands it has read. Behind the page's: the command has not arrived   |
+| `mode`, `liveAllowed`                                             | Where it trades, and whether the process was started with `BOT_ALLOW_LIVE=true`            |
+| `limits`                                                          | The limits in force: the stricter of the owner's and the process's ceilings                |
+| `cash`, `atRisk`, `pnlToday`, `pnlTotal`, `feesTotal`, `drawdown` | Micro-dollars. With `limits` they give the distance to every stop                          |
+| `openOrders`, `positions`                                         | As the books have them                                                                     |
+| `rule`                                                            | `{checksum, counted}` of the run. Null before the first run                                |
+| `shift`                                                           | `{holder, startedTs, endsTs, leaseUntil}` of the process that trades                       |
+| `signals`                                                         | `{seq, hash}`: the end of the signal log as far as it is in the store                      |
+
+`halted` means the bot stopped itself and wants the owner to look: a loss limit,
+books that do not match the exchange, an order whose fate nobody can find out,
+a signal log that was changed, or saved books it cannot read.
+
+## Permission, runs and the frozen rule
+
+A run starts when the bot is enabled, has a plan of the kind `rule`, and holds a
+permission that is in force: `armedUntil` is ahead, `armedTs` is not in the
+future, and the permission is newer than the end of the last run. A run that
+ended, for whatever reason, is never taken up again by the permission it ended
+under. The owner arms again.
+
+A permission lasts 31 days at most on paper and on the demo exchange, and 12
+hours at most for real money.
+
+**A run that counts.** A plan with `counted: true` carries the checksum of the
+rule that was frozen (`ruleChecksum(rule)`, for example
+`r1-1b6d588ca912fe0f84f8644cd82d` for `learned-odds`). The checksum names what
+the rule decides as this version of the code trades it: the rule is run on 240
+made-up markets and its answers are hashed. The bot refuses to start a counted
+run when the plan's checksum differs from the one its own code computes, and it
+ends a run when the plan's rule changes under it. So a result that counts was
+made by the rule that was frozen, and by nothing else. The checksum is in the
+`run` line of the signal log and in `status.rule`.
+
+A plan of the kind `playbook` is refused: this bot trades one rule.
+
+## Limits and stops
+
+Every order passes `checkOrder` of `packages/core/src/risk` before it is saved.
+The limits are the stricter of `control.limits` and the ceilings in the bot's
+environment, value by value. `checkOrder` looks at the size, the worst loss of
+the market, of everything open, of the day and of the run, the fall from the
+best point, the age of the quote, the time to the close, and how many orders
+are open and were sent in the last minute. It counts orders that wait and
+orders whose fate is unknown at their full size.
+
+A refused order is not sent. The signal is still written to the log, once per
+market, side and reason, with `order: null` and the reason in `refused`.
+
+At every look the bot also asks `lossStop`: the loss of the day, the loss of
+the run and the fall from the best point. When one of them is reached the run
+ends, waiting orders are canceled, the gateway is halted, and the bot switches
+itself off. The status says `halted` and which limit it was.
+
+The loss of a day counts across runs. A run that starts after a loss on the
+same day starts that far below its best point, so arming again does not buy a
+second daily limit.
+
+With `flattenOnStop` the bot also sells what it holds when a run ends: orders
+that can only close, that fill at once or not at all, up to five cents worse
+than the best bid. Without it positions are held to the result.
+
+## Orders
+
+- An order is in `state.json` before it is sent. An id is used once. After a
+  restart an order that had no answer is `unknown`: it counts as open at its
+  full size, nothing else is sent for it, and the gateway is asked what became
+  of it.
+- `noteFill` is called for every fill the account newly books. A fill that is
+  reported twice is booked once.
+- A result is booked only when `canSettle` says that no order of that market
+  can still trade.
+- An order without an answer for 15 seconds is `unknown`. If its fate is still
+  unknown two minutes after its last chance to trade, the run ends
+  (`unknown_order`) and the status says `halted`. The order stays in the books
+  as open. Arming again does not help while it is there: the new run ends at
+  once for the same reason. On paper, a restart of the process ends the order.
+  On an exchange the gateway keeps asking, and writes the order off once the
+  exchange's lists prove that it never arrived. There is no command yet with
+  which the owner can say "I looked, it is gone".
+- On an exchange, the books are compared with the exchange's positions every 30
+  seconds. A difference that is still there at the next comparison ends the run
+  (`position_mismatch`).
+
+**Saved books that cannot be read.** Books saved without `settled` or `peak`,
+or with an order without `booked` or `mayHaveClosed`, are refused. The bot does
+not take the lease, trades nothing, and says so in its log and in
+`status.problem`, for example: `The saved books have no "peak". The bot does
+not trade on books it cannot read.` Nothing repairs this by itself. The owner
+looks at `state.json`, and removes it only when no order and no position is
+open anywhere.
+
+## Shifts and the lease
+
+`state.json` holds a lease: who trades, and until when. A process renews it
+with every save, at least every 30 seconds. It lasts 90 seconds.
+
+- A process that starts while another holds the lease waits. It asks again
+  every two seconds.
+- A process whose shift is over (`BOT_SHIFT_MINUTES`) or that is told to stop
+  places no new order, cancels what waits, saves, and then gives the lease up.
+  It waits up to 30 seconds for the cancels to be confirmed.
+- The next process takes the lease together with the books in one write. It
+  marks orders without an answer as unknown, opens its gateway with the open
+  orders, and trades only after the gateway has said what became of each.
+- A process that dies gives nothing up. The next one takes over when the lease
+  has run out, 90 seconds at most after the last save.
+- Every save is a compare-and-swap. A process whose save fails because somebody
+  else wrote in between has lost the lease. It drops its gateway and sends
+  nothing more.
+
+A run goes on across shifts: the same run id, the same books, the same log.
+
+On paper, an order that waited ends with the process that placed it, because
+the paper exchange lives inside that process. The next shift sees it as
+canceled and the rule places a new one.
+
+## The signal log
+
+Every line is one JSON object: `{seq, prev, hash, line}`. `seq` counts from 1
+without gaps. `prev` is the hash of the line before, 64 zeros for the first.
+`hash` is the SHA-256 of `seq`, `prev` and the line's text with its keys in a
+fixed order. So a line cannot be changed, removed or moved without breaking
+every line after it.
+
+| Line     | Written                                             | Holds                                                                     |
+| -------- | --------------------------------------------------- | ------------------------------------------------------------------------- |
+| `run`    | when a run starts                                   | run id, mode, the rule's checksum, whether the run counts, the limits     |
+| `signal` | when the rule wants to buy, before the order leaves | market, side, the rule's reason, the quote, the book, the odds, the order |
+| `fill`   | for every fill of a signal's order                  | price, size, fee, maker or taker, the exchange's time                     |
+| `order`  | when a signal's order is over                       | how it ended and how much filled                                          |
+| `quote`  | 1, 3 and 5 minutes after a signal                   | the quote at that moment, or why there was none                           |
+| `stop`   | when a run ends                                     | the reason and a sentence                                                 |
+
+**Before the result.** A `signal` line is dated before its market closes, and
+it is in the store before its order is sent. The checker refuses a signal dated
+at or after its close. The bot has no signal for a market whose result is
+known.
+
+**Checking it.** `checkSignalLog(store, viewer, expected?)` reads every line
+and proves the chain. With `expected` set to `status.signals` it also proves
+that the log ends where the bot says it ends, which is what finds lines cut off
+at the end. It answers `{ok, count, head, at, problem}`: `at` is the number of
+the first wrong line, and `problem` is one sentence.
+
+**When the log was changed under the bot.** The bot adds lines only to the
+chain it knows. A log that no longer ends where the bot left it ends the run
+(`too_many_errors`), with the number of the line in the note.
+
+**What the chain does not prove.** Somebody who can write to the store can
+replace the whole log and `state.json` with a new chain that fits. To rule
+that out, keep the head (`seq` and `hash`) somewhere else from time to time: on
+paper, in a message, in the journal. A later check then has to arrive at that
+head on the way.
+
+## Gate 4: the price 3 minutes later against the price paid
+
+The question of gate 4 is whether a signal is worth more than it costs. The log
+answers it for every signal without the backtester's guesses:
+
+1. The `signal` line has the quote at the decision (`quote`) and the best five
+   prices and sizes of each side of the book (`book`).
+2. The `fill` lines of that signal have the price really paid and the fee.
+3. The `quote` line with `afterMs: 180000` has the best bid and ask three
+   minutes after the decision.
+
+`signalCosts(entries)` in `@ktrader/core` puts these together. For every signal
+whose order went out it gives, in price units of the side that was bought
+(1/10,000 dollar per contract):
+
+- `quoted`: the best offer at the decision.
+- `paid` and `paidWithFee`: the average price of what filled, without and with
+  the fee.
+- `after`: the middle of the spread 1, 3 and 5 minutes later.
+- `gain3m`: `after[180000] - paidWithFee`. This is gate 4 for one signal. Above
+  zero, the contract was worth more three minutes later than it cost.
+
+To read the gate for a run: take the signals of that run (between its `run` and
+`stop` lines), leave out those where `gain3m` is null, and look at the mean of
+`gain3m` weighted by `filledQty`, and at how many signals there are. A `gain3m`
+of 425 means 4.25 cents per contract.
+
+`gain3m` is null when nothing filled, or when there was no price to see three
+minutes later. The `quote` line then says why: the market had closed, the bot
+was not looking at that moment (a restart), or there was no bid or no ask.
+Count the nulls. Many of them mean that the answer rests on few signals.
+
+`paid - quoted` is what the order lost against the price it saw: slippage on an
+order that takes, or zero or less on one that waited and filled.
+
+## Paper fills
+
+The paper gateway wraps the engine's paper exchange (`createPaperExchange`),
+the same one the simulator uses. Its rules go against us wherever there is
+doubt:
+
+- An order that takes gets the size on offer at the prices on offer, level by
+  level, up to its limit, and pays the fee. What it took stays gone while that
+  price is shown.
+- An order that waits joins the end of the queue. It fills only once the size
+  ahead of it has traded, or when somebody trades through its price.
+- Orders and cancels arrive 250 milliseconds late and meet the book as it is
+  by then.
+
+So a paper fill is never better than the true price. It can still be better
+than a real fill would have been: a real order moves the market, and the paper
+order does not. That is what the demo exchange and, later, small real sizes are
+for.
+
+## The demo exchange
+
+Set `BOT_ALLOW_DEMO=true` and the demo key, and set the mode to `demo` in the
+plan. The process then reads the demo exchange's prices and trades through
+`KalshiGateway` in demo mode. It refuses paper in that process, because paper
+needs the real prices. Books on paper and on the demo exchange are kept apart:
+changing the mode needs books with nothing open, and puts the other books on a
+shelf.
+
+The gateway only talks to Kalshi's demo addresses. It cannot be given another
+address outside this computer.
+
+**What is proven:** the same trader code against the stand-in exchange in
+`packages/kalshi/src/testing`, through the real gateway, the real signing and
+real sockets on this computer.
+
+**What is not proven**, because nobody has a demo key yet:
+
+- That Kalshi's demo exchange behaves like the stand-in: its answers, its
+  timing, its order groups, its rate limits.
+- That the demo exchange lists the Bitcoin markets this bot trades, with the
+  same tickers and an index feed. The engine's odds need Bitcoin prices, which
+  come from Kraken, Bitstamp and the real Kalshi's public data, not from the
+  demo exchange.
+- Results on the demo exchange. The bot takes them from the stream only there.
+
+The first demo run should be watched, with small limits.
+
+## Real money
+
+Real money is not connected. `apps/bot/src/venues.ts` is the only place that
+makes a gateway, and for the mode `live` it throws. No code path in this
+version makes a `KalshiGateway` in live mode.
+
+The rules for the day it is connected are already in force and tested:
+
+- The process must be started with `BOT_ALLOW_LIVE=true`.
+- The plan must count and carry its checksum.
+- The owner must have armed it freshly: a permission of 12 hours at most, not
+  run out, not dated in the future, and newer than the end of the last run.
+
+With all three, the bot of today answers: `This version of the bot does not
+trade with real money. It trades on paper and on the demo exchange.`
+
+## Tests
+
+```bash
+pnpm --filter bot test                  # everything, with 40 seeds of the simulation
+SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
+```
+
+| File                              | What it proves                                                                                                    |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `trader.test.ts`                  | The paper bot: arming, limits, save then log then send, stops, results, the quotes after a signal, counted runs   |
+| `guards.test.ts`                  | Real money refused, restart, handover, a lost lease, an order nobody can find, the log and its checker, bad books |
+| `demo.test.ts`                    | The trader through `KalshiGateway` against the mock exchange: lost and late answers, refusals, part fills, drops  |
+| `sim.test.ts`                     | Seeded days behind a bad line, a failing store, deaths and handovers, against the unreliable exchange             |
+| `paper-gateway.test.ts`           | Paper fills are never better than the price on offer                                                              |
+| `books.test.ts`, `config.test.ts` | The helpers for the books, and the settings                                                                       |
+
+No test sends anything to Kalshi. The mock exchange listens on this computer
+only.
+
+## Known limits
+
+- **Quiet markets.** The hub passes a quote on when the best prices or sizes
+  change. The age of a quote is the time since that change. In a quiet market a
+  quote is soon older than `maxQuoteAgeMs` (2 seconds by default), and the
+  order is refused. The refusal is in the log. If this refuses too much, the
+  answer is a hub that also says "still the same", not a looser limit.
+- **Without a Kalshi key** the hub reads prices every few seconds. They are too
+  old for the limits most of the time, so the bot rarely trades.
+- **Operations on the store.** A running bot saves about twice a minute when
+  nothing happens, and once per look in which something does. Reading the
+  commands every five seconds is about 17,000 reads a day.
+- **The status after a stop by the gateway.** If the gateway comes up already
+  halted, a run that is under way stays `running` with `problem` set, and no
+  new position is opened until the owner arms again.
+- **One rule.** Playbook plans are refused.
+- **Deploying it** is a later lane. A shift fits a function that runs for a set
+  time. The bot must be its own project and never part of the web app.

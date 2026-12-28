@@ -1,0 +1,10 @@
+{
+  "extends": "@ktrader/typescript-config/react-library.json",
+  "compilerOptions": {
+    "paths": {
+      "@ktrader/ui/*": ["./src/*"]
+    }
+  },
+  "include": ["."],
+  "exclude": ["node_modules", "dist"]
+}
