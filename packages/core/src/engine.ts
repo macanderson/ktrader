@@ -51,11 +51,30 @@ export type Intent =
   | { kind: "place"; request: Omit<OrderRequest, "clientId"> }
   | { kind: "cancel"; clientId: string; reason: string }
 
-/** Somewhere orders can go: the paper account, Kalshi's demo exchange or the real one. */
+/**
+ * Somewhere orders can go: the paper account, Kalshi's demo exchange or the real one.
+ *
+ * Whoever uses one keeps to this order: `start`, then orders, then `halt` and `stop`.
+ * A gateway sends an order once and finds out by itself what became of one whose
+ * answer got lost. It says so through `onOrder`, however long that takes.
+ */
 export interface OrderGateway {
   readonly mode: RunMode
+  /** Why an order that could open a position would be refused right now, as one sentence. Null when all is well. */
+  readonly problem: string | null
+  /**
+   * Connects, and ends what an earlier run left waiting. Pass it the orders whose end
+   * that run did not see: the answer says what became of each, in the same order.
+   * Their fills are part of that answer (`filledQty`, `avgPrice` and `fees` count all
+   * of them) and are not reported through `onFill` again.
+   */
+  start(unsettled?: readonly Order[]): Promise<Order[]>
+  /** Disconnects. Waiting orders stay until they expire, so call `halt` first when they have to go. */
+  stop(): void
   /** Resolves once the exchange has answered. An order whose fate is unknown comes back with status `unknown`, never as an exception. */
   place(request: OrderRequest): Promise<Order>
+  /** Keeps a waiting order alive until `expiresTs`. Resolves with the order as it is afterwards. One that could not be renewed ends on time. */
+  renew(order: Pick<Order, "clientId">, expiresTs: number): Promise<Order>
   cancel(order: Pick<Order, "clientId" | "orderId" | "ticker">): Promise<void>
   /** Cancels everything and blocks new orders until `resume`. Safe to call repeatedly and from another process. */
   halt(): Promise<void>
@@ -64,6 +83,10 @@ export interface OrderGateway {
   openOrders(): Promise<Order[]>
   positions(): Promise<Position[]>
   balance(): Promise<Micros>
-  /** Calls back for every fill exactly once. Returns the unsubscribe function. */
+  /** Calls back for every fill exactly once, and before the order that contains it. Returns the unsubscribe function. */
   onFill(listener: (fill: Fill) => void): () => void
+  /** Calls back for every change of an order placed here, also after `place` has answered. */
+  onOrder(listener: (order: Order) => void): () => void
+  /** Calls back when trading stopped without a call of `halt`. The reason is one sentence. */
+  onHalt(listener: (why: string) => void): () => void
 }

@@ -1,0 +1,212 @@
+/**
+ * Small, pure steps on the bot's books. They are kept apart from the trader so
+ * that each can be tested with plain numbers.
+ */
+import type {
+  Book,
+  Fill,
+  MarketView,
+  Order,
+  OrderRequest,
+  Position,
+  Quote,
+  SeenBook,
+  SeenQuote,
+} from "@ktrader/core"
+import { CENT } from "@ktrader/core"
+import type { Account } from "@ktrader/core/risk/account"
+import {
+  openAccount,
+  openPositions,
+  pnlOnDay,
+} from "@ktrader/core/risk/account"
+import { newClientId } from "@ktrader/core/risk/order-machine"
+import { bestBid, onGrid, onYesScale } from "@ktrader/core/rules/side"
+import { newYorkDay } from "@ktrader/core/time"
+
+/** What the fills of one order that are in the account cost, and their fees. */
+export interface Tally {
+  value: number
+  fees: number
+}
+
+/**
+ * The fills that are missing from the account, for an order whose totals the
+ * exchange has reported without reporting each trade. That happens to an order
+ * that was open when the process ended: the next one is told what became of it,
+ * not how.
+ *
+ * The fills are made so that the account ends up with exactly the exchange's
+ * totals: the same contracts, the same cash, the same fees. Null when the
+ * totals do not allow that, which means the books and the exchange disagree.
+ */
+export function remainderFills(
+  order: Order,
+  booked: number,
+  tally: Tally
+): Fill[] | null {
+  const qty = order.filledQty - booked
+  if (qty === 0) return []
+  if (qty < 0 || order.avgPrice === null) return null
+  const value = Math.round(order.avgPrice * order.filledQty) - tally.value
+  const fee = order.fees - tally.fees
+  const low = Math.floor(value / qty)
+  /** Contracts that have to cost one step more, so that the sum comes out to the last unit. */
+  const more = value - low * qty
+  if (!Number.isSafeInteger(value) || fee < 0 || low < 1 || low > 9_999)
+    return null
+  if (more > 0 && low + 1 > 9_999) return null
+  const part = (
+    n: number,
+    price: number,
+    size: number,
+    fees: number
+  ): Fill => ({
+    id: `${order.clientId}:rest:${order.filledQty}:${n}`,
+    orderId: order.orderId ?? "",
+    clientId: order.clientId,
+    ticker: order.ticker,
+    book: order.book,
+    price,
+    qty: size,
+    // Nobody said which. The fee is the one that was charged, either way.
+    maker: false,
+    fee: fees,
+    ts: order.updatedTs,
+  })
+  return more === 0
+    ? [part(1, low, qty, fee)]
+    : [part(1, low + 1, more, fee), part(2, low, qty - more, 0)]
+}
+
+/**
+ * The books of a new run. What is held stays, and so does what today has
+ * brought so far, so that the loss of a day counts across runs: a run that
+ * starts after a loss on the same day starts that far below its best point.
+ * Earlier days and the fees start over: they belong to earlier runs.
+ */
+export function newRunAccount(account: Account, now: number): Account {
+  const today = pnlOnDay(account, now)
+  const fresh = openAccount(account.cash, {
+    positions: account.positions,
+    days: today === 0 ? {} : { [newYorkDay(now)]: today },
+    fees: 0,
+  })
+  // What was counted stays counted: a trade or a result that is reported again changes nothing.
+  const { results, settled, fillIds } = account
+  return { ...fresh, results, settled, fillIds }
+}
+
+/** The same books with the cash that the exchange shows. Only for books with nothing open: then cash is all there is. */
+export function withCash(account: Account, cash: number): Account {
+  const { days, fees, peak } = account
+  const fresh = openAccount(cash, { days, fees, peak })
+  const { results, settled, fillIds, positions } = account
+  return { ...fresh, positions, results, settled, fillIds }
+}
+
+/**
+ * The books without the markets that are long over. Their profit stays in the
+ * days it was booked on. `fillIds` are the fills of those markets.
+ */
+export function forgetMarkets(
+  account: Account,
+  tickers: ReadonlySet<string>,
+  fillIds: ReadonlySet<string>
+): Account {
+  const without = <T>(by: Readonly<Record<string, T>>): Record<string, T> =>
+    Object.fromEntries(
+      Object.entries(by).filter(([ticker]) => !tickers.has(ticker))
+    )
+  // A market with something open is never forgotten, whoever asks.
+  const held = openPositions(account).some(({ ticker }) => tickers.has(ticker))
+  if (held)
+    throw new Error("A market with an open position cannot be forgotten.")
+  return {
+    ...account,
+    positions: without(account.positions),
+    results: without(account.results),
+    settled: without(account.settled),
+    fillIds: account.fillIds.filter((id) => !fillIds.has(id)),
+  }
+}
+
+/** A quote as the signal log keeps it. */
+export const seenQuote = ({
+  ts,
+  bid,
+  bidQty,
+  ask,
+  askQty,
+}: Quote): SeenQuote => ({
+  ts,
+  bid,
+  bidQty,
+  ask,
+  askQty,
+})
+
+/** How many prices of each side of the book a signal line keeps. */
+const LEVELS_KEPT = 5
+
+export const seenBook = ({ ts, bids, asks }: Book): SeenBook => ({
+  ts,
+  bids: bids.slice(0, LEVELS_KEPT).map(({ price, qty }) => [price, qty]),
+  asks: asks.slice(0, LEVELS_KEPT).map(({ price, qty }) => [price, qty]),
+})
+
+/** How far below the best bid a sale may go when the bot was told to sell what it holds. The same as the rule engine allows itself. */
+const EXIT_SLIPPAGE = 5 * CENT
+
+/**
+ * The order that sells everything held on one market, right now or not at all.
+ * Null when nobody bids. It can only close: the exchange caps it at what is held.
+ */
+export function flattenRequest(
+  runId: string,
+  view: Pick<MarketView, "spec" | "bid" | "ask" | "ts">,
+  position: Position
+): OrderRequest | null {
+  if (position.qty === 0) return null
+  const side = position.qty > 0 ? "yes" : "no"
+  const bid = bestBid(side, view)
+  if (bid === null) return null
+  const limit = onGrid(side, Math.max(1, bid - EXIT_SLIPPAGE), "up", view)
+  if (limit === null) return null
+  return {
+    // One a second at most, and the same one again if the same second is tried twice.
+    clientId: newClientId(
+      `${runId}x`,
+      view.spec.ticker,
+      Math.floor(view.ts / 1_000)
+    ),
+    ticker: view.spec.ticker,
+    book: side === "yes" ? "ask" : "bid",
+    price: onYesScale(side, limit),
+    qty: Math.abs(position.qty),
+    tif: "ioc",
+    postOnly: false,
+    reduceOnly: true,
+    expiresTs: null,
+    reason: "The bot was stopped and sells what it holds.",
+  }
+}
+
+/**
+ * The first market on which the exchange holds something else than the books
+ * say, as one sentence. Null when they agree on every market in `tickers`.
+ */
+export function positionMismatch(
+  account: Account,
+  theirs: readonly Position[],
+  tickers: Iterable<string>
+): string | null {
+  const held = new Map(theirs.map(({ ticker, qty }) => [ticker, qty]))
+  for (const ticker of tickers) {
+    const own = account.positions[ticker]?.qty ?? 0
+    const other = held.get(ticker) ?? 0
+    if (own !== other)
+      return `On ${ticker} the exchange shows ${other / 100} contracts and the bot's books show ${own / 100}.`
+  }
+  return null
+}

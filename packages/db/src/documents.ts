@@ -3,27 +3,17 @@
  * journal's documents are in `journal.ts`.
  *
  * A damaged document never passes for a good one: it reads as null and whoever
- * asked decides what that means. For the bot it means "off".
+ * asked decides what that means. The bot's own documents are in `bot.ts`,
+ * `bot-state.ts` and `bot-signals.ts`.
  */
 import { createHash } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
 
 import {
-  type BotControl,
-  type BotPlan,
-  type BotState,
-  type BotStatus,
   type DatasetInfo,
-  DEFAULT_LIMITS,
   type MarketBars,
   type MarketKind,
-  type Order,
-  type OrderStatus,
-  type Position,
-  type RiskLimits,
   type Rule,
-  type RunMode,
-  type StopReason,
 } from "@ktrader/core"
 import { parseRule } from "@ktrader/core/rules/schema"
 
@@ -31,22 +21,15 @@ import { packBars } from "./bars"
 import type { DocumentStore } from "./blob"
 import {
   type Check,
-  exactly,
-  isAmount,
-  isBoolean,
   isCount,
   isId,
   isInteger,
   isMoment,
-  isNumber,
-  isPrice,
   isText,
   listOf,
   oneOf,
-  orNull,
   shape,
 } from "./check"
-import type { Viewer } from "./viewer"
 
 export interface Loaded<T> {
   /** Null when there is no such document, or when it is damaged. */
@@ -132,192 +115,8 @@ export async function updateDocument<T>(
   throw new Error("A document kept changing while it was being updated.")
 }
 
-const isMode = oneOf<RunMode>({ paper: true, demo: true, live: true })
 /** Core decides what a valid rule is. It also refuses one with parts it does not know. */
 export const isRule: Check<Rule> = (value): value is Rule => parseRule(value).ok
-
-const isLimits = exactly<RiskLimits>({
-  maxOrderContracts: isAmount,
-  maxMarketLoss: isAmount,
-  maxOpenLoss: isAmount,
-  maxDailyLoss: isAmount,
-  maxTotalLoss: isAmount,
-  maxDrawdown: isAmount,
-  maxOrdersPerMinute: isAmount,
-  maxOpenOrders: isAmount,
-  maxQuoteAgeMs: isAmount,
-  minSecondsToClose: isAmount,
-})
-
-const isRulePlan = exactly<Extract<BotPlan, { kind: "rule" }>>({
-  kind: oneOf({ rule: true }),
-  rule: isRule,
-})
-const isPlaybookPlan = exactly<Extract<BotPlan, { kind: "playbook" }>>({
-  kind: oneOf({ playbook: true }),
-})
-const isPlan: Check<BotPlan> = (value): value is BotPlan =>
-  isRulePlan(value) || isPlaybookPlan(value)
-
-const isControl = exactly<BotControl>({
-  revision: isInteger,
-  updatedTs: isMoment,
-  enabled: isBoolean,
-  mode: isMode,
-  plan: orNull(isPlan),
-  limits: isLimits,
-  armedUntil: isMoment,
-  flattenOnStop: isBoolean,
-})
-
-/** A new one every time: nobody can turn "off" into something else by changing what they were given. */
-const off = (): BotControl => ({
-  revision: 0,
-  updatedTs: 0,
-  enabled: false,
-  mode: "paper",
-  plan: null,
-  limits: { ...DEFAULT_LIMITS },
-  armedUntil: 0,
-  flattenOnStop: false,
-})
-
-const controlOf = ({ userId }: Viewer): JsonDocument<BotControl> =>
-  jsonDocument(`bot/${userId}/control.json`, parseWith(isControl))
-
-export interface ControlReading {
-  /** Whenever there is a problem this says "off", on paper and without a plan. */
-  control: BotControl
-  problem: "missing" | "damaged" | "unreachable" | null
-}
-
-/** Never throws: whatever goes wrong, the answer is "off". */
-export async function readBotControl(
-  store: DocumentStore,
-  viewer: Viewer
-): Promise<ControlReading> {
-  try {
-    const { value, etag } = await controlOf(viewer).load(store)
-    if (value) return { control: value, problem: null }
-    return { control: off(), problem: etag === null ? "missing" : "damaged" }
-  } catch {
-    return { control: off(), problem: "unreachable" }
-  }
-}
-
-/**
- * The page and the bot both change this document, and neither may undo what the
- * other just did. So `change` gets the newest version, may be asked again when
- * that changes in between, and returns null to leave it alone. Starts from "off"
- * when there is no usable document.
- */
-export async function changeBotControl(
-  store: DocumentStore,
-  viewer: Viewer,
-  now: number,
-  change: (
-    current: BotControl
-  ) => Partial<Omit<BotControl, "revision" | "updatedTs">> | null
-): Promise<void> {
-  await updateDocument(store, controlOf(viewer), (saved) => {
-    const current = saved ?? off()
-    const changes = change(current)
-    if (!changes) return null
-    // Never repeats, not even after a damaged document made the count start over.
-    const revision = Math.max(current.revision + 1, now)
-    return { ...current, ...changes, revision, updatedTs: now }
-  })
-}
-
-const isStatus = shape<BotStatus>({
-  runId: orNull(isId),
-  heartbeatTs: isMoment,
-  revision: isInteger,
-  mode: isMode,
-  state: oneOf<BotState>({
-    off: true,
-    starting: true,
-    running: true,
-    stopping: true,
-    halted: true,
-  }),
-  stopReason: orNull(
-    oneOf<StopReason>({
-      stopped_by_owner: true,
-      daily_loss: true,
-      total_loss: true,
-      drawdown: true,
-      stale_data: true,
-      too_many_errors: true,
-      unknown_order: true,
-      position_mismatch: true,
-      expired: true,
-      shutdown: true,
-    })
-  ),
-  note: isText,
-  liveAllowed: isBoolean,
-  limits: isLimits,
-  cash: isInteger,
-  atRisk: isInteger,
-  pnlToday: isInteger,
-  pnlTotal: isInteger,
-  feesTotal: isInteger,
-  openOrders: listOf(
-    shape<Order>({
-      clientId: isId,
-      ticker: isId,
-      book: oneOf({ bid: true, ask: true }),
-      price: isPrice,
-      qty: isInteger,
-      tif: oneOf({ ioc: true, gtc: true }),
-      postOnly: isBoolean,
-      reduceOnly: isBoolean,
-      expiresTs: orNull(isMoment),
-      reason: isText,
-      orderId: orNull(isId),
-      status: oneOf<OrderStatus>({
-        pending: true,
-        resting: true,
-        filled: true,
-        canceled: true,
-        rejected: true,
-        unknown: true,
-      }),
-      filledQty: isInteger,
-      avgPrice: orNull(isNumber),
-      fees: isInteger,
-      createdTs: isMoment,
-      updatedTs: isMoment,
-      error: orNull(isText),
-    })
-  ),
-  positions: listOf(
-    shape<Position>({
-      ticker: isId,
-      qty: isInteger,
-      cost: isInteger,
-      realized: isInteger,
-      fees: isInteger,
-    })
-  ),
-})
-
-const statusOf = ({ userId }: Viewer): JsonDocument<BotStatus> =>
-  jsonDocument(`bot/${userId}/status.json`, parseWith(isStatus))
-
-/** Only the bot calls this. */
-export const writeBotStatus = (
-  store: DocumentStore,
-  viewer: Viewer,
-  status: BotStatus
-): Promise<void> => statusOf(viewer).save(store, status)
-
-/** Null when the bot has never run, or left something unreadable. */
-export const readBotStatus = async (
-  store: DocumentStore,
-  viewer: Viewer
-): Promise<BotStatus | null> => (await statusOf(viewer).load(store)).value
 
 /** Part of a dataset, small enough to send to a browser in one answer. */
 export interface DatasetShard {

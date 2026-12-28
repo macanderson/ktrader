@@ -1208,6 +1208,17 @@ export const sampleBot: BotStatus = {
   pnlToday: dollars(3.42),
   pnlTotal: dollars(-8.1),
   feesTotal: dollars(6.24),
+  drawdown: dollars(11.52),
+  armedUntil: SAMPLE_NOW + 4 * 60 * MINUTE,
+  rule: { checksum: "r1-0f3a9c2d41b7e85c6a1d9e04b3f7", counted: false },
+  shift: {
+    holder: "sample-shift",
+    startedTs: SAMPLE_NOW - 12 * MINUTE,
+    endsTs: null,
+    leaseUntil: SAMPLE_NOW + 28 * SECOND,
+  },
+  signals: { seq: 0, hash: "0".repeat(64) },
+  problem: null,
   openOrders: [sampleOrder],
   positions: [
     {
