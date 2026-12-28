@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  BOT_SILENT_MS,
   type BotControl,
   canonicalJson,
   DEFAULT_LIMITS,
   defaultPlan,
+  isBotSilent,
   LONGEST_ARM_MS,
   permission,
   planProblem,
@@ -15,9 +17,13 @@ import {
   type SignalLine,
   signalCosts,
   signalText,
+  stopDistances,
 } from "./bot"
+import { drawdown, openAccount, pnlOnDay, totalPnl } from "./risk/account"
+import { lossStop } from "./risk/limits"
 import type { Rule } from "./rule"
 import { PRESETS } from "./rules/presets"
+import { newYorkDay } from "./time"
 
 const NOW = Date.UTC(2026, 11, 28, 15)
 const HOUR = 3_600_000
@@ -367,5 +373,95 @@ describe("what a signal cost", () => {
       [1, null],
       [3, null],
     ])
+  })
+})
+
+describe("the silence of a bot", () => {
+  it("begins after a minute without a sign of life", () => {
+    expect(BOT_SILENT_MS).toBe(60_000)
+    expect(isBotSilent(NOW, NOW)).toBe(false)
+    expect(isBotSilent(NOW - 60_000, NOW)).toBe(false)
+    expect(isBotSilent(NOW - 60_001, NOW)).toBe(true)
+  })
+
+  it("does not begin because the bot's clock is ahead of the page's", () => {
+    expect(isBotSilent(NOW + 5_000, NOW)).toBe(false)
+  })
+
+  it("is assumed when a time is no number", () => {
+    expect(isBotSilent(Number.NaN, NOW)).toBe(true)
+    expect(isBotSilent(NOW, Number.NaN)).toBe(true)
+  })
+})
+
+describe("the distance to each stop", () => {
+  const limits = {
+    ...DEFAULT_LIMITS,
+    maxDailyLoss: 25_000_000,
+    maxTotalLoss: 100_000_000,
+    maxDrawdown: 40_000_000,
+  }
+
+  it("is what the run can still lose before the stop ends it", () => {
+    expect(
+      stopDistances({
+        limits,
+        pnlToday: -4_250_000,
+        pnlTotal: 12_600_000,
+        drawdown: 9_000_000,
+      })
+    ).toEqual([
+      { stop: "daily_loss", limit: 25_000_000, left: 20_750_000 },
+      // A run that is ahead can lose what it won on top of the limit.
+      { stop: "total_loss", limit: 100_000_000, left: 112_600_000 },
+      { stop: "drawdown", limit: 40_000_000, left: 31_000_000 },
+    ])
+  })
+
+  it("is zero or less exactly when the bot's own stop fires", () => {
+    const day = newYorkDay(NOW)
+    const books = (
+      today: number,
+      before: number,
+      peak: number
+    ): ReturnType<typeof openAccount> =>
+      openAccount(1_000_000_000, {
+        days: { "2026-12-01": before, [day]: today },
+        peak,
+      })
+    // The fall from the best point is kept out of the way while the other two are tried.
+    const wide = { ...limits, maxDrawdown: 500_000_000 }
+    const cases = [
+      { account: books(-24_999_999, 0, 0), within: wide, stop: null },
+      { account: books(-25_000_000, 0, 0), within: wide, stop: "daily_loss" },
+      { account: books(-10_000_000, -89_999_999, 0), within: wide, stop: null },
+      {
+        account: books(-10_000_000, -90_000_000, 0),
+        within: wide,
+        stop: "total_loss",
+      },
+      {
+        account: books(-5_000_000, 20_000_000, 54_999_999),
+        within: limits,
+        stop: null,
+      },
+      {
+        account: books(-5_000_000, 20_000_000, 55_000_000),
+        within: limits,
+        stop: "drawdown",
+      },
+    ] as const
+    for (const { account, within, stop } of cases) {
+      expect(lossStop(account, within, NOW)).toBe(stop)
+      const reached = stopDistances({
+        limits: within,
+        pnlToday: pnlOnDay(account, NOW),
+        pnlTotal: totalPnl(account),
+        drawdown: drawdown(account),
+      })
+        .filter(({ left }) => left <= 0)
+        .map((distance) => distance.stop)
+      expect(reached).toEqual(stop === null ? [] : [stop])
+    }
   })
 })
