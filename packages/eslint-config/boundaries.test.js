@@ -158,12 +158,17 @@ describe("the table", () => {
 
   it("says the same as the documents", () => {
     // Rows like: | `packages/live` | What it is | core, kalshi, feeds, db |
+    // Only in the tables with this heading: other tables name the same folders.
     const rows = ["docs/architecture.md", "docs/platform.md"].flatMap((path) =>
-      [
-        ...readFileSync(join(ROOT, path), "utf8").matchAll(
-          /^\| *`(?:apps|packages)\/([\w-]+)` *\|[^|]*\|([^|]*)\|/gm
-        ),
-      ].map(([, name, says]) => ({ name, says }))
+      readFileSync(join(ROOT, path), "utf8")
+        .split(/\n\s*\n/)
+        .filter((part) => /^\|.*\| May import *\|/.test(part.trimStart()))
+        .flatMap((part) => [
+          ...part.matchAll(
+            /^\| *`(?:apps|packages)\/([\w-]+)` *\|[^|]*\|([^|]*)\|/gm
+          ),
+        ])
+        .map(([, name, says]) => ({ name, says }))
     )
     assert.ok(rows.length > 10, "The tables were not found.")
 
