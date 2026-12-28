@@ -7,7 +7,6 @@
 import type { Agent } from "node:http"
 
 import { WebSocket } from "ws"
-import type { RawData } from "ws"
 
 import { authHeaders, SOCKET_SIGN_PATH } from "./sign"
 import type { KalshiCredentials } from "./sign"
@@ -64,6 +63,52 @@ const TIMING: Timing = {
   tickMs: 200,
 }
 
+/** One open line to Kalshi. */
+export interface Line {
+  send: (text: string) => void
+  /** Hangs up without a goodbye. `onClose` follows. */
+  cut: () => void
+}
+
+/** What a line tells the one who opened it. */
+export interface LineEvents {
+  onOpen: () => void
+  /** Kalshi is there and has nothing to say. */
+  onPing: () => void
+  onMessage: (text: string) => void
+  /** The end, once. With the status when Kalshi turned the line down. */
+  onClose: (refusal: number | null) => void
+}
+
+/**
+ * Opens a line. It reports back later, never before it has returned. Tests pass
+ * their own, so that nothing leaves this machine.
+ */
+export type Dial = (events: LineEvents) => Line
+
+/** Timers. Tests pass their own, so that a long run takes no time. */
+export interface Timers {
+  /** Runs `run` once, `ms` from now. Returns how to call it off. */
+  after: (ms: number, run: () => void) => () => void
+  /** Runs `run` every `ms`. Returns how to stop it. */
+  every: (ms: number, run: () => void) => () => void
+}
+
+export const REAL_TIMERS: Timers = {
+  after(ms, run) {
+    const timer = setTimeout(run, ms)
+    return () => {
+      clearTimeout(timer)
+    }
+  },
+  every(ms, run) {
+    const timer = setInterval(run, ms)
+    return () => {
+      clearInterval(timer)
+    }
+  },
+}
+
 export interface ConnectionOptions {
   url: string
   credentials: KalshiCredentials
@@ -71,6 +116,11 @@ export interface ConnectionOptions {
   /** For networks that need a proxy. */
   agent?: Agent
   now?: () => number
+  /** From 0 up to 1, for the pauses. The real thing unless told otherwise. */
+  random?: () => number
+  /** Kalshi's socket at `url` unless told otherwise. */
+  dial?: Dial
+  timers?: Timers
   timing?: Partial<Timing>
 }
 
@@ -85,6 +135,8 @@ interface Command {
   id: number
   action: Action
   tickers: string[]
+  /** The subscription it is about. Null for a subscribe, which has none yet. */
+  sid: number | null
   deadline: number
 }
 
@@ -96,9 +148,12 @@ interface Subscription {
   sid: number | null
   /** The last sequence number. Null until the first message, which sets the baseline. */
   seq: number | null
-  /** Markets Kalshi has confirmed. */
+  /** Markets Kalshi has confirmed for `sid`. */
   have: Set<string>
-  /** Those of them that were unwanted for a while. They have to go even if they are wanted again. */
+  /**
+   * Those of them that were unwanted for a while. They have to go even if they
+   * are wanted again. Until they are back, nothing Kalshi says about them counts.
+   */
   dropped: Set<string>
   /** Markets whose full order book has to be sent again. */
   refresh: Set<string>
@@ -112,6 +167,10 @@ interface Subscription {
   waiting: Map<string, number>
   /** Kalshi's words when the key may not read this channel. */
   refused: string | null
+  /** Subscribe commands that got no answer in time. Kalshi may still carry them out. */
+  unanswered: Command[]
+  /** Subscriptions Kalshi opened next to `sid`. One is enough, so these are closed again. */
+  strays: number[]
 }
 
 const closedChannel = (): Omit<Subscription, "channel" | "wanted"> => ({
@@ -126,9 +185,12 @@ const closedChannel = (): Omit<Subscription, "channel" | "wanted"> => ({
   batch: Infinity,
   waiting: new Map(),
   refused: null,
+  unanswered: [],
+  strays: [],
 })
 
 /** Error codes from Kalshi's socket documentation. */
+const ALREADY_SUBSCRIBED = 6
 const UNKNOWN_SUBSCRIPTION = 7
 const UNKNOWN_CHANNEL = 8
 const NOT_ALLOWED = 9
@@ -137,6 +199,8 @@ const TOO_FAST = 27
 
 /** Enough to see past one late message, few enough to notice quickly when all of them are. */
 const DELAYS_KEPT = 20
+/** The line is given up after three commands without an answer, so there are never more to remember. */
+const UNANSWERED_KEPT = 3
 
 export class Connection {
   isOpen = false
@@ -147,9 +211,12 @@ export class Connection {
   /** Why the last attempt failed, as one sentence. */
   problem: string | null = null
   private readonly now: () => number
+  private readonly random: () => number
+  private readonly dial: Dial
+  private readonly timers: Timers
   private readonly timing: Timing
   private readonly subscriptions: Map<string, Subscription>
-  private socket: WebSocket | null = null
+  private line: Line | null = null
   private running = false
   private attempts = 0
   private openedTs = 0
@@ -157,11 +224,14 @@ export class Connection {
   /** How often in a row Kalshi turned the key down. */
   private refusals = 0
   private delays: number[] = []
-  private ticking: NodeJS.Timeout | undefined
-  private retrying: NodeJS.Timeout | undefined
+  private stopTicking: (() => void) | undefined
+  private stopRetrying: (() => void) | undefined
 
   constructor(private readonly options: ConnectionOptions) {
     this.now = options.now ?? Date.now
+    this.random = options.random ?? (() => Math.random())
+    this.dial = options.dial ?? ((events) => this.dialKalshi(events))
+    this.timers = options.timers ?? REAL_TIMERS
     this.timing = { ...TIMING, ...options.timing }
     this.subscriptions = new Map(
       options.channels.map((channel) => [
@@ -181,10 +251,10 @@ export class Connection {
 
   stop(): void {
     this.running = false
-    clearTimeout(this.retrying)
-    const { socket } = this
+    this.stopRetrying?.()
+    const { line } = this
     this.closed(null)
-    socket?.terminate()
+    line?.cut()
   }
 
   /**
@@ -217,11 +287,11 @@ export class Connection {
     this.step(subscription)
   }
 
-  /** Asks for full order books again. */
+  /** Asks for full order books again. Only of markets Kalshi has confirmed: of others it sends no changes. */
   refresh(name: string, tickers: Iterable<string>): void {
     const subscription = this.find(name)
     for (const ticker of tickers)
-      if (subscription.have.has(ticker)) subscription.refresh.add(ticker)
+      if (isSettled(subscription, ticker)) subscription.refresh.add(ticker)
     this.step(subscription)
   }
 
@@ -242,6 +312,34 @@ export class Connection {
   }
 
   private connect(): void {
+    const line = this.dial({
+      onOpen: () => {
+        this.isOpen = true
+        this.refusals = 0
+        this.problem = null
+        this.sentTs = null
+        this.delays = []
+        this.openedTs = this.heardTs = this.now()
+        this.stopTicking = this.timers.every(this.timing.tickMs, () => {
+          this.tick()
+        })
+        this.tick()
+      },
+      onPing: () => {
+        this.heardTs = this.now()
+      },
+      onMessage: (text) => {
+        // Several messages arrive in one piece, and handling one of them may have stopped us.
+        if (this.line === line) this.receive(text)
+      },
+      onClose: (refusal) => {
+        if (this.line === line) this.closed(refusal)
+      },
+    })
+    this.line = line
+  }
+
+  private dialKalshi(events: LineEvents): Line {
     const { url, credentials, agent } = this.options
     let refusal: number | null = null
     const socket = new WebSocket(url, {
@@ -252,25 +350,10 @@ export class Connection {
       // Many small messages: unpacking each one costs more than it saves.
       perMessageDeflate: false,
     })
-    this.socket = socket
-    socket.on("open", () => {
-      this.isOpen = true
-      this.refusals = 0
-      this.problem = null
-      this.sentTs = null
-      this.delays = []
-      this.openedTs = this.heardTs = this.now()
-      this.ticking = setInterval(() => {
-        this.tick()
-      }, this.timing.tickMs)
-      this.tick()
-    })
-    socket.on("ping", () => {
-      this.heardTs = this.now()
-    })
+    socket.on("open", events.onOpen)
+    socket.on("ping", events.onPing)
     socket.on("message", (data) => {
-      // Several messages arrive in one piece, and handling one of them may have stopped us.
-      if (this.socket === socket) this.receive(data)
+      events.onMessage((data as Buffer).toString("utf8"))
     })
     socket.on("unexpected-response", (_request, response) => {
       refusal = response.statusCode ?? 0
@@ -279,14 +362,22 @@ export class Connection {
     // Always followed by "close", which does the work.
     socket.on("error", () => undefined)
     socket.on("close", () => {
-      if (this.socket === socket) this.closed(refusal)
+      events.onClose(refusal)
     })
+    return {
+      send: (text) => {
+        socket.send(text)
+      },
+      cut: () => {
+        socket.terminate()
+      },
+    }
   }
 
   /** Nothing carries over to the next connection: not the subscriptions, not the numbering. */
   private closed(refusal: number | null): void {
-    clearInterval(this.ticking)
-    this.socket = null
+    this.stopTicking?.()
+    this.line = null
     const wasOpen = this.isOpen
     this.isOpen = false
     for (const subscription of this.subscriptions.values()) {
@@ -311,11 +402,11 @@ export class Connection {
       : refusal === 429
         ? Math.min(5_000, refusedMs)
         : 0
-    this.retrying = setTimeout(
+    this.stopRetrying = this.timers.after(
+      Math.max(least, this.pause(this.attempts)),
       () => {
         this.connect()
-      },
-      Math.max(least, this.pause(this.attempts))
+      }
     )
   }
 
@@ -323,7 +414,7 @@ export class Connection {
   private pause(failures: number): number {
     const { retryMs, longestRetryMs } = this.timing
     return (
-      Math.random() *
+      this.random() *
       Math.min(longestRetryMs, retryMs * 2 ** Math.min(failures - 1, 16))
     )
   }
@@ -331,7 +422,7 @@ export class Connection {
   private tick(): void {
     const now = this.now()
     if (now - (this.heardTs ?? now) > this.timing.silenceMs) {
-      this.socket?.terminate()
+      this.line?.cut()
       return
     }
     for (const subscription of this.subscriptions.values()) {
@@ -351,7 +442,12 @@ export class Connection {
     if (now < subscription.notBefore) return
 
     const send = (action: Action, tickers: string[]): void => {
-      this.send(subscription, action, tickers)
+      this.send(subscription, action, tickers, subscription.sid)
+    }
+    const [stray] = subscription.strays
+    if (stray !== undefined) {
+      this.send(subscription, "unsubscribe", [], stray)
+      return
     }
     if (!channel.byMarket) {
       if (subscription.sid === null) send("subscribe", [])
@@ -369,7 +465,9 @@ export class Connection {
       send("unsubscribe", [...have])
       return
     }
-    const again = [...refresh].filter((ticker) => wanted.has(ticker))
+    const again = [...refresh].filter((ticker) =>
+      isSettled(subscription, ticker)
+    )
     refresh.clear()
     const extra = [...have].filter(
       (ticker) => !wanted.has(ticker) || dropped.has(ticker)
@@ -386,9 +484,10 @@ export class Connection {
   private send(
     subscription: Subscription,
     action: Action,
-    tickers: string[]
+    tickers: string[],
+    sid: number | null
   ): void {
-    const { channel, sid } = subscription
+    const { channel } = subscription
     const markets = channel.byMarket ? { market_tickers: tickers } : {}
     const id = ++this.lastId
     const message =
@@ -414,16 +513,17 @@ export class Connection {
       id,
       action,
       tickers,
+      sid,
       deadline: this.now() + this.timing.answerMs,
     }
-    this.socket?.send(JSON.stringify(message))
+    this.line?.send(JSON.stringify(message))
   }
 
-  private receive(data: RawData): void {
+  private receive(text: string): void {
     this.heardTs = this.now()
     let frame: Frame
     try {
-      frame = readFrame((data as Buffer).toString("utf8"))
+      frame = readFrame(text)
     } catch {
       // Not counted, so the next message of its channel shows the hole.
       return
@@ -434,11 +534,14 @@ export class Connection {
       if (this.delays.length > DELAYS_KEPT) this.delays.shift()
     }
     const owner = [...this.subscriptions.values()].find(
-      ({ sid, command }) =>
-        (sid !== null && sid === frame.sid) ||
+      ({ sid, command, strays }) =>
+        (frame.sid !== null &&
+          (sid === frame.sid || strays.includes(frame.sid))) ||
         (command !== null && command.id === frame.id)
     )
     if (owner && frame.seq !== null && frame.sid === owner.sid) {
+      // A repeat, or one that later ones overtook. What it says is known already or no longer true.
+      if (owner.seq !== null && frame.seq <= owner.seq) return
       const skipped = owner.seq !== null && frame.seq !== owner.seq + 1
       owner.seq = frame.seq
       if (skipped) owner.channel.onBreak?.()
@@ -462,26 +565,36 @@ export class Connection {
           this.done(owner, owner.command, frame.sid)
         return
       case "unsubscribed":
-        if (owner && frame.sid === owner.sid)
-          this.ended(owner, owner.command?.action === "unsubscribe")
+        if (owner && frame.sid === owner.sid) {
+          const { command } = owner
+          const asked =
+            command?.action === "unsubscribe" && command.sid === owner.sid
+          this.ended(owner, asked)
+        } else if (owner && frame.sid !== null) this.strayGone(owner, frame.sid)
         return
       case "error":
         if (owner?.command?.id === frame.id) {
           const { code, words } = readError(frame.msg)
           this.failed(owner, owner.command, code, words)
-        } else if (owner && frame.id === null) {
+        } else if (owner && frame.id === null && frame.sid === owner.sid) {
           // Not an answer but the end of the channel. An "unsubscribed" should follow, for a number we no longer know.
           this.ended(owner, false)
+        } else if (owner && frame.id === null && frame.sid !== null) {
+          this.strayGone(owner, frame.sid)
         }
         return
     }
-    if (!owner) return
+    // Only one subscription of a channel counts. What another one sends is not ours to pass on.
+    if (!owner || frame.sid !== owner.sid) return
     // Kalshi answers a request for order books with the books themselves.
     if (
       frame.type === "orderbook_snapshot" &&
       owner.command?.action === "get_snapshot"
     )
       this.done(owner, owner.command, null)
+    // What Kalshi says about a market counts only while every change to it reaches us.
+    const ticker = owner.channel.byMarket ? marketOf(frame) : null
+    if (ticker !== null && !isSettled(owner, ticker)) return
     owner.channel.onMessage(frame)
   }
 
@@ -490,14 +603,45 @@ export class Connection {
     const subscription = this.subscriptions.get(readText(row, "channel"))
     if (!subscription) return
     const sid = readNumber(row, "sid")
-    const { command } = subscription
-    if (command?.action === "subscribe") {
+    const { command, unanswered, strays, channel } = subscription
+    // The same answer once more.
+    if (sid === subscription.sid || strays.includes(sid)) return
+    const isAnswer =
+      command?.action === "subscribe" &&
+      (frame.id === null || frame.id === command.id)
+    const late = unanswered.findIndex(({ id }) => id === frame.id)
+    const [given] = late < 0 ? [] : unanswered.splice(late, 1)
+    if (subscription.sid !== null) {
+      // Kalshi opened a second subscription for a command it had carried out already.
+      strays.push(sid)
+      if (isAnswer) {
+        subscription.command = null
+        subscription.notBefore = this.now() + this.timing.spacingMs
+      }
+      return
+    }
+    if (isAnswer) {
       this.done(subscription, command, sid)
       return
     }
-    // The answer came after we stopped waiting for it. The next step adds the markets.
+    // The answer came after we stopped waiting for it. It still says which markets Kalshi took.
     subscription.sid = sid
-    if (!subscription.channel.byMarket) subscription.channel.onOpen?.([])
+    if (given) {
+      for (const ticker of given.tickers) subscription.have.add(ticker)
+      channel.onOpen?.(given.tickers)
+    } else if (!channel.byMarket) channel.onOpen?.([])
+    // Whatever is still missing, the next step adds.
+  }
+
+  /** A subscription that we did not want is gone, or was never there. */
+  private strayGone(subscription: Subscription, sid: number): void {
+    const { strays, command } = subscription
+    const at = strays.indexOf(sid)
+    if (at >= 0) strays.splice(at, 1)
+    if (command?.action === "unsubscribe" && command.sid === sid) {
+      subscription.command = null
+      subscription.notBefore = this.now() + this.timing.spacingMs
+    }
   }
 
   private done(
@@ -530,13 +674,22 @@ export class Connection {
 
   private failed(
     subscription: Subscription,
-    { action, tickers }: Command,
+    command: Command,
     code: number | null,
     words: string
   ): void {
     const now = this.now()
-    const { have, waiting } = subscription
+    const { action, tickers } = command
+    const { have, waiting, unanswered } = subscription
     subscription.command = null
+    if (command.sid !== null && command.sid !== subscription.sid) {
+      // Closing a subscription that we did not want. Any answer but silence means it is not worth another try.
+      if (code !== null) this.strayGone(subscription, command.sid)
+      else subscription.failures += 1
+      subscription.notBefore = now + this.timing.spacingMs
+      if (subscription.failures >= 3) this.line?.cut()
+      return
+    }
     if (code === NOT_ALLOWED || code === UNKNOWN_CHANNEL) {
       subscription.refused = words
       return
@@ -545,13 +698,24 @@ export class Connection {
       this.ended(subscription, false)
       return
     }
+    if (code === ALREADY_SUBSCRIBED) {
+      // Without its number the subscription Kalshi means is of no use, and only a new connection gets rid of it.
+      if (subscription.sid === null) this.line?.cut()
+      // With it, the next step adds what is missing.
+      else subscription.notBefore = now + this.timing.spacingMs
+      return
+    }
+    if (code === null && action === "subscribe") {
+      unanswered.push(command)
+      if (unanswered.length > UNANSWERED_KEPT) unanswered.shift()
+    }
     if (code === null || code === TIMED_OUT || code === TOO_FAST) {
       subscription.failures += 1
       const least = this.timing.spacingMs * (code === TOO_FAST ? 4 : 1)
       const pause = this.pause(subscription.failures)
       subscription.notBefore = now + Math.max(least, pause)
       // A connection that keeps quiet may look alive and still be of no use.
-      if (code === null && subscription.failures >= 3) this.socket?.terminate()
+      if (code === null && subscription.failures >= 3) this.line?.cut()
       return
     }
 
@@ -571,12 +735,37 @@ export class Connection {
   private ended(subscription: Subscription, asked: boolean): void {
     const failures = asked ? 0 : subscription.failures + 1
     const pause = Math.max(this.timing.spacingMs, this.pause(failures + 1))
+    // The line stays, so an answer that is still on its way can arrive, and a second subscription is still open.
+    const { unanswered, strays } = subscription
     Object.assign(subscription, closedChannel(), {
       failures,
       notBefore: this.now() + pause,
+      unanswered,
+      strays,
     })
     subscription.channel.onBreak?.()
   }
+}
+
+/**
+ * Kalshi has confirmed the market and it is not on its way out, so every change
+ * to it reaches us. Before that Kalshi may not have started to send its changes,
+ * and after that it stops without a word.
+ */
+function isSettled(
+  { have, dropped, wanted }: Subscription,
+  ticker: string
+): boolean {
+  return have.has(ticker) && !dropped.has(ticker) && wanted.has(ticker)
+}
+
+/** The market a message is about. Null when it does not name one. */
+function marketOf({ msg }: Frame): string | null {
+  const ticker =
+    typeof msg === "object" && msg !== null
+      ? (msg as { market_ticker?: unknown }).market_ticker
+      : null
+  return typeof ticker === "string" ? ticker : null
 }
 
 function refusalNote(status: number | null): string | null {
