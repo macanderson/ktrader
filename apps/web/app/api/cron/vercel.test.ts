@@ -1,0 +1,77 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+
+import { describe, expect, it, vi } from "vitest"
+
+vi.mock("next/server", () => ({ connection: () => Promise.resolve() }))
+
+/** The folder Vercel builds: `apps/web`. */
+const ROOT = new URL("../../../", import.meta.url)
+const inRoot = (path: string): string => fileURLToPath(new URL(path, ROOT))
+
+interface VercelSettings {
+  crons: { path: string; schedule: string }[]
+  functions: Record<
+    string,
+    { maxDuration: number; supportsCancellation?: boolean }
+  >
+}
+const settings = JSON.parse(
+  readFileSync(inRoot("vercel.json"), "utf8")
+) as VercelSettings
+
+/** The longest the Pro plan lets a function run, in seconds. */
+const LONGEST = 800
+
+const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
+  "app/api/stream/route.ts": () => import("../stream/route"),
+  "app/api/cron/minute/route.ts": () => import("./minute/route"),
+  "app/api/cron/news/route.ts": () => import("./news/route"),
+  "app/api/cron/scan/route.ts": () => import("./scan/route"),
+  "app/api/cron/history/route.ts": () => import("./history/route"),
+  "app/api/cron/archive/route.ts": () => import("./archive/route"),
+}
+
+describe("vercel.json", () => {
+  const jobs = readdirSync(inRoot("app/api/cron"), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map(({ name }) => name)
+    .sort()
+
+  it("starts every job there is, and no address without a job", () => {
+    expect(settings.crons.map(({ path }) => path).sort()).toEqual(
+      jobs.map((job) => `/api/cron/${job}`)
+    )
+    for (const { path } of settings.crons)
+      expect(existsSync(inRoot(`app${path}/route.ts`))).toBe(true)
+  })
+
+  it("has schedules of five fields, the two fast jobs every minute", () => {
+    for (const { schedule } of settings.crons)
+      expect(schedule).toMatch(/^([\d*/,-]+ ){4}[\d*/,-]+$/)
+    const every = Object.fromEntries(
+      settings.crons.map(({ path, schedule }) => [path, schedule])
+    )
+    expect(every["/api/cron/minute"]).toBe("* * * * *")
+    expect(every["/api/cron/news"]).toBe("* * * * *")
+  })
+
+  it("gives every function the time limit its route asks for", async () => {
+    expect(Object.keys(settings.functions).sort()).toEqual(
+      Object.keys(LIMITS).sort()
+    )
+    for (const [file, load] of Object.entries(LIMITS)) {
+      expect(existsSync(inRoot(file))).toBe(true)
+      const { maxDuration } = await load()
+      expect(settings.functions[file]?.maxDuration).toBe(maxDuration)
+      expect(maxDuration).toBeLessThanOrEqual(LONGEST)
+    }
+  })
+
+  it("lets the stream hear when its reader is gone, and only the stream", () => {
+    const cancellable = Object.entries(settings.functions)
+      .filter(([, { supportsCancellation }]) => supportsCancellation)
+      .map(([file]) => file)
+    expect(cancellable).toEqual(["app/api/stream/route.ts"])
+  })
+})

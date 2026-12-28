@@ -1,0 +1,274 @@
+# Scheduled jobs
+
+Five jobs run on a timer. Vercel calls their addresses and sends a secret along.
+The logic lives in `packages/live/src/jobs`. The routes in `apps/web/app/api/cron`
+only check the secret, call the job and answer with its report.
+
+| Address             | Runs (UTC)            | Limit | What it does                                             |
+| ------------------- | --------------------- | ----- | -------------------------------------------------------- |
+| `/api/cron/minute`  | every minute          | 300 s | Learns, writes this minute's odds down, looks up results |
+| `/api/cron/news`    | every minute          | 60 s  | Headlines and scheduled dates for the News page          |
+| `/api/cron/scan`    | every 5 minutes       | 60 s  | The same bet at two prices, locks, other coins' markets  |
+| `/api/cron/history` | at 7, 22, 37, 52 past | 300 s | Adds finished days to the data that backtests run on     |
+| `/api/cron/archive` | at 43 past every hour | 300 s | Saves finished days of all crypto markets, and tidies up |
+
+The schedules and limits are in `apps/web/vercel.json`. A test
+(`apps/web/app/api/cron/vercel.test.ts`) fails when that file and the routes disagree.
+
+## What every job has in common
+
+- **The secret.** A job runs only for `Authorization: Bearer <CRON_SECRET>`. The
+  comparison takes the same time whatever was sent. A wrong or missing secret gets
+  `401`. When `CRON_SECRET` is not set, everybody gets `503` and a sentence that
+  says what to do. Nothing is read before the check.
+- **The report.** Every job answers `200` with a small JSON report:
+
+  ```ts
+  interface JobReport<Did> {
+    job: string
+    startedTs: number
+    tookMs: number
+    /** "file_storage" (the Blob store) or "database" (Neon), when not connected. */
+    missing: Missing[]
+    /** What it did. Each job has its own fields. */
+    did: Did
+    /** What is still to do, in plain words. Null when the job is up to date. */
+    left: string | null
+  }
+  ```
+
+  A job that breaks answers `500`, and one that runs out of time answers `504`
+  two seconds before the function's limit. Both say `{ error, tookMs }`.
+
+- **Nothing has to be connected.** Without the Blob store the minute and news jobs
+  keep what they write in memory, where it lasts as long as the process. The
+  other three read nothing and say so. Without Neon the journal waits in the Blob
+  store. Without Kalshi a job reports the problem and the next run carries on.
+- **Twice at once, or again after a crash.** Every row has a natural key and the
+  first one written stands. State documents are changed with compare-and-swap.
+  A day of data is saved first and marked as done second, so a crash in between
+  only means the day is read again.
+- **Time.** A job gets a deadline: the function's limit. It stops starting new work
+  well before it. A second day of bulk reading only starts with 200 seconds left.
+- **Secrets.** No job logs anything. Every string in an answer passes through
+  `withoutSecrets`, which hides the values of `CRON_SECRET`, `DATABASE_URL`,
+  `BLOB_*`, `KALSHI_*`, `POSTGRES_*` and `PG*`.
+- **Kalshi's allowance.** Kalshi counts requests by address. The jobs use two
+  clients (`packages/live/src/jobs/kalshi.ts`): one for bulk reading at 28 tokens a
+  second, one for the few quick reads at 10. Learning, the datasets and the
+  archive share one lease, `jobs/leases/kalshi.json`, so only one of them reads in
+  bulk at a time. A job that finds the lease taken reports `busy` and tries again
+  on its next run. A lease runs out by itself soon after its job's time is up.
+- **Neon.** Only the minute job touches Neon, and only through `flushJournal`,
+  which does something once per quarter of an hour.
+
+## The minute job
+
+`runMinute` in `jobs/minute.ts`. In this order:
+
+1. **Learn**, alongside everything else (`jobs/learn.ts`). It calls `advanceTrust`
+   for `KXBTC15M` and `KXBTCD`, then `advancePlaybook`, round after round until all
+   three return false or time is short. Most minutes there is nothing new, and then
+   it reads nothing from Kalshi and writes nothing.
+2. **One desk.** It builds the same engine the browser's worker runs, gives it
+   Bitcoin's last 26 hours and the calendar, opens a hub of its own and listens.
+   Once contracts, prices, trades and eleven seconds of Bitcoin prices are in, it
+   reads what was learned one last time, reads the desk once and stops the hub.
+   That takes about 12 seconds. After 25 seconds it reads whatever is there.
+3. **Predictions.** One for every contract on the desk that has odds of our own on
+   a fresh Bitcoin price from more than one exchange: the 15-minute window and
+   the levels and ranges of the hours that are open. A contract without such odds
+   gets no prediction, so nothing is scored as ktrader's opinion without being one.
+4. **Results** (`jobs/results.ts`). Every event that got a prediction is followed in
+   `jobs/minute.json` until its result, the average it settled on and its trades
+   are written down. The trades become one `TierResult` per size class and the
+   orders of the two biggest classes. Kalshi is asked again after a quarter of the
+   time since the close, between one and fifteen minutes. After six hours an event
+   is given up.
+5. **`recordMinute`**, then **`flushJournal`**. What is still waited for is only
+   forgotten once the rows are in the journal.
+
+The engine runs with a bankroll of $1,000 and the standard risk setting, so that a
+"buy" in the journal means the same thing every day. `MODEL_VERSION` is `engine-1`.
+
+## The news job
+
+`runNews` in `jobs/news.ts`. It runs `pollNews` every minute and `loadCalendar`
+every six hours, or every hour while one of the offices did not answer. New
+headlines go into the journal first (`recordMinute`, so they reach Neon with the
+next flush). Then the page's document is replaced. When nothing changed, nothing is
+written.
+
+## The scan job
+
+`runScan` in `jobs/scan.ts`. The handoff only names it. The code it points to is
+`findTwins` in `packages/core/src/twins.ts`, the locks the engine already finds on
+every hour's ladder, and `MarketKind` `other`. So the scan does three things:
+
+- **Twins.** The 15-minute window that closes on the hour and that hour's nearest
+  "above" level are almost the same bet. The scan says which is cheaper and by how
+  much, after fees.
+- **Locks.** Quotes on one hour's ladder that pay more than they cost whatever
+  happens.
+- **Other markets.** The open 15-minute markets on other coins (`KXETH15M`,
+  `KXSOL15M`, `KXXRP15M`), with best prices, volume and open interest as Kalshi
+  lists them. ktrader has no odds for them and works nothing out.
+
+It reads one desk without a Bitcoin price (no exchange is watched) and saves one
+document with the latest finds and a log of the last 300.
+
+## The history job
+
+`runHistory` in `jobs/history.ts`. It builds the two datasets a backtest can run on:
+
+| Id           | Series     | Kind     | Title                  |
+| ------------ | ---------- | -------- | ---------------------- |
+| `btc-15m`    | `KXBTC15M` | `updown` | Bitcoin, 15 minutes    |
+| `btc-hourly` | `KXBTCD`   | `above`  | Bitcoin, hourly levels |
+
+- One shard per dataset and UTC day, through `createBarsLoader`, `saveShard` and
+  `publishDataset`. A day is saved two hours after it ended, when its results are
+  in, and never changed. It begins 45 days back, where Kalshi's quick endpoints
+  begin.
+- **The locked weeks.** `lockedFrom` is the Monday (00:00 UTC) of this week, less
+  four weeks. A shard that ends after it is locked (`isLocked`): a rule may see it
+  once, after its owner has committed to it. When a new week begins the datasets
+  are published again with the new date, without reading anything.
+- **The sealed weeks** (`jobs/seal.ts`). 15-minute windows from 6 December 2026 and
+  hourly contracts from 17 December 2026 are set aside for one test. Until 17
+  January 2027 no day after those dates goes into a dataset. From that day on the
+  job catches up with them by itself.
+
+## The archive job
+
+`runArchive` in `jobs/archive.ts`. Kalshi keeps minute prices on its quick endpoints
+for about seven weeks. The archive saves them before that, for:
+
+`KXBTC15M`, `KXBTCD`, `KXBTC`, `KXETH15M`, `KXSOL15M`, `KXXRP15M`, `KXCRYPTOLEAD15M`.
+
+- One compressed document per series and UTC day, with every market that closed
+  in it: strikes, result, the number it settled on, volume, and for every minute
+  the best bid and ask and the lowest, highest and last trade. A market that
+  traded for longer than a day is kept for its last day.
+- It works on the oldest missing day first, whichever series it belongs to, and
+  begins 45 days back or where Kalshi's quick endpoints begin, whichever is later.
+- A series that had no market on any day of a run is named in the report under
+  `empty`. A name Kalshi does not know looks the same.
+- The sealed weeks are saved like any other day, because they would be gone
+  otherwise. `readArchiveDay` gives nobody a sealed day before 17 January 2027.
+- **Tidying up.** The journal removes its own minutes from the Blob store eight
+  hours after they were copied (`flushJournal`). What it could not read it moves
+  to `journal-damaged/`. Once a day the archive job removes what has been there
+  for 30 days.
+
+There is one Blob store, so the archive is not a second copy of anything else.
+Kalshi's data is for the owner's own use: the store is private and nothing in it
+may be shown to anyone else.
+
+## What is stored where
+
+Private Blob store. Every document is JSON unless said otherwise.
+
+| Name                                 | Written by   | Shape, and how fresh                                                   |
+| ------------------------------------ | ------------ | ---------------------------------------------------------------------- |
+| `journal/<yyyy-mm-dd>/<hh-mm>.json`  | minute, news | `Minute` (`@ktrader/db`): the rows of one minute. Kept 8 hours         |
+| `journal-progress.json`              | minute       | Which minutes are in Neon. Internal to `flushJournal`                  |
+| `journal-damaged/<day>/<hh-mm>.json` | minute       | Minutes that could not be copied. Removed after 30 days                |
+| `jobs/minute.json`                   | minute       | `ResultsState`: events waiting for a result, and order sizes by series |
+| `trust/<series>.json`                | minute       | `TrustState`: what was learned. Changes when a market finishes         |
+| `playbook/<userId>.json`             | minute       | The playbook's record. Read it with `readPlaybook`                     |
+| `news/latest.json`                   | news         | `NewsDocument`: `{ ts, events, items, sources }`. A minute old at most |
+| `jobs/news.json`                     | news         | What the poller remembers between runs                                 |
+| `scan/latest.json`                   | scan         | `ScanDocument`: `{ ts, twins, locks, others, sightings }`. 5 minutes   |
+| `datasets/manifests/<id>.json`       | history      | `DatasetManifest`: `{ info, shards, retired }`                         |
+| `datasets/shards/<id>/<hash>.bin`    | history      | One day of markets, packed (`unpackBars`). Never changes               |
+| `jobs/history.json`                  | history      | `HistoryState`: `{ through, lockedFrom }` by dataset                   |
+| `archive/<series>/<day>.json.gz`     | archive      | `ArchiveDay`, gzip: `{ series, day, savedTs, markets }`. Never changes |
+| `jobs/archive.json`                  | archive      | `ArchiveState`: `{ through, days, cleanedTs }`                         |
+| `jobs/leases/kalshi.json`            | bulk readers | `{ holder, until }`: who reads Kalshi's past right now                 |
+
+Neon Postgres, schema `ktrader`. Rows arrive with `flushJournal`, so they are up to
+a quarter of an hour behind the Blob store.
+
+| Table          | Rows                                      |
+| -------------- | ----------------------------------------- |
+| `predictions`  | One per contract and minute. Never edited |
+| `outcomes`     | One per finished contract                 |
+| `tier_results` | One per finished contract and size class  |
+| `whale_orders` | Orders of the two biggest size classes    |
+| `news_items`   | Headlines, once each                      |
+
+The minute job writes about 51 predictions a minute: the window, and 25 levels
+and 25 ranges of the hour that is open. That is about 73,000 rows a day.
+`flushJournal` stops copying at 900 MB and reports `database_full`. Then the
+minutes wait in the Blob store.
+
+## Readers for the pages
+
+All in `packages/live/src/jobs/readers.ts` (`@ktrader/live/jobs/readers`). They are
+plain functions, ready for a GET handler or a server component. A page or handler
+that uses one has to `await connection()` first.
+
+A reader that takes `store` (`getDocuments()`) reads the Blob store. A reader that
+takes `db` (`getDb()`, null when there is none) reads Neon: keep its answer for a
+quarter of an hour, the data does not change faster.
+
+| Reader                                    | For             | Reads | Returns                                                                 |
+| ----------------------------------------- | --------------- | ----- | ----------------------------------------------------------------------- |
+| `loadNews(store)`                         | News            | Blob  | `{ ts, page }`, `page` is exactly `NewsData`. Null before the first run |
+| `loadRecentJournal(store, now, minutes?)` | Journal, Flow   | Blob  | `{ entries, tierResults, whaleOrders, ts }` of the last minutes         |
+| `loadJournal(db, now, query?)`            | Journal         | Neon  | `JournalPage`: fits `JournalData`, plus `next` and `ts`                 |
+| `loadScores(db, now, query?)`             | Lab, Journal    | Neon  | `{ scores, score, bins, scored }`. `scores` fits `LabView`              |
+| `loadFlowHistory(db, now, query?)`        | Flow            | Neon  | `{ totals, days, whales }`                                              |
+| `loadDatasets(store)`                     | Backtest        | Blob  | `{ manifest, through }[]`                                               |
+| `loadScan(store)`                         | Markets, Levels | Blob  | `ScanDocument`. Null before the first scan                              |
+| `loadArchive(store)`                      | Status          | Blob  | `ArchiveState`                                                          |
+| `loadArchiveDay(store, series, day, now)` | Research        | Blob  | `ArchiveDay`. Null when missing or sealed                               |
+| `loadFreshness(store)`                    | Status          | Blob  | `{ news, scan, learned, datasets, archive }`: how far each job has come |
+
+Readers that existed before and that the jobs keep fresh:
+
+| Reader                                                                                       | For                 | Returns                                  |
+| -------------------------------------------------------------------------------------------- | ------------------- | ---------------------------------------- |
+| `readLearned(store)` in `@ktrader/live/trust`                                                | Now, Lab            | What the engine needs, by series         |
+| `readTrust(store, series)`                                                                   | Lab                 | `TrustState` with the last 100 nights    |
+| `readPlaybook(store, viewer, playbook)`                                                      | Bot, playbook       | `PlaybookState` with the last picks      |
+| `loadDataset`, `readShard`, `isLocked` (`@ktrader/db`)                                       | Backtest            | A dataset, a shard, whether it is locked |
+| `listPredictions`, `listTierDays`, `listWhaleOrders`, `listNews`, `sumTiers` (`@ktrader/db`) | Journal, Flow, News | Pages of rows from Neon                  |
+
+Notes for whoever wires a page:
+
+- **Journal.** `loadJournal` scores one prediction per finished contract: the one
+  made with five to six minutes left (`SCORED_SECONDS_LEFT`). Pass `secondsLeft`
+  for another moment, `days` for another stretch (30 by default) and `entries` for
+  which predictions to list. For the newest minutes, which Neon does not have yet,
+  add `loadRecentJournal`.
+- **Flow.** `sumTiers` (new, in `packages/db/src/tier-totals.ts`) adds a size class
+  up over any stretch of time, in Postgres, with the move after 60 seconds weighed
+  by dollars.
+- **Backtest.** The trials of a rule are personal: `listTrials`, `countTried` and
+  `findLockedTrial` in `@ktrader/db`.
+- **Bot.** `readBotStatus`, `readBotControl` and `listEquity` in `@ktrader/db`. No
+  job writes them.
+
+## Settings
+
+| Variable                                  | Needed for                                             |
+| ----------------------------------------- | ------------------------------------------------------ |
+| `CRON_SECRET`                             | Every job. Vercel sends it by itself once it is set    |
+| `BLOB_STORE_ID`                           | Everything the jobs keep                               |
+| `DATABASE_URL`                            | The permanent journal                                  |
+| `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY` | Live prices for the desk. Without it prices are polled |
+
+To run a job by hand:
+
+```sh
+curl -H "Authorization: Bearer $CRON_SECRET" https://<the app>/api/cron/minute
+```
+
+## `vercel.json`
+
+`apps/web` is the project's root directory on Vercel, so the file is
+`apps/web/vercel.json`. It has the five crons, the time limit of every function
+(the same number each route exports as `maxDuration`), and `supportsCancellation`
+for `/api/stream`, so the stream hears when its reader is gone.

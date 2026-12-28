@@ -1,0 +1,213 @@
+import type { JobReport, JobTools } from "@ktrader/live/jobs/report"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { cronJob, readKey, withoutSecrets } from "./cron"
+
+vi.mock("next/server", () => ({ connection: () => Promise.resolve() }))
+
+const SECRET = "a-long-secret-for-the-scheduler"
+const NOW = Date.UTC(2026, 11, 28, 17, 5)
+
+const call = (
+  handler: (request: Request) => Promise<Response>,
+  authorization?: string
+): Promise<Response> =>
+  handler(
+    new Request("https://ktrader.test/api/cron/test", {
+      headers: authorization === undefined ? {} : { authorization },
+    })
+  )
+
+const report = (tools: JobTools): JobReport<{ words: string }> => ({
+  job: "test",
+  startedTs: tools.clock.now(),
+  tookMs: 0,
+  missing: [],
+  did: { words: "fine" },
+  left: null,
+})
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(NOW)
+  vi.stubEnv("CRON_SECRET", SECRET)
+  vi.stubEnv("BLOB_STORE_ID", undefined)
+  vi.stubEnv("BLOB_READ_WRITE_TOKEN", undefined)
+})
+afterEach(() => {
+  vi.unstubAllEnvs()
+  vi.useRealTimers()
+})
+
+describe("cronJob", () => {
+  it("runs the job for whoever sends the secret, and answers with its report", async () => {
+    const run = vi.fn((tools: JobTools) => Promise.resolve(report(tools)))
+    const response = await call(cronJob(300, run), `Bearer ${SECRET}`)
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get("cache-control")).toBe("no-store")
+    expect(response.headers.get("content-type")).toBe("application/json")
+    expect(await response.json()).toEqual({
+      job: "test",
+      startedTs: NOW,
+      tookMs: 0,
+      missing: [],
+      did: { words: "fine" },
+      left: null,
+    })
+    // The job is told to be done when the function's time is up.
+    const [tools] = run.mock.calls[0] ?? []
+    expect(tools?.deadline).toBe(NOW + 300_000)
+    expect(tools?.store.kind).toBe("memory")
+    expect(tools?.signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it("turns away everybody else, and never starts the job", async () => {
+    const run = vi.fn((tools: JobTools) => Promise.resolve(report(tools)))
+    const handler = cronJob(60, run)
+    const wrong = [
+      undefined,
+      "",
+      SECRET,
+      `Bearer ${SECRET}x`,
+      `Bearer ${SECRET.slice(0, -1)}`,
+      `bearer ${SECRET}`,
+      "Bearer ",
+      "Bearer undefined",
+    ]
+    for (const authorization of wrong) {
+      const response = await call(handler, authorization)
+      expect(response.status).toBe(401)
+      expect(response.headers.get("cache-control")).toBe("no-store")
+      const body = await response.text()
+      expect(body).toContain("The secret is missing or wrong.")
+      expect(body).not.toContain(SECRET)
+    }
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it("lets nobody in while CRON_SECRET is not set, and says what to do", async () => {
+    const run = vi.fn((tools: JobTools) => Promise.resolve(report(tools)))
+    for (const unset of [undefined, "", "   "]) {
+      vi.stubEnv("CRON_SECRET", unset)
+      for (const authorization of [undefined, "Bearer ", "Bearer undefined"]) {
+        const response = await call(cronJob(60, run), authorization)
+        expect(response.status).toBe(503)
+        expect(await response.json()).toEqual({
+          error:
+            "CRON_SECRET is not set, so no scheduled job can run. Add it to the project's settings on Vercel and deploy again.",
+        })
+      }
+    }
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it("answers in words when a job breaks, without a secret in them", async () => {
+    vi.stubEnv("DATABASE_URL", "postgres://owner:hunter2hunter2@db.test/main")
+    const broken = cronJob(60, () => {
+      vi.advanceTimersByTime(1_500)
+      return Promise.reject(
+        new Error(
+          `Could not reach postgres://owner:hunter2hunter2@db.test/main with ${SECRET}.`
+        )
+      )
+    })
+    const response = await call(broken, `Bearer ${SECRET}`)
+    expect(response.status).toBe(500)
+    expect(await response.json()).toEqual({
+      error:
+        "The job stopped early. Could not reach [hidden] with [hidden]. The next run carries on.",
+      tookMs: 1_500,
+    })
+  })
+
+  it("answers before the function is cut off, even when a job never stops", async () => {
+    const stuck = cronJob(
+      60,
+      () => new Promise<JobReport<null>>(() => undefined)
+    )
+    const pending = call(stuck, `Bearer ${SECRET}`)
+    let response: Response | null = null
+    void pending.then((answer) => (response = answer))
+    await vi.advanceTimersByTimeAsync(57_999)
+    expect(response).toBeNull()
+    await vi.advanceTimersByTimeAsync(1)
+    const answered = await pending
+    expect(answered.status).toBe(504)
+    expect(await answered.json()).toEqual({
+      error: "The job ran out of time. The next run carries on.",
+      tookMs: 58_000,
+    })
+  })
+
+  it("leaves no timer behind when the job answers in time", async () => {
+    const quick = cronJob(60, (tools) => Promise.resolve(report(tools)))
+    await call(quick, `Bearer ${SECRET}`)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("keeps secrets out of a report as well", async () => {
+    vi.stubEnv("KALSHI_API_KEY_ID", "0f0f0f0f-key-id")
+    const leaky = cronJob(60, (tools) =>
+      Promise.resolve({
+        ...report(tools),
+        did: { words: "Kalshi refused the key 0f0f0f0f-key-id." },
+      })
+    )
+    const response = await call(leaky, `Bearer ${SECRET}`)
+    expect(await response.json()).toMatchObject({
+      did: { words: "Kalshi refused the key [hidden]." },
+    })
+  })
+})
+
+describe("withoutSecrets", () => {
+  const env = {
+    CRON_SECRET: "cron-secret-value",
+    DATABASE_URL: "postgres://user:password@host/db",
+    BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_token",
+    KALSHI_PRIVATE_KEY:
+      "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIFirstLine\nSecondLineOfTheKey==\n-----END PRIVATE KEY-----",
+    KALSHI_API_KEY_ID: "",
+    NODE_ENV: "production-like",
+    BOT_MAX_ORDER: "25",
+    PGPASSWORD: "short",
+  }
+
+  it("hides every secret setting, whole or line by line", () => {
+    expect(
+      withoutSecrets(
+        "cron-secret-value / postgres://user:password@host/db / vercel_blob_rw_token / SecondLineOfTheKey==",
+        env
+      )
+    ).toBe("[hidden] / [hidden] / [hidden] / [hidden]")
+    expect(withoutSecrets(env.KALSHI_PRIVATE_KEY, env)).not.toContain(
+      "FirstLine"
+    )
+  })
+
+  it("leaves ordinary words and other settings alone", () => {
+    const text = "It ran production-like for 25 seconds. That was short."
+    expect(withoutSecrets(text, env)).toBe(text)
+    expect(withoutSecrets("", env)).toBe("")
+  })
+})
+
+describe("readKey", () => {
+  it("does without a key, and says so, when none is set", async () => {
+    vi.stubEnv("KALSHI_API_KEY_ID", undefined)
+    vi.stubEnv("KALSHI_PRIVATE_KEY", undefined)
+    expect(await readKey()).toEqual({
+      credentials: null,
+      whyPolling: "There is no API key, so prices are read every few seconds.",
+    })
+  })
+
+  it("never asks for a key that may trade", async () => {
+    vi.stubEnv("KALSHI_API_KEY_ID", undefined)
+    vi.stubEnv("KALSHI_PRIVATE_KEY", undefined)
+    vi.stubEnv("KALSHI_TRADE_API_KEY_ID", "trade-key-id")
+    vi.stubEnv("KALSHI_TRADE_PRIVATE_KEY", "not a key")
+    expect((await readKey()).credentials).toBeNull()
+  })
+})

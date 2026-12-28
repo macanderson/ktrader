@@ -56,6 +56,7 @@ export {
   type TierDay,
 } from "./journal-queries"
 export type { Page, PageRequest } from "./paging"
+export { sumTiers, type TierTotal, type TierTotalsQuery } from "./tier-totals"
 export {
   type ApiCredential,
   type BotHistory,
