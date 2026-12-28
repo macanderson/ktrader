@@ -22,6 +22,7 @@
  */
 import type { Fill, MarketSpec, Order } from "@ktrader/core"
 import { PRICE_ONE } from "@ktrader/core"
+import { openPositions } from "@ktrader/core/risk/account"
 import { isOver, openOrders } from "@ktrader/core/risk/order-machine"
 import { createRandom } from "@ktrader/core/testing/random"
 import { readBotState, stopBot } from "@ktrader/db"
@@ -117,7 +118,7 @@ async function run(seed: number): Promise<Tally> {
   const starts: { ts: number; name: string; diesAfter: number | null }[] = []
   const begin = desk.now
   for (let n = 0; n * EVERY < DAY; n++) {
-    if (n > 0 && chance(0.1)) {
+    if (n > 0 && chance(0.15)) {
       tally.missed++
       continue
     }
@@ -133,7 +134,7 @@ async function run(seed: number): Promise<Tally> {
       starts.push({
         ts,
         name: `shift-${n}${twin}`,
-        diesAfter: chance(0.3) ? (1 + pick(SHIFT / STEP)) * STEP : null,
+        diesAfter: chance(0.5) ? (1 + pick(SHIFT / STEP)) * STEP : null,
       })
   }
 
@@ -221,7 +222,8 @@ async function run(seed: number): Promise<Tally> {
   const night = start("night", null, null)
   while (alive.length > 1 || !night.trader.isHolding) await step()
   await stopBot(desk.store, OWNER, desk.now)
-  for (let n = 0; n < 60; n++) await step()
+  // What is held then stays held until its market has closed and the result is booked.
+  while (desk.now < OPEN + 2 * WINDOW + 30 * SECOND) await step()
   const status = night.trader.status
   night.trader.leave()
   while (alive.length > 0) await step()
@@ -232,6 +234,10 @@ async function run(seed: number): Promise<Tally> {
   must(saved !== null, "nothing was ever saved")
   must(saved.lease.leaseUntil === 0, "the lease was not given back")
   must(openOrders(saved.ledger).length === 0, "an order that never ended")
+  must(
+    openPositions(saved.account).length === 0,
+    "a position whose result was never booked"
+  )
   must(
     saved.unsaved.orders.length + saved.unsaved.fills.length === 0,
     "something never reached the history"
