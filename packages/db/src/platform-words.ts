@@ -1,37 +1,20 @@
 /**
- * The words of the platform that the tables use.
- *
- * `packages/core/src/platform` is where these types belong. It is written at the
- * same time as this file, so until it is on the main branch the few that storage
- * needs are here, with the same names and the same spelling.
+ * The words of the platform that the tables use. What core knows comes from
+ * there. The rest is about storage only.
  */
-import type { Rule } from "@ktrader/core"
+import type { Grant } from "@ktrader/core/platform/access"
+import type { Feature, Price, Product } from "@ktrader/core/platform/catalog"
+import type { GateId } from "@ktrader/core/platform/sale"
 
-/** What a grant opens. Each one needs the one before it, for the same contract type. */
-export type GrantFeature = "signals" | "bot" | "strategy"
+export type { SourceUse } from "@ktrader/core/platform/rights"
+export type { BotStrategy } from "@ktrader/core/platform/strategy"
 
-export type ProductState = "draft" | "on_sale" | "retired"
-
-export type PriceKind = "flat" | "profit_share" | "flat_and_profit_share"
-
-export type PriceInterval = "month" | "year"
-
-export type GrantSource = "subscription" | "operator"
-
-/** What a data source allows its data to be used for. */
-export type SourceUse = "internal" | "derived" | "display"
-
-export type Gate = "signals" | "bots" | "profit_share"
-
-/** What a customer's bot trades: a strategy they subscribe to, or a rule of their own. */
-export type BotStrategy =
-  | {
-      kind: "strategy"
-      contractTypeId: string
-      strategyId: string
-      version: number
-    }
-  | { kind: "rule"; contractTypeId: string; rule: Rule; checksum: string }
+export type GrantFeature = Feature
+export type GrantSource = Grant["source"]
+export type ProductState = Product["state"]
+export type PriceKind = Price["kind"]
+export type PriceInterval = Price["interval"]
+export type Gate = GateId
 
 export type AccountState = "active" | "suspended" | "closed"
 
