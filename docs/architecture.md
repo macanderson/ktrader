@@ -4,8 +4,9 @@ ktrader watches Kalshi's Bitcoin contracts, works out its own odds for each one,
 compares them with Kalshi's price after fees, and records every prediction with
 its real result. A rule that survives testing can be traded by a separate bot.
 
-This document is the contract between the parts. The types it refers to are in
-`packages/core/src/*.ts` and are the source of truth.
+This document is the contract between the parts as they run today, for one owner. The types it refers to are in
+`packages/core/src/*.ts` and are the source of truth. `docs/platform.md` is the design of the product for many
+customers, which is being built beside them.
 
 ## The parts
 
@@ -82,7 +83,7 @@ posts a compact snapshot to the page. The page never computes a number.
 **The index.** These contracts settle on a 60-second average of the CF Benchmarks
 real-time index. If the key is entitled to it we use it (`official`). Otherwise we
 use the median of several exchanges (`estimate`), and the page says so. The
-official index is never republished or shown to anyone but the account holder. The web app does not store it. Only
+official index is never republished, and nobody but the account holder sees it without a source right (`docs/platform.md`). The web app does not store it. Only
 the recorder does, in the owner's private storage and for the owner's own research, because a rule that is tested on
 recorded order books needs the index of the same second.
 
@@ -231,8 +232,8 @@ page says they are not being saved.
 
 ## The owner lock
 
-The app is for one person: Kalshi's data may be shown to nobody but the account
-holder, and the Bot page gives commands to the owner's bot. So the app is locked
+The app is for one person: without a source right Kalshi's data may be shown to nobody but the account
+holder (`docs/platform.md`), and the Bot page gives commands to the owner's bot. So the app is locked
 with one secret, `OWNER_ACCESS_KEY`. It is a lock for one owner, not accounts
 for many people. There is no outside service and no table of users.
 
@@ -314,24 +315,12 @@ out" button stands in its place.
 `getViewer()` in `packages/db` is unchanged: it says who the owner is, for the
 jobs and the bot. The lock says whether the request at hand comes from them.
 
-## More than one person later
+## Customers
 
-There is one owner, and the lock above knows one secret. Three seams keep it
-cheap to change:
-
-- `getViewer()` is the only place that decides who is looking. Every personal
-  row has a `user_id`, and every query for one takes a viewer. `getProfile()`
-  beside it is the only place that knows what somebody is called.
-- `can(viewer, feature)` is the only place that decides what they may use.
-- Keys are read through a `CredentialVault`. Today it reads environment variables.
-
-Market data and predictions are shared. Keys, rules, limits, trades and bot runs
-belong to one person. The bot runs one isolated account at a time.
-
-The code is ready for that; the permissions are not. Kalshi's developer agreement
-limits its API to the account holder's own trading and rules out sharing its data.
-Kraken allows use of its data for your own benefit only, and Bitstamp asks companies
-to sign a data license. Opening this to other people needs consent from all three.
+Everything in this document is for one owner. ktrader is becoming a paid product for many customers:
+`docs/platform.md` has the design, the source rights and the launch gates that decide when a customer may see real data.
+Until then the seams for it are `getViewer()`, `can(viewer, feature)` and the `CredentialVault` in `packages/db/src/viewer.ts`:
+who is looking, what they may use and where their keys are is decided there and nowhere else.
 
 ## Screens and their frames
 
