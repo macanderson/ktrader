@@ -20,6 +20,7 @@
     "build": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
+      "env": ["VERCEL_ENV"],
       "outputs": [".next/**", "!.next/cache/**", "!.next/dev/**"]
     },
     "transit": {
@@ -34,6 +35,10 @@
     "test": {
       "dependsOn": ["transit"],
       "env": ["SIM_SEEDS"]
+    },
+    "@ktrader/eslint-config#test": {
+      "dependsOn": ["transit"],
+      "cache": false
     },
     "dev": {
       "cache": false,
