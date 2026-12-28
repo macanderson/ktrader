@@ -107,6 +107,8 @@ it("gives every row from before to the owner's account, and changes nothing else
     )
     expect(rows, name).toEqual([{ account_id: "owner" }])
   }
+  // Who belongs to an account is not for the owner of the tables to see.
+  await test.postgres.exec("reset session authorization")
   const { rows } = await test.postgres.query("select * from ktrader.members")
   expect(rows).toEqual([
     { account_id: "owner", user_id: "owner", role: "owner" },
