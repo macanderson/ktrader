@@ -94,6 +94,8 @@ export interface RiskLimits {
   maxDailyLoss: Micros
   /** The run stops for good after losing this much in total. */
   maxTotalLoss: Micros
+  /** The run stops for good once it is this far below its best point. */
+  maxDrawdown: Micros
   /** Renewing a waiting order does not count. */
   maxOrdersPerMinute: number
   maxOpenOrders: number
@@ -107,6 +109,7 @@ export type StopReason =
   | "stopped_by_owner"
   | "daily_loss"
   | "total_loss"
+  | "drawdown"
   | "stale_data"
   | "too_many_errors"
   | "unknown_order"

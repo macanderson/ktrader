@@ -134,6 +134,7 @@ export type StopReason =
   | "stopped_by_owner"
   | "daily_loss"
   | "total_loss"
+  | "drawdown"
   | "stale_data"
   | "too_many_errors"
   | "unknown_order"

@@ -11,18 +11,36 @@
  *   add to it is sent, until the exchange has shown what became of it. Whoever talks
  *   to the exchange decides that. A new try is a new decision with a new id.
  *
- * The ledger is plain data. Fills belong into the account first: an order may only be
- * reported as over once all of its fills are booked.
+ * The ledger is plain data, and it has to agree with the account:
+ *
+ * - A fill goes into the account and, with `noteFill`, into the ledger at the same
+ *   moment. Otherwise its contracts count twice, as held and as still on order.
+ * - The limits get the orders from `openOrders`, which knows what else the ledger
+ *   has seen.
+ * - An order may only be reported as over once all of its fills are booked.
+ * - The result of a market is booked last: only once `canSettle` says that all of its
+ *   orders are over.
  */
 import type { Intent } from "../engine"
-import type { Order, OrderRequest, OrderStatus } from "../orders"
+import type { Fill, Order, OrderRequest, OrderStatus } from "../orders"
 import type { RuleStep } from "../sim/rule-engine"
+import type { Qty } from "../units"
+import type { OpenOrder } from "./account"
 import { MAX_ORDER_LIFE_MS } from "./limits"
 
 export interface TrackedOrder {
+  /** As far as anybody knows: `filledQty` is what the exchange said or what the fills add up to, whichever is more. */
   readonly order: Order
   /** Until when the rule wants it to wait. The exchange only ever hears of the next few seconds. */
   readonly until: number | null
+  /** Contracts of this order whose fills are in the account. */
+  readonly booked: Qty
+  /**
+   * Contracts that orders which can open a position have traded on this market, in
+   * this order's direction, since it started. It matters for an order that only
+   * closes. See `OpenOrder`.
+   */
+  readonly mayHaveClosed: Qty
 }
 
 /** By our own order id. */
@@ -108,7 +126,8 @@ export function startOrder(
     updatedTs: now,
     error: null,
   }
-  return { ...ledger, [request.clientId]: { order, until } }
+  const tracked = { order, until, booked: 0, mayHaveClosed: 0 }
+  return { ...ledger, [request.clientId]: tracked }
 }
 
 /** Takes in what the exchange, or the code that talks to it, says about an order. */
@@ -118,9 +137,14 @@ export function noteOrder(ledger: OrderLedger, seen: Order): OrderLedger {
   if (!known)
     return {
       ...ledger,
-      [seen.clientId]: { order: seen, until: seen.expiresTs },
+      [seen.clientId]: {
+        order: seen,
+        until: seen.expiresTs,
+        booked: 0,
+        mayHaveClosed: 0,
+      },
     }
-  const { order, until } = known
+  const { order } = known
   const isNews =
     seen.status === order.status || NEXT[order.status].includes(seen.status)
   const more = seen.filledQty >= order.filledQty ? seen : order
@@ -139,25 +163,79 @@ export function noteOrder(ledger: OrderLedger, seen: Order): OrderLedger {
     fees: more.fees,
     updatedTs: Math.max(order.updatedTs, seen.updatedTs),
   }
-  return { ...ledger, [order.clientId]: { order: next, until } }
+  return { ...ledger, [order.clientId]: { ...known, order: next } }
+}
+
+/**
+ * Takes in a fill that the account has just counted for the first time. From here on
+ * that much less of the order is open, even before the exchange says so. Without this
+ * the limits would see the same contracts twice, and an order that adds risk could
+ * look like one that does not.
+ *
+ * News can come out of order. An order that only closes may have traded before this
+ * fill, when there was more to close. Each of those on the same side remembers that,
+ * unless the fill is from an order that only closes too: that one cannot have opened
+ * anything.
+ */
+export function noteFill(
+  ledger: OrderLedger,
+  {
+    clientId,
+    ticker,
+    book,
+    qty,
+  }: Pick<Fill, "clientId" | "ticker" | "book" | "qty">
+): OrderLedger {
+  const filled = ledger[clientId]
+  const canOpen = filled?.order.reduceOnly !== true
+  return Object.fromEntries(
+    Object.entries(ledger).map(([id, tracked]): [string, TrackedOrder] => {
+      const { order } = tracked
+      if (id === clientId) {
+        const booked = tracked.booked + qty
+        const filledQty = Math.max(order.filledQty, booked)
+        return [id, { ...tracked, order: { ...order, filledQty }, booked }]
+      }
+      const isBeside =
+        canOpen &&
+        order.reduceOnly &&
+        !isOver(order) &&
+        order.ticker === ticker &&
+        order.book === book
+      const mayHaveClosed = tracked.mayHaveClosed + qty
+      return [id, isBeside ? { ...tracked, mayHaveClosed } : tracked]
+    })
+  )
 }
 
 /** After a restart: an order without an answer may have been sent or not. */
 export const recoverLedger = (ledger: OrderLedger): OrderLedger =>
   Object.fromEntries(
-    Object.entries(ledger).map(([id, { order, until }]) => [
+    Object.entries(ledger).map(([id, tracked]): [string, TrackedOrder] => [
       id,
-      order.status === "pending"
-        ? { order: { ...order, status: "unknown" }, until }
-        : { order, until },
+      tracked.order.status === "pending"
+        ? { ...tracked, order: { ...tracked.order, status: "unknown" } }
+        : tracked,
     ])
   )
 
 /** Every order that may still trade, whether the exchange has answered or not. */
-export const openOrders = (ledger: OrderLedger): Order[] =>
+export const openOrders = (ledger: OrderLedger): OpenOrder[] =>
   Object.values(ledger)
-    .map(({ order }) => order)
-    .filter((order) => !isOver(order))
+    .filter(({ order }) => !isOver(order))
+    .map(({ order, mayHaveClosed }) =>
+      order.reduceOnly && mayHaveClosed > 0
+        ? { ...order, mayHaveClosed }
+        : order
+    )
+
+/**
+ * Whether the result of a market can be booked: every order on it is over, so no fill
+ * is still on its way. Booked earlier, the result would pay for contracts that were
+ * sold in the meantime, and the books would show a profit or a loss that never was.
+ */
+export const canSettle = (ledger: OrderLedger, ticker: string): boolean =>
+  openOrders(ledger).every((order) => order.ticker !== ticker)
 
 /** Notes that an order is about to be canceled. It is not renewed any more, so it ends within seconds even if the cancel gets lost. */
 export function endOrder(

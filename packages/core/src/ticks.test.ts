@@ -17,6 +17,8 @@ const tapered: PriceBand[] = [
   { from: 1_000, to: 9_000, step: 100 },
   { from: 9_000, to: 9_990, step: 10 },
 ]
+/** A list as Kalshi sends some of them: it starts at nothing and ends at one dollar. */
+const endToEnd: PriceBand[] = [{ from: 0, to: 10_000, step: 100 }]
 
 describe("ticks", () => {
   it("accepts exactly the listed prices", () => {
@@ -30,21 +32,55 @@ describe("ticks", () => {
     ).toBe(false)
   })
 
-  it.each([snapDown, snapUp])(
-    "%o agrees with a search over every price",
-    (snap) => {
+  it("takes neither nothing nor a whole dollar, whatever the list says", () => {
+    expect(isValidPrice(0, endToEnd)).toBe(false)
+    expect(isValidPrice(10_000, endToEnd)).toBe(false)
+    expect(isValidPrice(100, endToEnd)).toBe(true)
+    expect(isValidPrice(9_900, endToEnd)).toBe(true)
+    const anything: PriceBand[] = [{ from: -100, to: 10_100, step: 1 }]
+    for (const price of [-100, -1, 0, 10_000, 10_001, 10_100])
+      expect(isValidPrice(price, anything)).toBe(false)
+    expect(isValidPrice(1, anything)).toBe(true)
+    expect(isValidPrice(9_999, anything)).toBe(true)
+  })
+
+  it("takes no price that is not a whole number", () => {
+    const halves: PriceBand[] = [{ from: 0.5, to: 9_999.5, step: 1 }]
+    for (const price of [0.5, 5_000.5, NaN, Infinity, -Infinity])
+      expect(isValidPrice(price, halves)).toBe(false)
+    expect(isValidPrice(NaN, tapered)).toBe(false)
+    expect(isValidPrice(5_000.5, tapered)).toBe(false)
+  })
+
+  it.each([
+    ["snapDown", snapDown, tapered],
+    ["snapUp", snapUp, tapered],
+    ["snapDown", snapDown, endToEnd],
+    ["snapUp", snapUp, endToEnd],
+  ] as const)(
+    "%s agrees with a search over every price",
+    (_name, snap, bands) => {
       const valid = Array.from({ length: 10_001 }, (_, p) => p).filter((p) =>
-        isValidPrice(p, tapered)
+        isValidPrice(p, bands)
       )
-      for (let price = 0; price <= 10_000; price += 3) {
+      for (let price = -3; price <= 10_005; price += 3) {
         const wanted =
           snap === snapDown
             ? valid.filter((p) => p <= price).at(-1)
             : valid.find((p) => p >= price)
-        expect(snap(price, tapered)).toBe(wanted ?? null)
+        expect(snap(price, bands)).toBe(wanted ?? null)
       }
     }
   )
+
+  it("never steps onto the ends of the scale", () => {
+    expect(snapDown(10_000, endToEnd)).toBe(9_900)
+    expect(snapUp(0, endToEnd)).toBe(100)
+    expect(snapDown(99, endToEnd)).toBeNull()
+    expect(snapUp(9_901, endToEnd)).toBeNull()
+    expect(tickUp(9_900, endToEnd)).toBeNull()
+    expect(tickDown(100, endToEnd)).toBeNull()
+  })
 
   it("steps across the change of tick size", () => {
     expect(tickUp(1_000, tapered)).toBe(1_100)
