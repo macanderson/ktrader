@@ -1,6 +1,6 @@
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { Panel } from "@ktrader/ui/kit/panel"
-import { HistoryIcon } from "lucide-react"
+import { LockIcon } from "lucide-react"
 import type { Metadata } from "next"
 import { connection } from "next/server"
 import { Suspense } from "react"
@@ -44,7 +44,7 @@ async function History() {
         description="What each order size did in finished markets"
       >
         <EmptyState
-          icon={<HistoryIcon />}
+          icon={<LockIcon />}
           title="History is not part of this account"
           description="It comes with the Journal. Live trades do not depend on it."
         />
