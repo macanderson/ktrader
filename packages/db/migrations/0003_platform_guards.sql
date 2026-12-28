@@ -177,3 +177,25 @@ GRANT SELECT, INSERT ON
 TO "ktrader_operator";
 --> statement-breakpoint
 GRANT SELECT ON "ktrader"."strategy_names" TO "ktrader_operator";
+--> statement-breakpoint
+
+-- The owner of a table is not bound by its policies unless they are forced. The
+-- version of the app from before there were accounts works as the owner, and all
+-- it knows is the account named owner. So that is the one account left to it.
+-- A login with BYPASSRLS, and a superuser, still sees everything.
+DO $$
+DECLARE
+	name text;
+	col text;
+BEGIN
+	FOR name, col IN
+		SELECT c.table_name, c.column_name
+		FROM information_schema.columns c
+		JOIN information_schema.tables t USING (table_schema, table_name)
+		WHERE c.table_schema = 'ktrader' AND t.table_type = 'BASE TABLE'
+			AND (c.column_name = 'account_id' OR (c.table_name = 'accounts' AND c.column_name = 'id'))
+	LOOP
+		EXECUTE format('ALTER TABLE ktrader.%I FORCE ROW LEVEL SECURITY', name);
+		EXECUTE format('CREATE POLICY "before_accounts" ON ktrader.%I TO CURRENT_USER USING (%I = ''owner'') WITH CHECK (%I = ''owner'')', name, col, col);
+	END LOOP;
+END $$;

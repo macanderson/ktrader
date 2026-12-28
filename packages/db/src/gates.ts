@@ -22,8 +22,8 @@ export interface StoredRight {
 export interface StoredGate {
   gate: Gate
   open: boolean
-  /** The document that allows it. Its name, not what it says. */
-  evidence: string
+  /** The document that allows it. Its name, not what it says. A shut gate needs none. */
+  evidence: string | null
   changedBy: string
   changedTs: number
 }

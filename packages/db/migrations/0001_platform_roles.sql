@@ -12,7 +12,15 @@ DO $$ BEGIN
 	END IF;
 END $$;
 --> statement-breakpoint
--- Without this the app may not take them. From Postgres 16 on, making a role is not enough.
-GRANT "ktrader_app", "ktrader_operator" TO CURRENT_USER;
+-- Without this the app may not take them. It gets what they may do only while it
+-- has taken one: otherwise the policy for operators would hold for the app at all
+-- times. Before Postgres 16 there is no way to say so.
+DO $$ BEGIN
+	IF current_setting('server_version_num')::int >= 160000 THEN
+		EXECUTE 'GRANT "ktrader_app", "ktrader_operator" TO CURRENT_USER WITH INHERIT FALSE, SET TRUE';
+	ELSE
+		GRANT "ktrader_app", "ktrader_operator" TO CURRENT_USER;
+	END IF;
+END $$;
 --> statement-breakpoint
 GRANT USAGE ON SCHEMA "ktrader" TO "ktrader_app", "ktrader_operator";

@@ -1,6 +1,6 @@
 {
-  "id": "73703025-ca91-47d7-91ca-27c020178438",
-  "prevId": "518bb778-a731-475f-9202-01aa2d9bd6ef",
+  "id": "a4bb804c-a068-4059-9c4d-c2a7a9db8d5b",
+  "prevId": "03438cc0-c575-4e55-b8f1-53ec1a7a699c",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3059,7 +3059,7 @@
           "name": "evidence",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "changed_by": {
           "name": "changed_by",
@@ -3086,7 +3086,7 @@
         },
         "launch_gates_evidence": {
           "name": "launch_gates_evidence",
-          "value": "not \"ktrader\".\"launch_gates\".\"open\" or \"ktrader\".\"launch_gates\".\"evidence\" <> ''"
+          "value": "not \"ktrader\".\"launch_gates\".\"open\" or coalesce(\"ktrader\".\"launch_gates\".\"evidence\", '') <> ''"
         }
       },
       "isRLSEnabled": false
@@ -3339,7 +3339,7 @@
         },
         "prices_share": {
           "name": "prices_share",
-          "value": "\"ktrader\".\"prices\".\"share_bps\" is null or \"ktrader\".\"prices\".\"share_bps\" between 0 and 10000"
+          "value": "case when \"ktrader\".\"prices\".\"kind\" = 'flat' then coalesce(\"ktrader\".\"prices\".\"share_bps\", 0) = 0 else \"ktrader\".\"prices\".\"share_bps\" is not null and \"ktrader\".\"prices\".\"share_bps\" between 1 and 10000 end"
         }
       },
       "isRLSEnabled": false
@@ -3593,7 +3593,12 @@
           "withCheck": "true"
         }
       },
-      "checkConstraints": {},
+      "checkConstraints": {
+        "profit_groups_high_water": {
+          "name": "profit_groups_high_water",
+          "value": "\"ktrader\".\"profit_groups\".\"high_water\" >= 0 and \"ktrader\".\"profit_groups\".\"high_water\" >= \"ktrader\".\"profit_groups\".\"total\""
+        }
+      },
       "isRLSEnabled": false
     },
     "ktrader.profit_statements": {

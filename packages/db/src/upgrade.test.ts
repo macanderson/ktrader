@@ -9,7 +9,11 @@ import { afterEach, beforeEach, expect, it } from "vitest"
 
 import { ensureSchema } from "./client"
 import { MIGRATIONS } from "./migrations"
-import { openTestDatabase, type TestDatabase } from "./testing/database"
+import {
+  openTestDatabase,
+  signInAsOwner,
+  type TestDatabase,
+} from "./testing/database"
 
 interface OldTable {
   name: string
@@ -64,6 +68,7 @@ const read = ({ name, columns }: OldTable): string =>
 let test: TestDatabase
 beforeEach(async () => {
   test = await openTestDatabase()
+  await signInAsOwner(test)
 })
 afterEach(() => test.close())
 

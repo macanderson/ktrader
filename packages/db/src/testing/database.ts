@@ -23,6 +23,18 @@ export interface TestDatabase {
   close(): Promise<void>
 }
 
+/**
+ * From here on the test is signed in the way the app is: as somebody who makes
+ * and owns the tables, but is no superuser and cannot get around a policy.
+ */
+export const signInAsOwner = ({ postgres }: TestDatabase): Promise<unknown> =>
+  postgres.exec(`
+    create role table_owner login createrole;
+    do $$ begin
+      execute format('grant create on database %I to table_owner', current_database());
+    end $$;
+    set session authorization table_owner;`)
+
 /** `around` is called for every SQL statement, BEGIN and COMMIT included. */
 export async function openTestDatabase(
   around: Around = (work) => work()

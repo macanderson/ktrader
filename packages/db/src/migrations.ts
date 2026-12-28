@@ -243,7 +243,7 @@ CREATE INDEX "whale_orders_ts" ON "ktrader"."whale_orders" USING btree ("ts");`,
   },
   {
     tag: "0001_platform_roles",
-    when: 1798490840002,
+    when: 1798491450778,
     sql: `-- The two roles that customers' rows are read with. Nobody can sign in as one:
 -- the app signs in as the owner of the tables and takes a role for one
 -- transaction (src/tenancy.ts). Neither of them can get around a policy.
@@ -258,15 +258,23 @@ DO $$ BEGIN
 	END IF;
 END $$;
 --> statement-breakpoint
--- Without this the app may not take them. From Postgres 16 on, making a role is not enough.
-GRANT "ktrader_app", "ktrader_operator" TO CURRENT_USER;
+-- Without this the app may not take them. It gets what they may do only while it
+-- has taken one: otherwise the policy for operators would hold for the app at all
+-- times. Before Postgres 16 there is no way to say so.
+DO $$ BEGIN
+	IF current_setting('server_version_num')::int >= 160000 THEN
+		EXECUTE 'GRANT "ktrader_app", "ktrader_operator" TO CURRENT_USER WITH INHERIT FALSE, SET TRUE';
+	ELSE
+		GRANT "ktrader_app", "ktrader_operator" TO CURRENT_USER;
+	END IF;
+END $$;
 --> statement-breakpoint
 GRANT USAGE ON SCHEMA "ktrader" TO "ktrader_app", "ktrader_operator";
 `,
   },
   {
     tag: "0002_platform_tables",
-    when: 1798490840820,
+    when: 1798491460315,
     sql: `CREATE TABLE "ktrader"."accounts" (
 	"id" text PRIMARY KEY NOT NULL,
 	"name" text NOT NULL,
@@ -387,11 +395,11 @@ CREATE TABLE "ktrader"."contract_type_state" (
 CREATE TABLE "ktrader"."launch_gates" (
 	"gate" text PRIMARY KEY NOT NULL,
 	"open" boolean NOT NULL,
-	"evidence" text NOT NULL,
+	"evidence" text,
 	"changed_by" text NOT NULL,
 	"changed_ts" timestamp with time zone NOT NULL,
 	CONSTRAINT "launch_gates_gate" CHECK ("ktrader"."launch_gates"."gate" in ('signals', 'bots', 'profit_share')),
-	CONSTRAINT "launch_gates_evidence" CHECK (not "ktrader"."launch_gates"."open" or "ktrader"."launch_gates"."evidence" <> '')
+	CONSTRAINT "launch_gates_evidence" CHECK (not "ktrader"."launch_gates"."open" or coalesce("ktrader"."launch_gates"."evidence", '') <> '')
 );
 --> statement-breakpoint
 CREATE TABLE "ktrader"."members" (
@@ -417,7 +425,7 @@ CREATE TABLE "ktrader"."prices" (
 	CONSTRAINT "prices_kind" CHECK ("ktrader"."prices"."kind" in ('flat', 'profit_share', 'flat_and_profit_share')),
 	CONSTRAINT "prices_interval" CHECK ("ktrader"."prices"."interval" in ('month', 'year')),
 	CONSTRAINT "prices_amount" CHECK (case when "ktrader"."prices"."kind" = 'profit_share' then "ktrader"."prices"."amount_cents" is null else "ktrader"."prices"."amount_cents" is not null and "ktrader"."prices"."amount_cents" >= 0 end),
-	CONSTRAINT "prices_share" CHECK ("ktrader"."prices"."share_bps" is null or "ktrader"."prices"."share_bps" between 0 and 10000)
+	CONSTRAINT "prices_share" CHECK (case when "ktrader"."prices"."kind" = 'flat' then coalesce("ktrader"."prices"."share_bps", 0) = 0 else "ktrader"."prices"."share_bps" is not null and "ktrader"."prices"."share_bps" between 1 and 10000 end)
 );
 --> statement-breakpoint
 ALTER TABLE "ktrader"."prices" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
@@ -444,7 +452,8 @@ CREATE TABLE "ktrader"."profit_groups" (
 	"contract_type_id" text NOT NULL,
 	"high_water" bigint NOT NULL,
 	"total" bigint NOT NULL,
-	CONSTRAINT "profit_groups_account_id_contract_type_id_pk" PRIMARY KEY("account_id","contract_type_id")
+	CONSTRAINT "profit_groups_account_id_contract_type_id_pk" PRIMARY KEY("account_id","contract_type_id"),
+	CONSTRAINT "profit_groups_high_water" CHECK ("ktrader"."profit_groups"."high_water" >= 0 and "ktrader"."profit_groups"."high_water" >= "ktrader"."profit_groups"."total")
 );
 --> statement-breakpoint
 ALTER TABLE "ktrader"."profit_groups" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
@@ -765,7 +774,7 @@ CREATE POLICY "operator" ON "ktrader"."trading_connections" AS PERMISSIVE FOR AL
   },
   {
     tag: "0003_platform_guards",
-    when: 1798490841612,
+    when: 1798491478233,
     sql: `-- What may never change, and what each role may do.
 
 -- Rows that are only ever added to.
@@ -945,6 +954,28 @@ GRANT SELECT, INSERT ON
 TO "ktrader_operator";
 --> statement-breakpoint
 GRANT SELECT ON "ktrader"."strategy_names" TO "ktrader_operator";
+--> statement-breakpoint
+
+-- The owner of a table is not bound by its policies unless they are forced. The
+-- version of the app from before there were accounts works as the owner, and all
+-- it knows is the account named owner. So that is the one account left to it.
+-- A login with BYPASSRLS, and a superuser, still sees everything.
+DO $$
+DECLARE
+	name text;
+	col text;
+BEGIN
+	FOR name, col IN
+		SELECT c.table_name, c.column_name
+		FROM information_schema.columns c
+		JOIN information_schema.tables t USING (table_schema, table_name)
+		WHERE c.table_schema = 'ktrader' AND t.table_type = 'BASE TABLE'
+			AND (c.column_name = 'account_id' OR (c.table_name = 'accounts' AND c.column_name = 'id'))
+	LOOP
+		EXECUTE format('ALTER TABLE ktrader.%I FORCE ROW LEVEL SECURITY', name);
+		EXECUTE format('CREATE POLICY "before_accounts" ON ktrader.%I TO CURRENT_USER USING (%I = ''owner'') WITH CHECK (%I = ''owner'')', name, col, col);
+	END LOOP;
+END $$;
 `,
   },
 ]

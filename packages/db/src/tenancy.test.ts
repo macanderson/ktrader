@@ -13,7 +13,11 @@ import {
   OPERATOR,
   reasonOf,
 } from "./testing/accounts"
-import { openTestDatabase, type TestDatabase } from "./testing/database"
+import {
+  openTestDatabase,
+  signInAsOwner,
+  type TestDatabase,
+} from "./testing/database"
 import { NOW } from "./testing/samples"
 import { withAccount, withOperator, within } from "./tenancy"
 
@@ -42,11 +46,15 @@ const customerTables = Object.values(schema)
 const accountColumn = (table: string) =>
   table === "accounts" ? "id" : "account_id"
 
-const accountsIn = async (where: Db, table: string): Promise<unknown[]> => {
+const accountsIn = async (
+  where: Db,
+  table: string
+): Promise<(string | null)[]> => {
   const column = sql.identifier(accountColumn(table))
-  const { rows } = (await where.execute(
-    sql`select distinct ${column} as account from ktrader.${sql.identifier(table)} order by 1`
-  )) as unknown as { rows: { account: string | null }[] }
+  const rows = await where
+    .selectDistinct({ account: sql<string | null>`${column}` })
+    .from(sql`ktrader.${sql.identifier(table)}`)
+    .orderBy(sql`1`)
   return rows.map(({ account }) => account)
 }
 
@@ -75,11 +83,12 @@ describe("every table with an account", () => {
     const { rows } = await test.postgres.query<{
       name: string
       secured: boolean
+      forced: boolean
       roles: string[] | null
     }>(`
-      select c.relname as name, c.relrowsecurity as secured,
+      select c.relname as name, c.relrowsecurity as secured, c.relforcerowsecurity as forced,
         (select array_agg(r::text order by r::text) from pg_policies p, unnest(p.roles) r
-          where p.schemaname = 'ktrader' and p.tablename = c.relname) as roles
+          where p.schemaname = 'ktrader' and p.tablename = c.relname and r::text like 'ktrader%') as roles
       from pg_class c
       where c.relnamespace = 'ktrader'::regnamespace and c.relkind = 'r'`)
     const found = new Map(rows.map((row) => [row.name, row]))
@@ -87,6 +96,7 @@ describe("every table with an account", () => {
       expect(found.get(name)).toEqual({
         name,
         secured: true,
+        forced: true,
         roles: ["ktrader_app", "ktrader_operator"],
       })
   })
@@ -218,9 +228,9 @@ describe("the two roles", () => {
 
   it("last for one transaction, whether it succeeds or fails", async () => {
     const now = async () => {
-      const { rows } = (await db.execute(
-        sql`select current_user = session_user as self, coalesce(current_setting('app.account_id', true), '') as account`
-      )) as unknown as { rows: unknown[] }
+      const { rows } = await test.postgres.query(
+        "select current_user = session_user as self, coalesce(current_setting('app.account_id', true), '') as account"
+      )
       return rows
     }
     const clean = [{ self: true, account: "" }]
@@ -295,6 +305,58 @@ describe("the two roles", () => {
       .from(schema.accounts)
       .where(eq(schema.accounts.id, one.accountId))
     expect(account?.name).toBe("Customer 1")
+  })
+})
+
+describe("the owner of the tables", () => {
+  let signedIn: TestDatabase
+  beforeAll(async () => {
+    signedIn = await openTestDatabase()
+    await signInAsOwner(signedIn)
+    await ensureSchema(signedIn.db)
+    await fillCatalog(signedIn.db)
+    await fillAccount(signedIn.db, 1)
+    await fillAccount(signedIn.db, 2)
+  })
+  afterAll(() => signedIn.close())
+
+  it("sees no row of a customer without taking a role", async () => {
+    for (const table of customerTables) {
+      const seen = await accountsIn(signedIn.db, table)
+      expect(["owner"], table).toEqual(expect.arrayContaining(seen))
+      expect(
+        await withAccount(
+          one,
+          (scope) => accountsIn(scope.db, table),
+          signedIn.db
+        ),
+        table
+      ).toEqual([one.accountId])
+    }
+  })
+
+  it("cannot write a row for a customer either", async () => {
+    const theirs = { accountId: two.accountId, userId: two.userId }
+    expect(
+      await codeOf(
+        signedIn.db
+          .insert(schema.settings)
+          .values({ ...theirs, key: "x", value: 1, updatedTs: NOW })
+      )
+    ).toBe("42501")
+    await signedIn.db.update(schema.bots).set({ state: "archived" })
+    const { rows } = await signedIn.postgres.query<{ all: boolean }>(
+      "select pg_has_role(current_user, 'ktrader_operator', 'usage') as all"
+    )
+    expect(rows).toEqual([{ all: false }])
+    const states = await withOperator(
+      OPERATOR,
+      "test",
+      (scope) =>
+        scope.db.select({ state: schema.bots.state }).from(schema.bots),
+      signedIn.db
+    )
+    expect(states).toEqual([{ state: "active" }, { state: "active" }])
   })
 })
 

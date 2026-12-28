@@ -299,6 +299,9 @@ describe("the catalog", () => {
       { amountCents: null },
       { amountCents: -1 },
       { kind: "profit_share" as const },
+      { kind: "profit_share" as const, amountCents: null },
+      { kind: "flat_and_profit_share" as const, shareBps: 0 },
+      { shareBps: 1 },
       { shareBps: 10_001 },
     ])
       expect(
@@ -462,11 +465,12 @@ describe("gates and rights", () => {
   it("are shut until somebody opens them on record", async () => {
     const shut = { signals: false, bots: false, profit_share: false }
     expect(await asOne(readGates)).toEqual(shut)
-    const open = (evidence: string) =>
+    const open = (evidence: string | null) =>
       asOperator((scope) =>
         setGate(scope, { gate: "bots", open: true, evidence }, NOW)
       )
-    expect(await codeOf(open(""))).toBe("23514")
+    for (const none of ["", null])
+      expect(await codeOf(open(none))).toBe("23514")
     await open("letter-1")
     expect(await asOne(readGates)).toEqual({ ...shut, bots: true })
     expect(await asOperator(listGates)).toEqual([

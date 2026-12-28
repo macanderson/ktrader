@@ -118,11 +118,11 @@ CREATE TABLE "ktrader"."contract_type_state" (
 CREATE TABLE "ktrader"."launch_gates" (
 	"gate" text PRIMARY KEY NOT NULL,
 	"open" boolean NOT NULL,
-	"evidence" text NOT NULL,
+	"evidence" text,
 	"changed_by" text NOT NULL,
 	"changed_ts" timestamp with time zone NOT NULL,
 	CONSTRAINT "launch_gates_gate" CHECK ("ktrader"."launch_gates"."gate" in ('signals', 'bots', 'profit_share')),
-	CONSTRAINT "launch_gates_evidence" CHECK (not "ktrader"."launch_gates"."open" or "ktrader"."launch_gates"."evidence" <> '')
+	CONSTRAINT "launch_gates_evidence" CHECK (not "ktrader"."launch_gates"."open" or coalesce("ktrader"."launch_gates"."evidence", '') <> '')
 );
 --> statement-breakpoint
 CREATE TABLE "ktrader"."members" (
@@ -148,7 +148,7 @@ CREATE TABLE "ktrader"."prices" (
 	CONSTRAINT "prices_kind" CHECK ("ktrader"."prices"."kind" in ('flat', 'profit_share', 'flat_and_profit_share')),
 	CONSTRAINT "prices_interval" CHECK ("ktrader"."prices"."interval" in ('month', 'year')),
 	CONSTRAINT "prices_amount" CHECK (case when "ktrader"."prices"."kind" = 'profit_share' then "ktrader"."prices"."amount_cents" is null else "ktrader"."prices"."amount_cents" is not null and "ktrader"."prices"."amount_cents" >= 0 end),
-	CONSTRAINT "prices_share" CHECK ("ktrader"."prices"."share_bps" is null or "ktrader"."prices"."share_bps" between 0 and 10000)
+	CONSTRAINT "prices_share" CHECK (case when "ktrader"."prices"."kind" = 'flat' then coalesce("ktrader"."prices"."share_bps", 0) = 0 else "ktrader"."prices"."share_bps" is not null and "ktrader"."prices"."share_bps" between 1 and 10000 end)
 );
 --> statement-breakpoint
 ALTER TABLE "ktrader"."prices" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
@@ -175,7 +175,8 @@ CREATE TABLE "ktrader"."profit_groups" (
 	"contract_type_id" text NOT NULL,
 	"high_water" bigint NOT NULL,
 	"total" bigint NOT NULL,
-	CONSTRAINT "profit_groups_account_id_contract_type_id_pk" PRIMARY KEY("account_id","contract_type_id")
+	CONSTRAINT "profit_groups_account_id_contract_type_id_pk" PRIMARY KEY("account_id","contract_type_id"),
+	CONSTRAINT "profit_groups_high_water" CHECK ("ktrader"."profit_groups"."high_water" >= 0 and "ktrader"."profit_groups"."high_water" >= "ktrader"."profit_groups"."total")
 );
 --> statement-breakpoint
 ALTER TABLE "ktrader"."profit_groups" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint

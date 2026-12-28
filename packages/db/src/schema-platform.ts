@@ -238,7 +238,7 @@ export const prices = ktrader.table(
     ),
     check(
       "prices_share",
-      sql`${t.shareBps} is null or ${t.shareBps} between 0 and 10000`
+      sql`case when ${t.kind} = 'flat' then coalesce(${t.shareBps}, 0) = 0 else ${t.shareBps} is not null and ${t.shareBps} between 1 and 10000 end`
     ),
     ...shownWhen(sql`${t.publishedTs} is not null`),
   ]
@@ -359,7 +359,7 @@ export const launchGates = ktrader.table(
   {
     gate: text("gate").$type<Gate>().primaryKey(),
     open: boolean("open").notNull(),
-    evidence: text("evidence").notNull(),
+    evidence: text("evidence"),
     changedBy: text("changed_by").notNull(),
     changedTs: moment("changed_ts").notNull(),
   },
@@ -369,7 +369,10 @@ export const launchGates = ktrader.table(
       bots: true,
       profit_share: true,
     }),
-    check("launch_gates_evidence", sql`not ${t.open} or ${t.evidence} <> ''`),
+    check(
+      "launch_gates_evidence",
+      sql`not ${t.open} or coalesce(${t.evidence}, '') <> ''`
+    ),
   ]
 )
 
@@ -668,6 +671,10 @@ export const profitGroups = ktrader.table(
   },
   (t) => [
     primaryKey({ columns: [t.accountId, t.contractTypeId] }),
+    check(
+      "profit_groups_high_water",
+      sql`${t.highWater} >= 0 and ${t.highWater} >= ${t.total}`
+    ),
     ...ownedBy(t.accountId),
   ]
 )
