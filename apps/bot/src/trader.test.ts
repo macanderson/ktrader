@@ -52,7 +52,62 @@ describe("the paper bot", () => {
     expect(desk.trail.filter((step) => step.startsWith("place"))).toEqual([])
   })
 
-  it("puts the learned odds on duty when it is armed without a rule chosen", async () => {
+  /** Buys one YES contract in every minute from 14 to 2 minutes before the close. */
+  const TURNS = ruleWith({
+    every: 60,
+    maxEntries: 13,
+    filters: { secondsLeft: { min: 120, max: 840 } },
+  })
+  /** Lets time pass with a new price every five seconds. */
+  const trade = async (desk: ReturnType<typeof bench>, seconds: number) => {
+    for (let passed = 0; passed < seconds; passed += 5) {
+      desk.quote(TICKER, 48, 50)
+      await desk.run(5_000)
+    }
+  }
+
+  it("buys again in every minute while it holds what it bought before", async () => {
+    // The first turn, with 14 minutes left, is 30 seconds away.
+    const desk = bench(OPEN + 30_000)
+    const trader = desk.trader("a")
+    desk.list(market())
+    await desk.arm(TURNS)
+    await trade(desk, 220)
+    expect((await desk.status())?.positions).toMatchObject([
+      { ticker: TICKER, qty: 4 * CONTRACT, cost: 4 * 50 * CONTRACT * 100 },
+    ])
+    expect(desk.sends).toHaveLength(4)
+    expect(
+      desk.sends.every((one) => one.saved && one.logged && one.leased)
+    ).toBe(true)
+    const signals = (await desk.signals()).flatMap(({ line }) =>
+      line.kind === "signal" ? [line] : []
+    )
+    const minutesLeft = signals.map(({ closeTs, ts }) =>
+      Math.ceil((closeTs - ts) / 60_000)
+    )
+    expect(minutesLeft).toEqual([14, 13, 12, 11])
+    expect(await desk.checkLog(trader)).toMatchObject({ ok: true })
+  })
+
+  it("stops buying in a window where its loss limit is used up", async () => {
+    const desk = bench(OPEN + 30_000)
+    desk.trader("a")
+    desk.list(market())
+    await desk.arm(TURNS, { limits: { ...LIMITS, maxMarketLoss: 1_200_000 } })
+    await trade(desk, 220)
+    // Two contracts at 50 cents and their fees fit into $1.20, a third does not.
+    expect((await desk.status())?.positions).toMatchObject([
+      { qty: 2 * CONTRACT },
+    ])
+    expect(desk.sends).toHaveLength(2)
+    const refused = (await desk.signals()).flatMap(({ line }) =>
+      line.kind === "signal" && line.refused !== null ? [line.refused] : []
+    )
+    expect(refused[0]).toContain("on this market")
+  })
+
+  it("puts the rule on duty into the plan when it is armed without a rule chosen", async () => {
     const desk = bench()
     const trader = desk.trader("a")
     desk.list(market())

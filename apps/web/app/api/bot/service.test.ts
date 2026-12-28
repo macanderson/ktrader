@@ -7,6 +7,7 @@ import {
   type SignalEntry,
   type SignalLine,
 } from "@ktrader/core"
+import { LEARNED_ODDS } from "@ktrader/core/rules/every-minute"
 import {
   appendSignals,
   chainSignal,
@@ -252,8 +253,9 @@ describe("reading the bot", () => {
       mode: "live",
       plan: {
         ...defaultPlan(),
+        rule: LEARNED_ODDS,
         counted: true,
-        checksum: ruleChecksum(defaultPlan().rule),
+        checksum: ruleChecksum(LEARNED_ODDS),
       },
       flattenOnStop: false,
     })
@@ -506,8 +508,9 @@ describe("a command", () => {
       mode: "live",
       plan: {
         ...defaultPlan(),
+        rule: LEARNED_ODDS,
         counted: true,
-        checksum: ruleChecksum(defaultPlan().rule),
+        checksum: ruleChecksum(LEARNED_ODDS),
       },
       flattenOnStop: false,
     })

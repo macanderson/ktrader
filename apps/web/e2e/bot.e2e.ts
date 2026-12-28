@@ -378,7 +378,7 @@ test.describe("Bot", () => {
       "Arming lets the bot open positions with paper money for the time you choose, inside the limits on this page. No real money is involved."
     )
     await expect(arm).toContainText(
-      "No rule is chosen yet, so it trades the rule Learned odds, in a run that does not count as proof."
+      "No rule is chosen yet, so it trades the rule Learned odds every minute, in a run that does not count as proof."
     )
     expect(await accessibilityProblems(page)).toEqual([])
     await arm.getByLabel("How long it may trade").selectOption("12 hours")

@@ -3,8 +3,25 @@ import { describe, expect, it } from "vitest"
 import { DEFAULT_LIMITS } from "../bot"
 import { DOLLAR } from "../units"
 import { describeRule } from "./describe"
+import { EVERY_MINUTE } from "./every-minute"
 import { PRESETS } from "./presets"
 import { parseRule, ruleHash } from "./schema"
+
+describe("the rule on duty in the bot", () => {
+  it("is valid, has a name of its own and is not one of the ready-made rules", () => {
+    const { id, name, note, rule } = EVERY_MINUTE
+    expect(parseRule(rule)).toEqual({ ok: true, rule })
+    for (const preset of PRESETS) {
+      expect(preset.id).not.toBe(id)
+      expect(preset.name).not.toBe(name)
+      expect(preset.rule.every).toBeUndefined()
+    }
+    expect(note.length).toBeLessThan(160)
+    expect(describeRule(rule)).toBe(
+      "Every 60 seconds, up to 13 times, buys the side that the blended odds put at least 1 cent above its price after the fee when it costs 2 to 98 cents with 2 to 14 minutes left. Holds to the result."
+    )
+  })
+})
 
 describe("the ready-made rules", () => {
   it.each(PRESETS)("$name is a valid rule", ({ rule }) => {
