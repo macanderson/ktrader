@@ -6,6 +6,7 @@ import {
   ruleChecksum,
   SIGNAL_GENESIS,
 } from "@ktrader/core"
+import { LEARNED_ODDS } from "@ktrader/core/rules/every-minute"
 import { beforeEach, describe, expect, it } from "vitest"
 
 import { type DocumentStore, memoryStore } from "./blob"
@@ -368,7 +369,7 @@ describe("the commands", () => {
       enabled: true,
       armedTs: NOW,
       armedUntil: NOW + 3_600_000,
-      // What to trade was not said: the learned odds are on duty, on paper, in a run that does not count.
+      // What to trade was not said: the rule on duty trades, on paper, in a run that does not count.
       plan: defaultPlan(),
       mode: "paper",
     })
@@ -379,6 +380,18 @@ describe("the commands", () => {
       armedTs: NOW + 60_000,
       armedUntil: NOW + 3_660_000,
     })
+  })
+
+  it("arm the bot with the rule on duty in place of the one before it", async () => {
+    const plan = { ...defaultPlan(), rule: LEARNED_ODDS }
+    await setBotPlan(store, owner, NOW, {
+      mode: "paper",
+      plan,
+      flattenOnStop: false,
+    })
+    expect((await read()).plan).toEqual(plan)
+    await armBot(store, owner, NOW + 1, 3_600_000)
+    expect((await read()).plan).toEqual(defaultPlan())
   })
 
   it("arm the bot with the rule that was chosen, and never with another", async () => {

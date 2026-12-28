@@ -26,8 +26,8 @@ import type {
   StopReason,
 } from "./orders"
 import type { Rule } from "./rule"
-import { PRESETS } from "./rules/presets"
-import { NEW_RULE_STATE, stepRule } from "./sim/rule-engine"
+import { EVERY_MINUTE, LEARNED_ODDS } from "./rules/every-minute"
+import { NEW_RULE_STATE, sinceTurn, stepRule } from "./sim/rule-engine"
 import { FINE_TAILS } from "./ticks"
 import { CONTRACT, PRICE_ONE } from "./units"
 import type { Micros, Price, Qty } from "./units"
@@ -53,13 +53,28 @@ export type BotPlan =
     }
   | { kind: "playbook" }
 
-/** The rule on duty unless the owner chooses another: the learned odds, as the presets have them. */
-export function defaultPlan(): Extract<BotPlan, { kind: "rule" }> {
-  const preset = PRESETS.find(({ id }) => id === "learned-odds")
-  if (!preset)
-    throw new Error("The rule learned-odds is gone from the presets.")
-  return { kind: "rule", rule: preset.rule, counted: false, checksum: null }
-}
+/** The rule on duty unless the owner chooses another: the learned odds, bought in every minute that qualifies. */
+export const defaultPlan = (): Extract<BotPlan, { kind: "rule" }> => ({
+  kind: "rule",
+  rule: EVERY_MINUTE.rule,
+  counted: false,
+  checksum: null,
+})
+
+/**
+ * Whether the next arm puts the rule on duty into the plan: when nothing was
+ * chosen, and when the plan is the one an earlier version put there by itself,
+ * the learned odds once a window, on paper, in a run that does not count.
+ */
+export const takesDefaultPlan = ({
+  mode,
+  plan,
+}: Pick<BotControl, "mode" | "plan">): boolean =>
+  plan === null ||
+  (mode === "paper" &&
+    plan.kind === "rule" &&
+    !plan.counted &&
+    canonicalJson(plan.rule) === canonicalJson(LEARNED_ODDS))
 
 /* Commands: what the owner wants. The page writes them, the bot reads them every few seconds. */
 
@@ -150,6 +165,11 @@ export function permission(
       "Real money is not allowed here. Set BOT_ALLOW_LIVE=true in the bot's environment.",
       "stopped_by_owner"
     )
+  if (mode !== "paper" && plan.rule.every !== undefined)
+    return no(
+      `A rule that buys in turns trades on paper only, not with ${MODE_WORDS[mode]}. Choose another rule.`,
+      "stopped_by_owner"
+    )
   if (mode === "live" && !plan.counted)
     return no(
       "Real money needs a frozen rule: a plan that counts, with its checksum.",
@@ -201,14 +221,19 @@ export function ruleChecksum(rule: Rule): string {
 
 /**
  * What the rule does on each of the made-up markets: without a position, with
- * one, and half a minute later. Exported so that a test can tell that the
+ * one, and half a minute or one turn later. Exported so that a test can tell that the
  * markets really make the rule act.
  */
 export function probeAnswers(rule: Rule): unknown[][] {
   const answers: unknown[][] = []
   const next = sequence(20_261_228)
+  const everyMs = (rule.every ?? 0) * 1_000
   for (let n = 0; n < PROBES; n++) {
-    const view = probeView(next)
+    const probe = probeView(next)
+    // A rule that buys in turns does nothing in between, so it is asked at its turns.
+    const early =
+      everyMs > 0 ? sinceTurn(everyMs, probe.spec.closeTs, probe.ts) : 0
+    const view = { ...probe, ts: probe.ts - early }
     const fresh = stepRule(rule, NEW_RULE_STATE, view)
     // The same market with a position, which is what the exits decide about.
     const held = (1 + Math.floor(next() * 5)) * CONTRACT
@@ -225,7 +250,7 @@ export function probeAnswers(rule: Rule): unknown[][] {
       },
     }
     const first = stepRule(rule, NEW_RULE_STATE, holding)
-    const later = { ...holding, ts: holding.ts + 30_000 }
+    const later = { ...holding, ts: holding.ts + (everyMs || 30_000) }
     answers.push([
       fresh.intents,
       first.intents,
