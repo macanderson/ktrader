@@ -1,6 +1,6 @@
 # Scheduled jobs
 
-Five jobs run on a timer. Vercel calls their addresses and sends a secret along.
+Seven jobs run on a timer. Vercel calls their addresses and sends a secret along.
 The logic lives in `packages/live/src/jobs`. The routes in `apps/web/app/api/cron`
 only check the secret, call the job and answer with its report.
 
@@ -11,6 +11,8 @@ only check the secret, call the job and answer with its report.
 | `/api/cron/scan`    | every 5 minutes       | 60 s  | The same bet at two prices, locks, other coins' markets  |
 | `/api/cron/history` | at 7, 22, 37, 52 past | 300 s | Adds finished days to the data that backtests run on     |
 | `/api/cron/archive` | at 43 past every hour | 300 s | Saves finished days of all crypto markets, and tidies up |
+| `/api/cron/record`  | every 5 minutes       | 800 s | One shift of the recorder: 11 minutes of order books     |
+| `/api/cron/pack`    | at 10 past every hour | 800 s | Joins the shifts' parts into hourly files, in two stores |
 
 The schedules and limits are in `apps/web/vercel.json`. A test
 (`apps/web/app/api/cron/vercel.test.ts`) fails when that file and the routes disagree.
@@ -42,7 +44,7 @@ The schedules and limits are in `apps/web/vercel.json`. A test
 
 - **Nothing has to be connected.** Without the Blob store the minute and news jobs
   keep what they write in memory, where it lasts as long as the process. The
-  other three read nothing and say so. Without Neon the journal waits in the Blob
+  other five read nothing and say so. Without Neon the journal waits in the Blob
   store. Without Kalshi a job reports the problem and the next run carries on.
 - **Twice at once, or again after a crash.** Every row has a natural key and the
   first one written stands. State documents are changed with compare-and-swap.
@@ -52,10 +54,12 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   well before it. A second day of bulk reading only starts with 200 seconds left.
 - **Secrets.** No job logs anything. Every string in an answer passes through
   `withoutSecrets`, which hides the values of `CRON_SECRET`, `DATABASE_URL`,
-  `BLOB_*`, `KALSHI_*`, `POSTGRES_*` and `PG*`.
+  `BLOB_*`, `KALSHI_*`, `POSTGRES_*`, `PG*`, `RECORDER_SECOND_BLOB_TOKEN` and
+  `RECORDER_NOTIFY_URL`.
 - **Kalshi's allowance.** Kalshi counts requests by address. The jobs use two
-  clients (`packages/live/src/jobs/kalshi.ts`): one for bulk reading at 28 tokens a
-  second, one for the few quick reads at 10. Learning, the datasets and the
+  clients (`packages/live/src/jobs/kalshi.ts`): one for bulk reading at 20 tokens a
+  second, one for the few quick reads at 10. With the recorder's shifts at 8 that is 38, below
+  the 40 a second the project allows itself. Learning, the datasets and the
   archive share one lease, `jobs/leases/kalshi.json`, so only one of them reads in
   bulk at a time. A job that finds the lease taken reports `busy` and tries again
   on its next run. A lease runs out by itself soon after its job's time is up.
@@ -164,6 +168,29 @@ for about seven weeks. The archive saves them before that, for:
 There is one Blob store, so the archive is not a second copy of anything else.
 Kalshi's data is for the owner's own use: the store is private and nothing in it
 may be shown to anyone else.
+
+## The record and pack jobs
+
+`runRecord` and `runPack` in `jobs/record`. Together they are the recorder
+without a server: `docs/recorder-on-vercel.md` says how it works, what it needs
+and what to check on the first deployment. In short:
+
+- **Record** runs one shift (`apps/recorder/src/shift/shift.ts`). It opens its
+  own connections to Kalshi, Kraken and Bitstamp, records for 11 minutes
+  (`RECORDER_SHIFT_MINUTES`) and puts what it heard into the Blob store every 15
+  seconds, under `recordings/parts/`. Without the Blob store or without a key it
+  records nothing and says what to set. It reads Kalshi's lists of markets with
+  a client of its own, without a key, at 8 tokens a second (`SHIFT_PACE`).
+- **Pack** joins the parts of every finished hour into the recorder's hourly
+  file, writes it to the Blob store and to a second one
+  (`RECORDER_SECOND_BLOB_TOKEN`), reads both back and only then deletes the
+  parts. Without the second token there is one copy, and the answer says so.
+  The run at 06:10 UTC also runs the recorder's nightly check, under the same
+  lease as the other bulk readers.
+- `GET /api/recorder/health` is not a job. It tells the owner how the shifts
+  are doing.
+
+Both answer with the report every job gives. Neither can place an order.
 
 ## What is stored where
 
@@ -280,6 +307,7 @@ Notes for whoever wires a page:
 | `BLOB_STORE_ID`                           | Everything the jobs keep                               |
 | `DATABASE_URL`                            | The permanent journal                                  |
 | `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY` | Live prices for the desk. Without it prices are polled |
+| `RECORDER_*`                              | The record and pack jobs: `docs/recorder-on-vercel.md` |
 
 To run a job by hand:
 
@@ -290,6 +318,6 @@ curl -H "Authorization: Bearer $CRON_SECRET" https://<the app>/api/cron/minute
 ## `vercel.json`
 
 `apps/web` is the project's root directory on Vercel, so the file is
-`apps/web/vercel.json`. It has the five crons, the time limit of every function
+`apps/web/vercel.json`. It has the seven crons, the time limit of every function
 (the same number each route exports as `maxDuration`), and `supportsCancellation`
 for `/api/stream`, so the stream hears when its reader is gone.

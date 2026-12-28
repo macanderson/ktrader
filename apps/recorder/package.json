@@ -4,6 +4,10 @@
   "description": "Records what cannot be downloaded later: order books, trades, the official index and exchange prices. It only reads",
   "type": "module",
   "private": true,
+  "exports": {
+    "./shift": "./src/shift/index.ts",
+    "./shift/testing/*": "./src/shift/testing/*.ts"
+  },
   "scripts": {
     "start": "tsx src/main.ts",
     "nightly": "tsx src/cli/nightly.ts",

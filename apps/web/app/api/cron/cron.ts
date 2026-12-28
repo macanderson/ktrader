@@ -22,7 +22,8 @@ const LAST_WORD_MS = 2 * SECOND
 const HEADERS = { "Cache-Control": "no-store" }
 
 /** Settings whose values nobody may see, by the start of their names. */
-const SECRET_NAMES = /^(CRON_SECRET|DATABASE_URL|POSTGRES_|PG|BLOB_|KALSHI_)/
+const SECRET_NAMES =
+  /^(CRON_SECRET|DATABASE_URL|POSTGRES_|PG|BLOB_|KALSHI_|RECORDER_SECOND_BLOB_TOKEN$|RECORDER_NOTIFY_URL$)/
 /** Shorter values are not secrets, and would be found in ordinary words. */
 const SHORTEST_SECRET = 8
 

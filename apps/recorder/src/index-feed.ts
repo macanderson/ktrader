@@ -10,7 +10,7 @@
 import type { Agent } from "node:http"
 
 import { Connection } from "@ktrader/kalshi/connection"
-import type { Timing } from "@ktrader/kalshi/connection"
+import type { Dial, Timers, Timing } from "@ktrader/kalshi/connection"
 import type { KalshiCredentials } from "@ktrader/kalshi/sign"
 import { asRow } from "@ktrader/kalshi/wire"
 import type { Frame } from "@ktrader/kalshi/wire"
@@ -40,6 +40,10 @@ export interface IndexFeedOptions {
   log: Log
   agent?: Agent
   timing?: Partial<Timing>
+  /** The three below are for tests: a made-up line, timers and randomness of their own. */
+  dial?: Dial
+  timers?: Timers
+  random?: () => number
 }
 
 export interface IndexFeedStatus {
@@ -174,12 +178,16 @@ export class IndexFeed {
 
   private connect(): Connection {
     const { credentials, url, agent, timing, now, ids } = this.options
+    const { dial, timers, random } = this.options
     return new Connection({
       url,
       credentials,
       agent,
       timing,
       now,
+      dial,
+      timers,
+      random,
       channels: [
         {
           name: CHANNEL,
