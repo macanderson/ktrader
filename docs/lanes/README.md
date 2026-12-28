@@ -16,9 +16,9 @@ Strategy tests are not in this public repository. Their plans are in the private
 | E    | [Scheduled jobs](e-jobs.md)                            | 1     | Done, merged |
 | F    | [Recorder](f-recorder.md)                              | 1     | In progress  |
 | G    | [Paper bot](g-bot.md)                                  | 2     | Not started  |
-| H    | [Journal, Lab and the playbook card](h-journal-lab.md) | 2     | Not started  |
-| I    | [News and Flow pages](i-news-flow.md)                  | 2     | Not started  |
-| J    | [Backtest page](j-backtest.md)                         | 2     | Not started  |
+| H    | [Journal, Lab and the playbook card](h-journal-lab.md) | 2     | In progress  |
+| I    | [News and Flow pages](i-news-flow.md)                  | 2     | In progress  |
+| J    | [Backtest page](j-backtest.md)                         | 2     | In progress  |
 | K    | [Bot page](k-bot-page.md)                              | 2     | Not started  |
 
 Phase 2 starts when phase 1 is merged: its lanes build on the jobs' readers (`docs/jobs.md`), the stricter limits and the
@@ -29,6 +29,10 @@ live pages.
 The owner chose these on 28 December 2026. In Vercel, the project has a Neon database (`ktrader-journal`), a private Blob
 store (`ktrader-state`) and `CRON_SECRET`, all for production only, so a preview can never write the bot's commands. The
 recorder and the bot will run on one small server in AWS Ohio, which the owner starts. The repository stays public.
+
+Sealed weeks, decided on 28 December 2026: the jobs run in production and the nightly learner may learn from every day,
+because learning each night is part of the frozen rule. No page, reader or answer shows a score, rollup or chart from a
+Bitcoin 15-minute window from 6 December 2026 or an hourly contract from 17 December 2026 before 17 January 2027.
 
 ## Rules for every lane
 
