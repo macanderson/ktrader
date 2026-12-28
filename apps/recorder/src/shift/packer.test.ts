@@ -737,20 +737,44 @@ describe("what the packer tidies up", () => {
 })
 
 describe("a stored hour", () => {
-  it("is only taken as whole when it is one", () => {
-    const lines = [
-      `{"t":"header","ts":null,"seenTs":${T},"format":1,"stream":"${FAMILY}","hour":"${NOON}","recorder":"0.1.0","bookPrices":"yes","sealedUntilTs":0}`,
-      trade(T + 5, K, "t1"),
-      `{"t":"end","ts":null,"seenTs":${T + HOUR},"lines":2}`,
-    ]
-    const body = packLines(lines)
-    expect(readPacked(body, FAMILY, NOON)).toEqual(lines)
-    expect(readPacked(body, FAMILY, hourOf(T + HOUR))).toBeNull()
-    expect(readPacked(body, "KXETH15M", NOON)).toBeNull()
-    expect(readPacked(body.slice(0, body.length - 4), FAMILY, NOON)).toBeNull()
-    expect(readPacked(packLines(lines.slice(0, 2)), FAMILY, NOON)).toBeNull()
+  const lines = [
+    `{"t":"header","ts":null,"seenTs":${T},"format":1,"stream":"${FAMILY}","hour":"${NOON}","recorder":"0.1.0","bookPrices":"yes","sealedUntilTs":0}`,
+    trade(T + 5, K, "t1"),
+    `{"t":"end","ts":null,"seenTs":${T + HOUR},"lines":2}`,
+  ]
+  const packed = async (some: readonly string[]): Promise<Uint8Array> =>
+    (await packLines([some], NOON)).body
+  const unpacked = async (
+    body: Uint8Array,
+    stream = FAMILY,
+    hour = NOON
+  ): Promise<string[] | null> => {
+    const found: string[] = []
+    const isWhole = await readPacked(body, stream, hour, (some) => {
+      found.push(...some)
+    })
+    return isWhole ? found : null
+  }
+
+  it("is only taken as whole when it is one", async () => {
+    const body = await packed(lines)
+    expect(await unpacked(body)).toEqual(lines)
+    expect(await unpacked(body, FAMILY, hourOf(T + HOUR))).toBeNull()
+    expect(await unpacked(body, "KXETH15M")).toBeNull()
+    expect(await unpacked(body.slice(0, body.length - 4))).toBeNull()
+    expect(await unpacked(await packed(lines.slice(0, 2)))).toBeNull()
     expect(
-      readPacked(packLines([lines[0] ?? "", lines[2] ?? ""]), FAMILY, NOON)
+      await unpacked(await packed([lines[0] ?? "", lines[2] ?? ""]))
     ).toBeNull()
+    expect(await unpacked(await packed([]))).toBeNull()
+  })
+
+  it("is counted while it is packed", async () => {
+    const pieces = [[], lines.slice(0, 1), [], lines.slice(1)]
+    const { body, stats } = await packLines(pieces, NOON)
+    expect(await unpacked(body)).toEqual(lines)
+    const counter = hourCounter(NOON)
+    for (const line of lines) counter.add(line)
+    expect(stats).toEqual(counter.done())
   })
 })

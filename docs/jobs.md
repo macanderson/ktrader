@@ -9,8 +9,8 @@ only check the secret, call the job and answer with its report.
 | `/api/cron/minute`  | every minute          | 300 s | Learns, writes this minute's odds down, looks up results |
 | `/api/cron/news`    | every minute          | 60 s  | Headlines and scheduled dates for the News page          |
 | `/api/cron/scan`    | every 5 minutes       | 60 s  | The same bet at two prices, locks, other coins' markets  |
-| `/api/cron/history` | at 7, 22, 37, 52 past | 300 s | Adds finished days to the data that backtests run on     |
-| `/api/cron/archive` | at 43 past every hour | 300 s | Saves finished days of all crypto markets, and tidies up |
+| `/api/cron/history` | at 7, 22, 37, 52 past | 800 s | Adds finished days to the data that backtests run on     |
+| `/api/cron/archive` | at 43 past every hour | 800 s | Saves finished days of all crypto markets, and tidies up |
 | `/api/cron/record`  | every 5 minutes       | 800 s | One shift of the recorder: 11 minutes of order books     |
 | `/api/cron/pack`    | at 10 past every hour | 800 s | Joins the shifts' parts into hourly files, in two stores |
 
@@ -51,7 +51,8 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   A day of data is saved first and marked as done second, so a crash in between
   only means the day is read again.
 - **Time.** A job gets a deadline: the function's limit. It stops starting new work
-  well before it. A second day of bulk reading only starts with 200 seconds left.
+  well before it. A second step of learning only starts with 200
+  seconds left, a second day of the history or the archive with 400.
 - **Secrets.** No job logs anything. Every string in an answer passes through
   `withoutSecrets`, which hides the values of `CRON_SECRET`, `DATABASE_URL`,
   `BLOB_*`, `KALSHI_*`, `POSTGRES_*`, `PG*`, `RECORDER_SECOND_BLOB_TOKEN`,

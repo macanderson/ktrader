@@ -19,8 +19,11 @@ import { whyOf } from "./words"
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
-/** No new hour is begun this long before the function is cut off. */
-const PACK_MARGIN = 45 * SECOND
+/**
+ * No new hour is begun this long before the function is cut off. The busiest
+ * stream has millions of lines an hour, and one that is cut off starts over.
+ */
+const PACK_MARGIN = 3 * MINUTE
 /** The nightly check reads a day of every family from Kalshi. It is not started with less time than this. */
 const NIGHTLY_NEEDS = 5 * MINUTE
 /** And is told to stop this long before the function is cut off. */
