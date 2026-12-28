@@ -671,7 +671,11 @@ describe("packing a busy hour", () => {
       const first = (n - 1) * perPart
       const lines = Array.from({ length: perPart }, (_, i) => {
         const seenTs = startedTs + (first + i + 1) * every
-        return trade(seenTs, K, `${wide}${first + i}`)
+        // The next field of the message is what makes the line long.
+        return trade(seenTs, K, `t${first + i}`).replace(
+          '"count_fp"',
+          `"note":"${wide}","count_fp"`
+        )
       })
       const toTs = startedTs + (first + perPart) * every
       await primary.write(

@@ -404,13 +404,21 @@ export class KalshiRest {
     return books
   }
 
-  /** The trades of one market, oldest first. With `max`, only the latest ones. */
+  /**
+   * The trades of one market, oldest first. With `max`, only the latest ones.
+   * `onPage` gets every page that has more behind it as it arrives, newest first,
+   * for a caller that wants to keep them when it has to stop halfway.
+   */
   async trades(
     ticker: string,
-    period: Partial<Period> & { max?: number },
+    period: Partial<Period> & {
+      max?: number
+      onPage?: (prints: Print[]) => void
+    },
     signal?: AbortSignal
   ): Promise<Print[]> {
-    const { fromTs = -Infinity, toTs = Infinity, max, archive } = period
+    const { fromTs = -Infinity, toTs = Infinity, max, archive, onPage } = period
+    const isInside = ({ ts }: Print): boolean => ts >= fromTs && ts <= toTs
     const rows = await this.list(
       archive ? "/historical/trades" : "/markets/trades",
       "trades",
@@ -423,6 +431,10 @@ export class KalshiRest {
         },
         signal,
         max,
+        enough(page) {
+          onPage?.(page.map(printFrom).filter(isInside))
+          return false
+        },
       }
     )
     // Kalshi lists the newest first, and pages can overlap while trading goes on.
@@ -430,7 +442,7 @@ export class KalshiRest {
       rows.map(printFrom).map((print) => [print.id, print])
     )
     return [...prints.values()]
-      .filter(({ ts }) => ts >= fromTs && ts <= toTs)
+      .filter(isInside)
       .reverse()
       .sort((a, b) => a.ts - b.ts)
   }

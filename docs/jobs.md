@@ -83,14 +83,23 @@ The schedules and limits are in `apps/web/vercel.json`. A test
    a fresh Bitcoin price from more than one exchange: the 15-minute window and
    the levels and ranges of the hours that are open. A contract without such odds
    gets no prediction, so nothing is scored as ktrader's opinion without being one.
+   They are saved with `recordMinute` straight away, before step 4: a result can be
+   looked up later, the odds of a minute cannot be made again.
 4. **Results** (`jobs/results.ts`). Every event that got a prediction is followed in
    `jobs/minute.json` until its result, the average it settled on and its trades
    are written down. The trades become one `TierResult` per size class and the
    orders of the two biggest classes. Kalshi is asked again after a quarter of the
    time since the close, between one and fifteen minutes. After six hours an event
    is given up.
-5. **`recordMinute`**, then **`flushJournal`**. What is still waited for is only
-   forgotten once the rows are in the journal.
+
+   This step has 30 seconds, and stops then even in the middle of a request. Results
+   come first. A busy contract has more trades than fit in one run, so what was read
+   is kept in `jobs/tapes/` and the next run goes on from there (`jobs/tapes.ts`).
+   Contracts that have had the fewest turns go first. They are counted once all
+   their trades are in.
+
+5. **`recordMinute`** for the results, then **`flushJournal`**. What is still waited
+   for is only forgotten once the rows are in the journal.
 
 The engine runs with a bankroll of $1,000 and the standard risk setting, so that a
 "buy" in the journal means the same thing every day. `MODEL_VERSION` is `engine-1`.
@@ -197,23 +206,24 @@ Both answer with the report every job gives. Neither can place an order.
 
 Private Blob store. Every document is JSON unless said otherwise.
 
-| Name                                 | Written by   | Shape, and how fresh                                                   |
-| ------------------------------------ | ------------ | ---------------------------------------------------------------------- |
-| `journal/<yyyy-mm-dd>/<hh-mm>.json`  | minute, news | `Minute` (`@ktrader/db`): the rows of one minute. Kept 8 hours         |
-| `journal-progress.json`              | minute       | Which minutes are in Neon. Internal to `flushJournal`                  |
-| `journal-damaged/<day>/<hh-mm>.json` | minute       | Minutes that could not be copied. Removed after 30 days                |
-| `jobs/minute.json`                   | minute       | `ResultsState`: events waiting for a result, and order sizes by series |
-| `trust/<series>.json`                | minute       | `TrustState`: what was learned. Changes when a market finishes         |
-| `playbook/<userId>.json`             | minute       | The playbook's record. Read it with `readPlaybook`                     |
-| `news/latest.json`                   | news         | `NewsDocument`: `{ ts, events, items, sources }`. A minute old at most |
-| `jobs/news.json`                     | news         | What the poller remembers between runs                                 |
-| `scan/latest.json`                   | scan         | `ScanDocument`: `{ ts, twins, locks, others, sightings }`. 5 minutes   |
-| `datasets/manifests/<id>.json`       | history      | `DatasetManifest`: `{ info, shards, retired }`                         |
-| `datasets/shards/<id>/<hash>.bin`    | history      | One day of markets, packed (`unpackBars`). Never changes               |
-| `jobs/history.json`                  | history      | `HistoryState`: `{ through, lockedFrom }` by dataset                   |
-| `archive/<series>/<day>.json.gz`     | archive      | `ArchiveDay`, gzip: `{ series, day, savedTs, markets }`. Never changes |
-| `jobs/archive.json`                  | archive      | `ArchiveState`: `{ through, days, cleanedTs }`                         |
-| `jobs/leases/kalshi.json`            | bulk readers | `{ holder, until }`: who reads Kalshi's past right now                 |
+| Name                                   | Written by   | Shape, and how fresh                                                   |
+| -------------------------------------- | ------------ | ---------------------------------------------------------------------- |
+| `journal/<yyyy-mm-dd>/<hh-mm>.json`    | minute, news | `Minute` (`@ktrader/db`): the rows of one minute. Kept 8 hours         |
+| `journal-progress.json`                | minute       | Which minutes are in Neon. Internal to `flushJournal`                  |
+| `journal-damaged/<day>/<hh-mm>.json`   | minute       | Minutes that could not be copied. Removed after 30 days                |
+| `jobs/minute.json`                     | minute       | `ResultsState`: events waiting for a result, and order sizes by series |
+| `jobs/tapes/<ticker>/<to>-<from>.json` | minute       | Trades of a contract that is not counted yet. Removed once it is       |
+| `trust/<series>.json`                  | minute       | `TrustState`: what was learned. Changes when a market finishes         |
+| `playbook/<userId>.json`               | minute       | The playbook's record. Read it with `readPlaybook`                     |
+| `news/latest.json`                     | news         | `NewsDocument`: `{ ts, events, items, sources }`. A minute old at most |
+| `jobs/news.json`                       | news         | What the poller remembers between runs                                 |
+| `scan/latest.json`                     | scan         | `ScanDocument`: `{ ts, twins, locks, others, sightings }`. 5 minutes   |
+| `datasets/manifests/<id>.json`         | history      | `DatasetManifest`: `{ info, shards, retired }`                         |
+| `datasets/shards/<id>/<hash>.bin`      | history      | One day of markets, packed (`unpackBars`). Never changes               |
+| `jobs/history.json`                    | history      | `HistoryState`: `{ through, lockedFrom }` by dataset                   |
+| `archive/<series>/<day>.json.gz`       | archive      | `ArchiveDay`, gzip: `{ series, day, savedTs, markets }`. Never changes |
+| `jobs/archive.json`                    | archive      | `ArchiveState`: `{ through, days, cleanedTs }`                         |
+| `jobs/leases/kalshi.json`              | bulk readers | `{ holder, until }`: who reads Kalshi's past right now                 |
 
 Neon Postgres, schema `ktrader`. Rows arrive with `flushJournal`, so they are up to
 a quarter of an hour behind the Blob store.
