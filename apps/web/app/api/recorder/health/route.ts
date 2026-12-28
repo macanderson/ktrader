@@ -18,7 +18,7 @@ const health = createHealth({
 })
 
 /**
- * How the recorder's shifts and the packer are doing. For the owner, and for a
+ * How the recorder is doing: the shifts and the packer, or the server. For the owner, and for a
  * monitor that sends the secret of the scheduled jobs.
  */
 export async function GET(): Promise<Response> {

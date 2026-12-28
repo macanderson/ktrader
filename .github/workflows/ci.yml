@@ -30,3 +30,33 @@ jobs:
       # the type-checker reads it, so they must not run in the same invocation.
       - run: pnpm exec turbo run lint typecheck test --ui=stream
       - run: pnpm exec turbo run build --ui=stream
+
+  recorder-image:
+    name: The recorder's image
+    # The server in AWS has the same processor.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: shellcheck apps/recorder/deploy/aws/ktrader-recorder.sh
+      - run: docker build -f apps/recorder/deploy/Dockerfile -t ktrader-recorder .
+      # Started like on the server, but without a key. It must list what is
+      # missing and end with 78, before it connects to anything.
+      - name: Starts, reads its settings and refuses to run without a key
+        run: |
+          echo "RECORDER_FAMILIES=KXBTC15M" > recorder.env
+          code=0
+          docker run --rm --network none --read-only --tmpfs /tmp \
+            --cap-drop ALL --security-opt no-new-privileges --memory 1g \
+            --env AWS_REGION=us-east-2 \
+            --env RECORDER_PRIMARY=s3:a-bucket/trial \
+            --env RECORDER_SECOND_COPY=none \
+            --volume "$PWD/recorder.env:/run/ktrader/recorder.env:ro" \
+            ktrader-recorder \
+            node --env-file=/run/ktrader/recorder.env --import tsx src/main.ts \
+            > out.txt 2>&1 || code=$?
+          cat out.txt
+          test "$code" = 78
+          grep -q KALSHI_API_KEY_ID out.txt
+          # The S3 setting itself must be understood.
+          if grep -q RECORDER_PRIMARY out.txt; then exit 1; fi

@@ -29,7 +29,7 @@ export interface HealthOptions {
 }
 
 /**
- * How the recording without a server is doing. For the owner only: Kalshi's
+ * How the recording is doing, by shifts or on a server. For the owner only: Kalshi's
  * data is for the account holder. The answer holds counts, hours and
  * sentences, never a price, a market or the value of a setting.
  */

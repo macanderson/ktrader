@@ -1,7 +1,7 @@
 /** `pnpm --filter recorder read -- lines KXBTC15M 2026-11-20T15`. See README.md. */
 import { consoleLog, reasonOf } from "../log"
 import { SealedError } from "../reader"
-import { openStore, StoreSettingError } from "../stores"
+import { openStore, StoreSettingError } from "../open-store"
 
 import { readCommand, UsageError } from "./read-command"
 

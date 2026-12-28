@@ -11,6 +11,9 @@ nightly check do not know which one wrote an hour.
 Nothing here was tried against real Kalshi or real Vercel. Read "What is not
 proven yet" and go through "Check on first deployment" on the first day.
 
+The recorder is moving to a server on AWS: `docs/recorder-on-aws.md`. Until the
+switch described there, the shifts are what records. Do not turn them off early.
+
 ## How it works
 
 1. **Shifts.** Vercel calls `/api/cron/record` every five minutes. Each call is
@@ -126,6 +129,7 @@ The answer is JSON and is never cached:
 | `secondCopy`                   | Whether a second store is set                                                                                                                  |
 | `shiftsAlive`, `shifts`        | The shifts of the last half hour: when each began, whether it is alive and connected, its counts                                               |
 | `streams`                      | For each family, `INDEX` and `SPOT`: shifts alive, age of the newest part, parts and hours waiting to be packed, hours packed, hours with gaps |
+| `server`                       | The last report of a recorder on a server, or null. When it is there, the whole answer is about that recorder (`docs/recorder-on-aws.md`)      |
 | `nightly`                      | The last nightly line, its day and whether the webhook took it                                                                                 |
 
 It holds times, counts and sentences. It never holds a market, a price, a key

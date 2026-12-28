@@ -1,7 +1,8 @@
 /**
- * Where finished files are kept: one interface and two working kinds. A folder,
- * which is a mounted disk, and the project's private Blob store. The recorder
- * writes every file to two of them.
+ * Where finished files are kept: one interface and three working kinds. A
+ * folder, which is a mounted disk, the project's private Blob store, and a
+ * private S3 bucket (`s3.ts`). The recorder writes every file to two of them.
+ * `open-store.ts` reads the settings that choose them.
  *
  * The Blob store is `@ktrader/db/blob`, as the rest of ktrader uses it. Its
  * folder kind is not used here: it reads every file to list a folder and keeps
@@ -22,11 +23,10 @@ import {
 import { dirname, join, sep } from "node:path"
 import { pipeline } from "node:stream/promises"
 
-import { blobStore, memoryStore } from "@ktrader/db/blob"
 import type { DocumentStore } from "@ktrader/db/blob"
 
 export interface FileStore {
-  readonly kind: "folder" | "blob" | "memory"
+  readonly kind: "folder" | "blob" | "s3" | "memory"
   /** Says where it is, without any secret. */
   readonly label: string
   /** Copies a file from this machine. Replaces what was there. */
@@ -54,7 +54,7 @@ export async function fileChecksum(path: string): Promise<string> {
 }
 
 /** Plain segments only: a name can never climb out of its folder. */
-function checked(name: string): string {
+export function checked(name: string): string {
   if (!/^[A-Za-z0-9_][\w.-]*(\/[A-Za-z0-9_][\w.-]*)*$/.test(name))
     throw new Error(`not a file name: ${JSON.stringify(name)}`)
   return name
@@ -176,40 +176,4 @@ export function documentFiles(store: DocumentStore): FileStore {
     },
     remove: (names) => store.remove(names.map(checked)),
   }
-}
-
-/** The setting was not understood. The message says what to write instead. */
-export class StoreSettingError extends Error {
-  override readonly name = "StoreSettingError"
-}
-
-/**
- * Reads `RECORDER_PRIMARY` or `RECORDER_SECOND_COPY`: "folder:/mnt/recordings"
- * or "blob". "memory" keeps nothing and is for trying things out. Null for
- * "none", which only the second copy may be.
- */
-export function openStore(
-  setting: string | undefined,
-  variable: string,
-  env: Record<string, string | undefined>
-): FileStore | null {
-  const value = setting?.trim() ?? ""
-  const how = `Set ${variable} to "folder:/a/mounted/disk" or to "blob".`
-  if (value === "")
-    throw new StoreSettingError(`${variable} is not set. ${how}`)
-  if (value === "none") return null
-  if (value === "memory") return documentFiles(memoryStore())
-  if (value === "blob") {
-    if (!env.BLOB_READ_WRITE_TOKEN && !env.BLOB_STORE_ID)
-      throw new StoreSettingError(
-        `${variable} is "blob", but BLOB_READ_WRITE_TOKEN is not set. Copy the token of the private Blob store from the Vercel project.`
-      )
-    return documentFiles(blobStore())
-  }
-  const folder = /^folder:(.+)$/.exec(value)?.[1]
-  if (folder === undefined || !folder.startsWith("/"))
-    throw new StoreSettingError(
-      `${variable} is ${JSON.stringify(value)}, which is not a place to keep files. ${how} The folder must be a full path.`
-    )
-  return folderFiles(folder)
 }

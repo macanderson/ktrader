@@ -88,7 +88,7 @@ for an index, a fair value, a derived work or a trading algorithm without consen
 
 **The recorder.** Kalshi does not publish past order books, so the recorder writes them down as they
 happen, with the trades and the index of the same second. It only reads. It runs in one of two ways and
-writes the same hourly files either way. On a server it is one process (`apps/recorder/README.md`). On
+writes the same hourly files either way. On a server it is one process (`apps/recorder/README.md`, and `docs/recorder-on-aws.md` for AWS). On
 Vercel a scheduled job starts a shift every five minutes, each shift records eleven minutes so that two
 always overlap, and an hourly job joins their parts (`docs/recorder-on-vercel.md`). Every hour goes to
 two private stores, and a reader refuses the newest 28 days unless a reason is logged.
