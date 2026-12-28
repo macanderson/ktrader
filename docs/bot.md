@@ -176,6 +176,7 @@ hours at most for real money.
 
 **A run that counts.** A plan with `counted: true` carries the checksum of the
 rule that was frozen (`ruleChecksum(rule)`, for example
+`r1-0847eec978deb71d3b1611a67156` for the rule on duty and
 `r1-1b6d588ca912fe0f84f8644cd82d` for `learned-odds` once a window). The checksum names what
 the rule decides as this version of the code trades it: the rule is run on 240
 made-up markets and its answers are hashed. The bot refuses to start a counted

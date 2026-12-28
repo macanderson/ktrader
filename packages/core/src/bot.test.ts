@@ -252,7 +252,7 @@ describe("the checksum of a rule", () => {
 
   /* The same for the rule on duty, which buys in every minute. */
   it("of the rule on duty is the one that was frozen", () => {
-    expect(ruleChecksum(EVERY_MINUTE.rule)).toBe("r1-TO-BE-READ-FROM-CI")
+    expect(ruleChecksum(EVERY_MINUTE.rule)).toBe("r1-0847eec978deb71d3b1611a67156")
   })
 
   it("is made at the turns of a rule that buys in turns, where it acts", () => {
