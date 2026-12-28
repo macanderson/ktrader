@@ -14,8 +14,9 @@ const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 /** The day the sealed weeks are opened. */
 const DUE = Date.UTC(2027, 0, 17)
-/** Where the sealed weeks begin: for 15-minute windows, and for the hourly contracts. */
+/** Where the sealed weeks begin. Only 15-minute windows are sealed. */
 const WINDOWS = Date.UTC(2026, 11, 6)
+/** The hourly contracts were once sealed from here. */
 const HOURS = Date.UTC(2026, 11, 17)
 
 /** Every market with the moment it closed. */
@@ -29,7 +30,13 @@ const MARKETS: Record<string, number> = {
   "KXBTC-26DEC1620-B94750": HOURS + HOUR,
   "KXBTCD-26DEC3012-T94999.99": Date.UTC(2026, 11, 30, 17),
 }
-const OPEN = ["KXBTC15M-26DEC051900-00", "KXBTCD-26DEC1619-T94999.99"].sort()
+const OPEN = [
+  "KXBTC15M-26DEC051900-00",
+  "KXBTCD-26DEC1619-T94999.99",
+  "KXBTCD-26DEC1620-T94999.99",
+  "KXBTC-26DEC1620-B94750",
+  "KXBTCD-26DEC3012-T94999.99",
+].sort()
 const ALL = Object.keys(MARKETS).sort()
 
 let test: TestDatabase
@@ -47,7 +54,7 @@ beforeAll(async () => {
       tierResult("retail", { ticker, closeTs, orders: 40 }),
     ]),
     whaleOrders: Object.entries(MARKETS).map(([ticker, closeTs]) =>
-      // Placed two hours before the close: for some, before their sealed weeks began.
+      // Placed two hours before the close: for some, before the sealed weeks began.
       whaleOrder({
         id: ticker,
         ticker,
@@ -76,7 +83,7 @@ async function shown(now: number) {
 }
 
 describe("the history of the Flow page and the sealed weeks", () => {
-  it("shows no sealed window and no sealed hourly contract while the clock is before 17 January 2027", async () => {
+  it("shows every hourly contract and no sealed window while the clock is before 17 January 2027", async () => {
     // From the day the database was connected until the last moment before the test is due.
     for (const now of [
       Date.UTC(2026, 11, 28, 18),
@@ -98,18 +105,18 @@ describe("the history of the Flow page and the sealed weeks", () => {
     // On the 28th of December every market that is not sealed is within 30 days.
     expect(await shown(Date.UTC(2026, 11, 28, 18))).toEqual({
       totals: [
-        ["mega", 2],
-        ["retail", 2],
+        ["mega", 5],
+        ["retail", 5],
       ],
-      days: 2,
+      days: 5,
       whales: OPEN,
     })
   })
 
   it("leaves out an order that was placed before the sealed weeks in a market that closed in them", async () => {
     const { whales } = await readFlowHistory(db, DUE - 1)
-    const early = "KXBTCD-26DEC1620-T94999.99"
-    expect((MARKETS[early] ?? 0) - 2 * HOUR).toBeLessThan(HOURS)
+    const early = "KXBTC15M-26DEC051915-15"
+    expect((MARKETS[early] ?? 0) - 2 * HOUR).toBeLessThan(WINDOWS)
     expect(whales.map(({ ticker }) => ticker)).not.toContain(early)
   })
 
@@ -134,7 +141,6 @@ describe("the history of the Flow page and the sealed weeks", () => {
     expect((await readFlowHistory(db, DUE - 1)).sealed).toEqual({
       until: DUE,
       windowsFrom: WINDOWS,
-      hoursFrom: HOURS,
     })
     expect((await readFlowHistory(db, DUE)).sealed).toBeNull()
   })

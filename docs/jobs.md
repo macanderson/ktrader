@@ -148,10 +148,11 @@ document with the latest finds and a log of the last 300.
   four weeks. A shard that ends after it is locked (`isLocked`): a rule may see it
   once, after its owner has committed to it. When a new week begins the datasets
   are published again with the new date, without reading anything.
-- **The sealed weeks** (`jobs/seal.ts`). 15-minute windows from 6 December 2026 and
-  hourly contracts from 17 December 2026 are set aside for one test. Until 17
-  January 2027 no day after those dates goes into a dataset. From that day on the
-  job catches up with them by itself.
+- **The sealed weeks** (`jobs/seal.ts`). 15-minute windows from 6 December 2026 are
+  set aside for one test. Until 17 January 2027 no day of theirs after that date
+  goes into a dataset. From that day on the job catches up with them by itself.
+  Hourly contracts were sealed from 17 December 2026 too, until the owner opened
+  them on 28 December 2026.
 
 ## The archive job
 

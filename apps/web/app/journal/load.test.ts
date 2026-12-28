@@ -21,7 +21,6 @@ const MINUTE = 60_000
 /** The sealed weeks end at this moment. */
 const OPENING = Date.UTC(2027, 0, 17)
 const WINDOWS_SEALED_FROM = Date.UTC(2026, 11, 6)
-const HOURLY_SEALED_FROM = Date.UTC(2026, 11, 17)
 
 const NEWEST = journalRequest({})
 
@@ -38,8 +37,7 @@ const entriesOf = (read: JournalRead) => read.data?.entries ?? []
 const isSealed = ({
   prediction: { ticker, closeTs },
 }: ReturnType<typeof entriesOf>[number]): boolean =>
-  closeTs >
-  (ticker.startsWith("KXBTC15M-") ? WINDOWS_SEALED_FROM : HOURLY_SEALED_FROM)
+  ticker.startsWith("KXBTC15M-") && closeTs > WINDOWS_SEALED_FROM
 
 const counted = (read: JournalRead): number =>
   (read.data?.bins ?? []).reduce((all, { n }) => all + n, 0)
@@ -52,21 +50,18 @@ describe("the journal and the sealed weeks", () => {
 
     expect(before.held).toEqual({
       until: OPENING,
-      from: {
-        KXBTC15M: WINDOWS_SEALED_FROM,
-        KXBTCD: HOURLY_SEALED_FROM,
-        KXBTC: HOURLY_SEALED_FROM,
-      },
+      from: { KXBTC15M: WINDOWS_SEALED_FROM },
     })
-    // Everything that finished in the last 30 days is sealed: no score, no total, no chart.
-    expect(before.data).toMatchObject({ score: null, bins: [], tiers: [] })
+    // Of the last 30 days only the hourly contracts count: three levels in each of eight hours.
+    expect(before.data?.score?.n).toBe(8 * 3)
+    expect(counted(before)).toBe(8 * 3)
     const held = entriesOf(before).filter(isSealed)
-    expect(held.length).toBeGreaterThan(100)
+    expect(held.length).toBeGreaterThan(75)
     for (const entry of entriesOf(before)) {
       expect(entry.held).toBe(isSealed(entry))
       if (isSealed(entry)) expect(entry.outcome).toBeNull()
     }
-    // What closed before the seal is older than the scores go back, and keeps its result.
+    // What is not sealed keeps its result.
     expect(
       entriesOf(before).filter((entry) => !isSealed(entry) && entry.outcome)
         .length
@@ -80,16 +75,17 @@ describe("the journal and the sealed weeks", () => {
     expect(
       entriesOf(after).filter((entry) => isSealed(entry) && entry.outcome)
         .length
-    ).toBeGreaterThan(100)
+    ).toBeGreaterThan(75)
   })
 
   it("counts what is not sealed while they last", async () => {
     const read = await readJournal(stored, NEWEST)
     expect(read.held?.until).toBe(OPENING)
     // On 5 December 49 windows and 39 hourly contracts finished. On the 16th
-    // as many again, and of those the windows were sealed already.
-    expect(read.data?.score?.n).toBe(49 + 39 + 39)
-    expect(counted(read)).toBe(49 + 39 + 39)
+    // as many again, and of those the windows were sealed already. On the 20th
+    // three hourly contracts finished in each of the last eight hours.
+    expect(read.data?.score?.n).toBe(49 + 39 + 39 + 24)
+    expect(counted(read)).toBe(49 + 39 + 39 + 24)
     expect(read.data?.tiers).toHaveLength(4)
     const withResult = entriesOf(read).filter(({ outcome }) => outcome)
     expect(withResult.length).toBeGreaterThan(0)
@@ -192,12 +188,15 @@ describe("a journal that cannot be read", () => {
     expect(read.data?.tiers).toEqual([])
     const entries = entriesOf(read)
     expect(entries.length).toBeGreaterThan(0)
-    for (const { prediction, held, outcome } of entries) {
-      expect(prediction.ts).toBeGreaterThan(stored.now - 60 * MINUTE)
-      // The last hour is in the sealed weeks.
-      expect(held).toBe(true)
-      expect(outcome).toBeNull()
+    for (const entry of entries) {
+      expect(entry.prediction.ts).toBeGreaterThan(stored.now - 60 * MINUTE)
+      // The last hour is in the sealed weeks: its windows come without a result.
+      expect(entry.held).toBe(isSealed(entry))
+      if (entry.held) expect(entry.outcome).toBeNull()
     }
+    expect(entries.some(({ held }) => held)).toBe(true)
+    // The hourly contracts that closed at noon are not sealed.
+    expect(entries.filter(({ outcome }) => outcome)).toHaveLength(3)
   })
 
   it("names each store that does not answer and still shows the rest", async () => {

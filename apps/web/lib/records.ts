@@ -142,8 +142,8 @@ const SERIES_WORDS: Record<string, string> = {
 }
 
 /**
- * Which days are held back, and until when: "15-minute windows from Dec 6, 2026
- * and hourly contracts from Dec 17, 2026", "Jan 17, 2027".
+ * Which days are held back, and until when: "15-minute windows from Dec 6,
+ * 2026", "Jan 17, 2027".
  */
 export function heldBackWords({ until, from }: HeldBack): {
   what: string

@@ -8,16 +8,7 @@ const moment = (ts: number): string => `${dayOfYear(ts)}, ${timeOfDay(ts)}`
 
 /**
  * "Left out until Jan 16, 2027, 7:00 PM ET: 15-minute windows that closed after
- * Dec 5, 7:00 PM, and hourly contracts that closed after Dec 16, 7:00 PM. …"
+ * Dec 5, 7:00 PM. …"
  */
-export function sealedWords({ until, windowsFrom, hoursFrom }: Sealed): string {
-  const parts = [
-    Number.isFinite(windowsFrom)
-      ? `15-minute windows that closed after ${moment(windowsFrom)}`
-      : null,
-    Number.isFinite(hoursFrom)
-      ? `hourly contracts that closed after ${moment(hoursFrom)}`
-      : null,
-  ].filter((part) => part !== null)
-  return `Left out until ${fullDate(until)}, ${timeOfDay(until)} ET: ${parts.join(", and ")}. They are set aside for one test of the strategy.`
-}
+export const sealedWords = ({ until, windowsFrom }: Sealed): string =>
+  `Left out until ${fullDate(until)}, ${timeOfDay(until)} ET: 15-minute windows that closed after ${moment(windowsFrom)}. They are set aside for one test of the strategy.`

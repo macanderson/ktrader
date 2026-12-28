@@ -9,7 +9,6 @@ const DAY = 24 * 60 * 60_000
 /** The sealed weeks end at this moment. */
 const OPENING = Date.UTC(2027, 0, 17)
 const WINDOWS_SEALED_FROM = Date.UTC(2026, 11, 6)
-const HOURLY_SEALED_FROM = Date.UTC(2026, 11, 17)
 
 /** Made-up records, written by the real writers: in the sealed weeks, and just after them. */
 let stored: Sources
@@ -26,16 +25,18 @@ describe("the lab and the sealed weeks", () => {
     const after = await readLab({ ...opened, now: OPENING })
 
     expect(before.held?.until).toBe(OPENING)
-    // Everything that finished in the last 30 days is sealed.
-    expect(before.scores).toBeNull()
+    // Of the last 30 days only the hourly contracts count: three levels in each of eight hours.
+    expect(before.scores?.find(({ source }) => source === "blended")?.n).toBe(
+      8 * 3
+    )
     const [windows, hourly] = before.weights
     expect(windows?.series).toBe("KXBTC15M")
     expect(hourly?.series).toBe("KXBTCD")
     // A night says what was learned up to its midnight. The one that begins the seal is kept back too.
     expect(windows?.nights.at(-1)?.ts).toBe(WINDOWS_SEALED_FROM - DAY)
-    expect(hourly?.nights.at(-1)?.ts).toBe(HOURLY_SEALED_FROM - DAY)
+    expect(hourly?.nights.at(-1)?.ts).toBe(OPENING - DAY)
     expect(windows?.held).toBeGreaterThan(40)
-    expect(hourly?.held).toBe(31)
+    expect(hourly?.held).toBe(0)
 
     expect(after.held).toBeNull()
     expect(after.scores?.map(({ source }) => source)).toContain("blended")
@@ -51,8 +52,8 @@ describe("the lab and the sealed weeks", () => {
   it("scores what is not sealed while they last", async () => {
     const read = await readLab(stored)
     const ours = read.scores?.find(({ source }) => source === "blended")
-    // The hourly contracts of 5 and 16 December, and the windows of the 5th.
-    expect(ours?.n).toBe(49 + 39 + 39)
+    // The windows of 5 December, and the hourly contracts of the 5th, the 16th and the 20th.
+    expect(ours?.n).toBe(49 + 39 + 39 + 24)
     expect(read.scores?.length).toBeGreaterThan(2)
     expect(read.problems).toEqual([])
     expect(read.storage).toBe("memory")

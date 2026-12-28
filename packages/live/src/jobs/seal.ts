@@ -1,8 +1,10 @@
 /**
  * The weeks the research set aside for one honest test of the strategy:
- * 15-minute windows from 6 December 2026 and hourly contracts from 17 December
- * 2026. Until that test has been run, nothing may look at them: no backtest, no
- * chart, no summary.
+ * 15-minute windows from 6 December 2026. Until that test has been run, nothing
+ * may look at them: no backtest, no chart, no summary.
+ *
+ * Hourly contracts were set aside from 17 December 2026 as well. The owner opened
+ * them on 28 December 2026, because the test is only about 15-minute windows.
  *
  * They are still saved, unopened, because Kalshi forgets its minute prices
  * after about seven weeks.
@@ -14,8 +16,6 @@ export const SEALED_UNTIL = Date.UTC(2027, 0, 17)
 
 const SEALED_FROM: Record<string, number> = {
   KXBTC15M: Date.UTC(2026, 11, 6),
-  KXBTCD: Date.UTC(2026, 11, 17),
-  KXBTC: Date.UTC(2026, 11, 17),
 }
 
 /**
