@@ -16,6 +16,7 @@ import type {
   ScoreLine,
   TierResult,
 } from "@ktrader/core"
+import { newYorkDay, newYorkDayStart } from "@ktrader/core"
 import { calibrationBins } from "@ktrader/core/learning/calibration"
 import { scoreboard } from "@ktrader/core/learning/scoreboard"
 import { joinOutcomes } from "@ktrader/core/records/prediction"
@@ -45,6 +46,7 @@ import { readNewsDocument } from "./news"
 import type { NewsPage } from "./news"
 import { readScan } from "./scan"
 import type { ScanDocument } from "./scan"
+import { sealedMarkets } from "./seal"
 
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
@@ -215,9 +217,11 @@ export async function loadJournal(
 }
 
 export interface FlowHistory {
+  /** Midnight in New York at the start of the first day counted. */
+  from: number
   /** Largest size first, over all the days asked for. */
   totals: TierTotal[]
-  /** Day by day, newest first. */
+  /** Day by day, newest first: the same markets as in `totals`. */
   days: TierDay[]
   /** The newest orders of the two biggest size classes. */
   whales: ParentOrder[]
@@ -225,7 +229,11 @@ export interface FlowHistory {
 
 /**
  * What the size classes did in finished markets, from Postgres. For the Flow
- * page, next to what it shows live. 30 days and 50 orders unless said otherwise.
+ * page, next to what it shows live. 30 trading days in New York, today
+ * included, and 50 orders unless said otherwise.
+ *
+ * Markets of the sealed weeks are in no total, no day and no list before the
+ * day their test is due (`sealedMarkets`).
  */
 export async function loadFlowHistory(
   db: Db,
@@ -236,12 +244,24 @@ export async function loadFlowHistory(
     kind,
   }: { days?: number; orders?: number; kind?: MarketKind } = {}
 ): Promise<FlowHistory> {
+  const leftOut = sealedMarkets(now)
+  // From the middle of the day, so that a clock change cannot land it on the wrong side of midnight.
+  const from = newYorkDayStart(
+    newYorkDayStart(now) + DAY / 2 - (days - 1) * DAY
+  )
+  const firstDay = newYorkDay(from + DAY / 2)
   const [totals, byDay, whales] = await Promise.all([
-    sumTiers(db, { from: now - days * DAY, kind }),
-    listTierDays(db, { limit: days, kind }),
-    listWhaleOrders(db, { limit: orders }),
+    sumTiers(db, { from, kind, leftOut }),
+    listTierDays(db, { limit: days, kind, leftOut }),
+    listWhaleOrders(db, { limit: orders, leftOut }),
   ])
-  return { totals, days: byDay.rows, whales: whales.rows }
+  return {
+    from,
+    totals,
+    // The list goes by the newest day with a market in it, which can be long ago.
+    days: byDay.rows.filter(({ day }) => day >= firstDay),
+    whales: whales.rows,
+  }
 }
 
 /**

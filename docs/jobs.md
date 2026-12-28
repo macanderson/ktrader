@@ -219,7 +219,7 @@ quarter of an hour, the data does not change faster.
 | `loadRecentJournal(store, now, minutes?)` | Journal, Flow   | Blob  | `{ entries, tierResults, whaleOrders, ts }` of the last minutes         |
 | `loadJournal(db, now, query?)`            | Journal         | Neon  | `JournalPage`: fits `JournalData`, plus `next` and `ts`                 |
 | `loadScores(db, now, query?)`             | Lab, Journal    | Neon  | `{ scores, score, bins, scored }`. `scores` fits `LabView`              |
-| `loadFlowHistory(db, now, query?)`        | Flow            | Neon  | `{ totals, days, whales }`                                              |
+| `loadFlowHistory(db, now, query?)`        | Flow            | Neon  | `{ from, totals, days, whales }`, without the sealed weeks              |
 | `loadDatasets(store)`                     | Backtest        | Blob  | `{ manifest, through }[]`                                               |
 | `loadScan(store)`                         | Markets, Levels | Blob  | `ScanDocument`. Null before the first scan                              |
 | `loadArchive(store)`                      | Status          | Blob  | `ArchiveState`                                                          |
@@ -245,7 +245,15 @@ Notes for whoever wires a page:
   add `loadRecentJournal`.
 - **Flow.** `sumTiers` (new, in `packages/db/src/tier-totals.ts`) adds a size class
   up over any stretch of time, in Postgres, with the move after 60 seconds weighed
-  by dollars.
+  by dollars. `loadFlowHistory` covers 30 New York trading days, today included,
+  so its totals and its days are about the same markets.
+- **The sealed weeks in Neon.** The journal's rows of the sealed weeks are in
+  Postgres like any others. `sumTiers`, `listTierDays` and `listWhaleOrders` take
+  `leftOut`, and `sealedMarkets(now)` in `jobs/seal.ts` is what to pass: the rows
+  are then never read. `loadFlowHistory` does it by itself, going by the `now` it
+  is given. An order counts by the moment its market closed, not by when it was
+  placed. A page that keeps an answer must keep it by that moment: Flow keeps one
+  per quarter of an hour (`apps/web/app/flow/kept.ts`).
 - **Backtest.** The trials of a rule are personal: `listTrials`, `countTried` and
   `findLockedTrial` in `@ktrader/db`.
 - **Bot.** `readBotStatus`, `readBotControl` and `listEquity` in `@ktrader/db`. No

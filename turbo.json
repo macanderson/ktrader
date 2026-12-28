@@ -9,7 +9,8 @@
     "CRON_SECRET",
     "BOT_*",
     "VERCEL",
-    "VERCEL_*"
+    "VERCEL_*",
+    "E2E_PORT"
   ],
   "tasks": {
     "build": {

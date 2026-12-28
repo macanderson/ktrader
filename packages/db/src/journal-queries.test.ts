@@ -331,6 +331,30 @@ describe("listTierDays", () => {
     ).toBe(lastDay.length)
   })
 
+  it("leaves out the markets of a series that closed after a moment, on every page", async () => {
+    // The cut is in the middle of a day, at a moment when a market closed.
+    const cut = closes[100] ?? NaN
+    const kept = rows.filter(({ closeTs }) => closeTs <= cut)
+    const leftOut = [
+      { series: "HOUR", after: cut },
+      { series: "NOBODY", after: 0 },
+    ]
+    for (const limit of [1, 2, 30]) {
+      const pages = await all((cursor) =>
+        listTierDays(db, { limit, cursor, leftOut })
+      )
+      expect(rounded(pages.flat())).toEqual(rounded(byHand(kept)))
+      // No page is spent on the days that were left out.
+      for (const page of pages) expect(page.length).toBeGreaterThan(0)
+    }
+    expect(
+      await listTierDays(db, { leftOut: [{ series: "HOUR", after: 0 }] })
+    ).toEqual({ rows: [], next: null })
+    await expect(
+      listTierDays(db, { leftOut: [{ series: "HOUR", after: NaN }] })
+    ).rejects.toThrow("not a moment")
+  })
+
   it("can be limited to one kind of market", async () => {
     const pages = await all((cursor) =>
       listTierDays(db, { cursor, kind: "above" })
@@ -393,5 +417,38 @@ describe("listWhaleOrders and listNews", () => {
     expect(rows).toEqual(
       orders.filter((order) => order.ticker === "TEST-A").toReversed()
     )
+  })
+
+  it("leaves out the orders of a series' markets that closed after a moment", async () => {
+    const late = (id: string, ticker: string, msToClose: number) =>
+      whaleOrder({ id, ticker, ts: NOW - HOUR, msToClose })
+    await save({
+      whaleOrders: [
+        // Placed before the moment, in a market that closed after it.
+        late("late-1", "LATE-A", HOUR + 1),
+        // In a market that closed at the moment itself.
+        late("late-2", "LATE-A", HOUR),
+        // Another series whose name only begins the same way.
+        late("late-3", "LATER-A", 2 * HOUR),
+      ],
+    })
+    const leftOut = [{ series: "LATE", after: NOW }]
+    const ids = async (query: Parameters<typeof listWhaleOrders>[1]) =>
+      (await all((cursor) => listWhaleOrders(db, { ...query, cursor })))
+        .flat()
+        .map(({ id }) => id)
+    expect(await ids({ leftOut, limit: 2 })).toEqual([
+      ...orders.toReversed().map(({ id }) => id),
+      "late-3",
+      "late-2",
+    ])
+    expect(await ids({ leftOut, ticker: "LATE-A" })).toEqual(["late-2"])
+    expect(await ids({ leftOut: [], ticker: "LATE-A" })).toEqual([
+      "late-2",
+      "late-1",
+    ])
+    await expect(
+      listWhaleOrders(db, { leftOut: [{ series: "LATE", after: Infinity }] })
+    ).rejects.toThrow("not a moment")
   })
 })

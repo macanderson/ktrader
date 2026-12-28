@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { isSealedDay, SEALED_UNTIL, sealedFrom } from "./seal"
+import { isSealedDay, SEALED_UNTIL, sealedFrom, sealedMarkets } from "./seal"
 
 const BEFORE = Date.UTC(2026, 11, 28)
 
@@ -29,5 +29,20 @@ describe("the sealed weeks", () => {
     expect(isSealedDay("KXBTCD", "2026-12-17", BEFORE)).toBe(true)
     expect(isSealedDay("KXSOL15M", "2026-12-27", BEFORE)).toBe(false)
     expect(isSealedDay("KXBTC15M", "2026-12-27", SEALED_UNTIL)).toBe(false)
+  })
+
+  it("names the markets a list or a sum has to leave out, until the day of the test", () => {
+    const sealed = [
+      { series: "KXBTC15M", after: Date.UTC(2026, 11, 6) },
+      { series: "KXBTCD", after: Date.UTC(2026, 11, 17) },
+      { series: "KXBTC", after: Date.UTC(2026, 11, 17) },
+    ]
+    expect(sealedMarkets(BEFORE)).toEqual(sealed)
+    // Also before the weeks began: what will be sealed already is.
+    expect(sealedMarkets(Date.UTC(2026, 10, 1))).toEqual(sealed)
+    expect(sealedMarkets(SEALED_UNTIL - 1)).toEqual(sealed)
+    expect(sealedMarkets(SEALED_UNTIL)).toEqual([])
+    for (const { series, after } of sealedMarkets(BEFORE))
+      expect(after).toBe(sealedFrom(series, BEFORE))
   })
 })

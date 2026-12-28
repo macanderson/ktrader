@@ -7,6 +7,8 @@
  * They are still saved, unopened, because Kalshi forgets its minute prices
  * after about seven weeks.
  */
+import type { LeftOut } from "@ktrader/db"
+
 const DAY = 24 * 60 * 60_000
 
 /** The day the test is due. From then on these weeks are data like any other. */
@@ -28,3 +30,13 @@ export const isSealedDay = (
   day: string,
   now: number
 ): boolean => Date.parse(day) + DAY > sealedFrom(series, now)
+
+/**
+ * The markets that are sealed at `now`, the way the journal's queries take
+ * them. A page that sums up or lists finished markets passes this on, so that
+ * the rows are never read. Empty from the day the test is due.
+ */
+export const sealedMarkets = (now: number): LeftOut[] =>
+  now < SEALED_UNTIL
+    ? Object.entries(SEALED_FROM).map(([series, after]) => ({ series, after }))
+    : []

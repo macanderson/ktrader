@@ -15,6 +15,13 @@ import { ago, dayOfYear, timeOfDay } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
 import { ArrowUpRightIcon, NewspaperIcon } from "lucide-react"
 
+import {
+  isQuietNow,
+  longWait,
+  nextRelease,
+  touched,
+  touchedWords,
+} from "@/app/news/schedule"
 import { useClock } from "@/components/live-provider"
 import { PageHeader } from "@/components/page-header"
 import { RowsSkeleton } from "@/components/views/now"
@@ -38,12 +45,27 @@ export interface NewsData {
   sources: SourceStatus[]
 }
 
+/** Why there is no news to show, and what to do about it. */
+export interface NewsNotice {
+  title: string
+  description: string
+}
+
+const NO_NEWS: NewsNotice = {
+  title: "No news yet",
+  description:
+    "Interest rate decisions, inflation numbers and exchange trouble move Bitcoin within seconds. They are listed here, and no call is made around them.",
+}
+
 /** What is scheduled, what just happened, and whether the sources answer. */
 export function NewsView({
   data,
+  notice = NO_NEWS,
   setup,
 }: {
   data: NewsData | null
+  /** What to say while `data` is null. */
+  notice?: NewsNotice
   setup?: React.ReactNode
 }) {
   const now = useClock()
@@ -53,8 +75,8 @@ export function NewsView({
         <EmptyState
           size="page"
           icon={<NewspaperIcon />}
-          title="No news yet"
-          description="Interest rate decisions, inflation numbers and exchange trouble move Bitcoin within seconds. They are listed here, and no call is made around them."
+          title={notice.title}
+          description={notice.description}
         />
         {setup}
       </div>
@@ -165,6 +187,7 @@ function Calendar({
   events: readonly CalendarEvent[]
   now: number | null
 }) {
+  const next = now === null ? null : nextRelease(events, now)
   return (
     <ol className="grid gap-3">
       {events.map((event) => (
@@ -174,27 +197,59 @@ function Calendar({
               {dayOfYear(event.ts)}, {event.exact ? "" : "about "}
               {timeOfDay(event.ts)}
             </time>
-            {now !== null && event.ts > now && event.ts - now < DAY && (
-              <span>
-                in{" "}
-                <Countdown
-                  until={event.ts}
-                  now={now}
-                  className="font-medium text-foreground"
-                />
-              </span>
+            {now !== null && (
+              <TimeTo event={event} now={now} isNext={event === next} />
             )}
           </p>
           <h3 className="mt-1 font-semibold">{event.title}</h3>
           <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-ui text-muted-foreground">
             <ImpactBadge impact={event.impact} />
-            <span>
-              Quiet {timeOfDay(event.quietFrom)} to {timeOfDay(event.quietTo)}
-            </span>
+            {now !== null && isQuietNow(event, now) ? (
+              <span className="font-medium text-warn">
+                Quiet now, until {timeOfDay(event.quietTo)}
+              </span>
+            ) : (
+              <span>
+                Quiet {timeOfDay(event.quietFrom)} to {timeOfDay(event.quietTo)}
+              </span>
+            )}
+          </p>
+          <p className="mt-2 text-ui text-muted-foreground">
+            {touchedWords(touched(event))}
           </p>
         </li>
       ))}
     </ol>
+  )
+}
+
+/** How long until a release. The next one always says so, the others once they are less than a day off. */
+function TimeTo({
+  event,
+  now,
+  isNext,
+}: {
+  event: CalendarEvent
+  now: number
+  isNext: boolean
+}) {
+  const left = event.ts - now
+  if (left <= 0) return <span>{ago(-left)}</span>
+  const days = longWait(left)
+  if (days !== null && !isNext) return null
+  return (
+    <span>
+      {isNext ? "Next release in " : "in "}
+      {days === null ? (
+        <Countdown
+          until={event.ts}
+          now={now}
+          className="font-medium text-foreground"
+        />
+      ) : (
+        <span className="font-medium text-foreground">{days}</span>
+      )}
+    </span>
   )
 }
 

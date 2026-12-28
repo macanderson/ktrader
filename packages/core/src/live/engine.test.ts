@@ -1068,6 +1068,85 @@ describe("one contract for a trading rule", () => {
     })
   })
 
+  describe("the dollars of big orders", () => {
+    const { ticker } = window
+    const bigNet = (engine: Engine, seconds: number, span = 60) =>
+      engine.view(ticker, at(seconds))?.past.bigNet(span)
+    /** Kalshi confirms its prices every second for as long as it is there. */
+    const alive = (engine: Engine, from: number, to: number) =>
+      play(engine, ...range(from, to).map((s) => quote(s, 60, 61)))
+    /** 60,000 contracts of YES at 50¢. */
+    const whale = (seconds: number) => print(at(seconds), "yes", 50, 60_000)
+
+    it("are not known while nobody has said a word about the trades", () => {
+      const engine = start()
+      play(engine, hello(0), markets(window))
+      alive(engine, 0, 30)
+      // Asked for, and no answer yet. Later, no answer at all.
+      expect(bigNet(engine, 5)).toBeNull()
+      expect(bigNet(engine, 30)).toBeNull()
+      play(engine, trades([], { [ticker]: OPEN }))
+      // Now somebody has looked, and nobody has traded: that is a number.
+      expect(bigNet(engine, 30)).toBe(0)
+      play(engine, trades([whale(31)]))
+      expect(bigNet(engine, 32)).toBe(30_000 * DOLLAR)
+    })
+
+    it("are not known once Kalshi has gone quiet", () => {
+      const engine = start()
+      play(engine, hello(0), markets(window), quote(10, 60, 61))
+      play(engine, trades([whale(5)], { [ticker]: OPEN }))
+      expect(bigNet(engine, 25)).toBe(30_000 * DOLLAR)
+      // Nobody has vouched for the trades for more than 15 seconds: people may have traded since.
+      expect(bigNet(engine, 25.001)).toBeNull()
+      expect(bigNet(engine, 600, 900)).toBeNull()
+    })
+
+    it("are not known over a stretch with missing trades", () => {
+      const engine = start()
+      // The page was opened 100 seconds into the window.
+      play(engine, hello(100), markets(window))
+      alive(engine, 100, 200)
+      play(engine, trades([whale(110)]))
+      const { flowFrom } = current(engine.read(at(120)).desk)
+      expect(flowFrom).toBe(at(100))
+      // The last 20 seconds are all there. The last 60 reach back before the page was opened.
+      expect(bigNet(engine, 120, 20)).toBe(30_000 * DOLLAR)
+      expect(bigNet(engine, 120, 21)).toBeNull()
+      expect(bigNet(engine, 120, 60)).toBeNull()
+      // A minute later the last 60 seconds are known, and the big order is older than that.
+      expect(bigNet(engine, 171, 60)).toBe(0)
+      // Kalshi hands in what was missing.
+      play(engine, trades([whale(50)], { [ticker]: OPEN }))
+      expect(bigNet(engine, 120, 60)).toBe(30_000 * DOLLAR)
+      expect(bigNet(engine, 120, 900)).toBe(60_000 * DOLLAR)
+    })
+
+    it("are zero before the window opens, when nothing can have traded", () => {
+      const engine = start()
+      play(engine, hello(0), markets(window, nextWindow), quote(1, 60, 61))
+      const view = engine.view(nextWindow.ticker, at(2))
+      expect(view?.past.bigNet(60)).toBe(0)
+    })
+
+    it("say what the desk says about the same window", () => {
+      const engine = start()
+      play(engine, hello(100), markets(window))
+      alive(engine, 100, 160)
+      for (const seconds of [101, 116, 130]) {
+        const { flowState } = current(engine.read(at(seconds)).desk)
+        expect(flowState === "none" || flowState === "some").toBe(false)
+        expect(bigNet(engine, seconds, 1)).toBeNull()
+      }
+      play(engine, trades([whale(131)]))
+      const { flow, flowState } = current(engine.read(at(140)).desk)
+      expect(flowState).toBe("some")
+      // 60,000 contracts at 50¢ can win $30,000 at most: a mega order.
+      expect(flow?.minute.tiers.mega.yes).toBe(30_000 * DOLLAR)
+      expect(bigNet(engine, 140, 30)).toBe(30_000 * DOLLAR)
+    })
+  })
+
   it("tells what the odds rest on, to be saved with them", () => {
     const engine = start()
     play(engine, hello(200), markets(window), tick(200, 50_050))
