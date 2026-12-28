@@ -24,6 +24,8 @@ export interface BookReplay {
   book(ticker: string): Book | null
   /** The markets with a known book. */
   tickers(): string[]
+  /** Whether a market's book is known exactly right now. */
+  knows(ticker: string): boolean
 }
 
 function bookFrom(ticker: string, msg: Raw, ts: number): LiveBook | null {
@@ -101,6 +103,7 @@ export function replayBooks(): BookReplay {
     },
     book: (ticker) => books.get(ticker)?.read() ?? null,
     tickers: () => [...books.keys()],
+    knows: (ticker) => books.has(ticker),
   }
 }
 

@@ -189,6 +189,23 @@ describe("the blob store on a bad connection", () => {
   }, 15_000)
 })
 
+describe("a blob store with a token of its own", () => {
+  it("uses that token for every call, not the deployment's", async () => {
+    // The deployment's own token would be refused.
+    vi.stubEnv("BLOB_READ_WRITE_TOKEN", `${TEST_TOKEN}x`)
+    const store = blobStore(TEST_TOKEN)
+    const etag = await store.write("second/doc", "one")
+    expect(await text(store, "second/doc")).toBe("one")
+    expect(await store.compareAndSwap("second/doc", "two", etag)).not.toBe(null)
+    expect(await store.compareAndSwap("second/new", "x", null)).not.toBe(null)
+    expect(
+      (await store.list("second/")).documents.map(({ name }) => name)
+    ).toEqual(["second/doc", "second/new"])
+    await store.remove(["second/doc", "second/new"])
+    expect(await store.read("second/doc")).toBe(null)
+  }, 15_000)
+})
+
 describe("the folder store", () => {
   it("ignores half-written files and takes over a lock that was left behind", async () => {
     await mkdir(join(folder, "doc.lock"), { recursive: true })

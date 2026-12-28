@@ -186,6 +186,21 @@ describe("withoutSecrets", () => {
     )
   })
 
+  it("hides the recorder's second token and its webhook, and no other setting of the recorder", () => {
+    const recorder = {
+      RECORDER_SECOND_BLOB_TOKEN: "vercel_blob_rw_second_token",
+      RECORDER_NOTIFY_URL: "https://hooks.example/a-secret-path",
+      RECORDER_FAMILIES: "KXBTC15M",
+      RECORDER_NOTIFY_URL_NOTE: "KXBTCD-and-more",
+    }
+    expect(
+      withoutSecrets(
+        "vercel_blob_rw_second_token / https://hooks.example/a-secret-path / KXBTC15M 2027-01-05T12 / KXBTCD-and-more",
+        recorder
+      )
+    ).toBe("[hidden] / [hidden] / KXBTC15M 2027-01-05T12 / KXBTCD-and-more")
+  })
+
   it("leaves ordinary words and other settings alone", () => {
     const text = "It ran production-like for 25 seconds. That was short."
     expect(withoutSecrets(text, env)).toBe(text)

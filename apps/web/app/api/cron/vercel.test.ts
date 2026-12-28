@@ -1,6 +1,8 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 
+import { STARTS_EVERY } from "@ktrader/live/jobs/record/plan"
+import { LATEST_END, PACK_AFTER } from "recorder/shift"
 import { describe, expect, it, vi } from "vitest"
 
 vi.mock("next/server", () => ({ connection: () => Promise.resolve() }))
@@ -30,6 +32,8 @@ const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
   "app/api/cron/scan/route.ts": () => import("./scan/route"),
   "app/api/cron/history/route.ts": () => import("./history/route"),
   "app/api/cron/archive/route.ts": () => import("./archive/route"),
+  "app/api/cron/record/route.ts": () => import("./record/route"),
+  "app/api/cron/pack/route.ts": () => import("./pack/route"),
 }
 
 describe("vercel.json", () => {
@@ -54,6 +58,19 @@ describe("vercel.json", () => {
     )
     expect(every["/api/cron/minute"]).toBe("* * * * *")
     expect(every["/api/cron/news"]).toBe("* * * * *")
+  })
+
+  it("starts a shift of the recorder every five minutes and packs ten past every hour", () => {
+    const every = Object.fromEntries(
+      settings.crons.map(({ path, schedule }) => [path, schedule])
+    )
+    // The shifts' length and the packer's waiting time are built on these two.
+    expect(every["/api/cron/record"]).toBe("*/5 * * * *")
+    expect(every["/api/cron/pack"]).toBe("10 * * * *")
+    expect(STARTS_EVERY).toBe(5 * 60_000)
+    // The packer starts after every shift of the hour has ended and written its last part.
+    expect(10 * 60_000).toBeGreaterThan(PACK_AFTER)
+    expect(PACK_AFTER).toBeGreaterThan(LATEST_END)
   })
 
   it("gives every function the time limit its route asks for", async () => {

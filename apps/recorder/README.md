@@ -51,7 +51,7 @@ The kinds of lines (`t`):
 | `t`        | What it is                                                                                    |
 | ---------- | --------------------------------------------------------------------------------------------- |
 | `header`   | First line of a file                                                                          |
-| `snapshot` | A whole order book. `src` is `kalshi`, or `checkpoint` for our own copy at the top of an hour |
+| `snapshot` | A whole order book. `src` is `kalshi`, `checkpoint` (ours, at the top of an hour), `handover` |
 | `delta`    | One change to an order book, as Kalshi sent it                                                |
 | `trade`    | One trade, as Kalshi sent it                                                                  |
 | `market`   | News about a market or an event, as Kalshi sent it                                            |
@@ -255,6 +255,38 @@ Amazon Linux syncs with the Amazon Time Sync Service by default.
 line to every file, syncs everything to disk, gives the lock back and ends with
 exit code 0. The next start goes on in the same files and marks the time in
 between as a gap.
+
+### On Vercel, without a server
+
+The recorder can also run as a relay of functions on Vercel, with no server to
+look after. Every five minutes a function starts one shift (`src/shift`). A
+shift is this recorder with the same feeds and the same lines, but without a
+disk: it records for 11 minutes and puts what it heard into the Blob store
+every 15 seconds. Two or three shifts record at any moment, each on its own.
+Once an hour a second function joins their parts into the hourly files
+described above and writes them to two Blob stores.
+
+The files are the same. The reader, the seal, the replay and the nightly check
+work on them unchanged, and tests prove it with this folder's own code. The one
+new thing in a file is a `snapshot` line with `src: "handover"` and the name of
+a shift: from there on the hour follows another shift's copy of that book. An
+order book is never mixed from two shifts.
+
+What is different from a server:
+
+- A shift that dies loses up to 15 seconds, not 200 milliseconds. Another shift
+  normally has them.
+- The settings for a disk (`RECORDER_PRIMARY`, `RECORDER_SECOND_COPY`,
+  `RECORDER_DATA_DIR`, `RECORDER_FLUSH_MS`, `RECORDER_MIN_FREE_MB`,
+  `RECORDER_HEALTH_PORT`) do nothing there. The second copy is a second Blob
+  store, `RECORDER_SECOND_BLOB_TOKEN`.
+- Health is `GET /api/recorder/health` in the web app, for the owner.
+- It uses more connections to Kalshi: two for each shift.
+- Nobody has measured what it costs. It may be more than a server.
+
+`docs/recorder-on-vercel.md` has the whole of it: how to turn it on, the
+limits, a table for the first day's costs and what to check on the first
+deployment. Do not run a server and the shifts into the same store.
 
 ### In a container
 

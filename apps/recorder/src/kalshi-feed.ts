@@ -6,7 +6,7 @@
 import type { Agent } from "node:http"
 
 import { Connection } from "@ktrader/kalshi/connection"
-import type { Channel, Timing } from "@ktrader/kalshi/connection"
+import type { Channel, Dial, Timers, Timing } from "@ktrader/kalshi/connection"
 import type { KalshiRest } from "@ktrader/kalshi/rest"
 import type { KalshiCredentials } from "@ktrader/kalshi/sign"
 import { WireError } from "@ktrader/kalshi/wire"
@@ -47,6 +47,15 @@ export interface KalshiFeedOptions {
   listMs: number
   agent?: Agent
   timing?: Partial<Timing>
+  /**
+   * Called when order book messages were lost, or may have been, just before
+   * the loss is written down. A shift uses it: see `shift/shift.ts`.
+   */
+  onLoss?: () => void
+  /** The three below are for tests: a made-up line, timers and randomness of their own. */
+  dial?: Dial
+  timers?: Timers
+  random?: () => number
 }
 
 export interface KalshiFeedStatus {
@@ -95,6 +104,7 @@ export class KalshiFeed {
 
   constructor(private readonly options: KalshiFeedOptions) {
     const { credentials, url, agent, timing, families, now } = options
+    const { dial, timers, random } = options
     this.following = new Following(families)
     this.connection = new Connection({
       url,
@@ -102,6 +112,9 @@ export class KalshiFeed {
       agent,
       timing,
       now,
+      dial,
+      timers,
+      random,
       channels: this.channels(),
     })
     const { connection } = this
@@ -153,6 +166,15 @@ export class KalshiFeed {
 
   unpause(): void {
     this.contracts.unpause()
+  }
+
+  /**
+   * Asks Kalshi for every order book once more. Each one is compared with ours
+   * when it arrives, and its number on the channel shows whether anything was
+   * skipped before it.
+   */
+  checkBooks(): void {
+    if (this.running) this.connection.refresh(BOOKS, this.contracts.followed)
   }
 
   /** Call it a few times a second. */
@@ -217,7 +239,10 @@ export class KalshiFeed {
       if (name === NEWS) {
         this.contracts.unlist(cause, fromTs)
         if (this.connection.isOpen) this.listAllNow()
-      } else this.contracts.lose(cause, fromTs)
+      } else {
+        this.options.onLoss?.()
+        this.contracts.lose(cause, fromTs)
+      }
     }
     return [
       {
