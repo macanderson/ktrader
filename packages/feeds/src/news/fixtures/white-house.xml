@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"
+	xmlns:content="http://purl.org/rss/1.0/modules/content/"
+	xmlns:wfw="http://wellformedweb.org/CommentAPI/"
+	xmlns:dc="http://purl.org/dc/elements/1.1/"
+	xmlns:atom="http://www.w3.org/2005/Atom"
+	xmlns:sy="http://purl.org/rss/1.0/modules/syndication/"
+	xmlns:slash="http://purl.org/rss/1.0/modules/slash/"
+	 xmlns:media="http://search.yahoo.com/mrss/" >
+<channel>
+	<title>News &#8211; The White House</title>
+	<atom:link href="https://www.whitehouse.gov/news/feed/" rel="self" type="application/rss+xml" />
+	<link>https://www.whitehouse.gov/news/</link>
+	<language>en-US</language>
+<item>
+		<title>ADJUSTING IMPORTS OF ANTHRACITE COAL INTO THE UNITED STATES</title>
+		<link>https://www.whitehouse.gov/presidential-actions/2026/12/adjusting-imports-of-anthracite-coal-into-the-united-states/</link>
+		<pubDate>Mon, 21 Dec 2026 21:29:20 +0000</pubDate>
+		<guid isPermaLink="false">https://www.whitehouse.gov/?p=59269</guid>
+	</item>
+<item>
+		<title>Presidential Message on Christmas</title>
+		<link>https://www.whitehouse.gov/briefings-statements/2026/12/presidential-message-on-christmas-6995/</link>
+		<pubDate>Thu, 24 Dec 2026 19:34:39 +0000</pubDate>
+		<guid isPermaLink="false">https://www.whitehouse.gov/?p=59346</guid>
+	</item>
+  </channel>
+</rss>

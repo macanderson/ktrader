@@ -1,0 +1,31 @@
+{
+  "name": "@ktrader/kalshi",
+  "version": "0.0.0",
+  "description": "Kalshi protocol: wire types, tickers, links, fees, signing, REST and socket clients, order gateway",
+  "type": "module",
+  "private": true,
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests --testTimeout 60000"
+  },
+  "devDependencies": {
+    "@ktrader/eslint-config": "workspace:*",
+    "@ktrader/typescript-config": "workspace:*",
+    "@types/node": "catalog:",
+    "@types/ws": "catalog:",
+    "eslint": "catalog:",
+    "https-proxy-agent": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "dependencies": {
+    "@ktrader/core": "workspace:*",
+    "ws": "catalog:"
+  }
+}

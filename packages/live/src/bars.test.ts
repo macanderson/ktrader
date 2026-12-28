@@ -1,0 +1,263 @@
+import type { MarketSpec } from "@ktrader/core"
+import type { Candle } from "@ktrader/kalshi/normalize"
+import type { MarketRow } from "@ktrader/kalshi/rest"
+import { parseEvent, parseMarket } from "@ktrader/kalshi/tickers"
+import { describe, expect, it } from "vitest"
+
+import { createBarsLoader, nextBars } from "./bars"
+import type { BarsRest } from "./bars"
+import { fakeCharts } from "./testing/fake-charts"
+import { fakePast } from "./testing/fake-past"
+import { hourSpecs, windowSpec } from "./testing/specs"
+
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+const WINDOW = 15 * MINUTE
+/** A Monday, 10 AM in New York. */
+const CLOSE = Date.UTC(2026, 11, 28, 15)
+
+/** A made-up Bitcoin price that never stands still. */
+const price = (ts: number): number =>
+  50_000 + 300 * Math.sin(ts / 2.3e6) + 9 * Math.sin(ts / 7_700)
+
+const flat = (value: number) => ({
+  open: value,
+  high: value,
+  low: value,
+  close: value,
+})
+const candle = (endTs: number, changes: Partial<Candle> = {}): Candle => ({
+  endTs,
+  bid: flat(4_900),
+  ask: flat(5_100),
+  price: { ...flat(5_000), low: 4_800, high: 5_200 },
+  qty: 500,
+  ...changes,
+})
+
+interface FakeOptions {
+  /** One minute of one contract. Undefined when Kalshi has none. */
+  candleAt?: (ticker: string, endTs: number) => Candle | undefined
+  change?: (spec: MarketSpec) => Partial<MarketRow>
+  archivedBefore?: number
+  missingCharts?: boolean
+}
+
+/** Kalshi after everything up to 3 PM has settled. */
+function kalshi({
+  candleAt = (_, endTs) => candle(endTs),
+  change = () => ({}),
+  archivedBefore = 0,
+  missingCharts = false,
+}: FakeOptions = {}) {
+  const asked: { count: number; archive: boolean | undefined }[] = []
+  const settled = (spec: MarketSpec): MarketRow => {
+    const floorStrike = spec.floorStrike ?? price(spec.openTs)
+    const row: MarketRow = {
+      spec: { ...spec, floorStrike, status: "settled", result: "yes" },
+      quote: {
+        ticker: spec.ticker,
+        ts: CLOSE,
+        bid: null,
+        bidQty: 0,
+        ask: null,
+        askQty: 0,
+        last: null,
+      },
+      volume: 1_000,
+      openInterest: 0,
+    }
+    return { ...row, ...change(row.spec) }
+  }
+  const rest: BarsRest = {
+    ...fakeCharts(CLOSE, price, () => missingCharts),
+    cutoff: () =>
+      Promise.resolve({ marketsTs: archivedBefore, tradesTs: archivedBefore }),
+    markets: ({ tickers = [], eventTicker = "", archive }) => {
+      asked.push({ count: tickers.length, archive })
+      const closeTs = parseEvent(eventTicker)?.closeTs
+      const specs = closeTs
+        ? hourSpecs({ closeTs, lowest: 49_800, count: 5 })
+        : tickers.map((ticker) =>
+            windowSpec((parseMarket(ticker)?.closeTs ?? 0) - WINDOW)
+          )
+      return Promise.resolve(
+        specs
+          .filter((spec) => !closeTs || spec.eventTicker === eventTicker)
+          .map(settled)
+      )
+    },
+    candles: (tickers, { fromTs, toTs }) => {
+      const minutes = Array.from(
+        { length: (toTs - fromTs) / MINUTE + 1 },
+        (_, i) => fromTs + i * MINUTE
+      )
+      return Promise.resolve(
+        new Map(
+          tickers.map((ticker) => [
+            ticker,
+            minutes.flatMap((endTs) => candleAt(ticker, endTs) ?? []),
+          ])
+        )
+      )
+    },
+  }
+  return { rest, asked }
+}
+
+const lastWindow = { series: "KXBTC15M", from: CLOSE, to: CLOSE } as const
+
+describe("createBarsLoader", () => {
+  it("puts prices, the index and our odds side by side", async () => {
+    const { rest } = kalshi()
+    const [bars, ...others] = await createBarsLoader(rest)(lastWindow)
+    expect(others).toEqual([])
+    expect(bars).toMatchObject({
+      ticker: "KXBTC15M-26DEC281000-00",
+      kind: "updown",
+      openTs: CLOSE - WINDOW,
+      closeTs: CLOSE,
+      floorStrike: price(CLOSE - WINDOW),
+      result: "yes",
+      stepMs: MINUTE,
+    })
+    const { bid, ask, low, high, index, history, odds } = bars ?? {}
+    expect(bid).toEqual(new Uint16Array(15).fill(4_900))
+    expect(ask).toEqual(new Uint16Array(15).fill(5_100))
+    expect(low).toEqual(new Uint16Array(15).fill(4_800))
+    expect(high).toEqual(new Uint16Array(15).fill(5_200))
+
+    const openTs = CLOSE - WINDOW
+    index?.forEach((value, bar) => {
+      const actual = price(openTs + (bar + 1) * MINUTE)
+      expect(Math.abs(value - actual)).toBeLessThan(2)
+      // At the close there is nothing left to say.
+      const isUp = actual > price(openTs)
+      if (bar < 14) expect((odds?.[bar] ?? 0) > 5_000).toBe(isUp)
+      else expect(odds?.[bar]).toBe(0)
+    })
+    expect(history).toHaveLength(31)
+    history?.forEach((value, i) => {
+      const actual = price(openTs - (30 - i) * MINUTE)
+      expect(Math.abs(value - actual)).toBeLessThan(2)
+    })
+  })
+
+  it("keeps the last quote through a minute without a candle", async () => {
+    const [quiet, empty] = [CLOSE - 11 * MINUTE, CLOSE - 10 * MINUTE]
+    const { rest } = kalshi({
+      candleAt: (_, endTs) =>
+        endTs === quiet
+          ? undefined
+          : endTs === empty
+            ? candle(endTs, { bid: flat(0), ask: flat(10_000), price: null })
+            : candle(endTs, { bid: flat(Math.round(endTs / MINUTE) % 100) }),
+    })
+    const [bars] = await createBarsLoader(rest)(lastWindow)
+    expect(bars?.bid[3]).toBe(bars?.bid[2])
+    expect(bars?.ask[3]).toBe(5_100)
+    expect([bars?.low[3], bars?.high[3]]).toEqual([0, 0])
+    // Nobody was there, which is not a price of 0 and 100 cents.
+    expect([bars?.bid[4], bars?.ask[4]]).toEqual([0, 0])
+    expect(bars?.bid[5]).toBeGreaterThan(0)
+  })
+
+  it("takes the rungs of an hourly ladder that had a buyer and a seller", async () => {
+    const oneSided = "KXBTCD-26DEC2810-T49899.99"
+    const { rest } = kalshi({
+      candleAt: (ticker, endTs) =>
+        candle(endTs, ticker === oneSided ? { bid: flat(0) } : {}),
+      change: ({ ticker }) =>
+        ticker.endsWith("T49999.99") ? { volume: 0 } : {},
+    })
+    const load = createBarsLoader(rest)
+    const bars = await load({ series: "KXBTCD", from: CLOSE, to: CLOSE })
+    expect(bars.map(({ floorStrike }) => floorStrike)).toEqual([
+      49_799.99, 50_099.99, 50_199.99,
+    ])
+    expect(bars.every(({ odds }) => odds.length === 60)).toBe(true)
+    // The lower the strike, the likelier it is to end above it.
+    const early = bars.map(({ odds }) => odds[10] ?? 0)
+    expect(early).toEqual(early.toSorted((a, b) => b - a))
+    expect(new Set(early).size).toBe(3)
+  })
+
+  it("waits until every rung of an hour has its result", async () => {
+    const { rest } = kalshi({
+      change: (spec) =>
+        spec.ticker.endsWith("T49999.99")
+          ? { spec: { ...spec, result: null } }
+          : {},
+    })
+    const load = createBarsLoader(rest)
+    expect(await load({ series: "KXBTCD", from: CLOSE, to: CLOSE })).toEqual([])
+  })
+
+  it("leaves out the daily ladder, which trades for longer than an hour", async () => {
+    const { rest } = kalshi()
+    const fivePm = CLOSE - 17 * HOUR
+    const load = createBarsLoader(rest)
+    expect(await load({ series: "KXBTCD", from: fivePm, to: fivePm })).toEqual(
+      []
+    )
+  })
+
+  it("asks for a day in pieces and misses none of it", async () => {
+    const { rest, asked } = kalshi({
+      archivedBefore: CLOSE - 12 * HOUR,
+      // This one has no result yet.
+      change: (spec) =>
+        spec.closeTs === CLOSE ? { spec: { ...spec, result: null } } : {},
+    })
+    const bars = await createBarsLoader(rest)({
+      series: "KXBTC15M",
+      from: CLOSE - 24 * HOUR + 1,
+      to: CLOSE,
+    })
+    expect(bars.map(({ closeTs }) => closeTs)).toEqual(
+      Array.from({ length: 95 }, (_, i) => CLOSE - (95 - i) * WINDOW)
+    )
+    expect(asked).toEqual([
+      { count: 25, archive: true },
+      { count: 25, archive: true },
+      { count: 25, archive: false },
+      { count: 21, archive: false },
+    ])
+    expect(bars.every(({ odds }) => odds[7] !== 0)).toBe(true)
+  })
+
+  it("fails when the index does not load, so that no hole is kept for good", async () => {
+    const { rest } = kalshi({ missingCharts: true })
+    await expect(createBarsLoader(rest)(lastWindow)).rejects.toThrow("index")
+  })
+})
+
+describe("nextBars", () => {
+  const next = (missing: readonly number[], through = CLOSE - HOUR) =>
+    nextBars(fakePast({ missing }).load, "KXBTC15M", through, CLOSE)
+
+  it("stops at a result that is still on its way", async () => {
+    // The one after it would be counted twice if it were handed out now.
+    const news = await next([CLOSE - WINDOW])
+    expect(news?.through).toBe(CLOSE - 2 * WINDOW)
+    expect(news?.bars.map(({ closeTs }) => closeTs)).toEqual([
+      CLOSE - 3 * WINDOW,
+      CLOSE - 2 * WINDOW,
+    ])
+    // Asking again at once would bring nothing new.
+    expect(news?.isBehind).toBe(false)
+  })
+
+  it("does not wait for ever", async () => {
+    const lost = CLOSE - 90 * MINUTE
+    const news = await next([lost], lost - WINDOW)
+    expect(news?.through).toBe(CLOSE)
+    expect(news?.bars).toHaveLength(6)
+  })
+
+  it("says when there is more than a day to catch up with", async () => {
+    const news = await next([], CLOSE - 30 * HOUR)
+    expect(news?.through).toBe(CLOSE - 6 * HOUR)
+    expect(news?.isBehind).toBe(true)
+  })
+})

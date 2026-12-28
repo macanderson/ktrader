@@ -1,0 +1,138 @@
+/**
+ * What a rule wants at one moment: which side, at what price and how much of it.
+ * Whether it may act on that is up to the rule engine.
+ */
+import type { MarketView } from "../engine"
+import { feePerContract } from "../fees"
+import type { Side } from "../market"
+import type { Rule, Stance } from "../rule"
+import { CONTRACT, DOLLAR, PRICE_ONE, priceFromCents } from "../units"
+import type { Price, Qty } from "../units"
+import { bestBid, bestOffer, onGrid } from "./side"
+
+type Odds = "blended" | "model"
+
+/**
+ * The side the rule wants, going by its signal alone: its filters come on top.
+ * Null when there is no signal or something it needs is unknown.
+ */
+export function entrySignal(
+  rule: Rule,
+  view: MarketView
+): Side | "both" | null {
+  const { entry } = rule
+  const { bid, ask, past } = view
+  const mid = bid === null || ask === null ? null : (bid + ask) / 2
+  switch (entry.kind) {
+    case "edge": {
+      const edge = (side: Side): number =>
+        edgeAt(rule, side, entryPrice(rule, side, view), view, entry.odds) ??
+        -Infinity
+      const yes = edge("yes")
+      const no = edge("no")
+      // Asked this way round, a broken number is no signal.
+      if (!(Math.max(yes, no) >= priceFromCents(entry.minEdge))) return null
+      return yes >= no ? "yes" : "no"
+    }
+    case "price_move": {
+      const then = past.mid(entry.seconds)
+      return mid === null || then === null
+        ? null
+        : onMove(mid - then, priceFromCents(entry.move), entry.stance)
+    }
+    case "bitcoin_move": {
+      const now = past.index(0)
+      const then = past.index(entry.seconds)
+      return now === null || then === null
+        ? null
+        : onMove(riseInBps(then, now), entry.bps, entry.stance)
+    }
+    case "leader":
+      if (mid === null || mid === PRICE_ONE / 2) return null
+      return mid > PRICE_ONE / 2 === (entry.pick === "leader") ? "yes" : "no"
+    case "last_window":
+      return view.lastWindowSd === null
+        ? null
+        : onMove(view.lastWindowSd, entry.sd, entry.stance)
+    case "big_orders": {
+      const net = past.bigNet(entry.seconds) / DOLLAR
+      return onMove(net, entry.dollars, entry.stance)
+    }
+    case "always":
+      return entry.side
+  }
+}
+
+/** After a rise: YES to follow it, NO to bet that it snaps back. */
+function onMove(move: number, least: number, stance: Stance): Side | null {
+  if (move === 0 || !(Math.abs(move) >= least)) return null
+  return move > 0 === (stance === "follow") ? "yes" : "no"
+}
+
+/** In hundredths of a percent. */
+export const riseInBps = (then: number, now: number): number =>
+  (now / then - 1) * 10_000
+
+/** What the rule would pay for `side` right now, given how it orders. */
+export function entryPrice(
+  { order }: Rule,
+  side: Side,
+  view: MarketView
+): Price | null {
+  const offer = bestOffer(side, view)
+  if (order.kind === "take") return offer
+  const bid = bestBid(side, view)
+  if (bid === null) return null
+  // At least one step below the cheapest offer, so that it waits instead of trading.
+  const highest = (offer ?? PRICE_ONE) - 1
+  const wanted = bid + priceFromCents(order.offset)
+  return onGrid(side, Math.min(wanted, highest), "down", view)
+}
+
+/** Odds minus price and fee, in price units. Null when either is unknown. */
+export function edgeAt(
+  { order }: Rule,
+  side: Side,
+  price: Price | null,
+  view: MarketView,
+  which: Odds
+): number | null {
+  const odds = oddsOf(side, view, which)
+  return odds === null || price === null
+    ? null
+    : odds * PRICE_ONE - price - entryFee(order, price, view)
+}
+
+function oddsOf(side: Side, view: MarketView, which: Odds): number | null {
+  const yes = view[which]
+  return yes === null || side === "yes" ? yes : 1 - yes
+}
+
+const entryFee = (
+  order: Rule["order"],
+  price: Price,
+  { spec }: MarketView
+): number =>
+  feePerContract(price, spec.fees, order.kind === "take" ? "taker" : "maker")
+
+/** Whole contracts. None when the stake does not buy a single one. */
+export function entrySize(
+  { size, entry, order }: Rule,
+  side: Side,
+  price: Price,
+  view: MarketView
+): Qty {
+  if (size.kind === "contracts") return size.contracts * CONTRACT
+  const each = price + entryFee(order, price, view)
+  let dollars: number
+  if (size.kind === "dollars") dollars = size.dollars
+  else {
+    // The share of a bankroll that lets it grow fastest: the edge divided by what can be won.
+    const which = entry.kind === "edge" ? entry.odds : "blended"
+    const odds = oddsOf(side, view, which) ?? 0
+    const share = (odds * PRICE_ONE - each) / (PRICE_ONE - each)
+    dollars = Math.max(0, share) * size.fraction * size.maxDollars
+  }
+  const contracts = Math.floor((dollars * DOLLAR) / (each * CONTRACT) + 1e-9)
+  return contracts * CONTRACT
+}

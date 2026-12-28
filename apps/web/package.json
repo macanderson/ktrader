@@ -1,0 +1,48 @@
+{
+  "name": "web",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "vitest run --passWithNoTests --testTimeout 60000",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "@ktrader/core": "workspace:*",
+    "@ktrader/db": "workspace:*",
+    "@ktrader/feeds": "workspace:*",
+    "@ktrader/kalshi": "workspace:*",
+    "@ktrader/live": "workspace:*",
+    "@ktrader/ui": "workspace:*",
+    "@vercel/functions": "^4.0.8",
+    "lightweight-charts": "^5.4.0",
+    "lucide-react": "^1.96.0",
+    "next": "16.5.3",
+    "next-themes": "^0.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "server-only": "^0.0.1",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@ktrader/eslint-config": "workspace:*",
+    "@ktrader/typescript-config": "workspace:*",
+    "@playwright/test": "1.63.0",
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "catalog:",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "engines": {
+    "node": "22.x"
+  }
+}

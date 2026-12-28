@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="us-ascii"?>
+<rss version="2.0">
+  <channel>
+    <title>U.S. Bureau of Economic Analysis</title>
+    <link>https://www.bea.gov</link>
+    <pubDate>Wed, 23 Dec 2026 08:30:00 EST</pubDate>
+    <language>en-us</language>
+<item name="Personal Income and Outlays">
+      <title>Personal Income and Outlays, November 2026</title>
+      <link>https://www.bea.gov/news/2026/personal-income-and-outlays-november-2026</link>
+      <guid isPermaLink="true">https://www.bea.gov/news/2026/personal-income-and-outlays-november-2026</guid>
+      <NextReleaseDate>January 28, 2027</NextReleaseDate>
+      <unitsOfMeasure>BLN$</unitsOfMeasure>
+      <changeUnit>PCT</changeUnit>
+      <linkHistoric>https://apps.bea.gov/histdata/</linkHistoric>
+      <linkArchive>https://www.bea.gov/news/archive</linkArchive>
+      <pdf>https://www.bea.gov/sites/default/files/2026-12/pi1126.pdf</pdf>
+      <pubDate>Wed, 23 Dec 2026 08:30:00 EST</pubDate>
+    </item>
+<item name="GDP by County and Personal Income by County">
+      <title>GDP by County and Personal Income by County, 2025</title>
+      <link>https://www.bea.gov/news/2026/gdp-county-and-personal-income-county-2025</link>
+      <guid isPermaLink="true">https://www.bea.gov/news/2026/gdp-county-and-personal-income-county-2025</guid>
+      <NextReleaseDate>December 1, 2027</NextReleaseDate>
+      <unitsOfMeasure>BLN$</unitsOfMeasure>
+      <changeUnit>PCT</changeUnit>
+      <linkHistoric>https://apps.bea.gov/histdata/</linkHistoric>
+      <linkArchive>https://www.bea.gov/news/archive</linkArchive>
+      <pdf>https://www.bea.gov/sites/default/files/2026-12/lagdppi1226.pdf</pdf>
+      <pubDate>Wed, 02 Dec 2026 08:30:00 EST</pubDate>
+    </item>
+<item name="Personal Income and Outlays">
+      <title>Personal Income and Outlays, July 2026</title>
+      <link>https://www.bea.gov/news/2026/personal-income-and-outlays-july-2026</link>
+      <guid isPermaLink="true">https://www.bea.gov/news/2026/personal-income-and-outlays-july-2026</guid>
+      <NextReleaseDate>September 30, 2026</NextReleaseDate>
+      <unitsOfMeasure>BLN$</unitsOfMeasure>
+      <changeUnit>PCT</changeUnit>
+      <linkHistoric>https://apps.bea.gov/histdata/</linkHistoric>
+      <linkArchive>https://www.bea.gov/news/archive</linkArchive>
+      <pdf>https://www.bea.gov/sites/default/files/2026-08/pi0726.pdf</pdf>
+      <pubDate>Wed, 26 Aug 2026 08:30:00 EDT</pubDate>
+    </item>
+  </channel>
+</rss>

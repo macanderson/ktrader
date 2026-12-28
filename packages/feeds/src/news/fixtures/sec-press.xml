@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss xmlns:dc="http://purl.org/dc/elements/1.1/" version="2.0" xml:base="https://www.sec.gov/">
+  <channel>
+    <title>Press Releases</title>
+    <link>https://www.sec.gov/</link>
+    <language>en</language>
+<item>
+  <title>  SEC Proposes Amendments to Broker-Dealer Financial Responsibility Requirements for Crypto Assets
+</title>
+  <link>https://www.sec.gov/newsroom/press-releases/2026-126-sec-proposes-amendments-broker-dealer-financial-responsibility-requirements-crypto-assets</link>
+  <pubDate>Tue, 08 Dec 2026 09:06:33 -0500</pubDate>
+    <guid isPermaLink="false">932ba271-9a95-4551-b7a8-1e0ac9114e3f</guid>
+    </item>
+<item>
+  <title>  SEC Hosts Examinations Summit With CFTC, FINRA and NFA
+</title>
+  <link>https://www.sec.gov/newsroom/press-releases/2026-133-sec-hosts-examinations-summit-cftc-finra-nfa</link>
+  <pubDate>Tue, 15 Dec 2026 13:00:14 -0500</pubDate>
+    <guid isPermaLink="false">5377967a-c019-4caa-80c8-8dfc661b2b86</guid>
+    </item>
+  </channel>
+</rss>

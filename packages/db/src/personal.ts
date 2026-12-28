@@ -1,0 +1,523 @@
+/**
+ * Everything that belongs to one person. Each function takes the viewer and only
+ * ever touches that person's rows.
+ *
+ * None of this is for a timer: a write keeps the database awake for five minutes.
+ * The bot saves its history every quarter of an hour, when the journal does.
+ */
+import type {
+  Alert,
+  BotPlan,
+  EquityPoint,
+  Fill,
+  Micros,
+  Order,
+  RiskLimits,
+  Rule,
+  RunMode,
+  StopReason,
+  TrialRecord,
+} from "@ktrader/core"
+import { ruleHash as hashOf } from "@ktrader/core/rules/schema"
+import {
+  and,
+  asc,
+  countDistinct,
+  desc,
+  eq,
+  getTableColumns,
+  sql,
+} from "drizzle-orm"
+
+import type { Db } from "./client"
+import { isRule } from "./documents"
+import {
+  newestFirst,
+  olderThan,
+  type Page,
+  type PageRequest,
+  pageSize,
+  toPage,
+} from "./paging"
+import { chunks, incoming, omit, ROWS_AT_ONCE } from "./rows"
+import {
+  alerts,
+  apiCredentials,
+  botEquity,
+  botFills,
+  botOrders,
+  botRuns,
+  savedRules,
+  settings,
+  trials,
+  users,
+} from "./schema"
+import type { Viewer } from "./viewer"
+
+/** The first thing somebody saves creates their row. */
+async function ensureUser(db: Db, { userId, role }: Viewer): Promise<void> {
+  await db.insert(users).values({ id: userId, role }).onConflictDoNothing()
+}
+
+// Settings
+
+export async function readSettings(
+  db: Db,
+  { userId }: Viewer
+): Promise<Record<string, unknown>> {
+  const rows = await db
+    .select()
+    .from(settings)
+    .where(eq(settings.userId, userId))
+  return Object.fromEntries(rows.map(({ key, value }) => [key, value]))
+}
+
+/** Null goes back to the default. */
+export async function saveSetting(
+  db: Db,
+  viewer: Viewer,
+  key: string,
+  value: unknown,
+  now: number
+): Promise<void> {
+  const { userId } = viewer
+  if (value === null || value === undefined) {
+    await db
+      .delete(settings)
+      .where(and(eq(settings.userId, userId), eq(settings.key, key)))
+    return
+  }
+  await ensureUser(db, viewer)
+  await db
+    .insert(settings)
+    .values({ userId, key, value, updatedTs: now })
+    .onConflictDoUpdate({
+      target: [settings.userId, settings.key],
+      set: incoming(settings),
+    })
+}
+
+// Saved rules
+
+export interface SavedRule {
+  id: string
+  name: string
+  rule: Rule
+  ruleHash: string
+  createdTs: number
+  updatedTs: number
+  /** When its owner called this version final, which allows one look at the locked weeks. Null while it is a draft. */
+  committedTs: number | null
+}
+
+/** Last changed first. */
+export async function listRules(
+  db: Db,
+  { userId }: Viewer
+): Promise<SavedRule[]> {
+  return db
+    .select(omit(getTableColumns(savedRules), "userId"))
+    .from(savedRules)
+    .where(eq(savedRules.userId, userId))
+    .orderBy(desc(savedRules.updatedTs), asc(savedRules.id))
+}
+
+/** Creates or changes a rule. Any change to the rule itself makes it a draft again. */
+export async function saveRule(
+  db: Db,
+  viewer: Viewer,
+  { id, name, rule }: Pick<SavedRule, "id" | "name" | "rule">,
+  now: number
+): Promise<void> {
+  if (!isRule(rule)) throw new Error("not a valid rule")
+  const { userId } = viewer
+  const ruleHash = hashOf(rule)
+  await ensureUser(db, viewer)
+  await db
+    .insert(savedRules)
+    .values({
+      userId,
+      id,
+      name,
+      rule,
+      ruleHash,
+      createdTs: now,
+      updatedTs: now,
+    })
+    .onConflictDoUpdate({
+      target: [savedRules.userId, savedRules.id],
+      set: {
+        name,
+        rule,
+        ruleHash,
+        updatedTs: now,
+        committedTs: sql`case when ${savedRules.ruleHash} = ${ruleHash} then ${savedRules.committedTs} end`,
+      },
+    })
+}
+
+/** Its trials stay: forgetting a bad rule does not make the next one better. */
+export async function deleteRule(
+  db: Db,
+  { userId }: Viewer,
+  id: string
+): Promise<void> {
+  await db
+    .delete(savedRules)
+    .where(and(eq(savedRules.userId, userId), eq(savedRules.id, id)))
+}
+
+/** False when that version of the rule is not there, for example because it was changed in another tab. */
+export async function commitRule(
+  db: Db,
+  { userId }: Viewer,
+  id: string,
+  ruleHash: string,
+  now: number
+): Promise<boolean> {
+  const committed = await db
+    .update(savedRules)
+    .set({
+      committedTs: sql`coalesce(${savedRules.committedTs}, ${sql.param(now, savedRules.committedTs)})`,
+    })
+    .where(
+      and(
+        eq(savedRules.userId, userId),
+        eq(savedRules.id, id),
+        eq(savedRules.ruleHash, ruleHash)
+      )
+    )
+    .returning({ id: savedRules.id })
+  return committed.length > 0
+}
+
+// Trials. There is no way to change or remove one.
+
+/**
+ * Adds a backtest to the log. `tried` is how many different rules this person has
+ * run on the dataset, this one included. `recorded` is false when a second look at
+ * the locked weeks was refused.
+ */
+export async function recordTrial(
+  db: Db,
+  viewer: Viewer,
+  // The count is only right when the hash is, so it is worked out here.
+  trial: Omit<TrialRecord, "userId" | "ruleHash">
+): Promise<{ recorded: boolean; tried: number }> {
+  if (!isRule(trial.rule)) throw new Error("not a valid rule")
+  const { userId } = viewer
+  await ensureUser(db, viewer)
+  // Refused in two cases: this trial is already there, or the rule has had its one locked look.
+  await db
+    .insert(trials)
+    .values({ ...trial, userId, ruleHash: hashOf(trial.rule) })
+    .onConflictDoNothing()
+  const found = await db
+    .select({ id: trials.id })
+    .from(trials)
+    .where(and(eq(trials.userId, userId), eq(trials.id, trial.id)))
+  return {
+    recorded: found.length > 0,
+    tried: await countTried(db, viewer, trial.datasetId),
+  }
+}
+
+/** How many different rules this person has run on a dataset. */
+export async function countTried(
+  db: Db,
+  { userId }: Viewer,
+  datasetId: string
+): Promise<number> {
+  const [row] = await db
+    .select({ rules: countDistinct(trials.ruleHash) })
+    .from(trials)
+    .where(and(eq(trials.userId, userId), eq(trials.datasetId, datasetId)))
+  return row?.rules ?? 0
+}
+
+/** The look at the locked weeks this rule has already had. Null when it still has it. */
+export async function findLockedTrial(
+  db: Db,
+  { userId }: Viewer,
+  datasetId: string,
+  ruleHash: string
+): Promise<TrialRecord | null> {
+  const [row] = await db
+    .select()
+    .from(trials)
+    .where(
+      and(
+        eq(trials.userId, userId),
+        eq(trials.datasetId, datasetId),
+        eq(trials.ruleHash, ruleHash),
+        eq(trials.locked, true)
+      )
+    )
+  return row ?? null
+}
+
+export async function listTrials(
+  db: Db,
+  { userId }: Viewer,
+  { cursor, limit, datasetId }: PageRequest & { datasetId?: string } = {}
+): Promise<Page<TrialRecord>> {
+  const size = pageSize(limit)
+  const rows = await db
+    .select()
+    .from(trials)
+    .where(
+      and(
+        eq(trials.userId, userId),
+        datasetId === undefined ? undefined : eq(trials.datasetId, datasetId),
+        olderThan(trials.ts, trials.id, cursor)
+      )
+    )
+    .orderBy(...newestFirst(trials.ts, trials.id))
+    .limit(size + 1)
+  return toPage(rows, size, (trial) => trial)
+}
+
+// The bot's history
+
+export interface BotRun {
+  id: string
+  mode: RunMode
+  plan: BotPlan
+  limits: RiskLimits
+  startedTs: number
+  updatedTs: number
+  /** Null while it is running. */
+  endedTs: number | null
+  stopReason: StopReason | null
+  pnl: Micros
+  fees: Micros
+}
+
+export interface BotHistory {
+  run: BotRun
+  orders?: Order[]
+  fills?: Fill[]
+  equity?: EquityPoint[]
+}
+
+/**
+ * Saves what happened in a run since the last time, all of it or nothing. Safe to
+ * send again, with or without new rows: an order only ever moves to a later
+ * state, and fills and equity never change.
+ */
+export async function saveBotHistory(
+  db: Db,
+  viewer: Viewer,
+  { run, orders = [], fills = [], equity = [] }: BotHistory
+): Promise<void> {
+  const { userId } = viewer
+  const mine = { userId, runId: run.id }
+  // One statement may not touch the same order twice.
+  const latest = new Map<string, Order>()
+  for (const order of orders)
+    if (order.updatedTs >= (latest.get(order.clientId)?.updatedTs ?? 0))
+      latest.set(order.clientId, order)
+
+  await ensureUser(db, viewer)
+  await db.transaction(async (tx) => {
+    await tx
+      .insert(botRuns)
+      .values({ ...run, userId })
+      .onConflictDoUpdate({
+        target: [botRuns.userId, botRuns.id],
+        set: incoming(botRuns),
+        setWhere: sql`excluded.updated_ts >= ${botRuns.updatedTs}`,
+      })
+    for (const rows of chunks([...latest.values()], ROWS_AT_ONCE))
+      await tx
+        .insert(botOrders)
+        .values(rows.map((order) => ({ ...order, ...mine })))
+        .onConflictDoUpdate({
+          target: [botOrders.userId, botOrders.runId, botOrders.clientId],
+          set: incoming(botOrders),
+          setWhere: sql`excluded.updated_ts >= ${botOrders.updatedTs}`,
+        })
+    for (const rows of chunks(fills, ROWS_AT_ONCE))
+      await tx
+        .insert(botFills)
+        .values(rows.map((fill) => ({ ...fill, ...mine })))
+        .onConflictDoNothing()
+    for (const rows of chunks(equity, ROWS_AT_ONCE))
+      await tx
+        .insert(botEquity)
+        .values(rows.map((point) => ({ ...point, ...mine })))
+        .onConflictDoNothing()
+  })
+}
+
+export async function listRuns(
+  db: Db,
+  { userId }: Viewer,
+  { cursor, limit }: PageRequest = {}
+): Promise<Page<BotRun>> {
+  const size = pageSize(limit)
+  const rows = await db
+    .select(omit(getTableColumns(botRuns), "userId"))
+    .from(botRuns)
+    .where(
+      and(
+        eq(botRuns.userId, userId),
+        olderThan(botRuns.startedTs, botRuns.id, cursor)
+      )
+    )
+    .orderBy(...newestFirst(botRuns.startedTs, botRuns.id))
+    .limit(size + 1)
+  return toPage(rows, size, ({ startedTs, id }) => ({ ts: startedTs, id }))
+}
+
+export async function listOrders(
+  db: Db,
+  { userId }: Viewer,
+  runId: string,
+  { cursor, limit }: PageRequest = {}
+): Promise<Page<Order>> {
+  const size = pageSize(limit)
+  const rows = await db
+    .select(omit(getTableColumns(botOrders), "userId", "runId"))
+    .from(botOrders)
+    .where(
+      and(
+        eq(botOrders.userId, userId),
+        eq(botOrders.runId, runId),
+        olderThan(botOrders.createdTs, botOrders.clientId, cursor)
+      )
+    )
+    .orderBy(...newestFirst(botOrders.createdTs, botOrders.clientId))
+    .limit(size + 1)
+  return toPage(rows, size, ({ createdTs, clientId }) => ({
+    ts: createdTs,
+    id: clientId,
+  }))
+}
+
+export async function listFills(
+  db: Db,
+  { userId }: Viewer,
+  runId: string,
+  { cursor, limit }: PageRequest = {}
+): Promise<Page<Fill>> {
+  const size = pageSize(limit)
+  const rows = await db
+    .select(omit(getTableColumns(botFills), "userId", "runId"))
+    .from(botFills)
+    .where(
+      and(
+        eq(botFills.userId, userId),
+        eq(botFills.runId, runId),
+        olderThan(botFills.ts, botFills.id, cursor)
+      )
+    )
+    .orderBy(...newestFirst(botFills.ts, botFills.id))
+    .limit(size + 1)
+  return toPage(rows, size, (fill) => fill)
+}
+
+/** Newest first, up to 5,000 a page. */
+export async function listEquity(
+  db: Db,
+  { userId }: Viewer,
+  runId: string,
+  { cursor, limit }: PageRequest = {}
+): Promise<Page<EquityPoint>> {
+  const size = pageSize(limit, 5_000)
+  const rows = await db
+    .select({ ts: botEquity.ts, pnl: botEquity.pnl })
+    .from(botEquity)
+    .where(
+      and(
+        eq(botEquity.userId, userId),
+        eq(botEquity.runId, runId),
+        olderThan(botEquity.ts, botEquity.runId, cursor)
+      )
+    )
+    .orderBy(desc(botEquity.ts))
+    .limit(size + 1)
+  return toPage(rows, size, ({ ts }) => ({ ts, id: runId }))
+}
+
+// Alerts
+
+/** Collect them first: this is not for one at a time. */
+export async function saveAlerts(
+  db: Db,
+  viewer: Viewer,
+  list: readonly Alert[]
+): Promise<void> {
+  if (list.length === 0) return
+  const { userId } = viewer
+  await ensureUser(db, viewer)
+  for (const rows of chunks(list, ROWS_AT_ONCE))
+    await db
+      .insert(alerts)
+      .values(
+        rows.map((alert) => ({ userId, id: alert.id, ts: alert.ts, alert }))
+      )
+      .onConflictDoNothing()
+}
+
+export async function listAlerts(
+  db: Db,
+  { userId }: Viewer,
+  { cursor, limit }: PageRequest = {}
+): Promise<Page<Alert>> {
+  const size = pageSize(limit)
+  const rows = await db
+    .select({ alert: alerts.alert })
+    .from(alerts)
+    .where(
+      and(eq(alerts.userId, userId), olderThan(alerts.ts, alerts.id, cursor))
+    )
+    .orderBy(...newestFirst(alerts.ts, alerts.id))
+    .limit(size + 1)
+  return toPage(
+    rows.map(({ alert }) => alert),
+    size,
+    (alert) => alert
+  )
+}
+
+// Connected keys
+
+export interface ApiCredential {
+  /** Where the vault keeps the key: `KeyHandle.vaultEntry`. */
+  vaultEntry: string
+  exchange: "kalshi" | "kalshi_demo"
+  permission: "read" | "trade"
+  createdTs: number
+  /** The last time the exchange accepted it. */
+  checkedTs: number | null
+}
+
+/** Notes that a key exists and what it may do. Never the key: anything that is not the name of a vault entry is refused. */
+export async function saveCredential(
+  db: Db,
+  viewer: Viewer,
+  credential: ApiCredential
+): Promise<void> {
+  if (!/^[a-z]+:\w{1,64}$/.test(credential.vaultEntry))
+    throw new Error("not the name of a vault entry")
+  await ensureUser(db, viewer)
+  await db
+    .insert(apiCredentials)
+    .values({ ...credential, userId: viewer.userId })
+    .onConflictDoUpdate({
+      target: [apiCredentials.userId, apiCredentials.vaultEntry],
+      set: omit(incoming(apiCredentials), "createdTs"),
+    })
+}
+
+export async function listCredentials(
+  db: Db,
+  { userId }: Viewer
+): Promise<ApiCredential[]> {
+  return db
+    .select(omit(getTableColumns(apiCredentials), "userId"))
+    .from(apiCredentials)
+    .where(eq(apiCredentials.userId, userId))
+    .orderBy(asc(apiCredentials.vaultEntry))
+}

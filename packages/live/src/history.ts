@@ -1,0 +1,52 @@
+/**
+ * Bitcoin by the minute, for the forecast of how far it may still move.
+ *
+ * The last day comes from the official index: these contracts settle on it, and
+ * its charts show how lively every minute was. Bitstamp and Kraken fill in the
+ * day before, and the hours that Kalshi has no chart for.
+ */
+import type { SourceStatus } from "@ktrader/core"
+import type { MinuteClose } from "@ktrader/core/pricing/volatility"
+import { loadMinuteHistory } from "@ktrader/feeds/history"
+import { createIndexHistory } from "@ktrader/kalshi/chart"
+import type { KalshiRest } from "@ktrader/kalshi/rest"
+
+/** The forecast looks back a day. The rest is for a chart that comes late. */
+const HOURS = 26
+
+export interface MinuteHistory {
+  /** Oldest first. */
+  closes: MinuteClose[]
+  statuses: SourceStatus[]
+}
+
+/** Keep the result: it remembers the charts that no longer change. */
+export function createMinuteHistory(
+  rest: Pick<KalshiRest, "read">,
+  loadExchanges: typeof loadMinuteHistory = loadMinuteHistory
+): (now: number) => Promise<MinuteHistory> {
+  const readIndex = createIndexHistory(rest)
+
+  return async (now) => {
+    const [exchanges, official] = await Promise.all([
+      loadExchanges({ now }),
+      readIndex(now, HOURS),
+    ])
+    const minutes = new Map<number, MinuteClose>()
+    for (const { ts, close } of exchanges.closes) minutes.set(ts, { ts, close })
+    for (const minute of official.minutes) minutes.set(minute.ts, minute)
+    const status: SourceStatus = {
+      id: "index-history",
+      label: `Official index, last ${HOURS} hours`,
+      okTs: official.minutes.length > 0 ? now : null,
+      error:
+        official.failed > 0
+          ? "Kalshi's chart is missing for some of the hours, so exchange prices stand in."
+          : null,
+    }
+    return {
+      closes: [...minutes.values()].sort((a, b) => a.ts - b.ts),
+      statuses: [...exchanges.statuses, status],
+    }
+  }
+}

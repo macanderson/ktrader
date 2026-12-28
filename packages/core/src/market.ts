@@ -1,0 +1,118 @@
+/** The market model every package shares. Prices are always YES prices unless a name says otherwise. */
+import type { Price, Qty } from "./units"
+
+export type Side = "yes" | "no"
+
+/**
+ * - `updown`: the 15-minute contract. YES when Bitcoin ends at or above where the window opened.
+ * - `above`: one rung of the hourly ladder. YES when Bitcoin ends above the strike.
+ * - `range`: one hourly bucket. YES when Bitcoin ends inside it.
+ * - `other`: any other Kalshi market (the scanner and the backtester can still use it).
+ */
+export type MarketKind = "updown" | "above" | "range" | "other"
+
+/** Valid prices inside [from, to] are from, from + step, ... */
+export interface PriceBand {
+  from: Price
+  to: Price
+  step: Price
+}
+
+export interface FeeSchedule {
+  /** Kalshi's own names, as returned by `GET /series/{ticker}`. */
+  kind:
+    | "quadratic"
+    | "quadratic_with_maker_fees"
+    | "quadratic_with_combo_maker_fees"
+    | "flat"
+  multiplier: number
+}
+
+export type MarketStatus =
+  "unopened" | "open" | "paused" | "closed" | "determined" | "settled"
+
+export interface MarketSpec {
+  ticker: string
+  eventTicker: string
+  seriesTicker: string
+  kind: MarketKind
+  /** Full question, for headings. */
+  title: string
+  /** Short name for tables: "Up", "$50,000 or above", "$50,000 to 50,099.99". */
+  label: string
+  /** Epoch milliseconds. */
+  openTs: number
+  closeTs: number
+  /** Lower edge of the YES region in index dollars. Null while unknown (a 15-minute window before it opens) or absent. */
+  floorStrike: number | null
+  /** Upper edge of the YES region in index dollars. */
+  capStrike: number | null
+  /** True when landing exactly on the floor still pays YES. */
+  floorInclusive: boolean
+  bands: PriceBand[]
+  fees: FeeSchedule
+  /** Kalshi's exchange shard, needed to route an order. */
+  shard: number
+  status: MarketStatus
+  result: Side | null
+  /** The index average the market settled on. */
+  settledAt: number | null
+}
+
+/** Best prices. Buying NO costs `10,000 - bid`. */
+export interface Quote {
+  ticker: string
+  ts: number
+  /** The most anyone will pay for YES. Null when nobody is bidding. */
+  bid: Price | null
+  bidQty: Qty
+  /** The least YES can be bought for. Null when nobody is offering. */
+  ask: Price | null
+  askQty: Qty
+  last: Price | null
+}
+
+export interface BookLevel {
+  price: Price
+  qty: Qty
+}
+
+/** Resting orders, best price first, on the YES price scale. */
+export interface Book {
+  ticker: string
+  ts: number
+  bids: BookLevel[]
+  asks: BookLevel[]
+}
+
+/** One row of the public trade tape. */
+export interface Print {
+  id: string
+  ticker: string
+  ts: number
+  price: Price
+  qty: Qty
+  /** The side bought by whoever crossed the spread. A taker buying NO at 40¢ prints at a YES price of 60¢. */
+  taker: Side
+  block: boolean
+}
+
+/** One reading of the Bitcoin index that settles these contracts. */
+export interface IndexTick {
+  ts: number
+  value: number
+  /** `official` is the licensed index from Kalshi's feed; `estimate` is ours, built from public exchange prices. */
+  source: "official" | "estimate"
+  /** How many exchanges the estimate used. */
+  venues?: number
+}
+
+/** Best prices further apart than this, 10¢, belong to an almost empty book. Their middle is not a price. */
+const WIDEST_SPREAD: Price = 1_000
+
+/** The middle of the spread, as Kalshi's implied odds of YES. Null when one side is missing or far away. */
+export function impliedOdds(quote: Pick<Quote, "bid" | "ask">): number | null {
+  const { bid, ask } = quote
+  if (bid === null || ask === null || ask - bid > WIDEST_SPREAD) return null
+  return (bid + ask) / 20_000
+}

@@ -1,0 +1,181 @@
+import type { LiveEvent, MarketSpec, Print } from "@ktrader/core"
+import { market, OPEN, print } from "@ktrader/core/flow/testing"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { Update } from "../lib/live/messages"
+import { DEFAULT_SETTINGS } from "../lib/live/settings"
+import type { Settings } from "../lib/live/settings"
+import { startSession } from "./session"
+import type { Session } from "./session"
+import type { Intake } from "./source"
+
+const SECOND = 1_000
+const MINUTE = 60 * SECOND
+const window = market()
+let session: Session | null = null
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: OPEN + 5 * MINUTE })
+})
+afterEach(() => {
+  session?.stop()
+  vi.useRealTimers()
+})
+
+/** A session on a source that says only what the test tells it to. */
+function start(visible = true, settings: Settings = DEFAULT_SETTINGS) {
+  const updates: Update[] = []
+  const calls: string[] = []
+  let intake: Intake | null = null
+  const running = startSession({
+    settings,
+    visible,
+    createSource(engine) {
+      intake = engine
+      return {
+        open: () => void calls.push("open"),
+        close: () => void calls.push("close"),
+        advance: () => Date.now(),
+      }
+    },
+    post: (update) => updates.push(update),
+  })
+  session = running
+  const push = (event: LiveEvent) => intake?.push(event)
+  return { updates, calls, push, running }
+}
+
+const markets = (...specs: MarketSpec[]): LiveEvent => ({
+  type: "markets",
+  markets: specs,
+})
+const prints = (...some: Print[]): LiveEvent => ({
+  type: "prints",
+  prints: some,
+})
+const tick = (value: number): LiveEvent => ({
+  type: "index",
+  tick: { ts: Date.now(), value, source: "official" },
+})
+const settled = { ...window, status: "settled", result: "yes" } as const
+const show = (visible: boolean) => ({ type: "visible", visible }) as const
+
+describe("posting", () => {
+  it("sends a first desk at once, before anything is known", () => {
+    const { updates, calls } = start()
+    expect(calls).toEqual(["open"])
+    expect(updates).toHaveLength(1)
+    expect(updates[0]?.desk).toMatchObject({ mode: null, current: null })
+  })
+
+  it("sends four desks a second while things happen, and one when nothing does", () => {
+    const { updates, push } = start()
+    updates.length = 0
+    for (let i = 0; i < 100; i++) {
+      push(tick(50_000 + i))
+      vi.advanceTimersByTime(50)
+    }
+    expect(updates).toHaveLength(20)
+    expect(updates.at(-1)?.desk?.index?.value).toBeGreaterThan(50_090)
+    updates.length = 0
+    vi.advanceTimersByTime(10 * SECOND)
+    expect(updates.length).toBeGreaterThanOrEqual(9)
+    expect(updates.length).toBeLessThanOrEqual(10)
+  })
+
+  it("sends every order and every alert once", () => {
+    const { updates, push } = start()
+    push(markets(window))
+    push(
+      prints(
+        print(Date.now(), "yes", 50, 60_000),
+        print(Date.now(), "no", 50, 1)
+      )
+    )
+    vi.advanceTimersByTime(3 * SECOND)
+    push(markets(settled))
+    vi.advanceTimersByTime(3 * SECOND)
+    const orders = updates.flatMap((update) => update.orders ?? [])
+    expect(orders.map(({ tier }) => tier).sort()).toEqual(["mega", "retail"])
+    const alerts = updates.flatMap((update) => update.alerts ?? [])
+    expect(alerts.map(({ kind }) => kind)).toEqual(["big_order", "settled"])
+  })
+})
+
+describe("a hidden page", () => {
+  it("gets the alerts at once and the rest when it is looked at again", () => {
+    const { updates, push, running } = start()
+    push(markets(window))
+    vi.advanceTimersByTime(SECOND)
+    running.receive(show(false))
+    updates.length = 0
+    push(
+      prints(
+        print(Date.now(), "yes", 50, 60_000),
+        print(Date.now(), "no", 50, 1)
+      )
+    )
+    vi.advanceTimersByTime(30 * SECOND)
+    expect(updates).toEqual([
+      { alerts: [expect.objectContaining({ kind: "big_order" })] },
+    ])
+    push(tick(50_123))
+    running.receive(show(true))
+    expect(updates).toHaveLength(2)
+    expect(updates[1]?.desk?.index?.value).toBe(50_123)
+    expect(updates[1]?.orders).toHaveLength(2)
+    expect(updates[1]?.alerts).toEqual([])
+  })
+
+  it("lets go of its connections after two minutes and takes them up again", () => {
+    const { updates, calls, running } = start()
+    running.receive(show(false))
+    vi.advanceTimersByTime(119 * SECOND)
+    expect(calls).toEqual(["open"])
+    // Being told twice does not start the two minutes again.
+    running.receive(show(false))
+    vi.advanceTimersByTime(2 * SECOND)
+    expect(calls).toEqual(["open", "close"])
+    vi.advanceTimersByTime(60 * MINUTE)
+    expect(vi.getTimerCount()).toBe(0)
+
+    updates.length = 0
+    running.receive(show(true))
+    expect(calls).toEqual(["open", "close", "open"])
+    expect(updates).toHaveLength(1)
+    expect(updates[0]?.desk?.ts).toBe(Date.now())
+    vi.advanceTimersByTime(10 * MINUTE)
+    expect(calls).toEqual(["open", "close", "open"])
+  })
+
+  it("keeps watching when alerts in the background are on", () => {
+    const always = { ...DEFAULT_SETTINGS, backgroundAlerts: true }
+    const { updates, calls, push, running } = start(false, always)
+    push(markets(window))
+    vi.advanceTimersByTime(60 * MINUTE)
+    expect(calls).toEqual(["open"])
+    push(markets(settled))
+    vi.advanceTimersByTime(SECOND)
+    expect(updates).toEqual([
+      { alerts: [expect.objectContaining({ kind: "settled" })] },
+    ])
+
+    // Switched off and on again in another tab.
+    running.receive({ type: "settings", settings: DEFAULT_SETTINGS })
+    expect(calls).toEqual(["open", "close"])
+    running.receive({ type: "settings", settings: always })
+    expect(calls).toEqual(["open", "close", "open"])
+  })
+})
+
+it("applies new settings at once", () => {
+  const { updates, running } = start()
+  updates.length = 0
+  running.receive({
+    type: "settings",
+    settings: { ...DEFAULT_SETTINGS, bankroll: 5 },
+  })
+  expect(updates).toHaveLength(1)
+  running.stop()
+  vi.advanceTimersByTime(MINUTE)
+  expect(updates).toHaveLength(1)
+})

@@ -1,0 +1,811 @@
+/**
+ * Orders on Kalshi: on the practice exchange, or with real money. The gateway
+ * sends an order once, finds out what became of it, and can stop everything.
+ * Whether an order is a good idea is not its business: the limits in
+ * `@ktrader/core/risk/limits` come first. Server only.
+ *
+ * - An order that can open a position expires within seconds, so none outlives
+ *   this process for long. One that cannot expire can only close a position.
+ * - All orders join one of Kalshi's order groups. Tripping it cancels them and
+ *   turns away those still on their way. The gateway treats every order group on
+ *   its exchange and subaccount as its own. Orders placed by hand are in none.
+ * - When an answer gets lost, nothing that could open a position is sent to that
+ *   market until it is known what became of the order. Kalshi's socket and lists
+ *   tell. Not finding it counts only after a wait, twice in a row, and when the
+ *   market's fills and the position show nothing either.
+ */
+import type { Agent } from "node:http"
+
+import { PRICE_ONE } from "@ktrader/core"
+import type {
+  Fill,
+  Micros,
+  Order,
+  OrderGateway,
+  OrderRequest,
+  Position,
+  Qty,
+} from "@ktrader/core"
+import { MAX_ORDER_LIFE_MS } from "@ktrader/core/risk/limits"
+
+import { wait } from "./budget"
+import type { TokenBudget } from "./budget"
+import { Connection } from "./connection"
+import type { Timing } from "./connection"
+import { DEMO_HOSTS, isLocal, LIVE_HOSTS } from "./hosts"
+import type { KalshiHosts } from "./hosts"
+import { isDone, isSettled, OrderLog } from "./order-log"
+import type { OrderRecord } from "./order-log"
+import {
+  fillReportFrom,
+  orderNameFrom,
+  orderReportFrom,
+  verdictOn,
+} from "./order-wire"
+import { Portfolio } from "./portfolio"
+import { isOk, KalshiError, KalshiRest, worthRetrying } from "./rest"
+import { authHeaders } from "./sign"
+import type { KalshiCredentials } from "./sign"
+import { parseMarket } from "./tickers"
+import { asRow, optional, readQty, readText, WireError } from "./wire"
+import type { Row } from "./wire"
+
+/** On top of the socket's own. */
+export interface GatewayTiming extends Timing {
+  /** How long to wait for news that is usually there within milliseconds. */
+  graceMs: number
+  /** Between two look-ups while something is unclear. */
+  unclearMs: number
+  /** Between two look-ups while nothing is. */
+  routineMs: number
+  /** How long to try before a stop counts as failed. */
+  stopMs: number
+  /** After this long without an answer to what became of an order, the owner has to look. */
+  hopelessMs: number
+}
+
+const TIMING = {
+  answerMs: 5_000,
+  graceMs: 1_000,
+  unclearMs: 1_000,
+  routineMs: 15_000,
+  stopMs: 10_000,
+  hopelessMs: 90_000,
+  tickMs: 100,
+}
+
+export interface GatewayOptions {
+  /** `demo` is Kalshi's practice exchange. `live` spends real money. */
+  mode: "demo" | "live"
+  /** Real money needs exactly `true` here. */
+  allowLive?: boolean
+  credentials: KalshiCredentials
+  /** The exchange that lists the markets to trade, `MarketSpec.shard`. The Bitcoin markets are on 2. */
+  shard?: number
+  /** The main account, 0, unless given. A key that is locked to a subaccount needs that one's number. */
+  subaccount?: number
+  /** Kalshi stops everything when more contracts than this fill within 15 seconds. */
+  groupLimit?: number
+  /** Share it with other readers behind the same key. */
+  budget?: TokenBudget
+  /** For networks that need a proxy. */
+  agent?: Agent
+  now?: () => number
+  timing?: Partial<GatewayTiming>
+  /** A stand-in for Kalshi on this computer, for tests. */
+  hosts?: KalshiHosts
+}
+
+const HOSTS = new Map([
+  ["demo", DEMO_HOSTS],
+  ["live", LIVE_HOSTS],
+])
+const CHANNELS = ["fill", "user_orders", "order_group_updates"]
+
+const MINUTE = 60_000
+/** Kalshi's lists trail by a fraction of a second. If it is more than this, they or our clock cannot be trusted. */
+const MAX_LAG_MS = 5_000
+/** An order that has not turned up this long after its last possible moment does not exist. */
+const WAIT_MS = 10_000
+/** The same when the socket was away in the meantime, because then only the lists can tell. */
+const LONG_WAIT_MS = 30_000
+
+const NOT_RUNNING = "The gateway is not running."
+const STOPPED = "Trading was stopped."
+const GROUP_STOPPED =
+  "Kalshi stopped the order group: someone tripped it, or too much filled at once."
+/** Kalshi's codes for an order whose group was tripped or deleted. */
+const GROUP_IS_CLOSED = new Set<string | null>([
+  "exceeded_order_group_contracts_limit",
+  "order_group_not_found",
+])
+
+export class KalshiGateway implements OrderGateway {
+  readonly mode: "demo" | "live"
+  /** Why no order that could open a position is accepted, as one sentence. Null while they are. */
+  halted: string | null = NOT_RUNNING
+
+  private readonly now: () => number
+  private readonly timing: typeof TIMING
+  private readonly groupLimit: number
+  private readonly portfolio: Portfolio
+  private readonly connection: Connection
+  private readonly log: OrderLog
+  private readonly fillListeners = new Set<(fill: Fill) => void>()
+  private readonly orderListeners = new Set<(order: Order) => void>()
+  private readonly haltListeners = new Set<(why: string) => void>()
+  /** Those who wait for something to change. */
+  private readonly watchers = new Set<() => void>()
+  /** Orders that were asked for and not answered yet. */
+  private readonly placing = new Map<string, Promise<Order>>()
+  /** Orders in our markets that were not placed here. */
+  private readonly foreign = new Set<string>()
+
+  private state: "off" | "starting" | "on" = "off"
+  private startedTs = 0
+  private groupId: string | null = null
+  /** How often trading was stopped, so that `start` and `resume` notice a stop that came in between. */
+  private stops = 0
+  private resuming: Promise<void> | null = null
+  /** Since when the socket has told us everything, by our clock and by Kalshi's. Null while it does not. */
+  private live: { ts: number; theirTs: number } | null = null
+  /** Nothing that happened before `live` can be missing any more. */
+  private isCaughtUp = false
+  /** The latest moment up to which Kalshi's lists were complete when we read them. */
+  private asOf = -Infinity
+  private lookedTs = -Infinity
+  private isLooking = false
+  /** How many look-ups in a row failed, and what was wrong with the last one. */
+  private failures = 0
+  private failure: string | null = null
+  private ticking: NodeJS.Timeout | undefined
+
+  constructor(options: GatewayOptions) {
+    const { mode, credentials, agent, budget } = options
+    const { shard = 2, subaccount = 0 } = options
+    const kalshi = HOSTS.get(mode)
+    if (mode === "live" && options.allowLive !== true)
+      throw new Error("Trading with real money is not allowed here.")
+    if (!kalshi) throw new Error(`There is no exchange called "${mode}".`)
+    const { hosts = kalshi } = options
+    if (hosts !== kalshi && !Object.values({ ...hosts }).every(isLocal))
+      throw new Error("Orders go to Kalshi or to this computer, nowhere else.")
+    this.mode = mode
+    this.now = options.now ?? Date.now
+    this.timing = { ...TIMING, ...options.timing }
+    this.groupLimit = options.groupLimit ?? 30
+
+    const rest = new KalshiRest({
+      hosts,
+      allowLive: mode === "live",
+      sign: (method, path, now) => authHeaders(credentials, method, path, now),
+      budget,
+      now: this.now,
+      timeoutMs: this.timing.answerMs,
+      tries: 2,
+    })
+    this.portfolio = new Portfolio(rest, shard, subaccount)
+    this.log = new OrderLog(this.now, {
+      fill: (fill) => {
+        // Until the start is over they belong to an earlier run.
+        if (this.state === "on") tell(this.fillListeners, fill)
+      },
+      order: (order) => {
+        tell(this.orderListeners, order)
+        this.changed()
+      },
+      alarm: (what) => {
+        this.alarm(what)
+      },
+    })
+    this.connection = new Connection({
+      url: hosts.socket,
+      credentials,
+      agent,
+      now: this.now,
+      timing: options.timing,
+      channels: CHANNELS.map((name) => ({
+        name,
+        onMessage: ({ type, msg }) => {
+          this.hear(type, asRow(msg, type))
+        },
+        onBreak: () => {
+          this.live = null
+          this.isCaughtUp = false
+        },
+      })),
+    })
+  }
+
+  /** Why an order that opens a position would be refused right now, as one sentence. Null when all is well. */
+  get problem(): string | null {
+    if (this.halted !== null || this.isCaughtUp) return this.halted
+    const why = this.connection.problem ?? this.failure ?? ""
+    return `There is no news about our own orders. ${why}`.trim()
+  }
+
+  onFill(listener: (fill: Fill) => void): () => void {
+    return subscribe(this.fillListeners, listener)
+  }
+
+  /** Every change of an order placed here, also after `place` has answered. */
+  onOrder(listener: (order: Order) => void): () => void {
+    return subscribe(this.orderListeners, listener)
+  }
+
+  /** Trading stopped without a call of `halt`. The reason is one sentence. */
+  onHalt(listener: (why: string) => void): () => void {
+    return subscribe(this.haltListeners, listener)
+  }
+
+  /**
+   * Cancels what an earlier run left waiting and connects. Pass it the orders
+   * whose end that run did not see, and it finds out what became of them. Read the
+   * positions afterwards: they contain the fills of those orders, which `onFill`
+   * does not report.
+   *
+   * After a stop it starts as well, but stays halted until `resume`.
+   */
+  async start(unsettled: readonly Order[] = []): Promise<Order[]> {
+    if (this.state !== "off") throw new Error("The gateway is running already.")
+    this.state = "starting"
+    this.startedTs = this.now()
+    const { stops, portfolio } = this
+    try {
+      this.groupId = await portfolio.createGroup(this.groupLimit)
+      // Read after that, so that a stop pressed elsewhere right now either shows up here or trips the new group.
+      const groups = await portfolio.groups()
+      const wasStopped = groups.some(({ isTripped }) => isTripped)
+      // A stopped group stays, because it is what tells the next start about the stop.
+      if (wasStopped) this.groupId = null
+      for (const { id, isTripped } of groups)
+        if (!isTripped && id !== this.groupId) await portfolio.deleteGroup(id)
+      const records = unsettled.map((order) => this.log.adopt(order))
+      await this.connect(() => records.every(isDone))
+      this.state = "on"
+      if (this.halted === NOT_RUNNING)
+        this.halted = wasStopped || stops !== this.stops ? STOPPED : null
+      return records.map(({ order }) => order)
+    } catch (error) {
+      this.stop()
+      throw error
+    }
+  }
+
+  /** Opens the socket and waits until nothing is missing. */
+  private async connect(isReady: () => boolean): Promise<void> {
+    const { connection } = this
+    connection.start()
+    // One of a start that was broken off could still be there.
+    clearInterval(this.ticking)
+    this.ticking = setInterval(() => {
+      this.tick()
+    }, this.timing.tickMs)
+    /** Kalshi's words when the key may not see our own orders. */
+    const refusal = (): string | null =>
+      CHANNELS.map((name) => connection.refusal(name)).find(
+        (words) => words !== null
+      ) ?? (connection.isRefused ? connection.problem : null)
+    const isUp = (): boolean => this.isCaughtUp && isReady()
+    const isOff = (): boolean => this.state === "off"
+    await this.until(
+      () => isUp() || refusal() !== null || isOff(),
+      this.timing.hopelessMs
+    )
+    if (!isUp())
+      throw new Error(
+        refusal() ??
+          connection.problem ??
+          this.failure ??
+          "It could not be found out what became of an earlier order."
+      )
+  }
+
+  /** Disconnects. Waiting orders stay until they expire, so call `halt` first. */
+  stop(): void {
+    this.stops += 1
+    clearInterval(this.ticking)
+    this.connection.stop()
+    this.state = "off"
+    this.halted = NOT_RUNNING
+    this.changed()
+  }
+
+  /** An id is sent once. Asking again returns the order as it is, up to an hour after its end. */
+  place(request: OrderRequest): Promise<Order> {
+    const { clientId } = request
+    const asked = this.placing.get(clientId)
+    if (asked) return asked
+    const known = this.log.get(clientId)
+    if (known) return Promise.resolve(known.order)
+    const placing = this.send(request).finally(() => {
+      this.placing.delete(clientId)
+    })
+    this.placing.set(clientId, placing)
+    return placing
+  }
+
+  private async send(request: OrderRequest): Promise<Order> {
+    const { ticker, clientId, reduceOnly } = request
+    const { graceMs } = this.timing
+    const record = this.log.add(request)
+    const deadline = this.now() + graceMs
+    for (;;) {
+      const objection = this.objection(request)
+      const problem = objection ?? (reduceOnly ? null : this.obstacle(ticker))
+      if (problem === null) break
+      const leftMs = deadline - this.now()
+      if (objection !== null || leftMs <= 0) {
+        this.log.refuse(record, problem)
+        return record.order
+      }
+      const isOver = (): boolean =>
+        this.halted !== null || this.obstacle(ticker) === null
+      await this.until(isOver, leftMs)
+    }
+
+    // From here on the market counts as taken. A stopped group turns everything away, and closing has to stay possible.
+    this.log.sent(record)
+    const groupId = this.halted === null ? this.groupId : null
+    const answer = await this.portfolio.create(request, groupId)
+    const verdict = verdictOn(answer, clientId)
+    switch (verdict.kind) {
+      case "accepted":
+        this.log.learn(record, verdict)
+        break
+      case "refused":
+        this.log.refuse(record, answer.message)
+        if (GROUP_IS_CLOSED.has(answer.code) && groupId === this.groupId)
+          this.block(GROUP_STOPPED)
+        break
+      case "unknown":
+        this.log.lose(record, answer.signedTs)
+    }
+    await this.until(() => isSettled(record), graceMs)
+    if (!isSettled(record)) this.log.doubt(record)
+    return record.order
+  }
+
+  /**
+   * Keeps a waiting order alive until `expiresTs`. Returns the order as it is
+   * afterwards. One that could not be renewed simply ends on time.
+   */
+  async renew(
+    { clientId }: Pick<Order, "clientId">,
+    expiresTs: number
+  ): Promise<Order> {
+    const record = this.log.get(clientId)
+    if (!record) throw new Error(`There is no order with the id ${clientId}.`)
+    const { order, phase } = record
+    const { orderId, ticker } = order
+    if (phase !== "open" || orderId === null) return order
+    if (this.obstacle(ticker) ?? expiryProblem(expiresTs, this.now()))
+      return order
+
+    const answer = await this.portfolio.renew(orderId, order, expiresTs)
+    const isDoubtful = worthRetrying(answer) && answer.status !== 429
+    // When the answer got lost the order may live until then, so that is what to reckon with.
+    if (isOk(answer) || answer.code === "AMEND_ORDER_NO_OP" || isDoubtful)
+      this.log.renewed(record, expiresTs)
+    return record.order
+  }
+
+  /** Throws when Kalshi does not confirm it, or when it is not known whether the order exists. */
+  async cancel({
+    clientId,
+    orderId,
+    ticker,
+  }: Pick<Order, "clientId" | "orderId" | "ticker">): Promise<void> {
+    const { answerMs, graceMs } = this.timing
+    const record = this.log.get(clientId)
+    if (record) {
+      const isAnswered = (): boolean =>
+        record.order.orderId !== null || record.isUnanswered || isDone(record)
+      await this.until(isAnswered, answerMs)
+      if (isDone(record)) return
+    }
+    const id = record?.order.orderId ?? orderId
+    if (id === null)
+      throw new Error("It is not known yet whether this order exists.")
+    const answer = await this.portfolio.cancel(id, ticker)
+    const refusal = new KalshiError(answer.message, answer.status, answer.code)
+    // Mostly this means that the order has ended already. Kalshi warns that it can be there all the same, so that has to be looked up.
+    const seemsGone = answer.status === 404 || answer.code === "market_inactive"
+    if (!isOk(answer) && !seemsGone) throw refusal
+    if (!record) {
+      if (!seemsGone) return
+      const { isOpen } = orderReportFrom(await this.portfolio.order(id))
+      if (isOpen === false) return
+      throw refusal
+    }
+    const left = isOk(answer) ? readCanceled(answer.body, id) : null
+    if (left === null) this.log.gone(record)
+    else {
+      const filledQty = record.order.qty - left
+      this.log.learn(record, { orderId: id, filledQty, isOpen: false })
+    }
+    await this.until(() => isDone(record), graceMs)
+    if (seemsGone && !isDone(record)) throw refusal
+  }
+
+  /**
+   * Works without `start` and from another process, because it trips every group
+   * it finds. Resolves once Kalshi shows that all of them are stopped and that no
+   * order is waiting in one. Otherwise it throws. New orders are blocked here
+   * either way, and what is waiting expires by itself. It does not reach a
+   * gateway elsewhere that takes long to start or to resume: there is no group yet.
+   */
+  async halt(): Promise<void> {
+    this.stops += 1
+    this.halted ??= STOPPED
+    const { groupId } = this
+    // At once, without waiting for the list below. If it fails, the sweep does it again.
+    if (groupId !== null)
+      this.portfolio.tripGroup(groupId).catch(() => undefined)
+    let problem = "It still shows waiting orders."
+    const deadline = this.now() + this.timing.stopMs
+    for (let looks = 1; looks <= 2 || this.now() < deadline; looks++) {
+      try {
+        const isStopped = await this.sweep()
+        // Without a group of our own this is meant for a gateway elsewhere, and that one may be just about to get one.
+        if (isStopped && (looks > 1 || groupId !== null)) return
+      } catch (error) {
+        problem = error instanceof Error ? error.message : String(error)
+      }
+      await wait(200)
+    }
+    throw new Error(`Kalshi has not confirmed the stop. ${problem}`)
+  }
+
+  /** Stops what is still running. Returns true when there was nothing left. */
+  private async sweep(): Promise<boolean> {
+    const { portfolio } = this
+    const groups = await portfolio.groups()
+    const running = groups.filter(({ isTripped }) => !isTripped)
+    // Side by side, because either one alone gets rid of the waiting orders.
+    const [canceled] = await Promise.all([
+      this.cancelWaiting(),
+      ...running.map(({ id }) => portfolio.tripGroup(id)),
+    ])
+    return running.length === 0 && canceled === 0
+  }
+
+  /** Cancels the waiting orders of all groups one by one. Returns how many there were. */
+  private async cancelWaiting(): Promise<number> {
+    const { portfolio } = this
+    const rows = await portfolio.orders({ status: "resting" })
+    const waiting = rows.filter(
+      (row) => optional(readText, row, "order_group_id") !== null
+    )
+    await Promise.all(
+      waiting.map((row) =>
+        portfolio.cancel(readText(row, "order_id"), readText(row, "ticker"))
+      )
+    )
+    return waiting.length
+  }
+
+  /** Asking again while it is under way changes nothing. A second one would take the new group away from orders that already go out. */
+  resume(): Promise<void> {
+    this.resuming ??= this.reopen().finally(() => {
+      this.resuming = null
+    })
+    return this.resuming
+  }
+
+  /** Opens a new group instead of resetting the old one, so that orders from before the stop are still turned away. */
+  private async reopen(): Promise<void> {
+    if (this.state !== "on") throw new Error(NOT_RUNNING)
+    if (this.halted === null) return
+    const { stops, portfolio } = this
+    // News about the old group is no longer a reason to stop.
+    this.groupId = null
+    const old = await portfolio.groups()
+    const groupId = await portfolio.createGroup(this.groupLimit)
+    this.groupId = groupId
+    // They go last, because until then the next start has to know about the stop.
+    for (const { id } of old) await portfolio.deleteGroup(id)
+    if (stops !== this.stops) {
+      await this.halt()
+      throw new Error("Trading was stopped again in the meantime.")
+    }
+    this.halted = null
+  }
+
+  /** Includes orders placed by hand. They have no client id. */
+  async openOrders(): Promise<Order[]> {
+    const rows = await this.portfolio.orders({ status: "resting" })
+    return rows.map((row) => {
+      const { isOpen: _, ...report } = orderReportFrom(row)
+      const ours = this.log.find(report)?.order
+      const createdTs = report.createdTs ?? this.now()
+      return {
+        ...report,
+        clientId: report.clientId ?? "",
+        tif: "gtc",
+        postOnly: ours?.postOnly ?? false,
+        reduceOnly: false,
+        reason: ours?.reason ?? "Not placed by this run.",
+        status: "resting",
+        avgPrice: ours?.avgPrice ?? null,
+        createdTs,
+        updatedTs: ours?.updatedTs ?? createdTs,
+        error: null,
+      }
+    })
+  }
+
+  positions(): Promise<Position[]> {
+    return this.portfolio.positions()
+  }
+
+  balance(): Promise<Micros> {
+    return this.portfolio.balance()
+  }
+
+  // What stands in the way of an order
+
+  /** Why an order cannot go out, now or later. */
+  private objection(request: OrderRequest): string | null {
+    if (this.state !== "on") return NOT_RUNNING
+    if (!request.reduceOnly && this.halted !== null) return this.halted
+    return formProblem(request, this.now())
+  }
+
+  /** Why an order that can open a position has to wait. */
+  private obstacle(ticker: string): string | null {
+    if (this.problem !== null || !this.log.isFrozen(ticker)) return this.problem
+    return "It is not known yet what became of an earlier order on this market."
+  }
+
+  /** Kalshi stopped our group. Nothing more is sent on our side either. */
+  private block(why: string): void {
+    // A look-up can still be on its way after the end.
+    if (this.state === "off") return
+    this.stops += 1
+    if (this.halted !== null && this.halted !== NOT_RUNNING) return
+    this.halted = why
+    tell(this.haltListeners, why)
+    this.changed()
+  }
+
+  /** Something happened that this code cannot put right, so the owner has to look. */
+  private alarm(what: string): void {
+    if (this.halted === what) return
+    this.halted = what
+    tell(this.haltListeners, what)
+    // The block on our side holds even if this fails, and orders expire within seconds.
+    this.halt().catch(() => undefined)
+    this.changed()
+  }
+
+  // News from Kalshi
+
+  private hear(type: string, row: Row): void {
+    switch (type) {
+      case "user_order":
+        this.takeOrder(row)
+        return
+      case "fill":
+        this.takeFill(row)
+        return
+      case "order_group_updates": {
+        const event = readText(row, "event_type")
+        const isOurs = readText(row, "order_group_id") === this.groupId
+        if (isOurs && (event === "triggered" || event === "deleted"))
+          this.block(GROUP_STOPPED)
+      }
+    }
+  }
+
+  private takeOrder(row: Row): void {
+    // Only our own are read in full. Others may look like anything.
+    const record = this.log.find(orderNameFrom(row))
+    if (record) this.log.learn(record, orderReportFrom(row))
+  }
+
+  private takeFill(row: Row): void {
+    const record = this.log.find(orderNameFrom(row))
+    if (record) this.log.fill(record, fillReportFrom(row))
+  }
+
+  // Looking things up
+
+  private tick(): void {
+    const { connection, log, timing } = this
+    const now = this.now()
+    if (!this.live && CHANNELS.every((name) => connection.has(name)))
+      this.live = {
+        ts: now,
+        // If Kalshi did not say, count on the largest difference between the clocks that we accept.
+        theirTs: connection.sentTs ?? now + MAX_LAG_MS,
+      }
+    const unclear = log.unclear()
+    for (const record of unclear) {
+      const sinceTs = Math.max(record.lastTs, this.startedTs)
+      if (record.isReported || now <= sinceTs + timing.hopelessMs) continue
+      record.isReported = true
+      this.alarm(
+        `It cannot be found out what became of an order on ${record.order.ticker}.`
+      )
+    }
+    log.forget(now - 60 * MINUTE)
+    this.changed()
+
+    const isUrgent =
+      unclear.length > 0 ||
+      (this.live ? !this.isCaughtUp : log.unfinished().length > 0)
+    const pauseMs = isUrgent
+      ? Math.min(timing.routineMs, timing.unclearMs * 2 ** this.failures)
+      : timing.routineMs
+    if (this.isLooking || now - this.lookedTs < pauseMs) return
+    this.lookedTs = now
+    void this.lookUp()
+  }
+
+  private async lookUp(): Promise<void> {
+    this.isLooking = true
+    try {
+      this.failure = await this.compare()
+      this.failures = 0
+    } catch (error) {
+      if (!(error instanceof KalshiError || error instanceof WireError))
+        throw error
+      this.failure = error.message
+      this.failures += 1
+    } finally {
+      this.isLooking = false
+    }
+    this.changed()
+  }
+
+  /**
+   * Compares what we know with Kalshi's own lists, because the socket can lose a
+   * message without a trace. Returns what is wrong with the lists, if anything.
+   */
+  private async compare(): Promise<string | null> {
+    const { live, groupId, portfolio, log } = this
+    // Asked first, so that everything read afterwards is at least this fresh.
+    const asOf = await portfolio.asOf()
+    const isFresher = asOf > this.asOf
+    this.asOf = Math.max(asOf, this.asOf)
+
+    const made = log.unfinished().map(({ order }) => order.createdTs)
+    const fromTs = Math.min(this.now(), ...made) - MINUTE
+    for (const row of await portfolio.orders({ fromTs })) this.takeOrder(row)
+    for (const { order, saidFilled } of log.unclear())
+      if (order.orderId !== null && order.filledQty < saidFilled)
+        for (const row of await portfolio.fills({ orderId: order.orderId }))
+          this.takeFill(row)
+    if (isFresher)
+      for (const record of log.unclear())
+        if (isLost(record)) await this.search(record, asOf)
+
+    if (groupId !== null) {
+      const group = (await portfolio.groups()).find(({ id }) => id === groupId)
+      if (group?.isTripped && groupId === this.groupId)
+        this.block(GROUP_STOPPED)
+    }
+
+    const lagMs = Math.abs(this.now() - asOf)
+    if (lagMs > MAX_LAG_MS) {
+      this.isCaughtUp = false
+      return `Kalshi's records are ${Math.round(lagMs / 1_000)} seconds behind, or this computer's clock is wrong.`
+    }
+    if (live !== null && live === this.live && asOf > live.theirTs)
+      this.isCaughtUp = true
+    return null
+  }
+
+  /** The list that was just read does not show this lost order. Decides whether it can still turn up. */
+  private async search(record: OrderRecord, asOf: number): Promise<void> {
+    const { createdTs, ticker } = record.order
+    const sawAll = this.live !== null && this.live.ts <= createdTs
+    // Kalshi's clock against Kalshi's clock, because ours may be off.
+    if (asOf <= record.lastTs + (sawAll ? WAIT_MS : LONG_WAIT_MS)) return
+    record.missing += 1
+    if (record.missing < 2 || !(await this.addsUp(ticker, asOf))) return
+    // The socket or a fill may have shown it while we were reading.
+    if (isLost(record)) this.log.writeOff(record)
+  }
+
+  /** Whether the fills of a market explain the position. If one belongs to an order of ours that the list did not show, takes that in. */
+  private async addsUp(ticker: string, asOf: number): Promise<boolean> {
+    const { portfolio, log, foreign } = this
+    const fills = (await portfolio.fills({ ticker })).map(fillReportFrom)
+    for (const { orderId, clientId } of fills) {
+      if (foreign.has(orderId) || log.find({ orderId, clientId })) continue
+      // Fills do not say which client id they belong to. Only their order does.
+      const row = await portfolio.order(orderId)
+      if (log.find(orderNameFrom(row))) this.takeOrder(row)
+      else foreign.add(orderId)
+    }
+    const [position] = await portfolio.positions(ticker)
+    const held = fills.reduce(
+      (sum, { book, qty }) => sum + (book === "bid" ? qty : -qty),
+      0
+    )
+    // After the result is in, Kalshi keeps the fills and drops the position.
+    const isOver = asOf > (parseMarket(ticker)?.closeTs ?? Infinity)
+    return position ? position.qty === held : held === 0 || isOver
+  }
+
+  // Waiting
+
+  private changed(): void {
+    for (const check of [...this.watchers]) check()
+  }
+
+  /** Waits until something is the case, but not longer than `ms`. */
+  private until(isMet: () => boolean, ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const finish = (): void => {
+        clearTimeout(timer)
+        this.watchers.delete(check)
+        resolve()
+      }
+      const check = (): void => {
+        if (isMet()) finish()
+      }
+      const timer = setTimeout(finish, ms)
+      this.watchers.add(check)
+      check()
+    })
+  }
+}
+
+/** Kalshi has not shown an order that it never confirmed. With a number, it is known to exist. */
+const isLost = ({ phase, order }: OrderRecord): boolean =>
+  phase === "sent" && order.orderId === null
+
+/** What our own rules leave no room for, whatever limits the caller has checked before. */
+function formProblem(request: OrderRequest, now: number): string | null {
+  const { clientId, price, qty, tif, postOnly, reduceOnly, expiresTs } = request
+  if (!/^[\w\-:+=/]{1,64}$/.test(clientId)) return "The order has no usable id."
+  if (!Number.isInteger(qty) || qty <= 0) return "The order has no valid size."
+  if (!Number.isInteger(price) || price <= 0 || price >= PRICE_ONE)
+    return "The order has no valid price."
+  if (tif === "ioc") {
+    if (postOnly || expiresTs !== null)
+      return "An order that fills at once can neither wait nor expire."
+    return reduceOnly
+      ? null
+      : "An order that can open a position needs an expiry."
+  }
+  if (reduceOnly)
+    return "Only an order that fills at once can be limited to closing."
+  return expiryProblem(expiresTs, now)
+}
+
+function expiryProblem(expiresTs: number | null, now: number): string | null {
+  if (expiresTs === null || !Number.isInteger(expiresTs / 1_000))
+    return "A waiting order needs an expiry in whole seconds."
+  if (expiresTs <= now) return "The order has already expired."
+  // Rounding up to whole seconds can add almost one.
+  return expiresTs < now + MAX_ORDER_LIFE_MS + 1_000
+    ? null
+    : `An order may wait ${MAX_ORDER_LIFE_MS / 1_000} seconds before it has to be renewed.`
+}
+
+/** How many contracts a cancel took out of the book. Null when the answer does not say so for this order: Kalshi's can be about another one. */
+function readCanceled(body: unknown, orderId: string): Qty | null {
+  try {
+    const row = asRow(body, "cancel")
+    const isOurs = readText(row, "order_id") === orderId
+    return isOurs ? readQty(row, "reduced_by") : null
+  } catch (error) {
+    if (!(error instanceof WireError)) throw error
+    return null
+  }
+}
+
+function subscribe<T>(listeners: Set<T>, listener: T): () => void {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+function tell<T>(listeners: Iterable<(news: T) => void>, news: T): void {
+  for (const listener of [...listeners]) listener(news)
+}

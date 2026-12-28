@@ -1,0 +1,12 @@
+dist/
+node_modules/
+.next/
+.turbo/
+coverage/
+pnpm-lock.yaml
+.pnpm-store/
+data/
+research/
+.venv/
+# written by the shadcn CLI; kept as generated
+packages/ui/src/components/

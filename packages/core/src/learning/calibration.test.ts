@@ -1,0 +1,129 @@
+import { describe, expect, it } from "vitest"
+
+import type { OddsSource, Prediction } from "../journal"
+import { joinOutcomes } from "../records/prediction"
+import type { Resolved } from "../records/prediction"
+import { outcome, prediction } from "../records/testing"
+import { createRandom } from "../testing/random"
+import { calibrationBins } from "./calibration"
+
+/** Windows per day. */
+const DAY = 96
+
+function resolved(
+  rows: { window: number; odds: number; won: boolean; over?: object }[]
+): Resolved[] {
+  return joinOutcomes(
+    rows.map(({ window, odds, over }) =>
+      prediction(window, 5, { market: odds, ...over })
+    ),
+    rows.map(({ window, won }) => outcome(window, won ? "yes" : "no"))
+  )
+}
+
+/** The same results every day: `perDay` windows, all ending alike. */
+const days = (results: boolean[], odds: number, perDay = 1) =>
+  resolved(
+    results.flatMap((won, day) =>
+      Array.from({ length: perDay }, (_, i) => ({
+        window: day * DAY + i,
+        odds,
+        won,
+      }))
+    )
+  )
+const FOURTEEN_OF_TWENTY = Array.from({ length: 20 }, (_, i) => i < 14)
+
+describe("calibrationBins", () => {
+  it("compares the average odds with how often YES won, step by step", () => {
+    const rows = resolved([
+      { window: 0, odds: 0.62, won: true },
+      { window: 1, odds: 0.68, won: false },
+      { window: DAY, odds: 0.7, won: true },
+      { window: DAY + 1, odds: 0.05, won: false },
+    ])
+    const bins = calibrationBins(rows, "kalshi")
+    expect(bins.map(({ from, to, n }) => [from, to, n])).toEqual([
+      [0, 0.1, 1],
+      [0.6, 0.7, 2],
+      [0.7, 0.8, 1],
+    ])
+    expect(bins[1]?.predicted).toBeCloseTo(0.65, 12)
+    expect(bins[1]?.actual).toBe(0.5)
+  })
+
+  it("keeps 0% and 100% in the outer steps", () => {
+    const said = (model: number): Partial<Prediction> => ({ model })
+    const rows = resolved([
+      { window: 0, odds: 0.5, won: false, over: said(0) },
+      { window: 1, odds: 0.5, won: true, over: said(1) },
+    ])
+    const bins = calibrationBins(rows, "model")
+    expect(bins.map(({ from, to }) => [from, to])).toEqual([
+      [0, 0.1],
+      [0.9, 1],
+    ])
+  })
+
+  it("matches Wilson's interval when every day has one prediction", () => {
+    const [bin] = calibrationBins(days(FOURTEEN_OF_TWENTY, 0.7), "kalshi")
+    expect(bin).toMatchObject({ n: 20, actual: 0.7 })
+    expect(bin?.low).toBeCloseTo(0.4665, 4)
+    expect(bin?.high).toBeCloseTo(0.8616, 4)
+  })
+
+  it("is no surer with forty windows a day that all end alike", () => {
+    const [once] = calibrationBins(days(FOURTEEN_OF_TWENTY, 0.7), "kalshi")
+    const [often] = calibrationBins(days(FOURTEEN_OF_TWENTY, 0.7, 40), "kalshi")
+    expect(often?.n).toBe(800)
+    expect(often?.low).toBeCloseTo(once?.low ?? 0, 12)
+    expect(often?.high).toBeCloseTo(once?.high ?? 0, 12)
+  })
+
+  it("does not call something impossible because it has not happened yet", () => {
+    const never = Array.from({ length: 10 }, () => false)
+    const [bin] = calibrationBins(days(never, 0.03, 5), "kalshi")
+    expect(bin).toMatchObject({ actual: 0, low: 0 })
+    expect(bin?.high).toBeCloseTo(0.3385, 4)
+  })
+
+  it("claims nothing after a single day", () => {
+    const [bin] = calibrationBins(days([true], 0.7, 50), "kalshi")
+    expect(bin).toMatchObject({ n: 50, actual: 1, low: 0, high: 1 })
+  })
+
+  it("leaves out predictions made while Kalshi had no price", () => {
+    const rows = resolved([
+      { window: 0, odds: 0.5, won: true, over: { market: null } },
+    ])
+    expect(calibrationBins(rows, "model")).toEqual([])
+  })
+
+  it("accepts right odds and catches odds that are too sure of themselves", () => {
+    const random = createRandom(5)
+    const rows = resolved(
+      Array.from({ length: 30 * DAY }, (_, window) => {
+        const odds = random.uniform()
+        const tooSure = Math.min(1, Math.max(0, 0.5 + 1.6 * (odds - 0.5)))
+        return {
+          window,
+          odds,
+          won: random.uniform() < odds,
+          over: { model: tooSure },
+        }
+      })
+    )
+    const fits = (source: OddsSource) =>
+      calibrationBins(rows, source).map(
+        ({ low, high, predicted }) => low <= predicted && predicted <= high
+      )
+    expect(fits("kalshi").filter(Boolean).length).toBeGreaterThanOrEqual(9)
+    const sure = fits("model")
+    expect([sure[0], sure[1], sure[8], sure[9]]).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ])
+  })
+})

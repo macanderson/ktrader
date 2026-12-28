@@ -1,0 +1,494 @@
+import { describe, expect, it } from "vitest"
+import type { Lock } from "../desk"
+import type { MarketSpec, Quote } from "../market"
+import { createRandom } from "../testing/random"
+import { WHOLE_CENTS } from "../ticks"
+import { fairValue, oddsFrom } from "./fair-value"
+import type { Distribution } from "./fair-value"
+import {
+  findLocks,
+  impliedDistribution,
+  ladderBuckets,
+  type Rung,
+} from "./ladder"
+
+const NOW = Date.UTC(2026, 11, 28, 19, 30)
+const CLOSE = NOW + 1_800_000
+
+function contract(changes: Partial<MarketSpec>): MarketSpec {
+  return {
+    ticker: "",
+    eventTicker: "EVENT",
+    seriesTicker: "SERIES",
+    kind: "above",
+    title: "",
+    label: "",
+    openTs: NOW - 1_800_000,
+    closeTs: CLOSE,
+    floorStrike: null,
+    capStrike: null,
+    floorInclusive: true,
+    bands: WHOLE_CENTS,
+    fees: { kind: "quadratic", multiplier: 1 },
+    shard: 0,
+    status: "open",
+    result: null,
+    settledAt: null,
+    ...changes,
+  }
+}
+
+/** "$50,100 or above", which Kalshi stores as above 50,099.99. */
+const above = (strike: number): MarketSpec =>
+  contract({
+    ticker: `above-${strike}`,
+    floorStrike: strike - 0.01,
+    floorInclusive: false,
+  })
+
+/** From `from` up to a cent below `to`. Null leaves that side open. */
+const between = (from: number | null, to: number | null): MarketSpec =>
+  contract({
+    ticker: `range-${from}-${to}`,
+    kind: "range",
+    floorStrike: from,
+    capStrike: to === null ? null : to - 0.01,
+  })
+
+const cents = (value: number): number => Math.round(value * 100)
+
+function quoted(
+  spec: MarketSpec,
+  bid: number | null,
+  ask: number | null,
+  contracts = 10,
+  ts = NOW
+): Rung {
+  const quote: Quote = {
+    ticker: spec.ticker,
+    ts,
+    bid: bid === null ? null : cents(bid),
+    bidQty: bid === null ? 0 : contracts * 100,
+    ask: ask === null ? null : cents(ask),
+    askQty: ask === null ? 0 : contracts * 100,
+    last: null,
+  }
+  return { spec, quote }
+}
+
+const strikes = Array.from({ length: 25 }, (_, i) => 48_800 + 100 * i)
+
+/** Quotes one or two cents wide around the odds of `truth`. */
+function ladder(truth: Distribution, spread = 1): Rung[] {
+  return strikes.map((strike) => {
+    const odds = 100 * oddsFrom(strike * 100, truth, 5)
+    const bid = Math.round(odds - spread / 2)
+    return quoted(
+      above(strike),
+      bid >= 1 ? bid : null,
+      bid + spread <= 99 ? bid + spread : null
+    )
+  })
+}
+
+describe("odds for a whole ladder from one forecast", () => {
+  const forecast = { ts: NOW, closeTs: CLOSE, mean: 50_037.12, sd: 180 }
+  const yes = (spec: MarketSpec): number =>
+    fairValue(spec, forecast)?.yes ?? NaN
+
+  it("never makes a higher strike likelier", () => {
+    const odds = strikes.map((strike) => yes(above(strike)))
+    for (const [i, chance] of odds.slice(1).entries())
+      expect(chance).toBeLessThan(odds[i] ?? 0)
+  })
+
+  it("adds up to one over all ranges, and to the odds above each strike", () => {
+    const ranges = [
+      between(null, 48_800),
+      ...strikes.slice(1).map((to, i) => between(strikes[i] ?? 0, to)),
+      between(51_200, null),
+    ]
+    let total = 0
+    for (const range of ranges.reverse()) {
+      total += yes(range)
+      const from = range.floorStrike
+      expect(total).toBeCloseTo(from === null ? 1 : yes(above(from)), 12)
+    }
+  })
+})
+
+describe("impliedDistribution", () => {
+  it.each([
+    { mean: 50_037, sd: 120 },
+    { mean: 49_410, sd: 260 },
+    { mean: 50_333, sd: 600 },
+  ])("finds the middle and the spread behind the quotes: %o", (truth) => {
+    const implied = impliedDistribution(ladder(truth, 2))
+    expect(Math.abs((implied?.mean ?? 0) - truth.mean)).toBeLessThan(
+      0.03 * truth.sd
+    )
+    expect((implied?.sd ?? 0) / truth.sd).toBeCloseTo(1, 1)
+  })
+
+  it("lands within half a percent of a standard deviation on ordinary ladders", () => {
+    const random = createRandom(5)
+    const rounds = 300
+    let middle = 0
+    let spread = 0
+    for (let round = 0; round < rounds; round++) {
+      const mean = 50_000 + 100 * random.normal()
+      const sd = 120 + 400 * random.uniform()
+      const implied = impliedDistribution(
+        strikes.map((strike) => {
+          const odds = 100 * oddsFrom(strike * 100, { mean, sd }, 5)
+          // Far strikes are quoted at a cent or two however unlikely they are.
+          const middle = Math.max(
+            1.5,
+            Math.min(98, odds + 0.4 * random.normal())
+          )
+          const bid = Math.round(middle - 0.5)
+          return quoted(above(strike), bid, bid + 1)
+        })
+      )
+      middle += Math.abs((implied?.mean ?? NaN) - mean) / sd / rounds
+      spread += Math.abs((implied?.sd ?? NaN) / sd - 1) / rounds
+    }
+    expect(middle).toBeLessThan(0.0045)
+    expect(spread).toBeLessThan(0.0085)
+  })
+
+  const truth = { mean: 50_037, sd: 260 }
+  const rungs = ladder(truth)
+  const near = (implied: Distribution | null): void => {
+    expect(Math.abs((implied?.mean ?? 0) - truth.mean)).toBeLessThan(10)
+    expect(Math.abs((implied?.sd ?? 0) - truth.sd)).toBeLessThan(10)
+  }
+
+  it("does without most of the quotes", () => {
+    near(
+      impliedDistribution(
+        rungs.map((rung, i) => (i % 3 === 0 ? rung : { ...rung, quote: null }))
+      )
+    )
+  })
+
+  it("is not fooled by a few wrong quotes", () => {
+    const wrong = new Map([
+      [50_000, 90],
+      [50_200, 80],
+      [49_700, 12],
+    ])
+    const spoiled = rungs.map((rung) => {
+      const strike = Math.round(rung.spec.floorStrike ?? 0)
+      const bid = wrong.get(strike)
+      return bid === undefined ? rung : quoted(rung.spec, bid, bid + 1)
+    })
+    expect(spoiled.filter((rung, i) => rung !== rungs[i])).toHaveLength(3)
+    near(impliedDistribution(spoiled))
+  })
+
+  it("leaves out one-sided, crossed and wide quotes, and ranges", () => {
+    near(
+      impliedDistribution([
+        ...rungs,
+        quoted(above(50_050), 20, null),
+        quoted(above(50_060), 80, 20),
+        quoted(above(50_070), 10, 30),
+        quoted(between(50_000, 50_100), 40, 41),
+        quoted({ ...above(50_080), kind: "other" }, 10, 11),
+      ])
+    )
+  })
+
+  it("never counts them, even when they agree on something else and outnumber the rest", () => {
+    const three = rungs.filter((_, i) => [10, 12, 14].includes(i))
+    const elsewhere = { mean: 49_200, sd: 700 }
+    const others = ladder(elsewhere, 2).filter((_, i) => i % 2 === 1)
+    const requoted = (change: (bid: number) => [number, number]) =>
+      others.flatMap(({ spec, quote }) =>
+        quote?.bid ? [quoted(spec, ...change(quote.bid / 100))] : []
+      )
+    const wide = requoted((bid) => [bid - 2, bid + 4])
+    const crossed = requoted((bid) => [bid + 2, bid])
+    const ranges = requoted((bid) => [bid, bid + 2]).map((rung) => ({
+      ...rung,
+      spec: {
+        ...rung.spec,
+        kind: "range" as const,
+        floorInclusive: true,
+        capStrike: 90_000,
+      },
+    }))
+    for (const decoys of [wide, crossed, ranges]) {
+      expect(decoys.length).toBeGreaterThan(5)
+      near(impliedDistribution([...three, ...decoys]))
+    }
+    // Prices that rise with the strike agree on a line too, but on an impossible one.
+    const rising = [10, 25, 45, 65, 85].map((bid, i) =>
+      quoted(above(49_050 + 700 * i), bid, bid + 1)
+    )
+    near(impliedDistribution([...three, ...rising]))
+  })
+
+  it("needs three quotes that agree", () => {
+    const three = rungs.filter(({ spec }) =>
+      ["above-49900", "above-50000", "above-50200"].includes(spec.ticker)
+    )
+    near(impliedDistribution(three))
+    expect(impliedDistribution(three.slice(1))).toBeNull()
+    const [first, ...others] = three
+    if (!first) throw new Error("no rung")
+    expect(
+      impliedDistribution([quoted(first.spec, 5, 6), ...others])
+    ).toBeNull()
+    expect(impliedDistribution([])).toBeNull()
+  })
+
+  it("has no answer when higher strikes cost more", () => {
+    const upsideDown = [20, 40, 60, 80].map((bid, i) =>
+      quoted(above(50_000 + 100 * i), bid, bid + 1)
+    )
+    expect(impliedDistribution(upsideDown)).toBeNull()
+  })
+})
+
+describe("ladderBuckets", () => {
+  const model = { mean: 50_020, sd: 150 }
+  const market = { mean: 49_990, sd: 200 }
+
+  it("splits all prices at the strikes, lowest first", () => {
+    const specs = [50_200, 50_100, 50_000].map(above)
+    const buckets = ladderBuckets(specs, model, market)
+    expect(buckets.map(({ from, to }) => [from, to])).toEqual([
+      [null, 50_000],
+      [50_000, 50_100],
+      [50_100, 50_200],
+      [50_200, null],
+    ])
+    for (const source of ["model", "market"] as const)
+      expect(
+        buckets.reduce((sum, bucket) => sum + (bucket[source] ?? NaN), 0)
+      ).toBeCloseTo(1, 12)
+  })
+
+  it("agrees with the odds of the range contracts", () => {
+    const forecast = { ts: NOW, closeTs: CLOSE, ...model }
+    const [, bucket] = ladderBuckets([50_000, 50_100].map(above), model, null)
+    expect(bucket?.model).toBeCloseTo(
+      fairValue(between(50_000, 50_100), forecast)?.yes ?? NaN,
+      12
+    )
+    expect(bucket?.market).toBeNull()
+  })
+
+  it("is empty without strikes", () => {
+    expect(ladderBuckets([], model, market)).toEqual([])
+    expect(ladderBuckets([contract({})], model, market)).toEqual([])
+  })
+})
+
+describe("findLocks", () => {
+  /** 7% of price times one minus price, rounded up to a hundredth of a cent. Worked out here on its own. */
+  const paid = (price: number): number =>
+    price + Math.ceil((0.07 * price * (10_000 - price)) / 10_000 - 1e-9)
+  const legs = (lock: Lock | undefined): string[] =>
+    (lock?.legs ?? [])
+      .map(({ ticker, side, price }) => `${side} ${ticker} ${price}`)
+      .sort()
+
+  it("finds a lower strike that is cheaper than a higher one", () => {
+    const locks = findLocks(
+      [
+        quoted(above(50_000), 38, 40, 7),
+        quoted(above(50_100), 50, 52, 12),
+        quoted(above(50_200), 30, 32),
+      ],
+      NOW
+    )
+    expect(locks).toHaveLength(1)
+    expect(legs(locks[0])).toEqual([
+      "no above-50100 5000",
+      "yes above-50000 4000",
+    ])
+    // One of the two always pays: $1 less 40¢, 50¢ and the fees of 1.68¢ and 1.75¢.
+    expect(locks[0]).toMatchObject({ profit: 657, sets: 7 })
+  })
+
+  it("finds nothing when the fees eat the difference", () => {
+    const quotes = (bid: number) => [
+      quoted(above(50_000), 38, 40),
+      quoted(above(50_100), bid, bid + 2),
+    ]
+    expect(findLocks(quotes(43), NOW)).toEqual([])
+    expect(findLocks(quotes(44), NOW)).toHaveLength(1)
+  })
+
+  it("buys every range when together they cost less than a dollar", () => {
+    const ranges = [
+      quoted(between(null, 50_000), 18, 20),
+      quoted(between(50_000, 50_100), 28, 30),
+      quoted(between(50_100, 50_200), 24, 26),
+      quoted(between(50_200, null), 13, 15),
+    ]
+    const [lock, ...others] = findLocks(ranges, NOW)
+    expect(others).toEqual([])
+    expect(lock?.legs.map(({ side }) => side)).toEqual(Array(4).fill("yes"))
+    expect(lock?.profit).toBe(
+      10_000 - paid(2_000) - paid(3_000) - paid(2_600) - paid(1_500)
+    )
+    expect(findLocks(ranges.slice(1), NOW)).toEqual([])
+  })
+
+  it("sells every range when together they bring in more than a dollar", () => {
+    const [lock] = findLocks(
+      [
+        quoted(between(null, 50_000), 30, 32),
+        quoted(between(50_000, 50_100), 40, 42),
+        quoted(between(50_100, null), 38, 40),
+      ],
+      NOW
+    )
+    // All but one of the NO contracts pay.
+    expect(legs(lock)).toEqual([
+      "no range-50000-50100 6000",
+      "no range-50100-null 6200",
+      "no range-null-50000 7000",
+    ])
+    expect(lock?.profit).toBe(20_000 - paid(6_000) - paid(6_200) - paid(7_000))
+  })
+
+  it("compares ranges with strikes", () => {
+    const [lock] = findLocks(
+      [
+        quoted(above(50_000), 60, 61),
+        quoted(above(50_100), 39, 40),
+        quoted(between(50_000, 50_100), 8, 10),
+      ],
+      NOW
+    )
+    expect(legs(lock)).toEqual([
+      "no above-50000 4000",
+      "yes above-50100 4000",
+      "yes range-50000-50100 1000",
+    ])
+  })
+
+  it("does not count a contract on offer twice", () => {
+    const locks = findLocks(
+      [
+        quoted(above(50_000), 28, 30, 10),
+        quoted(above(50_100), 60, 62, 4),
+        quoted(above(50_200), 50, 52, 25),
+      ],
+      NOW
+    )
+    const cheap = locks.filter(({ legs }) =>
+      legs.some(({ ticker }) => ticker === "above-50000")
+    )
+    expect(cheap.map(({ sets }) => sets).sort((a, b) => a - b)).toEqual([4, 6])
+    const worth = locks.map(({ profit, sets }) => profit * sets)
+    expect(worth).toEqual([...worth].sort((a, b) => b - a))
+  })
+
+  it("only trusts fresh quotes of open contracts with something on offer", () => {
+    const cheap = above(50_000)
+    const dear = quoted(above(50_100), 50, 52)
+    const count = (rung: Rung) => findLocks([rung, dear], NOW).length
+    expect(count(quoted(cheap, 38, 40))).toBe(1)
+    expect(count(quoted(cheap, 38, 40, 10, NOW - 5_000))).toBe(1)
+    expect(count(quoted(cheap, 38, 40, 10, NOW - 5_001))).toBe(0)
+    expect(count(quoted(cheap, 38, 40, 10, NOW + 5_001))).toBe(0)
+    expect(count(quoted({ ...cheap, status: "paused" }, 38, 40))).toBe(0)
+    expect(count(quoted(cheap, 40, 40))).toBe(0)
+    expect(count(quoted(cheap, 38, 40, 0.99))).toBe(0)
+    expect(count({ spec: cheap, quote: null })).toBe(0)
+  })
+
+  it("never compares contracts that close at different times", () => {
+    const later = { ...above(50_000), closeTs: CLOSE + 3_600_000 }
+    const rungs = [quoted(later, 38, 40), quoted(above(50_100), 50, 52)]
+    expect(findLocks(rungs, NOW)).toEqual([])
+  })
+
+  it("finds a lock exactly when some combination of trades has one", () => {
+    const random = createRandom(11)
+    const specs = [
+      above(50_000),
+      above(50_100),
+      above(50_200),
+      between(null, 50_000),
+      between(50_000, 50_100),
+      between(50_100, 50_200),
+      between(50_200, null),
+    ]
+    const outcomes = [49_950, 50_050, 50_150, 50_250]
+    const maybe = (price: number): number | null =>
+      price >= 1 && price <= 99 && random.uniform() < 0.9 ? price : null
+
+    /** What one contract earns at each outcome after the fee, or null when nobody sells it. */
+    function earnings({ spec, quote }: Rung, side: "yes" | "no") {
+      const offer = side === "yes" ? quote?.ask : quote?.bid
+      if (offer === null || offer === undefined) return null
+      const price = side === "yes" ? offer : 10_000 - offer
+      return outcomes.map((outcome) => {
+        const inside =
+          outcome > (spec.floorStrike ?? 0) &&
+          outcome < (spec.capStrike ?? Infinity)
+        return (inside === (side === "yes") ? 10_000 : 0) - paid(price)
+      })
+    }
+    const add = (a: number[], b: number[]) => a.map((v, i) => v + (b[i] ?? 0))
+    const nothing = outcomes.map(() => 0)
+
+    let withLock = 0
+    for (let round = 0; round < 250; round++) {
+      const sd = 60 + 150 * random.uniform()
+      const rungs = specs.map((spec) => {
+        const truth = { ts: 0, closeTs: CLOSE, mean: 50_100, sd }
+        const middle =
+          100 * (fairValue(spec, truth)?.yes ?? 0) + 5 * random.normal()
+        const bid = maybe(Math.round(middle - 1 - random.uniform()))
+        const ask = maybe(Math.round(middle + 1 + random.uniform()))
+        return quoted(spec, bid, ask, 1 + Math.floor(20 * random.uniform()))
+      })
+
+      const locks = findLocks(rungs, NOW)
+      const left = new Map(
+        rungs.flatMap(({ spec, quote }) => [
+          [`yes ${spec.ticker}`, (quote?.askQty ?? 0) / 100],
+          [`no ${spec.ticker}`, (quote?.bidQty ?? 0) / 100],
+        ])
+      )
+      for (const { legs, profit, sets } of locks) {
+        let result = nothing
+        for (const { ticker, side } of legs) {
+          const rung = rungs.find(({ spec }) => spec.ticker === ticker)
+          result = add(result, (rung && earnings(rung, side)) ?? [])
+          const key = `${side} ${ticker}`
+          left.set(key, (left.get(key) ?? 0) - sets)
+        }
+        expect(profit).toBeGreaterThan(0)
+        expect(sets).toBeGreaterThan(0)
+        expect(Math.min(...result)).toBe(profit)
+      }
+      expect(Math.min(...left.values())).toBeGreaterThanOrEqual(0)
+
+      // Every way to buy YES, NO or nothing of each contract.
+      let sets = [nothing]
+      for (const rung of rungs) {
+        const [yes, no] = [earnings(rung, "yes"), earnings(rung, "no")]
+        sets = sets.flatMap((set) => [
+          set,
+          ...(yes ? [add(set, yes)] : []),
+          ...(no ? [add(set, no)] : []),
+        ])
+      }
+      const possible = sets.some((set) => Math.min(...set) > 0)
+      expect(locks.length > 0).toBe(possible)
+      if (possible) withLock++
+    }
+    // The check means something only if both answers came up often.
+    expect(withLock).toBeGreaterThan(50)
+    expect(withLock).toBeLessThan(200)
+  })
+})

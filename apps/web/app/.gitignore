@@ -1,0 +1,2 @@
+# The root list ignores every folder called "journal" because of research data. This one is a page.
+!journal/

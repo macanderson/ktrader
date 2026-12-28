@@ -1,0 +1,397 @@
+import { newYorkDay, type SizeTier, type TierResult } from "@ktrader/core"
+import { joinOutcomes } from "@ktrader/core/records/prediction"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+
+import { memoryStore } from "./blob"
+import { type Db, ensureSchema } from "./client"
+import { flushJournal, type Minute, recordMinute } from "./journal"
+import {
+  listNews,
+  listPredictions,
+  listTierDays,
+  listWhaleOrders,
+  type PredictionQuery,
+  type TierDay,
+} from "./journal-queries"
+import type { Page } from "./paging"
+import { openTestDatabase, type TestDatabase } from "./testing/database"
+import {
+  newsItem,
+  NOW,
+  outcome,
+  prediction,
+  tierResult,
+  whaleOrder,
+} from "./testing/samples"
+
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+
+let test: TestDatabase
+let db: Db
+
+/** The way every row gets there in production. */
+async function save(rows: Partial<Minute>): Promise<void> {
+  const store = memoryStore()
+  expect(await recordMinute(store, NOW, rows)).toEqual({ rejected: [] })
+  const { status } = await flushJournal(store, NOW, () => Promise.resolve(db))
+  expect(status).toBe("done")
+}
+
+/** Follows `next` to the end. */
+async function all<T>(
+  read: (cursor: string | null) => Promise<Page<T>>
+): Promise<T[][]> {
+  const pages: T[][] = []
+  let cursor: string | null = null
+  do {
+    const page: Page<T> = await read(cursor)
+    pages.push(page.rows)
+    cursor = page.next
+  } while (cursor !== null && pages.length < 1_000)
+  return pages
+}
+
+beforeAll(async () => {
+  test = await openTestDatabase()
+  db = test.db
+  await ensureSchema(db)
+})
+afterAll(() => test.close())
+
+describe("listPredictions", () => {
+  const trade = {
+    kind: "trade",
+    side: "no",
+    price: 4_400,
+    maxPrice: 4_550,
+    edge: 0.1 + 0.2,
+    contracts: 3.5,
+  } as const
+  // Three contracts a minute for seven minutes, so three rows share every moment.
+  const rows = Array.from({ length: 21 }, (_, i) => {
+    const ts = NOW + Math.floor(i / 3) * MINUTE
+    return prediction({
+      ts,
+      ticker: `TEST-${"CAB"[i % 3] ?? ""}`,
+      closeTs: NOW + 10 * MINUTE,
+      kind: i % 3 === 0 ? "above" : "updown",
+      ...(i % 5 === 0 ? { verdict: trade } : {}),
+      ...(i % 7 === 0 ? { index: null, indexSource: "official" } : {}),
+    })
+  })
+  const newest = rows.toSorted(
+    (a, b) => b.ts - a.ts || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
+  )
+  const result = outcome({ ticker: "TEST-A", closeTs: NOW + 10 * MINUTE })
+
+  beforeAll(() => save({ predictions: rows, outcomes: [result] }))
+
+  const find = async (query: PredictionQuery) =>
+    (await listPredictions(db, query)).rows.map((row) => row.prediction)
+
+  it("gives back exactly what was recorded, with the result where there is one", async () => {
+    const { rows: found, next } = await listPredictions(db)
+    expect(next).toBe(null)
+    expect(found.map((row) => row.prediction)).toEqual(newest)
+    for (const { prediction: made, outcome: known } of found)
+      expect(known).toEqual(made.ticker === "TEST-A" ? result : null)
+  })
+
+  it("shows every row once, whatever the page size", async () => {
+    for (const limit of [1, 2, 3, 4, 20, 21, 22]) {
+      const pages = await all((cursor) =>
+        listPredictions(db, { limit, cursor })
+      )
+      expect(pages.flat().map((row) => row.prediction)).toEqual(newest)
+      expect(pages.map((page) => page.length)).toEqual(
+        Array.from({ length: Math.ceil(21 / limit) }, (_, page) =>
+          Math.min(limit, 21 - page * limit)
+        )
+      )
+    }
+  })
+
+  it("does not shift when new rows arrive between two pages", async () => {
+    const first = await listPredictions(db, { limit: 5 })
+    const late = prediction({ ts: NOW + 9 * MINUTE, ticker: "LATE" })
+    await save({ predictions: [late] })
+    try {
+      const second = await listPredictions(db, { limit: 5, cursor: first.next })
+      expect(second.rows.map((row) => row.prediction)).toEqual(
+        newest.slice(5, 10)
+      )
+    } finally {
+      await test.postgres.exec(
+        "delete from ktrader.predictions where ticker = 'LATE'"
+      )
+    }
+  })
+
+  it("filters", async () => {
+    const minute = (n: number) => NOW + n * MINUTE
+    expect(await find({ ticker: "TEST-B" })).toEqual(
+      newest.filter((row) => row.ticker === "TEST-B")
+    )
+    expect(await find({ kind: "above" })).toEqual(
+      newest.filter((row) => row.ticker === "TEST-C")
+    )
+    expect(await find({ trades: true })).toEqual(
+      newest.filter((row) => row.verdict.kind === "trade")
+    )
+    expect(await find({ settled: true })).toEqual(
+      newest.filter((row) => row.ticker === "TEST-A")
+    )
+    expect(await find({ from: minute(2), to: minute(4) })).toEqual(
+      newest.filter((row) => row.ts === minute(2) || row.ts === minute(3))
+    )
+    // Ten minutes before the close is minute 0, and so on.
+    expect(await find({ secondsLeft: { min: 480, max: 540 } })).toEqual(
+      newest.filter((row) => row.ts === minute(1) || row.ts === minute(2))
+    )
+    expect(
+      await find({
+        settled: true,
+        trades: true,
+        kind: "updown",
+        from: minute(0),
+        to: minute(7),
+      })
+    ).toEqual(
+      newest.filter(
+        (row) => row.ticker === "TEST-A" && row.verdict.kind === "trade"
+      )
+    )
+    expect(await find({ ticker: "' or true --" })).toEqual([])
+  })
+
+  it("filters and pages at the same time", async () => {
+    const pages = await all((cursor) =>
+      listPredictions(db, { limit: 2, cursor, kind: "above" })
+    )
+    expect(pages.flat().map((row) => row.prediction)).toEqual(
+      newest.filter((row) => row.kind === "above")
+    )
+  })
+
+  it("can leave out what the odds rested on, and nothing else", async () => {
+    expect(await find({ features: false })).toEqual(
+      newest.map((row) => ({ ...row, features: [] }))
+    )
+  })
+
+  it("gives core everything it needs to score them", async () => {
+    const { rows: found } = await listPredictions(db, {
+      settled: true,
+      features: false,
+    })
+    const outcomes = found.flatMap((row) => row.outcome ?? [])
+    const joined = joinOutcomes(
+      found.map((row) => row.prediction),
+      outcomes
+    )
+    const fresh = joinOutcomes(
+      newest.filter((row) => row.ticker === "TEST-A"),
+      [result]
+    )
+    expect(joined).toHaveLength(7)
+    expect(joined.map(({ won, weight }) => [won, weight])).toEqual(
+      fresh.map(({ won, weight }) => [won, weight])
+    )
+  })
+
+  it("stays within its limits and ignores a cursor it cannot read", async () => {
+    for (const limit of [0, -3, NaN, 0.5])
+      expect((await listPredictions(db, { limit })).rows).toHaveLength(1)
+    for (const limit of [Infinity, 1e12])
+      expect((await listPredictions(db, { limit })).rows).toHaveLength(21)
+    for (const cursor of [
+      "",
+      "?",
+      "null",
+      Buffer.from("9").toString("base64url"),
+      Buffer.from(`${"9".repeat(30)}:x`).toString("base64url"),
+      Buffer.from(`${NOW}:\0`).toString("base64url"),
+    ])
+      expect((await listPredictions(db, { cursor })).rows).toHaveLength(21)
+  })
+})
+
+describe("listTierDays", () => {
+  const TIERS: SizeTier[] = ["retail", "mid", "whale", "mega"]
+
+  /** Hourly markets around both clock changes and New Year, each closing on the hour. */
+  const closes = [
+    Date.UTC(2026, 9, 31, 1),
+    Date.UTC(2026, 11, 31, 1),
+    Date.UTC(2027, 2, 13, 1),
+  ].flatMap((from) => Array.from({ length: 75 }, (_, h) => from + h * HOUR))
+  const rows: TierResult[] = closes.flatMap((closeTs, i) =>
+    // Not every size class trades in every market.
+    TIERS.filter((_, t) => (i + t) % 4 !== 0).map((tier, t) =>
+      tierResult(tier, {
+        ticker: `HOUR-${i}`,
+        closeTs,
+        orders: 1 + (i % 7),
+        yes: (i % 3) * 1_000_001,
+        no: ((i + t) % 5) * 999_999,
+        profit: (i - 110) * 1_234_567,
+        after60s: (i + t) % 6 === 0 ? null : (i % 9) - 4.25,
+      })
+    )
+  )
+
+  /** The same sums, made without a database. */
+  function byHand(results: readonly TierResult[]): TierDay[] {
+    const groups = new Map<string, TierResult[]>()
+    for (const row of results) {
+      const key = `${newYorkDay(row.closeTs - 1)} ${row.tier}`
+      groups.set(key, [...(groups.get(key) ?? []), row])
+    }
+    return [...groups]
+      .map(([key, group]) => {
+        const [day = "", tier] = key.split(" ") as [string, SizeTier]
+        const sum = (of: (row: TierResult) => number): number =>
+          group.reduce((total, row) => total + of(row), 0)
+        const spent = (row: TierResult): number =>
+          row.after60s === null ? 0 : row.yes + row.no
+        const weight = sum(spent)
+        return {
+          day,
+          tier,
+          markets: group.length,
+          orders: sum((row) => row.orders),
+          yes: sum((row) => row.yes),
+          no: sum((row) => row.no),
+          profit: sum((row) => row.profit),
+          after60s:
+            weight === 0
+              ? null
+              : sum((row) => (row.after60s ?? 0) * spent(row)) / weight,
+        }
+      })
+      .sort((a, b) =>
+        a.day === b.day ? (a.tier < b.tier ? -1 : 1) : a.day < b.day ? 1 : -1
+      )
+  }
+
+  /** Averages are added up in a different order, so their last digit can differ. */
+  const rounded = (days: readonly TierDay[]): TierDay[] =>
+    days.map((day) => ({
+      ...day,
+      after60s: day.after60s && Number(day.after60s.toPrecision(12)),
+    }))
+
+  beforeAll(async () => {
+    await save({
+      tierResults: rows,
+      outcomes: closes.map((closeTs, i) =>
+        outcome({
+          ticker: `HOUR-${i}`,
+          closeTs,
+          kind: i % 2 ? "above" : "updown",
+        })
+      ),
+    })
+  })
+
+  it("adds up what a calculation by hand adds up", async () => {
+    const pages = await all((cursor) => listTierDays(db, { cursor }))
+    expect(rounded(pages.flat())).toEqual(rounded(byHand(rows)))
+  })
+
+  it("never cuts a day in two, whatever the page size", async () => {
+    const days = [...new Set(byHand(rows).map((row) => row.day))]
+    expect(days).toContain("2026-11-01")
+    expect(days).toContain("2027-03-14")
+    for (const limit of [1, 2, 3, 5]) {
+      const pages = await all((cursor) => listTierDays(db, { limit, cursor }))
+      expect(rounded(pages.flat())).toEqual(rounded(byHand(rows)))
+      for (const page of pages)
+        expect(new Set(page.map((row) => row.day)).size).toBeLessThanOrEqual(
+          limit
+        )
+    }
+  })
+
+  it("counts a market that closes at midnight in the day that ends there", async () => {
+    // Midnight in New York, with a market closing at that very moment.
+    const midnight = Date.UTC(2027, 0, 1, 5)
+    const lastDay = rows.filter(
+      ({ tier, closeTs }) =>
+        tier === "whale" &&
+        closeTs > midnight - 24 * HOUR &&
+        closeTs <= midnight
+    )
+    expect(lastDay.some(({ closeTs }) => closeTs === midnight)).toBe(true)
+    const { rows: found } = await listTierDays(db, { limit: 500 })
+    expect(
+      found.find(({ day, tier }) => day === "2026-12-31" && tier === "whale")
+        ?.markets
+    ).toBe(lastDay.length)
+  })
+
+  it("can be limited to one kind of market", async () => {
+    const pages = await all((cursor) =>
+      listTierDays(db, { cursor, kind: "above" })
+    )
+    const odd = rows.filter((row) => Number(row.ticker.split("-")[1]) % 2 === 1)
+    expect(rounded(pages.flat())).toEqual(rounded(byHand(odd)))
+    expect(
+      await all((cursor) => listTierDays(db, { cursor, kind: "range" }))
+    ).toSatisfy((none: TierDay[][]) => none.flat().length === 0)
+  })
+
+  it("has no average when nobody spent anything or nothing was measured", async () => {
+    const closeTs = NOW + 200 * 24 * HOUR
+    await save({
+      tierResults: [
+        tierResult("mega", { ticker: "FREE", closeTs, yes: 0, no: 0 }),
+        tierResult("whale", { ticker: "FREE", closeTs, after60s: null }),
+      ],
+    })
+    const { rows: found } = await listTierDays(db, { limit: 1 })
+    expect(found.map((row) => [row.tier, row.after60s])).toEqual([
+      ["mega", null],
+      ["whale", null],
+    ])
+  })
+})
+
+describe("listWhaleOrders and listNews", () => {
+  const orders = Array.from({ length: 7 }, (_, i) =>
+    whaleOrder({
+      id: `print-${i}`,
+      ts: NOW + Math.floor(i / 2) * MINUTE,
+      ticker: i % 3 === 0 ? "TEST-A" : "TEST-B",
+      direction: ([1, 0, -1] as const)[i % 3] ?? 0,
+      sweep: i % 2 === 0,
+      msToClose: 2 - i,
+    })
+  )
+  const news = Array.from({ length: 5 }, (_, i) =>
+    newsItem({
+      id: `news-${i}`,
+      ts: NOW + Math.floor(i / 2) * MINUTE,
+      topics: i === 0 ? [] : ["network", "politics"],
+    })
+  )
+  beforeAll(() => save({ whaleOrders: orders, news }))
+
+  it("page through everything, newest first, exactly as recorded", async () => {
+    const found = await all((cursor) =>
+      listWhaleOrders(db, { limit: 2, cursor })
+    )
+    expect(found.flat()).toEqual(orders.toReversed())
+    expect(
+      (await all((cursor) => listNews(db, { limit: 2, cursor }))).flat()
+    ).toEqual(news.toReversed())
+  })
+
+  it("can be limited to one contract", async () => {
+    const { rows } = await listWhaleOrders(db, { ticker: "TEST-A" })
+    expect(rows).toEqual(
+      orders.filter((order) => order.ticker === "TEST-A").toReversed()
+    )
+  })
+})

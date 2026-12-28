@@ -1,0 +1,98 @@
+import { cva } from "class-variance-authority"
+
+import {
+  DIRECTION_TEXT,
+  type Direction,
+  DirectionMark,
+} from "@ktrader/ui/kit/direction"
+import { cn } from "@ktrader/ui/lib/utils"
+
+const statValue = cva("leading-none display", {
+  variants: {
+    size: {
+      default: "text-2xl",
+      large: "text-[clamp(1.75rem,9cqi,2.5rem)]",
+    },
+  },
+  defaultVariants: { size: "default" },
+})
+
+/** One number with its name. `value` is already formatted; null means it is not known yet. */
+export function StatTile({
+  label,
+  value,
+  unit,
+  note,
+  direction,
+  size,
+  className,
+}: {
+  label: string
+  value: string | null
+  unit?: string
+  note?: React.ReactNode
+  /** Colours the value and adds the matching mark. The value should carry its own sign as well. */
+  direction?: Direction
+  size?: "default" | "large"
+  className?: string
+}) {
+  return (
+    <div className={cn("@container/stat min-w-0", className)}>
+      <dt className="truncate eyebrow text-muted-foreground">{label}</dt>
+      <dd className="mt-2">
+        <span
+          className={cn(
+            "flex items-baseline gap-1.5",
+            statValue({ size }),
+            value !== null && direction && DIRECTION_TEXT[direction]
+          )}
+        >
+          {value === null ? (
+            <span className="text-faint">
+              <span aria-hidden="true">–</span>
+              <span className="sr-only">not known yet</span>
+            </span>
+          ) : (
+            <>
+              {direction && (
+                <DirectionMark
+                  direction={direction}
+                  className="size-[0.45em] -translate-y-[0.12em]"
+                />
+              )}
+              <span>
+                {value}
+                {unit && <span className="ml-0.5 text-[0.62em]">{unit}</span>}
+              </span>
+            </>
+          )}
+        </span>
+        {note && (
+          <span className="mt-1.5 block text-ui text-muted-foreground">
+            {note}
+          </span>
+        )}
+      </dd>
+    </div>
+  )
+}
+
+/** Stat tiles side by side, as many as fit. */
+export function StatRow({
+  children,
+  className,
+}: {
+  children: React.ReactNode
+  className?: string
+}) {
+  return (
+    <dl
+      className={cn(
+        "grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-x-5 gap-y-6",
+        className
+      )}
+    >
+      {children}
+    </dl>
+  )
+}
