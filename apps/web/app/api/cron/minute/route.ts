@@ -8,7 +8,7 @@ import { openHub } from "@ktrader/live/open-hub"
 
 import { cronJob, readKey } from "../cron"
 
-/** Learning a day of hourly contracts takes about three minutes. Most runs are done in twenty seconds. */
+/** Learning is what takes long while it catches up. Most runs are done in twenty seconds. */
 export const maxDuration = 300
 
 /** Learning reads whole days. The odds of this minute do not wait behind it. */

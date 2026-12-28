@@ -1,7 +1,7 @@
 /**
  * Keeps what ktrader has learned up to date: how far to trust its own odds on
  * each series, and which rule the playbook would pick. Both read finished
- * markets from Kalshi, a day at a time, and save after every day.
+ * markets from Kalshi, a day at a time at most, and save after every step.
  */
 import type { DocumentStore } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db/viewer"
@@ -18,9 +18,10 @@ import { abortAt } from "./report"
 
 const SECOND = 1_000
 /**
- * A day of hourly contracts is about 5,400 of Kalshi's tokens: three minutes at
- * the pace the jobs keep. A day that is cut off has to be read all over again, so
- * a second one only starts when there is this much time for it.
+ * The longest step is six hours of hourly contracts, about 1,500 of Kalshi's
+ * tokens: 75 seconds at the pace the jobs keep, and more when Kalshi is slow. A
+ * step that is cut off has to be read all over again, so a second one only starts
+ * when there is this much time for it.
  */
 const LONGEST_STEP_MS = 200 * SECOND
 /** How long after its end a run that never came back still blocks the next one. */
@@ -38,7 +39,7 @@ export interface LearnRequest {
 }
 
 export interface LearnReport {
-  /** Days of markets that were added. */
+  /** Steps that were added: a day of 15-minute windows or six hours of hourly contracts each. */
   steps: number
   state:
     | "up_to_date"

@@ -17,8 +17,8 @@
     "app/api/cron/minute/route.ts": { "maxDuration": 300 },
     "app/api/cron/news/route.ts": { "maxDuration": 60 },
     "app/api/cron/scan/route.ts": { "maxDuration": 60 },
-    "app/api/cron/history/route.ts": { "maxDuration": 300 },
-    "app/api/cron/archive/route.ts": { "maxDuration": 300 },
+    "app/api/cron/history/route.ts": { "maxDuration": 800 },
+    "app/api/cron/archive/route.ts": { "maxDuration": 800 },
     "app/api/cron/record/route.ts": { "maxDuration": 800 },
     "app/api/cron/pack/route.ts": { "maxDuration": 800 }
   }
