@@ -405,6 +405,26 @@ export function createEngine(inputs: EngineInputs): Engine {
     }
   }
 
+  /**
+   * What big orders spent on YES minus NO in the last `seconds`. Null where
+   * `flowOf` would not vouch for the trades either, and when the stretch reaches
+   * back to before the trades are complete.
+   */
+  function bigNetOf(
+    spec: MarketSpec,
+    seconds: number,
+    now: number
+  ): Micros | null {
+    const { ticker, openTs } = spec
+    // Nothing can have traded in a contract that has not opened.
+    if (now < openTs) return 0
+    if (trades.state(ticker, now, kalshiTs) !== "known") return null
+    const missingBefore = trades.missingBefore(spec)
+    if (missingBefore !== null && now - seconds * SECOND < missingBefore)
+      return null
+    return trades.bigNet(ticker, seconds, now)
+  }
+
   function windowView(view: ContractView, now: number): WindowView {
     const { ticker, openTs } = view.spec
     const points = chart.openTs === openTs ? [...chart.points.values()] : []
@@ -507,7 +527,7 @@ export function createEngine(inputs: EngineInputs): Engine {
         past: {
           mid: (secondsAgo) => middleAt(ticker, now - secondsAgo * SECOND),
           index: (secondsAgo) => bitcoin.at(now - secondsAgo * SECOND),
-          bigNet: (seconds) => trades.bigNet(ticker, seconds, now),
+          bigNet: (seconds) => bigNetOf(spec, seconds, now),
         },
       }
     },

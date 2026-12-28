@@ -15,8 +15,12 @@ export interface Lookback {
   mid(secondsAgo: number): number | null
   /** Bitcoin this many seconds ago. */
   index(secondsAgo: number): number | null
-  /** Dollars big orders spent on YES minus NO over the last `seconds`. */
-  bigNet(seconds: number): Micros
+  /**
+   * Dollars big orders spent on YES minus NO over the last `seconds`. Null when
+   * the trades of that stretch are not all known: a sum over missing trades
+   * looks like a real one.
+   */
+  bigNet(seconds: number): Micros | null
 }
 
 /** Everything a rule may use at one moment. All of it was known at `ts`. */

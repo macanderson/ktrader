@@ -58,4 +58,19 @@ describe("the sealed weeks", () => {
     expect(sealedSeries(SEALED_UNTIL)).toEqual({})
     expect(heldBack(SEALED_UNTIL)).toBeNull()
   })
+
+  it("names the markets a list or a sum has to leave out, until the day of the test", () => {
+    const sealed = {
+      KXBTC15M: Date.UTC(2026, 11, 6),
+      KXBTCD: Date.UTC(2026, 11, 17),
+      KXBTC: Date.UTC(2026, 11, 17),
+    }
+    expect(sealedSeries(BEFORE)).toEqual(sealed)
+    // Also before the weeks began: what will be sealed already is.
+    expect(sealedSeries(Date.UTC(2026, 10, 1))).toEqual(sealed)
+    expect(sealedSeries(SEALED_UNTIL - 1)).toEqual(sealed)
+    expect(sealedSeries(SEALED_UNTIL)).toEqual({})
+    for (const [series, after] of Object.entries(sealedSeries(BEFORE)))
+      expect(after).toBe(sealedFrom(series, BEFORE))
+  })
 })

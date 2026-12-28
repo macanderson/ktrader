@@ -18,17 +18,21 @@ const SEALED_FROM: Record<string, number> = {
   KXBTC: Date.UTC(2026, 11, 17),
 }
 
-/** Markets of this series that close after the answer are sealed at `now`. Infinity when none are. */
-export const sealedFrom = (series: string, now: number): number =>
-  now < SEALED_UNTIL ? (SEALED_FROM[series] ?? Infinity) : Infinity
-
 /**
- * Every series with sealed markets at `now`, each with the moment after which
- * its markets are sealed. Empty once the test is due. A query hands this to
+ * What is sealed at `now`: every series with sealed markets, each with the
+ * moment after which its markets are sealed. One that closes at the moment is
+ * not. Empty once the test is due, and the same before the weeks began: what
+ * will be sealed already is.
+ *
+ * Everything below asks this. A query takes it as `leftOut` and hands it to
  * Postgres, so that a sealed row is never read at all.
  */
 export const sealedSeries = (now: number): Readonly<Record<string, number>> =>
   now < SEALED_UNTIL ? SEALED_FROM : {}
+
+/** Markets of this series that close after the answer are sealed at `now`. Infinity when none are. */
+export const sealedFrom = (series: string, now: number): number =>
+  sealedSeries(now)[series] ?? Infinity
 
 /** Whether a market of this series that closes at `closeTs` is sealed at `now`. */
 export const isSealedMarket = (
@@ -36,6 +40,13 @@ export const isSealedMarket = (
   closeTs: number,
   now: number
 ): boolean => closeTs > sealedFrom(series, now)
+
+/** Whether the UTC day "2026-12-20" of a series holds markets that are sealed at `now`. */
+export const isSealedDay = (
+  series: string,
+  day: string,
+  now: number
+): boolean => Date.parse(day) + DAY > sealedFrom(series, now)
 
 /** What is held back at the moment, for a page to say so. */
 export interface HeldBack {
@@ -46,12 +57,7 @@ export interface HeldBack {
 }
 
 /** Null when nothing is held back at `now`. */
-export const heldBack = (now: number): HeldBack | null =>
-  now < SEALED_UNTIL ? { until: SEALED_UNTIL, from: SEALED_FROM } : null
-
-/** Whether the UTC day "2026-12-20" of a series holds markets that are sealed at `now`. */
-export const isSealedDay = (
-  series: string,
-  day: string,
-  now: number
-): boolean => Date.parse(day) + DAY > sealedFrom(series, now)
+export const heldBack = (now: number): HeldBack | null => {
+  const from = sealedSeries(now)
+  return Object.keys(from).length > 0 ? { until: SEALED_UNTIL, from } : null
+}

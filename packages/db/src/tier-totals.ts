@@ -8,7 +8,7 @@ import { SIZE_TIERS } from "@ktrader/core"
 import { and, eq, gt, lte, sql } from "drizzle-orm"
 
 import type { Db } from "./client"
-import { type LeftOut, seriesOfTicker, withoutLeftOut } from "./journal-queries"
+import { type LeftOut, seriesOfTicker, without } from "./left-out"
 import { outcomes, tierResults } from "./schema"
 
 /** What one size class did over all markets that closed in a stretch of time. */
@@ -30,7 +30,7 @@ export interface TierTotalsQuery {
   from?: number
   to?: number
   kind?: MarketKind
-  /** These contracts are not added up. */
+  /** Markets that must not be part of any sum. */
   leftOut?: LeftOut
 }
 
@@ -62,10 +62,10 @@ export async function sumTiers(
         from === undefined ? undefined : gt(tierResults.closeTs, from),
         to === undefined ? undefined : lte(tierResults.closeTs, to),
         kind && eq(outcomes.kind, kind),
-        withoutLeftOut(
+        without(
+          leftOut,
           seriesOfTicker(tierResults.ticker),
-          tierResults.closeTs,
-          leftOut
+          tierResults.closeTs
         )
       )
     )

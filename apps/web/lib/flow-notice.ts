@@ -64,3 +64,32 @@ const NO_WINDOW: FlowNotice = {
   title: "No open window",
   description: "Every order counts from the moment a window opens.",
 }
+
+/**
+ * What to say in a list of a window's orders that has nothing in it. An empty
+ * list says "nobody" by itself, so it says so only when the trades are known.
+ *
+ * @param size Which orders the list shows: the two biggest size classes, or all.
+ */
+export function emptyOrdersNotice(
+  window: Pick<WindowView, "flowState" | "flowFrom"> | null,
+  page: Parameters<typeof flowNotice>[1],
+  size: "big" | "all"
+): FlowNotice {
+  const notice = flowNotice(window, page)
+  if (notice) return notice
+  // There are trades. What the list is waiting for depends on what it shows.
+  if (size === "all")
+    return {
+      title: "No finished orders yet",
+      description: "An order is listed once all of its trades are in.",
+    }
+  const from = window?.flowFrom ?? null
+  return {
+    title: "No big orders so far",
+    description:
+      from === null
+        ? "Whale and mega orders are listed here as they trade."
+        : `Whale and mega orders are listed here as they trade. Orders from before ${timeOfDay(from)} are missing.`,
+  }
+}

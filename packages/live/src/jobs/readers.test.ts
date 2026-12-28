@@ -333,7 +333,10 @@ describe("the readers, after the jobs have run", () => {
   })
 
   it("loadFlowHistory gives the Flow page the size classes day by day", async () => {
-    const flow = await loadFlowHistory(db, END)
+    // The window is one of the sealed weeks, so it only shows from the day the test is due.
+    const flow = await loadFlowHistory(db, SEALED_UNTIL)
+    // 30 trading days in New York, the one of the 16th of January included.
+    expect(flow.from).toBe(Date.UTC(2026, 11, 18, 5))
     expect(flow.totals.find(({ tier }) => tier === "retail")).toMatchObject({
       markets: 1,
       orders: 4_500,
@@ -346,9 +349,18 @@ describe("the readers, after the jobs have run", () => {
     ])
     // The made-up market has small orders only.
     expect(flow.whales).toEqual([])
-    expect((await loadFlowHistory(db, END, { kind: "above" })).totals).toEqual(
-      []
-    )
+    expect(
+      (await loadFlowHistory(db, SEALED_UNTIL, { kind: "above" })).totals
+    ).toEqual([])
+  })
+
+  it("loadFlowHistory keeps a sealed window to itself until the day the test is due", async () => {
+    for (const now of [END, END + 10 * DAY, SEALED_UNTIL - 1])
+      expect(await loadFlowHistory(db, now)).toMatchObject({
+        totals: [],
+        days: [],
+        whales: [],
+      })
   })
 
   it("loadNews gives the News page exactly its three lists", async () => {
@@ -429,6 +441,8 @@ describe("loadJournal, on rows of its own", () => {
         ts: null,
       })
       expect(await loadFlowHistory(empty.db, END)).toEqual({
+        // Midnight in New York, 29 days before the one that began the 28th.
+        from: Date.UTC(2026, 10, 29, 5),
         totals: [],
         days: [],
         whales: [],
@@ -517,6 +531,8 @@ describe("the sealed weeks, on rows of their own", () => {
       [OTHER, "yes", false],
     ])
     expect(recent.tierResults.map(({ ticker }) => ticker)).toEqual([OTHER])
+    // The big order in the sealed window is not listed either.
+    expect(recent.whaleOrders).toEqual([])
     // One result goes out: the other coin's.
     expect(JSON.stringify(recent).split('"settledAt"')).toHaveLength(2)
   })
@@ -535,6 +551,49 @@ describe("the sealed weeks, on rows of their own", () => {
       { prediction: { ticker: late }, outcome: { result: "yes" }, held: false },
     ])
     expect(recent.tierResults).toHaveLength(1)
+  })
+
+  it("loadRecentJournal counts a big order by when its market closes, not by when it was placed", async () => {
+    const sixth = Date.UTC(2026, 11, 6)
+    const seventeenth = Date.UTC(2026, 11, 17)
+    const HOUR = 60 * MINUTE
+    /** Every order with the moment it was placed and the time its market still had. */
+    const ORDERS: [
+      id: string,
+      ticker: string,
+      ts: number,
+      msToClose: number,
+    ][] = [
+      // Placed before the sealed weeks began, in a window that closed in them.
+      ["early", "KXBTC15M-26DEC051915-15", sixth - 5 * MINUTE, 20 * MINUTE],
+      // In the window that closed at the very moment they began.
+      ["last", "KXBTC15M-26DEC051900-00", sixth - 5 * MINUTE, 5 * MINUTE],
+      ["window", SEALED, CLOSE - 5 * MINUTE, 5 * MINUTE],
+      ["hour-before", "KXBTCD-26DEC1619-T94999.99", seventeenth - HOUR, HOUR],
+      ["hour-after", "KXBTCD-26DEC1620-T94999.99", seventeenth, HOUR],
+      ["range-after", "KXBTC-26DEC1620-B94750", seventeenth, HOUR],
+      // Never set aside: the research was about Bitcoin.
+      ["other", OTHER, CLOSE - 5 * MINUTE, 5 * MINUTE],
+    ]
+    const ids = async (recordedAt: number, now: number) => {
+      const rows = memoryStore()
+      const recorded = await recordMinute(rows, recordedAt, {
+        whaleOrders: ORDERS.map(([id, ticker, ts, msToClose]) =>
+          whaleOrder({ id, ticker, ts, msToClose })
+        ),
+      })
+      expect(recorded).toEqual({ rejected: [] })
+      const recent = await loadRecentJournal(rows, now, 5)
+      return recent.whaleOrders.map(({ id }) => id)
+    }
+    // Newest first.
+    const shut = ["other", "hour-before", "last"]
+    expect(await ids(END, END)).toEqual(shut)
+    expect(await ids(OPENED - MINUTE, OPENED - 1)).toEqual(shut)
+    // The same rows, one millisecond later.
+    expect((await ids(OPENED - MINUTE, OPENED)).sort()).toEqual(
+      ORDERS.map(([id]) => id).sort()
+    )
   })
 
   it("loadJournal counts a contract by its series and by when it closes", async () => {
@@ -599,5 +658,116 @@ describe("the sealed weeks, on rows of their own", () => {
     } finally {
       await other.close()
     }
+  })
+})
+
+describe("loadFlowHistory and the sealed weeks", () => {
+  const QUARTER = 15 * MINUTE
+  const HOUR = 60 * MINUTE
+  const WINDOWS = Date.UTC(2026, 11, 6)
+  const HOURS = Date.UTC(2026, 11, 17)
+  /** Every market with the moment it closed. The names say what should happen to it. */
+  const MARKETS: Record<string, number> = {
+    "KXBTC15M-26DEC051845-45": WINDOWS - QUARTER,
+    // Closed at the very moment the sealed weeks begin: still open to read.
+    "KXBTC15M-26DEC051900-00": WINDOWS,
+    "KXBTC15M-26DEC051915-15": WINDOWS + QUARTER,
+    "KXBTC15M-26DEC281215-15": Date.UTC(2026, 11, 28, 17, 15),
+    "KXBTCD-26DEC1619-T94999.99": HOURS,
+    "KXBTCD-26DEC1620-T94999.99": HOURS + HOUR,
+    "KXBTC-26DEC1619-B94750": HOURS,
+    "KXBTC-26DEC1620-B94750": HOURS + HOUR,
+    // Never set aside: the research was about Bitcoin.
+    "KXETH15M-26DEC201215-15": Date.UTC(2026, 11, 20, 17, 15),
+  }
+  const sealed = (ticker: string): boolean =>
+    /^KXBTC15M-/.test(ticker)
+      ? (MARKETS[ticker] ?? 0) > WINDOWS
+      : /^KXBTCD?-/.test(ticker) && (MARKETS[ticker] ?? 0) > HOURS
+  const open = Object.keys(MARKETS).filter((ticker) => !sealed(ticker))
+  const all = Object.keys(MARKETS)
+
+  let own: TestDatabase
+  beforeAll(async () => {
+    own = await openTestDatabase()
+    await ensureSchema(own.db)
+    const rows = memoryStore()
+    await recordMinute(rows, END, {
+      tierResults: Object.entries(MARKETS).map(([ticker, closeTs]) =>
+        tierResult("whale", { ticker, closeTs, orders: 1 })
+      ),
+      whaleOrders: Object.entries(MARKETS).map(([ticker, closeTs]) =>
+        // Placed an hour and a half before the close: for some, before the sealed weeks began.
+        whaleOrder({
+          id: ticker,
+          ticker,
+          ts: closeTs - 90 * MINUTE,
+          msToClose: 90 * MINUTE,
+        })
+      ),
+    })
+    const copied = await flushJournal(rows, END, () => Promise.resolve(own.db))
+    expect(copied.status).toBe("done")
+  })
+  afterAll(() => own.close())
+
+  /** What a reading shows, as the tickers behind it: 90 days back, to reach every market. */
+  async function shown(now: number) {
+    const flow = await loadFlowHistory(own.db, now, { days: 90, orders: 500 })
+    const [total, ...others] = flow.totals
+    expect(others).toEqual([])
+    const days = flow.days.reduce((sum, { markets }) => sum + markets, 0)
+    return {
+      total: total?.markets ?? 0,
+      days,
+      whales: flow.whales.map(({ ticker }) => ticker).sort(),
+    }
+  }
+
+  it("leaves the sealed markets out of every total, day and list", async () => {
+    expect(open).toHaveLength(5)
+    for (const now of [
+      Date.UTC(2026, 11, 28, 17, 30),
+      Date.UTC(2027, 0, 10),
+      SEALED_UNTIL - 1,
+    ])
+      expect(await shown(now)).toEqual({
+        total: open.length,
+        days: open.length,
+        whales: [...open].sort(),
+      })
+  })
+
+  it("leaves the day out that holds nothing but sealed markets", async () => {
+    const { days } = await loadFlowHistory(own.db, SEALED_UNTIL - 1, {
+      days: 90,
+    })
+    expect(days.map(({ day }) => day)).toEqual([
+      "2026-12-20",
+      "2026-12-16",
+      "2026-12-05",
+    ])
+  })
+
+  it("shows them from the day the test is due", async () => {
+    for (const now of [SEALED_UNTIL, SEALED_UNTIL + 30 * DAY])
+      expect(await shown(now)).toEqual({
+        total: all.length,
+        days: all.length,
+        whales: [...all].sort(),
+      })
+    const { days } = await loadFlowHistory(own.db, SEALED_UNTIL, { days: 90 })
+    expect(days.map(({ day }) => day)).toContain("2026-12-28")
+  })
+
+  it("adds up the same markets in the totals as in the days", async () => {
+    // 30 trading days back from the 10th of January is the 12th of December.
+    const flow = await loadFlowHistory(own.db, Date.UTC(2027, 0, 10, 17))
+    expect(flow.from).toBe(Date.UTC(2026, 11, 12, 5))
+    expect(flow.totals).toMatchObject([{ tier: "whale", markets: 3 }])
+    expect(flow.days.map(({ day, markets }) => [day, markets])).toEqual([
+      ["2026-12-20", 1],
+      ["2026-12-16", 2],
+    ])
   })
 })

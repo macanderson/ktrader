@@ -48,7 +48,6 @@ export {
 } from "./journal"
 export {
   type JournalEntry,
-  type LeftOut,
   listNews,
   listPredictions,
   listTierDays,
@@ -56,6 +55,7 @@ export {
   type PredictionQuery,
   type TierDay,
 } from "./journal-queries"
+export type { LeftOut } from "./left-out"
 export type { Page, PageRequest } from "./paging"
 export { sumTiers, type TierTotal, type TierTotalsQuery } from "./tier-totals"
 export {

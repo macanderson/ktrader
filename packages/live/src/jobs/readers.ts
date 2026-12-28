@@ -11,9 +11,10 @@
  *
  * The sealed weeks (`seal.ts`) stay shut here, so that no page has to think of
  * them: until their test is due, `loadRecentJournal`, `loadScores`,
- * `loadJournal`, `loadWeights` and `loadPlaybook` give out no score, total or
- * history that rests on a sealed market, and no result of one. `loadArchiveDay`
- * gives out no sealed day. `loadFlowHistory` does not know the seal yet.
+ * `loadJournal`, `loadFlowHistory`, `loadWeights` and `loadPlaybook` give out
+ * no score, total, order or history that rests on a sealed market, and no
+ * result of one. `loadArchiveDay` gives out no sealed day. Each goes by the
+ * `now` it is given, and asks `seal.ts` what is sealed then.
  */
 import type {
   CalibrationBin,
@@ -23,6 +24,7 @@ import type {
   ScoreLine,
   TierResult,
 } from "@ktrader/core"
+import { newYorkDay, newYorkDayStart } from "@ktrader/core"
 import { calibrationBins } from "@ktrader/core/learning/calibration"
 import { scoreboard } from "@ktrader/core/learning/scoreboard"
 import type { Night } from "@ktrader/core/learning/trust"
@@ -112,7 +114,7 @@ export interface RecentJournal {
   entries: JournalLine[]
   /** What each size class did in the markets that finished in this stretch. Sealed markets are left out. */
   tierResults: TierResult[]
-  /** Orders of the two biggest size classes in those markets, newest first. */
+  /** Orders of the two biggest size classes, newest first. One in a sealed market is left out, whenever it was placed. */
   whaleOrders: ParentOrder[]
   /** When the newest prediction was made. Null when there is none. */
   ts: number | null
@@ -146,7 +148,13 @@ export async function loadRecentJournal(
     tierResults: found.tierResults.filter(
       ({ ticker, closeTs }) => !isSealedMarket(seriesOf(ticker), closeTs, now)
     ),
-    whaleOrders: [...found.whaleOrders].sort((a, b) => b.ts - a.ts),
+    whaleOrders: found.whaleOrders
+      // An order counts by the moment its market closes, not by when it was placed.
+      .filter(
+        ({ ticker, ts, msToClose }) =>
+          !isSealedMarket(seriesOf(ticker), ts + msToClose, now)
+      )
+      .sort((a, b) => b.ts - a.ts),
     ts: entries[0]?.prediction.ts ?? null,
   }
 }
@@ -255,9 +263,11 @@ export async function loadJournal(
 }
 
 export interface FlowHistory {
+  /** Midnight in New York at the start of the first day counted. */
+  from: number
   /** Largest size first, over all the days asked for. */
   totals: TierTotal[]
-  /** Day by day, newest first. */
+  /** Day by day, newest first: the same markets as in `totals`. */
   days: TierDay[]
   /** The newest orders of the two biggest size classes. */
   whales: ParentOrder[]
@@ -265,7 +275,12 @@ export interface FlowHistory {
 
 /**
  * What the size classes did in finished markets, from Postgres. For the Flow
- * page, next to what it shows live. 30 days and 50 orders unless said otherwise.
+ * page, next to what it shows live. 30 trading days in New York, today
+ * included, and 50 orders unless said otherwise.
+ *
+ * Markets of the sealed weeks are in no total, no day and no list before the
+ * day their test is due (`sealedSeries`). An order counts by the moment its
+ * market closed, not by when it was placed.
  */
 export async function loadFlowHistory(
   db: Db,
@@ -276,12 +291,24 @@ export async function loadFlowHistory(
     kind,
   }: { days?: number; orders?: number; kind?: MarketKind } = {}
 ): Promise<FlowHistory> {
+  const leftOut = sealedSeries(now)
+  // From the middle of the day, so that a clock change cannot land it on the wrong side of midnight.
+  const from = newYorkDayStart(
+    newYorkDayStart(now) + DAY / 2 - (days - 1) * DAY
+  )
+  const firstDay = newYorkDay(from + DAY / 2)
   const [totals, byDay, whales] = await Promise.all([
-    sumTiers(db, { from: now - days * DAY, kind }),
-    listTierDays(db, { limit: days, kind }),
-    listWhaleOrders(db, { limit: orders }),
+    sumTiers(db, { from, kind, leftOut }),
+    listTierDays(db, { limit: days, kind, leftOut }),
+    listWhaleOrders(db, { limit: orders, leftOut }),
   ])
-  return { totals, days: byDay.rows, whales: whales.rows }
+  return {
+    from,
+    totals,
+    // The list goes by the newest day with a market in it, which can be long ago.
+    days: byDay.rows.filter(({ day }) => day >= firstDay),
+    whales: whales.rows,
+  }
 }
 
 /**

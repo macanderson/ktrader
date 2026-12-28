@@ -16,7 +16,6 @@ import {
 import { predictionId } from "@ktrader/core/records/prediction"
 import {
   and,
-  type Column,
   desc,
   eq,
   getTableColumns,
@@ -25,13 +24,12 @@ import {
   isNotNull,
   lt,
   lte,
-  not,
-  type SQL,
   sql,
 } from "drizzle-orm"
 
 import { isMoment } from "./check"
 import type { Db } from "./client"
+import { type LeftOut, seriesOfTicker, without } from "./left-out"
 import {
   newestFirst,
   olderThan,
@@ -53,28 +51,6 @@ export interface JournalEntry {
   /** Null while the result is not known. */
   outcome: Outcome | null
 }
-
-/**
- * Contracts to leave out, by series: those that close after the given moment, in
- * epoch ms. For data that is set aside and may not be read yet.
- */
-export type LeftOut = Readonly<Record<string, number>>
-
-/** Everything but the contracts in `leftOut`. Nothing to add when that is empty. */
-export const withoutLeftOut = (
-  series: Column | SQL,
-  closeTs: Column,
-  leftOut: LeftOut | undefined
-): SQL | undefined =>
-  and(
-    ...Object.entries(leftOut ?? {}).map(([name, from]) =>
-      not(sql`(${series} = ${name} and ${gt(closeTs, from)})`)
-    )
-  )
-
-/** The series of a contract, read from its ticker: "KXBTC15M-26DEC281215-15" is of "KXBTC15M". */
-export const seriesOfTicker = (ticker: Column): SQL =>
-  sql`split_part(${ticker}, '-', 1)`
 
 export interface PredictionQuery extends PageRequest {
   /** When they were made, in epoch ms: from (inclusive) to (exclusive). */
@@ -133,11 +109,7 @@ export async function listPredictions(
         query.settled ? isNotNull(outcomes.ticker) : undefined,
         secondsLeft &&
           sql`extract(epoch from ${predictions.closeTs} - ${predictions.ts}) between ${secondsLeft.min} and ${secondsLeft.max}`,
-        withoutLeftOut(
-          predictions.seriesTicker,
-          predictions.closeTs,
-          query.leftOut
-        )
+        without(query.leftOut, predictions.seriesTicker, predictions.closeTs)
       )
     )
     .orderBy(...newestFirst(predictions.ts, predictions.ticker))
@@ -208,18 +180,32 @@ const DAY_MS = 86_400_000
 /**
  * Big orders against small ones, day by day, newest first. `limit` is in days, 30
  * unless said otherwise, and a page never ends in the middle of one. With `kind` a
- * page can be empty and still have a next one.
+ * page can be empty and still have a next one. Markets in `leftOut` are in no day
+ * and no page begins with them.
  */
 export async function listTierDays(
   db: Db,
-  { cursor, limit = 30, kind }: PageRequest & { kind?: MarketKind } = {}
+  {
+    cursor,
+    limit = 30,
+    kind,
+    leftOut,
+  }: PageRequest & { kind?: MarketKind; leftOut?: LeftOut } = {}
 ): Promise<Page<TierDay>> {
   const until = Number(cursor)
+  const allowed = without(
+    leftOut,
+    seriesOfTicker(tierResults.ticker),
+    tierResults.closeTs
+  )
   const [newest] = await db
     .select({ closeTs: tierResults.closeTs })
     .from(tierResults)
     .where(
-      cursor && isMoment(until) ? lte(tierResults.closeTs, until) : undefined
+      and(
+        cursor && isMoment(until) ? lte(tierResults.closeTs, until) : undefined,
+        allowed
+      )
     )
     .orderBy(desc(tierResults.closeTs))
     .limit(1)
@@ -254,7 +240,8 @@ export async function listTierDays(
       and(
         gt(tierResults.closeTs, from),
         lte(tierResults.closeTs, newest.closeTs),
-        kind && eq(outcomes.kind, kind)
+        kind && eq(outcomes.kind, kind),
+        allowed
       )
     )
     .groupBy(day, tierResults.tier)
@@ -262,15 +249,20 @@ export async function listTierDays(
   const older = await db
     .select({ closeTs: tierResults.closeTs })
     .from(tierResults)
-    .where(lte(tierResults.closeTs, from))
+    .where(and(lte(tierResults.closeTs, from), allowed))
     .limit(1)
   return { rows, next: older.length > 0 ? String(from) : null }
 }
 
-/** Orders of the two biggest size classes, newest first. */
+/** Orders of the two biggest size classes, newest first. An order in a market in `leftOut` is not listed, whenever it was placed. */
 export async function listWhaleOrders(
   db: Db,
-  { cursor, limit, ticker }: PageRequest & { ticker?: string } = {}
+  {
+    cursor,
+    limit,
+    ticker,
+    leftOut,
+  }: PageRequest & { ticker?: string; leftOut?: LeftOut } = {}
 ): Promise<Page<ParentOrder>> {
   const size = pageSize(limit)
   const rows = await db
@@ -279,7 +271,12 @@ export async function listWhaleOrders(
     .where(
       and(
         olderThan(whaleOrders.ts, whaleOrders.id, cursor),
-        ticker === undefined ? undefined : eq(whaleOrders.ticker, ticker)
+        ticker === undefined ? undefined : eq(whaleOrders.ticker, ticker),
+        without(
+          leftOut,
+          seriesOfTicker(whaleOrders.ticker),
+          sql`(${whaleOrders.ts} + ${whaleOrders.msToClose} * interval '1 millisecond')`
+        )
       )
     )
     .orderBy(...newestFirst(whaleOrders.ts, whaleOrders.id))
