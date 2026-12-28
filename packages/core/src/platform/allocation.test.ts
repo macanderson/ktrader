@@ -66,20 +66,27 @@ describe("the last contracts", () => {
     expect(share(6, { d: 9, b: 9, a: 9, c: 9 })).toEqual(given)
   })
 
-  it("go around, so that nobody is ahead over many signals", () => {
-    const sums = new Map<string, number>()
-    const signals = 4_000
-    for (let i = 0; i < signals; i++) {
-      // Ids that differ as little as real ones do.
-      const given = share(1, four, `sample-first:SAMPLE-1:${i * 1_000}`)
-      for (const [id, count] of Object.entries(given))
-        sums.set(id, (sums.get(id) ?? 0) + count)
+  it.each<[string, Record<string, number>]>([
+    ["accounts", four],
+    ["bots of two accounts", { "a/1": 9, "a/2": 9, "b/1": 9, "b/2": 9 }],
+  ])(
+    "go around, so that over many signals none of four %s is ahead",
+    (_, asked) => {
+      const sums = new Map<string, number>()
+      const signals = 4_000
+      for (let i = 0; i < signals; i++) {
+        // Ids that differ as little as real ones do.
+        const given = share(1, asked, `sample-first:SAMPLE-1:${i * 1_000}`)
+        for (const [id, count] of Object.entries(given))
+          sums.set(id, (sums.get(id) ?? 0) + count)
+      }
+      expect(sums.size).toBe(4)
+      for (const count of sums.values()) {
+        expect(count).toBeGreaterThan(signals * 0.22)
+        expect(count).toBeLessThan(signals * 0.28)
+      }
     }
-    for (const count of sums.values()) {
-      expect(count).toBeGreaterThan(signals * 0.22)
-      expect(count).toBeLessThan(signals * 0.28)
-    }
-  })
+  )
 })
 
 describe("several bots of one account", () => {

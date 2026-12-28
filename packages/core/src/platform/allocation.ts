@@ -44,20 +44,20 @@ export function allocate({
     accounts.set(accountId, bots)
   }
 
-  const place = placeOf(signalId)
   const wanted = new Map(
     Array.from(accounts, ([accountId, bots]) => [
       accountId,
       Array.from(bots.values()).reduce((sum, contracts) => sum + contracts, 0),
     ])
   )
-  const parts = split(room, wanted, place)
+  const parts = split(room, wanted, placeOf(signalId))
   const result = new Map<string, Qty>()
   for (const [accountId, bots] of accounts)
     for (const [botId, contracts] of split(
       parts.get(accountId) ?? 0,
       bots,
-      place
+      // A place of its own: with the same one for both, the last contract could always go to the same bot.
+      placeOf(`${signalId}:${accountId}`)
     ))
       result.set(botId, contracts * CONTRACT)
   return result
@@ -104,11 +104,11 @@ function split(
 const wholeContracts = (qty: Qty): number =>
   Number.isSafeInteger(qty) && qty > 0 ? Math.floor(qty / CONTRACT) : 0
 
-/** A number that follows from the signal alone and lands anywhere, so that over many signals everybody is first equally often. */
-function placeOf(signalId: string): number {
+/** A number that follows from the text alone and lands anywhere, so that over many signals everybody is first equally often. */
+function placeOf(text: string): number {
   let hash = 0x811c9dc5
-  for (let i = 0; i < signalId.length; i++)
-    hash = Math.imul(hash ^ signalId.charCodeAt(i), 0x01000193)
+  for (let i = 0; i < text.length; i++)
+    hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193)
   hash = Math.imul(hash ^ (hash >>> 16), 0x85ebca6b)
   hash = Math.imul(hash ^ (hash >>> 13), 0xc2b2ae35)
   return (hash ^ (hash >>> 16)) >>> 0
