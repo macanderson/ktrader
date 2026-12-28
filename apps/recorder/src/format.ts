@@ -73,8 +73,17 @@ export type Line =
       bookPrices: "yes"
       sealedUntilTs: number
     })
-  /** A whole order book: Kalshi's, or at the start of an hour our own copy of it. */
-  | (FromKalshi & { t: "snapshot"; src: "kalshi" | "checkpoint" })
+  /**
+   * A whole order book: Kalshi's, or at the start of an hour our own copy of it.
+   * An hour that was joined from shifts also has `handover`: our own copy at the
+   * moment the file goes on with another shift's changes. `shift` names the shift
+   * whose changes follow.
+   */
+  | (FromKalshi & {
+      t: "snapshot"
+      src: "kalshi" | "checkpoint" | "handover"
+      shift?: string
+    })
   /** One change to an order book. */
   | (FromKalshi & { t: "delta" })
   | (FromKalshi & { t: "trade" })

@@ -1,0 +1,23 @@
+import { getDocuments, getViewer } from "@ktrader/db"
+import { connection } from "next/server"
+import { readHealth } from "recorder/shift"
+
+import { readKey } from "../../cron/cron"
+import { createHealth } from "./health"
+
+export const maxDuration = 30
+
+const health = createHealth({
+  viewer: getViewer,
+  key: readKey,
+  store: getDocuments,
+  read: readHealth,
+  env: process.env,
+  now: () => Date.now(),
+})
+
+/** How the recorder's shifts and the packer are doing. For the owner only. */
+export async function GET(): Promise<Response> {
+  await connection()
+  return health()
+}

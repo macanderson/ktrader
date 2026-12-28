@@ -111,7 +111,14 @@ function checked(name: string): string {
 
 const TIMEOUT_MS = 10_000
 
-export function blobStore(): DocumentStore {
+/**
+ * A private Blob store. Without a token it is the deployment's own. With one
+ * it is the store that token belongs to, such as a second store for a second
+ * copy.
+ */
+export function blobStore(token?: string): DocumentStore {
+  /** Goes into every call. Empty for the deployment's own store. */
+  const own = token === undefined ? {} : { token }
   const save = async (
     name: string,
     body: string | Uint8Array,
@@ -123,6 +130,7 @@ export function blobStore(): DocumentStore {
       // The library would otherwise go on trying for a quarter of an hour.
       abortSignal: AbortSignal.timeout(TIMEOUT_MS),
       ...condition,
+      ...own,
     })
     return strong(etag)
   }
@@ -132,6 +140,7 @@ export function blobStore(): DocumentStore {
       access: "private",
       useCache: false,
       abortSignal: AbortSignal.timeout(TIMEOUT_MS),
+      ...own,
     })
     if (found?.statusCode !== 200) return null
     const body = await new Response(found.stream).arrayBuffer()
@@ -180,6 +189,7 @@ export function blobStore(): DocumentStore {
         prefix,
         cursor: next ?? undefined,
         abortSignal: AbortSignal.timeout(TIMEOUT_MS),
+        ...own,
       })
       return {
         documents: page.blobs.map(({ pathname, etag }) => ({
@@ -192,7 +202,10 @@ export function blobStore(): DocumentStore {
     async remove(names) {
       // One request takes a thousand names, and none for an empty list.
       for (const some of chunks(names.map(checked), 1_000))
-        await del(some, { abortSignal: AbortSignal.timeout(TIMEOUT_MS) })
+        await del(some, {
+          abortSignal: AbortSignal.timeout(TIMEOUT_MS),
+          ...own,
+        })
     },
   }
 }

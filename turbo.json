@@ -9,6 +9,7 @@
     "CRON_SECRET",
     "BOT_*",
     "E2E_*",
+    "RECORDER_*",
     "VERCEL",
     "VERCEL_*",
     "E2E_PORT"
