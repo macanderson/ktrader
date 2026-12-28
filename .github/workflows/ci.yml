@@ -68,7 +68,7 @@ jobs:
       - name: Which browser belongs to this version of Playwright
         id: playwright
         run: echo "version=$(pnpm --filter web exec playwright --version | grep -oE '[0-9.]+$')" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: browser
         with:
           path: ~/.cache/ms-playwright
@@ -76,6 +76,12 @@ jobs:
       - name: Download the browser
         if: steps.browser.outputs.cache-hit != 'true'
         run: pnpm --filter web exec playwright install --only-shell chromium
+      # Saved here and not at the end, so that a failing test does not lose it.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.browser.outputs.cache-hit != 'true' && matrix.part == 1
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.browser.outputs.cache-primary-key }}
       - run: pnpm --filter web exec playwright install-deps chromium
       # One test at a time. Four servers run next to the browser, and the tests that look
       # for a jump in the layout need a machine that is not busy with a second browser.
