@@ -1,0 +1,77 @@
+/**
+ * Made-up data for the tests of the Backtest page. Nothing in the app imports
+ * this, and none of the numbers is market data.
+ */
+import type { MarketBars } from "@ktrader/core"
+import { fairMarkets } from "@ktrader/core/sim/testing"
+import type { DatasetManifest, DocumentStore } from "@ktrader/db"
+import { memoryStore, publishDataset, saveShard } from "@ktrader/db"
+
+const MINUTE = 60_000
+const DAY = 24 * 60 * MINUTE
+const LIFE = 15 * MINUTE
+
+export interface SampleDays {
+  /** The first UTC day, at midnight. */
+  firstDay: number
+  days: number
+  /** 15-minute markets on each day, 96 at most. */
+  perDay: number
+  seed?: number
+}
+
+/**
+ * 15-minute markets in which every price is fair, the same number on each UTC
+ * day, grouped by the day they close in. A market closes at a quarter of an
+ * hour, the last one of a day at its last midnight.
+ */
+export function sampleDays({
+  firstDay,
+  days,
+  perDay,
+  seed = 7,
+}: SampleDays): MarketBars[][] {
+  const markets = fairMarkets({
+    seed,
+    count: days * perDay,
+    bars: LIFE / MINUTE,
+    stepMs: MINUTE,
+  })
+  return Array.from({ length: days }, (_, day) =>
+    markets.slice(day * perDay, (day + 1) * perDay).map((market, slot) => {
+      const closeTs = firstDay + (day + 1) * DAY - (perDay - 1 - slot) * LIFE
+      return { ...market, openTs: closeTs - LIFE, closeTs }
+    })
+  )
+}
+
+export const SAMPLE_DATASET = "sample-15m"
+
+/** Saves these days as a dataset whose days that end after `lockedFrom` are locked. */
+export async function publishSample(
+  store: DocumentStore,
+  days: readonly MarketBars[][],
+  lockedFrom: number,
+  id = SAMPLE_DATASET
+): Promise<DatasetManifest> {
+  const shards = []
+  for (const markets of days) shards.push(await saveShard(store, id, markets))
+  return publishDataset(
+    store,
+    {
+      id,
+      title: "Sample contracts",
+      kind: "updown",
+      stepMs: MINUTE,
+      lockedFrom,
+      source: "Made up for a test.",
+    },
+    shards
+  )
+}
+
+/** A store that keeps its documents in memory and says that it is file storage. */
+export const sampleStore = (): DocumentStore => ({
+  ...memoryStore(),
+  kind: "folder",
+})

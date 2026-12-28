@@ -1,0 +1,56 @@
+/**
+ * What the routes of the Backtest page have in common: the storage of this
+ * deployment, who is asking, and how an answer goes out. The decisions are in
+ * `lib/backtest/server/service.ts`.
+ */
+import { randomUUID } from "node:crypto"
+
+import { getDb, getDocuments, getViewer } from "@ktrader/db"
+
+import type { Refusal } from "@/lib/backtest/api"
+import type { Answer, BacktestTools } from "@/lib/backtest/server/service"
+
+const HEADERS = { "Cache-Control": "no-store" }
+
+const NO_ANSWER: Refusal = {
+  reason: "unreachable",
+  error: "The storage did not answer. Try again in a moment.",
+}
+
+export async function backtestTools(): Promise<BacktestTools> {
+  return {
+    store: getDocuments(),
+    database: getDb,
+    viewer: await getViewer(),
+    now: () => Date.now(),
+    newId: randomUUID,
+  }
+}
+
+/** What the page sent, or null when that is not JSON. */
+export async function bodyOf(request: Request): Promise<unknown> {
+  try {
+    return (await request.json()) as unknown
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Asks the service and sends its answer. Storage that breaks in the middle is an
+ * answer too: what it said stays here, because it can name what is secret.
+ */
+export async function answer<T>(
+  ask: (tools: BacktestTools) => Promise<Answer<T>>,
+  send: (value: T) => Response = (value) =>
+    Response.json(value, { headers: HEADERS })
+): Promise<Response> {
+  try {
+    const found = await ask(await backtestTools())
+    return found.ok
+      ? send(found.value)
+      : Response.json(found.refusal, { status: found.status, headers: HEADERS })
+  } catch {
+    return Response.json(NO_ANSWER, { status: 503, headers: HEADERS })
+  }
+}

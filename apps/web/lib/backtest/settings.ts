@@ -1,0 +1,192 @@
+/**
+ * What the form on the Backtest page holds: the data, the rule, the days and
+ * the reaction time. Pure, so that what the page sends to the server is tested.
+ */
+import type { Reaction, Rule } from "@ktrader/core"
+import { BOT_REACTION, HAND_REACTION } from "@ktrader/core"
+import { PRESETS } from "@ktrader/core/rules/presets"
+import { ruleHash } from "@ktrader/core/rules/schema"
+
+import type { DatasetView, RunView, SavedRuleView, StartRequest } from "./api"
+import { checkDraft, lockedDays, openDays, periodOf } from "./draft"
+import type { Draft } from "./draft"
+
+export interface Settings {
+  datasetId: string
+  /** Where the rule in the form came from: `preset:<id>` or `saved:<id>`. */
+  source: string
+  draft: Draft
+  /** The first and the last day of the run, as "2026-10-05". */
+  firstDay: string
+  lastDay: string
+  reaction: Reaction["kind"]
+}
+
+/** The choice that says: the rule is no longer the one that was picked. */
+export const CHANGED = "changed"
+
+export const REACTIONS: Record<Reaction["kind"], Reaction> = {
+  bot: BOT_REACTION,
+  hand: HAND_REACTION,
+}
+
+export interface RuleChoice {
+  value: string
+  label: string
+  group: string
+  rule: Rule
+  /** What the rule bets on, or when it was committed. */
+  note: string | null
+}
+
+/** The rules to start from for this data: the owner's own first, then the ready-made ones. */
+export function ruleChoices(
+  dataset: DatasetView,
+  rules: readonly SavedRuleView[]
+): RuleChoice[] {
+  const fits = ({ market }: Rule): boolean => market === dataset.info.kind
+  return [
+    ...rules
+      .filter(({ rule }) => fits(rule))
+      .map(({ id, name, rule, committedTs }) => ({
+        value: `saved:${id}`,
+        label: name,
+        group: "Your rules",
+        rule,
+        note:
+          committedTs === null
+            ? null
+            : "Committed. It cannot be changed: a change makes it another rule.",
+      })),
+    ...PRESETS.filter(({ rule }) => fits(rule)).map(
+      ({ id, name, note, rule }) => ({
+        value: `preset:${id}`,
+        label: name,
+        group: "Ready-made",
+        rule,
+        note,
+      })
+    ),
+  ]
+}
+
+const days = (dataset: DatasetView): Pick<Settings, "firstDay" | "lastDay"> => {
+  const open = openDays(dataset)
+  return { firstDay: open[0]?.day ?? "", lastDay: open.at(-1)?.day ?? "" }
+}
+
+/** The form as it opens: the first rule for this data, on all of its open days. */
+export function settingsFor(
+  dataset: DatasetView,
+  rules: readonly SavedRuleView[]
+): Settings | null {
+  const [first] = ruleChoices(dataset, rules)
+  if (!first) return null
+  return {
+    datasetId: dataset.info.id,
+    source: first.value,
+    draft: first.rule,
+    ...days(dataset),
+    reaction: "bot",
+  }
+}
+
+/** Another rule to start from. What was typed over the old one is gone. */
+export function withRule(
+  settings: Settings,
+  choice: RuleChoice | undefined
+): Settings {
+  return choice
+    ? { ...settings, source: choice.value, draft: choice.rule }
+    : settings
+}
+
+/** What the rule picker shows: the rule that was picked, or that it has been changed since. */
+export function sourceOf(
+  { source, draft }: Settings,
+  choices: readonly RuleChoice[]
+): string {
+  const picked = choices.find(({ value }) => value === source)
+  const { rule } = checkDraft(draft)
+  return picked && rule && ruleHash(rule) === ruleHash(picked.rule)
+    ? source
+    : CHANGED
+}
+
+export type RunProblem =
+  | { field: "rule"; text: string }
+  | { field: "firstDay" | "lastDay"; text: string }
+
+/** Why the form cannot start a run yet, or the request that starts one. */
+export function openRequest(
+  settings: Settings,
+  dataset: DatasetView
+): { ok: true; request: StartRequest } | { ok: false; problem: RunProblem } {
+  const { firstDay, lastDay, draft } = settings
+  const no = (problem: RunProblem) => ({ ok: false as const, problem })
+  const { rule, problems } = checkDraft(draft)
+  if (!rule) {
+    const [text = "It is not a valid rule."] = problems.values()
+    return no({ field: "rule", text })
+  }
+  if (firstDay === "") return no({ field: "firstDay", text: "Pick a day." })
+  if (lastDay === "") return no({ field: "lastDay", text: "Pick a day." })
+  const period = periodOf(dataset, firstDay, lastDay)
+  if (!period)
+    return no({ field: "lastDay", text: "The last day is before the first." })
+  if (period.days.length === 0)
+    return no({
+      field: "lastDay",
+      text:
+        openDays(dataset).length === 0
+          ? "This data has no open days yet."
+          : "No open day lies between these two.",
+    })
+  return {
+    ok: true,
+    request: {
+      datasetId: dataset.info.id,
+      locked: false,
+      rule,
+      reaction: REACTIONS[settings.reaction],
+      from: period.from,
+      to: period.to,
+    },
+  }
+}
+
+/** How far a rule is on its way to the locked weeks of a dataset. */
+export interface LockSteps {
+  /** How many days are locked. Zero when the data ends before the lock. */
+  days: number
+  /** It has shown a result on the open days. */
+  tested: boolean
+  /** The saved rule that is this very rule and is committed, if there is one. */
+  committed: SavedRuleView | null
+  /** Its look at the locked weeks, once it has been asked for. */
+  look: RunView | null
+}
+
+export function lockSteps(
+  dataset: DatasetView,
+  rules: readonly SavedRuleView[],
+  rule: Rule | null
+): LockSteps {
+  const hash = rule ? ruleHash(rule) : null
+  return {
+    days: lockedDays(dataset).length,
+    tested: hash !== null && dataset.tested.includes(hash),
+    committed:
+      rules.find(
+        (saved) => saved.ruleHash === hash && saved.committedTs !== null
+      ) ?? null,
+    look: dataset.looks.find((run) => run.ruleHash === hash) ?? null,
+  }
+}
+
+/** "1.2 MB", or kilobytes for what is smaller. */
+export function megabytes(bytes: number): string {
+  if (bytes <= 0) return "0 kB"
+  if (bytes < 100_000) return `${Math.max(1, Math.round(bytes / 1_000))} kB`
+  return `${(bytes / 1_000_000).toFixed(1)} MB`
+}
