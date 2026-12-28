@@ -10,7 +10,10 @@ owner's decisions and the rules every lane follows.
 
 ## What is finished
 
-Lint, types, 3,819 tests, the production build and 135 browser tests pass on `main`.
+Lint, types, 4,119 tests, the production build and 169 browser tests pass on `main`.
+
+The deployed app is locked. The owner signs in with `OWNER_ACCESS_KEY` (`docs/architecture.md`, "The owner
+lock"). Without that setting in Vercel the app shows "ktrader is locked" to everybody.
 
 | Part              | State                                                                                                                                                                                                                                                      |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
