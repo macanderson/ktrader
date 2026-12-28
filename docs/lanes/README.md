@@ -20,7 +20,7 @@ Strategy tests are not in this public repository. Their plans are in the private
 | I    | [News and Flow pages](i-news-flow.md)                        | 2     | Done, merged |
 | J    | [Backtest page](j-backtest.md)                               | 2     | Done, merged |
 | K    | [Bot page](k-bot-page.md)                                    | 2     | Not started  |
-| L    | [Recorder on Vercel, without a server](l-recorder-vercel.md) | 2     | In progress  |
+| L    | [Recorder on Vercel, without a server](l-recorder-vercel.md) | 2     | Done, merged |
 
 Phase 2 starts when phase 1 is merged: its lanes build on the jobs' readers (`docs/jobs.md`), the stricter limits and the
 live pages.

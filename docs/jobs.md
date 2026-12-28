@@ -57,8 +57,9 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   `BLOB_*`, `KALSHI_*`, `POSTGRES_*`, `PG*`, `RECORDER_SECOND_BLOB_TOKEN` and
   `RECORDER_NOTIFY_URL`.
 - **Kalshi's allowance.** Kalshi counts requests by address. The jobs use two
-  clients (`packages/live/src/jobs/kalshi.ts`): one for bulk reading at 28 tokens a
-  second, one for the few quick reads at 10. Learning, the datasets and the
+  clients (`packages/live/src/jobs/kalshi.ts`): one for bulk reading at 20 tokens a
+  second, one for the few quick reads at 10. With the recorder's shifts at 8 that is 38, below
+  the 40 a second the project allows itself. Learning, the datasets and the
   archive share one lease, `jobs/leases/kalshi.json`, so only one of them reads in
   bulk at a time. A job that finds the lease taken reports `busy` and tries again
   on its next run. A lease runs out by itself soon after its job's time is up.

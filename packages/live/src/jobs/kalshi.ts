@@ -2,8 +2,9 @@
  * Kalshi's public API for the scheduled jobs.
  *
  * Kalshi counts requests by address, and the jobs share theirs with the live
- * prices. So they ask slowly, below 40 tokens a second between them: a job that
- * is behind takes a few runs more, and nothing on screen has to wait for it.
+ * prices. So they ask slowly, below 40 tokens a second between them and the
+ * recorder's shifts (`SHIFT_PACE`): a job that is behind takes a few runs more,
+ * and nothing on screen has to wait for it.
  */
 import { createBudget } from "@ktrader/kalshi/budget"
 import { KalshiRest } from "@ktrader/kalshi/rest"
@@ -12,7 +13,7 @@ import { KalshiRest } from "@ktrader/kalshi/rest"
  * For reading the past in bulk: learning, the datasets and the archive. Only the
  * holder of `KALSHI_LEASE` reads, so this pace is all of them together.
  */
-export const BULK_PACE = { capacity: 100, perSecond: 28 }
+export const BULK_PACE = { capacity: 100, perSecond: 20 }
 
 /**
  * For the few things that cannot wait behind a day of charts: Bitcoin's last

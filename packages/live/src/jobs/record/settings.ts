@@ -5,7 +5,8 @@ import type { ReadKey } from "../../open-hub"
  * The pace at which the shifts read Kalshi's lists of markets. A shift reads
  * the list of every family when it starts and again twenty seconds later, so a
  * start takes about 1,200 tokens. All shifts of one process share this
- * allowance. `docs/recorder-on-vercel.md` says what that adds to the jobs' own.
+ * allowance. With the jobs' own two it stays below 40 tokens a second: the bulk
+ * reading gives way, because the past can wait and a shift cannot.
  */
 export const SHIFT_PACE = { capacity: 1_200, perSecond: 8 }
 

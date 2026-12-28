@@ -63,8 +63,11 @@ describe("the pace of the shifts' list reads", () => {
     expect(SHIFT_PACE.capacity / SHIFT_PACE.perSecond).toBeLessThan(5 * 60)
   })
 
-  it("is small next to the jobs' own", () => {
+  it("stays below 40 tokens a second together with the jobs' own", () => {
     expect(SHIFT_PACE.perSecond).toBeLessThan(QUICK_PACE.perSecond)
-    expect(SHIFT_PACE.perSecond).toBeLessThan(BULK_PACE.perSecond / 3)
+    expect(SHIFT_PACE.perSecond).toBeLessThan(BULK_PACE.perSecond)
+    expect(
+      SHIFT_PACE.perSecond + QUICK_PACE.perSecond + BULK_PACE.perSecond
+    ).toBeLessThan(40)
   })
 })

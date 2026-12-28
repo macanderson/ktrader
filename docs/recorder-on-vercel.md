@@ -178,9 +178,9 @@ twice for every family when it starts, then around every close and every five
 minutes. A list costs 100 of Kalshi's tokens. That is about 1,200 tokens at a
 shift's start and about 5 to 6 a second on average with three shifts. The
 shifts have their own pace, 8 tokens a second for all shifts in one process
-(`SHIFT_PACE`). The other jobs plan with 38 of the 40 a second that the project
-allows itself, so in a busy second the sum can pass 40. Kalshi's own limit is
-far higher. If Kalshi answers "too many requests", the client waits as long as
+(`SHIFT_PACE`). The other jobs read at 30 tokens a second at most: 20 for
+bulk reading and 10 for quick reads. Together that is 38, below the 40 a second
+the project allows itself. If Kalshi answers "too many requests", the client waits as long as
 Kalshi says and tries again. If that shows up in the answers, record fewer
 families (`RECORDER_FAMILIES`).
 

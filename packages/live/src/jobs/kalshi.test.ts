@@ -68,7 +68,7 @@ describe("the jobs' two ways to Kalshi", () => {
     const atOnce = fetch.mock.calls.length
     await vi.advanceTimersByTimeAsync(10_000)
     const inTenSeconds = fetch.mock.calls.length - atOnce
-    // Ten seconds refill 280 tokens. A request costs a whole number of them.
+    // Ten seconds refill 200 tokens. A request costs a whole number of them.
     expect(inTenSeconds).toBeGreaterThan(0)
     expect(inTenSeconds).toBeLessThanOrEqual(BULK_PACE.perSecond * 10)
     await vi.runAllTimersAsync()
