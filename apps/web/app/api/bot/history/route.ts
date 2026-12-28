@@ -1,5 +1,7 @@
 import { connection } from "next/server"
 
+import { requireOwner } from "../../../owner"
+
 import { readHistory } from "../service"
 import { answer } from "../tools"
 
@@ -10,6 +12,8 @@ import { answer } from "../tools"
  */
 export async function GET(request: Request): Promise<Response> {
   await connection()
+  const stranger = await requireOwner()
+  if (stranger) return stranger
   const asked = new URL(request.url).searchParams
   return answer((tools) =>
     readHistory(tools, {

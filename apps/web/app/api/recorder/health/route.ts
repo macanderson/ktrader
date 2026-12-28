@@ -3,6 +3,7 @@ import { connection } from "next/server"
 import { readHealth } from "recorder/shift"
 
 import { readKey } from "../../cron/cron"
+import { requireOwnerOrJob } from "../../../owner"
 import { createHealth } from "./health"
 
 export const maxDuration = 30
@@ -16,8 +17,11 @@ const health = createHealth({
   now: () => Date.now(),
 })
 
-/** How the recorder's shifts and the packer are doing. For the owner only. */
+/**
+ * How the recorder's shifts and the packer are doing. For the owner, and for a
+ * monitor that sends the secret of the scheduled jobs.
+ */
 export async function GET(): Promise<Response> {
   await connection()
-  return health()
+  return (await requireOwnerOrJob()) ?? health()
 }

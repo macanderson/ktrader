@@ -10,6 +10,8 @@ import { getDb, getDocuments, getViewer } from "@ktrader/db"
 import type { Refusal } from "@/lib/backtest/api"
 import type { Answer, BacktestTools } from "@/lib/backtest/server/service"
 
+import { requireOwnerPage } from "../../owner"
+
 const HEADERS = { "Cache-Control": "no-store" }
 
 const NO_ANSWER: Refusal = {
@@ -17,7 +19,9 @@ const NO_ANSWER: Refusal = {
   error: "The storage did not answer. Try again in a moment.",
 }
 
+/** The storage for the request at hand, for the owner only: anybody else is sent to the sign-in page. */
 export async function backtestTools(): Promise<BacktestTools> {
+  await requireOwnerPage()
   return {
     store: getDocuments(),
     database: getDb,

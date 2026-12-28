@@ -16,6 +16,8 @@ import {
 } from "@ktrader/db"
 import { cookies } from "next/headers"
 
+import { requireOwnerPage } from "../owner"
+
 export interface Sources {
   /** The stand-in that is read, by name. Null for the deployment's own stores. */
   sample: string | null
@@ -60,8 +62,12 @@ export async function openDatabase(sample: string | null): Promise<Db | null> {
   return (await openSources(sample)).openDb()
 }
 
-/** The stores for the request at hand. Call `await connection()` first. */
+/**
+ * The stores for the request at hand, for the owner only: anybody else is sent
+ * to the sign-in page. Call `await connection()` first.
+ */
 export async function requestSources(): Promise<Sources> {
+  await requireOwnerPage()
   if (!samplesAllowed()) return openSources(null)
   return openSources((await cookies()).get(SAMPLE_COOKIE)?.value ?? null)
 }

@@ -201,6 +201,20 @@ describe("withoutSecrets", () => {
     ).toBe("[hidden] / [hidden] / KXBTC15M 2027-01-05T12 / KXBTCD-and-more")
   })
 
+  it("hides the owner's access key, and no setting that only begins like it", () => {
+    const owner = {
+      // Made up for this test. It opens nothing.
+      OWNER_ACCESS_KEY: "a-made-up-access-key-for-this-test-0123456789",
+      OWNER_ACCESS_KEY_NOTE: "set-in-december",
+    }
+    expect(
+      withoutSecrets(
+        "a-made-up-access-key-for-this-test-0123456789 / set-in-december",
+        owner
+      )
+    ).toBe("[hidden] / set-in-december")
+  })
+
   it("leaves ordinary words and other settings alone", () => {
     const text = "It ran production-like for 25 seconds. That was short."
     expect(withoutSecrets(text, env)).toBe(text)

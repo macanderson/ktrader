@@ -9,6 +9,8 @@ import { openStream } from "@ktrader/live/stream"
 import { getDeadline } from "@vercel/functions"
 import { connection } from "next/server"
 
+import { requireOwner } from "../../owner"
+
 import { lifetimeOf } from "./lifetime"
 
 /** The longest the Pro plan allows, https://vercel.com/docs/functions/configuring-functions/duration */
@@ -17,6 +19,8 @@ export const maxDuration = 800
 /** Live prices, trades and the official index as server-sent events. The key they were read with stays here. */
 export async function GET(request: Request): Promise<Response> {
   await connection()
+  const stranger = await requireOwner()
+  if (stranger) return stranger
   const viewer = await getViewer()
   if (!can(viewer, "live")) return new Response(null, { status: 403 })
   const hub = sharedHub(await findKey(viewer))

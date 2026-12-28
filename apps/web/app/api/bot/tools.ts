@@ -12,8 +12,11 @@ import { randomUUID } from "node:crypto"
 import { getDb, getDocuments, getViewer } from "@ktrader/db"
 import { cookies } from "next/headers"
 
+import { senderOf } from "../../../lib/owner/sender"
+
 import type { Refusal } from "../../bot/api"
 import { SAMPLE_COOKIE, samplesAllowed } from "../../journal/sources"
+import { requireOwnerPage } from "../../owner"
 
 import type { Answer, BotTools } from "./service"
 
@@ -32,8 +35,13 @@ const OTHER_SITE: Refusal = {
 /** The names of the bot's stand-ins all begin like this. Other names belong to other pages' tests. */
 const SAMPLE_PREFIX = "bot-"
 
-/** The storage for the request at hand. Call `await connection()` first in a GET handler or a page. */
+/**
+ * The storage for the request at hand, for the owner only: anybody else is
+ * sent to the sign-in page. Call `await connection()` first in a GET handler
+ * or a page.
+ */
 export async function botTools(): Promise<BotTools> {
+  await requireOwnerPage()
   const sample = samplesAllowed()
     ? ((await cookies()).get(SAMPLE_COOKIE)?.value ?? null)
     : null
@@ -61,25 +69,6 @@ export async function bodyOf(request: Request): Promise<unknown> {
   }
 }
 
-/**
- * Whether a request that changes something comes from this app's own pages.
- * A browser names the page a POST comes from, and another site cannot leave
- * that out or make it up. A request without a name comes from no browser.
- */
-export function isFromThisSite(request: Request): boolean {
-  const site = request.headers.get("sec-fetch-site")
-  if (site !== null) return site === "same-origin" || site === "none"
-  const origin = request.headers.get("origin")
-  if (origin === null) return true
-  const host =
-    request.headers.get("x-forwarded-host") ?? request.headers.get("host")
-  try {
-    return new URL(origin).host === host
-  } catch {
-    return false
-  }
-}
-
 const refuse = (status: number, refusal: Refusal): Response =>
   Response.json(refusal, { status, headers: HEADERS })
 
@@ -100,11 +89,18 @@ export async function answer<T>(
   }
 }
 
-/** The same for a request that changes something: it has to come from this app's own pages. */
+/**
+ * The same for a request that changes something. A browser names the page a
+ * POST comes from, and another site cannot leave that out or make it up, so a
+ * command from another site is refused before anything is read. A request
+ * without a name comes from no browser: a script or a terminal. Like every
+ * request it only gets storage as the owner (`botTools`), which behind the
+ * lock means that it carries the owner's session.
+ */
 export const answerCommand = <T>(
   request: Request,
   ask: (tools: BotTools) => Promise<Answer<T>>
 ): Promise<Response> =>
-  isFromThisSite(request)
-    ? answer(ask)
-    : Promise.resolve(refuse(403, OTHER_SITE))
+  senderOf(request.headers) === "other_site"
+    ? Promise.resolve(refuse(403, OTHER_SITE))
+    : answer(ask)

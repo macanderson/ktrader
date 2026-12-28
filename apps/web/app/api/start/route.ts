@@ -5,6 +5,8 @@ import { createMinuteHistory } from "@ktrader/live/history"
 import { readLearned } from "@ktrader/live/trust"
 import { connection } from "next/server"
 
+import { requireOwner } from "../../owner"
+
 import { createStart } from "./start"
 
 export const maxDuration = 30
@@ -19,6 +21,8 @@ const readStart = createStart({
 /** What the engine in the browser needs before the first price. */
 export async function GET(): Promise<Response> {
   await connection()
+  const stranger = await requireOwner()
+  if (stranger) return stranger
   if (!can(await getViewer(), "live"))
     return new Response(null, { status: 403 })
   return Response.json(await readStart(Date.now()), {
