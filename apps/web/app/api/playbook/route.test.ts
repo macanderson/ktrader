@@ -82,7 +82,7 @@ describe("GET /api/playbook", () => {
 
   it("answers for the hourly price levels from a record of their own", async () => {
     getDocuments.mockReturnValue(opened.store)
-    vi.useFakeTimers({ now: OPENING + 7 * MINUTE, toFake: ["Date"] })
+    vi.useFakeTimers({ now: LATER + 7 * MINUTE, toFake: ["Date"] })
     try {
       expect(await (await GET()).json()).toMatchObject({ state: "ready" })
       // The made-up records hold none for the hours.
