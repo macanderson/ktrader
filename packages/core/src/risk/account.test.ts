@@ -6,6 +6,7 @@ import { createRandom } from "../testing/random"
 import { CONTRACT, DOLLAR, PRICE_ONE } from "../units"
 import {
   applyFill,
+  drawdown,
   feeOnFill,
   flatPosition,
   marketRisk,
@@ -216,6 +217,24 @@ describe("the books", () => {
     expect(totalPnl(after)).toBe(totalPnl(before))
   })
 
+  it("goes on after a restart with the best point it had", () => {
+    const before = booked([
+      trade("bid", 40, 5, { fee: 0 }),
+      trade("ask", 60, 5, { fee: 0 }),
+      trade("bid", 50, 4, { fee: 0 }),
+      trade("ask", 45, 4, { fee: 0 }),
+    ])
+    expect(before.peak).toBe(DOLLAR)
+    const { cash, days, peak } = before
+    const after = openAccount(cash, { days, peak })
+    expect(after.peak).toBe(DOLLAR)
+    expect(drawdown(after)).toBe(200_000)
+    // Without it, the best point that is known for sure is where the books stand now, or the start.
+    expect(openAccount(cash, { days }).peak).toBe(800_000)
+    const lost = booked([trade("bid", 50, 4), trade("ask", 45, 4)])
+    expect(openAccount(lost.cash, { days: lost.days }).peak).toBe(0)
+  })
+
   it("can be saved as text and still knows which trades it has counted", () => {
     const fills = [trade("bid", 50, 4), trade("ask", 60, 1)]
     const account = recordResult(booked(fills), "TEST-2", "no", OPEN)
@@ -272,6 +291,136 @@ describe("the books", () => {
       for (const [ticker, qty] of held)
         if (results.get(ticker) === "yes") cash += qty * PRICE_ONE
       expect(account.cash).toBe(cash)
+    }
+  })
+})
+
+describe("the best point", () => {
+  const free = { fee: 0 }
+
+  it("starts at zero, rises with a profit and stays there through a loss", () => {
+    const start = openAccount(100 * DOLLAR)
+    expect([start.peak, drawdown(start)]).toEqual([0, 0])
+    const bought = recordFill(start, trade("bid", 40, 5, free))
+    // Nothing is booked while the contracts are held.
+    expect([bought.peak, drawdown(bought)]).toEqual([0, 0])
+    const won = recordFill(bought, trade("ask", 60, 5, free))
+    expect([won.peak, drawdown(won)]).toEqual([DOLLAR, 0])
+    const after = [trade("bid", 50, 4, free), trade("ask", 20, 4, free)].reduce(
+      recordFill,
+      won
+    )
+    expect([after.peak, totalPnl(after), drawdown(after)]).toEqual([
+      DOLLAR,
+      -200_000,
+      1_200_000,
+    ])
+  })
+
+  it("counts profit after fees, the way the total does", () => {
+    const fee = 30_000
+    const account = booked([
+      trade("bid", 40, 5, { fee }),
+      trade("ask", 60, 5, { fee }),
+    ])
+    // The fee of the purchase is a loss from the first moment, so the start stays the best point until the sale.
+    expect(account.peak).toBe(DOLLAR - 2 * fee)
+    expect(account.peak).toBe(totalPnl(account))
+  })
+
+  it("does not rise before the start when the run begins with a loss", () => {
+    const account = booked([
+      trade("bid", 50, 4, free),
+      trade("ask", 40, 4, free),
+      trade("bid", 50, 1, free),
+      trade("ask", 53, 1, free),
+    ])
+    expect(totalPnl(account)).toBe(-370_000)
+    expect(account.peak).toBe(0)
+    expect(drawdown(account)).toBe(370_000)
+  })
+
+  it("is the highest that the books have stood, after any sequence of trades and results", () => {
+    const random = createRandom(11)
+    const pick = (limit: number): number => Math.floor(random.uniform() * limit)
+    let rose = 0
+    let fell = 0
+    for (let run = 0; run < 300; run++) {
+      let account = openAccount(1_000 * DOLLAR)
+      let best = 0
+      const fills: Fill[] = []
+      for (let i = 0; i < 40; i++) {
+        const before = account
+        const ticker = `TEST-${pick(3)}`
+        const ts = OPEN + i * 3_600_000
+        if (random.uniform() < 0.15)
+          account = recordResult(account, ticker, pick(2) ? "yes" : "no", ts)
+        else {
+          const again =
+            random.uniform() < 0.1 ? fills[pick(fills.length)] : null
+          const book = pick(2) ? "bid" : "ask"
+          const fill =
+            again ??
+            trade(book, 1 + pick(99), (1 + pick(500)) / 100, { ticker, ts })
+          if (!again) fills.push(fill)
+          account = recordFill(account, fill)
+        }
+        best = Math.max(best, totalPnl(account))
+        expect(account.peak).toBe(best)
+        expect(account.peak).toBeGreaterThanOrEqual(before.peak)
+        expect(drawdown(account)).toBe(best - totalPnl(account))
+        expect(drawdown(account)).toBeGreaterThanOrEqual(0)
+        if (account.peak > before.peak) rose++
+        if (drawdown(account) > drawdown(before)) fell++
+      }
+      const saved = JSON.parse(JSON.stringify(account)) as Account
+      expect(saved.peak).toBe(best)
+    }
+    expect(rose).toBeGreaterThan(500)
+    expect(fell).toBeGreaterThan(500)
+  })
+
+  it("holds whether the result or the last fill of a market is heard first", () => {
+    const random = createRandom(12)
+    const pick = (limit: number): number => Math.floor(random.uniform() * limit)
+    for (let run = 0; run < 300; run++) {
+      const fills = Array.from({ length: 2 + pick(4) }, () =>
+        trade(pick(2) ? "bid" : "ask", 1 + pick(99), 1 + pick(5))
+      )
+      const result = pick(2) ? "yes" : "no"
+      type Step = (account: Account) => Account
+      const steps: Step[] = [
+        ...fills.map(
+          (fill): Step =>
+            (account) =>
+              recordFill(account, fill)
+        ),
+        (account) => recordResult(account, "TEST-1", result, OPEN),
+      ]
+      /** The same steps with the result moved to another place. */
+      const play = (resultAt: number): Account => {
+        const order = [...steps.slice(0, -1)]
+        order.splice(resultAt, 0, steps.at(-1) ?? ((account) => account))
+        let account = openAccount(1_000 * DOLLAR)
+        let best = 0
+        for (const step of order) {
+          const before = account.peak
+          account = step(account)
+          best = Math.max(best, totalPnl(account))
+          expect(account.peak).toBe(best)
+          expect(account.peak).toBeGreaterThanOrEqual(before)
+        }
+        return account
+      }
+      const inOrder = play(fills.length)
+      for (let at = 0; at < fills.length; at++) {
+        const early = play(at)
+        // Where the books end up does not depend on the order. The way there does, and the best point with it.
+        expect(totalPnl(early)).toBe(totalPnl(inOrder))
+        expect(early.cash).toBe(inOrder.cash)
+        expect(early.peak).toBeGreaterThanOrEqual(totalPnl(early))
+        expectToAddUp(early)
+      }
     }
   })
 })

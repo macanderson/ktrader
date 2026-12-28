@@ -108,6 +108,15 @@ describe("the bot's control document", () => {
       }
   })
 
+  it("means off when it was saved before the limit for the fall from the best point existed", async () => {
+    const { maxDrawdown: _, ...older } = DEFAULT_LIMITS
+    await store.write(FILE, JSON.stringify({ ...armed, limits: older }))
+    expect(await readBotControl(store, owner)).toEqual({
+      control: off,
+      problem: "damaged",
+    })
+  })
+
   const isNullable = (path: string[]): boolean =>
     [
       "plan",
@@ -275,6 +284,16 @@ describe("the bot's status", () => {
     await writeBotStatus(store, owner, status)
     expect(await readBotStatus(store, owner)).toEqual(status)
     expect(await readBotStatus(store, other)).toBe(null)
+  })
+
+  it("can say that the run fell too far from its best point", async () => {
+    const stopped: BotStatus = {
+      ...status,
+      state: "halted",
+      stopReason: "drawdown",
+    }
+    await writeBotStatus(store, owner, stopped)
+    expect(await readBotStatus(store, owner)).toEqual(stopped)
   })
 
   it("is nothing when it is damaged", async () => {

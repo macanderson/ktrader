@@ -12,12 +12,21 @@
  *
  * Whatever is missing or makes no sense counts as a no.
  */
-import type { MarketSpec } from "../market"
-import type { Order, OrderRequest, RiskLimits, StopReason } from "../orders"
+import type { FeeSchedule, MarketSpec, PriceBand, Side } from "../market"
+import type {
+  BookSide,
+  Order,
+  OrderRequest,
+  OrderStatus,
+  Position,
+  RiskLimits,
+  StopReason,
+} from "../orders"
 import { isValidPrice } from "../ticks"
 import { CONTRACT, DOLLAR, PRICE_ONE } from "../units"
 import type { Micros, Qty } from "../units"
 import {
+  drawdown,
   flatPosition,
   marketRisk,
   openPositions,
@@ -55,6 +64,7 @@ const LIMIT_NAMES: Record<keyof RiskLimits, string> = {
   maxOpenLoss: "loss across everything open",
   maxDailyLoss: "loss per day",
   maxTotalLoss: "total loss",
+  maxDrawdown: "fall from the best point",
   maxOrdersPerMinute: "orders per minute",
   maxOpenOrders: "open orders",
   maxQuoteAgeMs: "age of a price",
@@ -69,6 +79,7 @@ export function combineLimits(a: RiskLimits, b: RiskLimits): RiskLimits {
     maxOpenLoss: Math.min(a.maxOpenLoss, b.maxOpenLoss),
     maxDailyLoss: Math.min(a.maxDailyLoss, b.maxDailyLoss),
     maxTotalLoss: Math.min(a.maxTotalLoss, b.maxTotalLoss),
+    maxDrawdown: Math.min(a.maxDrawdown, b.maxDrawdown),
     maxOrdersPerMinute: Math.min(a.maxOrdersPerMinute, b.maxOrdersPerMinute),
     maxOpenOrders: Math.min(a.maxOpenOrders, b.maxOpenOrders),
     maxQuoteAgeMs: Math.min(a.maxQuoteAgeMs, b.maxQuoteAgeMs),
@@ -80,15 +91,33 @@ export function checkOrder(
   request: OrderRequest,
   context: OrderContext
 ): OrderCheck {
+  let reason: string | null
+  try {
+    reason = problemWith(request, context)
+  } catch {
+    // Broken input can fail in a way that no check has thought of. That is a no as well.
+    reason = UNREADABLE
+  }
+  return reason === null ? { ok: true } : { ok: false, reason }
+}
+
+const UNREADABLE = "The order or the account could not be read."
+
+function problemWith(
+  request: OrderRequest,
+  context: OrderContext
+): string | null {
+  if (!isRecord(request) || !isRecord(context)) return UNREADABLE
   const { limits } = context
-  if (limits === null) return { ok: false, reason: "No limits are set." }
-  const reason =
+  if (limits == null) return "No limits are set."
+  return (
     limitsProblem(limits) ??
     booksProblem(context) ??
+    specProblem(context) ??
     requestProblem(request, context) ??
     marketProblem(request, context) ??
     limitProblem(request, context, limits)
-  return reason === null ? { ok: true } : { ok: false, reason }
+  )
 }
 
 /** The part that depends on how much is left of each limit. */
@@ -116,71 +145,228 @@ export function lossStop(
   account: Account,
   limits: RiskLimits,
   now: number
-): Extract<StopReason, "daily_loss" | "total_loss"> | null {
-  // Asked this way round, a number that is missing or broken ends the run as well.
-  if (!(-totalPnl(account) < limits.maxTotalLoss)) return "total_loss"
-  if (!(-pnlOnDay(account, now) < limits.maxDailyLoss)) return "daily_loss"
-  return null
+): Extract<StopReason, "daily_loss" | "total_loss" | "drawdown"> | null {
+  try {
+    return reasonToStop(account, limits, now)
+  } catch {
+    // Books that cannot be read cannot show that a limit still holds.
+    return "total_loss"
+  }
 }
+
+function reasonToStop(
+  account: Account,
+  limits: RiskLimits,
+  now: number
+): ReturnType<typeof lossStop> {
+  // Asked this way round, a number that is missing or broken ends the run as well.
+  const isBelow = (loss: number, limit: number): boolean =>
+    isWhole(loss) && isAmount(limit) && loss < limit
+  const total = Object.values(account.days).every(isWhole)
+    ? totalPnl(account)
+    : NaN
+  if (!isBelow(-total, limits.maxTotalLoss)) return "total_loss"
+  const { peak } = account
+  // The best point is never below the start, and the books are never above it.
+  const isBest = isWhole(peak) && peak >= Math.max(0, total)
+  if (!isBest || !isBelow(peak - total, limits.maxDrawdown)) return "drawdown"
+  // Without a clock nobody can say which day it is.
+  if (!Number.isFinite(now)) return "daily_loss"
+  return isBelow(-pnlOnDay(account, now), limits.maxDailyLoss)
+    ? null
+    : "daily_loss"
+}
+
+/** A value as it arrives. Its type is only a claim until every field has been looked at. */
+type Unchecked<T> = { readonly [K in keyof T]?: unknown }
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
+/** A whole number that is small enough to be exact. */
+const isWhole = (value: unknown): value is number => Number.isSafeInteger(value)
+
+/** Zero or more, and not without end. */
+const isAmount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0
+
+const isText = (value: unknown): value is string =>
+  typeof value === "string" && value !== ""
+
+/** One of a fixed set of words. The compiler keeps each list complete. */
+const isOneOf =
+  <T extends string>(words: Record<T, true>) =>
+  (value: unknown): value is T =>
+    typeof value === "string" && Object.hasOwn(words, value)
+
+const isBookSide = isOneOf<BookSide>({ bid: true, ask: true })
+const isSide = isOneOf<Side>({ yes: true, no: true })
+const isTimeInForce = isOneOf<OrderRequest["tif"]>({ ioc: true, gtc: true })
+const isOrderStatus = isOneOf<OrderStatus>({
+  pending: true,
+  resting: true,
+  filled: true,
+  canceled: true,
+  rejected: true,
+  unknown: true,
+})
+const isFeeKind = isOneOf<FeeSchedule["kind"]>({
+  quadratic: true,
+  quadratic_with_maker_fees: true,
+  quadratic_with_combo_maker_fees: true,
+  flat: true,
+})
 
 function limitsProblem(limits: RiskLimits): string | null {
   for (const [key, name] of Object.entries(LIMIT_NAMES)) {
-    const value = limits[key as keyof RiskLimits]
-    if (!(Number.isFinite(value) && value >= 0))
+    if (!isAmount(limits[key as keyof RiskLimits]))
       return `The limit for ${name} is missing or not a number.`
   }
   return null
 }
 
-/** One broken number is enough to make every sum below meaningless. */
-function booksProblem({ account, orders }: OrderContext): string | null {
-  const numbers = [
-    account.cash,
-    ...Object.values(account.days),
-    ...Object.values(account.positions).flatMap((position) => [
-      position.qty,
-      position.cost,
-      position.realized,
-      position.fees,
-    ]),
-    ...orders.flatMap(({ price, qty, filledQty }) => [price, qty, filledQty]),
-  ]
-  return numbers.every(Number.isSafeInteger)
-    ? null
-    : "The account or an open order contains a number that makes no sense."
+/** One broken entry is enough to make every sum below meaningless. */
+function booksProblem({
+  account,
+  orders,
+  sentTimes,
+}: OrderContext): string | null {
+  if (!isRecord(account) || !isSoundAccount(account))
+    return "The account contains a number that makes no sense."
+  const paid = openPositions(account).reduce((sum, { cost }) => sum + cost, 0)
+  if (account.cash !== account.start + totalPnl(account) - paid)
+    return "The cash, the profit and the positions of the account do not add up."
+  if (!Array.isArray(orders) || !orders.every(isSoundOrder))
+    return "An open order contains something that makes no sense."
+  if (!Array.isArray(sentTimes) || !sentTimes.every(Number.isFinite))
+    return "The times of the last orders make no sense."
+  return null
 }
+
+function isSoundAccount(account: Unchecked<Account>): boolean {
+  const { start, cash, fees, peak, positions, days, results, fillIds } = account
+  if (!isWhole(start) || !isWhole(cash) || !isWhole(fees) || !isWhole(peak))
+    return false
+  if (!isRecord(positions) || !isRecord(days) || !isRecord(results))
+    return false
+  let booked = 0
+  for (const profit of Object.values(days)) {
+    if (!isWhole(profit)) return false
+    booked += profit
+  }
+  return (
+    // The best point is never below the start, and the books are never above it.
+    peak >= Math.max(0, booked) &&
+    Object.entries(positions).every(isSoundPosition) &&
+    Object.values(results).every(isSide) &&
+    Array.isArray(fillIds)
+  )
+}
+
+function isSoundPosition([key, position]: [string, unknown]): boolean {
+  if (!isRecord(position)) return false
+  const { ticker, qty, cost, realized, fees }: Unchecked<Position> = position
+  return (
+    ticker === key &&
+    isWhole(qty) &&
+    isWhole(cost) &&
+    isWhole(realized) &&
+    isWhole(fees) &&
+    // What is held was paid for, and nobody pays more than a dollar for a contract.
+    cost >= 0 &&
+    cost <= Math.abs(qty) * PRICE_ONE
+  )
+}
+
+function isSoundOrder(order: unknown): boolean {
+  if (!isRecord(order)) return false
+  const {
+    clientId,
+    ticker,
+    book,
+    price,
+    qty,
+    filledQty,
+    status,
+    reduceOnly,
+  }: Unchecked<Order> = order
+  return (
+    isText(clientId) &&
+    isText(ticker) &&
+    isBookSide(book) &&
+    isOrderStatus(status) &&
+    typeof reduceOnly === "boolean" &&
+    isWhole(price) &&
+    price > 0 &&
+    price < PRICE_ONE &&
+    isWhole(qty) &&
+    qty > 0 &&
+    isWhole(filledQty) &&
+    filledQty >= 0 &&
+    filledQty <= qty
+  )
+}
+
+/** What is known about the market has to be whole before anything is measured against it. */
+function specProblem({ spec }: OrderContext): string | null {
+  return isRecord(spec) && isSoundSpec(spec)
+    ? null
+    : "What is known about the market makes no sense."
+}
+
+function isSoundSpec(spec: Unchecked<MarketSpec>): boolean {
+  const { ticker, openTs, closeTs, bands, fees } = spec
+  if (!isText(ticker) || !isWhole(openTs) || !isWhole(closeTs)) return false
+  if (!Array.isArray(bands) || !bands.every(isSoundBand)) return false
+  if (!isRecord(fees)) return false
+  const { kind, multiplier }: Unchecked<FeeSchedule> = fees
+  return isFeeKind(kind) && isAmount(multiplier)
+}
+
+function isSoundBand(band: unknown): boolean {
+  if (!isRecord(band)) return false
+  const { from, to, step }: Unchecked<PriceBand> = band
+  return isWhole(from) && isWhole(to) && isWhole(step) && step > 0 && from <= to
+}
+
+const NO_EXPIRY = "An order that fills at once can neither wait nor expire."
 
 /** What is wrong with the order itself, whatever the market does. */
 function requestProblem(
-  request: OrderRequest,
+  request: Unchecked<OrderRequest>,
   { now, spec, orders }: OrderContext
 ): string | null {
+  const { clientId, ticker, book, price, qty } = request
+  const { tif, postOnly, reduceOnly, expiresTs, reason } = request
   if (!Number.isFinite(now)) return "The current time is not known."
-  if (!/^[\w\-:+=/]{1,64}$/.test(request.clientId))
+  if (typeof clientId !== "string" || !/^[\w\-:+=/]{1,64}$/.test(clientId))
     return "The order has no usable id."
-  if (orders.some((order) => order.clientId === request.clientId))
+  if (orders.some((order) => order.clientId === clientId))
     return "This order was already sent."
-  if (request.ticker !== spec.ticker)
-    return "The order and the market do not match."
-  if (!Number.isInteger(request.qty) || request.qty <= 0)
-    return "The order has no valid size."
-  if (
-    !(request.price > 0 && request.price < PRICE_ONE) ||
-    !isValidPrice(request.price, spec.bands)
-  )
+  if (ticker !== spec.ticker) return "The order and the market do not match."
+  if (!isBookSide(book)) return "The order has no valid side."
+  if (!isWhole(qty) || qty <= 0) return "The order has no valid size."
+  if (!isWhole(price) || !isValidPrice(price, spec.bands))
     return "This market does not accept that price."
+  if (!isTimeInForce(tif)) return "The order does not say how long it may wait."
+  if (typeof postOnly !== "boolean")
+    return "The order does not say whether it may trade at once."
+  if (typeof reduceOnly !== "boolean")
+    return "The order does not say whether it may open a position."
+  if (expiresTs !== null && !isWhole(expiresTs))
+    return tif === "ioc"
+      ? NO_EXPIRY
+      : "A waiting order needs an expiry in whole seconds."
+  if (!isText(reason)) return "The order does not say why it exists."
 
-  if (request.tif === "ioc") {
-    if (request.postOnly || request.expiresTs !== null)
-      return "An order that fills at once can neither wait nor expire."
+  if (tif === "ioc") {
+    if (postOnly || expiresTs !== null) return NO_EXPIRY
     // If its answer got lost, nothing would ever prove that it did not arrive.
-    if (!request.reduceOnly)
-      return "An order that can open a position needs an expiry."
+    if (!reduceOnly) return "An order that can open a position needs an expiry."
     return null
   }
-  if (request.reduceOnly)
+  if (reduceOnly)
     return "Only an order that fills at once can be limited to closing."
-  const { expiresTs } = request
   if (expiresTs === null || !Number.isInteger(expiresTs / 1_000))
     return "A waiting order needs an expiry in whole seconds."
   if (expiresTs <= now) return "The order has already expired."
@@ -195,8 +381,11 @@ function marketProblem(
   request: OrderRequest,
   { now, spec, quoteAgeMs, account, orders }: OrderContext
 ): string | null {
-  if (spec.status !== "open" || !(now >= spec.openTs && now < spec.closeTs))
+  const isOpen = spec.status === "open" && spec.result === null
+  if (!isOpen || !(now >= spec.openTs && now < spec.closeTs))
     return "The market is not open."
+  if (Object.hasOwn(account.results, spec.ticker))
+    return "This market already has a result."
   if (request.expiresTs !== null && request.expiresTs > spec.closeTs)
     return "The order would outlive the market."
   if (quoteAgeMs === null || !Number.isFinite(quoteAgeMs))
@@ -290,6 +479,11 @@ function lossProblem(
     [everything, limits.maxOpenLoss, "across everything open"],
     [today, limits.maxDailyLoss, "today"],
     [everything - totalPnl(account), limits.maxTotalLoss, "in total"],
+    [
+      everything + drawdown(account),
+      limits.maxDrawdown,
+      "since the best point",
+    ],
   ]
   for (const [loss, limit, where] of worst)
     if (!(loss <= limit))

@@ -105,27 +105,35 @@ export interface Account {
   readonly fees: Micros
   /** Profit after fees booked on each New York day. */
   readonly days: Readonly<Record<string, Micros>>
+  /** The best point: the most that the profit after fees has been since the books were opened. It starts at zero and never goes down. */
+  readonly peak: Micros
   /** Fills already counted. The same one reported again changes nothing. */
   readonly fillIds: readonly string[]
 }
 
-/** Opens the books. Pass what is known from before, so that a loss made earlier today still counts. */
+/**
+ * Opens the books. Pass what is known from before, so that a loss made earlier today
+ * still counts, and so does the way down from the best point.
+ */
 export function openAccount(
   cash: Micros,
-  carried: Partial<Pick<Account, "positions" | "days" | "fees">> = {}
+  carried: Partial<Pick<Account, "positions" | "days" | "fees" | "peak">> = {}
 ): Account {
   const positions = carried.positions ?? {}
   const days = carried.days ?? {}
+  const booked = sum(Object.values(days))
   return {
     start:
       cash +
       sum(Object.values(positions).map((position) => position.cost)) -
-      sum(Object.values(days)),
+      booked,
     cash,
     positions,
     results: {},
     fees: carried.fees ?? 0,
     days,
+    // Without a best point from before, it is the start or where the books stand now.
+    peak: carried.peak ?? Math.max(0, booked),
     fillIds: [],
   }
 }
@@ -169,12 +177,14 @@ function book(
   const fees = after.fees - before.fees
   const profit = after.realized - before.realized - fees
   const day = newYorkDay(ts)
+  const days = { ...account.days, [day]: (account.days[day] ?? 0) + profit }
   return {
     ...account,
     cash: account.cash + profit - (after.cost - before.cost),
     positions: { ...account.positions, [after.ticker]: after },
     fees: account.fees + fees,
-    days: { ...account.days, [day]: (account.days[day] ?? 0) + profit },
+    days,
+    peak: Math.max(account.peak, sum(Object.values(days))),
   }
 }
 
@@ -184,6 +194,10 @@ const sum = (values: readonly number[]): number =>
 /** Profit after fees since the books were opened. Open positions count once they are closed or settled. */
 export const totalPnl = (account: Account): Micros =>
   sum(Object.values(account.days))
+
+/** How far the profit after fees is below its best point. Zero at the best point itself. */
+export const drawdown = (account: Account): Micros =>
+  account.peak - totalPnl(account)
 
 /** Profit after fees booked on the New York day that contains `ts`. It starts at zero at midnight. */
 export const pnlOnDay = (account: Account, ts: number): Micros =>

@@ -475,6 +475,7 @@ function Limits({ limits }: { limits: RiskLimits }) {
     ["Loss on everything open", dollars(limits.maxOpenLoss)],
     ["Loss in a day", dollars(limits.maxDailyLoss)],
     ["Loss in the whole run", dollars(limits.maxTotalLoss)],
+    ["Fall from the best point", dollars(limits.maxDrawdown)],
     ["Waiting orders", limits.maxOpenOrders.toLocaleString("en-US")],
     ["Orders a minute", limits.maxOrdersPerMinute.toLocaleString("en-US")],
     ["Oldest price to act on", delay(limits.maxQuoteAgeMs)],

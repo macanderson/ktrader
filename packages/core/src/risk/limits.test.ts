@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest"
 
 import { DEFAULT_LIMITS } from "../bot"
-import type { Fill, Order, OrderRequest, RiskLimits } from "../orders"
+import type { MarketSpec } from "../market"
+import type { Fill, Order, OrderRequest, Position, RiskLimits } from "../orders"
 import { CLOSE, market, orderWith, requestWith, viewWith } from "../sim/testing"
+import { createRandom } from "../testing/random"
 import { CONTRACT, DOLLAR } from "../units"
 import { flatPosition, openAccount, recordFill, recordResult } from "./account"
 import type { Account } from "./account"
@@ -74,6 +76,7 @@ const NOTHING: RiskLimits = {
   maxOpenLoss: 0,
   maxDailyLoss: 0,
   maxTotalLoss: 0,
+  maxDrawdown: 0,
   maxOrdersPerMinute: 0,
   maxOpenOrders: 0,
   maxQuoteAgeMs: 0,
@@ -130,9 +133,33 @@ describe("an order that is all right", () => {
   })
 })
 
+/** For what the types rule out, and what arrives all the same. */
+const broken = (changes: Record<string, unknown>): Partial<OrderRequest> =>
+  changes
+
 describe("an order that is wrong in itself", () => {
   it.each<[string, Partial<OrderRequest>, RegExp]>([
     ["no id", { clientId: "" }, /usable id/],
+    ["no id at all", broken({ clientId: undefined }), /usable id/],
+    ["a number for an id", broken({ clientId: 7 }), /usable id/],
+    ["no market", broken({ ticker: undefined }), /do not match/],
+    ["no side", broken({ book: undefined }), /valid side/],
+    ["a side that nobody knows", broken({ book: "buy" }), /valid side/],
+    ["a size too large to be exact", { qty: 2 ** 53 }, /valid size/],
+    ["a size in words", broken({ qty: "100" }), /valid size/],
+    ["half a hundredth of a cent", { price: 5_000.5 }, /accept that price/],
+    ["a negative price", { price: -5_000 }, /accept that price/],
+    ["no time in force", broken({ tif: undefined }), /how long it may wait/],
+    ["a time in force nobody knows", broken({ tif: "day" }), /how long/],
+    ["no word on waiting", broken({ postOnly: undefined }), /trade at once/],
+    [
+      "no word on closing",
+      broken({ reduceOnly: undefined }),
+      /open a position/,
+    ],
+    ["an expiry that is no time", { expiresTs: NaN }, /whole seconds/],
+    ["an expiry that was left out", broken({ expiresTs: undefined }), /expiry/],
+    ["no reason", { reason: "" }, /why it exists/],
     ["an id Kalshi does not take", { clientId: "a.b" }, /usable id/],
     ["another market", { ticker: "TEST-2" }, /do not match/],
     ["no size", { qty: 0 }, /valid size/],
@@ -176,6 +203,26 @@ describe("an order at the wrong moment", () => {
     ["with an old price", { quoteAgeMs: 2_001 }, /2.0 seconds old/],
     ["without a clock", { now: NaN }, /time is not known/],
     ["without limits", { limits: null }, /No limits/],
+    [
+      "on a market that has a result",
+      { spec: market({ result: "yes" }) },
+      /not open/,
+    ],
+    [
+      "on a market whose result is in the books",
+      { account: recordResult(HUNDRED, "TEST-1", "no", NOW) },
+      /already has a result/,
+    ],
+    [
+      "on a market without a list of prices",
+      { spec: { ...market(), bands: undefined } as unknown as MarketSpec },
+      /about the market makes no sense/,
+    ],
+    [
+      "on a market whose times are not known",
+      { spec: market({ openTs: NaN }) },
+      /about the market makes no sense/,
+    ],
   ])("%s", (_name, context, reason) => {
     expect(reasonFor({}, context)).toMatch(reason)
   })
@@ -216,6 +263,76 @@ describe("an order at the wrong moment", () => {
     for (const context of contexts)
       for (const request of [{}, { book: "ask" } as const, SELL_ALL])
         expect(reasonFor(request, context)).toMatch(/makes no sense/)
+  })
+
+  it("sends nothing while a position makes no sense", () => {
+    const position = HOLDING.positions["TEST-1"] ?? flatPosition("TEST-1")
+    const holding = (changes: Partial<Position>): Partial<OrderContext> => ({
+      account: {
+        ...HOLDING,
+        positions: { "TEST-1": { ...position, ...changes } },
+      },
+    })
+    const contexts = [
+      // Five contracts cannot have cost less than nothing or more than five dollars.
+      holding({ cost: -1 }),
+      holding({ cost: -2_500_000 }),
+      holding({ cost: 5 * DOLLAR + 1 }),
+      holding({ qty: 0 }),
+      holding({ qty: 500.5 }),
+      holding({ ticker: "TEST-2" }),
+    ]
+    for (const context of contexts)
+      for (const request of [{}, { book: "ask" } as const, SELL_ALL])
+        expect(reasonFor(request, context)).toMatch(/makes no sense/)
+  })
+
+  it("sends nothing while the books do not add up", () => {
+    const off = (changes: Partial<Account>): string | null =>
+      reasonFor(SELL_ALL, { account: { ...HOLDING, ...changes } })
+    expect(off({})).toBeNull()
+    expect(off({ cash: HOLDING.cash + 1 })).toMatch(/do not add up/)
+    expect(off({ start: HOLDING.start - 1 })).toMatch(/do not add up/)
+    expect(off({ days: { "2026-12-28": 1 }, peak: 1 })).toMatch(/do not add up/)
+    // A best point below the start, or below where the books stand, is none.
+    expect(off({ peak: -1 })).toMatch(/makes no sense/)
+    const { peak: _, ...old } = HOLDING
+    expect(reasonFor(SELL_ALL, { account: old as Account })).toMatch(
+      /makes no sense/
+    )
+  })
+
+  it("sends nothing while an open order makes no sense", () => {
+    const others: Record<string, unknown>[] = [
+      { qty: -100 },
+      { qty: 0 },
+      { filledQty: 101 },
+      { filledQty: -1 },
+      { price: 0 },
+      { price: 10_000 },
+      { book: undefined },
+      { book: "buy" },
+      { status: "open" },
+      { ticker: "" },
+      { clientId: undefined },
+      { reduceOnly: undefined },
+    ]
+    for (const other of others) {
+      const orders = [orderWith({ clientId: "other", ...other })]
+      for (const request of [{}, { book: "ask" } as const, SELL_ALL])
+        expect(reasonFor(request, { account: HOLDING, orders })).toMatch(
+          /open order contains something that makes no sense/
+        )
+    }
+    const orders = [orderWith({ clientId: "other", qty: 100, filledQty: 100 })]
+    expect(reasonFor({}, { orders })).toBeNull()
+  })
+
+  it("sends nothing while the times of the last orders are broken", () => {
+    for (const sentTimes of [[NaN], [NOW, Infinity], [undefined], "none"])
+      expect(
+        reasonFor({}, { sentTimes: sentTimes as unknown as number[] })
+      ).toMatch(/times of the last orders make no sense/)
   })
 
   it("sends nothing while an order on the same market is lost, except to close everything", () => {
@@ -274,6 +391,12 @@ describe("each limit", () => {
       527_499,
       527_500,
       "This could bring the loss in total to $0.53. The limit is $0.53.",
+    ],
+    [
+      "maxDrawdown",
+      527_499,
+      527_500,
+      "This could bring the loss since the best point to $0.53. The limit is $0.53.",
     ],
     [
       "maxOrdersPerMinute",
@@ -440,9 +563,46 @@ describe("each limit", () => {
     }
   })
 
+  it("counts the way down from the best point, and not the profit before it", () => {
+    // Won $5.00, then lost $2.00: $3.00 ahead and $2.00 below the best point.
+    const won = recordResult(
+      filled(HUNDRED, "bid", 50, 10, { ticker: "TEST-2" }),
+      "TEST-2",
+      "yes",
+      NOW
+    )
+    const account = recordResult(
+      filled(won, "bid", 20, 10, { ticker: "TEST-3" }),
+      "TEST-3",
+      "no",
+      NOW
+    )
+    const at = (maxDrawdown: number, maxTotalLoss = 0): string | null =>
+      reasonFor({}, { account, limits: limits({ maxDrawdown, maxTotalLoss }) })
+    // This order could lose $0.5275 more.
+    expect(at(2_527_500)).toBeNull()
+    expect(at(2_527_499)).toBe(
+      "This could bring the loss since the best point to $2.53. The limit is $2.53."
+    )
+    expect(at(2_527_500, DEFAULT_LIMITS.maxTotalLoss)).toBeNull()
+    // An order that only closes gets out, however far down the run is.
+    const holding = filled(account, "bid", 50, 5)
+    expect(
+      reasonFor(SELL_ALL, {
+        account: holding,
+        limits: limits({ maxDrawdown: 0 }),
+      })
+    ).toBeNull()
+  })
+
   it("does not stop the second of two quotes, because only one of them can lose", () => {
     // The limits may have been lowered since the first one went out.
-    const tight = limits({ maxMarketLoss: 0, maxOpenLoss: 0, maxDailyLoss: 0 })
+    const tight = limits({
+      maxMarketLoss: 0,
+      maxOpenLoss: 0,
+      maxDailyLoss: 0,
+      maxDrawdown: 0,
+    })
     const orders = [orderWith({ clientId: "other" })]
     const offer = { book: "ask", price: 5_200 } as const
     expect(reasonFor(offer, { orders, limits: tight })).toBeNull()
@@ -520,6 +680,144 @@ describe("the loss of a day", () => {
     expect(at(24_000_000, 24_000_001, midnight)).toBeNull()
     expect(at(24_000_001, 24_000_000, midnight)).toBe("total_loss")
     expect(at(NaN, 24_000_001)).toBe("daily_loss")
+  })
+
+  it("ends the run when nobody knows which day it is", () => {
+    expect(lossStop(HUNDRED, DEFAULT_LIMITS, NaN)).toBe("daily_loss")
+    expect(lossStop(HUNDRED, DEFAULT_LIMITS, NOW)).toBeNull()
+  })
+
+  it("ends the run when a limit or the books are missing or broken", () => {
+    const now = midnight - 1_000
+    for (const value of [undefined, null, NaN, Infinity, -1, "25000000", {}]) {
+      const stopWith = (name: keyof RiskLimits): string | null =>
+        lossStop(lost, { ...DEFAULT_LIMITS, [name]: value }, now)
+      expect(stopWith("maxDailyLoss")).toBe("daily_loss")
+      expect(stopWith("maxTotalLoss")).toBe("total_loss")
+    }
+    for (const value of [undefined, null, NaN, Infinity, 0.5, "-1", {}]) {
+      const days = { "2026-12-28": value } as Account["days"]
+      expect(lossStop({ ...lost, days }, DEFAULT_LIMITS, now)).toBe(
+        "total_loss"
+      )
+    }
+    const nothing = {} as Account
+    expect(lossStop(nothing, DEFAULT_LIMITS, now)).toBe("total_loss")
+    expect(lossStop(lost, DEFAULT_LIMITS, now)).toBeNull()
+  })
+})
+
+describe("the fall from the best point", () => {
+  const settled = (
+    account: Account,
+    ticker: string,
+    cents: number,
+    result: "yes" | "no"
+  ): Account =>
+    recordResult(
+      filled(account, "bid", cents, 10, { ticker }),
+      ticker,
+      result,
+      NOW
+    )
+  /** Won $6.00, then lost $2.35: $3.65 ahead and $2.35 below the best point. */
+  const fallen = settled(
+    settled(HUNDRED, "TEST-2", 40, "yes"),
+    "TEST-3",
+    23.5,
+    "no"
+  )
+  const stopAt = (account: Account, maxDrawdown: unknown): string | null =>
+    lossStop(account, { ...DEFAULT_LIMITS, maxDrawdown } as RiskLimits, NOW)
+
+  it("ends the run exactly when the limit is reached, and not a millionth before", () => {
+    expect([fallen.peak, fallen.days]).toEqual([
+      6_000_000,
+      { "2026-12-28": 3_650_000 },
+    ])
+    expect(stopAt(fallen, 2_350_001)).toBeNull()
+    expect(stopAt(fallen, 2_350_000)).toBe("drawdown")
+    expect(stopAt(fallen, 2_349_999)).toBe("drawdown")
+    // The run is ahead, so neither of the other two limits has anything to say.
+    const none = limits({ maxDailyLoss: 1, maxTotalLoss: 1 })
+    expect(lossStop(fallen, none, NOW)).toBeNull()
+  })
+
+  it("is counted from the start for a run that was never ahead", () => {
+    const lost = settled(HUNDRED, "TEST-2", 23.5, "no")
+    expect(stopAt(lost, 2_350_001)).toBeNull()
+    expect(stopAt(lost, 2_350_000)).toBe("drawdown")
+  })
+
+  it("ends the run at every step of the way down, and at none before", () => {
+    const random = createRandom(31)
+    const pick = (limit: number): number => Math.floor(random.uniform() * limit)
+    let stops = 0
+    for (let run = 0; run < 200; run++) {
+      const maxDrawdown = (1 + pick(40)) * 100_000
+      const all = limits({
+        maxDrawdown,
+        maxDailyLoss: 1_000 * DOLLAR,
+        maxTotalLoss: 1_000 * DOLLAR,
+      })
+      let account = openAccount(1_000 * DOLLAR)
+      let best = 0
+      let total = 0
+      for (let i = 0; i < 30; i++) {
+        const cents = 1 + pick(99)
+        const contracts = 1 + pick(3)
+        const result = pick(100) < cents ? "yes" : "no"
+        account = recordResult(
+          filled(account, "bid", cents, contracts, { ticker: `TEST-${i}` }),
+          `TEST-${i}`,
+          result,
+          NOW
+        )
+        total += (result === "yes" ? 100 - cents : -cents) * contracts * 10_000
+        best = Math.max(best, total)
+        const isDown = best - total >= maxDrawdown
+        expect(lossStop(account, all, NOW)).toBe(isDown ? "drawdown" : null)
+        if (isDown) stops++
+      }
+    }
+    expect(stops).toBeGreaterThan(500)
+  })
+
+  it("ends the run when the limit or the best point is missing or broken", () => {
+    for (const value of [undefined, null, NaN, Infinity, -1, "10000000", {}])
+      expect(stopAt(fallen, value)).toBe("drawdown")
+    const { maxDrawdown: _, ...without } = DEFAULT_LIMITS
+    expect(lossStop(fallen, without as RiskLimits, NOW)).toBe("drawdown")
+
+    const withPeak = (peak: unknown): Account =>
+      ({ ...fallen, peak }) as Account
+    // A best point below the start, or below where the books stand, is none.
+    for (const peak of [
+      undefined,
+      null,
+      NaN,
+      "6000000",
+      6e6 + 0.5,
+      -1,
+      3_649_999,
+    ])
+      expect(lossStop(withPeak(peak), DEFAULT_LIMITS, NOW)).toBe("drawdown")
+    expect(lossStop(withPeak(3_650_000), DEFAULT_LIMITS, NOW)).toBeNull()
+    const { peak: __, ...old } = fallen
+    expect(lossStop(old as Account, DEFAULT_LIMITS, NOW)).toBe("drawdown")
+  })
+
+  it("says the total loss first when both are reached", () => {
+    const lost = settled(HUNDRED, "TEST-2", 50, "no")
+    const both = limits({ maxTotalLoss: 5 * DOLLAR, maxDrawdown: 5 * DOLLAR })
+    expect(lossStop(lost, both, NOW)).toBe("total_loss")
+    expect(lossStop(lost, limits({ maxDrawdown: 5 * DOLLAR }), NOW)).toBe(
+      "drawdown"
+    )
+  })
+
+  it("has a limit by default that a new run meets together with the total loss", () => {
+    expect(DEFAULT_LIMITS.maxDrawdown).toBe(DEFAULT_LIMITS.maxTotalLoss)
   })
 })
 
