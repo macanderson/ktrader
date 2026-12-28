@@ -10,6 +10,7 @@ import { readLearned } from "../trust"
 import { MODEL_VERSION, runMinute } from "./minute"
 import type { MinuteRequest } from "./minute"
 import { readResultsState } from "./results"
+import { busyTape } from "./testing/busy-tape"
 import { blobLike, fakeMarket, finish } from "./testing/market"
 import type { FakeMarket } from "./testing/market"
 
@@ -46,7 +47,10 @@ async function run(
 }
 
 beforeEach(() => vi.useFakeTimers())
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
 
 describe("runMinute", { timeout: 60_000 }, () => {
   it("writes down the odds of every contract with a price of our own", async () => {
@@ -281,6 +285,22 @@ describe("runMinute", { timeout: 60_000 }, () => {
     expect(report.did.problems).toContain("The Blob store did not answer.")
     expect(report.did.predictions).toBeGreaterThanOrEqual(0)
     expect(market.hubsRunning()).toBe(0)
+  })
+
+  it("writes this minute's odds down on time, however many trades the last window had", async () => {
+    const store = blobLike()
+    const market = fakeMarket()
+    await run(store, market, START)
+    // At the pace the jobs keep, these trades take ten minutes to read.
+    const { rest } = busyTape(WINDOW, 120)
+    const at = CLOSE + 5 * SECOND
+    const report = await run(store, market, at, { rest })
+    expect(report.tookMs).toBeLessThan(MINUTE)
+    expect(report.did.problems).toEqual([])
+    expect(report.did.predictions).toBeGreaterThan(0)
+    expect(report.did.results).toMatchObject({ outcomes: 1, tapes: 0 })
+    const { predictions } = await readMinutes(store, at, at)
+    expect(predictions).toHaveLength(report.did.predictions)
   })
 
   it("stops well before the function is cut off", async () => {

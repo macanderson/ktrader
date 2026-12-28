@@ -1,4 +1,4 @@
-import type { Prediction, Print } from "@ktrader/core"
+import type { Prediction, Print, TierResult } from "@ktrader/core"
 import { DOLLAR } from "@ktrader/core"
 import { newSizeHistory } from "@ktrader/core/flow/tiers"
 import { prediction } from "@ktrader/core/records/testing"
@@ -14,7 +14,8 @@ import {
   readResultsState,
   type ResultsRest,
 } from "./results"
-import { fakeMarket } from "./testing/market"
+import { busyTape } from "./testing/busy-tape"
+import { fakeMarket, finish } from "./testing/market"
 
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
@@ -56,7 +57,10 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.setSystemTime(NOON + 5 * MINUTE)
 })
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
 
 describe("collectResults", () => {
   it("asks nothing while every contract is still open", async () => {
@@ -206,6 +210,47 @@ describe("collectResults", () => {
     expect(second.rows.tierResults).toHaveLength(4)
     expect(second.report).toMatchObject({ outcomes: 0, tapes: 1, waiting: 0 })
     expect((await readResultsState(store)).events).toEqual([])
+  })
+
+  it("puts a long tape down when time is up, and goes on with it in the next runs", async () => {
+    // A busy window: 24 pages. At the pace the jobs keep that is more than a minute.
+    const pages = 24
+    const all = async (store: DocumentStore, patience: number) => {
+      const { rest, asked } = busyTape(WINDOW, pages)
+      await look(store, rest, [predicted()])
+      const tiers: TierResult[] = []
+      let runs = 0
+      for (let waiting = 1; waiting > 0 && runs < 20;) {
+        const startedTs = CLOSE + 5 * SECOND + runs * MINUTE
+        vi.setSystemTime(Math.max(startedTs, Date.now()))
+        const begunTs = Date.now()
+        const { rows, report } = await finish(
+          look(store, rest, [], begunTs + patience)
+        )
+        expect(Date.now() - begunTs).toBeLessThanOrEqual(patience + SECOND)
+        expect(report.problem).toBeNull()
+        tiers.push(...rows.tierResults)
+        waiting = report.waiting
+        runs += 1
+      }
+      return { tiers, asked, runs }
+    }
+    const patient = await all(memoryStore(), 10 * MINUTE)
+    expect(patient.runs).toBe(1)
+    expect(patient.tiers).toHaveLength(4)
+
+    vi.setSystemTime(NOON + 5 * MINUTE)
+    const store = memoryStore()
+    const hurried = await all(store, 30 * SECOND)
+    expect(hurried.runs).toBeGreaterThan(1)
+    expect(hurried.runs).toBeLessThan(8)
+    // The same count in the end, and no page was read twice.
+    expect(hurried.tiers).toEqual(patient.tiers)
+    expect(hurried.asked).toEqual(Array.from({ length: pages }, (_, i) => i))
+    // What was kept in between is gone.
+    expect(
+      (await store.list("jobs/")).documents.map(({ name }) => name)
+    ).toEqual(["jobs/minute.json"])
   })
 
   it("lists the orders that were big", async () => {

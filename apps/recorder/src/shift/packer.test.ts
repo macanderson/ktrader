@@ -27,7 +27,7 @@ import {
   readPacked,
 } from "./packer"
 import type { PackOptions, PackReport } from "./packer"
-import { partName, PARTS, SHIFTS, statusName } from "./parts"
+import { packPart, partName, PARTS, SHIFTS, statusName } from "./parts"
 import {
   brief,
   delta,
@@ -657,6 +657,57 @@ describe("packing hour after hour", () => {
       "300001 gap all restart from 300000",
     ])
   })
+})
+
+describe("packing a busy hour", () => {
+  it("packs more text than fits into one string or into the function's memory", async () => {
+    // 600 MB of plain lines. Node's longest string has about 512 million characters.
+    const primary = memoryStore()
+    const [count, perPart] = [60_000, 1_000]
+    const wide = "x".repeat(10_000)
+    const startedTs = T + MINUTE
+    const every = 40
+    for (let n = 1; n <= count / perPart; n++) {
+      const first = (n - 1) * perPart
+      const lines = Array.from({ length: perPart }, (_, i) => {
+        const seenTs = startedTs + (first + i + 1) * every
+        return trade(seenTs, K, `${wide}${first + i}`)
+      })
+      const toTs = startedTs + (first + perPart) * every
+      await primary.write(
+        partName(FAMILY, NOON, A, n),
+        packPart(
+          {
+            shift: A,
+            stream: FAMILY,
+            hour: NOON,
+            n,
+            fromTs: startedTs + first * every - (n === 1 ? 1 : 0),
+            toTs,
+            startedTs,
+            provenTs: toTs,
+            last: first + perPart === count,
+          },
+          lines
+        )
+      )
+    }
+    const report = await packHours({
+      primary,
+      second: null,
+      now: () => T + HOUR + 10 * MINUTE,
+      log: () => undefined,
+      deadline: Infinity,
+    })
+    expect(report.problems).toEqual([])
+    expect(report.waiting).toEqual([])
+    const [entry] = (await manifestIn(primary)).files
+    expect(entry?.stats).toMatchObject({
+      ended: true,
+      counts: { trade: count, header: 1, end: 1 },
+    })
+    expect(await parts(primary)).toEqual([])
+  }, 240_000)
 })
 
 describe("what the packer tidies up", () => {
