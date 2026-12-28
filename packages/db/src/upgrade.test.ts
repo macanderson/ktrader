@@ -1,0 +1,109 @@
+/**
+ * The version of the app from before there were accounts goes on writing for a
+ * while after the tables have changed: a deployment replaces it, but functions
+ * that already run finish their work. What it knows is in the first snapshot.
+ */
+import { readFileSync } from "node:fs"
+
+import { afterEach, beforeEach, expect, it } from "vitest"
+
+import { ensureSchema } from "./client"
+import { MIGRATIONS } from "./migrations"
+import { openTestDatabase, type TestDatabase } from "./testing/database"
+
+interface OldTable {
+  name: string
+  columns: Record<string, { name: string; type: string; primaryKey: boolean }>
+  compositePrimaryKeys: Record<string, { columns: string[] }>
+}
+
+const { tables } = JSON.parse(
+  readFileSync(
+    new URL("../migrations/meta/0000_snapshot.json", import.meta.url),
+    "utf8"
+  )
+) as { tables: Record<string, OldTable> }
+
+/** In an order in which every row finds the one it points at. */
+const old = Object.values(tables).sort((a, b) => rank(a) - rank(b))
+function rank({ name }: OldTable): number {
+  return ["users", "bot_runs"].indexOf(name) + 1 || 3
+}
+
+const VALUES: Record<string, string> = {
+  text: "'owner'",
+  "text[]": "'{a}'",
+  integer: "1",
+  smallint: "1",
+  bigint: "1",
+  boolean: "true",
+  jsonb: "'{}'",
+  "double precision": "0.5",
+  "double precision[]": "'{0.5}'",
+  "timestamp with time zone": "'2026-12-28T13:15:00Z'",
+}
+
+/** The way that version saves a row: only the columns it knows, and the new values win. */
+function save({ name, columns, compositePrimaryKeys }: OldTable): string {
+  const all = Object.values(columns)
+  const names = all.map((column) => `"${column.name}"`).join(", ")
+  const values = all.map(({ type }) => VALUES[type] ?? `unknown ${type}`)
+  const key =
+    Object.values(compositePrimaryKeys)[0]?.columns ??
+    all.filter((column) => column.primaryKey).map((column) => column.name)
+  return `insert into ktrader.${name} (${names}) values (${values.join(", ")})
+    on conflict (${key.join(", ")}) do update set
+    ${all.map((column) => `"${column.name}" = excluded."${column.name}"`).join(", ")}`
+}
+
+const read = ({ name, columns }: OldTable): string =>
+  `select ${Object.values(columns)
+    .map((column) => `"${column.name}"`)
+    .join(", ")} from ktrader.${name}`
+
+let test: TestDatabase
+beforeEach(async () => {
+  test = await openTestDatabase()
+})
+afterEach(() => test.close())
+
+it("knows the fifteen tables of the version before", () => {
+  expect(old).toHaveLength(15)
+})
+
+it("lets the version before accounts write and read as before", async () => {
+  await ensureSchema(test.db)
+  for (const table of old) {
+    await test.postgres.exec(save(table))
+    await test.postgres.exec(save(table))
+    const { rows } = await test.postgres.query(read(table))
+    expect(rows, table.name).toHaveLength(1)
+  }
+})
+
+it("gives every row from before to the owner's account, and changes nothing else", async () => {
+  await ensureSchema(test.db, MIGRATIONS.slice(0, 1))
+  for (const table of old) await test.postgres.exec(save(table))
+  const all = async () => {
+    const found = []
+    for (const table of old)
+      found.push((await test.postgres.query(read(table))).rows)
+    return found
+  }
+  const before = await all()
+
+  await ensureSchema(test.db)
+  expect(await all()).toEqual(before)
+  const personal = old.filter(({ columns }) => "user_id" in columns)
+  expect(personal).toHaveLength(9)
+  for (const { name } of personal) {
+    const { rows } = await test.postgres.query(
+      `select account_id from ktrader.${name}`
+    )
+    expect(rows, name).toEqual([{ account_id: "owner" }])
+  }
+  const { rows } = await test.postgres.query("select * from ktrader.members")
+  expect(rows).toEqual([
+    { account_id: "owner", user_id: "owner", role: "owner" },
+  ])
+})

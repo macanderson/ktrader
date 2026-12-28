@@ -4,6 +4,9 @@
  * - Shared tables hold market data, predictions and results: the same for everyone.
  * - Personal tables start with `user_id`, which is also the first column of the
  *   primary key, so one person's rows can never collide with another's.
+ * - Every row that belongs to a customer also says which account it is in, and
+ *   the database keeps accounts apart (`schema-base.ts`). The tables that came
+ *   with accounts are in `schema-platform.ts`.
  *
  * Primary keys are natural keys: writing the same thing twice finds the row that
  * is already there. Prices, quantities and cash are the integers of `units.ts`.
@@ -36,42 +39,30 @@ import { sql } from "drizzle-orm"
 import {
   bigint,
   boolean,
-  customType,
   doublePrecision,
   foreignKey,
   index,
   integer,
   jsonb,
-  pgSchema,
   primaryKey,
   smallint,
   text,
   uniqueIndex,
 } from "drizzle-orm/pg-core"
 
-/** A schema of our own, so a database that already holds another app's `users` table is fine. */
-export const ktrader = pgSchema("ktrader")
+import {
+  accountIdOrOwner,
+  ktrader,
+  micros,
+  moment,
+  ownedBy,
+  qty,
+  users,
+} from "./schema-base"
+import { bots } from "./schema-platform"
 
-/** A moment: epoch milliseconds in TypeScript, `timestamptz` in Postgres. */
-const moment = customType<{ data: number; driverData: string }>({
-  dataType: () => "timestamp with time zone",
-  toDriver: (ms) => new Date(ms).toISOString(),
-  fromDriver: (value) => new Date(value).getTime(),
-})
-
-/** Cash in millionths of a dollar. Exact in JavaScript up to nine billion dollars. */
-const micros = (name: string) => bigint(name, { mode: "number" })
-/** Hundredths of a contract. */
-const qty = (name: string) => bigint(name, { mode: "number" })
-
-/** Somebody who owns things. Holds no name, address or anything else about them. */
-export const users = ktrader.table("users", {
-  id: text("id").primaryKey(),
-  role: text("role").$type<"owner" | "member">().notNull(),
-  createdTs: moment("created_ts")
-    .notNull()
-    .default(sql`now()`),
-})
+export * from "./schema-base"
+export * from "./schema-platform"
 
 const owner = () =>
   text("user_id")
@@ -82,11 +73,12 @@ export const settings = ktrader.table(
   "settings",
   {
     userId: owner(),
+    accountId: accountIdOrOwner(),
     key: text("key").notNull(),
     value: jsonb("value").notNull(),
     updatedTs: moment("updated_ts").notNull(),
   },
-  (t) => [primaryKey({ columns: [t.userId, t.key] })]
+  (t) => [primaryKey({ columns: [t.userId, t.key] }), ...ownedBy(t.accountId)]
 )
 
 /**
@@ -218,6 +210,7 @@ export const savedRules = ktrader.table(
   "saved_rules",
   {
     userId: owner(),
+    accountId: accountIdOrOwner(),
     id: text("id").notNull(),
     name: text("name").notNull(),
     rule: jsonb("rule").$type<Rule>().notNull(),
@@ -227,7 +220,7 @@ export const savedRules = ktrader.table(
     /** When its owner said "this is the final version". Needed before a look at the locked weeks. */
     committedTs: moment("committed_ts"),
   },
-  (t) => [primaryKey({ columns: [t.userId, t.id] })]
+  (t) => [primaryKey({ columns: [t.userId, t.id] }), ...ownedBy(t.accountId)]
 )
 
 /** Every backtest ever run. Only added to: hiding the bad ones would make the good ones look better than they are. */
@@ -235,6 +228,7 @@ export const trials = ktrader.table(
   "trials",
   {
     userId: owner(),
+    accountId: accountIdOrOwner(),
     id: text("id").notNull(),
     ts: moment("ts").notNull(),
     datasetId: text("dataset_id").notNull(),
@@ -253,13 +247,19 @@ export const trials = ktrader.table(
     uniqueIndex("trials_one_locked_look")
       .on(t.userId, t.datasetId, t.ruleHash)
       .where(sql`${t.locked}`),
+    ...ownedBy(t.accountId),
   ]
 )
+
+/** Which of an account's bots it was. Null for the owner's bot from before accounts could have several. */
+const botId = () => text("bot_id")
 
 export const botRuns = ktrader.table(
   "bot_runs",
   {
     userId: owner(),
+    accountId: accountIdOrOwner(),
+    botId: botId(),
     id: text("id").notNull(),
     mode: text("mode").$type<RunMode>().notNull(),
     plan: jsonb("plan").$type<BotPlan>().notNull(),
@@ -271,7 +271,14 @@ export const botRuns = ktrader.table(
     pnl: micros("pnl").notNull(),
     fees: micros("fees").notNull(),
   },
-  (t) => [primaryKey({ columns: [t.userId, t.id] })]
+  (t) => [
+    primaryKey({ columns: [t.userId, t.id] }),
+    foreignKey({
+      columns: [t.accountId, t.botId],
+      foreignColumns: [bots.accountId, bots.id],
+    }),
+    ...ownedBy(t.accountId),
+  ]
 )
 
 // Orders, fills and equity point at a run by owner and id together, so the
@@ -281,6 +288,8 @@ export const botOrders = ktrader.table(
   "bot_orders",
   {
     userId: text("user_id").notNull(),
+    accountId: accountIdOrOwner(),
+    botId: botId(),
     runId: text("run_id").notNull(),
     clientId: text("client_id").notNull(),
     orderId: text("order_id"),
@@ -307,6 +316,11 @@ export const botOrders = ktrader.table(
       columns: [t.userId, t.runId],
       foreignColumns: [botRuns.userId, botRuns.id],
     }).onDelete("cascade"),
+    foreignKey({
+      columns: [t.accountId, t.botId],
+      foreignColumns: [bots.accountId, bots.id],
+    }),
+    ...ownedBy(t.accountId),
   ]
 )
 
@@ -314,6 +328,8 @@ export const botFills = ktrader.table(
   "bot_fills",
   {
     userId: text("user_id").notNull(),
+    accountId: accountIdOrOwner(),
+    botId: botId(),
     runId: text("run_id").notNull(),
     id: text("id").notNull(),
     orderId: text("order_id").notNull(),
@@ -332,6 +348,11 @@ export const botFills = ktrader.table(
       columns: [t.userId, t.runId],
       foreignColumns: [botRuns.userId, botRuns.id],
     }).onDelete("cascade"),
+    foreignKey({
+      columns: [t.accountId, t.botId],
+      foreignColumns: [bots.accountId, bots.id],
+    }),
+    ...ownedBy(t.accountId),
   ]
 )
 
@@ -339,6 +360,8 @@ export const botEquity = ktrader.table(
   "bot_equity",
   {
     userId: text("user_id").notNull(),
+    accountId: accountIdOrOwner(),
+    botId: botId(),
     runId: text("run_id").notNull(),
     ts: moment("ts").notNull(),
     pnl: micros("pnl").notNull(),
@@ -349,6 +372,11 @@ export const botEquity = ktrader.table(
       columns: [t.userId, t.runId],
       foreignColumns: [botRuns.userId, botRuns.id],
     }).onDelete("cascade"),
+    foreignKey({
+      columns: [t.accountId, t.botId],
+      foreignColumns: [bots.accountId, bots.id],
+    }),
+    ...ownedBy(t.accountId),
   ]
 )
 
@@ -357,6 +385,7 @@ export const alerts = ktrader.table(
   "alerts",
   {
     userId: owner(),
+    accountId: accountIdOrOwner(),
     id: text("id").notNull(),
     ts: moment("ts").notNull(),
     alert: jsonb("alert").$type<Alert>().notNull(),
@@ -364,6 +393,7 @@ export const alerts = ktrader.table(
   (t) => [
     primaryKey({ columns: [t.userId, t.id] }),
     index("alerts_ts").on(t.userId, t.ts),
+    ...ownedBy(t.accountId),
   ]
 )
 
@@ -372,6 +402,7 @@ export const apiCredentials = ktrader.table(
   "api_credentials",
   {
     userId: owner(),
+    accountId: accountIdOrOwner(),
     vaultEntry: text("vault_entry").notNull(),
     exchange: text("exchange").$type<"kalshi" | "kalshi_demo">().notNull(),
     permission: text("permission").$type<"read" | "trade">().notNull(),
@@ -379,5 +410,8 @@ export const apiCredentials = ktrader.table(
     /** The last time the exchange accepted it. */
     checkedTs: moment("checked_ts"),
   },
-  (t) => [primaryKey({ columns: [t.userId, t.vaultEntry] })]
+  (t) => [
+    primaryKey({ columns: [t.userId, t.vaultEntry] }),
+    ...ownedBy(t.accountId),
+  ]
 )

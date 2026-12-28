@@ -11,6 +11,11 @@ export interface Viewer {
   readonly role: "owner" | "member"
 }
 
+/** Somebody at work for an account. The account comes from the session, never from an address or a request body. */
+export interface AccountViewer extends Viewer {
+  readonly accountId: string
+}
+
 const OWNER: Viewer = { userId: "owner", role: "owner" }
 
 /**

@@ -8,6 +8,27 @@
       "when": 1798431998670,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798490840002,
+      "tag": "0001_platform_roles",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798490840820,
+      "tag": "0002_platform_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798490841612,
+      "tag": "0003_platform_guards",
+      "breakpoints": true
     }
   ]
 }

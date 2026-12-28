@@ -1,0 +1,382 @@
+/** The wall between customers. Every table that has an account is found by its columns, so a new one is tested as well. */
+import { eq, getTableColumns, is, sql } from "drizzle-orm"
+import { getTableConfig, PgTable } from "drizzle-orm/pg-core"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+
+import { listAllAudit, listAudit, noteForOperator } from "./audit"
+import { type Db, ensureSchema, sqlState } from "./client"
+import * as schema from "./schema"
+import {
+  customer,
+  fillAccount,
+  fillCatalog,
+  OPERATOR,
+  reasonOf,
+} from "./testing/accounts"
+import { openTestDatabase, type TestDatabase } from "./testing/database"
+import { NOW } from "./testing/samples"
+import { withAccount, withOperator, within } from "./tenancy"
+
+const one = customer(1)
+const two = customer(2)
+
+let test: TestDatabase
+let db: Db
+beforeAll(async () => {
+  test = await openTestDatabase()
+  db = test.db
+  await ensureSchema(db)
+  await fillCatalog(db)
+  await fillAccount(db, 1)
+  await fillAccount(db, 2)
+})
+afterAll(() => test.close())
+
+/** The tables of customers, from the code. `accounts` is the one whose own id is the account. */
+const customerTables = Object.values(schema)
+  .filter((table) => is(table, PgTable))
+  .filter((table) => "accountId" in getTableColumns(table))
+  .map((table) => getTableConfig(table).name)
+  .concat("accounts")
+  .sort()
+const accountColumn = (table: string) =>
+  table === "accounts" ? "id" : "account_id"
+
+const accountsIn = async (where: Db, table: string): Promise<unknown[]> => {
+  const column = sql.identifier(accountColumn(table))
+  const { rows } = (await where.execute(
+    sql`select distinct ${column} as account from ktrader.${sql.identifier(table)} order by 1`
+  )) as unknown as { rows: { account: string | null }[] }
+  return rows.map(({ account }) => account)
+}
+
+const failure = (work: Promise<unknown>): Promise<unknown> =>
+  work.then(
+    () => null,
+    (error: unknown) => error
+  )
+const codeOf = async (work: Promise<unknown>) => sqlState(await failure(work))
+
+describe("every table with an account", () => {
+  it("is known to the code, and the other way round", async () => {
+    const { rows } = await test.postgres.query<{ name: string }>(`
+      select t.table_name as name
+      from information_schema.columns c
+      join information_schema.tables t using (table_schema, table_name)
+      where table_schema = 'ktrader' and column_name = 'account_id' and table_type = 'BASE TABLE'
+      order by 1`)
+    expect([...rows.map(({ name }) => name), "accounts"].sort()).toEqual(
+      customerTables
+    )
+    expect(customerTables.length).toBeGreaterThan(25)
+  })
+
+  it("has row-level security with a policy for each role", async () => {
+    const { rows } = await test.postgres.query<{
+      name: string
+      secured: boolean
+      roles: string[] | null
+    }>(`
+      select c.relname as name, c.relrowsecurity as secured,
+        (select array_agg(r::text order by r::text) from pg_policies p, unnest(p.roles) r
+          where p.schemaname = 'ktrader' and p.tablename = c.relname) as roles
+      from pg_class c
+      where c.relnamespace = 'ktrader'::regnamespace and c.relkind = 'r'`)
+    const found = new Map(rows.map((row) => [row.name, row]))
+    for (const name of customerTables)
+      expect(found.get(name)).toEqual({
+        name,
+        secured: true,
+        roles: ["ktrader_app", "ktrader_operator"],
+      })
+  })
+
+  it("has a policy that compares the account", async () => {
+    const { rows } = await test.postgres.query<{
+      name: string
+      using: string
+      check: string | null
+    }>(`
+      select tablename as name, qual as using, with_check as check
+      from pg_policies where schemaname = 'ktrader' and 'ktrader_app' = any(roles)`)
+    for (const name of customerTables) {
+      const policies = rows.filter((row) => row.name === name)
+      expect(policies, name).toHaveLength(1)
+      for (const rule of [policies[0]?.using, policies[0]?.check])
+        expect(rule, name).toMatch(
+          new RegExp(`${accountColumn(name)} = .*app\\.account_id`, "s")
+        )
+    }
+  })
+
+  it("gives a query without a filter the rows of one account only", async () => {
+    for (const table of customerTables) {
+      // Without this the rest would prove nothing.
+      expect(await accountsIn(db, table), table).toEqual(
+        expect.arrayContaining(["account-1", "account-2"])
+      )
+      for (const viewer of [one, two])
+        expect(
+          await withAccount(viewer, (scope) => accountsIn(scope.db, table), db),
+          table
+        ).toEqual([viewer.accountId])
+    }
+  })
+
+  it("gives an account that does not exist nothing", async () => {
+    for (const table of customerTables)
+      expect(
+        await withAccount(
+          customer(9),
+          (scope) => accountsIn(scope.db, table),
+          db
+        ),
+        table
+      ).toEqual([])
+  })
+
+  it("lets nobody change, remove or take over a row of somebody else", async () => {
+    for (const table of customerTables) {
+      const name = sql.identifier(table)
+      const account = sql.identifier(accountColumn(table))
+      const count = async () =>
+        (
+          await test.postgres.query(
+            `select 1 from ktrader.${table} where ${accountColumn(table)} = 'account-2'`
+          )
+        ).rows.length
+      const before = await count()
+      for (const attempt of [
+        sql`update ktrader.${name} set ${account} = 'account-1' where ${account} = 'account-2'`,
+        sql`delete from ktrader.${name} where ${account} = 'account-2'`,
+        sql`update ktrader.${name} set ${account} = 'account-2'`,
+      ]) {
+        // The role may not do this at all, or it finds nothing, or the new row is refused.
+        // For a strategy the trigger refuses it first, because its id has one publisher.
+        const code = await codeOf(
+          withAccount(one, (scope) => scope.db.execute(attempt), db)
+        )
+        expect([null, "42501", "23505"], table).toContain(code)
+        expect(await count(), table).toBe(before)
+      }
+    }
+  })
+
+  it("lets nobody write a row for somebody else", async () => {
+    const theirs = { accountId: two.accountId, userId: two.userId }
+    const attempts = (tx: Db) => [
+      tx
+        .insert(schema.settings)
+        .values({ ...theirs, key: "x", value: 1, updatedTs: NOW }),
+      tx.insert(schema.consents).values({
+        ...theirs,
+        document: "terms",
+        version: "2",
+        acceptedTs: NOW,
+      }),
+      tx.insert(schema.botControl).values({
+        ...theirs,
+        botId: "bot",
+        version: 9,
+        updatedTs: NOW,
+        body: {},
+      }),
+      tx.insert(schema.auditLog).values({
+        accountId: two.accountId,
+        actor: "user:person-2",
+        action: "x",
+        detail: {},
+      }),
+    ]
+    for (const i of attempts(db).keys())
+      expect(
+        await codeOf(
+          withAccount(one, async (scope) => attempts(scope.db)[i], db)
+        )
+      ).toBe("42501")
+  })
+})
+
+describe("the two roles", () => {
+  it("cannot sign in, get around a policy or own a table", async () => {
+    const { rows } = await test.postgres.query(`
+      select rolname, rolcanlogin, rolsuper, rolbypassrls, rolcreaterole,
+        exists (select from pg_class c where c.relowner = r.oid) as owns
+      from pg_roles r where rolname like 'ktrader%' order by 1`)
+    const nothing = {
+      rolcanlogin: false,
+      rolsuper: false,
+      rolbypassrls: false,
+      rolcreaterole: false,
+      owns: false,
+    }
+    expect(rows).toEqual([
+      { rolname: "ktrader_app", ...nothing },
+      { rolname: "ktrader_operator", ...nothing },
+    ])
+  })
+
+  it("last for one transaction, whether it succeeds or fails", async () => {
+    const now = async () => {
+      const { rows } = (await db.execute(
+        sql`select current_user = session_user as self, coalesce(current_setting('app.account_id', true), '') as account`
+      )) as unknown as { rows: unknown[] }
+      return rows
+    }
+    const clean = [{ self: true, account: "" }]
+    await withAccount(one, () => Promise.resolve(), db)
+    expect(await now()).toEqual(clean)
+    await failure(withAccount(one, () => Promise.reject(new Error("x")), db))
+    expect(await now()).toEqual(clean)
+    await withOperator(OPERATOR, "test", () => Promise.resolve(), db)
+    expect(await now()).toEqual(clean)
+  })
+
+  it("leave customers without what is not for them", async () => {
+    for (const statement of [
+      "select encrypted_key from ktrader.trading_connections",
+      "select * from ktrader.trading_connections",
+      "select * from ktrader.billing_events",
+      "select * from ktrader.source_rights",
+      "select evidence from ktrader.launch_gates",
+      "select * from ktrader.predictions",
+      "insert into ktrader.access_grants select * from ktrader.access_grants",
+      "update ktrader.access_grants set until_ts = null",
+      "update ktrader.accounts set state = 'active'",
+      "update ktrader.profit_groups set high_water = 0",
+      "update ktrader.members set role = 'owner'",
+      "insert into ktrader.users (id, role) values ('x', 'owner')",
+    ])
+      expect(
+        await codeOf(
+          withAccount(one, (scope) => scope.db.execute(sql.raw(statement)), db)
+        ),
+        statement
+      ).toBe("42501")
+  })
+
+  it("let nobody in with no name, no account, no reason or half way", async () => {
+    const nothing = () => Promise.resolve()
+    await expect(
+      withAccount({ ...one, accountId: "" }, nothing, db)
+    ).rejects.toThrow("no account")
+    await expect(
+      withAccount({ ...one, userId: "" }, nothing, db)
+    ).rejects.toThrow("no account")
+    await expect(
+      withOperator({ operatorId: "" }, "test", nothing, db)
+    ).rejects.toThrow("no operator")
+    await expect(withOperator(OPERATOR, " ", nothing, db)).rejects.toThrow(
+      "say why"
+    )
+    await db.transaction(async (tx) => {
+      await expect(withAccount(one, nothing, tx)).rejects.toThrow(
+        "start of a transaction"
+      )
+    })
+  })
+
+  it("undo everything when the work fails", async () => {
+    await failure(
+      withAccount(
+        one,
+        async ({ db: tx }) => {
+          await tx
+            .update(schema.accounts)
+            .set({ name: "Changed" })
+            .where(eq(schema.accounts.id, one.accountId))
+          throw new Error("no")
+        },
+        db
+      )
+    )
+    const [account] = await db
+      .select()
+      .from(schema.accounts)
+      .where(eq(schema.accounts.id, one.accountId))
+    expect(account?.name).toBe("Customer 1")
+  })
+})
+
+describe("an operator", () => {
+  it("sees every account, and one account through `within`", async () => {
+    await withOperator(
+      OPERATOR,
+      "test",
+      async (scope) => {
+        for (const table of customerTables)
+          expect(await accountsIn(scope.db, table), table).toEqual(
+            expect.arrayContaining(["account-1", "account-2"])
+          )
+        const { rows } = await listAudit(within(scope, two.accountId))
+        expect(new Set(rows.map((row) => row.accountId))).toEqual(
+          new Set([two.accountId])
+        )
+      },
+      db
+    )
+  })
+
+  it("leaves a line in the log each time, also when the work fails", async () => {
+    const log = () =>
+      withOperator(OPERATOR, "read", (scope) => listAllAudit(scope), db)
+    await failure(
+      withOperator(
+        { operatorId: "clumsy" },
+        "A test that fails",
+        async (scope) => {
+          await noteForOperator(scope, { action: "undone" })
+          throw new Error("no")
+        },
+        db
+      )
+    )
+    const { rows } = await log()
+    expect(rows.filter((row) => row.actor === "operator:clumsy")).toEqual([
+      expect.objectContaining({
+        accountId: null,
+        action: "operator.enter",
+        detail: { reason: "A test that fails" },
+      }),
+    ])
+  })
+
+  it("stays out of what customers see of the log", async () => {
+    const { rows } = await withAccount(one, (scope) => listAudit(scope), db)
+    expect(rows.length).toBeGreaterThan(0)
+    for (const row of rows) expect(row.actor).toBe("user:person-1")
+    // Nor can a customer write a line in an operator's name.
+    expect(
+      await codeOf(
+        withAccount(
+          one,
+          (scope) =>
+            scope.db.insert(schema.auditLog).values({
+              accountId: one.accountId,
+              actor: "operator:tester",
+              action: "x",
+              detail: {},
+            }),
+          db
+        )
+      )
+    ).toBe("42501")
+  })
+})
+
+describe("what is only added to", () => {
+  it("refuses a change, a removal and being emptied, from everybody", async () => {
+    await test.postgres.exec(`
+      insert into ktrader.signals values ('kept', 't', 's', 1, 'c', 'T', 'E', now(), now(), 'yes', 0.5, 1, 1, 1, 1, 'm')`)
+    for (const table of ["signals", "consents", "audit_log", "bot_signal_log"])
+      for (const statement of [
+        `update ktrader.${table} set ${table === "signals" ? "ticker = ''" : "account_id = account_id"}`,
+        `delete from ktrader.${table}`,
+        `truncate ktrader.${table} cascade`,
+      ]) {
+        const error = await failure(db.execute(sql.raw(statement)))
+        expect(sqlState(error), statement).toBe("23001")
+        expect(reasonOf(error)).toContain("only ever added to")
+      }
+  })
+})

@@ -1,6 +1,8 @@
 /**
  * Everything that belongs to one person. Each function takes the viewer and only
- * ever touches that person's rows.
+ * ever touches that person's rows. With a viewer who works for an account, inside
+ * `withAccount`, the rows belong to that account as well. Without one they are the
+ * owner's, who was here before there were accounts.
  *
  * None of this is for a timer: a write keeps the database awake for five minutes.
  * The bot saves its history every quarter of an hour, when the journal does.
@@ -54,8 +56,16 @@ import {
 } from "./schema"
 import type { Viewer } from "./viewer"
 
-/** The first thing somebody saves creates their row. */
-async function ensureUser(db: Db, { userId, role }: Viewer): Promise<void> {
+/** Undefined leaves it to the database, which knows only one account without a name: the owner's. */
+const accountOf = (viewer: Viewer): string | undefined =>
+  "accountId" in viewer && typeof viewer.accountId === "string"
+    ? viewer.accountId
+    : undefined
+
+/** The first thing somebody saves creates their row. Whoever has an account got theirs with it. */
+async function ensureUser(db: Db, viewer: Viewer): Promise<void> {
+  if (accountOf(viewer) !== undefined) return
+  const { userId, role } = viewer
   await db.insert(users).values({ id: userId, role }).onConflictDoNothing()
 }
 
@@ -81,6 +91,7 @@ export async function saveSetting(
   now: number
 ): Promise<void> {
   const { userId } = viewer
+  const accountId = accountOf(viewer)
   if (value === null || value === undefined) {
     await db
       .delete(settings)
@@ -90,7 +101,7 @@ export async function saveSetting(
   await ensureUser(db, viewer)
   await db
     .insert(settings)
-    .values({ userId, key, value, updatedTs: now })
+    .values({ userId, accountId, key, value, updatedTs: now })
     .onConflictDoUpdate({
       target: [settings.userId, settings.key],
       set: incoming(settings),
@@ -116,7 +127,7 @@ export async function listRules(
   { userId }: Viewer
 ): Promise<SavedRule[]> {
   return db
-    .select(omit(getTableColumns(savedRules), "userId"))
+    .select(omit(getTableColumns(savedRules), "userId", "accountId"))
     .from(savedRules)
     .where(eq(savedRules.userId, userId))
     .orderBy(desc(savedRules.updatedTs), asc(savedRules.id))
@@ -131,12 +142,14 @@ export async function saveRule(
 ): Promise<void> {
   if (!isRule(rule)) throw new Error("not a valid rule")
   const { userId } = viewer
+  const accountId = accountOf(viewer)
   const ruleHash = hashOf(rule)
   await ensureUser(db, viewer)
   await db
     .insert(savedRules)
     .values({
       userId,
+      accountId,
       id,
       name,
       rule,
@@ -206,11 +219,12 @@ export async function recordTrial(
 ): Promise<{ recorded: boolean; tried: number }> {
   if (!isRule(trial.rule)) throw new Error("not a valid rule")
   const { userId } = viewer
+  const accountId = accountOf(viewer)
   await ensureUser(db, viewer)
   // Refused in two cases: this trial is already there, or the rule has had its one locked look.
   await db
     .insert(trials)
-    .values({ ...trial, userId, ruleHash: hashOf(trial.rule) })
+    .values({ ...trial, userId, accountId, ruleHash: hashOf(trial.rule) })
     .onConflictDoNothing()
   const found = await db
     .select({ id: trials.id })
@@ -243,7 +257,7 @@ export async function findLockedTrial(
   ruleHash: string
 ): Promise<TrialRecord | null> {
   const [row] = await db
-    .select()
+    .select(omit(getTableColumns(trials), "accountId"))
     .from(trials)
     .where(
       and(
@@ -263,7 +277,7 @@ export async function listTrials(
 ): Promise<Page<TrialRecord>> {
   const size = pageSize(limit)
   const rows = await db
-    .select()
+    .select(omit(getTableColumns(trials), "accountId"))
     .from(trials)
     .where(
       and(
@@ -295,6 +309,8 @@ export interface BotRun {
 
 export interface BotHistory {
   run: BotRun
+  /** Which of the account's bots it was. The owner's from before there were accounts has no number. */
+  botId?: string
   orders?: Order[]
   fills?: Fill[]
   equity?: EquityPoint[]
@@ -308,10 +324,11 @@ export interface BotHistory {
 export async function saveBotHistory(
   db: Db,
   viewer: Viewer,
-  { run, orders = [], fills = [], equity = [] }: BotHistory
+  { run, botId, orders = [], fills = [], equity = [] }: BotHistory
 ): Promise<void> {
   const { userId } = viewer
-  const mine = { userId, runId: run.id }
+  const accountId = accountOf(viewer)
+  const mine = { userId, accountId, botId, runId: run.id }
   // One statement may not touch the same order twice.
   const latest = new Map<string, Order>()
   for (const order of orders)
@@ -322,7 +339,7 @@ export async function saveBotHistory(
   await db.transaction(async (tx) => {
     await tx
       .insert(botRuns)
-      .values({ ...run, userId })
+      .values({ ...run, userId, accountId, botId })
       .onConflictDoUpdate({
         target: [botRuns.userId, botRuns.id],
         set: incoming(botRuns),
@@ -350,6 +367,9 @@ export async function saveBotHistory(
   })
 }
 
+/** Where a row of a run belongs, which whoever asked for it knows already. */
+const PLACE = ["userId", "accountId", "botId", "runId"] as const
+
 export async function listRuns(
   db: Db,
   { userId }: Viewer,
@@ -357,7 +377,7 @@ export async function listRuns(
 ): Promise<Page<BotRun>> {
   const size = pageSize(limit)
   const rows = await db
-    .select(omit(getTableColumns(botRuns), "userId"))
+    .select(omit(getTableColumns(botRuns), "userId", "accountId", "botId"))
     .from(botRuns)
     .where(
       and(
@@ -378,7 +398,7 @@ export async function listOrders(
 ): Promise<Page<Order>> {
   const size = pageSize(limit)
   const rows = await db
-    .select(omit(getTableColumns(botOrders), "userId", "runId"))
+    .select(omit(getTableColumns(botOrders), ...PLACE))
     .from(botOrders)
     .where(
       and(
@@ -403,7 +423,7 @@ export async function listFills(
 ): Promise<Page<Fill>> {
   const size = pageSize(limit)
   const rows = await db
-    .select(omit(getTableColumns(botFills), "userId", "runId"))
+    .select(omit(getTableColumns(botFills), ...PLACE))
     .from(botFills)
     .where(
       and(
@@ -450,12 +470,19 @@ export async function saveAlerts(
 ): Promise<void> {
   if (list.length === 0) return
   const { userId } = viewer
+  const accountId = accountOf(viewer)
   await ensureUser(db, viewer)
   for (const rows of chunks(list, ROWS_AT_ONCE))
     await db
       .insert(alerts)
       .values(
-        rows.map((alert) => ({ userId, id: alert.id, ts: alert.ts, alert }))
+        rows.map((alert) => ({
+          userId,
+          accountId,
+          id: alert.id,
+          ts: alert.ts,
+          alert,
+        }))
       )
       .onConflictDoNothing()
 }
@@ -504,7 +531,11 @@ export async function saveCredential(
   await ensureUser(db, viewer)
   await db
     .insert(apiCredentials)
-    .values({ ...credential, userId: viewer.userId })
+    .values({
+      ...credential,
+      userId: viewer.userId,
+      accountId: accountOf(viewer),
+    })
     .onConflictDoUpdate({
       target: [apiCredentials.userId, apiCredentials.vaultEntry],
       set: omit(incoming(apiCredentials), "createdTs"),
@@ -516,7 +547,7 @@ export async function listCredentials(
   { userId }: Viewer
 ): Promise<ApiCredential[]> {
   return db
-    .select(omit(getTableColumns(apiCredentials), "userId"))
+    .select(omit(getTableColumns(apiCredentials), "userId", "accountId"))
     .from(apiCredentials)
     .where(eq(apiCredentials.userId, userId))
     .orderBy(asc(apiCredentials.vaultEntry))
