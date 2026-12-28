@@ -103,12 +103,7 @@ export function Controls({
   const [first, last] = [open[0]?.day, open.at(-1)?.day]
   const change = (path: string, value: unknown): void =>
     onSettings({ ...settings, draft: withValue(draft, path, value) })
-  const size = (
-    path: string,
-    label: string,
-    unit?: string,
-    hint?: string
-  ) => {
+  const size = (path: string, label: string, unit?: string, hint?: string) => {
     const value = valueAt(draft, path)
     return (
       <NumberField

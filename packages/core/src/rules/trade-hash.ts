@@ -107,8 +107,7 @@ const isHeld = ({
   beforeClose,
   onReversal,
 }: ExitPlan): boolean =>
-  !onReversal &&
-  [target, stop, after, beforeClose].every((way) => way === null)
+  !onReversal && [target, stop, after, beforeClose].every((way) => way === null)
 
 function plainEntry(entry: Entry): Entry {
   switch (entry.kind) {
