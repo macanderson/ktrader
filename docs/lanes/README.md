@@ -15,11 +15,11 @@ Strategy tests are not in this public repository. Their plans are in the private
 | D    | [Live data in the pages](d-live-pages.md)                    | 1     | Done, merged |
 | E    | [Scheduled jobs](e-jobs.md)                                  | 1     | Done, merged |
 | F    | [Recorder](f-recorder.md)                                    | 1     | Done, merged |
-| G    | [Paper bot](g-bot.md)                                        | 2     | In progress  |
+| G    | [Paper bot](g-bot.md)                                        | 2     | Done, merged |
 | H    | [Journal, Lab and the playbook card](h-journal-lab.md)       | 2     | Done, merged |
 | I    | [News and Flow pages](i-news-flow.md)                        | 2     | Done, merged |
 | J    | [Backtest page](j-backtest.md)                               | 2     | Done, merged |
-| K    | [Bot page](k-bot-page.md)                                    | 2     | Not started  |
+| K    | [Bot page](k-bot-page.md)                                    | 2     | In progress  |
 | L    | [Recorder on Vercel, without a server](l-recorder-vercel.md) | 2     | Done, merged |
 
 Phase 2 starts when phase 1 is merged: its lanes build on the jobs' readers (`docs/jobs.md`), the stricter limits and the

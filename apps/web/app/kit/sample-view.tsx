@@ -83,7 +83,12 @@ const bot = (data: Pick<BotData, "status" | "equity"> & Partial<BotData>) => (
     <BotView
       data={{
         control: {
-          plan: { kind: "rule", rule: sampleRule },
+          plan: {
+            kind: "rule",
+            rule: sampleRule,
+            counted: false,
+            checksum: null,
+          },
           armedUntil: SAMPLE_NOW + DAY / 6,
         },
         playbook: null,

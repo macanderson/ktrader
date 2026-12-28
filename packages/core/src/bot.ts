@@ -1,45 +1,378 @@
 /**
  * The trading bot as the rest of the app sees it.
  *
- * The bot is a separate always-on process. The web app never places orders: it
- * writes a `BotControl` document and reads `BotStatus`. A stop is carried out by
- * the bot. If the bot itself is gone nobody can carry it out, so waiting orders
- * expire at the exchange within seconds unless the bot renews them.
+ * The bot is a separate process. The web app never places orders: it writes a
+ * `BotControl` document and reads `BotStatus`. A stop is carried out by the bot.
+ * If the bot itself is gone nobody can carry it out, so waiting orders expire at
+ * the exchange within seconds unless the bot renews them.
+ *
+ * This file holds what both sides have to agree on: the plan, the commands, the
+ * status, the lines of the signal log, and the few decisions that both have to
+ * make in the same way (may it trade, is the rule the frozen one, what did a
+ * signal cost).
  */
+import type { MarketView } from "./engine"
+import { combine } from "./learning/trust"
+import type { Trust } from "./learning/trust"
+import type { MarketSpec, Side } from "./market"
 import type {
+  BookSide,
   Fill,
   Order,
+  OrderStatus,
   Position,
   RiskLimits,
   RunMode,
   StopReason,
 } from "./orders"
 import type { Rule } from "./rule"
-import type { Micros } from "./units"
+import { PRESETS } from "./rules/presets"
+import { NEW_RULE_STATE, stepRule } from "./sim/rule-engine"
+import { FINE_TAILS } from "./ticks"
+import { CONTRACT, PRICE_ONE } from "./units"
+import type { Micros, Price, Qty } from "./units"
 
-/** One rule all the time, or before every window the one that the playbook picks. */
-export type BotPlan = { kind: "rule"; rule: Rule } | { kind: "playbook" }
+/* The plan */
 
-/** What the owner wants. The bot polls it every few seconds. */
+/**
+ * One rule all the time, or before every window the one that the playbook picks.
+ * The bot of today trades a plan of the kind `rule` only.
+ */
+export type BotPlan =
+  | {
+      kind: "rule"
+      rule: Rule
+      /**
+       * True for a run whose results are meant to count as proof. The bot then
+       * refuses to start unless `checksum` names the rule exactly as its own code
+       * would trade it, and stops when that changes during the run.
+       */
+      counted: boolean
+      /** `ruleChecksum` of the rule that was frozen. Null for a run that does not count. */
+      checksum: string | null
+    }
+  | { kind: "playbook" }
+
+/** The rule on duty unless the owner chooses another: the learned odds, as the presets have them. */
+export function defaultPlan(): Extract<BotPlan, { kind: "rule" }> {
+  const preset = PRESETS.find(({ id }) => id === "learned-odds")
+  if (!preset)
+    throw new Error("The rule learned-odds is gone from the presets.")
+  return { kind: "rule", rule: preset.rule, counted: false, checksum: null }
+}
+
+/* Commands: what the owner wants. The page writes them, the bot reads them every few seconds. */
+
 export interface BotControl {
   /** Increases with every change. */
   revision: number
   updatedTs: number
   /** False stops the bot: cancel every order, open nothing. This is also what a missing document means. */
   enabled: boolean
+  /** Where orders go. The bot's own environment has to allow `demo` and `live`. */
   mode: RunMode
   /** Null trades nothing. */
   plan: BotPlan | null
+  /** The bot applies the stricter of these and the ceilings in its own environment. */
   limits: RiskLimits
-  /** Permission to trade runs out at this time and has to be given again. */
+  /** When the permission to trade was given. A run that has ended needs one that is newer than its end. */
+  armedTs: number
+  /** The permission runs out at this time and has to be given again. */
   armedUntil: number
   /** Also sell open positions when stopping, instead of holding them to the result. */
   flattenOnStop: boolean
 }
 
+/** How long one permission may last. Real money has to be armed again every half day. */
+export const LONGEST_ARM_MS: Record<RunMode, number> = {
+  paper: 31 * 24 * 3_600_000,
+  demo: 31 * 24 * 3_600_000,
+  live: 12 * 3_600_000,
+}
+
+/** What the bot's own environment allows, whatever the page asks for. */
+export interface BotSwitches {
+  /** `BOT_ALLOW_LIVE=true`: real money. */
+  allowLive: boolean
+  /** `BOT_ALLOW_DEMO=true`: Kalshi's demo exchange. */
+  allowDemo: boolean
+}
+
+export type Permission =
+  | { ok: true }
+  | {
+      ok: false
+      /** Why a run that is under way has to end. Null when the reason is not one to end a run for. */
+      stop: Extract<StopReason, "stopped_by_owner" | "expired"> | null
+      /** One sentence that says what is missing and what to do. */
+      reason: string
+    }
+
+const no = (
+  reason: string,
+  stop: Extract<StopReason, "stopped_by_owner" | "expired"> | null = null
+): Permission => ({ ok: false, stop, reason })
+
+/**
+ * Whether the bot may open positions now. Asked before a run starts and again at
+ * every look, by the bot. The page can ask it too, to say what an arm would need.
+ *
+ * @param lastEndTs When the last run ended, 0 if none has. A run that the bot
+ *   ended itself is not taken up again by an old permission.
+ */
+export function permission(
+  control: BotControl,
+  switches: BotSwitches,
+  lastEndTs: number,
+  now: number
+): Permission {
+  const { mode, plan, armedTs, armedUntil } = control
+  if (!control.enabled)
+    return no("The bot is switched off.", "stopped_by_owner")
+  if (plan === null) return no("No rule is chosen.", "stopped_by_owner")
+  if (plan.kind === "playbook")
+    return no(
+      "This bot trades one rule. Choose a rule instead of the playbook.",
+      "stopped_by_owner"
+    )
+  if (mode === "demo" && !switches.allowDemo)
+    return no(
+      "The demo exchange is not allowed here. Set BOT_ALLOW_DEMO=true in the bot's environment.",
+      "stopped_by_owner"
+    )
+  if (mode === "live" && !switches.allowLive)
+    return no(
+      "Real money is not allowed here. Set BOT_ALLOW_LIVE=true in the bot's environment.",
+      "stopped_by_owner"
+    )
+  if (mode === "live" && !plan.counted)
+    return no(
+      "Real money needs a frozen rule: a plan that counts, with its checksum.",
+      "stopped_by_owner"
+    )
+  // Asked this way round, a time that is no number is a no as well.
+  if (!(armedUntil > now))
+    return no(
+      "The permission to trade has run out. Arm the bot again.",
+      "expired"
+    )
+  if (!(armedTs <= now + 60_000))
+    return no(
+      "The permission is dated in the future. Arm the bot again.",
+      "expired"
+    )
+  if (!(armedTs > lastEndTs))
+    return no("The last run has ended. Arm the bot again to start a new one.")
+  if (!(armedUntil - armedTs <= LONGEST_ARM_MS[mode]))
+    return no(
+      `A permission for ${MODE_WORDS[mode]} lasts ${LONGEST_ARM_MS[mode] / 3_600_000} hours at most. Arm the bot again.`,
+      "expired"
+    )
+  return { ok: true }
+}
+
+const MODE_WORDS: Record<RunMode, string> = {
+  paper: "paper money",
+  demo: "the demo exchange",
+  live: "real money",
+}
+
+/* The frozen rule */
+
+/**
+ * A name for exactly what a rule decides, as this version of the code would
+ * trade it. It changes when the rule's settings change, and when the code changes
+ * what the rule engine does with them or how learned trust blends our odds with
+ * Kalshi's: the rule is run on a few hundred made-up markets and its answers are
+ * part of the name.
+ *
+ * It does not cover the model behind our own odds or what the learner has
+ * learned so far. Both reach the rule as numbers, and those change every night.
+ */
+export function ruleChecksum(rule: Rule): string {
+  const text = JSON.stringify([sorted(rule), probeAnswers(rule)])
+  return `r1-${cyrb53(text, 1)}${cyrb53(text, 2)}`
+}
+
+/**
+ * What the rule does on each of the made-up markets: without a position, with
+ * one, and half a minute later. Exported so that a test can tell that the
+ * markets really make the rule act.
+ */
+export function probeAnswers(rule: Rule): unknown[][] {
+  const answers: unknown[][] = []
+  const next = sequence(20_261_228)
+  for (let n = 0; n < PROBES; n++) {
+    const view = probeView(next)
+    const fresh = stepRule(rule, NEW_RULE_STATE, view)
+    // The same market with a position, which is what the exits decide about.
+    const held = (1 + Math.floor(next() * 5)) * CONTRACT
+    const side = next() < 0.5 ? 1 : -1
+    const paid = Math.floor(next() * 80 + 10) * 100
+    const holding: MarketView = {
+      ...view,
+      position: {
+        ticker: view.spec.ticker,
+        qty: side * held,
+        cost: paid * held,
+        realized: 0,
+        fees: 0,
+      },
+    }
+    const first = stepRule(rule, NEW_RULE_STATE, holding)
+    const later = { ...holding, ts: holding.ts + 30_000 }
+    answers.push([
+      fresh.intents,
+      first.intents,
+      stepRule(rule, first.state, later).intents,
+      blendProbe(next),
+    ])
+  }
+  return answers
+}
+
+/** Why a plan cannot be traded as it is. Null when it can. */
+export function planProblem(plan: BotPlan | null): string | null {
+  if (plan === null) return "No rule is chosen."
+  if (plan.kind !== "rule")
+    return "This bot trades one rule. Choose a rule instead of the playbook."
+  if (!plan.counted) return null
+  const checksum = ruleChecksum(plan.rule)
+  return plan.checksum === checksum
+    ? null
+    : `The plan froze the rule ${plan.checksum ?? "without a checksum"}. This bot would trade it as ${checksum}. A run that counts needs the same rule.`
+}
+
+const PROBES = 240
+const PROBE_OPEN = Date.UTC(2026, 11, 28, 15)
+const PROBE_SPEC: MarketSpec = {
+  ticker: "PROBE-1",
+  eventTicker: "PROBE",
+  seriesTicker: "PROBE",
+  kind: "updown",
+  title: "A made-up market",
+  label: "Up",
+  openTs: PROBE_OPEN,
+  closeTs: PROBE_OPEN + 900_000,
+  floorStrike: 50_000,
+  capStrike: null,
+  floorInclusive: true,
+  bands: FINE_TAILS,
+  fees: { kind: "quadratic", multiplier: 1 },
+  shard: 2,
+  status: "open",
+  result: null,
+  settledAt: null,
+}
+const PROBE_TRUST: Trust = [
+  { share: 0.1, error: 0.05 },
+  { share: 0.35, error: 0.1 },
+  { share: 0.6, error: 0.2 },
+  { share: -0.2, error: 0.3 },
+  { share: 0.9, error: 0.15 },
+]
+
+/** Always the same numbers between 0 and 1. */
+function sequence(seed: number): () => number {
+  let state = seed >>> 0
+  return () => {
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0
+    return state / 4_294_967_296
+  }
+}
+
+function probeView(next: () => number): MarketView {
+  const pick = (limit: number): number => Math.floor(next() * limit)
+  const kinds = ["updown", "above", "range"] as const
+  const spec: MarketSpec = { ...PROBE_SPEC, kind: kinds[pick(3)] ?? "updown" }
+  const ts = spec.openTs + pick(900) * 1_000
+  const bid = (2 + pick(94)) * 100
+  const ask = bid + (1 + pick(4)) * 100
+  const model = (1 + pick(999)) / 1_000
+  const mid = (bid + ask) / 2
+  const index = 50_000 + pick(400) - 200
+  // Fixed for this market, so that the past is the same however often it is asked for.
+  const drift = (pick(9) - 4) * 100
+  const wobble = pick(41) - 20
+  const net = (pick(2_001) - 1_000) * 10_000
+  return {
+    ts,
+    spec,
+    bid: next() < 0.03 ? null : bid,
+    ask: next() < 0.03 ? null : ask,
+    bidQty: (1 + pick(50)) * CONTRACT,
+    askQty: (1 + pick(50)) * CONTRACT,
+    quoteAgeMs: pick(3_000),
+    model: next() < 0.05 ? null : model,
+    blended:
+      next() < 0.05 ? null : (model + (mid / PRICE_ONE) * (1 + pick(3))) / 4,
+    lastWindowSd: (pick(600) - 300) / 100,
+    newsWindow: next() < 0.1,
+    past: {
+      mid: (secondsAgo) => mid + (drift * secondsAgo) / 60,
+      index: (secondsAgo) => index - wobble * (secondsAgo / 60),
+      bigNet: (seconds) => net * seconds,
+    },
+    position: { ticker: spec.ticker, qty: 0, cost: 0, realized: 0, fees: 0 },
+    orders: [],
+  }
+}
+
+/** How trust turns two odds into one, to nine digits: the last ones can differ from one computer to the next. */
+function blendProbe(next: () => number): string {
+  const ts = PROBE_SPEC.openTs + Math.floor(next() * 900) * 1_000
+  const model = (1 + Math.floor(next() * 999)) / 1_000
+  const market = (1 + Math.floor(next() * 99)) / 100
+  const { odds, share, error } = combine(
+    PROBE_TRUST,
+    PROBE_SPEC,
+    ts,
+    model,
+    market
+  )
+  return [odds, share, error].map((value) => value.toPrecision(9)).join()
+}
+
+/** The same value with the keys of every object in order. */
+function sorted(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sorted)
+  if (value === null || typeof value !== "object") return value
+  return Object.fromEntries(
+    Object.entries(value)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([key, inner]) => [key, sorted(inner)])
+  )
+}
+
+/** The text of a value that is the same however its keys were ordered. The signal log's hashes are made of it. */
+export const canonicalJson = (value: unknown): string =>
+  JSON.stringify(sorted(value))
+
+/** cyrb53: 53 bits, as 14 hexadecimal digits. Good against a change by accident, not against a forger. */
+function cyrb53(text: string, seed: number): string {
+  let a = 0xdeadbeef ^ seed
+  let b = 0x41c6ce57 ^ seed
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    a = Math.imul(a ^ code, 2_654_435_761)
+    b = Math.imul(b ^ code, 1_597_334_677)
+  }
+  a =
+    Math.imul(a ^ (a >>> 16), 2_246_822_507) ^
+    Math.imul(b ^ (b >>> 13), 3_266_489_909)
+  b =
+    Math.imul(b ^ (b >>> 16), 2_246_822_507) ^
+    Math.imul(a ^ (a >>> 13), 3_266_489_909)
+  const value = 4_294_967_296 * (2_097_151 & b) + (a >>> 0)
+  return value.toString(16).padStart(14, "0")
+}
+
+/* Status: what the bot says about itself */
+
 export type BotState =
   /** No permission to trade. */
   | "off"
+  /** Taking over: reading open orders and positions back. Nothing is sent yet. */
   | "starting"
   | "running"
   /** Told to stop: canceling orders and, if asked, selling positions. */
@@ -47,10 +380,37 @@ export type BotState =
   /** Stopped itself. Needs the owner to look and arm it again. */
   | "halted"
 
+/** The process that holds the lease. Exactly one trades at a time. */
+export interface BotShift {
+  /** Names the process. A new one for every start. */
+  holder: string
+  startedTs: number
+  /** When it hands over to the next one. Null for a process that runs until it is stopped. */
+  endsTs: number | null
+  /** Nobody else may take over before this moment, unless the holder gives the lease up. */
+  leaseUntil: number
+}
+
+/** The rule that the run trades, as the bot's own code names it. */
+export interface BotRule {
+  checksum: string
+  /** Whether the run counts as proof. */
+  counted: boolean
+}
+
+/** The end of the signal log's chain. A check of the log has to arrive at the same two values. */
+export interface SignalHead {
+  /** Lines written so far. */
+  seq: number
+  /** Hash of the last line. 64 zeros while there is none. */
+  hash: string
+}
+
 export interface BotStatus {
   runId: string | null
-  /** Epoch ms of the last sign of life. The page calls the bot offline after 30 seconds of silence. */
+  /** Epoch ms of the last sign of life. The page calls the bot offline after a minute of silence. */
   heartbeatTs: number
+  /** The revision of the commands that the bot has read last. */
   revision: number
   mode: RunMode
   state: BotState
@@ -67,8 +427,18 @@ export interface BotStatus {
   pnlToday: Micros
   pnlTotal: Micros
   feesTotal: Micros
+  /** How far the run is below its best point. With `limits`, `pnlToday` and `pnlTotal` this gives the distance to each stop. */
+  drawdown: Micros
   openOrders: Order[]
   positions: Position[]
+  /** The permission that the bot goes by, as it read it. 0 when there is none. */
+  armedUntil: number
+  /** Null while no run has started. */
+  rule: BotRule | null
+  shift: BotShift
+  signals: SignalHead
+  /** Why no order that opens a position would go out right now, although the bot may trade. Null when nothing is in the way. */
+  problem: string | null
 }
 
 export type BotEvent =
@@ -97,4 +467,209 @@ export const DEFAULT_LIMITS: RiskLimits = {
   maxOpenOrders: 10,
   maxQuoteAgeMs: 2_000,
   minSecondsToClose: 20,
+}
+
+/* The signal log */
+
+/** The best prices of a market at one moment, as the bot saw them. Null where nobody was. */
+export interface SeenQuote {
+  /** The time the price carries, which is at or before the moment it was looked at. */
+  ts: number
+  bid: Price | null
+  bidQty: Qty
+  ask: Price | null
+  askQty: Qty
+}
+
+/** The best prices and sizes of each side of the book, best first. */
+export interface SeenBook {
+  ts: number
+  bids: [price: Price, qty: Qty][]
+  asks: [price: Price, qty: Qty][]
+}
+
+/** How long after a signal the price is written down again, to tell what the signal was worth. */
+export const QUOTE_AFTER_MS = [60_000, 180_000, 300_000] as const
+export type QuoteAfterMs = (typeof QUOTE_AFTER_MS)[number]
+
+/**
+ * One line of the signal log. A line is written once, in the order of `seq`, and
+ * never changed. What is known only later (a fill, the price some minutes on)
+ * gets a line of its own that points back with `signal`.
+ */
+export type SignalLine =
+  /** A run starts: which rule, with which limits. */
+  | {
+      kind: "run"
+      ts: number
+      runId: string
+      mode: RunMode
+      rule: BotRule
+      limits: RiskLimits
+    }
+  /** The rule wants to buy. Written before the order leaves and before the window's result is known. */
+  | {
+      kind: "signal"
+      ts: number
+      runId: string
+      ticker: string
+      closeTs: number
+      side: Side
+      /** The rule's own words for why. */
+      reason: string
+      /** The quote at the decision. */
+      quote: SeenQuote
+      /** The best prices and sizes of the book at that moment. Null when the book was not known. */
+      book: SeenBook | null
+      /** The odds of YES the rule went by, 0 to 1. Null when there were none. */
+      model: number | null
+      blended: number | null
+      /** Bitcoin at that moment. */
+      index: number | null
+      /** The order that goes out for it. Null when the limits refused it. */
+      order: {
+        clientId: string
+        book: BookSide
+        price: Price
+        qty: Qty
+        expiresTs: number | null
+      } | null
+      /** Why the limits refused it. Null when the order goes out. */
+      refused: string | null
+    }
+  /** A fill of a signal's order: the price really paid. */
+  | {
+      kind: "fill"
+      ts: number
+      signal: number
+      clientId: string
+      /** YES price, as everywhere. */
+      price: Price
+      qty: Qty
+      fee: Micros
+      maker: boolean
+      /** When the exchange says it traded. */
+      fillTs: number
+    }
+  /** A signal's order is over. Its fills are all written down before this line. */
+  | {
+      kind: "order"
+      ts: number
+      signal: number
+      clientId: string
+      status: OrderStatus
+      filledQty: Qty
+      error: string | null
+    }
+  /** The quote some minutes after a signal. Null with the reason when there was none to see. */
+  | {
+      kind: "quote"
+      ts: number
+      signal: number
+      ticker: string
+      afterMs: QuoteAfterMs
+      quote: SeenQuote | null
+      why: string | null
+    }
+  /** A run ends. */
+  | {
+      kind: "stop"
+      ts: number
+      runId: string
+      reason: StopReason
+      note: string
+    }
+
+/** A line with its place in the chain. `hash` covers `seq`, `prev` and the line. */
+export interface SignalEntry {
+  /** Counts from 1, without gaps. */
+  seq: number
+  /** The hash of the line before. 64 zeros for the first one. */
+  prev: string
+  hash: string
+  line: SignalLine
+}
+
+export const SIGNAL_GENESIS = "0".repeat(64)
+
+/** The text that the hash of a line is made of. */
+export const signalText = (
+  seq: number,
+  prev: string,
+  line: SignalLine
+): string => `${seq}\n${prev}\n${canonicalJson(line)}`
+
+/** What one signal cost and what it was worth afterwards, all in price units of the side it bought. */
+export interface SignalCost {
+  seq: number
+  ts: number
+  ticker: string
+  side: Side
+  /** The best offer for that side at the decision. Null when nobody offered. */
+  quoted: Price | null
+  /** Contracts that filled. */
+  filledQty: Qty
+  /** What a contract cost on average, without and with the fee. Null when nothing filled. */
+  paid: number | null
+  paidWithFee: number | null
+  /** The middle of the spread for that side 1, 3 and 5 minutes after the decision. Null where it was not seen. */
+  after: Record<QuoteAfterMs, number | null>
+  /**
+   * Gate 4: the price 3 minutes later minus the price paid, fee included. Above
+   * zero the signal was worth more than it cost. Null when nothing filled or
+   * there was no price to see 3 minutes later.
+   */
+  gain3m: number | null
+}
+
+/** Reads from the log what every signal cost. Lines of other kinds, and signals that the limits refused, are left out. */
+export function signalCosts(entries: readonly SignalEntry[]): SignalCost[] {
+  const forSide = (side: Side, yes: number): number =>
+    side === "yes" ? yes : PRICE_ONE - yes
+  const costs = new Map<number, SignalCost>()
+  const totals = new Map<number, { value: number; fees: number }>()
+  for (const { seq, line } of entries) {
+    if (line.kind === "signal" && line.order) {
+      const { side, quote } = line
+      const offer = side === "yes" ? quote.ask : quote.bid
+      costs.set(seq, {
+        seq,
+        ts: line.ts,
+        ticker: line.ticker,
+        side,
+        quoted: offer === null ? null : forSide(side, offer),
+        filledQty: 0,
+        paid: null,
+        paidWithFee: null,
+        after: { 60000: null, 180000: null, 300000: null },
+        gain3m: null,
+      })
+      totals.set(seq, { value: 0, fees: 0 })
+    }
+    if (line.kind === "fill") {
+      const cost = costs.get(line.signal)
+      const total = totals.get(line.signal)
+      if (!cost || !total) continue
+      cost.filledQty += line.qty
+      total.value += forSide(cost.side, line.price) * line.qty
+      total.fees += line.fee
+      cost.paid = total.value / cost.filledQty
+      cost.paidWithFee = (total.value + total.fees) / cost.filledQty
+    }
+    if (line.kind === "quote" && line.quote) {
+      const cost = costs.get(line.signal)
+      const { bid, ask } = line.quote
+      if (cost && bid !== null && ask !== null)
+        cost.after[line.afterMs] = forSide(cost.side, (bid + ask) / 2)
+    }
+  }
+  return [...costs.values()].map((cost) => {
+    const later = cost.after[180000]
+    const { paidWithFee } = cost
+    return {
+      ...cost,
+      gain3m:
+        later === null || paidWithFee === null ? null : later - paidWithFee,
+    }
+  })
 }

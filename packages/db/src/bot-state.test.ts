@@ -1,0 +1,350 @@
+import { CONTRACT, DOLLAR } from "@ktrader/core"
+import { openAccount, recordFill } from "@ktrader/core/risk/account"
+import { noteFill, startOrder } from "@ktrader/core/risk/order-machine"
+import { beforeEach, describe, expect, it } from "vitest"
+
+import { type DocumentStore, memoryStore } from "./blob"
+import { NO_SIGNALS } from "./bot-signals"
+import {
+  type BotSaved,
+  readBotState,
+  replaceBotState,
+  takeBotLease,
+} from "./bot-state"
+import { NOW, RULE } from "./testing/samples"
+import type { Viewer } from "./viewer"
+
+const owner: Viewer = { userId: "owner", role: "owner" }
+const other: Viewer = { userId: "other", role: "owner" }
+const LEASE_MS = 90_000
+const TICKER = "KXBTC15M-27JAN051215-15"
+
+const fresh = (): Omit<BotSaved, "lease"> => ({
+  version: 1,
+  mode: "paper",
+  shelved: {},
+  run: null,
+  account: openAccount(1_000 * DOLLAR),
+  ledger: {},
+  booked: {},
+  fills: {},
+  rules: {},
+  markets: {},
+  results: {},
+  signals: { head: NO_SIGNALS, outbox: [], watching: [], refused: {} },
+  unsaved: { orders: [], fills: [] },
+})
+
+const shift = (holder: string, startedTs = NOW) => ({
+  holder,
+  startedTs,
+  endsTs: null,
+})
+
+/** Books with one order, one fill and a run: every part of the state has something in it. */
+function busy(): Omit<BotSaved, "lease"> {
+  const request = {
+    ticker: TICKER,
+    book: "bid" as const,
+    price: 5_000,
+    qty: CONTRACT,
+    tif: "gtc" as const,
+    postOnly: false,
+    reduceOnly: false,
+    expiresTs: NOW + 3_000,
+    reason: "A test.",
+    clientId: "r1-T-1",
+  }
+  const fill = {
+    id: "f1",
+    orderId: "o1",
+    clientId: request.clientId,
+    ticker: request.ticker,
+    ts: NOW,
+    book: "bid" as const,
+    price: 5_000,
+    qty: CONTRACT,
+    fee: 17_500,
+    maker: false,
+  }
+  const started = startOrder({}, { request, until: null }, NOW)
+  if (!started) throw new Error("The order could not be started.")
+  return {
+    ...fresh(),
+    run: {
+      id: "r1",
+      mode: "paper",
+      startedTs: NOW,
+      endedTs: null,
+      stopReason: null,
+      note: "",
+      rule: RULE,
+      checksum: "r1-0123456789abcdef0123456789ab",
+      counted: false,
+      carried: 0,
+    },
+    account: recordFill(openAccount(1_000 * DOLLAR), fill),
+    ledger: noteFill(started, fill),
+    booked: { [request.clientId]: { value: 5_000 * CONTRACT, fees: 17_500 } },
+    fills: { [request.ticker]: ["f1"] },
+    unsaved: { orders: [], fills: [fill] },
+  }
+}
+
+let store: DocumentStore
+beforeEach(() => {
+  store = memoryStore()
+})
+
+describe("the bot's lease", () => {
+  it("goes to the first process, with new books", async () => {
+    const answer = await takeBotLease(
+      store,
+      owner,
+      shift("a"),
+      NOW,
+      LEASE_MS,
+      fresh
+    )
+    expect(answer).toMatchObject({
+      kind: "taken",
+      saved: {
+        lease: { holder: "a", startedTs: NOW, leaseUntil: NOW + LEASE_MS },
+        account: { cash: 1_000 * DOLLAR },
+      },
+    })
+    expect((await readBotState(store, owner)).saved?.lease.holder).toBe("a")
+  })
+
+  it("is refused to a second process while the first one holds it", async () => {
+    await takeBotLease(store, owner, shift("a"), NOW, LEASE_MS, fresh)
+    for (const now of [NOW, NOW + 1_000, NOW + LEASE_MS - 1]) {
+      const answer = await takeBotLease(
+        store,
+        owner,
+        shift("b"),
+        now,
+        LEASE_MS,
+        fresh
+      )
+      expect(answer).toMatchObject({ kind: "held", lease: { holder: "a" } })
+    }
+    expect((await readBotState(store, owner)).saved?.lease.holder).toBe("a")
+  })
+
+  it("can be taken once it has run out, and the books come along", async () => {
+    const first = await takeBotLease(
+      store,
+      owner,
+      shift("a"),
+      NOW,
+      LEASE_MS,
+      busy
+    )
+    if (first.kind !== "taken") throw new Error("The lease was not taken.")
+    const answer = await takeBotLease(
+      store,
+      owner,
+      shift("b", NOW + LEASE_MS),
+      NOW + LEASE_MS,
+      LEASE_MS,
+      fresh
+    )
+    if (answer.kind !== "taken") throw new Error("The lease was not taken.")
+    const { lease: _, ...books } = answer.saved
+    expect(books).toEqual(busy())
+    expect(answer.saved.lease).toEqual({
+      holder: "b",
+      startedTs: NOW + LEASE_MS,
+      endsTs: null,
+      leaseUntil: NOW + 2 * LEASE_MS,
+    })
+  })
+
+  it("can be taken at once when the holder gave it up", async () => {
+    const first = await takeBotLease(
+      store,
+      owner,
+      shift("a"),
+      NOW,
+      LEASE_MS,
+      fresh
+    )
+    if (first.kind !== "taken") throw new Error("The lease was not taken.")
+    const released = {
+      ...first.saved,
+      lease: { ...first.saved.lease, leaseUntil: 0 },
+    }
+    expect(await replaceBotState(store, owner, released, first.etag)).not.toBe(
+      null
+    )
+    const answer = await takeBotLease(
+      store,
+      owner,
+      shift("b"),
+      NOW + 1,
+      LEASE_MS,
+      fresh
+    )
+    expect(answer).toMatchObject({
+      kind: "taken",
+      saved: { lease: { holder: "b" } },
+    })
+  })
+
+  it("goes to one of two processes that ask at the same moment", async () => {
+    const first = await takeBotLease(
+      store,
+      owner,
+      shift("a"),
+      NOW,
+      LEASE_MS,
+      fresh
+    )
+    if (first.kind !== "taken") throw new Error("The lease was not taken.")
+    const later = NOW + LEASE_MS
+    const answers = await Promise.all(
+      ["b", "c", "d"].map((holder) =>
+        takeBotLease(store, owner, shift(holder, later), later, LEASE_MS, fresh)
+      )
+    )
+    expect(answers.filter(({ kind }) => kind === "taken")).toHaveLength(1)
+    expect(answers.filter(({ kind }) => kind === "held")).toHaveLength(2)
+    const holder = (await readBotState(store, owner)).saved?.lease.holder
+    for (const answer of answers)
+      if (answer.kind === "held") expect(answer.lease.holder).toBe(holder)
+  })
+
+  it("takes the old holder's right to write away", async () => {
+    const first = await takeBotLease(
+      store,
+      owner,
+      shift("a"),
+      NOW,
+      LEASE_MS,
+      fresh
+    )
+    if (first.kind !== "taken") throw new Error("The lease was not taken.")
+    const later = NOW + LEASE_MS
+    await takeBotLease(store, owner, shift("b", later), later, LEASE_MS, fresh)
+    // The first process wakes up late and tries to go on.
+    const late = {
+      ...first.saved,
+      lease: { ...first.saved.lease, leaseUntil: later + LEASE_MS },
+    }
+    expect(await replaceBotState(store, owner, late, first.etag)).toBe(null)
+    expect((await readBotState(store, owner)).saved?.lease.holder).toBe("b")
+  })
+
+  it("belongs to one person", async () => {
+    await takeBotLease(store, owner, shift("a"), NOW, LEASE_MS, busy)
+    expect(await readBotState(store, other)).toEqual({
+      saved: null,
+      etag: null,
+      problem: null,
+    })
+    const answer = await takeBotLease(
+      store,
+      other,
+      shift("b"),
+      NOW,
+      LEASE_MS,
+      fresh
+    )
+    expect(answer).toMatchObject({
+      kind: "taken",
+      saved: { run: null, ledger: {} },
+    })
+    expect((await readBotState(store, owner)).saved?.run?.id).toBe("r1")
+  })
+})
+
+describe("the bot's saved state", () => {
+  const write = (saved: unknown): Promise<unknown> =>
+    store.write("bot/owner/state.json", JSON.stringify(saved))
+  const lease = { ...shift("a"), leaseUntil: NOW + LEASE_MS }
+
+  it("comes back as it was saved", async () => {
+    const saved: BotSaved = { ...busy(), lease }
+    const etag = await replaceBotState(store, owner, saved, null)
+    expect(etag).not.toBe(null)
+    expect(await readBotState(store, owner)).toEqual({
+      saved,
+      etag,
+      problem: null,
+    })
+  })
+
+  it("is refused without the parts the limits need, and says which", async () => {
+    const good: BotSaved = { ...busy(), lease }
+    const { settled: _s, ...noSettled } = good.account
+    const { peak: _p, ...noPeak } = good.account
+    const [[id, tracked] = []] = Object.entries(good.ledger)
+    if (id === undefined || !tracked) throw new Error("The ledger is empty.")
+    const { booked: _b, ...noBooked } = tracked
+    const { mayHaveClosed: _m, ...noMayHaveClosed } = tracked
+    const cases: [unknown, string][] = [
+      [{ ...good, account: noSettled }, 'The saved books have no "settled".'],
+      [{ ...good, account: noPeak }, 'The saved books have no "peak".'],
+      [
+        { ...good, ledger: { [id]: noBooked } },
+        'A saved order has no "booked".',
+      ],
+      [
+        { ...good, ledger: { [id]: noMayHaveClosed } },
+        'A saved order has no "mayHaveClosed".',
+      ],
+    ]
+    for (const [saved, problem] of cases) {
+      await write(saved)
+      const reading = await readBotState(store, owner)
+      expect(reading.saved).toBe(null)
+      expect(reading.problem).toContain(problem)
+      expect(reading.problem).toContain(
+        "The bot does not trade on books it cannot read."
+      )
+      // Nobody gets a lease on such books, so nobody trades on them.
+      const answer = await takeBotLease(
+        store,
+        owner,
+        shift("b"),
+        NOW + LEASE_MS,
+        LEASE_MS,
+        fresh
+      )
+      expect(answer).toMatchObject({ kind: "unreadable" })
+      // And they are left as they were, for the owner to look at.
+      const kept = await store.read("bot/owner/state.json")
+      expect(new TextDecoder().decode(kept?.body)).toBe(JSON.stringify(saved))
+    }
+  })
+
+  it("is refused when it is damaged in any other way", async () => {
+    const good: BotSaved = { ...busy(), lease }
+    const damaged: unknown[] = [
+      "not json at all",
+      [],
+      { ...good, version: 2 },
+      { ...good, mode: "real" },
+      { ...good, account: { ...good.account, cash: 1.5 } },
+      { ...good, run: { ...good.run, checksum: "abc" } },
+      { ...good, lease: { ...lease, leaseUntil: "soon" } },
+      { ...good, signals: { ...good.signals, head: { seq: 1, hash: "x" } } },
+    ]
+    for (const saved of damaged) {
+      await write(saved)
+      const reading = await readBotState(store, owner)
+      expect(reading.saved).toBe(null)
+      expect(reading.problem).not.toBe(null)
+    }
+  })
+
+  it("is never saved in a shape that could not be read back", async () => {
+    const good: BotSaved = { ...busy(), lease }
+    const bad = { ...good, account: { ...good.account, cash: Number.NaN } }
+    await expect(replaceBotState(store, owner, bad, null)).rejects.toThrow(
+      "Refused to save"
+    )
+    expect(await store.read("bot/owner/state.json")).toBe(null)
+  })
+})

@@ -86,6 +86,13 @@ recorded order books needs the index of the same second.
 are left out of the app and the research: their terms rule out using their prices
 for an index, a fair value, a derived work or a trading algorithm without consent.
 
+**The recorder.** Kalshi does not publish past order books, so the recorder writes them down as they
+happen, with the trades and the index of the same second. It only reads. It runs in one of two ways and
+writes the same hourly files either way. On a server it is one process (`apps/recorder/README.md`). On
+Vercel a scheduled job starts a shift every five minutes, each shift records eleven minutes so that two
+always overlap, and an hourly job joins their parts (`docs/recorder-on-vercel.md`). Every hour goes to
+two private stores, and a reader refuses the newest 28 days unless a reason is logged.
+
 ## From price to verdict
 
 1. `pricing/` turns Bitcoin's price, the strike, the time left and recent
@@ -155,11 +162,12 @@ only use what is already on the exchange shard of its market, so from the first 
 owner keeps there only what the bot may lose. A numbered subaccount with a trading key
 locked to it is stronger, and the setup guide recommends it for real money.
 
-**Where it runs.** One small always-on server in AWS Ohio, where Kalshi's own
-addresses are. Only one copy may trade: it holds a lock, deletes the last run's order
-group on start, which cancels the bot's own leftovers and nothing placed by hand, and
-reads positions back before its first order. Vercel functions stop after minutes and
-cannot do this job.
+**Where it runs.** Only one copy may trade. The bot holds a lease in its own state document, taken by
+compare-and-swap, and a copy that loses the lease closes its gateway. That lets it run in two ways. As
+one always-on process, on a small server in AWS Ohio, where Kalshi's own addresses are. Or as shifts
+(`BOT_SHIFT_MINUTES`), each handing over to the next, in a Vercel project of its own and never inside the
+web app. The paper bot may run either way. Real money is not connected in this version; when it is, it
+should be the one always-on process. `docs/bot.md` has the settings, the documents and the commands.
 
 ## The playbook
 

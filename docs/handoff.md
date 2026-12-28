@@ -1,80 +1,107 @@
 # Handoff
 
 Where the project stands on 28 December 2026, and how to go on. Test results are
-not in this public file. They are in the private bundle the owner has: start with
-its `READ-ME-FIRST.md`.
+not in this public file. They are in the owner's private repository,
+`ktrader-data`: start with `notes/READ-ME-FIRST.md` and `notes/specs/README.md`
+there.
+
+The work is split into lanes. `docs/lanes/README.md` has the table of lanes, the
+owner's decisions and the rules every lane follows.
 
 ## What is finished
 
-Lint, types, 2,452 tests and the production build all pass.
+Lint, types, 3,628 tests and the production build pass on `main`.
 
-| Part              | State                                                                                                                                                                                              |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/core`   | Odds, fees, signals, sizing, flow tiers, rules, simulator, loss limits, the learner that decides each night how far to trust our own odds (`learning/trust.ts`), and the rule picker (`playbook/`) |
-| `packages/kalshi` | Prices, trades, books, signing, order gateway. Public reads were tried live. Orders were only ever sent to the stand-in exchange in `src/testing`                                                  |
-| `packages/live`   | The hub that joins all feeds, the stream to the browser, the loaders behind the learner and the picker                                                                                             |
-| `packages/feeds`  | Kraken and Bitstamp, the index estimate, news and calendar                                                                                                                                         |
-| `packages/db`     | 15 Neon tables and the document store. Never run against a real Neon or Blob store                                                                                                                 |
-| `apps/web`        | All nine pages in the approved design, `/api/stream`, `/api/start`, the Web Worker with the engine. The pages still show nothing live: see step 1                                                  |
-| `apps/bot`        | A skeleton. The engine, limits, simulator and gateway it needs are ready                                                                                                                           |
+| Part              | State                                                                                                                                                                                                                       |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/core`   | Odds, fees, signals, sizing, flow tiers, rules, simulator, the learner (`learning/trust.ts`), the rule picker (`playbook/`), order limits with a drawdown stop (`risk/`), the count of tries (`tries.ts`)                   |
+| `packages/kalshi` | Prices, trades, books, signing, order gateway. Public reads were tried live. Orders were only ever sent to the stand-in exchange in `src/testing`                                                                           |
+| `packages/live`   | The hub, the stream to the browser, the scheduled jobs (`jobs/`), the sealed weeks (`jobs/seal.ts`), the recorder's jobs (`jobs/record/`)                                                                                   |
+| `packages/feeds`  | Kraken and Bitstamp, the index estimate, news and calendar                                                                                                                                                                  |
+| `packages/db`     | Neon tables, the document store, the private Blob store, the filter that leaves sealed markets out (`left-out.ts`)                                                                                                          |
+| `apps/web`        | Now, Levels, Flow, Markets, Backtest, News, Journal and Lab on live and stored data. The scheduled jobs under `/api/cron`. The Bot page still shows a sample: lane K                                                        |
+| `apps/recorder`   | Two ways to run it. On a server: `apps/recorder/README.md`. On Vercel, as overlapping shifts: `docs/recorder-on-vercel.md`                                                                                                  |
+| `apps/bot`        | The paper bot (`docs/bot.md`): one trader for paper and for Kalshi's demo exchange, every order through `checkOrder`, a frozen rule with a checksum, a chained signal log, shifts with a lease. Real money is not connected |
 
 ## Next steps, in order
 
-1. **Live data in the pages.** `app/layout.tsx` renders `<LiveProvider live={{ state: "off" }}>`.
-   Add a client component that feeds it from `useDesk`, `useAlerts` and `useOrders` in `@/lib/live`.
-2. **Small gaps in the stream.** Send only the best 25 levels of a book (`hub.ts` sends all of them,
-   about 170 MB an hour for an open page). Move `CompleteFrom` into `core/src/stream.ts` and give the
-   `prints` event `completeFrom?`. Add `apps/web/vercel.json` with `supportsCancellation` for `/api/stream`.
-3. **Jobs.** `/api/cron/minute`: run `advanceTrust` for `KXBTC15M` and `KXBTCD`, then `advancePlaybook`,
-   until they return false or time is up; then predictions, outcomes and whale/retail rollups
-   (`recordMinute` first, `flushJournal` second). `/api/cron/history`, `/archive` and `/scan` follow.
-   Nothing on a timer may read Neon more often than `flushJournal` does.
-4. **`GET /api/playbook`** and the card that says which rule is on duty. `components/playbook.tsx` is ready.
-5. **Journal, Lab, Flow and News pages** on real data.
-6. **Backtest page**: run `runBacktest` in a worker, keep the newest weeks locked until a rule is
-   committed (`commitRule`, `findLockedTrial`, `isLocked`), count every try.
-7. **Bot, paper only**: extend `OrderGateway` in `core/src/engine.ts` with `problem`, `start`, `stop`,
-   `renew`, `onOrder` and `onHalt` (as `KalshiGateway` already has them); save each order before `place()`;
-   default plan is the rule `learned-odds`. Then Kalshi's demo exchange. Real money stays off.
-8. `/api/kalshi/check` should ask `can()` and use the vault instead of reading the key itself.
+1. **Lane K, the Bot page** (`docs/lanes/k-bot-page.md`). Merge it when it reports, after the full check
+   and the browser tests.
+2. **Run the paper bot.** It needs a place to run: its own Vercel project as shifts, or a small server.
+   Then the demo exchange, which needs a demo key and was only ever tried against the stand-in.
+3. **The owner's ten minutes in Vercel**: a read-only Kalshi key and a second private Blob store. The
+   recorder on Vercel starts by itself after the next deployment. Then work through "Check on first
+   deployment" in `docs/recorder-on-vercel.md` and read the first day's cost.
+4. **The strategy tests** in `ktrader-data/notes/specs`. Each has a plan written before its data was
+   opened, and every try goes into `LEDGER.md`. Two tests wait for dates: the coin test and the sealed
+   weeks.
+5. **17 January 2027.** On that day the app shows the sealed weeks by itself. Run the sealed-weeks test
+   from `ktrader-data/notes/specs/SEALED-WEEKS-PLAN.md` before you open the Journal.
+6. `/api/kalshi/check` should ask `can()` and use the vault instead of reading the key itself.
 
-## Open findings from reviews that were cut short
+## Not proven
 
-- **Order limits** (`core/src/risk`): `checkOrder` lets an order through when its input is broken: no side,
-  no id, no time in force, a negative size, a negative cost of the position, or an open order that reports
-  more filled than it was for. Refuse all of these before the bot uses it. `isValidPrice` accepts 0 and 1.00.
-- **Kalshi socket** (`kalshi/src/connection.ts`): with random interruptions, about 1 run in 180 ended with a
-  wrong order book that was not marked as out of date (probe: seed 111, in the bundle under
-  `scripts/skeptic-kalshi`). Must be found before anything trades on the books.
-- **Simulator**: no look-ahead in 40,000 random cuts, and no fill better than the true price. The test with an
-  unreliable exchange was not finished.
-- `call-card.tsx` keeps prices up to 15 seconds old on the buttons for `no_quote`, `closing` and `just_opened`.
-- `now.tsx` says "No trades yet" when the trades are merely unknown during an outage.
+- Nothing ran against the real Neon database or the real Blob store from a development machine. The
+  jobs run in production, and nobody has read their logs yet.
+- The recorder has never recorded from the real Kalshi. Its README lists 13 assumptions to check on the
+  first run, among them the names of the other coins' indexes.
+- The recorder on Vercel has never run on a deployment. Its cost is not measured: by design about
+  114,000 Blob writes and 53 function-hours a day. Whether Vercel keeps a socket open for 11 minutes,
+  call after call, is not known.
+- The kept reading of the Flow history (`use cache: remote`) has only run without a database.
+- `lossStop` is covered by unit tests only, not by the test with the unreliable exchange.
+- The bot never traded against live Kalshi prices, and `apps/bot/src/main.ts` was started once by hand
+  and has no test. The demo exchange is proven against the stand-in only.
+
+## Open doubts
+
+- Profit by day depends on the order in which fills are booked.
+- A stopped backtest run is not counted as a try. A locked look is used up when it starts, not when it
+  ends.
+- `runBacktest` has no progress hook and takes no period.
+- Flow says "Live prices are not connected" in its page title when prices are off, and the Journal's
+  note about held-back weeks is in UTC while Flow's is in New York time.
+- The Markets tables redraw every second, and their quotes can be up to 15 seconds old.
+- On a server, `Contracts.lose` writes no second gap while a whole gap is open. Shifts on Vercel do.
+- Do not run the server recorder and the shifts into the same Blob store.
+- The bot measures a quote's age from the last change of the best prices. In a quiet market most
+  signals are then refused as too old. The refusals are in the log. The fix belongs in the hub.
+- There is no command to clear an unknown order. A run that ended with one cannot be armed again until
+  the order resolves.
+- The signal log's chain shows tampering but is not a signature. Keep its head somewhere else from time
+  to time.
 - `normalize.ts` `floorFrom`: prefer the strike in Kalshi's words when it differs from the number.
 
 ## Getting the data back
 
-`data/` is git-ignored. With the data archive: unpack it into the repository root. Without it, the scripts
-in `research/fetch` download everything again from public endpoints and continue where they stopped:
-`kalshi_15m.py`, `kalshi_hourly.py`, `average.py` (official index), `quotes.py`, the others in that folder.
-Run them with `uv run --with httpx --with pandas --with pyarrow --with scipy python …`.
+`data/` is git-ignored. `ktrader-data` holds it: `./restore.sh <path to this repository>` puts it back.
+Without it, the scripts in `research/fetch` download everything again from public endpoints and continue
+where they stopped. Run them with `uv run --with httpx --with pandas --with pyarrow --with scipy python …`.
 
 - Kalshi's allowance is shared by everything on one address: 600 to start with, 200 more a second.
-  Archived candles cost 50 a market, a page of trades or a chart 10. Stay below 40 a second.
+  Archived candles cost 50 a market, a page of trades or a chart 10. Stay below 40 a second. The jobs
+  and the recorder's shifts plan with 38 between them (`packages/live/src/jobs/kalshi.ts`).
 - Batch candles reach back about 45 to 57 days. After that only the slower archive has them.
 - Kalshi does not publish past order books. Whatever is not recorded live is lost.
 
 ## Traps
 
-- 15-minute windows from 6 December 2026 and hourly contracts from 17 December 2026 are **sealed**. Do not
-  load, plot or summarise them before the written test plan says so.
+- 15-minute windows from 6 December 2026 and hourly contracts from 17 December 2026 are **sealed** until
+  17 January 2027. Do not load, plot or summarise them before the written test plan says so. The jobs
+  may learn from them. No page, reader or answer gives a score, total or chart from them.
 - Do not change `research/study/{adaptive,official,common,waiting,touch}.py` or `research/fetch/average.py`
   before the sealed weeks and the coin test have been run. Their checksums are in the test plans.
-- Vercel's functions cannot hold the bot. It needs one always-on server near Kalshi (AWS Ohio).
+- Deribit's options data is for research only. It is never an input to a trading rule or a page.
+- A bot that trades real money should be one always-on process near Kalshi. On Vercel the paper bot
+  runs as shifts with a lease, in its own project, never inside the web app.
+- Tests that measure time on the wall clock fail on a busy machine. Count processor time, or wait for
+  the event itself.
 - `pnpm exec` starts an install when it thinks the workspace changed. In a copy, call `node_modules/.bin/*`.
 
 ## Waiting for the owner
 
-A Neon database and a private Blob store connected to the Vercel project (then one redeploy), `CRON_SECRET`,
-a demo key, one click on each kind of contract link, a license, whether this repository stays public, and
-merging pull request #1.
+- A read-only Kalshi key in Vercel (`KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY`), and a second private
+  Blob store with its token in `RECORDER_SECOND_BLOB_TOKEN`.
+- One look at the cron logs in Vercel: `/api/cron/minute` should answer 200 every minute.
+- A key for Kalshi's demo exchange, for the paper bot.
+- One click on each kind of contract link, and a license for the repository.

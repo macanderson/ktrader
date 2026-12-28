@@ -238,7 +238,7 @@ export function bars(ticker: string, openTs: number): MarketBars {
 export const run = (changes: Partial<BotRun> = {}): BotRun => ({
   id: "run-1",
   mode: "paper",
-  plan: { kind: "rule", rule: RULE },
+  plan: { kind: "rule", rule: RULE, counted: false, checksum: null },
   limits: DEFAULT_LIMITS,
   startedTs: NOW,
   updatedTs: NOW,
