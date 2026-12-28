@@ -13,12 +13,11 @@ import {
   forecastAverage,
 } from "../pricing/settlement"
 import { createVolatility } from "../pricing/volatility"
-import type { LiveEvent } from "../stream"
+import type { CompleteFrom, LiveEvent, TradesReadAt } from "../stream"
 import { createScenario } from "../testing/scenario"
 import { DOLLAR } from "../units"
 import { createEngine } from "./engine"
 import type { Engine, EngineInputs } from "./engine"
-import type { CompleteFrom } from "./trades"
 
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
@@ -75,8 +74,11 @@ const quote = (
     },
   ],
 })
-const trades = (prints: Print[], completeFrom?: CompleteFrom): LiveEvent =>
-  Object.assign({ type: "prints", prints } as const, { completeFrom })
+const trades = (
+  prints: Print[],
+  completeFrom?: CompleteFrom,
+  readAt?: TradesReadAt
+): LiveEvent => ({ type: "prints", prints, completeFrom, readAt })
 
 /** Two days in which Bitcoin went up and down by $30 every minute, ending at $50,000. */
 const history = (until = OPEN, minutes = 2_880) =>
@@ -464,9 +466,12 @@ describe("a new window", () => {
       settling: null,
       flow: null,
       flowFrom: null,
+      // Nothing can have traded in a window that has not opened.
+      flowState: "not_open",
       fair: null,
     })
     expect(before.desk.current?.path).toHaveLength(900)
+    expect(before.desk.current?.flowState).toBe("some")
   })
 
   it("changes over at the close, to the second", () => {
@@ -486,10 +491,13 @@ describe("a new window", () => {
 
     // Silence about its trades does not mean that there are none.
     expect(desk.current?.flow).toBeNull()
+    expect(desk.current?.flowState).toBe("waiting")
     play(engine, trades([], { [nextWindow.ticker]: at(900) }))
-    const { flow, flowFrom } = current(engine.read(at(900.5)).desk)
+    const { flow, flowFrom, flowState } = current(engine.read(at(900.5)).desk)
     expect(flow?.all.tiers.retail.orders).toBe(0)
     expect(flowFrom).toBeNull()
+    // Now somebody has looked, and nobody has traded.
+    expect(flowState).toBe("none")
   })
 
   it("announces the new one and the result of the old one", () => {
@@ -704,7 +712,9 @@ describe("a server that says nothing any more", () => {
     expect(
       current(engine.read(at(215)).desk).flow?.minute.tiers.retail
     ).toEqual(expect.objectContaining({ orders: 1 }))
+    expect(current(engine.read(at(215)).desk).flowState).toBe("some")
     expect(current(engine.read(at(260)).desk).flow).toBeNull()
+    expect(current(engine.read(at(260)).desk).flowState).toBe("unknown")
 
     // Back again. What was traded in the meantime comes with the snapshot.
     play(engine, hello(270), markets(window), quote(270, 60, 61))
@@ -712,10 +722,95 @@ describe("a server that says nothing any more", () => {
       engine,
       trades([print(at(230), "no", 60, 100)], { [window.ticker]: OPEN })
     )
-    const { flow, flowFrom } = current(engine.read(at(270)).desk)
+    const { flow, flowFrom, flowState } = current(engine.read(at(270)).desk)
     expect(flow?.minute.tiers.retail.orders).toBe(1)
     expect(flow?.all.tiers.retail.orders).toBe(2)
     expect(flowFrom).toBeNull()
+    expect(flowState).toBe("some")
+  })
+})
+
+describe("what is known about a window's trades", () => {
+  const { ticker } = window
+  const stateAt = (engine: Engine, seconds: number) => {
+    const { flow, flowState } = current(engine.read(at(seconds)).desk)
+    // The totals are there exactly when the trades are known.
+    expect(flow !== null).toBe(flowState === "none" || flowState === "some")
+    return flowState
+  }
+  /** Kalshi confirms its prices every second for as long as it is there. */
+  const alive = (engine: Engine, from: number, to: number) =>
+    play(engine, ...range(from, to).map((s) => quote(s, 60, 61)))
+
+  it("tells no trades from no word about them", () => {
+    const engine = start()
+    play(engine, hello(100), markets(window))
+    alive(engine, 100, 130)
+    expect(stateAt(engine, 101)).toBe("waiting")
+    // Whoever waits this long for an answer is not going to get one.
+    expect(stateAt(engine, 115)).toBe("waiting")
+    expect(stateAt(engine, 115.001)).toBe("unknown")
+    play(engine, trades([], { [ticker]: OPEN }))
+    expect(stateAt(engine, 120)).toBe("none")
+    play(engine, trades([print(at(121), "yes", 50, 10)]))
+    expect(stateAt(engine, 122)).toBe("some")
+    // Before the trade, nobody had traded.
+    expect(stateAt(engine, 120.5)).toBe("none")
+  })
+
+  it("counts a trade as word about the trades", () => {
+    const engine = start()
+    play(engine, hello(100), markets(window), quote(100, 60, 61))
+    play(engine, trades([print(at(101), "no", 40, 10)]))
+    const { flowState, flowFrom } = current(engine.read(at(102)).desk)
+    expect(flowState).toBe("some")
+    // What was traded before the page was opened is still missing.
+    expect(flowFrom).toBe(at(100))
+  })
+
+  it("believes a sender that has to ask for trades only as long as it keeps asking", () => {
+    const engine = start()
+    play(engine, hello(0), markets(window))
+    alive(engine, 0, 60)
+    const read = (seconds: number, prints: Print[] = []) =>
+      play(engine, trades(prints, undefined, { [ticker]: at(seconds) }))
+    play(engine, trades([], { [ticker]: OPEN }, { [ticker]: at(1) }))
+    expect(stateAt(engine, 2)).toBe("none")
+    read(5, [print(at(3), "yes", 50, 10)])
+    read(9)
+    expect(stateAt(engine, 24)).toBe("some")
+    // Prices still come, but nobody has read the trades for more than 15 seconds.
+    expect(stateAt(engine, 24.001)).toBe("unknown")
+    expect(engine.read(at(30)).desk.current?.quote?.bid).toBe(6_000)
+    // A read for another contract says nothing about this one.
+    play(engine, trades([], undefined, { OTHER: at(30) }))
+    expect(stateAt(engine, 30)).toBe("unknown")
+    read(31)
+    expect(stateAt(engine, 31)).toBe("some")
+    // An older word that arrives late does not take the newer one back.
+    read(20)
+    expect(stateAt(engine, 46)).toBe("some")
+  })
+
+  it("lets the trades outlive the prices when only the prices stopped", () => {
+    const engine = start()
+    play(engine, hello(0), markets(window), quote(1, 60, 61))
+    play(engine, trades([], { [ticker]: OPEN }, { [ticker]: at(1) }))
+    play(engine, trades([], undefined, { [ticker]: at(40) }))
+    const { quote: last, flowState } = current(engine.read(at(41)).desk)
+    expect(last).toBeNull()
+    expect(flowState).toBe("none")
+  })
+
+  it("asks a new connection again whether it has to ask for trades", () => {
+    const engine = start()
+    play(engine, hello(0), markets(window), quote(1, 60, 61))
+    play(engine, trades([], { [ticker]: OPEN }, { [ticker]: at(1) }))
+    // The live feed is back. It hears of every trade and never says when it read them.
+    play(engine, hello(10), markets(window))
+    alive(engine, 10, 60)
+    play(engine, trades([], { [ticker]: OPEN }))
+    expect(stateAt(engine, 60)).toBe("none")
   })
 })
 
@@ -992,14 +1087,20 @@ describe("one contract for a trading rule", () => {
     const engine = start()
     play(engine, hello(200), markets(window))
     play(engine, trades([print(at(210), "yes", 50, 60_000)]))
-    const whaleFlowAt = (seconds: number) => {
+    const whaleFlowAt = (seconds: number, isAlive = true) => {
       play(engine, tick(seconds, 50_050))
+      // Kalshi vouches for its trades with every price it confirms.
+      if (isAlive) play(engine, quote(seconds, 50, 51))
       const features = engine.features(window.ticker, at(seconds))
       return features?.[FEATURES.indexOf("whale_flow")]
     }
     // Nobody knows what was traded before the page was opened.
     expect(whaleFlowAt(259)).toBe(0)
     expect(whaleFlowAt(260)).toBeGreaterThan(0)
+    // Nor what was traded since Kalshi went quiet, however much it was before.
+    play(engine, trades([print(at(262), "yes", 50, 60_000, { id: "late" })]))
+    expect(whaleFlowAt(275, false)).toBeGreaterThan(0)
+    expect(whaleFlowAt(276, false)).toBe(0)
   })
 })
 

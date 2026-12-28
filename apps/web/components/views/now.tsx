@@ -30,6 +30,7 @@ import { EventStrip } from "@/components/event-strip"
 import { useClock, useLive } from "@/components/live-provider"
 import { MoreLink } from "@/components/more-link"
 import { PriceChart } from "@/components/price-chart"
+import { flowNotice } from "@/lib/flow-notice"
 
 const LATEST_ALERTS = 8
 /** The levels in play. The rest is one click away. */
@@ -47,6 +48,10 @@ export function NowView({ setup }: { setup?: React.ReactNode }) {
   const hour = desk?.hours[0]
   const flow = desk?.current?.flow
   const flowFrom = desk?.current?.flowFrom ?? null
+  const notice = flowNotice(desk?.current ?? null, {
+    isConnected: desk !== null,
+    isWindowOpen: now !== null && currentWindow(now) !== null,
+  })
   return (
     <>
       <h1 className="sr-only">Now</h1>
@@ -135,14 +140,14 @@ export function NowView({ setup }: { setup?: React.ReactNode }) {
               }
               action={flow && <MoreLink href="/flow">Flow</MoreLink>}
             >
-              {flow ? (
-                <SizeSplit flow={flow.all} />
-              ) : (
+              {notice ? (
                 <EmptyState
                   size="small"
-                  title="No trades yet"
-                  description="Every order counts from the moment it trades."
+                  title={notice.title}
+                  description={notice.description}
                 />
+              ) : (
+                flow && <SizeSplit flow={flow.all} />
               )}
             </Panel>
             {desk?.current?.quote && (

@@ -1,4 +1,5 @@
-import type { LiveEvent, LiveEventOf, Print } from "@ktrader/core"
+import { BOOK_LEVELS_SENT } from "@ktrader/core"
+import type { Book, LiveEvent, LiveEventOf, Print } from "@ktrader/core"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { Listener } from "./hub"
@@ -50,16 +51,31 @@ function fakeHub() {
   }
 }
 
-function open(lifetimeMs = 600_000) {
+function open(lifetimeMs = 600_000, bookLevels?: number) {
   const hub = fakeHub()
   const browser = new AbortController()
   const stream = openStream({
     join: hub.join,
     lifetimeMs,
     signal: browser.signal,
+    bookLevels,
   })
   return { hub, browser, stream }
 }
+
+/** A book as deep as Kalshi's: a price every cent on each side, 3 contracts at each. */
+const deepBook = (levels: number): Book => ({
+  ticker: "A",
+  ts: 1,
+  bids: Array.from({ length: levels }, (_, i) => ({
+    price: 5_000 - i * 100,
+    qty: 300,
+  })),
+  asks: Array.from({ length: levels }, (_, i) => ({
+    price: 5_100 + i * 100,
+    qty: 300,
+  })),
+})
 
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 
@@ -229,5 +245,78 @@ describe("openStream", () => {
     hub.say(partial)
     await pass(250)
     expect(events.at(-1)).toEqual(partial)
+  })
+
+  it("passes on when the trades were last read, even when there is no trade", async () => {
+    const { hub, stream } = open()
+    const { events } = readStream(stream)
+    const read: LiveEvent = { type: "prints", prints: [], readAt: { A: 7 } }
+    hub.say(read)
+    await pass(250)
+    expect(events.at(-1)).toEqual(read)
+  })
+
+  it("sends a browser the best 25 prices of each side of a book, and what the rest holds", async () => {
+    const { hub, stream } = open()
+    const { events } = readStream(stream)
+    const full = deepBook(49)
+    hub.say({ type: "book", book: full })
+    await pass(250)
+    expect(BOOK_LEVELS_SENT).toBe(25)
+    expect(events.at(-1)).toEqual({
+      type: "book",
+      book: {
+        ticker: "A",
+        ts: 1,
+        bids: full.bids.slice(0, 25),
+        asks: full.asks.slice(0, 25),
+        rest: {
+          bids: { levels: 24, qty: 7_200 },
+          asks: { levels: 24, qty: 7_200 },
+        },
+      },
+    })
+    // The hub's own book is untouched: the bot and the jobs read all of it.
+    expect(full.bids).toHaveLength(49)
+    expect(full).not.toHaveProperty("rest")
+  })
+
+  it("sends as many prices as the listener asks for", async () => {
+    const { hub, stream } = open(600_000, Number.POSITIVE_INFINITY)
+    const { events } = readStream(stream)
+    const full = deepBook(49)
+    hub.say({ type: "book", book: full })
+    await pass(250)
+    expect(events.at(-1)).toEqual({ type: "book", book: full })
+  })
+
+  it("keeps cutting books after the hub has said hello again", async () => {
+    const { hub, stream } = open()
+    const { events } = readStream(stream)
+    hub.say({ ...hello, mode: "poll" })
+    hub.say({ type: "book", book: deepBook(49) })
+    await pass(250)
+    const last = events.at(-1)
+    expect(last?.type === "book" && last.book.bids).toHaveLength(25)
+  })
+
+  it("makes a busy, deep book cost a browser a fraction of what it did", async () => {
+    const cost = async (bookLevels?: number): Promise<number> => {
+      const { hub, stream } = open(600_000, bookLevels)
+      const reader = readStream(stream)
+      await pass(250)
+      const before = reader.bytes
+      // A minute of a book that changes more often than it is sent.
+      for (let i = 0; i < 600; i++) {
+        hub.say({ type: "book", book: { ...deepBook(140), ts: i } })
+        await pass(100)
+      }
+      await reader.cancel()
+      return reader.bytes - before
+    }
+    const [whole, cut] = [await cost(Number.POSITIVE_INFINITY), await cost()]
+    // 240 books in a minute: about 1.7 MB with every price, about 0.3 MB with the best 25.
+    expect(whole).toBeGreaterThan(1_500_000)
+    expect(cut).toBeLessThan(400_000)
   })
 })

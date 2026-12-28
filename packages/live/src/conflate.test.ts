@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest"
-import type { Book, LiveEvent, Print, Quote } from "@ktrader/core"
+import type { Book, CompleteFrom, LiveEvent, Print, Quote } from "@ktrader/core"
 import { createConflator } from "./conflate"
 import { encodeEvent, STREAM_PREAMBLE } from "./sse"
-import type { PrintsEvent } from "./tape"
 
 const quote = (ticker: string, bid: number): Quote => ({
   ticker,
@@ -23,6 +22,19 @@ const print = (id: string): Print => ({
   block: false,
 })
 const book = (ts: number): Book => ({ ticker: "A", ts, bids: [], asks: [] })
+/** A book with `levels` prices on each side, one cent apart, 1 contract each. */
+const deepBook = (ticker: string, levels: number): Book => ({
+  ticker,
+  ts: 1,
+  bids: Array.from({ length: levels }, (_, i) => ({
+    price: 5_000 - i * 100,
+    qty: 100,
+  })),
+  asks: Array.from({ length: levels }, (_, i) => ({
+    price: 5_100 + i * 100,
+    qty: 100,
+  })),
+})
 const tick = (value: number): LiveEvent => ({
   type: "index",
   tick: { ts: value, value, source: "official" },
@@ -61,10 +73,9 @@ describe("createConflator", () => {
 
   it("passes on from when the trades are complete, the latest word per contract", () => {
     const merged = createConflator()
-    const say = (completeFrom: PrintsEvent["completeFrom"], id?: string) => {
+    const say = (completeFrom: CompleteFrom, id?: string) => {
       const prints = id === undefined ? [] : [print(id)]
-      const event: PrintsEvent = { type: "prints", prints, completeFrom }
-      merged.push(event)
+      merged.push({ type: "prints", prints, completeFrom })
     }
     say({ A: 1, B: 1 })
     say({ A: 5 }, "1")
@@ -77,6 +88,53 @@ describe("createConflator", () => {
       { type: "prints", prints: [], completeFrom: { B: 7 } },
     ])
     expect(merged.drain()).toEqual([])
+  })
+
+  it("passes on when the trades were last read, the latest word per contract", () => {
+    const merged = createConflator()
+    merged.push({ type: "prints", prints: [], readAt: { A: 1, B: 1 } })
+    merged.push({ type: "prints", prints: [print("1")], readAt: { A: 5 } })
+    expect(merged.drain()).toEqual([
+      { type: "prints", prints: [print("1")], readAt: { A: 5, B: 1 } },
+    ])
+    // A read that found nothing is worth an event too, but only once.
+    merged.push({ type: "prints", prints: [], readAt: { B: 9 } })
+    expect(merged.drain()).toEqual([
+      { type: "prints", prints: [], readAt: { B: 9 } },
+    ])
+    expect(merged.drain()).toEqual([])
+  })
+
+  it("hands out every price of a book unless told how many", () => {
+    const merged = createConflator()
+    const full = deepBook("A", 40)
+    merged.push({ type: "book", book: full })
+    expect(merged.drain()).toEqual([{ type: "book", book: full }])
+  })
+
+  it("cuts each book to its best prices and says what is left out", () => {
+    const merged = createConflator({ bookLevels: 25 })
+    const [deep, shallow] = [deepBook("A", 40), deepBook("B", 25)]
+    merged.push({ type: "book", book: deepBook("A", 60) })
+    merged.push({ type: "book", book: deep })
+    merged.push({ type: "book", book: shallow })
+    const rest = { levels: 15, qty: 1_500 }
+    expect(merged.drain()).toEqual([
+      {
+        type: "book",
+        book: {
+          ticker: "A",
+          ts: 1,
+          bids: deep.bids.slice(0, 25),
+          asks: deep.asks.slice(0, 25),
+          rest: { bids: rest, asks: rest },
+        },
+      },
+      // A book that fits is sent as it is, without a word about a rest.
+      { type: "book", book: shallow },
+    ])
+    // The book it was given stays whole, for whoever else holds it.
+    expect(deep.bids).toHaveLength(40)
   })
 
   it("puts hello first, markets next and bye last whatever the arrival order", () => {

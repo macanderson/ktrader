@@ -1,5 +1,5 @@
 import type { Book, MarketSpec, Print } from "@ktrader/core"
-import type { CompleteFrom } from "@ktrader/core/live/trades"
+import type { CompleteFrom } from "@ktrader/core"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { systemClock } from "./clock"

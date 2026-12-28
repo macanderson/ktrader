@@ -1,7 +1,10 @@
 /**
  * One browser's connection. The hub's events are merged and sent four times a
- * second, so a busy market costs a phone the same as a quiet one.
+ * second, so a busy market costs a phone the same as a quiet one. Books are cut
+ * to their best prices on the way. The hub itself keeps all of them, for the
+ * bot and the scheduled jobs.
  */
+import { BOOK_LEVELS_SENT } from "@ktrader/core"
 import type { LiveEvent } from "@ktrader/core"
 
 import { systemClock } from "./clock"
@@ -28,6 +31,12 @@ export interface StreamOptions {
   lifetimeMs: number
   /** Aborted when the browser goes away. */
   signal: AbortSignal
+  /**
+   * The most prices of each side of a book to send. A browser's share unless
+   * given: a page shows the best few, and a full book four times a second is
+   * most of what a connection costs.
+   */
+  bookLevels?: number
   clock?: Clock
 }
 
@@ -35,10 +44,11 @@ export function openStream({
   join,
   lifetimeMs,
   signal,
+  bookLevels = BOOK_LEVELS_SENT,
   clock = systemClock,
 }: StreamOptions): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder()
-  let pending = createConflator()
+  let pending = createConflator({ bookLevels })
   const endsAt = clock.now() + lifetimeMs
   const cleanup: (() => void)[] = []
   /** While more waits than should: since when, how much, and when that last became less. */
@@ -77,7 +87,7 @@ export function openStream({
     function receive(event: LiveEvent): void {
       if (event.type !== "hello") return pending.push(event)
       // A new start: whatever was still waiting is out of date.
-      pending = createConflator()
+      pending = createConflator({ bookLevels })
       // Only this connection knows when it will end.
       const lifetimeMs = Math.max(endsAt - clock.now(), 0)
       pending.push({ ...event, lifetimeMs })

@@ -1,10 +1,11 @@
-import type { Alert, Desk } from "@ktrader/core"
+import { BOOK_LEVELS_SENT } from "@ktrader/core"
+import type { Alert, Book, Desk } from "@ktrader/core"
 import { contractUrl } from "@ktrader/kalshi/links"
 import { parseMarket } from "@ktrader/kalshi/tickers"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import type { Update } from "../lib/live/messages"
 import { DEFAULT_SETTINGS } from "../lib/live/settings"
-import { createPracticeSource } from "./practice-source"
+import { asSent, createPracticeSource } from "./practice-source"
 import { startSession } from "./session"
 
 const SECOND = 1_000
@@ -95,6 +96,47 @@ it("names no real contract, so that no button can lead to one", () => {
     ({ score }) => Math.abs((score.market ?? 0) - 0.5) < 0.3
   )
   expect(open?.score.modelWeight).toBeCloseTo(0.5, 3)
+  session.stop()
+})
+
+it("renames what is said about a contract's trades along with the trades", () => {
+  expect(
+    asSent({
+      type: "prints",
+      prints: [],
+      completeFrom: { "KXBTC15M-A": 5 },
+      readAt: { "KXBTC15M-A": 9, "KXBTCD-B": 7 },
+    })
+  ).toEqual({
+    type: "prints",
+    prints: [],
+    completeFrom: { "PRACTICE-KXBTC15M-A": 5 },
+    readAt: { "PRACTICE-KXBTC15M-A": 9, "PRACTICE-KXBTCD-B": 7 },
+  })
+})
+
+it("cuts a book to the prices a browser gets from the real server", () => {
+  const side = (from: number, step: number) =>
+    Array.from({ length: 40 }, (_, i) => ({ price: from + i * step, qty: 100 }))
+  const book: Book = {
+    ticker: "KXBTC15M-A",
+    ts: 1,
+    bids: side(5_000, -100),
+    asks: side(5_100, 100),
+  }
+  const sent = asSent({ type: "book", book })
+  if (sent.type !== "book") throw new Error("a book stays a book")
+  expect(sent.book.ticker).toBe("PRACTICE-KXBTC15M-A")
+  expect(sent.book.bids).toEqual(book.bids.slice(0, BOOK_LEVELS_SENT))
+  expect(sent.book.asks).toEqual(book.asks.slice(0, BOOK_LEVELS_SENT))
+  const rest = { levels: 15, qty: 1_500 }
+  expect(sent.book.rest).toEqual({ bids: rest, asks: rest })
+})
+
+it("says what is known about the running window's trades", () => {
+  const { desk, session } = start()
+  expect(desk().current?.flowState).toBe("some")
+  expect(desk().next?.flowState).toBe("not_open")
   session.stop()
 })
 

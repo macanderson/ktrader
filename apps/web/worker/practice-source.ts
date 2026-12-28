@@ -2,7 +2,9 @@
  * A made-up market in real time, for building and trying the pages: no server,
  * no network and nothing real. Its health line says so.
  */
+import { BOOK_LEVELS_SENT } from "@ktrader/core"
 import type { CalendarEvent, LiveEvent } from "@ktrader/core"
+import { shortenBook } from "@ktrader/core/live/book"
 import { learnedWith } from "@ktrader/core/learning/testing"
 import { createScenario } from "@ktrader/core/testing/scenario"
 import type { Intake, Source } from "./source"
@@ -39,7 +41,7 @@ export function createPracticeSource(engine: Intake): Source {
     advance() {
       const now = Date.now()
       while (scenario.now + SECOND <= now)
-        for (const event of scenario.next()) engine.push(rename(event))
+        for (const event of scenario.next()) engine.push(asSent(event))
       return now
     },
   }
@@ -50,7 +52,18 @@ const named = <T extends { ticker: string }>(row: T): T => ({
   ticker: PREFIX + row.ticker,
 })
 
-function rename(event: LiveEvent): LiveEvent {
+/** What is said by contract, under the made-up names. */
+const namedKeys = (byTicker: Readonly<Record<string, number>> | undefined) =>
+  byTicker &&
+  Object.fromEntries(
+    Object.entries(byTicker).map(([ticker, ts]) => [PREFIX + ticker, ts])
+  )
+
+/**
+ * A made-up event as our server would send it to a browser: under a made-up
+ * name, and with a book cut to its best prices like a real one.
+ */
+export function asSent(event: LiveEvent): LiveEvent {
   switch (event.type) {
     case "markets": {
       const markets = event.markets.map((spec) => ({
@@ -63,9 +76,17 @@ function rename(event: LiveEvent): LiveEvent {
     case "quotes":
       return { ...event, quotes: event.quotes.map(named) }
     case "book":
-      return { ...event, book: named(event.book) }
+      return {
+        ...event,
+        book: shortenBook(named(event.book), BOOK_LEVELS_SENT),
+      }
     case "prints":
-      return { ...event, prints: event.prints.map(named) }
+      return {
+        ...event,
+        prints: event.prints.map(named),
+        completeFrom: namedKeys(event.completeFrom),
+        readAt: namedKeys(event.readAt),
+      }
     case "hello":
     case "index":
     case "health":

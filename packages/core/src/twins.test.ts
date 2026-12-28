@@ -69,6 +69,7 @@ const window = (view: ContractView): WindowView => ({
   book: null,
   flow: null,
   flowFrom: null,
+  flowState: "unknown",
 })
 
 const hour = (...above: ContractView[]): HourView[] => [

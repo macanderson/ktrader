@@ -2,8 +2,13 @@
  * The latest trades, for listeners that join late, and the promise that comes
  * with them: every trade once, and from which moment on none is missing.
  */
-import type { LiveEventOf, MarketSpec, Price, Print } from "@ktrader/core"
-import type { CompleteFrom } from "@ktrader/core/live/trades"
+import type {
+  CompleteFrom,
+  LiveEventOf,
+  MarketSpec,
+  Price,
+  Print,
+} from "@ktrader/core"
 import { printFrom } from "@ktrader/kalshi/normalize"
 import type { KalshiRest } from "@ktrader/kalshi/rest"
 import type { Row } from "@ktrader/kalshi/wire"
@@ -19,18 +24,15 @@ const TRADES_KEPT = PAGES * PAGE
 /** Trades from just before the last one known are read again, in case one was published late. */
 const OVERLAP = 3_000
 
-/**
- * The contract types have no field for the moment from which on the trades are
- * complete, so it travels as an extra one. Contracts without an entry: no change.
- */
-export type PrintsEvent = LiveEventOf<"prints"> & {
-  completeFrom?: CompleteFrom
-}
-
 export interface TradeHistory {
   /** Oldest first. */
   prints: Print[]
   completeFrom: CompleteFrom
+}
+
+/** What one read of one contract's trades has brought. */
+export interface TradesRead extends TradeHistory {
+  ticker: string
 }
 
 /**
@@ -42,7 +44,7 @@ export async function readTrades(
   { ticker, openTs }: Pick<MarketSpec, "ticker" | "openTs">,
   knownUntil: number | null,
   signal: AbortSignal
-): Promise<TradeHistory> {
+): Promise<TradesRead> {
   const fromTs = knownUntil === null ? openTs : knownUntil - OVERLAP
   const { rows, isCut } = await readPages(rest, ticker, fromTs, signal)
   const prints = rows
@@ -53,9 +55,9 @@ export async function readTrades(
   const [oldest] = prints
   // One order can fill at eighty prices in the same instant, and the cut can go through it.
   if (oldest && isCut && oldest.ts > (knownUntil ?? openTs))
-    return { prints, completeFrom: { [ticker]: oldest.ts + 1 } }
+    return { ticker, prints, completeFrom: { [ticker]: oldest.ts + 1 } }
   const isFirst = knownUntil === null
-  return { prints, completeFrom: isFirst ? { [ticker]: openTs } : {} }
+  return { ticker, prints, completeFrom: isFirst ? { [ticker]: openTs } : {} }
 }
 
 /** When a later page is refused, the ones before it still count: they are the newest trades, without a hole. */
@@ -90,7 +92,10 @@ export interface Tape {
    * when nothing is new. What the sender says in `completeFrom` replaces what
    * was said before.
    */
-  add(prints: readonly Print[], completeFrom?: CompleteFrom): PrintsEvent | null
+  add(
+    prints: readonly Print[],
+    completeFrom?: CompleteFrom
+  ): LiveEventOf<"prints"> | null
   /** What a contract last traded at. Block trades do not count: they are agreed on privately, at a price of their own. */
   lastPrice(ticker: string): Price | null
   /**
@@ -99,7 +104,7 @@ export interface Tape {
    */
   knownUntil(ticker: string): number | null
   /** Everything a new listener needs to start with. */
-  snapshot(): PrintsEvent
+  snapshot(): LiveEventOf<"prints">
   /** Forgets all other contracts. */
   keep(tickers: ReadonlySet<string>): void
 }
