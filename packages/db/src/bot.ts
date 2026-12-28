@@ -19,6 +19,7 @@ import {
   type BotState,
   type BotStatus,
   DEFAULT_LIMITS,
+  defaultPlan,
   type Fill,
   type Order,
   type OrderStatus,
@@ -233,7 +234,8 @@ export async function changeBotControl(
 /**
  * Gives the bot permission to trade for `forMs` from now and switches it on.
  * Whether it then trades is for the bot to say: `permission` in core tells what
- * else it needs, such as its own switch for real money.
+ * else it needs, such as its own switch for real money. When no rule was chosen
+ * yet, the rule on duty is the learned odds, in a run that does not count.
  */
 export const armBot = (
   store: DocumentStore,
@@ -241,10 +243,11 @@ export const armBot = (
   now: number,
   forMs: number
 ): Promise<void> =>
-  changeBotControl(store, viewer, now, () => ({
+  changeBotControl(store, viewer, now, ({ plan }) => ({
     enabled: true,
     armedTs: now,
     armedUntil: now + forMs,
+    ...(plan === null && { plan: defaultPlan() }),
   }))
 
 /** Takes the permission back. The bot cancels what waits and opens nothing new. */

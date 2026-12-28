@@ -1654,7 +1654,11 @@ export class Trader {
       if (!isReady) return "starting"
       return this.blocked === null ? "running" : "halted"
     }
-    if (openOrders(saved.ledger).length > 0) return "stopping"
+    // An order that nobody can find is not one that is being canceled: it waits for the exchange, or for the owner.
+    const isCanceling = openOrders(saved.ledger).some(
+      ({ status }) => status !== "unknown"
+    )
+    if (isCanceling) return "stopping"
     // Armed, and only the place to trade is missing.
     const { switches } = this.options
     const wants =

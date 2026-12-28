@@ -117,6 +117,8 @@ export interface Bench {
   gateways: PaperGateway[]
   /** What happened, in order: every save of the state, every line added to the log and every order that left. */
   trail: string[]
+  /** Every order that left, with what the store held at that moment: the order in the saved books, and its signal in the log. */
+  sends: { clientId: string; saved: boolean; logged: boolean }[]
   setOdds(ticker: string, model: number, blended?: number): void
   /** A trader on this store. Everything a test does not set is as a paper bot has it. */
   trader(holder: string, options?: Partial<TraderOptions>): Trader
@@ -146,6 +148,8 @@ export function bench(start = OPEN + 60_000): Bench {
   const traders: Trader[] = []
   const gateways: PaperGateway[] = []
   const trail: string[] = []
+  const sends: Bench["sends"] = []
+  const inStore = { saved: new Set<string>(), logged: new Set<string>() }
   let now = start
   let opened = 0
 
@@ -153,8 +157,25 @@ export function bench(start = OPEN + 60_000): Bench {
   const swap = store.compareAndSwap.bind(store)
   store.compareAndSwap = async (name, body, expected) => {
     const etag = await swap(name, body, expected)
-    if (etag !== null && name.endsWith("/state.json")) trail.push("save")
-    if (etag !== null && name.includes("/signals/")) trail.push("log")
+    if (etag === null) return null
+    const text =
+      typeof body === "string" ? body : new TextDecoder().decode(body)
+    if (name.endsWith("/state.json")) {
+      trail.push("save")
+      const { ledger } = JSON.parse(text) as { ledger: Record<string, unknown> }
+      inStore.saved = new Set(Object.keys(ledger))
+    }
+    if (name.includes("/signals/")) {
+      trail.push("log")
+      for (const row of text.split("\n")) {
+        if (row === "") continue
+        const { line } = JSON.parse(row) as {
+          line: { kind: string; order?: { clientId: string } | null }
+        }
+        if (line.kind === "signal" && line.order)
+          inStore.logged.add(line.order.clientId)
+      }
+    }
     return etag
   }
 
@@ -166,7 +187,13 @@ export function bench(start = OPEN + 60_000): Bench {
     })
     const place = gateway.place.bind(gateway)
     gateway.place = (request) => {
-      trail.push(`place ${request.clientId}`)
+      const { clientId } = request
+      trail.push(`place ${clientId}`)
+      sends.push({
+        clientId,
+        saved: inStore.saved.has(clientId),
+        logged: inStore.logged.has(clientId),
+      })
       return place(request)
     }
     gateways.push(gateway)
@@ -192,6 +219,7 @@ export function bench(start = OPEN + 60_000): Bench {
     },
     gateways,
     trail,
+    sends,
     setOdds,
     trader(holder, options = {}) {
       const trader = new Trader({

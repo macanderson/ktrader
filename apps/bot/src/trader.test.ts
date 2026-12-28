@@ -1,6 +1,12 @@
-import { CONTRACT, DOLLAR, ruleChecksum, signalCosts } from "@ktrader/core"
+import {
+  CONTRACT,
+  defaultPlan,
+  DOLLAR,
+  ruleChecksum,
+  signalCosts,
+} from "@ktrader/core"
 import { openOrders } from "@ktrader/core/risk/order-machine"
-import { readBotControl } from "@ktrader/db"
+import { armBot, readBotControl } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -44,6 +50,26 @@ describe("the paper bot", () => {
     })
     expect(trader.state?.ledger).toEqual({})
     expect(desk.trail.filter((step) => step.startsWith("place"))).toEqual([])
+  })
+
+  it("puts the learned odds on duty when it is armed without a rule chosen", async () => {
+    const desk = bench()
+    const trader = desk.trader("a")
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await armBot(desk.store, OWNER, desk.now, 3_600_000)
+    await desk.run(8_000)
+    const { rule } = defaultPlan()
+    expect(await desk.status()).toMatchObject({
+      state: "running",
+      mode: "paper",
+      rule: { checksum: ruleChecksum(rule), counted: false },
+    })
+    expect(trader.state?.run?.rule).toEqual(rule)
+    const [first] = (await desk.signals()).map(({ line }) => line)
+    expect(first).toMatchObject({ kind: "run", mode: "paper" })
+    // The stand-in engine has no odds, and without odds this rule buys nothing.
+    expect(desk.sends).toEqual([])
   })
 
   it("starts a run when it is armed and buys what the rule wants", async () => {
@@ -117,8 +143,59 @@ describe("the paper bot", () => {
     expect(sent).toBeGreaterThan(1)
     // Right before the order: the state with the order in it, then the line of the signal.
     expect(desk.trail.slice(sent - 2, sent)).toEqual(["save", "log"])
+    // At the moment it left, the store had the order in the books and its signal in the log.
+    expect(desk.sends).toHaveLength(1)
+    expect(desk.sends[0]).toMatchObject({ saved: true, logged: true })
     const saves = desk.trail.slice(0, sent).filter((step) => step === "save")
     expect(saves.length).toBeGreaterThan(1)
+  })
+
+  it("sends nothing while the signal log cannot be written", async () => {
+    const desk = bench()
+    const trader = desk.trader("a")
+    const swap = desk.store.compareAndSwap.bind(desk.store)
+    let isDown = true
+    desk.store.compareAndSwap = (name, body, expected) =>
+      isDown && name.includes("/signals/")
+        ? Promise.reject(new Error("The store did not answer."))
+        : swap(name, body, expected)
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(TAKE)
+    await desk.run(8_000)
+    // The order is in the books, and it has not left.
+    expect(Object.values(trader.state?.ledger ?? {})).toHaveLength(1)
+    expect(desk.sends).toEqual([])
+    expect(await desk.signals()).toEqual([])
+    expect((await desk.status())?.problem).toContain(
+      "The signal log could not be written."
+    )
+    // An order that could not leave in time is given up. It is never sent late.
+    await desk.run(8_000)
+    const [first] = Object.values(trader.state?.ledger ?? {})
+    expect(first?.order).toMatchObject({
+      status: "rejected",
+      filledQty: 0,
+      error: "It was never sent: the signal log could not be written in time.",
+    })
+    expect(desk.sends).toEqual([])
+
+    // The log can be written again. It gets every line it is owed, and the next order leaves after its line.
+    isDown = false
+    desk.quote(TICKER, 48, 50)
+    await desk.run(8_000)
+    expect(desk.sends.length).toBeGreaterThan(0)
+    expect(desk.sends.map(({ clientId }) => clientId)).not.toContain(
+      first?.order.clientId
+    )
+    expect(desk.sends.every(({ saved, logged }) => saved && logged)).toBe(true)
+    const lines = (await desk.signals()).map(({ line }) => line)
+    expect(lines[0]).toMatchObject({ kind: "run" })
+    expect(
+      lines.filter(({ kind }) => kind === "signal").length
+    ).toBeGreaterThan(1)
+    expect(await desk.checkLog(trader)).toMatchObject({ ok: true })
+    expect((await desk.status())?.problem).toBe(null)
   })
 
   it("never sends what the limits refuse, and writes the refusal down once", async () => {

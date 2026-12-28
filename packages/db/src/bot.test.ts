@@ -349,16 +349,42 @@ describe("the commands", () => {
       enabled: true,
       armedTs: NOW,
       armedUntil: NOW + 3_600_000,
-      // What to trade was not said: an arm alone trades nothing.
-      plan: null,
+      // What to trade was not said: the learned odds are on duty, on paper, in a run that does not count.
+      plan: defaultPlan(),
       mode: "paper",
     })
+    expect(defaultPlan()).toMatchObject({ counted: false, checksum: null })
     // Armed again later, the permission is a new one.
     await armBot(store, owner, NOW + 60_000, 3_600_000)
     expect(await read()).toMatchObject({
       armedTs: NOW + 60_000,
       armedUntil: NOW + 3_660_000,
     })
+  })
+
+  it("arm the bot with the rule that was chosen, and never with another", async () => {
+    const plan = {
+      kind: "rule" as const,
+      rule: RULE,
+      counted: false,
+      checksum: null,
+    }
+    await setBotPlan(store, owner, NOW, {
+      mode: "paper",
+      plan,
+      flattenOnStop: false,
+    })
+    await armBot(store, owner, NOW + 1, 3_600_000)
+    expect((await read()).plan).toEqual(plan)
+    expect((await read()).plan).not.toEqual(defaultPlan())
+    // A plan that this bot does not trade stays what it is: the bot says so, and nothing is put in its place.
+    await setBotPlan(store, owner, NOW + 2, {
+      mode: "paper",
+      plan: { kind: "playbook" },
+      flattenOnStop: false,
+    })
+    await armBot(store, owner, NOW + 3, 3_600_000)
+    expect((await read()).plan).toEqual({ kind: "playbook" })
   })
 
   it("take the permission back without switching the bot off", async () => {

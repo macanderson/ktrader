@@ -9,7 +9,7 @@ import { CONTRACT, LONGEST_ARM_MS, SIGNAL_GENESIS } from "@ktrader/core"
 import { openAccount } from "@ktrader/core/risk/account"
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import type { DocumentStore } from "@ktrader/db"
-import { checkSignalLog, readBotState } from "@ktrader/db"
+import { checkSignalLog, readBotControl, readBotState } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
 import { bench, frozen, market, OPEN, OWNER, ruleWith } from "./testing/bench"
@@ -292,6 +292,65 @@ describe("a restart on paper", () => {
   })
 })
 
+describe("an order that nobody can find", () => {
+  it("counts as open, holds the rule still, and ends the run after two minutes", async () => {
+    const desk = bench()
+    const open = venueOpener({
+      switches: { allowLive: false, allowDemo: false },
+      holder: "a",
+      demoKey: null,
+    })
+    const asked: string[] = []
+    // The order leaves, and no answer and no news ever comes back.
+    const trader = desk.trader("a", {
+      open(mode, account, now) {
+        const venue = open(mode, account, now)
+        venue.gateway.place = (request) => {
+          asked.push(request.clientId)
+          return new Promise(() => undefined)
+        }
+        return venue
+      },
+    })
+    desk.list(market(), market({ ticker: "TEST-2" }))
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(TAKE)
+    await desk.run(8_000)
+    expect(asked).toHaveLength(1)
+    expect(openOrders(trader.state?.ledger ?? {})).toMatchObject([
+      { status: "pending", qty: CONTRACT },
+    ])
+
+    // Fifteen seconds without an answer: nobody knows whether it exists.
+    desk.quote(TICKER, 48, 50)
+    await desk.run(20_000)
+    const [lost] = openOrders(trader.state?.ledger ?? {})
+    expect(lost).toMatchObject({ status: "unknown", filledQty: 0 })
+    // It counts at its full size, at its limit of 51 cents with the fee, and the rule sends nothing else for that market.
+    expect((await desk.status())?.atRisk).toBe(51 * CONTRACT * 100 + 17_500)
+    expect(asked).toHaveLength(1)
+    expect((await desk.status())?.state).toBe("running")
+
+    // Two minutes after its last chance to trade, the bot stops and calls the owner.
+    await desk.run(120_000)
+    expect(trader.state?.run).toMatchObject({ stopReason: "unknown_order" })
+    const status = await desk.status()
+    expect(status).toMatchObject({
+      state: "halted",
+      stopReason: "unknown_order",
+    })
+    expect(status?.note).toContain("TEST-1")
+    // The order stays in the books as open: only the owner can say what became of it.
+    expect(status?.openOrders).toMatchObject([{ status: "unknown" }])
+    desk.quote("TEST-2", 30, 40)
+    await desk.run(20_000)
+    expect(asked).toHaveLength(1)
+    expect((await readBotControl(desk.store, OWNER)).control.enabled).toBe(
+      false
+    )
+  })
+})
+
 describe("a shift handover", () => {
   it("leaves exactly one trader at a time, no order twice, and every signal once", async () => {
     const desk = bench()
@@ -352,6 +411,8 @@ describe("a shift handover", () => {
     )
     // Every order has its line, once, and there is no line without an order.
     expect(signals).toEqual(ids)
+    // Each one left after it was saved and after its line was in the log.
+    expect(desk.sends.every(({ saved, logged }) => saved && logged)).toBe(true)
     expect(lines.filter(({ kind }) => kind === "run")).toHaveLength(1)
     const seqs = (await desk.signals()).map(({ seq }) => seq)
     expect(seqs).toEqual(seqs.map((_, at) => at + 1))
@@ -364,6 +425,48 @@ describe("a shift handover", () => {
         .map(({ clientId }) => clientId)
         .sort()
     )
+  })
+
+  it("stops a process that slept through its lease, before it can send anything", async () => {
+    const desk = bench()
+    const old = desk.trader("a")
+    desk.list(market(), market({ ticker: "TEST-2" }))
+    desk.quote(TICKER, 48, 52)
+    await desk.arm(WAIT)
+    await desk.run(8_000)
+    expect(openOrders(old.state?.ledger ?? {})).toHaveLength(1)
+    expect(desk.gateways[0]?.problem).toBe(null)
+
+    // It hangs for two minutes. Its lease runs out, and another process takes over.
+    desk.kill(old)
+    const next = desk.trader("b")
+    desk.list(market(), market({ ticker: "TEST-2" }))
+    await desk.run(120_000)
+    expect(next.isHolding).toBe(true)
+    const sent = desk.sends.length
+
+    // It wakes up, still sure that it trades, with a price in front of it that its rule would buy.
+    expect(old.isHolding).toBe(true)
+    const quote = {
+      ticker: "TEST-2",
+      ts: desk.now,
+      bid: 3_000,
+      bidQty: 10_000,
+      ask: 3_400,
+      askQty: 10_000,
+      last: null,
+    }
+    old.hear({ type: "quotes", quotes: [quote] }, desk.now)
+    await old.look(desk.now)
+    await old.look(desk.now + 500)
+    // Its save is refused, because the books are no longer its own. It sends nothing and closes its gateway.
+    expect(old.isHolding).toBe(false)
+    expect(old.state).toBe(null)
+    expect(desk.sends).toHaveLength(sent)
+    expect(desk.gateways[0]?.problem).toBe("The gateway is not running.")
+    const stored = await readBotState(desk.store, OWNER)
+    expect(stored.saved?.lease.holder).toBe("b")
+    expect(stored.saved?.ledger).toEqual(next.state?.ledger)
   })
 
   it("ends a shift after its time, and the next one starts where it stopped", async () => {

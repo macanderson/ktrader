@@ -156,6 +156,17 @@ async function run(seed: number, trouble: Trouble): Promise<Tally> {
   const pick = (limit: number): number => Math.floor(random.uniform() * limit)
   const chance = (p: number): boolean => random.uniform() < p
   const tally = newTally()
+  /**
+   * Promises that were broken while the trader's own code was running. The
+   * trader catches what is thrown inside a look, so these are written down
+   * here and looked at after every look.
+   */
+  const broken: string[] = []
+  const hold = (ok: boolean, what: string): void => {
+    if (ok) return
+    broken.push(what)
+    throw new Error(what)
+  }
 
   const paper = createPaperExchange({
     account: openAccount(CASH),
@@ -215,7 +226,8 @@ async function run(seed: number, trouble: Trouble): Promise<Tally> {
   /** The store as one process sees it: it fails now and then, and a dead process cannot reach it. */
   function storeOf(life: Process["life"]): DocumentStore {
     const guard = async <T>(act: () => Promise<T>): Promise<T> => {
-      must(!life.isDead, "a dead process used the store")
+      // A dead process does nothing more. What its last look still tries has no effect.
+      if (life.isDead) throw new Error("The process is dead.")
       if (isCalm) return act()
       if (chance(trouble.store / 2)) {
         tally.storeFailures++
@@ -364,7 +376,7 @@ async function run(seed: number, trouble: Trouble): Promise<Tally> {
 
   function judgeLease(holder: string, what: string): void {
     const { lease } = inStore
-    must(
+    hold(
       lease.holder === holder && lease.leaseUntil > now,
       `${holder} sent ${what} without the lease`
     )
@@ -373,21 +385,21 @@ async function run(seed: number, trouble: Trouble): Promise<Tally> {
   /** Promises 1 to 3, at the moment an order leaves. */
   function judgeSend(holder: string, request: OrderRequest): void {
     const { clientId, reduceOnly } = request
-    must(!sentIds.has(clientId), `${clientId} was sent twice`)
+    hold(!sentIds.has(clientId), `${clientId} was sent twice`)
     sentIds.set(clientId, now)
     tally.sent++
     const { state, logged } = inStore
     judgeLease(holder, clientId)
-    must(
+    hold(
       state?.ledger[clientId] !== undefined,
       `${clientId} left before it was saved`
     )
-    must(
+    hold(
       reduceOnly || logged.has(clientId),
       `${clientId} left before its signal was in the log`
     )
     const spec = latest.specs.find(({ ticker }) => ticker === request.ticker)
-    must(spec !== undefined && now < spec.closeTs, "an order after the close")
+    hold(spec !== undefined && now < spec.closeTs, "an order after the close")
   }
 
   /** Promises 4 and 5, after every look. */
@@ -454,6 +466,7 @@ async function run(seed: number, trouble: Trouble): Promise<Tally> {
       await process.trader.look(now)
       // Answers arrive between two looks.
       await new Promise((done) => setImmediate(done))
+      must(broken.length === 0, broken[0] ?? "")
     }
     judgeBooks()
 
@@ -493,6 +506,7 @@ async function run(seed: number, trouble: Trouble): Promise<Tally> {
     for (const { trader } of processes) {
       await trader.look(now)
       await new Promise((done) => setImmediate(done))
+      must(broken.length === 0, broken[0] ?? "")
     }
   }
 
