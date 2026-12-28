@@ -88,7 +88,7 @@ async function desk(changes: Partial<BacktestTools> = {}): Promise<Desk> {
 }
 
 const RULE = ruleWith()
-const OTHER_RULE = ruleWith({ maxEntries: 2 })
+const OTHER_RULE = ruleWith({ entry: { kind: "always", side: "no" } })
 
 const openStart = (changes: Partial<StartRequest> = {}): unknown => ({
   datasetId: SAMPLE_DATASET,
@@ -631,9 +631,12 @@ describe("the lock", () => {
   })
 
   it("gives no second look for a change that moves no trade", async () => {
-    // One trade has no pause after it, and this data does not know the news.
+    // A trade held to the result is the only one, whatever else is allowed, and
+    // this data does not know the news.
     const twins = [
       ruleWith({ cooldown: 300 }),
+      ruleWith({ maxEntries: 2 }),
+      ruleWith({ maxEntries: 100, cooldown: 60 }),
       ruleWith({ filters: { skipNews: true } }),
       ruleWith({ filters: { price: { min: 10, max: 90.001 } } }),
     ]
