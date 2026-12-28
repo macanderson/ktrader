@@ -55,7 +55,8 @@ proven yet" and go through "Check on first deployment" on the first day.
 6. **The nightly check.** The pack job that runs at 06:10 UTC also runs the
    recorder's nightly check for the day before and sends its line to the same
    webhook. If it cannot finish, the next pack job tries again.
-7. **Health.** `GET /api/recorder/health` answers for the owner only.
+7. **Health.** `GET /api/recorder/health` answers for the owner only, or for a
+   monitor that sends `CRON_SECRET`.
 
 The code: `apps/recorder/src/shift` (the shift, the parts, the join, the
 packer), `packages/live/src/jobs/record` (the two jobs and the health answer)
@@ -111,7 +112,8 @@ set. **Without the Blob store** both jobs do nothing and say what to connect.
 
 ## Health
 
-`GET /api/recorder/health`, signed in as the owner. Anyone else gets `403`.
+`GET /api/recorder/health`, signed in as the owner, or with
+`Authorization: Bearer <CRON_SECRET>`. Anyone else gets `401`.
 The answer is JSON and is never cached:
 
 | Field                          | What it says                                                                                                                                   |

@@ -19,6 +19,7 @@ import {
 } from "@/lib/backtest/settings"
 import type { Outcome } from "@/lib/backtest/store"
 import { createBench } from "@/lib/backtest/store"
+import { ownerFetch } from "@/lib/owner/leave"
 
 import { Controls } from "./controls"
 import { LockedWeeks } from "./locked-weeks"
@@ -88,7 +89,7 @@ export function Bench({
   const [bench] = React.useState(() =>
     createBench({
       setup,
-      api: createApi((input, init) => fetch(input, init)),
+      api: createApi(ownerFetch),
       createWorker: () =>
         new Worker(
           new URL("../../lib/backtest/backtest.worker.ts", import.meta.url),

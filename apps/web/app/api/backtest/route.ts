@@ -4,6 +4,8 @@ import { connection } from "next/server"
 import type { Refusal } from "@/lib/backtest/api"
 import { readSetup } from "../../../lib/backtest/server/service"
 
+import { requireOwner } from "../../owner"
+
 import { answer } from "./tools"
 
 const NOT_ALLOWED: Refusal = {
@@ -14,6 +16,8 @@ const NOT_ALLOWED: Refusal = {
 /** What there is to test on, the saved rules and the runs so far. */
 export async function GET(): Promise<Response> {
   await connection()
+  const stranger = await requireOwner()
+  if (stranger) return stranger
   return answer(async (tools) =>
     can(tools.viewer, "backtest")
       ? { ok: true, value: await readSetup(tools) }

@@ -1,0 +1,309 @@
+/**
+ * The second line of defence, tried on the routes themselves: with the lock
+ * on, a request without the owner's session gets 401 from every address that
+ * serves the owner, before anything is read or written. The proxy is not part
+ * of this test, so each route is shown to hold on its own.
+ */
+import type { DocumentStore, Viewer } from "@ktrader/db"
+import type * as Db from "@ktrader/db"
+import { memoryStore } from "@ktrader/db"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import {
+  makeSession,
+  SESSION_COOKIE,
+  SESSION_MS,
+} from "../../lib/owner/session"
+import {
+  MADE_UP_JOB_SECRET,
+  MADE_UP_KEY,
+  OTHER_MADE_UP_KEY,
+} from "../../lib/owner/testing"
+
+import { GET as getBacktest } from "./backtest/route"
+import { POST as postRule } from "./backtest/rules/route"
+import { POST as postResult } from "./backtest/runs/[run]/result/route"
+import { POST as postRun } from "./backtest/runs/route"
+import { GET as getShard } from "./backtest/shards/[dataset]/[shard]/route"
+import { POST as postCommand } from "./bot/commands/route"
+import { GET as getBotHistory } from "./bot/history/route"
+import { GET as getBot } from "./bot/route"
+import { GET as getKalshiCheck } from "./kalshi/check/route"
+import { GET as getPlaybook } from "./playbook/route"
+import { GET as getHealth } from "./recorder/health/route"
+import { GET as getSession } from "./session/route"
+import { GET as getStart } from "./start/route"
+import { GET as getStream } from "./stream/route"
+
+const { cookies, headers, getViewer, getDocuments, getDb } = vi.hoisted(() => ({
+  cookies:
+    vi.fn<
+      () => Promise<{ get(name: string): { value: string } | undefined }>
+    >(),
+  headers: vi.fn<() => Promise<Headers>>(),
+  getViewer: vi.fn<typeof Db.getViewer>(),
+  getDocuments: vi.fn<typeof Db.getDocuments>(),
+  getDb: vi.fn<typeof Db.getDb>(),
+}))
+vi.mock("next/server", () => ({ connection: () => Promise.resolve() }))
+vi.mock("next/headers", () => ({ cookies, headers }))
+vi.mock("@ktrader/db", async (original) => ({
+  ...(await original<typeof Db>()),
+  getViewer,
+  getDocuments,
+  getDb,
+}))
+
+const SITE = "https://ktrader.test"
+const owner: Viewer = { userId: "owner", role: "owner" }
+const SAME_SITE = { "sec-fetch-site": "same-origin" }
+
+let store: DocumentStore
+
+/** The request at hand carries this session cookie, and this Authorization header. */
+function carry(session: string | null, authorization: string | null = null) {
+  cookies.mockResolvedValue({
+    get: (name) =>
+      name === SESSION_COOKIE && session !== null
+        ? { value: session }
+        : undefined,
+  })
+  headers.mockResolvedValue(
+    new Headers(authorization === null ? {} : { authorization })
+  )
+}
+
+const ownersSession = (): Promise<string> =>
+  makeSession(MADE_UP_KEY, Date.now() + SESSION_MS)
+
+const get = (path: string, init: RequestInit = {}): Request =>
+  new Request(SITE + path, init)
+
+const post = (
+  path: string,
+  body: unknown,
+  headers: Record<string, string> = {}
+): Request =>
+  new Request(SITE + path, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+  })
+
+const STOP = { kind: "stop" }
+
+/** Every address that serves the owner, asked the way its page asks it. */
+const ROUTES: [string, () => Response | Promise<Response>][] = [
+  ["GET /api/bot", () => getBot()],
+  ["GET /api/bot/history", () => getBotHistory(get("/api/bot/history"))],
+  [
+    "POST /api/bot/commands",
+    () => postCommand(post("/api/bot/commands", STOP, SAME_SITE)),
+  ],
+  ["GET /api/backtest", () => getBacktest()],
+  [
+    "POST /api/backtest/rules",
+    () => postRule(post("/api/backtest/rules", {}, SAME_SITE)),
+  ],
+  [
+    "POST /api/backtest/runs",
+    () => postRun(post("/api/backtest/runs", {}, SAME_SITE)),
+  ],
+  [
+    "POST /api/backtest/runs/[run]/result",
+    () =>
+      postResult(post("/api/backtest/runs/run-1/result", {}, SAME_SITE), {
+        params: Promise.resolve({ run: "run-1" }),
+      }),
+  ],
+  [
+    "GET /api/backtest/shards/[dataset]/[shard]",
+    () =>
+      getShard(get("/api/backtest/shards/set/part"), {
+        params: Promise.resolve({ dataset: "set", shard: "part" }),
+      }),
+  ],
+  ["GET /api/kalshi/check", () => getKalshiCheck()],
+  ["GET /api/playbook", () => getPlaybook()],
+  ["GET /api/recorder/health", () => getHealth()],
+  ["GET /api/start", () => getStart()],
+  ["GET /api/stream", () => getStream(get("/api/stream"))],
+  ["GET /api/session", () => getSession()],
+]
+
+beforeEach(() => {
+  vi.stubEnv("OWNER_ACCESS_KEY", MADE_UP_KEY)
+  vi.stubEnv("CRON_SECRET", MADE_UP_JOB_SECRET)
+  store = { ...memoryStore(), kind: "blob" }
+  getViewer.mockReset().mockResolvedValue(owner)
+  getDocuments.mockReset().mockImplementation(() => store)
+  getDb.mockReset().mockResolvedValue(null)
+  cookies.mockReset()
+  headers.mockReset()
+  carry(null)
+})
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
+
+/** Refused as a stranger, and nothing of the owner's was looked at. */
+async function expectTurnedAway(response: Response, reason = "signed_out") {
+  expect(response.status).toBe(401)
+  expect(response.headers.get("cache-control")).toBe("no-store")
+  expect(await response.json()).toMatchObject({ reason })
+  expect(getViewer).not.toHaveBeenCalled()
+  expect(getDocuments).not.toHaveBeenCalled()
+  expect(getDb).not.toHaveBeenCalled()
+}
+
+describe("with the lock on", () => {
+  it.each(ROUTES)("%s refuses a request without a session", async (_, ask) => {
+    await expectTurnedAway(await ask())
+  })
+
+  it.each(ROUTES)(
+    "%s refuses the session of another key, and one that ran out",
+    async (_, ask) => {
+      carry(await makeSession(OTHER_MADE_UP_KEY, Date.now() + SESSION_MS))
+      await expectTurnedAway(await ask())
+      carry(await makeSession(MADE_UP_KEY, Date.now() - 1))
+      await expectTurnedAway(await ask())
+    }
+  )
+
+  it.each(ROUTES.filter(([name]) => !name.includes("/recorder/health")))(
+    "%s does not take the jobs' secret for a session",
+    async (_, ask) => {
+      carry(null, `Bearer ${MADE_UP_JOB_SECRET}`)
+      await expectTurnedAway(await ask())
+    }
+  )
+
+  it("answers the owner once they carry their session", async () => {
+    carry(await ownersSession())
+    for (const [name, ask] of ROUTES.filter(
+      // The stream stays open, and Kalshi is not asked from a test.
+      ([name]) => !/stream|kalshi|start/.test(name)
+    ))
+      expect((await ask()).status, name).not.toBe(401)
+    expect((await getBot()).status).toBe(200)
+    expect(await (await getSession()).json()).toEqual({ lock: "locked" })
+  })
+})
+
+describe("a command for the bot, with the lock on", () => {
+  const command = (headers: Record<string, string> = {}) =>
+    postCommand(post("/api/bot/commands", STOP, headers))
+
+  const written = async () => (await store.list("", null)).documents
+
+  it("is refused from the owner's own page without a session, and writes nothing", async () => {
+    await expectTurnedAway(await command(SAME_SITE))
+    await expectTurnedAway(
+      await command({ origin: SITE, host: "ktrader.test" })
+    )
+    expect(await written()).toEqual([])
+  })
+
+  it("is refused from a terminal: no Origin, no session", async () => {
+    await expectTurnedAway(await command())
+    await expectTurnedAway(await command({ "user-agent": "curl/8.5.0" }))
+    expect(await written()).toEqual([])
+  })
+
+  it("is refused from another site without a session, as a stranger first", async () => {
+    await expectTurnedAway(await command({ "sec-fetch-site": "cross-site" }))
+    expect(await written()).toEqual([])
+  })
+
+  it("is carried out from the owner's page with their session", async () => {
+    carry(await ownersSession())
+    const response = await command(SAME_SITE)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      entry: { userId: "owner", command: STOP, outcome: { kind: "done" } },
+    })
+    expect(await written()).not.toEqual([])
+  })
+
+  it("is carried out from a terminal that carries the owner's session", async () => {
+    carry(await ownersSession())
+    expect((await command()).status).toBe(200)
+  })
+
+  it("is still refused from another site, even with the owner's session", async () => {
+    carry(await ownersSession())
+    const elsewhere: Record<string, string>[] = [
+      { "sec-fetch-site": "cross-site" },
+      { "sec-fetch-site": "same-site" },
+      { origin: "https://elsewhere.test", host: "ktrader.test" },
+      { origin: "null", host: "ktrader.test" },
+    ]
+    for (const headers of elsewhere) {
+      const response = await command(headers)
+      expect(response.status).toBe(403)
+      expect(await response.json()).toMatchObject({ reason: "other_site" })
+    }
+    expect(getViewer).not.toHaveBeenCalled()
+    expect(await written()).toEqual([])
+  })
+})
+
+describe("the recorder's health, with the lock on", () => {
+  it("answers a monitor that sends the jobs' secret", async () => {
+    carry(null, `Bearer ${MADE_UP_JOB_SECRET}`)
+    expect((await getHealth()).status).toBe(200)
+  })
+
+  it("answers the owner", async () => {
+    carry(await ownersSession())
+    expect((await getHealth()).status).toBe(200)
+  })
+
+  it("refuses a wrong secret, and any secret when none is set", async () => {
+    carry(null, "Bearer wrong")
+    await expectTurnedAway(await getHealth())
+    vi.stubEnv("CRON_SECRET", "")
+    carry(null, "Bearer ")
+    await expectTurnedAway(await getHealth())
+  })
+})
+
+describe("with a key that cannot be used", () => {
+  beforeEach(() => {
+    // Too short to be a key. That shuts the app as a production build without one is shut.
+    vi.stubEnv("OWNER_ACCESS_KEY", "too-short-to-be-a-key")
+  })
+
+  it.each(ROUTES)(
+    "%s refuses everybody and names the setting",
+    async (_, ask) => {
+      carry(await ownersSession(), `Bearer ${OTHER_MADE_UP_KEY}`)
+      const response = await ask()
+      const copy = response.clone()
+      await expectTurnedAway(response, "locked")
+      expect(await copy.text()).toContain("OWNER_ACCESS_KEY")
+    }
+  )
+
+  it("still shows the recorder's health to the jobs' secret, as the jobs still run", async () => {
+    carry(null, `Bearer ${MADE_UP_JOB_SECRET}`)
+    expect((await getHealth()).status).toBe(200)
+  })
+})
+
+describe("without a lock, on a developer's machine", () => {
+  beforeEach(() => {
+    vi.stubEnv("OWNER_ACCESS_KEY", "")
+    cookies.mockReset().mockRejectedValue(new Error("No cookie is read here."))
+    headers.mockReset().mockRejectedValue(new Error("No header is read here."))
+  })
+
+  it("answers as before, and takes a command from a terminal", async () => {
+    expect((await getBot()).status).toBe(200)
+    expect((await getSession()).status).toBe(200)
+    const response = await postCommand(post("/api/bot/commands", STOP))
+    expect(response.status).toBe(200)
+  })
+})

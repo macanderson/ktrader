@@ -21,6 +21,7 @@ import type { BlobService } from "@ktrader/db/testing/blob-service"
 import { createBlobService, TEST_TOKEN } from "@ktrader/db/testing/blob-service"
 
 import { publishSample, sampleDays } from "../lib/backtest/testing"
+import { NO_LOCK } from "./servers"
 import { test as base } from "./support"
 
 const DAY = 86_400_000
@@ -118,6 +119,8 @@ async function serveApp(
         DATABASE_URL: "",
         BLOB_STORE_ID: "",
         BLOB_READ_WRITE_TOKEN: "",
+        // Like the tests' main server, this one has no lock: see `servers.ts`.
+        ...NO_LOCK,
         ...settings,
       },
       stdio: ["ignore", "pipe", "pipe"],

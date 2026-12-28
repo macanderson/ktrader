@@ -13,6 +13,7 @@ import { MoreLink } from "@/components/more-link"
 import { Standings } from "@/components/playbook"
 import { isPractice } from "@/lib/feeds"
 import { useDesk } from "@/lib/live"
+import { ownerFetch } from "@/lib/owner/leave"
 import { dayAndTime } from "@/lib/records"
 
 /** The pick changes with every window, and a window is a quarter of an hour. */
@@ -39,7 +40,7 @@ export function PlaybookCard() {
     const stop = new AbortController()
     const ask = async (): Promise<void> => {
       try {
-        const response = await fetch("/api/playbook", {
+        const response = await ownerFetch("/api/playbook", {
           cache: "no-store",
           signal: stop.signal,
         })

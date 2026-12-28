@@ -10,14 +10,18 @@ import { createIndexEstimator } from "@ktrader/feeds/index-estimate"
 import type { IndexReading } from "@ktrader/feeds/index-estimate"
 import { createClock } from "./clock"
 import type { Intake, Source } from "./source"
-import { createStartLoader } from "./start-data"
+import { createStartLoader, SIGNED_OUT_STATUS } from "./start-data"
 import type { Fetch } from "./start-data"
 import { createStream } from "./stream"
 import type { EventSourceConstructor } from "./stream"
 
+const ASK_TIMEOUT_MS = 10_000
+
 export interface LiveOptions {
   /** Address of our server. */
   origin: string
+  /** Called when the server says that the owner's session has ended. Nothing more will come until they sign in. */
+  onSignedOut?(): void
   /** The browser's own unless given. */
   EventSource?: EventSourceConstructor
   WebSocket?: SocketConstructor
@@ -26,13 +30,20 @@ export interface LiveOptions {
 
 export function createLiveSource(
   engine: Intake,
-  { origin, EventSource, WebSocket, fetch }: LiveOptions
+  {
+    origin,
+    onSignedOut,
+    EventSource,
+    WebSocket,
+    fetch = (input, init) => globalThis.fetch(input, init),
+  }: LiveOptions
 ): Source {
   const clock = createClock()
   const estimator = createIndexEstimator()
   const stream = createStream({
     url: `${origin}/api/stream`,
     onEvent: receive,
+    onBroken: () => void askWhy(),
     EventSource,
   })
   let start = loader()
@@ -45,8 +56,23 @@ export function createLiveSource(
     return createStartLoader({
       url: `${origin}/api/start`,
       onData: (inputs) => engine.update(inputs),
+      onSignedOut,
       fetch,
     })
+  }
+
+  /**
+   * A stream that breaks does not say why. The server does: when the owner's
+   * session has ended, trying again is no use and the page has to know.
+   */
+  async function askWhy(): Promise<void> {
+    try {
+      const signal = AbortSignal.timeout(ASK_TIMEOUT_MS)
+      const { status } = await fetch(`${origin}/api/session`, { signal })
+      if (status === SIGNED_OUT_STATUS) onSignedOut?.()
+    } catch {
+      // No answer: the server is down or the network is. The stream keeps trying.
+    }
   }
 
   function receive(event: LiveEvent): void {

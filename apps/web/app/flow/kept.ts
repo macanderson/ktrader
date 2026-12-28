@@ -6,6 +6,7 @@
 import { getDb } from "@ktrader/db"
 import { cacheLife } from "next/cache"
 
+import { requireOwnerPage } from "@/app/owner"
 import {
   type FlowHistoryData,
   type FlowHistoryReading,
@@ -32,10 +33,12 @@ async function keptFlowHistory(
 }
 
 /**
- * The history as it may be shown right now. The one place that reads the
- * clock: call it after `connection()`, when a visitor asks. Never rejects.
+ * The history as it may be shown right now, for the owner only: anybody else
+ * is sent to the sign-in page. The one place that reads the clock: call it
+ * after `connection()`, when a visitor asks. Never rejects for the owner.
  */
-export function currentFlowHistory(): Promise<FlowHistoryReading> {
+export async function currentFlowHistory(): Promise<FlowHistoryReading> {
+  await requireOwnerPage()
   const quarter = quarterOf(Date.now())
   return flowHistoryReading(() => keptFlowHistory(quarter))
 }

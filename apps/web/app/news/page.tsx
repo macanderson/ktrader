@@ -4,6 +4,7 @@ import { connection } from "next/server"
 import { Suspense } from "react"
 
 import { newsNotice, readNews } from "@/app/news/load"
+import { requireOwnerPage } from "@/app/owner"
 import { SetupStatus } from "@/components/setup"
 import { NewsHeader, NewsSkeleton, NewsView } from "@/components/views/news"
 import { missingSettings, type SettingId } from "@/lib/setup"
@@ -24,9 +25,10 @@ export default function NewsPage() {
   )
 }
 
-/** Read when the page is asked for: the job writes every minute. */
+/** Read when the page is asked for, by the owner: the job writes every minute. */
 async function NewsBody() {
   await connection()
+  await requireOwnerPage()
   const reading = await readNews(getDocuments())
   const setup = <SetupStatus only={NEEDS} />
   if (reading.state === "ready")

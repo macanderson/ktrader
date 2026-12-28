@@ -500,3 +500,58 @@ describe("orders", () => {
     expect(kept[1_999]?.id).toBe("3000")
   })
 })
+
+describe("a session that has ended", () => {
+  function watched() {
+    const workers: FakeWorker[] = []
+    const onSignedOut = vi.fn<() => void>()
+    const document = Object.assign(new EventTarget(), {
+      visibilityState: "visible" as DocumentVisibilityState,
+    })
+    const store = createLiveStore({
+      settings: createSettingsStore(null),
+      page: () => ({
+        location: { origin: "https://ktrader.test", search: "" },
+        document,
+      }),
+      createWorker() {
+        const worker = new FakeWorker()
+        workers.push(worker)
+        return worker
+      },
+      onSignedOut,
+    })
+    return { store, workers, onSignedOut }
+  }
+
+  it("stops the worker, takes the prices away and tells the page", () => {
+    const { store, workers, onSignedOut } = watched()
+    store.subscribe(nobody)
+    workers[0]?.post({ desk: deskAt(1) })
+    expect(store.get().desk).not.toBeNull()
+    workers[0]?.post({ signedOut: true })
+    expect(onSignedOut).toHaveBeenCalledTimes(1)
+    expect(workers[0]?.isRunning).toBe(false)
+    // Prices that nobody keeps up to date must not look like today's.
+    expect(store.get().desk).toBeNull()
+  })
+
+  it("does not start another worker to ask again", () => {
+    const { store, workers } = watched()
+    store.subscribe(nobody)
+    workers[0]?.post({ signedOut: true })
+    vi.advanceTimersByTime(10 * 60 * SECOND)
+    expect(workers).toHaveLength(1)
+    // It is no failure of the worker either.
+    expect(store.get().problem).toBeNull()
+  })
+
+  it("is not announced for an ordinary update", () => {
+    const { store, workers, onSignedOut } = watched()
+    store.subscribe(nobody)
+    workers[0]?.post({ desk: deskAt(1) })
+    workers[0]?.post({ alerts: [] })
+    expect(onSignedOut).not.toHaveBeenCalled()
+    expect(workers[0]?.isRunning).toBe(true)
+  })
+})
