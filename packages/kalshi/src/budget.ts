@@ -36,23 +36,23 @@ export function wait(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /** The same as `work`, but rejects at once when the signal is aborted. */
-function untilAborted(work: Promise<void>, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const stop = (): void => reject(signal.reason as Error)
+async function untilAborted(
+  work: Promise<void>,
+  signal: AbortSignal
+): Promise<void> {
+  let stop = (): void => undefined
+  const aborted = new Promise<never>((_resolve, reject) => {
+    stop = () => {
+      reject(signal.reason as Error)
+    }
     if (signal.aborted) stop()
     else signal.addEventListener("abort", stop, { once: true })
-    const leave = (): void => signal.removeEventListener("abort", stop)
-    work.then(
-      () => {
-        leave()
-        resolve()
-      },
-      (error: unknown) => {
-        leave()
-        reject(error as Error)
-      }
-    )
   })
+  try {
+    await Promise.race([work, aborted])
+  } finally {
+    signal.removeEventListener("abort", stop)
+  }
 }
 
 export function createBudget({
