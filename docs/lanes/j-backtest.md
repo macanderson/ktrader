@@ -1,6 +1,6 @@
 # Lane J: Backtest page
 
-Files: `apps/web/app/(app)/backtest/**`, `apps/web/components/views/backtest.tsx`, `apps/web/lib/backtest/**` (new, with
+Files: `apps/web/app/backtest/**`, `apps/web/components/views/backtest.tsx`, `apps/web/lib/backtest/**` (new, with
 its Web Worker), `apps/web/app/api/backtest/**`.
 
 Read step 6 of `docs/handoff.md` first.

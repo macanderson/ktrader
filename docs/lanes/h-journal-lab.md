@@ -1,6 +1,6 @@
 # Lane H: Journal, Lab and the playbook card
 
-Files: `apps/web/app/(app)/journal/**`, `apps/web/app/(app)/lab/**`, `apps/web/app/api/playbook/**`,
+Files: `apps/web/app/journal/**`, `apps/web/app/lab/**`, `apps/web/app/api/playbook/**`,
 `apps/web/components/views/{journal,lab}.tsx`, `apps/web/components/playbook-card.tsx` (new), `apps/web/lib/records.ts`.
 
 Both pages pass `data={null}` today. Fill them from the readers the jobs lane wrote (`docs/jobs.md`).

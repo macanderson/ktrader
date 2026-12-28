@@ -1,6 +1,6 @@
 # Lane I: News and Flow pages
 
-Files: `apps/web/app/(app)/news/**`, `apps/web/app/(app)/flow/**`, `apps/web/components/views/{news,flow}.tsx` (the
+Files: `apps/web/app/news/**`, `apps/web/app/flow/**`, `apps/web/components/views/{news,flow}.tsx` (the
 history part of Flow), `apps/web/lib/flow-notice.ts`.
 
 1. News: the stored headlines and the calendar of scheduled releases from the jobs lane, with the time to the next

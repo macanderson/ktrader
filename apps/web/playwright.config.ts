@@ -6,10 +6,10 @@ import { defineConfig, devices } from "@playwright/test"
  *
  *   pnpm --filter web e2e
  *
- * A server that already answers on the port is used as it is. Stop it first
- * to test a new build.
+ * The tests always build and start their own server, so they never run against
+ * another build. If the port is taken, set E2E_PORT to a free one.
  */
-const PORT = 3210
+const PORT = Number(process.env.E2E_PORT ?? 3210)
 
 export default defineConfig({
   testDir: "./e2e",
@@ -38,6 +38,6 @@ export default defineConfig({
     command: `node_modules/.bin/next build && node_modules/.bin/next start -p ${PORT}`,
     url: `http://localhost:${PORT}`,
     timeout: 240_000,
-    reuseExistingServer: true,
+    reuseExistingServer: false,
   },
 })

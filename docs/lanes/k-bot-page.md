@@ -1,6 +1,6 @@
 # Lane K: Bot page
 
-Files: `apps/web/app/(app)/bot/**`, `apps/web/components/views/bot.tsx`, `apps/web/app/api/bot/**`.
+Files: `apps/web/app/bot/**`, `apps/web/components/views/bot.tsx`, `apps/web/app/api/bot/**`.
 
 The web app never places an order. It writes commands for the bot into the control document and reads its status.
 
