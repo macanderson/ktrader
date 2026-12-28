@@ -27,17 +27,17 @@ The schedules and limits are in `apps/web/vercel.json`. A test
 
   ```ts
   interface JobReport<Did> {
-    job: string;
-    startedTs: number;
-    tookMs: number;
+    job: string
+    startedTs: number
+    tookMs: number
     /** "file_storage" (the Blob store) or "database" (Neon), when not connected. */
-    missing: Missing[];
+    missing: Missing[]
     /** What it did. Each job has its own fields. */
-    did: Did;
+    did: Did
     /** What is still to do, in plain words. Null when the job is up to date. */
-    left: string | null;
+    left: string | null
     /** Why the job did not do its main task. Not there when it did. */
-    failed?: string;
+    failed?: string
   }
   ```
 
@@ -247,18 +247,18 @@ is `jobsHealth` in `jobs/health.ts`.
 
 ```ts
 interface JobsHealth {
-  ok: boolean;
-  checkedTs: number;
+  ok: boolean
+  checkedTs: number
   /** The jobs that are late, by name. */
-  late: JobName[];
+  late: JobName[]
   /** What is wrong, one sentence each. */
-  problems: string[];
-  missing: Missing[];
+  problems: string[]
+  missing: Missing[]
   /** By job: lastTs, goodTs, failed, lateAfterMs, isLate. */
-  jobs: Record<JobName, JobHealth | null>;
+  jobs: Record<JobName, JobHealth | null>
   /** When the journal was last copied, and how full the database was. */
-  journal: { copiedTs: number | null; space: JournalSpace | null } | null;
-  freshness: Freshness | null;
+  journal: { copiedTs: number | null; space: JournalSpace | null } | null
+  freshness: Freshness | null
 }
 ```
 
