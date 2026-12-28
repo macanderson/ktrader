@@ -11,3 +11,6 @@ dist/
 *.egg-info/
 .DS_Store
 journal/
+.env.*.local
+.env.local
+.env
