@@ -53,8 +53,9 @@ lock"). Without that setting in Vercel the app shows "ktrader is locked" to ever
   tests the store against a stand-in.
 - The kept reading of the Flow history (`use cache: remote`) has only run without a database.
 - `lossStop` is covered by unit tests only, not by the test with the unreliable exchange.
-- The owner lock never ran on Vercel. The state without a key is proven with `VERCEL=1 next start` and
-  with a bare `next start`, not on a real deployment.
+- The owner lock was tried on Vercel in production only: it refuses a wrong key and the owner's key signs
+  in. No preview was tried. The state without a key is proven with `VERCEL=1 next start` and with a bare
+  `next start`, not on a real deployment.
 - The Bot page never ran against a real bot, Vercel Blob or Neon. Its tests use an in-memory store and
   documents written by the database package's own writers.
 - The bot never traded against live Kalshi prices, and `apps/bot/src/main.ts` was started once by hand
@@ -116,9 +117,6 @@ where they stopped. Run them with `uv run --with httpx --with pandas --with pyar
 
 ## Waiting for the owner
 
-- **`OWNER_ACCESS_KEY` in Vercel**, a secret of at least 32 characters, then a redeploy. From the commit
-  with the owner lock on, a deployed app without it shows "ktrader is locked" to everybody, the owner
-  included. The scheduled jobs keep running: they use `CRON_SECRET`. `docs/architecture.md` has the rule.
 - An AWS account of its own for the recorder, and three parameters in it: `docs/recorder-on-aws.md`.
   Until the switch there is one copy of each recording, in the first Blob store.
 - One look at the cron logs in Vercel: `/api/cron/minute` should answer 200 every minute.
