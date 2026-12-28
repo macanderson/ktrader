@@ -1,0 +1,136 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+
+import { memoryStore } from "./blob"
+import { type Db, ensureSchema } from "./client"
+import { flushJournal, type Minute, recordMinute } from "./journal"
+import { openTestDatabase, type TestDatabase } from "./testing/database"
+import { NOW, outcome, tierResult } from "./testing/samples"
+import { sumTiers } from "./tier-totals"
+
+const HOUR = 3_600_000
+
+let test: TestDatabase
+let db: Db
+
+/** The way every row gets there in production. */
+async function save(rows: Partial<Minute>): Promise<void> {
+  const store = memoryStore()
+  expect(await recordMinute(store, NOW, rows)).toEqual({ rejected: [] })
+  const { status } = await flushJournal(store, NOW, () => Promise.resolve(db))
+  expect(status).toBe("done")
+}
+
+beforeAll(async () => {
+  test = await openTestDatabase()
+  db = test.db
+  await ensureSchema(db)
+  await save({
+    outcomes: [
+      outcome({ ticker: "TEST-A", closeTs: NOW }),
+      outcome({ ticker: "TEST-B", closeTs: NOW + HOUR, kind: "above" }),
+      outcome({ ticker: "TEST-C", closeTs: NOW + 2 * HOUR }),
+    ],
+    tierResults: [
+      tierResult("retail", { ticker: "TEST-A", closeTs: NOW }),
+      tierResult("whale", {
+        ticker: "TEST-A",
+        closeTs: NOW,
+        orders: 2,
+        yes: 1_000_000,
+        no: 0,
+        profit: 400_000,
+        after60s: 100,
+      }),
+      tierResult("whale", {
+        ticker: "TEST-B",
+        closeTs: NOW + HOUR,
+        orders: 1,
+        yes: 0,
+        no: 3_000_000,
+        profit: -1_000_000,
+        after60s: -20,
+      }),
+      // Nothing could be measured here, so it has no say in the average.
+      tierResult("whale", {
+        ticker: "TEST-C",
+        closeTs: NOW + 2 * HOUR,
+        orders: 4,
+        yes: 6_000_000,
+        no: 0,
+        profit: 100_000,
+        after60s: null,
+      }),
+      tierResult("mega", {
+        ticker: "TEST-C",
+        closeTs: NOW + 2 * HOUR,
+        after60s: null,
+      }),
+    ],
+  })
+})
+afterAll(() => test.close())
+
+describe("sumTiers", () => {
+  it("adds up every size class, largest first, and weighs the move by dollars", async () => {
+    expect(await sumTiers(db)).toEqual([
+      {
+        tier: "mega",
+        markets: 1,
+        orders: 10,
+        yes: 3_000_000,
+        no: 1_000_000,
+        profit: -250_001,
+        after60s: null,
+      },
+      {
+        tier: "whale",
+        markets: 3,
+        orders: 7,
+        yes: 7_000_000,
+        no: 3_000_000,
+        profit: -500_000,
+        // (100 × $1 − 20 × $3) / $4
+        after60s: 10,
+      },
+      {
+        tier: "retail",
+        markets: 1,
+        orders: 10,
+        yes: 3_000_000,
+        no: 1_000_000,
+        profit: -250_001,
+        after60s: 12.5,
+      },
+    ])
+  })
+
+  it("keeps to the stretch of time: after `from`, up to and including `to`", async () => {
+    const whale = async (from?: number, to?: number) =>
+      (await sumTiers(db, { from, to })).find(({ tier }) => tier === "whale")
+    expect((await whale(NOW))?.markets).toBe(2)
+    expect((await whale(NOW - 1))?.markets).toBe(3)
+    expect((await whale(undefined, NOW + HOUR))?.markets).toBe(2)
+    expect(await whale(NOW, NOW + HOUR)).toMatchObject({
+      markets: 1,
+      orders: 1,
+      after60s: -20,
+    })
+    expect(await sumTiers(db, { from: NOW + 2 * HOUR })).toEqual([])
+  })
+
+  it("can keep to one kind of market", async () => {
+    expect(await sumTiers(db, { kind: "above" })).toEqual([
+      expect.objectContaining({ tier: "whale", markets: 1, no: 3_000_000 }),
+    ])
+    expect(
+      (await sumTiers(db, { kind: "updown" })).map(({ tier, markets }) => [
+        tier,
+        markets,
+      ])
+    ).toEqual([
+      ["mega", 1],
+      ["whale", 2],
+      ["retail", 1],
+    ])
+  })
+})

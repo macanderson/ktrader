@@ -1,0 +1,312 @@
+import { FEATURES } from "@ktrader/core/learning/features"
+import { memoryStore, readMinutes } from "@ktrader/db"
+import type { DocumentStore } from "@ktrader/db"
+import type { Viewer } from "@ktrader/db/viewer"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { systemClock } from "../clock"
+import { fakePast } from "../testing/fake-past"
+import { readLearned } from "../trust"
+import { MODEL_VERSION, runMinute } from "./minute"
+import type { MinuteRequest } from "./minute"
+import { readResultsState } from "./results"
+import { blobLike, fakeMarket, finish } from "./testing/market"
+import type { FakeMarket } from "./testing/market"
+
+const SECOND = 1_000
+const MINUTE = 60 * SECOND
+/** A Monday in winter, five minutes after noon in New York. */
+const START = Date.UTC(2026, 11, 28, 17, 5)
+const CLOSE = Date.UTC(2026, 11, 28, 17, 15)
+const WINDOW = "KXBTC15M-26DEC281215-15"
+const NEXT_WINDOW = "KXBTC15M-26DEC281230-30"
+const viewer: Viewer = { userId: "owner", role: "owner" }
+
+/** Runs the job at this moment, with five minutes to live like the real one. */
+async function run(
+  store: DocumentStore,
+  market: FakeMarket,
+  at: number,
+  over: Partial<MinuteRequest> = {}
+) {
+  vi.setSystemTime(at)
+  const job = runMinute({
+    store,
+    clock: systemClock,
+    deadline: at + 300 * SECOND,
+    openHub: market.openHub,
+    rest: market.rest,
+    load: fakePast({ ours: 0.7 }).load,
+    history: market.history,
+    viewer,
+    openDb: () => Promise.resolve(null),
+    ...over,
+  })
+  return finish(job)
+}
+
+beforeEach(() => vi.useFakeTimers())
+afterEach(() => vi.useRealTimers())
+
+describe("runMinute", { timeout: 60_000 }, () => {
+  it("writes down the odds of every contract with a price of our own", async () => {
+    const store = blobLike()
+    const market = fakeMarket()
+    const report = await run(store, market, START)
+
+    expect(report.job).toBe("minute")
+    expect(report.startedTs).toBe(START)
+    expect(report.missing).toEqual(["database"])
+    expect(report.did.desk).toBe("whole")
+    expect(report.did.problems).toEqual([])
+    expect(report.did.rejected).toEqual([])
+    // Eleven seconds of Bitcoin prices, then the answer. Nothing is left running.
+    expect(report.tookMs).toBeGreaterThanOrEqual(11 * SECOND)
+    expect(report.tookMs).toBeLessThan(20 * SECOND)
+    expect(market.hubsStarted()).toBe(1)
+    expect(market.hubsRunning()).toBe(0)
+
+    const { predictions, outcomes } = await readMinutes(store, START, START)
+    expect(report.did.predictions).toBe(predictions.length)
+    expect(outcomes).toEqual([])
+    const tickers = predictions.map(({ ticker }) => ticker)
+    expect(tickers).toContain(WINDOW)
+    // The window after it has no strike before it opens, so there are no odds to write down.
+    expect(tickers).not.toContain(NEXT_WINDOW)
+    expect(tickers.some((ticker) => ticker.startsWith("KXBTCD-"))).toBe(true)
+    expect(new Set(tickers).size).toBe(tickers.length)
+
+    const window = predictions.find(({ ticker }) => ticker === WINDOW)
+    expect(window).toMatchObject({
+      id: `${WINDOW}@${Math.floor(START / MINUTE)}`,
+      kind: "updown",
+      closeTs: CLOSE,
+      floorStrike: 50_000,
+      index: 50_010,
+      indexSource: "estimate",
+      bid: 4_900,
+      ask: 5_100,
+      market: 0.5,
+      featureVersion: 1,
+      modelVersion: MODEL_VERSION,
+    })
+    expect(window?.ts).toBeGreaterThanOrEqual(START + 11 * SECOND)
+    expect(window?.ts).toBeLessThan(CLOSE)
+    expect(window?.features).toHaveLength(FEATURES.length)
+    // Bitcoin is above the strike, so our own odds are too.
+    expect(window?.model).toBeGreaterThan(0.5)
+    // Every one of them now waits for its result.
+    const waiting = (await readResultsState(store)).events
+    expect(waiting.flatMap(({ open }) => open).sort()).toEqual(tickers.sort())
+    expect(report.left).toBe(
+      "1 journal minute waits to be copied into the database."
+    )
+  })
+
+  it("keeps the first prediction of a minute when it runs twice", async () => {
+    const store = blobLike()
+    const market = fakeMarket()
+    const [first, second] = await Promise.all([
+      run(store, market, START),
+      run(store, market, START),
+    ])
+    expect(second.did.predictions).toBe(first.did.predictions)
+    const { predictions } = await readMinutes(store, START, START)
+    expect(predictions).toHaveLength(first.did.predictions)
+
+    // A third run later in the same minute changes nothing either.
+    const version = (await store.list("journal/")).documents
+    await run(store, market, START + 30 * SECOND)
+    expect((await store.list("journal/")).documents).toEqual(version)
+    expect(market.hubsRunning()).toBe(0)
+  })
+
+  it("looks up the result and the trades once a contract has finished", async () => {
+    const store = blobLike()
+    const market = fakeMarket()
+    await run(store, market, START)
+    const report = await run(store, market, CLOSE)
+
+    expect(report.did.results).toEqual({
+      outcomes: 1,
+      tapes: 1,
+      waiting: 0,
+      problem: null,
+    })
+    const minute = await readMinutes(store, CLOSE, CLOSE)
+    expect(minute.outcomes).toMatchObject([
+      { ticker: WINDOW, result: "yes", settledAt: 50_010, volume: 4_500 },
+    ])
+    expect(
+      minute.tierResults.map(({ tier, orders }) => [tier, orders])
+    ).toEqual([
+      ["retail", 4_500],
+      ["mid", 0],
+      ["whale", 0],
+      ["mega", 0],
+    ])
+    // The window that has closed gets no more predictions. The next one does.
+    const tickers = minute.predictions.map(({ ticker }) => ticker)
+    expect(tickers).not.toContain(WINDOW)
+    expect(tickers).toContain(NEXT_WINDOW)
+    // What was predicted at five past is still exactly as it was written.
+    const before = await readMinutes(store, START, START)
+    expect(before.outcomes).toEqual([])
+    expect(before.predictions.some(({ ticker }) => ticker === WINDOW)).toBe(
+      true
+    )
+  })
+
+  it("learns alongside, and uses what it learned for the odds", async () => {
+    const store = blobLike()
+    const market = fakeMarket()
+    const report = await run(store, market, START)
+    expect(report.did.learning).toMatchObject({
+      state: "up_to_date",
+      problem: null,
+    })
+    expect(report.did.learning.steps).toBeGreaterThan(45)
+    expect(Object.keys(await readLearned(store)).sort()).toEqual([
+      "KXBTC15M",
+      "KXBTCD",
+    ])
+    // The past says that our own odds were right, so they count for something now.
+    const { predictions } = await readMinutes(store, START, START)
+    const window = predictions.find(({ ticker }) => ticker === WINDOW)
+    expect(window?.blended).toBeGreaterThan(window?.market ?? 1)
+
+    const again = await run(store, market, START + MINUTE)
+    expect(again.did.learning).toEqual({
+      steps: 0,
+      state: "up_to_date",
+      problem: null,
+    })
+  })
+
+  it("works without file storage and without a database, and says so", async () => {
+    const store = memoryStore()
+    const market = fakeMarket()
+    const report = await run(store, market, START)
+    expect(report.missing.sort()).toEqual(["database", "file_storage"])
+    expect(report.did.learning.state).toBe("no_file_storage")
+    expect(report.did.journal?.status).toBe("no_database")
+    expect(report.did.predictions).toBeGreaterThan(0)
+    // Without anything learned the odds are Kalshi's.
+    const { predictions } = await readMinutes(store, START, START)
+    const window = predictions.find(({ ticker }) => ticker === WINDOW)
+    expect(window?.blended).toBe(window?.market)
+
+    // The journal is only copied once a quarter of an hour. In between, the
+    // job knows about the database from whoever started it.
+    const quiet = await run(store, market, START + MINUTE)
+    expect(quiet.did.journal?.status).toBe("not_due")
+    expect(quiet.missing).toEqual(["file_storage"])
+    const told = await run(store, market, START + 2 * MINUTE, {
+      hasDatabase: false,
+    })
+    expect(told.did.journal?.status).toBe("not_due")
+    expect(told.missing.sort()).toEqual(["database", "file_storage"])
+  })
+
+  it("has no odds when Bitcoin's history comes back empty", async () => {
+    const report = await run(blobLike(), fakeMarket(), START, {
+      history: () => Promise.resolve({ closes: [], statuses: [] }),
+    })
+    expect(report.did.predictions).toBe(0)
+    expect(report.did.problems).toEqual([
+      "Bitcoin's last hours could not be read in time, so this minute has no odds.",
+    ])
+  })
+
+  it("answers when Kalshi is away, with what went wrong", async () => {
+    const store = blobLike()
+    const market = fakeMarket()
+    await run(store, market, START)
+    market.kalshi.failure = new Error("Kalshi is away.")
+    const report = await run(store, market, CLOSE)
+    expect(report.did.desk).toBe("partial")
+    expect(report.did.predictions).toBe(0)
+    expect(report.did.results).toMatchObject({
+      outcomes: 0,
+      waiting: 1,
+      problem: "Kalshi is away.",
+    })
+    expect(report.left).toContain(
+      "1 finished event waits for a result or for their trades to be counted."
+    )
+    expect(market.hubsRunning()).toBe(0)
+
+    // The next minute it is back, and nothing was lost.
+    market.kalshi.failure = null
+    const next = await run(store, market, CLOSE + MINUTE)
+    expect(next.did.results).toMatchObject({
+      outcomes: 1,
+      tapes: 1,
+      waiting: 0,
+    })
+  })
+
+  it("does not wait for a Bitcoin history that never comes", async () => {
+    const store = blobLike()
+    const market = fakeMarket()
+    const report = await run(store, market, START, {
+      history: () => new Promise(() => undefined),
+    })
+    // No history, no odds of our own: nothing is written down as a prediction.
+    expect(report.did.predictions).toBe(0)
+    expect(report.did.problems).toEqual([
+      "Bitcoin's last hours could not be read in time, so this minute has no odds.",
+    ])
+    expect(report.tookMs).toBeGreaterThanOrEqual(25 * SECOND)
+    expect(report.tookMs).toBeLessThan(40 * SECOND)
+    expect(market.hubsRunning()).toBe(0)
+
+    const failing = await run(store, market, START + MINUTE, {
+      history: () => Promise.reject(new Error("No exchange answered.")),
+    })
+    expect(failing.did.predictions).toBe(0)
+    expect(failing.did.problems).toHaveLength(1)
+    // It did not sit out its patience for something that had already failed.
+    expect(failing.tookMs).toBeLessThan(20 * SECOND)
+  })
+
+  it("answers when the store is away", async () => {
+    const market = fakeMarket()
+    const broken: DocumentStore = {
+      ...memoryStore(),
+      kind: "blob",
+      read: () => Promise.reject(new Error("The Blob store did not answer.")),
+    }
+    const report = await run(broken, market, START)
+    expect(report.did.problems).toContain("The Blob store did not answer.")
+    expect(report.did.predictions).toBeGreaterThanOrEqual(0)
+    expect(market.hubsRunning()).toBe(0)
+  })
+
+  it("stops well before the function is cut off", async () => {
+    const store = blobLike()
+    const market = fakeMarket()
+    market.kalshi.failure = new Error("Kalshi is away.")
+    // Finished markets that never arrive.
+    const stuck: MinuteRequest["load"] = (_request, signal) =>
+      new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () =>
+          reject(new Error("The request was stopped."))
+        )
+      })
+    const report = await run(store, market, START, {
+      load: stuck,
+      deadline: START + 60 * SECOND,
+    })
+    expect(report.tookMs).toBeLessThanOrEqual(50 * SECOND)
+    expect(report.did.learning).toEqual({
+      steps: 0,
+      state: "behind",
+      problem: null,
+    })
+    expect(report.left).toContain(
+      "There are finished markets left to learn from."
+    )
+    expect(market.hubsRunning()).toBe(0)
+  })
+})

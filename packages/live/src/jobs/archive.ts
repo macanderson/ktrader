@@ -1,0 +1,475 @@
+/**
+ * Saves the minute prices and the official results of Kalshi's crypto contracts,
+ * day by day, before Kalshi's fast archive forgets them after about seven weeks.
+ *
+ * One compressed document per series and UTC day:
+ * "archive/<series>/<yyyy-mm-dd>.json.gz". A day is saved once, two hours after
+ * it ended, and never changed. "jobs/archive.json" remembers how far each series
+ * has come.
+ *
+ * Once a day the job also tidies up after the journal.
+ */
+import { gunzipSync, gzipSync } from "node:zlib"
+
+import type { MarketKind, Side } from "@ktrader/core"
+import { CONTRACT } from "@ktrader/core"
+import type { DocumentStore } from "@ktrader/db"
+import { jsonDocument, updateDocument } from "@ktrader/db"
+import {
+  isAmount,
+  isCount,
+  isId,
+  isMoment,
+  isNumber,
+  isPrice,
+  isText,
+  listOf,
+  oneOf,
+  orNull,
+  recordOf,
+  shape,
+} from "@ktrader/db/check"
+import type { Check } from "@ktrader/db/check"
+import type { Candle } from "@ktrader/kalshi/normalize"
+import type { KalshiRest, MarketRow } from "@ktrader/kalshi/rest"
+
+import { KALSHI_LEASE, takeLease } from "./lease"
+import { sentenceOf } from "./learn"
+import type { JobReport, JobTools } from "./report"
+import { abortAt, reportOf } from "./report"
+import { isSealedDay } from "./seal"
+
+const SECOND = 1_000
+const MINUTE = 60 * SECOND
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+/** A market without a result this long after its close will never have one. */
+const RESULT_WAIT_MS = 2 * HOUR
+/** Kalshi's quick endpoints reach back 45 to 57 days. Older days cost many times as much. */
+const DAYS_BACK = 45
+/** A contract that trades for a week is kept for its last day only. */
+const LONGEST_KEPT_MS = DAY
+/** What Kalshi answers at once: this many candles, for this many markets. */
+const CANDLES_AT_ONCE = 10_000
+const MARKETS_AT_ONCE = 100
+/** A day of the largest series is some hundred requests. Another day only starts with this much time left. */
+const LONGEST_STEP_MS = 200 * SECOND
+const END_MARGIN_MS = 15 * SECOND
+const LEASE_MARGIN_MS = 30 * SECOND
+/** A journal minute that could not be copied is kept this long for someone to look at. */
+const DAMAGED_KEPT_MS = 30 * DAY
+const DAMAGED = "journal-damaged/"
+
+/**
+ * The series to keep. Bitcoin's three, and the 15-minute contracts on the other
+ * coins that the recorder follows too.
+ */
+export const ARCHIVE_SERIES = [
+  "KXBTC15M",
+  "KXBTCD",
+  "KXBTC",
+  "KXETH15M",
+  "KXSOL15M",
+  "KXXRP15M",
+  "KXCRYPTOLEAD15M",
+] as const
+
+/**
+ * One minute of one market: the moment it ended, the best bid and ask for YES at
+ * that moment, the lowest, highest and last trade, and the contracts traded, in
+ * hundredths. Prices are in 1/10,000 of a dollar. Null where there was none.
+ */
+export type ArchivedMinute = [
+  endTs: number,
+  bid: number | null,
+  ask: number | null,
+  low: number | null,
+  high: number | null,
+  last: number | null,
+  qty: number,
+]
+
+export interface ArchivedMarket {
+  ticker: string
+  eventTicker: string
+  kind: MarketKind
+  title: string
+  openTs: number
+  closeTs: number
+  floorStrike: number | null
+  capStrike: number | null
+  /** Null when Kalshi never said. */
+  result: Side | null
+  /** The number the market settled on. */
+  settledAt: number | null
+  /** Whole contracts. */
+  volume: number
+  openInterest: number
+  /** Oldest first. Minutes in which nothing changed are missing, as at Kalshi. */
+  minutes: ArchivedMinute[]
+}
+
+export interface ArchiveDay {
+  series: string
+  /** "2026-12-27", in UTC. Holds every market that closed after its midnight and by the next. */
+  day: string
+  savedTs: number
+  /** First to close first. */
+  markets: ArchivedMarket[]
+}
+
+/** "jobs/archive.json" */
+export interface ArchiveState {
+  /** By series: every UTC day that ended by then is saved, or had no markets. */
+  through: Record<string, number>
+  /** By series: how many days are in the store. */
+  days: Record<string, number>
+  /** When the journal's leftovers were last cleared. */
+  cleanedTs: number
+}
+
+const isState = shape<ArchiveState>({
+  through: recordOf(isMoment),
+  days: recordOf(isCount),
+  cleanedTs: isMoment,
+})
+const stateDocument = jsonDocument<ArchiveState>(
+  "jobs/archive.json",
+  (saved) => (isState(saved) ? saved : null)
+)
+const nothing = (): ArchiveState => ({ through: {}, days: {}, cleanedTs: 0 })
+
+export const readArchiveState = async (
+  store: DocumentStore
+): Promise<ArchiveState> => (await stateDocument.load(store)).value ?? nothing()
+
+const isMinute: Check<ArchivedMinute> = (value): value is ArchivedMinute => {
+  if (!Array.isArray(value) || value.length !== 7) return false
+  const [endTs, bid, ask, low, high, last, qty] = value as unknown[]
+  return (
+    isMoment(endTs) &&
+    [bid, ask, low, high, last].every(orNull(isPrice)) &&
+    isAmount(qty)
+  )
+}
+const isDay = shape<ArchiveDay>({
+  series: isId,
+  day: isId,
+  savedTs: isMoment,
+  markets: listOf(
+    shape<ArchivedMarket>({
+      ticker: isId,
+      eventTicker: isId,
+      kind: oneOf<MarketKind>({
+        updown: true,
+        above: true,
+        range: true,
+        other: true,
+      }),
+      title: isText,
+      openTs: isMoment,
+      closeTs: isMoment,
+      floorStrike: orNull(isNumber),
+      capStrike: orNull(isNumber),
+      result: orNull(oneOf<Side>({ yes: true, no: true })),
+      settledAt: orNull(isNumber),
+      volume: isAmount,
+      openInterest: isAmount,
+      minutes: listOf(isMinute),
+    })
+  ),
+})
+
+const dayStart = (ts: number): number => Math.floor(ts / DAY) * DAY
+/** "2026-12-27" for the day that ends at `dayEnd`. */
+const dayName = (dayEnd: number): string =>
+  new Date(dayEnd - DAY).toISOString().slice(0, 10)
+const nameOf = (series: string, day: string): string =>
+  `archive/${series}/${day}.json.gz`
+
+/**
+ * One day of one series. Null when it was never saved or is damaged, and also
+ * while the day is sealed: see `isSealedDay`. The job saves those days without
+ * anybody reading them.
+ */
+export async function readArchiveDay(
+  store: DocumentStore,
+  series: string,
+  day: string,
+  now: number
+): Promise<ArchiveDay | null> {
+  if (isSealedDay(series, day, now)) return null
+  const found = await store.read(nameOf(series, day))
+  if (!found) return null
+  try {
+    const saved: unknown = JSON.parse(gunzipSync(found.body).toString("utf8"))
+    return isDay(saved) ? saved : null
+  } catch {
+    return null
+  }
+}
+
+export type ArchiveRest = Pick<KalshiRest, "markets" | "candles" | "cutoff">
+
+export interface ArchiveRequest extends JobTools {
+  rest: ArchiveRest
+  series?: readonly string[]
+}
+
+export interface ArchiveDid {
+  state: "up_to_date" | "behind" | "busy" | "no_file_storage"
+  /** Days looked at, by series. */
+  days: Record<string, number>
+  markets: number
+  /** Series that had no market on any day of this run. A name Kalshi does not know looks like this too. */
+  empty: string[]
+  /** Unreadable journal minutes that were removed after 30 days. */
+  removed: number
+  problem: string | null
+}
+
+export async function runArchive(
+  request: ArchiveRequest
+): Promise<JobReport<ArchiveDid>> {
+  const { store, clock, rest, series = ARCHIVE_SERIES } = request
+  const startedTs = clock.now()
+  const end = request.deadline - END_MARGIN_MS
+  const did: ArchiveDid = {
+    state: "up_to_date",
+    days: {},
+    markets: 0,
+    empty: [],
+    removed: 0,
+    problem: null,
+  }
+  const done = (left: string | null = null) =>
+    reportOf("archive", request, startedTs, { did, left })
+  if (store.kind === "memory") {
+    did.state = "no_file_storage"
+    return done("The archive needs file storage. Nothing was read.")
+  }
+
+  const newest = dayStart(startedTs - RESULT_WAIT_MS)
+  const { signal, cancel } = abortAt(clock, end, request.signal)
+  let lease: Awaited<ReturnType<typeof takeLease>> = null
+  try {
+    const state = await readArchiveState(store)
+    const isBehind = (name: string): boolean =>
+      (state.through[name] ?? 0) < newest
+    const cleanIsDue = startedTs - state.cleanedTs >= DAY
+    if (!series.some(isBehind) && !cleanIsDue) return done()
+
+    lease = await takeLease(
+      store,
+      KALSHI_LEASE,
+      startedTs,
+      end + LEASE_MARGIN_MS
+    )
+    if (!lease) {
+      did.state = "busy"
+      return done(
+        "Another job is reading Kalshi's past right now. The next run tries again."
+      )
+    }
+    const change = (make: (before: ArchiveState) => ArchiveState) =>
+      updateDocument(store, stateDocument, (saved) => make(saved ?? nothing()))
+
+    if (cleanIsDue) {
+      did.removed = await removeDamaged(store, startedTs)
+      await change((before) => ({ ...before, cleanedTs: startedTs }))
+    }
+
+    // Where a series begins: 45 days back, but not before what the quick endpoints still have.
+    let beginning: number | null = null
+    const throughOf = async (name: string): Promise<number> => {
+      const known = state.through[name]
+      if (known !== undefined) return known
+      beginning ??= Math.max(
+        dayStart(startedTs - DAYS_BACK * DAY),
+        dayStart((await rest.cutoff(signal)).marketsTs) + DAY
+      )
+      return (state.through[name] = Math.min(beginning, newest))
+    }
+
+    const found = new Map<string, number>()
+    let hasRead = false
+    // The oldest day first, whichever series it belongs to: it is the next one Kalshi forgets.
+    for (;;) {
+      const behind: { name: string; through: number }[] = []
+      for (const name of series) {
+        const through = await throughOf(name)
+        if (through < newest) behind.push({ name, through })
+      }
+      const [next] = behind.sort((a, b) => a.through - b.through)
+      if (!next) break
+      const isShort = hasRead && end - clock.now() < LONGEST_STEP_MS
+      if (signal.aborted || isShort) {
+        did.state = "behind"
+        break
+      }
+      hasRead = true
+      const dayEnd = next.through + DAY
+      const markets = await readDay(rest, next.name, dayEnd, signal)
+      if (markets.length > 0) {
+        const day: ArchiveDay = {
+          series: next.name,
+          day: dayName(dayEnd),
+          savedTs: clock.now(),
+          markets,
+        }
+        if (!isDay(day))
+          throw new Error("Kalshi sent a day that cannot be kept.")
+        await store.write(
+          nameOf(next.name, day.day),
+          gzipSync(JSON.stringify(day))
+        )
+      }
+      await change((before) => ({
+        ...before,
+        through: {
+          ...before.through,
+          [next.name]: Math.max(dayEnd, before.through[next.name] ?? 0),
+        },
+        days: {
+          ...before.days,
+          [next.name]:
+            (before.days[next.name] ?? 0) +
+            // A day done again after a crash is in the store once.
+            (markets.length > 0 && (before.through[next.name] ?? 0) < dayEnd
+              ? 1
+              : 0),
+        },
+      }))
+      state.through[next.name] = dayEnd
+      did.days[next.name] = (did.days[next.name] ?? 0) + 1
+      did.markets += markets.length
+      found.set(next.name, (found.get(next.name) ?? 0) + markets.length)
+    }
+    did.empty = [...found].flatMap(([name, count]) =>
+      count === 0 ? [name] : []
+    )
+  } catch (error) {
+    did.state = "behind"
+    if (!signal.aborted) did.problem = sentenceOf(error)
+  } finally {
+    cancel()
+    await lease?.release().catch(() => undefined)
+  }
+  return done(
+    did.state === "behind"
+      ? "There are finished days left to save. The next run carries on."
+      : null
+  )
+}
+
+/** Every market of a series that closed in the day ending at `dayEnd`, with its minutes. */
+async function readDay(
+  rest: ArchiveRest,
+  series: string,
+  dayEnd: number,
+  signal: AbortSignal
+): Promise<ArchivedMarket[]> {
+  const rows = await rest.markets(
+    { seriesTicker: series, closesFrom: dayEnd - DAY + 1, closesTo: dayEnd },
+    signal
+  )
+  rows.sort(
+    (a, b) =>
+      a.spec.closeTs - b.spec.closeTs ||
+      (a.spec.ticker < b.spec.ticker ? -1 : 1)
+  )
+  const candles = new Map<string, Candle[]>()
+  for (const batch of batches(rows)) {
+    const answer = await rest.candles(
+      batch.rows.map(({ spec }) => spec.ticker),
+      { fromTs: batch.fromTs, toTs: batch.toTs, minutes: 1 },
+      signal
+    )
+    for (const [ticker, minutes] of answer) candles.set(ticker, minutes)
+  }
+  return rows.map((row) => archived(row, candles.get(row.spec.ticker) ?? []))
+}
+
+/** From when a market's minutes are kept. */
+const keptFrom = ({ spec }: MarketRow): number =>
+  Math.max(spec.openTs, spec.closeTs - LONGEST_KEPT_MS)
+
+interface Batch {
+  rows: MarketRow[]
+  fromTs: number
+  toTs: number
+}
+
+/** Markets that are asked for together: as many as fit into one answer. */
+function batches(rows: readonly MarketRow[]): Batch[] {
+  const found: Batch[] = []
+  for (const row of rows) {
+    const last = found.at(-1)
+    const fromTs = Math.min(last?.fromTs ?? Infinity, keptFrom(row))
+    const toTs = Math.max(last?.toTs ?? -Infinity, row.spec.closeTs)
+    const candles =
+      ((last?.rows.length ?? 0) + 1) * (Math.ceil((toTs - fromTs) / MINUTE) + 1)
+    if (
+      last &&
+      last.rows.length < MARKETS_AT_ONCE &&
+      candles <= CANDLES_AT_ONCE
+    ) {
+      last.rows.push(row)
+      last.fromTs = fromTs
+      last.toTs = toTs
+    } else
+      found.push({ rows: [row], fromTs: keptFrom(row), toTs: row.spec.closeTs })
+  }
+  return found
+}
+
+function archived(row: MarketRow, candles: readonly Candle[]): ArchivedMarket {
+  const { spec } = row
+  const from = keptFrom(row)
+  return {
+    ticker: spec.ticker,
+    eventTicker: spec.eventTicker,
+    kind: spec.kind,
+    title: spec.title,
+    openTs: spec.openTs,
+    closeTs: spec.closeTs,
+    floorStrike: spec.floorStrike,
+    capStrike: spec.capStrike,
+    result: spec.result,
+    settledAt: spec.settledAt,
+    volume: row.volume / CONTRACT,
+    openInterest: row.openInterest / CONTRACT,
+    minutes: candles
+      .filter(({ endTs }) => endTs > from && endTs <= spec.closeTs)
+      .map(({ endTs, bid, ask, price, qty }) => [
+        endTs,
+        bid?.close ?? null,
+        ask?.close ?? null,
+        price?.low ?? null,
+        price?.high ?? null,
+        price?.close ?? null,
+        qty,
+      ]),
+  }
+}
+
+/** Journal minutes that could not be copied are set aside for a person to look at. After a month they go. */
+async function removeDamaged(
+  store: DocumentStore,
+  now: number
+): Promise<number> {
+  const old: string[] = []
+  let next: string | null = null
+  do {
+    const page = await store.list(DAMAGED, next)
+    for (const { name } of page.documents) {
+      // "journal-damaged/2026-12-28/13-05.json"
+      const day = Date.parse(name.slice(DAMAGED.length, DAMAGED.length + 10))
+      if (Number.isFinite(day) && now - day > DAMAGED_KEPT_MS + DAY)
+        old.push(name)
+    }
+    next = page.next
+  } while (next !== null)
+  await store.remove(old)
+  return old.length
+}

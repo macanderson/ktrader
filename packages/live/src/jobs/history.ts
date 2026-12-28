@@ -1,0 +1,270 @@
+/**
+ * Builds the data that backtests run on: finished Bitcoin markets, minute by
+ * minute, from Kalshi's public API into private storage.
+ *
+ * One shard per dataset and UTC day, saved once the day is over and its results
+ * are in. A day is never changed afterwards, so a browser can keep its shard for
+ * good. The newest four weeks are locked: a rule may look at them once, after its
+ * owner has committed to it.
+ *
+ * "jobs/history.json" remembers how far each dataset has come.
+ */
+import type { DatasetInfo } from "@ktrader/core"
+import type { DatasetManifest, DocumentStore } from "@ktrader/db"
+import {
+  jsonDocument,
+  listDatasets,
+  loadDataset,
+  publishDataset,
+  saveShard,
+  updateDocument,
+} from "@ktrader/db"
+import { isMoment, recordOf, shape } from "@ktrader/db/check"
+
+import type { BarsLoader, PastSeries } from "../bars"
+import { startFor } from "../bars"
+import { KALSHI_LEASE, takeLease } from "./lease"
+import { sentenceOf } from "./learn"
+import type { JobReport, JobTools } from "./report"
+import { abortAt, reportOf } from "./report"
+import { sealedFrom } from "./seal"
+
+const SECOND = 1_000
+const MINUTE = 60 * SECOND
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+const WEEK = 7 * DAY
+/** A market without a result this long after its close will never have one. */
+const RESULT_WAIT_MS = 2 * HOUR
+/** A day of hourly contracts takes about three minutes to read. A second one only starts with this much time left. */
+const LONGEST_STEP_MS = 200 * SECOND
+const END_MARGIN_MS = 15 * SECOND
+const LEASE_MARGIN_MS = 30 * SECOND
+const LOCKED_WEEKS = 4
+
+export interface DatasetPlan extends Pick<
+  DatasetInfo,
+  "id" | "title" | "kind" | "source"
+> {
+  series: PastSeries
+}
+
+const SOURCE =
+  "Kalshi's minute candles: the best bid and ask at the end of every minute, and the highest and lowest trade. Bitcoin is Kalshi's chart of the official index."
+
+export const DATASETS: readonly DatasetPlan[] = [
+  {
+    id: "btc-15m",
+    title: "Bitcoin, 15 minutes",
+    kind: "updown",
+    series: "KXBTC15M",
+    source: SOURCE,
+  },
+  {
+    id: "btc-hourly",
+    title: "Bitcoin, hourly levels",
+    kind: "above",
+    series: "KXBTCD",
+    source: SOURCE,
+  },
+]
+
+/** "jobs/history.json" */
+export interface HistoryState {
+  /** By dataset: every UTC day that ended by then is in, or had nothing to keep. */
+  through: Record<string, number>
+  /** By dataset: where the locked weeks began when it was last published. */
+  lockedFrom: Record<string, number>
+}
+
+const isState = shape<HistoryState>({
+  through: recordOf(isMoment),
+  lockedFrom: recordOf(isMoment),
+})
+const document = jsonDocument<HistoryState>("jobs/history.json", (saved) =>
+  isState(saved) ? saved : null
+)
+
+export const readHistoryState = async (
+  store: DocumentStore
+): Promise<HistoryState> =>
+  (await document.load(store)).value ?? { through: {}, lockedFrom: {} }
+
+const dayStart = (ts: number): number => Math.floor(ts / DAY) * DAY
+
+/** Monday, midnight UTC. 1 January 1970 was a Thursday. */
+const weekStart = (ts: number): number =>
+  Math.floor((ts - 4 * DAY) / WEEK) * WEEK + 4 * DAY
+
+/** Markets that close after this are locked: the newest four weeks, counted from the start of this week. */
+export const lockedFromAt = (now: number): number =>
+  weekStart(now) - LOCKED_WEEKS * WEEK
+
+/**
+ * The end of the last day that can be saved now. The sealed weeks stay out of
+ * every dataset, locked or not, until their test has been run. After that the
+ * job catches up with them like with any other day.
+ */
+const newestDay = ({ series }: DatasetPlan, now: number): number =>
+  Math.min(dayStart(now - RESULT_WAIT_MS), sealedFrom(series, now))
+
+/** The end of the day before the first one: nothing older is read, as for learning. */
+const beginning = ({ series }: DatasetPlan, now: number): number =>
+  dayStart(startFor(series, now)) + DAY
+
+export interface HistoryRequest extends JobTools {
+  /** Finished markets. Keep one: it remembers the charts it has read. */
+  load: BarsLoader
+}
+
+export interface HistoryDid {
+  state: "up_to_date" | "behind" | "busy" | "no_file_storage"
+  /** Days added, by dataset. */
+  days: Record<string, number>
+  markets: number
+  /** Datasets whose locked weeks moved on. */
+  relocked: string[]
+  problem: string | null
+}
+
+export async function runHistory(
+  request: HistoryRequest
+): Promise<JobReport<HistoryDid>> {
+  const { store, clock, load } = request
+  const startedTs = clock.now()
+  const end = request.deadline - END_MARGIN_MS
+  const did: HistoryDid = {
+    state: "up_to_date",
+    days: {},
+    markets: 0,
+    relocked: [],
+    problem: null,
+  }
+  const done = (left: string | null = null) =>
+    reportOf("history", request, startedTs, { did, left })
+  if (store.kind === "memory") {
+    did.state = "no_file_storage"
+    return done("The datasets need file storage. Nothing was read.")
+  }
+
+  const lockedFrom = lockedFromAt(startedTs)
+  const { signal, cancel } = abortAt(clock, end, request.signal)
+  let lease: Awaited<ReturnType<typeof takeLease>> = null
+  try {
+    const state = await readHistoryState(store)
+    const through = (plan: DatasetPlan): number =>
+      state.through[plan.id] ?? beginning(plan, startedTs)
+    const isBehind = (plan: DatasetPlan): boolean =>
+      through(plan) < newestDay(plan, clock.now())
+    const isStale = (plan: DatasetPlan): boolean =>
+      state.lockedFrom[plan.id] !== undefined &&
+      state.lockedFrom[plan.id] !== lockedFrom
+    if (!DATASETS.some((plan) => isBehind(plan) || isStale(plan))) return done()
+
+    lease = await takeLease(
+      store,
+      KALSHI_LEASE,
+      startedTs,
+      end + LEASE_MARGIN_MS
+    )
+    if (!lease) {
+      did.state = "busy"
+      return done(
+        "Another job is reading Kalshi's past right now. The next run tries again."
+      )
+    }
+
+    const remember = async (plan: DatasetPlan, dayEnd: number) => {
+      await updateDocument(store, document, (saved) => {
+        const before = saved ?? { through: {}, lockedFrom: {} }
+        const reached = Math.max(dayEnd, before.through[plan.id] ?? 0)
+        return {
+          through: { ...before.through, [plan.id]: reached },
+          lockedFrom: { ...before.lockedFrom, [plan.id]: lockedFrom },
+        }
+      })
+      state.through[plan.id] = dayEnd
+      state.lockedFrom[plan.id] = lockedFrom
+    }
+    const publish = (plan: DatasetPlan, shards: DatasetManifest["shards"]) =>
+      publishDataset(
+        store,
+        {
+          id: plan.id,
+          title: plan.title,
+          kind: plan.kind,
+          stepMs: MINUTE,
+          lockedFrom,
+          source: plan.source,
+        },
+        shards
+      )
+
+    let hasRead = false
+    for (const plan of DATASETS) {
+      while (isBehind(plan)) {
+        // A day that is cut off has to be read all over again.
+        const isShort = hasRead && end - clock.now() < LONGEST_STEP_MS
+        if (signal.aborted || isShort) {
+          did.state = "behind"
+          break
+        }
+        hasRead = true
+        const from = through(plan)
+        const dayEnd = from + DAY
+        const bars = await load(
+          { series: plan.series, from: from + MINUTE, to: dayEnd },
+          signal
+        )
+        const kept = (await loadDataset(store, plan.id))?.shards ?? []
+        if (bars.length > 0) {
+          const shard = await saveShard(store, plan.id, bars)
+          // A day that was saved before a crash is replaced, not added twice.
+          const others = kept.filter(({ to }) => to <= from || to > dayEnd)
+          await publish(plan, [...others, shard])
+          did.markets += bars.length
+        }
+        await remember(plan, dayEnd)
+        did.days[plan.id] = (did.days[plan.id] ?? 0) + 1
+      }
+      if (isStale(plan) && !signal.aborted) {
+        const kept = (await loadDataset(store, plan.id))?.shards ?? []
+        if (kept.length > 0) await publish(plan, kept)
+        await remember(plan, through(plan))
+        did.relocked.push(plan.id)
+      }
+    }
+  } catch (error) {
+    did.state = "behind"
+    if (!signal.aborted) did.problem = sentenceOf(error)
+  } finally {
+    cancel()
+    await lease?.release().catch(() => undefined)
+  }
+  return done(
+    did.state === "behind"
+      ? "There are finished days left to add. The next run carries on."
+      : null
+  )
+}
+
+/** One dataset as the Backtest page lists it. */
+export interface DatasetReading {
+  manifest: DatasetManifest
+  /** The end of the last UTC day the job has looked at. Null when it never ran. */
+  through: number | null
+}
+
+/** Every dataset there is, with how far it has come. For the Backtest page. */
+export async function readDatasets(
+  store: DocumentStore
+): Promise<DatasetReading[]> {
+  const [manifests, state] = await Promise.all([
+    listDatasets(store),
+    readHistoryState(store),
+  ])
+  return manifests.map((manifest) => ({
+    manifest,
+    through: state.through[manifest.info.id] ?? null,
+  }))
+}
