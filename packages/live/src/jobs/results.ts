@@ -148,21 +148,33 @@ export async function followPredictions(
   await remember(store, new Map(), predictions, now)
 }
 
-/** Changes the document when there is something to change, and returns what is in it now. */
+/**
+ * Changes the document when there is something to change. Trades that were kept of
+ * a contract go as soon as it is counted or given up, whoever notices that.
+ */
 async function remember(
   store: DocumentStore,
   found: ReadonlyMap<string, Found>,
   predictions: readonly Prediction[],
   now: number
-): Promise<ResultsState> {
-  let after = nothing()
+): Promise<void> {
+  let waiting = new Set<string>()
+  const known = new Set<string>()
   await updateDocument(store, document, (saved) => {
     const before = saved ?? nothing()
-    after = advance(before, found, predictions, now)
+    const after = advance(before, found, predictions, now)
+    waiting = uncountedIn(after)
+    // This can run again on its own result, so what was there the first time counts too.
+    for (const ticker of uncountedIn(before)) known.add(ticker)
     return JSON.stringify(after) === JSON.stringify(before) ? null : after
   })
-  return after
+  if ([...known].some((ticker) => !waiting.has(ticker)))
+    await forgetTapes(store, (ticker) => waiting.has(ticker))
 }
+
+/** The contracts whose trades are still to be counted, now or once there is a result. */
+const uncountedIn = ({ events }: ResultsState): Set<string> =>
+  new Set(events.flatMap(({ open, tapes }) => [...open, ...tapes]))
 
 const outcomeOf = ({ spec, volume }: MarketRow, now: number): Outcome | null =>
   spec.result && {
@@ -300,12 +312,7 @@ export async function collectResults(
   return {
     rows,
     report,
-    async commit() {
-      const { events } = await remember(store, found, [], clock.now())
-      if (uncounted.length === 0) return
-      const waiting = new Set(events.flatMap(({ tapes }) => tapes))
-      await forgetTapes(store, (ticker) => waiting.has(ticker))
-    },
+    commit: () => remember(store, found, [], clock.now()),
   }
 }
 
