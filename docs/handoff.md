@@ -102,9 +102,12 @@ where they stopped. Run them with `uv run --with httpx --with pandas --with pyar
 
 ## Traps
 
-- 15-minute windows from 6 December 2026 and hourly contracts from 17 December 2026 are **sealed** until
-  17 January 2027. Do not load, plot or summarise them before the written test plan says so. The jobs
-  may learn from them. No page, reader or answer gives a score, total or chart from them.
+- 15-minute windows from 6 December 2026 are **sealed** until 17 January 2027. Do not load, plot or
+  summarise them before the written test plan says so. The jobs may learn from them. No page, reader or
+  answer gives a score, total or chart from them.
+- Hourly contracts are open: the owner lifted their seal on 28 December 2026. They cover the same weeks
+  as the sealed windows, so do not use what they show to change the 15-minute rule before its test.
+  `HOLDOUT_HOURLY` in `research/study/common.py` stays as it is, because that file is frozen.
 - Do not change `research/study/{adaptive,official,common,waiting,touch}.py` or `research/fetch/average.py`
   before the sealed weeks and the coin test have been run. Their checksums are in the test plans.
 - Deribit's options data is for research only. It is never an input to a trading rule or a page.

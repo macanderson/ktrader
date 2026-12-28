@@ -12,10 +12,11 @@ import {
 const BEFORE = Date.UTC(2026, 11, 28)
 
 describe("the sealed weeks", () => {
-  it("begin on 6 December for 15-minute windows and on 17 December for the hourly contracts", () => {
+  it("begin on 6 December, for 15-minute windows only", () => {
     expect(sealedFrom("KXBTC15M", BEFORE)).toBe(Date.UTC(2026, 11, 6))
-    expect(sealedFrom("KXBTCD", BEFORE)).toBe(Date.UTC(2026, 11, 17))
-    expect(sealedFrom("KXBTC", BEFORE)).toBe(Date.UTC(2026, 11, 17))
+    // The owner opened the hourly contracts on 28 December 2026.
+    expect(sealedFrom("KXBTCD", BEFORE)).toBe(Infinity)
+    expect(sealedFrom("KXBTC", BEFORE)).toBe(Infinity)
     // The research was about Bitcoin. Other coins were never set aside.
     expect(sealedFrom("KXETH15M", BEFORE)).toBe(Infinity)
   })
@@ -24,7 +25,6 @@ describe("the sealed weeks", () => {
     expect(SEALED_UNTIL).toBe(Date.UTC(2027, 0, 17))
     expect(sealedFrom("KXBTC15M", SEALED_UNTIL - 1)).toBe(Date.UTC(2026, 11, 6))
     expect(sealedFrom("KXBTC15M", SEALED_UNTIL)).toBe(Infinity)
-    expect(sealedFrom("KXBTCD", SEALED_UNTIL)).toBe(Infinity)
   })
 
   it("cover a day as soon as one of its markets is sealed", () => {
@@ -32,8 +32,7 @@ describe("the sealed weeks", () => {
     expect(isSealedDay("KXBTC15M", "2026-12-05", BEFORE)).toBe(false)
     expect(isSealedDay("KXBTC15M", "2026-12-06", BEFORE)).toBe(true)
     expect(isSealedDay("KXBTC15M", "2026-12-27", BEFORE)).toBe(true)
-    expect(isSealedDay("KXBTCD", "2026-12-16", BEFORE)).toBe(false)
-    expect(isSealedDay("KXBTCD", "2026-12-17", BEFORE)).toBe(true)
+    expect(isSealedDay("KXBTCD", "2026-12-17", BEFORE)).toBe(false)
     expect(isSealedDay("KXSOL15M", "2026-12-27", BEFORE)).toBe(false)
     expect(isSealedDay("KXBTC15M", "2026-12-27", SEALED_UNTIL)).toBe(false)
   })
@@ -48,11 +47,7 @@ describe("the sealed weeks", () => {
   })
 
   it("tells a query and a page what is held back, and nothing once the test is due", () => {
-    const from = {
-      KXBTC15M: Date.UTC(2026, 11, 6),
-      KXBTCD: Date.UTC(2026, 11, 17),
-      KXBTC: Date.UTC(2026, 11, 17),
-    }
+    const from = { KXBTC15M: Date.UTC(2026, 11, 6) }
     expect(sealedSeries(SEALED_UNTIL - 1)).toEqual(from)
     expect(heldBack(SEALED_UNTIL - 1)).toEqual({ until: SEALED_UNTIL, from })
     expect(sealedSeries(SEALED_UNTIL)).toEqual({})
@@ -60,11 +55,7 @@ describe("the sealed weeks", () => {
   })
 
   it("names the markets a list or a sum has to leave out, until the day of the test", () => {
-    const sealed = {
-      KXBTC15M: Date.UTC(2026, 11, 6),
-      KXBTCD: Date.UTC(2026, 11, 17),
-      KXBTC: Date.UTC(2026, 11, 17),
-    }
+    const sealed = { KXBTC15M: Date.UTC(2026, 11, 6) }
     expect(sealedSeries(BEFORE)).toEqual(sealed)
     // Also before the weeks began: what will be sealed already is.
     expect(sealedSeries(Date.UTC(2026, 10, 1))).toEqual(sealed)

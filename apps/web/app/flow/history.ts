@@ -18,8 +18,6 @@ export interface Sealed {
   until: number
   /** 15-minute windows that closed after this moment are left out. */
   windowsFrom: number
-  /** So are hourly contracts that closed after this one. */
-  hoursFrom: number
 }
 
 /** Plain data: it crosses from the server to the browser as it is. */
@@ -59,15 +57,15 @@ export async function readFlowHistory(
 ): Promise<FlowHistoryData> {
   const { from, totals, days, whales } = await loadFlowHistory(db, now)
   const windowsFrom = sealedFrom("KXBTC15M", now)
-  const hoursFrom = sealedFrom("KXBTCD", now)
-  const isSealed = Number.isFinite(windowsFrom) || Number.isFinite(hoursFrom)
   return {
     ts: now,
     from,
     totals,
     days,
     whales,
-    sealed: isSealed ? { until: SEALED_UNTIL, windowsFrom, hoursFrom } : null,
+    sealed: Number.isFinite(windowsFrom)
+      ? { until: SEALED_UNTIL, windowsFrom }
+      : null,
   }
 }
 

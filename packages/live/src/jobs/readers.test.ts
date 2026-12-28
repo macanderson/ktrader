@@ -57,11 +57,7 @@ const WINDOW = "KXBTC15M-26DEC281215-15"
 const OPENED = SEALED_UNTIL
 const HELD = {
   until: OPENED,
-  from: {
-    KXBTC15M: Date.UTC(2026, 11, 6),
-    KXBTCD: Date.UTC(2026, 11, 17),
-    KXBTC: Date.UTC(2026, 11, 17),
-  },
+  from: { KXBTC15M: Date.UTC(2026, 11, 6) },
 }
 const viewer: Viewer = { userId: "owner", role: "owner" }
 const offline = (): Promise<Response> =>
@@ -202,7 +198,9 @@ describe("the readers, after the jobs have run", () => {
       // The predictions are listed as they were written. What came of them is not.
       expect(page.entries).toHaveLength(200)
       expect(page.entries.every((entry) => entry.outcome === null)).toBe(true)
-      expect(page.entries.every((entry) => entry.held)).toBe(true)
+      // Only the 15-minute windows are sealed. The hourly contracts have not finished yet.
+      for (const { prediction, held } of page.entries)
+        expect(held).toBe(prediction.seriesTicker === "KXBTC15M")
       expect(page.score).toBeNull()
       expect(page.bins).toEqual([])
       expect(page.tiers).toEqual([])
@@ -268,7 +266,9 @@ describe("the readers, after the jobs have run", () => {
     expect(windows?.nights.length).toBeGreaterThan(0)
     expect(windows?.held).toBeGreaterThan(0)
     expect(windows?.nights.at(-1)?.ts).toBe(first - DAY)
-    expect(hours?.nights.at(-1)?.ts).toBe(Date.UTC(2026, 11, 16))
+    // The hourly contracts are not sealed, so every night of theirs is there.
+    expect(hours?.held).toBe(0)
+    expect(hours?.nights.at(-1)?.ts).toBeGreaterThan(Date.UTC(2026, 11, 27))
     expect(await loadWeights(store, OPENED - 1)).toEqual(sealed)
 
     const open = await loadWeights(store, OPENED)
@@ -413,7 +413,8 @@ describe("the readers, after the jobs have run", () => {
     }
     expect(fresh.datasets).toEqual({
       "btc-15m": Date.UTC(2026, 11, 6),
-      "btc-hourly": Date.UTC(2026, 11, 17),
+      // Not held back: up to the last full day.
+      "btc-hourly": Date.UTC(2026, 11, 28),
     })
     expect(fresh.archive).toEqual({})
 
@@ -526,15 +527,18 @@ describe("the sealed weeks, on rows of their own", () => {
       )
     ).toEqual([
       [SEALED, null, true],
-      [HOURLY, null, true],
-      // Other coins were never set aside.
+      // The hourly contracts were opened, and other coins were never set aside.
+      [HOURLY, "yes", false],
       [OTHER, "yes", false],
     ])
-    expect(recent.tierResults.map(({ ticker }) => ticker)).toEqual([OTHER])
+    expect(recent.tierResults.map(({ ticker }) => ticker)).toEqual([
+      HOURLY,
+      OTHER,
+    ])
     // The big order in the sealed window is not listed either.
     expect(recent.whaleOrders).toEqual([])
-    // One result goes out: the other coin's.
-    expect(JSON.stringify(recent).split('"settledAt"')).toHaveLength(2)
+    // Two results go out: the hourly contract's and the other coin's.
+    expect(JSON.stringify(recent).split('"settledAt"')).toHaveLength(3)
   })
 
   it("loadRecentJournal shows everything from 17 January 2027 on", async () => {
@@ -571,7 +575,12 @@ describe("the sealed weeks, on rows of their own", () => {
       ["window", SEALED, CLOSE - 5 * MINUTE, 5 * MINUTE],
       ["hour-before", "KXBTCD-26DEC1619-T94999.99", seventeenth - HOUR, HOUR],
       ["hour-after", "KXBTCD-26DEC1620-T94999.99", seventeenth, HOUR],
-      ["range-after", "KXBTC-26DEC1620-B94750", seventeenth, HOUR],
+      [
+        "range-after",
+        "KXBTC-26DEC1620-B94750",
+        seventeenth + MINUTE,
+        HOUR - MINUTE,
+      ],
       // Never set aside: the research was about Bitcoin.
       ["other", OTHER, CLOSE - 5 * MINUTE, 5 * MINUTE],
     ]
@@ -587,7 +596,7 @@ describe("the sealed weeks, on rows of their own", () => {
       return recent.whaleOrders.map(({ id }) => id)
     }
     // Newest first.
-    const shut = ["other", "hour-before", "last"]
+    const shut = ["other", "range-after", "hour-after", "hour-before", "last"]
     expect(await ids(END, END)).toEqual(shut)
     expect(await ids(OPENED - MINUTE, OPENED - 1)).toEqual(shut)
     // The same rows, one millisecond later.
@@ -603,7 +612,7 @@ describe("the sealed weeks, on rows of their own", () => {
       const rows = memoryStore()
       const sixth = Date.UTC(2026, 11, 6)
       const seventeenth = Date.UTC(2026, 11, 17)
-      // On each side of the two seals, and one of a coin that has none.
+      // On each side of the seal, and of the day the hourly contracts were once sealed from.
       const contracts: [ticker: string, closeTs: number][] = [
         ["KXBTC15M-BEFORE", sixth],
         ["KXBTC15M-AFTER", sixth + 15 * MINUTE],
@@ -640,11 +649,11 @@ describe("the sealed weeks, on rows of their own", () => {
         }
       }
       const shut = {
-        scored: 3,
-        n: 3,
-        markets: 3,
-        held: ["KXBTC-AFTER", "KXBTC15M-AFTER", "KXBTCD-AFTER"],
-        results: 3,
+        scored: 5,
+        n: 5,
+        markets: 5,
+        held: ["KXBTC15M-AFTER"],
+        results: 5,
       }
       expect(await read(END)).toEqual(shut)
       expect(await read(OPENED - 1)).toEqual(shut)
@@ -673,6 +682,7 @@ describe("loadFlowHistory and the sealed weeks", () => {
     "KXBTC15M-26DEC051900-00": WINDOWS,
     "KXBTC15M-26DEC051915-15": WINDOWS + QUARTER,
     "KXBTC15M-26DEC281215-15": Date.UTC(2026, 11, 28, 17, 15),
+    // The hourly contracts were once sealed from here. Now they are open on both sides.
     "KXBTCD-26DEC1619-T94999.99": HOURS,
     "KXBTCD-26DEC1620-T94999.99": HOURS + HOUR,
     "KXBTC-26DEC1619-B94750": HOURS,
@@ -681,9 +691,7 @@ describe("loadFlowHistory and the sealed weeks", () => {
     "KXETH15M-26DEC201215-15": Date.UTC(2026, 11, 20, 17, 15),
   }
   const sealed = (ticker: string): boolean =>
-    /^KXBTC15M-/.test(ticker)
-      ? (MARKETS[ticker] ?? 0) > WINDOWS
-      : /^KXBTCD?-/.test(ticker) && (MARKETS[ticker] ?? 0) > HOURS
+    /^KXBTC15M-/.test(ticker) && (MARKETS[ticker] ?? 0) > WINDOWS
   const open = Object.keys(MARKETS).filter((ticker) => !sealed(ticker))
   const all = Object.keys(MARKETS)
 
@@ -725,7 +733,7 @@ describe("loadFlowHistory and the sealed weeks", () => {
   }
 
   it("leaves the sealed markets out of every total, day and list", async () => {
-    expect(open).toHaveLength(5)
+    expect(open).toHaveLength(7)
     for (const now of [
       Date.UTC(2026, 11, 28, 17, 30),
       Date.UTC(2027, 0, 10),
@@ -764,10 +772,10 @@ describe("loadFlowHistory and the sealed weeks", () => {
     // 30 trading days back from the 10th of January is the 12th of December.
     const flow = await loadFlowHistory(own.db, Date.UTC(2027, 0, 10, 17))
     expect(flow.from).toBe(Date.UTC(2026, 11, 12, 5))
-    expect(flow.totals).toMatchObject([{ tier: "whale", markets: 3 }])
+    expect(flow.totals).toMatchObject([{ tier: "whale", markets: 5 }])
     expect(flow.days.map(({ day, markets }) => [day, markets])).toEqual([
       ["2026-12-20", 1],
-      ["2026-12-16", 2],
+      ["2026-12-16", 4],
     ])
   })
 })

@@ -211,8 +211,8 @@ function rowsFor(
 
 /**
  * Writes the journal the way the minute job does, a minute at a time, after
- * `from` and up to `until`: the half day before each kind of contract is
- * sealed, and the eight hours before `until`.
+ * `from` and up to `until`: the half day before the windows are sealed, half a
+ * day in which only they are, and the eight hours before `until`.
  */
 async function writeJournal(
   store: DocumentStore,
@@ -223,9 +223,9 @@ async function writeJournal(
   const contracts = [
     // Before 6 December: nothing is sealed yet.
     ...contractsBetween(Date.UTC(2026, 11, 5, 12), Date.UTC(2026, 11, 6)),
-    // From 6 December the windows are sealed, the hourly contracts not before the 17th.
+    // From 6 December the windows are sealed. The hourly contracts never are.
     ...contractsBetween(Date.UTC(2026, 11, 16, 12), Date.UTC(2026, 11, 17)),
-    // The last hours. In the sealed weeks all of them are sealed.
+    // The last hours. In the sealed weeks their windows are sealed.
     ...contractsBetween(
       Math.floor(now / HOUR) * HOUR - 8 * HOUR,
       Math.floor(now / WINDOW) * WINDOW + WINDOW

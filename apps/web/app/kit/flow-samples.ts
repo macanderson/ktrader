@@ -18,7 +18,6 @@ const dollars = (value: number) => Math.round(value * 1_000_000)
 const SEALED = {
   until: Date.UTC(2027, 0, 17),
   windowsFrom: Date.UTC(2026, 11, 6),
-  hoursFrom: Date.UTC(2026, 11, 17),
 }
 
 /** Midnight in New York on 10 November 2026: 30 trading days up to the sample's day. */

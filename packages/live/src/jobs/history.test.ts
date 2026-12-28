@@ -187,13 +187,21 @@ describe("runHistory", () => {
     const report = await run(store, load, clockAt(utc(12, 28, 12)))
     expect(report.did).toMatchObject({ state: "up_to_date", problem: null })
     expect((await loadDataset(store, "btc-15m"))?.info.to).toBe(utc(12, 6))
-    expect((await loadDataset(store, "btc-hourly"))?.info.to).toBe(utc(12, 17))
-    expect(Math.max(...asked.map(({ to }) => to))).toBe(utc(12, 17))
+    const newest = (wanted: string): number =>
+      Math.max(
+        ...asked.filter(({ series }) => series === wanted).map(({ to }) => to)
+      )
+    expect(newest("KXBTC15M")).toBe(utc(12, 6))
+    // The hourly contracts are not sealed: theirs go up to the last full day.
+    expect((await loadDataset(store, "btc-hourly"))?.info.to).toBe(utc(12, 28))
+    expect(newest("KXBTCD")).toBe(utc(12, 28))
 
-    // The day before the test: still nothing.
+    // The day before the test: still not one window.
     asked.length = 0
     await run(store, load, clockAt(utc(1, 16, 23, 2027)))
-    expect(asked).toEqual([])
+    expect(asked.length).toBeGreaterThan(0)
+    expect(asked.every(({ series }) => series === "KXBTCD")).toBe(true)
+    expect((await loadDataset(store, "btc-15m"))?.info.to).toBe(utc(12, 6))
 
     // From 17 January on they are days like any other.
     await run(store, load, clockAt(utc(1, 17, 3, 2027)))
