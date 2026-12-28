@@ -6,15 +6,19 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { listAllAudit, listAudit, noteForOperator } from "./audit"
 import { type Db, ensureSchema, sqlState } from "./client"
 import * as schema from "./schema"
+import { listSignals, recordSignalResults, recordSignals } from "./signals"
 import {
   customer,
   fillAccount,
   fillCatalog,
   OPERATOR,
   reasonOf,
+  signal,
 } from "./testing/accounts"
 import {
+  LOGINS,
   openTestDatabase,
+  signInAsApp,
   signInAsOwner,
   type TestDatabase,
 } from "./testing/database"
@@ -88,7 +92,7 @@ describe("every table with an account", () => {
     }>(`
       select c.relname as name, c.relrowsecurity as secured, c.relforcerowsecurity as forced,
         (select array_agg(r::text order by r::text) from pg_policies p, unnest(p.roles) r
-          where p.schemaname = 'ktrader' and p.tablename = c.relname and r::text like 'ktrader%') as roles
+          where p.schemaname = 'ktrader' and p.tablename = c.relname and r::text in ('ktrader_app', 'ktrader_operator')) as roles
       from pg_class c
       where c.relnamespace = 'ktrader'::regnamespace and c.relkind = 'r'`)
     const found = new Map(rows.map((row) => [row.name, row]))
@@ -117,6 +121,43 @@ describe("every table with an account", () => {
           new RegExp(`${accountColumn(name)} = .*app\\.account_id`, "s")
         )
     }
+  })
+
+  it("is open without a role only where the version before accounts needs it", async () => {
+    const { rows } = await test.postgres.query<{
+      name: string
+      using: string
+    }>(`
+      select tablename as name, qual as using from pg_policies
+      where schemaname = 'ktrader' and not roles && array['ktrader_app', 'ktrader_operator']::name[]
+      order by 1`)
+    const before = [
+      "alerts",
+      "api_credentials",
+      "bot_equity",
+      "bot_fills",
+      "bot_orders",
+      "bot_runs",
+      "saved_rules",
+      "settings",
+      "trials",
+    ]
+    expect(rows).toEqual(
+      [
+        ...before.map((name) => ({
+          name,
+          using: "(account_id = 'owner'::text)",
+        })),
+        { name: "signal_results", using: "true" },
+        { name: "signals", using: "true" },
+        { name: "users", using: "(id = 'owner'::text)" },
+      ].sort((a, b) => (a.name < b.name ? -1 : 1))
+    )
+    // A policy for everybody would also be one for the role of customers.
+    const everybody = await test.postgres.query(
+      "select 1 from pg_policies where schemaname = 'ktrader' and 'public' = any(roles)"
+    )
+    expect(everybody.rows).toEqual([])
   })
 
   it("gives a query without a filter the rows of one account only", async () => {
@@ -211,7 +252,7 @@ describe("the two roles", () => {
     const { rows } = await test.postgres.query(`
       select rolname, rolcanlogin, rolsuper, rolbypassrls, rolcreaterole,
         exists (select from pg_class c where c.relowner = r.oid) as owns
-      from pg_roles r where rolname like 'ktrader%' order by 1`)
+      from pg_roles r where rolname in ('ktrader_app', 'ktrader_operator') order by 1`)
     const nothing = {
       rolcanlogin: false,
       rolsuper: false,
@@ -307,12 +348,13 @@ describe("the two roles", () => {
   })
 })
 
-describe("the owner of the tables", () => {
+describe.each(LOGINS)("the app, signed in as %s", (login) => {
   let signedIn: TestDatabase
   beforeAll(async () => {
     signedIn = await openTestDatabase()
     await signInAsOwner(signedIn)
     await ensureSchema(signedIn.db)
+    await signInAsApp(signedIn, login)
     await fillCatalog(signedIn.db)
     await fillAccount(signedIn.db, 1)
     await fillAccount(signedIn.db, 2)
@@ -332,6 +374,26 @@ describe("the owner of the tables", () => {
         table
       ).toEqual([one.accountId])
     }
+  })
+
+  it("writes down signals without taking a role", async () => {
+    await recordSignals(signedIn.db, [signal(), signal()])
+    const result = { result: "yes", profit: 1, settledTs: NOW } as const
+    await recordSignalResults(signedIn.db, [
+      { ...result, signalId: "signal-1" },
+    ])
+    const { rows } = await withOperator(
+      OPERATOR,
+      "test",
+      (scope) => listSignals(scope),
+      signedIn.db
+    )
+    expect(rows).toEqual([{ ...signal(), result }])
+  })
+
+  it("knows no person but the owner", async () => {
+    const people = await signedIn.db.select().from(schema.users)
+    expect(people.map(({ id }) => id)).toEqual(["owner"])
   })
 
   it("cannot write a row for a customer either", async () => {

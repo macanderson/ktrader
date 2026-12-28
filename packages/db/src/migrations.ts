@@ -243,38 +243,36 @@ CREATE INDEX "whale_orders_ts" ON "ktrader"."whale_orders" USING btree ("ts");`,
   },
   {
     tag: "0001_platform_roles",
-    when: 1798491594429,
-    sql: `-- The two roles that customers' rows are read with. Nobody can sign in as one:
--- the app signs in as the owner of the tables and takes a role for one
--- transaction (src/tenancy.ts). Neither of them can get around a policy.
+    when: 1798492484436,
+    sql: `-- The two roles that customers' rows are read with. Nobody can sign in as one: the
+-- app signs in with a login of its own and takes a role for one transaction
+-- (src/tenancy.ts). Neither of them can get around a policy.
 --
--- Roles belong to the whole server, so they may be there already.
-DO $$ BEGIN
-	IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'ktrader_app') THEN
-		CREATE ROLE "ktrader_app" NOLOGIN;
-	END IF;
-	IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'ktrader_operator') THEN
-		CREATE ROLE "ktrader_operator" NOLOGIN;
-	END IF;
+-- Roles belong to the whole server, so they may be there already. The login of the
+-- app, ktrader_runtime, is made here only so that it can be named below. It cannot
+-- sign in until somebody lets it.
+DO $$
+DECLARE
+	name text;
+BEGIN
+	FOREACH name IN ARRAY ARRAY['ktrader_app', 'ktrader_operator', 'ktrader_runtime'] LOOP
+		IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = name) THEN
+			EXECUTE format('CREATE ROLE %I NOLOGIN', name);
+		END IF;
+	END LOOP;
 END $$;
 --> statement-breakpoint
--- Without this the app may not take them. It gets what they may do only while it
--- has taken one: otherwise the policy for operators would hold for the app at all
--- times. Before Postgres 16 there is no way to say so.
-DO $$ BEGIN
-	IF current_setting('server_version_num')::int >= 160000 THEN
-		EXECUTE 'GRANT "ktrader_app", "ktrader_operator" TO CURRENT_USER WITH INHERIT FALSE, SET TRUE';
-	ELSE
-		GRANT "ktrader_app", "ktrader_operator" TO CURRENT_USER;
-	END IF;
-END $$;
+-- The app gets what the two may do only while it has taken one. Otherwise the policy
+-- for operators would hold for it at all times. Saying so takes Postgres 16: an older
+-- one stops here and changes nothing.
+GRANT "ktrader_app", "ktrader_operator" TO CURRENT_USER, "ktrader_runtime" WITH INHERIT FALSE, SET TRUE;
 --> statement-breakpoint
-GRANT USAGE ON SCHEMA "ktrader" TO "ktrader_app", "ktrader_operator";
+GRANT USAGE ON SCHEMA "ktrader" TO "ktrader_app", "ktrader_operator", "ktrader_runtime";
 `,
   },
   {
     tag: "0002_platform_tables",
-    when: 1798491595385,
+    when: 1798492486033,
     sql: `CREATE TABLE "ktrader"."accounts" (
 	"id" text PRIMARY KEY NOT NULL,
 	"name" text NOT NULL,
@@ -746,7 +744,7 @@ CREATE POLICY "operator" ON "ktrader"."trading_connections" AS PERMISSIVE FOR AL
   },
   {
     tag: "0003_platform_guards",
-    when: 1798491596044,
+    when: 1798492487906,
     sql: `-- What may never change, and what each role may do.
 
 -- Rows that are only ever added to.
@@ -910,15 +908,20 @@ BEGIN
 		FROM information_schema.columns c
 		JOIN information_schema.tables t USING (table_schema, table_name)
 		WHERE c.table_schema = 'ktrader' AND t.table_type = 'BASE TABLE'
-			AND (c.column_name = 'account_id' OR (c.table_name = 'accounts' AND c.column_name = 'id'))
+			AND (c.column_name = 'account_id' OR (c.table_name IN ('accounts', 'users') AND c.column_name = 'id'))
 	LOOP
 		EXECUTE format('ALTER TABLE ktrader.%I FORCE ROW LEVEL SECURITY', name);
 	END LOOP;
 END $$;
 --> statement-breakpoint
--- The version of the app from before there were accounts works as the owner of the
--- tables, and all it knows is the account named owner. That account in these nine
--- tables is what is left to it, until the app takes a role for this work too.
+
+-- What the app may do without taking a role. It signs in as the owner of the tables
+-- or as ktrader_runtime, so both are named. Never PUBLIC: that would be the role for
+-- customers too.
+--
+-- The version from before there were accounts knows one account, named owner, and one
+-- person of the same name. That is what is left to it in the tables it has, until the
+-- app takes a role for this work too.
 DO $$
 DECLARE
 	name text;
@@ -927,9 +930,21 @@ BEGIN
 		'settings', 'saved_rules', 'trials', 'alerts', 'api_credentials',
 		'bot_runs', 'bot_orders', 'bot_fills', 'bot_equity'
 	] LOOP
-		EXECUTE format('CREATE POLICY "before_accounts" ON ktrader.%I TO CURRENT_USER USING (account_id = ''owner'') WITH CHECK (account_id = ''owner'')', name);
+		EXECUTE format('CREATE POLICY "before_accounts" ON ktrader.%I TO CURRENT_USER, "ktrader_runtime" USING (account_id = ''owner'') WITH CHECK (account_id = ''owner'')', name);
+		EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON ktrader.%I TO "ktrader_runtime"', name);
 	END LOOP;
 END $$;
+--> statement-breakpoint
+CREATE POLICY "before_accounts" ON "ktrader"."users" TO CURRENT_USER, "ktrader_runtime" USING (id = 'owner') WITH CHECK (id = 'owner');
+--> statement-breakpoint
+GRANT SELECT, INSERT, UPDATE, DELETE ON "ktrader"."users" TO "ktrader_runtime";
+--> statement-breakpoint
+-- Signals belong to nobody. The engine writes them down like the journal.
+CREATE POLICY "engine" ON "ktrader"."signals" TO "ktrader_runtime" USING (true) WITH CHECK (true);
+--> statement-breakpoint
+CREATE POLICY "engine" ON "ktrader"."signal_results" TO "ktrader_runtime" USING (true) WITH CHECK (true);
+--> statement-breakpoint
+GRANT SELECT, INSERT ON "ktrader"."signals", "ktrader"."signal_results" TO "ktrader_runtime";
 `,
   },
 ]

@@ -23,10 +23,11 @@ export interface TestDatabase {
   close(): Promise<void>
 }
 
-/**
- * From here on the test is signed in the way the app is: as somebody who makes
- * and owns the tables, but is no superuser and cannot get around a policy.
- */
+/** The two ways in which the app may be signed in. Neither is a superuser or can get around a policy. */
+export type Login = "table_owner" | "ktrader_runtime"
+export const LOGINS: readonly Login[] = ["table_owner", "ktrader_runtime"]
+
+/** From here on the test is signed in as somebody who makes the tables and owns them. */
 export const signInAsOwner = ({ postgres }: TestDatabase): Promise<unknown> =>
   postgres.exec(`
     create role table_owner login createrole;
@@ -34,6 +35,19 @@ export const signInAsOwner = ({ postgres }: TestDatabase): Promise<unknown> =>
       execute format('grant create on database %I to table_owner', current_database());
     end $$;
     set session authorization table_owner;`)
+
+/**
+ * From here on the test is signed in with the login that the app has. Call it as
+ * the owner, once the tables are there. `ktrader_runtime` may read and write the
+ * rows of every table and owns none.
+ */
+export const signInAsApp = (
+  { postgres }: TestDatabase,
+  login: Login
+): Promise<unknown> =>
+  postgres.exec(`
+    grant select, insert, update, delete on all tables in schema ktrader to ktrader_runtime;
+    set session authorization ${login};`)
 
 /**
  * Empties every table, but for the one account that the migrations make. Much
