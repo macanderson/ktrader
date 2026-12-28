@@ -4,7 +4,8 @@ One small server that runs the recorder all day (`apps/recorder/README.md`),
 and a private bucket for the second copy. It takes over from the shifts on
 Vercel (`docs/recorder-on-vercel.md`).
 
-Nothing here was tried on real AWS yet.
+The server, the bucket and the trial were tried on real AWS in December 2026.
+The switch was not.
 
 | What                                      | Where                                        |
 | ----------------------------------------- | -------------------------------------------- |
@@ -36,7 +37,14 @@ Public prices for us-east-2. Check them on the day you start.
 | Server, `t4g.small` | About $12.26. AWS has a free trial of this size with an end date |
 | Public IPv4 address | About $3.65                                                      |
 | Disk, 30 GB `gp3`   | About $2.40                                                      |
-| Bucket              | About $0.023 for each GB stored                                  |
+| Bucket, first month | About $0.023 for each GB stored                                  |
+| Bucket, after that  | About $0.004 for each GB stored                                  |
+
+After 30 days an hour's file moves to the class Glacier Instant Retrieval. It
+opens as fast as before, but reading it costs about $0.03 for each GB, and AWS
+bills at least 90 days in that class. Reading the same old files again and again
+is therefore cheaper from the first copy or from a download. Files under 1 MB
+and the trial do not move.
 
 How many GB a day the recordings take is not measured yet. Read it from the
 first full day.
@@ -137,6 +145,12 @@ switch or at the start of a day. While `recordings/server/health.json` lies in
 the Blob store, the health page keeps talking about the server: delete it.
 
 ## Later
+
+A change to the bucket in `apps/recorder/deploy/aws/stack.yaml` reaches AWS only
+when the stack is updated. Make a change set first and read it. Keep `Commit` and
+`ImageId` as they are ("Use existing value"). It may list `Recordings` with
+`Replacement: False` and nothing else. If it lists `Server`, stop: the recorder
+is running there.
 
 A new version of the code, a commit that is on `main`:
 

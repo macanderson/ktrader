@@ -48,6 +48,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: shellcheck apps/recorder/deploy/aws/ktrader-recorder.sh
+      - run: pipx run cfn-lint==1.64.0 apps/recorder/deploy/aws/stack.yaml
       - run: docker build -f apps/recorder/deploy/Dockerfile -t ktrader-recorder .
       # Started like on the server, but without a key. It must list what is
       # missing and end with 78, before it connects to anything.
