@@ -12,12 +12,14 @@ import { systemClock } from "../clock"
 import { readPlaybook } from "../playbook"
 import { fakePast } from "../testing/fake-past"
 import { readLearned } from "../trust"
+import { BULK_PACE } from "./kalshi"
 import { KALSHI_LEASE, takeLease } from "./lease"
 import { learn } from "./learn"
 import { blobLike } from "./testing/market"
 
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
+const HOUR = 60 * MINUTE
 /** A Monday, a few seconds after a window closed. */
 const NOW = Date.UTC(2026, 11, 28, 15) + 20 * SECOND
 const viewer: Viewer = { userId: "owner", role: "owner" }
@@ -95,6 +97,26 @@ describe("learn", () => {
     })
     expect(report).toEqual({ steps: 1, state: "behind", problem: null })
     expect(past.asked).toHaveLength(1)
+  })
+
+  it("asks for no more at once than it can read in the time it starts a step with", async () => {
+    const { load, asked } = fakePast({ ours: 0.7 })
+    await learn({
+      store: blobLike(),
+      load,
+      viewer,
+      playbook,
+      clock: clockAt(NOW),
+      until: NOW + 10 * MINUTE,
+    })
+    // An hour of hourly contracts is about 225 of Kalshi's tokens. A step only
+    // starts with 200 seconds left, and one that is cut off has read for nothing.
+    const hourly = asked.filter(({ series }) => series === "KXBTCD")
+    expect(hourly.length).toBeGreaterThan(0)
+    for (const { from, to } of hourly) {
+      const tokens = ((to - from) / HOUR + 1) * 225
+      expect(tokens / BULK_PACE.perSecond).toBeLessThan(200)
+    }
   })
 
   it("leaves the reading to a run that is already at it", async () => {

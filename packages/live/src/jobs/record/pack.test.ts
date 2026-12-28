@@ -144,9 +144,9 @@ describe("the pack job", () => {
       },
       left: null,
     })
-    // The packer may not begin an hour in the last 45 seconds.
+    // The packer may not begin an hour in the last three minutes.
     expect(calls).toEqual([
-      "pack until 755 s, second yes",
+      "pack until 620 s, second yes",
       "nightly, waiting 2",
       "has the turn",
     ])

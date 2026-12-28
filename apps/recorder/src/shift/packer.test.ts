@@ -27,7 +27,7 @@ import {
   readPacked,
 } from "./packer"
 import type { PackOptions, PackReport } from "./packer"
-import { partName, PARTS, SHIFTS, statusName } from "./parts"
+import { packPart, partName, PARTS, SHIFTS, statusName } from "./parts"
 import {
   brief,
   delta,
@@ -659,6 +659,61 @@ describe("packing hour after hour", () => {
   })
 })
 
+describe("packing a busy hour", () => {
+  it("packs more text than fits into one string or into the function's memory", async () => {
+    // 600 MB of plain lines. Node's longest string has about 512 million characters.
+    const primary = memoryStore()
+    const [count, perPart] = [60_000, 1_000]
+    const wide = "x".repeat(10_000)
+    const startedTs = T + MINUTE
+    const every = 40
+    for (let n = 1; n <= count / perPart; n++) {
+      const first = (n - 1) * perPart
+      const lines = Array.from({ length: perPart }, (_, i) => {
+        const seenTs = startedTs + (first + i + 1) * every
+        // The next field of the message is what makes the line long.
+        return trade(seenTs, K, `t${first + i}`).replace(
+          '"count_fp"',
+          `"note":"${wide}","count_fp"`
+        )
+      })
+      const toTs = startedTs + (first + perPart) * every
+      await primary.write(
+        partName(FAMILY, NOON, A, n),
+        packPart(
+          {
+            shift: A,
+            stream: FAMILY,
+            hour: NOON,
+            n,
+            fromTs: startedTs + first * every - (n === 1 ? 1 : 0),
+            toTs,
+            startedTs,
+            provenTs: toTs,
+            last: first + perPart === count,
+          },
+          lines
+        )
+      )
+    }
+    const report = await packHours({
+      primary,
+      second: null,
+      now: () => T + HOUR + 10 * MINUTE,
+      log: () => undefined,
+      deadline: Infinity,
+    })
+    expect(report.problems).toEqual([])
+    expect(report.waiting).toEqual([])
+    const [entry] = (await manifestIn(primary)).files
+    expect(entry?.stats).toMatchObject({
+      ended: true,
+      counts: { trade: count, header: 1, end: 1 },
+    })
+    expect(await parts(primary)).toEqual([])
+  }, 240_000)
+})
+
 describe("what the packer tidies up", () => {
   it("deletes what the shifts wrote about themselves after a day", async () => {
     const primary = memoryStore()
@@ -682,20 +737,44 @@ describe("what the packer tidies up", () => {
 })
 
 describe("a stored hour", () => {
-  it("is only taken as whole when it is one", () => {
-    const lines = [
-      `{"t":"header","ts":null,"seenTs":${T},"format":1,"stream":"${FAMILY}","hour":"${NOON}","recorder":"0.1.0","bookPrices":"yes","sealedUntilTs":0}`,
-      trade(T + 5, K, "t1"),
-      `{"t":"end","ts":null,"seenTs":${T + HOUR},"lines":2}`,
-    ]
-    const body = packLines(lines)
-    expect(readPacked(body, FAMILY, NOON)).toEqual(lines)
-    expect(readPacked(body, FAMILY, hourOf(T + HOUR))).toBeNull()
-    expect(readPacked(body, "KXETH15M", NOON)).toBeNull()
-    expect(readPacked(body.slice(0, body.length - 4), FAMILY, NOON)).toBeNull()
-    expect(readPacked(packLines(lines.slice(0, 2)), FAMILY, NOON)).toBeNull()
+  const lines = [
+    `{"t":"header","ts":null,"seenTs":${T},"format":1,"stream":"${FAMILY}","hour":"${NOON}","recorder":"0.1.0","bookPrices":"yes","sealedUntilTs":0}`,
+    trade(T + 5, K, "t1"),
+    `{"t":"end","ts":null,"seenTs":${T + HOUR},"lines":2}`,
+  ]
+  const packed = async (some: readonly string[]): Promise<Uint8Array> =>
+    (await packLines([some], NOON)).body
+  const unpacked = async (
+    body: Uint8Array,
+    stream = FAMILY,
+    hour = NOON
+  ): Promise<string[] | null> => {
+    const found: string[] = []
+    const isWhole = await readPacked(body, stream, hour, (some) => {
+      found.push(...some)
+    })
+    return isWhole ? found : null
+  }
+
+  it("is only taken as whole when it is one", async () => {
+    const body = await packed(lines)
+    expect(await unpacked(body)).toEqual(lines)
+    expect(await unpacked(body, FAMILY, hourOf(T + HOUR))).toBeNull()
+    expect(await unpacked(body, "KXETH15M")).toBeNull()
+    expect(await unpacked(body.slice(0, body.length - 4))).toBeNull()
+    expect(await unpacked(await packed(lines.slice(0, 2)))).toBeNull()
     expect(
-      readPacked(packLines([lines[0] ?? "", lines[2] ?? ""]), FAMILY, NOON)
+      await unpacked(await packed([lines[0] ?? "", lines[2] ?? ""]))
     ).toBeNull()
+    expect(await unpacked(await packed([]))).toBeNull()
+  })
+
+  it("is counted while it is packed", async () => {
+    const pieces = [[], lines.slice(0, 1), [], lines.slice(1)]
+    const { body, stats } = await packLines(pieces, NOON)
+    expect(await unpacked(body)).toEqual(lines)
+    const counter = hourCounter(NOON)
+    for (const line of lines) counter.add(line)
+    expect(stats).toEqual(counter.done())
   })
 })

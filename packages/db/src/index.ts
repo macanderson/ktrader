@@ -23,6 +23,7 @@ export { packBars, unpackBars } from "./bars"
 export {
   armBot,
   changeBotControl,
+  clearBotOrder,
   type ControlReading,
   disarmBot,
   readBotControl,

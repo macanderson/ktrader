@@ -1,4 +1,5 @@
 /** The hub on Kalshi's live feed: the real clients against the mock exchange, in real time. */
+import { THRESHOLDS } from "@ktrader/core/decide"
 import type { LiveEvent, LiveEventOf } from "@ktrader/core"
 import { wait } from "@ktrader/kalshi/budget"
 import { KalshiRest } from "@ktrader/kalshi/rest"
@@ -213,6 +214,29 @@ it("makes up for a dropped connection while trading goes on", async () => {
   // Nothing is missing, so nobody has to start over.
   expect(test.completeFrom()).toBe(NOON)
   expect(test.all("hello")).toEqual([])
+})
+
+it("keeps the prices of a quiet market young enough to trade on, until the line goes dead", async () => {
+  const { exchange, hub, now, all } = await setup(NOON + 5 * MINUTE)
+  const age = () =>
+    now() -
+    (all("quotes")
+      .flatMap(({ quotes }) => quotes)
+      .findLast(({ ticker }) => ticker === first.ticker)?.ts ?? 0)
+  hub.start()
+  await eventually(() => expect(age()).toBeLessThan(MINUTE))
+
+  // Nobody trades and no order changes.
+  let oldest = 0
+  for (let i = 0; i < 80; i++) {
+    await wait(50)
+    oldest = Math.max(oldest, age())
+  }
+  expect(oldest).toBeLessThan(THRESHOLDS.maxQuoteAgeMs)
+
+  exchange.silent = true
+  await wait(THRESHOLDS.maxQuoteAgeMs + 500)
+  expect(age()).toBeGreaterThan(THRESHOLDS.maxQuoteAgeMs)
 })
 
 const FAULTS = {

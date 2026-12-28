@@ -32,7 +32,12 @@ import {
   CircleDashedIcon,
 } from "lucide-react"
 
-import { BotActions, ChangeLimits, type SendCommand } from "@/app/bot/actions"
+import {
+  BotActions,
+  ChangeLimits,
+  ClearOrders,
+  type SendCommand,
+} from "@/app/bot/actions"
 import type {
   BotHistory,
   BotReading,
@@ -162,7 +167,15 @@ export function BotView({
         </div>
         <div className="grid min-w-0 content-start gap-10 xl:col-start-1 xl:row-span-2 xl:row-start-1">
           <Profit orders={orders} failed={failed} />
-          {status && <Open status={status} />}
+          {status && (
+            <Open status={status}>
+              <ClearOrders
+                reading={reading}
+                now={now}
+                onCommand={handlers.onCommand}
+              />
+            </Open>
+          )}
           <Orders
             orders={orders}
             failed={failed}
@@ -223,7 +236,8 @@ function Status({
                 : "No bot has written a status to file storage yet. The bot is a separate program."}
             </p>
             <p>
-              Start it where it runs with{" "}
+              <code className="font-mono text-ui">docs/bot-on-aws.md</code> puts
+              it on a server. On your own computer, start it with{" "}
               <code className="font-mono text-ui">pnpm --filter bot start</code>
               . It needs the same file storage as this app. Then it shows up
               here within half a minute.
@@ -306,7 +320,14 @@ function Status({
 
 /* What is open */
 
-function Open({ status: { positions, openOrders } }: { status: BotStatus }) {
+function Open({
+  status: { positions, openOrders },
+  children,
+}: {
+  status: BotStatus
+  /** What can be done about the waiting orders. */
+  children: React.ReactNode
+}) {
   const held = new Map(positions.map(({ ticker, qty }) => [ticker, qty]))
   return (
     <>
@@ -405,6 +426,7 @@ function Open({ status: { positions, openOrders } }: { status: BotStatus }) {
             />
           )}
         </div>
+        {children}
       </Panel>
     </>
   )

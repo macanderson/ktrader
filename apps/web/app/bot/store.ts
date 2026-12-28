@@ -98,6 +98,8 @@ const doneWords = (
         return "The bot is told to stop."
       case "limits":
         return "The new limits are saved."
+      case "clear":
+        return "The bot is told to count the order as over."
     }
   })()
   return logged

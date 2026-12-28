@@ -12,6 +12,7 @@ import { type DocumentStore, memoryStore } from "./blob"
 import {
   armBot,
   changeBotControl,
+  clearBotOrder,
   disarmBot,
   readBotControl,
   readBotStatus,
@@ -48,6 +49,7 @@ describe("the bot's control document", () => {
     armedTs: NOW - 60_000,
     armedUntil: NOW + 3_600_000,
     flattenOnStop: true,
+    clearedOrders: [],
   }
   const off: BotControl = {
     revision: 0,
@@ -59,6 +61,7 @@ describe("the bot's control document", () => {
     armedTs: 0,
     armedUntil: 0,
     flattenOnStop: false,
+    clearedOrders: [],
   }
 
   it("is read back as it was written", async () => {
@@ -106,8 +109,10 @@ describe("the bot's control document", () => {
     const all = paths(armed)
     expect(all.length).toBeGreaterThan(45)
     for (const path of all)
-      // An undefined field disappears from the JSON. No field may hold a list.
+      // An undefined field disappears from the JSON. Only the cleared orders are a list, and only they may be missing.
       for (const broken of [undefined, [], "?", -Infinity, { kind: "?" }]) {
+        const isList = broken === undefined || Array.isArray(broken)
+        if (path.join(".") === "clearedOrders" && isList) continue
         const text = change(path, broken)
         // Infinity becomes null, which is a proper value for a few of the fields.
         if (broken === -Infinity && isNullable(path)) continue
@@ -139,6 +144,20 @@ describe("the bot's control document", () => {
       "plan.rule.exit.after",
       "plan.rule.exit.beforeClose",
     ].includes(path.join("."))
+
+  it("is read when it was saved before orders could be cleared", async () => {
+    const { clearedOrders: _, ...older } = armed
+    await store.write(FILE, JSON.stringify(older))
+    expect(await readBotControl(store, owner)).toEqual({
+      control: armed,
+      problem: null,
+    })
+    // An id that is none is damage all the same.
+    for (const clearedOrders of [[""], [1], [null], { 0: "run-1-A-1" }]) {
+      await store.write(FILE, JSON.stringify({ ...armed, clearedOrders }))
+      expect((await readBotControl(store, owner)).problem).toBe("damaged")
+    }
+  })
 
   it("means off when it asks for something this version does not know", async () => {
     const { filters, exit } = RULE
@@ -418,6 +437,30 @@ describe("the commands", () => {
       setBotLimits(store, owner, NOW + 2, { ...limits, maxDailyLoss: -1 })
     ).rejects.toThrow("refused")
     expect((await read()).limits).toEqual(limits)
+  })
+
+  it("clear an order once, and change nothing else", async () => {
+    await armBot(store, owner, NOW, 3_600_000)
+    const before = await read()
+    await clearBotOrder(store, owner, NOW + 1, "run-1-A-1")
+    expect(await read()).toEqual({
+      ...before,
+      clearedOrders: ["run-1-A-1"],
+      revision: before.revision + 1,
+      updatedTs: NOW + 1,
+    })
+    const saved = await store.read("bot/owner/control.json")
+    await clearBotOrder(store, owner, NOW + 2, "run-1-A-1")
+    expect(await store.read("bot/owner/control.json")).toEqual(saved)
+  })
+
+  it("remember the newest cleared orders, and not all of them for ever", async () => {
+    for (let n = 1; n <= 53; n++)
+      await clearBotOrder(store, owner, NOW + n, `run-1-A-${n}`)
+    const { clearedOrders } = await read()
+    expect(clearedOrders).toHaveLength(50)
+    expect(clearedOrders.at(0)).toBe("run-1-A-4")
+    expect(clearedOrders.at(-1)).toBe("run-1-A-53")
   })
 
   it("set what to trade without arming", async () => {

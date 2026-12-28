@@ -36,6 +36,8 @@ export type BotCommand =
   /** Switches the bot off. */
   | { kind: "stop" }
   | { kind: "limits"; limits: RiskLimits }
+  /** Gives an order up for lost that nobody can find. `clientId` is our own id for it. */
+  | { kind: "clear"; clientId: string }
 
 export type CommandKind = BotCommand["kind"]
 
@@ -172,6 +174,8 @@ export type RefusalReason =
   | "bad_plan"
   | "too_long"
   | "bad_limits"
+  | "no_such_order"
+  | "not_lost"
 
 /** Why the server said no, in words for the person. */
 export interface Refusal {

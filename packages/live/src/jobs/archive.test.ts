@@ -140,7 +140,7 @@ const run = (
   store: DocumentStore,
   rest: ArchiveRest,
   clock: Clock,
-  seconds = 300,
+  seconds = 800,
   series: readonly string[] = SERIES
 ) =>
   runArchive({
@@ -264,7 +264,7 @@ describe("runArchive", () => {
   it("begins 45 days back when Kalshi still has that much", async () => {
     const store = blobLike()
     const { rest, asked } = fakeArchive(NOW - 50 * DAY)
-    await run(store, rest, clockAt(NOW), 300, ["KXNOPE15M"])
+    await run(store, rest, clockAt(NOW), 800, ["KXNOPE15M"])
     expect(asked.markets).toHaveLength(45)
     expect(asked.markets[0]?.closesTo).toBe(utc(10, 7))
     expect(asked.markets.at(-1)?.closesTo).toBe(utc(11, 20))
@@ -299,13 +299,13 @@ describe("runArchive", () => {
     const { rest, asked } = fakeArchive(NOW - 5 * DAY, () =>
       clock.pass(100 * SECOND)
     )
-    const report = await run(store, rest, clock, 265)
+    const report = await run(store, rest, clock, 500)
     expect(report.did).toMatchObject({ state: "behind", days: { KXBTC15M: 1 } })
     expect(report.left).toBe(
       "There are finished days left to save. The next run carries on."
     )
     expect(asked.markets).toHaveLength(1)
-    await run(store, rest, clock, 265)
+    await run(store, rest, clock, 500)
     expect(asked.markets[1]?.seriesTicker).toBe("KXBTCD")
   })
 
@@ -333,9 +333,9 @@ describe("runArchive", () => {
       },
     }
     const { rest, asked } = fakeArchive(NOW - 2 * DAY - 12 * HOUR)
-    await run(store, rest, clockAt(NOW), 300, ["KXBTC15M"])
+    await run(store, rest, clockAt(NOW), 800, ["KXBTC15M"])
     failures = 1
-    const crashed = await run(store, rest, clockAt(utc(11, 21, 3)), 300, [
+    const crashed = await run(store, rest, clockAt(utc(11, 21, 3)), 800, [
       "KXBTC15M",
     ])
     expect(crashed.did).toMatchObject({
@@ -348,7 +348,7 @@ describe("runArchive", () => {
     ).not.toBeNull()
     expect((await readArchiveState(store)).days.KXBTC15M).toBe(1)
 
-    const again = await run(store, rest, clockAt(utc(11, 21, 4)), 300, [
+    const again = await run(store, rest, clockAt(utc(11, 21, 4)), 800, [
       "KXBTC15M",
     ])
     expect(again.did.state).toBe("up_to_date")
@@ -414,7 +414,7 @@ describe("runArchive", () => {
     const store = blobLike()
     const late = utc(12, 20, 12)
     const { rest } = fakeArchive(late - 3 * DAY - 12 * HOUR)
-    const report = await run(store, rest, clockAt(late), 300, [
+    const report = await run(store, rest, clockAt(late), 800, [
       "KXBTC15M",
       "KXNOPE15M",
     ])

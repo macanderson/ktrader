@@ -334,6 +334,9 @@ export async function runRelay(
         const line = kalshi.dial({
           onOpen: gated(events.onOpen),
           onPing: gated(events.onPing),
+          onPong: (text) => {
+            if (alive) events.onPong(text)
+          },
           onMessage: (text) => {
             if (alive) events.onMessage(text)
           },

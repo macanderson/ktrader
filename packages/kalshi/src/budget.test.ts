@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { createBudget, wait } from "./budget"
 
@@ -70,6 +70,28 @@ describe("createBudget", () => {
     })
     // The one that left took nothing with it.
     expect(time.now()).toBe(1_000)
+  })
+
+  it("lets someone who gives up go at once, also from the middle of the line", async () => {
+    vi.useFakeTimers()
+    try {
+      const budget = createBudget({ capacity: 10, perSecond: 1 })
+      await budget.take(10)
+      const first = budget.take(10)
+      const leaving = new AbortController()
+      let left = false
+      const second = budget.take(10, leaving.signal).catch(() => {
+        left = true
+      })
+      await vi.advanceTimersByTimeAsync(1_000)
+      leaving.abort(new Error("no longer needed"))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(left).toBe(true)
+      await vi.runAllTimersAsync()
+      await Promise.all([first, second])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("does not let a small request overtake a big one that waits", async () => {

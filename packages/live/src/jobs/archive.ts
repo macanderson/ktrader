@@ -52,8 +52,8 @@ const LONGEST_KEPT_MS = DAY
 /** What Kalshi answers at once: this many candles, for this many markets. */
 const CANDLES_AT_ONCE = 10_000
 const MARKETS_AT_ONCE = 100
-/** A day of the largest series is some hundred requests. Another day only starts with this much time left. */
-const LONGEST_STEP_MS = 200 * SECOND
+/** A day of the largest series is some hundred requests: four and a half minutes or more at the pace the jobs keep. Another day only starts with this much time left. */
+const LONGEST_STEP_MS = 400 * SECOND
 const END_MARGIN_MS = 15 * SECOND
 const LEASE_MARGIN_MS = 30 * SECOND
 /** A journal minute that could not be copied is kept this long for someone to look at. */

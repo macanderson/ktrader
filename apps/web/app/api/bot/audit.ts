@@ -52,6 +52,8 @@ const isCommand: Check<BotCommand> = (value): value is BotCommand => {
     case "limits":
       // As loose as the bot's own check: a line stays readable when the page's bounds change.
       return isLimits(command.limits)
+    case "clear":
+      return isId(command.clientId)
     default:
       return false
   }

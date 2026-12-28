@@ -73,11 +73,14 @@ import {
   canSettle,
   commandsOf,
   endOrder,
+  givenUp,
+  isHopeless,
   isOver,
   noteFill,
   noteOrder,
   openOrders,
   ordersToRenew,
+  PATIENCE,
   recoverLedger,
   startOrder,
 } from "@ktrader/core/risk/order-machine"
@@ -165,9 +168,9 @@ export const TIMING: TraderTiming = {
   heartbeatMs: 30_000,
   leaseMs: 90_000,
   leaseRetryMs: 2_000,
-  answerMs: 15_000,
+  answerMs: PATIENCE.answerMs,
   fillWaitMs: 60_000,
-  doubtMs: 120_000,
+  doubtMs: PATIENCE.doubtMs,
   positionsMs: 30_000,
   recheckMs: 5_000,
   resultMs: 30_000,
@@ -300,10 +303,6 @@ const plain = (order: Order & { mayHaveClosed?: number }): Order => {
   const { mayHaveClosed: _, ...rest } = order
   return rest
 }
-
-/** The last moment at which an order can still trade. */
-const lastChance = (order: Order, answerMs: number): number =>
-  order.expiresTs ?? order.createdTs + answerMs
 
 /** The saved books cannot be used. The message says what is missing. */
 class UnreadableBooks extends Error {
@@ -528,6 +527,7 @@ export class Trader {
     }
     this.takeNews(look)
     this.settleOrders(look)
+    this.clearLost(look)
     this.takeResults(look)
     this.decide(look)
     if (this.mayTrade(look)) {
@@ -938,6 +938,28 @@ export class Trader {
       )
   }
 
+  /**
+   * Ends the orders that the owner has given up for lost. The bot goes by its own
+   * books: only an order without an answer, long after its last chance to trade, and
+   * only once the run it belongs to has ended over it. Nothing is sent, and a trade
+   * that turns up later is still booked.
+   */
+  private clearLost(look: Look): void {
+    const { draft, now } = look
+    if (draft.run?.endedTs === null) return
+    for (const clientId of this.control.clearedOrders) {
+      const order = draft.ledger[clientId]?.order
+      if (!order || !isHopeless(order, now, this.timing)) continue
+      this.note(look, givenUp(order, now))
+      look.after.push(() => {
+        this.say(
+          "warn",
+          `The owner cleared an order on ${order.ticker} that nobody could find.`
+        )
+      })
+    }
+  }
+
   /* Results */
 
   private takeResults(look: Look): void {
@@ -970,10 +992,8 @@ export class Trader {
     if (run?.endedTs === null) {
       const allowed = permission(control, switches, 0, now)
       const { plan } = control
-      const doubt = openOrders(draft.ledger).find(
-        (order) =>
-          order.status === "unknown" &&
-          now > lastChance(order, this.timing.answerMs) + this.timing.doubtMs
+      const doubt = openOrders(draft.ledger).find((order) =>
+        isHopeless(order, now, this.timing)
       )
       const loss = lossStop(draft.account, limits, now)
       if (!allowed.ok)

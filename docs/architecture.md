@@ -164,7 +164,8 @@ locked to it is stronger, and the setup guide recommends it for real money.
 
 **Where it runs.** Only one copy may trade. The bot holds a lease in its own state document, taken by
 compare-and-swap, and a copy that loses the lease closes its gateway. That lets it run in two ways. As
-one always-on process, on a small server in AWS Ohio, where Kalshi's own addresses are. Or as shifts
+one always-on process, on a small server in AWS Ohio, where Kalshi's own addresses are: that is how the
+paper bot runs (`docs/bot-on-aws.md`), and an update starts the new version next to the old one. Or as shifts
 (`BOT_SHIFT_MINUTES`), each handing over to the next, in a Vercel project of its own and never inside the
 web app. The paper bot may run either way. Real money is not connected in this version; when it is, it
 should be the one always-on process. `docs/bot.md` has the settings, the documents and the commands.

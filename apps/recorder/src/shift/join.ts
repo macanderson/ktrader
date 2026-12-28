@@ -20,6 +20,11 @@
  * - Where no shift knew a book, the file has a gap, as on a server. The gap
  *   starts at the first millisecond nobody vouches for and ends with the next
  *   whole book.
+ *
+ * A busy hour does not fit into memory as text. So the join reads every shift
+ * once, remembers the numbers of its lines, and reads the lines again when it
+ * writes them (`blocks.ts`). It does its work in small steps, because the shifts
+ * that record right now may run in the same process.
  */
 import { formatPriceWire, formatQtyWire } from "@ktrader/core"
 
@@ -36,6 +41,9 @@ import {
 import type { GapCause, Line, LineOf } from "../format"
 import { restartGapId } from "../journal"
 import { replayBooks } from "../replay"
+import type { BookReplay } from "../replay"
+import { Column, Texts, Unpacked } from "./blocks"
+import type { Block } from "./blocks"
 
 /** What one shift stored of one stream, as far as its parts are whole. */
 export interface ShiftLines {
@@ -50,6 +58,12 @@ export interface ShiftLines {
   toTs: number
   /** When it last heard an order book message, as its last part says. */
   provenTs: number | null
+}
+
+/** The same with its lines in blocks, which are only unpacked when they are needed. */
+export interface ShiftBlocks extends Omit<ShiftLines, "lines" | "later"> {
+  lines: readonly Block[]
+  later: readonly Block[]
 }
 
 /** A gap that was still open when a file ended. */
@@ -91,11 +105,12 @@ const WHOLE_GAP = 2
 /** And the books that are known all the same go after it. */
 const AFTER = 3
 
-interface Out {
-  seenTs: number
-  order: number
-  text: string
-}
+/** So many lines are read or written before others get a turn. */
+const STEP = 1_000
+/** A step without lines to write. */
+const NOTHING: readonly string[] = []
+/** Blocks that stay unpacked: two for each of the three shifts that can run at once, and two more. */
+const UNPACKED = 8
 
 /** A stretch of time during which a shift knew something exactly. Both ends count. */
 interface Stretch {
@@ -119,19 +134,30 @@ interface Heard {
   line: number
 }
 
+/** What a shift said about one order book, or about one exchange's prices of one coin. */
+interface Kept {
+  /** The numbers of its lines, in order. */
+  lines: Column
+  known: Stretch[]
+  /** By line: why the exchange stopped matching orders, or null when it went on. */
+  halts: Map<number, string | null>
+}
+
 /** One shift's lines, read once. */
 interface View {
   id: string
-  texts: string[]
+  texts: Texts
   /** When each line arrived. */
-  seen: number[]
+  seen: Column
   /** The first moment the shift says anything about. */
   firstTs: number
   /** The last moment its stored lines are complete for. */
   toTs: number
   /** Order books by market, exchange prices by "exchange:coin": their lines, and when they were known. */
-  kept: Map<string, { lines: number[]; known: Stretch[] }>
+  kept: Map<string, Kept>
   follows: Map<string, Stretch[]>
+  /** The lines that `follows` begin with. */
+  followLines: Map<number, LineOf<"follow">>
   /** By scope: when nothing was missing. */
   whole: Map<string, Stretch[]>
   heard: Heard[]
@@ -163,10 +189,8 @@ export function identityOf(line: Line): string | null {
   return null
 }
 
-/** Reads a finished hour for what the next one has to know. */
-export async function carryOf(
-  lines: Iterable<Line> | AsyncIterable<Line>
-): Promise<Carry> {
+/** Reads a finished hour, line by line, for what the next one has to know. */
+export function carryReader(): { add(line: Line): void; done(): Carry } {
   const replay = replayBooks()
   const followed = new Set<string>()
   const gaps = new Map<string, OpenGap>()
@@ -174,7 +198,7 @@ export async function carryOf(
   const halted = new Map<string, string>()
   const scopes = new Set<string>()
   let kind: Kind = "contracts"
-  for await (const line of lines) {
+  const add = (line: Line): void => {
     replay.apply(line)
     const identity = identityOf(line)
     if (identity !== null) seen.add(identity)
@@ -233,13 +257,25 @@ export async function carryOf(
     }
   }
   return {
-    followed,
-    known: new Set(replay.tickers()),
-    gaps: [...gaps.values()],
-    seen,
-    halted,
-    scopes,
+    add,
+    done: () => ({
+      followed,
+      known: new Set(replay.tickers()),
+      gaps: [...gaps.values()],
+      seen,
+      halted,
+      scopes,
+    }),
   }
+}
+
+/** What a finished hour leaves for the next one. */
+export async function carryOf(
+  lines: Iterable<Line> | AsyncIterable<Line>
+): Promise<Carry> {
+  const reader = carryReader()
+  for await (const line of lines) reader.add(line)
+  return reader.done()
 }
 
 /** Ends what is open at `limit`, and takes back what began after it. */
@@ -280,17 +316,25 @@ function listOf<T>(map: Map<string, T[]>, key: string): T[] {
 }
 
 /** Reads one shift's lines: what it heard, and when it knew what. */
-function viewOf(input: ShiftLines, kind: Kind, start: number): View {
-  const texts = [...input.lines, ...input.later]
+function* viewOf(
+  input: ShiftBlocks,
+  kind: Kind,
+  start: number,
+  unpacked: Unpacked
+): Generator<readonly string[], View> {
+  const texts = new Texts([...input.lines, ...input.later], unpacked)
+  /** The first line after the hour. */
+  const later = input.lines.reduce((sum, { count }) => sum + count, 0)
   const end = start + HOUR - 1
   const view: View = {
     id: input.shift,
     texts,
-    seen: [],
+    seen: new Column("any"),
     firstTs: Math.max(start, input.startedTs),
     toTs: input.toTs,
     kept: new Map(),
     follows: new Map(),
+    followLines: new Map(),
     whole: new Map(),
     heard: [],
   }
@@ -298,9 +342,12 @@ function viewOf(input: ShiftLines, kind: Kind, start: number): View {
   const wasRunning = input.startedTs < start
   const replay = replayBooks()
   const scopeOf = new Map<string, string>()
-  const keptOf = (key: string): { lines: number[]; known: Stretch[] } => {
+  const keptOf = (key: string): Kept => {
     let kept = view.kept.get(key)
-    if (!kept) view.kept.set(key, (kept = { lines: [], known: [] }))
+    if (!kept) {
+      kept = { lines: new Column("whole"), known: [], halts: new Map() }
+      view.kept.set(key, kept)
+    }
     return kept
   }
   const wholeOf = (scope: string): Stretch[] => {
@@ -319,8 +366,7 @@ function viewOf(input: ShiftLines, kind: Kind, start: number): View {
     wholeOf(NEWS)
   }
 
-  texts.forEach((text, i) => {
-    const line = readLine(text)
+  const take = (line: Line, i: number): void => {
     const { seenTs } = line
     view.seen.push(seenTs)
     switch (line.t) {
@@ -361,6 +407,7 @@ function viewOf(input: ShiftLines, kind: Kind, start: number): View {
         return
       }
       case "follow":
+        view.followLines.set(i, line)
         begin(listOf(view.follows, line.ticker), view, seenTs, i)
         return
       case "unfollow":
@@ -373,14 +420,15 @@ function viewOf(input: ShiftLines, kind: Kind, start: number): View {
       case "index": {
         if (line.t === "index") wholeOf(line.coin)
         const key = identityOf(line)
-        if (key !== null && i < input.lines.length)
-          view.heard.push({ key, seenTs, line: i })
+        if (key !== null && i < later) view.heard.push({ key, seenTs, line: i })
         return
       }
       case "spot":
       case "halt": {
         const key = `${line.venue}:${line.coin}`
-        keptOf(key).lines.push(i)
+        const kept = keptOf(key)
+        kept.lines.push(i)
+        if (line.t === "halt") kept.halts.set(i, line.halted)
         wholeOf(key)
         return
       }
@@ -388,7 +436,17 @@ function viewOf(input: ShiftLines, kind: Kind, start: number): View {
       case "stop":
       case "end":
     }
-  })
+  }
+  let i = 0
+  for (const block of texts.blocks) {
+    // Not through `texts`: this pass needs every block once and none of them again.
+    for (const text of block.read()) {
+      take(readLine(text), i)
+      i += 1
+      if (i % STEP === 0) yield NOTHING
+    }
+    yield NOTHING
+  }
 
   // Beyond its last order book message a shift cannot vouch for a book.
   const proven = Math.min(input.toTs, input.provenTs ?? -Infinity)
@@ -487,30 +545,51 @@ const causeOf = (ended: Stretch["ended"] | undefined): GapCause =>
     ? "restart"
     : ended
 
-/**
- * The lines of one stream's hour, joined from its shifts: a header first, an
- * `end` line last, each without its line break. `carry` is what the hour before
- * left, null when there is no file for it.
- */
+/** The lines of one stream's hour as one list. For an hour that is known to be small. */
 export function joinHour(
   stream: string,
   hour: string,
   shifts: readonly ShiftLines[],
   carry: Carry | null
 ): string[] {
+  const blockOf = (lines: readonly string[]): Block[] => [
+    { count: lines.length, read: () => lines },
+  ]
+  const blocks = shifts.map((shift) => ({
+    ...shift,
+    lines: blockOf(shift.lines),
+    later: blockOf(shift.later),
+  }))
+  const joined: string[] = []
+  for (const lines of joinBlocks(stream, hour, blocks, carry))
+    for (const line of lines) joined.push(line)
+  return joined
+}
+
+/**
+ * The lines of one stream's hour, joined from its shifts: a header first, an
+ * `end` line last, each without its line break. `carry` is what the hour before
+ * left, null when there is no file for it.
+ *
+ * They come some at a time. Often there are none, because the join is still at
+ * work: whoever asks can let others have a turn before asking again.
+ */
+export function* joinBlocks(
+  stream: string,
+  hour: string,
+  shifts: readonly ShiftBlocks[],
+  carry: Carry | null
+): Generator<readonly string[], void> {
   const kind = kindOf(stream)
   const start = hourStart(hour)
   const end = start + HOUR - 1
-  const views = [...shifts]
-    .sort((a, b) => (a.shift < b.shift ? -1 : 1))
-    .map((shift) => viewOf(shift, kind, start))
-  const out: Out[] = []
-  const put = (seenTs: number, order: number, line: Line | string): void => {
-    out.push({
-      seenTs,
-      order,
-      text: typeof line === "string" ? line : JSON.stringify(line),
-    })
+  const unpacked = new Unpacked(UNPACKED)
+  const views: View[] = []
+  for (const shift of [...shifts].sort((a, b) => (a.shift < b.shift ? -1 : 1)))
+    views.push(yield* viewOf(shift, kind, start, unpacked))
+  const out = new Out(start, views)
+  const put = (seenTs: number, order: number, line: Line): void => {
+    out.say(seenTs, order, JSON.stringify(line))
   }
   const gapId = (scope: string, ts: number): string =>
     `${stream}-${ts}-${scope === WHOLE ? "all" : scope}`
@@ -573,7 +652,7 @@ export function joinHour(
         first.set(heard.key, { view, heard })
     }
   for (const { view, heard } of first.values())
-    put(heard.seenTs, USUAL, view.texts[heard.line] ?? "")
+    out.copy(heard.seenTs, USUAL, view, heard.line)
 
   /**
    * Gaps of something that is whole when any shift has it whole. Returns the
@@ -635,7 +714,8 @@ export function joinHour(
         allOf((view) => view.whole.get(coin)),
         { order: USUAL }
       )
-    return finish(out, start)
+    yield* out.inOrder()
+    return
   }
 
   if (kind === "spot") {
@@ -651,24 +731,21 @@ export function joinHour(
       let halted = carry?.halted.get(key) ?? null
       for (const piece of chainOf(stretches, start, end)) {
         const { shift } = piece.source
-        const lines = shift.kept.get(key)?.lines ?? []
+        const kept = shift.kept.get(key)
+        if (!kept) continue
+        const { lines, halts } = kept
         const isFresh = piece.from === piece.source.from
-        let at = lines.findIndex((line) => {
-          const seenTs = shift.seen[line] ?? 0
-          return isFresh ? seenTs >= piece.from : seenTs > piece.from
-        })
-        if (at < 0) at = lines.length
+        let at = 0
+        for (; at < lines.length; at++) {
+          const seenTs = shift.seen.at(lines.at(at))
+          if (isFresh ? seenTs >= piece.from : seenTs > piece.from) break
+        }
         if (!isFresh) {
           // Taking over in mid-flight: say how things stand with this shift.
-          let quote: LineOf<"spot"> | null = null
+          const last = at > 0 ? lines.at(at - 1) : null
           let state: string | null = null
-          for (const line of lines.slice(0, at)) {
-            const read = readLine(shift.texts[line] ?? "")
-            if (read.t === "halt") {
-              state = read.halted
-              quote = null
-            } else if (read.t === "spot") quote = read
-          }
+          for (const [line, why] of halts)
+            if (last !== null && line <= last) state = why
           if (state !== halted) {
             const [venue = "", coin = ""] = key.split(":")
             put(piece.from, AFTER, {
@@ -681,22 +758,25 @@ export function joinHour(
             })
             halted = state
           }
-          if (quote) put(piece.from, AFTER, { ...quote, seenTs: piece.from })
+          // A price from before a halt says nothing any more.
+          if (last !== null && !halts.has(last)) {
+            const quote = readLine(shift.texts.at(last))
+            put(piece.from, AFTER, { ...quote, seenTs: piece.from })
+          }
         }
         for (; at < lines.length; at++) {
-          const line = lines[at] ?? 0
-          const seenTs = shift.seen[line] ?? 0
+          const line = lines.at(at)
+          const seenTs = shift.seen.at(line)
           if (seenTs > piece.to) break
-          const text = shift.texts[line] ?? ""
-          if (text.startsWith('{"t":"halt"')) {
-            const read = readLine(text)
-            if (read.t === "halt") halted = read.halted
-          }
-          put(seenTs, AFTER, text)
+          const why = halts.get(line)
+          if (why !== undefined) halted = why
+          out.copy(seenTs, AFTER, shift, line)
         }
+        yield NOTHING
       }
     }
-    return finish(out, start)
+    yield* out.inOrder()
+    return
   }
 
   // The contracts.
@@ -741,6 +821,8 @@ export function joinHour(
   const tickers = new Set(
     views.flatMap((view) => [...view.kept.keys(), ...view.follows.keys()])
   )
+  /** The books that have to be written out. They are made last, all of a shift in one pass. */
+  const copies: BookCopy[] = []
   const isAlive = (ts: number): boolean =>
     views.some((view) => view.firstTs <= ts && ts <= view.toTs)
 
@@ -751,11 +833,8 @@ export function joinHour(
     for (const span of unionOf(follows)) {
       if (!isFollowed) {
         const source = follows.find(({ from }) => from === span.from)
-        const text = source?.shift.texts[source.line]
-        if (text !== undefined) {
-          const line = readLine(text)
-          put(span.from, FIRST, { ...line, seenTs: span.from })
-        }
+        const line = source?.shift.followLines.get(source.line)
+        if (line) put(span.from, FIRST, { ...line, seenTs: span.from })
         isFollowed = true
       }
       if (span.to < end && isAlive(span.to + 1)) {
@@ -801,46 +880,24 @@ export function joinHour(
     for (const piece of pieces) {
       if (piece.from > reached + 1) open = lose(reached + 1)
       const { shift } = piece.source
-      const lines = shift.kept.get(ticker)?.lines ?? []
-      /** The shift's own copy of the book after everything it heard up to `ts`. */
-      const bookAt = (
+      const lines = shift.kept.get(ticker)?.lines
+      if (!lines) continue
+      const first = lines.firstFrom(piece.source.line)
+      const copy: BookCopy = {
+        shift,
+        ticker,
+        lines,
+        at: first,
+        replay: replayBooks(),
+        asked: [],
+      }
+      /** Leaves room for the shift's own copy of the book after everything it heard up to `ts`. */
+      const putBook = (
         ts: number,
+        order: number,
         src: "checkpoint" | "handover"
-      ): { line: Line; next: number } => {
-        const replay = replayBooks()
-        let next = lines.indexOf(piece.source.line)
-        for (; next < lines.length; next++) {
-          const line = lines[next] ?? 0
-          if ((shift.seen[line] ?? 0) > ts) break
-          replay.apply(readLine(shift.texts[line] ?? ""))
-        }
-        const book = replay.book(ticker)
-        if (!book)
-          throw new Error(
-            `The shift ${shift.id} has no order book of ${ticker} at ${ts}, where it was said to know it.`
-          )
-        const side = (levels: typeof book.bids): string[][] =>
-          levels.map(({ price, qty }) => [
-            formatPriceWire(price),
-            formatQtyWire(qty),
-          ])
-        return {
-          next,
-          line: {
-            t: "snapshot",
-            ts: book.ts,
-            seenTs: ts,
-            sentTs: null,
-            seq: null,
-            msg: {
-              market_ticker: ticker,
-              yes_dollars_fp: side(book.bids),
-              no_dollars_fp: side(book.asks),
-            },
-            src,
-            shift: shift.id,
-          },
-        }
+      ): void => {
+        copy.asked.push({ ts, src, room: out.leaveRoom(ts, order) })
       }
 
       // A gap of the whole stream empties every book. Where this one is still known, it is said again.
@@ -852,54 +909,222 @@ export function joinHour(
       const said = afterGap ? AFTER : USUAL
       if (piece.from === piece.source.from && !afterGap) {
         // The shift's own first book of this stretch, as it was recorded.
-        at = lines.indexOf(piece.source.line)
-        put(piece.from, USUAL, shift.texts[lines[at] ?? 0] ?? "")
-        at += 1
+        out.copy(piece.from, USUAL, shift, lines.at(first))
+        at = first + 1
       } else {
-        const copy = bookAt(
+        putBook(
           piece.from,
+          said,
           piece.from === start ? "checkpoint" : "handover"
         )
-        put(piece.from, said, copy.line)
-        at = copy.next
+        at = first
+        while (at < lines.length && shift.seen.at(lines.at(at)) <= piece.from)
+          at += 1
       }
       if (open !== null) {
         put(piece.from, said, resume(piece.from, open))
         open = null
       }
       for (; at < lines.length; at++) {
-        const line = lines[at] ?? 0
-        const seenTs = shift.seen[line] ?? 0
+        const line = lines.at(at)
+        const seenTs = shift.seen.at(line)
         if (seenTs > piece.to) break
-        while (again.length > 0 && (again[0] ?? 0) < seenTs) {
-          const ts = again.shift() ?? 0
-          put(ts, AFTER, bookAt(ts, "handover").line)
-        }
-        put(seenTs, USUAL, shift.texts[line] ?? "")
+        while (again.length > 0 && (again[0] ?? 0) < seenTs)
+          putBook(again.shift() ?? 0, AFTER, "handover")
+        out.copy(seenTs, USUAL, shift, line)
       }
-      for (const ts of again) put(ts, AFTER, bookAt(ts, "handover").line)
+      for (const ts of again) putBook(ts, AFTER, "handover")
+      if (copy.asked.length > 0) copies.push(copy)
       reached = piece.to
       before = piece.source
       wasKnown = true
+      yield NOTHING
     }
     if (reached < end) lose(reached + 1)
   }
 
-  return finish(out, start)
+  for (const view of views)
+    yield* fillBooks(
+      view,
+      copies.filter(({ shift }) => shift === view),
+      out
+    )
+  yield* out.inOrder()
 }
 
-/** Puts the lines in the order they arrived and closes the file. */
-function finish(out: Out[], start: number): string[] {
-  const lines = out
-    .map((line, i) => ({ ...line, i }))
-    .sort((a, b) => a.seenTs - b.seenTs || a.order - b.order || a.i - b.i)
-    .map(({ text }) => text)
-  const end: Line = {
-    t: "end",
-    ts: null,
-    seenTs: start + HOUR,
-    lines: lines.length,
+/** Copies of one order book, as one shift knew it at some moments of a stretch. */
+interface BookCopy {
+  shift: View
+  ticker: string
+  /** The shift's lines about this book, and which of them is next. */
+  lines: Column
+  at: number
+  replay: BookReplay
+  /** The moments that are still to be written, first to last, and where they go. */
+  asked: { ts: number; src: "checkpoint" | "handover"; room: number }[]
+}
+
+/** Reads a shift's lines once more and writes every copy of a book that was asked for. */
+function* fillBooks(
+  view: View,
+  copies: readonly BookCopy[],
+  out: Out
+): Generator<readonly string[], void> {
+  const write = ({ ticker, replay, asked }: BookCopy): void => {
+    const next = asked.shift()
+    if (!next) return
+    const { ts, src, room } = next
+    const book = replay.book(ticker)
+    if (!book)
+      throw new Error(
+        `The shift ${view.id} has no order book of ${ticker} at ${ts}, where it was said to know it.`
+      )
+    const side = (levels: typeof book.bids): string[][] =>
+      levels.map(({ price, qty }) => [
+        formatPriceWire(price),
+        formatQtyWire(qty),
+      ])
+    const line: Line = {
+      t: "snapshot",
+      ts: book.ts,
+      seenTs: ts,
+      sentTs: null,
+      seq: null,
+      msg: {
+        market_ticker: ticker,
+        yes_dollars_fp: side(book.bids),
+        no_dollars_fp: side(book.asks),
+      },
+      src,
+      shift: view.id,
+    }
+    out.fill(room, JSON.stringify(line))
   }
-  lines.push(JSON.stringify(end))
-  return lines
+
+  const { blocks, starts } = view.texts
+  let steps = 0
+  for (const [n, block] of blocks.entries()) {
+    const [from, to] = [starts[n] ?? 0, starts[n + 1] ?? 0]
+    const due = copies.filter(
+      ({ asked, at, lines }) =>
+        asked.length > 0 && at < lines.length && lines.at(at) < to
+    )
+    if (due.length === 0) continue
+    const texts = block.read()
+    for (const copy of due)
+      for (; copy.at < copy.lines.length; copy.at++) {
+        const line = copy.lines.at(copy.at)
+        const seenTs = view.seen.at(line)
+        while ((copy.asked[0]?.ts ?? Infinity) < seenTs) write(copy)
+        if (line >= to || copy.asked.length === 0) break
+        copy.replay.apply(readLine(texts[line - from] ?? ""))
+        steps += 1
+        if (steps % STEP === 0) yield NOTHING
+      }
+    yield NOTHING
+  }
+  for (const copy of copies) while (copy.asked.length > 0) write(copy)
+}
+
+/** The lines of the file, in the order they were found. They are put into order at the end. */
+class Out {
+  private readonly seen = new Column("any")
+  private readonly order = new Column("whole")
+  /** Which shift a line is copied from, by its place in `views`. -1 for a line that was made here. */
+  private readonly from = new Column("whole")
+  /** The number of the line in that shift, or in `made`. */
+  private readonly line = new Column("whole")
+  private readonly made: string[] = []
+  private readonly places: Map<View, number>
+
+  constructor(
+    private readonly start: number,
+    private readonly views: readonly View[]
+  ) {
+    this.places = new Map(views.map((view, i) => [view, i]))
+  }
+
+  private add(seenTs: number, order: number, from: number, line: number): void {
+    this.seen.push(seenTs)
+    this.order.push(order)
+    this.from.push(from)
+    this.line.push(line)
+  }
+
+  /** A line exactly as a shift recorded it. */
+  copy(seenTs: number, order: number, view: View, line: number): void {
+    this.add(seenTs, order, this.places.get(view) ?? 0, line)
+  }
+
+  /** A line that was made here. */
+  say(seenTs: number, order: number, text: string): void {
+    this.add(seenTs, order, -1, this.made.push(text) - 1)
+  }
+
+  /** Keeps the place of a line that is made later. */
+  leaveRoom(seenTs: number, order: number): number {
+    this.say(seenTs, order, "")
+    return this.made.length - 1
+  }
+
+  fill(room: number, text: string): void {
+    this.made[room] = text
+  }
+
+  /** All lines in the order they arrived, some at a time, and the line that closes the file. */
+  *inOrder(): Generator<readonly string[], void> {
+    const { length } = this.seen
+    // First by the second they arrived in. Then every second by itself, which takes no time.
+    // Whatever is stamped outside the hour goes with its first or its last second.
+    const secondOf = (i: number): number => {
+      const second = Math.floor((this.seen.at(i) - this.start) / 1_000)
+      return Math.min(Math.max(second, 0), HOUR / 1_000)
+    }
+    const ends = new Int32Array(HOUR / 1_000 + 2)
+    for (let i = 0; i < length; i++) {
+      const next = secondOf(i) + 1
+      ends[next] = (ends[next] ?? 0) + 1
+    }
+    for (let second = 1; second < ends.length; second++)
+      ends[second] = (ends[second] ?? 0) + (ends[second - 1] ?? 0)
+    yield NOTHING
+    const free = ends.slice()
+    const bySecond = new Int32Array(length)
+    for (let i = 0; i < length; i++) {
+      const second = secondOf(i)
+      const place = free[second] ?? 0
+      bySecond[place] = i
+      free[second] = place + 1
+    }
+    yield NOTHING
+
+    let lines: string[] = []
+    for (let second = 0; second + 1 < ends.length; second++) {
+      const some = bySecond
+        .subarray(ends[second], ends[second + 1])
+        .toSorted(
+          (a, b) =>
+            this.seen.at(a) - this.seen.at(b) ||
+            this.order.at(a) - this.order.at(b) ||
+            a - b
+        )
+      for (const i of some) {
+        const [from, line] = [this.from.at(i), this.line.at(i)]
+        const text =
+          from < 0 ? this.made[line] : this.views[from]?.texts.at(line)
+        lines.push(text ?? "")
+        if (lines.length === STEP) {
+          yield lines
+          lines = []
+        }
+      }
+    }
+    const end: Line = {
+      t: "end",
+      ts: null,
+      seenTs: this.start + HOUR,
+      lines: length,
+    }
+    yield [...lines, JSON.stringify(end)]
+  }
 }
