@@ -12,11 +12,16 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "@ktrader/contracts": "workspace:*",
     "@ktrader/core": "workspace:*",
     "@ktrader/db": "workspace:*",
     "@ktrader/feeds": "workspace:*",
     "@ktrader/kalshi": "workspace:*",
     "@ktrader/live": "workspace:*",
+    "@ktrader/vault": "workspace:*",
+    "@opentelemetry/api": "catalog:",
+    "@opentelemetry/sdk-node": "catalog:",
+    "@valkey/valkey-glide": "catalog:",
     "tsx": "^4.23.16"
   },
   "devDependencies": {

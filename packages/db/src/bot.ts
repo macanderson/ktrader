@@ -28,6 +28,7 @@ import {
   type RunMode,
   type SignalHead,
   type StopReason,
+  takesDefaultPlan,
 } from "@ktrader/core"
 
 import type { DocumentStore } from "./blob"
@@ -245,8 +246,9 @@ export async function changeBotControl(
 /**
  * Gives the bot permission to trade for `forMs` from now and switches it on.
  * Whether it then trades is for the bot to say: `permission` in core tells what
- * else it needs, such as its own switch for real money. When no rule was chosen
- * yet, the rule on duty is the learned odds, in a run that does not count.
+ * else it needs, such as its own switch for real money. When no rule was chosen,
+ * the rule on duty is `defaultPlan`, in a run that does not count. It also takes
+ * the place of the rule that was on duty before it.
  */
 export const armBot = (
   store: DocumentStore,
@@ -254,11 +256,11 @@ export const armBot = (
   now: number,
   forMs: number
 ): Promise<void> =>
-  changeBotControl(store, viewer, now, ({ plan }) => ({
+  changeBotControl(store, viewer, now, (current) => ({
     enabled: true,
     armedTs: now,
     armedUntil: now + forMs,
-    ...(plan === null && { plan: defaultPlan() }),
+    ...(takesDefaultPlan(current) && { plan: defaultPlan() }),
   }))
 
 /** Takes the permission back. The bot cancels what waits and opens nothing new. */

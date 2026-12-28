@@ -14,6 +14,8 @@ import type {
   SignalEntry,
   StopReason,
 } from "@ktrader/core"
+import { takesDefaultPlan } from "@ktrader/core"
+import { EVERY_MINUTE } from "@ktrader/core/rules/every-minute"
 import { opposite } from "@ktrader/core/units"
 import type { FeedState } from "@ktrader/ui/lib/contract"
 import {
@@ -246,8 +248,10 @@ export function actionWords(
         return [
           `Arming lets the bot open positions with ${MODE_MONEY[control.mode]} for the time you choose, inside the limits on this page. No real money is involved.`,
           control.plan === null
-            ? "No rule is chosen yet, so it trades the rule Learned odds, in a run that does not count as proof."
-            : null,
+            ? `No rule is chosen yet, so it trades the rule ${EVERY_MINUTE.name}, in a run that does not count as proof.`
+            : takesDefaultPlan(control)
+              ? `The rule on duty has changed: from this arm on it trades the rule ${EVERY_MINUTE.name}, in a run that does not count as proof.`
+              : null,
           reading.status === null
             ? "No bot has reported yet. The permission waits in file storage, and a bot that starts while it lasts begins to trade."
             : isSilent(reading, now)
