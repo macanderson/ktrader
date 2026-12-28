@@ -127,16 +127,20 @@ again can create a second one. Kalshi does not promise to refuse a repeated clie
 - Every order that opens a position can expire: 10 seconds for a waiting order, 3 for
   one meant to trade at once. That rules out Kalshi's `immediate_or_cancel` for
   entries, because it cannot carry an expiry.
-- Seeing the order in Kalshi's list or stream settles its fate. Not seeing it proves
-  nothing until two seconds after its expiry, and then only when two fresh lists agree.
+- Seeing the order in Kalshi's list or stream settles its fate. Not seeing it counts only
+  after a wait: 10 seconds past its expiry if the stream never dropped, 30 if it did. Then
+  two fresh lists, the market's fills and the position must all show nothing.
 - Until then the full size counts as open and nothing else is sent for that market.
+- Kalshi calls the age of its lists approximate, so this is strong evidence, not proof. The
+  lost id is kept. If that order ever turns up, the bot stops and calls the owner.
 
 **Closing after a stop** happens outside the order group, because a tripped group
 refuses every new order. Only orders that can only reduce a position are allowed then.
 
-**The one loss limit Kalshi itself enforces** is money: a numbered subaccount cannot
-lose more than what is in it. The setup guide recommends one for real money, with a
-trading key that is locked to it.
+**The one loss limit Kalshi itself enforces** is money. An order sent through the API can
+only use what is already on the exchange shard of its market, so from the first day the
+owner keeps there only what the bot may lose. A numbered subaccount with a trading key
+locked to it is stronger, and the setup guide recommends it for real money.
 
 **Where it runs.** One small always-on server in AWS Ohio, where Kalshi's own
 addresses are. Only one copy may trade: it holds a lock, deletes the last run's order
