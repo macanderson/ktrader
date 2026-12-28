@@ -4,8 +4,8 @@ import { bulkRest } from "@ktrader/live/jobs/kalshi"
 
 import { cronJob } from "../cron"
 
-/** A day of hourly contracts takes about three minutes to read. */
-export const maxDuration = 300
+/** A day of hourly contracts takes four and a half minutes to read, and more when Kalshi is slow. */
+export const maxDuration = 800
 
 const load = createBarsLoader(bulkRest())
 

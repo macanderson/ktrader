@@ -118,6 +118,15 @@ export function createBarsLoader(rest: BarsRest): BarsLoader {
 const DAYS = 45
 /** A market that still has no result after this long will never have one. */
 const RESULT_MS = HOUR
+/**
+ * What `nextBars` reads at once. A day of hourly contracts takes four and a half
+ * minutes at the pace the jobs keep (`BULK_PACE`), which is nearly all the time a
+ * run has: it was cut off every time, and nothing was ever learned from them.
+ */
+const AT_ONCE: Record<PastSeries, number> = {
+  KXBTC15M: DAY,
+  KXBTCD: 6 * HOUR,
+}
 
 const lastClose = (series: PastSeries, ts: number): number =>
   Math.floor(ts / STEPS[series]) * STEPS[series]
@@ -135,8 +144,9 @@ export interface NextBars {
 }
 
 /**
- * What has finished since `through`, a day of it at most, so that the caller can
- * save its work as it goes. Null when that is nothing.
+ * What has finished since `through`, a day of it at most and less of the hourly
+ * contracts, so that the caller can save its work as it goes. Null when that is
+ * nothing.
  */
 export async function nextBars(
   load: BarsLoader,
@@ -147,7 +157,7 @@ export async function nextBars(
 ): Promise<NextBars | null> {
   const step = STEPS[series]
   const newest = lastClose(series, now)
-  const to = Math.min(newest, through + DAY)
+  const to = Math.min(newest, through + AT_ONCE[series])
   if (to <= through) return null
   const bars = await load({ series, from: through + step, to }, signal)
   // The newest results can still be on their way. Older ones that are missing will not come.

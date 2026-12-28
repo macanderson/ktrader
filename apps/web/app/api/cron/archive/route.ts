@@ -3,7 +3,8 @@ import { bulkRest } from "@ktrader/live/jobs/kalshi"
 
 import { cronJob } from "../cron"
 
-export const maxDuration = 300
+/** A day of the hourly series takes four and a half minutes to read, and more when Kalshi is slow. */
+export const maxDuration = 800
 
 const rest = bulkRest()
 

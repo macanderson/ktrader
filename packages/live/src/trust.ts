@@ -107,7 +107,7 @@ export async function readLearned(
 }
 
 /**
- * Learns from what has finished since the last time, a day of it at most. True while
+ * Learns from what has finished since the last time, as much as `nextBars` reads at once. True while
  * there is more to do: call it again. Of two calls at once, one has worked in vain.
  */
 export async function advanceTrust(

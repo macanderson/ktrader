@@ -36,8 +36,8 @@ const DAY = 24 * HOUR
 const WEEK = 7 * DAY
 /** A market without a result this long after its close will never have one. */
 const RESULT_WAIT_MS = 2 * HOUR
-/** A day of hourly contracts takes about three minutes to read. A second one only starts with this much time left. */
-const LONGEST_STEP_MS = 200 * SECOND
+/** A day of hourly contracts takes four and a half minutes to read at the pace the jobs keep. A second one only starts with this much time left. */
+const LONGEST_STEP_MS = 400 * SECOND
 const END_MARGIN_MS = 15 * SECOND
 const LEASE_MARGIN_MS = 30 * SECOND
 const LOCKED_WEEKS = 4

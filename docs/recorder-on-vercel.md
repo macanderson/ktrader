@@ -8,8 +8,8 @@ functions, with no server.
 Both ways write the same files. The reader, the seal, the replay and the
 nightly check do not know which one wrote an hour.
 
-Nothing here was tried against real Kalshi or real Vercel. Read "What is not
-proven yet" and go through "Check on first deployment" on the first day.
+It has been running on Vercel since 28 December 2026. "What is not proven yet"
+says what the check on the first day found and what is still open.
 
 The recorder is moving to a server on AWS: `docs/recorder-on-aws.md`. Until the
 switch described there, the shifts are what records. Do not turn them off early.
@@ -135,7 +135,9 @@ The answer is JSON and is never cached:
 It holds times, counts and sentences. It never holds a market, a price, a key
 or a token. Every string passes through `withoutSecrets`.
 
-Each job's own answer is in Vercel's log of the cron call. The record job says
+Each job answers the cron call with a report. Vercel's log keeps the status and
+the time a call took, not the report. What the shifts did is in their notes and
+in the health answer, what was packed in the day's manifest. The record job says
 how long it recorded, how many parts and lines it wrote, how many lines it
 could not write and what went wrong. The pack job lists every hour it packed
 with its gaps and its copies, the parts it removed and the hours that are
@@ -196,8 +198,14 @@ limit at the latest and writes nothing in the last 5. A shift that starts near
 the end of an hour ends by eight minutes past, so that the pack job at ten past
 finds every part of the hour.
 
-**The pack job** packs until 45 seconds before its limit. What it did not reach
-is packed by the next run, and the answer lists those hours as `overdue`.
+**The pack job** begins no hour in the last three minutes before its limit. What
+it did not reach is packed by the next run, and the answer lists those hours as
+`overdue`.
+
+**Memory of the pack job.** A busy hour is more text than a function has memory
+for. The packer keeps the parts compressed, reads them a block at a time and
+writes the file a piece at a time. Between the pieces the shifts get their turn,
+because Vercel runs them in the same process.
 
 **The nightly check** needs Kalshi's lists, minute prices and trades. It takes
 the same turn as the other bulk readers (`jobs/leases/kalshi.json`). When
@@ -318,16 +326,53 @@ Proven by tests, against stand-ins:
 - No code that runs here can send anything to Kalshi but a request to read, and
   no price comes from an exchange that is ruled out.
 
-Not proven, because nothing here could reach Kalshi or Vercel:
+The check on the first day, 28 December 2026, by the numbers of the list above:
 
-- That Vercel lets a function hold several sockets open for 11 minutes, call
-  after call, and what it does with them when it moves or stops an instance.
-- That Kalshi accepts four to six connections for one key next to the minute
-  job's, and how it refuses one.
-- That lists read without a key are counted as assumed, and that the pace of
-  the shifts and the other jobs together stays inside Kalshi's allowance.
-- That Vercel runs overlapping shifts in one process. If it does, they share
-  the pace of 8 tokens a second. If it does not, each has its own.
+| Points | Result                                                                                                                                    |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| 1, 2   | Passed. The deployment builds and the crons are there                                                                                     |
+| 3, 4   | Passed. A shift records for its 11 minutes with its sockets open. The ones that a crash of the pack job took with it did not              |
+| 5      | Open. The owner has to open the health answer. `missing` names the second copy as long as there is none                                   |
+| 6      | Passed as far as the shifts' notes go: Kalshi refused no connection. Not looked at while the terminal was open                            |
+| 7      | Failed. Kalshi answered "too many requests" now and then. The client waited and tried again, and no shift reported a problem              |
+| 8      | Passed. All four index names deliver                                                                                                      |
+| 9      | Failed. The first, short hour was packed. The first whole hours were not: the pack job ran out of memory                                  |
+| 10     | Failed. Each crash of the pack job ended the shifts in the same process, and the hour has a gap until the next ones start                 |
+| 11, 12 | Open until 17 January 2027 at the earliest, and until the hour's own four weeks are over: they open sealed data. `list` works at any time |
+| 13     | Open until 06:10 UTC on 29 December, and until every hour of the first day is packed. No webhook is set                                   |
+| 14     | Passed. Shifts finished on their old deployment while new ones went live                                                                  |
+| 15     | Open until 24 hours have been recorded                                                                                                    |
+| 16     | Open. No second store is set up. The second copy comes with the move to AWS                                                               |
+
+What failed, and why:
+
+- **The pack job** held a whole hour of every shift as text. A busy hour needs
+  more memory than a function has. It now works on compressed parts.
+- **The minute job** read the trades of a busy contract without a time limit, ran
+  into its own and lost the minute's odds. Main has had the fix since that day.
+- **Learning from the hourly contracts** took a day of them at a time, which is
+  longer than a run has at the jobs' pace. It never got anywhere, and it held the
+  turn at Kalshi's bulk allowance, so the history and archive jobs found it taken.
+  A step is six hours now, and those two jobs have more time.
+
+After the next deployment, look at points 3, 7, 9 and 10 again. The hours that
+were not packed still have their parts, and the pack job catches up with them.
+
+Seen on that day, and no longer open:
+
+- Vercel lets a function hold several sockets open for 11 minutes, call after
+  call.
+- Vercel runs overlapping shifts, and other jobs, in one process. So they share
+  the pace of 8 tokens a second, and a crash of one ends them all.
+
+Not proven yet:
+
+- That Kalshi accepts six connections for one key while the terminal is open as
+  well, and how it refuses one.
+- That the pace of the shifts and the other jobs together stays inside Kalshi's
+  allowance.
+- That the pack job keeps up with busy hours on Vercel, and how much memory it
+  takes next to the shifts. It was only measured with made-up lines.
 - How a second Blob store's token looks. The check that it is not the first
   store's token reads the store's name out of the token.
 - How long the nightly check takes on a real day, and whether it fits into one

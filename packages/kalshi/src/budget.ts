@@ -35,6 +35,26 @@ export function wait(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
+/** The same as `work`, but rejects at once when the signal is aborted. */
+async function untilAborted(
+  work: Promise<void>,
+  signal: AbortSignal
+): Promise<void> {
+  let stop = (): void => undefined
+  const aborted = new Promise<never>((_resolve, reject) => {
+    stop = () => {
+      reject(signal.reason as Error)
+    }
+    if (signal.aborted) stop()
+    else signal.addEventListener("abort", stop, { once: true })
+  })
+  try {
+    await Promise.race([work, aborted])
+  } finally {
+    signal.removeEventListener("abort", stop)
+  }
+}
+
 export function createBudget({
   capacity,
   perSecond,
@@ -68,7 +88,7 @@ export function createBudget({
       const turn = line.then(() => serve(Math.min(cost, capacity), signal))
       // Someone giving up must not hold up those behind.
       line = turn.catch(() => undefined)
-      return turn
+      return signal ? untilAborted(turn, signal) : turn
     },
     correct(remaining) {
       refill()
