@@ -113,6 +113,12 @@ headlines go into the journal first (`recordMinute`, so they reach Neon with the
 next flush). Then the page's document is replaced. When nothing changed, nothing is
 written.
 
+The Bureau of Labor Statistics (BLS) refuses a reader that does not say how to
+reach its owner. `SOURCE_CONTACT` is an email address that goes to www.bls.gov
+with every request, and to no other site. Without it BLS answers 403: its reports
+are missing from the news, and its dates are the ones the code knows. The address
+is in the server's environment only, never in the repository.
+
 ## The scan job
 
 `runScan` in `jobs/scan.ts`. The handoff only names it. The code it points to is
@@ -324,6 +330,7 @@ Notes for whoever wires a page:
 | `DATABASE_URL`                            | The permanent journal                                  |
 | `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY` | Live prices for the desk. Without it prices are polled |
 | `RECORDER_*`                              | The record and pack jobs: `docs/recorder-on-vercel.md` |
+| `SOURCE_CONTACT`                          | News and release dates from BLS, see "The news job"    |
 
 To run a job by hand:
 

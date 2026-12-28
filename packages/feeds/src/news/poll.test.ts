@@ -216,11 +216,18 @@ describe("asking whether something changed", () => {
     expect(calls[1]?.headers).toEqual({ "User-Agent": "feedreader/1.0" })
   })
 
-  it("can say how to reach its owner", async () => {
-    const { fetch, calls } = web({ a: "" })
-    const userAgent = "example-reader (+https://example.com/about)"
-    await reader({ fetch, sources: [source("a")], userAgent })(NOW)
-    expect(calls[0]?.headers).toEqual({ "User-Agent": userAgent })
+  it("tells only the office that asks for it how to reach its owner", async () => {
+    const { fetch, calls } = web({ a: "", www: "" })
+    const office = source("bls", { url: "https://www.bls.gov/feed/cpi.rss" })
+    const contact = "owner@example.com"
+    await reader({ fetch, sources: [source("a"), office], contact })(NOW)
+    expect(calls).toEqual([
+      { id: "a", headers: { "User-Agent": "feedreader/1.0" } },
+      {
+        id: "www",
+        headers: { "User-Agent": "feedreader/1.0 (owner@example.com)" },
+      },
+    ])
   })
 })
 
