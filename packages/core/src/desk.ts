@@ -57,6 +57,8 @@ export interface WindowView extends ContractView {
   book: Book | null
   /** Taker dollars by order size: the last minute, the last five minutes and since the open. */
   flow: { minute: FlowStats; five: FlowStats; all: FlowStats } | null
+  /** `flow` misses trades from before this moment: the page was opened after the window. Null when it has them all. */
+  flowFrom: number | null
 }
 
 /** Chance that the hour ends between two neighbouring strikes. */

@@ -72,6 +72,7 @@ function desk(
     settling: null,
     book: null,
     flow: null,
+    flowFrom: null,
   }
   return {
     ts,
