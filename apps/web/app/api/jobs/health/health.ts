@@ -28,7 +28,9 @@ export function createHealth(options: HealthOptions): () => Promise<Response> {
       return answer(
         {
           ok: false,
-          problems: [`The jobs' records could not be read. ${sentenceOf(error)}`],
+          problems: [
+            `The jobs' records could not be read. ${sentenceOf(error)}`,
+          ],
         },
         503
       )

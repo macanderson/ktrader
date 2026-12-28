@@ -190,8 +190,7 @@ export async function runNews(
     reportOf("news", request, now, {
       did,
       left,
-      failed:
-        did.problem === null ? null : `No news was saved. ${did.problem}`,
+      failed: did.problem === null ? null : `No news was saved. ${did.problem}`,
     })
 
   try {

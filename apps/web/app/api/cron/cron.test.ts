@@ -1,4 +1,7 @@
+import type { DocumentStore } from "@ktrader/db"
+import { memoryStore } from "@ktrader/db"
 import type { JobReport, JobTools } from "@ktrader/live/jobs/report"
+import { readRuns } from "@ktrader/live/jobs/runs"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { cronJob, readKey, withoutSecrets } from "./cron"
@@ -27,7 +30,22 @@ const report = (tools: JobTools): JobReport<{ words: string }> => ({
   left: null,
 })
 
+const log = vi.spyOn(console, "log")
+const logError = vi.spyOn(console, "error")
+/** The one line a run leaves in the log. */
+const lineOf = (spy: typeof log | typeof logError): unknown => {
+  expect(spy).toHaveBeenCalledTimes(1)
+  return JSON.parse(String(spy.mock.calls[0]?.[0]))
+}
+
+const connect = (store: DocumentStore | undefined): void => {
+  ;(globalThis as { ktraderDocuments?: DocumentStore }).ktraderDocuments = store
+}
+
 beforeEach(() => {
+  log.mockReset().mockReturnValue(undefined)
+  logError.mockReset().mockReturnValue(undefined)
+  connect(memoryStore())
   vi.useFakeTimers()
   vi.setSystemTime(NOW)
   vi.stubEnv("CRON_SECRET", SECRET)
@@ -35,6 +53,7 @@ beforeEach(() => {
   vi.stubEnv("BLOB_READ_WRITE_TOKEN", undefined)
 })
 afterEach(() => {
+  connect(undefined)
   vi.unstubAllEnvs()
   vi.useRealTimers()
 })
@@ -42,7 +61,7 @@ afterEach(() => {
 describe("cronJob", () => {
   it("runs the job for whoever sends the secret, and answers with its report", async () => {
     const run = vi.fn((tools: JobTools) => Promise.resolve(report(tools)))
-    const response = await call(cronJob(300, run), `Bearer ${SECRET}`)
+    const response = await call(cronJob("news", 300, run), `Bearer ${SECRET}`)
 
     expect(response.status).toBe(200)
     expect(response.headers.get("cache-control")).toBe("no-store")
@@ -64,7 +83,7 @@ describe("cronJob", () => {
 
   it("turns away everybody else, and never starts the job", async () => {
     const run = vi.fn((tools: JobTools) => Promise.resolve(report(tools)))
-    const handler = cronJob(60, run)
+    const handler = cronJob("news", 60, run)
     const wrong = [
       undefined,
       "",
@@ -91,7 +110,7 @@ describe("cronJob", () => {
     for (const unset of [undefined, "", "   "]) {
       vi.stubEnv("CRON_SECRET", unset)
       for (const authorization of [undefined, "Bearer ", "Bearer undefined"]) {
-        const response = await call(cronJob(60, run), authorization)
+        const response = await call(cronJob("news", 60, run), authorization)
         expect(response.status).toBe(503)
         expect(await response.json()).toEqual({
           error:
@@ -104,7 +123,7 @@ describe("cronJob", () => {
 
   it("answers in words when a job breaks, without a secret in them", async () => {
     vi.stubEnv("DATABASE_URL", "postgres://owner:hunter2hunter2@db.test/main")
-    const broken = cronJob(60, () => {
+    const broken = cronJob("news", 60, () => {
       vi.advanceTimersByTime(1_500)
       return Promise.reject(
         new Error(
@@ -123,7 +142,8 @@ describe("cronJob", () => {
 
   it("answers before the function is cut off, even when a job never stops", async () => {
     const stuck = cronJob(
-      60,
+      "news",
+      p,
       () => new Promise<JobReport<null>>(() => undefined)
     )
     const pending = call(stuck, `Bearer ${SECRET}`)
@@ -141,14 +161,14 @@ describe("cronJob", () => {
   })
 
   it("leaves no timer behind when the job answers in time", async () => {
-    const quick = cronJob(60, (tools) => Promise.resolve(report(tools)))
+    const quick = cronJob("news", 60, (tools) => Promise.resolve(report(tools)))
     await call(quick, `Bearer ${SECRET}`)
     expect(vi.getTimerCount()).toBe(0)
   })
 
   it("keeps secrets out of a report as well", async () => {
     vi.stubEnv("KALSHI_API_KEY_ID", "0f0f0f0f-key-id")
-    const leaky = cronJob(60, (tools) =>
+    const leaky = cronJob("news", 60, (tools) =>
       Promise.resolve({
         ...report(tools),
         did: { words: "Kalshi refused the key 0f0f0f0f-key-id." },
@@ -158,6 +178,101 @@ describe("cronJob", () => {
     expect(await response.json()).toMatchObject({
       did: { words: "Kalshi refused the key [hidden]." },
     })
+  })
+})
+
+describe("what a run leaves behind", () => {
+  const failing = (why: string) =>
+    cronJob("news", 60, (tools) =>
+      Promise.resolve({ ...report(tools), failed: why })
+    )
+  let store: DocumentStore
+  beforeEach(() => connect((store = memoryStore())))
+
+  it("answers 500 with the whole report when the main task failed", async () => {
+    const response = await call(
+      failing("Nothing was saved."),
+      `Bearer ${SECRET}`
+    )
+    expect(response.status).toBe(500)
+    expect(await response.json()).toMatchObject({
+      job: "test",
+      did: { words: "fine" },
+      failed: "Nothing was saved.",
+    })
+  })
+
+  it("logs one line for a good run and one error for a failed one", async () => {
+    await call(
+      cronJob("news", 60, (tools) => Promise.resolve(report(tools))),
+      `Bearer ${SECRET}`
+    )
+    expect(lineOf(log)).toMatchObject({
+      event: "job_run",
+      name: "news",
+      status: 200,
+      did: { words: "fine" },
+    })
+    expect(logError).not.toHaveBeenCalled()
+
+    log.mockClear()
+    await call(failing(`Refused with ${SECRET}.`), `Bearer ${SECRET}`)
+    expect(lineOf(logError)).toMatchObject({
+      status: 500,
+      failed: "Refused with [hidden].",
+    })
+    expect(log).not.toHaveBeenCalled()
+  })
+
+  it("logs a job that breaks and one that never stops, once each", async () => {
+    await call(
+      cronJob("news", 60, () => Promise.reject(new Error("Broken."))),
+      `Bearer ${SECRET}`
+    )
+    expect(lineOf(logError)).toMatchObject({ status: 500 })
+
+    logError.mockClear()
+    const stuck = call(
+      cronJob("news", 60, () => new Promise<JobReport<null>>(() => undefined)),
+      `Bearer ${SECRET}`
+    )
+    await vi.advanceTimersByTimeAsync(58_000)
+    expect((await stuck).status).toBe(504)
+    expect(lineOf(logError)).toMatchObject({ status: 504 })
+  })
+
+  it("says nothing about somebody without the secret", async () => {
+    await call(failing("Never run."), "Bearer something-else")
+    expect(log).not.toHaveBeenCalled()
+    expect(logError).not.toHaveBeenCalled()
+    expect((await readRuns(store)).news).toBeNull()
+  })
+
+  it("keeps the time of the last good run when a later one fails", async () => {
+    await call(
+      cronJob("news", 60, (tools) => Promise.resolve(report(tools))),
+      `Bearer ${SECRET}`
+    )
+    const good = { lastTs: NOW, goodTs: NOW, failed: null }
+    expect((await readRuns(store)).news).toEqual(good)
+
+    vi.setSystemTime(NOW + 60_000)
+    await call(failing(`Refused with ${SECRET}.`), `Bearer ${SECRET}`)
+    expect((await readRuns(store)).news).toEqual({
+      lastTs: NOW + 60_000,
+      goodTs: NOW,
+      failed: "Refused with [hidden].",
+    })
+  })
+
+  it("answers all the same when the run cannot be written down", async () => {
+    connect({ ...store, read: () => new Promise(() => undefined) })
+    const pending = call(
+      cronJob("news", 60, (tools) => Promise.resolve(report(tools))),
+      `Bearer ${SECRET}`
+    )
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect((await pending).status).toBe(200)
   })
 })
 

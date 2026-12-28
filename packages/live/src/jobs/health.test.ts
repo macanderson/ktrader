@@ -1,0 +1,177 @@
+import type { DocumentStore } from "@ktrader/db"
+import { memoryStore } from "@ktrader/db"
+import { beforeEach, describe, expect, it } from "vitest"
+
+import { fakePast } from "../testing/fake-past"
+import { advanceTrust } from "../trust"
+import { ARCHIVE_SERIES } from "./archive"
+import { jobsHealth, LATE_AFTER_MS } from "./health"
+import { JOBS, readRuns, saveRun } from "./runs"
+import { blobLike } from "./testing/market"
+
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+/** A Monday, two minutes past noon in New York. */
+const NOW = Date.UTC(2026, 11, 28, 17, 2)
+const TODAY = Date.UTC(2026, 11, 28)
+
+let store: DocumentStore
+
+/** Everything as it is a minute after every job has done its work. */
+beforeEach(async () => {
+  store = blobLike()
+  for (const job of JOBS)
+    await saveRun(store, job, { ts: NOW - MINUTE, failed: null })
+  const { load } = fakePast()
+  for (const series of ["KXBTC15M", "KXBTCD"] as const)
+    while (await advanceTrust(store, series, load, NOW));
+  await days(TODAY)
+  await copied(NOW - 2 * MINUTE, 100)
+})
+
+const days = async (through: number): Promise<void> => {
+  await store.write(
+    "jobs/history.json",
+    JSON.stringify({
+      through: { "btc-15m": through, "btc-hourly": through },
+      lockedFrom: {},
+    })
+  )
+  await store.write(
+    "jobs/archive.json",
+    JSON.stringify({
+      through: Object.fromEntries(
+        ARCHIVE_SERIES.map((series) => [series, through])
+      ),
+      days: {},
+      cleanedTs: 0,
+    })
+  )
+}
+const copied = (ts: number, megabytes: number): Promise<unknown> =>
+  store.write(
+    "journal-progress.json",
+    JSON.stringify({
+      window: 0,
+      done: {},
+      space: { usedBytes: megabytes * 1e6, limitBytes: 900e6, ts },
+      copiedTs: ts,
+    })
+  )
+const look = (now = NOW, hasDatabase = true) =>
+  jobsHealth({ store, now, hasDatabase })
+
+describe("jobsHealth", () => {
+  it("is well when every job did its work", async () => {
+    const health = await look()
+    expect(health).toMatchObject({
+      ok: true,
+      checkedTs: NOW,
+      late: [],
+      problems: [],
+      missing: [],
+    })
+    expect(health.jobs.minute).toEqual({
+      lastTs: NOW - MINUTE,
+      goodTs: NOW - MINUTE,
+      failed: null,
+      lateAfterMs: LATE_AFTER_MS.minute,
+      isLate: false,
+    })
+    expect(health.freshness?.datasets["btc-15m"]).toBe(TODAY)
+  })
+
+  it("names a job whose runs fail, once that has lasted too long", async () => {
+    const failed = "No odds were written down for this minute."
+    await saveRun(store, "minute", { ts: NOW, failed })
+    // One bad minute is no news.
+    const soon = await look()
+    expect(soon.late).toEqual([])
+    expect(soon.jobs.minute).toMatchObject({ failed, isLate: false })
+
+    const later = NOW + 11 * MINUTE
+    await saveRun(store, "minute", { ts: later, failed })
+    const health = await look(later)
+    expect(health.ok).toBe(false)
+    expect(health.late).toEqual(["minute"])
+    expect(health.problems).toEqual([
+      "The minute job is late. Its last good run ended at 2026-12-28 17:01 UTC. The last one failed: No odds were written down for this minute.",
+    ])
+  })
+
+  it("names a job that has stopped running, and one that never ran", async () => {
+    await store.remove(["jobs/runs/pack.json"])
+    await saveRun(store, "news", { ts: NOW - HOUR, failed: null })
+    const health = await look()
+    expect([...health.late].sort()).toEqual(["news", "pack"])
+    expect(health.jobs.pack).toBeNull()
+    expect(health.problems.join(" ")).toContain(
+      "The pack job is late. It has not ended a run yet."
+    )
+  })
+
+  it("names the jobs whose work falls behind although their runs end well", async () => {
+    await days(TODAY - 24 * HOUR)
+    const health = await look()
+    expect([...health.late].sort()).toEqual(["archive", "history"])
+    expect(health.problems).toContain(
+      "The dataset btc-15m is missing finished days."
+    )
+
+    await days(TODAY)
+    await store.remove(["trust/KXBTCD.json"])
+    const unlearned = await look()
+    expect(unlearned.late).toEqual(["minute"])
+    expect(unlearned.problems).toEqual([
+      "Nothing has been learned from KXBTCD yet.",
+    ])
+  })
+
+  it("says so when the journal does not reach the database", async () => {
+    await copied(NOW - 2 * HOUR, 100)
+    const health = await look()
+    expect(health.late).toEqual(["minute"])
+    expect(health.problems).toEqual([
+      "The journal was last copied into the database at 2026-12-28 15:02 UTC.",
+    ])
+    // Without a database it waits in the file storage, which is no fault.
+    expect(await look(NOW, false)).toMatchObject({
+      ok: true,
+      missing: ["database"],
+    })
+  })
+
+  it("speaks up at 70% of the journal's limit", async () => {
+    await copied(NOW, 629)
+    expect((await look()).ok).toBe(true)
+    await copied(NOW, 630)
+    const health = await look()
+    expect(health.ok).toBe(false)
+    expect(health.late).toEqual([])
+    expect(health.problems).toEqual([
+      "The database holds 630 MB of the 900 MB the journal may fill (70%). At 100% nothing more is copied into it.",
+    ])
+  })
+
+  it("knows nothing without file storage, and says so", async () => {
+    store = memoryStore()
+    const health = await look()
+    expect(health.ok).toBe(false)
+    expect(health.missing).toEqual(["file_storage"])
+    expect(health.problems).toHaveLength(1)
+  })
+})
+
+describe("saveRun", () => {
+  it("keeps the last good time while runs fail", async () => {
+    await saveRun(store, "pack", { ts: NOW, failed: "It broke." })
+    expect((await readRuns(store)).pack).toEqual({
+      lastTs: NOW,
+      goodTs: NOW - MINUTE,
+      failed: "It broke.",
+    })
+    await store.remove(["jobs/runs/pack.json"])
+    await saveRun(store, "pack", { ts: NOW, failed: "It broke." })
+    expect((await readRuns(store)).pack?.goodTs).toBeNull()
+  })
+})

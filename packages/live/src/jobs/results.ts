@@ -374,9 +374,7 @@ export async function collectResults(
   )
   const { events } = advance(state, found, [], clock.now())
   const kept = new Set(events.map(({ eventTicker }) => eventTicker))
-  report.waiting = events.filter(
-    ({ closeTs }) => closeTs <= clock.now()
-  ).length
+  report.waiting = events.filter(({ closeTs }) => closeTs <= clock.now()).length
   for (const { eventTicker, open } of state.events)
     if (!kept.has(eventTicker))
       report.gaveUp += open.filter(
@@ -459,8 +457,7 @@ export function advance(
     )
     if (!facts.wasRead) continue
     asked.add(eventTicker)
-    const isNews =
-      resolved.length + counted.length + facts.averaged.size > 0
+    const isNews = resolved.length + counted.length + facts.averaged.size > 0
     if (isNews || event.missedTs === undefined) event.missedTs = now
     if (event.tapes.length === 0)
       event.nextTs =

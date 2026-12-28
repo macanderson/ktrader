@@ -142,7 +142,7 @@ export async function jobsHealth({
     if (
       (freshness.datasets[plan.id] ?? 0) < newestDay(plan, now - DAYS_LATE_MS)
     )
-      isLate("history", `The dataset ${plan.id} is missing finished days.`)
+      markLate("history", `The dataset ${plan.id} is missing finished days.`)
   const archived = newestFullDay(now - DAYS_LATE_MS)
   const behind = ARCHIVE_SERIES.filter(
     (series) => (freshness.archive[series] ?? 0) < archived
