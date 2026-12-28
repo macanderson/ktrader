@@ -1,0 +1,88 @@
+import { type Db, memoryStore } from "@ktrader/db"
+import { beforeAll, describe, expect, it } from "vitest"
+
+import { sampleSources } from "../../e2e/journal-lab-samples"
+import type { Sources } from "../journal/sources"
+import { readLab, SCORES_PROBLEM, WEIGHTS_PROBLEM } from "./load"
+
+const DAY = 24 * 60 * 60_000
+/** The sealed weeks end at this moment. */
+const OPENING = Date.UTC(2027, 0, 17)
+const WINDOWS_SEALED_FROM = Date.UTC(2026, 11, 6)
+const HOURLY_SEALED_FROM = Date.UTC(2026, 11, 17)
+
+/** Made-up records, written by the real writers: in the sealed weeks, and just after them. */
+let stored: Sources
+let opened: Sources
+beforeAll(async () => {
+  stored = await sampleSources("sealed")
+  opened = await sampleSources("opened")
+}, 120_000)
+
+describe("the lab and the sealed weeks", () => {
+  it("opens them at midnight on 17 January 2027, and not a millisecond before", async () => {
+    // The same stored records, read with two clocks.
+    const before = await readLab({ ...opened, now: OPENING - 1 })
+    const after = await readLab({ ...opened, now: OPENING })
+
+    expect(before.held?.until).toBe(OPENING)
+    // Everything that finished in the last 30 days is sealed.
+    expect(before.scores).toBeNull()
+    const [windows, hourly] = before.weights
+    expect(windows?.series).toBe("KXBTC15M")
+    expect(hourly?.series).toBe("KXBTCD")
+    // A night says what was learned up to its midnight. The one that begins the seal is kept back too.
+    expect(windows?.nights.at(-1)?.ts).toBe(WINDOWS_SEALED_FROM - DAY)
+    expect(hourly?.nights.at(-1)?.ts).toBe(HOURLY_SEALED_FROM - DAY)
+    expect(windows?.held).toBeGreaterThan(40)
+    expect(hourly?.held).toBe(31)
+
+    expect(after.held).toBeNull()
+    expect(after.scores?.map(({ source }) => source)).toContain("blended")
+    for (const { nights, held } of after.weights) {
+      expect(held).toBe(0)
+      expect(nights.at(-1)?.ts).toBe(OPENING - DAY)
+    }
+    expect(after.weights[0]?.nights.length).toBe(
+      (windows?.nights.length ?? 0) + (windows?.held ?? 0)
+    )
+  })
+
+  it("scores what is not sealed while they last", async () => {
+    const read = await readLab(stored)
+    const ours = read.scores?.find(({ source }) => source === "blended")
+    // The hourly contracts of 5 and 16 December, and the windows of the 5th.
+    expect(ours?.n).toBe(49 + 39 + 39)
+    expect(read.scores?.length).toBeGreaterThan(2)
+    expect(read.problems).toEqual([])
+    expect(read.storage).toBe("memory")
+  })
+})
+
+describe("a lab that cannot be read", () => {
+  it("has nothing to show when no storage is connected", async () => {
+    const read = await readLab({
+      ...stored,
+      store: memoryStore(),
+      openDb: () => Promise.resolve(null),
+    })
+    expect(read).toMatchObject({
+      scores: null,
+      weights: [],
+      problems: [],
+      storage: "memory",
+    })
+  })
+
+  it("names each store that does not answer and still shows the rest", async () => {
+    const down = (): Promise<Db> => Promise.reject(new Error("secret://host"))
+    const withoutDatabase = await readLab({ ...stored, openDb: down })
+    expect(withoutDatabase.problems).toEqual([SCORES_PROBLEM])
+    expect(withoutDatabase.weights).toHaveLength(2)
+
+    const nothing = await readLab(await sampleSources("failed"))
+    expect(nothing.scores).toBeNull()
+    expect(nothing.weights).toEqual([])
+    expect(nothing.problems).toEqual([SCORES_PROBLEM, WEIGHTS_PROBLEM])
+  })
+})
