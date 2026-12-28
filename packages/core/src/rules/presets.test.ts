@@ -20,7 +20,7 @@ describe("the rule on duty in the bot", () => {
     }
     expect(note.length).toBeLessThan(160)
     expect(describeRule(rule)).toBe(
-      "Every 60 seconds, up to 13 times, buys the side that the blended odds put at least 1 cent above its price after the fee when it costs 2 to 98 cents with 2 to 14 minutes left. Holds to the result."
+      "Every 60 seconds, up to 13 times, buys the side that the blended odds put at least 1 cent above its price after the fee when it costs 2 to 98 cents with 2 to 14 minutes left and a spread of at most 3 cents, but not around scheduled news. Holds to the result."
     )
   })
 })
