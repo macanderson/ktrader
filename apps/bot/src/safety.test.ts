@@ -1,0 +1,466 @@
+/** What must hold when something around the bot changes or breaks: its code, the signal log, the database, the exchange's answers. */
+import type { BotStatus, EquityPoint } from "@ktrader/core"
+import { behaviourChecksum, CONTRACT, ruleChecksum } from "@ktrader/core"
+import type { BotHistory } from "@ktrader/db"
+import { describe, expect, it } from "vitest"
+
+import { bench, LIMITS, market, OPEN, ruleWith } from "./testing/bench"
+import type { Bench } from "./testing/bench"
+
+const TICKER = "TEST-1"
+const MINUTE = 60_000
+/** Buys one YES contract at the price on offer and holds it to the result. */
+const TAKE = ruleWith()
+/** The same, up to five times, and out again five cents lower. */
+const STOP = ruleWith({ exit: { stop: 5 }, maxEntries: 5 })
+
+/** Code that gives every rule another name, as a release does that decides differently. */
+const otherCode = (frozen: string): string =>
+  `${frozen.slice(0, 3)}${"0".repeat(28)}`
+
+/** Lets the signal log refuse every write until it is told otherwise. */
+function breakLog({ store }: Bench): { isDown: boolean } {
+  const log = { isDown: false }
+  const swap = store.compareAndSwap.bind(store)
+  store.compareAndSwap = (name, body, expected) =>
+    log.isDown && name.includes("/signals/")
+      ? Promise.reject(new Error("The store did not answer."))
+      : swap(name, body, expected)
+  return log
+}
+
+/** A database that keeps every save it was given, and can be down. */
+function database() {
+  const saves: BotHistory[] = []
+  const db = {
+    isDown: false,
+    saves,
+    tries: 0,
+    save: (history: BotHistory): Promise<void> => {
+      db.tries += 1
+      if (db.isDown)
+        return Promise.reject(new Error("The database did not answer."))
+      saves.push(history)
+      return Promise.resolve()
+    },
+    runIds: (): string[] => [...new Set(saves.map(({ run }) => run.id))],
+    /** The row of a run as it was saved last. */
+    row: (id: string): BotHistory["run"] | undefined =>
+      saves.findLast(({ run }) => run.id === id)?.run,
+    curve: (id: string): EquityPoint[] =>
+      saves
+        .filter(({ run }) => run.id === id)
+        .flatMap(({ equity = [] }) => equity),
+  }
+  return db
+}
+
+describe("a run whose code changes", () => {
+  it("stays open, sells at its stop, and opens nothing", async () => {
+    const desk = bench()
+    const before = desk.trader("a")
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(STOP)
+    await desk.run(8_000)
+    expect(before.state?.account.positions[TICKER]?.qty).toBe(CONTRACT)
+    const runId = before.state?.run?.id
+    before.leave()
+    await desk.run(2_000)
+    expect(before.isGone).toBe(true)
+
+    const after = desk.trader("b", { checksumLike: otherCode })
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.run(4_000)
+    const status = await desk.status()
+    expect(status).toMatchObject({ runId, state: "halted", stopReason: null })
+    expect(status?.note).toContain("The bot's code has changed")
+    expect(status?.note).not.toContain("The plan was changed")
+    expect(after.state?.run).toMatchObject({ id: runId, endedTs: null })
+    expect(desk.sends).toHaveLength(1)
+
+    desk.quote(TICKER, 42, 44)
+    await desk.run(4_000)
+    expect(desk.sends).toHaveLength(2)
+    expect(desk.sends[1]).toMatchObject({ reduceOnly: true, saved: true })
+    // The rule would buy again, up to five times. This code may not.
+    for (let n = 0; n < 5; n++) {
+      desk.quote(TICKER, 48, 50)
+      await desk.run(4_000)
+    }
+    expect(desk.sends).toHaveLength(2)
+    expect(after.state?.run).toMatchObject({ id: runId, endedTs: null })
+    expect((await desk.status())?.positions).toEqual([])
+  })
+
+  it("goes on as before when only the closer look at it is new", async () => {
+    const desk = bench()
+    const before = desk.trader("a")
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(STOP)
+    await desk.run(8_000)
+    expect(before.state?.run).toMatchObject({
+      checksum: ruleChecksum(STOP),
+      behaviour: behaviourChecksum(STOP),
+    })
+    before.leave()
+    await desk.run(2_000)
+    await forgetNews(desk)
+    const after = desk.trader("b")
+    desk.list(market())
+    desk.quote(TICKER, 42, 44)
+    await desk.run(4_000)
+    // A document of an older bot still loads, and its run goes on.
+    expect((await desk.status())?.state).toBe("running")
+    expect(desk.sends[1]).toMatchObject({ reduceOnly: true })
+    expect(after.state?.run?.id).toBe(before.state?.run?.id)
+  })
+})
+
+/** Rewrites the state as a bot saved it that did not know the newer fields. */
+async function forgetNews({ store }: Bench): Promise<void> {
+  const name = "bot/owner/state.json"
+  const found = await store.read(name)
+  if (!found) throw new Error("There is no state.")
+  const state = JSON.parse(new TextDecoder().decode(found.body)) as Record<
+    string,
+    unknown
+  > & { run: Record<string, unknown> }
+  for (const key of ["pastRuns", "equity", "signalBreak"])
+    Reflect.deleteProperty(state, key)
+  for (const key of ["limits", "behaviour"])
+    Reflect.deleteProperty(state.run, key)
+  await store.compareAndSwap(name, JSON.stringify(state), found.etag)
+}
+
+describe("while the signal log cannot be written", () => {
+  it("the rule still sells, and the log gets its lines later", async () => {
+    const desk = bench()
+    const log = breakLog(desk)
+    const trader = desk.trader("a")
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(STOP)
+    await desk.run(8_000)
+    expect((await desk.status())?.positions).toHaveLength(1)
+
+    log.isDown = true
+    // Long enough for the price a minute after the signal, which has to go into the log.
+    await desk.run(MINUTE)
+    desk.quote(TICKER, 42, 44)
+    await desk.run(4_000)
+    const status = await desk.status()
+    expect(status?.positions).toEqual([])
+    expect(status?.problem).toContain("The signal log could not be written.")
+    expect(desk.sends).toHaveLength(2)
+    expect(desk.sends[1]).toMatchObject({
+      reduceOnly: true,
+      saved: true,
+      leased: true,
+    })
+
+    log.isDown = false
+    await desk.run(4_000)
+    expect(await desk.checkLog(trader)).toMatchObject({ ok: true })
+    expect(trader.state?.signals.outbox).toEqual([])
+  })
+
+  it("a stop by the owner still sells what is held", async () => {
+    const desk = bench()
+    const log = breakLog(desk)
+    desk.trader("a")
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(TAKE, { flattenOnStop: true })
+    await desk.run(8_000)
+    log.isDown = true
+    await desk.control({ enabled: false })
+    desk.quote(TICKER, 47, 49)
+    await desk.run(8_000)
+    expect((await desk.status())?.positions).toEqual([])
+    expect(desk.sends.at(-1)).toMatchObject({ reduceOnly: true })
+  })
+
+  it("a waiting order can still be canceled", async () => {
+    const desk = bench()
+    const log = breakLog(desk)
+    const trader = desk.trader("a")
+    desk.list(market())
+    desk.quote(TICKER, 48, 52)
+    await desk.arm(
+      ruleWith({
+        order: {
+          kind: "wait",
+          offset: 1,
+          cancelAfter: 300,
+          cancelOnMove: null,
+        },
+      })
+    )
+    await desk.run(4_000)
+    expect((await desk.status())?.openOrders).toHaveLength(1)
+    log.isDown = true
+    const canceled: string[] = []
+    const [gateway] = desk.gateways
+    if (!gateway) throw new Error("No gateway was opened.")
+    const cancel = gateway.cancel.bind(gateway)
+    gateway.cancel = (order) => {
+      canceled.push(order.clientId)
+      return cancel(order)
+    }
+    await desk.control({ enabled: false })
+    await desk.run(8_000)
+    expect(canceled).toEqual([desk.sends[0]?.clientId])
+    expect(trader.state?.run?.endedTs).not.toBe(null)
+  })
+})
+
+describe("the history", () => {
+  it("gets every order and trade once when the database was down across two runs and a restart", async () => {
+    const desk = bench()
+    const db = database()
+    db.isDown = true
+    const before = desk.trader("a", { saveHistory: db.save })
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(TAKE)
+    await desk.run(8_000)
+    const limits = (await desk.status())?.limits
+    // The owner changes the limits later. The run started with the others.
+    await desk.control({ limits: { ...LIMITS, maxOrderContracts: 3 } })
+    await desk.run(8_000)
+    await desk.control({ enabled: false })
+    await desk.run(8_000)
+    const first = before.state?.run?.id
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(TAKE)
+    await desk.run(8_000)
+    const second = before.state?.run?.id
+    expect(second).not.toBe(first)
+    expect(before.state?.account.positions[TICKER]?.qty).toBe(2 * CONTRACT)
+    expect(db.saves).toEqual([])
+
+    // The process dies, and the next one finds everything in the saved state.
+    desk.kill(before)
+    const after = desk.trader("b", { saveHistory: db.save })
+    desk.list(market())
+    await desk.run(100_000)
+    expect(after.isHolding).toBe(true)
+    db.isDown = false
+    await desk.run(30_000)
+
+    expect(db.runIds().sort()).toEqual([first, second].sort())
+    const orders = db.saves.flatMap(({ run, orders: rows = [] }) =>
+      rows.map(({ clientId, status }) => [run.id, clientId, status])
+    )
+    const [one, two] = desk.sends.map(({ clientId }) => clientId)
+    expect(orders.sort()).toEqual(
+      [
+        [first, one, "filled"],
+        [second, two, "filled"],
+      ].sort()
+    )
+    const fills = db.saves.flatMap(({ fills: rows = [] }) => rows)
+    expect(fills.map(({ id }) => id).sort()).toEqual(
+      [...(after.state?.account.fillIds ?? [])].sort()
+    )
+    expect(fills).toHaveLength(2)
+    expect(db.row(first ?? "")).toMatchObject({
+      stopReason: "stopped_by_owner",
+      limits,
+      plan: { counted: false, checksum: ruleChecksum(TAKE) },
+    })
+    expect(db.row(first ?? "")?.endedTs).not.toBe(null)
+    expect(db.row(second ?? "")?.endedTs).toBe(null)
+    expect(after.state?.unsaved).toEqual({ orders: [], fills: [] })
+  })
+
+  it("keeps a row that changed while it was being saved", async () => {
+    const desk = bench()
+    const db = database()
+    let answer: (() => void) | null = null
+    const slow = (history: BotHistory): Promise<void> =>
+      new Promise((done) => {
+        answer = () => {
+          void db.save(history)
+          done()
+        }
+      })
+    const trader = desk.trader("a", {
+      saveHistory: slow,
+      timing: { historyMs: 5_000 },
+    })
+    desk.list(market())
+    await desk.arm(TAKE)
+    // The save of the run's start is still on its way when the order is sent and filled.
+    await desk.run(2_000)
+    desk.quote(TICKER, 48, 50)
+    await desk.run(4_000)
+    expect(trader.state?.unsaved.fills).toHaveLength(1)
+    const release = (): void => {
+      answer?.()
+      answer = null
+    }
+    release()
+    await desk.run(1_000)
+    expect(trader.state?.unsaved.fills).toHaveLength(1)
+    release()
+    await desk.run(1_000)
+    expect(trader.state?.unsaved).toEqual({ orders: [], fills: [] })
+    expect(db.saves.flatMap(({ fills = [] }) => fills)).toHaveLength(1)
+  })
+
+  it("draws a curve that ends at the profit of its run, also after a loss on the same day", async () => {
+    const desk = bench()
+    const db = database()
+    const trader = desk.trader("a", { saveHistory: db.save })
+    const first = market()
+    const second = market({ ticker: "TEST-2" })
+    desk.list(first)
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(TAKE)
+    await desk.run(8_000)
+    desk.list({ ...first, status: "determined", result: "no" })
+    await desk.run(4_000)
+    await desk.control({ enabled: false })
+    await desk.run(8_000)
+    const losing = trader.state?.run?.id ?? ""
+
+    desk.list(second)
+    desk.quote("TEST-2", 48, 50)
+    await desk.arm(TAKE)
+    await desk.run(8_000)
+    desk.list({ ...second, status: "determined", result: "yes" })
+    await desk.run(4_000)
+    const winning = trader.state?.run?.id ?? ""
+    expect(winning).not.toBe(losing)
+
+    // Half a dollar and a fee are lost, and then half a dollar less a fee is won.
+    expect(db.row(losing)?.pnl).toBe(-517_500)
+    expect(db.row(winning)?.pnl).toBe(482_500)
+    expect(db.curve(losing).at(0)?.pnl).toBe(0)
+    expect(db.curve(losing).at(-1)?.pnl).toBe(-517_500)
+    expect(db.curve(winning).at(0)?.pnl).toBe(0)
+    expect(db.curve(winning).at(-1)?.pnl).toBe(482_500)
+  })
+
+  it("is left alone for a quarter of an hour while nothing happens, and for good after the end", async () => {
+    const desk = bench()
+    const db = database()
+    const trader = desk.trader("a", { saveHistory: db.save })
+    desk.list(market())
+    // Nothing ever costs this little, so the bot never trades.
+    await desk.arm(ruleWith({ filters: { price: { min: 1, max: 2 } } }))
+    await desk.run(5_000)
+    expect(db.tries).toBe(1)
+    const runId = trader.state?.run?.id ?? ""
+    await desk.run(14 * MINUTE + 50_000)
+    expect(db.tries).toBe(1)
+    await desk.run(10_000)
+    expect(db.tries).toBe(2)
+    // One point a minute, and one at the start.
+    expect(db.curve(runId).length).toBeGreaterThanOrEqual(15)
+    expect(db.curve(runId).length).toBeLessThanOrEqual(17)
+
+    await desk.control({ enabled: false })
+    await desk.run(8_000)
+    expect(db.tries).toBe(3)
+    expect(db.row(runId)?.stopReason).toBe("stopped_by_owner")
+    await desk.run(20 * MINUTE)
+    expect(db.tries).toBe(3)
+  })
+})
+
+describe("the comparison of the positions with the exchange", () => {
+  it.each<[string, () => Promise<never>, number]>([
+    [
+      "fails",
+      () => Promise.reject(new Error("The exchange said 500.")),
+      100_000,
+    ],
+    ["is never answered", () => new Promise<never>(() => undefined), 130_000],
+  ])("opens nothing new after it %s three times", async (_name, ask, ms) => {
+    const desk = bench()
+    const trader = desk.trader("a")
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    // Waits for a lower price.
+    await desk.arm(ruleWith({ filters: { price: { min: 10, max: 45 } } }))
+    await desk.run(8_000)
+    const checked = trader.status?.positionsCheckedTs
+    expect(checked).toBeGreaterThan(OPEN)
+
+    const [gateway] = desk.gateways
+    if (!gateway) throw new Error("No gateway was opened.")
+    const answer = gateway.positions.bind(gateway)
+    gateway.positions = ask
+    await desk.run(ms)
+    expect(trader.status?.positionsCheckedTs).toBe(checked)
+    desk.quote(TICKER, 40, 42)
+    await desk.run(4_000)
+    expect((await desk.status())?.problem).toContain(
+      "The bot could not compare its positions with the exchange's"
+    )
+    expect(desk.sends).toEqual([])
+    const refused = (await desk.signals()).map(({ line }) => line)
+    expect(refused.at(-1)).toMatchObject({ kind: "signal", order: null })
+
+    gateway.positions = answer
+    await desk.run(32_000)
+    expect(trader.status?.positionsCheckedTs).toBeGreaterThan(checked ?? 0)
+    expect((await desk.status())?.problem ?? "").not.toContain("compare")
+    desk.quote(TICKER, 40, 42)
+    await desk.run(4_000)
+    expect(desk.sends).toHaveLength(1)
+  })
+})
+
+describe("the status while no prices arrive", () => {
+  it("says since when, and is not written again for every second", async () => {
+    const desk = bench()
+    const trader = desk.trader("a")
+    const written: BotStatus[] = []
+    for (const key of ["write", "compareAndSwap"] as const) {
+      const save = desk.store[key].bind(desk.store) as (
+        name: string,
+        body: string | Uint8Array,
+        expected: string | null
+      ) => Promise<string | null>
+      Object.assign(desk.store, {
+        [key]: (
+          name: string,
+          body: string | Uint8Array,
+          expected: string | null
+        ) => {
+          const text =
+            typeof body === "string" ? body : new TextDecoder().decode(body)
+          if (name.endsWith("status.json"))
+            written.push(JSON.parse(text) as BotStatus)
+          return save(name, body, expected)
+        },
+      })
+    }
+    desk.list(market())
+    await desk.arm(TAKE)
+    await desk.run(2_000)
+    // The last price is too old for the bot's limits a few seconds later, and then nothing comes any more.
+    desk.quote(TICKER, 1, 99)
+    const last = desk.now
+    await desk.run(20_000)
+    const { problem, quietSinceTs } = trader.status ?? {}
+    expect(quietSinceTs).toBe(last)
+    expect(problem).toContain("No prices have arrived since")
+    written.length = 0
+    await desk.run(5 * MINUTE)
+    expect(trader.status).toMatchObject({ problem, quietSinceTs })
+    // A sign of life every half minute, and the position check in between.
+    expect(written.length).toBeGreaterThan(5)
+    expect(written.length).toBeLessThanOrEqual(21)
+
+    desk.quote(TICKER, 1, 99)
+    await desk.run(1_000)
+    expect(trader.status).toMatchObject({ problem: null, quietSinceTs: null })
+  })
+})
