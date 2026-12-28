@@ -1,0 +1,35 @@
+{
+  "name": "ktrader-infra",
+  "version": "0.0.0",
+  "description": "The AWS setup of the ktrader platform, as an AWS CDK app",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "lint": "eslint",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "cdk": "cdk",
+    "synth": "cdk synth --quiet"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "2.279.0",
+    "constructs": "10.8.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "@types/node": "^22.19.0",
+    "aws-cdk": "2.1152.0",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.1.8",
+    "prettier": "^3.10.3",
+    "tsx": "^4.23.16",
+    "typescript": "6.0.3",
+    "typescript-eslint": "~8.77.0",
+    "vitest": "^5.1.2"
+  },
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": "22.x"
+  }
+}

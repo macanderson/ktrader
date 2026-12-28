@@ -30,7 +30,7 @@ import { CENT, PRICE_ONE, priceFromCents } from "../units"
 import type { Micros, Price, Qty } from "../units"
 
 export interface RuleState {
-  /** Trades started on this market. Attempts that never filled do not count. */
+  /** Trades started on this market. Attempts that never filled do not count, except for a rule that buys in turns. */
   readonly entries: number
   /** Orders placed so far, which gives every order a number of its own. */
   readonly sent: number
@@ -86,6 +86,8 @@ const TAKE_LIFE_MS = 3_000
 const BUY_AGAIN_MS = 2_000
 const SELL_AGAIN_MS = 1_000
 const CANCEL_AGAIN_MS = 2_000
+/** How late a rule that buys in turns may still take its turn. The study it follows looks at the turn itself. */
+const TURN_MS = 5_000
 /** How far below the best bid a sale may go when the rule has to get out. */
 const EXIT_SLIPPAGE = 5 * CENT
 
@@ -111,6 +113,8 @@ export function stepRule(
   before: RuleState,
   view: MarketView
 ): RuleStep {
+  if (rule.every !== undefined)
+    return takeTurn(rule, rule.every * 1_000, before, view)
   const step: RuleStep = { state: notice(rule, before, view), intents: [] }
   const { spec, ts, orders } = view
   if (spec.status !== "open" || ts >= spec.closeTs) return step
@@ -172,7 +176,7 @@ function enter(rule: Rule, step: RuleStep, view: MarketView): RuleStep {
   const { state } = step
   const { ts, past } = view
   if (state.entries >= rule.maxEntries || ts < state.pausedUntil) return step
-  if (!mayEnter(rule.filters, view)) return step
+  if (!mayEnter(rule.filters, view, ts)) return step
   const index = past.index(0)
   if (index === null && watchesBitcoin(rule)) return step
   const signal = entrySignal(rule, view)
@@ -194,18 +198,67 @@ function enter(rule: Rule, step: RuleStep, view: MarketView): RuleStep {
 const watchesBitcoin = ({ order }: Rule): boolean =>
   order.kind === "wait" && order.cancelOnMove !== null
 
-function mayEnter(filters: Filters, view: MarketView): boolean {
+/** Whether the filters let the rule in, with the time taken as `ts`. */
+function mayEnter(filters: Filters, view: MarketView, ts: number): boolean {
   const { secondsLeft, maxSpread, hours, skipNews } = filters
-  const left = (view.spec.closeTs - view.ts) / 1_000
+  const left = (view.spec.closeTs - ts) / 1_000
   if (left < secondsLeft.min || left > secondsLeft.max) return false
   if (skipNews && view.newsWindow) return false
   const spread = (view.ask ?? PRICE_ONE) - (view.bid ?? 0)
   if (!(spread > 0 && spread <= priceFromCents(maxSpread))) return false
   if (hours === null) return true
-  const { hour } = newYork(view.ts)
+  const { hour } = newYork(ts)
   return hours.from < hours.to
     ? hour >= hours.from && hour < hours.to
     : hour >= hours.from || hour < hours.to
+}
+
+/** How long ago the last turn was. The turns are counted back from the close. */
+export const sinceTurn = (
+  everyMs: number,
+  closeTs: number,
+  ts: number
+): number => (everyMs - ((closeTs - ts) % everyMs)) % everyMs
+
+/**
+ * A rule that buys in turns and holds everything to the result. Each turn is
+ * decided once, by the first look that shows a price and the odds. What is held
+ * does not matter: when the other side is bought, the exchange sets the two off
+ * against each other, which is worth the same as holding both.
+ */
+function takeTurn(
+  rule: Rule,
+  everyMs: number,
+  before: RuleState,
+  view: MarketView
+): RuleStep {
+  const { spec, ts, orders, bid, ask } = view
+  const state = forgetCanceled(before, orders)
+  const step: RuleStep = { state, intents: [] }
+  if (spec.status !== "open" || ts >= spec.closeTs) return step
+  if (orders.some(({ status }) => status !== "resting")) return step
+  if (orders.length > 0)
+    return orders.reduce(
+      (soFar, order) => cancel(soFar, order, ts, "It did not trade at once."),
+      step
+    )
+  if (state.entries >= rule.maxEntries || ts < state.pausedUntil) return step
+  const late = sinceTurn(everyMs, spec.closeTs, ts)
+  if (late > TURN_MS) return step
+  const { entry } = rule
+  if (bid === null && ask === null) return step
+  if (entry.kind === "edge" && view[entry.odds] === null) return step
+
+  const turn = ts - late
+  const decided = { ...state, pausedUntil: turn + everyMs }
+  const pass: RuleStep = { state: decided, intents: [] }
+  if (!mayEnter(rule.filters, view, turn)) return pass
+  const side = entrySignal(rule, view)
+  if (side === null || side === "both") return pass
+  const request = entryOrder(rule, side, view)
+  if (request === null) return pass
+  const entries = state.entries + 1
+  return place({ state: { ...decided, entries }, intents: [] }, request)
 }
 
 function entryOrder(rule: Rule, side: Side, view: MarketView): NewOrder | null {

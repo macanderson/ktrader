@@ -64,6 +64,12 @@ describe("parseRule", () => {
     ["size.cap", { size: { kind: "kelly", fraction: 1, bankroll: 10 } }],
     ["maxEntries", { maxEntries: 0 }],
     ["cooldown", { cooldown: -1 }],
+    ["every", { every: null }],
+    ["every", { every: 0 }],
+    // A rule that buys in turns only buys, at once and a fixed number.
+    ["every", { every: 60, order: WAIT }],
+    ["every", { every: 60, size: { kind: "dollars", dollars: 5 } }],
+    ["every", { every: 60, exit: { ...ruleWith().exit, target: 5 } }],
   ])("says that %s is wrong", (field, change) => {
     expect(wrongWith({ ...ruleWith(), ...change })).toEqual([field])
   })
@@ -251,6 +257,7 @@ describe("parseRule", () => {
     ],
     ["maxEntries", 1, 100, 1, (maxEntries) => ({ maxEntries })],
     ["cooldown", 0, 3_600, 1, (cooldown) => ({ cooldown })],
+    ["every", 30, 900, 1, (every) => ({ every })],
   ])(
     "takes %s from %s to %s and no further",
     (field, lowest, highest, step, change) => {

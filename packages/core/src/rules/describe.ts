@@ -21,8 +21,13 @@ export interface RuleWords {
 
 export function ruleInWords(rule: Rule): RuleWords {
   const { market, entry, filters, order, exit, size } = rule
-  const { maxEntries, cooldown } = rule
-  const buys = order.kind === "take" ? "Buys" : "Waits to buy"
+  const { every, maxEntries } = rule
+  const buys =
+    every !== undefined
+      ? `Every ${time(every)}, up to ${maxEntries} times, buys`
+      : order.kind === "take"
+        ? "Buys"
+        : "Waits to buy"
   const only = filterWords(filters)
   return {
     parts: [
@@ -32,13 +37,7 @@ export function ruleInWords(rule: Rule): RuleWords {
       { label: "Orders", text: orderPart(order) },
       { label: "Sells", text: exitPart(exit) },
       { label: "Size", text: sizePart(size) },
-      {
-        label: "How often",
-        text:
-          maxEntries === 1
-            ? "Once per contract"
-            : `Up to ${maxEntries} times per contract, ${span(cooldown)} apart`,
-      },
+      { label: "How often", text: oftenPart(rule) },
     ],
     sentence: `${buys} ${entryWords(entry, market)}${only.map(({ words }) => words).join("")}. ${exitWords(exit)}.`,
   }
@@ -161,6 +160,14 @@ function sizePart(size: Rule["size"]): string {
       return `${size.fraction} of the Kelly stake for a bankroll of ${dollars(bankroll)}${most}`
     }
   }
+}
+
+function oftenPart({ every, maxEntries, cooldown }: Rule): string {
+  if (every !== undefined)
+    return `Every ${span(every)} while it holds, up to ${maxEntries} orders per contract`
+  return maxEntries === 1
+    ? "Once per contract"
+    : `Up to ${maxEntries} times per contract, ${span(cooldown)} apart`
 }
 
 /* The sentences */

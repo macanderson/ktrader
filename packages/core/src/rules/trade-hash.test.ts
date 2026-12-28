@@ -42,6 +42,11 @@ describe("tradeHash", () => {
       { maxEntries: 1, cooldown: 300 },
     ],
     [
+      "a pause in a rule that buys in turns",
+      { every: 60, maxEntries: 5, cooldown: 0 },
+      { every: 60, maxEntries: 5, cooldown: 300 },
+    ],
+    [
       "a way to sell at a target that is not there",
       { exit: { target: null, targetStyle: "wait" } },
       { exit: { target: null, targetStyle: "take" } },

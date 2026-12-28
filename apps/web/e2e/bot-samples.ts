@@ -24,6 +24,7 @@ import {
   type SignalEntry,
   type SignalLine,
 } from "@ktrader/core"
+import { LEARNED_ODDS } from "@ktrader/core/rules/every-minute"
 import {
   appendSignals,
   chainSignal,
@@ -594,7 +595,12 @@ async function writeScene(
       // Somebody set the plan to real money, with a frozen rule. The page has no command for that.
       await setBotPlan(store, viewer, BOT_SAMPLE_NOW - 2 * MINUTE, {
         mode: "live",
-        plan: { ...defaultPlan(), counted: true, checksum: CHECKSUM },
+        plan: {
+          ...defaultPlan(),
+          rule: LEARNED_ODDS,
+          counted: true,
+          checksum: ruleChecksum(LEARNED_ODDS),
+        },
         flattenOnStop: false,
       })
       return writeBotStatus(store, viewer, {

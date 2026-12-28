@@ -42,8 +42,9 @@ export function plainRule(
     order: plainOrder(rule.order, filters),
     exit: plainExit(rule.exit),
     size: plainSize(rule),
-    // There is no pause between one trade and none.
-    cooldown: rule.maxEntries === 1 ? 0 : rule.cooldown,
+    // There is no pause after the only trade, and a rule that buys in turns goes by its turns.
+    cooldown:
+      rule.maxEntries === 1 || rule.every !== undefined ? 0 : rule.cooldown,
   }
 }
 

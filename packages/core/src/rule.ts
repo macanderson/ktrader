@@ -93,6 +93,14 @@ export interface Rule {
   /** Most entries per contract, and the pause between them in seconds. */
   maxEntries: number
   cooldown: number
+  /**
+   * Buys in turns: every so many seconds, counted back from the close, the rule
+   * looks once and may buy again, also while it holds what it bought before.
+   * Then `maxEntries` counts the orders sent, filled or not, and there is no
+   * other pause. Left out, the rule makes one trade after the other. Such a rule
+   * trades on paper only (`permission` in `bot.ts`).
+   */
+  every?: number
 }
 
 /** How quickly orders reach the exchange. Every result states the reaction time it assumed. */

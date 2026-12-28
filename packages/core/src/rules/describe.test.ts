@@ -281,6 +281,9 @@ describe("the parts of a rule", () => {
     expect(say("How often", { maxEntries: 3, cooldown: 120 })).toBe(
       "Up to 3 times per contract, 2 min apart"
     )
+    expect(say("How often", { maxEntries: 13, every: 60 })).toBe(
+      "Every 1 min while it holds, up to 13 orders per contract"
+    )
   })
 
   it("leave no gap in any ready-made rule", () => {
