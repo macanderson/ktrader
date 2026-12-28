@@ -3,33 +3,26 @@
 import type { BacktestResult, Desk } from "@ktrader/core"
 import * as React from "react"
 
+import { BOT_SAMPLES } from "@/app/kit/bot-samples"
 import { sampleFlowHistory, unknownFlowDesk } from "@/app/kit/flow-samples"
 import {
   closedDesk,
   closingDesk,
-  equityOf,
   practiceFeed,
   quietBacktest,
   SAMPLE_NOW,
   sampleAlerts,
   sampleBacktest,
   sampleBins,
-  sampleBot,
-  sampleBotEvents,
   sampleCalendar,
   sampleDesk,
   sampleNews,
   sampleOrders,
-  samplePlaybook,
   samplePredictions,
-  sampleRule,
   sampleScoreLines,
   sampleSources,
   sampleTiers,
   sampleTrials,
-  silentBot,
-  stoppedBot,
-  stoppedBotEvents,
 } from "@/app/kit/samples"
 import type { SampleName } from "@/app/kit/sample-names"
 import { type Live, LiveProvider } from "@/components/live-provider"
@@ -39,12 +32,7 @@ import {
   BacktestSkeleton,
   BacktestView,
 } from "@/components/views/backtest"
-import {
-  type BotData,
-  BotHeader,
-  BotSkeleton,
-  BotView,
-} from "@/components/views/bot"
+import { BotSkeleton } from "@/components/views/bot"
 import { FlowHistoryView, FlowView } from "@/components/views/flow"
 import {
   JournalHeader,
@@ -72,28 +60,6 @@ const backtest = (result: BacktestResult) => (
         },
         result,
         trials: sampleTrials,
-      }}
-    />
-  </>
-)
-
-const bot = (data: Pick<BotData, "status" | "equity"> & Partial<BotData>) => (
-  <>
-    <BotHeader />
-    <BotView
-      data={{
-        control: {
-          plan: {
-            kind: "rule",
-            rule: sampleRule,
-            counted: false,
-            checksum: null,
-          },
-          armedUntil: SAMPLE_NOW + DAY / 6,
-        },
-        playbook: null,
-        events: sampleBotEvents,
-        ...data,
       }}
     />
   </>
@@ -135,18 +101,7 @@ const VIEWS: Record<SampleName, React.ReactNode> = {
   markets: <MarketsView />,
   backtest: backtest(sampleBacktest),
   "backtest-no-trades": backtest(quietBacktest),
-  bot: bot({ status: sampleBot, equity: equityOf(5, -8.1) }),
-  "bot-stopped": bot({
-    status: stoppedBot,
-    equity: equityOf(6, -31.4),
-    events: stoppedBotEvents,
-  }),
-  "bot-playbook": bot({
-    status: silentBot,
-    equity: equityOf(9, 12.6),
-    control: { plan: { kind: "playbook" }, armedUntil: 0 },
-    playbook: samplePlaybook,
-  }),
+  ...BOT_SAMPLES,
   news,
   "news-quiet": news,
   journal: (

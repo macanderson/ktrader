@@ -284,7 +284,7 @@ interface PostgresInMemory {
  * runner. PGlite is a development dependency of `packages/db`, so it is looked
  * up there when it is needed and is never part of the built app.
  */
-async function openPostgres(): Promise<PostgresInMemory> {
+export async function openPostgres(): Promise<PostgresInMemory> {
   type Pool = Parameters<typeof onPool>[0]
   interface Config {
     connection: { parse(query: object): void }

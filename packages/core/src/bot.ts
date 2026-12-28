@@ -441,6 +441,61 @@ export interface BotStatus {
   problem: string | null
 }
 
+/** The bot writes a sign of life at least every 30 seconds. After a minute without one it is taken to be gone. */
+export const BOT_SILENT_MS = 60_000
+
+/** Whether the last sign of life is too old for the bot to be running. A time that is no number counts as silence. */
+export const isBotSilent = (heartbeatTs: number, now: number): boolean =>
+  !(now - heartbeatTs <= BOT_SILENT_MS)
+
+/** The losses that end a run, as `lossStop` names them. */
+export type LossStop = Extract<
+  StopReason,
+  "daily_loss" | "total_loss" | "drawdown"
+>
+
+/** How far a run is from one of its stops. */
+export interface StopDistance {
+  stop: LossStop
+  /** The limit in force. */
+  limit: Micros
+  /** What the run can still lose before this stop ends it. Zero or less: the stop is reached. */
+  left: Micros
+}
+
+/**
+ * The distance to each stop, from the numbers of a status: the loss of the
+ * day, the loss of the run, and the fall from the best point. They are the
+ * three that `lossStop` asks about, in the same order as on the page.
+ */
+export function stopDistances({
+  limits,
+  pnlToday,
+  pnlTotal,
+  drawdown,
+}: Pick<
+  BotStatus,
+  "limits" | "pnlToday" | "pnlTotal" | "drawdown"
+>): StopDistance[] {
+  return [
+    {
+      stop: "daily_loss",
+      limit: limits.maxDailyLoss,
+      left: limits.maxDailyLoss + pnlToday,
+    },
+    {
+      stop: "total_loss",
+      limit: limits.maxTotalLoss,
+      left: limits.maxTotalLoss + pnlTotal,
+    },
+    {
+      stop: "drawdown",
+      limit: limits.maxDrawdown,
+      left: limits.maxDrawdown - drawdown,
+    },
+  ]
+}
+
 export type BotEvent =
   | { type: "state"; ts: number; state: BotState; note: string }
   | { type: "order"; ts: number; order: Order }

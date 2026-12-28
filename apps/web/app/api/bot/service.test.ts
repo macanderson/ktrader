@@ -1,0 +1,876 @@
+import {
+  type BotStatus,
+  DEFAULT_LIMITS,
+  defaultPlan,
+  type Order,
+  ruleChecksum,
+  type SignalEntry,
+  type SignalLine,
+} from "@ktrader/core"
+import {
+  appendSignals,
+  chainSignal,
+  type Db,
+  type DocumentStore,
+  memoryStore,
+  NO_SIGNALS,
+  readBotControl,
+  saveBotHistory,
+  setBotPlan,
+  type Viewer,
+  writeBotStatus,
+} from "@ktrader/db"
+import { ensureSchema } from "@ktrader/db/client"
+import { openTestDatabase } from "@ktrader/db/testing/database"
+import { describe, expect, it } from "vitest"
+
+import type { BotCommand, BotReading } from "../../bot/api"
+import { LIMIT_FIELDS } from "../../bot/limits"
+import {
+  checkWords,
+  headline,
+  isSilent,
+  NO_REAL_MONEY,
+  type Reported,
+} from "../../bot/words"
+import { commandsName, readCommands } from "./audit"
+import {
+  type BotTools,
+  LOG_LINES,
+  readBot,
+  readHistory,
+  sendCommand,
+} from "./service"
+
+const SECOND = 1_000
+const MINUTE = 60 * SECOND
+const HOUR = 60 * MINUTE
+const NOW = Date.UTC(2026, 11, 28, 19, 22, 30)
+
+const owner: Viewer = { userId: "owner", role: "owner" }
+const member: Viewer = { userId: "someone", role: "member" }
+
+/** File storage in this process that the page takes for a Blob store. */
+const blobStore = (): DocumentStore => ({ ...memoryStore(), kind: "blob" })
+
+/** The same, with every call about a document that `breaks` names refused. */
+function breaking(
+  store: DocumentStore,
+  breaks: (name: string) => boolean
+): DocumentStore {
+  const guard = <T>(name: string, work: () => Promise<T>): Promise<T> =>
+    breaks(name) ? Promise.reject(new Error("no answer")) : work()
+  return {
+    kind: store.kind,
+    read: (name) => guard(name, () => store.read(name)),
+    write: (name, body) => guard(name, () => store.write(name, body)),
+    compareAndSwap: (name, body, expected) =>
+      guard(name, () => store.compareAndSwap(name, body, expected)),
+    list: (prefix, cursor) => guard(prefix, () => store.list(prefix, cursor)),
+    remove: (names) => store.remove(names),
+  }
+}
+
+interface Bench extends BotTools {
+  clock: { now: number }
+}
+
+function bench(
+  viewer: Viewer = owner,
+  store: DocumentStore = blobStore(),
+  db: Db | null = null
+): Bench {
+  const clock = { now: NOW }
+  let ids = 0
+  return {
+    clock,
+    sample: null,
+    viewer,
+    store,
+    openDb: () => Promise.resolve(db),
+    now: () => clock.now,
+    newId: () => `command-${++ids}`,
+  }
+}
+
+const STATUS: BotStatus = {
+  runId: "run-1",
+  heartbeatTs: NOW - 3 * SECOND,
+  revision: 0,
+  mode: "paper",
+  state: "running",
+  stopReason: null,
+  note: "Trading on paper money.",
+  liveAllowed: false,
+  limits: DEFAULT_LIMITS,
+  cash: 992_050_000,
+  atRisk: 3_870_000,
+  pnlToday: -4_250_000,
+  pnlTotal: -4_250_000,
+  feesTotal: 610_000,
+  drawdown: 6_460_000,
+  openOrders: [],
+  positions: [],
+  armedUntil: 0,
+  rule: { checksum: ruleChecksum(defaultPlan().rule), counted: false },
+  shift: {
+    holder: "shift-1",
+    startedTs: NOW - 12 * MINUTE,
+    endsTs: null,
+    leaseUntil: NOW + 87 * SECOND,
+  },
+  signals: NO_SIGNALS,
+  problem: null,
+}
+
+const COMMANDS: BotCommand[] = [
+  { kind: "arm", forMs: 4 * HOUR },
+  { kind: "disarm" },
+  { kind: "stop" },
+  { kind: "limits", limits: { ...DEFAULT_LIMITS, maxDailyLoss: 10_000_000 } },
+]
+
+/** What the answer said, or the test fails with why it said no. */
+function valueOf<T>(
+  answer: { ok: true; value: T } | { ok: false; refusal: { error: string } }
+): T {
+  if (!answer.ok) throw new Error(answer.refusal.error)
+  return answer.value
+}
+
+const reported = (reading: BotReading): Reported => {
+  if (reading.status === null) throw new Error("There is no status.")
+  return { ...reading, status: reading.status }
+}
+
+const entriesOf = async ({ store, viewer }: BotTools) => {
+  const list = await readCommands(store, viewer, 50)
+  if (list.state !== "ready") throw new Error("The list cannot be read.")
+  return list.entries
+}
+
+describe("reading the bot", () => {
+  it("is refused without permission", async () => {
+    const tools = bench(member)
+    await writeBotStatus(tools.store, member, STATUS)
+    const answer = await readBot(tools)
+    expect(answer).toMatchObject({
+      ok: false,
+      status: 403,
+      refusal: { reason: "not_allowed" },
+    })
+  })
+
+  it("says which storage it read, and reads a missing bot as off", async () => {
+    const reading = valueOf(await readBot(bench(owner, memoryStore())))
+    expect(reading).toMatchObject({
+      storage: "memory",
+      controlProblem: "missing",
+      status: null,
+      statusUnreachable: false,
+      silentAfter: null,
+      stops: null,
+      now: NOW,
+    })
+    expect(reading.control.enabled).toBe(false)
+    expect(reading.permission.ok).toBe(false)
+  })
+
+  it("passes on the status with the distance to each stop, counted in core", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, STATUS)
+    const reading = valueOf(await readBot(tools))
+    expect(reading.status).toEqual(STATUS)
+    expect(reading.stops).toEqual([
+      { stop: "daily_loss", limit: 25_000_000, left: 20_750_000 },
+      { stop: "total_loss", limit: 100_000_000, left: 95_750_000 },
+      { stop: "drawdown", limit: 100_000_000, left: 93_540_000 },
+    ])
+  })
+
+  it("calls a bot silent once its last sign of life is older than a minute", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, STATUS)
+    const fresh = valueOf(await readBot(tools))
+    expect(fresh.silentAfter).toBe(STATUS.heartbeatTs + MINUTE)
+    expect(isSilent(fresh, NOW)).toBe(false)
+    expect(headline(reported(fresh), NOW).word).toBe("Running")
+    // The page counts on from the reading: a minute after the heartbeat is still fine.
+    expect(isSilent(fresh, STATUS.heartbeatTs + MINUTE)).toBe(false)
+    expect(isSilent(fresh, STATUS.heartbeatTs + MINUTE + 1)).toBe(true)
+
+    await writeBotStatus(tools.store, owner, {
+      ...STATUS,
+      heartbeatTs: NOW - 4 * MINUTE,
+    })
+    const stale = valueOf(await readBot(tools))
+    expect(isSilent(stale, NOW)).toBe(true)
+    const said = headline(reported(stale), NOW)
+    expect(said).toMatchObject({ word: "Not running", silent: true })
+    expect(said.lines[0]).toBe(
+      "The bot is not running. Its last sign of life was 4 min ago, and a bot that runs gives one at least every 30 seconds."
+    )
+  })
+
+  it("shows a bot that was told to trade real money as not trading, with its own note", async () => {
+    const tools = bench()
+    const note =
+      "This version of the bot does not trade with real money. It trades on paper and on the demo exchange."
+    await setBotPlan(tools.store, owner, NOW - MINUTE, {
+      mode: "live",
+      plan: {
+        ...defaultPlan(),
+        counted: true,
+        checksum: ruleChecksum(defaultPlan().rule),
+      },
+      flattenOnStop: false,
+    })
+    await writeBotStatus(tools.store, owner, {
+      ...STATUS,
+      runId: null,
+      revision: NOW - MINUTE,
+      mode: "live",
+      state: "starting",
+      liveAllowed: true,
+      note,
+    })
+    const reading = valueOf(await readBot(tools))
+    expect(reading.control.mode).toBe("live")
+    const said = headline(reported(reading), NOW)
+    expect(said.word).toBe("Not trading")
+    expect(said.lines).toContain(note)
+    expect(said.trouble).toBe(false)
+  })
+
+  it("says what real money is missing when the bot's own switch is off", async () => {
+    const tools = bench()
+    await setBotPlan(tools.store, owner, NOW - MINUTE, {
+      mode: "live",
+      plan: defaultPlan(),
+      flattenOnStop: false,
+    })
+    // Switched on by hand: the page has no command that arms real money.
+    const { control } = await readBotControl(tools.store, owner)
+    await tools.store.write(
+      "bot/owner/control.json",
+      JSON.stringify({
+        ...control,
+        enabled: true,
+        armedTs: NOW - MINUTE,
+        armedUntil: NOW + HOUR,
+      })
+    )
+    await writeBotStatus(tools.store, owner, {
+      ...STATUS,
+      state: "off",
+      revision: NOW,
+    })
+    const reading = valueOf(await readBot(tools))
+    expect(reading.permission).toMatchObject({
+      ok: false,
+      reason:
+        "Real money is not allowed here. Set BOT_ALLOW_LIVE=true in the bot's environment.",
+    })
+    expect(headline(reported(reading), NOW).lines).toContain(
+      "Real money is not allowed here. Set BOT_ALLOW_LIVE=true in the bot's environment."
+    )
+  })
+
+  it("shows a bot whose saved books cannot be read as stopped, with the last numbers it knew", async () => {
+    const tools = bench()
+    const problem =
+      'The saved books have no "peak". The bot does not trade on books it cannot read.'
+    await writeBotStatus(tools.store, owner, {
+      ...STATUS,
+      state: "halted",
+      note: problem,
+      problem,
+    })
+    const reading = valueOf(await readBot(tools))
+    const said = headline(reported(reading), NOW)
+    expect(said).toMatchObject({ word: "Stopped itself", trouble: true })
+    expect(said.lines).toEqual([
+      problem,
+      "It trades again only after you have looked into this and armed it again. The numbers below are the last ones it knew.",
+      "The bot is switched off.",
+    ])
+    expect(reading.status?.pnlToday).toBe(STATUS.pnlToday)
+    expect(reading.stops?.[0]?.left).toBe(20_750_000)
+  })
+
+  it("answers when file storage does not, and says so", async () => {
+    const tools = bench(
+      owner,
+      breaking(blobStore(), () => true)
+    )
+    const reading = valueOf(await readBot(tools))
+    expect(reading).toMatchObject({
+      controlProblem: "unreachable",
+      status: null,
+      statusUnreachable: true,
+    })
+  })
+})
+
+describe("a command", () => {
+  it.each(COMMANDS)(
+    "$kind is refused without permission, and nothing is written",
+    async (command) => {
+      const tools = bench(member)
+      const answer = await sendCommand(tools, command)
+      expect(answer).toMatchObject({
+        ok: false,
+        status: 403,
+        refusal: { reason: "not_allowed" },
+      })
+      const { documents } = await tools.store.list("", null)
+      expect(documents).toEqual([])
+    }
+  )
+
+  it("arm switches the bot on for the time asked, on the rule on duty", async () => {
+    const tools = bench()
+    const answer = valueOf(
+      await sendCommand(tools, { kind: "arm", forMs: 4 * HOUR })
+    )
+    const { control, problem } = await readBotControl(tools.store, owner)
+    expect(problem).toBeNull()
+    expect(control).toMatchObject({
+      enabled: true,
+      mode: "paper",
+      armedTs: NOW,
+      armedUntil: NOW + 4 * HOUR,
+      plan: defaultPlan(),
+    })
+    expect(answer.logged).toBe(true)
+    expect(answer.reading.control).toEqual(control)
+    expect(answer.reading.permission).toEqual({ ok: true })
+    expect(answer.entry).toEqual({
+      id: "command-1",
+      ts: NOW,
+      userId: "owner",
+      command: { kind: "arm", forMs: 4 * HOUR },
+      outcome: { kind: "done", ts: NOW, revision: control.revision },
+    })
+  })
+
+  it("disarm takes the permission back and leaves the bot switched on", async () => {
+    const tools = bench()
+    valueOf(await sendCommand(tools, { kind: "arm", forMs: HOUR }))
+    tools.clock.now += MINUTE
+    const answer = valueOf(await sendCommand(tools, { kind: "disarm" }))
+    expect(answer.reading.control).toMatchObject({
+      enabled: true,
+      armedUntil: 0,
+    })
+    expect(answer.reading.permission.ok).toBe(false)
+  })
+
+  it("stop now switches the bot off", async () => {
+    const tools = bench()
+    valueOf(await sendCommand(tools, { kind: "arm", forMs: HOUR }))
+    tools.clock.now += MINUTE
+    const answer = valueOf(await sendCommand(tools, { kind: "stop" }))
+    expect(answer.reading.control.enabled).toBe(false)
+    expect(answer.reading.permission).toMatchObject({
+      ok: false,
+      reason: "The bot is switched off.",
+    })
+  })
+
+  it("new limits are written as they were sent, and arm nothing", async () => {
+    const tools = bench()
+    const limits = { ...DEFAULT_LIMITS, maxDailyLoss: 10_000_000 }
+    const answer = valueOf(await sendCommand(tools, { kind: "limits", limits }))
+    expect(answer.reading.control.limits).toEqual(limits)
+    expect(answer.reading.control).toMatchObject({
+      enabled: false,
+      armedUntil: 0,
+    })
+  })
+
+  it("is in the list of commands, newest first, with who gave it and what came of it", async () => {
+    const tools = bench()
+    for (const command of COMMANDS) {
+      valueOf(await sendCommand(tools, command))
+      tools.clock.now += MINUTE
+    }
+    const entries = await entriesOf(tools)
+    expect(entries.map(({ command }) => command)).toEqual(
+      [...COMMANDS].reverse()
+    )
+    for (const entry of entries) {
+      expect(entry.userId).toBe("owner")
+      expect(entry.outcome?.kind).toBe("done")
+    }
+    const history = valueOf(
+      await readHistory(tools, { check: false, run: null, before: null })
+    )
+    expect(history.commands).toEqual({ state: "ready", entries })
+  })
+
+  it.each([
+    null,
+    "arm",
+    {},
+    { kind: "start" },
+    { kind: "arm" },
+    { kind: "arm", forMs: "3600000" },
+    { kind: "arm", forMs: 0 },
+    { kind: "arm", forMs: 1.5 * HOUR + 0.5 },
+    { kind: "flatten" },
+    { kind: "plan", mode: "live" },
+  ])("%j is no command", async (body) => {
+    const tools = bench()
+    expect(await sendCommand(tools, body)).toMatchObject({
+      ok: false,
+      status: 400,
+      refusal: { reason: "bad_request" },
+    })
+    expect((await tools.store.list("", null)).documents).toEqual([])
+  })
+
+  it.each([
+    [{ ...DEFAULT_LIMITS, maxDailyLoss: 0 }, "Loss in a day"],
+    [{ ...DEFAULT_LIMITS, maxDailyLoss: -5_000_000 }, "Loss in a day"],
+    [{ ...DEFAULT_LIMITS, maxOrderContracts: 2.5 }, "Contracts in one order"],
+    [{ ...DEFAULT_LIMITS, maxTotalLoss: "100" }, "Loss in the whole run"],
+    [{ ...DEFAULT_LIMITS, extra: 1 }, '"extra" is not a limit'],
+    [{ maxDailyLoss: 10_000_000 }, "Contracts in one order"],
+    [null, "The limits are missing"],
+  ])("refuses the limits %j", async (limits, says) => {
+    const tools = bench()
+    const answer = await sendCommand(tools, { kind: "limits", limits })
+    expect(answer).toMatchObject({
+      ok: false,
+      status: 400,
+      refusal: { reason: "bad_limits" },
+    })
+    expect(!answer.ok && answer.refusal.error).toContain(says)
+    expect((await tools.store.list("", null)).documents).toEqual([])
+  })
+
+  it("has a field for every limit the bot knows", () => {
+    expect(LIMIT_FIELDS.map(({ key }) => key).sort()).toEqual(
+      Object.keys(DEFAULT_LIMITS).sort()
+    )
+  })
+
+  it("is refused without file storage", async () => {
+    const tools = bench(owner, memoryStore())
+    expect(await sendCommand(tools, { kind: "stop" })).toMatchObject({
+      ok: false,
+      status: 503,
+      refusal: { reason: "no_file_storage" },
+    })
+  })
+
+  it("never arms real money, and writes down that it was asked", async () => {
+    const tools = bench()
+    await setBotPlan(tools.store, owner, NOW - MINUTE, {
+      mode: "live",
+      plan: {
+        ...defaultPlan(),
+        counted: true,
+        checksum: ruleChecksum(defaultPlan().rule),
+      },
+      flattenOnStop: false,
+    })
+    const before = await readBotControl(tools.store, owner)
+    const answer = await sendCommand(tools, { kind: "arm", forMs: HOUR })
+    expect(answer).toMatchObject({
+      ok: false,
+      status: 409,
+      refusal: { reason: "real_money_off" },
+    })
+    expect(await readBotControl(tools.store, owner)).toEqual(before)
+    expect(before.control).toMatchObject({ enabled: false, armedUntil: 0 })
+    expect(await entriesOf(tools)).toMatchObject([
+      {
+        command: { kind: "arm", forMs: HOUR },
+        outcome: {
+          kind: "refused",
+          problem:
+            "This version of the bot does not trade with real money, so it cannot be armed for it. It trades on paper and on the demo exchange.",
+        },
+      },
+    ])
+    expect(NO_REAL_MONEY).toContain("Real money is not connected")
+  })
+
+  it("does not arm for longer than a permission may last", async () => {
+    const tools = bench()
+    const answer = await sendCommand(tools, {
+      kind: "arm",
+      forMs: 32 * 24 * HOUR,
+    })
+    expect(answer).toMatchObject({
+      ok: false,
+      status: 409,
+      refusal: {
+        reason: "too_long",
+        error:
+          "A permission for paper money lasts 31 days at most. Choose a shorter time.",
+      },
+    })
+    expect((await readBotControl(tools.store, owner)).problem).toBe("missing")
+    expect((await entriesOf(tools))[0]?.outcome?.kind).toBe("refused")
+  })
+
+  it("does not arm on a plan that cannot be traded", async () => {
+    const tools = bench()
+    await setBotPlan(tools.store, owner, NOW - MINUTE, {
+      mode: "paper",
+      plan: { kind: "playbook" },
+      flattenOnStop: false,
+    })
+    const answer = await sendCommand(tools, { kind: "arm", forMs: HOUR })
+    expect(answer).toMatchObject({
+      ok: false,
+      status: 409,
+      refusal: { reason: "bad_plan" },
+    })
+    expect((await readBotControl(tools.store, owner)).control.enabled).toBe(
+      false
+    )
+  })
+
+  describe("that cannot be written down", () => {
+    const month = commandsName(owner, NOW)
+
+    it.each([COMMANDS[0], COMMANDS[3]] as BotCommand[])(
+      "$kind is not carried out while the list is damaged",
+      async (command) => {
+        const tools = bench()
+        await tools.store.write(month, "{ not json")
+        const answer = await sendCommand(tools, command)
+        expect(answer).toMatchObject({
+          ok: false,
+          status: 409,
+          refusal: { reason: "not_written_down" },
+        })
+        expect(!answer.ok && answer.refusal.error).toContain(month)
+        expect((await readBotControl(tools.store, owner)).problem).toBe(
+          "missing"
+        )
+      }
+    )
+
+    it.each([COMMANDS[0], COMMANDS[3]] as BotCommand[])(
+      "$kind is not carried out while the list does not answer",
+      async (command) => {
+        const store = blobStore()
+        const tools = bench(
+          owner,
+          breaking(store, (name) => name.includes("/commands/"))
+        )
+        expect(await sendCommand(tools, command)).toMatchObject({
+          ok: false,
+          status: 503,
+          refusal: { reason: "not_written_down" },
+        })
+        expect((await readBotControl(store, owner)).problem).toBe("missing")
+      }
+    )
+
+    it.each([COMMANDS[1], COMMANDS[2]] as BotCommand[])(
+      "$kind is carried out all the same, and the answer says so",
+      async (command) => {
+        const store = blobStore()
+        valueOf(
+          await sendCommand(bench(owner, store), { kind: "arm", forMs: HOUR })
+        )
+        const tools = bench(
+          owner,
+          breaking(store, (name) => name.includes("/commands/"))
+        )
+        tools.clock.now += MINUTE
+        const answer = valueOf(await sendCommand(tools, command))
+        expect(answer.logged).toBe(false)
+        expect(answer.commands).toEqual({ state: "unreachable" })
+        const { control } = await readBotControl(store, owner)
+        expect(
+          command.kind === "stop" ? control.enabled : control.armedUntil > 0
+        ).toBe(false)
+      }
+    )
+  })
+
+  it("that file storage does not take is written down as failed", async () => {
+    const store = blobStore()
+    const tools = bench(
+      owner,
+      breaking(store, (name) => name.endsWith("/control.json"))
+    )
+    const answer = await sendCommand(tools, { kind: "arm", forMs: HOUR })
+    expect(answer).toMatchObject({
+      ok: false,
+      status: 503,
+      refusal: { reason: "unreachable" },
+    })
+    expect(await entriesOf(tools)).toMatchObject([
+      { command: { kind: "arm" }, outcome: { kind: "failed" } },
+    ])
+  })
+})
+
+const signal = (n: number): SignalLine => ({
+  kind: "signal",
+  ts: NOW - HOUR + n * SECOND,
+  runId: "run-1",
+  ticker: "KXBTC15M-26DEC281430-30",
+  closeTs: NOW + 8 * MINUTE,
+  side: "yes",
+  reason: `Signal number ${n}`,
+  quote: {
+    ts: NOW - HOUR + n * SECOND - 2_400,
+    bid: 5_200,
+    bidQty: 4_200,
+    ask: 5_400,
+    askQty: 3_100,
+  },
+  book: null,
+  model: 0.6,
+  blended: 0.58,
+  index: 88_412.5,
+  order: null,
+  refused: "The price is 2.4 seconds old. The limit is 2 seconds.",
+})
+
+/** Writes `count` lines to the log and returns them, oldest first. */
+async function writeLog(
+  { store, viewer }: BotTools,
+  count: number
+): Promise<SignalEntry[]> {
+  const entries: SignalEntry[] = []
+  let head = NO_SIGNALS
+  for (let n = 1; n <= count; n++) {
+    const entry = chainSignal(head, signal(n))
+    entries.push(entry)
+    head = { seq: entry.seq, hash: entry.hash }
+  }
+  await appendSignals(store, viewer, entries)
+  return entries
+}
+
+const endOf = (entries: readonly SignalEntry[]) => {
+  const last = entries.at(-1)
+  if (!last) throw new Error("The log is empty.")
+  return { seq: last.seq, hash: last.hash }
+}
+
+const order = (n: number, changes: Partial<Order> = {}): Order => ({
+  clientId: `run-1-${String(n).padStart(4, "0")}`,
+  orderId: `paper-${n}`,
+  ticker: "KXBTC15M-26DEC281430-30",
+  book: "bid",
+  price: 5_400,
+  qty: 500,
+  tif: "ioc",
+  postOnly: false,
+  reduceOnly: false,
+  expiresTs: NOW - HOUR + n * SECOND + 3 * SECOND,
+  reason: `Reason number ${n}`,
+  status: "filled",
+  filledQty: 500,
+  avgPrice: 5_400,
+  fees: 90_000,
+  createdTs: NOW - HOUR + n * SECOND,
+  updatedTs: NOW - HOUR + n * SECOND + 300,
+  error: null,
+  ...changes,
+})
+
+describe("the history", () => {
+  const ask = { check: true, run: null, before: null }
+
+  it("is refused without permission", async () => {
+    expect(await readHistory(bench(member), ask)).toMatchObject({
+      ok: false,
+      status: 403,
+      refusal: { reason: "not_allowed" },
+    })
+  })
+
+  it("is refused without file storage", async () => {
+    expect(await readHistory(bench(owner, memoryStore()), ask)).toMatchObject({
+      ok: false,
+      status: 503,
+      refusal: { reason: "no_file_storage" },
+    })
+  })
+
+  it("shows the chain check as passed when the log ends where the bot says", async () => {
+    const tools = bench()
+    const entries = await writeLog(tools, 12)
+    const head = endOf(entries)
+    await writeBotStatus(tools.store, owner, { ...STATUS, signals: head })
+    const { check, log } = valueOf(await readHistory(tools, ask))
+    expect(check).toEqual({
+      ts: NOW,
+      ok: true,
+      count: 12,
+      head,
+      expected: head,
+      at: null,
+      problem: null,
+    })
+    expect(log).toMatchObject({
+      state: "ready",
+      entries: [...entries].reverse(),
+    })
+    expect(check && checkWords(check, 12)).toMatchObject({
+      ok: true,
+      title: "The chain check passed",
+    })
+  })
+
+  it("shows the chain check as broken at the line that was changed", async () => {
+    const tools = bench()
+    const entries = await writeLog(tools, 12)
+    await writeBotStatus(tools.store, owner, {
+      ...STATUS,
+      signals: endOf(entries),
+    })
+    const name = "bot/owner/signals/0000000001.jsonl"
+    const saved = await tools.store.read(name)
+    const text = new TextDecoder().decode(saved?.body)
+    expect(text).toContain("Signal number 7")
+    await tools.store.write(
+      name,
+      text.replace("Signal number 7", "Signal number 77")
+    )
+    const { check } = valueOf(await readHistory(tools, ask))
+    expect(check).toMatchObject({ ok: false, at: 7 })
+    expect(check?.problem).toEqual(expect.any(String))
+    expect(check && checkWords(check, 12)).toMatchObject({
+      ok: false,
+      title: "The signal log is broken at line 7",
+    })
+  })
+
+  it("shows the chain check as broken when lines are missing at the end", async () => {
+    const tools = bench()
+    const entries = await writeLog(tools, 12)
+    const later = chainSignal(endOf(entries), signal(13))
+    await writeBotStatus(tools.store, owner, {
+      ...STATUS,
+      signals: { seq: later.seq, hash: later.hash },
+    })
+    const { check } = valueOf(await readHistory(tools, ask))
+    expect(check).toMatchObject({ ok: false, count: 12 })
+    expect(check && checkWords(check, 13).ok).toBe(false)
+  })
+
+  it("leaves the check out when it is not asked for, and lists the newest lines only", async () => {
+    const tools = bench()
+    const entries = await writeLog(tools, LOG_LINES + 130)
+    await writeBotStatus(tools.store, owner, {
+      ...STATUS,
+      signals: endOf(entries),
+    })
+    const { check, log } = valueOf(
+      await readHistory(tools, { ...ask, check: false })
+    )
+    expect(check).toBeNull()
+    if (log.state !== "ready") throw new Error("The log was not read.")
+    expect(log.entries).toHaveLength(LOG_LINES)
+    expect(log.entries[0]?.seq).toBe(LOG_LINES + 130)
+    expect(log.entries.at(-1)?.seq).toBe(131)
+  })
+
+  it("says that the orders need a database when there is none", async () => {
+    const { orders } = valueOf(await readHistory(bench(), ask))
+    expect(orders).toEqual({ state: "no_database" })
+  })
+
+  it("says so when the database does not answer, and still reads the rest", async () => {
+    const tools: BotTools = {
+      ...bench(),
+      openDb: () => Promise.reject(new Error("no answer")),
+    }
+    const history = valueOf(await readHistory(tools, ask))
+    expect(history.orders).toEqual({ state: "unreachable" })
+    expect(history.log.state).toBe("ready")
+    expect(history.commands).toEqual({ state: "ready", entries: [] })
+  })
+
+  it("lists every order of a run with its reason, newest first, a page at a time", async () => {
+    const database = await openTestDatabase()
+    try {
+      await ensureSchema(database.db)
+      const run = {
+        id: "run-1",
+        mode: "paper" as const,
+        plan: defaultPlan(),
+        limits: DEFAULT_LIMITS,
+        startedTs: NOW - HOUR,
+        updatedTs: NOW,
+        endedTs: null,
+        stopReason: null,
+        pnl: -4_250_000,
+        fees: 610_000,
+      }
+      const orders = Array.from({ length: 130 }, (_, i) => order(i + 1))
+      const equity = [
+        { ts: NOW - HOUR, pnl: 0 },
+        { ts: NOW - 30 * MINUTE, pnl: 2_210_000 },
+        { ts: NOW, pnl: -4_250_000 },
+      ]
+      await saveBotHistory(database.db, owner, { run, orders, equity })
+      await saveBotHistory(database.db, owner, {
+        run: {
+          ...run,
+          id: "run-0",
+          startedTs: NOW - 5 * HOUR,
+          updatedTs: NOW - 4 * HOUR,
+          endedTs: NOW - 4 * HOUR,
+          stopReason: "expired",
+        },
+        orders: [order(1, { clientId: "run-0-0001", reason: "An older run" })],
+      })
+      // Somebody else's run is nobody else's business.
+      await saveBotHistory(
+        database.db,
+        { userId: "other", role: "owner" },
+        { run: { ...run, id: "run-9" }, orders: [order(1)] }
+      )
+      const tools = bench(owner, blobStore(), database.db)
+      await writeBotStatus(tools.store, owner, STATUS)
+
+      const first = valueOf(await readHistory(tools, ask)).orders
+      if (first.state !== "ready") throw new Error("No orders were read.")
+      expect(first.runs.map(({ id }) => id)).toEqual(["run-1", "run-0"])
+      expect(first.runId).toBe("run-1")
+      expect(first.orders).toHaveLength(100)
+      expect(first.orders[0]).toEqual(orders[129])
+      expect(first.orders[0]?.reason).toBe("Reason number 130")
+      expect(first.equity).toEqual(equity)
+      expect(first.older).toEqual(expect.any(String))
+
+      const second = valueOf(
+        await readHistory(tools, { ...ask, check: false, before: first.older })
+      ).orders
+      if (second.state !== "ready") throw new Error("No orders were read.")
+      expect(second.orders).toHaveLength(30)
+      expect(second.orders.at(-1)).toEqual(orders[0])
+      expect(second.older).toBeNull()
+
+      const older = valueOf(
+        await readHistory(tools, { ...ask, check: false, run: "run-0" })
+      ).orders
+      expect(older).toMatchObject({
+        state: "ready",
+        runId: "run-0",
+        orders: [{ reason: "An older run" }],
+      })
+
+      const unknown = valueOf(
+        await readHistory(tools, { ...ask, check: false, run: "run-9" })
+      ).orders
+      expect(unknown).toMatchObject({ state: "ready", runId: "run-1" })
+    } finally {
+      await database.close()
+    }
+  })
+})

@@ -75,15 +75,24 @@ development reads too. That folder is git-ignored.
 
 ## The documents
 
-All four live under `bot/<user id>/` in the private store. Shapes are in
+All five live under `bot/<user id>/` in the private store. Shapes are in
 `packages/core/src/bot.ts` and `packages/db/src/bot*.ts`.
 
-| Document                    | Written by | Holds                                                         |
-| --------------------------- | ---------- | ------------------------------------------------------------- |
-| `control.json`              | the owner  | `BotControl`: on or off, mode, plan, limits, the permission   |
-| `status.json`               | the bot    | `BotStatus`: what it is doing, its numbers, why it is stopped |
-| `state.json`                | the bot    | `BotSaved`: the lease, the books, every order, the log's end  |
-| `signals/<first seq>.jsonl` | the bot    | The signal log, 200 lines to a file                           |
+| Document                       | Written by   | Holds                                                         |
+| ------------------------------ | ------------ | ------------------------------------------------------------- |
+| `control.json`                 | the owner    | `BotControl`: on or off, mode, plan, limits, the permission   |
+| `status.json`                  | the bot      | `BotStatus`: what it is doing, its numbers, why it is stopped |
+| `state.json`                   | the bot      | `BotSaved`: the lease, the books, every order, the log's end  |
+| `signals/<first seq>.jsonl`    | the bot      | The signal log, 200 lines to a file                           |
+| `commands/<year>-<month>.json` | the Bot page | The list of commands: who told the bot what, and the outcome  |
+
+The list of commands is the page's audit log (`apps/web/app/api/bot/audit.ts`).
+The bot never reads it. A command is written there before `control.json` is
+changed, and what came of it is added afterwards: done, refused or failed. A
+line without an outcome means the answer got lost, so the command may or may
+not have arrived. Arm and new limits are not carried out when they cannot be
+written down. Disarm and stop are carried out all the same, and the page says
+that they are missing from the list.
 
 ### Commands
 

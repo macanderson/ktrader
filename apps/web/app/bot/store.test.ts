@@ -1,0 +1,498 @@
+import { DEFAULT_LIMITS, type Order } from "@ktrader/core"
+import { describe, expect, it } from "vitest"
+
+import type {
+  BotHistory,
+  BotReading,
+  CommandAnswer,
+  OrderHistory,
+  Refusal,
+} from "./api"
+import { PATHS } from "./api"
+import { createApi } from "./client"
+import { readingOf } from "./reading"
+import {
+  ASK_EVERY_MS,
+  createDesk,
+  type DeskApi,
+  HISTORY_EVERY_MS,
+  type HistoryAsk,
+  type Reply,
+} from "./store"
+
+const NOW = Date.UTC(2026, 11, 28, 19, 22, 30)
+const ZEROS = "0".repeat(64)
+
+const reading = (
+  seq = 0,
+  storage: BotReading["storage"] = "blob"
+): BotReading =>
+  readingOf({
+    sample: null,
+    now: NOW,
+    storage,
+    control: {
+      revision: 0,
+      updatedTs: 0,
+      enabled: false,
+      mode: "paper",
+      plan: null,
+      limits: DEFAULT_LIMITS,
+      armedTs: 0,
+      armedUntil: 0,
+      flattenOnStop: false,
+    },
+    controlProblem: "missing",
+    status: {
+      runId: "run-1",
+      heartbeatTs: NOW - 3_000,
+      revision: 0,
+      mode: "paper",
+      state: "off",
+      stopReason: null,
+      note: "The bot is switched off.",
+      liveAllowed: false,
+      limits: DEFAULT_LIMITS,
+      cash: 1_000_000_000,
+      atRisk: 0,
+      pnlToday: 0,
+      pnlTotal: 0,
+      feesTotal: 0,
+      drawdown: 0,
+      openOrders: [],
+      positions: [],
+      armedUntil: 0,
+      rule: null,
+      shift: { holder: "s", startedTs: NOW, endsTs: null, leaseUntil: NOW },
+      signals: { seq, hash: ZEROS },
+      problem: null,
+    },
+    statusUnreachable: false,
+  })
+
+const order = (n: number): Order => ({
+  clientId: `run-1-${n}`,
+  orderId: `paper-${n}`,
+  ticker: "KXBTC15M-26DEC281430-30",
+  book: "bid",
+  price: 5_400,
+  qty: 500,
+  tif: "ioc",
+  postOnly: false,
+  reduceOnly: false,
+  expiresTs: null,
+  reason: `Reason ${n}`,
+  status: "filled",
+  filledQty: 500,
+  avgPrice: 5_400,
+  fees: 90_000,
+  createdTs: NOW + n,
+  updatedTs: NOW + n,
+  error: null,
+})
+
+const ordersOf = (
+  numbers: number[],
+  older: string | null,
+  runId = "run-1"
+): OrderHistory => ({
+  state: "ready",
+  runs: [],
+  runId,
+  orders: numbers.map(order),
+  older,
+  equity: [],
+})
+
+const history = (
+  ask: HistoryAsk,
+  orders: OrderHistory = ordersOf([], null)
+): BotHistory => ({
+  now: NOW,
+  check: ask.check
+    ? {
+        ts: NOW,
+        ok: true,
+        count: 0,
+        head: { seq: 0, hash: ZEROS },
+        expected: null,
+        at: null,
+        problem: null,
+      }
+    : null,
+  log: { state: "ready", entries: [], costs: [] },
+  orders,
+  commands: { state: "ready", entries: [] },
+})
+
+const REFUSED: Refusal = { reason: "unreachable", error: "No answer just now." }
+
+/** A desk whose server, clock and timer the test holds. */
+function bench(initial = reading()) {
+  const asked: HistoryAsk[] = []
+  const calls = { reading: 0 }
+  const answers: {
+    reading: () => Reply<BotReading>
+    history: (ask: HistoryAsk) => Reply<BotHistory>
+    command: () => Reply<CommandAnswer>
+  } = {
+    reading: () => ({ ok: true, value: initial }),
+    history: (ask) => ({ ok: true, value: history(ask) }),
+    command: () => ({ ok: false, refusal: REFUSED }),
+  }
+  const api: DeskApi = {
+    reading() {
+      calls.reading += 1
+      return Promise.resolve(answers.reading())
+    },
+    history(ask) {
+      asked.push(ask)
+      return Promise.resolve(answers.history(ask))
+    },
+    command: () => Promise.resolve(answers.command()),
+  }
+  const clock = { now: 5_000 }
+  const timer: { work: (() => void) | null; ms: number; ended: boolean } = {
+    work: null,
+    ms: 0,
+    ended: false,
+  }
+  const page = { seen: true, shown: null as (() => void) | null }
+  const desk = createDesk({
+    initial,
+    api,
+    now: () => clock.now,
+    isSeen: () => page.seen,
+    onSeen(listener) {
+      page.shown = listener
+      return () => {
+        page.shown = null
+      }
+    },
+    setInterval(work, ms) {
+      timer.work = work
+      timer.ms = ms
+      return timer
+    },
+    clearInterval(given) {
+      if (given === timer) timer.ended = true
+    },
+  })
+  /** Lets everything that was started come to its end. */
+  const settle = async (): Promise<void> => {
+    for (let i = 0; i < 20; i++) await Promise.resolve()
+  }
+  const tick = async (ms = ASK_EVERY_MS): Promise<void> => {
+    clock.now += ms
+    timer.work?.()
+    await settle()
+  }
+  return { desk, asked, calls, answers, clock, timer, page, settle, tick }
+}
+
+describe("the page's side of the bot", () => {
+  it("starts from what the server read and counts time from when it took over", async () => {
+    const { desk, asked, timer, settle } = bench()
+    expect(desk.get()).toMatchObject({ heardAt: null, history: null })
+    desk.start()
+    expect(desk.get().heardAt).toBe(5_000)
+    expect(desk.get().busy.check).toBe(true)
+    expect(timer.ms).toBe(ASK_EVERY_MS)
+    await settle()
+    // The first reading of the history comes with the chain check.
+    expect(asked).toEqual([{ check: true, run: null, before: null }])
+    expect(desk.get().check).toMatchObject({ ok: true })
+    expect(desk.get().busy.check).toBe(false)
+  })
+
+  it("asks nothing without file storage", async () => {
+    const { desk, asked, calls, tick } = bench(reading(0, "memory"))
+    desk.start()
+    await tick()
+    expect(asked).toEqual([])
+    expect(calls.reading).toBe(0)
+  })
+
+  it("reads the status again while somebody looks, and at once when they come back", async () => {
+    const { desk, calls, answers, page, clock, tick, settle } = bench()
+    desk.start()
+    await settle()
+    answers.reading = () => ({ ok: true, value: reading(0) })
+    await tick()
+    expect(calls.reading).toBe(1)
+    expect(desk.get().heardAt).toBe(clock.now)
+
+    page.seen = false
+    await tick()
+    expect(calls.reading).toBe(1)
+
+    page.seen = true
+    page.shown?.()
+    await settle()
+    expect(calls.reading).toBe(2)
+  })
+
+  it("reads the history again when the log has grown, without the check, and not too often", async () => {
+    const { desk, asked, answers, tick, settle } = bench()
+    desk.start()
+    await settle()
+    answers.reading = () => ({ ok: true, value: reading(4) })
+    await tick()
+    // Ten seconds after the first reading of the history is too early.
+    expect(asked).toHaveLength(1)
+    await tick()
+    expect(asked).toHaveLength(2)
+    expect(asked[1]).toEqual({ check: false, run: "run-1", before: null })
+    // The check that was made stays.
+    expect(desk.get().check).toMatchObject({ ok: true })
+    await tick(HISTORY_EVERY_MS)
+    await tick(HISTORY_EVERY_MS)
+    // Nothing new in the log: nothing to read.
+    expect(asked).toHaveLength(2)
+  })
+
+  it("keeps what it has and says so when the status cannot be read", async () => {
+    const { desk, answers, tick, settle } = bench()
+    desk.start()
+    await settle()
+    answers.reading = () => ({ ok: false, refusal: REFUSED })
+    await tick()
+    expect(desk.get().reading.status?.state).toBe("off")
+    expect(desk.get().readingProblem).toBe(
+      "The bot's status could not be read again just now, so what is shown may be out of date. No answer just now."
+    )
+    answers.reading = () => ({ ok: false, refusal: "offline" })
+    await tick()
+    expect(desk.get().readingProblem).toContain(
+      "The server did not answer. Check your connection."
+    )
+    answers.reading = () => ({ ok: true, value: reading() })
+    await tick()
+    expect(desk.get().readingProblem).toBeNull()
+  })
+
+  it("says why the history could not be read, and tries again", async () => {
+    const { desk, asked, answers, tick, settle } = bench()
+    answers.history = () => ({ ok: false, refusal: REFUSED })
+    desk.start()
+    await settle()
+    expect(desk.get()).toMatchObject({
+      history: null,
+      historyProblem: "No answer just now.",
+    })
+    answers.history = (ask) => ({ ok: true, value: history(ask) })
+    await tick(HISTORY_EVERY_MS)
+    expect(asked.at(-1)).toEqual({ check: true, run: null, before: null })
+    expect(desk.get()).toMatchObject({ historyProblem: null })
+    expect(desk.get().history).not.toBeNull()
+  })
+
+  it("shows what a command changed, and says how it went", async () => {
+    const { desk, answers, settle, clock } = bench()
+    desk.start()
+    await settle()
+    const armed = reading()
+    armed.control = {
+      ...armed.control,
+      enabled: true,
+      armedUntil: NOW + 3_600_000,
+    }
+    const entry = {
+      id: "a",
+      ts: NOW,
+      userId: "owner",
+      command: { kind: "arm" as const, forMs: 3_600_000 },
+      outcome: { kind: "done" as const, ts: NOW, revision: 1 },
+    }
+    answers.command = () => ({
+      ok: true,
+      value: {
+        entry,
+        logged: true,
+        reading: armed,
+        commands: { state: "ready", entries: [entry] },
+      },
+    })
+    clock.now += 700
+    expect(await desk.send(entry.command)).toEqual({
+      ok: true,
+      text: "The bot may trade until Dec 28, 3:22 PM.",
+    })
+    expect(desk.get().reading).toBe(armed)
+    expect(desk.get().heardAt).toBe(clock.now)
+    expect(desk.get().history?.commands).toEqual({
+      state: "ready",
+      entries: [entry],
+    })
+  })
+
+  it("says that a command was carried out but not written down", async () => {
+    const { desk, answers } = bench()
+    answers.command = () => ({
+      ok: true,
+      value: {
+        entry: {
+          id: "a",
+          ts: NOW,
+          userId: "owner",
+          command: { kind: "stop" },
+          outcome: { kind: "done", ts: NOW, revision: 1 },
+        },
+        logged: false,
+        reading: reading(),
+        commands: { state: "unreachable" },
+      },
+    })
+    expect(await desk.send({ kind: "stop" })).toEqual({
+      ok: true,
+      text: "The bot is told to stop. This could not be written to the list of commands.",
+    })
+  })
+
+  it("passes on why a command was refused, and changes nothing", async () => {
+    const { desk, answers } = bench()
+    const before = desk.get().reading
+    expect(await desk.send({ kind: "disarm" })).toEqual({
+      ok: false,
+      text: "No answer just now.",
+    })
+    answers.command = () => ({ ok: false, refusal: "offline" })
+    expect(await desk.send({ kind: "disarm" })).toEqual({
+      ok: false,
+      text: "The server did not answer. Check your connection.",
+    })
+    expect(desk.get().reading).toBe(before)
+  })
+
+  it("adds older orders below, each order once, and keeps them when the newest are read again", async () => {
+    const { desk, asked, answers, tick, settle } = bench()
+    answers.history = (ask) => ({
+      ok: true,
+      value: history(
+        ask,
+        ask.before === "page-2"
+          ? ordersOf([3, 2, 1], null)
+          : ordersOf([5, 4, 3], "page-2")
+      ),
+    })
+    desk.start()
+    await settle()
+    await desk.showOlder()
+    expect(asked.at(-1)).toEqual({
+      check: false,
+      run: "run-1",
+      before: "page-2",
+    })
+    const numbers = (): string[] => {
+      const { history: read } = desk.get()
+      return read?.orders.state === "ready"
+        ? read.orders.orders.map(({ clientId }) => clientId)
+        : []
+    }
+    expect(numbers()).toEqual([5, 4, 3, 2, 1].map((n) => `run-1-${n}`))
+    expect(desk.get().history?.orders).toMatchObject({ older: null })
+
+    // A new order arrives, and the newest page is read again.
+    answers.reading = () => ({ ok: true, value: reading(7) })
+    answers.history = (ask) => ({
+      ok: true,
+      value: history(ask, ordersOf([6, 5, 4], "page-2b")),
+    })
+    await tick(HISTORY_EVERY_MS)
+    expect(numbers()).toEqual([6, 5, 4, 3, 2, 1].map((n) => `run-1-${n}`))
+    expect(desk.get().history?.orders).toMatchObject({ older: null })
+  })
+
+  it("lists another run from its newest order", async () => {
+    const { desk, asked, answers, settle } = bench()
+    desk.start()
+    await settle()
+    answers.history = (ask) => ({
+      ok: true,
+      value: history(ask, ordersOf([9], null, "run-0")),
+    })
+    await desk.showRun("run-0")
+    expect(asked.at(-1)).toEqual({ check: false, run: "run-0", before: null })
+    expect(desk.get().history?.orders).toMatchObject({
+      runId: "run-0",
+      orders: [{ clientId: "run-1-9" }],
+    })
+    expect(desk.get().busy.run).toBe(false)
+  })
+
+  it("checks the chain again when asked", async () => {
+    const { desk, asked, settle } = bench()
+    desk.start()
+    await settle()
+    await desk.checkLog()
+    expect(asked.at(-1)).toEqual({ check: true, run: "run-1", before: null })
+  })
+
+  it("stops asking when the page is left", async () => {
+    const { desk, calls, timer, page, tick, settle } = bench()
+    const stop = desk.start()
+    await settle()
+    stop()
+    expect(timer.ended).toBe(true)
+    expect(page.shown).toBeNull()
+    await tick()
+    expect(calls.reading).toBe(0)
+  })
+})
+
+describe("the page's way to the server", () => {
+  const sent: { url: string; init: RequestInit | undefined }[] = []
+  const api = (respond: () => Promise<Response>) =>
+    createApi((input, init) => {
+      sent.push({ url: String(input), init })
+      return respond()
+    })
+
+  it("asks for the status, the history and a command where the server has them", async () => {
+    sent.length = 0
+    const server = api(() => Promise.resolve(Response.json({ fine: true })))
+    await server.reading()
+    await server.history({ check: false, run: null, before: null })
+    await server.history({ check: true, run: "run 1", before: "abc" })
+    await server.command({ kind: "stop" })
+    expect(sent.map(({ url }) => url)).toEqual([
+      PATHS.reading,
+      PATHS.history,
+      `${PATHS.history}?check=1&run=run+1&before=abc`,
+      PATHS.commands,
+    ])
+    expect(sent[3]?.init).toMatchObject({
+      method: "POST",
+      body: '{"kind":"stop"}',
+    })
+    for (const { init } of sent) expect(init?.cache).toBe("no-store")
+  })
+
+  it("passes on the server's own words when it says no", async () => {
+    const server = api(() =>
+      Promise.resolve(Response.json(REFUSED, { status: 503 }))
+    )
+    expect(await server.reading()).toEqual({ ok: false, refusal: REFUSED })
+  })
+
+  it("has words of its own when the answer is not the server's", async () => {
+    const server = api(() =>
+      Promise.resolve(new Response("<html>Bad gateway</html>", { status: 502 }))
+    )
+    expect(await server.reading()).toEqual({
+      ok: false,
+      refusal: {
+        reason: "unreachable",
+        error: "The server could not answer (502). Try again in a moment.",
+      },
+    })
+  })
+
+  it("says offline when nothing came back at all", async () => {
+    const server = api(() => Promise.reject(new TypeError("Failed to fetch")))
+    expect(await server.command({ kind: "stop" })).toEqual({
+      ok: false,
+      refusal: "offline",
+    })
+  })
+})

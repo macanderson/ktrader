@@ -8,7 +8,6 @@ import type {
   BacktestResult,
   BacktestStats,
   BacktestTrade,
-  BotEvent,
   BotStatus,
   Bucket,
   CalendarEvent,
@@ -1272,59 +1271,3 @@ export const samplePlaybook: PlaybookData = {
     })),
   },
 }
-
-const restarted: BotEvent = {
-  type: "state",
-  ts: OPEN - 40 * MINUTE,
-  state: "running",
-  note: "Started again after an update",
-}
-
-export const sampleBotEvents: BotEvent[] = [
-  { type: "order", ts: SAMPLE_NOW - 34 * SECOND, order: sampleOrder },
-  {
-    type: "fill",
-    ts: SAMPLE_NOW - 35 * SECOND,
-    fill: {
-      id: "sample-fill",
-      orderId: "sample-entry",
-      clientId: "sample-entry",
-      ticker: windowSpec.ticker,
-      book: "bid",
-      price: cents(55),
-      qty: 1000,
-      maker: false,
-      fee: dollars(0.18),
-      ts: SAMPLE_NOW - 35 * SECOND,
-    },
-  },
-  {
-    type: "refused",
-    ts: SAMPLE_NOW - 80 * SECOND,
-    ticker: windowSpec.ticker,
-    reason: "Would hold more than $10 in one contract",
-  },
-  {
-    type: "settled",
-    ts: OPEN + 8 * SECOND,
-    ticker: windowTicker(OPEN),
-    pnl: dollars(4.31),
-  },
-  restarted,
-]
-
-export const stoppedBotEvents: BotEvent[] = [
-  {
-    type: "state",
-    ts: OPEN + 9 * SECOND,
-    state: "halted",
-    note: "Lost $25.10 today",
-  },
-  {
-    type: "settled",
-    ts: OPEN + 8 * SECOND,
-    ticker: windowTicker(OPEN),
-    pnl: dollars(-9.6),
-  },
-  restarted,
-]
