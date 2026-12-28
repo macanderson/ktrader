@@ -7,20 +7,20 @@ Strategy tests are not in this public repository. Their plans are in the private
 
 ## State
 
-| Lane | What                                                         | Phase | State                     |
-| ---- | ------------------------------------------------------------ | ----- | ------------------------- |
-| A    | [Order limits and the stop rule](a-risk.md)                  | 1     | In progress               |
-| B    | [Kalshi socket fault](b-socket.md)                           | 1     | Done, merged              |
-| C    | [Smaller live stream](c-stream.md)                           | 1     | Done, merged              |
-| D    | [Live data in the pages](d-live-pages.md)                    | 1     | Done, merged              |
-| E    | [Scheduled jobs](e-jobs.md)                                  | 1     | Done, merged              |
-| F    | [Recorder](f-recorder.md)                                    | 1     | Done, merged              |
-| G    | [Paper bot](g-bot.md)                                        | 2     | Not started               |
-| H    | [Journal, Lab and the playbook card](h-journal-lab.md)       | 2     | In progress               |
-| I    | [News and Flow pages](i-news-flow.md)                        | 2     | In progress               |
-| J    | [Backtest page](j-backtest.md)                               | 2     | In progress               |
-| K    | [Bot page](k-bot-page.md)                                    | 2     | Not started               |
-| L    | [Recorder on Vercel, without a server](l-recorder-vercel.md) | 2     | Not started, after lane F |
+| Lane | What                                                         | Phase | State        |
+| ---- | ------------------------------------------------------------ | ----- | ------------ |
+| A    | [Order limits and the stop rule](a-risk.md)                  | 1     | Done, merged |
+| B    | [Kalshi socket fault](b-socket.md)                           | 1     | Done, merged |
+| C    | [Smaller live stream](c-stream.md)                           | 1     | Done, merged |
+| D    | [Live data in the pages](d-live-pages.md)                    | 1     | Done, merged |
+| E    | [Scheduled jobs](e-jobs.md)                                  | 1     | Done, merged |
+| F    | [Recorder](f-recorder.md)                                    | 1     | Done, merged |
+| G    | [Paper bot](g-bot.md)                                        | 2     | In progress  |
+| H    | [Journal, Lab and the playbook card](h-journal-lab.md)       | 2     | In progress  |
+| I    | [News and Flow pages](i-news-flow.md)                        | 2     | In progress  |
+| J    | [Backtest page](j-backtest.md)                               | 2     | In progress  |
+| K    | [Bot page](k-bot-page.md)                                    | 2     | Not started  |
+| L    | [Recorder on Vercel, without a server](l-recorder-vercel.md) | 2     | In progress  |
 
 Phase 2 starts when phase 1 is merged: its lanes build on the jobs' readers (`docs/jobs.md`), the stricter limits and the
 live pages.
