@@ -1,0 +1,94 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  The ktrader paper bot: one small server that trades on paper against live
+  Kalshi prices. It cannot place a real order. See docs/bot-on-aws.md.
+
+Parameters:
+  Commit:
+    Type: String
+    AllowedPattern: "[0-9a-f]{40}"
+    Description: The full hash of the commit on main to run
+  ImageId:
+    Type: AWS::EC2::Image::Id
+    Description: >-
+      Amazon Linux 2023 for arm64. Looked up once, when the stack is made. On an
+      update keep the value: another image means another server.
+
+Resources:
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        # For a shell through Session Manager. There is no SSH and no open port.
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+      Policies:
+        - PolicyName: keys
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/ktrader/bot/*"
+              # The managed policy above may read every parameter. The recorder's keys are not the bot's business.
+              - Effect: Deny
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParameters
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/ktrader/recorder/*"
+
+  Profile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref Role
+
+  Firewall:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: The ktrader paper bot. Nothing may connect to it.
+
+  Server:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref ImageId
+      InstanceType: t4g.small
+      IamInstanceProfile: !Ref Profile
+      SecurityGroupIds:
+        - !GetAtt Firewall.GroupId
+      MetadataOptions:
+        HttpTokens: required
+        # One hop: the server itself gets the role, and the container does not.
+        HttpPutResponseHopLimit: 1
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: 20
+            Encrypted: true
+            # Nothing on it is worth keeping. The books and the signal log are in the Blob store.
+            DeleteOnTermination: true
+      Tags:
+        - Key: Name
+          Value: ktrader-bot
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euo pipefail
+          mkdir -p /etc/ktrader
+          echo "REGION=${AWS::Region}" > /etc/ktrader/aws.conf
+          dnf install -y git docker
+          systemctl enable --now docker
+          git clone https://github.com/macanderson/ktrader.git /opt/ktrader
+          git -C /opt/ktrader checkout --detach ${Commit}
+          bash /opt/ktrader/apps/bot/deploy/aws/ktrader-bot.sh install
+
+Outputs:
+  Server:
+    Value: !Ref Server

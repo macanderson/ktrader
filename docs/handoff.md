@@ -28,8 +28,8 @@ lock"). Without that setting in Vercel the app shows "ktrader is locked" to ever
 
 ## Next steps, in order
 
-1. **Run the paper bot.** It needs a place to run: its own Vercel project as shifts, or a small server.
-   Then the demo exchange, which needs a demo key and was only ever tried against the stand-in.
+1. **Run the paper bot** on a small server in AWS: `docs/bot-on-aws.md` has the steps. The code and the
+   template are ready, and nothing exists in AWS yet. Then the demo exchange, which needs a demo key and was only ever tried against the stand-in.
 2. **Move the recorder to AWS**, with the second copy in S3: `docs/recorder-on-aws.md` has the steps.
    The code and the template are ready, and nothing exists in AWS yet. Until the switch the shifts on
    Vercel record: work through "Check on first deployment" in `docs/recorder-on-vercel.md`.
@@ -51,6 +51,9 @@ lock"). Without that setting in Vercel the app shows "ktrader is locked" to ever
   call after call, is not known.
 - The template, the script and the S3 store for AWS never ran against real AWS. CI builds the image and
   tests the store against a stand-in.
+- The same goes for the bot's template and script. CI builds its image and checks that it refuses to start
+  without its keys. The handover during an update is tested with made-up time, not with two containers.
+- That a ping keeps prices young in a quiet market is tested against stand-ins, not against the real Kalshi.
 - The kept reading of the Flow history (`use cache: remote`) has only run without a database.
 - `lossStop` is covered by unit tests only, not by the test with the unreliable exchange.
 - The owner lock was tried on Vercel in production only: it refuses a wrong key and the owner's key signs
@@ -105,8 +108,8 @@ where they stopped. Run them with `uv run --with httpx --with pandas --with pyar
 - Do not change `research/study/{adaptive,official,common,waiting,touch}.py` or `research/fetch/average.py`
   before the sealed weeks and the coin test have been run. Their checksums are in the test plans.
 - Deribit's options data is for research only. It is never an input to a trading rule or a page.
-- A bot that trades real money should be one always-on process near Kalshi. On Vercel the paper bot
-  runs as shifts with a lease, in its own project, never inside the web app.
+- A bot that trades real money should be one always-on process near Kalshi. The bot never runs inside the
+  web app.
 - Tests that measure time on the wall clock fail on a busy machine. Count processor time, or wait for
   the event itself.
 - `pnpm exec` starts an install when it thinks the workspace changed. In a copy, call `node_modules/.bin/*`.
@@ -115,6 +118,7 @@ where they stopped. Run them with `uv run --with httpx --with pandas --with pyar
 
 - An AWS account of its own for the recorder, and three parameters in it: `docs/recorder-on-aws.md`.
   Until the switch there is one copy of each recording, in the first Blob store.
+- Four parameters in that account for the bot, and its stack: `docs/bot-on-aws.md`.
 - One look at the cron logs in Vercel: `/api/cron/minute` should answer 200 every minute.
 - A key for Kalshi's demo exchange, for the paper bot.
 - One click on each kind of contract link, and a license for the repository.

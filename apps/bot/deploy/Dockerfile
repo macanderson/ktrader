@@ -1,0 +1,33 @@
+# The ktrader paper bot as a container.
+#
+# Build it from the root of the repository, because the bot uses the packages
+# next to it:
+#
+#   docker build -f apps/bot/deploy/Dockerfile -t ktrader-bot .
+#
+# Nothing secret goes into the image. The keys and every setting come from the
+# environment when the container starts: see docs/bot.md.
+FROM node:22-bookworm-slim
+
+ENV CI=true
+RUN corepack enable
+
+WORKDIR /app
+# What is left out of the build is listed in Dockerfile.dockerignore next to this file.
+COPY . .
+# Only what the bot needs to run: itself and the packages it uses, without the
+# tools for testing. The download cache is removed in the same step, so it does
+# not stay in the image.
+RUN pnpm install --frozen-lockfile --prod --filter "bot..." \
+  && rm -rf "$(pnpm store path)" /root/.cache
+
+# In production the bot refuses to start without the Blob store and a Kalshi key.
+ENV NODE_ENV=production
+
+# Never as root. It writes nothing to the disk: its books are in the Blob store.
+USER node
+WORKDIR /app/apps/bot
+
+# SIGTERM ends it cleanly: no new order, what waits is canceled, the books are saved, the lease given back.
+STOPSIGNAL SIGTERM
+CMD ["node", "--import", "tsx", "src/main.ts"]

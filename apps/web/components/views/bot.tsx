@@ -236,7 +236,8 @@ function Status({
                 : "No bot has written a status to file storage yet. The bot is a separate program."}
             </p>
             <p>
-              Start it where it runs with{" "}
+              <code className="font-mono text-ui">docs/bot-on-aws.md</code> puts
+              it on a server. On your own computer, start it with{" "}
               <code className="font-mono text-ui">pnpm --filter bot start</code>
               . It needs the same file storage as this app. Then it shows up
               here within half a minute.

@@ -29,7 +29,7 @@ live pages.
 ## Storage and settings
 
 The owner chose these on 28 December 2026. In Vercel, the project has a Neon database (`ktrader-journal`), a private Blob
-store (`ktrader-state`) and `CRON_SECRET`, all for production only, so a preview can never write the bot's commands. The owner wants no server in AWS if Vercel can do the job, so the recorder runs on Vercel as overlapping shifts (lane L). A server in AWS Ohio stays the alternative. The repository stays public.
+store (`ktrader-state`) and `CRON_SECRET`, all for production only, so a preview can never write the bot's commands. The owner wants no server in AWS if Vercel can do the job, so the recorder runs on Vercel as overlapping shifts (lane L). A server in AWS Ohio stays the alternative. Later that day the owner changed this: the bot and the recorder go to AWS, in an account of the owner's own (`docs/bot-on-aws.md`, `docs/recorder-on-aws.md`). The repository stays public.
 
 Sealed weeks, decided on 28 December 2026: the jobs run in production and the nightly learner may learn from every day,
 because learning each night is part of the frozen rule. No page, reader or answer shows a score, rollup or chart from a

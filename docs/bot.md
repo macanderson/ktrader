@@ -38,13 +38,18 @@ BOT_SHIFT_MINUTES=50 pnpm --filter bot start   # a shift of 50 minutes
 `SIGTERM` or `SIGINT` ends it cleanly: it stops placing orders, cancels what
 waits, saves, gives the lease up and exits.
 
+`docs/bot-on-aws.md` puts it on a server in AWS, which is where the paper bot
+is meant to run.
+
 The bot is off until the owner arms it. It never takes a command from the
 browser. The web app writes `control.json`, and the bot reads it.
 
 ### Settings
 
 All of them are read from the bot's own environment at start. A setting that is
-wrong stops the start with exit code 78 and a list of what to fix.
+wrong stops the start with exit code 78 and a list of what to fix. With
+`NODE_ENV=production`, as in the image for the server, the bot also refuses to
+start without the Blob store or without a Kalshi key.
 
 | Setting                                             | Default | Meaning                                                             |
 | --------------------------------------------------- | ------- | ------------------------------------------------------------------- |
@@ -253,6 +258,11 @@ with every save, at least every 30 seconds. It lasts 90 seconds.
 
 A run goes on across shifts: the same run id, the same books, the same log.
 
+An update on the server is such a handover too. The new version starts next to
+the old one and waits, and then the old one is told to stop.
+`src/handover.test.ts` plays days on which shifts start late, twice or not at
+all, and die: never two traders, no order lost or sent twice, one unbroken log.
+
 On paper, an order that waited ends with the process that placed it, because
 the paper exchange lives inside that process. The next shift sees it as
 canceled and the rule places a new one.
@@ -430,5 +440,9 @@ only.
   halted, a run that is under way stays `running` with `problem` set, and no
   new position is opened until the owner arms again.
 - **One rule.** Playbook plans are refused.
-- **Deploying it** is a later lane. A shift fits a function that runs for a set
-  time. The bot must be its own project and never part of the web app.
+- **On a server** it is one process (`docs/bot-on-aws.md`), and that was never
+  tried on real AWS. A broken machine stops the bot until AWS or the owner
+  starts it again. Shifts work too, in a function that runs for a set time, but
+  no such project is set up. The bot is never part of the web app.
+- **A cleared order on the demo exchange.** The gateway keeps the market of a
+  lost order closed for new orders until it has forgotten that order.

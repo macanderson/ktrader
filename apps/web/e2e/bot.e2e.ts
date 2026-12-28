@@ -84,6 +84,7 @@ test.describe("Bot", () => {
     await expect(status).toContainText(
       "No bot has written a status to file storage yet."
     )
+    await expect(status).toContainText("docs/bot-on-aws.md")
     await expect(status).toContainText("pnpm --filter bot start")
     await expect(status).toContainText(NO_REAL_MONEY)
     await expect(panel(main, "Signal log")).toContainText(
