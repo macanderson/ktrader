@@ -8,9 +8,10 @@ arm, disarm and stop the owner's bot. This lane locks the app with one secret, `
 one owner. There are no accounts, no outside service and no new dependency. How it works is in
 `docs/architecture.md`, "The owner lock".
 
-1. **The setting.** `OWNER_ACCESS_KEY`, at least 32 characters, on the server only. With it the app is locked. On
-   Vercel without it the app is locked for everybody and says which setting to add. Without it anywhere else the app
-   is open, so a developer and the tests need no key.
+1. **The setting.** `OWNER_ACCESS_KEY`, at least 32 characters, on the server only. With it the app is locked.
+   Without it a production build is locked for everybody, on Vercel and anywhere else, and says which setting to add.
+   The lock does not depend on recognising the host. `pnpm dev` and the unit tests are open, so they need no key. A
+   production build on your own machine needs a key or `OWNER_LOCK=off`, which is ignored with any sign of Vercel.
 2. **The session.** `POST /api/session` trades the key for a signed cookie of 30 days. `POST /api/session/sign-out`
    ends it. A new key signs everybody out. Nothing is stored.
 3. **The proxy.** `proxy.ts` asks `decide` (`lib/owner/gate.ts`) for every request. Pages go to `/sign-in?next=...`,
@@ -26,7 +27,8 @@ one owner. There are no accounts, no outside service and no new dependency. How 
 ## To do on Vercel
 
 Add `OWNER_ACCESS_KEY` to the project's environment variables (for example the output of `openssl rand -base64 36`),
-then deploy again. Until then the deployed app shows "ktrader is locked" to everybody.
+then deploy again. Until then the deployed app shows "ktrader is locked" to everybody. This holds whether or not the
+project setting "Automatically expose System Environment Variables" is on.
 
 ## How to check
 
@@ -34,8 +36,10 @@ then deploy again. Until then the deployed app shows "ktrader is locked" to ever
   `app/owner.test.ts`, `app/api/session/*.test.ts`, `app/api/locked.test.ts` (every owner route refuses without a
   session, the bot command from a terminal included), and `app/api/owner-check.test.ts` (fails when a new `route.ts`
   or a new reader of storage does not ask for the owner).
-- Browser tests: `e2e/lock.e2e.ts`. Playwright starts the same build three times: open (`E2E_PORT`), with a made-up
-  key (the next port, or `E2E_LOCKED_PORT`), and as on Vercel without a key (the port after, or `E2E_NO_KEY_PORT`).
-- By hand: `OWNER_ACCESS_KEY=<32 characters or more> pnpm --filter web exec next start`, then
+- Browser tests: `e2e/lock.e2e.ts`. Playwright starts the same build four times: with `OWNER_LOCK=off` (`E2E_PORT`),
+  with a made-up key (the next port, or `E2E_LOCKED_PORT`), as on Vercel without a key (`E2E_NO_KEY_PORT`), and with
+  nothing set at all (`E2E_BARE_PORT`), which must be shut.
+- By hand: `pnpm --filter web exec next start` with no setting answers `401` and shows "ktrader is locked". With
+  `OWNER_ACCESS_KEY=<32 characters or more> pnpm --filter web exec next start`, then
   `curl -i localhost:3000/api/bot` (401), `curl -i localhost:3000/bot` (307 to `/sign-in?next=%2Fbot`), and
   `curl -i -X POST localhost:3000/api/bot/commands -d '{"kind":"stop"}'` (401).

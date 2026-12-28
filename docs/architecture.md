@@ -214,24 +214,36 @@ page says they are not being saved.
 ## The owner lock
 
 The app is for one person: Kalshi's data may be shown to nobody but the account
-holder, and the Bot page gives commands to the owner's bot. So the deployed app
-is locked with one secret, `OWNER_ACCESS_KEY`. It is a lock for one owner, not
-accounts for many people. There is no outside service and no table of users.
+holder, and the Bot page gives commands to the owner's bot. So the app is locked
+with one secret, `OWNER_ACCESS_KEY`. It is a lock for one owner, not accounts
+for many people. There is no outside service and no table of users.
 
-**When it is locked.** `lockOf` in `apps/web/lib/owner/lock.ts` decides:
+**When it is locked.** `lockOf` in `apps/web/lib/owner/lock.ts` decides. The app
+is shut unless something says otherwise, and it does not have to recognise its
+host to stay shut:
 
-| `OWNER_ACCESS_KEY`       | On Vercel | State                                                     |
-| ------------------------ | --------- | --------------------------------------------------------- |
-| 32 characters or more    | any       | Locked. The key signs in                                  |
-| Not set                  | yes       | Locked, and nobody can sign in. It fails closed           |
-| Set, but shorter than 32 | any       | Locked, and nobody can sign in. A short key opens nothing |
-| Not set                  | no        | Open, as on a developer's machine and in the tests        |
+| `OWNER_ACCESS_KEY`       | Where and how it runs                               | State                          |
+| ------------------------ | --------------------------------------------------- | ------------------------------ |
+| 32 characters or more    | anywhere                                            | Locked. The key signs in       |
+| Set, but shorter than 32 | anywhere                                            | Locked, and nobody can sign in |
+| Not set                  | any sign of Vercel                                  | Locked, and nobody can sign in |
+| Not set                  | a production build (`next build`, `next start`)     | Locked, and nobody can sign in |
+| Not set                  | a production build with `OWNER_LOCK=off`, no Vercel | Open                           |
+| Not set                  | not a production build (`next dev`, unit tests)     | Open                           |
+
+A sign of Vercel is any of `VERCEL`, `VERCEL_ENV`, `VERCEL_URL`, `VERCEL_REGION`
+and `VERCEL_DEPLOYMENT_ID`. `OWNER_LOCK=off` is for a production build on your
+own machine and for the browser tests' server. It is ignored with any sign of
+Vercel, it never overrides a key, and no other value of it does anything. So
+`pnpm dev` is open, and a production build on your own machine needs a key or
+`OWNER_LOCK=off`.
 
 In the state where nobody can sign in, every page shows one notice that names
-the setting and says that a new deployment is needed, and every address under
-`/api` answers `401` with the same words. Whether the app runs on Vercel is
-read once when the server starts. The key is read for every request and is
-never kept, logged or sent to the browser.
+the setting and says what to do: on Vercel, add it and deploy again; elsewhere,
+set it in the server's environment and restart. Every address under `/api`
+answers `401` with the same words. How and where the app runs is read once when
+the server starts. The key is read for every request and is never kept, logged
+or sent to the browser.
 
 **The session.** The sign-in page posts the key to `POST /api/session`. The key
 is compared in constant time: both sides are hashed, then `timingSafeEqual`. A
@@ -311,12 +323,12 @@ to sign a data license. Opening this to other people needs consent from all thre
 | `BLOB_READ_WRITE_TOKEN`                               | bot      | The same store, from outside Vercel                |
 | `CRON_SECRET`                                         | web      | Scheduled jobs                                     |
 | `OWNER_ACCESS_KEY`                                    | web      | Signing in. At least 32 characters                 |
+| `OWNER_LOCK`                                          | web      | `off` opens a production build on your own machine |
 | `BOT_ALLOW_LIVE`, `BOT_MAX_*`                         | bot      | Real-money permission and hard ceilings            |
 
-Every one is optional but `OWNER_ACCESS_KEY` on Vercel: without it the deployed
-app stays locked for everybody (see "The owner lock"). On a developer's machine
-it can be left out, and the app is then open. For the rest, the page shows what
-is missing and what it would add.
+Every one is optional but `OWNER_ACCESS_KEY` on a production build: without it
+the app stays locked for everybody (see "The owner lock"). `pnpm dev` is open
+without it. For the rest, the page shows what is missing and what it would add.
 Vercel sets `DATABASE_URL` and `BLOB_STORE_ID` itself when a store is connected, and
 the Blob library then signs in with the deployment's own identity. The storage code
 must accept either Blob setting.
