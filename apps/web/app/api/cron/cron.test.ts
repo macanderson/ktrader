@@ -143,7 +143,7 @@ describe("cronJob", () => {
   it("answers before the function is cut off, even when a job never stops", async () => {
     const stuck = cronJob(
       "news",
-      p,
+      60,
       () => new Promise<JobReport<null>>(() => undefined)
     )
     const pending = call(stuck, `Bearer ${SECRET}`)
