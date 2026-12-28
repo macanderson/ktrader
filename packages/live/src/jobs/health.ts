@@ -1,0 +1,176 @@
+/**
+ * Whether the scheduled jobs do their work: which one is late, and why. For
+ * `/api/jobs/health`, which somebody outside Vercel can ask every few minutes.
+ *
+ * A job is late in two ways. No run of it ended well for too long, or its runs end
+ * well and what they are there for falls behind all the same.
+ */
+import type { DocumentStore } from "@ktrader/db"
+import {
+  isNearlyFull,
+  readJournalState,
+  spaceInWords,
+} from "@ktrader/db/journal"
+import type { JournalSpace } from "@ktrader/db/journal"
+
+import { ARCHIVE_SERIES } from "./archive"
+import { DATASETS, newestDay, newestFullDay } from "./history"
+import { loadFreshness } from "./readers"
+import type { Freshness } from "./readers"
+import type { Missing } from "./report"
+import { JOBS, readRuns } from "./runs"
+import type { JobName, JobRun } from "./runs"
+
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+
+/**
+ * How long after its last good run a job is late. Some runs may fail before that:
+ * the next one makes up for them. Kalshi's weekly maintenance takes two hours, and
+ * the minute job is late in it: no odds are written down then.
+ */
+export const LATE_AFTER_MS: Readonly<Record<JobName, number>> = {
+  minute: 10 * MINUTE,
+  news: 15 * MINUTE,
+  record: 30 * MINUTE,
+  history: HOUR,
+  pack: 2 * HOUR + 30 * MINUTE,
+  repair: 3 * HOUR,
+  archive: 3 * HOUR,
+}
+/** The journal is copied every quarter of an hour. */
+const COPY_LATE_MS = HOUR
+/** Learning waits three hours for a result, and reads in steps after that. */
+const LEARNING_LATE_MS = 6 * HOUR
+/** A day of hourly contracts takes a run of its own, and the bulk readers take turns. */
+const DAYS_LATE_MS = 12 * HOUR
+
+export interface JobHealth extends JobRun {
+  lateAfterMs: number
+  isLate: boolean
+}
+
+export interface JobsHealth {
+  /** False when somebody should look: a job is late, or the database fills up. */
+  ok: boolean
+  checkedTs: number
+  /** Jobs that are late, by name. */
+  late: JobName[]
+  /** What is wrong, one sentence each. */
+  problems: string[]
+  missing: Missing[]
+  /** Null for a job that has not ended a run yet. */
+  jobs: Record<JobName, JobHealth | null>
+  journal: { copiedTs: number | null; space: JournalSpace | null } | null
+  freshness: Freshness | null
+}
+
+export interface HealthRequest {
+  store: DocumentStore
+  now: number
+  /** Whether a database is set up. Without one the journal waits, and that is no fault. */
+  hasDatabase: boolean
+}
+
+const when = (ts: number): string =>
+  `${new Date(ts).toISOString().slice(0, 16).replace("T", " ")} UTC`
+
+export async function jobsHealth({
+  store,
+  now,
+  hasDatabase,
+}: HealthRequest): Promise<JobsHealth> {
+  const missing: Missing[] = hasDatabase ? [] : ["database"]
+  if (store.kind === "memory")
+    return {
+      ok: false,
+      checkedTs: now,
+      late: [],
+      problems: [
+        "File storage is not connected, so nothing the jobs do is kept.",
+      ],
+      missing: ["file_storage", ...missing],
+      jobs: Object.fromEntries(JOBS.map((job) => [job, null])) as Record<
+        JobName,
+        null
+      >,
+      journal: null,
+      freshness: null,
+    }
+
+  const [runs, journal, freshness] = await Promise.all([
+    readRuns(store),
+    readJournalState(store),
+    loadFreshness(store),
+  ])
+  const late = new Set<JobName>()
+  const problems: string[] = []
+  const markLate = (job: JobName, why: string): void => {
+    late.add(job)
+    problems.push(why)
+  }
+
+  const jobs = Object.fromEntries(
+    JOBS.map((job) => {
+      const run = runs[job]
+      const lateAfterMs = LATE_AFTER_MS[job]
+      const isOld = now - (run?.goodTs ?? 0) > lateAfterMs
+      if (isOld)
+        markLate(
+          job,
+          `The ${job} job is late. ${
+            run === null
+              ? "It has not ended a run yet."
+              : run.goodTs === null
+                ? "None of its runs went well yet."
+                : `Its last good run ended at ${when(run.goodTs)}.`
+          }${run?.failed ? ` The last one failed: ${run.failed}` : ""}`
+        )
+      return [job, run && { ...run, lateAfterMs, isLate: isOld }] as const
+    })
+  ) as Record<JobName, JobHealth | null>
+
+  for (const [series, through] of Object.entries(freshness.learned))
+    if (now - (through ?? 0) > LEARNING_LATE_MS)
+      markLate(
+        "minute",
+        through === null
+          ? `Nothing has been learned from ${series} yet.`
+          : `Learning from ${series} has only come to ${when(through)}.`
+      )
+  for (const plan of DATASETS)
+    if (
+      (freshness.datasets[plan.id] ?? 0) < newestDay(plan, now - DAYS_LATE_MS)
+    )
+      isLate("history", `The dataset ${plan.id} is missing finished days.`)
+  const archived = newestFullDay(now - DAYS_LATE_MS)
+  const behind = ARCHIVE_SERIES.filter(
+    (series) => (freshness.archive[series] ?? 0) < archived
+  )
+  if (behind.length > 0)
+    markLate(
+      "archive",
+      `The archive is missing finished days of ${behind.join(", ")}.`
+    )
+
+  if (hasDatabase && now - (journal.copiedTs ?? 0) > COPY_LATE_MS)
+    markLate(
+      "minute",
+      journal.copiedTs === null
+        ? "The journal has never been copied into the database."
+        : `The journal was last copied into the database at ${when(journal.copiedTs)}.`
+    )
+  if (journal.space && isNearlyFull(journal.space))
+    problems.push(spaceInWords(journal.space))
+
+  return {
+    ok: problems.length === 0,
+    checkedTs: now,
+    late: [...late],
+    problems,
+    missing,
+    jobs,
+    journal,
+    freshness,
+  }
+}

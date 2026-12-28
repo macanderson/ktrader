@@ -187,7 +187,12 @@ export async function runNews(
     problem: null,
   }
   const done = (left: string | null = null) =>
-    reportOf("news", request, now, { did, left })
+    reportOf("news", request, now, {
+      did,
+      left,
+      failed:
+        did.problem === null ? null : `No news was saved. ${did.problem}`,
+    })
 
   try {
     const { value: before, etag } = await memory.load(store)

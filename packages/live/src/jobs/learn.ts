@@ -66,7 +66,7 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
     lease: null,
     hasBegun: false,
   }
-  const load: BarsLoader = async (bars, signal) => {
+  const load: BarsLoader = async (bars, signal, onWaiting) => {
     reading.hasBegun = true
     reading.lease ??= await takeLease(
       store,
@@ -75,7 +75,7 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
       until + LEASE_MARGIN_MS
     )
     if (!reading.lease) throw new Busy()
-    return request.load(bars, signal)
+    return request.load(bars, signal, onWaiting)
   }
 
   const { signal, cancel } = abortAt(clock, until, request.signal)
