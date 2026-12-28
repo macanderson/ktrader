@@ -1,0 +1,449 @@
+/**
+ * The server's side of the Bot page: what the bot last said, what the owner
+ * wants from it, and the commands that change the latter.
+ *
+ * The web app never places an order and never talks to the bot. A command is
+ * one change of the bot's control document in file storage, which the bot
+ * reads every few seconds. Three things are decided here and nowhere else:
+ *
+ * - **Who may.** Every read and every command takes a viewer and asks `can()`.
+ * - **What is written down.** A command goes into the list of commands before
+ *   it is carried out. A command that can add risk (arm, new limits) is not
+ *   carried out when it cannot be written down. One that only takes risk away
+ *   (disarm, stop) is carried out all the same, and the answer says so.
+ * - **Real money stays off.** This version of the bot does not trade it, so no
+ *   command arms it.
+ *
+ * Every function answers with a value or a refusal in plain words.
+ */
+import {
+  type BotControl,
+  LONGEST_ARM_MS,
+  planProblem,
+  type RunMode,
+  signalCosts,
+  type SignalHead,
+} from "@ktrader/core"
+import type { Db, DocumentStore, Viewer } from "@ktrader/db"
+import {
+  armBot,
+  can,
+  checkSignalLog,
+  disarmBot,
+  listEquity,
+  listOrders,
+  listRuns,
+  readBotControl,
+  readBotStatus,
+  readSignals,
+  setBotLimits,
+  stopBot,
+} from "@ktrader/db"
+
+import type {
+  BotCommand,
+  BotHistory,
+  BotReading,
+  CommandAnswer,
+  CommandEntry,
+  CommandList,
+  CommandOutcome,
+  LogCheck,
+  OrderHistory,
+  Refusal,
+  RefusalReason,
+} from "../../bot/api"
+import { limitsProblem } from "../../bot/limits"
+import { readingOf } from "../../bot/reading"
+import {
+  commandsName,
+  readCommands,
+  recordCommand,
+  recordOutcome,
+} from "./audit"
+
+export interface BotTools {
+  /** The stand-in that is read, by name. Null for the deployment's own storage. */
+  sample: string | null
+  viewer: Viewer
+  store: DocumentStore
+  /** The database, or null when none is connected. Rejects when it cannot be reached. */
+  openDb: () => Promise<Db | null>
+  /** The server's clock. */
+  now: () => number
+  /** A new id for a line of the list of commands. */
+  newId: () => string
+}
+
+export type Answer<T> =
+  { ok: true; value: T } | { ok: false; status: number; refusal: Refusal }
+
+const yes = <T>(value: T): Answer<T> => ({ ok: true, value })
+const no = (
+  status: number,
+  reason: RefusalReason,
+  error: string
+): Answer<never> => ({ ok: false, status, refusal: { reason, error } })
+
+const NOT_ALLOWED = no(403, "not_allowed", "This account may not use the bot.")
+const NO_FILE_STORAGE = no(
+  503,
+  "no_file_storage",
+  "There is no file storage, so the bot cannot be given a command. Connect a Blob store to the project on Vercel and deploy again."
+)
+const BAD_REQUEST = no(
+  400,
+  "bad_request",
+  "The server could not read this command. Load the page again and give it once more."
+)
+const UNREACHABLE = no(
+  503,
+  "unreachable",
+  "File storage did not answer. Try again in a moment."
+)
+
+const MINUTE = 60_000
+/** Lines of the signal log on the page. */
+export const LOG_LINES = 100
+/** Orders in one answer. */
+export const ORDERS_AT_ONCE = 100
+/** Runs to choose from. */
+const NEWEST_RUNS = 20
+/** Commands on the page. */
+export const NEWEST_COMMANDS = 20
+/** A run writes its profit down about twice a minute. */
+const MOST_EQUITY = 5_000
+
+const MODE_WORDS: Record<RunMode, string> = {
+  paper: "paper money",
+  demo: "the demo exchange",
+  live: "real money",
+}
+
+/** The bot as it stands. Missing storage and a bot that never ran are answers, not failures. */
+export async function readBot(tools: BotTools): Promise<Answer<BotReading>> {
+  const { viewer, store, sample } = tools
+  if (!can(viewer, "practice_bot")) return NOT_ALLOWED
+  const now = tools.now()
+  const { control, problem } = await readBotControl(store, viewer)
+  let status: BotReading["status"] = null
+  let statusUnreachable = false
+  try {
+    status = await readBotStatus(store, viewer)
+  } catch {
+    statusUnreachable = true
+  }
+  return yes(
+    readingOf({
+      sample,
+      now,
+      storage: store.kind,
+      control,
+      controlProblem: problem,
+      status,
+      statusUnreachable,
+    })
+  )
+}
+
+export interface HistoryRequest {
+  /** Also prove the chain of the signal log, which reads every line of it. */
+  check: boolean
+  /** The run whose orders are wanted. Null for the newest. */
+  run: string | null
+  /** `older` of the answer before, for the next page of orders. */
+  before: string | null
+}
+
+async function readCheck(
+  { store, viewer }: BotTools,
+  expected: SignalHead | null,
+  now: number
+): Promise<LogCheck> {
+  const { ok, count, head, at, problem } = await checkSignalLog(
+    store,
+    viewer,
+    expected
+  )
+  return { ts: now, ok, count, head, expected, at, problem }
+}
+
+async function readLog(
+  tools: BotTools,
+  check: boolean,
+  now: number
+): Promise<Pick<BotHistory, "check" | "log">> {
+  const { store, viewer } = tools
+  try {
+    const expected = (await readBotStatus(store, viewer))?.signals ?? null
+    const proof = check ? await readCheck(tools, expected, now) : null
+    // The newest lines, wherever the chain says it ends.
+    const end = Math.max(expected?.seq ?? 0, proof?.head.seq ?? 0)
+    const from = end === 0 ? 1 : Math.max(1, end - LOG_LINES + 1)
+    const entries = (await readSignals(store, viewer, from)).slice(-LOG_LINES)
+    return {
+      check: proof,
+      log: {
+        state: "ready",
+        entries: [...entries].reverse(),
+        costs: signalCosts(entries),
+      },
+    }
+  } catch {
+    return { check: null, log: { state: "unreachable" } }
+  }
+}
+
+async function readOrders(
+  { openDb, viewer, store }: BotTools,
+  { run, before }: HistoryRequest
+): Promise<OrderHistory> {
+  try {
+    const db = await openDb()
+    if (!db) return { state: "no_database" }
+    const { rows } = await listRuns(db, viewer, { limit: NEWEST_RUNS })
+    const runs = rows.map(
+      ({ id, mode, plan, startedTs, endedTs, stopReason, pnl, fees }) => ({
+        id,
+        mode,
+        plan,
+        startedTs,
+        endedTs,
+        stopReason,
+        pnl,
+        fees,
+      })
+    )
+    const current =
+      run === null
+        ? await readBotStatus(store, viewer)
+            .then((status) => status?.runId ?? null)
+            .catch(() => null)
+        : run
+    const runId =
+      runs.find(({ id }) => id === current)?.id ?? runs[0]?.id ?? null
+    if (runId === null)
+      return {
+        state: "ready",
+        runs,
+        runId,
+        orders: [],
+        older: null,
+        equity: [],
+      }
+    const orders = await listOrders(db, viewer, runId, {
+      cursor: before,
+      limit: ORDERS_AT_ONCE,
+    })
+    // The curve belongs to the run, not to a page of its orders.
+    const equity =
+      before === null
+        ? (await listEquity(db, viewer, runId, { limit: MOST_EQUITY })).rows
+        : []
+    return {
+      state: "ready",
+      runs,
+      runId,
+      orders: orders.rows,
+      older: orders.next,
+      equity: [...equity].reverse(),
+    }
+  } catch {
+    return { state: "unreachable" }
+  }
+}
+
+const listCommands = async ({
+  store,
+  viewer,
+}: BotTools): Promise<CommandList> => {
+  try {
+    return await readCommands(store, viewer, NEWEST_COMMANDS)
+  } catch {
+    return { state: "unreachable" }
+  }
+}
+
+/** Every order with its reason, the signal log with its check, and the commands so far. */
+export async function readHistory(
+  tools: BotTools,
+  request: HistoryRequest
+): Promise<Answer<BotHistory>> {
+  if (!can(tools.viewer, "practice_bot")) return NOT_ALLOWED
+  if (tools.store.kind === "memory") return NO_FILE_STORAGE
+  const now = tools.now()
+  const [log, orders, commands] = await Promise.all([
+    readLog(tools, request.check, now),
+    readOrders(tools, request),
+    listCommands(tools),
+  ])
+  return yes({ now, ...log, orders, commands })
+}
+
+/** The shortest permission that can be asked for. */
+const SHORTEST_ARM_MS = MINUTE
+
+/** What the page sent as a command, or the answer that says why it is none. */
+function parseCommand(body: unknown): BotCommand | Answer<never> {
+  if (typeof body !== "object" || body === null) return BAD_REQUEST
+  const sent = body as Readonly<Record<string, unknown>>
+  switch (sent.kind) {
+    case "arm": {
+      const { forMs } = sent
+      const isSpan =
+        typeof forMs === "number" &&
+        Number.isSafeInteger(forMs) &&
+        forMs >= SHORTEST_ARM_MS
+      return isSpan ? { kind: "arm", forMs } : BAD_REQUEST
+    }
+    case "disarm":
+      return { kind: "disarm" }
+    case "stop":
+      return { kind: "stop" }
+    case "limits": {
+      const problem = limitsProblem(sent.limits)
+      return problem === null
+        ? { kind: "limits", limits: sent.limits as BotControl["limits"] }
+        : no(400, "bad_limits", problem)
+    }
+    default:
+      return BAD_REQUEST
+  }
+}
+
+/** Commands that only take risk away. They are carried out even when they cannot be written down. */
+const TAKES_RISK_AWAY: Record<BotCommand["kind"], boolean> = {
+  arm: false,
+  limits: false,
+  disarm: true,
+  stop: true,
+}
+
+class Refused extends Error {
+  constructor(
+    readonly reason: RefusalReason,
+    readonly problem: string
+  ) {
+    super(problem)
+  }
+}
+
+/** The commands as they stand. Throws when they cannot be read: nobody should act on a guess. */
+async function controlNow(
+  store: DocumentStore,
+  viewer: Viewer
+): Promise<BotControl> {
+  const { control, problem } = await readBotControl(store, viewer)
+  if (problem === "unreachable")
+    throw new Error("The commands could not be read.")
+  return control
+}
+
+/** Changes the control document, or throws `Refused` with the reason. Returns the revision the commands then have. */
+async function carryOut(
+  { store, viewer }: BotTools,
+  command: BotCommand,
+  now: number
+): Promise<number> {
+  switch (command.kind) {
+    case "arm": {
+      // Nobody but this page changes the mode or the plan, so they are still the same a moment later.
+      const { mode, plan } = await controlNow(store, viewer)
+      if (mode === "live")
+        throw new Refused(
+          "real_money_off",
+          "This version of the bot does not trade with real money, so it cannot be armed for it. It trades on paper and on the demo exchange."
+        )
+      const problem = plan === null ? null : planProblem(plan)
+      if (problem !== null) throw new Refused("bad_plan", problem)
+      if (command.forMs > LONGEST_ARM_MS[mode])
+        throw new Refused(
+          "too_long",
+          `A permission for ${MODE_WORDS[mode]} lasts ${LONGEST_ARM_MS[mode] / (24 * 60 * MINUTE)} days at most. Choose a shorter time.`
+        )
+      await armBot(store, viewer, now, command.forMs)
+      break
+    }
+    case "disarm":
+      await disarmBot(store, viewer, now)
+      break
+    case "stop":
+      await stopBot(store, viewer, now)
+      break
+    case "limits":
+      await setBotLimits(store, viewer, now, command.limits)
+      break
+  }
+  return (await controlNow(store, viewer)).revision
+}
+
+/**
+ * Writes a command down, carries it out and writes down what came of it.
+ * `body` is whatever the page sent.
+ */
+export async function sendCommand(
+  tools: BotTools,
+  body: unknown
+): Promise<Answer<CommandAnswer>> {
+  const { viewer, store } = tools
+  if (!can(viewer, "practice_bot")) return NOT_ALLOWED
+  const command = parseCommand(body)
+  if ("ok" in command) return command
+  if (store.kind === "memory") return NO_FILE_STORAGE
+  const now = tools.now()
+  const entry: CommandEntry = {
+    id: tools.newId(),
+    ts: now,
+    userId: viewer.userId,
+    command,
+    outcome: null,
+  }
+
+  const written = await recordCommand(store, viewer, entry).catch(
+    () => "unreachable" as const
+  )
+  const logged = written === "saved"
+  if (!logged && !TAKES_RISK_AWAY[command.kind])
+    return no(
+      written === "damaged" ? 409 : 503,
+      "not_written_down",
+      written === "damaged"
+        ? `The list of commands cannot be read, so this command could not be written down and was not carried out. Look at "${commandsName(viewer, now)}" in file storage and repair it, or move it away.`
+        : "The command could not be written to the list of commands, so it was not carried out. Try again in a moment."
+    )
+
+  let outcome: CommandOutcome
+  let refusal: Answer<never> | null = null
+  try {
+    const revision = await carryOut(tools, command, now)
+    outcome = { kind: "done", ts: tools.now(), revision }
+  } catch (error) {
+    if (error instanceof Refused) {
+      outcome = { kind: "refused", ts: tools.now(), problem: error.problem }
+      refusal = no(409, error.reason, error.problem)
+    } else {
+      outcome = { kind: "failed", ts: tools.now() }
+      refusal = no(
+        503,
+        "unreachable",
+        "File storage did not take the command. It may or may not have arrived: look at the status before you give it again."
+      )
+    }
+  }
+  // Without this line the list still has the command, as one whose outcome is not known.
+  if (logged)
+    await recordOutcome(store, viewer, entry, outcome).catch(() => undefined)
+  if (refusal) return refusal
+
+  const [reading, commands] = await Promise.all([
+    readBot(tools),
+    listCommands(tools),
+  ])
+  if (!reading.ok) return UNREACHABLE
+  return yes({
+    entry: { ...entry, outcome },
+    logged,
+    reading: reading.value,
+    commands,
+  })
+}

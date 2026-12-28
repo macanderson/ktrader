@@ -1,0 +1,52 @@
+/** The server of the Bot page, as the page reaches it. Nothing here rejects. */
+import { PATHS } from "./api"
+import type { Refusal } from "./api"
+import type { DeskApi, Reply } from "./store"
+
+const isRefusal = (answer: unknown): answer is Refusal =>
+  typeof answer === "object" &&
+  answer !== null &&
+  "error" in answer &&
+  typeof answer.error === "string" &&
+  "reason" in answer &&
+  typeof answer.reason === "string"
+
+/** `send` is the browser's `fetch`, or a stand-in for it in a test. */
+export function createApi(send: typeof fetch): DeskApi {
+  async function ask<T>(path: string, init: RequestInit): Promise<Reply<T>> {
+    let response: Response
+    try {
+      response = await send(path, { cache: "no-store", ...init })
+    } catch {
+      return { ok: false, refusal: "offline" }
+    }
+    const answer = (await response.json().catch(() => null)) as unknown
+    if (response.ok && answer !== null) return { ok: true, value: answer as T }
+    return {
+      ok: false,
+      refusal: isRefusal(answer)
+        ? answer
+        : {
+            reason: "unreachable",
+            error: `The server could not answer (${response.status}). Try again in a moment.`,
+          },
+    }
+  }
+  return {
+    reading: () => ask(PATHS.reading, {}),
+    history({ check, run, before }) {
+      const asked = new URLSearchParams()
+      if (check) asked.set("check", "1")
+      if (run !== null) asked.set("run", run)
+      if (before !== null) asked.set("before", before)
+      const query = asked.toString()
+      return ask(query === "" ? PATHS.history : `${PATHS.history}?${query}`, {})
+    },
+    command: (command) =>
+      ask(PATHS.commands, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(command),
+      }),
+  }
+}

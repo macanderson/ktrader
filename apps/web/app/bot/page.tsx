@@ -1,9 +1,16 @@
+import { EmptyState } from "@ktrader/ui/kit/empty-state"
+import { LockIcon } from "lucide-react"
 import type { Metadata } from "next"
 import { connection } from "next/server"
 import { Suspense } from "react"
 
 import { SetupStatus } from "@/components/setup"
 import { BotHeader, BotSkeleton, BotView } from "@/components/views/bot"
+
+import { readBot } from "../api/bot/service"
+import { botTools } from "../api/bot/tools"
+import { SampleNote } from "../journal/sample-note"
+import { Desk } from "./desk"
 
 export const metadata: Metadata = { title: "Bot" }
 
@@ -12,14 +19,43 @@ export default function BotPage() {
     <>
       <BotHeader />
       <Suspense fallback={<BotSkeleton />}>
-        <BotBody />
+        <Bot />
       </Suspense>
     </>
   )
 }
 
-/** Read when the page is asked for. No bot has reported yet. */
-async function BotBody() {
+/** Read when the page is asked for. The page then keeps itself up to date. */
+async function Bot() {
   await connection()
-  return <BotView data={null} setup={<SetupStatus only={["storage"]} />} />
+  const read = await readBot(await botTools())
+  if (!read.ok)
+    return (
+      <EmptyState
+        size="page"
+        icon={<LockIcon />}
+        title="The bot is the owner's"
+        description="It trades for the account holder, and only the account holder may look at it or give it a command."
+      />
+    )
+  const reading = read.value
+  if (reading.storage === "memory")
+    return (
+      <BotView
+        data={null}
+        now={reading.now}
+        empty={{
+          title: "File storage is not connected",
+          description:
+            "This page gives its commands to the bot through file storage, and reads the bot's status from there. Without it there is nothing to read and no way to tell the bot anything. Connect a Blob store to the project on Vercel, give the bot the same store, and deploy again.",
+        }}
+        setup={<SetupStatus only={["storage"]} />}
+      />
+    )
+  return (
+    <>
+      <SampleNote sample={reading.sample} />
+      <Desk initial={reading} />
+    </>
+  )
 }

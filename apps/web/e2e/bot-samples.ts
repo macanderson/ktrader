@@ -1,0 +1,664 @@
+/**
+ * The bot's documents for the tests of the Bot page. Every number is made up:
+ * none of it is market data, and no bot ran.
+ *
+ * The documents are written by the same code that writes the real ones
+ * (`writeBotStatus`, `appendSignals`, `saveBotHistory`, and the page's own
+ * commands), into stand-ins that live in this process. `app/api/bot/tools.ts`
+ * reads them only on a server started with `KTRADER_SAMPLE_RECORDS=1`, never
+ * on Vercel, and only for a request that names one of them in a cookie.
+ *
+ * A name is `bot-<scene>`, or `bot-<scene>.<key>` for documents of one's own:
+ * a test that gives commands changes them, and tests run side by side.
+ */
+import { randomUUID } from "node:crypto"
+
+import {
+  type BotStatus,
+  DEFAULT_LIMITS,
+  defaultPlan,
+  type EquityPoint,
+  type Fill,
+  type Order,
+  ruleChecksum,
+  type SignalEntry,
+  type SignalLine,
+} from "@ktrader/core"
+import {
+  appendSignals,
+  chainSignal,
+  type Db,
+  type DocumentStore,
+  getViewer,
+  memoryStore,
+  NO_SIGNALS,
+  saveBotHistory,
+  setBotPlan,
+  type Viewer,
+  writeBotStatus,
+} from "@ktrader/db"
+import { formatMarket } from "@ktrader/kalshi/tickers"
+
+import { sendCommand } from "../app/api/bot/service"
+import type { BotTools } from "../app/api/bot/service"
+import { openPostgres } from "./journal-lab-samples"
+
+const SECOND = 1_000
+const MINUTE = 60 * SECOND
+const HOUR = 60 * MINUTE
+const DOLLAR = 1_000_000
+
+/** Monday 28 December 2026, half past twenty-two minutes past two in the afternoon in New York. */
+export const BOT_SAMPLE_NOW = Date.UTC(2026, 11, 28, 19, 22, 30)
+
+export const BOT_SCENES = [
+  /** Trading on paper: a position, a waiting order, a signal log that adds up, a history in the database. */
+  "running",
+  /** The same bot four minutes after its last sign of life. */
+  "silent",
+  /** Started with `BOT_ALLOW_LIVE=true` and told to trade real money, which this version does not do. */
+  "live",
+  /** Saved books that cannot be read: stopped, with the last numbers it knew. */
+  "halted",
+  /** A line of the signal log was changed after it was written. */
+  "broken",
+  /** A bot that runs and was never armed. No database. */
+  "off",
+  /** File storage that no bot has written to yet. */
+  "new",
+  /** File storage that does not answer. */
+  "failed",
+] as const
+export type BotScene = (typeof BOT_SCENES)[number]
+
+const isScene = (name: string): name is BotScene =>
+  (BOT_SCENES as readonly string[]).includes(name)
+
+/** The run of the samples. It started at five past one. */
+const RUN_START = BOT_SAMPLE_NOW - 77 * MINUTE - 30 * SECOND
+export const SAMPLE_RUN = `r${RUN_START.toString(36)}`
+const CHECKSUM = ruleChecksum(defaultPlan().rule)
+
+const windowClosing = (closeTs: number): string =>
+  formatMarket({ series: "KXBTC15M", closeTs, strike: { kind: "updown" } })
+
+/** The window from 1:15 to 1:30, the one from 1:45 to 2:00, and the open one from 2:15 to 2:30. */
+const FIRST = Date.UTC(2026, 11, 28, 18, 30)
+const SECOND_WINDOW = Date.UTC(2026, 11, 28, 19)
+const OPEN = Date.UTC(2026, 11, 28, 19, 30)
+
+const quoteAt = (ts: number, bid: number, ask: number) => ({
+  ts,
+  bid,
+  bidQty: 4_200,
+  ask,
+  askQty: 3_100,
+})
+
+/** What the bot would have written to its log by now, in order. */
+function sampleLines(): SignalLine[] {
+  const bought = FIRST - 11 * MINUTE - 56 * SECOND
+  const held = SECOND_WINDOW - 9 * MINUTE - 12 * SECOND
+  const sold = OPEN - 12 * MINUTE - 20 * SECOND
+  return [
+    {
+      kind: "run",
+      ts: RUN_START,
+      runId: SAMPLE_RUN,
+      mode: "paper",
+      rule: { checksum: CHECKSUM, counted: false },
+      limits: DEFAULT_LIMITS,
+    },
+    {
+      kind: "signal",
+      ts: bought,
+      runId: SAMPLE_RUN,
+      ticker: windowClosing(FIRST),
+      closeTs: FIRST,
+      side: "yes",
+      reason: "The combined odds beat the price by 3.1¢ after the fee",
+      quote: quoteAt(bought - 400, 5_200, 5_400),
+      book: {
+        ts: bought - 400,
+        bids: [
+          [5_200, 4_200],
+          [5_100, 9_000],
+        ],
+        asks: [
+          [5_400, 3_100],
+          [5_500, 12_000],
+        ],
+      },
+      model: 0.61,
+      blended: 0.585,
+      index: 88_412.5,
+      order: {
+        clientId: `${SAMPLE_RUN}-1`,
+        book: "bid",
+        price: 5_400,
+        qty: 500,
+        expiresTs: bought + 3 * SECOND,
+      },
+      refused: null,
+    },
+    {
+      kind: "fill",
+      ts: bought + 300,
+      signal: 2,
+      clientId: `${SAMPLE_RUN}-1`,
+      price: 5_400,
+      qty: 500,
+      fee: 90_000,
+      maker: false,
+      fillTs: bought + 260,
+    },
+    {
+      kind: "order",
+      ts: bought + 320,
+      signal: 2,
+      clientId: `${SAMPLE_RUN}-1`,
+      status: "filled",
+      filledQty: 500,
+      error: null,
+    },
+    {
+      kind: "quote",
+      ts: bought + MINUTE,
+      signal: 2,
+      ticker: windowClosing(FIRST),
+      afterMs: 60_000,
+      quote: quoteAt(bought + MINUTE - 200, 5_500, 5_700),
+      why: null,
+    },
+    {
+      kind: "quote",
+      ts: bought + 3 * MINUTE,
+      signal: 2,
+      ticker: windowClosing(FIRST),
+      afterMs: 180_000,
+      quote: quoteAt(bought + 3 * MINUTE - 900, 5_800, 6_000),
+      why: null,
+    },
+    {
+      kind: "quote",
+      ts: bought + 5 * MINUTE,
+      signal: 2,
+      ticker: windowClosing(FIRST),
+      afterMs: 300_000,
+      quote: quoteAt(bought + 5 * MINUTE - 100, 6_100, 6_400),
+      why: null,
+    },
+    {
+      kind: "signal",
+      ts: held,
+      runId: SAMPLE_RUN,
+      ticker: windowClosing(SECOND_WINDOW),
+      closeTs: SECOND_WINDOW,
+      side: "yes",
+      reason: "The combined odds beat the price by 1.4¢ after the fee",
+      quote: quoteAt(held - 2_400, 4_100, 4_300),
+      book: null,
+      model: 0.47,
+      blended: 0.452,
+      index: 88_390.1,
+      order: null,
+      refused: "The price is 2.4 seconds old. The limit is 2 seconds.",
+    },
+    {
+      kind: "signal",
+      ts: sold,
+      runId: SAMPLE_RUN,
+      ticker: windowClosing(OPEN),
+      closeTs: OPEN,
+      side: "no",
+      reason: "The combined odds beat the price by 2.2¢ after the fee",
+      quote: quoteAt(sold - 300, 6_300, 6_500),
+      book: {
+        ts: sold - 300,
+        bids: [
+          [6_300, 4_200],
+          [6_200, 7_500],
+        ],
+        asks: [[6_500, 3_100]],
+      },
+      model: 0.58,
+      blended: 0.598,
+      index: 88_455.9,
+      order: {
+        clientId: `${SAMPLE_RUN}-2`,
+        book: "ask",
+        price: 6_300,
+        qty: 1_000,
+        expiresTs: sold + 3 * SECOND,
+      },
+      refused: null,
+    },
+    {
+      kind: "fill",
+      ts: sold + 280,
+      signal: 9,
+      clientId: `${SAMPLE_RUN}-2`,
+      price: 6_300,
+      qty: 1_000,
+      fee: 170_000,
+      maker: false,
+      fillTs: sold + 255,
+    },
+    {
+      kind: "order",
+      ts: sold + 300,
+      signal: 9,
+      clientId: `${SAMPLE_RUN}-2`,
+      status: "filled",
+      filledQty: 1_000,
+      error: null,
+    },
+    {
+      kind: "quote",
+      ts: sold + MINUTE,
+      signal: 9,
+      ticker: windowClosing(OPEN),
+      afterMs: 60_000,
+      quote: quoteAt(sold + MINUTE - 150, 6_200, 6_400),
+      why: null,
+    },
+    {
+      kind: "quote",
+      ts: sold + 3 * MINUTE,
+      signal: 9,
+      ticker: windowClosing(OPEN),
+      afterMs: 180_000,
+      quote: null,
+      why: "Nobody was bidding at that moment.",
+    },
+  ]
+}
+
+/** The lines with their places in the chain, as `appendSignals` wants them. */
+export function sampleEntries(): SignalEntry[] {
+  const entries: SignalEntry[] = []
+  let head = NO_SIGNALS
+  for (const line of sampleLines()) {
+    const entry = chainSignal(head, line)
+    entries.push(entry)
+    head = { seq: entry.seq, hash: entry.hash }
+  }
+  return entries
+}
+
+const order = (
+  n: number,
+  changes: Partial<Order> & Pick<Order, "ticker" | "createdTs" | "reason">
+): Order => ({
+  clientId: `${SAMPLE_RUN}-${n}`,
+  orderId: `paper-${n}`,
+  book: "bid",
+  price: 5_400,
+  qty: 500,
+  tif: "gtc",
+  postOnly: false,
+  reduceOnly: false,
+  expiresTs: changes.createdTs + 3 * SECOND,
+  status: "filled",
+  filledQty: 500,
+  avgPrice: 5_400,
+  fees: 90_000,
+  updatedTs: changes.createdTs + 300,
+  error: null,
+  ...changes,
+})
+
+/** The order that waits in the book right now: it sells what the bot holds. */
+const WAITING: Order = order(3, {
+  ticker: windowClosing(OPEN),
+  createdTs: BOT_SAMPLE_NOW - 34 * SECOND,
+  reason: "Target of 8¢",
+  book: "bid",
+  price: 5_500,
+  qty: 1_000,
+  postOnly: true,
+  reduceOnly: true,
+  expiresTs: BOT_SAMPLE_NOW + 8 * SECOND,
+  status: "resting",
+  filledQty: 0,
+  avgPrice: null,
+  fees: 0,
+  updatedTs: BOT_SAMPLE_NOW - 2 * SECOND,
+})
+
+/** Every order of the run, as the bot writes them to the database. */
+export const SAMPLE_ORDERS: Order[] = [
+  order(1, {
+    ticker: windowClosing(FIRST),
+    createdTs: FIRST - 11 * MINUTE - 56 * SECOND,
+    reason: "The combined odds beat the price by 3.1¢ after the fee",
+  }),
+  order(2, {
+    ticker: windowClosing(OPEN),
+    createdTs: OPEN - 12 * MINUTE - 20 * SECOND,
+    reason: "The combined odds beat the price by 2.2¢ after the fee",
+    book: "ask",
+    price: 6_300,
+    qty: 1_000,
+    filledQty: 1_000,
+    avgPrice: 6_300,
+    fees: 170_000,
+  }),
+  WAITING,
+  order(4, {
+    ticker: windowClosing(OPEN),
+    createdTs: BOT_SAMPLE_NOW - 3 * MINUTE,
+    reason: "Target of 8¢",
+    price: 5_500,
+    qty: 1_000,
+    postOnly: true,
+    reduceOnly: true,
+    status: "canceled",
+    filledQty: 0,
+    avgPrice: null,
+    fees: 0,
+  }),
+  order(5, {
+    ticker: windowClosing(OPEN),
+    createdTs: BOT_SAMPLE_NOW - 4 * MINUTE,
+    reason: "Target of 8¢",
+    // At or above the best offer of 65¢: it would not have waited.
+    price: 6_600,
+    qty: 1_000,
+    postOnly: true,
+    reduceOnly: true,
+    status: "rejected",
+    filledQty: 0,
+    avgPrice: null,
+    fees: 0,
+    error: "The order would have traded at once, and it may only wait.",
+  }),
+]
+
+const SAMPLE_FILLS: Fill[] = [
+  {
+    id: "paper-fill-1",
+    orderId: "paper-1",
+    clientId: `${SAMPLE_RUN}-1`,
+    ticker: windowClosing(FIRST),
+    book: "bid",
+    price: 5_400,
+    qty: 500,
+    maker: false,
+    fee: 90_000,
+    ts: FIRST - 11 * MINUTE - 56 * SECOND + 260,
+  },
+  {
+    id: "paper-fill-2",
+    orderId: "paper-2",
+    clientId: `${SAMPLE_RUN}-2`,
+    ticker: windowClosing(OPEN),
+    book: "ask",
+    price: 6_300,
+    qty: 1_000,
+    maker: false,
+    fee: 170_000,
+    ts: OPEN - 12 * MINUTE - 20 * SECOND + 255,
+  },
+]
+
+/** The run's profit after fees, written down every five minutes: up after the first window, down since. */
+const SAMPLE_EQUITY: EquityPoint[] = [
+  0, 0, 0, 0, 0, 2.21, 2.21, 2.21, 2.21, -1.4, -1.4, -4.25, -4.25, -4.25, -4.25,
+].map((pnl, i) => ({
+  ts: RUN_START + i * 5 * MINUTE,
+  pnl: Math.round(pnl * DOLLAR),
+}))
+
+const RUNNING: BotStatus = {
+  runId: SAMPLE_RUN,
+  heartbeatTs: BOT_SAMPLE_NOW - 3 * SECOND,
+  revision: 0,
+  mode: "paper",
+  state: "running",
+  stopReason: null,
+  note: `Trading the rule ${CHECKSUM} on paper money.`,
+  liveAllowed: false,
+  limits: DEFAULT_LIMITS,
+  cash: 992_050_000,
+  atRisk: 3_870_000,
+  pnlToday: -4_250_000,
+  pnlTotal: -4_250_000,
+  feesTotal: 610_000,
+  drawdown: 6_460_000,
+  openOrders: [WAITING],
+  positions: [
+    {
+      ticker: windowClosing(OPEN),
+      qty: -1_000,
+      cost: 3_700_000,
+      realized: 0,
+      fees: 170_000,
+    },
+  ],
+  armedUntil: 0,
+  rule: { checksum: CHECKSUM, counted: false },
+  shift: {
+    holder: "sample-shift",
+    startedTs: BOT_SAMPLE_NOW - 12 * MINUTE,
+    endsTs: null,
+    leaseUntil: BOT_SAMPLE_NOW + 87 * SECOND,
+  },
+  signals: NO_SIGNALS,
+  problem: null,
+}
+
+const OFF: BotStatus = {
+  ...RUNNING,
+  runId: null,
+  state: "off",
+  note: "The bot is switched off.",
+  cash: 1_000 * DOLLAR,
+  atRisk: 0,
+  pnlToday: 0,
+  pnlTotal: 0,
+  feesTotal: 0,
+  drawdown: 0,
+  openOrders: [],
+  positions: [],
+  rule: null,
+}
+
+const noAnswer = (): Promise<never> =>
+  Promise.reject(new Error("This stand-in does not answer."))
+
+const brokenStore: DocumentStore = {
+  kind: "blob",
+  read: noAnswer,
+  write: noAnswer,
+  compareAndSwap: noAnswer,
+  list: noAnswer,
+  remove: noAnswer,
+}
+
+/** File storage in this process that says it is a Blob store, so that the page treats it as one. */
+function sampleStore(): DocumentStore {
+  return { ...memoryStore(), kind: "blob" }
+}
+
+/** A set of tools with a clock that the caller can move. */
+const toolsOn = (
+  sample: string,
+  viewer: Viewer,
+  store: DocumentStore,
+  db: Db | null,
+  clock: { now: number }
+): BotTools => ({
+  sample,
+  viewer,
+  store,
+  openDb: () => Promise.resolve(db),
+  now: () => clock.now,
+  newId: randomUUID,
+})
+
+/** The log, with the status that names its end. */
+async function writeLog(
+  store: DocumentStore,
+  viewer: Viewer,
+  status: BotStatus
+): Promise<BotStatus> {
+  const entries = sampleEntries()
+  await appendSignals(store, viewer, entries)
+  const last = entries.at(-1)
+  return last
+    ? { ...status, signals: { seq: last.seq, hash: last.hash } }
+    : status
+}
+
+/** Changes the reason of one line the way an editor would: the line stays where it is and its hash no longer fits. */
+async function changeLine(store: DocumentStore, viewer: Viewer): Promise<void> {
+  const name = `bot/${viewer.userId}/signals/0000000001.jsonl`
+  const found = await store.read(name)
+  if (!found) throw new Error("The sample log is not there.")
+  const text = new TextDecoder().decode(found.body)
+  await store.write(name, text.replace("by 2.2¢", "by 9.9¢"))
+}
+
+/** Writes what a scene's bot and its owner would have written by now. */
+async function writeScene(
+  scene: BotScene,
+  tools: BotTools,
+  clock: { now: number }
+): Promise<void> {
+  const { store, viewer } = tools
+  if (scene === "new" || scene === "failed") return
+  if (scene === "off") {
+    await writeBotStatus(store, viewer, OFF)
+    return
+  }
+  // The owner armed the bot for a day just before the run started, with the page's own command.
+  clock.now = RUN_START - 20 * SECOND
+  const armed = await sendCommand(tools, {
+    kind: "arm",
+    // Real money can be armed for half a day at most.
+    forMs: (scene === "live" ? 8 : 24) * HOUR,
+  })
+  if (!armed.ok) throw new Error(armed.refusal.error)
+  clock.now = BOT_SAMPLE_NOW
+  const { control } = armed.value.reading
+  const status = await writeLog(store, viewer, {
+    ...RUNNING,
+    revision: control.revision,
+    armedUntil: control.armedUntil,
+  })
+  switch (scene) {
+    case "running":
+      return writeBotStatus(store, viewer, status)
+    case "silent":
+      return writeBotStatus(store, viewer, {
+        ...status,
+        heartbeatTs: BOT_SAMPLE_NOW - 4 * MINUTE,
+      })
+    case "broken":
+      await changeLine(store, viewer)
+      return writeBotStatus(store, viewer, status)
+    case "halted": {
+      const problem =
+        'The saved books have no "peak". The bot does not trade on books it cannot read.'
+      return writeBotStatus(store, viewer, {
+        ...status,
+        state: "halted",
+        note: problem,
+        problem,
+        shift: { ...status.shift, leaseUntil: BOT_SAMPLE_NOW },
+      })
+    }
+    case "live": {
+      // Somebody set the plan to real money, with a frozen rule. The page has no command for that.
+      await setBotPlan(store, viewer, BOT_SAMPLE_NOW - 2 * MINUTE, {
+        mode: "live",
+        plan: { ...defaultPlan(), counted: true, checksum: CHECKSUM },
+        flattenOnStop: false,
+      })
+      return writeBotStatus(store, viewer, {
+        ...OFF,
+        revision: BOT_SAMPLE_NOW - 2 * MINUTE,
+        mode: "live",
+        state: "starting",
+        liveAllowed: true,
+        note: "This version of the bot does not trade with real money. It trades on paper and on the demo exchange.",
+        armedUntil: control.armedUntil,
+        signals: status.signals,
+      })
+    }
+  }
+}
+
+/** One Postgres for every scene with a history: the page only ever reads it. */
+async function writeHistory(viewer: Viewer): Promise<Db> {
+  const { db } = await openPostgres()
+  await saveBotHistory(db, viewer, {
+    run: {
+      id: SAMPLE_RUN,
+      mode: "paper",
+      plan: defaultPlan(),
+      limits: DEFAULT_LIMITS,
+      startedTs: RUN_START,
+      updatedTs: BOT_SAMPLE_NOW - 3 * SECOND,
+      endedTs: null,
+      stopReason: null,
+      pnl: -4_250_000,
+      fees: 610_000,
+    },
+    orders: SAMPLE_ORDERS,
+    fills: SAMPLE_FILLS,
+    equity: SAMPLE_EQUITY,
+  })
+  return db
+}
+
+interface Kept {
+  /** One Postgres for every scene with a history. */
+  history?: Promise<Db>
+  tools: Map<string, Promise<BotTools>>
+}
+
+// On `globalThis`, because a built server keeps pages and routes in bundles of their own.
+const shared = globalThis as { ktraderBotSamples?: Kept }
+const keptSamples = (): Kept =>
+  (shared.ktraderBotSamples ??= { tools: new Map() })
+
+/** Scenes whose bot wrote a history to a database. The others run without one. */
+const WITH_HISTORY: readonly BotScene[] = ["running", "silent", "broken"]
+
+/** As many sets of documents as are kept at once. The oldest go first. */
+const MOST_KEPT = 200
+
+async function build(name: string, scene: BotScene): Promise<BotTools> {
+  const samples = keptSamples()
+  const viewer = await getViewer()
+  const clock = { now: BOT_SAMPLE_NOW }
+  if (scene === "failed")
+    return {
+      ...toolsOn(name, viewer, brokenStore, null, clock),
+      openDb: noAnswer,
+    }
+  const db = WITH_HISTORY.includes(scene)
+    ? await (samples.history ??= writeHistory(viewer))
+    : null
+  const tools = toolsOn(name, viewer, sampleStore(), db, clock)
+  await writeScene(scene, tools, clock)
+  return tools
+}
+
+/** The stand-in with this name. Throws for a name that is not one. */
+export function sampleBotTools(name: string): Promise<BotTools> {
+  const [, scene = ""] = /^bot-([a-z]+)(\.[\w-]{1,80})?$/.exec(name) ?? []
+  if (!isScene(scene))
+    return Promise.reject(new Error(`There is no stand-in called ${name}.`))
+  const samples = keptSamples()
+  const found = samples.tools.get(name)
+  if (found) return found
+  const built = build(name, scene)
+  samples.tools.set(name, built)
+  const [oldest] = samples.tools.keys()
+  if (samples.tools.size > MOST_KEPT && oldest !== undefined)
+    samples.tools.delete(oldest)
+  return built
+}

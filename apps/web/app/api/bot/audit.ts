@@ -1,0 +1,187 @@
+/**
+ * The list of commands: who told the bot what, when, and what came of it.
+ *
+ * A command is written down before it is carried out, and its outcome is added
+ * afterwards. So a command that is in the bot's commands is always in this
+ * list, also when the answer got lost on the way. A line without an outcome
+ * says exactly that: it may or may not have been carried out.
+ *
+ * The list is kept in file storage next to the commands themselves, one
+ * document for every month: `bot/<owner>/commands/<year>-<month>.json`. Every
+ * change is a compare-and-swap, and nothing is ever removed. A document that
+ * cannot be read is never taken for an empty one: that would lose what it holds.
+ */
+import { setTimeout as sleep } from "node:timers/promises"
+
+import type { DocumentStore, JsonDocument, Viewer } from "@ktrader/db"
+import { jsonDocument } from "@ktrader/db"
+import { isLimits } from "@ktrader/db/bot"
+import {
+  type Check,
+  isId,
+  isInteger,
+  isMoment,
+  isText,
+  listOf,
+  oneOf,
+  orNull,
+  shape,
+} from "@ktrader/db/check"
+
+import type {
+  BotCommand,
+  CommandEntry,
+  CommandList,
+  CommandOutcome,
+} from "../../bot/api"
+
+interface CommandFile {
+  /** Oldest first. */
+  entries: CommandEntry[]
+}
+
+const isCommand: Check<BotCommand> = (value): value is BotCommand => {
+  if (typeof value !== "object" || value === null) return false
+  const command = value as Readonly<Record<string, unknown>>
+  switch (command.kind) {
+    case "arm":
+      return isInteger(command.forMs)
+    case "disarm":
+    case "stop":
+      return true
+    case "limits":
+      // As loose as the bot's own check: a line stays readable when the page's bounds change.
+      return isLimits(command.limits)
+    default:
+      return false
+  }
+}
+
+const isDone = shape<Extract<CommandOutcome, { kind: "done" }>>({
+  kind: oneOf({ done: true }),
+  ts: isMoment,
+  revision: isInteger,
+})
+const isRefused = shape<Extract<CommandOutcome, { kind: "refused" }>>({
+  kind: oneOf({ refused: true }),
+  ts: isMoment,
+  problem: isText,
+})
+const isFailed = shape<Extract<CommandOutcome, { kind: "failed" }>>({
+  kind: oneOf({ failed: true }),
+  ts: isMoment,
+})
+const isOutcome: Check<CommandOutcome> = (value): value is CommandOutcome =>
+  isDone(value) || isRefused(value) || isFailed(value)
+
+const isFile = shape<CommandFile>({
+  entries: listOf(
+    shape<CommandEntry>({
+      id: isId,
+      ts: isMoment,
+      userId: isId,
+      command: isCommand,
+      outcome: orNull(isOutcome),
+    })
+  ),
+})
+
+const folderOf = ({ userId }: Viewer): string => `bot/${userId}/commands/`
+
+/** The UTC month of a moment, as "2026-12". */
+const monthOf = (ts: number): string => new Date(ts).toISOString().slice(0, 7)
+
+/** The document that holds the commands given in the month of `ts`. */
+export const commandsName = (viewer: Viewer, ts: number): string =>
+  `${folderOf(viewer)}${monthOf(ts)}.json`
+
+const fileOf = (name: string): JsonDocument<CommandFile> =>
+  jsonDocument(name, (saved) => (isFile(saved) ? saved : null))
+
+const ATTEMPTS = 20
+
+/**
+ * Loads, changes and saves one month until nobody else came in between.
+ * `next` can run more than once, also on its own result when an answer got
+ * lost on the way, so it has to be safe to repeat. It returns the file it was
+ * given to leave it as it is.
+ */
+async function change(
+  store: DocumentStore,
+  name: string,
+  next: (file: CommandFile) => CommandFile
+): Promise<"saved" | "damaged"> {
+  const document = fileOf(name)
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+    const { value, etag } = await document.load(store)
+    if (value === null && etag !== null) return "damaged"
+    const file = value ?? { entries: [] }
+    const changed = next(file)
+    if (changed === file) return "saved"
+    if ((await document.replace(store, changed, etag)) !== null) return "saved"
+    await sleep(Math.random() * 20 * attempt)
+  }
+  throw new Error("The list of commands kept changing while a line was added.")
+}
+
+/** Writes a command down before it is carried out. `damaged` when the month's document cannot be read: nothing is written then. */
+export const recordCommand = (
+  store: DocumentStore,
+  viewer: Viewer,
+  entry: CommandEntry
+): Promise<"saved" | "damaged"> =>
+  change(store, commandsName(viewer, entry.ts), (file) =>
+    // After a lost answer this very line can be there already.
+    file.entries.some(({ id }) => id === entry.id)
+      ? file
+      : { entries: [...file.entries, entry] }
+  )
+
+/** Adds what came of a command. The first word stands: a second one changes nothing. */
+export const recordOutcome = (
+  store: DocumentStore,
+  viewer: Viewer,
+  entry: Pick<CommandEntry, "id" | "ts">,
+  outcome: CommandOutcome
+): Promise<"saved" | "damaged"> =>
+  change(store, commandsName(viewer, entry.ts), (file) => {
+    const found = file.entries.find(({ id }) => id === entry.id)
+    if (!found || found.outcome !== null) return file
+    return {
+      entries: file.entries.map((one) =>
+        one === found ? { ...one, outcome } : one
+      ),
+    }
+  })
+
+/**
+ * The newest commands, newest first, `most` at the most. Reads the newest
+ * month, and older ones only while there is room left. Rejects when file
+ * storage does not answer.
+ */
+export async function readCommands(
+  store: DocumentStore,
+  viewer: Viewer,
+  most: number
+): Promise<Exclude<CommandList, { state: "unreachable" }>> {
+  const folder = folderOf(viewer)
+  const names: string[] = []
+  let next: string | null = null
+  do {
+    const page = await store.list(folder, next)
+    names.push(...page.documents.map(({ name }) => name))
+    next = page.next
+  } while (next !== null)
+  const months = names
+    .filter((name) => /^\d{4}-\d{2}\.json$/.test(name.slice(folder.length)))
+    .sort()
+    .reverse()
+  const entries: CommandEntry[] = []
+  for (const name of months) {
+    if (entries.length >= most) break
+    const { value, etag } = await fileOf(name).load(store)
+    if (value === null && etag !== null) return { state: "damaged", name }
+    entries.push(...[...(value?.entries ?? [])].reverse())
+  }
+  return { state: "ready", entries: entries.slice(0, most) }
+}

@@ -1,47 +1,60 @@
 "use client"
 
-import type {
-  BotControl,
-  BotEvent,
-  BotState,
-  BotStatus,
-  EquityPoint,
-  Order,
-  OrderStatus,
-  RiskLimits,
-  RunMode,
-} from "@ktrader/core"
+import type { BotStatus, Order, StopDistance } from "@ktrader/core"
 import type { Qty } from "@ktrader/core/units"
 import { Badge } from "@ktrader/ui/components/badge"
+import { Button } from "@ktrader/ui/components/button"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
-import {
-  DIRECTION_TEXT,
-  directionOf,
-  DirectionMark,
-} from "@ktrader/ui/kit/direction"
+import { directionOf } from "@ktrader/ui/kit/direction"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { EquityChart } from "@ktrader/ui/kit/equity-chart"
 import { FeedDot } from "@ktrader/ui/kit/feed-badge"
+import { SelectField } from "@ktrader/ui/kit/field"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { ReasonText } from "@ktrader/ui/kit/reason-text"
 import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
-import type { FeedState } from "@ktrader/ui/lib/contract"
 import {
   ago,
   cents,
   contracts,
   dayOfYear,
-  delay,
   dollars,
   signedDollars,
   timeOfDay,
+  timeWithSeconds,
 } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
-import { sideWord } from "@ktrader/ui/lib/words"
-import { BotIcon } from "lucide-react"
+import { sideWord, STOP_WORDS } from "@ktrader/ui/lib/words"
+import {
+  BotIcon,
+  CircleAlertIcon,
+  CircleCheckIcon,
+  CircleDashedIcon,
+} from "lucide-react"
 
+import { BotActions, ChangeLimits, type SendCommand } from "@/app/bot/actions"
+import type {
+  BotHistory,
+  BotReading,
+  CommandList,
+  LogCheck,
+  OrderHistory,
+  RunView,
+} from "@/app/bot/api"
+import { LIMIT_FIELDS, limitWords } from "@/app/bot/limits"
+import {
+  armedWords,
+  checkWords,
+  commandWords,
+  headline,
+  logWords,
+  MODE_WORDS,
+  momentWords,
+  ORDER_WORDS,
+  type Reported,
+} from "@/app/bot/words"
 import { DataTable } from "@/components/data-table"
-import { useClock } from "@/components/live-provider"
+import { Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
 import { PageHeader } from "@/components/page-header"
 import { Playbook, type PlaybookData } from "@/components/playbook"
@@ -50,153 +63,183 @@ import { RowsSkeleton } from "@/components/views/now"
 import { tickerName, tradeWords } from "@/lib/records"
 
 export interface BotData {
-  status: BotStatus
-  /** What the owner allowed. */
-  control: Pick<BotControl, "plan" | "armedUntil">
+  /** The bot's commands and its last status. */
+  reading: BotReading
+  /** Orders, the signal log and the commands so far. Null until they have been read. */
+  history: BotHistory | null
+  /** Why the history could not be read. Null when it was, or while it is on its way. */
+  historyProblem: string | null
+  /** The last chain check of the signal log. Null until one has been made. */
+  check: LogCheck | null
   /** Only while the plan is the playbook, and null until the first pick. */
   playbook: PlaybookData | null
-  /** Newest first. */
-  events: BotEvent[]
-  equity: EquityPoint[]
+}
+
+/** What the page can be asked to do. The view itself changes nothing. */
+export interface BotHandlers {
+  onCommand: SendCommand
+  /** Reads the whole signal log again and proves its chain. */
+  onCheck: () => void
+  /** Lists the orders of another run. */
+  onRun: (runId: string) => void
+  /** Adds older orders of the run. */
+  onOlder: () => void
+}
+
+export interface BotBusy {
+  check: boolean
+  older: boolean
+  run: boolean
 }
 
 const COLUMNS =
   "grid gap-x-10 gap-y-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]"
 
-/** The bot writes a sign of life every few seconds. Silence this long means nobody is there. */
-const SILENCE_MS = 30_000
+/** A part of the side column. */
+const SIDE = "grid min-w-0 content-start gap-10 xl:col-start-2"
 
-const MODE_WORDS: Record<RunMode, string> = {
-  paper: "Paper money",
-  demo: "Kalshi's demo",
-  live: "Real money",
-}
+/**
+ * Room that a list keeps from the start on a wide screen, so that a new line
+ * moves nothing below it. A long list scrolls inside.
+ */
+const LIST_ROOM = "max-h-[36rem] overflow-y-auto lg:h-[30rem] lg:max-h-none"
+/** Room for the heading row and three rows of a table. */
+const TABLE_ROOM = "lg:min-h-[10.5rem]"
+/** Room for the chart. */
+const CHART_ROOM = "lg:min-h-64"
 
-const STATE_WORDS: Record<BotState, { word: string; dot: FeedState }> = {
-  off: { word: "Off", dot: "connecting" },
-  starting: { word: "Starting", dot: "connecting" },
-  running: { word: "Running", dot: "live" },
-  stopping: { word: "Stopping", dot: "delayed" },
-  halted: { word: "Stopped itself", dot: "down" },
-}
+const NOT_BUSY: BotBusy = { check: false, older: false, run: false }
 
 /** What the bot is doing, with whose money, and how much it may still lose. */
 export function BotView({
   data,
+  now,
+  handlers,
+  busy = NOT_BUSY,
+  problems = [],
+  empty,
   setup,
 }: {
   data: BotData | null
+  /** The moment the page is looked at, by the clock of the server that read the status. */
+  now: number
+  handlers?: BotHandlers
+  busy?: BotBusy
+  /** What could not be read just now. */
+  problems?: readonly string[]
+  /** What to say when there is nothing to show. */
+  empty?: { title: string; description: string; action?: React.ReactNode }
   setup?: React.ReactNode
 }) {
-  if (!data)
+  if (!data || !handlers)
     return (
       <div className={COLUMNS}>
         <EmptyState
           size="page"
           icon={<BotIcon />}
-          title="No bot is running"
-          description="The bot is a separate program that trades what you have tested, on paper unless you decide otherwise. Its trades, its limits and its reasons for stopping show up here."
-          action={<MoreLink href="/backtest">Test a rule first</MoreLink>}
+          {...(empty ?? {
+            title: "No bot is running",
+            description:
+              "The bot is a separate program that trades what you have tested, on paper unless you decide otherwise. Its trades, its limits and its reasons for stopping show up here.",
+            action: <MoreLink href="/backtest">Test a rule first</MoreLink>,
+          })}
         />
         {setup}
       </div>
     )
-  const { status, control, playbook, events, equity } = data
+  const { reading, history, check, playbook } = data
+  const { status } = reading
+  const orders = history?.orders ?? null
+  const failed = history === null ? data.historyProblem : null
   return (
     <div className="grid gap-10">
-      <Status status={status} armedUntil={control.armedUntil} />
-      <div className={COLUMNS}>
-        <div className="grid min-w-0 content-start gap-10">
-          <Panel title="Profit" description="After fees, since the run began">
-            {equity.length > 0 ? (
-              <EquityChart points={equity} />
-            ) : (
-              <EmptyState
-                size="small"
-                title="Nothing settled yet"
-                description="The line starts with the first finished trade."
-              />
-            )}
-          </Panel>
-          <Open status={status} />
-          <Log events={events} />
+      <Problems problems={problems} />
+      <Status reading={reading} now={now} onCommand={handlers.onCommand} />
+      <div className={cn(COLUMNS, "xl:grid-rows-[auto_1fr]")}>
+        {/* First in the document, so that a phone shows it right below the status. On a wide screen it heads the side column. */}
+        <div className={cn(SIDE, "xl:row-start-1")}>
+          <Stops reading={reading} now={now} />
         </div>
-        <div className="grid min-w-0 content-start gap-10">
-          <Panel
-            title="Limits"
-            description="The lower of these and the bot's own ceilings applies"
-          >
-            <Limits limits={status.limits} />
-          </Panel>
-          <Plan plan={control.plan} playbook={playbook} />
+        <div className="grid min-w-0 content-start gap-10 xl:col-start-1 xl:row-span-2 xl:row-start-1">
+          <Profit orders={orders} failed={failed} />
+          {status && <Open status={status} />}
+          <Orders
+            orders={orders}
+            failed={failed}
+            now={now}
+            busy={busy}
+            onRun={handlers.onRun}
+            onOlder={handlers.onOlder}
+          />
+          <SignalLog
+            history={history}
+            failed={failed}
+            check={check}
+            written={status?.signals.seq ?? null}
+            isChecking={busy.check}
+            onCheck={handlers.onCheck}
+          />
+        </div>
+        <div className={cn(SIDE, "xl:row-start-2")}>
+          <Limits reading={reading} now={now} onCommand={handlers.onCommand} />
+          <Plan reading={reading} playbook={playbook} />
+          <Commands commands={history?.commands ?? null} failed={failed} />
         </div>
       </div>
     </div>
   )
 }
 
-function Plan({
-  plan,
-  playbook,
-}: {
-  plan: BotControl["plan"]
-  playbook: PlaybookData | null
-}) {
-  if (plan?.kind === "playbook")
-    return (
-      <Panel
-        title="The playbook"
-        description="Before each window at most one rule may trade: the one with the best outlook, once it is very likely to make money. Trust is that chance."
-      >
-        {playbook ? (
-          <Playbook playbook={playbook} />
-        ) : (
-          <EmptyState
-            size="small"
-            title="No pick yet"
-            description="The first one is made before the next window opens."
-          />
-        )}
-      </Panel>
-    )
-  return (
-    <Panel title="The rule it trades">
-      {plan ? (
-        <RuleSummary rule={plan.rule} />
-      ) : (
-        <EmptyState
-          size="small"
-          title="No rule chosen"
-          description="Without one the bot watches and does nothing."
-        />
-      )}
-    </Panel>
-  )
-}
-
-/** What a silent bot means for the money. It may have traded since its last sign of life. */
-function silenceWords({ mode, state }: BotStatus): string {
-  if (state === "off") return "Its program is not running, so nothing trades."
-  if (mode === "paper")
-    return "It was trading with paper money, so nothing real is at stake."
-  return `Waiting orders expire within seconds, but whatever it holds stays open until the result. Look at your ${mode === "demo" ? "demo account" : "account on Kalshi"}.`
-}
+/* Status */
 
 function Status({
-  status,
-  armedUntil,
+  reading,
+  now,
+  onCommand,
 }: {
-  status: BotStatus
-  armedUntil: number
+  reading: BotReading
+  now: number
+  onCommand: SendCommand
 }) {
-  const now = useClock()
-  const { mode, state, stopReason, note, heartbeatTs, limits } = status
-  const silence = now === null ? 0 : now - heartbeatTs
-  const offline = silence > SILENCE_MS
-  const { word, dot } = STATE_WORDS[state]
-  // A bot that was switched off is allowed to be silent.
-  const trouble = state === "halted" || (offline && state !== "off")
-  const mayTrade = !offline && (state === "starting" || state === "running")
+  const { status, control } = reading
+  if (!status)
+    return (
+      <section
+        aria-label="Bot status"
+        className="grid gap-7 rounded-3xl border bg-card p-5 md:p-7"
+      >
+        <div>
+          <Badge variant="outline" className="h-6 px-2.5">
+            {MODE_WORDS[control.mode]}
+          </Badge>
+          <p className="mt-5 flex items-center gap-4 text-[clamp(2.25rem,8vw,3.5rem)] leading-none font-bold tracking-[-0.035em]">
+            <FeedDot state="connecting" className="size-4 border-[3px]" />
+            No bot yet
+          </p>
+          <div className="mt-5 grid max-w-[62ch] gap-2 text-soft">
+            <p>
+              {reading.statusUnreachable
+                ? "File storage did not answer, so the bot's status could not be read."
+                : "No bot has written a status to file storage yet. The bot is a separate program."}
+            </p>
+            <p>
+              Start it where it runs with{" "}
+              <code className="font-mono text-ui">pnpm --filter bot start</code>
+              . It needs the same file storage as this app. Then it shows up
+              here within half a minute.
+            </p>
+            {!reading.permission.ok && control.revision > 0 && (
+              <p>{reading.permission.reason}</p>
+            )}
+          </div>
+        </div>
+        <BotActions reading={reading} now={now} onCommand={onCommand} />
+      </section>
+    )
+  const reported: Reported = { ...reading, status }
+  const { word, dot, trouble, stop, lines } = headline(reported, now)
+  const armed = armedWords(reading)
+  const { limits } = status
   return (
     <section
       aria-label="Bot status"
@@ -211,38 +254,32 @@ function Status({
             variant="outline"
             className={cn(
               "h-6 px-2.5",
-              mode === "live" && "border-warn bg-warn-wash text-warn"
+              status.mode === "live" && "border-warn bg-warn-wash text-warn"
             )}
           >
-            {MODE_WORDS[mode]}
+            {MODE_WORDS[status.mode]}
           </Badge>
-          {now !== null && (
+          <span className="text-ui text-muted-foreground tabular-nums">
+            Last heard {ago(Math.max(0, now - status.heartbeatTs))}
+          </span>
+          {armed !== null && (
             <span className="text-ui text-muted-foreground tabular-nums">
-              Last heard {ago(silence)}
-            </span>
-          )}
-          {mayTrade && now !== null && armedUntil > now && (
-            <span className="text-ui text-muted-foreground tabular-nums">
-              May trade until {dayOfYear(armedUntil)}, {timeOfDay(armedUntil)}
+              {armed}
             </span>
           )}
         </div>
         <p className="mt-5 flex items-center gap-4 text-[clamp(2.25rem,8vw,3.5rem)] leading-none font-bold tracking-[-0.035em]">
-          <FeedDot
-            state={!offline ? dot : trouble ? "down" : "connecting"}
-            className="size-4 border-[3px]"
-          />
-          {offline ? "Offline" : word}
+          <FeedDot state={dot} className="size-4 border-[3px]" />
+          {word}
         </p>
         <div className="mt-5 grid max-w-[62ch] gap-2 text-soft">
-          {stopReason ? (
-            <ReasonText about="stop" reason={stopReason} />
-          ) : (
-            <p>{offline ? `The last thing it said was “${word}”.` : note}</p>
-          )}
-          {offline && <p>{silenceWords(status)}</p>}
+          {stop !== null && <ReasonText about="stop" reason={stop} />}
+          {lines.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
         </div>
       </div>
+      <BotActions reading={reading} now={now} onCommand={onCommand} />
       <StatRow className="border-t pt-6">
         <StatTile
           label="Today"
@@ -267,109 +304,117 @@ function Status({
   )
 }
 
+/* What is open */
+
 function Open({ status: { positions, openOrders } }: { status: BotStatus }) {
   const held = new Map(positions.map(({ ticker, qty }) => [ticker, qty]))
   return (
     <>
       <Panel title="Holding">
-        {positions.length === 0 ? (
-          <EmptyState
-            size="small"
-            title="Nothing"
-            description="No contract is open."
-          />
-        ) : (
-          <DataTable
-            caption="Open positions"
-            rows={positions}
-            keyOf={({ ticker }) => ticker}
-            columns={[
-              {
-                head: "Contract",
-                cell: ({ ticker }) => (
-                  <span className="whitespace-nowrap">
-                    {tickerName(ticker)}
-                  </span>
-                ),
-              },
-              {
-                head: "Holds",
-                cell: ({ qty }) => (
-                  <span className="font-medium whitespace-nowrap">
-                    {contracts(Math.abs(qty))}{" "}
-                    {sideWord(qty > 0 ? "yes" : "no")}
-                  </span>
-                ),
-              },
-              {
-                head: "Paid",
-                numeric: true,
-                cell: ({ cost }) => dollars(cost),
-              },
-              {
-                head: "Fees",
-                numeric: true,
-                wideOnly: true,
-                cell: ({ fees }) => dollars(fees),
-              },
-            ]}
-          />
-        )}
+        <div className={TABLE_ROOM}>
+          {positions.length === 0 ? (
+            <EmptyState
+              size="small"
+              title="Nothing"
+              description="No contract is open."
+            />
+          ) : (
+            <DataTable
+              caption="Open positions"
+              rows={positions}
+              keyOf={({ ticker }) => ticker}
+              columns={[
+                {
+                  head: "Contract",
+                  cell: ({ ticker }) => (
+                    <span className="whitespace-nowrap">
+                      {tickerName(ticker)}
+                    </span>
+                  ),
+                },
+                {
+                  head: "Holds",
+                  cell: ({ qty }) => (
+                    <span className="font-medium whitespace-nowrap">
+                      {contracts(Math.abs(qty))}{" "}
+                      {sideWord(qty > 0 ? "yes" : "no")}
+                    </span>
+                  ),
+                },
+                {
+                  head: "Paid",
+                  numeric: true,
+                  cell: ({ cost }) => dollars(cost),
+                },
+                {
+                  head: "Fees",
+                  numeric: true,
+                  wideOnly: true,
+                  cell: ({ fees }) => dollars(fees),
+                },
+              ]}
+            />
+          )}
+        </div>
       </Panel>
       <Panel
         title="Waiting orders"
         description="Each expires within seconds unless the bot renews it"
       >
-        {openOrders.length === 0 ? (
-          <EmptyState
-            size="small"
-            title="None"
-            description="Nothing is waiting in the book."
-          />
-        ) : (
-          <DataTable
-            caption="Waiting orders"
-            rows={openOrders}
-            keyOf={({ clientId }) => clientId}
-            columns={[
-              {
-                head: "Contract",
-                cell: ({ ticker }) => (
-                  <span className="whitespace-nowrap">
-                    {tickerName(ticker)}
-                  </span>
-                ),
-              },
-              {
-                head: "Order",
-                cell: (order) => (
-                  <span className="whitespace-nowrap">
-                    {orderLine(order, held.get(order.ticker) ?? 0)}
-                  </span>
-                ),
-              },
-              {
-                head: "Filled",
-                numeric: true,
-                cell: ({ filledQty, qty }) =>
-                  `${contracts(filledQty)} of ${contracts(qty)}`,
-              },
-              {
-                head: "Why",
-                wideOnly: true,
-                cell: ({ reason }) => reason,
-              },
-            ]}
-          />
-        )}
+        <div className={TABLE_ROOM}>
+          {openOrders.length === 0 ? (
+            <EmptyState
+              size="small"
+              title="None"
+              description="Nothing is waiting in the book."
+            />
+          ) : (
+            <DataTable
+              caption="Waiting orders"
+              rows={openOrders}
+              keyOf={({ clientId }) => clientId}
+              columns={[
+                {
+                  head: "Contract",
+                  cell: ({ ticker }) => (
+                    <span className="whitespace-nowrap">
+                      {tickerName(ticker)}
+                    </span>
+                  ),
+                },
+                {
+                  head: "Order",
+                  cell: (order) => (
+                    <span className="whitespace-nowrap">
+                      {orderLine(order, held.get(order.ticker) ?? 0)}
+                    </span>
+                  ),
+                },
+                {
+                  head: "Filled",
+                  numeric: true,
+                  cell: ({ filledQty, qty }) =>
+                    `${contracts(filledQty)} of ${contracts(qty)}`,
+                },
+                {
+                  head: "Why",
+                  wideOnly: true,
+                  cell: ({ reason }) => reason,
+                },
+              ]}
+            />
+          )}
+        </div>
       </Panel>
     </>
   )
 }
 
-/** An offer of YES closes when YES is held, a bid for it when NO is held. */
-const closes = ({ book }: Pick<Order, "book">, held: Qty): boolean =>
-  book === "ask" ? held > 0 : held < 0
+/** An order that may only close does. Otherwise an offer of YES closes when YES is held, a bid for it when NO is held. */
+const closes = (
+  { book, reduceOnly }: Pick<Order, "book" | "reduceOnly">,
+  held: Qty
+): boolean => reduceOnly || (book === "ask" ? held > 0 : held < 0)
 
 function orderLine(order: Order, held: Qty): string {
   const { verb, side, price } = tradeWords(
@@ -380,119 +425,609 @@ function orderLine(order: Order, held: Qty): string {
   return `${verb} ${sideWord(side)} at ${cents(price)}`
 }
 
-const ORDER_WORDS: Record<OrderStatus, string> = {
-  pending: "Sending",
-  resting: "Waiting",
-  filled: "Filled",
-  canceled: "Canceled",
-  rejected: "Refused by Kalshi",
-  unknown: "No answer",
+/* History */
+
+const NO_DATABASE = {
+  title: "The database is not connected",
+  description:
+    "The bot keeps its orders and its profit over time in the database. Connect a Neon database to the project on Vercel, give the bot the same one, and deploy again.",
 }
 
-function eventLine(event: BotEvent): { title: string; detail: string } {
-  switch (event.type) {
-    case "state":
-      return { title: STATE_WORDS[event.state].word, detail: event.note }
-    case "order": {
-      const { order } = event
-      return {
-        title: `${ORDER_WORDS[order.status]}: ${order.book === "bid" ? "bid for" : "offer of"} YES at ${cents(order.price)}`,
-        detail: `${contracts(order.qty)} of ${tickerName(order.ticker)}. ${order.error ?? order.reason}`,
-      }
-    }
-    case "fill": {
-      const { ticker, qty, price, fee } = event.fill
-      return {
-        title: `Traded ${contracts(qty)} of ${tickerName(ticker)}`,
-        detail: `YES price ${cents(price)}, fee ${dollars(fee)}`,
-      }
-    }
-    case "refused":
-      return {
-        title: "Order held back by a limit",
-        detail: `${tickerName(event.ticker)}. ${event.reason}`,
-      }
-    case "settled":
-      return { title: "Settled", detail: tickerName(event.ticker) }
+const NO_ANSWER = {
+  title: "The database did not answer",
+  description: "Load the page again in a moment.",
+}
+
+/** What stands in a panel until the history has been read, or when it could not be. */
+function NotRead({
+  failed,
+  what,
+  children,
+}: {
+  failed: string | null
+  /** "the orders", "the signal log". */
+  what: string
+  children: React.ReactNode
+}) {
+  if (failed !== null)
+    return (
+      <EmptyState
+        size="small"
+        title={`${what.charAt(0).toUpperCase()}${what.slice(1)} could not be read`}
+        description={failed}
+      />
+    )
+  return (
+    <div role="status" aria-label={`Loading ${what}`}>
+      {children}
+    </div>
+  )
+}
+
+function Profit({
+  orders,
+  failed,
+}: {
+  orders: OrderHistory | null
+  failed: string | null
+}) {
+  return (
+    <Panel title="Profit" description="After fees, since the run began">
+      <div className={CHART_ROOM}>
+        {orders === null ? (
+          <NotRead failed={failed} what="the profit">
+            <Skeleton className="h-56 rounded-2xl" />
+          </NotRead>
+        ) : orders.state === "no_database" ? (
+          <EmptyState size="small" {...NO_DATABASE} />
+        ) : orders.state === "unreachable" ? (
+          <EmptyState size="small" {...NO_ANSWER} />
+        ) : orders.equity.length > 0 ? (
+          <EquityChart points={orders.equity} />
+        ) : (
+          <EmptyState
+            size="small"
+            title="Nothing yet"
+            description="The line starts when a run does."
+          />
+        )}
+      </div>
+    </Panel>
+  )
+}
+
+/** "Dec 28, 1:05 PM, paper money, still running". */
+function runWords({ startedTs, endedTs, mode, stopReason }: RunView): string {
+  const end =
+    endedTs === null
+      ? "still open"
+      : stopReason
+        ? STOP_WORDS[stopReason].title.toLowerCase()
+        : "ended"
+  return `${momentWords(startedTs)}, ${MODE_WORDS[mode].toLowerCase()}, ${end}`
+}
+
+/** One order of the history in two lines: what it was, and what became of it and why. */
+function orderWords(order: Order): { title: string; detail: string } {
+  const { verb, side, price } = tradeWords(
+    order.book,
+    order.price,
+    order.reduceOnly
+  )
+  const filled =
+    order.filledQty === 0
+      ? "Nothing filled."
+      : `${contracts(order.filledQty)} of ${contracts(order.qty)} filled${order.avgPrice === null ? "" : ` at a YES price of ${cents(order.avgPrice, 1)}`}, fee ${dollars(order.fees)}.`
+  return {
+    title: `${verb} ${contracts(order.qty)} ${sideWord(side)} at ${cents(price)}, ${tickerName(order.ticker)}`,
+    detail: `${ORDER_WORDS[order.status]}. ${filled}${order.error ? ` ${order.error}` : ""}`,
   }
 }
 
-function Log({ events }: { events: readonly BotEvent[] }) {
+/** A moment in the first column of a list. The day is added when it is not today. */
+function When({ ts, now }: { ts: number; now: number }) {
+  const day = dayOfYear(ts)
   return (
-    <Panel title="What happened" description="Newest first">
-      {events.length === 0 ? (
+    <time
+      dateTime={new Date(ts).toISOString()}
+      className="text-muted-foreground tabular-nums"
+    >
+      {timeOfDay(ts)}
+      {day !== dayOfYear(now) && <span className="block text-xs">{day}</span>}
+    </time>
+  )
+}
+
+const LIST = "divide-y border-y"
+const LINE =
+  "grid grid-cols-[4.75rem_minmax(0,1fr)] items-baseline gap-x-3 py-2.5 text-ui"
+/** The same with room for the seconds. */
+const LOG_LINE =
+  "grid grid-cols-[5.75rem_minmax(0,1fr)] items-baseline gap-x-3 py-2.5 text-ui"
+
+function Orders({
+  orders,
+  failed,
+  now,
+  busy,
+  onRun,
+  onOlder,
+}: {
+  orders: OrderHistory | null
+  failed: string | null
+  now: number
+  busy: BotBusy
+  onRun: (runId: string) => void
+  onOlder: () => void
+}) {
+  const ready = orders?.state === "ready" ? orders : null
+  const run = ready?.runs.find(({ id }) => id === ready.runId)
+  return (
+    <Panel
+      title="Orders"
+      description="Every order of a run with its reason, newest first"
+    >
+      {ready && run && ready.runs.length > 1 && (
+        <SelectField
+          label="Run"
+          value={run.id}
+          disabled={busy.run}
+          onChange={onRun}
+          choices={ready.runs.map((each) => ({
+            value: each.id,
+            label: runWords(each),
+          }))}
+          className="mb-4 max-w-md"
+        />
+      )}
+      {ready && run && ready.runs.length === 1 && (
+        <p className="mb-3 text-ui text-muted-foreground">
+          The run that started {runWords(run)}.
+        </p>
+      )}
+      <div
+        role="group"
+        aria-label="Orders of the run"
+        tabIndex={0}
+        className={LIST_ROOM}
+      >
+        {orders === null ? (
+          <NotRead failed={failed} what="the orders">
+            <RowsSkeleton rows={6} />
+          </NotRead>
+        ) : orders.state === "no_database" ? (
+          <EmptyState size="small" {...NO_DATABASE} />
+        ) : orders.state === "unreachable" ? (
+          <EmptyState size="small" {...NO_ANSWER} />
+        ) : orders.orders.length === 0 ? (
+          <EmptyState
+            size="small"
+            title="No order yet"
+            description={
+              orders.runId === null
+                ? "The bot has not started a run. Its orders are listed here from the first one on."
+                : "This run has not sent an order."
+            }
+          />
+        ) : (
+          <>
+            <ol className={LIST}>
+              {orders.orders.map((order) => {
+                const { title, detail } = orderWords(order)
+                return (
+                  <li key={order.clientId} className={LINE}>
+                    <When ts={order.createdTs} now={now} />
+                    <div className="min-w-0">
+                      <p className="font-medium">{title}</p>
+                      <p className="text-soft">Why: {order.reason}</p>
+                      <p className="text-muted-foreground">{detail}</p>
+                    </div>
+                  </li>
+                )
+              })}
+            </ol>
+            {orders.older !== null && (
+              <Button
+                variant="outline"
+                disabled={busy.older}
+                onClick={onOlder}
+                className="mt-3 touch-target"
+              >
+                {busy.older ? "Loading older orders" : "Show older orders"}
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+    </Panel>
+  )
+}
+
+function CheckResult({
+  check,
+  written,
+  isChecking,
+}: {
+  check: LogCheck | null
+  written: number | null
+  isChecking: boolean
+}) {
+  if (check === null)
+    return (
+      <div
+        // A check that is under way is one of the page's placeholders.
+        role={isChecking ? "status" : undefined}
+        className="flex gap-3 rounded-2xl border bg-card p-4 text-ui"
+      >
+        <CircleDashedIcon
+          aria-hidden="true"
+          className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+        />
+        <div>
+          <p className="font-medium">
+            {isChecking ? "Checking the chain" : "The chain is not checked yet"}
+          </p>
+          <p className="text-muted-foreground">
+            Every line of the log names the one before it. The check reads them
+            all and proves that none was changed, added or taken away.
+          </p>
+        </div>
+      </div>
+    )
+  const { ok, title, detail } = checkWords(check, written)
+  const Icon = ok ? CircleCheckIcon : CircleAlertIcon
+  return (
+    <div
+      className={cn(
+        "flex gap-3 rounded-2xl border bg-card p-4 text-ui",
+        !ok && "border-down-mark/50"
+      )}
+    >
+      <Icon
+        aria-hidden="true"
+        className={cn("mt-0.5 size-4 shrink-0", ok ? "text-up" : "text-down")}
+      />
+      <div>
+        <p className="font-medium">{title}</p>
+        <p className="text-muted-foreground">{detail}</p>
+      </div>
+    </div>
+  )
+}
+
+function SignalLog({
+  history,
+  failed,
+  check,
+  written,
+  isChecking,
+  onCheck,
+}: {
+  history: BotHistory | null
+  failed: string | null
+  check: LogCheck | null
+  written: number | null
+  isChecking: boolean
+  onCheck: () => void
+}) {
+  const log = history?.log ?? null
+  const costs = new Map(
+    log?.state === "ready" ? log.costs.map((cost) => [cost.seq, cost]) : []
+  )
+  return (
+    <Panel
+      title="Signal log"
+      description="What the bot saw and did, line by line, newest first"
+      action={
+        <Button
+          variant="outline"
+          disabled={isChecking}
+          onClick={onCheck}
+          className="touch-target"
+        >
+          {isChecking ? "Checking" : "Check the chain"}
+        </Button>
+      }
+    >
+      <div aria-live="polite" className="mb-4">
+        <CheckResult check={check} written={written} isChecking={isChecking} />
+      </div>
+      <div
+        role="group"
+        aria-label="Lines of the signal log"
+        tabIndex={0}
+        className={LIST_ROOM}
+      >
+        {log === null ? (
+          <NotRead failed={failed} what="the signal log">
+            <RowsSkeleton rows={6} />
+          </NotRead>
+        ) : log.state === "unreachable" ? (
+          <EmptyState
+            size="small"
+            title="The signal log could not be read"
+            description="File storage did not answer. Load the page again in a moment."
+          />
+        ) : log.entries.length === 0 ? (
+          <EmptyState
+            size="small"
+            title="Nothing yet"
+            description="Every signal, order, fill and stop is written down here, and the price one, three and five minutes after each signal."
+          />
+        ) : (
+          <ol className={LIST}>
+            {log.entries.map((entry) => {
+              const { title, detail } = logWords(entry, costs.get(entry.seq))
+              return (
+                <li key={entry.seq} className={LOG_LINE}>
+                  <div>
+                    <time
+                      dateTime={new Date(entry.line.ts).toISOString()}
+                      className="block text-muted-foreground tabular-nums"
+                    >
+                      {timeWithSeconds(entry.line.ts)}
+                    </time>
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      Line {entry.seq.toLocaleString("en-US")}
+                    </span>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="font-medium">{title}</p>
+                    <p className="text-muted-foreground">{detail}</p>
+                  </div>
+                </li>
+              )
+            })}
+          </ol>
+        )}
+      </div>
+    </Panel>
+  )
+}
+
+/* Stops, limits, rule, commands */
+
+const STOP_NAMES: Record<StopDistance["stop"], string> = {
+  daily_loss: "Loss in a day",
+  total_loss: "Loss in the whole run",
+  drawdown: "Fall from the best point",
+}
+
+const ROWS = "divide-y rounded-2xl border bg-card px-4 text-ui"
+
+function Stops({ reading, now }: { reading: BotReading; now: number }) {
+  const { stops, control, permission } = reading
+  const until =
+    control.mode === "live"
+      ? "Real money is never armed here"
+      : permission.ok
+        ? `Ends ${momentWords(control.armedUntil)}`
+        : control.armedUntil > 0 && control.armedUntil <= now
+          ? `Ran out ${momentWords(control.armedUntil)}`
+          : "None"
+  return (
+    <Panel
+      title="Distance to each stop"
+      description="What the run may still lose before the bot stops itself"
+    >
+      {stops === null ? (
         <EmptyState
           size="small"
-          title="Nothing yet"
-          description="Every order, fill and refusal is written down here."
+          title="Not known yet"
+          description="The distances are counted from the bot's own books, and no bot has reported."
         />
       ) : (
-        <ol className="divide-y border-y">
-          {events.map((event, i) => {
-            const { title, detail } = eventLine(event)
+        <dl className={ROWS}>
+          {stops.map(({ stop, limit, left }) => (
+            <div
+              key={stop}
+              className="flex items-baseline justify-between gap-4 py-2.5"
+            >
+              <dt className="text-muted-foreground">{STOP_NAMES[stop]}</dt>
+              <dd className="text-right">
+                <span className="figure font-medium">
+                  {left > 0 ? `${dollars(left)} left` : "Reached"}
+                </span>
+                <span className="block text-xs text-muted-foreground tabular-nums">
+                  Limit {dollars(limit)}
+                </span>
+              </dd>
+            </div>
+          ))}
+          <div className="flex items-baseline justify-between gap-4 py-2.5">
+            <dt className="text-muted-foreground">Permission to trade</dt>
+            <dd className="text-right font-medium tabular-nums">{until}</dd>
+          </div>
+        </dl>
+      )}
+    </Panel>
+  )
+}
+
+function Limits({
+  reading,
+  now,
+  onCommand,
+}: {
+  reading: BotReading
+  now: number
+  onCommand: SendCommand
+}) {
+  const { status, control } = reading
+  const inForce = status?.limits ?? control.limits
+  return (
+    <Panel
+      title="Limits"
+      description={
+        status
+          ? "What the bot goes by: the stricter of yours and its own ceilings"
+          : "What you asked for. A bot goes by the stricter of these and its own ceilings"
+      }
+      action={
+        <ChangeLimits reading={reading} now={now} onCommand={onCommand} />
+      }
+    >
+      <dl className={ROWS}>
+        {LIMIT_FIELDS.map((field) => {
+          const asked = control.limits[field.key]
+          const value = inForce[field.key]
+          return (
+            <div
+              key={field.key}
+              className="flex items-baseline justify-between gap-4 py-2.5"
+            >
+              <dt className="text-muted-foreground">{field.label}</dt>
+              <dd className="text-right">
+                <span className="figure font-medium">
+                  {limitWords(field, value)}
+                </span>
+                {asked !== value && (
+                  <span className="block text-xs text-muted-foreground tabular-nums">
+                    You asked for {limitWords(field, asked)}
+                  </span>
+                )}
+              </dd>
+            </div>
+          )
+        })}
+      </dl>
+    </Panel>
+  )
+}
+
+function Plan({
+  reading,
+  playbook,
+}: {
+  reading: BotReading
+  playbook: PlaybookData | null
+}) {
+  const { control, status, checksum, planProblem } = reading
+  const { plan } = control
+  if (plan?.kind === "playbook")
+    return (
+      <Panel
+        title="The playbook"
+        description="Before each window at most one rule may trade: the one with the best outlook, once it is very likely to make money. Trust is that chance."
+      >
+        {playbook ? (
+          <Playbook playbook={playbook} />
+        ) : (
+          <EmptyState
+            size="small"
+            title="No pick yet"
+            description="The first one is made before the next window opens."
+          />
+        )}
+      </Panel>
+    )
+  if (!plan)
+    return (
+      <Panel title="The rule it trades">
+        <EmptyState
+          size="small"
+          title="No rule chosen"
+          description="When you arm the bot it trades the rule Learned odds, in a run that does not count as proof."
+        />
+      </Panel>
+    )
+  const running = status?.rule ?? null
+  return (
+    <Panel title="The rule it trades">
+      <div className="grid gap-3">
+        {planProblem !== null && <Problems problems={[planProblem]} />}
+        <RuleSummary rule={plan.rule} />
+        <dl className={ROWS}>
+          <div className="grid gap-1 py-2.5">
+            <dt className="text-muted-foreground">Checksum</dt>
+            <dd className="font-mono text-xs break-all">{checksum}</dd>
+          </div>
+          <div className="flex items-baseline justify-between gap-4 py-2.5">
+            <dt className="text-muted-foreground">Counts as proof</dt>
+            <dd className="font-medium">
+              {plan.counted ? "Yes, the rule is frozen" : "No"}
+            </dd>
+          </div>
+          {running !== null && running.checksum !== checksum && (
+            <div className="grid gap-1 py-2.5">
+              <dt className="text-muted-foreground">
+                The run under way trades another rule
+              </dt>
+              <dd className="font-mono text-xs break-all">
+                {running.checksum}
+              </dd>
+            </div>
+          )}
+        </dl>
+        <p className="text-xs text-muted-foreground">
+          The checksum names exactly what the rule decides. A rule with another
+          checksum is another rule.
+        </p>
+      </div>
+    </Panel>
+  )
+}
+
+function Commands({
+  commands,
+  failed,
+}: {
+  commands: CommandList | null
+  failed: string | null
+}) {
+  return (
+    <Panel
+      title="Commands"
+      description="Everything the bot was told from this page, newest first"
+    >
+      {commands === null ? (
+        <NotRead failed={failed} what="the commands">
+          <RowsSkeleton rows={3} />
+        </NotRead>
+      ) : commands.state === "unreachable" ? (
+        <EmptyState
+          size="small"
+          title="The list could not be read"
+          description="File storage did not answer. Load the page again in a moment."
+        />
+      ) : commands.state === "damaged" ? (
+        <EmptyState
+          size="small"
+          title="The list cannot be read"
+          description={`"${commands.name}" in file storage is damaged. Until it is repaired or moved away, the bot cannot be armed and its limits cannot be changed. Disarm and stop still work.`}
+        />
+      ) : commands.entries.length === 0 ? (
+        <EmptyState
+          size="small"
+          title="None yet"
+          description="Arm, disarm, stop and new limits are written down here before they are carried out."
+        />
+      ) : (
+        <ol className={LIST}>
+          {commands.entries.map((entry) => {
+            const { title, detail } = commandWords(entry)
             return (
               <li
-                key={`${event.ts}-${event.type}-${i}`}
-                className="grid grid-cols-[4.75rem_1fr_auto] items-baseline gap-x-3 py-2.5 text-ui"
+                key={entry.id}
+                className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-baseline gap-x-3 py-2.5 text-ui"
               >
                 <time
-                  dateTime={new Date(event.ts).toISOString()}
+                  dateTime={new Date(entry.ts).toISOString()}
                   className="text-muted-foreground tabular-nums"
                 >
-                  {timeOfDay(event.ts)}
+                  {dayOfYear(entry.ts)}
+                  <span className="block">{timeOfDay(entry.ts)}</span>
                 </time>
                 <div className="min-w-0">
                   <p className="font-medium">{title}</p>
                   <p className="text-muted-foreground">{detail}</p>
                 </div>
-                {event.type === "settled" && (
-                  <p
-                    className={cn(
-                      "flex items-baseline gap-1.5 figure font-medium",
-                      DIRECTION_TEXT[directionOf(event.pnl)]
-                    )}
-                  >
-                    <DirectionMark direction={directionOf(event.pnl)} />
-                    {signedDollars(event.pnl)}
-                  </p>
-                )}
               </li>
             )
           })}
         </ol>
       )}
     </Panel>
-  )
-}
-
-function Limits({ limits }: { limits: RiskLimits }) {
-  const rows: [name: string, value: string][] = [
-    [
-      "Contracts in one order",
-      limits.maxOrderContracts.toLocaleString("en-US"),
-    ],
-    ["Loss on one contract", dollars(limits.maxMarketLoss)],
-    ["Loss on everything open", dollars(limits.maxOpenLoss)],
-    ["Loss in a day", dollars(limits.maxDailyLoss)],
-    ["Loss in the whole run", dollars(limits.maxTotalLoss)],
-    ["Fall from the best point", dollars(limits.maxDrawdown)],
-    ["Waiting orders", limits.maxOpenOrders.toLocaleString("en-US")],
-    ["Orders a minute", limits.maxOrdersPerMinute.toLocaleString("en-US")],
-    ["Oldest price to act on", delay(limits.maxQuoteAgeMs)],
-    ["Stops buying before the close", delay(limits.minSecondsToClose * 1000)],
-  ]
-  return (
-    <dl className="divide-y rounded-2xl border bg-card px-4 text-ui">
-      {rows.map(([name, value]) => (
-        <div
-          key={name}
-          className="flex items-baseline justify-between gap-4 py-2.5"
-        >
-          <dt className="text-muted-foreground">{name}</dt>
-          <dd className="figure font-medium">{value}</dd>
-        </div>
-      ))}
-    </dl>
   )
 }
 
