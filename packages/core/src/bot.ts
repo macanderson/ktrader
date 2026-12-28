@@ -81,6 +81,11 @@ export interface BotControl {
   armedUntil: number
   /** Also sell open positions when stopping, instead of holding them to the result. */
   flattenOnStop: boolean
+  /**
+   * Orders without an answer that the owner has given up for lost, by our own id.
+   * The bot counts them as over once their run has ended. It sends nothing for them.
+   */
+  clearedOrders: string[]
 }
 
 /** How long one permission may last. Real money has to be armed again every half day. */

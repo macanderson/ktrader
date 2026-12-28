@@ -26,6 +26,7 @@ import { describe, expect, it } from "vitest"
 
 import type { BotCommand, BotReading } from "../../bot/api"
 import { LIMIT_FIELDS } from "../../bot/limits"
+import { lostOrders } from "../../bot/reading"
 import {
   checkWords,
   headline,
@@ -129,6 +130,37 @@ const COMMANDS: BotCommand[] = [
   { kind: "stop" },
   { kind: "limits", limits: { ...DEFAULT_LIMITS, maxDailyLoss: 10_000_000 } },
 ]
+
+const LOST: Order = {
+  clientId: "run-1-lost-1",
+  orderId: null,
+  ticker: "KXBTC15M-26DEC281415-15",
+  book: "bid",
+  price: 5_400,
+  qty: 100,
+  tif: "ioc",
+  postOnly: false,
+  reduceOnly: false,
+  expiresTs: NOW - 5 * MINUTE,
+  reason: "The combined odds beat the price by 3.1¢ after the fee",
+  status: "unknown",
+  filledQty: 0,
+  avgPrice: null,
+  fees: 0,
+  createdTs: NOW - 5 * MINUTE - 3 * SECOND,
+  updatedTs: NOW - 5 * MINUTE,
+  error: null,
+}
+const CLEAR: BotCommand = { kind: "clear", clientId: LOST.clientId }
+
+/** A bot that stopped over an order that nobody can find. */
+const STUCK: BotStatus = {
+  ...STATUS,
+  state: "halted",
+  stopReason: "unknown_order",
+  note: `It cannot be found out what became of an order on ${LOST.ticker}.`,
+  openOrders: [LOST],
+}
 
 /** What the answer said, or the test fails with why it said no. */
 function valueOf<T>(
@@ -313,7 +345,7 @@ describe("reading the bot", () => {
 })
 
 describe("a command", () => {
-  it.each(COMMANDS)(
+  it.each([...COMMANDS, CLEAR])(
     "$kind is refused without permission, and nothing is written",
     async (command) => {
       const tools = bench(member)
@@ -419,6 +451,9 @@ describe("a command", () => {
     { kind: "arm", forMs: 0 },
     { kind: "arm", forMs: 1.5 * HOUR + 0.5 },
     { kind: "flatten" },
+    { kind: "clear" },
+    { kind: "clear", clientId: "" },
+    { kind: "clear", clientId: 7 },
     { kind: "plan", mode: "live" },
   ])("%j is no command", async (body) => {
     const tools = bench()
@@ -533,6 +568,79 @@ describe("a command", () => {
     expect((await readBotControl(tools.store, owner)).control.enabled).toBe(
       false
     )
+  })
+
+  describe("to clear an order", () => {
+    it("names the order in the bot's commands, arms nothing, and can be given twice", async () => {
+      const tools = bench()
+      await writeBotStatus(tools.store, owner, STUCK)
+      const answer = valueOf(await sendCommand(tools, CLEAR))
+      expect(answer.reading.control).toMatchObject({
+        clearedOrders: [LOST.clientId],
+        enabled: false,
+        armedUntil: 0,
+      })
+      expect(answer.entry).toMatchObject({
+        command: CLEAR,
+        outcome: { kind: "done", revision: answer.reading.control.revision },
+      })
+      expect(lostOrders(answer.reading, NOW)).toEqual([])
+      tools.clock.now += MINUTE
+      const again = valueOf(await sendCommand(tools, CLEAR))
+      expect(again.reading.control).toEqual(answer.reading.control)
+      expect((await entriesOf(tools)).map(({ command }) => command)).toEqual([
+        CLEAR,
+        CLEAR,
+      ])
+    })
+
+    it("is refused for an order that the bot does not show", async () => {
+      const tools = bench()
+      const refused = {
+        ok: false,
+        status: 409,
+        refusal: { reason: "no_such_order" },
+      }
+      expect(await sendCommand(tools, CLEAR)).toMatchObject(refused)
+      await writeBotStatus(tools.store, owner, STATUS)
+      expect(await sendCommand(tools, CLEAR)).toMatchObject(refused)
+      expect((await readBotControl(tools.store, owner)).problem).toBe("missing")
+    })
+
+    it.each([
+      { status: "resting" as const },
+      { status: "pending" as const },
+      // Its last chance to trade was less than two minutes ago.
+      { expiresTs: NOW - 90 * SECOND },
+    ])("is refused while it can still get an answer: %j", async (changes) => {
+      const tools = bench()
+      await writeBotStatus(tools.store, owner, {
+        ...STUCK,
+        openOrders: [{ ...LOST, ...changes }],
+      })
+      expect(await sendCommand(tools, CLEAR)).toMatchObject({
+        ok: false,
+        status: 409,
+        refusal: { reason: "not_lost" },
+      })
+      expect((await readBotControl(tools.store, owner)).problem).toBe("missing")
+      expect((await entriesOf(tools))[0]?.outcome?.kind).toBe("refused")
+    })
+
+    it("is not carried out when it cannot be written down", async () => {
+      const store = blobStore()
+      await writeBotStatus(store, owner, STUCK)
+      const tools = bench(
+        owner,
+        breaking(store, (name) => name.includes("/commands/"))
+      )
+      expect(await sendCommand(tools, CLEAR)).toMatchObject({
+        ok: false,
+        status: 503,
+        refusal: { reason: "not_written_down" },
+      })
+      expect((await readBotControl(store, owner)).problem).toBe("missing")
+    })
   })
 
   describe("that cannot be written down", () => {

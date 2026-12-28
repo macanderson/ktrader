@@ -9,7 +9,12 @@ import { CONTRACT, LONGEST_ARM_MS, SIGNAL_GENESIS } from "@ktrader/core"
 import { openAccount } from "@ktrader/core/risk/account"
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import type { DocumentStore } from "@ktrader/db"
-import { checkSignalLog, readBotControl, readBotState } from "@ktrader/db"
+import {
+  checkSignalLog,
+  clearBotOrder,
+  readBotControl,
+  readBotState,
+} from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
 import { bench, frozen, market, OPEN, OWNER, ruleWith } from "./testing/bench"
@@ -348,6 +353,144 @@ describe("an order that nobody can find", () => {
     expect((await readBotControl(desk.store, OWNER)).control.enabled).toBe(
       false
     )
+  })
+})
+
+describe("clearing an order that nobody can find", () => {
+  const ordersOf = async (desk: Bench) => (await desk.status())?.openOrders
+
+  /** Lets time pass with a fresh price every second. */
+  async function trade(desk: Bench, ms: number): Promise<void> {
+    for (let passed = 0; passed < ms; passed += 1_000) {
+      desk.quote(TICKER, 48, 50)
+      await desk.run(1_000)
+    }
+  }
+
+  /** A bot whose orders get lost on the way while `line.isDown`. */
+  function lossy() {
+    const open = venueOpener({
+      switches: { allowLive: false, allowDemo: false },
+      holder: "a",
+      demoKey: null,
+    })
+    const line = { isDown: true }
+    const asked: string[] = []
+    const options: Partial<TraderOptions> = {
+      open(mode, account, now) {
+        const venue = open(mode, account, now)
+        const place = venue.gateway.place.bind(venue.gateway)
+        venue.gateway.place = (request) => {
+          asked.push(request.clientId)
+          return line.isDown ? new Promise(() => undefined) : place(request)
+        }
+        return venue
+      },
+    }
+    return { options, asked, line }
+  }
+
+  it("lets the bot be armed again, which it cannot be before", async () => {
+    const desk = bench()
+    const { options, asked, line } = lossy()
+    const trader = desk.trader("a", options)
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(TAKE)
+    await trade(desk, 160_000)
+    expect(trader.state?.run).toMatchObject({ stopReason: "unknown_order" })
+    const [lost] = (await ordersOf(desk)) ?? []
+    expect(lost).toMatchObject({ status: "unknown", clientId: asked[0] })
+    line.isDown = false
+
+    // Armed again with the order still in the books, the new run ends at once and sends nothing.
+    await desk.arm(TAKE)
+    await trade(desk, 8_000)
+    expect(trader.state?.run).toMatchObject({ stopReason: "unknown_order" })
+    expect(asked).toHaveLength(1)
+
+    await clearBotOrder(desk.store, OWNER, desk.now, asked[0] ?? "")
+    await trade(desk, 8_000)
+    expect(await desk.status()).toMatchObject({ openOrders: [], atRisk: 0 })
+    // Clearing sends nothing and starts nothing.
+    expect(asked).toHaveLength(1)
+    expect((await desk.status())?.state).toBe("halted")
+    // It is in the signal log, in the chain, as the end of the order.
+    const lines = (await desk.signals()).map((entry) => entry.line)
+    const ends = lines.filter((one) => one.kind === "order")
+    expect(ends).toMatchObject([
+      { clientId: asked[0], status: "rejected", filledQty: 0 },
+    ])
+    expect(ends[0]?.error).toContain("The owner cleared it")
+    expect(await desk.checkLog(trader)).toMatchObject({ ok: true })
+
+    await desk.arm(TAKE)
+    await trade(desk, 10_000)
+    expect((await desk.status())?.state).toBe("running")
+    expect(asked).toHaveLength(2)
+    expect(asked[1]).not.toBe(asked[0])
+    expect(Object.values(trader.state?.account.positions ?? {})).toMatchObject([
+      { ticker: TICKER, qty: CONTRACT },
+    ])
+  })
+
+  it("changes nothing while the run goes on, or for an order that is not lost", async () => {
+    const desk = bench()
+    const { options, asked } = lossy()
+    const trader = desk.trader("a", options)
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(TAKE)
+    await trade(desk, 30_000)
+    await clearBotOrder(desk.store, OWNER, desk.now, asked[0] ?? "")
+    await clearBotOrder(desk.store, OWNER, desk.now, "no-such-order")
+    await trade(desk, 10_000)
+    // The exchange can still answer, so the order counts and the run goes on.
+    expect((await desk.status())?.state).toBe("running")
+    expect(await ordersOf(desk)).toMatchObject([{ status: "unknown" }])
+    expect(trader.state?.ledger["no-such-order"]).toBe(undefined)
+    // Once it is hopeless the run ends over it all the same. Only then is it cleared.
+    await trade(desk, 120_000)
+    expect(trader.state?.run).toMatchObject({ stopReason: "unknown_order" })
+    expect(await ordersOf(desk)).toEqual([])
+  })
+
+  it("lets the next process start when the exchange cannot say what became of it", async () => {
+    const desk = bench()
+    const { options, asked, line } = lossy()
+    const old = desk.trader("a", options)
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(TAKE)
+    await trade(desk, 20_000)
+    expect(await ordersOf(desk)).toMatchObject([{ status: "unknown" }])
+    desk.kill(old)
+    line.isDown = false
+
+    const next = desk.trader("b", {
+      open(mode, account, now) {
+        const venue = options.open?.(mode, account, now)
+        if (!venue) throw new Error("There is no place to trade.")
+        const start = venue.gateway.start.bind(venue.gateway)
+        // As at a real exchange: it does not start before it knows about every open order.
+        venue.gateway.start = (unsettled) =>
+          unsettled?.length
+            ? Promise.reject(new Error("Nobody knows about an earlier order."))
+            : start()
+        return venue
+      },
+    })
+    desk.list(market())
+    await trade(desk, 160_000)
+    expect(next.isHolding).toBe(true)
+    expect(next.state?.run).toMatchObject({ stopReason: "unknown_order" })
+    await clearBotOrder(desk.store, OWNER, desk.now, asked[0] ?? "")
+    await trade(desk, 40_000)
+    await desk.arm(TAKE)
+    await trade(desk, 10_000)
+    expect((await desk.status())?.state).toBe("running")
+    expect(await ordersOf(desk)).toEqual([])
+    expect(asked).toHaveLength(2)
   })
 })
 

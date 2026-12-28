@@ -90,7 +90,7 @@ The list of commands is the page's audit log (`apps/web/app/api/bot/audit.ts`).
 The bot never reads it. A command is written there before `control.json` is
 changed, and what came of it is added afterwards: done, refused or failed. A
 line without an outcome means the answer got lost, so the command may or may
-not have arrived. Arm and new limits are not carried out when they cannot be
+not have arrived. Arm, new limits and clearing an order are not carried out when they cannot be
 written down. Disarm and stop are carried out all the same, and the page says
 that they are missing from the list.
 
@@ -104,12 +104,13 @@ The Bot page calls these functions of `@ktrader/db`. Each one changes
 | `armBot(store, viewer, now, forMs)`                           | Switches the bot on and gives the permission to trade until `now + forMs`. With no rule chosen, chooses `learned-odds` |
 | `disarmBot(store, viewer, now)`                               | Takes the permission back (`armedUntil: 0`). The run ends as `expired`, and what waits is canceled                     |
 | `stopBot(store, viewer, now)`                                 | Switches the bot off (`enabled: false`). The run ends as `stopped_by_owner`, and what waits is canceled                |
+| `clearBotOrder(store, viewer, now, clientId)`                 | Gives an order without an answer up for lost. See "Orders"                                                             |
 | `setBotLimits(store, viewer, now, limits)`                    | New limits. They apply at the next look, also to a run that is under way                                               |
 | `setBotPlan(store, viewer, now, {mode, plan, flattenOnStop})` | The rule, where to trade it, and whether a stop also sells. A new rule or mode ends the run                            |
 | `readBotControl(store, viewer)`                               | The commands as the bot reads them. A missing or damaged document reads as off                                         |
 | `readBotStatus(store, viewer)`                                | The bot's last status. Null when it never wrote one                                                                    |
 
-After either one the bot holds its positions to the result, unless
+After a disarm or a stop the bot holds its positions to the result, unless
 `flattenOnStop` is set. It trades again only after a new `armBot`.
 
 **The rule on duty** is `learned-odds` as the presets have it
@@ -210,8 +211,15 @@ than the best bid. Without it positions are held to the result.
   as open. Arming again does not help while it is there: the new run ends at
   once for the same reason. On paper, a restart of the process ends the order.
   On an exchange the gateway keeps asking, and writes the order off once the
-  exchange's lists prove that it never arrived. There is no command yet with
-  which the owner can say "I looked, it is gone".
+  exchange's lists prove that it never arrived.
+- The owner can also clear such an order on the Bot page ("Clear this order",
+  below the waiting orders). Look at the exchange first. The page writes the
+  order's id into `clearedOrders` in `control.json`. The bot then counts the
+  order as over, with a line in the signal log, and can be armed again. It goes
+  by its own books: it clears only an order without an answer, two minutes after
+  its last chance to trade, and only once the run has ended. It sends nothing to
+  the exchange. The id stays used, and a trade that turns up later is still
+  booked.
 - On an exchange, the books are compared with the exchange's positions every 30
   seconds. A difference that is still there at the next comparison ends the run
   (`position_mismatch`).

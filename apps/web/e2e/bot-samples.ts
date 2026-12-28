@@ -60,6 +60,8 @@ export const BOT_SCENES = [
   "live",
   /** Saved books that cannot be read: stopped, with the last numbers it knew. */
   "halted",
+  /** Stopped over an order that nobody can find. */
+  "lost",
   /** A line of the signal log was changed after it was written. */
   "broken",
   /** A bot that runs and was never armed. No database. */
@@ -326,6 +328,17 @@ const WAITING: Order = order(3, {
   updatedTs: BOT_SAMPLE_NOW - 2 * SECOND,
 })
 
+/** An order that left and was never heard of again. */
+const LOST: Order = {
+  ...WAITING,
+  clientId: `${SAMPLE_RUN}-6`,
+  orderId: null,
+  createdTs: BOT_SAMPLE_NOW - 4 * MINUTE,
+  updatedTs: BOT_SAMPLE_NOW - 4 * MINUTE,
+  expiresTs: BOT_SAMPLE_NOW - 4 * MINUTE + 10 * SECOND,
+  status: "unknown",
+}
+
 /** Every order of the run, as the bot writes them to the database. */
 export const SAMPLE_ORDERS: Order[] = [
   order(1, {
@@ -569,6 +582,14 @@ async function writeScene(
         shift: { ...status.shift, leaseUntil: BOT_SAMPLE_NOW },
       })
     }
+    case "lost":
+      return writeBotStatus(store, viewer, {
+        ...status,
+        state: "halted",
+        stopReason: "unknown_order",
+        note: `It cannot be found out what became of an order on ${LOST.ticker}.`,
+        openOrders: [LOST],
+      })
     case "live": {
       // Somebody set the plan to real money, with a frozen rule. The page has no command for that.
       await setBotPlan(store, viewer, BOT_SAMPLE_NOW - 2 * MINUTE, {

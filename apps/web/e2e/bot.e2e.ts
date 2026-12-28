@@ -277,6 +277,42 @@ test.describe("Bot", () => {
     await looksRight(page, "bot-halted")
   })
 
+  test("clears an order that nobody can find, after saying what that does", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "lost", true)
+    const main = await open(page)
+    await expect(panel(main, "Bot status")).toContainText("Stopped itself")
+    const orders = panel(main, "Waiting orders")
+    await expect(orders).toContainText(
+      "Nobody can say what became of the order on"
+    )
+    await looksRight(page, "bot-lost")
+    await orders.getByRole("button", { name: "Clear this order" }).click()
+    const clear = page.getByRole("dialog", { name: "Clear a lost order" })
+    await expect(clear).toContainText("Nothing is sent to the exchange.")
+    await expect(clear).toContainText(
+      "It was an order on paper, so no real money is in it."
+    )
+    expect(await accessibilityProblems(page)).toEqual([])
+    // Looking is not doing.
+    await clear.getByRole("button", { name: "Not now" }).click()
+    await expect(clear).toHaveCount(0)
+    await orders.getByRole("button", { name: "Clear this order" }).click()
+    await clear.getByRole("button", { name: "Clear the order" }).click()
+    await expect(clear).toHaveCount(0)
+    await expect(orders).toContainText(
+      "The bot is told to count the order as over."
+    )
+    await expect(
+      orders.getByRole("button", { name: "Clear this order" })
+    ).toHaveCount(0)
+    await expect(
+      panel(main, "Commands").getByRole("listitem").first()
+    ).toContainText("Clear a lost order")
+  })
+
   test("shows a signal log that was changed as broken, and where", async ({
     page,
     context,

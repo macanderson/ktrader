@@ -262,6 +262,7 @@ function botSample({
       armedTs: RUN_START - 20 * SECOND,
       armedUntil: SAMPLE_NOW + 2 * HOUR,
       flattenOnStop: false,
+      clearedOrders: [],
       ...control,
     },
     controlProblem: null,

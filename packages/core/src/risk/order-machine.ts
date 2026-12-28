@@ -73,6 +73,38 @@ const NEXT: Record<OrderStatus, readonly OrderStatus[]> = {
 export const isOver = ({ status }: Pick<Order, "status">): boolean =>
   status === "filled" || status === "canceled" || status === "rejected"
 
+/** How long an order may go without an answer before somebody has to look. */
+export const PATIENCE = {
+  /** An order without an answer for this long counts as unknown. */
+  answerMs: 15_000,
+  /** One that is still unknown this long after its last chance to trade is hopeless. */
+  doubtMs: 120_000,
+}
+
+/** The moment after which nobody can be expected to say any more what became of an order. */
+export const hopelessFrom = (
+  { expiresTs, createdTs }: Pick<Order, "expiresTs" | "createdTs">,
+  { answerMs, doubtMs }: typeof PATIENCE = PATIENCE
+): number => (expiresTs ?? createdTs + answerMs) + doubtMs
+
+/** Whether an order is unknown for good. It ends the run, and only the owner can clear it. */
+export const isHopeless = (
+  order: Pick<Order, "status" | "expiresTs" | "createdTs">,
+  now: number,
+  patience: typeof PATIENCE = PATIENCE
+): boolean => order.status === "unknown" && now > hopelessFrom(order, patience)
+
+/**
+ * A hopeless order as it stands once the owner has cleared it: over, with what is
+ * known to have traded. Its id stays in the ledger, and news about it still counts.
+ */
+export const givenUp = (order: Order, now: number): Order => ({
+  ...order,
+  status: order.filledQty > 0 ? "canceled" : "rejected",
+  updatedTs: now,
+  error: "The owner cleared it. Nobody could find out what became of it.",
+})
+
 /**
  * Our own id for an order. Kalshi accepts letters, digits and a few signs, 64 in all.
  * Whenever a rule starts over with an empty state, the run needs a new id.
