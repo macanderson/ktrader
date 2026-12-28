@@ -11,10 +11,12 @@ import { systemClock } from "../clock"
 import {
   advance,
   collectResults,
+  followPredictions,
   readResultsState,
   type ResultsRest,
 } from "./results"
-import { fakeMarket } from "./testing/market"
+import { fakeMarket, finish } from "./testing/market"
+import type { FakeMarket } from "./testing/market"
 
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
@@ -42,15 +44,54 @@ async function look(
   predictions: Prediction[] = [],
   until = Date.now() + MINUTE
 ) {
+  await followPredictions(store, predictions, Date.now())
   const results = await collectResults({
     store,
     rest,
     clock: systemClock,
     until,
   })
-  await results.commit(predictions)
+  await results.commit()
   return results
 }
+
+/** Kalshi with 500 trades on a page, newest first, and five seconds between pages. */
+function slowTrades(market: FakeMarket): {
+  rest: ResultsRest
+  /** The ids of the trades on every page that arrived. */
+  sent: string[]
+} {
+  const sent: string[] = []
+  const page = (signal?: AbortSignal) =>
+    new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, 5 * SECOND)
+      signal?.addEventListener("abort", () => {
+        clearTimeout(timer)
+        reject(new Error("The request was stopped."))
+      })
+    })
+  return {
+    sent,
+    rest: {
+      ...market.rest,
+      async trades(ticker, period, signal) {
+        const all = await market.rest.trades(ticker, period)
+        const newestFirst = all.toReversed()
+        for (let first = 0; ; first += 500) {
+          await page(signal)
+          const prints = newestFirst.slice(first, first + 500)
+          sent.push(...prints.map(({ id }) => id))
+          if (first + 500 >= newestFirst.length) return all
+          period.onPage?.(prints)
+        }
+      },
+    },
+  }
+}
+
+/** What is kept of unfinished lists of trades. */
+const partsIn = async (store: DocumentStore): Promise<string[]> =>
+  (await store.list("jobs/tapes/")).documents.map(({ name }) => name)
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -254,10 +295,110 @@ describe("collectResults", () => {
       collectResults(request),
     ])
     expect(other.rows).toEqual(one.rows)
-    await Promise.all([one.commit([]), other.commit([])])
+    await Promise.all([one.commit(), other.commit()])
     expect(await readResultsState(shared)).toEqual(
       await readResultsState(alone)
     )
+  })
+
+  it("stops in the middle of a long list of trades and goes on from there", async () => {
+    const [alone, store] = [memoryStore(), memoryStore()]
+    const market = fakeMarket()
+    for (const each of [alone, store])
+      await look(each, market.rest, [predicted()])
+    vi.setSystemTime(CLOSE + 5 * SECOND)
+    const atOnce = await look(alone, market.rest)
+
+    const { rest, sent } = slowTrades(market)
+    const run = async () => {
+      const startedTs = Date.now()
+      const until = startedTs + 12 * SECOND
+      const results = await finish(look(store, rest, [], until))
+      expect(Date.now()).toBeLessThanOrEqual(until + SECOND)
+      return results
+    }
+    // The result is there at once. The trades take longer.
+    const first = await run()
+    expect(first.rows.outcomes).toHaveLength(1)
+    expect(first.rows.tierResults).toEqual([])
+    expect(first.report).toEqual({
+      outcomes: 1,
+      tapes: 0,
+      waiting: 1,
+      problem: null,
+    })
+    expect(await partsIn(store)).toHaveLength(1)
+
+    let [last, runs] = [first, 1]
+    for (; last.report.waiting > 0 && runs < 10; runs++) last = await run()
+    expect(runs).toBe(5)
+    // The same lines as from one long read, and hardly a trade was asked for twice.
+    expect(last.rows.tierResults).toEqual(atOnce.rows.tierResults)
+    expect(new Set(sent).size).toBe(TRADES)
+    expect(sent.length).toBeLessThan(TRADES + 10)
+    expect(await readResultsState(store)).toEqual(await readResultsState(alone))
+    expect(await partsIn(store)).toEqual([])
+  })
+
+  it("gives another contract its turn before it goes on with a long one", async () => {
+    const store = memoryStore()
+    const market = fakeMarket()
+    const next = {
+      ticker: "KXBTC15M-26DEC281230-30",
+      eventTicker: "KXBTC15M-26DEC281230",
+      closeTs: CLOSE + 15 * MINUTE,
+    }
+    await look(store, market.rest, [predicted(), predicted(next)])
+    const slow = slowTrades(market).rest
+    const rest: ResultsRest = {
+      ...market.rest,
+      trades: (ticker, period, signal) =>
+        (ticker === WINDOW ? slow : market.rest).trades(ticker, period, signal),
+    }
+    vi.setSystemTime(next.closeTs + 5 * SECOND)
+    const run = () => finish(look(store, rest, [], Date.now() + 12 * SECOND))
+    const first = await run()
+    expect(first.report).toMatchObject({ outcomes: 2, tapes: 0, waiting: 2 })
+    const second = await run()
+    expect(second.report).toMatchObject({ outcomes: 0, tapes: 1, waiting: 1 })
+    expect(new Set(second.rows.tierResults.map((row) => row.ticker))).toEqual(
+      new Set([next.ticker])
+    )
+    // The long one went on in the time that was left.
+    expect(await partsIn(store)).toHaveLength(2)
+  })
+
+  it("reads a damaged part of a list again", async () => {
+    const store = memoryStore()
+    const market = fakeMarket()
+    await look(store, market.rest, [predicted()])
+    vi.setSystemTime(CLOSE + 5 * SECOND)
+    const { rest } = slowTrades(market)
+    await finish(look(store, rest, [], Date.now() + 12 * SECOND))
+    for (const name of await partsIn(store)) await store.write(name, "[[1]]")
+
+    const damaged = await look(store, market.rest)
+    expect(damaged.rows.tierResults).toEqual([])
+    expect(damaged.report.waiting).toBe(1)
+    expect(await partsIn(store)).toEqual([])
+    const whole = await look(store, market.rest)
+    expect(whole.rows.tierResults[0]).toMatchObject({ orders: TRADES })
+    expect(whole.report.waiting).toBe(0)
+  })
+
+  it("keeps nothing of a contract it has given up on", async () => {
+    const store = memoryStore()
+    const market = fakeMarket()
+    await look(store, market.rest, [predicted()])
+    const { rest } = slowTrades(market)
+    vi.setSystemTime(CLOSE + 5 * SECOND)
+    await finish(look(store, rest, [], Date.now() + 12 * SECOND))
+    expect(await partsIn(store)).toHaveLength(1)
+
+    vi.setSystemTime(CLOSE + 6 * HOUR + MINUTE)
+    await finish(look(store, rest, [], Date.now() + 12 * SECOND))
+    expect((await readResultsState(store)).events).toEqual([])
+    expect(await partsIn(store)).toEqual([])
   })
 
   it("tries again later when Kalshi does not answer", async () => {

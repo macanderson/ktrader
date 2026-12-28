@@ -4,7 +4,8 @@
  * It keeps what ktrader has learned up to date, writes down what the odds were
  * for every contract being followed, and looks up what became of the contracts
  * that have finished. Predictions are written before their result is known and
- * never changed: `recordMinute` keeps the first one it gets for a minute.
+ * never changed: `recordMinute` keeps the first one it gets for a minute. They are
+ * saved before anything else is looked up, because nobody can make them later.
  *
  * The database is only touched by `flushJournal`, once a quarter of an hour.
  */
@@ -18,7 +19,7 @@ import {
   PLAYBOOK_SETTINGS,
 } from "@ktrader/core/playbook/defaults"
 import { buildPrediction } from "@ktrader/core/records/prediction"
-import type { Db, FlushReport } from "@ktrader/db"
+import type { Db, FlushReport, Minute } from "@ktrader/db"
 import { flushJournal, recordMinute } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db/viewer"
 
@@ -32,7 +33,7 @@ import type { LearnReport } from "./learn"
 import { readNewsDocument } from "./news"
 import type { JobReport, JobTools, Missing } from "./report"
 import { finishedBy, reportOf } from "./report"
-import { collectResults } from "./results"
+import { collectResults, followPredictions } from "./results"
 import type { ResultsReport, ResultsRest } from "./results"
 
 const SECOND = 1_000
@@ -124,6 +125,20 @@ export async function runMinute(
     problems.push(
       "Bitcoin's last hours could not be read in time, so this minute has no odds."
     )
+
+  const rejected: string[] = []
+  /** Whether the rows are in the journal now. */
+  const record = async (rows: Partial<Minute>): Promise<boolean> => {
+    const recorded = await attempt(recordMinute(store, startedTs, rows), null)
+    rejected.push(...(recorded?.rejected ?? []))
+    return recorded !== null
+  }
+
+  // The odds of this minute cannot be made again. A result can still be looked up later.
+  const odds = predictions?.rows ?? []
+  if (await record({ predictions: odds }))
+    await attempt(followPredictions(store, odds, clock.now()), undefined)
+
   const results = await attempt(
     collectResults({
       store,
@@ -135,10 +150,9 @@ export async function runMinute(
     null
   )
 
-  const rows = { predictions: predictions?.rows ?? [], ...results?.rows }
-  const recorded = await attempt(recordMinute(store, startedTs, rows), null)
   // Only what is in the journal may be forgotten as waiting.
-  if (recorded) await attempt(results?.commit(rows.predictions) ?? done, null)
+  if (results && (await record(results.rows)))
+    await attempt(results.commit(), undefined)
 
   let journal: FlushReport | null = null
   if (end - clock.now() >= FLUSH_NEEDS_MS)
@@ -169,22 +183,20 @@ export async function runMinute(
     did: {
       learning: learned,
       desk: predictions?.desk ?? "failed",
-      predictions: predictions?.rows.length ?? 0,
+      predictions: odds.length,
       results: results?.report ?? {
         outcomes: 0,
         tapes: 0,
         waiting: 0,
         problem: null,
       },
-      rejected: recorded?.rejected ?? [],
+      rejected,
       journal,
       problems,
     },
     left: left.length > 0 ? left.join(" ") : null,
   })
 }
-
-const done: Promise<void> = Promise.resolve()
 
 /** The odds of this minute for every contract on the desk. */
 async function predict(
