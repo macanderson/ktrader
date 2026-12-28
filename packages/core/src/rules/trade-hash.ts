@@ -90,24 +90,29 @@ function mostEntries({
   cooldown,
   every,
 }: Rule): number {
+  const { min, max } = filters.secondsLeft
+  if (every !== undefined)
+    return Math.min(
+      maxEntries,
+      Math.max(1, Math.floor((max - min) / every) + 1)
+    )
   // Two quotes can end a trade without any plan to get out, and start the next one.
   if (entry.kind === "always" && entry.side === "both") return maxEntries
-  if (every === undefined && isHeld(exit)) return 1
-  const pause = every ?? cooldown
+  const pause = shortestTrade(exit) + cooldown
   if (pause === 0) return maxEntries
-  const { min, max } = filters.secondsLeft
-  return Math.min(maxEntries, Math.max(1, Math.floor((max - min) / pause) + 1))
+  // A trade never ends at the look that began it, so the next one starts later than a pause after it.
+  return Math.min(maxEntries, Math.max(1, Math.ceil((max - min) / pause)))
 }
 
-/** Whether nothing ends a trade before the result. */
-const isHeld = ({
-  target,
-  stop,
-  after,
-  beforeClose,
-  onReversal,
-}: ExitPlan): boolean =>
-  !onReversal && [target, stop, after, beforeClose].every((way) => way === null)
+/**
+ * How many seconds a trade lasts at least, if the rule could still buy after it.
+ * The time to sell before the close does not count: a valid rule has stopped
+ * buying by then, so no trade follows one that ends there.
+ */
+function shortestTrade({ target, stop, after, onReversal }: ExitPlan): number {
+  if (target !== null || stop !== null || onReversal) return 0
+  return after ?? Infinity
+}
 
 function plainEntry(entry: Entry): Entry {
   switch (entry.kind) {

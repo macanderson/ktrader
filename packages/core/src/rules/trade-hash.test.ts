@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest"
 
+import type { MarketBars } from "../backtest"
 import { PARTS } from "../learning/trust"
 import type { Rule } from "../rule"
 import { replayMarket } from "../sim/replay"
 import { barsFrom, fairMarkets, ruleWith } from "../sim/testing"
 import { createRandom } from "../testing/random"
 import { FINE_TAILS } from "../ticks"
-import { ruleHash } from "./schema"
+import { parseRule, ruleHash } from "./schema"
 import { plainRule, tradeHash } from "./trade-hash"
 
 type Change = Parameters<typeof ruleWith>[0]
@@ -81,6 +82,59 @@ describe("tradeHash", () => {
       "more trades than the pauses leave time for",
       { exit: { stop: 4 }, filters: SHORT, maxEntries: 3, cooldown: 120 },
       { exit: { stop: 4 }, filters: SHORT, maxEntries: 50, cooldown: 120 },
+    ],
+    [
+      "more trades for a rule that only sells shortly before the close",
+      { exit: { beforeClose: 30 }, filters: SHORT, maxEntries: 1 },
+      { exit: { beforeClose: 30 }, filters: SHORT, maxEntries: 2 },
+    ],
+    [
+      "a pause for a rule that only sells shortly before the close",
+      {
+        exit: { beforeClose: 30 },
+        filters: SHORT,
+        maxEntries: 2,
+        cooldown: 0,
+      },
+      {
+        exit: { beforeClose: 30 },
+        filters: SHORT,
+        maxEntries: 100,
+        cooldown: 60,
+      },
+    ],
+    [
+      "more trades than the holding time leaves time for",
+      { exit: { after: 120 }, filters: SHORT, maxEntries: 3 },
+      { exit: { after: 120 }, filters: SHORT, maxEntries: 100 },
+    ],
+    [
+      "a third trade that would start just too late",
+      { exit: { after: 120 }, filters: SHORT, maxEntries: 2 },
+      { exit: { after: 120 }, filters: SHORT, maxEntries: 3 },
+    ],
+    [
+      "more trades than the holding time leaves time for before the close",
+      {
+        exit: { after: 100, beforeClose: 50 },
+        filters: SHORT,
+        maxEntries: 3,
+      },
+      {
+        exit: { after: 100, beforeClose: 50 },
+        filters: SHORT,
+        maxEntries: 4,
+      },
+    ],
+    [
+      "more trades than the holding time and the pause leave time for",
+      { exit: { after: 90 }, filters: SHORT, maxEntries: 2, cooldown: 60 },
+      { exit: { after: 90 }, filters: SHORT, maxEntries: 3, cooldown: 60 },
+    ],
+    [
+      "a pause after a holding time that leaves time for one trade",
+      { exit: { after: 240 }, filters: SHORT, maxEntries: 1, cooldown: 0 },
+      { exit: { after: 240 }, filters: SHORT, maxEntries: 5, cooldown: 60 },
     ],
     [
       "a pause that is longer than the time to get in",
@@ -161,8 +215,34 @@ describe("tradeHash", () => {
     ],
     [
       "one trade less than the pauses leave time for",
-      { exit: { stop: 4 }, filters: SHORT, maxEntries: 2, cooldown: 120 },
-      { exit: { stop: 4 }, filters: SHORT, maxEntries: 3, cooldown: 120 },
+      { exit: { stop: 4 }, filters: SHORT, maxEntries: 2, cooldown: 110 },
+      { exit: { stop: 4 }, filters: SHORT, maxEntries: 3, cooldown: 110 },
+    ],
+    [
+      "one trade less than the holding time leaves time for",
+      { exit: { after: 110 }, filters: SHORT, maxEntries: 2 },
+      { exit: { after: 110 }, filters: SHORT, maxEntries: 3 },
+    ],
+    [
+      "how many trades there may be when a stop can end one early",
+      { exit: { after: 120, stop: 4 }, filters: SHORT, maxEntries: 3 },
+      { exit: { after: 120, stop: 4 }, filters: SHORT, maxEntries: 100 },
+    ],
+    [
+      "how often both sides are quoted before a sale near the close",
+      {
+        entry: { kind: "always", side: "both" },
+        order: wait(),
+        exit: { beforeClose: 30 },
+        filters: SHORT,
+      },
+      {
+        entry: { kind: "always", side: "both" },
+        order: wait(),
+        exit: { beforeClose: 30 },
+        filters: SHORT,
+        maxEntries: 2,
+      },
     ],
     [
       "how often both sides are quoted, because two fills end a trade",
@@ -233,6 +313,7 @@ describe("plainRule", () => {
     for (let n = 0; n < count; n++) {
       const lowest = 5 + under(60)
       const min = pick(0, 60, 120)
+      const max = min + 60 * (1 + under(12))
       yield ruleWith({
         entry: pick<Rule["entry"]>(
           { kind: "leader", pick: pick("leader", "trailer") },
@@ -241,7 +322,7 @@ describe("plainRule", () => {
           bitcoin(1 + under(4))
         ),
         filters: {
-          secondsLeft: { min, max: min + 60 * (1 + under(12)) },
+          secondsLeft: { min, max },
           price: { min: lowest, max: lowest + 1 + under(30) },
         },
         order: pick<Rule["order"]>(
@@ -249,10 +330,11 @@ describe("plainRule", () => {
           wait({ offset: under(3), cancelAfter: 60 * (1 + under(20)) })
         ),
         exit: {
-          target: pick(null, 3, 8),
-          stop: pick(null, 4),
-          after: pick(null, null, 120, 400),
-          beforeClose: pick(null, null, 50),
+          target: pick(null, null, 3, 8),
+          stop: pick(null, null, 4),
+          after: pick(null, ...[45, 120, 400].filter((time) => time < max)),
+          // A rule may not still buy when it is time to sell.
+          beforeClose: min > 50 ? pick(null, 30, 50) : null,
           targetStyle: pick("wait", "take"),
         },
         size: pick<Rule["size"]>(
@@ -300,6 +382,33 @@ describe("plainRule", () => {
     odds: one.bid.map((bid) => (bid === 0 ? 0 : Math.min(9_900, bid + 900))),
   }))
 
+  const replayWith = (market: MarketBars, rule: Rule) =>
+    replayMarket(market, {
+      rule,
+      delayMs: 250,
+      fees: { kind: "quadratic", multiplier: 1 },
+      bands: FINE_TAILS,
+      trust: PARTS.map(() => ({ share: 1, error: 0 })),
+      isQuiet: () => false,
+    })
+
+  // The price stands still and shows every 5 seconds, so only the clock ends a trade.
+  const still = barsFrom(
+    Array.from({ length: 180 }, () => [48, 50, 48, 50] as const),
+    { stepMs: 5_000 }
+  )
+  it.each<[number, string, Change]>([
+    [1, "sells shortly before the close", { exit: { beforeClose: 30 } }],
+    [2, "holds for half of the time", { exit: { after: 120 } }],
+    [3, "holds for less than half of the time", { exit: { after: 110 } }],
+    [3, "holds and pauses", { exit: { after: 60 }, cooldown: 50 }],
+  ])("allows the %i that fit when a rule %s", (most, _what, change) => {
+    const rule = ruleWith({ filters: SHORT, maxEntries: 100, ...change })
+    expect(parseRule(rule).ok).toBe(true)
+    expect(plainRule(rule).maxEntries).toBe(most)
+    expect(replayWith(still, rule).trades).toHaveLength(most)
+  })
+
   it.each([
     ["makes one trade after the other", rules(4, 400)],
     ["buys in turns", rulesInTurns(5, 200)],
@@ -308,21 +417,13 @@ describe("plainRule", () => {
     let changed = 0
     let count = 0
     for (const rule of all) {
+      expect(parseRule(rule).ok, JSON.stringify(rule)).toBe(true)
       const plain = plainRule(rule)
       count += 1
       if (ruleHash(plain) !== ruleHash(rule)) changed += 1
       for (const market of markets) {
-        const replay = (one: Rule) =>
-          replayMarket(market, {
-            rule: one,
-            delayMs: 250,
-            fees: { kind: "quadratic", multiplier: 1 },
-            bands: FINE_TAILS,
-            trust: PARTS.map(() => ({ share: 1, error: 0 })),
-            isQuiet: () => false,
-          })
-        const made = replay(rule)
-        expect(replay(plain), JSON.stringify(rule)).toEqual(made)
+        const made = replayWith(market, rule)
+        expect(replayWith(market, plain), JSON.stringify(rule)).toEqual(made)
         trades += made.trades.length
       }
     }
