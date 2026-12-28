@@ -887,7 +887,10 @@ describe("buying in turns", () => {
   it("buys once in every minute, whatever it holds", () => {
     const looks = Array.from({ length: 900 }, (_, after): Look => {
       const bought = Math.min(13, Math.floor((after + 58) / 60))
-      return { after, position: bought > 0 ? held(bought) : viewWith().position }
+      return {
+        after,
+        position: bought > 0 ? held(bought) : viewWith().position,
+      }
     }).slice(0, 838)
     const { did, state } = play(TURNS, looks)
     const when = did.flatMap((one, after) => (one.length > 0 ? [after] : []))
@@ -896,7 +899,10 @@ describe("buying in turns", () => {
   })
 
   it("buys the other side when that is the cheap one", () => {
-    const rule = { ...TURNS, entry: { kind: "leader", pick: "leader" } } as const
+    const rule = {
+      ...TURNS,
+      entry: { kind: "leader", pick: "leader" },
+    } as const
     const { did } = play(rule, [
       { bid: 5_800, ask: 6_000 },
       { after: 60, position: held(1, 60), bid: 3_800, ask: 4_000 },

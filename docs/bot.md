@@ -104,16 +104,16 @@ that they are missing from the list.
 The Bot page calls these functions of `@ktrader/db`. Each one changes
 `control.json` and raises its `revision`.
 
-| Function                                                      | What it does                                                                                                           |
-| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `armBot(store, viewer, now, forMs)`                           | Switches the bot on and gives the permission to trade until `now + forMs`. With no rule chosen, chooses the rule on duty  |
-| `disarmBot(store, viewer, now)`                               | Takes the permission back (`armedUntil: 0`). The run ends as `expired`, and what waits is canceled                     |
-| `stopBot(store, viewer, now)`                                 | Switches the bot off (`enabled: false`). The run ends as `stopped_by_owner`, and what waits is canceled                |
-| `clearBotOrder(store, viewer, now, clientId)`                 | Gives an order without an answer up for lost. See "Orders"                                                             |
-| `setBotLimits(store, viewer, now, limits)`                    | New limits. They apply at the next look, also to a run that is under way                                               |
-| `setBotPlan(store, viewer, now, {mode, plan, flattenOnStop})` | The rule, where to trade it, and whether a stop also sells. A new rule or mode ends the run                            |
-| `readBotControl(store, viewer)`                               | The commands as the bot reads them. A missing or damaged document reads as off                                         |
-| `readBotStatus(store, viewer)`                                | The bot's last status. Null when it never wrote one                                                                    |
+| Function                                                      | What it does                                                                                                             |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `armBot(store, viewer, now, forMs)`                           | Switches the bot on and gives the permission to trade until `now + forMs`. With no rule chosen, chooses the rule on duty |
+| `disarmBot(store, viewer, now)`                               | Takes the permission back (`armedUntil: 0`). The run ends as `expired`, and what waits is canceled                       |
+| `stopBot(store, viewer, now)`                                 | Switches the bot off (`enabled: false`). The run ends as `stopped_by_owner`, and what waits is canceled                  |
+| `clearBotOrder(store, viewer, now, clientId)`                 | Gives an order without an answer up for lost. See "Orders"                                                               |
+| `setBotLimits(store, viewer, now, limits)`                    | New limits. They apply at the next look, also to a run that is under way                                                 |
+| `setBotPlan(store, viewer, now, {mode, plan, flattenOnStop})` | The rule, where to trade it, and whether a stop also sells. A new rule or mode ends the run                              |
+| `readBotControl(store, viewer)`                               | The commands as the bot reads them. A missing or damaged document reads as off                                           |
+| `readBotStatus(store, viewer)`                                | The bot's last status. Null when it never wrote one                                                                      |
 
 After a disarm or a stop the bot holds its positions to the result, unless
 `flattenOnStop` is set. It trades again only after a new `armBot`.

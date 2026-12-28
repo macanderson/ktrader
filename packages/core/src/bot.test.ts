@@ -252,7 +252,9 @@ describe("the checksum of a rule", () => {
 
   /* The same for the rule on duty, which buys in every minute. */
   it("of the rule on duty is the one that was frozen", () => {
-    expect(ruleChecksum(EVERY_MINUTE.rule)).toBe("r1-0847eec978deb71d3b1611a67156")
+    expect(ruleChecksum(EVERY_MINUTE.rule)).toBe(
+      "r1-0847eec978deb71d3b1611a67156"
+    )
   })
 
   it("is made at the turns of a rule that buys in turns, where it acts", () => {
@@ -275,7 +277,12 @@ describe("the checksum of a rule", () => {
     for (const wrong of [
       { kind: "rule", rule: RULE, counted: true, checksum: null },
       { kind: "rule", rule: RULE, counted: true, checksum: "" },
-      { kind: "rule", rule: RULE, counted: true, checksum: ruleChecksum(other) },
+      {
+        kind: "rule",
+        rule: RULE,
+        counted: true,
+        checksum: ruleChecksum(other),
+      },
       // The plan was frozen, then the rule in it was changed.
       {
         kind: "rule",

@@ -191,7 +191,10 @@ function* contradictions({
   )
     yield ["every", "A rule that buys in turns has to hold to the result."]
   if (size.kind !== "contracts")
-    yield ["every", "A rule that buys in turns needs a fixed number of contracts."]
+    yield [
+      "every",
+      "A rule that buys in turns needs a fixed number of contracts.",
+    ]
 }
 
 const ruleSchema = fields.superRefine((rule, context) => {
