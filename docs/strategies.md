@@ -23,6 +23,9 @@ Import a file by its path, for example `@ktrader/core/strategy/body`.
 gets the `Rule` that it knows. Bots of any size can share one body, one hash and one
 track record.
 
+Not every size goes with every body. A strategy that buys in turns (`every`) needs a fixed
+number of contracts. Check `toRule(body, size)` with `parseRule` when a bot gets its size.
+
 The hash is made from JSON with its keys in order. Prices are rounded to a hundredth of a
 cent and dollars to a millionth, which is all that the engine can tell apart. So a price
 that was typed with a rounding error makes no new strategy. `toRule` rounds in the same

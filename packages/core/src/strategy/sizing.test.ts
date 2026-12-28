@@ -7,6 +7,7 @@ import { openAccount } from "../risk/account"
 import { checkOrder } from "../risk/limits"
 import { commandsOf } from "../risk/order-machine"
 import type { Rule, Sizing } from "../rule"
+import { EVERY_MINUTE } from "../rules/every-minute"
 import { PRESETS } from "../rules/presets"
 import { NEW_RULE_STATE, stepRule } from "../sim/rule-engine"
 import { market, OPEN, orderWith, ruleWith, viewWith } from "../sim/testing"
@@ -160,28 +161,31 @@ describe("with room in every limit", () => {
     minSecondsToClose: 0,
   }
 
-  it.each(PRESETS)("$name buys what the engine would buy", ({ rule }) => {
-    let entries = 0
-    for (const view of viewsFor(rule)) {
-      const step = stepRule(rule, NEW_RULE_STATE, view)
-      const wanted = commandsOf("run", step, view.ts).flatMap((command) =>
-        command.kind === "place" ? [command.request] : []
-      )
-      const account = accountWith({
-        now: view.ts,
-        account: openAccount(100_000 * DOLLAR),
-      })
-      const sized = decisionsOf(rule, view).flatMap(
-        (decision): OrderRequest[] => {
-          const { qty } = sizeOrder(rule.size, decision, account, ROOM)
-          return qty > 0 ? [{ ...decision.order, qty }] : []
-        }
-      )
-      expect(sized).toEqual(wanted)
-      entries += wanted.length
+  it.each([...PRESETS, EVERY_MINUTE])(
+    "$name buys what the engine would buy",
+    ({ rule }) => {
+      let entries = 0
+      for (const view of viewsFor(rule)) {
+        const step = stepRule(rule, NEW_RULE_STATE, view)
+        const wanted = commandsOf("run", step, view.ts).flatMap((command) =>
+          command.kind === "place" ? [command.request] : []
+        )
+        const account = accountWith({
+          now: view.ts,
+          account: openAccount(100_000 * DOLLAR),
+        })
+        const sized = decisionsOf(rule, view).flatMap(
+          (decision): OrderRequest[] => {
+            const { qty } = sizeOrder(rule.size, decision, account, ROOM)
+            return qty > 0 ? [{ ...decision.order, qty }] : []
+          }
+        )
+        expect(sized).toEqual(wanted)
+        entries += wanted.length
+      }
+      expect(entries).toBeGreaterThan(5)
     }
-    expect(entries).toBeGreaterThan(5)
-  })
+  )
 })
 
 /** Made-up markets with a strong signal of every kind. */

@@ -153,4 +153,5 @@ const shape = z.looseObject({
   }),
   maxEntries: number,
   cooldown: number,
+  every: number.optional(),
 })

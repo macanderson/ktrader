@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { EVERY_MINUTE } from "../rules/every-minute"
 import { PRESETS } from "../rules/presets"
 import { ruleWith } from "../sim/testing"
 import { parseBody, SCHEMA_VERSION, toBody } from "./body"
@@ -32,13 +33,16 @@ describe("readBody", () => {
     }
   )
 
-  it.each(PRESETS)("reads $name as it was saved", ({ rule }) => {
-    const body = toBody(rule, "btc-15m")
-    expect(readBody(JSON.parse(JSON.stringify(body)))).toEqual({
-      ok: true,
-      body,
-    })
-  })
+  it.each([...PRESETS, EVERY_MINUTE])(
+    "reads $name as it was saved",
+    ({ rule }) => {
+      const body = toBody(rule, "btc-15m")
+      expect(readBody(JSON.parse(JSON.stringify(body)))).toEqual({
+        ok: true,
+        body,
+      })
+    }
+  )
 
   it("has a step from every older version", () => {
     for (let version = 1; version < SCHEMA_VERSION; version++)

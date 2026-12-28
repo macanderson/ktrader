@@ -37,6 +37,9 @@ export function toBody(rule: Rule, contractTypeId: string): StrategyBody {
 /**
  * The rule that the engine trades for a bot with this size. The numbers are rounded
  * like in the hash, so two bodies with one hash always trade the same.
+ *
+ * Not every size goes with every body: a strategy that buys in turns needs a fixed
+ * number of contracts. So check the result with `parseRule` when a bot gets its size.
  */
 export function toRule(body: StrategyBody, sizing: Sizing): Rule {
   const {
