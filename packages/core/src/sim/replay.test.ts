@@ -6,6 +6,7 @@ import { PARTS } from "../learning/trust"
 import type { Trust } from "../learning/trust"
 import type { Rule } from "../rule"
 import { feeOnFill, STANDARD_FEES } from "../risk/account"
+import { EVERY_MINUTE } from "../rules/every-minute"
 import { PRESETS } from "../rules/presets"
 import { createRandom } from "../testing/random"
 import { DOLLAR } from "../units"
@@ -825,5 +826,39 @@ describe("what our own forecasts said at the time", () => {
     expect(sides(1.6)).toEqual(["no"])
     expect(sides(1.4)).toEqual([])
     expect(sides(null)).toEqual([])
+  })
+})
+
+describe("a rule that buys in every minute", () => {
+  it("earns what thirteen rules earn that each buy in one of them", () => {
+    const markets = fairMarkets({
+      seed: 31,
+      count: 120,
+      bars: 15,
+      stepMs: 60_000,
+    }).map(withOdds)
+    const trust = trusting(1)
+    const { every, ...once } = { ...EVERY_MINUTE.rule, maxEntries: 1 }
+    expect(every).toBe(60)
+    const profit = (trades: readonly BacktestTrade[]): number =>
+      trades.reduce((sum, { pnl }) => sum + pnl, 0)
+    let several = 0
+    let turned = 0
+    for (const bars of markets) {
+      const apart = Array.from({ length: 13 }, (_, minute) => {
+        const left = 840 - minute * 60
+        const secondsLeft = { min: left - 30, max: left + 30 }
+        const filters = { ...once.filters, secondsLeft }
+        return replay(bars, { ...once, filters }, { trust }).trades
+      }).flat()
+      const together = replay(bars, EVERY_MINUTE.rule, { trust }).trades
+      expect(profit(together)).toBe(profit(apart))
+      expect(together.every(({ exit }) => exit !== "target")).toBe(true)
+      if (apart.length > 1) several++
+      if (new Set(apart.map(({ side }) => side)).size > 1) turned++
+    }
+    // Both happened: many purchases in one window, and purchases of both sides.
+    expect(several).toBeGreaterThan(20)
+    expect(turned).toBeGreaterThan(5)
   })
 })

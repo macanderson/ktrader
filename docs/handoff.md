@@ -30,6 +30,8 @@ lock"). Without that setting in Vercel the app shows "ktrader is locked" to ever
 
 1. **Run the paper bot** on a small server in AWS: `docs/bot-on-aws.md` has the steps. The code and the
    template are ready, and nothing exists in AWS yet. Then the demo exchange, which needs a demo key and was only ever tried against the stand-in.
+   It trades the learned odds in every minute that qualifies (`docs/bot.md`, "Buying in turns"), on paper
+   only. On the demo exchange it needs another rule. Freeze the rule before the first day that counts.
 2. **Move the recorder to AWS**, with the second copy in S3: `docs/recorder-on-aws.md` has the steps.
    The code and the template are ready, and nothing exists in AWS yet. Until the switch the shifts on
    Vercel record: work through "Check on first deployment" in `docs/recorder-on-vercel.md`.

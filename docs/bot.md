@@ -106,7 +106,7 @@ The Bot page calls these functions of `@ktrader/db`. Each one changes
 
 | Function                                                      | What it does                                                                                                           |
 | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `armBot(store, viewer, now, forMs)`                           | Switches the bot on and gives the permission to trade until `now + forMs`. With no rule chosen, chooses `learned-odds` |
+| `armBot(store, viewer, now, forMs)`                           | Switches the bot on and gives the permission to trade until `now + forMs`. With no rule chosen, chooses the rule on duty  |
 | `disarmBot(store, viewer, now)`                               | Takes the permission back (`armedUntil: 0`). The run ends as `expired`, and what waits is canceled                     |
 | `stopBot(store, viewer, now)`                                 | Switches the bot off (`enabled: false`). The run ends as `stopped_by_owner`, and what waits is canceled                |
 | `clearBotOrder(store, viewer, now, clientId)`                 | Gives an order without an answer up for lost. See "Orders"                                                             |
@@ -118,10 +118,22 @@ The Bot page calls these functions of `@ktrader/db`. Each one changes
 After a disarm or a stop the bot holds its positions to the result, unless
 `flattenOnStop` is set. It trades again only after a new `armBot`.
 
-**The rule on duty** is `learned-odds` as the presets have it
-(`defaultPlan()` in `@ktrader/core`), on paper, in a run that does not count.
-`armBot` writes it into the plan when the owner has chosen nothing. A plan that
-was chosen is never replaced.
+**The rule on duty** is `learned-odds` bought in every minute that qualifies
+(`EVERY_MINUTE` in `packages/core/src/rules/every-minute.ts`, `defaultPlan()` in
+`@ktrader/core`), on paper, in a run that does not count. `armBot` writes it into
+the plan when the owner has chosen nothing. It also replaces the rule that was on
+duty before, `learned-odds` once a window, when that is the plan of a paper run
+that does not count. Any other plan that was chosen is never replaced.
+
+**Buying in turns.** A rule with `every: 60` looks once a minute, counted back from
+the close, and may buy again while it holds what it bought before. With 14 to 2
+minutes left there are 13 turns, one contract each. The first look within five
+seconds of a turn that shows a price and the odds decides it. After that the turn is
+over, also when the order did not fill or the limits refused it. When the other side
+is bought, the exchange sets it off against what is held. The contracts of one window
+mostly win or lose together, and at 98 cents 13 of them would cost more than the
+default limit of $10 for one market: then the later purchases are refused, and the
+log says so. `permission` allows such a rule on paper only.
 
 `permission(control, switches, lastEndTs, now)` in `@ktrader/core` is the one
 function that decides whether the bot may open positions. The page can call it
@@ -164,7 +176,7 @@ hours at most for real money.
 
 **A run that counts.** A plan with `counted: true` carries the checksum of the
 rule that was frozen (`ruleChecksum(rule)`, for example
-`r1-1b6d588ca912fe0f84f8644cd82d` for `learned-odds`). The checksum names what
+`r1-1b6d588ca912fe0f84f8644cd82d` for `learned-odds` once a window). The checksum names what
 the rule decides as this version of the code trades it: the rule is run on 240
 made-up markets and its answers are hashed. The bot refuses to start a counted
 run when the plan's checksum differs from the one its own code computes, and it

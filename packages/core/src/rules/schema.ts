@@ -108,6 +108,7 @@ const fields = z.strictObject({
   ]),
   maxEntries: whole(1, 100),
   cooldown: whole(0, 3_600),
+  every: whole(30, 900).optional(),
 }) satisfies z.ZodType<Rule>
 
 /** Signals that say the same thing from the first second of a contract to the last. */
@@ -123,6 +124,8 @@ function* contradictions({
   filters,
   order,
   exit,
+  size,
+  every,
 }: Rule): Generator<[field: string, message: string]> {
   const { secondsLeft, price, hours } = filters
   if (secondsLeft.min >= secondsLeft.max)
@@ -177,6 +180,18 @@ function* contradictions({
     ]
   if (exit.onReversal && NEVER_TURNS.has(entry.kind))
     yield ["exit.onReversal", "This signal never turns around."]
+
+  if (every === undefined) return
+  const { target, stop, after, beforeClose, onReversal } = exit
+  if (order.kind !== "take")
+    yield ["every", "Buying in turns only works with orders that buy at once."]
+  if (
+    [target, stop, after, beforeClose].some((way) => way !== null) ||
+    onReversal
+  )
+    yield ["every", "A rule that buys in turns has to hold to the result."]
+  if (size.kind !== "contracts")
+    yield ["every", "A rule that buys in turns needs a fixed number of contracts."]
 }
 
 const ruleSchema = fields.superRefine((rule, context) => {

@@ -18,23 +18,32 @@ import {
   signalCosts,
   signalText,
   stopDistances,
+  takesDefaultPlan,
 } from "./bot"
 import { drawdown, openAccount, pnlOnDay, totalPnl } from "./risk/account"
 import { lossStop } from "./risk/limits"
 import type { Rule } from "./rule"
+import { EVERY_MINUTE, LEARNED_ODDS } from "./rules/every-minute"
 import { PRESETS } from "./rules/presets"
 import { newYorkDay } from "./time"
 
 const NOW = Date.UTC(2026, 11, 28, 15)
 const HOUR = 3_600_000
-const RULE = defaultPlan().rule
+/** One purchase a window, which may trade anywhere. */
+const RULE = LEARNED_ODDS
+const plain = (rule: Rule = RULE): BotControl["plan"] => ({
+  kind: "rule",
+  rule,
+  counted: false,
+  checksum: null,
+})
 
 const control = (changes: Partial<BotControl> = {}): BotControl => ({
   revision: 1,
   updatedTs: NOW - 60_000,
   enabled: true,
   mode: "paper",
-  plan: defaultPlan(),
+  plan: plain(),
   limits: DEFAULT_LIMITS,
   armedTs: NOW - 60_000,
   armedUntil: NOW + HOUR,
@@ -131,6 +140,19 @@ describe("the permission to trade", () => {
     ).toMatchObject({ ok: false, stop: "stopped_by_owner" })
   })
 
+  it("is given on paper only to a rule that buys in turns", () => {
+    const { rule } = EVERY_MINUTE
+    for (const plan of [plain(rule), frozen(rule)]) {
+      expect(permission(control({ plan }), BOTH, 0, NOW)).toEqual({ ok: true })
+      for (const mode of ["demo", "live"] as const)
+        expect(permission(control({ mode, plan }), BOTH, 0, NOW)).toEqual({
+          ok: false,
+          stop: "stopped_by_owner",
+          reason: expect.stringContaining("trades on paper only") as string,
+        })
+    }
+  })
+
   it("does not take a run up again with the arm it ended under", () => {
     const armed = control({ armedTs: NOW - 10 * 60_000 })
     // The run ended after that arm: by a stop, by a loss, by anything.
@@ -144,6 +166,26 @@ describe("the permission to trade", () => {
     expect(permission(armed, BOTH, armed.armedTs, NOW).ok).toBe(false)
     const again = control({ armedTs: ended + 1 })
     expect(permission(again, BOTH, ended, NOW)).toEqual({ ok: true })
+  })
+})
+
+describe("the rule on duty", () => {
+  it("buys in every minute, on paper, in a run that does not count", () => {
+    expect(defaultPlan()).toEqual(plain(EVERY_MINUTE.rule))
+    expect(EVERY_MINUTE.rule).toEqual({ ...RULE, every: 60, maxEntries: 13 })
+  })
+
+  it("takes the place of nothing, and of the one that was on duty before", () => {
+    const takes = (changes: Partial<BotControl>): boolean =>
+      takesDefaultPlan(control(changes))
+    expect(takes({ plan: null })).toBe(true)
+    expect(takes({ plan: plain() })).toBe(true)
+    // Anything else was put there on purpose.
+    expect(takes({ plan: frozen() })).toBe(false)
+    expect(takes({ plan: plain(), mode: "demo" })).toBe(false)
+    expect(takes({ plan: plain({ ...RULE, cooldown: 61 }) })).toBe(false)
+    expect(takes({ plan: defaultPlan() })).toBe(false)
+    expect(takes({ plan: { kind: "playbook" } })).toBe(false)
   })
 })
 
@@ -208,6 +250,22 @@ describe("the checksum of a rule", () => {
     expect(ruleChecksum(RULE)).toBe("r1-1b6d588ca912fe0f84f8644cd82d")
   })
 
+  /* The same for the rule on duty, which buys in every minute. */
+  it("of the rule on duty is the one that was frozen", () => {
+    expect(ruleChecksum(EVERY_MINUTE.rule)).toBe("r1-TO-BE-READ-FROM-CI")
+  })
+
+  it("is made at the turns of a rule that buys in turns, where it acts", () => {
+    const answers = probeAnswers(EVERY_MINUTE.rule)
+    const buys = (one: unknown): boolean => JSON.stringify(one) !== "[]"
+    expect(answers.filter(([fresh]) => buys(fresh)).length).toBeGreaterThan(40)
+    // It also buys while it holds something, and again one turn later.
+    expect(answers.filter(([, held]) => buys(held)).length).toBeGreaterThan(40)
+    expect(
+      answers.filter(([, held, later]) => buys(held) && buys(later)).length
+    ).toBeGreaterThan(20)
+  })
+
   it("lets a counted plan pass only with the checksum of its own rule", () => {
     expect(planProblem(defaultPlan())).toBe(null)
     expect(planProblem(frozen())).toBe(null)
@@ -215,9 +273,9 @@ describe("the checksum of a rule", () => {
     expect(planProblem({ kind: "playbook" })).toContain("Choose a rule")
     const other = { ...RULE, cooldown: RULE.cooldown + 1 }
     for (const wrong of [
-      { ...defaultPlan(), counted: true },
-      { ...defaultPlan(), counted: true, checksum: "" },
-      { ...defaultPlan(), counted: true, checksum: ruleChecksum(other) },
+      { kind: "rule", rule: RULE, counted: true, checksum: null },
+      { kind: "rule", rule: RULE, counted: true, checksum: "" },
+      { kind: "rule", rule: RULE, counted: true, checksum: ruleChecksum(other) },
       // The plan was frozen, then the rule in it was changed.
       {
         kind: "rule",

@@ -874,3 +874,96 @@ describe("one trade after the other", () => {
     expect(play(rule, [{}, { ...view, ts: CLOSE }]).last).toEqual([])
   })
 })
+
+describe("buying in turns", () => {
+  /** One look at 14 minutes left, then one a minute until 2 minutes are left. */
+  const TURNS = ruleWith({
+    every: 60,
+    maxEntries: 13,
+    filters: { secondsLeft: { min: 120, max: 840 } },
+  })
+  const count = (did: (readonly Intent[])[]) => did.map((one) => one.length)
+
+  it("buys once in every minute, whatever it holds", () => {
+    const looks = Array.from({ length: 900 }, (_, after): Look => {
+      const bought = Math.min(13, Math.floor((after + 58) / 60))
+      return { after, position: bought > 0 ? held(bought) : viewWith().position }
+    }).slice(0, 838)
+    const { did, state } = play(TURNS, looks)
+    const when = did.flatMap((one, after) => (one.length > 0 ? [after] : []))
+    expect(when).toEqual(Array.from({ length: 13 }, (_, n) => n * 60))
+    expect(state).toMatchObject({ entries: 13, sent: 13, trade: null })
+  })
+
+  it("buys the other side when that is the cheap one", () => {
+    const rule = { ...TURNS, entry: { kind: "leader", pick: "leader" } } as const
+    const { did } = play(rule, [
+      { bid: 5_800, ask: 6_000 },
+      { after: 60, position: held(1, 60), bid: 3_800, ask: 4_000 },
+    ])
+    expect(placed(did[0] ?? [])).toMatchObject([{ book: "bid", price: 6_000 }])
+    // Not limited to closing: more than what is held may be bought.
+    expect(placed(did[1] ?? [])).toMatchObject([
+      { book: "ask", price: 3_800, qty: 100, reduceOnly: false },
+    ])
+  })
+
+  it("takes a turn up to five seconds late and leaves it out after that", () => {
+    const first = (after: number) => play(TURNS, [{ after }]).last.length
+    expect([0, 4.9, 5, 5.1, 30, 59.9, 60].map(first)).toEqual([
+      1, 1, 1, 0, 0, 0, 1,
+    ])
+    // The last turn is the one with two minutes left, also when it is seen a second later.
+    expect([721, 780].map(first)).toEqual([1, 0])
+    // The one with 15 minutes left does not count, however late it is seen.
+    expect(play(TURNS, [{ ts: OPEN + 3_000 }]).last).toEqual([])
+  })
+
+  it("decides a turn once", () => {
+    const rule = {
+      ...TURNS,
+      entry: { kind: "edge", minEdge: 1, odds: "model" },
+    } as const
+    const { did } = play(rule, [
+      // Without odds and without a price nothing is decided yet.
+      { model: null },
+      { after: 1, model: 0.9, bid: null, ask: null },
+      { after: 2, model: 0.5 },
+      // Now it is, and a better price a second later changes nothing.
+      { after: 3, model: 0.9 },
+      { after: 60, model: 0.9 },
+      { after: 61, model: 0.9 },
+    ])
+    expect(count(did)).toEqual([0, 0, 0, 0, 1, 0])
+  })
+
+  it("does nothing while an order is on its way or nobody can account for one", () => {
+    for (const status of ["pending", "unknown"] as const) {
+      const orders = [orderWith({ status })]
+      const { did } = play(TURNS, [
+        {},
+        { after: 60, orders },
+        { after: 63, orders: [] },
+      ])
+      expect(count(did)).toEqual([1, 0, 1])
+    }
+    const { last } = play(TURNS, [{}, { after: 1, orders: [orderWith()] }])
+    expect(canceled(last)).toMatchObject([{ clientId: "run-1" }])
+  })
+
+  it("does not try again in the same minute when an order did not fill", () => {
+    const { did, state } = play(TURNS, [{}, { after: 3 }, { after: 5 }])
+    expect(count(did)).toEqual([1, 0, 0])
+    expect(state.entries).toBe(1)
+  })
+
+  it("stops after its last entry and when the market is closed", () => {
+    const { did } = play({ ...TURNS, maxEntries: 2 }, [
+      {},
+      { after: 60 },
+      { after: 120 },
+    ])
+    expect(count(did)).toEqual([1, 1, 0])
+    expect(play(TURNS, [{ ts: CLOSE }]).last).toEqual([])
+  })
+})
