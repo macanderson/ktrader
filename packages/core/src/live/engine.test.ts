@@ -311,7 +311,9 @@ describe("prices and verdicts", () => {
       odds: alone.fair?.yes,
       proven: false,
     })
-    expect(alone.plan?.buyUpTo).toBeGreaterThan(6_100)
+    // Kalshi says 60.5¢. The price to buy at stays below that until results back our odds.
+    expect(alone.plan?.buyUpTo).toBeGreaterThan(5_000)
+    expect(alone.plan?.buyUpTo).toBeLessThan(6_000)
     expect(alone.score.verdict.kind).toBe("wait")
   })
 

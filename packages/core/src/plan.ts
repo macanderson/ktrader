@@ -16,7 +16,8 @@ import {
 import type { ScoreInputs } from "./decide"
 import type { Plan } from "./desk"
 import { feePerContract } from "./fees"
-import type { MarketSpec, Side } from "./market"
+import { impliedOdds } from "./market"
+import type { MarketSpec, Quote, Side } from "./market"
 import { mirrorBands, snapUp, tickUp } from "./ticks"
 import { PRICE_ONE } from "./units"
 import type { Price } from "./units"
@@ -38,6 +39,8 @@ export function planOf(inputs: PlanInputs): Plan | null {
   const best = betterSide(yes, quote, spec)
   const side = best && best.edge >= THRESHOLDS.minEdge ? best.side : finish
   const worth = oddsFor(side) * PRICE_ONE
+  // Nobody knows yet how far off unproven odds are. The price to buy at must then be good by Kalshi's odds too.
+  const sure = proven ? worth : Math.min(worth, marketWorth(side, quote))
 
   const isFresh =
     quote !== null && Math.abs(now - quote.ts) <= THRESHOLDS.maxQuoteAgeMs
@@ -49,10 +52,17 @@ export function planOf(inputs: PlanInputs): Plan | null {
     side,
     odds: oddsFor(side),
     edge: offer(side, yes, quote, spec)?.edge ?? null,
-    buyUpTo: isReliable ? highestPrice(side, worth, needed, spec) : null,
+    buyUpTo: isReliable ? highestPrice(side, sure, needed, spec) : null,
     sellFrom: isReliable ? lowestSale(side, worth, spec) : null,
     proven,
   }
+}
+
+/** What `side` is worth by Kalshi's odds. Nothing when there are none. */
+function marketWorth(side: Side, quote: Quote | null): number {
+  const yes = quote && impliedOdds(quote)
+  if (yes === null) return 0
+  return (side === "yes" ? yes : 1 - yes) * PRICE_ONE
 }
 
 /** The lowest price the market accepts that brings in at least `worth` after the fee. Null when none does. */

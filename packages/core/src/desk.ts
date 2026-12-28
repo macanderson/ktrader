@@ -38,7 +38,11 @@ export interface Plan {
   odds: number
   /** Expected profit per contract after the fee when buying `side` now. Null when nobody sells it. */
   edge: number | null
-  /** The most still worth paying. Null when no price is, or while the odds or the quote cannot be relied on. */
+  /**
+   * The most still worth paying. While the odds are not proven, it has to be worth it
+   * by Kalshi's odds too. Null when no price is, or while the odds or the quote
+   * cannot be relied on.
+   */
   buyUpTo: Price | null
   /** Sold at this price or higher, it brings in more than it is worth. Null when holding to the result is better at any price. */
   sellFrom: Price | null

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { score } from "./decide"
+import { offer, score } from "./decide"
 import type { ScoreInputs } from "./decide"
 import { feePerContract } from "./fees"
 import type { MarketSpec, Quote } from "./market"
@@ -130,10 +130,29 @@ describe("a plan", () => {
     expect(score({ ...good, ...alone }).verdict.kind).toBe("wait")
     expect(plan(alone)).toMatchObject({
       odds: 0.6,
-      // 57¢ plus a fee of 1.72¢ leaves 1.28¢, which is more than the cent it needs.
-      buyUpTo: 5_700,
       proven: false,
     })
+  })
+
+  it("asks for a price that is good by Kalshi's odds too, while its own are not proven", () => {
+    const alone = { modelWeight: 0, blended: 0.495, oddsError: 0 }
+    // Kalshi says 49.5¢: 46¢ plus a fee of 1.74¢ leaves 1.76¢, and 47¢ would leave less than the cent it needs.
+    expect(plan(alone).buyUpTo).toBe(4_600)
+    // The price to sell at stays with ktrader's own odds: 62¢ less 1.65¢ brings in 60.35¢.
+    expect(plan(alone).sellFrom).toBe(6_200)
+    // NO by the same odds, turned around.
+    expect(
+      plan({
+        ...alone,
+        quote: quoteOf(5_000, 5_100),
+        fair: fairOf(0.4),
+        blended: 0.505,
+      })
+    ).toMatchObject({ side: "no", buyUpTo: 4_600 })
+    // Where Kalshi thinks more of the side than ktrader does, ktrader's own odds are the careful ones.
+    expect(
+      plan({ ...alone, quote: quoteOf(6_100, 6_200), blended: 0.615 })
+    ).toMatchObject({ side: "yes", buyUpTo: 5_700 })
   })
 
   it("is there without a price from Kalshi, but names no prices of its own", () => {
@@ -208,6 +227,18 @@ describe("whatever the market does", () => {
       })
     }
     expect(calls).toBeGreaterThan(200)
+  })
+
+  it("never asks to pay today's price on unproven odds", () => {
+    let unproven = 0
+    for (const inputs of samples) {
+      const { side, odds, buyUpTo, proven } = plan(inputs)
+      if (proven || buyUpTo === null) continue
+      unproven++
+      const now = offer(side, odds, inputs.quote, inputs.spec)
+      expect(buyUpTo).toBeLessThan(now?.price ?? 0)
+    }
+    expect(unproven).toBeGreaterThan(200)
   })
 
   it("sells at the lowest valid price that beats the result, always above the price paid", () => {

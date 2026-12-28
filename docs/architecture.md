@@ -121,7 +121,8 @@ likely to end, which side to buy, the most to pay and the price to sell at.
 - **Exit price.** The lowest price that, after the fee, brings in more than the contract is
   worth. When no price does, holding to the result is better.
 - **Not proven.** Where results do not support our odds, the blend is Kalshi's own price.
-  The plan then uses ktrader's own odds and says so. It is never a call.
+  The plan then uses ktrader's own odds and says so. Its buy-in price must also be good by
+  Kalshi's odds, so it is always below the price on offer. It is never a call.
 
 A plan is for reading. The rules, the backtests and the bot do not use it.
 

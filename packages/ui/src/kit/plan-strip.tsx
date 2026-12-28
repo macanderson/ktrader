@@ -17,7 +17,7 @@ function noteOn(plan: Plan | null, kind: MarketKind): string {
   if (buyUpTo === null && sellFrom === null)
     return "The prices to buy and sell at need fresh odds and a fresh price from Kalshi."
   if (!proven)
-    return "From ktrader's own odds. Results have not backed them yet, so this is not a call."
+    return "Results have not backed these odds yet, so this is not a call. The buy price allows for that."
   if (side !== finish)
     return `A result of ${sideName(kind, finish)} is more likely, but ${sideName(kind, side)} costs less than its chance is worth.`
   return "Selling at that price pays more than waiting for the result. Both prices move with the odds."
