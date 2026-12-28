@@ -57,7 +57,7 @@ export async function withAccount<T>(
   if (!accountId || !userId) throw new Error("There is no account to work for.")
   return (await startingFrom(db)).transaction(async (tx) => {
     await enter(tx, app.name, accountId)
-    return work({ db: tx, accountId, viewer } as AccountScope)
+    return work(scoped<AccountScope>({ db: tx, accountId, viewer }))
   })
 }
 
@@ -85,17 +85,21 @@ export async function withOperator<T>(
   })
   return start.transaction(async (tx) => {
     await enter(tx, operatorRole.name, "")
-    return work({ db: tx, operator } as OperatorScope)
+    return work(scoped<OperatorScope>({ db: tx, operator }))
   })
 }
 
 /** Lets an operator use what is made for one account. */
 export const within = ({ db }: OperatorScope, accountId: string): Within =>
-  ({ db, accountId }) as Within
+  scoped<Within>({ db, accountId })
 
 /** How the audit log calls somebody. */
 export const actorOf = (who: AccountViewer | Operator): string =>
   "operatorId" in who ? `operator:${who.operatorId}` : `user:${who.userId}`
+
+/** The mark exists for the compiler only. */
+const scoped = <T extends Scope>(parts: Omit<T, typeof opened>): T =>
+  parts as unknown as T
 
 async function enter(tx: Db, role: string, accountId: string): Promise<void> {
   await tx.execute(

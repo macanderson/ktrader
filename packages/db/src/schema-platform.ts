@@ -83,7 +83,10 @@ export const members = ktrader.table(
   (t) => [
     primaryKey({ columns: [t.accountId, t.userId] }),
     index("members_user").on(t.userId),
-    words("members_role", t.role, { owner: true, member: true }),
+    words<"owner" | "member">("members_role", t.role, {
+      owner: true,
+      member: true,
+    }),
     ...ownedBy(t.accountId),
   ]
 )
@@ -155,7 +158,7 @@ export const products = ktrader.table(
     state: text("state").$type<ProductState>().notNull(),
   },
   (t) => [
-    words("products_state", t.state, {
+    words<ProductState>("products_state", t.state, {
       draft: true,
       on_sale: true,
       retired: true,
@@ -183,7 +186,7 @@ export const productGrants = ktrader.table(
       t.contractTypeId,
       sql`coalesce(strategy_id, '')`
     ),
-    words("product_grants_feature", t.feature, FEATURES),
+    words<GrantFeature>("product_grants_feature", t.feature, FEATURES),
     check(
       "product_grants_strategy",
       sql`(${t.feature} = 'strategy') = (${t.strategyId} is not null)`
@@ -220,12 +223,15 @@ export const prices = ktrader.table(
   },
   (t) => [
     index("prices_product").on(t.productId),
-    words("prices_kind", t.kind, {
+    words<PriceKind>("prices_kind", t.kind, {
       flat: true,
       profit_share: true,
       flat_and_profit_share: true,
     }),
-    words("prices_interval", t.interval, { month: true, year: true }),
+    words<PriceInterval>("prices_interval", t.interval, {
+      month: true,
+      year: true,
+    }),
     check(
       "prices_amount",
       sql`case when ${t.kind} = 'profit_share' then ${t.amountCents} is null else ${t.amountCents} is not null and ${t.amountCents} >= 0 end`
@@ -255,7 +261,7 @@ export const subscriptions = ktrader.table(
   },
   (t) => [
     primaryKey({ columns: [t.accountId, t.id] }),
-    words("subscriptions_state", t.state, {
+    words<SubscriptionState>("subscriptions_state", t.state, {
       trialing: true,
       active: true,
       past_due: true,
@@ -303,8 +309,8 @@ export const accessGrants = ktrader.table(
   },
   (t) => [
     primaryKey({ columns: [t.accountId, t.id] }),
-    words("access_grants_feature", t.feature, FEATURES),
-    words("access_grants_source", t.source, {
+    words<GrantFeature>("access_grants_feature", t.feature, FEATURES),
+    words<GrantSource>("access_grants_source", t.source, {
       subscription: true,
       operator: true,
     }),
@@ -338,7 +344,7 @@ export const sourceRights = ktrader.table(
   },
   (t) => [
     primaryKey({ columns: [t.source, t.use] }),
-    words("source_rights_use", t.use, {
+    words<SourceUse>("source_rights_use", t.use, {
       internal: true,
       derived: true,
       display: true,
@@ -358,7 +364,7 @@ export const launchGates = ktrader.table(
     changedTs: moment("changed_ts").notNull(),
   },
   (t) => [
-    words("launch_gates_gate", t.gate, {
+    words<Gate>("launch_gates_gate", t.gate, {
       signals: true,
       bots: true,
       profit_share: true,
@@ -406,7 +412,10 @@ export const strategyPackages = ktrader.table(
   (t) => [
     primaryKey({ columns: [t.id, t.version] }),
     index("strategy_packages_account").on(t.accountId),
-    words("strategy_packages_state", t.state, { draft: true, published: true }),
+    words<PackageState>("strategy_packages_state", t.state, {
+      draft: true,
+      published: true,
+    }),
     check("strategy_packages_version", sql`${t.version} > 0`),
     ...ownedBy(t.accountId),
   ]
@@ -501,11 +510,15 @@ export const tradingConnections = ktrader.table(
   },
   (t) => [
     primaryKey({ columns: [t.accountId, t.id] }),
-    words("trading_connections_exchange", t.exchange, {
-      kalshi: true,
-      kalshi_demo: true,
-    }),
-    words("trading_connections_state", t.state, {
+    words<"kalshi" | "kalshi_demo">(
+      "trading_connections_exchange",
+      t.exchange,
+      {
+        kalshi: true,
+        kalshi_demo: true,
+      }
+    ),
+    words<ConnectionState>("trading_connections_state", t.state, {
       active: true,
       failing: true,
       revoked: true,
@@ -539,8 +552,12 @@ export const bots = ktrader.table(
       columns: [t.accountId, t.connectionId],
       foreignColumns: [tradingConnections.accountId, tradingConnections.id],
     }),
-    words("bots_mode", t.mode, { paper: true, demo: true, live: true }),
-    words("bots_state", t.state, { active: true, archived: true }),
+    words<RunMode>("bots_mode", t.mode, {
+      paper: true,
+      demo: true,
+      live: true,
+    }),
+    words<BotPlace>("bots_state", t.state, { active: true, archived: true }),
     check(
       "bots_connection",
       sql`${t.mode} = 'paper' or ${t.connectionId} is not null`
@@ -682,7 +699,7 @@ export const profitStatements = ktrader.table(
       columns: [t.accountId, t.contractTypeId],
       foreignColumns: [profitGroups.accountId, profitGroups.contractTypeId],
     }),
-    words("profit_statements_state", t.state, {
+    words<StatementState>("profit_statements_state", t.state, {
       draft: true,
       in_review: true,
       final: true,

@@ -2,7 +2,7 @@
  * What every table is made of: the schema, the kinds of column, the two roles
  * that customers' rows are read with, and the accounts those rows belong to.
  */
-import { type SQL, sql } from "drizzle-orm"
+import { type SQL, sql, type SQLWrapper } from "drizzle-orm"
 import {
   type AnyPgColumn,
   bigint,
@@ -31,10 +31,13 @@ export const micros = (name: string) => bigint(name, { mode: "number" })
 /** Hundredths of a contract. */
 export const qty = (name: string) => bigint(name, { mode: "number" })
 
-/** Lets the database refuse a word that is not in the list: a rule about "final" must not miss a "Final". */
+/**
+ * Lets the database refuse a word that is not in the list: a rule about "final"
+ * must not miss a "Final". Name the type, and the compiler keeps the list complete.
+ */
 export const words = <T extends string>(
   name: string,
-  column: AnyPgColumn<{ data: T }>,
+  column: SQLWrapper,
   allowed: Record<T, true>
 ) =>
   check(
@@ -100,7 +103,7 @@ export const accounts = ktrader.table(
   (t) => [
     // The setting that names the account is empty when there is none.
     check("accounts_id", sql`${t.id} <> ''`),
-    words("accounts_state", t.state, {
+    words<AccountState>("accounts_state", t.state, {
       active: true,
       suspended: true,
       closed: true,
