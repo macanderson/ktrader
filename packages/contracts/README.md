@@ -40,4 +40,6 @@ Export `contracts`, in the shape of `ContractPackage`. Start from `src/sample`.
   a new version.
 - Change `modelVersion` whenever the model would give other odds for the same
   inputs.
+- `createModel` throws when it cannot run one of the strategies, for example a
+  rule for another market. The registry tries each strategy once at the start.
 - A model gets the time as an argument. It uses nothing dated later.

@@ -12,7 +12,8 @@ const privateKey = generateKeyPairSync("ed25519")
 
 const COMPLETE: Env = {
   DATABASE_URL: "postgresql://ktrader:secret@localhost/ktrader",
-  VALKEY_URL: "rediss://engine:secret@cache.example:6379",
+  VALKEY_URL: "rediss://cache.example:6379",
+  VALKEY_AUTH_TOKEN: "secret",
   KALSHI_API_KEY_ID: "a-key",
   KALSHI_PRIVATE_KEY: privateKey,
   CONTRACT_PACKAGES: "@ktrader/contracts/sample",
@@ -42,6 +43,7 @@ describe("the engine's settings", () => {
     expect((await problemsOf({})).names).toEqual([
       "DATABASE_URL",
       "VALKEY_URL",
+      "VALKEY_AUTH_TOKEN",
       "KALSHI_API_KEY_ID",
       "CONTRACT_PACKAGES",
     ])
@@ -58,17 +60,24 @@ describe("the engine's settings", () => {
     const { names, text } = await problemsOf({
       ...COMPLETE,
       DATABASE_URL: "mysql://ktrader:secret@localhost/ktrader",
-      VALKEY_URL: "redis://engine:secret@cache.example:6379",
+      VALKEY_URL: "rediss://engine:secret@cache.example:6379",
       KALSHI_PRIVATE_KEY: "secret",
     })
     expect(names).toEqual(["DATABASE_URL", "VALKEY_URL", "KALSHI_API_KEY_ID"])
     expect(text).not.toContain("secret")
   })
 
-  it("takes Valkey without encryption on the same machine only", async () => {
+  it("takes Valkey without encryption or a password on the same machine only", async () => {
     const at = async (VALKEY_URL: string): Promise<string[]> =>
-      (await problemsOf({ ...COMPLETE, VALKEY_URL })).names
+      (await problemsOf({ ...COMPLETE, VALKEY_URL, VALKEY_AUTH_TOKEN: "" }))
+        .names
     expect(await at("redis://localhost:6379")).toEqual([])
-    expect(await at("redis://cache.example:6379")).toEqual(["VALKEY_URL"])
+    expect(await at("redis://cache.example:6379")).toEqual([
+      "VALKEY_URL",
+      "VALKEY_AUTH_TOKEN",
+    ])
+    expect(await at("rediss://cache.example:6379")).toEqual([
+      "VALKEY_AUTH_TOKEN",
+    ])
   })
 })

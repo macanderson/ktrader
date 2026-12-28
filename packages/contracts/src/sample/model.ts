@@ -38,10 +38,18 @@ const YEARLY_VOLATILITY = 0.45
 const MAX_AGE = 5 * SECOND
 const SIGNAL_LIFE = 5 * SECOND
 
+/** Throws when it cannot run one of the strategies. */
 export function createSampleModel(
   inputs: ModelInputs,
   strategies: readonly StrategyPackage[]
 ): SignalModel {
+  for (const { rule, modelVersion } of strategies) {
+    if (rule.market !== "updown")
+      throw new Error("Its rule is not for 15-minute contracts.")
+    if (modelVersion !== SAMPLE_MODEL)
+      throw new Error(`Its rule was made for the model ${modelVersion}.`)
+  }
+
   let { events } = inputs
   let specs = new Map<string, MarketSpec>()
   const quotes = new Map<string, Quote>()

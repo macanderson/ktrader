@@ -11,7 +11,8 @@ const pem = ed25519.publicKey.export({ type: "spki", format: "pem" }).toString()
 
 const COMPLETE: Env = {
   DATABASE_URL: "postgresql://ktrader:secret@localhost/ktrader",
-  VALKEY_URL: "rediss://stream:secret@cache.example:6379",
+  VALKEY_URL: "rediss://cache.example:6379",
+  VALKEY_AUTH_TOKEN: "secret",
   STREAM_TOKEN_PUBLIC_KEY: pem,
 }
 /** The settings that the list complains about, and the whole text. */
@@ -38,6 +39,7 @@ describe("the stream's settings", () => {
     expect(problemsOf({ STREAM_PORT: "door" }).names).toEqual([
       "DATABASE_URL",
       "VALKEY_URL",
+      "VALKEY_AUTH_TOKEN",
       "STREAM_TOKEN_PUBLIC_KEY",
       "STREAM_PORT",
     ])
@@ -68,7 +70,7 @@ describe("the stream's settings", () => {
     const { names, text } = problemsOf({
       ...COMPLETE,
       DATABASE_URL: "mysql://ktrader:secret@localhost/ktrader",
-      VALKEY_URL: "redis://stream:secret@cache.example:6379",
+      VALKEY_URL: "rediss://stream:secret@cache.example:6379",
     })
     expect(names).toEqual(["DATABASE_URL", "VALKEY_URL"])
     expect(text).not.toContain("secret")

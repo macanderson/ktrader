@@ -32,6 +32,8 @@ export function createRegistry(packages: readonly ContractPackage[]): Registry {
     ...strategyClashes(strategies, contractTypes),
   ]
   if (problems.length > 0) throw new ContractPackageError(problems)
+  const unfit = contractTypes.flatMap((type) => unfitFor(type, strategies))
+  if (unfit.length > 0) throw new ContractPackageError(unfit)
 
   const byId = new Map(contractTypes.map((type) => [type.id, type]))
   return {
@@ -79,6 +81,30 @@ function strategyClashes(
       problems.push(`${name} is for another contract type than its versions.`)
   }
   return problems
+}
+
+/**
+ * Only the contract type knows which rules it can run: a rule for hourly contracts is a
+ * valid strategy, but nothing for a 15-minute one. So each strategy is tried on a model
+ * without data. It is better to hear about it now than at the first signal.
+ */
+function unfitFor(
+  type: ContractType,
+  strategies: readonly StrategyPackage[]
+): string[] {
+  return strategies
+    .filter(({ contractTypeId }) => contractTypeId === type.id)
+    .flatMap((strategy) => {
+      try {
+        type.createModel({ closes: [], learned: {}, events: [] }, [strategy])
+        return []
+      } catch (error) {
+        const why = error instanceof Error ? error.message : String(error)
+        return [
+          `The strategy ${strategy.id} version ${strategy.version} does not work for ${type.id}. ${why}`,
+        ]
+      }
+    })
 }
 
 /** What is in the list more than once, each named once. */

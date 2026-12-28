@@ -86,6 +86,23 @@ describe("createRegistry", () => {
   })
 })
 
+describe("strategies that the contract type cannot run", () => {
+  it("are refused before anything starts", () => {
+    const name = "The strategy sample-edge version 1 does not work for"
+    const hourly: StrategyPackage = {
+      ...sampleStrategy,
+      rule: { ...sampleStrategy.rule, market: "above" },
+    }
+    expect(problemsOf([sampleType], [hourly])).toEqual([
+      `${name} sample-btc-15m. Its rule is not for 15-minute contracts.`,
+    ])
+    const old = { ...sampleStrategy, modelVersion: "sample-0" }
+    expect(problemsOf([sampleType], [old])).toEqual([
+      `${name} sample-btc-15m. Its rule was made for the model sample-0.`,
+    ])
+  })
+})
+
 describe("packageProblems", () => {
   it("finds nothing wrong with the sample", () => {
     expect(packageProblems(sample)).toEqual([])

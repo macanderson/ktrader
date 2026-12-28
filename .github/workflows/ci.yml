@@ -120,7 +120,7 @@ jobs:
               "$@" ktrader-engine > out.txt 2>&1 || code=$?
             cat out.txt
             test "$code" = 78
-            for name in DATABASE_URL VALKEY_URL KALSHI_API_KEY_ID KALSHI_PRIVATE_KEY; do
+            for name in DATABASE_URL VALKEY_URL VALKEY_AUTH_TOKEN KALSHI_API_KEY_ID KALSHI_PRIVATE_KEY; do
               grep -q "$name" out.txt
             done
           }
@@ -150,7 +150,7 @@ jobs:
             ktrader-stream > out.txt 2>&1 || code=$?
           cat out.txt
           test "$code" = 78
-          for name in DATABASE_URL VALKEY_URL STREAM_TOKEN_PUBLIC_KEY; do
+          for name in DATABASE_URL VALKEY_URL VALKEY_AUTH_TOKEN STREAM_TOKEN_PUBLIC_KEY; do
             grep -q "$name" out.txt
           done
       # Nothing that only the web app needs, and no model or strategy.

@@ -13,6 +13,7 @@ export type Env = Readonly<Record<string, string | undefined>>
 export interface Config {
   databaseUrl: string
   valkeyUrl: string
+  valkeyPassword: string | null
   /** A key that can only read. The engine has no code path that places an order. */
   credentials: KalshiCredentials
   /** The contract types to run. */
@@ -30,7 +31,7 @@ const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
 export async function readConfig(env: Env): Promise<Config> {
   const problems: string[] = []
 
-  /** Never shows the value: both addresses hold a password. */
+  /** Never shows the value: an address can hold a password. */
   const address = (
     name: string,
     what: string,
@@ -57,13 +58,22 @@ export async function readConfig(env: Env): Promise<Config> {
   )
   const valkeyUrl = address(
     "VALKEY_URL",
-    "the encrypted address of the Valkey server",
+    "the encrypted address of the Valkey server, without a password",
     // Without encryption the password would cross the network in the open.
-    ({ protocol, hostname }) =>
-      protocol === "rediss:" ||
-      (protocol === "redis:" && LOCAL_HOSTS.includes(hostname)),
-    "rediss://user:password@host:6379"
+    ({ protocol, hostname, username, password }) =>
+      username === "" &&
+      password === "" &&
+      (protocol === "rediss:" ||
+        (protocol === "redis:" && LOCAL_HOSTS.includes(hostname))),
+    "rediss://host:6379"
   )
+  const valkeyPassword = env.VALKEY_AUTH_TOKEN?.trim() || null
+  const isLocal =
+    URL.canParse(valkeyUrl) && LOCAL_HOSTS.includes(new URL(valkeyUrl).hostname)
+  if (valkeyPassword === null && !isLocal)
+    problems.push(
+      "VALKEY_AUTH_TOKEN is not set. Set it to the password of the Valkey server."
+    )
 
   let credentials: KalshiCredentials | null = null
   try {
@@ -92,5 +102,5 @@ export async function readConfig(env: Env): Promise<Config> {
     throw new ConfigError(
       `The engine cannot start. Its settings are missing or wrong:\n${problems.map((problem) => `- ${problem}`).join("\n")}`
     )
-  return { databaseUrl, valkeyUrl, credentials, registry }
+  return { databaseUrl, valkeyUrl, valkeyPassword, credentials, registry }
 }
