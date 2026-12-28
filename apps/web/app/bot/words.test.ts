@@ -1,0 +1,563 @@
+import {
+  type BotControl,
+  type BotStatus,
+  DEFAULT_LIMITS,
+  defaultPlan,
+  type SignalCost,
+  type SignalEntry,
+  type SignalLine,
+} from "@ktrader/core"
+import { describe, expect, it } from "vitest"
+
+import type { BotReading, CommandEntry, LogCheck } from "./api"
+import { readingOf } from "./reading"
+import {
+  actionWords,
+  armedWords,
+  checkWords,
+  commandWords,
+  headline,
+  isBehind,
+  logWords,
+  NO_REAL_MONEY,
+  readingProblems,
+  type Reported,
+  spanWords,
+} from "./words"
+
+const SECOND = 1_000
+const MINUTE = 60 * SECOND
+const HOUR = 60 * MINUTE
+/** Monday 28 December 2026, 2:22:30 PM in New York. */
+const NOW = Date.UTC(2026, 11, 28, 19, 22, 30)
+const ZEROS = "0".repeat(64)
+const TICKER = "KXBTC15M-26DEC281430-30"
+
+const CONTROL: BotControl = {
+  revision: NOW - HOUR,
+  updatedTs: NOW - HOUR,
+  enabled: true,
+  mode: "paper",
+  plan: defaultPlan(),
+  limits: DEFAULT_LIMITS,
+  armedTs: NOW - HOUR,
+  armedUntil: NOW + 3 * HOUR,
+  flattenOnStop: false,
+}
+
+const STATUS: BotStatus = {
+  runId: "run-1",
+  heartbeatTs: NOW - 3 * SECOND,
+  revision: NOW - HOUR,
+  mode: "paper",
+  state: "running",
+  stopReason: null,
+  note: "Trading on paper money.",
+  liveAllowed: false,
+  limits: DEFAULT_LIMITS,
+  cash: 992_050_000,
+  atRisk: 3_870_000,
+  pnlToday: -4_250_000,
+  pnlTotal: -4_250_000,
+  feesTotal: 610_000,
+  drawdown: 6_460_000,
+  openOrders: [],
+  positions: [],
+  armedUntil: NOW + 3 * HOUR,
+  rule: null,
+  shift: {
+    holder: "shift-1",
+    startedTs: NOW - 12 * MINUTE,
+    endsTs: null,
+    leaseUntil: NOW + 87 * SECOND,
+  },
+  signals: { seq: 0, hash: ZEROS },
+  problem: null,
+}
+
+const reading = (
+  status: Partial<BotStatus> | null = {},
+  control: Partial<BotControl> = {}
+): BotReading =>
+  readingOf({
+    sample: null,
+    now: NOW,
+    storage: "blob",
+    control: { ...CONTROL, ...control },
+    controlProblem: null,
+    status: status === null ? null : { ...STATUS, ...status },
+    statusUnreachable: false,
+  })
+
+const said = (
+  status: Partial<BotStatus> = {},
+  control: Partial<BotControl> = {},
+  now = NOW
+) => headline(reading(status, control) as Reported, now)
+
+describe("the headline", () => {
+  it("is the bot's own word and note while it is heard", () => {
+    expect(said()).toEqual({
+      word: "Running",
+      dot: "live",
+      trouble: false,
+      silent: false,
+      stop: null,
+      lines: ["Trading on paper money."],
+    })
+  })
+
+  it("says plainly that a silent bot is not running, whatever it said last", () => {
+    const quiet = said({}, {}, NOW + 2 * MINUTE)
+    expect(quiet).toMatchObject({
+      word: "Not running",
+      dot: "down",
+      trouble: true,
+      silent: true,
+    })
+    expect(quiet.lines).toEqual([
+      "The bot is not running. Its last sign of life was 2 min ago, and a bot that runs gives one at least every 30 seconds.",
+      "It was trading with paper money, so nothing real is at stake.",
+      "Start its program again. What you tell it here waits in file storage until a bot reads it.",
+    ])
+  })
+
+  it("is not alarmed by a bot that was off when it fell silent", () => {
+    expect(said({ state: "off" }, {}, NOW + 2 * MINUTE)).toMatchObject({
+      word: "Not running",
+      dot: "connecting",
+      trouble: false,
+    })
+  })
+
+  it("says what to look at when a silent bot traded on an exchange", () => {
+    expect(said({ mode: "demo" }, {}, NOW + 2 * MINUTE).lines[1]).toBe(
+      "Orders that still wait expire within seconds, but whatever it holds stays open until the result. Look at your demo account."
+    )
+  })
+
+  it("says that a command has not reached the bot yet", () => {
+    const behind = reading({}, { revision: NOW, enabled: false })
+    expect(isBehind(behind)).toBe(true)
+    expect(headline(behind as Reported, NOW).lines).toContain(
+      "Your last command has not reached the bot yet. It reads its commands every five seconds."
+    )
+    expect(isBehind(reading())).toBe(false)
+  })
+
+  it("gives the reason of a stop once, in the kit's words", () => {
+    const stopped = said({
+      state: "halted",
+      stopReason: "daily_loss",
+      note: "It lost as much as you allowed for one day, so it stopped.",
+    })
+    expect(stopped).toMatchObject({
+      word: "Stopped itself",
+      trouble: true,
+      stop: "daily_loss",
+    })
+    expect(stopped.lines).toEqual([
+      "It trades again only after you have looked into this and armed it again.",
+    ])
+  })
+
+  it("does not call a bot that will never trade real money starting", () => {
+    const note =
+      "This version of the bot does not trade with real money. It trades on paper and on the demo exchange."
+    const live = said(
+      { mode: "live", state: "starting", liveAllowed: true, note },
+      { mode: "live", plan: { ...defaultPlan(), counted: true } }
+    )
+    expect(live).toMatchObject({ word: "Not trading", dot: "delayed" })
+    expect(live.lines).toEqual([note])
+  })
+
+  it("says what keeps the bot from trading", () => {
+    expect(
+      said({ state: "off" }, { armedUntil: NOW - MINUTE }).lines
+    ).toContain("The permission to trade has run out. Arm the bot again.")
+  })
+})
+
+describe("the permission in a line", () => {
+  it("says until when the bot may trade", () => {
+    expect(armedWords(reading())).toBe("May trade until Dec 28, 5:22 PM")
+  })
+
+  it("says that it is not armed", () => {
+    expect(armedWords(reading({}, { armedUntil: 0 }))).toBe("Not armed")
+  })
+
+  it("says nothing about arming real money", () => {
+    expect(armedWords(reading({}, { mode: "live" }))).toBeNull()
+  })
+})
+
+describe("what an action will do", () => {
+  it("says that stop now ends the run and holds what is held", () => {
+    expect(actionWords("stop", reading(), NOW)).toEqual([
+      "Stop now switches the bot off. The run ends and every waiting order is canceled.",
+      "What it holds stays open until the result.",
+      "It trades again only after you arm it again.",
+    ])
+  })
+
+  it("says that stop now sells what is held when that is switched on", () => {
+    expect(
+      actionWords("stop", reading({}, { flattenOnStop: true }), NOW)[1]
+    ).toBe("It then sells what it holds, for up to 5¢ less than the best bid.")
+    expect(
+      actionWords("disarm", reading({}, { flattenOnStop: true }), NOW)[1]
+    ).toBe("It then sells what it holds, for up to 5¢ less than the best bid.")
+  })
+
+  it("says that nobody carries out a stop while the bot is not running", () => {
+    expect(actionWords("stop", reading(), NOW + 2 * MINUTE).at(-1)).toBe(
+      "The bot is not running, so nobody carries this out now. It waits in file storage until a bot starts and reads it. Orders that still wait at the exchange expire within seconds by themselves."
+    )
+    expect(actionWords("limits", reading(null), NOW).at(-1)).toBe(
+      "No bot has reported yet, so nobody carries this out now. It waits in file storage until a bot starts and reads it."
+    )
+  })
+
+  it("says whose money arming puts at stake, and which rule trades without a choice", () => {
+    expect(actionWords("arm", reading(), NOW)).toEqual([
+      "Arming lets the bot open positions with paper money for the time you choose, inside the limits on this page. No real money is involved.",
+    ])
+    expect(actionWords("arm", reading(null, { plan: null }), NOW)).toEqual([
+      "Arming lets the bot open positions with paper money for the time you choose, inside the limits on this page. No real money is involved.",
+      "No rule is chosen yet, so it trades the rule Learned odds, in a run that does not count as proof.",
+      "No bot has reported yet. The permission waits in file storage, and a bot that starts while it lasts begins to trade.",
+    ])
+    expect(actionWords("arm", reading({}, { mode: "demo" }), NOW)[0]).toContain(
+      "play money on Kalshi's demo exchange"
+    )
+  })
+
+  it("has one plain sentence about real money", () => {
+    expect(NO_REAL_MONEY).toBe(
+      "Real money is not connected in this version of the bot. It trades on paper and on Kalshi's demo exchange."
+    )
+  })
+})
+
+describe("what could not be read", () => {
+  it("is nothing when all was read", () => {
+    expect(readingProblems(reading())).toEqual([])
+  })
+
+  it("says that damaged commands read as off", () => {
+    expect(
+      readingProblems({ controlProblem: "damaged", statusUnreachable: false })
+    ).toEqual([
+      "The bot's commands in file storage are damaged. They read as off, so the bot opens nothing. Arm the bot to write them anew.",
+    ])
+  })
+
+  it("says once that file storage did not answer", () => {
+    expect(
+      readingProblems({
+        controlProblem: "unreachable",
+        statusUnreachable: true,
+      })
+    ).toHaveLength(1)
+  })
+})
+
+const entryOf = (seq: number, line: SignalLine): SignalEntry => ({
+  seq,
+  prev: ZEROS,
+  hash: ZEROS,
+  line,
+})
+
+const QUOTE = {
+  ts: NOW - 400,
+  bid: 6_300,
+  bidQty: 4_200,
+  ask: 6_500,
+  askQty: 3_100,
+}
+
+const SIGNAL: Extract<SignalLine, { kind: "signal" }> = {
+  kind: "signal",
+  ts: NOW,
+  runId: "run-1",
+  ticker: TICKER,
+  closeTs: NOW + 8 * MINUTE,
+  side: "no",
+  reason: "The combined odds beat the price by 2.2¢ after the fee",
+  quote: QUOTE,
+  book: null,
+  model: 0.58,
+  blended: 0.598,
+  index: 88_455.9,
+  order: {
+    clientId: "run-1-2",
+    book: "ask",
+    price: 6_300,
+    qty: 1_000,
+    expiresTs: NOW + 3 * SECOND,
+  },
+  refused: null,
+}
+
+describe("a line of the signal log", () => {
+  it("says what a signal bought, at the price of the side that was bought", () => {
+    expect(logWords(entryOf(9, SIGNAL))).toEqual({
+      title: "Signal: buy NO of 2:15 – 2:30 PM",
+      detail:
+        "The combined odds beat the price by 2.2¢ after the fee. Order for 10 contracts at 37¢.",
+    })
+  })
+
+  it("adds what the signal cost and what it was worth three minutes later", () => {
+    const cost: SignalCost = {
+      seq: 9,
+      ts: NOW,
+      ticker: TICKER,
+      side: "no",
+      quoted: 3_700,
+      filledQty: 1_000,
+      paid: 3_700,
+      paidWithFee: 3_870,
+      after: { 60000: 3_700, 180000: 3_500, 300000: null },
+      gain3m: -370,
+    }
+    expect(logWords(entryOf(9, SIGNAL), cost).detail).toBe(
+      "The combined odds beat the price by 2.2¢ after the fee. Order for 10 contracts at 37¢. It saw 37¢ on offer. It paid 38.7¢ a contract with the fee. Three minutes later the contract stood at 35.0¢: −3.7¢."
+    )
+  })
+
+  it("says which limit held a signal back", () => {
+    expect(
+      logWords(
+        entryOf(8, {
+          ...SIGNAL,
+          side: "yes",
+          order: null,
+          refused: "The price is 2.4 seconds old. The limit is 2 seconds.",
+        })
+      )
+    ).toEqual({
+      title: "Signal held back by a limit: buy YES of 2:15 – 2:30 PM",
+      detail:
+        "The combined odds beat the price by 2.2¢ after the fee. The price is 2.4 seconds old. The limit is 2 seconds.",
+    })
+  })
+
+  it("words the other kinds of line", () => {
+    expect(
+      logWords(
+        entryOf(1, {
+          kind: "run",
+          ts: NOW,
+          runId: "run-1",
+          mode: "paper",
+          rule: { checksum: "r1-abc", counted: false },
+          limits: DEFAULT_LIMITS,
+        })
+      )
+    ).toEqual({
+      title: "A run started",
+      detail:
+        "With paper money, on the rule r1-abc. It does not count as proof.",
+    })
+    expect(
+      logWords(
+        entryOf(10, {
+          kind: "fill",
+          ts: NOW,
+          signal: 9,
+          clientId: "run-1-2",
+          price: 6_300,
+          qty: 1_000,
+          fee: 170_000,
+          maker: false,
+          fillTs: NOW - 40,
+        })
+      )
+    ).toEqual({
+      title: "Filled 10 contracts for the signal in line 9",
+      detail: "YES price 63¢, fee $0.17, as the order that took.",
+    })
+    expect(
+      logWords(
+        entryOf(11, {
+          kind: "order",
+          ts: NOW,
+          signal: 9,
+          clientId: "run-1-2",
+          status: "rejected",
+          filledQty: 0,
+          error: "The exchange said no.",
+        })
+      )
+    ).toEqual({
+      title: "Order of line 9 is over: refused by the exchange",
+      detail: "0 contracts filled. The exchange said no.",
+    })
+    expect(
+      logWords(
+        entryOf(12, {
+          kind: "quote",
+          ts: NOW,
+          signal: 9,
+          ticker: TICKER,
+          afterMs: 180_000,
+          quote: QUOTE,
+          why: null,
+        })
+      )
+    ).toEqual({
+      title: "Price 3 minutes after the signal in line 9",
+      detail: "Bid 63¢, offer 65¢ for YES of 2:15 – 2:30 PM.",
+    })
+    expect(
+      logWords(
+        entryOf(13, {
+          kind: "quote",
+          ts: NOW,
+          signal: 9,
+          ticker: TICKER,
+          afterMs: 300_000,
+          quote: null,
+          why: "Nobody was bidding at that moment.",
+        })
+      ).detail
+    ).toBe("Nobody was bidding at that moment.")
+    expect(
+      logWords(
+        entryOf(14, {
+          kind: "stop",
+          ts: NOW,
+          runId: "run-1",
+          reason: "expired",
+          note: "The time you allowed it to trade is over.",
+        })
+      )
+    ).toEqual({
+      title: "The run ended: permission ran out",
+      detail: "The time you allowed it to trade is over.",
+    })
+  })
+})
+
+describe("the result of the chain check", () => {
+  const head = { seq: 13, hash: "a".repeat(64) }
+  const passed: LogCheck = {
+    ts: NOW,
+    ok: true,
+    count: 13,
+    head,
+    expected: head,
+    at: null,
+    problem: null,
+  }
+
+  it("says that it passed, how much was read and when", () => {
+    expect(checkWords(passed, 13)).toEqual({
+      ok: true,
+      title: "The chain check passed",
+      detail:
+        "All 13 lines were read at 2:22:30 PM. Each follows the one before it and none was changed, and the log ends where the bot says it ends.",
+    })
+  })
+
+  it("does not pass off lines written since as checked", () => {
+    expect(checkWords(passed, 15).detail).toContain(
+      "2 more lines were written since. Check again to include them."
+    )
+    expect(checkWords(passed, 14).detail).toContain(
+      "1 more line was written since."
+    )
+  })
+
+  it("says that there was no status to compare the end with", () => {
+    expect(checkWords({ ...passed, expected: null }, null).detail).toContain(
+      "There is no status to compare its end with."
+    )
+  })
+
+  it("says that an empty log is empty", () => {
+    expect(
+      checkWords(
+        { ...passed, count: 0, head: { seq: 0, hash: ZEROS }, expected: null },
+        null
+      )
+    ).toMatchObject({ ok: true, title: "The signal log is empty" })
+  })
+
+  it("says where it is broken, why, and what to do", () => {
+    expect(
+      checkWords(
+        {
+          ...passed,
+          ok: false,
+          at: 9,
+          problem: "Line 9 was changed after it was written.",
+        },
+        13
+      )
+    ).toEqual({
+      ok: false,
+      title: "The signal log is broken at line 9",
+      detail:
+        "Line 9 was changed after it was written. Checked at 2:22:30 PM. From there on the log cannot be trusted. Find out what changed it before you arm the bot again.",
+    })
+  })
+
+  it("says that lines are missing at the end", () => {
+    expect(
+      checkWords(
+        { ...passed, ok: false, at: null, problem: "The log ends too early." },
+        15
+      ).title
+    ).toBe("The signal log is broken: lines are missing at the end")
+  })
+})
+
+describe("a line of the list of commands", () => {
+  const entry = (
+    command: CommandEntry["command"],
+    outcome: CommandEntry["outcome"]
+  ): CommandEntry => ({ id: "a", ts: NOW, userId: "owner", command, outcome })
+
+  it("names the command and what came of it", () => {
+    expect(
+      commandWords(
+        entry(
+          { kind: "arm", forMs: 4 * HOUR },
+          { kind: "done", ts: NOW, revision: 7 }
+        )
+      )
+    ).toEqual({
+      title: "Arm for 4 hours",
+      detail: "Written to the bot's commands.",
+    })
+    expect(
+      commandWords(
+        entry(
+          { kind: "limits", limits: DEFAULT_LIMITS },
+          { kind: "refused", ts: NOW, problem: "No." }
+        )
+      )
+    ).toEqual({ title: "Change limits", detail: "Not carried out. No." })
+    expect(
+      commandWords(entry({ kind: "stop" }, { kind: "failed", ts: NOW })).detail
+    ).toBe("File storage did not take it. It may or may not have arrived.")
+    expect(commandWords(entry({ kind: "disarm" }, null))).toEqual({
+      title: "Disarm",
+      detail:
+        "What came of it was not written down. It may or may not have reached the bot's commands.",
+    })
+  })
+
+  it("words a length of time as it was chosen", () => {
+    expect(spanWords(HOUR)).toBe("1 hour")
+    expect(spanWords(12 * HOUR)).toBe("12 hours")
+    expect(spanWords(24 * HOUR)).toBe("1 day")
+    expect(spanWords(7 * 24 * HOUR)).toBe("7 days")
+    expect(spanWords(45 * MINUTE)).toBe("45 minutes")
+  })
+})

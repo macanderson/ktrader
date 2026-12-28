@@ -1,0 +1,321 @@
+/**
+ * The page's side of the bot: reads its status again every few seconds, looks
+ * up the history when there is something new in it, and passes commands on.
+ *
+ * It only ever asks this app's own server. It has no clock of its own for what
+ * the bot said: every reading carries the server's time, and the page counts
+ * on from the moment the reading arrived.
+ */
+import type {
+  BotCommand,
+  BotHistory,
+  BotReading,
+  CommandAnswer,
+  LogCheck,
+  OrderHistory,
+  Refusal,
+} from "./api"
+import { momentWords } from "./words"
+
+/** The server's answer, or its no. `offline` when it did not answer at all. */
+export type Reply<T> =
+  { ok: true; value: T } | { ok: false; refusal: Refusal | "offline" }
+
+export interface HistoryAsk {
+  check: boolean
+  run: string | null
+  before: string | null
+}
+
+/** The server, as the page reaches it. None of these rejects. */
+export interface DeskApi {
+  reading(): Promise<Reply<BotReading>>
+  history(ask: HistoryAsk): Promise<Reply<BotHistory>>
+  command(command: BotCommand): Promise<Reply<CommandAnswer>>
+}
+
+export interface DeskState {
+  reading: BotReading
+  /** This device's clock when `reading` arrived. Null on the server and until the browser has taken over. */
+  heardAt: number | null
+  /** Why the newest status could not be read. What is shown may be out of date then. */
+  readingProblem: string | null
+  /** Null until it has been read for the first time. */
+  history: BotHistory | null
+  /** Why the history could not be read. */
+  historyProblem: string | null
+  /** The last chain check. It stays while the history is read again without one. */
+  check: LogCheck | null
+  busy: {
+    /** The whole signal log is being read and its chain proven. */
+    check: boolean
+    older: boolean
+    run: boolean
+  }
+}
+
+/** How an action went, in a sentence for the person. */
+export interface Sent {
+  ok: boolean
+  text: string
+}
+
+export interface Desk {
+  get(): DeskState
+  subscribe(listener: () => void): () => void
+  /** Begins to ask. Returns what ends it. */
+  start(): () => void
+  send(command: BotCommand): Promise<Sent>
+  /** Reads the whole signal log again and proves its chain. */
+  checkLog(): Promise<void>
+  /** Lists the orders of another run. */
+  showRun(runId: string): Promise<void>
+  /** Adds the next page of the run's orders. */
+  showOlder(): Promise<void>
+}
+
+/** The status is written at least every 30 seconds, and a command is read within five. */
+export const ASK_EVERY_MS = 10_000
+/** The history is not read again more often than this, however fast the log grows. */
+export const HISTORY_EVERY_MS = 15_000
+
+const OFFLINE = "The server did not answer. Check your connection."
+
+const problemOf = (refusal: Refusal | "offline"): string =>
+  refusal === "offline" ? OFFLINE : refusal.error
+
+const doneWords = (
+  command: BotCommand,
+  { reading, logged }: CommandAnswer
+): string => {
+  const what = ((): string => {
+    switch (command.kind) {
+      case "arm":
+        return `The bot may trade until ${momentWords(reading.control.armedUntil)}.`
+      case "disarm":
+        return "The permission to trade is taken back."
+      case "stop":
+        return "The bot is told to stop."
+      case "limits":
+        return "The new limits are saved."
+    }
+  })()
+  return logged
+    ? what
+    : `${what} This could not be written to the list of commands.`
+}
+
+/** A page of orders on top of what is already listed: the newest word on each order, and no order twice. */
+function mergeOrders(shown: OrderHistory, fresh: OrderHistory): OrderHistory {
+  if (shown.state !== "ready" || fresh.state !== "ready") return fresh
+  if (shown.runId !== fresh.runId) return fresh
+  const ids = new Set(fresh.orders.map(({ clientId }) => clientId))
+  const older = shown.orders.filter(({ clientId }) => !ids.has(clientId))
+  // Pages that were added by hand stay, and so does the place where they end.
+  const hadMore = shown.orders.length > fresh.orders.length
+  return {
+    ...fresh,
+    orders: [...fresh.orders, ...older],
+    older: hadMore ? shown.older : fresh.older,
+  }
+}
+
+export interface DeskOptions {
+  initial: BotReading
+  api: DeskApi
+  /** This device's clock. */
+  now?: () => number
+  /** Whether somebody is looking at the page. */
+  isSeen?: () => boolean
+  /** Calls back whenever the page is shown again. Returns what ends it. */
+  onSeen?: (listener: () => void) => () => void
+  setInterval?: (work: () => void, ms: number) => unknown
+  clearInterval?: (timer: unknown) => void
+}
+
+export function createDesk({
+  initial,
+  api,
+  now = () => Date.now(),
+  isSeen = () => true,
+  onSeen = () => () => undefined,
+  setInterval: every = (work, ms) => setInterval(work, ms),
+  clearInterval: end = (timer) => {
+    clearInterval(timer as ReturnType<typeof setInterval>)
+  },
+}: DeskOptions): Desk {
+  let state: DeskState = {
+    reading: initial,
+    heardAt: null,
+    readingProblem: null,
+    history: null,
+    historyProblem: null,
+    check: null,
+    busy: { check: false, older: false, run: false },
+  }
+  const listeners = new Set<() => void>()
+  const set = (changes: Partial<DeskState>): void => {
+    state = { ...state, ...changes }
+    for (const listener of listeners) listener()
+  }
+  const busy = (changes: Partial<DeskState["busy"]>): void => {
+    set({ busy: { ...state.busy, ...changes } })
+  }
+
+  let isAsking = false
+  let isReadingHistory = false
+  /** When the history was last asked for, and how long the log was then. */
+  let historyAt = -Infinity
+  let historySeq: number | null = null
+  let isStopped = true
+
+  /** Without file storage there is nothing to read, and nothing changes until the next deployment. */
+  const hasStorage = (): boolean => state.reading.storage !== "memory"
+
+  const seqOf = (reading: BotReading): number | null =>
+    reading.status?.signals.seq ?? null
+
+  const shownRun = (): string | null =>
+    state.history?.orders.state === "ready" ? state.history.orders.runId : null
+
+  /** Reads the history and keeps what the answer does not replace. */
+  async function readHistory(ask: HistoryAsk): Promise<boolean> {
+    if (isReadingHistory) return false
+    isReadingHistory = true
+    historyAt = now()
+    historySeq = seqOf(state.reading)
+    if (ask.check) busy({ check: true })
+    const reply = await api.history(ask)
+    isReadingHistory = false
+    if (ask.check) busy({ check: false })
+    if (!reply.ok) {
+      set({ historyProblem: problemOf(reply.refusal) })
+      return false
+    }
+    const { value } = reply
+    const shown = state.history
+    set({
+      history: {
+        ...value,
+        orders:
+          shown && ask.run === shownRun()
+            ? mergeOrders(shown.orders, value.orders)
+            : value.orders,
+      },
+      historyProblem: null,
+      check: value.check ?? state.check,
+    })
+    return true
+  }
+
+  async function ask(): Promise<void> {
+    if (isAsking || isStopped || !hasStorage()) return
+    isAsking = true
+    const reply = await api.reading()
+    isAsking = false
+    if (isStopped) return
+    if (!reply.ok) {
+      set({
+        readingProblem: `The bot's status could not be read again just now, so what is shown may be out of date. ${problemOf(reply.refusal)}`,
+      })
+      return
+    }
+    set({ reading: reply.value, heardAt: now(), readingProblem: null })
+    // New lines in the log mean new orders and fills as well.
+    const isNew = seqOf(reply.value) !== historySeq
+    const isFailed = state.history === null || state.historyProblem !== null
+    if ((isNew || isFailed) && now() - historyAt >= HISTORY_EVERY_MS)
+      await readHistory({
+        // The first reading of the history comes with the check.
+        check: state.check === null,
+        run: shownRun(),
+        before: null,
+      })
+  }
+
+  return {
+    get: () => state,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    start() {
+      isStopped = false
+      // What the server rendered has been on the way for a moment already. From here on the page counts.
+      if (state.heardAt === null) set({ heardAt: now() })
+      const askIfSeen = (): void => {
+        if (isSeen()) void ask()
+      }
+      const timer = every(askIfSeen, ASK_EVERY_MS)
+      const forget = onSeen(askIfSeen)
+      if (hasStorage() && state.history === null)
+        void readHistory({ check: true, run: null, before: null })
+      return () => {
+        isStopped = true
+        end(timer)
+        forget()
+      }
+    },
+    async send(command) {
+      const reply = await api.command(command)
+      if (!reply.ok) return { ok: false, text: problemOf(reply.refusal) }
+      const { value } = reply
+      set({
+        reading: value.reading,
+        heardAt: now(),
+        readingProblem: null,
+        history: state.history && {
+          ...state.history,
+          commands: value.commands,
+        },
+      })
+      return { ok: true, text: doneWords(command, value) }
+    },
+    async checkLog() {
+      if (state.busy.check) return
+      await readHistory({ check: true, run: shownRun(), before: null })
+    },
+    async showRun(runId) {
+      if (state.busy.run) return
+      busy({ run: true })
+      await readHistory({ check: false, run: runId, before: null })
+      busy({ run: false })
+    },
+    async showOlder() {
+      const shown = state.history?.orders
+      if (shown?.state !== "ready" || shown.older === null || state.busy.older)
+        return
+      busy({ older: true })
+      const reply = await api.history({
+        check: false,
+        run: shown.runId,
+        before: shown.older,
+      })
+      const current = state.history
+      if (reply.ok && current && reply.value.orders.state === "ready") {
+        const page = reply.value.orders
+        const listed = current.orders
+        if (listed.state === "ready" && listed.runId === page.runId) {
+          const ids = new Set(listed.orders.map(({ clientId }) => clientId))
+          set({
+            history: {
+              ...current,
+              orders: {
+                ...listed,
+                orders: [
+                  ...listed.orders,
+                  ...page.orders.filter(({ clientId }) => !ids.has(clientId)),
+                ],
+                older: page.older,
+              },
+            },
+            historyProblem: null,
+          })
+        }
+      } else if (!reply.ok) set({ historyProblem: problemOf(reply.refusal) })
+      busy({ older: false })
+    },
+  }
+}

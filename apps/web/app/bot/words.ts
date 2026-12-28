@@ -1,0 +1,424 @@
+/**
+ * What the Bot page says, decided in one place and without any markup: the
+ * word for the bot's state, the sentences below it, what each action will do,
+ * and every line of the signal log and of the list of commands.
+ *
+ * Numbers arrive in the contract's units and are worded with the formatters of
+ * `@ktrader/ui`. Nothing here computes one.
+ */
+import type {
+  BotState,
+  OrderStatus,
+  RunMode,
+  SignalCost,
+  SignalEntry,
+  StopReason,
+} from "@ktrader/core"
+import { opposite } from "@ktrader/core/units"
+import type { FeedState } from "@ktrader/ui/lib/contract"
+import {
+  ago,
+  cents,
+  contracts,
+  dayOfYear,
+  dollars,
+  signedCents,
+  timeOfDay,
+  timeWithSeconds,
+} from "@ktrader/ui/lib/format"
+import { sideWord, STOP_WORDS } from "@ktrader/ui/lib/words"
+
+import { tickerName } from "../../lib/records"
+
+import type { BotReading, CommandEntry, LogCheck } from "./api"
+
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+
+export const MODE_WORDS: Record<RunMode, string> = {
+  paper: "Paper money",
+  demo: "Kalshi's demo",
+  live: "Real money",
+}
+
+/** The same in the middle of a sentence. */
+const MODE_MONEY: Record<RunMode, string> = {
+  paper: "paper money",
+  demo: "play money on Kalshi's demo exchange",
+  live: "real money",
+}
+
+export const STATE_WORDS: Record<BotState, { word: string; dot: FeedState }> = {
+  off: { word: "Off", dot: "connecting" },
+  starting: { word: "Starting", dot: "connecting" },
+  running: { word: "Running", dot: "live" },
+  stopping: { word: "Stopping", dot: "delayed" },
+  halted: { word: "Stopped itself", dot: "down" },
+}
+
+export const ORDER_WORDS: Record<OrderStatus, string> = {
+  pending: "Sending",
+  resting: "Waiting",
+  filled: "Filled",
+  canceled: "Canceled",
+  rejected: "Refused by the exchange",
+  unknown: "No answer",
+}
+
+/** The one sentence the page owes about real money in this version. */
+export const NO_REAL_MONEY =
+  "Real money is not connected in this version of the bot. It trades on paper and on Kalshi's demo exchange."
+
+/** "10 contracts", "1 contract", "2.5 contracts". */
+const contractWords = (qty: number): string =>
+  `${contracts(qty)} ${qty === 100 ? "contract" : "contracts"}`
+
+/** "45 minutes", "4 hours", "1 day": a length of time as it was chosen. */
+export function spanWords(ms: number): string {
+  const counted = (n: number, unit: string): string =>
+    `${n.toLocaleString("en-US")} ${unit}${n === 1 ? "" : "s"}`
+  if (ms % DAY === 0) return counted(ms / DAY, "day")
+  if (ms % HOUR === 0) return counted(ms / HOUR, "hour")
+  return counted(Math.round(ms / MINUTE), "minute")
+}
+
+/** "Dec 28, 2:30 PM". */
+export const momentWords = (ts: number): string =>
+  `${dayOfYear(ts)}, ${timeOfDay(ts)}`
+
+/** A reading whose bot has reported. */
+export type Reported = BotReading & {
+  status: NonNullable<BotReading["status"]>
+}
+
+/** Whether the bot's last sign of life is too old for it to be running. */
+export const isSilent = (
+  { silentAfter }: Pick<BotReading, "silentAfter">,
+  now: number
+): boolean => silentAfter !== null && now > silentAfter
+
+/** Whether a command has been given that the bot has not read yet. */
+export const isBehind = ({ control, status }: BotReading): boolean =>
+  status !== null &&
+  control.revision > status.revision &&
+  // A control document that was never written has nothing to read.
+  control.revision > 0
+
+/** What could not be read of the bot's two documents, and what that means. */
+export function readingProblems({
+  controlProblem,
+  statusUnreachable,
+}: Pick<BotReading, "controlProblem" | "statusUnreachable">): string[] {
+  const problems: string[] = []
+  if (controlProblem === "damaged")
+    problems.push(
+      "The bot's commands in file storage are damaged. They read as off, so the bot opens nothing. Arm the bot to write them anew."
+    )
+  if (controlProblem === "unreachable" || statusUnreachable)
+    problems.push(
+      "File storage did not answer just now, so what is shown may be incomplete. The page asks again by itself."
+    )
+  return problems
+}
+
+export interface Headline {
+  /** The big word. */
+  word: string
+  dot: FeedState
+  /** Something wants the owner's attention: the card gets a marked edge. */
+  trouble: boolean
+  silent: boolean
+  /** Why the last run ended, when it did and the bot is there to say so. */
+  stop: StopReason | null
+  /** What follows below the word, a paragraph each. */
+  lines: string[]
+}
+
+/** What a silent bot means for the money. It may have traded since its last sign of life. */
+function silenceWords({ mode, state }: Reported["status"]): string {
+  if (state === "off")
+    return "It was switched off when it was last heard, so nothing was trading."
+  if (mode === "paper")
+    return "It was trading with paper money, so nothing real is at stake."
+  return `Orders that still wait expire within seconds, but whatever it holds stays open until the result. Look at your ${mode === "demo" ? "demo account" : "account on Kalshi"}.`
+}
+
+/** The bot's state in a word and a few sentences, by the clock of whoever looks. */
+export function headline(reading: Reported, now: number): Headline {
+  const { status, permission } = reading
+  const { state, mode, note, problem } = status
+  const silent = isSilent(reading, now)
+  const behind = isBehind(reading)
+  // This version never gets past "starting" with real money. "Starting" would promise that it does.
+  const waitsForever = mode === "live" && state === "starting"
+  const { word, dot } = STATE_WORDS[state]
+  const lines: string[] = []
+  const say = (line: string | null): void => {
+    if (line && !lines.includes(line)) lines.push(line)
+  }
+
+  if (silent) {
+    say(
+      `The bot is not running. Its last sign of life was ${ago(now - status.heartbeatTs)}, and a bot that runs gives one at least every 30 seconds.`
+    )
+    say(silenceWords(status))
+    say(
+      behind
+        ? "Start its program again. Your last command waits in file storage until a bot reads it."
+        : "Start its program again. What you tell it here waits in file storage until a bot reads it."
+    )
+    return {
+      word: "Not running",
+      dot: state === "off" ? "connecting" : "down",
+      trouble: state !== "off",
+      silent,
+      stop: null,
+      lines,
+    }
+  }
+
+  const stop = status.stopReason
+  if (stop === null || note !== STOP_WORDS[stop].detail) say(note)
+  if (state === "halted")
+    say(
+      problem === null
+        ? "It trades again only after you have looked into this and armed it again."
+        : // It stopped over something it could not read or match, so it could not bring its numbers up to date either.
+          "It trades again only after you have looked into this and armed it again. The numbers below are the last ones it knew."
+    )
+  if (problem !== null && problem !== note)
+    say(`It opens nothing new right now. ${problem}`)
+  if (!permission.ok) say(permission.reason)
+  if (behind)
+    say(
+      "Your last command has not reached the bot yet. It reads its commands every five seconds."
+    )
+  return {
+    word: waitsForever ? "Not trading" : word,
+    dot: waitsForever ? "delayed" : dot,
+    trouble: state === "halted",
+    silent,
+    stop,
+    lines,
+  }
+}
+
+/** "Armed until Dec 29, 1:04 PM", or that it is not. Null for real money, which is never armed here. */
+export function armedWords({ control, permission }: BotReading): string | null {
+  if (control.mode === "live") return null
+  return permission.ok
+    ? `May trade until ${momentWords(control.armedUntil)}`
+    : "Not armed"
+}
+
+/** What happens to open positions when a run ends. */
+const positionWords = (flattenOnStop: boolean): string =>
+  flattenOnStop
+    ? "It then sells what it holds, for up to 5¢ less than the best bid."
+    : "What it holds stays open until the result."
+
+const nobodyThere = (reading: BotReading, now: number): string | null =>
+  reading.status === null
+    ? "No bot has reported yet, so nobody carries this out now. It waits in file storage until a bot starts and reads it."
+    : isSilent(reading, now)
+      ? "The bot is not running, so nobody carries this out now. It waits in file storage until a bot starts and reads it. Orders that still wait at the exchange expire within seconds by themselves."
+      : null
+
+/** What each action will do, said before it is done. A paragraph each. */
+export function actionWords(
+  action: "arm" | "disarm" | "stop" | "limits",
+  reading: BotReading,
+  now: number
+): string[] {
+  const { control } = reading
+  const nobody = nobodyThere(reading, now)
+  const lines: (string | null)[] = (() => {
+    switch (action) {
+      case "arm":
+        return [
+          `Arming lets the bot open positions with ${MODE_MONEY[control.mode]} for the time you choose, inside the limits on this page. No real money is involved.`,
+          control.plan === null
+            ? "No rule is chosen yet, so it trades the rule Learned odds, in a run that does not count as proof."
+            : null,
+          reading.status === null
+            ? "No bot has reported yet. The permission waits in file storage, and a bot that starts while it lasts begins to trade."
+            : isSilent(reading, now)
+              ? "The bot is not running. The permission waits in file storage, and a bot that starts while it lasts begins to trade."
+              : null,
+        ]
+      case "disarm":
+        return [
+          "Disarming takes back the permission to trade. The run ends and every waiting order is canceled.",
+          positionWords(control.flattenOnStop),
+          "The bot stays switched on and trades again when you arm it again.",
+          nobody,
+        ]
+      case "stop":
+        return [
+          "Stop now switches the bot off. The run ends and every waiting order is canceled.",
+          positionWords(control.flattenOnStop),
+          "It trades again only after you arm it again.",
+          nobody,
+        ]
+      case "limits":
+        return [
+          "New limits apply from the bot's next look, also to a run that is under way.",
+          "The bot goes by the stricter of these and the ceilings in its own environment, value by value.",
+          nobody,
+        ]
+    }
+  })()
+  return lines.filter((line): line is string => line !== null)
+}
+
+/* The signal log */
+
+export interface LogWords {
+  title: string
+  detail: string
+}
+
+const AFTER: Record<number, string> = {
+  60000: "1 minute",
+  180000: "3 minutes",
+  300000: "5 minutes",
+}
+
+/** What a signal cost, when its order filled: quoted, paid, and what it was worth three minutes on. */
+function costWords(cost: SignalCost | undefined): string {
+  if (!cost || cost.paidWithFee === null) return ""
+  const quoted =
+    cost.quoted === null ? "" : ` It saw ${cents(cost.quoted)} on offer.`
+  const paid = ` It paid ${cents(cost.paidWithFee, 1)} a contract with the fee.`
+  const later = cost.after[180000]
+  const worth =
+    later === null || cost.gain3m === null
+      ? ""
+      : ` Three minutes later the contract stood at ${cents(later, 1)}: ${signedCents(cost.gain3m)}.`
+  return `${quoted}${paid}${worth}`
+}
+
+/** One line of the signal log in words. `cost` is what the signal cost, when the line is a signal whose order went out. */
+export function logWords({ line }: SignalEntry, cost?: SignalCost): LogWords {
+  switch (line.kind) {
+    case "run":
+      return {
+        title: "A run started",
+        detail: `With ${MODE_MONEY[line.mode]}, on the rule ${line.rule.checksum}. ${line.rule.counted ? "It counts as proof." : "It does not count as proof."}`,
+      }
+    case "signal": {
+      const what = `buy ${sideWord(line.side)} of ${tickerName(line.ticker)}`
+      if (line.order === null)
+        return {
+          title: `Signal held back by a limit: ${what}`,
+          detail: `${line.reason}. ${line.refused ?? ""}`.trim(),
+        }
+      const { book, price, qty } = line.order
+      // An offer of YES at 63¢ buys NO at 37¢.
+      const paid = book === "bid" ? price : opposite(price)
+      return {
+        title: `Signal: ${what}`,
+        detail: `${line.reason}. Order for ${contractWords(qty)} at ${cents(paid)}.${costWords(cost)}`,
+      }
+    }
+    case "fill":
+      return {
+        title: `Filled ${contractWords(line.qty)} for the signal in line ${line.signal}`,
+        detail: `YES price ${cents(line.price)}, fee ${dollars(line.fee)}, ${line.maker ? "as the order that waited" : "as the order that took"}.`,
+      }
+    case "order":
+      return {
+        title: `Order of line ${line.signal} is over: ${ORDER_WORDS[line.status].toLowerCase()}`,
+        detail: `${contractWords(line.filledQty)} filled.${line.error ? ` ${line.error}` : ""}`,
+      }
+    case "quote": {
+      const after = AFTER[line.afterMs] ?? `${line.afterMs / 1000} seconds`
+      const { quote } = line
+      return {
+        title: `Price ${after} after the signal in line ${line.signal}`,
+        detail: quote
+          ? `${quote.bid === null ? "No bid" : `Bid ${cents(quote.bid)}`}, ${quote.ask === null ? "no offer" : `offer ${cents(quote.ask)}`} for YES of ${tickerName(line.ticker)}.`
+          : (line.why ?? "There was no price to see."),
+      }
+    }
+    case "stop":
+      return {
+        title: `The run ended: ${STOP_WORDS[line.reason].title.toLowerCase()}`,
+        detail: line.note,
+      }
+  }
+}
+
+export interface CheckWords {
+  ok: boolean
+  title: string
+  detail: string
+}
+
+/**
+ * The result of the chain check. `written` is how many lines the bot has
+ * written by now, so that lines added since the check are not passed off as
+ * checked.
+ */
+export function checkWords(
+  check: LogCheck,
+  written: number | null
+): CheckWords {
+  const when = `at ${timeWithSeconds(check.ts)}`
+  if (!check.ok)
+    return {
+      ok: false,
+      title:
+        check.at === null
+          ? "The signal log is broken: lines are missing at the end"
+          : `The signal log is broken at line ${check.at}`,
+      detail: `${check.problem ?? "The chain does not add up."} Checked ${when}. From there on the log cannot be trusted. Find out what changed it before you arm the bot again.`,
+    }
+  const lines = check.count.toLocaleString("en-US")
+  const since =
+    written !== null && written > check.head.seq
+      ? ` ${(written - check.head.seq).toLocaleString("en-US")} more ${written - check.head.seq === 1 ? "line was" : "lines were"} written since. Check again to include them.`
+      : ""
+  if (check.count === 0)
+    return {
+      ok: true,
+      title: "The signal log is empty",
+      detail: `Checked ${when}. The first line is written when a run starts.${since}`,
+    }
+  return {
+    ok: true,
+    title: "The chain check passed",
+    detail: `${check.count === 1 ? "The 1 line was" : `All ${lines} lines were`} read ${when}. Each follows the one before it and none was changed${check.expected ? ", and the log ends where the bot says it ends" : ". There is no status to compare its end with"}.${since}`,
+  }
+}
+
+/* The list of commands */
+
+export function commandWords({ command, outcome }: CommandEntry): LogWords {
+  const title = ((): string => {
+    switch (command.kind) {
+      case "arm":
+        return `Arm for ${spanWords(command.forMs)}`
+      case "disarm":
+        return "Disarm"
+      case "stop":
+        return "Stop now"
+      case "limits":
+        return "Change limits"
+    }
+  })()
+  const detail = ((): string => {
+    switch (outcome?.kind) {
+      case undefined:
+        return "What came of it was not written down. It may or may not have reached the bot's commands."
+      case "done":
+        return "Written to the bot's commands."
+      case "refused":
+        return `Not carried out. ${outcome.problem}`
+      case "failed":
+        return "File storage did not take it. It may or may not have arrived."
+    }
+  })()
+  return { title, detail }
+}

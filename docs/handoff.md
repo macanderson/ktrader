@@ -10,34 +10,32 @@ owner's decisions and the rules every lane follows.
 
 ## What is finished
 
-Lint, types, 3,628 tests and the production build pass on `main`.
+Lint, types, 3,819 tests, the production build and 135 browser tests pass on `main`.
 
-| Part              | State                                                                                                                                                                                                                       |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/core`   | Odds, fees, signals, sizing, flow tiers, rules, simulator, the learner (`learning/trust.ts`), the rule picker (`playbook/`), order limits with a drawdown stop (`risk/`), the count of tries (`tries.ts`)                   |
-| `packages/kalshi` | Prices, trades, books, signing, order gateway. Public reads were tried live. Orders were only ever sent to the stand-in exchange in `src/testing`                                                                           |
-| `packages/live`   | The hub, the stream to the browser, the scheduled jobs (`jobs/`), the sealed weeks (`jobs/seal.ts`), the recorder's jobs (`jobs/record/`)                                                                                   |
-| `packages/feeds`  | Kraken and Bitstamp, the index estimate, news and calendar                                                                                                                                                                  |
-| `packages/db`     | Neon tables, the document store, the private Blob store, the filter that leaves sealed markets out (`left-out.ts`)                                                                                                          |
-| `apps/web`        | Now, Levels, Flow, Markets, Backtest, News, Journal and Lab on live and stored data. The scheduled jobs under `/api/cron`. The Bot page still shows a sample: lane K                                                        |
-| `apps/recorder`   | Two ways to run it. On a server: `apps/recorder/README.md`. On Vercel, as overlapping shifts: `docs/recorder-on-vercel.md`                                                                                                  |
-| `apps/bot`        | The paper bot (`docs/bot.md`): one trader for paper and for Kalshi's demo exchange, every order through `checkOrder`, a frozen rule with a checksum, a chained signal log, shifts with a lease. Real money is not connected |
+| Part              | State                                                                                                                                                                                                                                                      |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/core`   | Odds, fees, signals, sizing, flow tiers, rules, simulator, the learner (`learning/trust.ts`), the rule picker (`playbook/`), order limits with a drawdown stop (`risk/`), the count of tries (`tries.ts`)                                                  |
+| `packages/kalshi` | Prices, trades, books, signing, order gateway. Public reads were tried live. Orders were only ever sent to the stand-in exchange in `src/testing`                                                                                                          |
+| `packages/live`   | The hub, the stream to the browser, the scheduled jobs (`jobs/`), the sealed weeks (`jobs/seal.ts`), the recorder's jobs (`jobs/record/`)                                                                                                                  |
+| `packages/feeds`  | Kraken and Bitstamp, the index estimate, news and calendar                                                                                                                                                                                                 |
+| `packages/db`     | Neon tables, the document store, the private Blob store, the filter that leaves sealed markets out (`left-out.ts`)                                                                                                                                         |
+| `apps/web`        | Now, Levels, Flow, Markets, Backtest, News, Journal, Lab and Bot on live and stored data. The scheduled jobs under `/api/cron`. The Bot page reads the bot's documents and writes arm, disarm, stop and limits to its control document. It places no order |
+| `apps/recorder`   | Two ways to run it. On a server: `apps/recorder/README.md`. On Vercel, as overlapping shifts: `docs/recorder-on-vercel.md`                                                                                                                                 |
+| `apps/bot`        | The paper bot (`docs/bot.md`): one trader for paper and for Kalshi's demo exchange, every order through `checkOrder`, a frozen rule with a checksum, a chained signal log, shifts with a lease. Real money is not connected                                |
 
 ## Next steps, in order
 
-1. **Lane K, the Bot page** (`docs/lanes/k-bot-page.md`). Merge it when it reports, after the full check
-   and the browser tests.
-2. **Run the paper bot.** It needs a place to run: its own Vercel project as shifts, or a small server.
+1. **Run the paper bot.** It needs a place to run: its own Vercel project as shifts, or a small server.
    Then the demo exchange, which needs a demo key and was only ever tried against the stand-in.
-3. **The owner's ten minutes in Vercel**: a read-only Kalshi key and a second private Blob store. The
+2. **The owner's ten minutes in Vercel**: a read-only Kalshi key and a second private Blob store. The
    recorder on Vercel starts by itself after the next deployment. Then work through "Check on first
    deployment" in `docs/recorder-on-vercel.md` and read the first day's cost.
-4. **The strategy tests** in `ktrader-data/notes/specs`. Each has a plan written before its data was
+3. **The strategy tests** in `ktrader-data/notes/specs`. Each has a plan written before its data was
    opened, and every try goes into `LEDGER.md`. Two tests wait for dates: the coin test and the sealed
    weeks.
-5. **17 January 2027.** On that day the app shows the sealed weeks by itself. Run the sealed-weeks test
+4. **17 January 2027.** On that day the app shows the sealed weeks by itself. Run the sealed-weeks test
    from `ktrader-data/notes/specs/SEALED-WEEKS-PLAN.md` before you open the Journal.
-6. `/api/kalshi/check` should ask `can()` and use the vault instead of reading the key itself.
+5. `/api/kalshi/check` should ask `can()` and use the vault instead of reading the key itself.
 
 ## Not proven
 
@@ -50,6 +48,8 @@ Lint, types, 3,628 tests and the production build pass on `main`.
   call after call, is not known.
 - The kept reading of the Flow history (`use cache: remote`) has only run without a database.
 - `lossStop` is covered by unit tests only, not by the test with the unreliable exchange.
+- The Bot page never ran against a real bot, Vercel Blob or Neon. Its tests use an in-memory store and
+  documents written by the database package's own writers.
 - The bot never traded against live Kalshi prices, and `apps/bot/src/main.ts` was started once by hand
   and has no test. The demo exchange is proven against the stand-in only.
 
@@ -66,6 +66,10 @@ Lint, types, 3,628 tests and the production build pass on `main`.
 - Do not run the server recorder and the shifts into the same Blob store.
 - The bot measures a quote's age from the last change of the best prices. In a quiet market most
   signals are then refused as too old. The refusals are in the log. The fix belongs in the hub.
+- The Bot page cannot choose the rule, the mode or whether a stop sells what the bot holds. It arms the
+  plan the control document holds, and the default plan when there is none.
+- The list of commands is in file storage (`bot/<userId>/commands/<YYYY-MM>.json`), not in the database.
+  A refused request from another account is not written to it.
 - There is no command to clear an unknown order. A run that ended with one cannot be armed again until
   the order resolves.
 - The signal log's chain shows tampering but is not a signature. Keep its head somewhere else from time
