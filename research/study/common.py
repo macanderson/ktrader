@@ -45,35 +45,27 @@ def minute_index(ts: pd.Series | pd.DatetimeIndex) -> np.ndarray:
 
 @dataclass(frozen=True)
 class Spot:
-    close: np.ndarray  # composite price at boundary i
-    avg: np.ndarray  # composite average price over the minute ending at boundary i
-    stale: np.ndarray  # True when neither venue traded in that minute
+    close: np.ndarray  # last price before boundary i
+    avg: np.ndarray  # average price over the minute ending at boundary i
+    stale: np.ndarray  # True when nothing traded in that minute
 
 
 def load_spot() -> Spot:
-    """Geometric mean of Coinbase and Bitstamp, ignoring minutes in which a venue did not trade."""
-    frames = {
-        name: pd.read_parquet(DATA / f"spot/{name}_btcusd_1m.parquet") for name in ("coinbase", "bitstamp")
-    }
-    n = max(minute_index(f["ts"]).max() for f in frames.values()) + 2
-    closes, avgs = [], []
-    for frame in frames.values():
-        live = frame[frame["volume"] > 0]
-        i = minute_index(live["ts"]) + 1  # a candle opening at m closes at boundary m + 1
-        close, avg = np.full(n, np.nan), np.full(n, np.nan)
-        close[i] = np.log(live["close"].to_numpy())
-        avg[i] = np.log(live[["open", "high", "low", "close"]].to_numpy().mean(axis=1))
-        closes.append(close)
-        avgs.append(avg)
-    with np.errstate(invalid="ignore"):
-        stacked_c, stacked_a = np.vstack(closes), np.vstack(avgs)
-        stale = np.isnan(stacked_c).all(axis=0)
-        safe = np.where(stale, 0.0, 1.0)
-        close = np.where(stale, np.nan, np.nansum(stacked_c, 0) / np.maximum((~np.isnan(stacked_c)).sum(0), 1) * safe)
-        avg = np.where(stale, np.nan, np.nansum(stacked_a, 0) / np.maximum((~np.isnan(stacked_a)).sum(0), 1) * safe)
-    close = pd.Series(close).ffill().bfill().to_numpy()
-    avg = pd.Series(avg).fillna(pd.Series(close)).to_numpy()
-    return Spot(close=np.exp(close), avg=np.exp(avg), stale=stale)
+    """Bitstamp's one-minute BTC/USD candles; a minute in which it did not trade carries the last price.
+
+    Bitstamp is one of the exchanges behind the settlement index.  Coinbase is left out on purpose:
+    its market data terms do not allow building or testing trading models with its prices.
+    """
+    candles = pd.read_parquet(DATA / "spot/bitstamp_btcusd_1m.parquet")
+    n = minute_index(candles["ts"]).max() + 2
+    live = candles[candles["volume"] > 0]
+    i = minute_index(live["ts"]) + 1  # a candle opening at m closes at boundary m + 1
+    close, avg = np.full(n, np.nan), np.full(n, np.nan)
+    close[i] = live["close"].to_numpy()
+    avg[i] = np.exp(np.log(live[["open", "high", "low", "close"]].to_numpy()).mean(axis=1))
+    stale = np.isnan(close)
+    filled = pd.Series(close).ffill().bfill()
+    return Spot(close=filled.to_numpy(), avg=pd.Series(avg).fillna(filled).to_numpy(), stale=stale)
 
 
 # --------------------------------------------------------------------------- #

@@ -39,6 +39,11 @@ separate invocations (they race on `apps/web/.next`).
   variables only and never reach the browser.
 - **Access.** Use documented public APIs only. Do not scrape kalshi.com and do
   not work around rate limits, geo-blocks or bot protection.
+- **Price sources.** Use Kraken, Bitstamp and Bullish, and the official index that
+  Kalshi relays. Never use Coinbase, Gemini or Crypto.com market data: their terms
+  rule out indexes, fair values or trading algorithms built on it, even in private.
+- **Kalshi's data.** It is for the account holder's own trading. Do not commit it,
+  republish it or show it to anyone else.
 - **Orders.** Only `apps/bot` may place one, and only through an `OrderGateway`
   behind the limits in `packages/core/src/risk`. The web app never does. Real
   money needs `BOT_ALLOW_LIVE=true` in the bot's environment and a fresh arm by

@@ -1,13 +1,19 @@
-"""Coinbase BTC-USD trades for the same random KXBTC15M windows that ``tapes.py --plan full`` draws.
+"""Kraken BTC/USD trades for every KXBTC15M window whose complete Kalshi tape is on disk.
 
 With both tapes on one clock the study can ask how quickly Kalshi's prices follow spot, and
 what a trader reacting after 0.2, 1, 5 or 15 seconds would have earned.
 
-Coinbase's public trades endpoint pages backwards by trade id, not by time.  A grid of
-(id, time) anchors turns a window's end time into a close first guess; a few probes refine it.
+Why Kraken: it is one of the exchanges behind the settlement index, its feed is one the app can
+use live, and its developer guide offers this history for backtesting.  Coinbase trades more, but
+its market data terms do not allow building or testing trading algorithms with it, so nothing in
+this project may use Coinbase prices.
 
-Output (git-ignored): ``data/spot/coinbase_windows/part-*.parquet`` (ticker, time, price, size,
+Source: ``GET https://api.kraken.com/0/public/Trades?pair=XBTUSD&since=<ns>``, oldest first, up to
+1000 trades a page, one request a second.
+
+Output (git-ignored): ``data/spot/kraken_windows/part-*.parquet`` (ticker, time, price, size,
 taker_buy) and ``ledger.jsonl``.  Each window covers two minutes before the open to the close.
+The script follows ``data/kalshi/tapes/full/ledger.jsonl``, so it can run next to ``tapes.py``.
 
 Usage: uv run --with httpx --with pandas --with pyarrow --with scipy \
          python research/fetch/spot_windows.py --max-minutes 60
@@ -16,10 +22,8 @@ Usage: uv run --with httpx --with pandas --with pyarrow --with scipy \
 from __future__ import annotations
 
 import argparse
-import bisect
 import json
 import os
-import queue
 import signal
 import threading
 import time
@@ -32,12 +36,11 @@ import pyarrow.parquet as pq
 
 import tapes
 
-URL = "https://api.exchange.coinbase.com/products/BTC-USD/trades"
-OUT = tapes.ROOT / "data/spot/coinbase_windows"
-ANCHORS = OUT / "anchors.json"
-FIRST = pd.Timestamp("2026-03-31T12:00:00Z")
-LAST = pd.Timestamp("2026-12-06T12:00:00Z")
+URL = "https://api.kraken.com/0/public/Trades"
+TAPES = tapes.ROOT / "data/kalshi/tapes/full/ledger.jsonl"
+OUT = tapes.ROOT / "data/spot/kraken_windows"
 LEAD = pd.Timedelta(seconds=120)
+BUSY = ("too many requests", "rate limit", "throttled", "unavailable", "busy")
 SCHEMA = pa.schema(
     [
         ("ticker", pa.dictionary(pa.int32(), pa.string())),
@@ -49,182 +52,124 @@ SCHEMA = pa.schema(
 )
 
 
-class Coinbase:
-    def __init__(self, rps: float, stop: threading.Event) -> None:
+class Kraken:
+    def __init__(self, stop: threading.Event) -> None:
         self.client = httpx.Client(timeout=30, headers={"User-Agent": tapes.USER_AGENT, "Accept": "application/json"})
-        self.budget, self.stop = tapes.Budget(rps), stop
+        self.stop, self.next, self.calls, self.waits = stop, 0.0, 0, 0
 
-    def page(self, after: int | None, limit: int = 1000) -> list[dict]:
-        params = {"limit": limit, **({"after": after} if after else {})}
-        for attempt in range(40):
-            if self.stop.is_set():
+    def page(self, since_ns: int) -> tuple[list[list], int]:
+        for attempt in range(12):
+            if self.stop.wait(max(0.0, self.next - time.monotonic())):
                 raise InterruptedError
-            self.budget.take(1)
+            self.next = time.monotonic() + 1.05
+            self.calls += 1
             try:
-                r = self.client.get(URL, params=params)
+                r = self.client.get(URL, params={"pair": "XBTUSD", "since": str(since_ns), "count": 1000})
             except httpx.HTTPError:
-                self.budget.errors += 1
-                time.sleep(min(8.0, 0.5 * 2 ** min(attempt, 4)))
+                self.stop.wait(min(30.0, 2.0**attempt))
                 continue
-            if r.status_code == 200:
-                return r.json()
             if r.status_code in (401, 403, 451):
                 raise tapes.Refused(str(r.status_code))
-            self.budget.pause(1.0)
-            time.sleep(min(10.0, 1.0 * 1.5 ** min(attempt, 6)))
-        raise TimeoutError("coinbase")
+            payload = r.json() if r.status_code == 200 else {"error": ["busy"]}
+            problem = "; ".join(payload["error"]).lower()
+            if not problem:
+                result = payload["result"]
+                return next(v for k, v in result.items() if k != "last"), int(result["last"])
+            if not any(word in problem for word in BUSY):
+                raise RuntimeError(f"kraken: {problem}")
+            self.waits += 1
+            self.stop.wait(min(60.0, 5.0 * 1.6**attempt))
+        raise TimeoutError("kraken")
 
-    def at(self, trade_id: int) -> float:
-        """Epoch seconds of the newest trade before ``trade_id``."""
-        return pd.Timestamp(self.page(trade_id, 1)[0]["time"]).timestamp()
-
-
-class Anchors:
-    """Sorted (time, id) pairs with linear interpolation; learns from every probe."""
-
-    def __init__(self, pairs: list[tuple[float, int]]) -> None:
-        self.pairs = sorted(pairs)
-        self.lock = threading.Lock()
-
-    def add(self, when: float, trade_id: int) -> None:
-        with self.lock:
-            bisect.insort(self.pairs, (when, trade_id))
-
-    def guess(self, when: float) -> int:
-        with self.lock:
-            i = min(max(bisect.bisect(self.pairs, (when, 0)), 1), len(self.pairs) - 1)
-            (t0, a), (t1, b) = self.pairs[i - 1], self.pairs[i]
-        return int(a + (b - a) * (when - t0) / max(t1 - t0, 1e-6))
-
-
-def build_anchors(cb: Coinbase) -> Anchors:
-    if ANCHORS.exists():
-        return Anchors([tuple(x) for x in json.loads(ANCHORS.read_text())])
-    newest = cb.page(None, 1)[0]
-    pairs = [(pd.Timestamp(newest["time"]).timestamp(), int(newest["trade_id"]))]
-    step = 200_000_000
-    while pairs[0][0] > FIRST.timestamp():  # walk back until the start is bracketed
-        i = pairs[0][1] - step
-        pairs.insert(0, (cb.at(i), i))
-    a = Anchors(pairs)
-    lo, hi = a.guess(FIRST.timestamp()), a.guess(LAST.timestamp())
-    for i in np.linspace(lo, hi, 320).astype(int):
-        a.add(cb.at(int(i)), int(i))
-    ANCHORS.write_text(json.dumps(a.pairs))
-    return a
+    def window(self, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+        """All trades in [start, end]."""
+        cursor, rows = start.value - 1, {}
+        while True:
+            batch, last = self.page(cursor)
+            rows.update({r[6]: r for r in batch})
+            if len(batch) < 1000 or last > end.value or last == cursor:
+                break
+            cursor = last
+        f = pd.DataFrame(
+            {
+                "time": pd.to_datetime(np.array([r[2] for r in rows.values()], dtype="float64"), unit="s", utc=True).floor("us"),
+                "price": [float(r[0]) for r in rows.values()],
+                "size": [float(r[1]) for r in rows.values()],
+                "taker_buy": [r[3] == "b" for r in rows.values()],  # the flag names the taker's side
+                "id": list(rows),
+            }
+        ).sort_values("id")
+        return f[(f["time"] >= start) & (f["time"] <= end)].drop(columns="id")
 
 
-def fetch(cb: Coinbase, anchors: Anchors, start: float, end: float) -> list[dict]:
-    """All trades in [start, end].  First land just past ``end``, then page backwards."""
-    cursor = anchors.guess(end + 1)
-    for _ in range(12):
-        when = cb.at(cursor)
-        anchors.add(when, cursor)
-        if end < when <= end + 90:
-            break
-        cursor = anchors.guess(end + 20) + (400 if when <= end else 0)
-    else:
-        raise LookupError("could not bracket the window")
-    out: list[dict] = []
-    while True:
-        batch = cb.page(cursor)
-        out += batch
-        if not batch or pd.Timestamp(batch[-1]["time"]).timestamp() < start:
-            return out
-        cursor = int(batch[-1]["trade_id"])
+def tickers(path) -> list[str]:
+    return [json.loads(line)["ticker"] for line in path.read_text().splitlines()] if path.exists() else []
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--max-minutes", type=float, default=30)
-    ap.add_argument("--max-jobs", type=int, default=None)
-    ap.add_argument("--rps", type=float, default=4.0)
-    ap.add_argument("--workers", type=int, default=4)
-    ap.add_argument("--flush", type=int, default=20)
+    ap.add_argument("--flush", type=int, default=10, help="windows per file")
     args = ap.parse_args()
-    if args.rps > 5:
-        ap.error("Coinbase allows 10 public requests a second per address; stay at 5 or below")
 
     OUT.mkdir(parents=True, exist_ok=True)
     ledger = OUT / "ledger.jsonl"
-    done = {json.loads(x)["ticker"] for x in ledger.read_text().splitlines()} if ledger.exists() else set()
-    jobs = tapes.plan_full(np.random.default_rng(tapes.SEED))
-    jobs = jobs[~jobs["ticker"].isin(done)]
-    jobs = jobs.head(args.max_jobs) if args.max_jobs else jobs
+    plan = tapes.plan_full(np.random.default_rng(tapes.SEED)).set_index("ticker")
+    done = set(tickers(ledger))
     stop = threading.Event()
     for s in (signal.SIGINT, signal.SIGTERM):
         signal.signal(s, lambda *_: stop.set())
-    cb = Coinbase(args.rps, stop)
-    anchors = build_anchors(cb)
-    print(f"done {len(done):,}, anchors {len(anchors.pairs):,}", flush=True)
-    work: queue.Queue = queue.Queue()
-    for job in jobs.itertuples(index=False):
-        work.put(job)
-    lock, frames, lines, failure = threading.Lock(), [], [], []
-    counts = {"windows": 0, "trades": 0, "skipped": 0, "parts": 0}
-    deadline = time.monotonic() + args.max_minutes * 60
+    kraken = Kraken(stop)
+    frames: list[pd.DataFrame] = []
+    lines: list[dict] = []
+    parts = trades = 0
 
     def flush() -> None:
+        nonlocal parts
         if not frames:
             return
-        name = f"part-{int(time.time() * 1000)}-{counts['parts']:04d}.parquet"
+        name = f"part-{int(time.time() * 1000)}-{parts:04d}.parquet"
         table = pd.concat(frames, ignore_index=True)
         table["ticker"] = table["ticker"].astype("category")
         pq.write_table(pa.Table.from_pandas(table, schema=SCHEMA, preserve_index=False), OUT / (name + ".tmp"), compression="zstd")
         os.replace(OUT / (name + ".tmp"), OUT / name)
         with ledger.open("a") as handle:
             handle.write("".join(json.dumps(x) + "\n" for x in lines))
-        counts["parts"] += 1
+        parts += 1
         frames.clear()
         lines.clear()
 
-    def worker() -> None:
-        while not stop.is_set() and time.monotonic() < deadline:
-            try:
-                job = work.get_nowait()
-            except queue.Empty:
-                return
-            start, end = (job.start - LEAD), job.end
-            try:
-                raw = fetch(cb, anchors, start.timestamp(), end.timestamp())
-            except InterruptedError:
-                return
-            except LookupError:
-                counts["skipped"] += 1
-                continue
-            except BaseException as error:  # noqa: BLE001 - reported by the main thread
-                failure.append(error)
-                stop.set()
-                return
-            f = pd.DataFrame({"time": pd.to_datetime([t["time"] for t in raw], utc=True, format="ISO8601"), "price": [float(t["price"]) for t in raw], "size": [float(t["size"]) for t in raw], "taker_buy": [t["side"] == "sell" for t in raw], "id": [t["trade_id"] for t in raw]})
-            f = f.drop_duplicates("id").sort_values("id")
-            f = f[(f["time"] >= start) & (f["time"] <= end)].drop(columns="id")
-            f.insert(0, "ticker", job.ticker)
-            with lock:
+    began = last = time.monotonic()
+    status = 0
+    try:
+        while not stop.is_set() and time.monotonic() - began < args.max_minutes * 60:
+            todo = [t for t in tickers(TAPES) if t not in done and t in plan.index]
+            if not todo:
+                flush()
+                stop.wait(20)
+            for ticker in todo:
+                if time.monotonic() - began > args.max_minutes * 60:
+                    break
+                job = plan.loc[ticker]
+                f = kraken.window(job["start"] - LEAD, job["end"])
+                f.insert(0, "ticker", ticker)
                 frames.append(f)
-                lines.append({"ticker": job.ticker, "trades": len(f)})
-                counts["windows"] += 1
-                counts["trades"] += len(f)
+                lines.append({"ticker": ticker, "trades": len(f)})
+                done.add(ticker)
+                trades += len(f)
                 if len(frames) >= args.flush:
                     flush()
-
-    began = last = time.monotonic()
-    threads = [threading.Thread(target=worker, daemon=True) for _ in range(args.workers)]
-    for t in threads:
-        t.start()
-    while any(t.is_alive() for t in threads):
-        time.sleep(0.5)
-        if time.monotonic() - last > 60:
-            last = time.monotonic()
-            print(f"{(last - began) / 60:5.1f} min {counts} calls {cb.budget.calls:,} limited {cb.budget.limited} errors {cb.budget.errors}", flush=True)
-    with lock:
-        flush()
-    ANCHORS.write_text(json.dumps(anchors.pairs))
-    print(f"finished after {(time.monotonic() - began) / 60:.1f} min: {counts}", flush=True)
-    if failure:
-        print("stopped by:", repr(failure[0]), flush=True)
-        return 1
-    return 0
+                if time.monotonic() - last > 60:
+                    last = time.monotonic()
+                    print(f"{(last - began) / 60:5.1f} min  windows {len(done):,}  trades {trades:,}  calls {kraken.calls:,}  told to wait {kraken.waits}", flush=True)
+    except InterruptedError:
+        pass
+    except (tapes.Refused, RuntimeError, TimeoutError) as error:
+        print("stopped by:", repr(error), flush=True)
+        status = 1
+    flush()
+    print(f"finished after {(time.monotonic() - began) / 60:.1f} min: {len(done):,} windows on disk", flush=True)
+    return status
 
 
 if __name__ == "__main__":

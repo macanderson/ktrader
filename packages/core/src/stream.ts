@@ -14,7 +14,7 @@ export type FeedMode = "socket" | "poll"
 export type FeedState = "connecting" | "live" | "delayed" | "down"
 
 export interface FeedHealth {
-  /** Stable id: "kalshi", "index", "coinbase", ... */
+  /** Stable id: "kalshi", "index", "kraken", ... */
   id: string
   label: string
   state: FeedState

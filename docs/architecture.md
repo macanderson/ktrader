@@ -70,6 +70,10 @@ real-time index. If the key is entitled to it we use it (`official`). Otherwise 
 use the median of several exchanges (`estimate`), and the page says so. The
 official index is never stored or republished.
 
+**Which exchanges.** Kraken, Bitstamp and Bullish. Coinbase, Gemini and Crypto.com
+are left out of the app and the research: their terms rule out using their prices
+for an index, a fair value or a trading algorithm, even for private use.
+
 ## From price to verdict
 
 1. `pricing/` turns Bitcoin's price, the strike, the time left and recent
@@ -105,9 +109,21 @@ the bot reads it every few seconds and writes `BotStatus`.
 | Ceilings    | Hard limits in the bot's environment. The lower of those and the page's limits applies              |
 | Arming      | Runs out by itself                                                                                  |
 | Every order | Checked against limits, quote age, time to close and existing positions before it is sent           |
-| Expiry      | Waiting orders carry an exchange-side expiry, so they die even if the bot does                      |
+| Expiry      | Waiting orders live two minutes at most and are renewed, so they die soon after the bot does        |
 | Stop        | Trips Kalshi's order group, which cancels everything and refuses new orders, then clears `enabled`  |
 | Doubt       | An order whose fate is unknown freezes that market until the exchange's own list settles it         |
+
+**If the bot itself is gone**, a stop from the page has nobody to carry it out, and
+Kalshi has no automatic cancel on disconnect. So nothing may depend on the bot
+being alive: waiting orders expire within two minutes, every order carries
+`cancel_order_on_pause`, the order group caps how much can fill in 15 seconds, and
+a position is never larger than its limits. When the bot's status is stale the page
+says so and shows when its last order expires.
+
+**Where it runs.** One small always-on server in AWS Ohio, where Kalshi's own
+addresses are. Only one copy may trade: it holds a lock, cancels everything on
+start, and reads positions back before its first order. Vercel functions stop after
+minutes and cannot do this job.
 
 ## Records and learning
 
@@ -134,6 +150,10 @@ There is one owner and no sign-in today. Three seams keep it cheap to change:
 
 Market data and predictions are shared. Keys, rules, limits, trades and bot runs
 belong to one person. The bot runs one isolated account at a time.
+
+The code is ready for that; the permissions are not. Kalshi's developer agreement
+limits its API to the account holder's own trading and rules out sharing its data,
+so opening this to other people needs Kalshi's written consent first.
 
 ## Settings
 
