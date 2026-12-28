@@ -77,7 +77,7 @@ const follow = (closeTs: number): Promise<void> =>
   )
 /** Looks results up the way the minute job does, with a Kalshi that answers this. */
 async function lookUp(ts: number, failure: Error): Promise<number> {
-  const { report, commit } = await collectResults({
+  const results = await collectResults({
     store,
     rest: {
       event: () => Promise.reject(failure),
@@ -86,8 +86,8 @@ async function lookUp(ts: number, failure: Error): Promise<number> {
     clock: { ...systemClock, now: () => ts },
     until: ts + MINUTE,
   })
-  await commit()
-  return report.gaveUp
+  await results.commit()
+  return results.report.gaveUp
 }
 const look = (now = NOW, hasDatabase = true) =>
   jobsHealth({ store, now, hasDatabase })
