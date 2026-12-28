@@ -1,2 +1,195 @@
-/** The trading process. Paper by default; see docs/architecture.md for what real money needs. */
-export {}
+/**
+ * The bot's process. It joins the live stream, runs the engine and hands both
+ * to the trader. It trades on paper unless its own environment allows the demo
+ * exchange. Real money is not connected: see `venues.ts`.
+ *
+ * Commands come from the control document only. The process ends cleanly on
+ * SIGTERM, on SIGINT, or when its shift is over: it stops placing orders,
+ * cancels what waits and gives the lease up before it goes.
+ */
+import { randomUUID } from "node:crypto"
+
+import type { LiveEvent, MarketSpec, Side } from "@ktrader/core"
+import { DOLLAR } from "@ktrader/core"
+import { createEngine } from "@ktrader/core/live/engine"
+import {
+  environmentVault,
+  getDb,
+  getViewer,
+  openDocuments,
+  saveBotHistory,
+} from "@ktrader/db"
+import type { BotHistory, KeyPurpose, Viewer } from "@ktrader/db"
+import { watchExchanges } from "@ktrader/feeds/exchanges/watch"
+import { DEMO_HOSTS } from "@ktrader/kalshi/hosts"
+import { createMinuteHistory } from "@ktrader/live/history"
+import { quickRest } from "@ktrader/live/jobs/kalshi"
+import { readNewsDocument } from "@ktrader/live/jobs/news"
+import { openHub, parseKey } from "@ktrader/live/open-hub"
+import type { ReadKey } from "@ktrader/live/open-hub"
+import { readLearned } from "@ktrader/live/trust"
+
+import { ConfigError, readConfig } from "./config"
+import { consoleLog, reasonOf, sentence } from "./log"
+import { Trader } from "./trader"
+import { venueOpener } from "./venues"
+
+const LOOK_EVERY_MS = 250
+const MINUTE = 60_000
+/** A look that takes longer than this is worth a line: the store or the exchange is slow. */
+const SLOW_LOOK_MS = 5_000
+
+const log = consoleLog(Date.now)
+
+async function findKey(viewer: Viewer, purpose: KeyPurpose): Promise<ReadKey> {
+  const vault = environmentVault()
+  const handle = await vault.find(viewer, purpose)
+  return handle ? vault.open(handle, parseKey) : parseKey(null)
+}
+
+async function main(): Promise<number> {
+  const config = readConfig(process.env)
+  const { switches } = config
+  const store = openDocuments(process.env)
+  if (store.kind === "memory")
+    throw new ConfigError(
+      "The bot has nowhere to keep its books and to read its commands from. Set BLOB_READ_WRITE_TOKEN to the token of the web app's Blob store."
+    )
+  const viewer = await getViewer()
+  const startedTs = Date.now()
+  const holder = `${startedTs.toString(36)}-${randomUUID().slice(0, 8)}`
+
+  // Prices come from the exchange that is traded on: the demo exchange has books of its own.
+  const key = await findKey(viewer, switches.allowDemo ? "demo" : "read")
+  if (key.whyPolling) log("warn", key.whyPolling)
+  if (!key.credentials)
+    log(
+      "warn",
+      "Prices that are read every few seconds are too old for the limits most of the time, so the bot will rarely trade."
+    )
+  const hub = openHub({
+    ...key,
+    watchExchanges,
+    ...(switches.allowDemo && { hosts: DEMO_HOSTS }),
+  })
+
+  const engine = createEngine({
+    closes: [],
+    learned: {},
+    events: [],
+    // The engine sizes hand trades with these. The bot's sizes come from its rule and its limits.
+    settings: { bankroll: config.paperCash, risk: "standard" },
+  })
+  // Public reads of the real exchange: Bitcoin's last hours, and results that the stream no longer shows.
+  const rest = quickRest()
+  const history = createMinuteHistory(rest)
+  const refresh = async (): Promise<void> => {
+    const now = Date.now()
+    const parts = await Promise.allSettled([
+      history(now).then(({ closes }) => {
+        if (closes.length > 0) engine.update({ closes })
+      }),
+      readLearned(store).then((learned) => {
+        engine.update({ learned })
+      }),
+      readNewsDocument(store).then((news) => {
+        engine.update({ events: news?.events ?? [] })
+      }),
+    ])
+    for (const part of parts)
+      if (part.status === "rejected")
+        log(
+          "warn",
+          `Something the odds rest on could not be read: ${sentence(reasonOf(part.reason))}`
+        )
+  }
+
+  const findResult = async (spec: MarketSpec): Promise<Side | null> => {
+    const event = await rest.event(spec.eventTicker)
+    const found = event.markets.find((row) => row.spec.ticker === spec.ticker)
+    return found?.spec.result ?? null
+  }
+  const saveHistory = async (history: BotHistory): Promise<void> => {
+    const db = await getDb()
+    if (db) await saveBotHistory(db, viewer, history)
+  }
+
+  const trader = new Trader({
+    store,
+    viewer,
+    holder,
+    switches,
+    ceilings: config.ceilings,
+    paperCash: config.paperCash,
+    shiftEndsTs: config.shiftMs === null ? null : startedTs + config.shiftMs,
+    engine,
+    open: venueOpener({
+      switches,
+      holder,
+      demoKey: switches.allowDemo ? key.credentials : null,
+    }),
+    // The demo exchange settles its own markets. The public read above asks the real one.
+    findResult: switches.allowDemo ? undefined : findResult,
+    saveHistory: process.env.DATABASE_URL ? saveHistory : undefined,
+    log,
+  })
+
+  log(
+    "info",
+    `The bot ${holder} starts. It may trade on paper${switches.allowDemo ? " and on the demo exchange" : ""}. Paper money: $${config.paperCash / DOLLAR}.${config.shiftMs === null ? "" : ` Its shift lasts ${config.shiftMs / MINUTE} minutes.`}`
+  )
+  if (switches.allowLive)
+    log(
+      "warn",
+      "BOT_ALLOW_LIVE is set, but this version of the bot does not trade with real money."
+    )
+
+  const hear = (event: LiveEvent): void => {
+    trader.hear(event, Date.now())
+  }
+  hub.snapshot().forEach(hear)
+  const leave = hub.on(hear)
+  hub.start()
+  await refresh()
+  const refreshing = setInterval(() => void refresh(), MINUTE)
+
+  for (const signal of ["SIGTERM", "SIGINT"] as const)
+    process.on(signal, () => {
+      log("info", `Told to stop with ${signal}. Handing over.`)
+      trader.leave()
+    })
+  process.on("unhandledRejection", (error) => {
+    log(
+      "error",
+      `Something failed that nobody handled: ${sentence(reasonOf(error))}`
+    )
+  })
+
+  // One look after the other. A look never throws: what goes wrong is in the status.
+  while (!trader.isGone) {
+    const started = Date.now()
+    await trader.look(started)
+    const took = Date.now() - started
+    if (took > SLOW_LOOK_MS)
+      log("warn", `One look took ${Math.round(took / 1_000)} seconds.`)
+    await new Promise((done) =>
+      setTimeout(done, Math.max(0, LOOK_EVERY_MS - took))
+    )
+  }
+  clearInterval(refreshing)
+  leave()
+  hub.stop()
+  return 0
+}
+
+main().then(
+  (code) => {
+    process.exit(code)
+  },
+  (error: unknown) => {
+    if (error instanceof ConfigError) log("error", error.message)
+    else log("error", `The bot could not start: ${sentence(reasonOf(error))}`)
+    // 78 is "configuration error" to systemd, which then does not start it again and again.
+    process.exit(error instanceof ConfigError ? 78 : 1)
+  }
+)

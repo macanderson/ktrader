@@ -1,0 +1,1845 @@
+/**
+ * The trader: the one part of the project that sends orders.
+ *
+ * It has no clock and no timer. Whoever runs it hands it every event of the
+ * live stream (`hear`) and asks it to look a few times a second (`look`), each
+ * time with the time. So a test can run a whole day in a moment, and the same
+ * events at the same times always give the same orders.
+ *
+ * What it promises:
+ *
+ * - **One trader at a time.** It trades only while it holds the lease in the
+ *   bot's state document, and every save is made on the condition that nobody
+ *   else has written since. An order is only ever sent right after a save.
+ * - **Saved before sent.** A look works on a copy of the state. The copy is
+ *   saved, then the new lines go into the signal log, then the orders leave. A
+ *   crash in between leaves an order on disk that was never sent, never one
+ *   that was sent and is not on disk.
+ * - **No order twice.** An order's id follows from the run, the market and the
+ *   rule's own count, and the ledger accepts an id once.
+ * - **Every order passes the limits** of `packages/core/src/risk`, with the
+ *   account and the ledger as that code wants them: a fill goes into both at
+ *   once, the limits see the orders of `openOrders`, a result is booked only
+ *   when `canSettle` says so.
+ * - **The rule is the frozen one.** A run that counts starts only when the
+ *   plan's checksum is the checksum of the rule as this code would trade it.
+ */
+import type {
+  Book,
+  BotControl,
+  BotState,
+  BotStatus,
+  BotSwitches,
+  EquityPoint,
+  Fill,
+  LiveEvent,
+  MarketSpec,
+  MarketView,
+  Micros,
+  Order,
+  OrderGateway,
+  OrderRequest,
+  Position,
+  Quote,
+  RiskLimits,
+  RunMode,
+  Side,
+  SignalHead,
+  SignalLine,
+  StopReason,
+} from "@ktrader/core"
+import {
+  permission,
+  planProblem,
+  QUOTE_AFTER_MS,
+  ruleChecksum,
+} from "@ktrader/core"
+import type { Engine } from "@ktrader/core/live/engine"
+import type { Account } from "@ktrader/core/risk/account"
+import {
+  drawdown,
+  flatPosition,
+  openAccount,
+  openPositions,
+  pnlOnDay,
+  recordFill,
+  recordResult,
+  totalPnl,
+  totalRisk,
+} from "@ktrader/core/risk/account"
+import type { OrderContext } from "@ktrader/core/risk/limits"
+import { checkOrder, combineLimits, lossStop } from "@ktrader/core/risk/limits"
+import {
+  canSettle,
+  commandsOf,
+  endOrder,
+  isOver,
+  noteFill,
+  noteOrder,
+  openOrders,
+  ordersToRenew,
+  recoverLedger,
+  startOrder,
+} from "@ktrader/core/risk/order-machine"
+import { NEW_RULE_STATE, stepRule } from "@ktrader/core/sim/rule-engine"
+import type {
+  BotHistory,
+  BotSaved,
+  ControlReading,
+  DocumentStore,
+  SavedRun,
+  Viewer,
+  WatchedSignal,
+} from "@ktrader/db"
+import {
+  appendSignals,
+  chainSignal,
+  changeBotControl,
+  checkSignalLog,
+  NO_SIGNALS,
+  readBotControl,
+  readBotState,
+  readBotStatus,
+  replaceBotState,
+  SignalConflict,
+  takeBotLease,
+  writeBotStatus,
+} from "@ktrader/db"
+
+import {
+  flattenRequest,
+  forgetMarkets,
+  newRunAccount,
+  positionMismatch,
+  remainderFills,
+  seenBook,
+  withCash,
+} from "./books"
+import type { Log } from "./log"
+import { reasonOf, sentence } from "./log"
+
+/** Somewhere to trade, as the trader needs it. */
+export interface Venue {
+  gateway: OrderGateway
+  /** For a gateway that fills on paper: the live stream. */
+  hear?(event: LiveEvent, now: number): void
+  /** For a gateway without a clock: the time. */
+  advance?(now: number): void
+}
+
+export interface TraderTiming {
+  /** Between two reads of the commands. */
+  controlMs: number
+  /** The state and the status are saved at least this often, as a sign of life. */
+  heartbeatMs: number
+  /** How long the lease holds without a save. Longer than `heartbeatMs`, by a wide margin. */
+  leaseMs: number
+  /** Between two tries to take the lease while somebody else holds it. */
+  leaseRetryMs: number
+  /** An order without an answer for this long counts as unknown. */
+  answerMs: number
+  /** News about an order waits this long for the trades it speaks of. After that the books and the exchange differ. */
+  fillWaitMs: number
+  /** An order that is still unknown this long after its last chance to trade stops the run. */
+  doubtMs: number
+  /** Between two comparisons of the positions with the exchange's. */
+  positionsMs: number
+  /** How soon the positions are compared again after they differed. Only a difference that is seen twice counts. */
+  recheckMs: number
+  /** Between two look-ups of a result that the stream no longer shows. */
+  resultMs: number
+  /** How long a shift waits for its orders to end before it gives the lease up anyway. */
+  leaveMs: number
+  /** How long after its close a market that is done with is kept in the books. */
+  retireMs: number
+  /** Between two tries to reach the exchange. */
+  venueRetryMs: number
+  /** How late a price may be written down and still count as the price of its moment. */
+  quoteSlackMs: number
+  /** Between two saves of the history. */
+  historyMs: number
+}
+
+export const TIMING: TraderTiming = {
+  controlMs: 5_000,
+  heartbeatMs: 30_000,
+  leaseMs: 90_000,
+  leaseRetryMs: 2_000,
+  answerMs: 15_000,
+  fillWaitMs: 60_000,
+  doubtMs: 120_000,
+  positionsMs: 30_000,
+  recheckMs: 5_000,
+  resultMs: 30_000,
+  leaveMs: 30_000,
+  retireMs: 3_600_000,
+  venueRetryMs: 30_000,
+  quoteSlackMs: 5_000,
+  historyMs: 15_000,
+}
+
+export interface TraderOptions {
+  store: DocumentStore
+  viewer: Viewer
+  /** Names this process. A new one for every start. */
+  holder: string
+  /** What this process's own environment allows. */
+  switches: BotSwitches
+  /** The ceilings of this process's own environment. The stricter of these and the owner's limits applies. */
+  ceilings: RiskLimits
+  /** Paper money to start with, when there are no paper books yet. */
+  paperCash: Micros
+  /** When this shift hands over. Null for a process that runs until it is told to leave. */
+  shiftEndsTs: number | null
+  /** The engine that turns the stream into what a rule sees. The trader feeds it. */
+  engine: Pick<Engine, "push" | "view">
+  /** Opens the place to trade for a mode. Throws one plain sentence when that is not possible here. */
+  open(mode: RunMode, account: Account, now: number): Venue
+  /** Looks up the result of a market that the stream no longer lists. Null when there is none yet. */
+  findResult?: (spec: MarketSpec) => Promise<Side | null>
+  /** Writes the history to Postgres. Left out, there is none. */
+  saveHistory?: (history: BotHistory) => Promise<void>
+  log?: Log
+  timing?: Partial<TraderTiming>
+}
+
+type Phase =
+  /** Somebody else holds the lease, or it was not asked for yet. */
+  | "waiting"
+  | "holding"
+  /** The shift is over: nothing new is sent, and what waits is canceled. */
+  | "leaving"
+  /** The lease is given up. This trader does nothing any more. */
+  | "gone"
+
+type News =
+  | { kind: "fill"; fill: Fill }
+  | { kind: "order"; order: Order }
+  | { kind: "halt"; why: string }
+  | {
+      kind: "started"
+      answers: Order[]
+      positions: Position[] | null
+      cash: Micros | null
+    }
+  | { kind: "start failed"; why: string }
+  | { kind: "positions"; positions: Position[]; askedAt: number }
+  | { kind: "saved history"; orders: string[]; fills: string[] }
+
+/** One look: the copy of the state it works on, and what it wants done once that copy is saved. */
+interface Look {
+  now: number
+  draft: BotSaved
+  /** News in the inbox that this look takes in. */
+  taken: number
+  held: { order: Order; since: number }[]
+  limits: RiskLimits
+  sends: OrderRequest[]
+  cancels: Order[]
+  renews: { order: Order; expiresTs: number }[]
+  /** Run once the copy is saved. */
+  after: (() => void)[]
+  /** Why the books and the exchange disagree, when they do. */
+  mismatch: string | null
+  /** Why the gateway stopped trading by itself, when it did. */
+  halt: string | null
+  /** True in the look that started a run: its first order waits for the next one. */
+  started: boolean
+  /** What the exchange showed when the gateway had started, to be compared once its answers are taken in. */
+  shown: { positions: Position[] | null; cash: Micros | null } | null
+}
+
+/** The most rows that wait for the history. With more, the oldest go. */
+const MOST_UNSAVED = 2_000
+const AGAIN_MS = 2_000
+const OWNER_STOPS: readonly StopReason[] = ["stopped_by_owner", "expired"]
+const MODE_WORDS: Record<RunMode, string> = {
+  paper: "paper",
+  demo: "the demo exchange",
+  live: "real money",
+}
+
+const STOP_NOTES: Record<"daily_loss" | "total_loss" | "drawdown", string> = {
+  daily_loss: "The loss of the day reached its limit.",
+  total_loss: "The loss of the run reached its limit.",
+  drawdown: "The run fell as far from its best point as the limit allows.",
+}
+
+/** The state of a bot that has never run. */
+export const freshState = (
+  paperCash: Micros,
+  head: SignalHead = NO_SIGNALS
+): Omit<BotSaved, "lease"> => ({
+  version: 1,
+  mode: "paper",
+  shelved: {},
+  run: null,
+  account: openAccount(paperCash),
+  ledger: {},
+  booked: {},
+  fills: {},
+  rules: {},
+  markets: {},
+  results: {},
+  signals: { head, outbox: [], watching: [], refused: {} },
+  unsaved: { orders: [], fills: [] },
+})
+
+/** The state as text, without the part that changes with every heartbeat. */
+const textOf = (saved: BotSaved): string =>
+  JSON.stringify({ ...saved, lease: { ...saved.lease, leaseUntil: 0 } })
+
+const without = <T>(
+  by: Readonly<Record<string, T>>,
+  keys: ReadonlySet<string>
+): Record<string, T> =>
+  Object.fromEntries(Object.entries(by).filter(([key]) => !keys.has(key)))
+
+/** An order as the exchange knows it, without what only the ledger knows. */
+const plain = (order: Order & { mayHaveClosed?: number }): Order => {
+  const { mayHaveClosed: _, ...rest } = order
+  return rest
+}
+
+/** The last moment at which an order can still trade. */
+const lastChance = (order: Order, answerMs: number): number =>
+  order.expiresTs ?? order.createdTs + answerMs
+
+/** The saved books cannot be used. The message says what is missing. */
+class UnreadableBooks extends Error {
+  override readonly name = "UnreadableBooks"
+}
+
+export class Trader {
+  private readonly timing: TraderTiming
+  private phase: Phase = "waiting"
+  private saved: BotSaved | null = null
+  private etag: string | null = null
+  private savedText = ""
+  private savedAt = -Infinity
+  private startedTs: number | null = null
+
+  private venue: Venue | null = null
+  private venueState: "none" | "starting" | "ready" = "none"
+  private venueRetryAt = -Infinity
+  private venueProblem: string | null = null
+  private isResuming = false
+
+  private inbox: News[] = []
+  private held: Look["held"] = []
+  /** Orders that are saved and not sent yet, because the signal log could not be written. */
+  private unsent: { request: OrderRequest; since: number }[] = []
+
+  private reading: ControlReading | null = null
+  private controlAt = -Infinity
+  private leaseAt = -Infinity
+  private leaseHolder: string | null = null
+  private wantsToLeave = false
+  private leaveBy = Infinity
+
+  private specs = new Map<string, MarketSpec>()
+  private readonly quotes = new Map<string, Quote>()
+  private readonly books = new Map<string, Book>()
+  private readonly results = new Map<string, Side>()
+
+  /** When something was last asked for, so that it is not asked for at every look. */
+  private readonly asked = new Map<string, number>()
+  private readonly lastFillAt = new Map<string, number>()
+  private readonly checksums = new Map<string, string>()
+  private readonly pastRuns = new Map<string, BotHistory["run"]>()
+  private equity: EquityPoint[] = []
+  private isSavingHistory = false
+  private hadMismatch = false
+  private isBusy = false
+  /** Counts the times the lease was taken. News from before the last time is dropped. */
+  private session = 0
+
+  /** Why the run on duty may not trade although it is armed. */
+  private blocked: string | null = null
+  /** What went wrong at the last look, if anything. */
+  private trouble: string | null = null
+  /** Something that needs the owner: it stays until a new run starts. */
+  private alarm: string | null = null
+  private statusText = ""
+  private statusAt = -Infinity
+  private lastStatus: BotStatus | null = null
+
+  constructor(private readonly options: TraderOptions) {
+    this.timing = { ...TIMING, ...options.timing }
+    if (this.timing.leaseMs < 2 * this.timing.heartbeatMs)
+      throw new Error("The lease has to hold for two heartbeats at least.")
+  }
+
+  /** True once the lease is given up, or was never taken before the shift ended. */
+  get isGone(): boolean {
+    return this.phase === "gone"
+  }
+
+  /** True while this process is the one that trades. */
+  get isHolding(): boolean {
+    return this.phase === "holding" || this.phase === "leaving"
+  }
+
+  /** The state as it was last saved. For tests and for the log. */
+  get state(): BotSaved | null {
+    return this.saved
+  }
+
+  /** The status as it was last written. */
+  get status(): BotStatus | null {
+    return this.lastStatus
+  }
+
+  /** Asks the trader to hand over: it stops placing orders, cancels what waits and gives the lease up. */
+  leave(): void {
+    this.wantsToLeave = true
+  }
+
+  /** Takes in one event of the live stream at the moment it arrived. */
+  hear(event: LiveEvent, now: number): void {
+    this.options.engine.push(event)
+    this.venue?.hear?.(event, now)
+    switch (event.type) {
+      case "hello":
+        this.quotes.clear()
+        this.books.clear()
+        return
+      case "markets":
+        this.specs = new Map(event.markets.map((spec) => [spec.ticker, spec]))
+        for (const { ticker, result } of event.markets)
+          if (result !== null) this.results.set(ticker, result)
+        return
+      case "quotes":
+        for (const quote of event.quotes)
+          if (quote.ts >= (this.quotes.get(quote.ticker)?.ts ?? 0))
+            this.quotes.set(quote.ticker, quote)
+        return
+      case "book":
+        if (event.book.ts >= (this.books.get(event.book.ticker)?.ts ?? 0))
+          this.books.set(event.book.ticker, event.book)
+        return
+      case "prints":
+      case "index":
+      case "health":
+      case "bye":
+        return
+    }
+  }
+
+  /** One look at everything. Looks never overlap: one that comes while another runs does nothing. */
+  async look(now: number): Promise<void> {
+    if (this.isBusy) return
+    this.isBusy = true
+    try {
+      await this.step(now)
+      this.trouble = null
+    } catch (error) {
+      const trouble = sentence(reasonOf(error))
+      if (trouble !== this.trouble) this.say("error", trouble)
+      this.trouble = trouble
+      if (this.isHolding) await this.writeStatus(now).catch(() => undefined)
+      else if (error instanceof UnreadableBooks)
+        await this.reportBooks(now, trouble).catch(() => undefined)
+    } finally {
+      this.isBusy = false
+    }
+  }
+
+  /**
+   * Nobody can trade on books that cannot be read, so nobody holds the lease
+   * and nobody else would say so. The last status goes back with the problem
+   * in it. Its numbers are the last ones that were known.
+   */
+  private async reportBooks(now: number, problem: string): Promise<void> {
+    const { store, viewer, holder, shiftEndsTs } = this.options
+    const last = await readBotStatus(store, viewer)
+    if (last === null) return
+    const isSaid = last.problem === problem && last.shift.holder === holder
+    if (isSaid && now - last.heartbeatTs < this.timing.heartbeatMs) return
+    await writeBotStatus(store, viewer, {
+      ...last,
+      heartbeatTs: now,
+      state: "halted",
+      note: problem,
+      problem,
+      shift: {
+        holder,
+        startedTs: this.startedTs ?? now,
+        endsTs: shiftEndsTs,
+        leaseUntil: now,
+      },
+    })
+  }
+
+  private say(level: Parameters<Log>[0], message: string): void {
+    this.options.log?.(level, message)
+  }
+
+  /** True when `what` was not asked for within the last `everyMs`. Asking counts. */
+  private isDue(what: string, now: number, everyMs: number): boolean {
+    if (now - (this.asked.get(what) ?? -Infinity) < everyMs) return false
+    this.asked.set(what, now)
+    return true
+  }
+
+  private async step(now: number): Promise<void> {
+    const { shiftEndsTs } = this.options
+    if (shiftEndsTs !== null && now >= shiftEndsTs) this.wantsToLeave = true
+    if (this.phase === "gone") return
+    if (this.phase === "waiting") {
+      if (this.wantsToLeave) this.phase = "gone"
+      else await this.takeOver(now)
+      return
+    }
+    if (!this.saved)
+      throw new Error("The trader holds the lease without a state.")
+    if (this.phase === "holding" && this.wantsToLeave) {
+      this.phase = "leaving"
+      this.leaveBy = now + this.timing.leaveMs
+      this.say(
+        "info",
+        "The shift is over. Canceling what waits before handing over."
+      )
+    }
+    this.venue?.advance?.(now)
+    if (
+      this.venueState === "none" &&
+      this.phase === "holding" &&
+      now >= this.venueRetryAt
+    )
+      this.startVenue(now)
+    await this.readControl(now)
+    this.giveUpUnsent(now)
+
+    const look: Look = {
+      now,
+      draft: { ...this.saved },
+      taken: this.inbox.length,
+      held: [...this.held],
+      limits: this.limitsNow(),
+      sends: [],
+      cancels: [],
+      renews: [],
+      after: [],
+      mismatch: null,
+      halt: null,
+      started: false,
+      shown: null,
+    }
+    this.takeNews(look)
+    this.settleOrders(look)
+    this.takeResults(look)
+    this.decide(look)
+    if (this.mayTrade(look)) {
+      this.trade(look)
+      look.renews = ordersToRenew(look.draft.ledger, now).filter(({ order }) =>
+        this.isDue(`renew:${order.clientId}`, now, AGAIN_MS)
+      )
+    } else this.windDown(look)
+    this.watchSignals(look)
+    this.retire(look)
+    this.askAround(look)
+
+    const isReleased =
+      this.phase === "leaving" &&
+      (openOrders(look.draft.ledger).length === 0 || now >= this.leaveBy)
+    if (!(await this.commit(look, isReleased))) return
+    this.unsent.push(...look.sends.map((request) => ({ request, since: now })))
+    const isLogged = await this.flushSignals()
+    for (const action of look.after) action()
+    if (isReleased) {
+      this.phase = "gone"
+      this.venue?.gateway.stop()
+      this.say("info", "The lease is given up. This shift has ended.")
+    } else if (isLogged) this.send(look)
+    await this.writeStatus(now)
+    this.saveHistory(now)
+  }
+
+  /* The lease */
+
+  private async takeOver(now: number): Promise<void> {
+    if (now < this.leaseAt) return
+    this.leaseAt = now + this.timing.leaseRetryMs
+    const { store, viewer, holder, shiftEndsTs, paperCash } = this.options
+    const before = await readBotState(store, viewer)
+    let head = NO_SIGNALS
+    if (before.saved === null && before.problem === null) {
+      // New books, but perhaps not a new signal log: the chain goes on where it ends.
+      const check = await checkSignalLog(store, viewer)
+      if (!check.ok)
+        throw new Error(
+          `The signal log does not add up, so nothing is added to it. ${check.problem ?? ""}`
+        )
+      head = check.head
+    }
+    this.startedTs ??= now
+    const me = { holder, startedTs: this.startedTs, endsTs: shiftEndsTs }
+    const answer = await takeBotLease(
+      store,
+      viewer,
+      me,
+      now,
+      this.timing.leaseMs,
+      () => freshState(paperCash, head)
+    )
+    if (answer.kind === "unreadable") throw new UnreadableBooks(answer.problem)
+    if (answer.kind === "held") {
+      if (answer.lease.holder !== this.leaseHolder)
+        this.say("info", "Another process trades. Waiting for its lease.")
+      this.leaseHolder = answer.lease.holder
+      return
+    }
+    // What had no answer when the last process ended may have been sent or not.
+    this.saved = { ...answer.saved, ledger: recoverLedger(answer.saved.ledger) }
+    this.etag = answer.etag
+    this.savedText = textOf(answer.saved)
+    this.savedAt = now
+    this.phase = "holding"
+    this.session += 1
+    this.inbox = []
+    this.held = []
+    this.unsent = []
+    this.controlAt = -Infinity
+    const waiting = openOrders(this.saved.ledger).length
+    const held = openPositions(this.saved.account).length
+    this.say(
+      "info",
+      `Took the lease. Read back ${waiting} open orders and ${held} positions.`
+    )
+    this.startVenue(now)
+  }
+
+  private startVenue(now: number): void {
+    const { saved } = this
+    if (!saved) return
+    let venue: Venue
+    try {
+      venue = this.options.open(saved.mode, saved.account, now)
+    } catch (error) {
+      const problem = sentence(reasonOf(error))
+      if (problem !== this.venueProblem) this.say("warn", problem)
+      this.venueProblem = problem
+      this.venueRetryAt = now + this.timing.venueRetryMs
+      return
+    }
+    this.venue = venue
+    this.venueState = "starting"
+    this.venueProblem = null
+    const { gateway } = venue
+    const isMine = (): boolean => this.venue === venue
+    const tell = (news: News): void => {
+      if (isMine()) this.inbox.push(news)
+    }
+    gateway.onFill((fill) => {
+      tell({ kind: "fill", fill })
+    })
+    gateway.onOrder((order) => {
+      tell({ kind: "order", order })
+    })
+    gateway.onHalt((why) => {
+      tell({ kind: "halt", why })
+    })
+    // What the stream has shown so far, for a gateway that fills on paper.
+    venue.hear?.({ type: "markets", markets: [...this.specs.values()] }, now)
+    venue.hear?.({ type: "quotes", quotes: [...this.quotes.values()] }, now)
+    for (const book of this.books.values())
+      venue.hear?.({ type: "book", book }, now)
+
+    const unsettled = openOrders(saved.ledger).map(plain)
+    const isPaper = saved.mode === "paper"
+    gateway
+      .start(unsettled)
+      .then(async (answers) => {
+        // On paper the gateway's books are these books. Elsewhere the exchange has its own.
+        const [positions, cash] = isPaper
+          ? [null, null]
+          : await Promise.all([gateway.positions(), gateway.balance()])
+        tell({ kind: "started", answers, positions, cash })
+      })
+      .catch((error: unknown) => {
+        tell({ kind: "start failed", why: sentence(reasonOf(error)) })
+      })
+  }
+
+  private dropVenue(now: number, why: string | null): void {
+    this.venue?.gateway.stop()
+    this.venue = null
+    this.venueState = "none"
+    this.venueProblem = why
+    this.venueRetryAt = why === null ? now : now + this.timing.venueRetryMs
+    this.isResuming = false
+  }
+
+  /** Somebody else has written the state: this process no longer trades. */
+  private lose(now: number): void {
+    this.say(
+      "warn",
+      "Another process has taken the lease. This one stops trading."
+    )
+    this.dropVenue(now, null)
+    this.phase = "waiting"
+    this.saved = null
+    this.etag = null
+    this.inbox = []
+    this.held = []
+    this.unsent = []
+    this.leaseAt = now + this.timing.leaseRetryMs
+  }
+
+  /* The commands */
+
+  private async readControl(now: number): Promise<void> {
+    if (now - this.controlAt < this.timing.controlMs) return
+    this.controlAt = now
+    const { store, viewer } = this.options
+    const reading = await readBotControl(store, viewer)
+    // A store that does not answer says nothing about what the owner wants. The last word stands.
+    if (reading.problem === "unreachable") {
+      if (!this.reading) {
+        // There is no last word yet. Nothing is decided until there is one.
+        this.controlAt = -Infinity
+        throw new Error("The commands cannot be read right now.")
+      }
+      this.reading = { ...this.reading, problem: "unreachable" }
+      return
+    }
+    this.reading = reading
+  }
+
+  private get control(): BotControl {
+    if (!this.reading) throw new Error("The commands were not read yet.")
+    return this.reading.control
+  }
+
+  private limitsNow(): RiskLimits {
+    return combineLimits(this.control.limits, this.options.ceilings)
+  }
+
+  private checksumOf(rule: SavedRun["rule"]): string {
+    const key = JSON.stringify(rule)
+    const known = this.checksums.get(key)
+    if (known !== undefined) return known
+    const checksum = ruleChecksum(rule)
+    this.checksums.set(key, checksum)
+    return checksum
+  }
+
+  /* News from the gateway */
+
+  private takeNews(look: Look): void {
+    const { draft, now } = look
+    for (const news of this.inbox.slice(0, look.taken))
+      switch (news.kind) {
+        case "fill":
+          this.book(look, news.fill)
+          break
+        case "order":
+          look.held.push({ order: news.order, since: now })
+          break
+        case "halt":
+          look.halt = news.why
+          break
+        case "started":
+          this.venueState = "ready"
+          for (const answer of news.answers) this.adopt(look, answer)
+          look.shown = { positions: news.positions, cash: news.cash }
+          this.say("info", `Trading on ${MODE_WORDS[draft.mode]} is ready.`)
+          break
+        case "start failed":
+          this.dropVenue(now, news.why)
+          this.say("warn", `The exchange could not be reached. ${news.why}`)
+          break
+        case "positions": {
+          const tickers = this.comparable(look, news.positions, news.askedAt)
+          const problem = positionMismatch(
+            draft.account,
+            news.positions,
+            tickers
+          )
+          // Once can be a list that trails. Twice in a row, some seconds apart, is a difference.
+          if (problem !== null && this.hadMismatch) look.mismatch ??= problem
+          this.hadMismatch = problem !== null
+          if (problem !== null) {
+            const { positionsMs, recheckMs } = this.timing
+            this.asked.set("positions", now - positionsMs + recheckMs)
+          }
+          break
+        }
+        case "saved history": {
+          const orders = new Set(news.orders)
+          const fills = new Set(news.fills)
+          draft.unsaved = {
+            orders: draft.unsaved.orders.filter(
+              (order) => !orders.has(JSON.stringify(order))
+            ),
+            fills: draft.unsaved.fills.filter(({ id }) => !fills.has(id)),
+          }
+          break
+        }
+      }
+  }
+
+  /** The markets on which the books and the exchange can be compared right now: open, and with nothing on its way. */
+  private comparable(
+    { draft, now }: Look,
+    theirs: readonly Position[],
+    since: number
+  ): string[] {
+    const busy = new Set(openOrders(draft.ledger).map(({ ticker }) => ticker))
+    const known = new Map<string, MarketSpec>([
+      ...this.specs,
+      ...Object.entries(draft.markets),
+    ])
+    const tickers = new Set([
+      ...Object.keys(draft.markets),
+      ...theirs.map(({ ticker }) => ticker),
+    ])
+    return [...tickers].filter((ticker) => {
+      const spec = known.get(ticker)
+      // A market that this bot does not follow is not its business. One that has closed is paid out at a moment of the exchange's choosing.
+      if (!spec || spec.closeTs <= now) return false
+      return !busy.has(ticker) && (this.lastFillAt.get(ticker) ?? 0) <= since
+    })
+  }
+
+  /** Books a fill that the account has not seen yet, in the account and the ledger at once. */
+  private book(look: Look, fill: Fill): void {
+    const { draft, now } = look
+    const { ticker, clientId } = fill
+    if (!draft.markets[ticker]) {
+      look.mismatch ??= `A trade on ${ticker} was reported. The bot has no order on that market.`
+      return
+    }
+    const account = recordFill(draft.account, fill)
+    if (account === draft.account) return
+    draft.account = account
+    draft.ledger = noteFill(draft.ledger, fill)
+    draft.fills = {
+      ...draft.fills,
+      [ticker]: [...(draft.fills[ticker] ?? []), fill.id],
+    }
+    const tally = draft.booked[clientId] ?? { value: 0, fees: 0 }
+    draft.booked = {
+      ...draft.booked,
+      [clientId]: {
+        value: tally.value + fill.price * fill.qty,
+        fees: tally.fees + fill.fee,
+      },
+    }
+    this.lastFillAt.set(ticker, now)
+    const watched = draft.signals.watching.find(
+      (one) => one.clientId === clientId
+    )
+    if (watched)
+      this.line(look, {
+        kind: "fill",
+        ts: now,
+        signal: watched.seq,
+        clientId,
+        price: fill.price,
+        qty: fill.qty,
+        fee: fill.fee,
+        maker: fill.maker,
+        fillTs: fill.ts,
+      })
+    if (this.options.saveHistory)
+      draft.unsaved = {
+        ...draft.unsaved,
+        fills: [...draft.unsaved.fills, fill].slice(-MOST_UNSAVED),
+      }
+    const order = draft.ledger[clientId]?.order
+    if (order) this.remember(look, order)
+  }
+
+  /** Takes in what the gateway found out about an order that an earlier process left open. Its fills are in the totals only. */
+  private adopt(look: Look, order: Order): void {
+    const { draft, now } = look
+    const booked = draft.ledger[order.clientId]?.booked ?? 0
+    const tally = draft.booked[order.clientId] ?? { value: 0, fees: 0 }
+    const fills = remainderFills(order, booked, tally)
+    if (fills === null) {
+      look.mismatch ??= `The exchange's totals for an order on ${order.ticker} do not fit the trades in the bot's books.`
+      return
+    }
+    for (const fill of fills) this.book(look, fill)
+    look.held.push({ order, since: now })
+  }
+
+  /** Notes the last word on an order for the history. */
+  private remember(look: Look, order: Order): void {
+    if (!this.options.saveHistory) return
+    const { unsaved } = look.draft
+    look.draft.unsaved = {
+      ...unsaved,
+      orders: [
+        ...unsaved.orders.filter(({ clientId }) => clientId !== order.clientId),
+        plain(order),
+      ].slice(-MOST_UNSAVED),
+    }
+  }
+
+  private note(look: Look, seen: Order): void {
+    const { draft, now } = look
+    const before = draft.ledger[seen.clientId]?.order
+    draft.ledger = noteOrder(draft.ledger, seen)
+    const after = draft.ledger[seen.clientId]?.order
+    if (!after || JSON.stringify(before) === JSON.stringify(after)) return
+    this.remember(look, after)
+    if (!isOver(after) || (before && isOver(before))) return
+    const { watching } = draft.signals
+    const watched = watching.find((one) => one.clientId === after.clientId)
+    if (!watched || watched.isOver) return
+    this.line(look, {
+      kind: "order",
+      ts: now,
+      signal: watched.seq,
+      clientId: after.clientId,
+      status: after.status,
+      filledQty: after.filledQty,
+      error: after.error,
+    })
+    draft.signals = {
+      ...draft.signals,
+      watching: draft.signals.watching
+        .map((one) => (one === watched ? { ...one, isOver: true } : one))
+        .filter(isWatched),
+    }
+  }
+
+  /** An order may only change once all of its fills are in the account. */
+  private settleOrders(look: Look): void {
+    const { draft, now } = look
+    const { answerMs, fillWaitMs } = this.timing
+    look.held = look.held.filter(({ order, since }) => {
+      const booked = draft.ledger[order.clientId]?.booked ?? 0
+      if (booked < order.filledQty) {
+        if (now - since >= fillWaitMs)
+          look.mismatch ??= `An order on ${order.ticker} is reported as filled, but its trades were not.`
+        return true
+      }
+      this.note(look, order)
+      return false
+    })
+    for (const order of openOrders(draft.ledger))
+      if (order.status === "pending" && now - order.createdTs >= answerMs)
+        this.note(look, { ...plain(order), status: "unknown", updatedTs: now })
+
+    // The gateway has just started, and what the last process left open is taken in.
+    const { shown } = look
+    if (!shown) return
+    if (shown.cash !== null && isClean(draft, look.held))
+      draft.account = withCash(draft.account, shown.cash)
+    if (shown.positions !== null)
+      look.mismatch ??= positionMismatch(
+        draft.account,
+        shown.positions,
+        this.comparable(look, shown.positions, -Infinity)
+      )
+  }
+
+  /* Results */
+
+  private takeResults(look: Look): void {
+    const { draft, now } = look
+    for (const [ticker, result] of this.results)
+      if (
+        draft.markets[ticker] &&
+        !draft.account.results[ticker] &&
+        !draft.results[ticker]
+      )
+        draft.results = { ...draft.results, [ticker]: { result, ts: now } }
+    // A result is booked once every order of its market is over, so that no fill can come after it.
+    for (const [ticker, { result, ts }] of Object.entries(draft.results)) {
+      if (!canSettle(draft.ledger, ticker)) continue
+      draft.account = recordResult(draft.account, ticker, result, ts)
+      draft.results = without(draft.results, new Set([ticker]))
+      this.equity.push({ ts: now, pnl: totalPnl(draft.account) })
+    }
+  }
+
+  /* The run */
+
+  private decide(look: Look): void {
+    const { draft, now, limits } = look
+    const { switches } = this.options
+    const { control } = this
+    const { run } = draft
+    this.blocked = null
+
+    if (run?.endedTs === null) {
+      const allowed = permission(control, switches, 0, now)
+      const { plan } = control
+      const doubt = openOrders(draft.ledger).find(
+        (order) =>
+          order.status === "unknown" &&
+          now > lastChance(order, this.timing.answerMs) + this.timing.doubtMs
+      )
+      const loss = lossStop(draft.account, limits, now)
+      if (!allowed.ok)
+        return this.endRun(
+          look,
+          allowed.stop ?? "stopped_by_owner",
+          allowed.reason
+        )
+      if (plan?.kind !== "rule") return
+      if (control.mode !== run.mode)
+        return this.endRun(
+          look,
+          "stopped_by_owner",
+          `The bot was told to trade on ${MODE_WORDS[control.mode]}. Arm it again to start there.`
+        )
+      if (
+        this.checksumOf(plan.rule) !== run.checksum ||
+        plan.counted !== run.counted
+      )
+        return this.endRun(
+          look,
+          "stopped_by_owner",
+          "The plan was changed. Arm the bot again to trade the new one."
+        )
+      if (look.mismatch !== null)
+        return this.endRun(look, "position_mismatch", look.mismatch)
+      if (this.alarm !== null)
+        return this.endRun(look, "too_many_errors", this.alarm)
+      if (look.halt !== null)
+        return this.endRun(
+          look,
+          "too_many_errors",
+          `The gateway stopped trading. ${look.halt}`
+        )
+      if (loss !== null) return this.endRun(look, loss, STOP_NOTES[loss])
+      if (doubt)
+        return this.endRun(
+          look,
+          "unknown_order",
+          `It cannot be found out what became of an order on ${doubt.ticker}.`
+        )
+      // The code under a run can change between two shifts. Then the run waits: it is not this code's to trade.
+      const mine = this.checksumOf(run.rule)
+      if (mine !== run.checksum)
+        this.blocked = `This run froze the rule ${run.checksum}. This bot's code would trade it as ${mine}. Run the code the run started with, or stop the bot and arm a new run.`
+      return
+    }
+
+    if (look.mismatch !== null) this.alarm = look.mismatch
+    if (this.phase !== "holding") return
+    const lastEndTs = run?.endedTs ?? 0
+    if (!permission(control, switches, lastEndTs, now).ok) return
+    const { plan } = control
+    if (plan?.kind !== "rule" || planProblem(plan) !== null) return
+    // Before the place to trade is ready: it may be the old one that cannot be opened here.
+    if (control.mode !== draft.mode) return this.changeMode(look)
+    if (this.venueState !== "ready") return
+    this.startRun(look, plan.rule, plan.counted)
+  }
+
+  private startRun(look: Look, rule: SavedRun["rule"], counted: boolean): void {
+    const { draft, now, limits } = look
+    const { run: last } = draft
+    if (last) this.pastRuns.set(last.id, this.historyRun(draft, last, now))
+    const run: SavedRun = {
+      id: `r${now.toString(36)}`,
+      mode: draft.mode,
+      startedTs: now,
+      endedTs: null,
+      stopReason: null,
+      note: "",
+      rule,
+      checksum: this.checksumOf(rule),
+      counted,
+      carried: pnlOnDay(draft.account, now),
+    }
+    draft.run = run
+    draft.account = newRunAccount(draft.account, now)
+    // The rule starts over, and with the new run id so do the ids of its orders.
+    draft.rules = {}
+    this.alarm = null
+    this.hadMismatch = false
+    look.started = true
+    this.line(look, {
+      kind: "run",
+      ts: now,
+      runId: run.id,
+      mode: run.mode,
+      rule: { checksum: run.checksum, counted },
+      limits,
+    })
+    const gateway = this.venue?.gateway
+    look.after.push(() => {
+      this.isResuming = true
+      gateway
+        ?.resume()
+        .then(() => {
+          this.isResuming = false
+        })
+        .catch((error: unknown) => {
+          this.isResuming = false
+          this.inbox.push({
+            kind: "halt",
+            why: `Trading could not be resumed. ${sentence(reasonOf(error))}`,
+          })
+        })
+    })
+    this.say(
+      "info",
+      `Run ${run.id} started on ${MODE_WORDS[run.mode]} with the rule ${run.checksum}.`
+    )
+  }
+
+  private endRun(look: Look, reason: StopReason, note: string): void {
+    const { draft, now } = look
+    const { run } = draft
+    if (!run) return
+    draft.run = { ...run, endedTs: now, stopReason: reason, note }
+    this.line(look, { kind: "stop", ts: now, runId: run.id, reason, note })
+    const gateway = this.venue?.gateway
+    const { store, viewer } = this.options
+    const { armedTs } = this.control
+    look.after.push(() => {
+      gateway?.halt().catch((error: unknown) => {
+        this.say("warn", `The stop is not confirmed. ${reasonOf(error)}`)
+      })
+      if (OWNER_STOPS.includes(reason)) return
+      // The bot stopped itself. It stays off until the owner arms it again, and a newer arm is left alone.
+      changeBotControl(store, viewer, now, (current) =>
+        current.enabled && current.armedTs === armedTs
+          ? { enabled: false }
+          : null
+      ).catch((error: unknown) => {
+        this.say(
+          "warn",
+          `The bot could not switch itself off. ${reasonOf(error)}`
+        )
+      })
+    })
+    this.say(
+      OWNER_STOPS.includes(reason) ? "info" : "warn",
+      `Run ${run.id} ended: ${reason}. ${note}`
+    )
+  }
+
+  /** Puts the books of one mode aside and takes up those of another. Only with nothing open: one set of books is traded at a time. */
+  private changeMode(look: Look): void {
+    const { draft, now } = look
+    const next = this.control.mode
+    if (!isClean(draft, look.held)) {
+      this.blocked = `The bot still has positions or orders on ${MODE_WORDS[draft.mode]}. They have to end before it trades on ${MODE_WORDS[next]}.`
+      return
+    }
+    const { account } = draft
+    const gone = new Set(Object.keys(account.positions))
+    const put = forgetMarkets(account, gone, new Set(account.fillIds))
+    const taken =
+      draft.shelved[next] ??
+      openAccount(next === "paper" ? this.options.paperCash : 0)
+    draft.shelved = {
+      ...without(draft.shelved, new Set([next])),
+      [draft.mode]: put,
+    }
+    draft.mode = next
+    draft.account = taken
+    draft.ledger = {}
+    draft.booked = {}
+    draft.fills = {}
+    draft.rules = {}
+    draft.markets = {}
+    draft.signals = { ...draft.signals, refused: {} }
+    look.after.push(() => {
+      this.dropVenue(now, null)
+      this.startVenue(now)
+    })
+    this.say("info", `Changing to ${MODE_WORDS[next]}.`)
+  }
+
+  private mayTrade({ draft, started }: Look): boolean {
+    return (
+      this.phase === "holding" &&
+      draft.run?.endedTs === null &&
+      this.venueState === "ready" &&
+      !this.isResuming &&
+      !started &&
+      this.blocked === null
+    )
+  }
+
+  /* Orders */
+
+  private contextOf(
+    look: Look,
+    spec: MarketSpec,
+    quoteAgeMs: number
+  ): OrderContext {
+    const { draft, now, limits } = look
+    const sentTimes = Object.values(draft.ledger)
+      .map(({ order }) => order.createdTs)
+      .filter((ts) => ts > now - 60_000)
+    return {
+      now,
+      spec,
+      quoteAgeMs: Number.isFinite(quoteAgeMs) ? quoteAgeMs : null,
+      account: draft.account,
+      orders: openOrders(draft.ledger),
+      sentTimes,
+      limits,
+    }
+  }
+
+  private viewOf({ draft, now }: Look, spec: MarketSpec): MarketView | null {
+    const seen = this.options.engine.view(spec.ticker, now)
+    if (!seen) return null
+    const { ticker } = spec
+    return {
+      ...seen,
+      position: draft.account.positions[ticker] ?? flatPosition(ticker),
+      orders: openOrders(draft.ledger).filter((one) => one.ticker === ticker),
+    }
+  }
+
+  private trade(look: Look): void {
+    const { draft, now } = look
+    const { run } = draft
+    if (!run) return
+    for (const spec of this.specs.values()) {
+      if (spec.kind !== run.rule.market || spec.status !== "open") continue
+      if (now >= spec.closeTs) continue
+      const view = this.viewOf(look, spec)
+      if (!view) continue
+      const { ticker } = spec
+      const before = draft.rules[ticker] ?? NEW_RULE_STATE
+      const step = stepRule(run.rule, before, view)
+      if (step.state !== before)
+        draft.rules = { ...draft.rules, [ticker]: step.state }
+      for (const command of commandsOf(run.id, step, now)) {
+        if (command.kind === "cancel") {
+          this.cancel(look, command.clientId)
+          continue
+        }
+        const { request } = command
+        const check = checkOrder(
+          request,
+          this.contextOf(look, spec, view.quoteAgeMs)
+        )
+        const obstacle = request.reduceOnly
+          ? null
+          : (this.venue?.gateway.problem ?? null)
+        const refusal = check.ok ? obstacle : check.reason
+        if (refusal !== null) {
+          if (!request.reduceOnly) this.refuse(look, view, request, refusal)
+          continue
+        }
+        // An id that was used before is never sent again, whatever asks for it.
+        const ledger = startOrder(draft.ledger, command, now)
+        if (ledger === null) continue
+        draft.ledger = ledger
+        draft.markets = { ...draft.markets, [ticker]: spec }
+        if (!request.reduceOnly) this.signal(look, view, request)
+        const order = ledger[request.clientId]?.order
+        if (order) this.remember(look, order)
+        look.sends.push(request)
+      }
+    }
+  }
+
+  private cancel(look: Look, clientId: string): void {
+    const order = look.draft.ledger[clientId]?.order
+    if (!order) return
+    // From here on it is not renewed, so it ends within seconds even if the cancel gets lost.
+    look.draft.ledger = endOrder(look.draft.ledger, clientId, look.now)
+    look.cancels.push(order)
+  }
+
+  /** Without a run that may trade: everything that waits has to go, and what is held is sold if the owner asked for that. */
+  private windDown(look: Look): void {
+    const { draft, now } = look
+    for (const order of openOrders(draft.ledger))
+      if (
+        order.status === "resting" &&
+        this.isDue(`cancel:${order.clientId}`, now, AGAIN_MS)
+      )
+        this.cancel(look, order.clientId)
+
+    const { run } = draft
+    const reason = run?.stopReason ?? null
+    const isBooksSound =
+      reason !== "position_mismatch" && reason !== "unknown_order"
+    if (
+      !run ||
+      run.endedTs === null ||
+      !this.control.flattenOnStop ||
+      !isBooksSound ||
+      this.phase !== "holding" ||
+      this.venueState !== "ready"
+    )
+      return
+    for (const position of openPositions(draft.account)) {
+      const { ticker } = position
+      const spec = this.specs.get(ticker)
+      if (!spec || spec.status !== "open" || now >= spec.closeTs) continue
+      if (openOrders(draft.ledger).some((one) => one.ticker === ticker))
+        continue
+      if (!this.isDue(`flatten:${ticker}`, now, AGAIN_MS)) continue
+      const view = this.viewOf(look, spec)
+      const request = view && flattenRequest(run.id, view, position)
+      if (!view || !request) continue
+      const check = checkOrder(
+        request,
+        this.contextOf(look, spec, view.quoteAgeMs)
+      )
+      if (!check.ok) continue
+      const ledger = startOrder(draft.ledger, { request, until: null }, now)
+      if (ledger === null) continue
+      draft.ledger = ledger
+      const order = ledger[request.clientId]?.order
+      if (order) this.remember(look, order)
+      look.sends.push(request)
+    }
+  }
+
+  /** Orders that were saved and could not be sent in time were never sent at all. That is known, so they end here. */
+  private giveUpUnsent(now: number): void {
+    const { answerMs } = this.timing
+    this.unsent = this.unsent.filter(({ request, since }) => {
+      const last = request.expiresTs ?? since + answerMs
+      if (now < last - 1_000) return true
+      this.inbox.push({
+        kind: "order",
+        order: {
+          ...request,
+          orderId: null,
+          status: "rejected",
+          filledQty: 0,
+          avgPrice: null,
+          fees: 0,
+          createdTs: since,
+          updatedTs: now,
+          error:
+            "It was never sent: the signal log could not be written in time.",
+        },
+      })
+      return false
+    })
+  }
+
+  private send(look: Look): void {
+    const gateway = this.venue?.gateway
+    if (!gateway || this.venueState !== "ready") return
+    const venue = this.venue
+    const tell = (order: Order): void => {
+      if (this.venue === venue) this.inbox.push({ kind: "order", order })
+    }
+    for (const { request, since } of this.unsent)
+      gateway.place(request).then(tell, () => {
+        // It may have left or not. Only the exchange can say.
+        tell({
+          ...request,
+          orderId: null,
+          status: "unknown",
+          filledQty: 0,
+          avgPrice: null,
+          fees: 0,
+          createdTs: since,
+          updatedTs: since,
+          error: null,
+        })
+      })
+    this.unsent = []
+    for (const order of look.cancels)
+      gateway.cancel(order).catch(() => {
+        // The order is not renewed any more, and the rule asks again while it is there.
+      })
+    for (const { order, expiresTs } of look.renews)
+      gateway.renew(order, expiresTs).then(tell, () => {
+        // One that could not be renewed ends on time.
+      })
+  }
+
+  /* The signal log */
+
+  /** Gives a line its place in the chain. It reaches the log after the state is saved and before any order leaves. */
+  private line(look: Look, line: SignalLine): number {
+    const { signals } = look.draft
+    const entry = chainSignal(signals.head, line)
+    look.draft.signals = {
+      ...signals,
+      head: { seq: entry.seq, hash: entry.hash },
+      outbox: [...signals.outbox, entry],
+    }
+    return entry.seq
+  }
+
+  private watch(look: Look, watched: WatchedSignal): void {
+    const { signals } = look.draft
+    look.draft.signals = {
+      ...signals,
+      watching: [...signals.watching, watched],
+    }
+  }
+
+  private signalLine(
+    { draft, now }: Look,
+    view: MarketView,
+    request: OrderRequest
+  ): Extract<SignalLine, { kind: "signal" }> {
+    const { spec } = view
+    const book = this.books.get(spec.ticker)
+    const isKnown = (odds: number | null): odds is number =>
+      odds !== null && odds >= 0 && odds <= 1
+    return {
+      kind: "signal",
+      ts: now,
+      runId: draft.run?.id ?? "",
+      ticker: spec.ticker,
+      closeTs: spec.closeTs,
+      side: request.book === "bid" ? "yes" : "no",
+      reason: request.reason,
+      quote: {
+        ts: Number.isFinite(view.quoteAgeMs) ? now - view.quoteAgeMs : 0,
+        bid: view.bid,
+        bidQty: view.bidQty,
+        ask: view.ask,
+        askQty: view.askQty,
+      },
+      book: book ? seenBook(book) : null,
+      model: isKnown(view.model) ? view.model : null,
+      blended: isKnown(view.blended) ? view.blended : null,
+      index: view.past.index(0),
+      order: null,
+      refused: null,
+    }
+  }
+
+  private signal(look: Look, view: MarketView, request: OrderRequest): void {
+    const { clientId, book, price, qty, expiresTs } = request
+    const { ticker, closeTs } = view.spec
+    const seq = this.line(look, {
+      ...this.signalLine(look, view, request),
+      order: { clientId, book, price, qty, expiresTs },
+    })
+    const { signals } = look.draft
+    look.draft.signals = {
+      ...signals,
+      refused: without(signals.refused, new Set([ticker])),
+    }
+    this.watch(look, {
+      seq,
+      ts: look.now,
+      ticker,
+      closeTs,
+      clientId,
+      isOver: false,
+      quoted: [],
+    })
+  }
+
+  /** A signal that the limits turned down is written down once for each reason, not at every try. */
+  private refuse(
+    look: Look,
+    view: MarketView,
+    request: OrderRequest,
+    reason: string
+  ): void {
+    const { ticker, closeTs } = view.spec
+    const side = request.book === "bid" ? "yes" : "no"
+    const key = `${side}: ${reason.replaceAll(/\$?\d[\d.,]*/g, "#")}`
+    const known = look.draft.signals.refused[ticker] ?? []
+    if (known.includes(key)) return
+    const seq = this.line(look, {
+      ...this.signalLine(look, view, request),
+      refused: reason,
+    })
+    const { signals } = look.draft
+    look.draft.signals = {
+      ...signals,
+      refused: { ...signals.refused, [ticker]: [...known, key] },
+    }
+    this.watch(look, {
+      seq,
+      ts: look.now,
+      ticker,
+      closeTs,
+      clientId: null,
+      isOver: true,
+      quoted: [],
+    })
+  }
+
+  /** Writes down the quote 1, 3 and 5 minutes after every signal. */
+  private watchSignals(look: Look): void {
+    const { now } = look
+    const { quoteSlackMs } = this.timing
+    for (const watched of look.draft.signals.watching) {
+      const quoted = [...watched.quoted]
+      for (const afterMs of QUOTE_AFTER_MS) {
+        const due = watched.ts + afterMs
+        if (quoted.includes(afterMs) || now < due) continue
+        const quote = this.quotes.get(watched.ticker)
+        const why =
+          due >= watched.closeTs
+            ? "The market had closed."
+            : now - due > quoteSlackMs
+              ? "The bot was not looking at that moment."
+              : quote
+                ? null
+                : "There was no price."
+        this.line(look, {
+          kind: "quote",
+          ts: now,
+          signal: watched.seq,
+          ticker: watched.ticker,
+          afterMs,
+          quote:
+            why === null && quote
+              ? {
+                  ts: quote.ts,
+                  bid: quote.bid,
+                  bidQty: quote.bidQty,
+                  ask: quote.ask,
+                  askQty: quote.askQty,
+                }
+              : null,
+          why,
+        })
+        quoted.push(afterMs)
+      }
+      if (quoted.length === watched.quoted.length) continue
+      const { signals } = look.draft
+      look.draft.signals = {
+        ...signals,
+        watching: signals.watching
+          .map((one) => (one.seq === watched.seq ? { ...one, quoted } : one))
+          .filter(isWatched),
+      }
+    }
+  }
+
+  private async flushSignals(): Promise<boolean> {
+    const { saved } = this
+    if (!saved || saved.signals.outbox.length === 0) return true
+    const { store, viewer } = this.options
+    try {
+      await appendSignals(store, viewer, saved.signals.outbox)
+    } catch (error) {
+      const why = sentence(reasonOf(error))
+      if (error instanceof SignalConflict) this.alarm = why
+      this.trouble = `The signal log could not be written. ${why}`
+      this.say("error", this.trouble)
+      return false
+    }
+    // Still in the saved state until the next save, which is harmless: adding a line twice changes nothing.
+    this.saved = { ...saved, signals: { ...saved.signals, outbox: [] } }
+    return true
+  }
+
+  /* Housekeeping */
+
+  /** Forgets the markets that are long over, so that the state does not grow for ever. */
+  private retire(look: Look): void {
+    const { draft, now } = look
+    if (!this.isDue("retire", now, 60_000)) return
+    const open = new Set(openOrders(draft.ledger).map(({ ticker }) => ticker))
+    const gone = new Set<string>()
+    for (const [ticker, spec] of Object.entries(draft.markets)) {
+      if (now < spec.closeTs + this.timing.retireMs) continue
+      if ((draft.account.positions[ticker]?.qty ?? 0) !== 0) continue
+      if (draft.results[ticker] || open.has(ticker)) continue
+      if (draft.signals.watching.some((one) => one.ticker === ticker)) continue
+      const { orders, fills } = draft.unsaved
+      if ([...orders, ...fills].some((one) => one.ticker === ticker)) continue
+      gone.add(ticker)
+    }
+    for (const ticker of this.results.keys())
+      if (!draft.markets[ticker] && !this.specs.has(ticker))
+        this.results.delete(ticker)
+    if (gone.size === 0) return
+    const fillIds = new Set(
+      [...gone].flatMap((ticker) => draft.fills[ticker] ?? [])
+    )
+    draft.account = forgetMarkets(draft.account, gone, fillIds)
+    draft.ledger = Object.fromEntries(
+      Object.entries(draft.ledger).filter(
+        ([, { order }]) => !gone.has(order.ticker)
+      )
+    )
+    draft.booked = Object.fromEntries(
+      Object.entries(draft.booked).filter(([id]) => draft.ledger[id])
+    )
+    draft.fills = without(draft.fills, gone)
+    draft.rules = without(draft.rules, gone)
+    draft.markets = without(draft.markets, gone)
+    draft.signals = {
+      ...draft.signals,
+      refused: without(draft.signals.refused, gone),
+    }
+    for (const ticker of gone) {
+      this.results.delete(ticker)
+      this.lastFillAt.delete(ticker)
+    }
+  }
+
+  /** Asks the exchange for what only it knows: the positions, and results that the stream no longer shows. */
+  private askAround({ draft, now }: Look): void {
+    const venue = this.venue
+    if (this.venueState !== "ready" || !venue) return
+    if (this.isDue("positions", now, this.timing.positionsMs))
+      venue.gateway.positions().then(
+        (positions) => {
+          if (this.venue === venue)
+            this.inbox.push({ kind: "positions", positions, askedAt: now })
+        },
+        () => {
+          // Asked again at the next turn.
+        }
+      )
+    const { findResult } = this.options
+    if (!findResult) return
+    for (const position of openPositions(draft.account)) {
+      const { ticker } = position
+      const spec = draft.markets[ticker]
+      // The stream shows a result for a few minutes. After that somebody has to go and look.
+      if (!spec || now < spec.closeTs + 60_000) continue
+      if (draft.results[ticker] || this.results.has(ticker)) continue
+      if (!this.isDue(`result:${ticker}`, now, this.timing.resultMs)) continue
+      findResult(spec).then(
+        (result) => {
+          if (result !== null) this.results.set(ticker, result)
+        },
+        () => {
+          // Asked again at the next turn.
+        }
+      )
+    }
+  }
+
+  /* Saving */
+
+  /** Saves the copy of this look. False when it could not be saved as this process's: then nothing may be sent. */
+  private async commit(look: Look, isReleased: boolean): Promise<boolean> {
+    const { now, draft } = look
+    const { store, viewer } = this.options
+    const text = textOf(draft)
+    const isDue = now - this.savedAt >= this.timing.heartbeatMs
+    if (text !== this.savedText || isDue || isReleased) {
+      const leaseUntil = isReleased ? 0 : now + this.timing.leaseMs
+      const next: BotSaved = { ...draft, lease: { ...draft.lease, leaseUntil } }
+      let etag = await replaceBotState(store, viewer, next, this.etag)
+      if (etag === null) {
+        // Somebody wrote in between. After a lost answer that can be this very write.
+        const stored = await readBotState(store, viewer)
+        const isMine =
+          stored.saved !== null &&
+          JSON.stringify(stored.saved) === JSON.stringify(next)
+        if (!isMine) {
+          this.lose(now)
+          return false
+        }
+        etag = stored.etag
+      }
+      this.saved = next
+      this.etag = etag
+      this.savedText = text
+      this.savedAt = now
+    } else this.saved = draft
+    this.inbox.splice(0, look.taken)
+    this.held = look.held
+    return true
+  }
+
+  /* Status */
+
+  private stateOf(saved: BotSaved, now: number): BotState {
+    const { run } = saved
+    const isReady = this.venueState === "ready"
+    if (run?.endedTs === null) {
+      if (!isReady) return "starting"
+      return this.blocked === null ? "running" : "halted"
+    }
+    if (openOrders(saved.ledger).length > 0) return "stopping"
+    // Armed, and only the place to trade is missing.
+    const { switches } = this.options
+    const wants =
+      permission(this.control, switches, run?.endedTs ?? 0, now).ok &&
+      planProblem(this.control.plan) === null
+    if (wants) return this.blocked === null ? "starting" : "halted"
+    const byBot =
+      run?.stopReason != null && !OWNER_STOPS.includes(run.stopReason)
+    return byBot ? "halted" : "off"
+  }
+
+  private noteOf(saved: BotSaved, state: BotState, now: number): string {
+    const { run } = saved
+    switch (state) {
+      case "starting":
+        return this.venueProblem ?? "Reading open orders and positions back."
+      case "running":
+        return this.phase === "leaving"
+          ? "The shift is over. Handing over to the next one."
+          : `Trading the rule ${run?.checksum ?? ""} on ${MODE_WORDS[saved.mode]}.`
+      case "stopping":
+        return "Canceling the orders that still wait."
+      case "halted":
+        return this.blocked ?? run?.note ?? ""
+      case "off": {
+        const ended = run?.endedTs ?? 0
+        const { switches } = this.options
+        const allowed = permission(this.control, switches, ended, now)
+        if (allowed.ok) return planProblem(this.control.plan) ?? "Starting."
+        // An arm that is older than the end of the last run: why that run ended says more.
+        return (allowed.stop === null && run?.note) || allowed.reason
+      }
+    }
+  }
+
+  private statusOf(saved: BotSaved, now: number): BotStatus {
+    const { run, account, ledger, signals } = saved
+    const state = this.stateOf(saved, now)
+    const orders = openOrders(ledger)
+    const [first] = signals.outbox
+    const isActive = run?.endedTs === null
+    const commands =
+      this.reading?.problem === "unreachable"
+        ? "The commands cannot be read right now."
+        : null
+    const problem =
+      this.blocked ??
+      this.alarm ??
+      this.venueProblem ??
+      this.trouble ??
+      commands ??
+      (isActive ? (this.venue?.gateway.problem ?? null) : null)
+    return {
+      runId: run?.id ?? null,
+      heartbeatTs: now,
+      revision: this.control.revision,
+      mode: saved.mode,
+      state,
+      stopReason: isActive ? null : (run?.stopReason ?? null),
+      note: this.noteOf(saved, state, now),
+      liveAllowed: this.options.switches.allowLive,
+      limits: this.limitsNow(),
+      cash: account.cash,
+      atRisk: totalRisk(openPositions(account), orders),
+      pnlToday: pnlOnDay(account, now),
+      pnlTotal: totalPnl(account),
+      feesTotal: account.fees,
+      drawdown: drawdown(account),
+      openOrders: orders.map(plain),
+      positions: openPositions(account),
+      armedUntil: this.control.armedUntil,
+      rule: run ? { checksum: run.checksum, counted: run.counted } : null,
+      shift: saved.lease,
+      // Only what has reached the log: a check of the log has to arrive here.
+      signals: first ? { seq: first.seq - 1, hash: first.prev } : signals.head,
+      problem,
+    }
+  }
+
+  private async writeStatus(now: number): Promise<void> {
+    const { saved } = this
+    if (!saved || !this.reading) return
+    const status = this.statusOf(saved, now)
+    const text = JSON.stringify({ ...status, heartbeatTs: 0 })
+    const isDue = now - this.statusAt >= this.timing.heartbeatMs
+    if (text === this.statusText && !isDue) return
+    const { store, viewer } = this.options
+    await writeBotStatus(store, viewer, status)
+    this.statusText = text
+    this.statusAt = now
+    this.lastStatus = status
+  }
+
+  /* History */
+
+  private historyRun(
+    saved: BotSaved,
+    run: SavedRun,
+    now: number
+  ): BotHistory["run"] {
+    const { rule, counted, checksum } = run
+    return {
+      id: run.id,
+      mode: run.mode,
+      plan: {
+        kind: "rule",
+        rule,
+        counted,
+        checksum: counted ? checksum : null,
+      },
+      limits: this.limitsNow(),
+      startedTs: run.startedTs,
+      updatedTs: now,
+      endedTs: run.endedTs,
+      stopReason: run.stopReason,
+      pnl: totalPnl(saved.account) - run.carried,
+      fees: saved.account.fees,
+    }
+  }
+
+  /** Sends what is new to the history. It is taken off the list only once it is known to be there. */
+  private saveHistory(now: number): void {
+    const { saveHistory } = this.options
+    const { saved } = this
+    if (!saveHistory || !saved?.run || this.isSavingHistory) return
+    if (!this.isDue("history", now, this.timing.historyMs)) return
+    const { run, unsaved } = saved
+    const runOf = (clientId: string): string | null => {
+      const all = [run.id, ...this.pastRuns.keys()]
+      return (
+        all.find(
+          (id) =>
+            clientId.startsWith(`${id}-`) || clientId.startsWith(`${id}x-`)
+        ) ?? null
+      )
+    }
+    if (run.endedTs === null)
+      this.equity.push({ ts: now, pnl: totalPnl(saved.account) })
+    const equity = this.equity
+    this.equity = []
+    const histories = [run.id, ...this.pastRuns.keys()].map(
+      (id): BotHistory => ({
+        run: this.pastRuns.get(id) ?? this.historyRun(saved, run, now),
+        orders: unsaved.orders.filter((order) => runOf(order.clientId) === id),
+        fills: unsaved.fills.filter((fill) => runOf(fill.clientId) === id),
+        equity: id === run.id ? equity : [],
+      })
+    )
+    this.isSavingHistory = true
+    const { session } = this
+    Promise.all(
+      histories
+        .filter(({ run: { id }, orders = [], fills = [] }) =>
+          id === run.id ? true : orders.length + fills.length > 0
+        )
+        .map(saveHistory)
+    )
+      .then(() => {
+        if (this.session !== session || !this.isHolding) return
+        this.inbox.push({
+          kind: "saved history",
+          orders: unsaved.orders.map((order) => JSON.stringify(order)),
+          fills: unsaved.fills.map(({ id }) => id),
+        })
+      })
+      .catch((error: unknown) => {
+        this.equity = [...equity, ...this.equity]
+        this.say("warn", `The history could not be saved. ${reasonOf(error)}`)
+      })
+      .finally(() => {
+        this.isSavingHistory = false
+      })
+  }
+}
+
+/** False once a signal's order is over and the prices after it are all written down. */
+const isWatched = ({ isOver: over, quoted }: WatchedSignal): boolean =>
+  !(over && quoted.length === QUOTE_AFTER_MS.length)
+
+/** Nothing held, nothing waiting, nothing owed: the books can be put aside. */
+function isClean(saved: BotSaved, held: Look["held"]): boolean {
+  return (
+    openPositions(saved.account).length === 0 &&
+    openOrders(saved.ledger).length === 0 &&
+    Object.keys(saved.results).length === 0 &&
+    held.length === 0
+  )
+}
