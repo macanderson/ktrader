@@ -2,6 +2,15 @@
   "$schema": "https://turborepo.dev/schema.json",
   "ui": "tui",
   "globalEnv": ["NODE_ENV"],
+  "globalPassThroughEnv": [
+    "KALSHI_*",
+    "DATABASE_URL",
+    "BLOB_READ_WRITE_TOKEN",
+    "CRON_SECRET",
+    "BOT_*",
+    "VERCEL",
+    "VERCEL_*"
+  ],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
