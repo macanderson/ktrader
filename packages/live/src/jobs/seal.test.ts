@@ -9,7 +9,7 @@ import {
   sealedSeries,
 } from "./seal"
 
-const BEFORE = Date.UTC(2026, 11, 28)
+const BEFORE = Date.UTC(2026, 11, 27)
 
 describe("the sealed weeks", () => {
   it("begin on 6 December, for 15-minute windows only", () => {
@@ -21,8 +21,8 @@ describe("the sealed weeks", () => {
     expect(sealedFrom("KXETH15M", BEFORE)).toBe(Infinity)
   })
 
-  it("end on 17 January 2027, and not a moment earlier", () => {
-    expect(SEALED_UNTIL).toBe(Date.UTC(2027, 0, 17))
+  it("end on 28 December 2026, the day the owner opened them, and not a moment earlier", () => {
+    expect(SEALED_UNTIL).toBe(Date.UTC(2026, 11, 28))
     expect(sealedFrom("KXBTC15M", SEALED_UNTIL - 1)).toBe(Date.UTC(2026, 11, 6))
     expect(sealedFrom("KXBTC15M", SEALED_UNTIL)).toBe(Infinity)
   })
@@ -46,7 +46,7 @@ describe("the sealed weeks", () => {
     expect(isSealedMarket("KXBTC15M", first + 1, SEALED_UNTIL)).toBe(false)
   })
 
-  it("tells a query and a page what is held back, and nothing once the test is due", () => {
+  it("tells a query and a page what is held back, and nothing once they are opened", () => {
     const from = { KXBTC15M: Date.UTC(2026, 11, 6) }
     expect(sealedSeries(SEALED_UNTIL - 1)).toEqual(from)
     expect(heldBack(SEALED_UNTIL - 1)).toEqual({ until: SEALED_UNTIL, from })
@@ -54,7 +54,7 @@ describe("the sealed weeks", () => {
     expect(heldBack(SEALED_UNTIL)).toBeNull()
   })
 
-  it("names the markets a list or a sum has to leave out, until the day of the test", () => {
+  it("names the markets a list or a sum has to leave out, until the day they are opened", () => {
     const sealed = { KXBTC15M: Date.UTC(2026, 11, 6) }
     expect(sealedSeries(BEFORE)).toEqual(sealed)
     // Also before the weeks began: what will be sealed already is.

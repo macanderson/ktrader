@@ -13,5 +13,6 @@ Both pages pass `data={null}` today. Fill them from the readers the jobs lane wr
 4. Sealed weeks stay shut: no score, rollup or chart may include a Bitcoin 15-minute window from 6 December 2026 before
    17 January 2027. The owner opened the hourly contracts on 28 December 2026. The page says that these days are held
    back and until when. The readers decide this on the server, and a test proves it with a moved clock.
+   Later on 28 December 2026 the owner opened the 15-minute windows too, so nothing is held back any more.
 5. Empty and failed states say what is missing and what to do. Loading uses the kit's skeletons.
 6. Browser tests with stored sample data at a phone and a desktop size, with axe checks.

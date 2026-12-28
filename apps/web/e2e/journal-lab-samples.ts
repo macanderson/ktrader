@@ -36,8 +36,8 @@ const MINUTE = 60_000
 const WINDOW = 15 * MINUTE
 const HOUR = 60 * MINUTE
 
-/** The sealed weeks end at this moment. */
-const OPENING = Date.UTC(2027, 0, 17)
+/** Weeks after the owner opened the sealed weeks, on 28 December 2026. */
+const LATER = Date.UTC(2027, 0, 17)
 /** A Sunday in the middle of the sealed weeks, seven minutes past noon in New York. */
 const SEALED = Date.UTC(2026, 11, 20, 17, 7)
 
@@ -47,8 +47,8 @@ export const SAMPLE_CLOCKS = {
   sealed: SEALED,
   /** The same records an hour on, when no job has run since. */
   behind: SEALED + HOUR,
-  /** Seven minutes after the sealed weeks ended. */
-  opened: OPENING + 7 * MINUTE,
+  /** When nothing has been sealed for weeks. */
+  opened: LATER + 7 * MINUTE,
   /** No store answers. */
   failed: SEALED,
 } as const

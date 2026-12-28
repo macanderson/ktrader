@@ -42,7 +42,7 @@ const RESULT = /^(UP|DOWN|YES|NO)\b/
 const resultsIn = (table: Locator): Promise<string[]> =>
   table.locator("tbody tr > :last-child").allInnerTexts()
 
-const HELD = "Held back until Jan 17, 2027."
+const HELD = "Held back until Dec 28, 2026."
 const WHICH = "15-minute windows from Dec 6, 2026 are set aside"
 const MADE_UP = "These records are made up for a test."
 
