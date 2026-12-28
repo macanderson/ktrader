@@ -128,6 +128,48 @@ describe("the server's stream", () => {
     expect(desk.current?.fair?.yes).toBeGreaterThan(0.5)
   })
 
+  it("takes the server's word for what is known about the trades", async () => {
+    const { say, wait } = connect()
+    const { ticker, openTs } = window
+    const quote = (): LiveEvent => ({
+      type: "quotes",
+      quotes: [
+        {
+          ticker,
+          ts: Date.now(),
+          bid: 5_000,
+          bidQty: 100,
+          ask: 5_100,
+          askQty: 100,
+          last: null,
+        },
+      ],
+    })
+    say(hello(), markets(window), quote())
+    // Nobody has said anything about this window's trades yet.
+    expect(await wait(SECOND)).toMatchObject({
+      current: { flow: null, flowState: "waiting" },
+    })
+    // The server has read them from the open on, and there was none.
+    say({
+      type: "prints",
+      prints: [],
+      completeFrom: { [ticker]: openTs },
+      readAt: { [ticker]: Date.now() },
+    })
+    expect(await wait(SECOND)).toMatchObject({
+      current: { flowFrom: null, flowState: "none" },
+    })
+    // Prices go on, but the server cannot read the trades any more.
+    for (let i = 0; i < 20; i++) {
+      say(quote())
+      await wait(SECOND)
+    }
+    const { current } = await wait(0)
+    expect(current?.quote?.bid).toBe(5_000)
+    expect(current).toMatchObject({ flow: null, flowState: "unknown" })
+  })
+
   it("lists the server's sources while it can be heard, and itself when not", async () => {
     const { streams, say, wait } = connect()
     expect(ids((await wait(SECOND)).feeds)).toEqual([

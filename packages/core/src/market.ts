@@ -77,12 +77,25 @@ export interface BookLevel {
   qty: Qty
 }
 
+/** What a shortened book leaves out on one side. */
+export interface BookRest {
+  /** Prices that are not listed. All of them are worse than the listed ones. */
+  levels: number
+  /** What waits at those prices, added up. */
+  qty: Qty
+}
+
 /** Resting orders, best price first, on the YES price scale. */
 export interface Book {
   ticker: string
   ts: number
   bids: BookLevel[]
   asks: BookLevel[]
+  /**
+   * Only on a book that was cut to its best prices: what each side holds beyond
+   * them. Without it every price is listed, and where the list ends nobody waits.
+   */
+  rest?: { bids: BookRest; asks: BookRest }
 }
 
 /** One row of the public trade tape. */

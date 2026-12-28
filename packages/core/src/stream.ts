@@ -26,6 +26,23 @@ export interface FeedHealth {
   note: string | null
 }
 
+/**
+ * How many of the best prices of each side of a book a browser is sent. A book
+ * that had more says so in `rest`. The bot and the scheduled jobs get every price.
+ */
+export const BOOK_LEVELS_SENT = 25
+
+/** By contract: trades from before this moment can be missing. Contracts that are not in it stay as they were. */
+export type CompleteFrom = Readonly<Record<string, number>>
+
+/**
+ * By contract: when its trades were last read. Only a sender that has to ask
+ * for trades says this, and it says it after every answer. When it stops, the
+ * trades since then are not known. A sender that hears of every trade at once
+ * leaves it out.
+ */
+export type TradesReadAt = Readonly<Record<string, number>>
+
 export type LiveEvent =
   /** First event of every connection. Everything received earlier is stale: drop it and wait for snapshots. */
   | { type: "hello"; mode: FeedMode; now: number; lifetimeMs: number }
@@ -33,10 +50,16 @@ export type LiveEvent =
   | { type: "markets"; markets: MarketSpec[] }
   /** Latest best prices, at most a few times a second per market. */
   | { type: "quotes"; quotes: Quote[] }
-  /** Full depth of one market. Replaces the previous book. */
+  /** The depth of one market. Replaces the previous book. A browser gets the best prices only: see `BOOK_LEVELS_SENT`. */
   | { type: "book"; book: Book }
   /** New trades, oldest first. A print id never repeats within a connection. */
-  | { type: "prints"; prints: Print[] }
+  | {
+      type: "prints"
+      prints: Print[]
+      /** Since when no trade is missing. Left out when nothing about that has changed. */
+      completeFrom?: CompleteFrom
+      readAt?: TradesReadAt
+    }
   | { type: "index"; tick: IndexTick }
   | { type: "health"; feeds: FeedHealth[] }
   /** Last event before the server closes the connection on purpose. */

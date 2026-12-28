@@ -5,13 +5,14 @@
  */
 import type {
   Book,
+  CompleteFrom,
   FeedHealth,
   FeedMode,
   IndexTick,
   LiveEvent,
+  LiveEventOf,
   Quote,
 } from "@ktrader/core"
-import type { CompleteFrom } from "@ktrader/core/live/trades"
 import type {
   ExchangeWatch,
   watchExchanges,
@@ -29,7 +30,7 @@ import { createListing } from "./listing"
 import { POLL_EVERY, startPolling } from "./poll"
 import type { Poller } from "./poll"
 import { createTape } from "./tape"
-import type { PrintsEvent } from "./tape"
+import type { TradeHistory } from "./tape"
 
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
@@ -97,6 +98,12 @@ export function createHub(options: HubOptions): Hub {
   const quotes = new Map<string, Quote>()
   const books = new Map<string, Book>()
   const tape = createTape()
+  /**
+   * When each contract's trades were last read, while they have to be asked for.
+   * Listeners are told after every read. When the reads stop, they can tell
+   * that the trades since then are not known.
+   */
+  const readAt = new Map<string, number>()
   const index: IndexTick[] = []
   /** Prices that came with the list of contracts, for as long as there are no better ones. */
   const listed = new Map<string, Quote>()
@@ -142,10 +149,7 @@ export function createHub(options: HubOptions): Hub {
       books.set(book.ticker, book)
       emit({ type: "book", book })
     },
-    trades({ prints, completeFrom }) {
-      const event = tape.add(prints, completeFrom)
-      if (event) emit(event)
-    },
+    trades: (history) => tell(history),
     knownUntil: (ticker) => tape.knownUntil(ticker),
     index(tick) {
       const last = index.findLast(({ source }) => source === tick.source)
@@ -159,6 +163,20 @@ export function createHub(options: HubOptions): Hub {
       if (listing.change(ticker, change)) refollow()
     },
     reread: () => listing.reread(),
+  }
+
+  /** Passes on the trades that are new. `read` is the contract they were just asked for, if they were. */
+  function tell({ prints, completeFrom }: TradeHistory, read?: string): void {
+    const news = tape.add(prints, completeFrom)
+    if (read === undefined || !followed.has(read)) {
+      if (news) emit(news)
+      return
+    }
+    const now = clock.now()
+    readAt.set(read, now)
+    // No news is worth an event here: it says that somebody looked and found nothing.
+    const event = news ?? { type: "prints", prints: [] }
+    emit({ ...event, readAt: { [read]: now } })
   }
 
   function answered(): void {
@@ -190,6 +208,7 @@ export function createHub(options: HubOptions): Hub {
 
     followed = new Set(markets.map(({ ticker }) => ticker))
     tape.keep(followed)
+    keepOnly(readAt, followed)
     keepOnly(quotes, followed)
     keepOnly(books, followed)
     keepOnly(listed, listing.specs)
@@ -200,12 +219,7 @@ export function createHub(options: HubOptions): Hub {
       if (kind === "updown" && settledAt !== null)
         estimator.addSettlement(closeTs, settledAt)
     if (!poller) return
-    const unread: PrintsEvent = {
-      type: "prints",
-      prints: [],
-      completeFrom: unreadTrades(),
-    }
-    emit(unread)
+    emit({ type: "prints", prints: [], completeFrom: unreadTrades() })
     poller.readNow()
   }
 
@@ -250,7 +264,7 @@ export function createHub(options: HubOptions): Hub {
       onTrades(history) {
         answered()
         polled.trades = { okTs: clock.now(), problem: null }
-        sink.trades(history)
+        tell(history, history.ticker)
       },
       onProblem(what, error) {
         polled.problem = explain(error)
@@ -269,6 +283,8 @@ export function createHub(options: HubOptions): Hub {
     mode = next
     poller?.stop()
     poller = next === "poll" ? startPoller() : null
+    // The live feed hears of every trade, and the public endpoints have not been read yet.
+    readAt.clear()
     // Everyone starts over from how things stand now.
     snapshot().forEach(emit)
   }
@@ -305,8 +321,12 @@ export function createHub(options: HubOptions): Hub {
   function snapshot(): LiveEvent[] {
     const now = clock.now()
     const { markets } = following
-    const trades = tape.snapshot()
-    trades.completeFrom = { ...trades.completeFrom, ...unreadTrades() }
+    const taped = tape.snapshot()
+    const trades: LiveEventOf<"prints"> = {
+      ...taped,
+      completeFrom: { ...taped.completeFrom, ...unreadTrades() },
+    }
+    if (readAt.size > 0) trades.readAt = Object.fromEntries(readAt)
     return [
       { type: "hello", mode, now, lifetimeMs: Number.MAX_SAFE_INTEGER },
       ...(markets.length > 0 ? [{ type: "markets", markets } as const] : []),

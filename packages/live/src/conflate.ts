@@ -5,15 +5,16 @@
  */
 import type {
   Book,
+  CompleteFrom,
   FeedHealth,
   LiveEvent,
+  LiveEventOf,
   MarketSpec,
   Print,
   Quote,
+  TradesReadAt,
 } from "@ktrader/core"
-import type { CompleteFrom } from "@ktrader/core/live/trades"
-
-import type { PrintsEvent } from "./tape"
+import { shortenBook } from "@ktrader/core/live/book"
 
 export interface Conflator {
   push(event: LiveEvent): void
@@ -21,7 +22,17 @@ export interface Conflator {
   drain(): LiveEvent[]
 }
 
-export function createConflator(): Conflator {
+export interface ConflatorOptions {
+  /**
+   * The most prices of each side of a book to hand out. The rest is added up in
+   * the book's `rest`. Without it every price is handed out.
+   */
+  bookLevels?: number
+}
+
+export function createConflator({
+  bookLevels,
+}: ConflatorOptions = {}): Conflator {
   let first: LiveEvent[] = []
   let last: LiveEvent[] = []
   let index: LiveEvent[] = []
@@ -29,6 +40,7 @@ export function createConflator(): Conflator {
   let health: FeedHealth[] | null = null
   let prints: Print[] = []
   let completeFrom: CompleteFrom = {}
+  let readAt: TradesReadAt = {}
   const quotes = new Map<string, Quote>()
   const books = new Map<string, Book>()
 
@@ -47,12 +59,11 @@ export function createConflator(): Conflator {
         case "book":
           books.set(event.book.ticker, event.book)
           break
-        case "prints": {
-          const batch: PrintsEvent = event
-          prints.push(...batch.prints)
-          completeFrom = { ...completeFrom, ...batch.completeFrom }
+        case "prints":
+          prints.push(...event.prints)
+          completeFrom = { ...completeFrom, ...event.completeFrom }
+          readAt = { ...readAt, ...event.readAt }
           break
-        }
         case "index":
           index.push(event)
           break
@@ -70,11 +81,18 @@ export function createConflator(): Conflator {
       out.push(...index)
       if (quotes.size > 0)
         out.push({ type: "quotes", quotes: [...quotes.values()] })
-      for (const book of books.values()) out.push({ type: "book", book })
+      // Cut here and not on arrival: of the books between two sends only the last one is looked at.
+      for (const book of books.values())
+        out.push({
+          type: "book",
+          book: bookLevels === undefined ? book : shortenBook(book, bookLevels),
+        })
       const hasNews = Object.keys(completeFrom).length > 0
-      if (prints.length > 0 || hasNews) {
-        const batch: PrintsEvent = { type: "prints", prints }
+      const hasRead = Object.keys(readAt).length > 0
+      if (prints.length > 0 || hasNews || hasRead) {
+        const batch: LiveEventOf<"prints"> = { type: "prints", prints }
         if (hasNews) batch.completeFrom = completeFrom
+        if (hasRead) batch.readAt = readAt
         out.push(batch)
       }
       if (health) out.push({ type: "health", feeds: health })
@@ -87,6 +105,7 @@ export function createConflator(): Conflator {
       health = null
       prints = []
       completeFrom = {}
+      readAt = {}
       quotes.clear()
       books.clear()
       return out

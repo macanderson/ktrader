@@ -139,6 +139,7 @@ describe("readTrades", () => {
   it("starts at the open and says that everything since then is there", async () => {
     const { rest, asked } = kalshi(after(0, 4_200))
     expect(await readTrades(rest, spec, null, signal)).toEqual({
+      ticker: "A",
       prints: after(0, 4_200),
       completeFrom: { A: 1_000_000 },
     })
@@ -156,6 +157,7 @@ describe("readTrades", () => {
     const { rest, asked } = kalshi(after(56_000, 4_000))
     const last = spec.openTs + 59_500
     expect(await readTrades(rest, spec, last, signal)).toEqual({
+      ticker: "A",
       prints: after(56_500, 3_500),
       completeFrom: {},
     })
@@ -165,6 +167,7 @@ describe("readTrades", () => {
   it("says when there was more than five pages can hold", async () => {
     const { rest } = kalshi(after(0, 5_700))
     expect(await readTrades(rest, spec, null, signal)).toEqual({
+      ticker: "A",
       prints: after(700, 5_000),
       completeFrom: { A: spec.openTs + 701 },
     })
@@ -191,6 +194,7 @@ describe("readTrades", () => {
   it("keeps the pages it has when Kalshi refuses the next one", async () => {
     const { rest } = kalshi(after(0, 5_000), 3)
     expect(await readTrades(rest, spec, null, signal)).toEqual({
+      ticker: "A",
       prints: after(3_000, 2_000),
       completeFrom: { A: spec.openTs + 3_001 },
     })

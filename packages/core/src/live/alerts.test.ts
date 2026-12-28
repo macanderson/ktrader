@@ -73,6 +73,7 @@ function desk(
     book: null,
     flow: null,
     flowFrom: null,
+    flowState: "unknown",
   }
   return {
     ts,

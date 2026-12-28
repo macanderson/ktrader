@@ -49,16 +49,33 @@ export interface Settling {
   needed: number | null
 }
 
+/**
+ * What is known about a window's trades. "Nobody traded" and "we do not know"
+ * look the same in a list of trades, so the desk says which one it is.
+ *
+ * - `not_open`: the window has not opened, so nothing can have traded.
+ * - `waiting`: the trades were asked for and the answer has not come yet.
+ * - `unknown`: Kalshi has gone quiet or its trades cannot be read. What was traded since is not known.
+ * - `none`: the trades are known, and there was none.
+ * - `some`: the trades are known, and `flow` adds them up.
+ */
+export type FlowState = "not_open" | "waiting" | "unknown" | "none" | "some"
+
 /** A 15-minute window. */
 export interface WindowView extends ContractView {
   /** Oldest first, from the open until now. */
   path: PathPoint[]
   settling: Settling | null
+  /** A browser gets the best prices of each side only. `rest` on the book says what waits beyond them. */
   book: Book | null
-  /** Taker dollars by order size: the last minute, the last five minutes and since the open. */
+  /**
+   * Taker dollars by order size: the last minute, the last five minutes and since the open.
+   * Null while the trades are not known. `flowState` says why.
+   */
   flow: { minute: FlowStats; five: FlowStats; all: FlowStats } | null
   /** `flow` misses trades from before this moment: the page was opened after the window. Null when it has them all. */
   flowFrom: number | null
+  flowState: FlowState
 }
 
 /** Chance that the hour ends between two neighbouring strikes. */

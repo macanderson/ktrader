@@ -570,6 +570,7 @@ const currentWindow: WindowView = {
   book: null,
   flow: sampleFlow,
   flowFrom: null,
+  flowState: "some",
 }
 
 const nextQuote = quoteOf(nextSpec.ticker, 49, 52)
@@ -598,6 +599,7 @@ export const sampleDesk: Desk = {
     ),
     path: [],
     flow: null,
+    flowState: "not_open",
   },
   hours: [sampleHour, hourOf(HOUR_CLOSE + 60 * MINUTE, [])],
   nextEvent: sampleEvent,

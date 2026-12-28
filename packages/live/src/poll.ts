@@ -7,7 +7,7 @@ import type { KalshiRest } from "@ktrader/kalshi/rest"
 
 import type { Clock } from "./clock"
 import { readTrades } from "./tape"
-import type { TradeHistory } from "./tape"
+import type { TradesRead } from "./tape"
 
 const SECOND = 1_000
 
@@ -37,7 +37,7 @@ export interface PollerOptions {
   /** Up to when a contract's trades are known. Null: read them from its open. */
   knownUntil(ticker: string): number | null
   onBooks(books: Book[]): void
-  onTrades(history: TradeHistory): void
+  onTrades(history: TradesRead): void
   onProblem(what: keyof typeof POLL_EVERY, error: unknown): void
 }
 
