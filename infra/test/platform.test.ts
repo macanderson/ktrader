@@ -88,7 +88,7 @@ beforeAll(() => {
     readFileSync(join(ROOT, "cdk.json"), "utf8")
   ) as { context: Record<string, unknown> }
   const built = platform(new App({ context }))
-  const json = (stack: Stack) => Template.fromStack(stack).toJSON() as Fields
+  const json = (stack: Stack) => Template.fromStack(stack).toJSON()
   shared = json(built.shared)
   environments = built.environments.map(
     ({ settings, foundation, services }) => ({
@@ -359,15 +359,15 @@ describe.each(
     }
 
     it("run two engines, and at least two streams and two bots", () => {
-      const counts = Object.fromEntries(
+      const counts = new Map(
         find(here().services, "AWS::ECS::Service").map(([, service]) => [
           service["ServiceName"],
           service["DesiredCount"],
         ])
       )
-      expect(counts["engine"]).toBe(2)
-      expect(counts["stream"]).toBeGreaterThanOrEqual(2)
-      expect(counts["bot"]).toBeGreaterThanOrEqual(2)
+      expect(counts.get("engine")).toBe(2)
+      expect(counts.get("stream")).toBeGreaterThanOrEqual(2)
+      expect(counts.get("bot")).toBeGreaterThanOrEqual(2)
     })
 
     it.each(SERVICES)("run the %s on ARM, locked down", (service) => {
