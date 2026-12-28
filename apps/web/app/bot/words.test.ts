@@ -168,7 +168,10 @@ describe("the headline", () => {
       "This version of the bot does not trade with real money. It trades on paper and on the demo exchange."
     const live = said(
       { mode: "live", state: "starting", liveAllowed: true, note },
-      { mode: "live", plan: { ...defaultPlan(), counted: true } }
+      {
+        mode: "live",
+        plan: { ...defaultPlan(), rule: LEARNED_ODDS, counted: true },
+      }
     )
     expect(live).toMatchObject({ word: "Not trading", dot: "delayed" })
     expect(live.lines).toEqual([note])
