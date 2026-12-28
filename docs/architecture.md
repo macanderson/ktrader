@@ -152,8 +152,9 @@ Market data and predictions are shared. Keys, rules, limits, trades and bot runs
 belong to one person. The bot runs one isolated account at a time.
 
 The code is ready for that; the permissions are not. Kalshi's developer agreement
-limits its API to the account holder's own trading and rules out sharing its data,
-so opening this to other people needs Kalshi's written consent first.
+limits its API to the account holder's own trading and rules out sharing its data.
+Kraken allows use of its data for your own benefit only, and Bitstamp asks companies
+to sign a data license. Opening this to other people needs consent from all three.
 
 ## Settings
 
