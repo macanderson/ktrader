@@ -6,6 +6,7 @@
  */
 import type { Agent } from "node:http"
 
+import { isSamePrice } from "@ktrader/core"
 import type {
   Book,
   FeeSchedule,
@@ -69,8 +70,9 @@ const INDEX = "cfbenchmarks_value"
 
 export type SocketEvent =
   /**
-   * Prices that changed, at once. Every second also all the others, because
-   * their time says until when they are known to be right.
+   * Prices that changed, at once. All the others come again as soon as Kalshi
+   * has sent anything newer, ten times a second at most, because their time says
+   * until when they are known to be right.
    */
   | { type: "quotes"; quotes: Quote[] }
   /** A whole order book, a few times a second while it changes. */
@@ -173,6 +175,7 @@ export class KalshiSocket {
       now: this.now,
       channels: this.channels(),
       onPong: () => {
+        this.repeatBooks()
         this.confirmPrices()
       },
     })
@@ -392,9 +395,10 @@ export class KalshiSocket {
       this.askForBooks()
       this.checkBooks()
       this.noteUnconfirmed()
-      this.confirmPrices()
+      this.repeatBooks()
       this.checkLine()
     }
+    this.confirmPrices()
     for (const ticker of this.changedBooks) {
       const book = this.book(ticker)
       if (book) this.emit({ type: "book", book })
@@ -501,20 +505,29 @@ export class KalshiSocket {
 
   private requote(ticker: string): void {
     const quote = this.quote(ticker)
-    if (!quote || isSame(quote, this.told.get(ticker))) return
+    const told = this.told.get(ticker)
+    if (!quote || (told && isSamePrice(quote, told))) return
     this.told.set(ticker, quote)
     this.emit({ type: "quotes", quotes: [quote] })
   }
 
+  /** Has every book sent again at the next look, with the time until when it is known to be right. */
+  private repeatBooks(): void {
+    if (!this.connection.isOpen) return
+    for (const ticker of this.books.keys()) this.changedBooks.add(ticker)
+  }
+
+  /** Says again what still stands, once for every newer word from Kalshi. A price is then never taken for older than it is. */
   private confirmPrices(): void {
     if (!this.connection.isOpen) return
+    const ts = this.asOf()
     const quotes: Quote[] = []
     for (const ticker of new Set([...this.booked, ...this.quoted])) {
+      if (this.told.get(ticker)?.ts === ts) continue
       const quote = this.quote(ticker)
       if (!quote) continue
       this.told.set(ticker, quote)
       quotes.push(quote)
-      if (this.books.has(ticker)) this.changedBooks.add(ticker)
     }
     if (quotes.length > 0) this.emit({ type: "quotes", quotes })
   }
@@ -574,10 +587,3 @@ function keepOnly(
 ): void {
   for (const ticker of map.keys()) if (!tickers.has(ticker)) map.delete(ticker)
 }
-
-const isSame = (a: Quote, b: Quote | undefined): boolean =>
-  a.bid === b?.bid &&
-  a.bidQty === b.bidQty &&
-  a.ask === b.ask &&
-  a.askQty === b.askQty &&
-  a.last === b.last

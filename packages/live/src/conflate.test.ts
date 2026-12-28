@@ -61,6 +61,26 @@ describe("createConflator", () => {
     ])
   })
 
+  it("says that a price still stands only now and then, and passes on a change at once", () => {
+    const merged = createConflator()
+    const at = (ts: number, bid = 5_000): LiveEvent => ({
+      type: "quotes",
+      quotes: [{ ...quote("A", bid), ts }],
+    })
+    const after = (event: LiveEvent) => {
+      merged.push(event)
+      return merged.drain()
+    }
+    expect(after(at(1_000))).toEqual([at(1_000)])
+    expect(after(at(1_250))).toEqual([])
+    expect(after(at(1_749))).toEqual([])
+    expect(after(at(1_750))).toEqual([at(1_750)])
+    // In a quiet market the next word comes a second later, give or take a little.
+    expect(after(at(2_740))).toEqual([at(2_740)])
+    expect(after(at(2_800, 5_100))).toEqual([at(2_800, 5_100)])
+    expect(after(at(2_900))).toEqual([at(2_900)])
+  })
+
   it("starts empty again after each drain and never changes what it handed out", () => {
     const merged = createConflator()
     merged.push({ type: "prints", prints: [print("1")] })

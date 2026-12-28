@@ -62,6 +62,7 @@ export interface MarketSpec {
 /** Best prices. Buying NO costs `10,000 - bid`. */
 export interface Quote {
   ticker: string
+  /** When these prices were last known to be right. A price that stays the same is not old. */
   ts: number
   /** The most anyone will pay for YES. Null when nobody is bidding. */
   bid: Price | null
@@ -119,6 +120,14 @@ export interface IndexTick {
   /** How many exchanges the estimate used. */
   venues?: number
 }
+
+/** Whether two quotes of one market say the same, whenever each was known to be right. */
+export const isSamePrice = (a: Quote, b: Quote): boolean =>
+  a.bid === b.bid &&
+  a.bidQty === b.bidQty &&
+  a.ask === b.ask &&
+  a.askQty === b.askQty &&
+  a.last === b.last
 
 /** Best prices further apart than this, 10¢, belong to an almost empty book. Their middle is not a price. */
 const WIDEST_SPREAD: Price = 1_000

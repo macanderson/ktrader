@@ -32,7 +32,7 @@ export interface MarketView {
   ask: Price | null
   bidQty: Qty
   askQty: Qty
-  /** Age of the quote in milliseconds. */
+  /** Milliseconds since the quote was last known to be right, not since it last changed. */
   quoteAgeMs: number
   /** Odds of YES, 0 to 1. Null when there is no answer yet. */
   model: number | null
