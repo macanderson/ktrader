@@ -75,6 +75,10 @@ export type Trouble =
   | { kind: "refused"; status: number; code: string }
   /** It is carried out, but the answer says something else. */
   | { kind: "answer wrong"; status: number; body?: unknown }
+  /** The request or its answer waits until the test lets it go. See `hold`. */
+  | { kind: "held"; what: Held; arrive: () => void; released: Promise<void> }
+
+export type Held = "request" | "answer"
 
 export interface MockRequest {
   /** "POST /portfolio/events/orders" */
@@ -233,6 +237,26 @@ export class MockExchange {
     for (let i = 0; i < times; i++) this.troubles.push({ call, trouble })
   }
 
+  /**
+   * Keeps the next request that starts with `call` waiting, either before it is
+   * carried out or before it is answered. For tests that force an order of events.
+   */
+  hold(
+    call: string,
+    what: Held
+  ): { arrived: Promise<void>; release: () => void } {
+    let arrive = (): void => undefined
+    let release = (): void => undefined
+    const arrived = new Promise<void>((resolve) => {
+      arrive = resolve
+    })
+    const released = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    this.trouble(call, { kind: "held", what, arrive, released })
+    return { arrived, release }
+  }
+
   /** The next command of this kind gets an error, such as 27 for "too fast", or with null no answer at all. */
   refuseCommand(action: string, code: number | null): void {
     this.refusals.push({ action, code })
@@ -341,6 +365,13 @@ export class MockExchange {
         carryOut()
         reply(response, trouble)
         return
+      case "held": {
+        const early = trouble.what === "answer" ? carryOut() : null
+        trouble.arrive()
+        await trouble.released
+        reply(response, early ?? carryOut())
+        return
+      }
       case "answer late": {
         const answer = carryOut()
         setTimeout(() => {
