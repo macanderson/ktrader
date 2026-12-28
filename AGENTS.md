@@ -3,24 +3,39 @@
 Real-time signal terminal for Kalshi's Bitcoin contracts: the 15-minute up/down
 markets and the hourly price-level ladders. It shows signals, links to the
 contract, backtests rules and can run one through a separate, guarded bot.
+Today it serves its owner. It is becoming a paid product for many customers.
 
 New here? Start with `docs/handoff.md`: what is finished, what is not, and what comes next.
-Read `docs/architecture.md` before changing how parts talk to each other.
+Read `docs/architecture.md` before changing how parts talk to each other: it
+describes what runs today. Read `docs/platform.md` before any work for customers:
+accounts, access, prices, contract types, strategies, the engine, the stream or
+customers' bots.
 
 ## Layout
 
-| Path              | What lives there                                                                                        |
-| ----------------- | ------------------------------------------------------------------------------------------------------- |
-| `apps/web`        | Next.js 16 App Router: UI, Route Handlers, scheduled jobs, the Web Worker that runs the engine          |
-| `apps/bot`        | The trading process. Paper by default                                                                   |
-| `apps/recorder`   | The recorder. Writes down order books, trades and the index as they happen. Only reads                  |
-| `packages/core`   | The engine. Pure and deterministic: odds, fees, signals, flow, learning, rules, simulator, limits       |
-| `packages/kalshi` | Kalshi wire types and parsers, tickers, deep links, signing, REST and socket clients, order gateway     |
-| `packages/feeds`  | Exchange adapters, the index estimate, news and calendar sources                                        |
-| `packages/live`   | The hub that joins Kalshi and the exchanges into one stream of `LiveEvent`s                             |
-| `packages/db`     | Neon tables, the private Blob store, `getViewer()`                                                      |
-| `packages/ui`     | `src/components`: shadcn/ui primitives written by the CLI. `src/kit`: components built for this project |
-| `research/`       | Python: data download, studies, model fitting. `data/` is git-ignored                                   |
+| Path                            | What lives there                                                                                                                                                                 |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/web`                      | Next.js 16 App Router: UI, Route Handlers, scheduled jobs, the Web Worker that runs the engine. Sign-in, checkout and admin for customers                                        |
+| `apps/engine`                   | Market work on AWS: reads Kalshi and the price sources once, runs every model, saves and publishes signals                                                                       |
+| `apps/stream`                   | Sends each signed-in customer the signals they pay for, as server-sent events                                                                                                    |
+| `apps/bot`                      | The trading process. Paper by default. For customers: workers that each run many bots, one isolated trader per bot                                                               |
+| `apps/recorder`                 | The recorder. Writes down order books, trades and the index as they happen. Only reads                                                                                           |
+| `packages/core`                 | The engine's math. Pure and deterministic: odds, fees, signals, flow, learning, rules, simulator, limits. `src/platform`: shared types, access, prices, profit share, allocation |
+| `packages/contracts`            | The registry and loader of contract types, with one sample contract type and one sample strategy                                                                                 |
+| `packages/kalshi`               | Kalshi wire types and parsers, tickers, deep links, signing, REST and socket clients, order gateway                                                                              |
+| `packages/feeds`                | Exchange adapters, the index estimate, news and calendar sources                                                                                                                 |
+| `packages/live`                 | The hub that joins Kalshi and the exchanges into one stream of `LiveEvent`s                                                                                                      |
+| `packages/db`                   | Neon tables, row-level security, the private Blob store, `getViewer()`                                                                                                           |
+| `packages/billing`              | Stripe: checkout, subscriptions, invoices and payment events                                                                                                                     |
+| `packages/vault`                | Customers' Kalshi keys: encrypting for the web app, decrypting for the bot only                                                                                                  |
+| `packages/ui`                   | `src/components`: shadcn/ui primitives written by the CLI. `src/kit`: components built for this project                                                                          |
+| `packages/platform-tests`       | Tests that need several parts of the platform at once                                                                                                                            |
+| `infra`                         | The AWS setup as code (AWS CDK). A project of its own, outside the pnpm workspace                                                                                                |
+| `research/`                     | Python: data download, studies, model fitting. `data/` is git-ignored                                                                                                            |
+| `macanderson/ktrader-contracts` | A private repository: ktrader's own contract types, models and strategies, published as a private package                                                                        |
+| `macanderson/ktrader-data`      | A private repository: research data and results, permissions, legal questions, customer matters                                                                                  |
+
+The first phase of the platform adds the folders above that are not there yet.
 
 ## Commands
 
@@ -45,32 +60,58 @@ sealed weeks, which follows its own plan.
 ## Rules
 
 - **Secrets.** Never commit keys, `.env` files or anything under `data/`. The
-  repository is public. API keys are read from server-side environment
-  variables only and never reach the browser.
-- **Access.** Use documented public APIs only. Do not scrape kalshi.com and do
+  repository is public. ktrader's own API keys are read from server-side
+  environment variables only. A customer's Kalshi key is kept encrypted through
+  `packages/vault`: the web app may encrypt it, only `apps/bot` may decrypt it. No
+  key is ever sent to a browser or written to a log.
+- **Public files.** Never put customers' data, AWS account numbers, prices before
+  they are on sale, legal advice or a security weakness that is still open into
+  this repository, a pull request or a CI log. Permissions, legal questions and
+  customer matters go to `macanderson/ktrader-data`. ktrader's paid models and
+  strategies go to `macanderson/ktrader-contracts`.
+- **Public APIs.** Use documented public APIs only. Do not scrape kalshi.com and do
   not work around rate limits, geo-blocks or bot protection.
+- **Source rights.** Data from Kalshi or a price source, and any number worked out
+  from it, goes to a customer only when the source rights table allows that use
+  and names the document that says so. No row means no: the data is then for the
+  owner alone, and customers get practice data. Code checks this with
+  `rightsProblem`. Never commit Kalshi's data, and never republish it
+  without that right.
+- **Launch gates.** Signals, bots and profit share for customers are off until an
+  operator opens each gate with its evidence. The server checks the gate. Never
+  open one in a migration, a default, a script or a test against real storage.
 - **Price sources.** Use Kraken, Bitstamp and the official index that Kalshi relays,
-  for the owner's own trading only.
+  within their source rights.
   Never use market data from Coinbase, Gemini, Crypto.com or Bullish: their terms
   rule out indexes, fair values, derived works or trading algorithms built on it.
   Deribit's public options data may be used for research only (the owner's decision
   of 28 December 2026). It is never an input to a trading rule or a page.
-- **Kalshi's data.** It is for the account holder's own trading. Do not commit it,
-  republish it or show it to anyone else.
 - **Orders.** Only `apps/bot` may place one, and only through an `OrderGateway`
   behind the limits in `packages/core/src/risk`. The web app never does. Real
   money needs `BOT_ALLOW_LIVE=true` in the bot's environment and a fresh arm by
-  the owner. Never place a real order in a test, a script or a check.
+  the person whose account it is. For a customer the bot trades only with that
+  customer's key, that customer's arm and an open bots gate. When the arm, the
+  access or the gate ends, it opens nothing new and may only close what the
+  customer holds. Never place a real order in a test, a script or a check.
+- **Access.** `isAllowed` in `packages/core/src/platform/access.ts` is the only rule
+  for what an account may use. Do not decide it anywhere else.
 - **Determinism.** `packages/core` never reads the clock, a random source, the
-  network or the DOM. Time and randomness are arguments. Lint enforces this.
+  network or the DOM. Time and randomness are arguments. Lint enforces this. The
+  models of contract types follow the same rule.
 - **Numbers.** Every probability, edge or size shown to the user is computed in
-  `packages/core` and covered by a test. Prices, quantities and cash are
-  integers (`units.ts`: 1/10,000 dollar, 1/100 contract, 1/1,000,000 dollar),
-  never floating-point dollars. Prices are YES prices unless named otherwise.
+  `packages/core` or by a contract type's model, and covered by a test. Prices,
+  quantities and cash are integers (`units.ts`: 1/10,000 dollar, 1/100 contract,
+  1/1,000,000 dollar), never floating-point dollars. Prices are YES prices unless named otherwise.
 - **No look-ahead.** A feature used for a prediction at time t may only use
   data with a timestamp at or before t. Tests guard the boundary.
-- **Ownership.** Rows that belong to a person carry `user_id`, and every query
-  for one takes a viewer.
+- **Ownership.** Rows that belong to a customer carry `account_id` and have
+  row-level security, and every query for one takes a viewer. The account comes
+  from the session, never from a request. Older tables keep `user_id` until the
+  owner's data has moved to an account.
+- **Contract types.** Only a contract type's own folder names a Kalshi series. Code
+  from before the platform still does, until it has moved there.
+- **Performance numbers.** A backtest or paper result shown to a customer or in
+  public carries the notice of CFTC Rule 4.41 right beside it.
 - **UI primitives.** Add them with `pnpm dlx shadcn@latest add <name> -c apps/web`.
   Do not hand-edit `packages/ui/src/components`; extend in `src/kit` with `cva`.
 - **Accessibility.** Up and down are never colour alone: add a sign, an icon or
