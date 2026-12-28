@@ -1,4 +1,4 @@
-import { DEFAULT_LIMITS } from "@ktrader/core/risk/limits"
+import { DEFAULT_LIMITS, SIGNAL_GENESIS } from "@ktrader/core"
 import { getViewer, openDocuments, writeBotStatus } from "@ktrader/db"
 import { createBlobService, TEST_TOKEN } from "@ktrader/db/testing/blob-service"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
@@ -38,10 +38,10 @@ async function botSeenAt(heartbeatTs) {
     pnlTotal: 0,
     feesTotal: 0,
     drawdown: 0,
-    armedUntil: null,
+    armedUntil: 0,
     rule: null,
     shift: { holder: "a", startedTs: 0, endsTs: null, leaseUntil: 0 },
-    signals: { seq: 0, hash: "" },
+    signals: { seq: 0, hash: SIGNAL_GENESIS },
     problem: null,
     openOrders: [],
     positions: [],
@@ -67,5 +67,6 @@ it("is none when the bot has never run", async () => {
 })
 
 it("is none without the key to the store", async () => {
-  expect((await signOfLife(openDocuments({}), NOW)).isAlive).toBe(false)
+  const store = openDocuments({ NODE_ENV: "production" })
+  expect((await signOfLife(store, NOW)).isAlive).toBe(false)
 })

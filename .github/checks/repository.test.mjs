@@ -63,7 +63,7 @@ describe("the images of the servers", () => {
   it("are found", () => assert.ok(files.length >= 2))
 
   for (const file of files)
-    it(`start from a base that is pinned by its digest: ${file}`, () => {
+    it(`start from a base that is pinned by its hash: ${file}`, () => {
       const text = readFileSync(join(ROOT, file), "utf8")
       const stages = [
         ...text.matchAll(/^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?/gim),
@@ -73,7 +73,7 @@ describe("the images of the servers", () => {
       for (const [, base] of stages)
         assert.ok(
           names.includes(base) || /@sha256:[0-9a-f]{64}$/.test(base),
-          `${base} can change from one day to the next. Add its digest.`
+          `${base} can change from one day to the next. Add its hash, "@sha256:" and 64 characters.`
         )
     })
 })
