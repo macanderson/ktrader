@@ -159,7 +159,7 @@ export function Gallery() {
         <State name="Closed">
           <CallCard
             market={windowSpec}
-            quote={{ bid: null, ask: null }}
+            quote={null}
             score={upScore}
             now={closeTs + 4000}
             href={HREF}

@@ -17,6 +17,7 @@ import type {
   WindowView,
 } from "../desk"
 import type { MarketView } from "../engine"
+import { SIZE_TIERS } from "../flow"
 import type { ParentOrder } from "../flow"
 import { buildFeatures } from "../learning/features"
 import { combine, trustAt } from "../learning/trust"
@@ -29,7 +30,7 @@ import { forecastAverage, settling } from "../pricing/settlement"
 import type { AverageForecast } from "../pricing/settlement"
 import { returnVariance } from "../pricing/volatility"
 import type { MinuteClose } from "../pricing/volatility"
-import type { FeedHealth, FeedMode, LiveEvent, LiveEventOf } from "../stream"
+import type { FeedHealth, FeedMode, LiveEvent } from "../stream"
 import { PRICE_ONE } from "../units"
 import type { Micros } from "../units"
 import { createAlertTracker } from "./alerts"
@@ -41,7 +42,6 @@ import type { Recent } from "./recent"
 import { RISK_PROFILES } from "./risk-profile"
 import type { RiskProfile } from "./risk-profile"
 import { createTrades } from "./trades"
-import type { CompleteFrom } from "./trades"
 
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
@@ -160,12 +160,9 @@ export function createEngine(inputs: EngineInputs): Engine {
       case "book":
         addBook(event.book)
         break
-      case "prints": {
-        const batch: LiveEventOf<"prints"> & { completeFrom?: CompleteFrom } =
-          event
-        trades.add(batch.prints, batch.completeFrom)
+      case "prints":
+        trades.add(event.prints, event.completeFrom, event.readAt)
         break
-      }
       case "index":
         addTick(event.tick)
         break
@@ -354,8 +351,10 @@ export function createEngine(inputs: EngineInputs): Engine {
     function featuresOf(spec: MarketSpec): number[] | null {
       const { view, lastWindowSd } = assess(spec)
       const { quote, fair } = view
-      // Part of a minute would look like a whole one with fewer trades.
-      const isFlowKnown = (trades.missingBefore(spec) ?? 0) <= now - MINUTE
+      // Part of a minute would look like a whole one with fewer trades, and so would an outage.
+      const isFlowKnown =
+        trades.state(spec.ticker, now, kalshiTs) === "known" &&
+        (trades.missingBefore(spec) ?? 0) <= now - MINUTE
       return (
         fair &&
         buildFeatures({
@@ -383,13 +382,31 @@ export function createEngine(inputs: EngineInputs): Engine {
     return known && passed - known.readings <= MOST_MISSING ? known : null
   }
 
+  /** A window's trades by order size, or why nobody can tell. No word about them is not the same as no trades. */
+  function flowOf(
+    spec: MarketSpec,
+    now: number
+  ): Pick<WindowView, "flow" | "flowFrom" | "flowState"> {
+    const { ticker, openTs } = spec
+    if (now < openTs)
+      return { flow: null, flowFrom: null, flowState: "not_open" }
+    const flowFrom = trades.missingBefore(spec)
+    const state = trades.state(ticker, now, kalshiTs)
+    if (state !== "known") return { flow: null, flowFrom, flowState: state }
+    const stats = (spanMs: number) => trades.stats(ticker, spanMs, now)
+    const [minute, five, all] = [stats(MINUTE), stats(5 * MINUTE), stats(0)]
+    if (!minute || !five || !all)
+      return { flow: null, flowFrom, flowState: "unknown" }
+    const isTraded = SIZE_TIERS.some((tier) => all.tiers[tier].orders > 0)
+    return {
+      flow: { minute, five, all },
+      flowFrom,
+      flowState: isTraded ? "some" : "none",
+    }
+  }
+
   function windowView(view: ContractView, now: number): WindowView {
     const { ticker, openTs } = view.spec
-    const isOpen = openTs <= now
-    // Without a word from Kalshi, trades are missing and not absent.
-    const isHeard = now - kalshiTs <= QUOTE_MS
-    const flow = (spanMs: number) => trades.stats(ticker, spanMs, now)
-    const [minute, five, all] = [flow(MINUTE), flow(5 * MINUTE), flow(0)]
     const points = chart.openTs === openTs ? [...chart.points.values()] : []
     return {
       ...view,
@@ -404,11 +421,7 @@ export function createEngine(inputs: EngineInputs): Engine {
         }),
       settling: settlingAt(view.spec, now),
       book: view.quote && (books.get(ticker) ?? null),
-      flow:
-        isOpen && isHeard && minute && five && all
-          ? { minute, five, all }
-          : null,
-      flowFrom: isOpen ? trades.missingBefore(view.spec) : null,
+      ...flowOf(view.spec, now),
     }
   }
 

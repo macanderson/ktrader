@@ -1,13 +1,17 @@
 import { fromNewYork } from "@ktrader/core"
+import { BOOK_LEVELS_SENT } from "@ktrader/core"
 import type {
+  Book,
+  CompleteFrom,
   LiveEvent,
   LiveEventOf,
   MarketSpec,
   Print,
   Quote,
+  TradesReadAt,
 } from "@ktrader/core"
 import { THRESHOLDS } from "@ktrader/core/decide"
-import type { CompleteFrom } from "@ktrader/core/live/trades"
+import { createEngine } from "@ktrader/core/live/engine"
 import type { VenueQuote } from "@ktrader/feeds/exchanges/exchange"
 import type { WatchOptions } from "@ktrader/feeds/exchanges/watch"
 import { KalshiError } from "@ktrader/kalshi/rest"
@@ -19,7 +23,6 @@ import { createHub } from "./hub"
 import type { Hub, HubOptions, Listener } from "./hub"
 import { shareHub } from "./shared"
 import { openStream } from "./stream"
-import type { PrintsEvent } from "./tape"
 import { fakeKalshi, REFUSAL } from "./testing/fake-kalshi"
 import { readStream } from "./testing/read-stream"
 
@@ -43,12 +46,13 @@ function picture(events: readonly LiveEvent[]) {
   let markets: MarketSpec[] = []
   let prints: Print[] = []
   let completeFrom: CompleteFrom = {}
+  let readAt: TradesReadAt = {}
   let index: unknown[] = []
   for (const event of events) {
     if (event.type === "hello") {
       quotes.clear()
       books.clear()
-      ;[markets, prints, completeFrom, index] = [[], [], {}, []]
+      ;[markets, prints, completeFrom, readAt, index] = [[], [], {}, {}, []]
     } else if (event.type === "markets") {
       markets = event.markets
       const isListed = ({ ticker }: { ticker: string }) =>
@@ -57,16 +61,19 @@ function picture(events: readonly LiveEvent[]) {
         for (const ticker of map.keys())
           if (!isListed({ ticker })) map.delete(ticker)
       prints = prints.filter(isListed)
-      completeFrom = Object.fromEntries(
-        Object.entries(completeFrom).filter(([ticker]) => isListed({ ticker }))
-      )
+      const listed = (byTicker: Readonly<Record<string, number>>) =>
+        Object.fromEntries(
+          Object.entries(byTicker).filter(([ticker]) => isListed({ ticker }))
+        )
+      completeFrom = listed(completeFrom)
+      readAt = listed(readAt)
     } else if (event.type === "quotes")
       for (const quote of event.quotes) quotes.set(quote.ticker, quote)
     else if (event.type === "book") books.set(event.book.ticker, event.book)
     else if (event.type === "prints") {
-      const batch: PrintsEvent = event
-      prints.push(...batch.prints)
-      completeFrom = { ...completeFrom, ...batch.completeFrom }
+      prints.push(...event.prints)
+      completeFrom = { ...completeFrom, ...event.completeFrom }
+      readAt = { ...readAt, ...event.readAt }
     } else if (event.type === "index") index.push(event.tick)
   }
   return {
@@ -75,6 +82,7 @@ function picture(events: readonly LiveEvent[]) {
     books: Object.fromEntries(books),
     prints: prints.sort((a, b) => a.ts - b.ts),
     completeFrom,
+    readAt,
     index,
   }
 }
@@ -368,6 +376,50 @@ describe("without a key", SLOW, () => {
     expect(prints).toEqual(kalshi.tradesBetween(FIRST, NOON, last + 1))
   })
 
+  it("says after every read of the trades that it has looked, news or not", async () => {
+    const { events, kalshi } = start(NOON + 5 * MINUTE, {}, quietKalshi())
+    await pass(SECOND)
+    expect(picture(events).prints).toEqual([])
+    expect(picture(events).readAt).toEqual({ [FIRST]: NOON + 5 * MINUTE })
+    const reads = (): number =>
+      kalshi.requests.filter(({ kind }) => kind === "trades").length
+    const [told, asked] = [only(events, "prints").length, reads()]
+    await pass(20 * SECOND)
+    expect(reads() - asked).toBe(5)
+    // Nobody traded, and every read is worth a word all the same.
+    expect(only(events, "prints").length - told).toBe(5)
+    expect(picture(events).readAt).toEqual({ [FIRST]: Date.now() - SECOND })
+    expect(picture(events).prints).toEqual([])
+  })
+
+  it("lets the page tell a window without trades from trades that cannot be read", async () => {
+    const { events, kalshi } = start(NOON + 5 * MINUTE, {}, quietKalshi())
+    const engine = createEngine({
+      closes: [],
+      learned: {},
+      events: [],
+      settings: { bankroll: 0, risk: "standard" },
+    })
+    let pushed = 0
+    const flowState = () => {
+      for (const event of events.slice(pushed)) engine.push(event)
+      pushed = events.length
+      return engine.read(Date.now()).desk.current?.flowState
+    }
+    await pass(SECOND)
+    expect(flowState()).toBe("none")
+    kalshi.refused.add("trades")
+    await pass(12 * SECOND)
+    expect(flowState()).toBe("none")
+    await pass(8 * SECOND)
+    // Prices still come. Only the trades have not been read for a while.
+    expect(picture(events).quotes[FIRST]?.ts).toBe(Date.now())
+    expect(flowState()).toBe("unknown")
+    kalshi.refused.clear()
+    await pass(16 * SECOND)
+    expect(flowState()).toBe("none")
+  })
+
   it("catches up a late listener with exactly what the first one knows", async () => {
     const { hub, events } = start(NOON + 13 * MINUTE)
     for (let i = 0; i < 30; i++) {
@@ -387,6 +439,9 @@ describe("without a key", SLOW, () => {
     expect(kalshi.requests).toHaveLength(asked)
   })
 })
+
+/** A Kalshi where nobody trades. */
+const quietKalshi = () => fakeKalshi({ tradesPerSecond: 0 })
 
 /** Kalshi's live feed, as the test wants it. */
 interface FakeFeed {
@@ -501,15 +556,21 @@ describe("with a key", () => {
       state: "connecting",
       note: "The connection to Kalshi was lost.",
     })
+    // The live feed hears of every trade, so there is no read to speak of.
+    expect(picture(events).readAt).toEqual({})
     await pass(3 * SECOND)
     expect(only(events, "hello").at(-1)?.mode).toBe("poll")
     expect(picture(events)).toEqual(picture(hub.snapshot()))
     expect(Object.values(picture(events).completeFrom)).toContain(NOON + HOUR)
+    // It fell back two seconds ago and read the trades at once.
+    expect(picture(events).readAt).toEqual({ [FIRST]: Date.now() - 2 * SECOND })
 
     Object.assign(feed.status, { isLive: true, problem: null })
     await pass(SECOND)
     expect(only(events, "hello").at(-1)?.mode).toBe("socket")
     expect(only(events, "hello")).toHaveLength(3)
+    expect(picture(events).readAt).toEqual({})
+    expect(picture(hub.snapshot()).readAt).toEqual({})
     // What was polled is not thrown away.
     expect(picture(events).prints.length).toBeGreaterThan(0)
     expect(picture(events).completeFrom).toEqual({ [FIRST]: NOON })
@@ -621,6 +682,55 @@ describe("with the exchanges", () => {
     hub.stop()
     expect(exchanges.isStopped).toBe(true)
   })
+})
+
+it("gives a listener in the process every price of a book, and a browser the best ones", async () => {
+  vi.setSystemTime(NOON + 5 * MINUTE)
+  const feed = fakeFeed()
+  const { rest } = fakeKalshi()
+  const shared = shareHub(() => createHub({ rest, openFeed: feed.open }))
+  const heard: LiveEvent[] = []
+  const leave = shared.join((event) => heard.push(event))
+  const { signal } = new AbortController()
+  const join = (listener: Listener) => shared.join(listener)
+  const browser = readStream(
+    openStream({ join, lifetimeMs: 10 * MINUTE, signal })
+  )
+  await pass(SECOND)
+
+  // Kalshi's books go to the edge: 49 prices below a bid of 49¢, 49 above an ask of 51¢.
+  const side = (from: number, step: number) =>
+    Array.from({ length: 49 }, (_, i) => ({
+      price: from + i * step,
+      qty: (i + 1) * 100,
+    }))
+  const full: Book = {
+    ticker: FIRST,
+    ts: Date.now(),
+    bids: side(4_900, -100),
+    asks: side(5_100, 100),
+  }
+  feed.sink?.book(full)
+  await pass(SECOND)
+
+  // The bot, the scheduled jobs and a recorder read the hub like this one.
+  expect(only(heard, "book").at(-1)?.book).toBe(full)
+  const late: LiveEvent[] = []
+  shared.join((event) => late.push(event))()
+  expect(only(late, "book").at(-1)?.book).toBe(full)
+
+  const sent = only(browser.events, "book").at(-1)?.book
+  expect(sent?.bids).toEqual(full.bids.slice(0, BOOK_LEVELS_SENT))
+  expect(sent?.asks).toEqual(full.asks.slice(0, BOOK_LEVELS_SENT))
+  // 26 + 27 + ... + 49 contracts wait at the 24 prices a browser is not sent.
+  const rest24 = { levels: 24, qty: 90_000 }
+  expect(sent?.rest).toEqual({ bids: rest24, asks: rest24 })
+  expect(full).not.toHaveProperty("rest")
+
+  leave()
+  await browser.cancel()
+  await pass(10 * SECOND)
+  expect(vi.getTimerCount()).toBe(0)
 })
 
 it("serves two browsers from one hub", async () => {

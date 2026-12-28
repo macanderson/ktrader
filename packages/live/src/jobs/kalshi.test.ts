@@ -1,0 +1,77 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { BULK_PACE, bulkRest, QUICK_PACE, quickRest } from "./kalshi"
+
+/** Kalshi allows 200 tokens a second. The handoff says to stay below 40. */
+const MOST_A_SECOND = 40
+/** What Kalshi gives an address to start with. */
+const START = 600
+
+/** Kalshi, with no markets at all. It counts what it is asked. */
+const empty = () =>
+  vi.fn(() =>
+    Promise.resolve(
+      new Response(JSON.stringify({ markets: [], cursor: "" }), {
+        headers: { "content-type": "application/json" },
+      })
+    )
+  )
+
+beforeEach(() => vi.useFakeTimers())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+describe("the jobs' two ways to Kalshi", () => {
+  it("stay below 40 tokens a second together", () => {
+    expect(BULK_PACE.perSecond + QUICK_PACE.perSecond).toBeLessThan(
+      MOST_A_SECOND
+    )
+    expect(BULK_PACE.capacity + QUICK_PACE.capacity).toBeLessThanOrEqual(START)
+  })
+
+  it("do not make a quick read wait behind a day of bulk reading", async () => {
+    const fetch = empty()
+    vi.stubGlobal("fetch", fetch)
+    const [bulk, quick] = [bulkRest(), quickRest()]
+
+    // Far more than the bulk allowance holds: most of these stand in line.
+    const day = Array.from({ length: 40 }, () =>
+      bulk.markets({ seriesTicker: "KXBTCD" })
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    const asked = fetch.mock.calls.length
+    expect(asked).toBeLessThan(day.length)
+
+    let answered = false
+    void quick.markets({ seriesTicker: "KXBTC15M" }).then(() => {
+      answered = true
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(answered).toBe(true)
+    expect(fetch.mock.calls.length).toBe(asked + 1)
+
+    await vi.runAllTimersAsync()
+    await Promise.all(day)
+    expect(fetch.mock.calls.length).toBe(day.length + 1)
+  })
+
+  it("lets the bulk reading through at its own pace and no faster", async () => {
+    const fetch = empty()
+    vi.stubGlobal("fetch", fetch)
+    const bulk = bulkRest()
+    const day = Array.from({ length: 40 }, () =>
+      bulk.markets({ seriesTicker: "KXBTCD" })
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    const atOnce = fetch.mock.calls.length
+    await vi.advanceTimersByTimeAsync(10_000)
+    const inTenSeconds = fetch.mock.calls.length - atOnce
+    // Ten seconds refill 280 tokens. A request costs a whole number of them.
+    expect(inTenSeconds).toBeGreaterThan(0)
+    expect(inTenSeconds).toBeLessThanOrEqual(BULK_PACE.perSecond * 10)
+    await vi.runAllTimersAsync()
+    await Promise.all(day)
+  })
+})

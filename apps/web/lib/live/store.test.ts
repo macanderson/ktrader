@@ -4,6 +4,8 @@ import { createEngine } from "@ktrader/core/live/engine"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ToWorker, Update } from "./messages"
 import { createSettingsStore, DEFAULT_SETTINGS } from "./settings"
+import { fixedSource, sourceOf } from "./live"
+import type { Live } from "./live"
 import { createLiveStore, createReader } from "./store"
 import type { WorkerLike } from "./store"
 
@@ -38,8 +40,9 @@ class FakeWorker implements WorkerLike {
   }
 }
 
-function setup(search = "") {
+function setup(search = "", { hasWorkers = true } = {}) {
   const workers: FakeWorker[] = []
+  let asked = 0
   const settings = createSettingsStore(null)
   const heard: string[][] = []
   const location = { origin: "https://ktrader.test", search }
@@ -50,6 +53,9 @@ function setup(search = "") {
     settings,
     page: () => ({ location, document }),
     createWorker() {
+      asked += 1
+      // What a browser without workers does.
+      if (!hasWorkers) throw new ReferenceError("Worker is not defined")
       const worker = new FakeWorker()
       workers.push(worker)
       return worker
@@ -65,7 +71,16 @@ function setup(search = "") {
     if (!last) throw new Error("no worker was started")
     return last
   }
-  return { store, settings, workers, worker, look, location, heard }
+  return {
+    store,
+    settings,
+    workers,
+    worker,
+    look,
+    location,
+    heard,
+    asked: () => asked,
+  }
 }
 
 /** A real desk, of a market nobody knows anything about. */
@@ -182,16 +197,200 @@ describe("the worker", () => {
   })
 })
 
+describe("when prices cannot come", () => {
+  it("says that this browser cannot start a worker, and does not ask again", () => {
+    const { store, asked } = setup("", { hasWorkers: false })
+    let told = 0
+    store.subscribe(() => told++)
+    expect(store.get()).toMatchObject({ desk: null, problem: "unsupported" })
+    expect(told).toBe(1)
+    store.subscribe(nobody)
+    vi.advanceTimersByTime(60 * SECOND)
+    expect(asked()).toBe(1)
+    expect(told).toBe(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("says so once the replacement broke too, and not before", () => {
+    const { store, worker } = setup()
+    store.subscribe(nobody)
+    worker().post({ desk: deskAt(1) })
+    worker().crash()
+    // One broken worker can be bad luck. The page shows that it is waiting.
+    expect(store.get()).toMatchObject({ desk: null, problem: null })
+    vi.advanceTimersByTime(5 * SECOND)
+    worker().crash()
+    expect(store.get()).toMatchObject({ desk: null, problem: "broken" })
+  })
+
+  it("keeps trying, a little less often each time", () => {
+    const { store, workers, worker } = setup()
+    store.subscribe(nobody)
+    const pauses: number[] = []
+    for (let i = 0; i < 7; i++) {
+      worker().crash()
+      const { length } = workers
+      let waited = 0
+      while (workers.length === length) {
+        vi.advanceTimersByTime(SECOND)
+        waited += 1
+      }
+      pauses.push(waited)
+    }
+    expect(pauses).toEqual([5, 10, 20, 40, 60, 60, 60])
+    expect(workers.every((old) => old === worker() || !old.isRunning)).toBe(
+      true
+    )
+  })
+
+  it("is over with the first desk, and the next pause is short again", () => {
+    const { store, workers, worker } = setup()
+    store.subscribe(nobody)
+    worker().crash()
+    vi.advanceTimersByTime(5 * SECOND)
+    worker().crash()
+    vi.advanceTimersByTime(10 * SECOND)
+    expect(store.get().problem).toBe("broken")
+
+    worker().post({ desk: deskAt(1) })
+    expect(store.get().problem).toBeNull()
+    expect(store.get().desk).not.toBeNull()
+    worker().crash()
+    expect(store.get().problem).toBeNull()
+    vi.advanceTimersByTime(5 * SECOND)
+    expect(workers).toHaveLength(4)
+  })
+
+  it("does not start a worker early because one more component reads", () => {
+    const { store, workers, worker } = setup()
+    store.subscribe(nobody)
+    worker().crash()
+    const leave = store.subscribe(() => undefined)
+    store.subscribe(() => undefined)
+    leave()
+    vi.advanceTimersByTime(4_999)
+    expect(workers).toHaveLength(1)
+    vi.advanceTimersByTime(1)
+    expect(workers).toHaveLength(2)
+  })
+
+  it("starts from the beginning for whoever comes after everybody has left", () => {
+    const { store, workers, worker } = setup()
+    const leave = store.subscribe(nobody)
+    worker().crash()
+    vi.advanceTimersByTime(5 * SECOND)
+    worker().crash()
+    expect(store.get().problem).toBe("broken")
+    leave()
+    vi.advanceTimersByTime(5 * SECOND)
+    expect(store.get().problem).toBeNull()
+    expect(vi.getTimerCount()).toBe(0)
+
+    store.subscribe(nobody)
+    expect(workers).toHaveLength(3)
+    worker().crash()
+    expect(store.get().problem).toBeNull()
+  })
+})
+
+describe("what the pages see", () => {
+  const CONNECTING: Live = { state: "connecting" }
+
+  it("is on its way until the first desk, and then has everything", () => {
+    const { store, worker } = setup()
+    const source = sourceOf(store)
+    expect(source.get()).toEqual(CONNECTING)
+    source.subscribe(nobody)
+    expect(source.get()).toEqual(CONNECTING)
+
+    worker().post({ desk: deskAt(1), alerts: [opened("a", 1)] })
+    const live = source.get()
+    expect(live).toEqual({
+      state: "ready",
+      desk: store.get().desk,
+      alerts: [opened("a", 1)],
+      orders: [],
+    })
+    // Asked again, it is the very same object: nothing has to be drawn again.
+    expect(source.get()).toBe(live)
+    worker().post({})
+    expect(source.get()).toBe(live)
+    worker().post({ alerts: [opened("b", 2)] })
+    expect(source.get()).not.toBe(live)
+    expect(source.get()).toMatchObject({
+      state: "ready",
+      desk: store.get().desk,
+    })
+  })
+
+  it("is on its way again after one broken worker, and off after two", () => {
+    const { store, worker } = setup()
+    const source = sourceOf(store)
+    source.subscribe(nobody)
+    worker().post({ desk: deskAt(1) })
+    worker().crash()
+    expect(source.get()).toEqual(CONNECTING)
+    vi.advanceTimersByTime(5 * SECOND)
+    worker().crash()
+    const off = source.get()
+    expect(off).toEqual({ state: "off", problem: "broken" })
+    // Alerts that still arrive change nothing about being off.
+    worker().post({ alerts: [opened("a", 1)] })
+    expect(source.get()).toBe(off)
+
+    vi.advanceTimersByTime(10 * SECOND)
+    worker().post({ desk: deskAt(2) })
+    expect(source.get().state).toBe("ready")
+  })
+
+  it("is off where no worker can start", () => {
+    const { store } = setup("", { hasWorkers: false })
+    const source = sourceOf(store)
+    source.subscribe(nobody)
+    expect(source.get()).toEqual({ state: "off", problem: "unsupported" })
+  })
+
+  it("is on its way on the server, whatever the browser knows by then", () => {
+    const { store, worker } = setup()
+    const source = sourceOf(store)
+    source.subscribe(nobody)
+    worker().post({ desk: deskAt(1) })
+    expect(source.getServer()).toEqual(CONNECTING)
+  })
+
+  it("can be one fixed picture, for a sample", () => {
+    const live: Live = {
+      state: "ready",
+      desk: deskAt(1),
+      alerts: [],
+      orders: [],
+    }
+    const source = fixedSource(live)
+    const leave = source.subscribe(() => {
+      throw new Error("A sample never changes.")
+    })
+    expect(source.get()).toBe(live)
+    expect(source.getServer()).toBe(live)
+    leave()
+  })
+})
+
 describe("reading", () => {
   it("draws a component again only when its own part has changed", () => {
     const { store, worker } = setup()
     store.subscribe(nobody)
-    const read = createReader(store, ({ current }) => current)
-    const spec = createReader(store, ({ current }) => current?.spec)
-    const closes = createReader(store, ({ hours, feeds }) => [
-      hours.length,
-      feeds.length,
-    ])
+    const read = createReader(
+      () => store.get().desk,
+      ({ current }) => current
+    )
+    const spec = createReader(
+      () => store.get().desk,
+      ({ current }) => current?.spec
+    )
+    const closes = createReader(
+      () => store.get().desk,
+      ({ hours, feeds }) => [hours.length, feeds.length]
+    )
     expect(read()).toBeNull()
 
     worker().post({ desk: deskAt(1) })

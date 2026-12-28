@@ -1,0 +1,315 @@
+import type { MarketBars } from "@ktrader/core"
+import type { DocumentStore } from "@ktrader/db"
+import {
+  isLocked,
+  listDatasets,
+  loadDataset,
+  memoryStore,
+  readShard,
+  unpackBars,
+} from "@ktrader/db"
+import { describe, expect, it } from "vitest"
+
+import type { BarsLoader, BarsRequest } from "../bars"
+import type { Clock } from "../clock"
+import { systemClock } from "../clock"
+import { windowAt } from "../testing/fake-past"
+import {
+  lockedFromAt,
+  readDatasets,
+  readHistoryState,
+  runHistory,
+} from "./history"
+import { KALSHI_LEASE, takeLease } from "./lease"
+import { blobLike } from "./testing/market"
+
+const SECOND = 1_000
+const MINUTE = 60 * SECOND
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+const WINDOW = 15 * MINUTE
+const utc = (month: number, day: number, hour = 0, year = 2026): number =>
+  Date.UTC(year, month - 1, day, hour)
+/** A Friday at noon, weeks before anything is sealed. */
+const NOW = utc(11, 20, 12)
+
+function clockAt(start: number): Clock & { pass(ms: number): void } {
+  let now = start
+  return {
+    ...systemClock,
+    now: () => now,
+    pass(ms) {
+      now += ms
+    },
+  }
+}
+
+/** Four markets an hour for either series, of the kind the series has. */
+function past(onLoad: () => void = () => undefined) {
+  const asked: BarsRequest[] = []
+  const load: BarsLoader = (request) => {
+    asked.push(request)
+    onLoad()
+    const bars: MarketBars[] = []
+    const first = Math.ceil(request.from / WINDOW) * WINDOW
+    for (let closeTs = first; closeTs <= request.to; closeTs += WINDOW)
+      bars.push({
+        ...windowAt(closeTs),
+        ticker: `${request.series}-${closeTs}`,
+        kind: request.series === "KXBTCD" ? "above" : "updown",
+      })
+    return Promise.resolve(bars)
+  }
+  return { load, asked }
+}
+
+const run = (
+  store: DocumentStore,
+  load: BarsLoader,
+  clock: Clock,
+  seconds = 300
+) =>
+  runHistory({ store, load, clock, deadline: clock.now() + seconds * SECOND })
+
+describe("runHistory", () => {
+  it("saves one shard for every finished day and locks the newest four weeks", async () => {
+    const store = blobLike()
+    const { load, asked } = past()
+    const report = await run(store, load, clockAt(NOW))
+
+    // From 45 days back to last midnight: 44 whole days.
+    expect(report).toMatchObject({
+      job: "history",
+      missing: [],
+      left: null,
+      did: {
+        state: "up_to_date",
+        days: { "btc-15m": 44, "btc-hourly": 44 },
+        markets: 2 * 44 * 96,
+        relocked: [],
+        problem: null,
+      },
+    })
+    expect(asked[0]).toEqual({
+      series: "KXBTC15M",
+      from: utc(10, 7) + MINUTE,
+      to: utc(10, 8),
+    })
+    expect(asked.at(-1)).toEqual({
+      series: "KXBTCD",
+      from: utc(11, 19) + MINUTE,
+      to: utc(11, 20),
+    })
+
+    const manifests = await listDatasets(store)
+    expect(manifests.map(({ info }) => [info.id, info.kind])).toEqual([
+      ["btc-15m", "updown"],
+      ["btc-hourly", "above"],
+    ])
+    for (const manifest of manifests) {
+      const { info, shards } = manifest
+      expect(info).toMatchObject({
+        markets: 44 * 96,
+        stepMs: MINUTE,
+        from: utc(10, 7),
+        to: utc(11, 20),
+        // The Monday of this week, 16 November, less four weeks.
+        lockedFrom: utc(10, 19),
+      })
+      expect(shards).toHaveLength(44)
+      expect(shards.filter((shard) => isLocked(info, shard))).toHaveLength(32)
+      // The day that ends where the lock begins is still open.
+      expect(shards[11]).toMatchObject({ to: utc(10, 19), markets: 96 })
+      expect(isLocked(info, shards[11] ?? shards[0]!)).toBe(false)
+
+      const packed = await readShard(store, manifest, shards[0]!)
+      const markets = unpackBars(packed ?? new Uint8Array())
+      expect(markets).toHaveLength(96)
+      expect(markets[0]?.closeTs).toBe(utc(10, 7) + WINDOW)
+      expect(markets.at(-1)?.closeTs).toBe(utc(10, 8))
+    }
+    expect(await readHistoryState(store)).toEqual({
+      through: { "btc-15m": utc(11, 20), "btc-hourly": utc(11, 20) },
+      lockedFrom: { "btc-15m": utc(10, 19), "btc-hourly": utc(10, 19) },
+    })
+    expect(await readDatasets(store)).toEqual(
+      manifests.map((manifest) => ({ manifest, through: utc(11, 20) }))
+    )
+  })
+
+  it("adds a day once its results are in, and touches nothing before", async () => {
+    const store = blobLike()
+    const { load, asked } = past()
+    await run(store, load, clockAt(NOW))
+    asked.length = 0
+    const lease = async () =>
+      (await store.read("jobs/leases/kalshi.json"))?.etag
+    const before = await lease()
+
+    const early = await run(store, load, clockAt(utc(11, 21, 2) - 1))
+    expect(early.did).toMatchObject({ state: "up_to_date", days: {} })
+    expect(asked).toEqual([])
+    expect(await lease()).toBe(before)
+
+    const due = await run(store, load, clockAt(utc(11, 21, 2)))
+    expect(due.did.days).toEqual({ "btc-15m": 1, "btc-hourly": 1 })
+    expect(asked.map(({ to }) => to)).toEqual([utc(11, 21), utc(11, 21)])
+    expect((await loadDataset(store, "btc-15m"))?.shards).toHaveLength(45)
+  })
+
+  it("moves the lock on when a new week begins, without reading anything", async () => {
+    const store = blobLike()
+    const { load, asked } = past()
+    await run(store, load, clockAt(utc(11, 22, 12)))
+    const before = await loadDataset(store, "btc-15m")
+    asked.length = 0
+
+    // Monday, half an hour in: Sunday is not due yet, but the lock is.
+    const report = await run(store, load, clockAt(utc(11, 23) + 30 * MINUTE))
+    expect(report.did).toMatchObject({
+      state: "up_to_date",
+      days: {},
+      relocked: ["btc-15m", "btc-hourly"],
+    })
+    expect(asked).toEqual([])
+    const after = await loadDataset(store, "btc-15m")
+    expect(before?.info.lockedFrom).toBe(utc(10, 19))
+    expect(after?.info.lockedFrom).toBe(utc(10, 26))
+    expect(after?.shards).toEqual(before?.shards)
+    // And then it is quiet again.
+    const again = await run(store, load, clockAt(utc(11, 23) + 31 * MINUTE))
+    expect(again.did.relocked).toEqual([])
+  })
+
+  it("keeps the sealed weeks out until their test has been run", async () => {
+    const store = blobLike()
+    const { load, asked } = past()
+    const report = await run(store, load, clockAt(utc(12, 28, 12)))
+    expect(report.did).toMatchObject({ state: "up_to_date", problem: null })
+    expect((await loadDataset(store, "btc-15m"))?.info.to).toBe(utc(12, 6))
+    expect((await loadDataset(store, "btc-hourly"))?.info.to).toBe(utc(12, 17))
+    expect(Math.max(...asked.map(({ to }) => to))).toBe(utc(12, 17))
+
+    // The day before the test: still nothing.
+    asked.length = 0
+    await run(store, load, clockAt(utc(1, 16, 23, 2027)))
+    expect(asked).toEqual([])
+
+    // From 17 January on they are days like any other.
+    await run(store, load, clockAt(utc(1, 17, 3, 2027)))
+    expect(Math.min(...asked.map(({ from }) => from))).toBe(utc(12, 6) + MINUTE)
+    for (const id of ["btc-15m", "btc-hourly"])
+      expect((await loadDataset(store, id))?.info.to).toBe(utc(1, 17, 0, 2027))
+    // The newest four weeks are locked as always. What is older is open from that day on.
+    const { info, shards } = (await loadDataset(store, "btc-15m"))!
+    expect(info.lockedFrom).toBe(utc(12, 14))
+    const sealed = shards.filter(({ to }) => to > utc(12, 6))
+    expect(sealed).toHaveLength(42)
+    expect(sealed.filter((shard) => isLocked(info, shard))).toHaveLength(34)
+  })
+
+  it("starts another day only when there is time to finish it", async () => {
+    const store = blobLike()
+    const clock = clockAt(NOW)
+    const { load, asked } = past(() => clock.pass(100 * SECOND))
+    const report = await run(store, load, clock, 265)
+    expect(report.did).toMatchObject({
+      state: "behind",
+      days: { "btc-15m": 1 },
+    })
+    expect(report.left).toBe(
+      "There are finished days left to add. The next run carries on."
+    )
+    expect(asked).toHaveLength(1)
+    // The next run goes on where this one stopped.
+    await run(store, load, clock, 265)
+    expect(asked[1]?.from).toBe(utc(10, 8) + MINUTE)
+  })
+
+  it("leaves the work to a run that is already at it", async () => {
+    const store = blobLike()
+    const { load, asked } = past()
+    await takeLease(store, KALSHI_LEASE, NOW, NOW + 5 * MINUTE)
+    const report = await run(store, load, clockAt(NOW))
+    expect(report.did.state).toBe("busy")
+    expect(report.left).toBe(
+      "Another job is reading Kalshi's past right now. The next run tries again."
+    )
+    expect(asked).toEqual([])
+
+    const both = await Promise.all([
+      run(store, load, clockAt(NOW + 5 * MINUTE)),
+      run(store, load, clockAt(NOW + 5 * MINUTE)),
+    ])
+    expect(both.map(({ did }) => did.state).sort()).toEqual([
+      "busy",
+      "up_to_date",
+    ])
+    expect((await loadDataset(store, "btc-15m"))?.shards).toHaveLength(44)
+  })
+
+  it("does a day again after a crash, without keeping it twice", async () => {
+    const memory = blobLike()
+    let failures = 1
+    const store: DocumentStore = {
+      ...memory,
+      compareAndSwap(name, body, expected) {
+        if (name === "jobs/history.json" && failures-- > 0)
+          return Promise.reject(new Error("The Blob store did not answer."))
+        return memory.compareAndSwap(name, body, expected)
+      },
+    }
+    const { load, asked } = past()
+    const crashed = await run(store, load, clockAt(NOW))
+    expect(crashed.did).toMatchObject({
+      state: "behind",
+      problem: "The Blob store did not answer.",
+    })
+    // The shard was published, but nobody remembers.
+    expect((await loadDataset(store, "btc-15m"))?.shards).toHaveLength(1)
+
+    const report = await run(store, load, clockAt(NOW + MINUTE))
+    expect(report.did.state).toBe("up_to_date")
+    expect(asked[1]).toEqual(asked[0])
+    const shards = (await loadDataset(store, "btc-15m"))?.shards ?? []
+    expect(shards).toHaveLength(44)
+    expect(new Set(shards.map(({ to }) => to)).size).toBe(44)
+  })
+
+  it("reads nothing when there is nowhere to keep it", async () => {
+    const { load, asked } = past()
+    const report = await run(memoryStore(), load, clockAt(NOW))
+    expect(report.missing).toEqual(["file_storage"])
+    expect(report.did.state).toBe("no_file_storage")
+    expect(report.left).toBe(
+      "The datasets need file storage. Nothing was read."
+    )
+    expect(asked).toEqual([])
+  })
+
+  it("says what went wrong when Kalshi does not answer", async () => {
+    const store = blobLike()
+    const report = await run(
+      store,
+      () => Promise.reject(new Error("Kalshi answered 503.")),
+      clockAt(NOW)
+    )
+    expect(report.did).toMatchObject({
+      state: "behind",
+      days: {},
+      problem: "Kalshi answered 503.",
+    })
+    expect(await takeLease(store, KALSHI_LEASE, NOW, NOW + 1)).not.toBeNull()
+  })
+})
+
+describe("lockedFromAt", () => {
+  it("is a Monday at midnight, four weeks before this week began", () => {
+    // 28 December 2026 is a Monday.
+    expect(lockedFromAt(utc(12, 28))).toBe(utc(11, 30))
+    expect(lockedFromAt(utc(12, 28) - 1)).toBe(utc(11, 23))
+    expect(lockedFromAt(utc(1, 3, 23, 2027))).toBe(utc(11, 30))
+    expect(new Date(lockedFromAt(NOW)).getUTCDay()).toBe(1)
+    expect(lockedFromAt(NOW) % DAY).toBe(0)
+  })
+})

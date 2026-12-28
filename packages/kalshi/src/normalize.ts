@@ -135,16 +135,39 @@ export function specFrom(value: unknown, context: MarketContext): MarketSpec {
 }
 
 /**
- * Kalshi writes the strike of a 15-minute contract about half a second after it
- * opens. Older contracts, and possibly the live message that announces it, have
- * it only in words: "Target Price: $50,053.56".
+ * How far the strike in words may be from the number and still say the same.
+ * The words are rounded to a cent, and until April 2026 they could be a cent low.
+ */
+const WORDS_ROUNDING = 0.015
+
+/**
+ * Kalshi says the strike of a 15-minute contract twice: as a number, and in
+ * words such as "Target Price: $50,053.56". The number is the exact one, so it
+ * stands while the words only round it. A few times the number was wrong by a
+ * factor of 10,000 and the words were right, so when the two say something
+ * else the words win.
+ *
+ * Kalshi writes the number about half a second after the contract opens. Older
+ * contracts, and possibly the live message that announces it, have the strike
+ * only in words.
+ *
+ * The words of other markets name a range or a rung, not one strike. There the
+ * number stands alone.
  */
 function floorFrom(row: Row, kind: MarketKind): number | null {
   const floor = optional(readNumber, row, "floor_strike")
-  if (floor !== null || kind !== "updown") return floor
-  const words = optional(readText, row, "yes_sub_title") ?? ""
-  const amount = /\$([\d,]+(?:\.\d+)?)/.exec(words)?.[1]
-  return amount === undefined ? null : Number(amount.replaceAll(",", ""))
+  if (kind !== "updown") return floor
+  const words = amountIn(optional(readText, row, "yes_sub_title") ?? "")
+  if (floor === null || words === null) return floor ?? words
+  return Math.abs(floor - words) > WORDS_ROUNDING ? words : floor
+}
+
+/** The one dollar amount in a text. Null when it names none, more than one, or zero. */
+function amountIn(words: string): number | null {
+  const amounts = [...words.matchAll(/\$\s*(\d[\d,]*(?:\.\d+)?)/g)]
+  if (amounts.length !== 1) return null
+  const amount = Number(amounts[0]?.[1]?.replaceAll(",", ""))
+  return amount > 0 ? amount : null
 }
 
 /**

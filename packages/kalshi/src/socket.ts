@@ -15,8 +15,8 @@ import type {
   Quote,
 } from "@ktrader/core"
 
-import { Connection } from "./connection"
-import type { Channel, Timing } from "./connection"
+import { Connection, REAL_TIMERS } from "./connection"
+import type { Channel, Dial, Timers, Timing } from "./connection"
 import { LIVE_HOSTS } from "./hosts"
 import {
   eventFeesFrom,
@@ -47,8 +47,10 @@ const SECOND = 1_000
 const BOOK_EVERY = 100
 /** How long Kalshi may take to send a book before we ask for it again. */
 const BOOK_WAIT = 2 * SECOND
-/** How long a book may be missing before the feed no longer counts as live. */
-const BOOK_PATIENCE = 3 * SECOND
+/** How long a book or Kalshi's word on a market may be missing before the feed no longer counts as live. */
+const PATIENCE = 3 * SECOND
+/** How long nothing may arrive about any order book before we ask whether the channel is still there. */
+const BOOK_QUIET = 10 * SECOND
 /** Kalshi pings after 10 quiet seconds. */
 const QUIET = 12 * SECOND
 const LATE = 1.5 * SECOND
@@ -94,6 +96,11 @@ export interface SocketOptions {
   /** For networks that need a proxy. */
   agent?: Agent
   now?: () => number
+  /** From 0 up to 1, for the pauses between attempts. The real thing unless told otherwise. */
+  random?: () => number
+  /** Kalshi's socket at `url` unless told otherwise. */
+  dial?: Dial
+  timers?: Timers
   timing?: Partial<Timing>
 }
 
@@ -124,7 +131,8 @@ export class KalshiSocket {
   private readonly connection: Connection
   private readonly now: () => number
   private readonly emit: (event: SocketEvent) => void
-  private ticking: NodeJS.Timeout | undefined
+  private readonly timers: Timers
+  private stopTicking: (() => void) | undefined
   private secondTs = 0
 
   private booked: ReadonlySet<string> = new Set()
@@ -136,6 +144,10 @@ export class KalshiSocket {
   /** Books that should be here and are not: since when, and when to ask for them. */
   private readonly missing = new Map<string, { since: number; askAt: number }>()
   private readonly changedBooks = new Set<string>()
+  /** Markets whose prices or trades Kalshi has yet to confirm, and since when. */
+  private readonly unconfirmed = new Map<string, number>()
+  /** When the last message about an order book arrived, or when we last asked for one because none did. */
+  private booksTs = 0
   /** Kalshi's own summaries, for markets without a book. */
   private readonly summaries = new Map<string, Quote>()
   private readonly lastPrices = new Map<string, Price>()
@@ -150,6 +162,7 @@ export class KalshiSocket {
   constructor({ onEvent, url, now, ...options }: SocketOptions) {
     this.now = now ?? Date.now
     this.emit = onEvent
+    this.timers = options.timers ?? REAL_TIMERS
     this.connection = new Connection({
       ...options,
       url: url ?? LIVE_HOSTS.socket,
@@ -160,14 +173,14 @@ export class KalshiSocket {
 
   start(): void {
     this.connection.start()
-    this.ticking ??= setInterval(() => {
+    this.stopTicking ??= this.timers.every(BOOK_EVERY, () => {
       this.tick()
-    }, BOOK_EVERY)
+    })
   }
 
   stop(): void {
-    clearInterval(this.ticking)
-    this.ticking = undefined
+    this.stopTicking?.()
+    this.stopTicking = undefined
     this.connection.stop()
   }
 
@@ -296,6 +309,8 @@ export class KalshiSocket {
         params: { index_ids: ["BRTI"] },
         onMessage: ({ msg }) => {
           const tick = indexTickFrom(msg)
+          // The same reading once more, as after a new start of the channel.
+          if (this.indexTs !== null && tick.ts <= this.indexTs) return
           this.indexTs = tick.ts
           this.indexDelayMs = Math.max(0, this.now() - tick.ts)
           this.emit({ type: "index", tick })
@@ -312,6 +327,7 @@ export class KalshiSocket {
   }
 
   private onBook({ type, msg }: Frame): void {
+    this.booksTs = this.now()
     const row = asRow(msg, type)
     const ticker = readText(row, "market_ticker")
     if (!this.booked.has(ticker)) return
@@ -368,6 +384,8 @@ export class KalshiSocket {
     if (now - this.secondTs >= SECOND) {
       this.secondTs = now
       this.askForBooks()
+      this.checkBooks()
+      this.noteUnconfirmed()
       this.confirmPrices()
     }
     for (const ticker of this.changedBooks) {
@@ -404,6 +422,40 @@ export class KalshiSocket {
       }
     }
     if (due.length > 0) this.connection.refresh(BOOKS, due)
+  }
+
+  /**
+   * A channel that Kalshi closed without our hearing of it looks just like a
+   * quiet market, and so does a last change that got lost. Asking for one book
+   * again tells them apart: the answer shows a hole in the numbering, or says
+   * that the channel is gone.
+   */
+  private checkBooks(): void {
+    const now = this.now()
+    const [ticker] = this.books.keys()
+    if (ticker === undefined || now - this.booksTs < BOOK_QUIET) return
+    this.booksTs = now
+    this.connection.refresh(BOOKS, [ticker])
+  }
+
+  /** Whether Kalshi has yet to confirm a market for its prices or its trades. Until it does, nothing about it arrives. */
+  private isUnconfirmed(ticker: string): boolean {
+    const { connection } = this
+    return (
+      (this.quoted.has(ticker) && !connection.has(PRICES, ticker)) ||
+      (this.taped.has(ticker) && !connection.has(TRADES, ticker))
+    )
+  }
+
+  /** Notes since when each market waits for Kalshi's word. */
+  private noteUnconfirmed(): void {
+    const { unconfirmed } = this
+    const now = this.now()
+    for (const ticker of unconfirmed.keys())
+      if (!this.isUnconfirmed(ticker)) unconfirmed.delete(ticker)
+    for (const ticker of new Set([...this.quoted, ...this.taped]))
+      if (this.isUnconfirmed(ticker) && !unconfirmed.has(ticker))
+        unconfirmed.set(ticker, now)
   }
 
   /** The best prices as they are now. Null when we cannot vouch for them. */
@@ -461,8 +513,15 @@ export class KalshiSocket {
       (this.taped.size > 0 && !connection.has(TRADES))
     if (isWaiting) return "Kalshi has not started sending prices yet."
     for (const [ticker, { since }] of this.missing)
-      if (now - since > BOOK_PATIENCE && hasOpened(ticker, now))
+      if (now - since > PATIENCE && hasOpened(ticker, now))
         return "An order book is incomplete and is being read again."
+    for (const [ticker, since] of this.unconfirmed)
+      if (
+        now - since > PATIENCE &&
+        isTrading(ticker, now) &&
+        this.isUnconfirmed(ticker)
+      )
+        return "Kalshi has not started sending one of the markets yet."
     return null
   }
 
@@ -481,6 +540,12 @@ function hasOpened(ticker: string, now: number): boolean {
   return (
     market?.series !== "KXBTC15M" || now >= market.closeTs - 15 * 60 * SECOND
   )
+}
+
+/** Whether there can be news about a market. After its close Kalshi has nothing more to send. */
+function isTrading(ticker: string, now: number): boolean {
+  const closeTs = parseMarket(ticker)?.closeTs
+  return hasOpened(ticker, now) && (closeTs === undefined || now < closeTs)
 }
 
 function keepOnly(

@@ -61,6 +61,16 @@ connection about ten seconds before the function limit with `bye`; the browser
 reconnects and starts again from fresh snapshots. The server merges updates (at
 most four quotes a second per market) so a phone is never flooded.
 
+A browser gets the best 25 prices of each side of an order book. The book says in
+`rest` what waits beyond them, so a missing price is never taken for an empty
+market. The bot and the scheduled jobs listen to the hub in the same process and
+get every price.
+
+Trades come with two promises: since when none is missing (`completeFrom`) and,
+when the server has to ask Kalshi for them, when it last got an answer (`readAt`).
+The engine turns both into the desk's `flowState`. A page can then tell a window
+in which nobody traded from one whose trades are not known.
+
 One worker in the browser owns the stream and connects to public exchanges
 directly, so public data never passes through our server. It runs the engine and
 posts a compact snapshot to the page. The page never computes a number.

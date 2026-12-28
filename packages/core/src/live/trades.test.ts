@@ -101,6 +101,74 @@ describe("missing trades", () => {
   })
 })
 
+describe("whether the newest trades are known", () => {
+  const { ticker } = spec
+
+  it("waits for word about a contract, but not for ever", () => {
+    const trades = connected(100)
+    expect(trades.state(ticker, at(101), at(101))).toBe("waiting")
+    expect(trades.state(ticker, at(115), at(115))).toBe("waiting")
+    expect(trades.state(ticker, at(116), at(116))).toBe("unknown")
+    trades.add([], { OTHER: at(0) })
+    expect(trades.state(ticker, at(101), at(101))).toBe("waiting")
+    trades.add([], { [ticker]: at(100) })
+    expect(trades.state(ticker, at(116), at(116))).toBe("known")
+  })
+
+  it("does not start to wait before the contract has opened", () => {
+    const trades = connected(-600)
+    expect(trades.state(ticker, at(-1), at(-1))).toBe("waiting")
+    expect(trades.state(ticker, at(15), at(15))).toBe("waiting")
+    expect(trades.state(ticker, at(16), at(16))).toBe("unknown")
+    // A new connection in between does not start the wait any earlier.
+    const again = connected(-600)
+    again.interrupt(at(-300))
+    expect(again.state(ticker, at(15), at(15))).toBe("waiting")
+    again.interrupt(at(10))
+    expect(again.state(ticker, at(25), at(25))).toBe("waiting")
+    expect(again.state(ticker, at(26), at(26))).toBe("unknown")
+  })
+
+  it("trusts a sender that hears of every trade for as long as it gives a sign of life", () => {
+    const trades = connected(-10)
+    trades.add(tape(1, 5))
+    expect(trades.state(ticker, at(60), at(45))).toBe("known")
+    expect(trades.state(ticker, at(60), at(44))).toBe("unknown")
+  })
+
+  it("trusts a sender that has to ask for trades for as long as it gets answers", () => {
+    const trades = connected(-10)
+    trades.add([], { [ticker]: OPEN }, { [ticker]: at(4), OTHER: at(50) })
+    // Its other signs of life say nothing about the trades.
+    expect(trades.state(ticker, at(19), at(0))).toBe("known")
+    expect(trades.state(ticker, at(20), at(20))).toBe("unknown")
+    trades.add([], {}, { [ticker]: at(8) })
+    trades.add([], {}, { [ticker]: at(6) })
+    expect(trades.state(ticker, at(23), at(0))).toBe("known")
+    expect(trades.state(ticker, at(24), at(0))).toBe("unknown")
+  })
+
+  it("takes a read without news as word that nobody traded", () => {
+    const trades = connected(300)
+    trades.add([], {}, { [ticker]: at(301) })
+    expect(trades.state(ticker, at(302), at(0))).toBe("known")
+    expect(trades.stats(ticker, 0, at(302))?.tiers.retail.orders).toBe(0)
+    // What was traded before the page was opened is still not known.
+    expect(trades.missingBefore(spec)).toBe(at(300))
+  })
+
+  it("forgets on a new connection that the last one had to ask", () => {
+    const trades = connected(-10)
+    trades.add([], { [ticker]: OPEN }, { [ticker]: at(4) })
+    trades.interrupt(at(30))
+    expect(trades.state(ticker, at(60), at(50))).toBe("known")
+  })
+
+  it("knows nothing about a contract it does not follow", () => {
+    expect(connected(0).state("OTHER", at(1), at(1))).toBe("unknown")
+  })
+})
+
 describe("completed orders", () => {
   it("hands out each order once, after its parts had time to arrive", () => {
     const trades = connected(-10)

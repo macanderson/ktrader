@@ -9,8 +9,11 @@ import { share } from "./share"
 
 /** Moving from one page to the next must not restart the worker. */
 const LINGER_MS = 5_000
-/** Pause before a worker that broke is replaced. */
+/** Pause before a worker that broke is replaced. It doubles with every one that breaks in a row. */
 const REPAIR_MS = 5_000
+const LONGEST_REPAIR_MS = 60_000
+/** One broken worker can be bad luck. From the second in a row on, the page says so. */
+const FAILURES_TOLD = 2
 const ALERTS_KEPT = 200
 const ORDERS_KEPT = 3_000
 /** Of these the newest are kept whatever their size. Beyond them only larger orders are. */
@@ -39,6 +42,13 @@ export interface PageLike {
   >
 }
 
+/** Why no prices can come. */
+export type Problem =
+  /** This browser cannot start a worker at all. */
+  | "unsupported"
+  /** The worker broke, and so did the one that replaced it. A new one is tried now and then. */
+  | "broken"
+
 export interface LiveState {
   /** Null until the worker has sent the first one. */
   desk: Desk | null
@@ -46,6 +56,8 @@ export interface LiveState {
   alerts: readonly Alert[]
   /** Newest first. */
   orders: readonly ParentOrder[]
+  /** Null while the worker runs or is on its way. */
+  problem: Problem | null
 }
 
 export interface LiveStore {
@@ -53,7 +65,12 @@ export interface LiveStore {
   subscribe(listener: () => void): () => void
 }
 
-export const NOTHING_YET: LiveState = { desk: null, alerts: [], orders: [] }
+export const NOTHING_YET: LiveState = {
+  desk: null,
+  alerts: [],
+  orders: [],
+  problem: null,
+}
 
 export function createLiveStore({
   createWorker,
@@ -65,20 +82,38 @@ export function createLiveStore({
   let state = NOTHING_YET
   let worker: WorkerLike | null = null
   let stopListening = (): void => undefined
+  /** Stops the worker once everybody has gone, or starts a new one after one broke. */
   let timer: ReturnType<typeof setTimeout> | undefined
+  let isRepairing = false
+  /** Workers that broke in a row, with no desk in between. */
+  let failures = 0
   /** Decided by the address the first time and never again, so real and made-up prices do not mix. */
   let practice: boolean | null = null
 
   function start(): void {
+    isRepairing = false
     const { location, document } = page()
     const isVisible = (): boolean => document.visibilityState === "visible"
-    const started = createWorker()
+    let started: WorkerLike
+    try {
+      started = createWorker()
+    } catch {
+      // Asking again would get the same answer, so this is the last try.
+      return set({ ...state, desk: null, problem: "unsupported" })
+    }
     const tell = (message: ToWorker): void => started.postMessage(message)
     worker = started
     started.onmessage = ({ data }: MessageEvent<Update>) => receive(data)
     started.onerror = () => {
       stop()
-      timer = setTimeout(start, REPAIR_MS)
+      failures += 1
+      if (failures >= FAILURES_TOLD && state.problem === null)
+        set({ ...state, problem: "broken" })
+      isRepairing = true
+      timer = setTimeout(
+        start,
+        Math.min(REPAIR_MS * 2 ** (failures - 1), LONGEST_REPAIR_MS)
+      )
     }
     practice ??= new URLSearchParams(location.search).has("practice")
     tell({
@@ -108,11 +143,20 @@ export function createLiveStore({
     if (state.desk) set({ ...state, desk: null })
   }
 
+  /** Nobody is left to wait for anything. Whoever comes next starts from the beginning. */
+  function rest(): void {
+    stop()
+    failures = 0
+    if (state.problem === "broken") set({ ...state, problem: null })
+  }
+
   function receive({ desk, alerts = [], orders = [] }: Update): void {
     const known = new Set(state.alerts.map(({ id }) => id))
     const news = alerts.filter(({ id }) => !known.has(id))
     if (news.length > 0) onAlerts?.(news)
+    if (desk) failures = 0
     set({
+      problem: desk ? null : state.problem,
       desk: desk ? share(state.desk, desk) : state.desk,
       alerts:
         news.length > 0
@@ -131,13 +175,17 @@ export function createLiveStore({
     get: () => state,
     subscribe(listener) {
       listeners.add(listener)
-      clearTimeout(timer)
-      if (!worker) start()
+      // One more reader is no reason to cut the pause after a broken worker short.
+      if (!isRepairing) {
+        clearTimeout(timer)
+        if (!worker && state.problem !== "unsupported") start()
+      }
       return () => {
         listeners.delete(listener)
         if (listeners.size > 0) return
         clearTimeout(timer)
-        timer = setTimeout(stop, LINGER_MS)
+        isRepairing = false
+        timer = setTimeout(rest, LINGER_MS)
       }
     },
   }
@@ -148,13 +196,14 @@ export function createLiveStore({
  * returns the very same object, and so a component knows that it can stay as it is.
  */
 export function createReader<T>(
-  store: Pick<LiveStore, "get">,
+  /** The newest desk, or null while there is none. */
+  latest: () => Desk | null,
   select: (desk: Desk) => T
 ): () => T | null {
   let seen: Desk | null = null
   let part: T | null = null
   return () => {
-    const { desk } = store.get()
+    const desk = latest()
     if (desk !== seen) {
       part = desk && share(part, select(desk))
       seen = desk

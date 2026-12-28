@@ -1,13 +1,12 @@
 "use client"
 
-import type { ContractView, Desk } from "@ktrader/core"
+import type { ContractView } from "@ktrader/core"
 import { contractUrl } from "@ktrader/kalshi/links"
-import { Countdown } from "@ktrader/ui/kit/countdown"
 import { EdgeChip } from "@ktrader/ui/kit/edge-chip"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { Segmented } from "@ktrader/ui/kit/segmented"
-import { cents, centsValue, hourOfDay, odds } from "@ktrader/ui/lib/format"
+import { cents, centsValue, odds } from "@ktrader/ui/lib/format"
 import { betterSide, oddsOf, priceOf } from "@ktrader/ui/lib/score"
 import { cn } from "@ktrader/ui/lib/utils"
 import { contractName, levelName, sideWord } from "@ktrader/ui/lib/words"
@@ -15,51 +14,26 @@ import { ArrowUpRightIcon, ListIcon } from "lucide-react"
 import * as React from "react"
 
 import { type Column, DataTable } from "@/components/data-table"
-import { useClock, useLive } from "@/components/live-provider"
+import { TimeLeft } from "@/components/live-provider"
 import { PageHeader } from "@/components/page-header"
 import { RowsSkeleton } from "@/components/views/now"
+import { useDesk, useLiveState } from "@/lib/live"
+import { type Group, type GroupKind, marketGroups } from "@/lib/live/parts"
 
-const KINDS = [
+const KINDS: { value: GroupKind; label: string }[] = [
   { value: "all", label: "All" },
   { value: "calls", label: "Worth buying" },
   { value: "updown", label: "15 min" },
   { value: "above", label: "Above" },
   { value: "range", label: "Range" },
-] as const
-type Kind = (typeof KINDS)[number]["value"]
+]
 
-const NOTHING: Record<Kind, string> = {
+const NOTHING: Record<GroupKind, string> = {
   all: "Kalshi lists no Bitcoin contracts right now.",
   calls: "No contract is worth buying after fees right now. That is normal.",
   updown: "No 15-minute contract is listed right now.",
   above: "No level is listed right now.",
   range: "No range is listed right now.",
-}
-
-interface Group {
-  title: string
-  /** Null when its contracts end at different times. */
-  closeTs: number | null
-  contracts: ContractView[]
-}
-
-function groupsOf({ current, next, hours }: Desk, kind: Kind): Group[] {
-  const wanted = ({ spec, score }: ContractView) =>
-    kind === "all" ||
-    (kind === "calls" ? score.verdict.kind === "trade" : spec.kind === kind)
-  return [
-    {
-      title: "15 minutes",
-      closeTs: null,
-      contracts: [current, next].filter((window) => window !== null),
-    },
-    ...hours.flatMap(({ closeTs, above, ranges }) => [
-      { title: `${hourOfDay(closeTs)} levels`, closeTs, contracts: above },
-      { title: `${hourOfDay(closeTs)} ranges`, closeTs, contracts: ranges },
-    ]),
-  ]
-    .map((group) => ({ ...group, contracts: group.contracts.filter(wanted) }))
-    .filter(({ contracts }) => contracts.length > 0)
 }
 
 const COLUMNS: Column<ContractView>[] = [
@@ -143,11 +117,10 @@ const COLUMNS: Column<ContractView>[] = [
 
 /** Everything ktrader follows, grouped by when it ends. */
 export function MarketsView({ setup }: { setup?: React.ReactNode }) {
-  const live = useLive()
-  const now = useClock()
-  const [kind, setKind] = React.useState<Kind>("all")
-  if (live.state === "connecting") return <MarketsSkeleton />
-  if (live.state === "off")
+  const state = useLiveState()
+  const [kind, setKind] = React.useState<GroupKind>("all")
+  if (state === "connecting") return <MarketsSkeleton />
+  if (state === "off")
     return (
       <>
         <MarketsHeader />
@@ -155,15 +128,13 @@ export function MarketsView({ setup }: { setup?: React.ReactNode }) {
           <EmptyState
             size="page"
             icon={<ListIcon />}
-            title="No contracts yet"
+            title="Live prices are not connected"
             description="Every Bitcoin contract ktrader follows, in one list, with the side that pays better."
           />
           {setup}
         </div>
       </>
     )
-
-  const groups = groupsOf(live.desk, kind)
   return (
     <>
       <MarketsHeader />
@@ -173,41 +144,56 @@ export function MarketsView({ setup }: { setup?: React.ReactNode }) {
           label="Show"
           value={kind}
           onChange={setKind}
-          segments={[...KINDS]}
+          segments={KINDS}
         />
       </div>
+      <Groups kind={kind} />
+    </>
+  )
+}
+
+function Groups({ kind }: { kind: GroupKind }) {
+  // Drawn again with the contracts, about once a second. What is above this, and the other pages, are not.
+  const groups = useDesk((desk) => marketGroups(desk, kind)) ?? []
+  return (
+    <>
       {groups.length === 0 && (
         <EmptyState title="Nothing to show" description={NOTHING[kind]} />
       )}
       <div className="grid gap-x-10 gap-y-10 xl:grid-cols-2">
-        {groups.map(({ title, closeTs, contracts }) => (
-          <Panel
-            key={title}
-            title={title}
-            className={closeTs === null ? "xl:col-span-2" : undefined}
-            description={
-              closeTs !== null && (
-                <>
-                  Close in{" "}
-                  <Countdown
-                    until={closeTs}
-                    now={now}
-                    className="font-medium text-foreground"
-                  />
-                </>
-              )
-            }
-          >
-            <DataTable
-              caption={title}
-              columns={COLUMNS}
-              rows={contracts}
-              keyOf={({ spec }) => spec.ticker}
-            />
-          </Panel>
+        {groups.map((group) => (
+          <GroupPanel key={group.title} group={group} />
         ))}
       </div>
     </>
+  )
+}
+
+function GroupPanel({
+  group: { title, closeTs, contracts },
+}: {
+  group: Group
+}) {
+  return (
+    <Panel
+      title={title}
+      className={closeTs === null ? "xl:col-span-2" : undefined}
+      description={
+        closeTs !== null && (
+          <>
+            Close in{" "}
+            <TimeLeft until={closeTs} className="font-medium text-foreground" />
+          </>
+        )
+      }
+    >
+      <DataTable
+        caption={title}
+        columns={COLUMNS}
+        rows={contracts}
+        keyOf={({ spec }) => spec.ticker}
+      />
+    </Panel>
   )
 }
 

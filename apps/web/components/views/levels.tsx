@@ -1,9 +1,8 @@
 "use client"
 
-import type { ContractView, Lock } from "@ktrader/core"
+import type { HourView, Lock } from "@ktrader/core"
 import { contractUrl } from "@ktrader/kalshi/links"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
-import { Countdown } from "@ktrader/ui/kit/countdown"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { LadderTable } from "@ktrader/ui/kit/ladder-table"
 import { LandingChart } from "@ktrader/ui/kit/landing-chart"
@@ -14,26 +13,27 @@ import { contractName, sideWord } from "@ktrader/ui/lib/words"
 import { ArrowUpRightIcon, LayersIcon } from "lucide-react"
 import * as React from "react"
 
-import { useClock, useLive } from "@/components/live-provider"
+import { TimeLeft } from "@/components/live-provider"
 import { PageHeader } from "@/components/page-header"
 import { RowsSkeleton } from "@/components/views/now"
 import { openCalls } from "@/lib/calls"
+import { useDesk, useLiveState } from "@/lib/live"
+import { bitcoinPrice, hourAt, hourCloses, windowSpecs } from "@/lib/live/parts"
 
 const COLUMNS =
   "grid gap-x-10 gap-y-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]"
 
+type Family = "above" | "ranges"
+
 /** Every hourly contract near the price, with room for both families and the hours after this one. */
 export function LevelsView({ setup }: { setup?: React.ReactNode }) {
-  const live = useLive()
-  const now = useClock()
+  const state = useLiveState()
   const [closeTs, setCloseTs] = React.useState<number | null>(null)
-  const [family, setFamily] = React.useState<"above" | "ranges">("above")
-  if (live.state === "connecting") return <LevelsSkeleton />
-
-  const desk = live.state === "ready" ? live.desk : null
-  const hours = desk?.hours ?? []
+  const [family, setFamily] = React.useState<Family>("above")
+  const closes = useDesk(hourCloses) ?? []
   // The chosen hour ends while the page is open. Then the next one takes its place.
-  const hour = hours.find((view) => view.closeTs === closeTs) ?? hours[0]
+  const hour = useDesk((desk) => hourAt(desk, closeTs))
+  if (state === "connecting") return <LevelsSkeleton />
   if (!hour)
     return (
       <>
@@ -42,7 +42,11 @@ export function LevelsView({ setup }: { setup?: React.ReactNode }) {
           <EmptyState
             size="page"
             icon={<LayersIcon />}
-            title={desk ? "No hourly contracts are open" : "No prices yet"}
+            title={
+              state === "off"
+                ? "Live prices are not connected"
+                : "No hourly contracts are open"
+            }
             description="Each level Kalshi lists for the hour, from high to low: its price, ktrader's odds and the edge after fees on both sides."
           />
           {setup}
@@ -50,22 +54,19 @@ export function LevelsView({ setup }: { setup?: React.ReactNode }) {
       </>
     )
 
-  const price = desk?.index?.value ?? null
-  const rows = hour[family]
-  const calls = openCalls(rows).length
   return (
     <>
       <LevelsHeader
         action={
           <div className="flex flex-wrap gap-3">
-            {hours.length > 1 && (
+            {closes.length > 1 && (
               <Segmented
                 label="Hour"
                 value={String(hour.closeTs)}
                 onChange={(value) => setCloseTs(Number(value))}
-                segments={hours.map((view) => ({
-                  value: String(view.closeTs),
-                  label: hourOfDay(view.closeTs),
+                segments={closes.map((close) => ({
+                  value: String(close),
+                  label: hourOfDay(close),
                 }))}
               />
             )}
@@ -82,65 +83,73 @@ export function LevelsView({ setup }: { setup?: React.ReactNode }) {
         }
       />
       <div className={COLUMNS}>
-        <Panel
-          title={
-            family === "above"
-              ? `Bitcoin above a level at ${hourOfDay(hour.closeTs)}`
-              : `Bitcoin between two prices at ${hourOfDay(hour.closeTs)}`
-          }
-          description={
-            <>
-              Closes in{" "}
-              <Countdown
-                until={hour.closeTs}
-                now={now}
-                className="font-medium text-foreground"
-              />
-              .{" "}
-              {rows.length > 0 &&
-                `${calls === 0 ? "None" : calls} of ${rows.length} worth buying`}
-            </>
-          }
-        >
-          {rows.length > 0 ? (
-            <LadderTable
-              rows={rows}
-              price={price}
-              linkTo={(ticker) => contractUrl({ ticker })}
-            />
-          ) : (
-            <EmptyState
-              title="None for this hour"
-              description={`Kalshi lists no ${family === "above" ? "levels" : "ranges"} that end at ${hourOfDay(hour.closeTs)}.`}
-            />
-          )}
-        </Panel>
+        <Ladder hour={hour} family={family} />
         <div className="grid min-w-0 content-start gap-10">
-          <Panel
-            title={`Where ${hourOfDay(hour.closeTs)} lands`}
-            description="The chance of each price range, read off the levels"
-          >
-            {hour.buckets.length > 0 ? (
-              <LandingChart buckets={hour.buckets} price={price} />
-            ) : (
-              <EmptyState
-                size="small"
-                title="Not enough prices"
-                description="This needs a bid and an ask on most levels."
-              />
-            )}
-          </Panel>
-          <Locks
-            locks={hour.locks}
-            contracts={[
-              ...[desk?.current, desk?.next].filter((window) => window != null),
-              ...hour.above,
-              ...hour.ranges,
-            ]}
-          />
+          <Landing hour={hour} />
+          <Locks hour={hour} />
         </div>
       </div>
     </>
+  )
+}
+
+function Ladder({ hour, family }: { hour: HourView; family: Family }) {
+  const price = useDesk(bitcoinPrice)
+  const rows = hour[family]
+  const calls = openCalls(rows).length
+  return (
+    <Panel
+      title={
+        family === "above"
+          ? `Bitcoin above a level at ${hourOfDay(hour.closeTs)}`
+          : `Bitcoin between two prices at ${hourOfDay(hour.closeTs)}`
+      }
+      description={
+        <>
+          Closes in{" "}
+          <TimeLeft
+            until={hour.closeTs}
+            className="font-medium text-foreground"
+          />
+          .{" "}
+          {rows.length > 0 &&
+            `${calls === 0 ? "None" : calls} of ${rows.length} worth buying`}
+        </>
+      }
+    >
+      {rows.length > 0 ? (
+        <LadderTable
+          rows={rows}
+          price={price}
+          linkTo={(ticker) => contractUrl({ ticker })}
+        />
+      ) : (
+        <EmptyState
+          title="None for this hour"
+          description={`Kalshi lists no ${family === "above" ? "levels" : "ranges"} that end at ${hourOfDay(hour.closeTs)}.`}
+        />
+      )}
+    </Panel>
+  )
+}
+
+function Landing({ hour: { closeTs, buckets } }: { hour: HourView }) {
+  const price = useDesk(bitcoinPrice)
+  return (
+    <Panel
+      title={`Where ${hourOfDay(closeTs)} lands`}
+      description="The chance of each price range, read off the levels"
+    >
+      {buckets.length > 0 ? (
+        <LandingChart buckets={buckets} price={price} />
+      ) : (
+        <EmptyState
+          size="small"
+          title="Not enough prices"
+          description="This needs a bid and an ask on most levels."
+        />
+      )}
+    </Panel>
   )
 }
 
@@ -157,18 +166,13 @@ function LevelsHeader({ action }: { action?: React.ReactNode }) {
 const LOCKS_SHOWN = 3
 
 /** Prices that contradict each other pay whatever happens. Rare, small, and gone in seconds. */
-function Locks({
-  locks,
-  contracts,
-}: {
-  /** The one with the most to gain first. */
-  locks: readonly Lock[]
-  /** Everything that ends with this hour. A 15-minute window can be part of a set too. */
-  contracts: readonly ContractView[]
-}) {
+function Locks({ hour: { locks, above, ranges } }: { hour: HourView }) {
+  const windows = useDesk(windowSpecs) ?? []
   const more = locks.length - LOCKS_SHOWN
   const nameOf = (ticker: string) => {
-    const spec = contracts.find((view) => view.spec.ticker === ticker)?.spec
+    const spec =
+      windows.find((window) => window.ticker === ticker) ??
+      [...above, ...ranges].find((view) => view.spec.ticker === ticker)?.spec
     return spec ? contractName(spec) : ticker
   }
   return (
