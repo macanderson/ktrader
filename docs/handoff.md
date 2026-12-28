@@ -62,7 +62,7 @@ Run them with `uv run --with httpx --with pandas --with pyarrow --with scipy pyt
 - Kalshi's allowance is shared by everything on one address: 600 to start with, 200 more a second.
   Archived candles cost 50 a market, a page of trades or a chart 10. Stay below 40 a second.
 - Batch candles reach back about 45 to 57 days. After that only the slower archive has them.
-- Order books are not archived by anyone. Whatever is not recorded live is lost.
+- Kalshi does not publish past order books. Whatever is not recorded live is lost.
 
 ## Traps
 
