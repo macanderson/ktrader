@@ -234,18 +234,20 @@ describe("the history", () => {
     await desk.control({ enabled: false })
     await desk.run(8_000)
     const first = before.state?.run?.id
-    desk.quote(TICKER, 48, 50)
+    const markets = [market(), market({ ticker: "TEST-2" })] as const
+    desk.list(...markets)
+    desk.quote("TEST-2", 48, 50)
     await desk.arm(TAKE)
     await desk.run(8_000)
     const second = before.state?.run?.id
     expect(second).not.toBe(first)
-    expect(before.state?.account.positions[TICKER]?.qty).toBe(2 * CONTRACT)
+    expect(before.state?.account.positions["TEST-2"]?.qty).toBe(CONTRACT)
     expect(db.saves).toEqual([])
 
     // The process dies, and the next one finds everything in the saved state.
     desk.kill(before)
     const after = desk.trader("b", { saveHistory: db.save })
-    desk.list(market())
+    desk.list(...markets)
     await desk.run(100_000)
     expect(after.isHolding).toBe(true)
     db.isDown = false
@@ -422,25 +424,22 @@ describe("the status while no prices arrive", () => {
     const desk = bench()
     const trader = desk.trader("a")
     const written: BotStatus[] = []
-    for (const key of ["write", "compareAndSwap"] as const) {
-      const save = desk.store[key].bind(desk.store) as (
-        name: string,
-        body: string | Uint8Array,
-        expected: string | null
-      ) => Promise<string | null>
-      Object.assign(desk.store, {
-        [key]: (
-          name: string,
-          body: string | Uint8Array,
-          expected: string | null
-        ) => {
-          const text =
-            typeof body === "string" ? body : new TextDecoder().decode(body)
-          if (name.endsWith("status.json"))
-            written.push(JSON.parse(text) as BotStatus)
-          return save(name, body, expected)
-        },
-      })
+    const note = (name: string, body: string | Uint8Array): void => {
+      if (!name.endsWith("status.json")) return
+      const text =
+        typeof body === "string" ? body : new TextDecoder().decode(body)
+      written.push(JSON.parse(text) as BotStatus)
+    }
+    const { store } = desk
+    const write = store.write.bind(store)
+    const swap = store.compareAndSwap.bind(store)
+    store.write = (name, body) => {
+      note(name, body)
+      return write(name, body)
+    }
+    store.compareAndSwap = (name, body, expected) => {
+      note(name, body)
+      return swap(name, body, expected)
     }
     desk.list(market())
     await desk.arm(TAKE)

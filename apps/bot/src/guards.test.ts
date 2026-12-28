@@ -777,7 +777,8 @@ describe("the signal log", () => {
 
     // And the owner can arm it again.
     await desk.arm(TAKE)
-    desk.quote(TICKER, 48, 50)
+    desk.list(market(), market({ ticker: "TEST-2" }))
+    desk.quote("TEST-2", 48, 50)
     await desk.run(8_000)
     expect((await desk.status())?.state).toBe("running")
     expect(desk.sends).toHaveLength(3)
