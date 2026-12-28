@@ -1,8 +1,9 @@
 /**
- * No address under /api serves the owner without asking who is there. This
- * reads every `route.ts` and fails when a handler neither starts with the
- * owner check nor is on the short list below, so a new route cannot be
- * forgotten: it has to take a side here.
+ * No address under /api serves anybody without asking who is there and what
+ * their account includes. This reads every `route.ts` and fails when a handler
+ * is not made with `route` from `server/http.ts`, which checks the person, the
+ * feature, the sender, the size and the shape. A new route cannot be forgotten:
+ * it uses the helper, or somebody has to add it to a list below and say why.
  */
 import { readdir, readFile } from "node:fs/promises"
 import path from "node:path"
@@ -16,19 +17,44 @@ const API = import.meta.dirname
 const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 
 /**
- * The handlers that answer without the owner's session, and what each has to
- * do in its place. Adding a line here opens an address to strangers: say why.
+ * The handlers that anybody may ask. They are made with `openRoute`, which
+ * checks the sender and the size. Adding a line here opens an address to
+ * strangers: say why.
  */
-const NO_SESSION: Record<string, { why: string; must: RegExp }> = {
-  "session/route.ts POST": {
-    why: "Signing in. This is where a stranger shows the key.",
-    must: /^export async function POST\(request: Request\): Promise<Response> \{\s*return signIn\(request\)\s*\}$/,
-  },
-  "session/sign-out/route.ts POST": {
-    why: "Signing out. It reads nothing and only ends a cookie.",
-    must: /^export function POST\(request: Request\): Response \{\s*return signOut\(request\)\s*\}$/,
-  },
+const OPEN: Record<string, string> = {
+  "session/route.ts POST":
+    "Signing in. This is where a stranger shows the key.",
+  "session/sign-out/route.ts POST":
+    "Signing out. It reads nothing and only ends two cookies.",
 }
+
+/**
+ * Routes that still ask for the owner themselves and name no feature here, and
+ * who moves them to the helper. A route may move at any time: it then passes as
+ * every other does, and its line can go.
+ */
+const NOT_MOVED: Record<string, string> = {
+  "backtest/route.ts": "Lane 1B.",
+  "backtest/rules/route.ts": "Lane 1B.",
+  "backtest/runs/route.ts": "Lane 1B.",
+  "backtest/runs/[run]/result/route.ts": "Lane 1B.",
+  "backtest/shards/[dataset]/[shard]/route.ts": "Lane 1B.",
+  "jobs/health/route.ts": "Lane 1C. A monitor asks it with the jobs' secret.",
+  "recorder/health/route.ts":
+    "A monitor asks it with the jobs' secret. It moves with jobs/health.",
+  "kalshi/check/route.ts": "In no lane yet. It asks can() itself.",
+  "playbook/route.ts": "In no lane yet. It asks can() itself.",
+  "playbook/hourly/route.ts": "In no lane yet. It asks can() itself.",
+  "start/route.ts": "In no lane yet. It asks can() itself.",
+  "stream/route.ts": "In no lane yet. It asks can() itself.",
+}
+
+/** Made with the helper, with the feature written out where this test can read it. */
+const WITH_HELPER =
+  /^export const \w+(?:: \w+)? = route\(\s*\{\s*feature: "(?:live|journal|backtest|practice_bot|real_money|signed_in)",?\s/
+const WITH_OPEN_HELPER = /^export const \w+(?:: \w+)? = openRoute\(/
+/** A handler that changes something says so. Otherwise the helper would not look at its sender. */
+const SAYS_CHANGES = /^[^]*?feature: "\w+",\s*changes: true,/
 
 /** A scheduled job: Vercel calls it without a cookie, and `cronJob` refuses whoever lacks `CRON_SECRET`. */
 const JOB = /^export const GET = cronJob\(/
@@ -81,6 +107,15 @@ function handlersOf(file: string, source: string): Handler[] {
   })
 }
 
+/** The two addresses that the proxy lets through without a session. */
+const IN_AND_OUT = ["session/route.ts", "session/sign-out/route.ts"]
+
+/** An import of `name` from a file whose path ends in `from`, relative or with "@/". */
+const importOf = (name: string, from: string): RegExp =>
+  new RegExp(
+    `import \\{[^}]*\\b${name}\\b[^}]*\\} from "(?:(?:\\.\\./)+|@/(?:app/)?)${from}"`
+  )
+
 /** The address a route file answers at, with a made-up word for each part in brackets. */
 const addressOf = (file: string): string =>
   `/api/${path.dirname(file).replace(/\[\.{0,3}(\w+)\]/g, "$1")}`
@@ -102,8 +137,8 @@ const handlers = files.flatMap((file) =>
 
 describe("every route under /api", () => {
   it("is found, so that this test does not pass on an empty list", () => {
-    expect(files.length).toBeGreaterThanOrEqual(21)
-    expect(handlers.length).toBeGreaterThanOrEqual(22)
+    expect(files.length).toBeGreaterThanOrEqual(20)
+    expect(handlers.length).toBeGreaterThanOrEqual(21)
     expect(files).toContain("bot/commands/route.ts")
     expect(files).toContain("stream/route.ts")
     expect(files).toContain("backtest/runs/[run]/result/route.ts")
@@ -122,41 +157,48 @@ describe("every route under /api", () => {
   })
 
   it.each(handlers)(
-    "$name asks for the owner first, or is on the list",
-    ({ name, file, source }) => {
-      const listed = NO_SESSION[name]
-      if (listed !== undefined) {
-        expect(listed.why).not.toBe("")
-        expect(source).toMatch(listed.must)
-        return
-      }
+    "$name is made with the helper, or is on a list",
+    ({ name, file, method, source }) => {
+      const whole = sources.get(file) ?? ""
       if (file.startsWith("cron/")) {
         expect(source).toMatch(JOB)
-        expect(sources.get(file)).toContain('from "../cron"')
+        expect(whole).toContain('from "../cron"')
         return
       }
-      expect(source).toMatch(OWNER_FIRST)
-      expect(sources.get(file)).toMatch(
-        /import \{[^}]*\brequireOwner(OrJob)?\b[^}]*\} from "(\.\.\/)+owner"/
-      )
+      if (OPEN[name] !== undefined) {
+        expect(OPEN[name]).not.toBe("")
+        expect(source).toMatch(WITH_OPEN_HELPER)
+        expect(whole).toMatch(importOf("openRoute", "server/http"))
+        return
+      }
+      if (NOT_MOVED[file] !== undefined && !WITH_HELPER.test(source)) {
+        expect(source).toMatch(OWNER_FIRST)
+        expect(whole).toMatch(importOf("requireOwner(?:OrJob)?", "owner"))
+        return
+      }
+      expect(source).toMatch(WITH_HELPER)
+      expect(whole).toMatch(importOf("route", "server/http"))
+      if (method !== "GET" && method !== "HEAD")
+        expect(source).toMatch(SAYS_CHANGES)
     }
   )
 
-  it("lists nothing that is not there any more", () => {
+  it("lists no open address that is not there any more", () => {
     const names = new Set(handlers.map((handler) => handler.name))
-    for (const name of Object.keys(NO_SESSION))
-      expect(names, name).toContain(name)
+    for (const name of Object.keys(OPEN)) expect(names, name).toContain(name)
   })
 
   it("is treated by the proxy as what it is", () => {
-    const expected = (file: string): RouteClass => {
-      if (file.startsWith("cron/")) return "cron"
-      if (file.startsWith("session/")) return "session"
-      if (file === "recorder/health/route.ts") return "health"
-      return "api"
+    const expected = (file: string): RouteClass[] => {
+      if (file.startsWith("cron/")) return ["cron"]
+      if (IN_AND_OUT.includes(file)) return ["session"]
+      if (file === "recorder/health/route.ts") return ["health"]
+      // Shut either way. As "health" a monitor also gets through with the jobs' secret.
+      if (file === "jobs/health/route.ts") return ["api", "health"]
+      return ["api"]
     }
     for (const file of files)
-      expect(routeClassOf(addressOf(file)), file).toBe(expected(file))
+      expect(expected(file), file).toContain(routeClassOf(addressOf(file)))
   })
 
   it("is shut by the proxy too, unless it is a job or signs in or out", () => {
@@ -169,7 +211,7 @@ describe("every route under /api", () => {
         hasSession: false,
         hasJobSecret: false,
       })
-      const isOpen = file.startsWith("cron/") || file.startsWith("session/")
+      const isOpen = file.startsWith("cron/") || IN_AND_OUT.includes(file)
       expect(decision.do, name).toBe(isOpen ? "pass" : "refuse")
     }
   })
@@ -213,6 +255,38 @@ describe("the check itself", () => {
       expect(first(body), body).toBe(false)
   })
 
+  it("accepts a route made with the helper, and only with a feature written out", () => {
+    const made = (source: string): boolean => WITH_HELPER.test(source)
+    expect(
+      made('export const GET = route({ feature: "live" }, () => answer())')
+    ).toBe(true)
+    expect(
+      made(
+        'export const POST = route(\n  {\n    feature: "backtest",\n    changes: true,\n  },\n  save\n)'
+      )
+    ).toBe(true)
+    for (const source of [
+      "export async function GET() { return answer() }",
+      "export const GET = route({}, () => answer())",
+      "export const GET = route({ feature }, () => answer())",
+      'export const GET = route({ feature: "everything" }, () => answer())',
+      'export const GET = answer(route({ feature: "live" }, read))',
+      "export const GET = openRoute(() => answer())",
+    ])
+      expect(made(source), source).toBe(false)
+  })
+
+  it("wants a route that changes something to say so", () => {
+    expect(
+      SAYS_CHANGES.test(
+        'export const POST = route({ feature: "live", changes: true, body }, save)'
+      )
+    ).toBe(true)
+    expect(
+      SAYS_CHANGES.test('export const POST = route({ feature: "live" }, save)')
+    ).toBe(false)
+  })
+
   it("finds handlers however they are exported", () => {
     const found = handlersOf(
       "x/route.ts",
@@ -232,7 +306,27 @@ describe("every file that reads the owner's data on the server", () => {
   const WEB = path.resolve(API, "..", "..")
   /** What reaches the database, the file storage or the viewer. */
   const READS = /\b(getDocuments|getDb|getViewer)\(/
+  /** Asks for the person and names a feature. */
+  const ASKS_FEATURE =
+    /\bawait requireViewerPage\("\w+"\)|= route\(\s*\{\s*feature: "\w+"/
+  /** Asks only for the person. */
   const ASKS = /\bawait (requireOwner|requireOwnerOrJob|requireOwnerPage)\(\)/
+
+  /** The files that ask only for the person, and where the feature is asked for instead. */
+  const NO_FEATURE: Record<string, string> = {
+    "app/api/backtest/tools.ts":
+      "lib/backtest/server/service.ts asks can(). Lane 1B moves it.",
+    "app/api/bot/tools.ts": "app/api/bot/service.ts asks can().",
+    "app/api/start/route.ts": "It asks can() itself.",
+    "app/api/stream/route.ts": "It asks can() itself.",
+    "app/api/jobs/health/route.ts":
+      "A monitor asks it with the jobs' secret. Lane 1C adds it.",
+    "app/flow/kept.ts": "app/(app)/flow/page.tsx names the feature first.",
+    "app/journal/sources.ts":
+      "The Journal and the Lab ask can(), and so does the playbook.",
+    "app/settings/[page]/page.tsx": "It asks for each setting on its own.",
+    "components/shell/account.tsx": "Everybody has a name and a way out.",
+  }
 
   async function sourcesIn(folder: string): Promise<string[]> {
     const found: string[] = []
@@ -245,10 +339,22 @@ describe("every file that reads the owner's data on the server", () => {
     return found
   }
 
-  it("asks for the owner in the same file, unless it belongs to a scheduled job", async () => {
+  it("names a reason for every file on the list", () => {
+    for (const [file, why] of Object.entries({ ...NO_FEATURE, ...NOT_MOVED }))
+      expect(why, file).toMatch(/\.$/)
+  })
+
+  it("shows News and the kept Flow history only with a feature", async () => {
+    for (const page of ["app/(app)/news/page.tsx", "app/(app)/flow/page.tsx"])
+      expect(await readFile(path.join(WEB, page), "utf8"), page).toMatch(
+        ASKS_FEATURE
+      )
+  })
+
+  it("asks who is there in the same file, and names a feature or is on the list", async () => {
     const all = (
       await Promise.all(
-        ["app", "components", "lib", "worker"].map((folder) =>
+        ["app", "components", "lib", "server", "worker"].map((folder) =>
           sourcesIn(path.join(WEB, folder))
         )
       )
@@ -261,6 +367,10 @@ describe("every file that reads the owner's data on the server", () => {
       readers.push(file)
       // The jobs run without anybody at a browser, behind `CRON_SECRET`.
       if (file.startsWith("app/api/cron/")) continue
+      // The one place that looks the person up, for all who ask here.
+      if (file === "app/owner.ts") continue
+      if (ASKS_FEATURE.test(source)) continue
+      expect(NO_FEATURE[file], `${file} names no feature`).toBeDefined()
       expect(source, file).toMatch(ASKS)
     }
     // The pages' readers that were there when the lock was built are all found.
@@ -268,7 +378,6 @@ describe("every file that reads the owner's data on the server", () => {
       expect.arrayContaining([
         "app/api/backtest/tools.ts",
         "app/api/bot/tools.ts",
-        "app/api/settings/tools.ts",
         "app/api/start/route.ts",
         "app/api/stream/route.ts",
         "app/flow/kept.ts",

@@ -12,6 +12,7 @@ import type {
   Refusal,
 } from "../../bot/api"
 import { PATHS } from "../../bot/api"
+import { MOST_BYTES } from "../../../server/http"
 import { POST as postCommand } from "./commands/route"
 import { GET as getHistory } from "./history/route"
 import { GET as getReading } from "./route"
@@ -206,6 +207,27 @@ describe("POST /api/bot/commands", () => {
   ])("takes a command from its own page: %j", async (headers) => {
     const response = await postCommand(post({ kind: "stop" }, headers))
     expect(response.status).toBe(200)
+  })
+
+  it("refuses a command that is too large with 413, before it is parsed", async () => {
+    const parse = vi.spyOn(JSON, "parse")
+    const large = JSON.stringify({ kind: "stop", note: "x".repeat(MOST_BYTES) })
+    const response = await postCommand(post(large))
+    expect(response.status).toBe(413)
+    expect(parse.mock.calls.map(([text]) => text)).not.toContain(large)
+    parse.mockRestore()
+    expect((await store.list("", null)).documents).toEqual([])
+  })
+
+  it("holds up commands that come too often, and never one that stops the bot", async () => {
+    const arm = { kind: "arm", forMs: HOUR }
+    const statuses: number[] = []
+    for (let tries = 0; tries < 31; tries++)
+      statuses.push((await postCommand(post(arm))).status)
+    expect(statuses.slice(0, 30)).toEqual(Array(30).fill(200))
+    expect(statuses[30]).toBe(429)
+    for (const kind of ["stop", "disarm"])
+      expect((await postCommand(post({ kind }))).status, kind).toBe(200)
   })
 
   it("refuses every command without file storage", async () => {
