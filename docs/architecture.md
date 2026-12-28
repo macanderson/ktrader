@@ -193,6 +193,17 @@ behind or belongs to other rules, nobody trades.
 A result is known about ten seconds after a window closes, when the next one is already
 open. So the newest result a pick can use is from the window before the last.
 
+There are two playbooks, and each keeps a record of its own. One follows the rules for the
+15-minute windows, the other the rules for the hourly price levels (`PLAYBOOKS` in
+`packages/live/src/playbook.ts`). All price levels of an hour settle on one number, so an
+hour counts as one result however many levels a rule traded (`playEvent`). The hour that ends
+at 5 PM in New York is left out, because its levels trade for a day or a week.
+
+The hourly rules are followed on paper only. `Hourly patient favorite` waits in the order
+book, and one price a minute cannot say where it stood in the queue. The playbook counts it as
+last in line: it fills only when a trade goes through its price. Recorded order books have to
+show what it would really have made before anyone trusts it with money.
+
 ## Records and learning
 
 Every minute a scheduled job writes a `Prediction` for each contract being
