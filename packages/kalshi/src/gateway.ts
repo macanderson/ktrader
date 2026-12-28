@@ -111,6 +111,7 @@ const WAIT_MS = 10_000
 const LONG_WAIT_MS = 30_000
 
 const NOT_RUNNING = "The gateway is not running."
+const BROKEN_OFF = "The gateway was stopped while it started."
 const STOPPED = "Trading was stopped."
 const GROUP_STOPPED =
   "Kalshi stopped the order group: someone tripped it, or too much filled at once."
@@ -144,7 +145,11 @@ export class KalshiGateway implements OrderGateway {
   private state: "off" | "starting" | "on" = "off"
   private startedTs = 0
   private groupId: string | null = null
-  /** How often trading was stopped, so that `start` and `resume` notice a stop that came in between. */
+  /** Goes up with every `stop`, so that a start that was broken off notices and leaves the next one alone. */
+  private run = 0
+  /** `halt` was called and `resume` has not lifted it. Outlasts `stop` and a start that fails, because Kalshi may have had no group to remember it by. */
+  private isStopped = false
+  /** How often trading was stopped, so that `resume` notices a stop that came in between. */
   private stops = 0
   private resuming: Promise<void> | null = null
   /** Since when the socket has told us everything, by our clock and by Kalshi's. Null while it does not. */
@@ -250,31 +255,43 @@ export class KalshiGateway implements OrderGateway {
     if (this.state !== "off") throw new Error("The gateway is running already.")
     this.state = "starting"
     this.startedTs = this.now()
-    const { stops, portfolio } = this
+    const { run, portfolio } = this
+    /** Waits for a step, and goes no further when `stop` came in the meantime. */
+    const step = async <T>(answer: Promise<T>): Promise<T> => {
+      const result = await answer
+      if (run !== this.run) throw new Error(BROKEN_OFF)
+      return result
+    }
     try {
-      this.groupId = await portfolio.createGroup(this.groupLimit)
+      const made = await step(portfolio.createGroup(this.groupLimit))
+      this.groupId = made
       // Read after that, so that a stop pressed elsewhere right now either shows up here or trips the new group.
-      const groups = await portfolio.groups()
+      const groups = await step(portfolio.groups())
       const wasStopped = groups.some(({ isTripped }) => isTripped)
       // A stopped group stays, because it is what tells the next start about the stop.
       if (wasStopped) this.groupId = null
+      // Our own `halt` can have looked before there was a group. From here on it knows the new one and trips it itself.
+      else if (this.isStopped) await step(portfolio.tripGroup(made))
       for (const { id, isTripped } of groups)
-        if (!isTripped && id !== this.groupId) await portfolio.deleteGroup(id)
+        if (!isTripped && id !== this.groupId)
+          await step(portfolio.deleteGroup(id))
       const records = unsettled.map((order) => this.log.adopt(order))
-      await this.connect(() => records.every(isDone))
+      await step(this.connect(() => records.every(isDone)))
       this.state = "on"
+      // Otherwise it says already what happened on the way.
       if (this.halted === NOT_RUNNING)
-        this.halted = wasStopped || stops !== this.stops ? STOPPED : null
+        this.halted = wasStopped || this.isStopped ? STOPPED : null
       return records.map(({ order }) => order)
     } catch (error) {
-      this.stop()
+      // After a `stop` the gateway is off, or it belongs to the next start.
+      if (run === this.run) this.stop()
       throw error
     }
   }
 
   /** Opens the socket and waits until nothing is missing. */
   private async connect(isReady: () => boolean): Promise<void> {
-    const { connection } = this
+    const { connection, run } = this
     connection.start()
     // One of a start that was broken off could still be there.
     clearInterval(this.ticking)
@@ -287,11 +304,12 @@ export class KalshiGateway implements OrderGateway {
         (words) => words !== null
       ) ?? (connection.isRefused ? connection.problem : null)
     const isUp = (): boolean => this.isCaughtUp && isReady()
-    const isOff = (): boolean => this.state === "off"
+    const isOff = (): boolean => run !== this.run
     await this.until(
       () => isUp() || refusal() !== null || isOff(),
       this.timing.hopelessMs
     )
+    if (isOff()) throw new Error(BROKEN_OFF)
     if (!isUp())
       throw new Error(
         refusal() ??
@@ -303,6 +321,7 @@ export class KalshiGateway implements OrderGateway {
 
   /** Disconnects. Waiting orders stay until they expire, so call `halt` first. */
   stop(): void {
+    this.run += 1
     this.stops += 1
     clearInterval(this.ticking)
     this.connection.stop()
@@ -434,9 +453,11 @@ export class KalshiGateway implements OrderGateway {
    * order is waiting in one. Otherwise it throws. New orders are blocked here
    * either way, and what is waiting expires by itself. It does not reach a
    * gateway elsewhere that takes long to start or to resume: there is no group yet.
+   * This one stays halted until `resume`, also when it is only starting or starts later.
    */
   async halt(): Promise<void> {
     this.stops += 1
+    this.isStopped = true
     this.halted ??= STOPPED
     const { groupId } = this
     // At once, without waiting for the list below. If it fails, the sweep does it again.
@@ -509,6 +530,7 @@ export class KalshiGateway implements OrderGateway {
       await this.halt()
       throw new Error("Trading was stopped again in the meantime.")
     }
+    this.isStopped = false
     this.halted = null
   }
 
@@ -563,6 +585,8 @@ export class KalshiGateway implements OrderGateway {
     // A look-up can still be on its way after the end.
     if (this.state === "off") return
     this.stops += 1
+    // During a start `halted` does not show our own `halt` yet, and this is only the echo of it.
+    if (this.isStopped) return
     if (this.halted !== null && this.halted !== NOT_RUNNING) return
     this.halted = why
     tell(this.haltListeners, why)

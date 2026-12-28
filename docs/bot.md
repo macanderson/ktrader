@@ -424,15 +424,17 @@ only.
 
 ## Known limits
 
-- **Quiet markets.** The live feed repeats every price once a second. Its time
-  is the moment up to which everything Kalshi sent has arrived. When no message
-  comes, the feed pings Kalshi, and the answer moves that time on. So a price in
-  a quiet market stays under `maxQuoteAgeMs` (2 seconds by default). When Kalshi
-  does not answer, or has been silent about order books for 13 seconds, prices
-  grow old and orders are refused. The refusal is in the log. This is tested
-  against stand-ins, not yet against the real Kalshi.
-- **Without a Kalshi key** the hub reads prices every few seconds. They are too
-  old for the limits most of the time, so the bot rarely trades.
+- **The age of a quote** is the time since Kalshi's last word, not since the
+  price last changed. Every message on the connection shows that all prices up
+  to then have arrived, so a steady price stays fresh. When no message comes, the
+  feed pings Kalshi about once a second, and the answer moves that time on. When
+  Kalshi does not answer, or has been silent about order books for 13 seconds,
+  prices grow old, and above `maxQuoteAgeMs` (2 seconds by default) the order is
+  refused. The refusal is in the log. The age is measured by Kalshi's clock where
+  it says the time, so a wrong clock on the bot's computer makes it wrong too.
+  This is tested against stand-ins, not yet against the real Kalshi.
+- **Without a Kalshi key** the hub reads prices once a second. When Kalshi
+  answers slowly they are too old for the limits, and the order is refused.
 - **Operations on the store.** A running bot saves about twice a minute when
   nothing happens, and once per look in which something does. Reading the
   commands every five seconds is about 17,000 reads a day.

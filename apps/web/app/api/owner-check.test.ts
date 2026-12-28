@@ -268,11 +268,14 @@ describe("every file that reads the owner's data on the server", () => {
       expect.arrayContaining([
         "app/api/backtest/tools.ts",
         "app/api/bot/tools.ts",
+        "app/api/settings/tools.ts",
         "app/api/start/route.ts",
         "app/api/stream/route.ts",
         "app/flow/kept.ts",
         "app/journal/sources.ts",
-        "app/news/page.tsx",
+        "app/(app)/news/page.tsx",
+        "app/settings/[page]/page.tsx",
+        "components/shell/account.tsx",
       ])
     )
   })

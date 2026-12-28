@@ -4,8 +4,6 @@ import { Inter, JetBrains_Mono } from "next/font/google"
 import "@ktrader/ui/globals.css"
 
 import { LiveFeed } from "@/components/live-feed"
-import { Account } from "@/components/shell/account"
-import { AppShell } from "@/components/shell/app-shell"
 import { ThemeProvider } from "@/components/theme-provider"
 import { THEME_COLORS } from "@/lib/theme-colors"
 
@@ -39,6 +37,11 @@ export const viewport: Viewport = {
   ],
 }
 
+/**
+ * What every screen shares: the theme and the live data. Each part of the app
+ * brings its own frame: `(app)` the rail and the status bar, `settings` its
+ * sidebar, `sign-in` none. Live data stays up on the way from one to another.
+ */
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
@@ -48,9 +51,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body>
         <ThemeProvider>
-          <LiveFeed>
-            <AppShell account={<Account />}>{children}</AppShell>
-          </LiveFeed>
+          <LiveFeed>{children}</LiveFeed>
         </ThemeProvider>
       </body>
     </html>

@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest"
 
-import { defaultPlan, ruleChecksum } from "../bot"
-import { DOLLAR } from "../units"
+import { DEFAULT_LIMITS, defaultPlan, ruleChecksum } from "../bot"
+import { openAccount } from "../risk/account"
+import { checkOrder, combineLimits } from "../risk/limits"
+import { market, requestWith } from "../sim/testing"
+import { newYorkDay } from "../time"
+import { CONTRACT, DOLLAR } from "../units"
+import { budgetLeft } from "./budget"
 import {
   ACCOUNT_CHECK_MAX_AGE_MS,
   LEARNED_MAX_AGE_MS,
@@ -12,17 +17,23 @@ import type { LiveCheckId, LiveFacts } from "./checks"
 import {
   acceptance,
   books,
+  CHECKSUM,
   NO_MOMENT,
-  NO_NAME,
+  NO_CHECKSUM,
+  NO_COMMIT,
+  NO_ID,
   NO_NUMBER,
   NO_RECORD,
   NO_SWITCH,
   NOW,
+  OTHER_CHECKSUM,
   setAt,
+  shifty,
   show,
   unreadable,
 } from "./testing"
 import type { Path } from "./testing"
+import { EARLIEST_TS } from "./values"
 
 const ALL: readonly LiveCheckId[] = [
   "allowed",
@@ -44,7 +55,8 @@ const BY_ACCEPTANCE: readonly LiveCheckId[] = [
   "budget",
   "cash",
 ]
-const CODE = "0123abc"
+const CODE = "0123456789".repeat(4)
+const OTHER_CODE = "abcdef0123".repeat(4)
 
 /** Facts that nothing is wrong with. */
 const facts = (changes: Partial<LiveFacts> = {}): LiveFacts => ({
@@ -52,7 +64,7 @@ const facts = (changes: Partial<LiveFacts> = {}): LiveFacts => ({
   allowLive: true,
   acceptance: acceptance(),
   books: books(),
-  planChecksum: "r1-made-up",
+  planChecksum: CHECKSUM,
   codeVersion: CODE,
   rehearsal: { codeVersion: CODE, passedTs: NOW - 3_600_000 },
   stopDrill: { codeVersion: CODE, passedTs: NOW - 1_800_000 },
@@ -95,7 +107,7 @@ describe("the checks before real money", () => {
       "A loss budget has been accepted.",
       "The accepted order size is at most 10 contracts.",
       "The loss budget was accepted for the rule in the plan.",
-      "Part of the loss budget is left.",
+      "All of the loss budget is left.",
       "The rehearsal was passed by the code that would trade.",
       "The stop drill was passed by the code that would trade.",
       "The account holds the same positions as the bot's books.",
@@ -134,7 +146,8 @@ describe("the checks before real money", () => {
       account: null,
       learnedTs: null,
     }
-    const old = facts({ ...account({ checkedTs: 1 }), learnedTs: 1 })
+    const past = NOW - 10 * 24 * 3_600_000
+    const old = facts({ ...account({ checkedTs: past }), learnedTs: past })
     for (const given of [facts(), facts(nothing), old])
       for (const { reason } of liveChecks(given))
         expect(reason).not.toMatch(/\b(days?|weeks?|signals?|evidence)\b/i)
@@ -183,7 +196,7 @@ describe("the accepted loss budget", () => {
   })
 
   it("counts only for the rule in the plan", () => {
-    const given = facts({ planChecksum: "r1-another" })
+    const given = facts({ planChecksum: OTHER_CHECKSUM })
     expect(failed(given)).toEqual(["rule"])
     expect(reasonOf("rule", given)).toContain("another rule")
     expect(failed(facts({ planChecksum: null }))).toEqual(["rule"])
@@ -226,22 +239,24 @@ describe("the rehearsal and the stop drill", () => {
     ["rehearsal", "rehearsal"],
     ["stopDrill", "stop_drill"],
   ] as const)("count only for the same code: %s", (key, id) => {
-    const other = { codeVersion: "4567def", passedTs: NOW - 1_000 }
+    const other = { codeVersion: OTHER_CODE, passedTs: NOW - 1_000 }
     const given = facts({ [key]: other })
     expect(failed(given)).toEqual([id])
-    expect(reasonOf(id, given)).toContain("was not passed by the version")
+    expect(reasonOf(id, given)).toContain("was passed by other code")
   })
 
-  it("count for no code without a name, not even when both have none", () => {
-    for (const codeVersion of ["", " "]) {
+  it("count for no code without a commit, not even when all three say the same", () => {
+    for (const codeVersion of NO_COMMIT) {
       const trial = { codeVersion, passedTs: NOW - 1_000 }
-      const given = facts({ codeVersion, rehearsal: trial, stopDrill: trial })
-      expect(failed(given)).toEqual(["rehearsal", "stop_drill"])
+      const given = { ...facts(), codeVersion, rehearsal: trial }
+      expect(failed({ ...given, stopDrill: trial }), show(codeVersion)).toEqual(
+        ["rehearsal", "stop_drill"]
+      )
     }
   })
 
   it("do not run out while the code stays the same", () => {
-    const trial = { codeVersion: CODE, passedTs: NOW - 400 * 24 * 3_600_000 }
+    const trial = { codeVersion: CODE, passedTs: EARLIEST_TS }
     expect(failed(facts({ rehearsal: trial, stopDrill: trial }))).toEqual([])
   })
 })
@@ -299,21 +314,21 @@ describe("a fact that is missing, broken or not a number", () => {
     [["now"], NO_MOMENT, ALL.filter((id) => id !== "allowed")],
     [["allowLive"], NO_SWITCH, ["allowed"]],
     [["acceptance"], NO_RECORD, BY_ACCEPTANCE],
-    [["acceptance", "id"], NO_NAME, BY_ACCEPTANCE],
+    [["acceptance", "id"], NO_ID, BY_ACCEPTANCE],
     [["acceptance", "acceptedTs"], NO_MOMENT, BY_ACCEPTANCE],
     [["acceptance", "budget"], [...NO_NUMBER, 0, -1], BY_ACCEPTANCE],
     [["acceptance", "maxOrderContracts"], [...NO_NUMBER, 0, -1], BY_ACCEPTANCE],
-    [["acceptance", "ruleChecksum"], NO_NAME, BY_ACCEPTANCE],
+    [["acceptance", "ruleChecksum"], NO_CHECKSUM, BY_ACCEPTANCE],
     [["books"], NO_RECORD, ["budget", "cash"]],
-    [["books", "acceptanceId"], NO_NAME, ["budget", "cash"]],
+    [["books", "acceptanceId"], NO_ID, ["budget", "cash"]],
     [["books", "booked"], NO_NUMBER, ["budget", "cash"]],
-    [["planChecksum"], NO_NAME, ["rule"]],
-    [["codeVersion"], NO_NAME, ["rehearsal", "stop_drill"]],
+    [["planChecksum"], NO_CHECKSUM, ["rule"]],
+    [["codeVersion"], NO_COMMIT, ["rehearsal", "stop_drill"]],
     [["rehearsal"], NO_RECORD, ["rehearsal"]],
-    [["rehearsal", "codeVersion"], NO_NAME, ["rehearsal"]],
+    [["rehearsal", "codeVersion"], NO_COMMIT, ["rehearsal"]],
     [["rehearsal", "passedTs"], NO_MOMENT, ["rehearsal"]],
     [["stopDrill"], NO_RECORD, ["stop_drill"]],
-    [["stopDrill", "codeVersion"], NO_NAME, ["stop_drill"]],
+    [["stopDrill", "codeVersion"], NO_COMMIT, ["stop_drill"]],
     [["stopDrill", "passedTs"], NO_MOMENT, ["stop_drill"]],
     [["account"], NO_RECORD, ["positions", "cash"]],
     [["account", "positionsMatch"], NO_SWITCH, ["positions"]],
@@ -343,5 +358,242 @@ describe("a fact that is missing, broken or not a number", () => {
       ["account", ["positions", "cash"]],
     ] as const)
       expect(failed(setAt(facts(), [key], broken)), key).toEqual(ids)
+  })
+})
+
+describe("facts that are not what they seem", () => {
+  it("are read once, so the second answer changes nothing", () => {
+    // Too many contracts at first, few enough at the second look.
+    const sizes = shifty(acceptance(), "maxOrderContracts", [500, 10])
+    const large = setAt(facts(), ["acceptance"], sizes)
+    expect(failed(large)).toEqual(["order_size"])
+    // The other way round it is the size that was read that counts.
+    const other = shifty(acceptance(), "maxOrderContracts", [10, 500])
+    expect(failed(setAt(facts(), ["acceptance"], other))).toEqual([])
+  })
+
+  it("are read once by all checks together", () => {
+    for (const [key, good, ids] of [
+      ["now", NOW, ALL.filter((id) => id !== "allowed")],
+      ["allowLive", true, ["allowed"]],
+      ["acceptance", acceptance(), BY_ACCEPTANCE],
+      ["books", books(), ["budget", "cash"]],
+      ["planChecksum", CHECKSUM, ["rule"]],
+      ["codeVersion", CODE, ["rehearsal", "stop_drill"]],
+      ["rehearsal", facts().rehearsal, ["rehearsal"]],
+      ["stopDrill", facts().stopDrill, ["stop_drill"]],
+      ["account", facts().account, ["positions", "cash"]],
+      ["learnedTs", NOW, ["weights"]],
+    ] as const) {
+      expect(failed(shifty(facts(), key, [good, null])), key).toEqual([])
+      expect(failed(shifty(facts(), key, [null, good])), key).toEqual(ids)
+    }
+  })
+
+  it("count for nothing when they are only inherited", () => {
+    expect(failed(Object.create(facts()))).toEqual(ALL)
+    for (const [key, ids] of [
+      ["acceptance", BY_ACCEPTANCE],
+      ["books", ["budget", "cash"]],
+      ["rehearsal", ["rehearsal"]],
+      ["stopDrill", ["stop_drill"]],
+      ["account", ["positions", "cash"]],
+    ] as const) {
+      const heir: unknown = Object.create(facts()[key])
+      expect(failed(setAt(facts(), [key], heir)), key).toEqual(ids)
+    }
+  })
+
+  it("count for nothing when every object has them", () => {
+    const everything = Object.prototype as { allowLive?: boolean }
+    try {
+      everything.allowLive = true
+      const { allowLive, ...rest } = facts()
+      expect(allowLive).toBe(true)
+      expect(failed(rest)).toEqual(["allowed"])
+    } finally {
+      delete everything.allowLive
+    }
+  })
+})
+
+describe("the reason", () => {
+  const NO_BOOKS = "The books of the runs with real money are missing."
+  const BAD_BOOKS = "The books of the runs with real money make no sense."
+  const OTHER_BOOKS =
+    "The books of the runs with real money belong to another loss budget."
+  const bad = [] as unknown
+
+  it("says whether all of the budget is left or a part", () => {
+    const after = (booked: number): string | undefined =>
+      reasonOf("budget", facts({ books: books({ booked }) }))
+    expect(after(0)).toBe("All of the loss budget is left.")
+    expect(after(20 * DOLLAR)).toBe("All of the loss budget is left.")
+    expect(after(-1)).toBe("Part of the loss budget is left.")
+  })
+
+  it.each<[LiveCheckId, string, Path, unknown]>([
+    ["budget", NO_BOOKS, ["books"], null],
+    ["cash", NO_BOOKS, ["books"], null],
+    ["budget", BAD_BOOKS, ["books"], bad],
+    ["cash", BAD_BOOKS, ["books", "booked"], NaN],
+    ["budget", OTHER_BOOKS, ["books", "acceptanceId"], "acceptance-2"],
+    ["cash", OTHER_BOOKS, ["books", "acceptanceId"], "acceptance-2"],
+    ["cash", "The loss budget is used up.", ["books", "booked"], -50 * DOLLAR],
+    ["cash", "The cash in the account is not known.", ["account", "cash"], NaN],
+    [
+      "acceptance",
+      "No loss budget has been accepted.",
+      ["acceptance"],
+      undefined,
+    ],
+    [
+      "acceptance",
+      "The accepted loss budget is incomplete or makes no sense.",
+      ["acceptance"],
+      bad,
+    ],
+    [
+      "allowed",
+      "It is not known whether the bot's environment allows real money.",
+      ["allowLive"],
+      undefined,
+    ],
+    [
+      "allowed",
+      "Real money is not allowed in the bot's environment.",
+      ["allowLive"],
+      false,
+    ],
+    ["rule", "The rule in the plan has no checksum.", ["planChecksum"], null],
+    [
+      "rule",
+      "The checksum of the rule in the plan makes no sense.",
+      ["planChecksum"],
+      "undefined",
+    ],
+    [
+      "positions",
+      "It is not known whether the account holds the same positions as the bot's books.",
+      ["account", "positionsMatch"],
+      undefined,
+    ],
+    [
+      "positions",
+      "The account does not hold the same positions as the bot's books.",
+      ["account", "positionsMatch"],
+      false,
+    ],
+    ["positions", "The account has not been checked.", ["account"], null],
+    [
+      "positions",
+      "The check of the account has no valid time.",
+      ["account"],
+      unreadable(),
+    ],
+    [
+      "rehearsal",
+      "The rehearsal has not been passed yet.",
+      ["rehearsal"],
+      null,
+    ],
+    [
+      "rehearsal",
+      "The record of the rehearsal does not name a commit.",
+      ["rehearsal"],
+      unreadable(),
+    ],
+    [
+      "stop_drill",
+      "The record of the stop drill has no valid time.",
+      ["stopDrill", "passedTs"],
+      1,
+    ],
+    [
+      "stop_drill",
+      "The commit of the code that would trade is not known.",
+      ["codeVersion"],
+      "unknown",
+    ],
+    ["weights", "There are no learned weights.", ["learnedTs"], null],
+    [
+      "weights",
+      "The last update of the learned weights has no valid time.",
+      ["learnedTs"],
+      NaN,
+    ],
+  ])("of %s is: %s", (id, reason, path, value) => {
+    expect(reasonOf(id, setAt(facts(), path, value) as LiveFacts)).toBe(reason)
+  })
+})
+
+/** What the note at the top of `checks.ts` tells whoever connects the checks to the bot. */
+describe("the order limits of a run under a loss budget", () => {
+  const now = NOW + 60_000
+  /** Far away, so that only the limits under test are in the way. */
+  const FAR = 100_000 * DOLLAR
+  const wide = {
+    ...DEFAULT_LIMITS,
+    maxOrderContracts: 10_000,
+    maxMarketLoss: FAR,
+    maxOpenLoss: FAR,
+    maxDailyLoss: FAR,
+    maxTotalLoss: FAR,
+    maxDrawdown: FAR,
+  }
+  /** $30 lost on earlier days and $20 won today: $40 of $50 are left. */
+  const left = budgetLeft(acceptance(), books({ booked: -10 * DOLLAR }))
+  const answer = (
+    contracts: number,
+    account: ReturnType<typeof openAccount>,
+    limits: typeof wide
+  ): ReturnType<typeof checkOrder> =>
+    checkOrder(requestWith({ price: 5_000, qty: contracts * CONTRACT }), {
+      now,
+      spec: market(),
+      quoteAgeMs: 0,
+      account,
+      orders: [],
+      sentTimes: [],
+      limits,
+    })
+
+  it("hold it inside the budget only with the fall from the best point as well", () => {
+    expect(left).toBe(40 * DOLLAR)
+    // A new run carries over what today has brought.
+    const account = openAccount(500 * DOLLAR, {
+      days: { [newYorkDay(now)]: 20 * DOLLAR },
+    })
+    const total = { ...wide, maxTotalLoss: left }
+    // 90 contracts at 50 cents can lose $45 and the fees, which is more than is left.
+    expect(answer(90, account, total)).toEqual({ ok: true })
+    const both = { ...total, maxDrawdown: left }
+    expect(answer(90, account, both).ok).toBe(false)
+    expect(answer(70, account, both)).toEqual({ ok: true })
+  })
+
+  it("count what an earlier run left open", () => {
+    const held = {
+      ticker: "TEST-2",
+      qty: 60 * CONTRACT,
+      cost: 30 * DOLLAR,
+      realized: 0,
+      fees: 0,
+    }
+    const account = openAccount(500 * DOLLAR, { positions: { "TEST-2": held } })
+    const limits = { ...wide, maxTotalLoss: left, maxDrawdown: left }
+    // $30 are at risk already, so $15 more are too much and $5 are not.
+    expect(answer(30, account, limits).ok).toBe(false)
+    expect(answer(10, account, limits)).toEqual({ ok: true })
+  })
+
+  it("take the smaller order size of the two", () => {
+    const { maxOrderContracts } = acceptance({ maxOrderContracts: 4 })
+    const accepted = { ...wide, maxOrderContracts }
+    const limits = combineLimits(accepted, DEFAULT_LIMITS)
+    expect(limits.maxOrderContracts).toBe(4)
+    const account = openAccount(500 * DOLLAR)
+    expect(answer(4, account, limits)).toEqual({ ok: true })
+    expect(answer(5, account, limits).ok).toBe(false)
   })
 })

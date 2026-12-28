@@ -5,11 +5,14 @@ import { CompassIcon } from "lucide-react"
 import type { Metadata } from "next"
 import Link from "next/link"
 
+import { StandAlone } from "@/components/shell/stand-alone"
+
 export const metadata: Metadata = { title: "Not found" }
 
+/** Next sends this along with every page, so it stays plain: no frame, no menu, no live data. */
 export default function NotFound() {
   return (
-    <>
+    <StandAlone>
       <h1 className="sr-only">Not found</h1>
       <EmptyState
         size="page"
@@ -25,6 +28,6 @@ export default function NotFound() {
           </Link>
         }
       />
-    </>
+    </StandAlone>
   )
 }
