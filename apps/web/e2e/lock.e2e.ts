@@ -1,0 +1,423 @@
+import { expect, test } from "@playwright/test"
+import type { Page } from "@playwright/test"
+
+import {
+  addressOf,
+  LOCKED_PORT,
+  MADE_UP_KEY,
+  NO_KEY_PORT,
+  PORT,
+} from "./servers"
+import { accessibilityProblems, SCHEMES, seen } from "./support"
+
+/**
+ * The owner lock, in a real browser. The same build runs three times: with a
+ * made-up access key, as on Vercel without a key, and with neither. Nothing
+ * here asks Kalshi, and the key opens nothing outside this test.
+ *
+ * These tests expect answers of 401, so they do not use the shared `test`
+ * that fails on every refused request. A script that throws still fails them.
+ */
+const SCREENS = "test-results/screens"
+const SESSION = "ktrader-owner"
+const WRONG_KEY =
+  "That is not the access key. Check it for a missing or extra character, then try again."
+
+const field = (page: Page) => page.getByLabel("Access key")
+const signInButton = (page: Page) =>
+  page.getByRole("button", { name: "Sign in" })
+const signOutButton = (page: Page) =>
+  page.getByRole("button", { name: "Sign out" })
+
+async function signIn(page: Page, key = MADE_UP_KEY): Promise<void> {
+  await field(page).fill(key)
+  await signInButton(page).click()
+}
+
+/** The path and query the page is at. */
+const where = (page: Page): string => {
+  const { pathname, search } = new URL(page.url())
+  return pathname + search
+}
+
+test.beforeEach(({ page }) => {
+  page.on("pageerror", (error) => {
+    throw new Error(`A script threw: ${error.message}`)
+  })
+})
+
+test.describe("locked with a key", () => {
+  test.use({ baseURL: addressOf(LOCKED_PORT) })
+
+  test("a page leads to the sign-in page, and the right key leads back to it", async ({
+    page,
+  }) => {
+    await page.goto("/bot")
+    expect(where(page)).toBe("/sign-in?next=%2Fbot")
+    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible()
+    await expect(page).toHaveTitle(/Sign in/)
+    // Nothing of the app is around the form: no navigation, no prices, no way in.
+    await expect(page.getByRole("navigation")).toHaveCount(0)
+    await expect(page.getByRole("banner")).toHaveCount(0)
+    await expect(page.getByRole("link")).toHaveCount(0)
+    await expect(signOutButton(page)).toHaveCount(0)
+    await expect(field(page)).toHaveAttribute("type", "password")
+
+    await signIn(page)
+    await page.waitForURL("**/bot")
+    await expect(
+      seen(page.getByRole("main")).getByRole("heading", { name: "Bot" })
+    ).toBeVisible()
+    await expect(signOutButton(page)).toBeVisible()
+
+    // The session is a cookie that no script can read, and it is not the key.
+    const cookies = await page.context().cookies()
+    const session = cookies.find((cookie) => cookie.name === SESSION)
+    expect(session).toMatchObject({
+      httpOnly: true,
+      sameSite: "Lax",
+      path: "/",
+    })
+    expect(session?.value).toMatch(/^v1\.\d+\.[0-9a-f]{64}$/)
+    const days = ((session?.expires ?? 0) * 1000 - Date.now()) / 86_400_000
+    expect(days).toBeGreaterThan(29)
+    expect(days).toBeLessThanOrEqual(30)
+    expect(await page.evaluate(() => document.cookie)).not.toContain(SESSION)
+    expect(JSON.stringify(cookies)).not.toContain(MADE_UP_KEY)
+    expect(await page.content()).not.toContain(MADE_UP_KEY)
+  })
+
+  test("every page leads to the sign-in page", async ({ page }) => {
+    for (const path of [
+      "/",
+      "/levels",
+      "/flow",
+      "/markets",
+      "/backtest",
+      "/news",
+      "/journal",
+      "/lab",
+      "/kit",
+      "/kit/now",
+      "/a-page-nobody-wrote",
+    ]) {
+      await page.goto(path)
+      expect(where(page), path).toBe(
+        path === "/" ? "/sign-in" : `/sign-in?next=${encodeURIComponent(path)}`
+      )
+      await expect(field(page)).toBeVisible()
+    }
+  })
+
+  test("a wrong key is refused, with what to do, and opens nothing", async ({
+    page,
+  }) => {
+    await page.goto("/journal")
+    await signIn(page, "not-the-key-but-long-enough-to-be-one-0123456789")
+    await expect(page.getByText(WRONG_KEY)).toBeVisible()
+    expect(where(page)).toBe("/sign-in?next=%2Fjournal")
+    // The field says that it is wrong, reads the reason out, and is ready for another try.
+    await expect(field(page)).toHaveAttribute("aria-invalid", "true")
+    await expect(field(page)).toHaveAccessibleDescription(WRONG_KEY)
+    await expect(field(page)).toBeFocused()
+    await expect(signInButton(page)).toBeEnabled()
+    expect(
+      (await page.context().cookies()).filter(({ name }) => name === SESSION)
+    ).toEqual([])
+    expect((await page.request.get("/api/bot")).status()).toBe(401)
+
+    // An empty field never leaves the browser.
+    await field(page).fill("   ")
+    await signInButton(page).click()
+    await expect(page.getByText("Type the access key first.")).toBeVisible()
+
+    // And the right key still works afterwards.
+    await signIn(page)
+    await page.waitForURL("**/journal")
+    await expect(signOutButton(page)).toBeVisible()
+  })
+
+  test("signing in never leads to another site", async ({ page }) => {
+    await page.goto("/sign-in?next=https%3A%2F%2Fexample.com%2Fbot")
+    await signIn(page)
+    await page.waitForURL(addressOf(LOCKED_PORT) + "/")
+    await page.goto("/sign-in?next=%2F%2Fexample.com")
+    // Signed in already: the sign-in page leads on, and not to where it was told.
+    expect(page.url()).toBe(addressOf(LOCKED_PORT) + "/")
+    await page.goto("/sign-in?next=%2Flevels")
+    expect(where(page)).toBe("/levels")
+  })
+
+  test("an address under /api answers 401 without the cookie", async ({
+    request,
+  }) => {
+    for (const path of [
+      "/api/bot",
+      "/api/bot/history",
+      "/api/backtest",
+      "/api/backtest/shards/set/part",
+      "/api/kalshi/check",
+      "/api/playbook",
+      "/api/recorder/health",
+      "/api/start",
+      "/api/stream",
+      "/api/session",
+      "/api/nothing-here",
+    ]) {
+      const response = await request.get(path, { maxRedirects: 0 })
+      expect(response.status(), path).toBe(401)
+      expect(response.headers()["cache-control"], path).toBe("no-store")
+      expect(await response.json(), path).toEqual({
+        reason: "signed_out",
+        error:
+          "You are signed out. Sign in again, then repeat what you were doing.",
+      })
+    }
+    // A command for the bot, from a terminal and from what claims to be the page.
+    const senders: Record<string, string>[] = [
+      {},
+      { origin: addressOf(LOCKED_PORT) },
+      { "sec-fetch-site": "same-origin" },
+    ]
+    for (const headers of senders) {
+      const response = await request.post("/api/bot/commands", {
+        data: { kind: "stop" },
+        headers,
+      })
+      expect(response.status()).toBe(401)
+      expect(await response.json()).toMatchObject({ reason: "signed_out" })
+    }
+    // A cookie that this deployment did not sign is no session.
+    const forged = await request.get("/api/bot", {
+      headers: {
+        cookie: `${SESSION}=v1.${Date.now() + 86_400_000}.${"0".repeat(64)}`,
+      },
+    })
+    expect(forged.status()).toBe(401)
+    // The scheduled jobs keep their own check and are not behind the session.
+    const job = await request.get("/api/cron/news")
+    expect(await job.text()).not.toContain("signed_out")
+    expect([401, 503]).toContain(job.status())
+  })
+
+  test("the files a browser asks for before signing in are there", async ({
+    request,
+  }) => {
+    for (const path of [
+      "/favicon.ico",
+      "/icon.svg",
+      "/apple-icon.png",
+      "/manifest.webmanifest",
+      "/icon-192.png",
+    ])
+      expect((await request.get(path)).status(), path).toBe(200)
+  })
+
+  test("a session opens the addresses under /api, and signing out shuts them", async ({
+    page,
+  }) => {
+    await page.goto("/")
+    await signIn(page)
+    await page.waitForURL(addressOf(LOCKED_PORT) + "/")
+    expect((await page.request.get("/api/bot")).status()).not.toBe(401)
+    const stands = await page.request.get("/api/session")
+    expect(stands.status()).toBe(200)
+    expect(await stands.json()).toEqual({ lock: "locked" })
+
+    await signOutButton(page).click()
+    await page.waitForURL("**/sign-in")
+    await expect(field(page)).toBeVisible()
+    expect(
+      (await page.context().cookies()).filter(({ name }) => name === SESSION)
+    ).toEqual([])
+    expect((await page.request.get("/api/bot")).status()).toBe(401)
+    await page.goto("/bot")
+    expect(where(page)).toBe("/sign-in?next=%2Fbot")
+    // Going back does not show the page that was left.
+    await page.goBack()
+    await expect(signOutButton(page)).toHaveCount(0)
+  })
+
+  test("a page goes to the sign-in page when the server refuses what it asks for", async ({
+    page,
+    context,
+  }) => {
+    await context.addCookies([
+      {
+        name: "ktrader-sample",
+        value: "bot-running",
+        url: addressOf(LOCKED_PORT),
+      },
+    ])
+    // Practice mode asks the server for no prices, so only the Bot page's own reading can find out.
+    await page.goto("/bot?practice=1")
+    await signIn(page)
+    await page.waitForURL("**/bot?practice=1")
+    await expect(
+      seen(page.getByRole("main")).getByRole("button", {
+        name: "Check the chain",
+      })
+    ).toBeVisible()
+    // The session ends: it ran out, or the owner signed out in another tab.
+    await context.clearCookies({ name: SESSION })
+    // The page reads the bot again every few seconds. The next reading is refused.
+    await page.waitForURL("**/sign-in?next=%2Fbot%3Fpractice%3D1")
+    await expect(field(page)).toBeVisible()
+    // Signing in again leads back to where the owner was.
+    await signIn(page)
+    await page.waitForURL("**/bot?practice=1")
+  })
+
+  test("a page goes to the sign-in page when its live prices stop because the session ended", async ({
+    page,
+    context,
+  }) => {
+    await page.goto("/levels")
+    await signIn(page)
+    await page.waitForURL("**/levels")
+    await expect(signOutButton(page)).toBeVisible()
+    // The stream of prices is open. The session ends, and then the connection breaks.
+    await context.clearCookies({ name: SESSION })
+    await context.setOffline(true)
+    await context.setOffline(false)
+    // The page tries again, is refused, asks why, and leaves.
+    await page.waitForURL("**/sign-in?next=%2Flevels", { timeout: 45_000 })
+    await expect(field(page)).toBeVisible()
+  })
+
+  for (const scheme of SCHEMES)
+    test(`the sign-in page is accessible and fits the screen, ${scheme}`, async ({
+      page,
+    }, info) => {
+      await page.emulateMedia({ colorScheme: scheme })
+      await page.goto("/bot")
+      await expect(field(page)).toBeVisible()
+      expect(await accessibilityProblems(page)).toEqual([])
+      await signIn(page, "a-wrong-key-to-see-the-error-with-0123456789")
+      await expect(page.getByText(WRONG_KEY)).toBeVisible()
+      expect(await accessibilityProblems(page)).toEqual([])
+      // Nothing is wider than the screen.
+      expect(
+        await page.evaluate(
+          () =>
+            document.documentElement.scrollWidth <=
+            document.documentElement.clientWidth
+        )
+      ).toBe(true)
+      await page.screenshot({
+        path: `${SCREENS}/sign-in-${info.project.name}-${scheme}.png`,
+      })
+      // The button is big enough for a thumb.
+      const box = await signInButton(page).boundingBox()
+      expect(box?.height).toBeGreaterThanOrEqual(44)
+
+      await signIn(page)
+      await page.waitForURL("**/bot")
+      await expect(signOutButton(page)).toBeVisible()
+      expect(await accessibilityProblems(page)).toEqual([])
+      await page.screenshot({
+        path: `${SCREENS}/signed-in-${info.project.name}-${scheme}.png`,
+      })
+    })
+
+  test("the sign-in page works from the keyboard alone", async ({ page }) => {
+    await page.goto("/levels")
+    await page.keyboard.press("Tab")
+    await expect(field(page)).toBeFocused()
+    await page.keyboard.type(MADE_UP_KEY)
+    await page.keyboard.press("Enter")
+    await page.waitForURL("**/levels")
+  })
+})
+
+test.describe("locked, and nobody can sign in", () => {
+  test.use({ baseURL: addressOf(NO_KEY_PORT) })
+
+  test("every page says that the app is locked and which setting to add", async ({
+    page,
+  }, info) => {
+    for (const path of ["/", "/bot", "/journal", "/kit"]) {
+      await page.goto(path)
+      expect(new URL(page.url()).pathname, path).toBe("/sign-in")
+      await expect(
+        page.getByRole("heading", { name: "ktrader is locked" })
+      ).toBeVisible()
+      const main = page.getByRole("main")
+      await expect(main).toContainText(
+        "Nobody can sign in yet, because this deployment has no access key."
+      )
+      await expect(main).toContainText(
+        "Set OWNER_ACCESS_KEY to a secret of at least 32 characters in the project's environment variables on Vercel, then deploy again."
+      )
+      // There is nothing to type a key into, and nothing of the app.
+      await expect(page.getByRole("textbox")).toHaveCount(0)
+      await expect(field(page)).toHaveCount(0)
+      await expect(page.getByRole("button")).toHaveCount(0)
+      await expect(page.getByRole("navigation")).toHaveCount(0)
+    }
+    expect(await accessibilityProblems(page)).toEqual([])
+    await page.screenshot({
+      path: `${SCREENS}/locked-${info.project.name}.png`,
+    })
+  })
+
+  test("no address under /api answers, and no key signs in", async ({
+    request,
+  }) => {
+    for (const path of [
+      "/api/bot",
+      "/api/stream",
+      "/api/start",
+      "/api/session",
+    ]) {
+      const response = await request.get(path)
+      expect(response.status(), path).toBe(401)
+      const answer = (await response.json()) as {
+        reason: string
+        error: string
+      }
+      expect(answer.reason, path).toBe("locked")
+      expect(answer.error, path).toContain("OWNER_ACCESS_KEY")
+    }
+    for (const key of [MADE_UP_KEY, "", "undefined"]) {
+      const response = await request.post("/api/session", { data: { key } })
+      expect(response.status()).toBe(401)
+      expect(response.headers()["set-cookie"]).toBeUndefined()
+      expect(await response.json()).toMatchObject({ reason: "locked" })
+    }
+    // A session that the made-up key signed elsewhere opens nothing here.
+    const elsewhere = await request.post(
+      `${addressOf(LOCKED_PORT)}/api/session`,
+      { data: { key: MADE_UP_KEY } }
+    )
+    const cookie = (elsewhere.headers()["set-cookie"] ?? "").split(";")[0] ?? ""
+    expect(cookie).toContain(`${SESSION}=v1.`)
+    expect(
+      (await request.get("/api/bot", { headers: { cookie } })).status()
+    ).toBe(401)
+  })
+})
+
+test.describe("no key and not on Vercel", () => {
+  test.use({ baseURL: addressOf(PORT) })
+
+  test("there is no lock: nothing to sign in to and nothing to sign out of", async ({
+    page,
+    request,
+  }) => {
+    await page.goto("/sign-in?next=%2Fbot")
+    expect(where(page)).toBe("/bot")
+    await expect(
+      seen(page.getByRole("main")).getByRole("heading", { name: "Bot" })
+    ).toBeVisible()
+    await expect(signOutButton(page)).toHaveCount(0)
+    expect(await (await request.get("/api/session")).json()).toEqual({
+      lock: "open",
+    })
+    const response = await request.post("/api/session", {
+      data: { key: MADE_UP_KEY },
+    })
+    expect(response.status()).toBe(409)
+    expect(response.headers()["set-cookie"]).toBeUndefined()
+  })
+})
