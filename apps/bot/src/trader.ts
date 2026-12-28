@@ -128,7 +128,7 @@ import {
 } from "./books"
 import type { Level, Log, LogEvent } from "./log"
 import { reasonOf, sentence } from "./log"
-import { booksOf, runIdOf, usefulRuns } from "./saved"
+import { accountOf, booksOf, runIdOf, usefulRuns } from "./saved"
 import type { Books, RunRow, TradedRun } from "./saved"
 import { newChain, oldSignalsFolder, putSignalsAside } from "./signal-chain"
 
@@ -201,6 +201,9 @@ export const TIMING: TraderTiming = {
   equityMs: 60_000,
 }
 
+/** Why an order that needs the signal log is not even tried where something is held. */
+const NO_LOG = "The signal log cannot be written right now."
+
 /** After this many position checks in a row without an answer, nothing new is opened. */
 const MOST_MISSED_CHECKS = 3
 
@@ -255,6 +258,7 @@ type News =
   | { kind: "positions missed"; ask: number; why: string }
   | {
       kind: "saved history"
+      /** The rows of the runs, in the words of `wordsOf`. */
       runs: string[]
       orders: string[]
       fills: string[]
@@ -424,6 +428,8 @@ export class Trader {
   private alarm: string | null = null
   /** What the signal log said when it held a line that is not ours. */
   private conflict: string | null = null
+  /** True after a look that could not write what the signal log is owed. */
+  private isLogDown = false
   /** The break after which the files of the old signal log are put aside. */
   private asideSince: number | null = null
   private statusText = ""
@@ -625,6 +631,7 @@ export class Trader {
     // What gets out of the market does not wait for the log. Everything else does.
     if (!isReleased) this.sendClosing(look)
     const isLogged = await this.flushSignals(now)
+    this.isLogDown = !isLogged
     if (isReleased) {
       this.phase = "gone"
       this.venue?.gateway.stop()
@@ -795,6 +802,7 @@ export class Trader {
     this.historyRetryAt = -Infinity
     this.savedRow = null
     this.conflict = null
+    this.isLogDown = false
     this.asideSince = null
   }
 
@@ -919,7 +927,8 @@ export class Trader {
           }
           draft.equity = draft.equity.filter((one) => !points.has(pointId(one)))
           draft.pastRuns = draft.pastRuns.map((past) =>
-            runs.has(past.row.id) ? { ...past, isSaved: true } : past
+            // By its content: the run may have ended while the save was on its way.
+            runs.has(wordsOf(past.row)) ? { ...past, isSaved: true } : past
           )
           draft.pastRuns = usefulRuns(draft)
           look.after.push(() => {
@@ -1480,7 +1489,9 @@ export class Trader {
         const obstacle = request.reduceOnly
           ? null
           : (this.venue?.gateway.problem ??
-            (isClosing ? null : this.positionsProblem))
+            (isClosing ? null : this.positionsProblem) ??
+            // It could not leave, and while it waits the rule cannot sell what it holds.
+            (this.isLogDown && view.position.qty !== 0 ? NO_LOG : null))
         const refusal = check.ok ? obstacle : check.reason
         if (refusal !== null) {
           if (!request.reduceOnly) this.refuse(look, view, request, refusal)
@@ -1565,12 +1576,21 @@ export class Trader {
     }
   }
 
-  /** Orders that were saved and could not be sent in time were never sent at all. That is known, so they end here. */
+  /**
+   * Orders that were saved and could not be sent in time were never sent at all.
+   * That is known, so they end here. Where something is held they end at once: no
+   * stop and no other sale is decided on a market while an order is on its way.
+   */
   private giveUpUnsent(now: number): void {
     const { answerMs } = this.timing
+    const held = new Set(
+      this.saved
+        ? openPositions(this.saved.account).map(({ ticker }) => ticker)
+        : []
+    )
     this.unsent = this.unsent.filter(({ request, since }) => {
       const last = request.expiresTs ?? since + answerMs
-      if (now < last - 1_000) return true
+      if (now < last - 1_000 && !held.has(request.ticker)) return true
       this.inbox.push({
         kind: "order",
         order: {
@@ -2107,6 +2127,7 @@ export class Trader {
 
   private historyRun(saved: BotSaved, run: TradedRun, now: number): RunRow {
     const { rule, counted, checksum } = run
+    const account = accountOf(saved, run)
     return {
       id: run.id,
       mode: run.mode,
@@ -2117,8 +2138,8 @@ export class Trader {
       updatedTs: now,
       endedTs: run.endedTs,
       stopReason: run.stopReason,
-      pnl: totalPnl(saved.account) - run.carried,
-      fees: saved.account.fees,
+      pnl: totalPnl(account) - run.carried,
+      fees: account.fees,
     }
   }
 
@@ -2130,7 +2151,7 @@ export class Trader {
       run.endedTs === null && this.isDue("equity", now, this.timing.equityMs)
     if (!hasNews && !isDue) return
     // The books of a run begin with what the day had brought before it. That is not the run's.
-    const pnl = totalPnl(draft.account) - run.carried
+    const pnl = totalPnl(accountOf(draft, run)) - run.carried
     const point = { runId: run.id, ts: now, pnl }
     draft.equity = [
       ...draft.equity.filter((one) => pointId(one) !== pointId(point)),
@@ -2194,7 +2215,7 @@ export class Trader {
         this.savedRow = words
         this.inbox.push({
           kind: "saved history",
-          runs: [...ids],
+          runs: rows.map(wordsOf),
           orders: unsaved.orders
             .filter(isSent)
             .map((order) => JSON.stringify(order)),

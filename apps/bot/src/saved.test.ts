@@ -1,10 +1,12 @@
 import type { Order } from "@ktrader/core"
-import { DOLLAR } from "@ktrader/core"
+import { DEFAULT_LIMITS, DOLLAR } from "@ktrader/core"
+import { openAccount } from "@ktrader/core/risk/account"
 import { orderWith, ruleWith } from "@ktrader/core/sim/testing"
 import type { BotSaved, SavedRun } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
-import { booksOf, runIdOf } from "./saved"
+import { accountOf, booksOf, runIdOf, usefulRuns } from "./saved"
+import type { PastRun } from "./saved"
 import { freshState } from "./trader"
 
 const run: SavedRun = {
@@ -63,5 +65,48 @@ describe("the saved state", () => {
       equity: [],
       signalBreak: null,
     })
+  })
+})
+
+describe("an earlier run", () => {
+  const past = (id: string, isSaved = true): PastRun => ({
+    row: {
+      id,
+      mode: "paper",
+      plan: { kind: "rule", rule: run.rule, counted: false, checksum: null },
+      limits: DEFAULT_LIMITS,
+      startedTs: 1,
+      updatedTs: 2,
+      endedTs: 2,
+      stopReason: "stopped_by_owner",
+      pnl: 0,
+      fees: 0,
+    },
+    isSaved,
+  })
+  const { books } = booksOf(old([]))
+
+  it("is kept while it is the last run, is not saved, or has a point of its curve waiting", () => {
+    const pastRuns = [
+      past("rabcx"),
+      past("runsaved", false),
+      past("rpoint"),
+      past("rdone"),
+    ]
+    const equity = [{ runId: "rpoint", ts: 2, pnl: 0 }]
+    expect(
+      usefulRuns({ ...books, pastRuns, equity }).map(({ row }) => row.id)
+    ).toEqual(["rabcx", "runsaved", "rpoint"])
+  })
+
+  it("is counted with its own books after a change of mode", () => {
+    const paper = openAccount(100 * DOLLAR)
+    const demo = openAccount(5 * DOLLAR)
+    expect(accountOf({ mode: "paper", account: paper, shelved: {} }, run)).toBe(
+      paper
+    )
+    expect(
+      accountOf({ mode: "demo", account: demo, shelved: { paper } }, run)
+    ).toBe(paper)
   })
 })

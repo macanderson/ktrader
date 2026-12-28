@@ -1,11 +1,22 @@
 /** What must hold when something around the bot changes or breaks: its code, the signal log, the database, the exchange's answers. */
 import type { BotStatus, EquityPoint } from "@ktrader/core"
 import { behaviourChecksum, CONTRACT, ruleChecksum } from "@ktrader/core"
+import { openAccount } from "@ktrader/core/risk/account"
 import type { BotHistory } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
-import { bench, LIMITS, market, OPEN, ruleWith } from "./testing/bench"
+import { createPaperGateway } from "./paper-gateway"
+import {
+  bench,
+  CASH,
+  LIMITS,
+  market,
+  OPEN,
+  ruleWith,
+  TICK_MS,
+} from "./testing/bench"
 import type { Bench } from "./testing/bench"
+import type { TraderOptions, Venue } from "./trader"
 
 const TICKER = "TEST-1"
 const MINUTE = 60_000
@@ -13,6 +24,11 @@ const MINUTE = 60_000
 const TAKE = ruleWith()
 /** The same, up to five times, and out again five cents lower. */
 const STOP = ruleWith({ exit: { stop: 5 }, maxEntries: 5 })
+
+/** Buys once, waits ten cents higher with what it holds, and gets out five cents lower. */
+const TARGET = ruleWith({
+  exit: { target: 10, targetStyle: "wait", stop: 5 },
+})
 
 /** Code that gives every rule another name, as a release does that decides differently. */
 const otherCode = (frozen: string): string =>
@@ -217,6 +233,75 @@ describe("while the signal log cannot be written", () => {
   })
 })
 
+describe("a profit target that cannot be written down", () => {
+  /** Buys, and lets the log fail before the target can leave. */
+  async function holdWithoutTarget(changes = {}) {
+    const desk = bench()
+    const log = breakLog(desk)
+    const trader = desk.trader("a")
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(TARGET, changes)
+    for (let n = 0; n < 20 && desk.sends.length === 0; n++)
+      await desk.run(TICK_MS)
+    expect(desk.sends).toHaveLength(1)
+    log.isDown = true
+    await desk.run(2 * TICK_MS)
+    expect(trader.state?.account.positions[TICKER]?.qty).toBe(CONTRACT)
+    // The target is in the books, and it has not left.
+    expect(Object.keys(trader.state?.ledger ?? {})).toHaveLength(2)
+    expect(desk.sends).toHaveLength(1)
+    return { desk, log, trader }
+  }
+
+  it("does not hold back the stop", async () => {
+    const { desk, log, trader } = await holdWithoutTarget()
+    desk.quote(TICKER, 42, 44)
+    await desk.run(2_000)
+    expect(desk.sends).toHaveLength(2)
+    expect(desk.sends[1]).toMatchObject({ reduceOnly: true, saved: true })
+    expect(trader.state?.account.positions[TICKER]?.qty).toBe(0)
+
+    log.isDown = false
+    await desk.run(4_000)
+    expect(await desk.checkLog(trader)).toMatchObject({ ok: true })
+  })
+
+  it("does not hold back the sale after a stop by the owner", async () => {
+    const { desk, trader } = await holdWithoutTarget({ flattenOnStop: true })
+    await desk.control({ enabled: false })
+    for (let n = 0; n < 12 && trader.state?.run?.endedTs === null; n++) {
+      desk.quote(TICKER, 48, 50)
+      await desk.run(TICK_MS)
+    }
+    expect(trader.state?.run?.stopReason).toBe("stopped_by_owner")
+    await desk.run(1_500)
+    expect(desk.sends).toHaveLength(2)
+    expect(desk.sends[1]).toMatchObject({ reduceOnly: true, saved: true })
+    expect(trader.state?.account.positions[TICKER]?.qty).toBe(0)
+  })
+
+  it("is not tried again before the log can be written, and leaves then", async () => {
+    const { desk, log, trader } = await holdWithoutTarget()
+    for (let n = 0; n < 10; n++) {
+      desk.quote(TICKER, 48, 50)
+      await desk.run(4_000)
+    }
+    expect(Object.keys(trader.state?.ledger ?? {})).toHaveLength(2)
+    expect(desk.sends).toHaveLength(1)
+
+    log.isDown = false
+    desk.quote(TICKER, 48, 50)
+    await desk.run(4_000)
+    expect(desk.sends).toHaveLength(2)
+    expect(desk.sends[1]).toMatchObject({ reduceOnly: false, logged: true })
+    expect((await desk.status())?.openOrders).toMatchObject([
+      { status: "resting", price: 6_000 },
+    ])
+    expect(await desk.checkLog(trader)).toMatchObject({ ok: true })
+  })
+})
+
 describe("the history", () => {
   it("gets every order and trade once when the database was down across two runs and a restart", async () => {
     const desk = bench()
@@ -278,6 +363,117 @@ describe("the history", () => {
     expect(db.row(first ?? "")?.endedTs).not.toBe(null)
     expect(db.row(second ?? "")?.endedTs).toBe(null)
     expect(after.state?.unsaved).toEqual({ orders: [], fills: [] })
+  })
+
+  it("keeps the profit of a run when the bot changes to another place to trade", async () => {
+    const desk = bench()
+    const db = database()
+    db.isDown = true
+    let isDemoUp = false
+    const open: TraderOptions["open"] = (mode, account, now): Venue => {
+      if (mode === "demo" && !isDemoUp)
+        throw new Error("The demo exchange did not answer.")
+      const gateway = createPaperGateway({
+        account: mode === "demo" ? openAccount(CASH) : account,
+        id: `${mode}-${now}`,
+        now,
+      })
+      return {
+        gateway,
+        hear: (event, ts) => {
+          gateway.hear(event, ts)
+        },
+        advance: (ts) => {
+          gateway.advance(ts)
+        },
+      }
+    }
+    const trader = desk.trader("a", {
+      saveHistory: db.save,
+      switches: { allowLive: false, allowDemo: true },
+      open,
+    })
+    const first = market()
+    desk.list(first)
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(TAKE)
+    await desk.run(8_000)
+    desk.list({ ...first, status: "determined", result: "no" })
+    await desk.run(4_000)
+    await desk.control({ enabled: false })
+    await desk.run(8_000)
+    const runId = trader.state?.run?.id ?? ""
+    await desk.arm(TAKE, { mode: "demo" })
+    await desk.run(8_000)
+    // The books are the other ones already, and no new run has started there.
+    expect(trader.state?.mode).toBe("demo")
+    expect(trader.state?.run?.id).toBe(runId)
+    expect(db.saves).toEqual([])
+
+    db.isDown = false
+    await desk.run(40_000)
+    const itsOwn = {
+      mode: "paper",
+      stopReason: "stopped_by_owner",
+      pnl: -517_500,
+      fees: 17_500,
+    }
+    expect(db.saves.map(({ run }) => run)).toMatchObject([itsOwn])
+
+    isDemoUp = true
+    await desk.run(40_000)
+    const next = trader.state?.run?.id ?? ""
+    expect(next).not.toBe(runId)
+    expect(db.row(next)).toMatchObject({ mode: "demo", pnl: 0, fees: 0 })
+    expect(db.row(runId)).toMatchObject(itsOwn)
+    expect(db.curve(runId).at(-1)?.pnl).toBe(-517_500)
+  })
+
+  it("gets the end of a run that ended while a slow save was on its way", async () => {
+    const desk = bench()
+    const db = database()
+    const slow: (() => void)[] = []
+    const trader = desk.trader("a", {
+      // The first save takes long. The others do not.
+      saveHistory: (history) =>
+        db.tries === 0
+          ? new Promise((done) => {
+              db.tries += 1
+              slow.push(() => {
+                db.saves.push(history)
+                done()
+              })
+            })
+          : db.save(history),
+    })
+    desk.list(market())
+    // Nothing ever costs this little, so no order keeps a run in the books.
+    const idle = ruleWith({ filters: { price: { min: 1, max: 2 } } })
+    await desk.arm(idle)
+    await desk.run(8_000)
+    const first = trader.state?.run?.id ?? ""
+    expect(slow).toHaveLength(1)
+    await desk.control({ enabled: false })
+    await desk.run(8_000)
+    await desk.arm(idle)
+    await desk.run(8_000)
+    const second = trader.state?.run?.id ?? ""
+    expect(second).not.toBe(first)
+    expect(db.saves).toEqual([])
+
+    for (const answer of slow) answer()
+    await desk.run(4_000)
+    expect(db.saves[0]?.run).toMatchObject({ id: first, endedTs: null })
+    expect(db.row(first)).toMatchObject({ stopReason: "stopped_by_owner" })
+    expect(db.row(first)?.endedTs).not.toBe(null)
+
+    await desk.control({ enabled: false })
+    await desk.run(8_000)
+    expect(db.row(second)?.stopReason).toBe("stopped_by_owner")
+    expect(trader.state?.equity).toEqual([])
+    const { tries } = db
+    await desk.run(MINUTE)
+    expect(db.tries).toBe(tries)
   })
 
   it("keeps a row that changed while it was being saved", async () => {

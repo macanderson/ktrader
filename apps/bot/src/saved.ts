@@ -120,15 +120,36 @@ export function booksOf(saved: BotSaved): { books: Books; lost: number } {
   }
 }
 
-/** The earlier runs that are still of use: not saved yet, or with an order that may still be heard of. */
+/** The account that a run traded with. A change of mode puts it aside while the run is still the last one. */
+export const accountOf = (
+  { mode, account, shelved }: Pick<BotSaved, "mode" | "account" | "shelved">,
+  run: Pick<SavedRun, "mode">
+): BotSaved["account"] =>
+  run.mode === mode ? account : (shelved[run.mode] ?? account)
+
+/**
+ * The earlier runs that are still of use: not saved yet, with rows that wait, or
+ * with an order that may still be heard of. The last run stays until the next one
+ * starts: its row is final, and nothing may work it out again from other books.
+ */
 export const usefulRuns = ({
+  run,
   pastRuns,
   unsaved,
+  equity,
   ledger,
-}: Pick<Books, "pastRuns" | "unsaved" | "ledger">): PastRun[] =>
-  pastRuns.filter(
+}: Pick<
+  Books,
+  "run" | "pastRuns" | "unsaved" | "equity" | "ledger"
+>): PastRun[] => {
+  const waiting = new Set(
+    [...unsaved.orders, ...unsaved.fills, ...equity].map(({ runId }) => runId)
+  )
+  return pastRuns.filter(
     ({ row: { id }, isSaved }) =>
       !isSaved ||
-      [...unsaved.orders, ...unsaved.fills].some(({ runId }) => runId === id) ||
+      id === run?.id ||
+      waiting.has(id) ||
       Object.keys(ledger).some((clientId) => runIdOf(clientId, [id]) !== null)
   )
+}
