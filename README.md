@@ -173,6 +173,7 @@ app also runs the recorder in short shifts.
 | A scheduled job                         | [`packages/live/src/jobs`](packages/live/src/jobs)                                                  |
 | A database table                        | [`packages/db/src/schema.ts`](packages/db/src/schema.ts)                                            |
 | When the bot trades and stops           | [`apps/bot/src/trader.ts`](apps/bot/src/trader.ts)                                                  |
+| The AWS setup for the platform          | [`infra`](infra), a project of its own                                                              |
 | A study in Python                       | [`research`](research)                                                                              |
 
 ## Commands
