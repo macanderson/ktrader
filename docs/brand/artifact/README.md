@@ -35,7 +35,7 @@ of an account.
 ## Rules
 
 1. Mint means money: a gain, the edge or a buy button. The logo and one large
-   cropped k are the only exceptions.
+   k are the only exceptions. Show the whole k, clear of the bar above it.
 2. The main button is ice on black in dark mode, and black on ice in light mode.
 3. Show up and down with a sign, an arrow or a word, never with color alone.
 4. Show losses at the same size as wins, and never promise a profit.
