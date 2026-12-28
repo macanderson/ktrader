@@ -117,8 +117,14 @@ export interface Bench {
   gateways: PaperGateway[]
   /** What happened, in order: every save of the state, every line added to the log and every order that left. */
   trail: string[]
-  /** Every order that left, with what the store held at that moment: the order in the saved books, and its signal in the log. */
-  sends: { clientId: string; saved: boolean; logged: boolean }[]
+  /** Every order that left, with what the store held at that moment: the order in the saved books, its signal in the log, and a lease of the process that sent it. */
+  sends: {
+    clientId: string
+    reduceOnly: boolean
+    saved: boolean
+    logged: boolean
+    leased: boolean
+  }[]
   setOdds(ticker: string, model: number, blended?: number): void
   /** A trader on this store. Everything a test does not set is as a paper bot has it. */
   trader(holder: string, options?: Partial<TraderOptions>): Trader
@@ -130,8 +136,8 @@ export interface Bench {
   list(...specs: MarketSpec[]): void
   /** Best prices in cents with `contracts` on each, as a book and as a quote. */
   quote(ticker: string, bid: number, ask: number, contracts?: number): void
-  /** Lets `ms` pass in steps of half a second. Every trader looks at each step. */
-  run(ms: number): Promise<void>
+  /** Lets `ms` pass in steps of half a second. Every trader looks at each step: one after the other, or all at the same time as processes do. */
+  run(ms: number, looks?: "in turn" | "at once"): Promise<void>
   control(
     change: Partial<Omit<BotControl, "revision" | "updatedTs">>
   ): Promise<void>
@@ -149,7 +155,11 @@ export function bench(start = OPEN + 60_000): Bench {
   const gateways: PaperGateway[] = []
   const trail: string[] = []
   const sends: Bench["sends"] = []
-  const inStore = { saved: new Set<string>(), logged: new Set<string>() }
+  const inStore = {
+    saved: new Set<string>(),
+    logged: new Set<string>(),
+    lease: { holder: "", leaseUntil: 0 },
+  }
   let now = start
   let opened = 0
 
@@ -162,8 +172,12 @@ export function bench(start = OPEN + 60_000): Bench {
       typeof body === "string" ? body : new TextDecoder().decode(body)
     if (name.endsWith("/state.json")) {
       trail.push("save")
-      const { ledger } = JSON.parse(text) as { ledger: Record<string, unknown> }
+      const { ledger, lease } = JSON.parse(text) as {
+        ledger: Record<string, unknown>
+        lease: { holder: string; leaseUntil: number }
+      }
       inStore.saved = new Set(Object.keys(ledger))
+      inStore.lease = lease
     }
     if (name.includes("/signals/")) {
       trail.push("log")
@@ -187,12 +201,15 @@ export function bench(start = OPEN + 60_000): Bench {
     })
     const place = gateway.place.bind(gateway)
     gateway.place = (request) => {
-      const { clientId } = request
+      const { clientId, reduceOnly } = request
+      const { lease } = inStore
       trail.push(`place ${clientId}`)
       sends.push({
         clientId,
+        reduceOnly,
         saved: inStore.saved.has(clientId),
         logged: inStore.logged.has(clientId),
+        leased: lease.holder === holder && lease.leaseUntil > now,
       })
       return place(request)
     }
@@ -276,10 +293,12 @@ export function bench(start = OPEN + 60_000): Bench {
       })
       feed({ type: "book", book })
     },
-    async run(ms) {
+    async run(ms, looks = "in turn") {
       for (let passed = 0; passed < ms; passed += TICK_MS) {
         now += TICK_MS
-        for (const trader of [...traders]) await trader.look(now)
+        if (looks === "at once")
+          await Promise.all(traders.map((trader) => trader.look(now)))
+        else for (const trader of [...traders]) await trader.look(now)
         // Answers of the gateway arrive between two looks.
         await new Promise((done) => setImmediate(done))
       }
