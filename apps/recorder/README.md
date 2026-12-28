@@ -162,6 +162,7 @@ file by the recorder, shown in a log or sent in the nightly line.
 | `KALSHI_PRIVATE_KEY`              | yes        |                             | The key file's content. Easiest on one line: `base64 -w0 kalshi-key.pem`                                        |
 | `RECORDER_PRIMARY`                | yes        |                             | Where finished files go: `folder:/a/mounted/disk`, `blob` or `s3:bucket/folder`                                 |
 | `RECORDER_SECOND_COPY`            | yes        |                             | Where the second copy goes: `folder:/another/disk`, `blob`, `s3:bucket/folder`, or `none` to keep one copy only |
+| `RECORDER_HEALTH_STORE`           | no         | the primary store           | Where the health report goes once a minute: `blob`, so that the web app can read it, or `none`                  |
 | `BLOB_READ_WRITE_TOKEN`           | for `blob` |                             | The token of the project's private Blob store                                                                   |
 | `AWS_REGION`                      | for `s3:`  |                             | The region of the bucket, such as `us-east-2`                                                                   |
 | `RECORDER_COPY_FROM`              | no         | every hour                  | The first hour (UTC) to keep, such as `2027-01-02T00`. See "Taking over from another recorder"                  |
@@ -337,9 +338,10 @@ in plain sentences, when Kalshi, each index and each exchange were last heard,
 free disk space, how many files wait for each copy, and the last nightly line.
 Times and counts only. No price, no ticker and no key.
 
-When the primary store is not a folder, the same report also goes there once a
-minute, as `recordings/server/health.json`. The web app's
-`GET /api/recorder/health` answers from it. A report older than three minutes
+The same report also goes to a store once a minute, as
+`recordings/server/health.json`: to `RECORDER_HEALTH_STORE`, or to the primary
+store when that is not set and the store is not a folder. The web app's
+`GET /api/recorder/health` answers from the one in the Blob store. A report older than three minutes
 counts as a server that is down.
 
 A problem that lasts is also written to the log, once, and so is the moment

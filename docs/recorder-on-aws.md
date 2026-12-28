@@ -1,22 +1,26 @@
 # The recorder on AWS
 
 One small server that runs the recorder all day (`apps/recorder/README.md`),
-and a private bucket for the second copy. It takes over from the shifts on
+and a private bucket for the recordings. It takes over from the shifts on
 Vercel (`docs/recorder-on-vercel.md`).
 
-The server, the bucket and the trial were tried on real AWS in December 2026.
-The switch was not.
+The server and its trial have run on real AWS since 28 December 2026. The
+switch has not been made yet.
 
 | What                                      | Where                                        |
 | ----------------------------------------- | -------------------------------------------- |
 | The server, `t4g.small`, 30 GB disk       | us-east-2 (Ohio), close to Kalshi            |
-| First copy of every hour                  | The private Vercel Blob store, as before     |
-| Second copy of every hour                 | The S3 bucket `ktrader-recordings-<account>` |
+| Every finished hour                       | The S3 bucket `ktrader-recordings-<account>` |
 | The Kalshi key and the Blob store's token | Parameter Store, encrypted                   |
 | Health                                    | `GET /api/recorder/health`, as before        |
 
-The two copies are with two companies, so losing one account does not lose the
-recordings. The web app keeps reading the Blob store and needs no change.
+The recordings are in S3 only. The owner chose this on 28 December 2026, because
+writing them to Vercel costs much more. S3 keeps each file in several data
+centers, but it is one copy in one account: losing the account loses the
+recordings.
+
+The Blob store gets one small file, the health report, once a minute. The web app
+reads it there. No page and no job reads the recordings themselves.
 
 ## What protects it
 
@@ -42,12 +46,16 @@ Public prices for us-east-2. Check them on the day you start.
 
 After 30 days an hour's file moves to the class Glacier Instant Retrieval. It
 opens as fast as before, but reading it costs about $0.03 for each GB, and AWS
-bills at least 90 days in that class. Reading the same old files again and again
-is therefore cheaper from the first copy or from a download. Files under 1 MB
-and the trial do not move.
+bills at least 90 days in that class. Download old files once and read them from there,
+instead of from the bucket again and again. Files under 1 MB and the trial do not
+move.
 
-How many GB a day the recordings take is not measured yet. Read it from the
-first full day.
+The first three hours took 144, 157 and 178 MB. At that rate a month adds about
+115 GB. That is about $2.65 for its first month and $0.46 for each month after.
+Read the real size from the first full day.
+
+The health report is about 43,000 small writes to the Blob store a month. At
+Vercel's price of $5 a million that is about $0.22.
 
 ## The limit
 
@@ -127,6 +135,9 @@ sudo ktrader-recorder live 2027-01-02T00
 The server connects at once, so its books are whole when the day starts. What
 it hears before that hour is thrown away. The shifts still record that time.
 
+From then on the hours go to the bucket's folder `recordings`. The folder `trial`
+stays as it is, and S3 deletes its files after 90 days.
+
 After the day has started, and not before:
 
 1. Look at `/api/recorder/health`. `server` is filled, `recording` is true. It
@@ -136,8 +147,12 @@ After the day has started, and not before:
 3. On the next day, after 06:10 UTC, the last day of the shifts has its nightly
    line. Then remove `/api/cron/pack` too.
 
-Between 1 and 2 both write into the Blob store. The packer never replaces an
-hour that is already there, and the server's hour wins, so nothing is lost.
+Between 1 and 2 both record, each into its own store, so neither can harm the
+other. The days before the switch stay in the Blob store until they are copied.
+
+**To read the recordings**, set `RECORDER_PRIMARY=s3:ktrader-recordings-<account>`,
+`RECORDER_SECOND_COPY=none` and `AWS_REGION=us-east-2`, and use the `read`
+command (`apps/recorder/README.md`).
 
 **To go back:** `sudo systemctl disable --now ktrader-recorder` on the server,
 put both jobs back into `apps/web/vercel.json` and deploy. Do it soon after the
