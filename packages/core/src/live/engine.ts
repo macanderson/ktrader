@@ -7,6 +7,7 @@
  * time it is asked at, and nothing dated later goes into the answer.
  */
 import { score, stakeOf, THRESHOLDS } from "../decide"
+import type { ScoreInputs } from "../decide"
 import type {
   Alert,
   ContractView,
@@ -25,6 +26,7 @@ import type { Learned } from "../learning/trust"
 import { impliedOdds } from "../market"
 import type { Book, IndexTick, MarketSpec, Quote } from "../market"
 import type { CalendarEvent } from "../news"
+import { planOf } from "../plan"
 import { fairValue } from "../pricing/fair-value"
 import { forecastAverage, settling } from "../pricing/settlement"
 import type { AverageForecast } from "../pricing/settlement"
@@ -297,27 +299,26 @@ export function createEngine(inputs: EngineInputs): Engine {
         fair && market !== null
           ? combine(trust, spec, now, fair.yes, market)
           : null
+      const known: ScoreInputs = {
+        now,
+        spec,
+        // An old price is another reason to wait than no price at all.
+        quote: last,
+        fair,
+        blended: combined?.odds ?? null,
+        modelWeight: combined?.share ?? 0,
+        oddsError: isSound && combined ? combined.error : null,
+        newsWindow,
+        bankroll,
+        atRisk,
+      }
       return {
         view: {
           spec,
           quote,
           fair,
-          score: {
-            ...score({
-              now,
-              spec,
-              // An old price is another reason to wait than no price at all.
-              quote: last,
-              fair,
-              blended: combined?.odds ?? null,
-              modelWeight: combined?.share ?? 0,
-              oddsError: isSound && combined ? combined.error : null,
-              newsWindow,
-              bankroll,
-              atRisk,
-            }),
-            market,
-          },
+          score: { ...score(known), market },
+          plan: planOf(known),
         },
         lastWindowSd: kind === "updown" ? bitcoin.windowBefore(openTs) : null,
         isSound,

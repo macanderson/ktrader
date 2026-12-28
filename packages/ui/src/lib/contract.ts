@@ -108,11 +108,23 @@ export interface Score {
   verdict: Verdict
 }
 
+export interface Plan {
+  finish: Side
+  finishOdds: number
+  side: Side
+  odds: number
+  edge: number | null
+  buyUpTo: Price | null
+  sellFrom: Price | null
+  proven: boolean
+}
+
 /** One contract with both sets of odds: the fields of `ContractView` a row shows. */
 export interface ContractRow {
   spec: MarketName
   quote: Quote | null
   score: Score
+  plan: Plan | null
 }
 
 /** The last minute, when part of the settlement average is already known. */

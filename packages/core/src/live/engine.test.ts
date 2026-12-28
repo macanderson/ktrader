@@ -291,6 +291,30 @@ describe("prices and verdicts", () => {
     expect(verdictAt(cheap({ learned: other }), 200)).toEqual(unproven)
   })
 
+  it("plans ahead for a contract with and without results behind our odds", () => {
+    const backed = current(cheap().read(at(200)).desk)
+    const { verdict } = backed.score
+    expect(backed.plan).toMatchObject({
+      finish: "yes",
+      side: "yes",
+      odds: backed.score.blended,
+      edge: backed.score.edgeYes,
+      proven: true,
+    })
+    expect(verdict.kind === "trade" && verdict.maxPrice).toBe(
+      backed.plan?.buyUpTo
+    )
+    // Alone, the blend is Kalshi's price. The plan then says what ktrader itself thinks.
+    const alone = current(cheap({ learned: {} }).read(at(200)).desk)
+    expect(alone.plan).toMatchObject({
+      side: "yes",
+      odds: alone.fair?.yes,
+      proven: false,
+    })
+    expect(alone.plan?.buyUpTo).toBeGreaterThan(6_100)
+    expect(alone.score.verdict.kind).toBe("wait")
+  })
+
   it("follows what was learned overnight at once", () => {
     const engine = cheap({ learned: {} })
     expect(verdictAt(engine, 200).kind).toBe("wait")
@@ -916,6 +940,12 @@ describe("the hour", () => {
     expect(hours.map((hour) => hour.closeTs)).toEqual([closeTs, closeTs + HOUR])
     const [hour] = hours
     expect(hour?.eventTicker).toBe("KXBTCD-26DEC2810")
+    // Every hourly contract says which way it is likely to end.
+    for (const { plan, fair } of [
+      ...(hour?.above ?? []),
+      ...(hour?.ranges ?? []),
+    ])
+      expect(plan?.finish).toBe((fair?.yes ?? NaN) >= 0.5 ? "yes" : "no")
     expect(hour?.above.map(({ spec }) => spec.floorStrike)).toEqual([
       50_199.99, 50_099.99, 49_999.99, 49_899.99,
     ])

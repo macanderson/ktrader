@@ -279,6 +279,7 @@ describe("findsOn", () => {
         edgeNo: null,
         verdict: { kind: "wait", reason: "unproven" },
       },
+      plan: null,
     }
   }
   const window: WindowView = {

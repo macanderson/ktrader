@@ -5,17 +5,18 @@ import { cost, qtyFromContracts } from "@ktrader/core/units"
 import { useSteady } from "@ktrader/ui/hooks/use-steady"
 import { FINAL_MINUTE } from "@ktrader/ui/kit/countdown"
 import { LampCard, type Tone } from "@ktrader/ui/kit/lamp-card"
+import { PlanStrip } from "@ktrader/ui/kit/plan-strip"
 import { reasonWords, TitleAndDetail } from "@ktrader/ui/kit/reason-text"
 import { ContractButton, TradeButton } from "@ktrader/ui/kit/trade-button"
 import type {
   MarketName,
   NoTradeReason,
+  Plan,
   Quote,
   Score,
   Side,
 } from "@ktrader/ui/lib/contract"
 import {
-  cents,
   centsValue,
   contracts,
   dollars,
@@ -107,6 +108,8 @@ export interface CallCardProps {
   quote: Pick<Quote, "bid" | "ask" | "ts"> | null
   /** Made from that quote, at the moment the desk was put together. */
   score: Score
+  /** What ktrader would do with it, call or no call. Null while it has no odds. */
+  plan: Plan | null
   /** The current time. Null while it is still unknown. */
   now: number | null
   /** This exact contract on Kalshi. The side is picked there. */
@@ -117,13 +120,15 @@ export interface CallCardProps {
 /**
  * The answer to "should I buy, and which side?".
  *
- * It lights up only for a trade. Waiting is the normal answer, so it is quiet,
- * says why, and shows the same three numbers.
+ * It lights up only for a trade. Waiting is the normal answer, so the card stays
+ * dark and says why. It still names the side ktrader leans to, with the prices to
+ * get in and out at.
  */
 export function CallCard({
   market,
   quote,
   score,
+  plan,
   now,
   href,
   className,
@@ -143,23 +148,28 @@ export function CallCard({
   // A button never shows a price the desk has stopped standing behind.
   const stale = quote !== null && !standsBehind(quote, score)
   const quantity = qtyFromContracts(trade?.contracts ?? 0)
-  const side = betterSide(score) ?? "yes"
+  const lean = trade || closed ? null : (plan?.side ?? null)
+  const side = trade?.side ?? plan?.side ?? betterSide(score) ?? "yes"
   const tone: Tone = trade ? (trade.side === "yes" ? "up" : "down") : "wait"
   const word = trade
     ? callWord(market.kind, trade.side)
     : closed
       ? "CLOSED"
-      : "WAIT"
+      : lean
+        ? callWord(market.kind, lean)
+        : "WAIT"
 
-  const odds = oddsOf(side, score)
+  const odds = plan ? plan.odds : oddsOf(side, score)
   const price = trade ? trade.price : priceOf(side, quote)
   const edge = trade
     ? trade.edge
     : closed
       ? null
-      : side === "yes"
-        ? score.edgeYes
-        : score.edgeNo
+      : plan
+        ? plan.edge
+        : side === "yes"
+          ? score.edgeYes
+          : score.edgeNo
   const until = notOpen ? market.openTs : market.closeTs
   const finalMinute = now !== null && !closed && until - now <= FINAL_MINUTE
 
@@ -186,7 +196,17 @@ export function CallCard({
                 : "to close"
         }
         now={now}
+        lead={
+          trade
+            ? "Buy now"
+            : closed
+              ? "Time is up"
+              : lean
+                ? "Wait, but leaning"
+                : "No pick yet"
+        }
         answer={word}
+        lean={lean && (lean === "yes" ? "up" : "down")}
         reason={
           text && (
             // Room for the longest text, so that the buttons below stay where they are.
@@ -243,9 +263,10 @@ export function CallCard({
         </dl>
       </LampCard>
 
+      {!closed && <PlanStrip kind={market.kind} plan={plan} />}
+
       {trade && (
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3 px-1 py-1 @min-[21rem]/call:flex @min-[21rem]/call:flex-wrap @min-[21rem]/call:justify-between @md/call:px-2">
-          <Fact label="Pay up to">{cents(trade.maxPrice)}</Fact>
           <Fact label="Contracts">{contracts(quantity)}</Fact>
           <Fact label="Costs">
             {dollars(cost(trade.price, quantity))}

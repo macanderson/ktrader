@@ -2,7 +2,7 @@ import { cva } from "class-variance-authority"
 
 import { CroppedMark } from "@ktrader/ui/kit/brand"
 import { Countdown, WindowBar } from "@ktrader/ui/kit/countdown"
-import { HeavyArrow } from "@ktrader/ui/kit/direction"
+import { DIRECTION_TEXT, HeavyArrow } from "@ktrader/ui/kit/direction"
 import { cn } from "@ktrader/ui/lib/utils"
 
 /** `up` and `down` light the card. Everything else stays dark. */
@@ -30,8 +30,13 @@ const word = cva(
         /** Three letters or fewer fill the card at this size. */
         short: "text-[clamp(5.5rem,29cqi,8.5rem)] tracking-[-0.045em]",
         long: "text-[clamp(3.25rem,20.5cqi,7.25rem)] tracking-[-0.045em]",
-        quiet:
-          "text-[clamp(3rem,15cqi,5rem)] tracking-[-0.02em] text-(--lamp-soft)",
+        quiet: "text-[clamp(3rem,15cqi,5rem)] tracking-[-0.02em]",
+      },
+      shade: {
+        ink: "",
+        soft: "text-(--lamp-soft)",
+        up: DIRECTION_TEXT.up,
+        down: DIRECTION_TEXT.down,
       },
     },
   }
@@ -47,7 +52,9 @@ export function LampCard({
   countTo,
   countLabel,
   now,
+  lead,
   answer,
+  lean,
   reason,
   children,
 }: {
@@ -61,11 +68,17 @@ export function LampCard({
   countTo?: number
   countLabel: string
   now: number | null
+  /** A few words above the big one, to say what it stands for. */
+  lead?: string
   answer: string
+  /** The side ktrader leans to while the card waits. It colours the word, never the card. */
+  lean?: "up" | "down" | null
   reason?: React.ReactNode
   /** Figures at the foot of the card. */
   children?: React.ReactNode
 }) {
+  const arrow = tone === "wait" ? lean : tone
+  const shade = tone === "wait" ? (lean ?? "soft") : "ink"
   const size = tone === "wait" ? "quiet" : answer.length <= 3 ? "short" : "long"
   return (
     <div className={lamp({ tone })}>
@@ -88,9 +101,13 @@ export function LampCard({
       </header>
 
       <div className="grid gap-4">
-        <p className={word({ size })}>
-          {tone !== "wait" && (
-            <HeavyArrow direction={tone} className="-ml-[0.03em] h-[0.727em]" />
+        {lead && <p className="eyebrow text-sm text-(--lamp-soft)">{lead}</p>}
+        <p className={word({ size, shade })}>
+          {arrow && (
+            <HeavyArrow
+              direction={arrow}
+              className="-ml-[0.03em] h-[0.727em]"
+            />
           )}
           <span className="trim-caps">{answer}</span>
         </p>

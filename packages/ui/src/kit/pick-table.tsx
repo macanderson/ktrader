@@ -1,0 +1,223 @@
+import { cva } from "class-variance-authority"
+import { ArrowUpRightIcon } from "lucide-react"
+import * as React from "react"
+
+import { DIRECTION_TEXT, DirectionMark } from "@ktrader/ui/kit/direction"
+import { EdgeChip } from "@ktrader/ui/kit/edge-chip"
+import { holds, PriceRow, rowsAround } from "@ktrader/ui/kit/ladder-table"
+import type { ContractRow } from "@ktrader/ui/lib/contract"
+import { cents, odds } from "@ktrader/ui/lib/format"
+import { priceOf } from "@ktrader/ui/lib/score"
+import { cn } from "@ktrader/ui/lib/utils"
+import {
+  callWord,
+  contractName,
+  levelName,
+  sideName,
+} from "@ktrader/ui/lib/words"
+
+/** The columns that a phone does without. */
+const PRICE_NOW = "hidden @min-[26rem]/picks:table-cell"
+const EDGE = "hidden @min-[31rem]/picks:table-cell"
+
+/** As wide as its longest text, "Buy YES 58¢". Columns that move with every price are hard to read. */
+const buyIn = cva("inline-block min-w-24 rounded-md px-1.5 py-0.5", {
+  variants: {
+    call: {
+      yes: "bg-up-solid font-semibold text-up-ink",
+      no: "bg-down-solid font-semibold text-down-ink",
+      none: "",
+    },
+  },
+})
+
+/**
+ * Every contract with ktrader's pick: how it is likely to end, which side to buy,
+ * the most to pay and the price to sell at. Only a call is filled in, and says "Buy".
+ */
+export function PickTable({
+  rows: all,
+  most = all.length,
+  price = null,
+  caption,
+  linkTo,
+  className,
+}: {
+  rows: readonly ContractRow[]
+  /** Show only this many, those around the price. */
+  most?: number
+  /** The Bitcoin index, to mark its place between levels. Null leaves the mark out. */
+  price?: number | null
+  /** What the rows are, for screen readers. */
+  caption: string
+  linkTo: (ticker: string) => string
+  className?: string
+}) {
+  const { rows, slot } = rowsAround(all, most, price)
+  const kind = rows[0]?.spec.kind
+  const isUnproven = rows.some(
+    ({ plan }) => plan?.proven === false && plan.buyUpTo !== null
+  )
+  return (
+    <div className={cn("@container/picks", className)}>
+      <div
+        role="group"
+        aria-label={caption}
+        tabIndex={0}
+        className="relative overflow-x-auto"
+      >
+        <table className="w-full border-separate border-spacing-0 figure text-ui">
+          <caption className="sr-only">{caption}</caption>
+          <thead className="font-sans text-muted-foreground">
+            <tr className="[&>th]:border-b [&>th]:border-border-strong [&>th]:pb-2 [&>th]:pl-2.5 [&>th]:text-right [&>th]:eyebrow [&>th]:whitespace-nowrap">
+              <th scope="col" className="pl-0! text-left!">
+                {kind === "above"
+                  ? "Above"
+                  : kind === "range"
+                    ? "Between"
+                    : "Contract"}
+              </th>
+              <th scope="col" className="text-left!">
+                Likely finish
+              </th>
+              <th scope="col" className={PRICE_NOW}>
+                Price now
+              </th>
+              <th scope="col">Buy at</th>
+              <th scope="col">Sell at</th>
+              <th scope="col" className={EDGE}>
+                Edge ¢
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, i) => {
+              const here = price !== null && holds(row, price)
+              return (
+                <React.Fragment key={row.spec.ticker}>
+                  {i === slot && price !== null && (
+                    <PriceRow price={price} inside={here} />
+                  )}
+                  <Pick row={row} here={here} href={linkTo(row.spec.ticker)} />
+                </React.Fragment>
+              )
+            })}
+            {slot === rows.length && price !== null && (
+              <PriceRow price={price} />
+            )}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-3 text-xs text-muted-foreground">
+        Buy at that price or less. Sell at that price or more, or hold to the
+        result. A filled price is worth buying now.
+        {isUnproven &&
+          " * From ktrader's own odds, which results have not backed yet."}
+      </p>
+    </div>
+  )
+}
+
+function Pick({
+  row: { spec, quote, score, plan },
+  here,
+  href,
+}: {
+  row: ContractRow
+  /** Bitcoin is in this range now. */
+  here: boolean
+  href: string
+}) {
+  const call = score.verdict.kind === "trade" ? score.verdict.side : null
+  const { kind } = spec
+  const price = plan && priceOf(plan.side, quote)
+  // Nearly certain or without a price: there to complete the picture, not to act on.
+  const settled = call === null && (!plan || plan.finishOdds > 0.97)
+  const finish = plan?.finish === "yes" ? "up" : "down"
+  return (
+    <tr
+      className={cn(
+        "group/pick h-9 hover:bg-muted/60 pointer-coarse:h-11 [&>*]:border-b [&>td]:pl-2.5 [&>td]:text-right [&>td]:whitespace-nowrap",
+        settled && "text-muted-foreground",
+        here && "bg-muted"
+      )}
+    >
+      <th scope="row" className="text-left font-medium whitespace-nowrap">
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex min-h-9 items-center gap-1 rounded-md hover:underline pointer-coarse:min-h-11"
+        >
+          {kind === "updown" ? contractName(spec) : levelName(spec)}
+          <ArrowUpRightIcon
+            aria-hidden="true"
+            className="size-3.5 shrink-0 text-muted-foreground group-hover/pick:text-foreground"
+          />
+          <span className="sr-only">(opens Kalshi in a new tab)</span>
+        </a>
+      </th>
+      <td className="text-left!">
+        {plan ? (
+          <span className="inline-flex min-w-22 items-center gap-1.5">
+            <DirectionMark
+              direction={finish}
+              className={cn("size-2", !settled && DIRECTION_TEXT[finish])}
+            />
+            <span
+              className={cn("font-medium", !settled && DIRECTION_TEXT[finish])}
+            >
+              {callWord(kind, plan.finish)}
+            </span>
+            {odds(plan.finishOdds)}
+          </span>
+        ) : (
+          <Missing />
+        )}
+      </td>
+      <td className={PRICE_NOW}>
+        {price === null ? <Missing /> : cents(price)}
+      </td>
+      <td>
+        <span className={buyIn({ call: call ?? "none" })}>
+          {plan === null || plan.buyUpTo === null ? (
+            <Missing />
+          ) : (
+            <>
+              {call !== null && "Buy "}
+              {sideName(kind, plan.side)} {cents(plan.buyUpTo)}
+              {!plan.proven && "*"}
+            </>
+          )}
+        </span>
+      </td>
+      <td>
+        <span className="inline-block min-w-11">
+          {plan === null || plan.buyUpTo === null ? (
+            <Missing />
+          ) : plan.sellFrom === null ? (
+            "Hold"
+          ) : (
+            cents(plan.sellFrom)
+          )}
+        </span>
+      </td>
+      <td className={EDGE}>
+        <EdgeChip
+          edge={plan?.edge ?? null}
+          side={plan?.side ?? "yes"}
+          call={call !== null}
+        />
+      </td>
+    </tr>
+  )
+}
+
+function Missing() {
+  return (
+    <>
+      <span aria-hidden="true">–</span>
+      <span className="sr-only">not available</span>
+    </>
+  )
+}

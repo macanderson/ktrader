@@ -1,0 +1,72 @@
+/**
+ * Which way will it end, which side to buy, up to what price, and when to get out?
+ *
+ * A verdict answers whether to buy at this moment, and mostly says "wait". This
+ * answers the rest for every contract with odds, by the same fees and the same
+ * thresholds, so the buy-in price of a call is the `maxPrice` of its verdict.
+ */
+import {
+  betterSide,
+  highestPrice,
+  isChance,
+  neededEdge,
+  offer,
+  THRESHOLDS,
+} from "./decide"
+import type { ScoreInputs } from "./decide"
+import type { Plan } from "./desk"
+import { feePerContract } from "./fees"
+import type { MarketSpec, Side } from "./market"
+import { mirrorBands, snapUp, tickUp } from "./ticks"
+import { PRICE_ONE } from "./units"
+import type { Price } from "./units"
+
+export type PlanInputs = Pick<
+  ScoreInputs,
+  "now" | "spec" | "quote" | "fair" | "blended" | "modelWeight" | "oddsError"
+>
+
+export function planOf(inputs: PlanInputs): Plan | null {
+  const { now, spec, quote, fair, blended, modelWeight, oddsError } = inputs
+  // Without results behind them the blended odds are Kalshi's own price, which says nothing about what ktrader thinks.
+  const proven = modelWeight > 0 && isChance(blended)
+  const yes = proven ? blended : (fair?.yes ?? null)
+  if (!isChance(yes)) return null
+
+  const oddsFor = (side: Side): number => (side === "yes" ? yes : 1 - yes)
+  const finish: Side = yes >= 0.5 ? "yes" : "no"
+  const best = betterSide(yes, quote, spec)
+  const side = best && best.edge >= THRESHOLDS.minEdge ? best.side : finish
+  const worth = oddsFor(side) * PRICE_ONE
+
+  const isFresh =
+    quote !== null && Math.abs(now - quote.ts) <= THRESHOLDS.maxQuoteAgeMs
+  const needed = isFresh ? neededEdge(oddsError) : Infinity
+  const isReliable = Number.isFinite(needed)
+  return {
+    finish,
+    finishOdds: oddsFor(finish),
+    side,
+    odds: oddsFor(side),
+    edge: offer(side, yes, quote, spec)?.edge ?? null,
+    buyUpTo: isReliable ? highestPrice(side, worth, needed, spec) : null,
+    sellFrom: isReliable ? lowestSale(side, worth, spec) : null,
+    proven,
+  }
+}
+
+/** The lowest price the market accepts that brings in at least `worth` after the fee. Null when none does. */
+function lowestSale(
+  side: Side,
+  worth: number,
+  { bands, fees }: MarketSpec
+): Price | null {
+  const valid = side === "yes" ? bands : mirrorBands(bands)
+  let lowest = snapUp(worth, valid)
+  while (
+    lowest !== null &&
+    lowest - feePerContract(lowest, fees, "taker") < worth
+  )
+    lowest = tickUp(lowest, valid)
+  return lowest
+}

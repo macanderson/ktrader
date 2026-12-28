@@ -161,6 +161,10 @@ export function callWord(
   return side === "yes" ? "UP" : "DOWN"
 }
 
+/** A side in running text: "up" and "down" for the 15-minute contract, "YES" and "NO" for the others. */
+export const sideName = (kind: MarketKind, side: Side): string =>
+  kind === "updown" ? callWord(kind, side).toLowerCase() : sideWord(side)
+
 /** The price region a contract is about: "$50,300" for a level, "$50,100–50,200" for a range. */
 export function levelName(market: MarketName): string {
   const { kind, floorStrike: floor, capStrike: cap, label } = market

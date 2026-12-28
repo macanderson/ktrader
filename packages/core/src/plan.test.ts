@@ -1,0 +1,228 @@
+import { describe, expect, it } from "vitest"
+import { score } from "./decide"
+import type { ScoreInputs } from "./decide"
+import { feePerContract } from "./fees"
+import type { MarketSpec, Quote } from "./market"
+import { planOf } from "./plan"
+import { createRandom } from "./testing/random"
+import {
+  FINE_TAILS,
+  isValidPrice,
+  mirrorBands,
+  tickDown,
+  WHOLE_CENTS,
+} from "./ticks"
+import { microsFromDollars } from "./units"
+
+const NOW = Date.UTC(2026, 11, 28, 19, 40)
+
+const spec: MarketSpec = {
+  ticker: "WINDOW",
+  eventTicker: "WINDOW",
+  seriesTicker: "WINDOW",
+  kind: "updown",
+  title: "",
+  label: "Up",
+  openTs: NOW - 600_000,
+  closeTs: NOW + 300_000,
+  floorStrike: 50_000,
+  capStrike: null,
+  floorInclusive: true,
+  bands: FINE_TAILS,
+  fees: { kind: "quadratic", multiplier: 1 },
+  shard: 0,
+  status: "open",
+  result: null,
+  settledAt: null,
+}
+
+const quoteOf = (bid: number | null, ask: number | null): Quote => ({
+  ticker: "WINDOW",
+  ts: NOW - 100,
+  bid,
+  bidQty: 50_000,
+  ask,
+  askQty: 50_000,
+  last: null,
+})
+
+const fairOf = (yes: number) => ({
+  ticker: "WINDOW",
+  ts: NOW - 400,
+  yes,
+  expected: 50_010,
+  sd: 40,
+  z: 0.25,
+})
+
+/** YES costs 50¢ and is worth 56¢. */
+const good: ScoreInputs = {
+  now: NOW,
+  spec,
+  quote: quoteOf(4_900, 5_000),
+  fair: fairOf(0.6),
+  blended: 0.56,
+  modelWeight: 0.5,
+  oddsError: 0.01,
+  newsWindow: false,
+  bankroll: microsFromDollars(10_000),
+  atRisk: 0,
+}
+const plan = (changes: Partial<ScoreInputs> = {}) => {
+  const made = planOf({ ...good, ...changes })
+  if (!made) throw new Error("no plan")
+  return made
+}
+
+describe("a plan", () => {
+  it("names the side, the price to get in and the price to get out", () => {
+    const made = plan()
+    expect(made).toMatchObject({
+      finish: "yes",
+      finishOdds: 0.56,
+      side: "yes",
+      odds: 0.56,
+      // It has to keep 2¢: 52¢ plus a fee of 1.75¢ leaves 2.25¢.
+      buyUpTo: 5_200,
+      // 57¢ less 1.72¢ brings in 55.28¢, 58¢ less 1.71¢ brings in 56.29¢.
+      sellFrom: 5_800,
+      proven: true,
+    })
+    expect(made.edge).toBeCloseTo(425, 9)
+  })
+
+  it("treats both sides alike", () => {
+    const { odds, edge, finishOdds, ...no } = plan({
+      quote: quoteOf(5_000, 5_100),
+      blended: 0.44,
+    })
+    expect(no).toEqual({
+      finish: "no",
+      side: "no",
+      buyUpTo: 5_200,
+      sellFrom: 5_800,
+      proven: true,
+    })
+    expect(odds).toBeCloseTo(0.56, 12)
+    expect(finishOdds).toBeCloseTo(0.56, 12)
+    expect(edge).toBeCloseTo(425, 9)
+  })
+
+  it("names the likely side while neither is worth its price", () => {
+    // Both sides lose after the fee, and YES loses less. NO is still the likely end.
+    const made = plan({ quote: quoteOf(4_300, 4_400), blended: 0.44 })
+    expect(made).toMatchObject({ finish: "no", side: "no" })
+    expect(made.edge).toBeLessThan(0)
+  })
+
+  it("buys the unlikely side when that is the cheap one, and says which is likely", () => {
+    const made = plan({ quote: quoteOf(2_900, 3_000), blended: 0.4 })
+    expect(made).toMatchObject({
+      finish: "no",
+      finishOdds: 0.6,
+      side: "yes",
+      odds: 0.4,
+    })
+  })
+
+  it("goes by ktrader's own odds where results have not backed them, and says so", () => {
+    const alone = { modelWeight: 0, blended: 0.495, oddsError: 0 }
+    expect(score({ ...good, ...alone }).verdict.kind).toBe("wait")
+    expect(plan(alone)).toMatchObject({
+      odds: 0.6,
+      // 57¢ plus a fee of 1.72¢ leaves 1.28¢, which is more than the cent it needs.
+      buyUpTo: 5_700,
+      proven: false,
+    })
+  })
+
+  it("is there without a price from Kalshi, but names no prices of its own", () => {
+    const nobody = { quote: null, blended: null, oddsError: null }
+    expect(plan({ ...nobody, modelWeight: 0 })).toEqual({
+      finish: "yes",
+      finishOdds: 0.6,
+      side: "yes",
+      odds: 0.6,
+      edge: null,
+      buyUpTo: null,
+      sellFrom: null,
+      proven: false,
+    })
+  })
+
+  it("names no price while the odds or the quote cannot be relied on", () => {
+    const none = { buyUpTo: null, sellFrom: null }
+    expect(plan({ oddsError: null })).toMatchObject(none)
+    expect(plan({ oddsError: NaN })).toMatchObject(none)
+    const old = { ...quoteOf(4_900, 5_000), ts: NOW - 2_001 }
+    expect(plan({ quote: old })).toMatchObject(none)
+    expect(plan({ quote: { ...old, ts: NaN } })).toMatchObject(none)
+  })
+
+  it("holds to the result when no price brings in more", () => {
+    expect(
+      plan({ quote: quoteOf(9_700, 9_800), blended: 0.9995 }).sellFrom
+    ).toBeNull()
+  })
+
+  it("does not exist without odds", () => {
+    const nothing = { fair: null, blended: null, modelWeight: 0 }
+    expect(planOf({ ...good, ...nothing })).toBeNull()
+    expect(planOf({ ...good, ...nothing, fair: fairOf(NaN) })).toBeNull()
+  })
+})
+
+describe("whatever the market does", () => {
+  const random = createRandom(7)
+  const samples = Array.from({ length: 5_000 }, (): ScoreInputs => {
+    const bid = 100 + 100 * Math.floor(random.uniform() * 95)
+    const market = (bid + 50) / 10_000
+    const model = Math.min(1, Math.max(0, market + 0.08 * random.normal()))
+    const modelWeight = random.uniform() < 0.3 ? 0 : random.uniform()
+    return {
+      ...good,
+      spec: {
+        ...spec,
+        bands: random.uniform() < 0.5 ? FINE_TAILS : WHOLE_CENTS,
+      },
+      quote: quoteOf(bid, bid + 100),
+      fair: fairOf(model),
+      blended: market + modelWeight * (model - market),
+      modelWeight,
+      oddsError: 0.02 * random.uniform(),
+    }
+  })
+
+  it("agrees with every call", () => {
+    let calls = 0
+    for (const inputs of samples) {
+      const { verdict } = score(inputs)
+      if (verdict.kind !== "trade") continue
+      calls++
+      const { side, edge, buyUpTo, proven } = plan(inputs)
+      expect({ side, edge, buyUpTo, proven }).toEqual({
+        side: verdict.side,
+        edge: verdict.edge,
+        buyUpTo: verdict.maxPrice,
+        proven: true,
+      })
+    }
+    expect(calls).toBeGreaterThan(200)
+  })
+
+  it("sells at the lowest valid price that beats the result, always above the price paid", () => {
+    for (const inputs of samples) {
+      const { side, odds, buyUpTo, sellFrom } = plan(inputs)
+      if (sellFrom === null) continue
+      const { bands, fees } = inputs.spec
+      const valid = side === "yes" ? bands : mirrorBands(bands)
+      const brings = (price: number) =>
+        price - feePerContract(price, fees, "taker")
+      expect(isValidPrice(sellFrom, valid)).toBe(true)
+      expect(brings(sellFrom)).toBeGreaterThanOrEqual(odds * 10_000)
+      const lower = tickDown(sellFrom, valid)
+      if (lower !== null) expect(brings(lower)).toBeLessThan(odds * 10_000)
+      if (buyUpTo !== null) expect(sellFrom).toBeGreaterThan(buyUpTo)
+    }
+  })
+})

@@ -23,6 +23,29 @@ export interface IndexView {
   sd15m: number | null
 }
 
+/**
+ * Which way ktrader thinks a contract ends, the side to buy, and at which prices
+ * to get in and out. It is there while the verdict is "wait" too, so it is never
+ * a call by itself. Prices are those of `side`, not YES prices.
+ */
+export interface Plan {
+  /** The result ktrader thinks is more likely, and how likely it is. */
+  finish: Side
+  finishOdds: number
+  /** The side to buy: the one that is cheap now, or else the more likely one. */
+  side: Side
+  /** Chance that `side` pays. */
+  odds: number
+  /** Expected profit per contract after the fee when buying `side` now. Null when nobody sells it. */
+  edge: number | null
+  /** The most still worth paying. Null when no price is, or while the odds or the quote cannot be relied on. */
+  buyUpTo: Price | null
+  /** Sold at this price or higher, it brings in more than it is worth. Null when holding to the result is better at any price. */
+  sellFrom: Price | null
+  /** False while results have not backed ktrader's odds here. The numbers then come from its own odds alone, and nothing is a call. */
+  proven: boolean
+}
+
 /** One contract with both sets of odds. */
 export interface ContractView {
   spec: MarketSpec
@@ -30,6 +53,8 @@ export interface ContractView {
   /** Null while something it needs is missing: the strike, the Bitcoin price or enough history. */
   fair: FairValue | null
   score: Score
+  /** Null while ktrader has no odds. */
+  plan: Plan | null
 }
 
 /** One second of the chart. */

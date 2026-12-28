@@ -59,6 +59,7 @@ function contract(
       edgeNo: null,
       verdict: { kind: "wait", reason: "unproven" },
     },
+    plan: null,
   }
 }
 

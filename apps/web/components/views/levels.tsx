@@ -7,6 +7,7 @@ import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { LadderTable } from "@ktrader/ui/kit/ladder-table"
 import { LandingChart } from "@ktrader/ui/kit/landing-chart"
 import { Panel } from "@ktrader/ui/kit/panel"
+import { PickTable } from "@ktrader/ui/kit/pick-table"
 import { Segmented } from "@ktrader/ui/kit/segmented"
 import { cents, hourOfDay, signedCents } from "@ktrader/ui/lib/format"
 import { contractName, sideWord } from "@ktrader/ui/lib/words"
@@ -24,12 +25,15 @@ const COLUMNS =
   "grid gap-x-10 gap-y-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]"
 
 type Family = "above" | "ranges"
+/** What to do with each contract, or the odds and the edges behind it. */
+type Show = "picks" | "odds"
 
 /** Every hourly contract near the price, with room for both families and the hours after this one. */
 export function LevelsView({ setup }: { setup?: React.ReactNode }) {
   const state = useLiveState()
   const [closeTs, setCloseTs] = React.useState<number | null>(null)
   const [family, setFamily] = React.useState<Family>("above")
+  const [show, setShow] = React.useState<Show>("picks")
   const closes = useDesk(hourCloses) ?? []
   // The chosen hour ends while the page is open. Then the next one takes its place.
   const hour = useDesk((desk) => hourAt(desk, closeTs))
@@ -79,11 +83,20 @@ export function LevelsView({ setup }: { setup?: React.ReactNode }) {
                 { value: "ranges", label: "Range" },
               ]}
             />
+            <Segmented
+              label="What to show"
+              value={show}
+              onChange={setShow}
+              segments={[
+                { value: "picks", label: "Picks" },
+                { value: "odds", label: "Odds" },
+              ]}
+            />
           </div>
         }
       />
       <div className={COLUMNS}>
-        <Ladder hour={hour} family={family} />
+        <Ladder hour={hour} family={family} show={show} />
         <div className="grid min-w-0 content-start gap-10">
           <Landing hour={hour} />
           <Locks hour={hour} />
@@ -93,10 +106,19 @@ export function LevelsView({ setup }: { setup?: React.ReactNode }) {
   )
 }
 
-function Ladder({ hour, family }: { hour: HourView; family: Family }) {
+function Ladder({
+  hour,
+  family,
+  show,
+}: {
+  hour: HourView
+  family: Family
+  show: Show
+}) {
   const price = useDesk(bitcoinPrice)
   const rows = hour[family]
   const calls = openCalls(rows).length
+  const linkTo = (ticker: string) => contractUrl({ ticker })
   return (
     <Panel
       title={
@@ -117,17 +139,20 @@ function Ladder({ hour, family }: { hour: HourView; family: Family }) {
         </>
       }
     >
-      {rows.length > 0 ? (
-        <LadderTable
-          rows={rows}
-          price={price}
-          linkTo={(ticker) => contractUrl({ ticker })}
-        />
-      ) : (
+      {rows.length === 0 ? (
         <EmptyState
           title="None for this hour"
           description={`Kalshi lists no ${family === "above" ? "levels" : "ranges"} that end at ${hourOfDay(hour.closeTs)}.`}
         />
+      ) : show === "picks" ? (
+        <PickTable
+          caption={`ktrader's picks for ${hourOfDay(hour.closeTs)}`}
+          rows={rows}
+          price={price}
+          linkTo={linkTo}
+        />
+      ) : (
+        <LadderTable rows={rows} price={price} linkTo={linkTo} />
       )}
     </Panel>
   )

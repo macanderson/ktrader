@@ -111,6 +111,20 @@ two private stores, and a reader refuses the newest 28 days unless a reason is l
 
 "Wait" is the normal answer. The interface treats it as a result, not an error.
 
+`plan.ts` answers the rest for every contract with odds, call or no call: how it is
+likely to end, which side to buy, the most to pay and the price to sell at.
+
+- **Side.** The one worth at least 1¢ more than it costs after the fee, or else the more
+  likely one.
+- **Buy-in price.** The highest price that still leaves the edge a call needs. For a call
+  it is the verdict's `maxPrice`.
+- **Exit price.** The lowest price that, after the fee, brings in more than the contract is
+  worth. When no price does, holding to the result is better.
+- **Not proven.** Where results do not support our odds, the blend is Kalshi's own price.
+  The plan then uses ktrader's own odds and says so. It is never a call.
+
+A plan is for reading. The rules, the backtests and the bot do not use it.
+
 ## Rules, backtests and the bot
 
 A `Rule` is plain data: when to enter, how to order, when to get out, how much.
