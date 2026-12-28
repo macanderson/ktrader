@@ -26,11 +26,10 @@ import { ensureSchema, onPool } from "@ktrader/db/client"
 import type { Minute } from "@ktrader/db/journal"
 import { outcome, prediction, tierResult } from "@ktrader/db/testing/samples"
 import { formatEvent, formatMarket } from "@ktrader/kalshi/tickers"
-import { advancePlaybook } from "@ktrader/live/playbook"
+import { advancePlaybook, PLAYBOOKS } from "@ktrader/live/playbook"
 import { fakePast } from "@ktrader/live/testing/fake-past"
 import { advanceTrust } from "@ktrader/live/trust"
 
-import { PLAYBOOK } from "../app/api/playbook/playbook"
 import type { Sources } from "@/app/journal/sources"
 
 const MINUTE = 60_000
@@ -267,7 +266,7 @@ async function learn(
     await advancePlaybook(
       store,
       viewer,
-      PLAYBOOK,
+      PLAYBOOKS.KXBTC15M,
       fakePast({ ours: 0.7 }).load,
       now
     )

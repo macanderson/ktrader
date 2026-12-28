@@ -197,6 +197,19 @@ behind or belongs to other rules, nobody trades.
 A result is known about ten seconds after a window closes, when the next one is already
 open. So the newest result a pick can use is from the window before the last.
 
+There are two playbooks, and each keeps a record of its own. One follows the rules for the
+15-minute windows, the other the rules for the hourly price levels (`PLAYBOOKS` in
+`packages/live/src/playbook.ts`). All price levels of an hour settle on one number, so an
+hour counts as one result however many levels a rule traded (`playEvent`). The hour that ends
+at 5 PM in New York is left out, because its levels trade for a day or a week.
+
+The hourly rules are followed on paper only. `Hourly patient favorite` waits in the order
+book, and one price a minute cannot say where it stood in the queue. The playbook counts it as
+last in line: it fills only when a trade goes through its price. The playbook also looks once a
+minute, so the rule has a bid out in only one minute of three, where the bot would bid again
+within seconds. Its paper record therefore has fewer fills than the bot would get. Recorded order books have to
+show what it would really have made before anyone trusts it with money.
+
 ## Records and learning
 
 Every minute a scheduled job writes a `Prediction` for each contract being
@@ -326,12 +339,12 @@ to sign a data license. Opening this to other people needs consent from all thre
 Each part of the app brings its own frame, so moving between them keeps the
 live data running:
 
-| Folder               | Frame                                                                                                   |
-| -------------------- | ------------------------------------------------------------------------------------------------------- |
-| `app/(app)/`         | Rail, status bar and tabs (`components/shell/app-shell.tsx`)                                            |
-| `app/settings/`      | The settings' own sidebar and page (`components/settings/shell.tsx`)                                    |
-| `app/sign-in/`       | None: the brand on black beside the form (`app/sign-in/layout.tsx`)                                     |
-| `not-found`, `error` | `components/shell/stand-alone.tsx` at the root. `(app)` and `settings` show an error in their own frame |
+| Folder               | Frame                                                                     |
+| -------------------- | ------------------------------------------------------------------------- |
+| `app/(app)/`         | Rail, status bar and tabs (`components/shell/app-shell.tsx`)              |
+| `app/settings/`      | The settings' own sidebar and page (`components/settings/shell.tsx`)      |
+| `app/sign-in/`       | None: one thing in the middle (`components/shell/stand-alone.tsx`)        |
+| `not-found`, `error` | None at the root. `(app)` and `settings` show an error in their own frame |
 
 The brackets keep `(app)` out of the address: `app/(app)/levels/page.tsx` is
 `/levels`. Only route files live there. What a page needs besides stays in

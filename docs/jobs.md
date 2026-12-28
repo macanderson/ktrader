@@ -72,8 +72,8 @@ The schedules and limits are in `apps/web/vercel.json`. A test
 `runMinute` in `jobs/minute.ts`. In this order:
 
 1. **Learn**, alongside everything else (`jobs/learn.ts`). It calls `advanceTrust`
-   for `KXBTC15M` and `KXBTCD`, then `advancePlaybook`, round after round until all
-   three return false or time is short. Most minutes there is nothing new, and then
+   for `KXBTC15M` and `KXBTCD`, then `advancePlaybook` for each of the two playbooks,
+   round after round until all four return false or time is short. Most minutes there is nothing new, and then
    it reads nothing from Kalshi and writes nothing.
 2. **One desk.** It builds the same engine the browser's worker runs, gives it
    Bitcoin's last 26 hours and the calendar, opens a hub of its own and listens.
@@ -216,7 +216,8 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `jobs/minute.json`                     | minute       | `ResultsState`: events waiting for a result, and order sizes by series |
 | `jobs/tapes/<ticker>/<to>-<from>.json` | minute       | Trades of a contract that is not counted yet. Removed once it is       |
 | `trust/<series>.json`                  | minute       | `TrustState`: what was learned. Changes when a market finishes         |
-| `playbook/<userId>.json`               | minute       | The playbook's record. Read it with `readPlaybook`                     |
+| `playbook/<userId>.json`               | minute       | The record of the 15-minute playbook. Read it with `readPlaybook`      |
+| `playbook/KXBTCD/<userId>.json`        | minute       | The same for the hourly price levels                                   |
 | `news/latest.json`                     | news         | `NewsDocument`: `{ ts, events, items, sources }`. A minute old at most |
 | `jobs/news.json`                       | news         | What the poller remembers between runs                                 |
 | `scan/latest.json`                     | scan         | `ScanDocument`: `{ ts, twins, locks, others, sightings }`. 5 minutes   |
@@ -261,7 +262,7 @@ quarter of an hour, the data does not change faster.
 | `loadScores(db, now, query?)`             | Lab, Journal    | Neon  | `{ scores, score, bins, scored }`. `scores` fits `LabView`              |
 | `loadFlowHistory(db, now, query?)`        | Flow            | Neon  | `{ from, totals, days, whales }`, without the sealed weeks              |
 | `loadWeights(store, now)`                 | Lab             | Blob  | `{ series, nights, held }[]`: the learner's trust, night by night       |
-| `loadPlaybook(store, viewer, pb, now)`    | Now             | Blob  | `PlaybookReading`: who is on duty, since when, how each rule did        |
+| `loadPlaybook(store, viewer, pb, now)`    | Now, Levels     | Blob  | `PlaybookReading`: who is on duty, since when, how each rule did        |
 | `loadDatasets(store)`                     | Backtest        | Blob  | `{ manifest, through }[]`                                               |
 | `loadScan(store)`                         | Markets, Levels | Blob  | `ScanDocument`. Null before the first scan                              |
 | `loadArchive(store)`                      | Status          | Blob  | `ArchiveState`                                                          |

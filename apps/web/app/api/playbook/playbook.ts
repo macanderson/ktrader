@@ -1,22 +1,17 @@
 /**
- * Which rule of the playbook is on duty, since when, and how each one did on
- * paper: what `GET /api/playbook` answers and the card on the Now page shows.
+ * Which rule of a playbook is on duty, since when, and how each one did on
+ * paper. `GET /api/playbook` answers for the 15-minute windows and the card on
+ * the Now page shows it. `GET /api/playbook/hourly` and the card on the Levels
+ * page do the same for the hourly price levels.
  */
-import {
-  PLAYBOOK_RULES,
-  PLAYBOOK_SETTINGS,
-} from "@ktrader/core/playbook/defaults"
+import { can } from "@ktrader/db"
 import { loadPlaybook } from "@ktrader/live/jobs/readers"
 import type { PlaybookReading } from "@ktrader/live/jobs/readers"
+import { PLAYBOOKS } from "@ktrader/live/playbook"
 import type { Playbook } from "@ktrader/live/playbook"
 
-import type { Sources } from "@/app/journal/sources"
-
-/** The rules the minute job follows on paper. */
-export const PLAYBOOK: Playbook = {
-  rules: PLAYBOOK_RULES,
-  settings: PLAYBOOK_SETTINGS,
-}
+import { requestSources } from "../../journal/sources"
+import type { Sources } from "../../journal/sources"
 
 export type PlaybookAnswer =
   | {
@@ -34,7 +29,7 @@ export type PlaybookAnswer =
 
 export async function readPlaybookAnswer(
   { store, viewer, now }: Sources,
-  playbook: Playbook = PLAYBOOK
+  playbook: Playbook = PLAYBOOKS.KXBTC15M
 ): Promise<PlaybookAnswer> {
   const reading = await loadPlaybook(store, viewer, playbook, now)
   if (!reading) return { state: "no_record", storage: store.kind }
@@ -42,5 +37,31 @@ export async function readPlaybookAnswer(
     state: reading.duty ? "ready" : "behind",
     rules: playbook.rules.map(({ id, name }) => ({ id, name })),
     ...reading,
+  }
+}
+
+const HEADERS = { "Cache-Control": "no-store" }
+
+/**
+ * What a route answers about one playbook, with one read from file storage. The
+ * route has to ask for the owner first: nothing in here does.
+ */
+export async function answerPlaybook(playbook: Playbook): Promise<Response> {
+  try {
+    const sources = await requestSources()
+    if (!can(sources.viewer, "practice_bot"))
+      return new Response(null, { status: 403 })
+    return Response.json(await readPlaybookAnswer(sources, playbook), {
+      headers: HEADERS,
+    })
+  } catch {
+    // What a library says about a failed read is not ours to word, and may name a secret.
+    return Response.json(
+      {
+        error:
+          "The playbook's record could not be read from file storage. It is tried again in a minute.",
+      },
+      { status: 503, headers: HEADERS }
+    )
   }
 }

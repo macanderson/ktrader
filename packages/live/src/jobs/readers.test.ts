@@ -10,16 +10,12 @@ import {
   whaleOrder,
 } from "@ktrader/db/testing/samples"
 import type { Viewer } from "@ktrader/db/viewer"
-import {
-  PLAYBOOK_RULES,
-  PLAYBOOK_SETTINGS,
-} from "@ktrader/core/playbook/defaults"
 import { loadCalendar } from "@ktrader/feeds/calendar/load"
 import { pollNews } from "@ktrader/feeds/news/poll"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { systemClock } from "../clock"
-import type { Playbook } from "../playbook"
+import { PLAYBOOKS } from "../playbook"
 import { fakePast } from "../testing/fake-past"
 import { runHistory } from "./history"
 import { runMinute } from "./minute"
@@ -289,10 +285,7 @@ describe("the readers, after the jobs have run", () => {
   })
 
   it("loadPlaybook says who is on duty, and how the rules did on paper", async () => {
-    const playbook: Playbook = {
-      rules: PLAYBOOK_RULES,
-      settings: PLAYBOOK_SETTINGS,
-    }
+    const playbook = PLAYBOOKS.KXBTC15M
     const reading = await loadPlaybook(store, viewer, playbook, END)
     expect(reading).toMatchObject({
       openTs: CLOSE,
@@ -304,7 +297,7 @@ describe("the readers, after the jobs have run", () => {
       choice: { ruleId: "learned-odds" },
       held: null,
     })
-    expect(reading?.choice?.standings).toHaveLength(PLAYBOOK_RULES.length)
+    expect(reading?.choice?.standings).toHaveLength(playbook.rules.length)
     expect(reading?.duty?.calm.share).toBeGreaterThan(0.5)
     expect(reading?.duty?.calm.share).toBeLessThanOrEqual(1)
     // It has been picked window after window for days, up to the one that is open.
@@ -333,6 +326,19 @@ describe("the readers, after the jobs have run", () => {
         END
       )
     ).toBeNull()
+  })
+
+  it("loadPlaybook shows how the hourly rules did, because no hour is held back", async () => {
+    const reading = await loadPlaybook(store, viewer, PLAYBOOKS.KXBTCD, END)
+    expect(reading).toMatchObject({
+      openTs: Date.UTC(2026, 11, 28, 17),
+      // The made-up past has no price levels, so no rule could earn anything.
+      duty: { calm: { ruleId: null }, wild: { ruleId: null } },
+      held: null,
+    })
+    expect(
+      reading?.choice?.standings.map(({ ruleId }) => ruleId).sort()
+    ).toEqual(["hourly-learned-odds", "long-shot", "patient-favorite"])
   })
 
   it("loadFlowHistory gives the Flow page the size classes day by day", async () => {

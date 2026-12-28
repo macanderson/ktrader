@@ -1,5 +1,5 @@
-/** What every rule of a playbook would have done in one finished window. */
-import type { MarketBars } from "../backtest"
+/** What every rule of a playbook would have done in one finished window, or in one hour of price levels. */
+import type { BacktestTrade, MarketBars } from "../backtest"
 import type { Trust } from "../learning/trust"
 import type { PlaybookRule } from "../playbook"
 import { STANDARD_FEES } from "../risk/account"
@@ -39,4 +39,23 @@ export function playWindow(
         ])
     ),
   }
+}
+
+/**
+ * The same for everything that settles on one number: all price levels of an hour.
+ * They win and lose together, so an hour is one result and not one for each level.
+ * Null without a market.
+ */
+export function playEvent(
+  markets: readonly MarketBars[],
+  rules: readonly PlaybookRule[],
+  trust: Trust
+): PastWindow | null {
+  const [first, ...others] = markets.map((one) => playWindow(one, rules, trust))
+  if (!first) return null
+  const trades = new Map<string, readonly BacktestTrade[]>(first.trades)
+  for (const other of others)
+    for (const [ruleId, made] of other.trades)
+      trades.set(ruleId, [...(trades.get(ruleId) ?? []), ...made])
+  return { ...first, trades }
 }

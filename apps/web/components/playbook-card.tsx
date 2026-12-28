@@ -19,6 +19,25 @@ import { dayAndTime } from "@/lib/records"
 /** The pick changes with every window, and a window is a quarter of an hour. */
 const ASK_EVERY_MS = 60_000
 
+/** What the two playbooks call things. */
+const KINDS = {
+  windows: {
+    path: "/api/playbook",
+    title: "The playbook",
+    description: "Which rule may trade the 15-minute window",
+    follows: "the real 15-minute windows",
+    one: "window",
+  },
+  hours: {
+    path: "/api/playbook/hourly",
+    title: "The hourly playbook",
+    description: "Which rule may trade the price levels of the hour, on paper",
+    follows: "the real hourly price levels",
+    one: "hour",
+  },
+} as const
+type Kind = keyof typeof KINDS
+
 type Read =
   /** `answer` is the last one that arrived. Null before the first. */
   { answer: PlaybookAnswer | null; state: "loading" | "ok" | "failed" }
@@ -26,10 +45,11 @@ type Read =
 const inPractice = ({ feeds }: Desk): boolean => isPractice(feeds)
 
 /**
- * Which rule of the playbook is on duty, read again every minute while the page
+ * Which rule of one playbook is on duty, read again every minute while the page
  * is looked at. Practice mode runs without the server, so there it is not read.
  */
-export function PlaybookCard() {
+export function PlaybookCard({ kind = "windows" }: { kind?: Kind }) {
+  const { path, title, description, follows } = KINDS[kind]
   const practice = useDesk(inPractice) ?? false
   const [read, setRead] = React.useState<Read>({
     answer: null,
@@ -40,7 +60,7 @@ export function PlaybookCard() {
     const stop = new AbortController()
     const ask = async (): Promise<void> => {
       try {
-        const response = await ownerFetch("/api/playbook", {
+        const response = await ownerFetch(path, {
           cache: "no-store",
           signal: stop.signal,
         })
@@ -63,23 +83,23 @@ export function PlaybookCard() {
       clearInterval(timer)
       document.removeEventListener("visibilitychange", askIfSeen)
     }
-  }, [practice])
+  }, [practice, path])
 
   return (
     <Panel
-      title="The playbook"
-      description="Which rule may trade the 15-minute window"
+      title={title}
+      description={description}
       action={<MoreLink href="/bot">Bot</MoreLink>}
     >
       {practice ? (
         <EmptyState
           size="small"
           title="Not part of practice mode"
-          description="The playbook follows the real 15-minute windows. Leave practice mode to see which rule is on duty."
+          description={`The playbook follows ${follows}. Leave practice mode to see which rule is on duty.`}
         />
       ) : read.answer ? (
         <div className="grid gap-4">
-          <PlaybookSummary answer={read.answer} />
+          <PlaybookSummary answer={read.answer} kind={kind} />
           {read.state === "failed" && (
             <p className="text-ui text-muted-foreground">
               This could not be read again just now, so it may be out of date.
@@ -102,8 +122,15 @@ export function PlaybookCard() {
   )
 }
 
-/** What one answer of `GET /api/playbook` says, in words and a table. */
-export function PlaybookSummary({ answer }: { answer: PlaybookAnswer }) {
+/** What one answer about a playbook says, in words and a table. */
+function PlaybookSummary({
+  answer,
+  kind,
+}: {
+  answer: PlaybookAnswer
+  kind: Kind
+}) {
+  const { one: period } = KINDS[kind]
   if (answer.state === "no_record")
     return (
       <EmptyState
@@ -112,7 +139,7 @@ export function PlaybookSummary({ answer }: { answer: PlaybookAnswer }) {
         description={
           answer.storage === "memory"
             ? "The playbook follows every rule on paper and has to remember how each one did. Connect file storage to this deployment and set CRON_SECRET, then the minute job starts the record."
-            : "The minute job follows every rule on paper. Its first runs read the last six weeks, which takes a few minutes."
+            : "The minute job follows every rule on paper. Its first runs read the last six weeks, which takes a while."
         }
       />
     )
@@ -128,8 +155,8 @@ export function PlaybookSummary({ answer }: { answer: PlaybookAnswer }) {
             <strong className="font-semibold text-foreground">
               Nobody may trade right now.
             </strong>{" "}
-            The record has counted every window up to {dayAndTime(through)} and
-            is catching up. Until it has, no rule is picked.
+            The record has counted every {period} up to {dayAndTime(through)}{" "}
+            and is catching up. Until it has, no rule is picked.
           </p>
         ) : !one ? (
           <p>
@@ -147,7 +174,7 @@ export function PlaybookSummary({ answer }: { answer: PlaybookAnswer }) {
             <strong className="font-semibold text-foreground">
               Nobody is on duty.
             </strong>{" "}
-            No rule has earned enough trust on paper to trade the window that
+            No rule has earned enough trust on paper to trade the {period} that
             opened at {timeOfDay(openTs)}. That is the normal answer.
           </p>
         ) : (
@@ -155,7 +182,7 @@ export function PlaybookSummary({ answer }: { answer: PlaybookAnswer }) {
             <strong className="font-semibold text-foreground">
               {nameOf(one.ruleId)} is on duty
             </strong>{" "}
-            for the window that opened at {timeOfDay(openTs)}, at{" "}
+            for the {period} that opened at {timeOfDay(openTs)}, at{" "}
             {percent(one.share)} of its full size. Of the rules that have earned
             enough trust on paper, it has the best outlook.
           </p>
@@ -166,7 +193,7 @@ export function PlaybookSummary({ answer }: { answer: PlaybookAnswer }) {
               ? "No rule was picked for as long as the record goes back."
               : one.ruleId === null
                 ? `No rule has been picked since ${dayAndTime(since)}.`
-                : `It has been picked for every window since ${dayAndTime(since)}.`}
+                : `It has been picked for every ${period} since ${dayAndTime(since)}.`}
           </p>
         )}
       </div>
@@ -180,6 +207,7 @@ export function PlaybookSummary({ answer }: { answer: PlaybookAnswer }) {
             rules={rules}
             standings={choice.standings}
             pickedId={one?.ruleId ?? null}
+            period={period}
           />
         </div>
       ) : (

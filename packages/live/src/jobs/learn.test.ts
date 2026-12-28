@@ -1,7 +1,3 @@
-import {
-  PLAYBOOK_RULES,
-  PLAYBOOK_SETTINGS,
-} from "@ktrader/core/playbook/defaults"
 import { memoryStore } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db/viewer"
 import { describe, expect, it } from "vitest"
@@ -9,7 +5,7 @@ import { describe, expect, it } from "vitest"
 import type { BarsLoader } from "../bars"
 import type { Clock } from "../clock"
 import { systemClock } from "../clock"
-import { readPlaybook } from "../playbook"
+import { PLAYBOOKS, readPlaybook } from "../playbook"
 import { fakePast } from "../testing/fake-past"
 import { readLearned } from "../trust"
 import { BULK_PACE } from "./kalshi"
@@ -23,7 +19,7 @@ const HOUR = 60 * MINUTE
 /** A Monday, a few seconds after a window closed. */
 const NOW = Date.UTC(2026, 11, 28, 15) + 20 * SECOND
 const viewer: Viewer = { userId: "owner", role: "owner" }
-const playbook = { rules: PLAYBOOK_RULES, settings: PLAYBOOK_SETTINGS }
+const playbooks = Object.values(PLAYBOOKS)
 const LEASE = "jobs/leases/kalshi.json"
 
 /** A clock that only moves when it is told to. */
@@ -47,7 +43,7 @@ describe("learn", () => {
       store,
       load,
       viewer,
-      playbook,
+      playbooks,
       clock,
       until: NOW + 10 * MINUTE,
     }
@@ -60,7 +56,8 @@ describe("learn", () => {
       "KXBTC15M",
       "KXBTCD",
     ])
-    expect(await readPlaybook(store, viewer, playbook)).not.toBeNull()
+    for (const playbook of playbooks)
+      expect(await readPlaybook(store, viewer, playbook)).not.toBeNull()
 
     asked.length = 0
     const version = (await store.read(LEASE))?.etag
@@ -91,7 +88,7 @@ describe("learn", () => {
       store,
       load: slow,
       viewer,
-      playbook,
+      playbooks,
       clock,
       until: NOW + 250 * SECOND,
     })
@@ -105,7 +102,7 @@ describe("learn", () => {
       store: blobLike(),
       load,
       viewer,
-      playbook,
+      playbooks,
       clock: clockAt(NOW),
       until: NOW + 10 * MINUTE,
     })
@@ -128,7 +125,7 @@ describe("learn", () => {
       store,
       load,
       viewer,
-      playbook,
+      playbooks,
       clock,
       until: NOW + MINUTE,
     }
@@ -150,7 +147,7 @@ describe("learn", () => {
       store: memoryStore(),
       load,
       viewer,
-      playbook,
+      playbooks,
       clock: clockAt(NOW),
       until: NOW + MINUTE,
     })
@@ -169,7 +166,7 @@ describe("learn", () => {
       store,
       load: () => Promise.reject(new Error("Kalshi answered 503.")),
       viewer,
-      playbook,
+      playbooks,
       clock,
       until: NOW + MINUTE,
     })
@@ -193,7 +190,7 @@ describe("learn", () => {
       store,
       load: waits,
       viewer,
-      playbook,
+      playbooks,
       clock: clockAt(NOW),
       until: NOW + 30,
     })

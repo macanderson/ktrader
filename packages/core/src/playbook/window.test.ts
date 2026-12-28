@@ -6,7 +6,9 @@ import { BOT_REACTION } from "../rule"
 import type { Rule } from "../rule"
 import { barsFrom, OPEN, ruleWith } from "../sim/testing"
 import { CENT } from "../units"
-import { playWindow } from "./window"
+import { HOURLY_PLAYBOOK_RULES } from "./defaults"
+import { netOf } from "./memory"
+import { playEvent, playWindow } from "./window"
 
 const MINUTE = 60_000
 
@@ -84,5 +86,52 @@ describe("playWindow", () => {
     expect(paid("above", 95)).toEqual([["hour", [9_500]]])
     // Hourly contracts have no price between two whole cents.
     expect(paid("above", 95.5)).toEqual([["hour", []]])
+  })
+})
+
+describe("playEvent", () => {
+  /**
+   * An hour of one price level that costs `ask` cents and trades down to `low` in its
+   * 12th minute. The rule has a bid out then: with a look a minute it bids for one
+   * minute in three, from the sixth on.
+   */
+  const level = (ask: number, low: number, result: "yes" | "no") =>
+    barsFrom(
+      Array.from({ length: 60 }, (_, i) =>
+        i === 11
+          ? ([ask - 1, ask, low, ask] as const)
+          : ([ask - 1, ask] as const)
+      ),
+      { kind: "above", expectedMove: 0.004, result }
+    )
+  const patient = HOURLY_PLAYBOOK_RULES.filter(
+    ({ id }) => id === "patient-favorite"
+  )
+
+  it("counts all price levels of an hour as one result", () => {
+    // Bids of 79 and 69 cents, both traded through. One wins, one loses, and neither pays a fee.
+    const hour = playEvent(
+      [level(80, 78, "yes"), level(70, 68, "no")],
+      patient,
+      []
+    )
+    const made = hour?.trades.get("patient-favorite") ?? []
+    expect(made.map(({ entryPrice }) => entryPrice)).toEqual([
+      79 * CENT,
+      69 * CENT,
+    ])
+    expect(made.every(({ waited, fees }) => waited && fees === 0)).toBe(true)
+    expect(netOf(made)).toBe(((21 - 69) / 2) * CENT)
+    expect(hour).toMatchObject({
+      openTs: OPEN,
+      closeTs: OPEN + 60 * MINUTE,
+      expectedMove: 0.004,
+    })
+  })
+
+  it("does not fill a bid that was only touched, and has nothing to say without a market", () => {
+    const touched = playEvent([level(80, 79, "yes")], patient, [])
+    expect(touched?.trades.get("patient-favorite")).toEqual([])
+    expect(playEvent([], patient, [])).toBeNull()
   })
 })

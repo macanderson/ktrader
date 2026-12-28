@@ -1,16 +1,23 @@
 /**
  * Follows the rules of a playbook on paper, window by window, so that the next one
- * can go to the rule that has earned it.
+ * can go to the rule that has earned it. There is one playbook for the 15-minute
+ * windows and one for the hourly price levels, each with a record of its own. For
+ * the second a window is an hour, with all of its levels.
  *
  * All it knows follows from the past. If its document is lost or damaged, or the
  * rules change, it reads the last months again and ends up where it was.
  */
 import { createHash } from "node:crypto"
 
-import type { Choice, PlaybookRule } from "@ktrader/core"
+import type { Choice, MarketBars, PlaybookRule } from "@ktrader/core"
 import { trustOn } from "@ktrader/core/learning/trust"
 import type { Belief, RuleResult } from "@ktrader/core/playbook/belief"
 import type { PlaybookSettings } from "@ktrader/core/playbook/choose"
+import {
+  HOURLY_PLAYBOOK_RULES,
+  PLAYBOOK_RULES,
+  PLAYBOOK_SETTINGS,
+} from "@ktrader/core/playbook/defaults"
 import {
   follow,
   type Memory,
@@ -18,7 +25,7 @@ import {
   newMemory,
   pickFor,
 } from "@ktrader/core/playbook/memory"
-import { playWindow } from "@ktrader/core/playbook/window"
+import { playEvent } from "@ktrader/core/playbook/window"
 import {
   type DocumentStore,
   type JsonDocument,
@@ -38,19 +45,39 @@ import {
   shape,
 } from "@ktrader/db/check"
 
-import { type BarsLoader, nextBars, startFor } from "./bars"
+import {
+  type BarsLoader,
+  nextBars,
+  type PastSeries,
+  startFor,
+  STEPS,
+} from "./bars"
 import { readTrust } from "./trust"
 
-const SERIES = "KXBTC15M"
-const WINDOW = 900_000
 /** Raise this when the same bars would lead to other results than before. */
 const VERSION = 1
 /** Picks kept for the page: at least a week of them. */
 const PICKS = 700
 
 export interface Playbook {
+  /** The contracts its rules trade. */
+  series: PastSeries
   rules: readonly PlaybookRule[]
   settings: PlaybookSettings
+}
+
+/** The playbooks the minute job follows. */
+export const PLAYBOOKS: Readonly<Record<PastSeries, Playbook>> = {
+  KXBTC15M: {
+    series: "KXBTC15M",
+    rules: PLAYBOOK_RULES,
+    settings: PLAYBOOK_SETTINGS,
+  },
+  KXBTCD: {
+    series: "KXBTCD",
+    rules: HOURLY_PLAYBOOK_RULES,
+    settings: PLAYBOOK_SETTINGS,
+  },
 }
 
 /** One window that a rule was picked for. */
@@ -115,9 +142,16 @@ const isSaved = shape<Saved>({
   ),
 })
 
-const documentOf = ({ userId }: Viewer): JsonDocument<Saved> =>
-  jsonDocument(`playbook/${userId}.json`, (saved) =>
-    isSaved(saved) ? saved : null
+const documentOf = (
+  { userId }: Viewer,
+  { series }: Playbook
+): JsonDocument<Saved> =>
+  jsonDocument(
+    // The first playbook had no series in its name, and its record goes on.
+    series === "KXBTC15M"
+      ? `playbook/${userId}.json`
+      : `playbook/${series}/${userId}.json`,
+    (saved) => (isSaved(saved) ? saved : null)
   )
 
 const keyOf = ({ rules, settings }: Playbook): string =>
@@ -138,7 +172,7 @@ export async function readPlaybook(
   viewer: Viewer,
   playbook: Playbook
 ): Promise<PlaybookState | null> {
-  const { value } = await documentOf(viewer).load(store)
+  const { value } = await documentOf(viewer, playbook).load(store)
   return value && stateOf(value, playbook)
 }
 
@@ -167,15 +201,15 @@ export async function advancePlaybook(
   now: number,
   signal?: AbortSignal
 ): Promise<boolean> {
-  const { rules, settings } = playbook
-  const document = documentOf(viewer)
+  const { series, rules, settings } = playbook
+  const document = documentOf(viewer, playbook)
   const [{ value, etag }, trust] = await Promise.all([
     document.load(store),
-    readTrust(store, SERIES),
+    readTrust(store, series),
   ])
   if (!trust) return false
   const { through, memory, picks } = (value && stateOf(value, playbook)) ?? {
-    through: startFor(SERIES, now),
+    through: startFor(series, now),
     memory: newMemory(
       rules.map(({ id }) => id),
       settings
@@ -183,12 +217,14 @@ export async function advancePlaybook(
     picks: [],
   }
   const until = Math.min(now, trust.through)
-  const next = await nextBars(load, SERIES, through, until, signal)
+  const next = await nextBars(load, series, through, until, signal)
   if (!next) return false
 
   let known = memory
-  for (const one of next.bars) {
-    const window = playWindow(one, rules, trustOn(trust.nights, one.openTs))
+  for (const markets of byClose(next.bars)) {
+    const openTs = markets[0]?.openTs ?? 0
+    const window = playEvent(markets, rules, trustOn(trust.nights, openTs))
+    if (!window) continue
     const step = follow(known, window, settings)
     known = step.memory
     const { ruleId, share } = step.choice
@@ -215,6 +251,17 @@ export async function advancePlaybook(
   return saved !== null && next.isBehind
 }
 
+/** Everything that closed together, first to close first. */
+function byClose(bars: readonly MarketBars[]): Iterable<MarketBars[]> {
+  const events = new Map<number, MarketBars[]>()
+  for (const one of bars) {
+    const event = events.get(one.closeTs)
+    if (event) event.push(one)
+    else events.set(one.closeTs, [one])
+  }
+  return events.values()
+}
+
 /**
  * Who may trade the window that opens at `openTs`, when Bitcoin is expected to move
  * by `expectedMove` in it. Null when a result that is out by then has not been
@@ -222,11 +269,11 @@ export async function advancePlaybook(
  */
 export function choiceFor(
   { through, memory }: PlaybookState,
-  { settings }: Playbook,
+  { series, settings }: Playbook,
   openTs: number,
   expectedMove: number | null
 ): Choice | null {
-  return through < openTs - WINDOW
+  return through < openTs - STEPS[series]
     ? null
     : pickFor(memory, settings, openTs, expectedMove)
 }

@@ -41,12 +41,15 @@ export function Standings({
   rules,
   standings,
   pickedId,
+  period = "window",
 }: {
   rules: readonly RuleName[]
   /** Best outlook first. */
   standings: readonly Standing[]
   /** The rule that was picked. Null when none was. */
   pickedId: string | null
+  /** What one result covers. */
+  period?: "window" | "hour"
 }) {
   return (
     <DataTable
@@ -64,7 +67,7 @@ export function Standings({
               </span>
               <span className="mt-0.5 block text-xs font-normal text-muted-foreground">
                 {standing.results.toLocaleString("en-US")}{" "}
-                {standing.results === 1 ? "window" : "windows"} so far
+                {standing.results === 1 ? period : `${period}s`} so far
               </span>
             </>
           ),

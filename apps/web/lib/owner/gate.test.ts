@@ -58,6 +58,7 @@ const ADDRESSES: Record<RouteClass, string[]> = {
     "/api/backtest/shards/set/part",
     "/api/kalshi/check",
     "/api/playbook",
+    "/api/playbook/hourly",
     "/api/start",
     "/api/stream",
     "/api",

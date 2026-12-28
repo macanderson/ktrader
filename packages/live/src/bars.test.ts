@@ -4,7 +4,7 @@ import type { MarketRow } from "@ktrader/kalshi/rest"
 import { parseEvent, parseMarket } from "@ktrader/kalshi/tickers"
 import { describe, expect, it } from "vitest"
 
-import { createBarsLoader, nextBars } from "./bars"
+import { createBarsLoader, nextBars, openBefore } from "./bars"
 import type { BarsRest } from "./bars"
 import { fakeCharts } from "./testing/fake-charts"
 import { fakePast } from "./testing/fake-past"
@@ -259,5 +259,17 @@ describe("nextBars", () => {
     const news = await next([], CLOSE - 30 * HOUR)
     expect(news?.through).toBe(CLOSE - 6 * HOUR)
     expect(news?.isBehind).toBe(true)
+  })
+})
+
+describe("openBefore", () => {
+  it("steps back a window or an hour, and over the hour that ends at 5 PM in New York", () => {
+    const at = (hour: number, minute = 0) =>
+      Date.UTC(2026, 11, 28, hour, minute)
+    expect(openBefore("KXBTC15M", at(22))).toBe(at(21, 45))
+    expect(openBefore("KXBTCD", at(18))).toBe(at(17))
+    // 5 PM in New York is 22:00 UTC. The levels of that hour trade for a whole day.
+    expect(openBefore("KXBTCD", at(22))).toBe(at(20))
+    expect(openBefore("KXBTCD", at(23))).toBe(at(22))
   })
 })
