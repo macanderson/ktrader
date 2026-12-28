@@ -140,7 +140,7 @@ const run = (
   store: DocumentStore,
   rest: ArchiveRest,
   clock: Clock,
-  seconds = 300,
+  seconds = 800,
   series: readonly string[] = SERIES
 ) =>
   runArchive({
@@ -299,13 +299,13 @@ describe("runArchive", () => {
     const { rest, asked } = fakeArchive(NOW - 5 * DAY, () =>
       clock.pass(100 * SECOND)
     )
-    const report = await run(store, rest, clock, 265)
+    const report = await run(store, rest, clock, 500)
     expect(report.did).toMatchObject({ state: "behind", days: { KXBTC15M: 1 } })
     expect(report.left).toBe(
       "There are finished days left to save. The next run carries on."
     )
     expect(asked.markets).toHaveLength(1)
-    await run(store, rest, clock, 265)
+    await run(store, rest, clock, 500)
     expect(asked.markets[1]?.seriesTicker).toBe("KXBTCD")
   })
 

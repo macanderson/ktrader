@@ -67,7 +67,7 @@ const run = (
   store: DocumentStore,
   load: BarsLoader,
   clock: Clock,
-  seconds = 300
+  seconds = 800
 ) =>
   runHistory({ store, load, clock, deadline: clock.now() + seconds * SECOND })
 
@@ -212,7 +212,7 @@ describe("runHistory", () => {
     const store = blobLike()
     const clock = clockAt(NOW)
     const { load, asked } = past(() => clock.pass(100 * SECOND))
-    const report = await run(store, load, clock, 265)
+    const report = await run(store, load, clock, 500)
     expect(report.did).toMatchObject({
       state: "behind",
       days: { "btc-15m": 1 },
@@ -222,7 +222,7 @@ describe("runHistory", () => {
     )
     expect(asked).toHaveLength(1)
     // The next run goes on where this one stopped.
-    await run(store, load, clock, 265)
+    await run(store, load, clock, 500)
     expect(asked[1]?.from).toBe(utc(10, 8) + MINUTE)
   })
 
