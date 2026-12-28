@@ -1,6 +1,6 @@
 /**
- * The answer of `GET /api/recorder/health`: how the recording without a server
- * is doing, for the owner. Names of streams, hours, counts and sentences. Never
+ * The answer of `GET /api/recorder/health`: how the recording is doing, by
+ * shifts on Vercel or by a recorder on a server, for the owner. Names of streams, hours, counts and sentences. Never
  * a price, a market or a secret.
  */
 import { shiftsAtOnce } from "./plan"
@@ -43,12 +43,40 @@ export interface NightlyFacts {
   posted: boolean | null
 }
 
+/** What a recorder on a server last said about itself. It writes this once a minute. */
+export interface ServerFacts {
+  ts: number
+  startedTs: number
+  ok: boolean
+  recording: boolean
+  problems: string[]
+  notes: string[]
+  kalshi: {
+    connected: boolean
+    markets: number
+    lastTs: number | null
+    delayMs: number | null
+  }
+  index: Record<string, number | null>
+  spot: Record<string, number | null>
+  disk: { freeMb: number | null }
+  copies: {
+    waiting: { primary: number; second: number }
+    unpacked: number
+    problems: string[]
+  }
+  nightly: { day: string; line: string } | null
+  secondCopy: boolean
+}
+
 /** What `readHealth` of the recorder finds in the store. */
 export interface HealthFacts {
   checkedTs: number
   shifts: ShiftFacts[]
   streams: StreamFacts[]
   nightly: NightlyFacts | null
+  /** Null while no recorder on a server writes into this store. */
+  server: ServerFacts | null
 }
 
 export interface HealthInput {
@@ -85,16 +113,67 @@ export interface RecorderHealth {
   shiftsAlive: number
   shifts: ShiftFacts[]
   streams: StreamFacts[]
-  nightly: NightlyFacts | null
+  /** The last nightly line. From a server it comes without the rest. */
+  nightly: (Pick<NightlyFacts, "day" | "line"> & Partial<NightlyFacts>) | null
+  /** The last report of a recorder on a server. When there is one, the answer is about that recorder. */
+  server: ServerFacts | null
 }
 
 /** A shift holds two connections to Kalshi: one for the contracts and one for the official index. */
 export const CONNECTIONS_PER_SHIFT = 2
 /** A stream whose newest part is older than this is not being recorded. A part is written every 15 seconds. */
 const STALE = 60_000
+/** A server that wrote no report for this long is down, or cannot reach the store. It writes one a minute. */
+const SERVER_SILENT = 3 * 60_000
+
+/** The answer when a recorder on a server writes into this store. The settings of the shifts do not matter then. */
+function serverHealth(
+  { now, minutes, forbidden }: HealthInput,
+  facts: HealthFacts,
+  server: ServerFacts
+): RecorderHealth {
+  const silentMs = now - server.ts
+  const silent = silentMs > SERVER_SILENT
+  const problems = [...server.problems]
+  if (silent)
+    problems.unshift(
+      `The recorder on the server has said nothing for ${Math.floor(silentMs / 60_000)} minutes. It is down, or it cannot reach the store. What follows is its last report.`
+    )
+  const shiftsAlive = facts.shifts.filter(({ alive }) => alive).length
+  if (shiftsAlive > 0)
+    problems.push(
+      "Shifts on Vercel are recording into the same store as the server. That is right only while one takes over from the other. Otherwise remove the record job from apps/web/vercel.json and deploy."
+    )
+  const atOnce = shiftsAtOnce(minutes)
+  return {
+    checkedTs: now,
+    recording: server.recording && !silent,
+    missing: [
+      ...(forbidden === null ? [] : [forbidden]),
+      ...(server.secondCopy
+        ? []
+        : [
+            "The recorder on the server keeps one copy only. Set RECORDER_SECOND_COPY there.",
+          ]),
+    ],
+    problems,
+    shiftMinutes: minutes,
+    shiftsAtOnce: atOnce,
+    // One for the contracts and one for the official index, like a shift.
+    kalshiConnections:
+      CONNECTIONS_PER_SHIFT * (shiftsAlive > 0 ? atOnce + 1 : 1),
+    secondCopy: server.secondCopy,
+    shiftsAlive,
+    shifts: facts.shifts,
+    streams: facts.streams,
+    nightly: server.nightly ?? facts.nightly,
+    server,
+  }
+}
 
 export function recorderHealth(input: HealthInput): RecorderHealth {
   const { facts } = input
+  if (facts?.server) return serverHealth(input, facts, facts.server)
   const missing: string[] = []
   if (facts === null && !input.readProblem)
     missing.push(
@@ -165,5 +244,6 @@ export function recorderHealth(input: HealthInput): RecorderHealth {
     shifts,
     streams,
     nightly: facts?.nightly ?? null,
+    server: null,
   }
 }

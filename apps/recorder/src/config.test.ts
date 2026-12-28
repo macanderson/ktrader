@@ -102,6 +102,28 @@ describe("the recorder's settings", () => {
     })
   })
 
+  it("say from which hour on files are kept, and publish health where the web app can read it", () => {
+    const local = readConfig(env())
+    expect(local.copyFrom).toBeNull()
+    expect(local.publishHealth).toBe(false)
+    const server = readConfig(
+      env({
+        RECORDER_PRIMARY: "blob",
+        BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_abc_def",
+        RECORDER_SECOND_COPY: "s3:my-bucket",
+        AWS_REGION: "us-east-2",
+        RECORDER_COPY_FROM: "2026-12-30T00",
+      })
+    )
+    expect(server.copyFrom).toBe("2026-12-30T00")
+    expect(server.publishHealth).toBe(true)
+    expect(server.second?.kind).toBe("s3")
+    for (const wrong of ["2026-12-30", "midnight", "2026-13-30T00"])
+      expect(problemsOf({ RECORDER_COPY_FROM: wrong })).toContain(
+        "Set it to an hour in UTC, such as 2026-12-30T00"
+      )
+  })
+
   it("know which texts must never leave the machine", () => {
     const config = readConfig(
       env({

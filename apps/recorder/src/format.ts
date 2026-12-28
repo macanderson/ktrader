@@ -21,6 +21,12 @@ export const DAY = 24 * HOUR
 export const ROOT = "recordings"
 
 /**
+ * Where a recorder on a server leaves its health report in the primary store.
+ * The web app reads it there, because nothing can reach the server itself.
+ */
+export const SERVER_HEALTH = `${ROOT}/server/health.json`
+
+/**
  * The newest four weeks are sealed: an honest test needs fresh data nobody has
  * looked at. Recording them is fine. Reading them is not.
  */
@@ -177,6 +183,8 @@ export const hoursOf = (day: string): string[] =>
 
 const STREAM = /^[A-Z0-9]+$/
 const HOUR_NAME = /^\d{4}-\d\d-\d\dT\d\d$/
+
+export const isHourName = (text: string): boolean => HOUR_NAME.test(text)
 
 /**
  * What an hour is stored as. Sorting names sorts by time, then by stream:

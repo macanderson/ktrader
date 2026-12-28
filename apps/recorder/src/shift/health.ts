@@ -5,7 +5,8 @@
  */
 import type { DocumentStore } from "@ktrader/db/blob"
 
-import { DAY, dayAt, HOUR, hourOf, MINUTE } from "../format"
+import { DAY, dayAt, HOUR, hourOf, MINUTE, SERVER_HEALTH } from "../format"
+import type { PublishedHealth } from "../health"
 import { readNightlyStatus } from "./nightly"
 import type { NightlyStatus } from "./nightly"
 import { listAll, listParts, manifestOf } from "./packer"
@@ -52,6 +53,8 @@ export interface HealthFacts {
   shifts: ShiftFacts[]
   streams: StreamFacts[]
   nightly: NightlyStatus | null
+  /** The last report of a recorder on a server. Null when none writes into this store. */
+  server: PublishedHealth | null
 }
 
 /** A shift's name starts with when it began: "20270105T175840000Zcq03". */
@@ -92,16 +95,29 @@ async function recentShifts(
     .sort((a, b) => a.startedTs - b.startedTs)
 }
 
+async function serverReport(
+  store: DocumentStore
+): Promise<PublishedHealth | null> {
+  const found = await store.read(SERVER_HEALTH)
+  if (!found) return null
+  try {
+    return JSON.parse(new TextDecoder().decode(found.body)) as PublishedHealth
+  } catch {
+    return null
+  }
+}
+
 /** Reads the store once. `streams` are the families, INDEX and SPOT. */
 export async function readHealth(
   store: DocumentStore,
   streams: readonly string[],
   now: number
 ): Promise<HealthFacts> {
-  const [statuses, parts, nightly] = await Promise.all([
+  const [statuses, parts, nightly, server] = await Promise.all([
     recentShifts(store, now),
     listParts(store),
     readNightlyStatus(store),
+    serverReport(store),
   ])
   // The last 24 hours that are over.
   const hours = Array.from({ length: 24 }, (_, i) =>
@@ -167,5 +183,6 @@ export async function readHealth(
       }
     }),
     nightly,
+    server,
   }
 }

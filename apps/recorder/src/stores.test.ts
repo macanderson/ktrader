@@ -5,15 +5,11 @@ import { blobStore, folderStore, memoryStore } from "@ktrader/db/blob"
 import { createBlobService, TEST_TOKEN } from "@ktrader/db/testing/blob-service"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import {
-  documentFiles,
-  fileChecksum,
-  folderFiles,
-  openStore,
-  sha256,
-  StoreSettingError,
-} from "./stores"
+import { openStore, StoreSettingError } from "./open-store"
+import { s3Files } from "./s3"
+import { documentFiles, fileChecksum, folderFiles, sha256 } from "./stores"
 import type { FileStore } from "./stores"
+import { fakeS3 } from "./testing/fake-s3"
 import { cleanFolders, tempFolder } from "./testing/files"
 
 beforeEach(() => {
@@ -32,6 +28,7 @@ const NAME = "recordings/2026-12-28/2026-12-28T15.KXBTCD.ndjson.gz"
 describe.each([
   ["folder", () => folderFiles(tempFolder())],
   ["blob", () => documentFiles(blobStore())],
+  ["s3", () => s3Files(fakeS3("recordings-test").client, "recordings-test")],
   ["memory", () => documentFiles(memoryStore())],
 ])("a %s store", (kind, open) => {
   let store: FileStore
@@ -114,6 +111,44 @@ describe("a folder store", () => {
   })
 })
 
+describe("an S3 store", () => {
+  it("keeps to its folder in the bucket, and names files without it", async () => {
+    const s3 = fakeS3("recordings-test")
+    const trial = s3Files(s3.client, "recordings-test", "trial")
+    const live = s3Files(s3.client, "recordings-test")
+    await trial.put(NAME, bytes("on trial"))
+    await live.put(NAME, bytes("live"))
+    expect([...s3.files.keys()].sort()).toEqual([NAME, `trial/${NAME}`])
+    expect(await trial.list("recordings/")).toEqual([NAME])
+    expect(await trial.read(NAME)).toEqual(bytes("on trial"))
+    expect(trial.label).toBe("S3 bucket recordings-test, folder trial")
+  })
+
+  it("lists more names than fit on one page", async () => {
+    const s3 = fakeS3("recordings-test", { page: 2 })
+    const store = s3Files(s3.client, "recordings-test")
+    const names = ["a", "b", "c", "d", "e"].map((one) => `recordings/${one}`)
+    for (const name of names) await store.put(name, bytes(name))
+    expect(await store.list("recordings/")).toEqual(names)
+  })
+
+  it("sends the checksum along, so that S3 refuses a file that arrives damaged", async () => {
+    const s3 = fakeS3("recordings-test", { damages: true })
+    const store = s3Files(s3.client, "recordings-test")
+    const source = join(tempFolder(), "hour.gz")
+    writeFileSync(source, "an hour of data")
+    await expect(store.putFile(NAME, source)).rejects.toThrow()
+    await expect(store.put(NAME, bytes("x"))).rejects.toThrow()
+    expect(s3.files.size).toBe(0)
+  })
+
+  it("does not take a bucket that is not there for a missing file", async () => {
+    const store = s3Files(fakeS3("recordings-test").client, "another-bucket")
+    await expect(store.read(NAME)).rejects.toThrow()
+    await expect(store.checksum(NAME)).rejects.toThrow()
+  })
+})
+
 describe("the project's document store as a place for files", () => {
   it("is not used for folders, which it would read whole", () => {
     expect(() => documentFiles(folderStore(tempFolder()))).toThrow(
@@ -132,6 +167,23 @@ describe("the store settings", () => {
     )
     expect(openStore("blob", "RECORDER_PRIMARY", env)?.kind).toBe("blob")
     expect(openStore(" memory ", "RECORDER_PRIMARY", {})?.kind).toBe("memory")
+  })
+
+  it("opens a bucket in S3, with or without a folder in it", () => {
+    const aws = { AWS_REGION: "us-east-2" }
+    expect(
+      openStore("s3:my-bucket", "RECORDER_SECOND_COPY", aws)
+    ).toMatchObject({ kind: "s3", label: "S3 bucket my-bucket" })
+    expect(
+      openStore("s3:my-bucket/trial/", "RECORDER_SECOND_COPY", aws)?.label
+    ).toBe("S3 bucket my-bucket, folder trial")
+    expect(() => openStore("s3:my-bucket", "RECORDER_SECOND_COPY", {})).toThrow(
+      "AWS_REGION is not set"
+    )
+    for (const wrong of ["s3:", "s3:My_Bucket", "s3:my-bucket/../up"])
+      expect(() => openStore(wrong, "RECORDER_SECOND_COPY", aws)).toThrow(
+        "is not a place in S3"
+      )
   })
 
   it("reads none as no store", () => {

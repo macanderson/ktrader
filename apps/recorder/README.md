@@ -136,7 +136,8 @@ Curiosity is not.
 
 ## What it costs
 
-About $5 a month on AWS in Ohio (us-east-2), close to Kalshi:
+The smallest server that can run it, on AWS in Ohio (us-east-2), is about $5 a
+month. `docs/recorder-on-aws.md` uses a larger one and lists its costs.
 
 | What                               | About         |
 | ---------------------------------- | ------------- |
@@ -155,25 +156,27 @@ measured it yet. Look at the size of the first full day and plan from there.
 Everything comes from the environment. Nothing secret is ever written to a
 file by the recorder, shown in a log or sent in the nightly line.
 
-| Variable                          | Needed     | Default                     | What it is                                                                                                    |
-| --------------------------------- | ---------- | --------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `KALSHI_API_KEY_ID`               | yes        |                             | The ID of a read-only Kalshi API key                                                                          |
-| `KALSHI_PRIVATE_KEY`              | yes        |                             | The key file's content. Easiest on one line: `base64 -w0 kalshi-key.pem`                                      |
-| `RECORDER_PRIMARY`                | yes        |                             | Where finished files go: `folder:/a/mounted/disk` or `blob`                                                   |
-| `RECORDER_SECOND_COPY`            | yes        |                             | Where the second copy goes: `folder:/another/disk`, `blob`, or `none` to keep one copy only                   |
-| `BLOB_READ_WRITE_TOKEN`           | for `blob` |                             | The token of the project's private Blob store                                                                 |
-| `RECORDER_DATA_DIR`               | no         | `/var/lib/ktrader-recorder` | Local folder for write-ahead files, files that wait to be copied, the lock and the status files               |
-| `RECORDER_NOTIFY_URL`             | no         | none                        | A webhook that gets the nightly line as JSON                                                                  |
-| `RECORDER_NOTIFY_TOPIC`           | no         | none                        | Set it for ntfy: the topic to publish to. Without it the body is Slack's                                      |
-| `RECORDER_HEALTH_PORT`            | no         | `8787`                      | Port of the health endpoint on 127.0.0.1. `0` turns it off                                                    |
-| `RECORDER_FLUSH_MS`               | no         | `200`                       | How often the write-ahead files are synced to disk. A crash loses at most this much                           |
-| `RECORDER_MIN_FREE_MB`            | no         | `1024`                      | Below this much free disk, recording stops. It starts again at a quarter more                                 |
-| `RECORDER_VERIFY_SECONDS`         | no         | `300`                       | How often every book is compared with a fresh one from Kalshi. `0` for never                                  |
-| `RECORDER_NIGHTLY_UTC_HOUR`       | no         | `6`                         | The hour (UTC) at which the day before is checked                                                             |
-| `RECORDER_FAMILIES`               | no         | the six families            | Contract families to record, with commas between them                                                         |
-| `RECORDER_NIGHTLY_EXTRA_FAMILIES` | no         | none                        | Families whose minute prices and results the nightly check saves without recording them live                  |
-| `RECORDER_INDEX_IDS`              | no         | see "Check on first run"    | Kalshi's name for each coin's index, such as `BTC=BRTI,ETH=ETHUSD_RTI`                                        |
-| `RECORDER_REST_TOKENS_PER_SECOND` | no         | `30`                        | How fast Kalshi's REST API is asked, from 5 to 40. Kalshi allows 200 a second, and the project stays below 40 |
+| Variable                          | Needed     | Default                     | What it is                                                                                                      |
+| --------------------------------- | ---------- | --------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `KALSHI_API_KEY_ID`               | yes        |                             | The ID of a read-only Kalshi API key                                                                            |
+| `KALSHI_PRIVATE_KEY`              | yes        |                             | The key file's content. Easiest on one line: `base64 -w0 kalshi-key.pem`                                        |
+| `RECORDER_PRIMARY`                | yes        |                             | Where finished files go: `folder:/a/mounted/disk`, `blob` or `s3:bucket/folder`                                 |
+| `RECORDER_SECOND_COPY`            | yes        |                             | Where the second copy goes: `folder:/another/disk`, `blob`, `s3:bucket/folder`, or `none` to keep one copy only |
+| `BLOB_READ_WRITE_TOKEN`           | for `blob` |                             | The token of the project's private Blob store                                                                   |
+| `AWS_REGION`                      | for `s3:`  |                             | The region of the bucket, such as `us-east-2`                                                                   |
+| `RECORDER_COPY_FROM`              | no         | every hour                  | The first hour (UTC) to keep, such as `2027-01-02T00`. See "Taking over from another recorder"                  |
+| `RECORDER_DATA_DIR`               | no         | `/var/lib/ktrader-recorder` | Local folder for write-ahead files, files that wait to be copied, the lock and the status files                 |
+| `RECORDER_NOTIFY_URL`             | no         | none                        | A webhook that gets the nightly line as JSON                                                                    |
+| `RECORDER_NOTIFY_TOPIC`           | no         | none                        | Set it for ntfy: the topic to publish to. Without it the body is Slack's                                        |
+| `RECORDER_HEALTH_PORT`            | no         | `8787`                      | Port of the health endpoint on 127.0.0.1. `0` turns it off                                                      |
+| `RECORDER_FLUSH_MS`               | no         | `200`                       | How often the write-ahead files are synced to disk. A crash loses at most this much                             |
+| `RECORDER_MIN_FREE_MB`            | no         | `1024`                      | Below this much free disk, recording stops. It starts again at a quarter more                                   |
+| `RECORDER_VERIFY_SECONDS`         | no         | `300`                       | How often every book is compared with a fresh one from Kalshi. `0` for never                                    |
+| `RECORDER_NIGHTLY_UTC_HOUR`       | no         | `6`                         | The hour (UTC) at which the day before is checked                                                               |
+| `RECORDER_FAMILIES`               | no         | the six families            | Contract families to record, with commas between them                                                           |
+| `RECORDER_NIGHTLY_EXTRA_FAMILIES` | no         | none                        | Families whose minute prices and results the nightly check saves without recording them live                    |
+| `RECORDER_INDEX_IDS`              | no         | see "Check on first run"    | Kalshi's name for each coin's index, such as `BTC=BRTI,ETH=ETHUSD_RTI`                                          |
+| `RECORDER_REST_TOKENS_PER_SECOND` | no         | `30`                        | How fast Kalshi's REST API is asked, from 5 to 40. Kalshi allows 200 a second, and the project stays below 40   |
 
 `memory` is also accepted for a store. It keeps nothing and is only for trying
 things out.
@@ -189,24 +192,29 @@ same one the web app uses (`packages/db/src/blob.ts`). Put the two copies in
 two different places: two disks that do not fail together, or one disk and the
 Blob store. The recorder refuses two settings that name the same place.
 
-### S3-compatible storage later
+### S3
 
-It is not built in, because a folder and the Blob store cover the brief. There
-are two ways to add it:
+`s3:bucket` or `s3:bucket/folder` is a private S3 bucket (`src/s3.ts`). Set
+`AWS_REGION` to the bucket's region. There is no setting for a key: on a server
+in AWS the access comes from the server's role, and elsewhere from the usual
+places AWS's own tools look in. The role needs `s3:PutObject`, `s3:GetObject`
+and `s3:ListBucket`, and no right to delete.
 
-1. Without code: mount the bucket as a folder and use `folder:/mnt/bucket`.
-   The mount must be able to rename a file and to read back what it wrote.
-   `rclone mount` with `--vfs-cache-mode writes` and `s3fs` can. Mountpoint
-   for Amazon S3 cannot rename, so it does not work.
-2. With code: add one more kind to `src/stores.ts`. A store is six small
-   functions (`putFile`, `put`, `read`, `checksum`, `list`, `remove`). Add a
-   word for it to `openStore`, such as `s3:bucket/prefix`, and read its keys
-   from the environment. `checksum` must read the object back and hash it. Do
-   not trust the ETag.
+### Taking over from another recorder
+
+`RECORDER_COPY_FROM=2027-01-02T00` keeps the hours from that one on and throws
+the earlier ones away. Start the server some minutes before the hour, and there
+is no gap and no hour with two files. Use the first hour of a day (UTC),
+because each day has one manifest and one recorder writes it.
 
 ## How to start it
 
-### On a server, with systemd
+### On AWS
+
+`docs/recorder-on-aws.md` has the steps: a template for the server and the
+bucket, a trial beside Vercel and the switch.
+
+### On another server, with systemd
 
 On a new server (Amazon Linux 2023 or Ubuntu) in us-east-2:
 
@@ -328,6 +336,11 @@ answer and the file hold the same thing: whether it is recording, what is wrong
 in plain sentences, when Kalshi, each index and each exchange were last heard,
 free disk space, how many files wait for each copy, and the last nightly line.
 Times and counts only. No price, no ticker and no key.
+
+When the primary store is not a folder, the same report also goes there once a
+minute, as `recordings/server/health.json`. The web app's
+`GET /api/recorder/health` answers from it. A report older than three minutes
+counts as a server that is down.
 
 A problem that lasts is also written to the log, once, and so is the moment
 everything is fine again.

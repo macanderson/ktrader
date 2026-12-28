@@ -1,0 +1,152 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  The ktrader recorder: one small server that only reads from Kalshi, and a
+  private bucket for the second copy. See docs/recorder-on-aws.md.
+
+Parameters:
+  Commit:
+    Type: String
+    AllowedPattern: "[0-9a-f]{40}"
+    Description: The full hash of the commit on main to run
+  ImageId:
+    Type: AWS::EC2::Image::Id
+    Description: >-
+      Amazon Linux 2023 for arm64. Looked up once, when the stack is made. On an
+      update keep the value: another image means another server.
+
+Resources:
+  Recordings:
+    Type: AWS::S3::Bucket
+    # Recordings cannot be downloaded again. Deleting the stack leaves them alone.
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "ktrader-recordings-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          # A day's manifest is written many times. Only its last version matters.
+          - Id: old-versions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+          - Id: trial
+            Status: Enabled
+            Prefix: trial/
+            ExpirationInDays: 90
+
+  RecordingsPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Recordings
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: OnlyEncryptedConnections
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt Recordings.Arn
+              - !Sub "${Recordings.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        # For a shell through Session Manager. There is no SSH and no open port.
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+      Policies:
+        - PolicyName: recordings
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # Adding and reading only. The server cannot delete a recording.
+              - Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:GetObject
+                Resource: !Sub "${Recordings.Arn}/*"
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt Recordings.Arn
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/ktrader/recorder/*"
+
+  Profile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref Role
+
+  Firewall:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: The ktrader recorder. Nothing may connect to it.
+
+  Server:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref ImageId
+      InstanceType: t4g.small
+      IamInstanceProfile: !Ref Profile
+      SecurityGroupIds:
+        - !GetAtt Firewall.GroupId
+      DisableApiTermination: true
+      MetadataOptions:
+        HttpTokens: required
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: 30
+            Encrypted: true
+            # The disk holds the running hour and files that wait to be copied.
+            DeleteOnTermination: false
+      Tags:
+        - Key: Name
+          Value: ktrader-recorder
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euo pipefail
+          mkdir -p /etc/ktrader
+          cat > /etc/ktrader/aws.conf <<EOF
+          BUCKET=${Recordings}
+          REGION=${AWS::Region}
+          EOF
+          dnf install -y git docker
+          systemctl enable --now docker
+          git clone https://github.com/macanderson/ktrader.git /opt/ktrader
+          git -C /opt/ktrader checkout --detach ${Commit}
+          bash /opt/ktrader/apps/recorder/deploy/aws/ktrader-recorder.sh install
+
+Outputs:
+  Bucket:
+    Value: !Ref Recordings
+  Server:
+    Value: !Ref Server

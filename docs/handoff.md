@@ -23,16 +23,16 @@ lock"). Without that setting in Vercel the app shows "ktrader is locked" to ever
 | `packages/feeds`  | Kraken and Bitstamp, the index estimate, news and calendar                                                                                                                                                                                                 |
 | `packages/db`     | Neon tables, the document store, the private Blob store, the filter that leaves sealed markets out (`left-out.ts`)                                                                                                                                         |
 | `apps/web`        | Now, Levels, Flow, Markets, Backtest, News, Journal, Lab and Bot on live and stored data. The scheduled jobs under `/api/cron`. The Bot page reads the bot's documents and writes arm, disarm, stop and limits to its control document. It places no order |
-| `apps/recorder`   | Two ways to run it. On a server: `apps/recorder/README.md`. On Vercel, as overlapping shifts: `docs/recorder-on-vercel.md`                                                                                                                                 |
+| `apps/recorder`   | Two ways to run it. On a server: `apps/recorder/README.md` and `docs/recorder-on-aws.md`. On Vercel, as overlapping shifts: `docs/recorder-on-vercel.md`                                                                                                   |
 | `apps/bot`        | The paper bot (`docs/bot.md`): one trader for paper and for Kalshi's demo exchange, every order through `checkOrder`, a frozen rule with a checksum, a chained signal log, shifts with a lease. Real money is not connected                                |
 
 ## Next steps, in order
 
 1. **Run the paper bot.** It needs a place to run: its own Vercel project as shifts, or a small server.
    Then the demo exchange, which needs a demo key and was only ever tried against the stand-in.
-2. **The owner's ten minutes in Vercel**: a read-only Kalshi key and a second private Blob store. The
-   recorder on Vercel starts by itself after the next deployment. Then work through "Check on first
-   deployment" in `docs/recorder-on-vercel.md` and read the first day's cost.
+2. **Move the recorder to AWS**, with the second copy in S3: `docs/recorder-on-aws.md` has the steps.
+   The code and the template are ready, and nothing exists in AWS yet. Until the switch the shifts on
+   Vercel record: work through "Check on first deployment" in `docs/recorder-on-vercel.md`.
 3. **The strategy tests** in `ktrader-data/notes/specs`. Each has a plan written before its data was
    opened, and every try goes into `LEDGER.md`. Two tests wait for dates: the coin test and the sealed
    weeks.
@@ -49,6 +49,8 @@ lock"). Without that setting in Vercel the app shows "ktrader is locked" to ever
 - The recorder on Vercel has never run on a deployment. Its cost is not measured: by design about
   114,000 Blob writes and 53 function-hours a day. Whether Vercel keeps a socket open for 11 minutes,
   call after call, is not known.
+- The template, the script and the S3 store for AWS never ran against real AWS. CI builds the image and
+  tests the store against a stand-in.
 - The kept reading of the Flow history (`use cache: remote`) has only run without a database.
 - `lossStop` is covered by unit tests only, not by the test with the unreliable exchange.
 - The owner lock never ran on Vercel. The state without a key is proven with `VERCEL=1 next start` and
@@ -68,7 +70,8 @@ lock"). Without that setting in Vercel the app shows "ktrader is locked" to ever
   note about held-back weeks is in UTC while Flow's is in New York time.
 - The Markets tables redraw every second, and their quotes can be up to 15 seconds old.
 - On a server, `Contracts.lose` writes no second gap while a whole gap is open. Shifts on Vercel do.
-- Do not run the server recorder and the shifts into the same Blob store.
+- Do not run the server recorder and the shifts into the same Blob store, except for the switch in
+  `docs/recorder-on-aws.md`, which starts at the first hour of a day.
 - The bot measures a quote's age from the last change of the best prices. In a quiet market most
   signals are then refused as too old. The refusals are in the log. The fix belongs in the hub.
 - The owner lock has no rate limit: a wrong key costs half a second and nothing more. The key is at
@@ -116,8 +119,8 @@ where they stopped. Run them with `uv run --with httpx --with pandas --with pyar
 - **`OWNER_ACCESS_KEY` in Vercel**, a secret of at least 32 characters, then a redeploy. From the commit
   with the owner lock on, a deployed app without it shows "ktrader is locked" to everybody, the owner
   included. The scheduled jobs keep running: they use `CRON_SECRET`. `docs/architecture.md` has the rule.
-- A read-only Kalshi key in Vercel (`KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY`), and a second private
-  Blob store with its token in `RECORDER_SECOND_BLOB_TOKEN`.
+- An AWS account of its own for the recorder, and three parameters in it: `docs/recorder-on-aws.md`.
+  Until the switch there is one copy of each recording, in the first Blob store.
 - One look at the cron logs in Vercel: `/api/cron/minute` should answer 200 every minute.
 - A key for Kalshi's demo exchange, for the paper bot.
 - One click on each kind of contract link, and a license for the repository.

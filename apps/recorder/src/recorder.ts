@@ -4,6 +4,7 @@
  * recorder away from the same files.
  */
 import { mkdirSync } from "node:fs"
+import { rm } from "node:fs/promises"
 import type { Agent } from "node:http"
 import { join } from "node:path"
 
@@ -27,12 +28,14 @@ import {
   nightlyName,
   REPORT,
   SECOND,
+  SERVER_HEALTH,
 } from "./format"
 import type { GapCause, Line } from "./format"
 import { serveHealth, writeHealth } from "./health"
-import type { Health, HealthServer } from "./health"
+import type { Health, HealthServer, PublishedHealth } from "./health"
 import { IndexFeed } from "./index-feed"
 import { Journal } from "./journal"
+import type { ClosedHour } from "./journal"
 import { KalshiFeed } from "./kalshi-feed"
 import { BEAT_EVERY, takeLock } from "./lock"
 import type { Lock } from "./lock"
@@ -108,6 +111,7 @@ export class Recorder {
   private nightlyDay: string | null = null
   private nightlyTriedTs = -Infinity
   private nightlyRunning = false
+  private publishing: Promise<void> | null = null
 
   private constructor(
     private readonly options: RecorderOptions,
@@ -180,7 +184,7 @@ export class Recorder {
       {
         dir: join(dataDir, "wal"),
         onClosed: (closed) => {
-          this.archive.add(closed)
+          this.onClosed(closed)
         },
         onError: (error) => {
           this.onWriteError(error)
@@ -372,7 +376,11 @@ export class Recorder {
       }
       if (made.journal) await this.journal.close()
       if (made.archive) await this.archive.stop()
-      if (made.feeds) writeHealth(this.healthPath, this.health())
+      if (made.feeds) {
+        writeHealth(this.healthPath, this.health())
+        await this.publishing
+        await this.publish()
+      }
       await this.server?.close()
     } catch (error) {
       log("error", `Stopping did not go cleanly: ${sentence(reasonOf(error))}`)
@@ -380,6 +388,38 @@ export class Recorder {
       this.lock.release()
       log("info", "Stopped.")
       this.resolveStopped(reason)
+    }
+  }
+
+  /** A finished hour goes to the stores, unless another recorder still had that hour. */
+  private onClosed(closed: ClosedHour): void {
+    const { config, log } = this.options
+    if (config.copyFrom === null || closed.hour >= config.copyFrom) {
+      this.archive.add(closed)
+      return
+    }
+    log(
+      "info",
+      `The hour ${closed.hour} of ${closed.stream} is not kept. This recorder keeps its hours from ${config.copyFrom} on.`
+    )
+    void rm(closed.path, { force: true }).catch(() => undefined)
+  }
+
+  /** Leaves the health report in the primary store. A store that is down is no news: health itself says so. */
+  private async publish(): Promise<void> {
+    const { config } = this.options
+    if (!config.publishHealth) return
+    const report: PublishedHealth = {
+      ...this.health(),
+      secondCopy: config.second !== null,
+    }
+    try {
+      await config.primary.put(
+        SERVER_HEALTH,
+        new TextEncoder().encode(JSON.stringify(report))
+      )
+    } catch {
+      // Tried again within a minute. The web app says how old the last report is.
     }
   }
 
@@ -452,6 +492,9 @@ export class Recorder {
       if (now - this.minuteTs >= MINUTE) {
         this.minuteTs = now
         void this.checkNightly(now)
+        this.publishing ??= this.publish().finally(() => {
+          this.publishing = null
+        })
         if (now - this.prunedTs >= DAY) {
           this.prunedTs = now
           void this.archive.prune(now).catch(() => undefined)

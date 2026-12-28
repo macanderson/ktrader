@@ -26,9 +26,10 @@ import {
   manifestName,
   MINUTE,
   nightlyName,
+  SERVER_HEALTH,
 } from "./format"
 import type { Line } from "./format"
-import type { Health } from "./health"
+import type { Health, PublishedHealth } from "./health"
 import { LockError, STALE_AFTER } from "./lock"
 import { unsafeIn } from "./notify"
 import { readHour } from "./reader"
@@ -164,6 +165,8 @@ async function run(
       notifyUrl: null,
       notifyTopic: null,
       healthPort: 0,
+      copyFrom: null,
+      publishHealth: false,
       restPerSecond: 30,
       secrets: ["key-id-0001"],
       ...change,
@@ -412,6 +415,57 @@ describe("the recorder as a whole", () => {
     })
     const book = await bookAt(await all(hour.lines()), test.ticker, before)
     expect(book?.bids).toEqual([{ price: 4_200, qty: 700 }])
+  })
+
+  it("throws away the hours before the one it takes over from, and keeps every hour after", async () => {
+    const test = await run({ copyFrom: "2027-01-05T18" })
+    await flowing(test)
+    test.clock.jump(HOUR)
+    await until(
+      () => logged(test, "The hour 2027-01-05T17 of KXBTC15M is not kept."),
+      "the first hour to be thrown away"
+    )
+    test.clock.jump(HOUR)
+    const kept = STREAMS.map((stream) => fileName(stream, "2027-01-05T18"))
+    await until(
+      async () =>
+        (await test.manifest())?.files.filter(({ copies }) => copies.primary)
+          .length === 3,
+      "the second hour to reach the primary store"
+    )
+    expect(await test.primary.list("recordings/")).toEqual(
+      [...kept, manifestName("2027-01-05")].sort()
+    )
+    // Nothing of the first hour is left on this machine either.
+    await until(
+      () =>
+        readdirSync(join(test.dataDir, "wal")).every(
+          (name) => !name.includes("2027-01-05T17")
+        ),
+      "the first hour's files to be gone"
+    )
+  })
+
+  it("leaves its health report in the primary store, and a last one when it stops", async () => {
+    const test = await run({ publishHealth: true })
+    await flowing(test)
+    const report = async (): Promise<PublishedHealth | null> => {
+      const body = await test.primary.read(SERVER_HEALTH)
+      return (
+        body && (JSON.parse(new TextDecoder().decode(body)) as PublishedHealth)
+      )
+    }
+    test.clock.jump(MINUTE)
+    await until(async () => (await report()) !== null, "the first report")
+    expect(await report()).toMatchObject({ recording: true, secondCopy: true })
+    // A store that is down does not disturb the recording.
+    test.primary.down = true
+    test.clock.jump(MINUTE)
+    await test.recorder.settled()
+    expect(test.recorder.health().recording).toBe(true)
+    test.primary.down = false
+    await test.recorder.stop("it was told to with SIGTERM")
+    expect(await report()).toMatchObject({ recording: false })
   })
 
   it("lets no second recorder write the same files", async () => {
@@ -891,6 +945,8 @@ describe("exchanges this project may not use", () => {
           notifyUrl: null,
           notifyTopic: null,
           healthPort: 0,
+          copyFrom: null,
+          publishHealth: false,
           restPerSecond: 30,
         },
         socketUrl: test.exchange.hosts.socket,

@@ -4,6 +4,7 @@ import { recorderHealth } from "./health"
 import type {
   HealthFacts,
   HealthInput,
+  ServerFacts,
   ShiftFacts,
   StreamFacts,
 } from "./health"
@@ -53,6 +54,26 @@ const FACTS: HealthFacts = {
     complete: true,
     posted: true,
   },
+  server: null,
+}
+
+const SERVER: ServerFacts = {
+  ts: NOW - 40_000,
+  startedTs: NOW - 9 * 60 * MINUTE,
+  ok: true,
+  recording: true,
+  problems: [],
+  notes: [],
+  kalshi: { connected: true, markets: 60, lastTs: NOW - 41_000, delayMs: 12 },
+  index: { BTC: NOW - 41_000 },
+  spot: { "kraken:BTC": NOW - 41_000 },
+  disk: { freeMb: 25_000 },
+  copies: { waiting: { primary: 0, second: 0 }, unpacked: 0, problems: [] },
+  nightly: {
+    day: "2027-01-05",
+    line: "ktrader recorder 2027-01-05: complete. 192 files for 8 streams, two copies each.",
+  },
+  secondCopy: true,
 }
 
 const input = (change: Partial<HealthInput> = {}): HealthInput => ({
@@ -83,7 +104,53 @@ describe("the recorder's health", () => {
       shifts: FACTS.shifts,
       streams: FACTS.streams,
       nightly: FACTS.nightly,
+      server: null,
     })
+  })
+
+  it("is about the server once a recorder there writes into the store, whatever the shifts are missing", () => {
+    const facts = { ...FACTS, shifts: [], server: SERVER }
+    const health = recorderHealth(
+      input({
+        facts,
+        keyProblem: "There is no API key.",
+        hasCronSecret: false,
+        oneCopyWhy: NO_SECOND_COPY,
+      })
+    )
+    expect(health).toMatchObject({
+      recording: true,
+      missing: [],
+      problems: [],
+      kalshiConnections: 2,
+      secondCopy: true,
+      nightly: SERVER.nightly,
+      server: SERVER,
+    })
+  })
+
+  it("does not believe a server that has gone silent", () => {
+    const server = { ...SERVER, ts: NOW - 12 * MINUTE }
+    const health = recorderHealth(
+      input({ facts: { ...FACTS, shifts: [], server } })
+    )
+    expect(health.recording).toBe(false)
+    expect(health.problems).toEqual([
+      "The recorder on the server has said nothing for 12 minutes. It is down, or it cannot reach the store. What follows is its last report.",
+    ])
+  })
+
+  it("says so when the server and the shifts record at the same time, and when the server keeps one copy", () => {
+    const server = { ...SERVER, secondCopy: false }
+    const health = recorderHealth(input({ facts: { ...FACTS, server } }))
+    expect(health.problems).toEqual([
+      expect.stringContaining(
+        "Shifts on Vercel are recording into the same store"
+      ),
+    ])
+    expect(health.missing).toEqual([
+      "The recorder on the server keeps one copy only. Set RECORDER_SECOND_COPY there.",
+    ])
   })
 
   it("lists what is not set up: the store, the key, the secret and the second copy", () => {

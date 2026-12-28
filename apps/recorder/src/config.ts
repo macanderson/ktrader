@@ -7,9 +7,9 @@ import type { KalshiCredentials } from "@ktrader/kalshi/sign"
 
 import { COINS, FAMILIES, INDEX_IDS } from "./families"
 import type { Coin } from "./families"
-import { MINUTE, SECOND } from "./format"
+import { hourStart, isHourName, MINUTE, SECOND } from "./format"
 import { forbiddenIn } from "./sources"
-import { openStore, StoreSettingError } from "./stores"
+import { openStore, StoreSettingError } from "./open-store"
 import type { FileStore } from "./stores"
 
 export type Env = Readonly<Record<string, string | undefined>>
@@ -22,6 +22,15 @@ export interface Config {
   /** Null when the owner chose "none". */
   second: FileStore | null
   families: string[]
+  /**
+   * The first hour (UTC) that goes to the stores, such as "2026-12-30T00". Hours
+   * before it are recorded and thrown away. For taking over from another
+   * recorder at the turn of a day, without a gap and without two files for one
+   * hour. Null to keep every hour.
+   */
+  copyFrom: string | null
+  /** Whether the health report also goes to the primary store once a minute, where the web app reads it. */
+  publishHealth: boolean
   /** Families the nightly check saves minute prices and results of without recording them live. */
   extraFamilies: string[]
   coins: readonly Coin[]
@@ -160,6 +169,16 @@ export function readConfig(env: Env): Config {
     return text
   }, null)
 
+  const copyFrom = attempt(() => {
+    const text = env.RECORDER_COPY_FROM?.trim() ?? ""
+    if (text === "") return null
+    if (!isHourName(text) || Number.isNaN(hourStart(text)))
+      throw new ProblemError(
+        `RECORDER_COPY_FROM is ${JSON.stringify(text)}. Set it to an hour in UTC, such as 2026-12-30T00, or leave it out to keep every hour.`
+      )
+    return text
+  }, null)
+
   const families = names("RECORDER_FAMILIES", FAMILIES)
   if (families.length === 0)
     problems.push(
@@ -171,6 +190,9 @@ export function readConfig(env: Env): Config {
     extraFamilies: names("RECORDER_NIGHTLY_EXTRA_FAMILIES", []).filter(
       (family) => !families.includes(family)
     ),
+    copyFrom,
+    // Somebody who can read a folder can read the health file next to it.
+    publishHealth: primary !== null && primary.kind !== "folder",
     coins: COINS,
     indexIds,
     flushMs: number("RECORDER_FLUSH_MS", 200, 10, 5_000),
