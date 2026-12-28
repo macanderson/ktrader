@@ -70,9 +70,9 @@ real-time index. If the key is entitled to it we use it (`official`). Otherwise 
 use the median of several exchanges (`estimate`), and the page says so. The
 official index is never stored or republished.
 
-**Which exchanges.** Kraken, Bitstamp and Bullish. Coinbase, Gemini and Crypto.com
+**Which exchanges.** Kraken and Bitstamp. Coinbase, Gemini, Crypto.com and Bullish
 are left out of the app and the research: their terms rule out using their prices
-for an index, a fair value or a trading algorithm, even for private use.
+for an index, a fair value, a derived work or a trading algorithm without consent.
 
 ## From price to verdict
 

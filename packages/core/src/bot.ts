@@ -2,8 +2,9 @@
  * The trading bot as the rest of the app sees it.
  *
  * The bot is a separate always-on process. The web app never places orders: it
- * writes a `BotControl` document and reads `BotStatus`. The stop button also
- * cancels orders at the exchange directly, so it works even if the bot is hung.
+ * writes a `BotControl` document and reads `BotStatus`. A stop is carried out by
+ * the bot. If the bot itself is gone nobody can carry it out, so waiting orders
+ * never live longer than two minutes at the exchange.
  */
 import type {
   Fill,
