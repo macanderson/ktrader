@@ -1,0 +1,208 @@
+#!/bin/bash
+# `ktrader-bot releases` fetches the newest version that has passed CI, tells the page
+# about it, and moves the bot only when the owner has asked. Docker, systemd and the
+# program that talks to the page are stand-ins here. Git, the lock and the files are
+# real, so this needs an administrator, and a machine that is thrown away afterwards.
+set -euo pipefail
+
+folder=$(mktemp -d)
+PATH=$folder/bin:$PATH
+export STATE=$folder/state CALLS=$folder/calls
+mkdir -p "$folder/bin" "$STATE/images" "$STATE/registry"
+
+cat >"$folder/bin/docker" <<'STUB'
+#!/bin/bash
+# An image is a file with the commit that it was made from.
+echo "docker $*" >>"$CALLS"
+file() { echo "$STATE/images/${1//\//_}"; }
+case "$1 ${2:-}" in
+"image inspect") cat "$(file "${*: -1}")" ;;
+"pull --quiet")
+  [[ ! -e $STATE/private ]] || { echo "Error response from daemon: denied" >&2 && exit 1; }
+  [[ -e $STATE/registry/${3##*:} ]] || { echo "Error response from daemon: manifest unknown" >&2 && exit 1; }
+  cp "$STATE/registry/${3##*:}" "$(file "$3")"
+  ;;
+"tag "*) cp "$(file "$2")" "$(file "$3")" ;;
+"rmi "*) rm "$(file "$2")" ;;
+"build "*) git -C /opt/ktrader rev-parse HEAD >"$(file ktrader-bot:next)" ;;
+"run "*)
+  told=${*#*src/release.ts }
+  if [[ $told == look ]]; then
+    cat >"$STATE/facts"
+    if [[ -e $STATE/asked ]]; then cat "$STATE/asked" && rm "$STATE/asked"; fi
+  else
+    echo "$told" >>"$STATE/told"
+  fi
+  ;;
+esac
+STUB
+cat >"$folder/bin/systemctl" <<'STUB'
+#!/bin/bash
+echo "systemctl $*" >>"$CALLS"
+unit=${*: -1}
+case $1 in
+is-enabled) [[ $(<"$STATE/place") == "${unit#ktrader-bot@}" ]] ;;
+enable) [[ $unit != ktrader-bot@? ]] || echo "${unit#ktrader-bot@}" >"$STATE/place" ;;
+start) [[ ! -e $STATE/broken ]] ;;
+show) echo 4242 ;;
+esac
+STUB
+printf '#!/bin/bash\necho "Took the lease."\n' >"$folder/bin/journalctl"
+printf '#!/bin/bash\n' >"$folder/bin/sleep"
+# A moment between two decisions of the bot.
+# shellcheck disable=SC2016
+printf '#!/bin/bash\n[[ $1 != +%%-S ]] || { echo 20 && exit; }\nexec /usr/bin/date "$@"\n' >"$folder/bin/date"
+chmod +x "$folder"/bin/*
+
+# main, with what the server needs of it.
+main=$folder/main
+git init --quiet --initial-branch main "$main"
+git -C "$main" config user.name ci
+git -C "$main" config user.email ci@example.com
+mkdir -p "$main/apps/bot/deploy" "$main/docs"
+cp -r apps/bot/deploy/aws "$main/apps/bot/deploy/aws"
+commit() { # Changes one file and names the commit.
+  echo "$2" >>"$main/$1"
+  git -C "$main" add .
+  git -C "$main" commit --quiet -m "$2"
+  git -C "$main" rev-parse HEAD
+}
+passes() { echo "$1" >"$STATE/registry/$1"; }
+
+first=$(commit apps/bot/code "The first version")
+rm -rf /opt/ktrader
+git clone --quiet "$main" /opt/ktrader
+echo a >"$STATE/place"
+echo "$first" | tee "$STATE/images/ktrader-bot:a" >"$STATE/images/ktrader-bot:next"
+
+look() {
+  : >"$CALLS"
+  : >"$STATE/told"
+  bash /opt/ktrader/apps/bot/deploy/aws/ktrader-bot.sh releases
+}
+fact() { jq -r "$1" "$STATE/facts"; }
+is() {
+  if [[ $1 != "$2" ]]; then
+    echo "Expected \"$2\" and got \"$1\"."
+    cat "$CALLS"
+    exit 1
+  fi
+}
+image() { cat "$STATE/images/ktrader-bot:$1"; }
+none() { # Nothing of this kind was called.
+  if grep -E "$1" "$CALLS"; then
+    echo "This must not happen here."
+    exit 1
+  fi
+}
+
+echo "Without anything new, nothing happens."
+look
+is "$(fact .current.commit)" "$first"
+is "$(fact .ready)" null
+is "$(fact .previous)" null
+is "$(fact .problem)" null
+none "docker pull|systemctl (start|stop)"
+
+echo "A change that is not the bot's is no new version."
+commit docs/page "A page of the docs" >/dev/null
+look
+none "docker pull"
+is "$(fact .ready)" null
+
+echo "A version is fetched once its image is there, and the bot goes on."
+second=$(commit apps/bot/code "The second version")
+third=$(commit apps/bot/code "A change that has not passed yet")
+look
+is "$(fact .ready)" null
+passes "$second"
+look
+is "$(image next)" "$second"
+is "$(fact .ready.commit)" "$second"
+is "$(fact .ready.count)" 1
+is "$(fact '.ready.changes | join("|")')" "The second version"
+is "$(fact .own)" "$second"
+is "$(<"$STATE/place")" a
+none "systemctl (start|stop)"
+
+echo "It is not fetched again."
+look
+none "docker pull .*$second"
+
+echo "The owner's click starts it next to the old one, and only then ends the old one."
+echo "move $second click-1" >"$STATE/asked"
+look
+is "$(<"$STATE/place")" b
+is "$(image b)" "$second"
+is "$(<"$STATE/told")" "finish click-1"
+is "$(grep -oE "systemctl (start|enable|stop) ktrader-bot@.$" "$CALLS" | tail -3 | paste -sd ,)" \
+  "systemctl start ktrader-bot@b,systemctl enable ktrader-bot@b,systemctl stop ktrader-bot@a"
+is "$(git -C /opt/ktrader rev-parse HEAD)" "$second"
+test -x /usr/local/bin/ktrader-bot
+look
+is "$(fact .current.commit)" "$second"
+is "$(fact .ready)" null
+is "$(fact .previous.commit)" "$first"
+
+echo "The version before is still there, so going back fetches nothing."
+echo "move $first click-2" >"$STATE/asked"
+look
+is "$(<"$STATE/place")" a
+is "$(<"$STATE/told")" "finish click-2"
+none "docker (pull .*$first|build)"
+# The newer script stays: the old version may not know how to look for new ones.
+is "$(git -C /opt/ktrader rev-parse HEAD)" "$second"
+is "$(fact .ready.commit)" "$second"
+is "$(fact .previous)" null
+
+echo "A version that does not start leaves the old one alone."
+passes "$third"
+look
+is "$(fact .ready.commit)" "$third"
+echo "move $third click-3" >"$STATE/asked"
+touch "$STATE/broken"
+if look; then
+  echo "It must say that the move failed."
+  exit 1
+fi
+rm "$STATE/broken"
+is "$(<"$STATE/place")" a
+is "$(cut -d' ' -f1,2 "$STATE/told")" "fail click-3"
+none "systemctl (stop|disable) ktrader-bot@a"
+
+echo "A move that was cut off after the change is brought to its end."
+echo "finish $first click-4" >"$STATE/asked"
+look
+is "$(<"$STATE/told")" "finish click-4"
+
+echo "Images that nobody may fetch are told to the owner."
+fourth=$(commit apps/bot/code "The fourth version")
+touch "$STATE/private"
+look
+look
+is "$(fact .problem | grep -c "make it public")" 1
+rm "$STATE/private"
+look
+look
+is "$(fact .problem)" null
+
+echo "While one is at it, another one does nothing."
+(
+  exec 9>/run/ktrader/release.lock
+  flock 9
+  look
+  test ! -s "$CALLS"
+)
+
+echo "An update by hand takes the image that CI made, and builds when there is none."
+: >"$CALLS"
+/usr/local/bin/ktrader-bot update "$fourth"
+grep -q "docker build" "$CALLS"
+is "$(<"$STATE/place")" b
+is "$(image b)" "$fourth"
+passes "$third"
+: >"$CALLS"
+/usr/local/bin/ktrader-bot update "$third"
+none "docker build"
+is "$(image a)" "$third"
+echo "All as it should be."
