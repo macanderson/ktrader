@@ -1,13 +1,24 @@
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { PageLike } from "./leave"
 import { leaveForSignIn, watchSession } from "./leave"
 
 const pageAt = (pathname: string, search = "") => {
   const assign = vi.fn<(url: string | URL) => void>()
-  const page: PageLike = { location: { pathname, search, assign } }
-  return { page, assign }
+  const events = new EventTarget()
+  const page: PageLike = {
+    location: { pathname, search, assign },
+    addEventListener: (type, listener, options) =>
+      events.addEventListener(type, listener, options),
+  }
+  /** The browser puts another page in its place. */
+  const hide = () => events.dispatchEvent(new Event("pagehide"))
+  return { page, assign, hide }
 }
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 describe("leaveForSignIn", () => {
   it("goes to the sign-in page, which leads back to this one", () => {
@@ -28,6 +39,37 @@ describe("leaveForSignIn", () => {
     const { page, assign } = pageAt("/sign-in", "?next=%2Fbot")
     leaveForSignIn(page)
     expect(assign).not.toHaveBeenCalled()
+  })
+
+  it("starts once, however many requests are refused, so that no start cancels the one before", async () => {
+    const { page, assign } = pageAt("/levels")
+    const refused = watchSession(
+      () => Promise.resolve(new Response(null, { status: 401 })),
+      page
+    )
+    leaveForSignIn(page)
+    await Promise.all([refused("/api/settings"), refused("/api/playbook")])
+    expect(assign).toHaveBeenCalledExactlyOnceWith("/sign-in?next=%2Flevels")
+  })
+
+  it("leaves again when the browser brings the page back and the session is still over", () => {
+    const { page, assign, hide } = pageAt("/levels")
+    leaveForSignIn(page)
+    hide()
+    leaveForSignIn(page)
+    expect(assign).toHaveBeenCalledTimes(2)
+  })
+
+  it("tries again after half a minute when the loading was stopped and the page is still here", () => {
+    vi.useFakeTimers()
+    const { page, assign } = pageAt("/levels")
+    leaveForSignIn(page)
+    vi.advanceTimersByTime(29_000)
+    leaveForSignIn(page)
+    expect(assign).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(1_000)
+    leaveForSignIn(page)
+    expect(assign).toHaveBeenCalledTimes(2)
   })
 })
 

@@ -25,6 +25,11 @@ import type {
 import type { OrderTally, TradeTally } from "@ktrader/core/records/bot-trades"
 import { ruleHash as hashOf } from "@ktrader/core/rules/schema"
 import {
+  newRuleToStore,
+  readRule,
+  ruleToStore,
+} from "@ktrader/core/strategy/upgrade"
+import {
   and,
   asc,
   countDistinct,
@@ -126,16 +131,39 @@ export interface SavedRule {
   committedTs: number | null
 }
 
+/**
+ * A row with its rule in the shape of today. The hash stays the one of the rule as it
+ * was saved. A rule that cannot be read stays as it is: its owner still sees it in the
+ * list, and the backtest refuses to run it.
+ */
+function inShapeOfToday<T extends { rule: Rule }>(row: T): T {
+  const read = readRule(row.rule)
+  return read.ok ? { ...row, rule: read.rule } : row
+}
+
+/** What goes into the column. Its type is the rule of today, and storage keeps every shape there was. */
+const column = (rule: Rule): Rule => newRuleToStore(rule) as Rule
+
+/** The same for the plan of a run, with its rule as the bot's documents have it. */
+const planColumn = (plan: BotPlan): BotPlan =>
+  plan.kind === "rule"
+    ? { ...plan, rule: ruleToStore(plan.rule) as Rule }
+    : plan
+
+const planOfToday = (plan: BotPlan): BotPlan =>
+  plan.kind === "rule" ? inShapeOfToday(plan) : plan
+
 /** Last changed first. */
 export async function listRules(
   db: Db,
   { userId }: Viewer
 ): Promise<SavedRule[]> {
-  return db
+  const rows = await db
     .select(omit(getTableColumns(savedRules), "userId", "accountId"))
     .from(savedRules)
     .where(eq(savedRules.userId, userId))
     .orderBy(desc(savedRules.updatedTs), asc(savedRules.id))
+  return rows.map(inShapeOfToday)
 }
 
 /** Creates or changes a rule. Any change to the rule itself makes it a draft again. */
@@ -157,7 +185,7 @@ export async function saveRule(
       accountId,
       id,
       name,
-      rule,
+      rule: column(rule),
       ruleHash,
       createdTs: now,
       updatedTs: now,
@@ -166,7 +194,7 @@ export async function saveRule(
       target: [savedRules.userId, savedRules.id],
       set: {
         name,
-        rule,
+        rule: column(rule),
         ruleHash,
         updatedTs: now,
         committedTs: sql`case when ${savedRules.ruleHash} = ${ruleHash} then ${savedRules.committedTs} end`,
@@ -229,7 +257,13 @@ export async function recordTrial(
   // Refused in two cases: this trial is already there, or the rule has had its one locked look.
   await db
     .insert(trials)
-    .values({ ...trial, userId, accountId, ruleHash: hashOf(trial.rule) })
+    .values({
+      ...trial,
+      rule: column(trial.rule),
+      userId,
+      accountId,
+      ruleHash: hashOf(trial.rule),
+    })
     .onConflictDoNothing()
   const found = await db
     .select({ id: trials.id })
@@ -272,7 +306,7 @@ export async function findLockedTrial(
         eq(trials.locked, true)
       )
     )
-  return row ?? null
+  return row ? inShapeOfToday(row) : null
 }
 
 export async function listTrials(
@@ -293,7 +327,8 @@ export async function listTrials(
     )
     .orderBy(...newestFirst(trials.ts, trials.id))
     .limit(size + 1)
-  return toPage(rows, size, (trial) => trial)
+  // A look at the locked weeks is found by comparing these rules with a saved one, so both need one shape.
+  return toPage(rows.map(inShapeOfToday), size, (trial) => trial)
 }
 
 // The bot's history
@@ -347,7 +382,13 @@ export async function saveBotHistory(
   await db.transaction(async (tx) => {
     await tx
       .insert(botRuns)
-      .values({ ...run, userId, accountId, botId })
+      .values({
+        ...run,
+        plan: planColumn(run.plan),
+        userId,
+        accountId,
+        botId,
+      })
       .onConflictDoUpdate({
         target: [botRuns.userId, botRuns.id],
         set: incoming(botRuns),
@@ -395,7 +436,8 @@ export async function listRuns(
     )
     .orderBy(...newestFirst(botRuns.startedTs, botRuns.id))
     .limit(size + 1)
-  return toPage(rows, size, ({ startedTs, id }) => ({ ts: startedTs, id }))
+  const runs = rows.map((run) => ({ ...run, plan: planOfToday(run.plan) }))
+  return toPage(runs, size, ({ startedTs, id }) => ({ ts: startedTs, id }))
 }
 
 export async function listOrders(

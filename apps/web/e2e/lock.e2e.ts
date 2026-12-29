@@ -310,15 +310,55 @@ test.describe("locked with a key", () => {
     page,
     context,
   }) => {
+    // Signed in without a page: the sign-in page asks for prices too, and is refused.
+    const signedIn = await page.request.post("/api/session", {
+      data: { key: MADE_UP_KEY },
+    })
+    expect(signedIn.ok()).toBe(true)
+    // The test holds the stream of prices, so that it can break the stream and nothing else.
+    let breakStream = (): void => undefined
+    const isBroken = new Promise<void>((resolve) => {
+      breakStream = resolve
+    })
+    await context.route("**/api/stream", async (route) => {
+      await isBroken
+      await route.abort("connectionreset")
+    })
+    // Whatever else the page asks for first is answered while the session lasts.
+    const firstAnswers = Promise.all(
+      ["start", "settings", "playbook/hourly"].map((name) =>
+        page.waitForResponse(`**/api/${name}`)
+      )
+    )
+    const stream = page.waitForRequest("**/api/stream")
+    await page.goto("/levels")
+    await expect(userMenu(page)).toBeVisible()
+    for (const answer of await firstAnswers)
+      expect(answer.status(), answer.url()).not.toBe(401)
+    await stream
+    // The session ends, and then the stream breaks.
+    await context.clearCookies({ name: SESSION })
+    const why = page.waitForResponse("**/api/session")
+    breakStream()
+    // The page asks why, is refused, and leaves.
+    expect((await why).status()).toBe(401)
+    await page.waitForURL("**/sign-in?next=%2Flevels", { timeout: 45_000 })
+    await expect(field(page)).toBeVisible()
+  })
+
+  test("a page goes to the sign-in page when the network comes back after the session ended", async ({
+    page,
+    context,
+  }) => {
     await page.goto("/levels")
     await signIn(page)
     await page.waitForURL("**/levels")
     await expect(userMenu(page)).toBeVisible()
-    // The stream of prices is open. The session ends, and then the connection breaks.
-    await context.clearCookies({ name: SESSION })
+    // The network goes first: a page that is refused before that would leave with no network to load the next one.
     await context.setOffline(true)
+    await context.clearCookies({ name: SESSION })
     await context.setOffline(false)
-    // The page tries again, is refused, asks why, and leaves.
+    // Several parts of the page ask again and are refused. The page leaves once.
     await page.waitForURL("**/sign-in?next=%2Flevels", { timeout: 45_000 })
     await expect(field(page)).toBeVisible()
   })

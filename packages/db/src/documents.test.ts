@@ -162,6 +162,31 @@ describe("datasets", () => {
     expect(seen).toEqual(["012", "012", "-12", "-12", "-12", "-1-", "01-"])
   })
 
+  it("keep the number of missing events, and read a manifest from before it", async () => {
+    const shard = await saveShard(store, "windows", day(0))
+    const empty = { from: NOW + DAY, to: NOW + 2 * DAY, missingEvents: 96 }
+    await publishDataset(
+      store,
+      about,
+      [{ ...shard, missingEvents: 3 }],
+      [empty]
+    )
+    const saved = await loadDataset(store, "windows")
+    expect(saved?.shards[0]?.missingEvents).toBe(3)
+    expect(saved?.emptyDays).toEqual([empty])
+
+    const name = "datasets/manifests/windows.json"
+    const { emptyDays: _, ...older } = { ...saved, shards: [shard] }
+    await store.write(name, JSON.stringify(older))
+    const read = await loadDataset(store, "windows")
+    expect(read?.shards).toEqual([shard])
+    expect(read?.emptyDays).toBeUndefined()
+
+    const broken = { ...older, shards: [{ ...shard, missingEvents: -1 }] }
+    await store.write(name, JSON.stringify(broken))
+    expect(await loadDataset(store, "windows")).toBeNull()
+  })
+
   it("cannot be published with a shard that is not there", async () => {
     const shard = await saveShard(store, "windows", day(0))
     await expect(

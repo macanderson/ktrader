@@ -808,6 +808,35 @@ describe("the paper bot", () => {
     ])
   })
 
+  it("takes the price after a signal as fresh when Kalshi's clock is behind", async () => {
+    const desk = bench()
+    const trader = desk.trader("a")
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(TAKE)
+    await desk.run(8_000)
+    const at = (await desk.signals())[1]?.line.ts ?? 0
+    await desk.run(at + 58_000 - desk.now)
+    const quote = {
+      ticker: TICKER,
+      ts: desk.now - 60_000,
+      provenTs: desk.now,
+      bid: 5_100,
+      bidQty: CONTRACT,
+      ask: 5_300,
+      askQty: CONTRACT,
+      last: null,
+    }
+    trader.hear({ type: "quotes", quotes: [quote] }, desk.now)
+    await desk.run(at + 61_000 - desk.now)
+    const quotes = (await desk.signals()).flatMap(({ line }) =>
+      line.kind === "quote" ? [line] : []
+    )
+    expect(quotes).toMatchObject([
+      { afterMs: 60_000, quote: { bid: 5_100 }, why: null },
+    ])
+  })
+
   it("sells what it holds at a stop when the owner asked for that", async () => {
     const desk = bench()
     const trader = desk.trader("a")

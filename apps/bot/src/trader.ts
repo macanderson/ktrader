@@ -2211,7 +2211,7 @@ export class Trader {
               ? "The bot was not looking at that moment."
               : !quote
                 ? "There was no price."
-                : due - quote.ts > quoteSlackMs
+                : due - confirmedTs(quote) > quoteSlackMs
                   ? "The newest price was too old."
                   : null
         this.line(look, {

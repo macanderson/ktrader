@@ -20,7 +20,11 @@ import { blobStore } from "@ktrader/db"
 import type { BlobService } from "@ktrader/db/testing/blob-service"
 import { createBlobService, TEST_TOKEN } from "@ktrader/db/testing/blob-service"
 
-import { publishSample, sampleDays } from "../lib/backtest/testing"
+import {
+  publishSample,
+  SAMPLE_DATASET,
+  sampleDays,
+} from "../lib/backtest/testing"
 import { NO_LOCK } from "./servers"
 import { test as base } from "./support"
 
@@ -32,6 +36,9 @@ export const OPEN_DAYS = 35
 export const LOCKED_DAYS = 4
 export const PER_DAY = 12
 export const LOCKED_FROM = FIRST_DAY + OPEN_DAYS * DAY
+
+/** The sample's second day, 8 September, lacks this many events. */
+export const MISSING_EVENTS = 3
 
 /** The made-up contracts, one list for each day. */
 export const sampleMarkets = (): MarketBars[][] =>
@@ -194,7 +201,13 @@ async function serveSample(
     async fill() {
       service = createBlobService()
       await withBlobs(service, () =>
-        publishSample(blobStore(), sampleMarkets(), LOCKED_FROM)
+        publishSample(
+          blobStore(),
+          sampleMarkets(),
+          LOCKED_FROM,
+          SAMPLE_DATASET,
+          { 1: MISSING_EVENTS }
+        )
       )
     },
     async close() {

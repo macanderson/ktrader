@@ -4,13 +4,15 @@
  *
  * One shard per dataset and UTC day, saved once the day is over and its results
  * are in. A day is never changed afterwards, so a browser can keep its shard for
- * good. The newest four weeks are locked: a rule may look at them once, after its
+ * good. Events without a result are left out, and their number is saved with the
+ * day. A day for which nothing at all came back is asked for again until the next
+ * one is due. The newest four weeks are locked: a rule may look at them once, after its
  * owner has committed to it.
  *
  * "jobs/history.json" remembers how far each dataset has come.
  */
 import type { DatasetInfo } from "@ktrader/core"
-import type { DatasetManifest, DocumentStore } from "@ktrader/db"
+import type { DatasetManifest, DocumentStore, EmptyDay } from "@ktrader/db"
 import {
   jsonDocument,
   listDatasets,
@@ -22,7 +24,7 @@ import {
 import { isMoment, recordOf, shape } from "@ktrader/db/check"
 
 import type { BarsLoader, PastSeries } from "../bars"
-import { goOnFrom, RESULT_WAIT_MS, startFor } from "../bars"
+import { eventsIn, goOnFrom, RESULT_WAIT_MS, startFor } from "../bars"
 import { KALSHI_LEASE, waitForLease } from "./lease"
 import type { Lease } from "./lease"
 import { sentenceOf } from "./learn"
@@ -40,6 +42,11 @@ const LONGEST_STEP_MS = 400 * SECOND
 const END_MARGIN_MS = 15 * SECOND
 const LEASE_MARGIN_MS = 30 * SECOND
 const LOCKED_WEEKS = 4
+/**
+ * How long after its end a day without a single market is asked for again. By then
+ * the next day is due, so an outage at Kalshi never holds up the days after it.
+ */
+const EMPTY_WAIT_MS = RESULT_WAIT_MS + DAY
 
 export interface DatasetPlan extends Pick<
   DatasetInfo,
@@ -139,11 +146,12 @@ export interface HistoryRequest extends JobTools {
 }
 
 export interface HistoryDid {
-  state: "up_to_date" | "behind" | "busy" | "no_file_storage"
+  /** `waiting`: all that is left is a day that nothing came back for yet. */
+  state: "up_to_date" | "waiting" | "behind" | "busy" | "no_file_storage"
   /** Days added, by dataset. */
   days: Record<string, number>
   markets: number
-  /** Events of those days that were left out, because Kalshi still had no result for them. */
+  /** Events that are missing from those days, because Kalshi still had no result for them. */
   unsettled: number
   /** Datasets whose locked weeks moved on. */
   relocked: string[]
@@ -228,7 +236,11 @@ export async function runHistory(
       state.through[plan.id] = dayEnd
       state.lockedFrom[plan.id] = lockedFrom
     }
-    const publish = (plan: DatasetPlan, shards: DatasetManifest["shards"]) =>
+    const publish = (
+      plan: DatasetPlan,
+      shards: DatasetManifest["shards"],
+      emptyDays: readonly EmptyDay[]
+    ) =>
       publishDataset(
         store,
         {
@@ -239,7 +251,8 @@ export async function runHistory(
           lockedFrom,
           source: plan.source,
         },
-        shards
+        shards,
+        emptyDays
       )
 
     let hasRead = false
@@ -255,26 +268,42 @@ export async function runHistory(
         const from = through(plan)
         const dayEnd = from + DAY
         const unsettled = new Set<number>()
-        const bars = await load(
-          { series: plan.series, from: from + MINUTE, to: dayEnd },
-          signal,
-          (closeTs) => unsettled.add(closeTs)
+        const day = { series: plan.series, from: from + MINUTE, to: dayEnd }
+        const bars = await load(day, signal, (closeTs) =>
+          unsettled.add(closeTs)
         )
-        const kept = (await loadDataset(store, plan.id))?.shards ?? []
+        if (bars.length === 0 && clock.now() < dayEnd + EMPTY_WAIT_MS) {
+          if (did.state === "up_to_date") did.state = "waiting"
+          break
+        }
+        const saved = await loadDataset(store, plan.id)
+        // A day that was saved before a crash is replaced, not added twice.
+        const isOther = ({ to }: { to: number }) => to <= from || to > dayEnd
+        const shards = (saved?.shards ?? []).filter(isOther)
+        const emptyDays = (saved?.emptyDays ?? []).filter(isOther)
+        const missingEvents = bars.length > 0 ? unsettled.size : eventsIn(day)
         if (bars.length > 0) {
           const shard = await saveShard(store, plan.id, bars)
-          // A day that was saved before a crash is replaced, not added twice.
-          const others = kept.filter(({ to }) => to <= from || to > dayEnd)
-          await publish(plan, [...others, shard])
+          await publish(
+            plan,
+            [...shards, { ...shard, missingEvents }],
+            emptyDays
+          )
           did.markets += bars.length
-        }
+        } else if (shards.length > 0)
+          // Before the first day with markets there is no dataset yet, so nothing is missing from it.
+          await publish(plan, shards, [
+            ...emptyDays,
+            { from, to: dayEnd, missingEvents },
+          ])
         await remember(plan, dayEnd)
         did.days[plan.id] = (did.days[plan.id] ?? 0) + 1
-        did.unsettled += unsettled.size
+        did.unsettled += missingEvents
       }
       if (isStale(plan) && !signal.aborted) {
-        const kept = (await loadDataset(store, plan.id))?.shards ?? []
-        if (kept.length > 0) await publish(plan, kept)
+        const saved = await loadDataset(store, plan.id)
+        if (saved && saved.shards.length > 0)
+          await publish(plan, saved.shards, saved.emptyDays ?? [])
         await remember(plan, through(plan))
         did.relocked.push(plan.id)
       }
@@ -289,7 +318,9 @@ export async function runHistory(
   return done(
     did.state === "behind"
       ? "There are finished days left to add. The next run carries on."
-      : null
+      : did.state === "waiting"
+        ? "Nothing came back for the newest finished day yet. The next run asks again."
+        : null
   )
 }
 
