@@ -36,6 +36,9 @@ const WORTH_MS = 10_000
 /** The bot's decision is in its status a few seconds after its turn. */
 const DECIDING_MS = 12_000
 
+/** The part of the desk that counts here. */
+type Current = Pick<WindowView, "spec" | "quote">
+
 /** What the page can say in one glance. `buy`: the rule buys at the price of this moment. `called`: the bot has bought. */
 export type Call =
   | { kind: "buy"; side: Side; price: Price }
@@ -102,7 +105,7 @@ export interface LiveView {
 
 function holdingOf(
   position: Position,
-  current: WindowView | null,
+  current: Current | null,
   now: number,
   clock: number | null
 ): Holding | null {
@@ -208,7 +211,7 @@ export function liveView({
   reading: BotReading
   history: BotHistory | null
   /** The 15-minute contract that this browser reads prices of. */
-  current: WindowView | null
+  current: Current | null
   /** What the rule makes of those prices. */
   call: TurnReading | null
   /** By the clock of the server that read the status. */

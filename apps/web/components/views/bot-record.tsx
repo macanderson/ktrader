@@ -451,7 +451,7 @@ export function BotRecord({
           />
         ) : (
           <div className="grid gap-4 rounded-xl border bg-card p-5 md:p-7">
-            <Stats view={view} />
+            <Stats view={view} own={own?.state === "ready" ? own.trades : []} />
             <p className="text-xs text-muted-foreground">
               The bot saves its trades about every 15 minutes, so the newest
               ones can be missing.

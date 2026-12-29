@@ -293,7 +293,7 @@ test.describe("locked with a key", () => {
     await page.waitForURL("**/bot?practice=1")
     await expect(
       seen(page.getByRole("main")).getByRole("button", {
-        name: "Check the chain",
+        name: "Show the history",
       })
     ).toBeVisible()
     // The session ends: it ran out, or the owner signed out in another tab.
