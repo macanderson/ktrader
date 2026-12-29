@@ -428,6 +428,83 @@ describe("a command", () => {
     })
   })
 
+  it.each([true, false])(
+    "stop now writes down whether it sells: %s",
+    async (sells) => {
+      const tools = bench()
+      await writeBotStatus(tools.store, owner, STATUS)
+      valueOf(await sendCommand(tools, { kind: "arm", forMs: HOUR }))
+      tools.clock.now += MINUTE
+      const answer = valueOf(await sendCommand(tools, { kind: "stop", sells }))
+      expect(answer.reading.control).toMatchObject({
+        enabled: false,
+        flattenOnStop: sells,
+      })
+      expect(answer.entry.command).toEqual({ kind: "stop", sells })
+    }
+  )
+
+  it("stop now does not wait for a status that does not come", async () => {
+    const store = blobStore()
+    let silent = false
+    const tools = bench(owner, {
+      ...store,
+      read: (name) => {
+        if (!silent || !name.endsWith("status.json")) return store.read(name)
+        // Only the read before the stop: the answer to the page reads it again.
+        silent = false
+        return new Promise(() => undefined)
+      },
+    })
+    await writeBotStatus(tools.store, owner, STATUS)
+    valueOf(await sendCommand(tools, { kind: "arm", forMs: HOUR }))
+    silent = true
+    const answer = valueOf(
+      await sendCommand(tools, { kind: "stop", sells: true })
+    )
+    expect(silent).toBe(false)
+    expect(answer.reading.control).toMatchObject({
+      enabled: false,
+      flattenOnStop: false,
+    })
+  })
+
+  it("stop now is carried out whatever is sent as the choice", async () => {
+    const tools = bench()
+    valueOf(await sendCommand(tools, { kind: "arm", forMs: HOUR }))
+    const answer = valueOf(
+      await sendCommand(tools, { kind: "stop", sells: "yes" })
+    )
+    expect(answer.entry.command).toEqual({ kind: "stop" })
+    expect(answer.reading.control).toMatchObject({
+      enabled: false,
+      flattenOnStop: false,
+    })
+  })
+
+  it.each(["demo", "live"] as const)(
+    "stop now stops a bot on %s and does not let it be told to sell",
+    async (mode) => {
+      // Told to trade there, and still there after the plan went back to paper.
+      for (const planned of [mode, "paper"] as const) {
+        const tools = bench()
+        await setBotPlan(tools.store, owner, NOW - MINUTE, {
+          mode: planned,
+          plan: defaultPlan(),
+          flattenOnStop: false,
+        })
+        await writeBotStatus(tools.store, owner, { ...STATUS, mode })
+        const answer = valueOf(
+          await sendCommand(tools, { kind: "stop", sells: true })
+        )
+        expect(answer.reading.control).toMatchObject({
+          enabled: false,
+          flattenOnStop: false,
+        })
+      }
+    }
+  )
+
   it("new limits are written as they were sent, and arm nothing", async () => {
     const tools = bench()
     const limits = { ...DEFAULT_LIMITS, maxDailyLoss: 10_000_000 }

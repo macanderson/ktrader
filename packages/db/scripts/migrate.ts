@@ -23,7 +23,7 @@ import {
 } from "../src/client"
 import { type Migration, MIGRATIONS } from "../src/migrations"
 
-/** Applies what is missing, unless `onlyLook`, and tells `say` about it. */
+/** Applies what is missing, unless `onlyLook`, and tells `say` about it. Returns how many are missing afterwards. */
 export async function deploy(
   db: Db,
   {
@@ -35,24 +35,25 @@ export async function deploy(
     say: (line: string) => void
     migrations?: readonly Migration[]
   }
-): Promise<void> {
+): Promise<number> {
   const missing = pendingMigrations(await appliedMigrations(db), migrations)
   if (missing.length === 0) {
     say("The database is up to date.")
-    return
+    return 0
   }
   const names = missing.map(({ tag }) => tag).join(", ")
   say(`${onlyLook ? "Still to apply" : "Applying"}: ${names}`)
-  if (onlyLook) return
+  if (onlyLook) return missing.length
   await ensureSchema(db, migrations)
   say("Done.")
+  return 0
 }
 
 /** Signs in with `url` and does the deploy step there. */
 export async function runDeploy(
   url: string,
   { onlyLook }: { onlyLook: boolean }
-): Promise<void> {
+): Promise<number> {
   // No limit on how long a query takes, unlike the app's own pool: reading a large table is allowed here.
   const pool = new Pool({
     connectionString: withStrictTls(url),
@@ -61,7 +62,7 @@ export async function runDeploy(
   })
   pool.on("error", () => undefined)
   try {
-    await deploy(onPool(pool), {
+    return await deploy(onPool(pool), {
       onlyLook,
       say: (line) => process.stdout.write(`${line}\n`),
     })

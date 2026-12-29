@@ -78,9 +78,10 @@ only what someone who works in this repository should know first.
 - Saving settings to an account never ran against the real Neon database. On the
   deployed app, change the bankroll, then open ktrader in a second browser: it
   should show the same amount: [#57](https://github.com/macanderson/ktrader/issues/57).
-- The owner lock was tried on Vercel in production only, not on a preview: [data #58](https://github.com/macanderson/ktrader-data/issues/58).
-- The journal can fill a small database plan within weeks. At 900 MB
-  `flushJournal` stops copying: [data #86](https://github.com/macanderson/ktrader-data/issues/86).
+- The owner lock was tried on Vercel in production only, not on a preview. How the app
+  looks there without a key was only seen with `next start`: [data #58](https://github.com/macanderson/ktrader-data/issues/58).
+- The journal sends far fewer predictions to the database than it did. Nobody has
+  measured yet how fast it grows now: [data #86](https://github.com/macanderson/ktrader-data/issues/86).
 
 ## Open doubts
 
@@ -91,6 +92,6 @@ only what someone who works in this repository should know first.
 - A refused request from another account is not written to the bot's list of
   commands: [#82](https://github.com/macanderson/ktrader/issues/82).
 - Nobody has opened each kind of contract link once to check where it leads: [#82](https://github.com/macanderson/ktrader/issues/82).
-- The Bot page cannot choose the rule, the mode or whether a stop sells what the
-  bot holds. It arms the plan the control document holds, and the default plan
-  when there is none: [#99](https://github.com/macanderson/ktrader/issues/99).
+- The Bot page says which rule and mode the next arm uses, and cannot choose
+  them. It arms the plan the control document holds, and the default plan when
+  there is none: [#99](https://github.com/macanderson/ktrader/issues/99).

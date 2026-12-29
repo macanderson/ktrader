@@ -357,6 +357,17 @@ export function createHub(options: HubOptions): Hub {
     ]
   }
 
+  /**
+   * The clock was set back, so the times on our prices say nothing about their age
+   * any more. Everyone starts over without them. What still stands comes again.
+   */
+  function clockSetBack(now: number): void {
+    quotes.clear()
+    books.clear()
+    feedTs = now
+    snapshot().forEach(emit)
+  }
+
   function everySecond(): void {
     const now = clock.now()
     listing.check()
@@ -369,9 +380,13 @@ export function createHub(options: HubOptions): Hub {
   return {
     start() {
       let second = 0
+      let lastNow = -Infinity
       // Contracts open and close on the second, so the second has to be noticed in time.
       const pulse = (): void => {
-        const thisSecond = Math.floor(clock.now() / SECOND)
+        const now = clock.now()
+        if (now < lastNow) clockSetBack(now)
+        lastNow = now
+        const thisSecond = Math.floor(now / SECOND)
         if (thisSecond === second) return
         second = thisSecond
         everySecond()

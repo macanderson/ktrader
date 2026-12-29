@@ -174,11 +174,41 @@ export async function beginningOf(
   now: number,
   signal?: AbortSignal
 ): Promise<number> {
-  const start = startFor(series, now)
+  return outsideArchive(load, series, startFor(series, now), now, signal)
+}
+
+/** `start`, or a day after the end of Kalshi's archive when that is later. */
+async function outsideArchive(
+  load: BarsLoader,
+  series: PastSeries,
+  start: number,
+  now: number,
+  signal?: AbortSignal
+): Promise<number> {
   const archived = await load.archiveEnd?.(signal)
   return archived === undefined
     ? start
     : Math.max(start, lastClose(series, Math.min(now, archived + DAY)))
+}
+
+/** Kalshi's archive never came this close. Whoever has read further need not ask where it ends. */
+const NEVER_ARCHIVED_MS = 30 * DAY
+
+/**
+ * Where to go on for someone who has read everything until `through`, or null for
+ * nothing yet. The archive grows, and after a long pause it holds what comes next.
+ * Nobody would get out of it again, so what it holds by then is left out.
+ */
+export async function goOnFrom(
+  load: BarsLoader,
+  series: PastSeries,
+  through: number | null,
+  now: number,
+  signal?: AbortSignal
+): Promise<number> {
+  if (through === null) return beginningOf(load, series, now, signal)
+  if (now - through < NEVER_ARCHIVED_MS) return through
+  return outsideArchive(load, series, through, now, signal)
 }
 
 export interface NextBars {

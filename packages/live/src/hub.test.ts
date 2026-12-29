@@ -612,6 +612,32 @@ describe("with a key", () => {
     }
   })
 
+  it("forgets every price when the clock is set back, and takes the next one", async () => {
+    const feed = fakeFeed()
+    const { events } = start(NOON + 5 * MINUTE, { openFeed: feed.open })
+    await pass(SECOND)
+    const quote = {
+      ticker: FIRST,
+      bid: 4_000,
+      bidQty: 1,
+      ask: null,
+      askQty: 0,
+      last: null,
+    }
+    feed.sink?.quotes([{ ...quote, ts: Date.now() }])
+    feed.sink?.book({ ticker: FIRST, ts: Date.now(), bids: [], asks: [] })
+    // The line is down, so nobody can say these prices again.
+    feed.status = { ...feed.status, isLive: false }
+    vi.setSystemTime(Date.now() - 5 * SECOND)
+    await pass(SECOND)
+    expect(picture(events).quotes).toEqual({})
+    expect(picture(events).books).toEqual({})
+
+    const ts = Date.now()
+    feed.sink?.quotes([{ ...quote, ts }])
+    expect(picture(events).quotes[FIRST]).toEqual({ ...quote, ts })
+  })
+
   it("ignores prices that are older than what it has", async () => {
     const feed = fakeFeed()
     const { events } = start(NOON + 5 * MINUTE, { openFeed: feed.open })

@@ -5,8 +5,10 @@
  *
  *   pnpm --filter @ktrader/db migrate-live
  *
- * Only a production build changes the database. It signs in with DATABASE_OWNER_URL
- * when that is set, and with the app's own DATABASE_URL otherwise.
+ * Only a production build of main changes the database. Someone can also put another
+ * branch live, and its migrations may never be merged: such a build only looks, and
+ * fails when one is missing. It signs in with DATABASE_OWNER_URL when that is set, and
+ * with the app's own DATABASE_URL otherwise.
  */
 import { realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
@@ -24,7 +26,12 @@ async function main(env: Record<string, string | undefined>): Promise<void> {
     process.stdout.write("No database is connected: nothing to apply.\n")
     return
   }
-  await runDeploy(url, { onlyLook: false })
+  const isMain = env.VERCEL_GIT_COMMIT_REF === "main"
+  const missing = await runDeploy(url, { onlyLook: !isMain })
+  if (missing > 0)
+    throw new Error(
+      "Only a build that Vercel starts for a push to main applies them: merge this branch."
+    )
 }
 
 const started = process.argv[1]

@@ -404,7 +404,9 @@ export const SCORED_SECONDS_LEFT = { min: 300, max: 359 }
  * Whether a prediction is copied to Postgres. An hour has some fifty contracts, and
  * one row a minute for each of them would be nearly everything the database holds.
  * So it gets every minute of an up or down window, every call to buy, and of every
- * other contract the prediction that is scored. The archive has them all.
+ * other contract the prediction that is scored and the one before it: a run that
+ * comes a moment late or not at all would otherwise leave no trace of the contract.
+ * The archive has them all.
  */
 export function isForPostgres({
   kind,
@@ -416,7 +418,7 @@ export function isForPostgres({
   return (
     kind === "updown" ||
     verdict.kind === "trade" ||
-    (left >= SCORED_SECONDS_LEFT.min && left <= SCORED_SECONDS_LEFT.max)
+    (left >= SCORED_SECONDS_LEFT.min && left <= SCORED_SECONDS_LEFT.max + 60)
   )
 }
 
@@ -438,12 +440,13 @@ type SavedHour = Record<string, unknown>
 async function loadHour(
   store: DocumentStore,
   hour: number
-): Promise<SavedHour> {
+): Promise<{ saved: SavedHour; etag: string | null }> {
   const name = archiveOf(hour)
   const found = await store.read(name)
-  if (!found) return {}
+  if (!found) return { saved: {}, etag: null }
   try {
-    return JSON.parse(gunzipSync(found.body).toString("utf8")) as SavedHour
+    const text = gunzipSync(found.body).toString("utf8")
+    return { saved: JSON.parse(text) as SavedHour, etag: found.etag }
   } catch (cause) {
     throw new Error(`${name} is damaged.`, { cause })
   }
@@ -456,11 +459,44 @@ export async function readArchivedHour(
   store: DocumentStore,
   ts: number
 ): Promise<Minute> {
-  const saved = await loadHour(store, hourOf(ts))
+  const { saved } = await loadHour(store, hourOf(ts))
   return join(
     Object.keys(saved)
       .sort()
       .flatMap((name) => parseMinute(saved[name]) ?? [])
+  )
+}
+
+const ARCHIVE_TRIES = 5
+
+/**
+ * Adds documents to the file of their hour. Another run may have added some and
+ * removed them from the journal in the meantime. Its file must not be written over,
+ * so then this one starts again from that.
+ */
+async function addToHour(
+  store: DocumentStore,
+  hour: number,
+  names: readonly string[]
+): Promise<void> {
+  for (let attempt = 1; attempt <= ARCHIVE_TRIES; attempt++) {
+    // An hour gets old a quarter at a time, and a run can be cut off before it removes anything.
+    const { saved, etag } = await loadHour(store, hour)
+    const found = await Promise.all(names.map((name) => store.read(name)))
+    names.forEach((name, i) => {
+      const document = found[i]
+      if (!document) return
+      const added = fromJson(document.body)
+      // A minute that Postgres refused goes early, and can be recorded once more after that.
+      const [before, after] = [parseMinute(saved[name]), parseMinute(added)]
+      saved[name] = before && after ? join([before, after]) : added
+    })
+    const body = gzipSync(JSON.stringify(saved))
+    if ((await store.compareAndSwap(archiveOf(hour), body, etag)) !== null)
+      return
+  }
+  throw new Error(
+    `${archiveOf(hour)} kept changing while it was being updated.`
   )
 }
 
@@ -475,14 +511,7 @@ async function archive(
     hours.set(hour, [...(hours.get(hour) ?? []), name])
   }
   for (const [hour, documents] of hours) {
-    // An hour gets old a quarter at a time, and a run can be cut off before it removes anything.
-    const saved = await loadHour(store, hour)
-    const found = await Promise.all(documents.map((name) => store.read(name)))
-    documents.forEach((name, i) => {
-      const document = found[i]
-      if (document) saved[name] = fromJson(document.body)
-    })
-    await store.write(archiveOf(hour), gzipSync(JSON.stringify(saved)))
+    await addToHour(store, hour, documents)
     await store.remove(documents)
   }
 }
@@ -788,7 +817,11 @@ async function copyDocument(
   }
   // One bad document must not hold up all the ones after it.
   await store.write(`journal-damaged/${name.slice(PREFIX.length)}`, found.body)
-  await store.remove([name])
+  // `journal-damaged/` is emptied after a month. What can be read is kept for good, like every other minute.
+  // When that fails the document stays for the next run, and the ones after it still get their turn.
+  if (minute && Number.isFinite(recordedTs))
+    await archive(store, [name]).catch(() => undefined)
+  else await store.remove([name])
   return false
 }
 

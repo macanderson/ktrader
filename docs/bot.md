@@ -112,7 +112,7 @@ The Bot page calls these functions of `@ktrader/db`. Each one changes
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `armBot(store, viewer, now, forMs, withMoney)`                  | Switches the bot on and gives the permission to trade until `now + forMs`. With no rule chosen, chooses the rule on duty |
 | `disarmBot(store, viewer, now)`                                 | Takes the permission back (`armedUntil: 0`). The run ends as `expired`, and what waits is canceled                       |
-| `stopBot(store, viewer, now)`                                   | Switches the bot off (`enabled: false`). The run ends as `stopped_by_owner`, and what waits is canceled                  |
+| `stopBot(store, viewer, now, sells)`                            | Switches the bot off (`enabled: false`). The run ends as `stopped_by_owner`, and what waits is canceled                  |
 | `clearBotOrder(store, viewer, now, clientId)`                   | Gives an order without an answer up for lost. See "Orders"                                                               |
 | `setBotLimits(store, viewer, now, limits)`                      | New limits. They apply at the next look, also to a run that is under way                                                 |
 | `setBotMoney(store, viewer, now, settings, limits, newAccount)` | The paper account, the size of its trades and the limits, as one change. See "Money and trade size"                      |
@@ -122,6 +122,13 @@ The Bot page calls these functions of `@ktrader/db`. Each one changes
 
 After a disarm or a stop the bot holds its positions to the result, unless
 `flattenOnStop` is set. It trades again only after a new `armBot`.
+
+Whether a stop also sells is chosen in the stop dialog of the Bot page. The
+choice goes into `control.json` in the same change as the stop. It belongs to
+that stop: on paper `armBot` sets `flattenOnStop` back to false, so a loss limit
+or the end of a permission does not sell later because of it. The choice is there on paper
+only. On the demo exchange and with real money the page does not show it, and
+`stopBot` leaves the setting as it is. The bot stops in every case.
 
 **The rule on duty** is `learned-odds` bought in every minute that qualifies
 (`EVERY_MINUTE` in `packages/core/src/rules/every-minute.ts`, `defaultPlan()` in
@@ -316,7 +323,9 @@ and the fall from the best point count everything the account books.
 **A change of limits during a run.** The run goes on with the new limits. The bot
 writes a `limits` line into the signal log and adds the change, with its time, to
 the run's row (`limit_changes`). `limits` in the row stays what the run started with.
-The Bot page lists the changes above the orders of the run.
+The Bot page lists the changes above the orders of the run. A change that was made
+under an older bot, which did not write them down, gets the time at which the newer
+bot first looks.
 
 With `flattenOnStop` the bot also sells what it holds when a run ends: orders
 that can only close, that fill at once or not at all, up to five cents worse
@@ -587,11 +596,15 @@ only.
   the official Bitcoin index. The bot dates Kalshi's messages by its own clock:
   what comes after the answer to a question left Kalshi after the question left the
   bot. The age is never younger than that proves, and it can come out older by about
-  the time a ping takes there and back. When somebody sets the clock back, no quote
+  the time a ping takes there and back. When somebody sets the clock back, no price
   and no index reading counts until Kalshi answers again, about a second later. When
   the two clocks differ by a second or more, the log says so once, and so does the
   live log on the Bot page. Set the clock right then. The time to a market's close
-  is still measured with it.
+  is still measured with it. A rule that looks at past prices of a contract or at big
+  orders finds them by Kalshi's time, so with a wrong clock it looks at a moment that
+  is off by as much. On paper a trade fills a waiting order when it is newer than the
+  order, and that compares the two clocks too: paper results from a wrong clock can be
+  too good or too bad.
 - **Without a Kalshi key** the hub reads prices once a second. When Kalshi
   answers slowly they are too old for the limits, and the order is refused.
 - **Operations on the store.** A running bot saves about twice a minute when
