@@ -162,11 +162,12 @@ const hashOf = ({ sql: text }: Migration): string =>
 /**
  * Migrations that this code runs without. The app must work both before and after
  * one of these. Every other migration has to be in the database before the code is.
- * 0001 and 0002 only make the database refuse what the app never writes.
+ * 0001, 0002 and 0004 only make the database refuse what the app never writes.
  */
 const CAN_WAIT: ReadonlySet<string> = new Set([
   "0001_allowed_values",
   "0002_validate_allowed_values",
+  "0004_validate_saved_pick",
 ])
 
 /** Rejects unless the database has what this code needs. One query, and it only reads. */

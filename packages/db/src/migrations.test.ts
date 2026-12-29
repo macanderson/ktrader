@@ -1,4 +1,4 @@
-/** What 0001 and 0002 do to a database that is in use, and what it refuses from then on. */
+/** What the migrations do to a database that is in use, and what it refuses from then on. */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { deploy } from "../scripts/migrate"
@@ -154,6 +154,15 @@ const ROWS = {
 type Table = keyof typeof ROWS
 const TABLES = Object.keys(ROWS) as Table[]
 
+/** A whole pick. A rule about one part of it is only met alone when the rest is right. */
+const PICK: Row = {
+  pick_finish: "'yes'",
+  pick_side: "'no'",
+  pick_buy_up_to: "0",
+  pick_sell_from: "10000",
+  pick_confidence: "'unproven'",
+}
+
 /** One change for every rule that breaks it and nothing else. */
 const REFUSED: Record<string, [table: Table, change: Row]> = {
   users_role: ["users", { role: "'admin'" }],
@@ -180,6 +189,21 @@ const REFUSED: Record<string, [table: Table, change: Row]> = {
   predictions_bid: ["predictions", { bid: "-1" }],
   predictions_ask: ["predictions", { ask: "10001" }],
   predictions_contracts: ["predictions", { contracts: "-0.01" }],
+  predictions_pick_finish: ["predictions", { ...PICK, pick_finish: "'up'" }],
+  predictions_pick_side: ["predictions", { ...PICK, pick_side: "'both'" }],
+  predictions_pick_confidence: [
+    "predictions",
+    { ...PICK, pick_confidence: "'sure'" },
+  ],
+  predictions_pick_buy_up_to: [
+    "predictions",
+    { ...PICK, pick_buy_up_to: "10001" },
+  ],
+  predictions_pick_sell_from: [
+    "predictions",
+    { ...PICK, pick_sell_from: "-1" },
+  ],
+  predictions_pick_whole: ["predictions", { ...PICK, pick_side: "null" }],
   outcomes_kind: ["outcomes", { kind: "''" }],
   outcomes_result: ["outcomes", { result: "'void'" }],
   outcomes_volume: ["outcomes", { volume: "-1" }],
@@ -231,7 +255,8 @@ describe("a database that is in use", () => {
     for (const table of TABLES) await put(table)
     const before = await all()
     await ensureSchema(test.db)
-    expect(await all()).toEqual(before)
+    // Every column has what it had. The new ones are empty.
+    expect(await all()).toMatchObject(before)
     expect(await rules("not convalidated")).toEqual([])
 
     for (const table of [...TABLES].reverse())
@@ -262,6 +287,18 @@ describe("the tables", () => {
     await put("bot_runs")
     for (const [name, [table, change]] of Object.entries(REFUSED))
       await expect(put(table, change), name).rejects.toThrow(`"${name}"`)
+  })
+
+  it("take a prediction with a pick, with one that names no price, and without one", async () => {
+    await ensureSchema(test.db)
+    await put("predictions", PICK)
+    const noPrice = { pick_buy_up_to: "null", pick_sell_from: "null" }
+    await put("predictions", { ...PICK, ...noPrice, minute: "2" })
+    await put("predictions", { minute: "3" })
+    // A price of nothing is no pick either.
+    await expect(
+      put("predictions", { minute: "4", pick_buy_up_to: "5000" })
+    ).rejects.toThrow('"predictions_pick_whole"')
   })
 
   it("do not lose what was traded with the person or the run", async () => {

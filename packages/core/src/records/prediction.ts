@@ -2,7 +2,8 @@
  * Writes predictions down before the result is known, and joins them with the
  * results afterwards. Learning and every score start from that join.
  */
-import type { OddsSource, Outcome, Prediction } from "../journal"
+import type { Plan } from "../desk"
+import type { OddsSource, Outcome, Prediction, SavedPick } from "../journal"
 import type { IndexTick, MarketSpec, Quote } from "../market"
 import type { Score } from "../score"
 
@@ -16,6 +17,8 @@ export interface PredictionInputs {
   spec: MarketSpec
   score: Score
   quote: Pick<Quote, "bid" | "ask"> | null
+  /** What the card says about the contract, by the same odds as `score`. */
+  plan: Plan | null
   index: Pick<IndexTick, "value" | "source">
   /** What the odds rest on, from the engine's `features`. */
   features: readonly number[]
@@ -23,9 +26,23 @@ export interface PredictionInputs {
   modelVersion: string
 }
 
+const pickOf = ({
+  finish,
+  side,
+  buyUpTo,
+  sellFrom,
+  basis,
+}: Plan): SavedPick => ({
+  finish,
+  side,
+  buyUpTo,
+  sellFrom,
+  confidence: basis.confidence,
+})
+
 /** Null when there is nothing to predict: no odds of our own yet, or the contract has closed. */
 export function buildPrediction(inputs: PredictionInputs): Prediction | null {
-  const { spec, score, quote, index } = inputs
+  const { spec, score, quote, index, plan } = inputs
   if (score.model === null || score.ts >= spec.closeTs) return null
   return {
     id: predictionId(spec.ticker, score.ts),
@@ -46,6 +63,7 @@ export function buildPrediction(inputs: PredictionInputs): Prediction | null {
     // Without a price from Kalshi there is nothing to combine.
     blended: score.blended ?? score.model,
     verdict: score.verdict,
+    pick: plan && pickOf(plan),
     features: [...inputs.features],
     featureVersion: inputs.featureVersion,
     modelVersion: inputs.modelVersion,

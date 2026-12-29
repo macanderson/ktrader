@@ -11,7 +11,13 @@
 import { createRequire } from "node:module"
 import path from "node:path"
 
-import type { Outcome, SizeTier, TierResult, Verdict } from "@ktrader/core"
+import type {
+  Outcome,
+  SavedPick,
+  SizeTier,
+  TierResult,
+  Verdict,
+} from "@ktrader/core"
 import { createRandom } from "@ktrader/core/testing/random"
 import {
   type Db,
@@ -144,11 +150,25 @@ function rowsFor(
           contracts: 5,
         }
       : { kind: "wait", reason: "fair_price" }
+  // The likely finish by our own odds, and a price that leaves something over by Kalshi's too.
+  const finish = model >= 0.5 ? "yes" : "no"
+  const worth =
+    finish === "yes" ? Math.min(model, market) : 1 - Math.max(model, market)
+  const pick: SavedPick = {
+    finish,
+    side: finish,
+    buyUpTo: Math.max(100, Math.floor(worth * 100) * 100 - 400),
+    sellFrom: null,
+    confidence: "unproven",
+  }
+  // In the last minutes the price of every third window falls, and that of another third rises.
+  const move = (((closeTs / WINDOW) % 3) - 1) * 800
   // One a minute in real life. Three are enough to tell the lists apart.
   for (const left of [10, 5, 2]) {
     const ts = closeTs - left * MINUTE
     if (ts > until) continue
     const drift = (left - 5) * 0.004
+    const offer = left === 2 ? Math.min(9_900, Math.max(300, ask + move)) : ask
     ;(at(ts).predictions ??= []).push(
       prediction({
         ticker,
@@ -160,12 +180,13 @@ function rowsFor(
         floorStrike,
         index: null,
         indexSource: "official",
-        bid: ask - 200,
-        ask,
+        bid: offer - 200,
+        ask: offer,
         model: clamp(model + drift),
         market,
         blended: clamp(blended + drift),
         verdict: left === 5 ? verdict : { kind: "wait", reason: "fair_price" },
+        pick,
         features: [],
         modelVersion: "sample-1",
       })

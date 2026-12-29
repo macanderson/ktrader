@@ -4,6 +4,7 @@
  */
 import type {
   BacktestVerdict,
+  Confidence,
   FeedState,
   MarketKind,
   MarketName,
@@ -159,6 +160,15 @@ export const BACKTEST_WORDS: Record<BacktestVerdict, Words> = {
     detail:
       "It clears the bar in both halves of the data. Next come the locked weeks and a run on paper.",
   },
+}
+
+/** How far a pick can be relied on. */
+export const CONFIDENCE_WORDS: Record<Confidence, string> = {
+  against: "Results speak against it",
+  unproven: "Not proven",
+  unknown: "Not known right now",
+  margin: "Within the margin of error",
+  backed: "Backed by results",
 }
 
 /** Classes describe the size of one order, never a person: the tape carries no names. */
