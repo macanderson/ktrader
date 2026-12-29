@@ -231,10 +231,23 @@ async function readOrders(
     if (!db) return { state: "no_database" }
     const { rows } = await listRuns(db, viewer, { limit: NEWEST_RUNS })
     const runs = rows.map(
-      ({ id, mode, plan, startedTs, endedTs, stopReason, pnl, fees }) => ({
+      ({
         id,
         mode,
         plan,
+        limits,
+        limitChanges,
+        startedTs,
+        endedTs,
+        stopReason,
+        pnl,
+        fees,
+      }) => ({
+        id,
+        mode,
+        plan,
+        limits,
+        limitChanges,
         startedTs,
         endedTs,
         stopReason,

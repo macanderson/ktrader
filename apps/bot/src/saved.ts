@@ -124,8 +124,7 @@ const isPosition = (value: unknown): boolean =>
  */
 function sharesOf({ account, run }: BotSaved, value: unknown): Shares {
   const saved = isRecord(value) ? (value as Shares) : {}
-  const heldOn = (ticker: string): number =>
-    account.positions[ticker]?.qty ?? 0
+  const heldOn = (ticker: string): number => account.positions[ticker]?.qty ?? 0
   const fitting = Object.entries(saved).filter(
     ([ticker, runs]) =>
       !account.results[ticker] &&
@@ -228,8 +227,8 @@ export const accountOf = (
   run.mode === mode ? account : (shelved[run.mode] ?? account)
 
 /**
- * The earlier runs that are still of use: not saved yet, with rows that wait, or
- * with an order that may still be heard of. The last run stays until the next one
+ * The earlier runs that are still of use: not saved yet, with rows that wait,
+ * with an order that may still be heard of, or with a result to come. The last run stays until the next one
  * starts: its row is final, and nothing may work it out again from other books.
  */
 export const usefulRuns = ({
@@ -238,13 +237,17 @@ export const usefulRuns = ({
   unsaved,
   equity,
   ledger,
+  shares,
 }: Pick<
   Books,
-  "run" | "pastRuns" | "unsaved" | "equity" | "ledger"
+  "run" | "pastRuns" | "unsaved" | "equity" | "ledger" | "shares"
 >): PastRun[] => {
-  const waiting = new Set(
-    [...unsaved.orders, ...unsaved.fills, ...equity].map(({ runId }) => runId)
-  )
+  const waiting = new Set([
+    ...[...unsaved.orders, ...unsaved.fills, ...equity].map(
+      ({ runId }) => runId
+    ),
+    ...Object.values(shares).flatMap((runs) => Object.keys(runs)),
+  ])
   return pastRuns.filter(
     ({ row: { id }, isSaved }) =>
       !isSaved ||

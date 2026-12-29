@@ -15,7 +15,11 @@ import {
   newRunAccount,
   positionMismatch,
   remainderFills,
+  sharedMarkets,
+  shareFill,
+  shareResult,
 } from "./books"
+import type { Shares } from "./books"
 
 const TICKER = "TEST-1"
 
@@ -117,6 +121,63 @@ describe("the fills that the exchange only reported as totals", () => {
       expect(remainderFills(order(changes), booked, tally)).toBe(null)
     }
   )
+})
+
+describe("what each run has traded", () => {
+  const trade = (book: "bid" | "ask", price: number, contracts = 1) => ({
+    id: `${book}-${price}`,
+    orderId: "x1",
+    clientId: "one",
+    ticker: TICKER,
+    book,
+    price,
+    qty: contracts * CONTRACT,
+    maker: false,
+    fee: 20_000,
+    ts: OPEN,
+  })
+  const NONE: Shares = {}
+
+  it.each(["yes", "no"] as const)(
+    "adds up to what the account made, with the result %s",
+    (result) => {
+      const trades = [
+        { runId: "r1", fill: trade("bid", 5_000, 3) },
+        { runId: "r2", fill: trade("ask", 6_000, 2) },
+        { runId: "r2", fill: trade("bid", 4_000, 1) },
+        { runId: "r1", fill: trade("ask", 5_500, 2) },
+      ]
+      let shares = NONE
+      let account = openAccount(1_000 * DOLLAR)
+      const pnl: Record<string, number> = { r1: 0, r2: 0 }
+      const fees: Record<string, number> = { r1: 0, r2: 0 }
+      const count = (gain: { runId: string; pnl: number; fees: number }) => {
+        pnl[gain.runId] = (pnl[gain.runId] ?? 0) + gain.pnl
+        fees[gain.runId] = (fees[gain.runId] ?? 0) + gain.fees
+      }
+      for (const { runId, fill } of trades) {
+        const next = shareFill(shares, runId, fill, undefined)
+        shares = next.shares
+        account = recordFill(account, fill)
+        count(next.gain)
+      }
+      expect(account.positions[TICKER]?.qty ?? 0).toBe(0)
+      // The account holds nothing. Each run still waits for the result.
+      expect(sharedMarkets(shares)).toEqual([TICKER])
+      const settled = shareResult(shares, TICKER, result)
+      settled.gains.forEach(count)
+      account = recordResult(account, TICKER, result, OPEN)
+      expect(settled.shares).toEqual({})
+      expect((pnl.r1 ?? 0) + (pnl.r2 ?? 0)).toBe(totalPnl(account))
+      expect(fees).toEqual({ r1: 40_000, r2: 40_000 })
+    }
+  )
+
+  it("counts a trade that is told after the result with that result", () => {
+    const { shares, gain } = shareFill(NONE, "r1", trade("bid", 5_000), "yes")
+    expect(shares).toEqual({})
+    expect(gain).toEqual({ runId: "r1", pnl: 480_000, fees: 20_000 })
+  })
 })
 
 describe("the books of a new run", () => {

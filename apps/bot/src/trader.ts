@@ -1177,11 +1177,7 @@ export class Trader {
    * Shares out what the account has just booked. A run that has ended gets its part
    * in its row. For the run on duty it is noted how much of it is not its own.
    */
-  private credit(
-    look: Look,
-    before: Account,
-    gains: readonly RunGain[]
-  ): void {
+  private credit(look: Look, before: Account, gains: readonly RunGain[]): void {
     const { draft, now } = look
     const { run, account } = draft
     if (run && !isPast(draft, run)) {
@@ -1660,10 +1656,7 @@ export class Trader {
   /** Opens the new paper account that the owner asked for. What the old one still holds has to end first. */
   private openPaper(look: Look, { bankroll, openedTs }: BotMoney): void {
     const { draft } = look
-    if (
-      !isClean(draft, look.held) ||
-      sharedMarkets(draft.shares).length > 0
-    ) {
+    if (!isClean(draft, look.held) || sharedMarkets(draft.shares).length > 0) {
       this.blocked =
         "The new paper account opens once everything the old one holds has its result."
       return
@@ -2451,7 +2444,6 @@ export class Trader {
   /** Saves the copy of this look. False when it could not be saved as this process's: then nothing may be sent. */
   private async commit(look: Look, isReleased: boolean): Promise<boolean> {
     const { now, draft } = look
-    const { store, viewer } = this.options
     const text = textOf(draft)
     const isDue = now - this.savedAt >= this.timing.heartbeatMs
     if (text !== this.savedText || isDue || isReleased) {

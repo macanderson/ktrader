@@ -24,6 +24,7 @@ import {
   commandWords,
   headline,
   isBehind,
+  limitChangeWords,
   logWords,
   mustArmWait,
   NO_REAL_MONEY,
@@ -544,6 +545,49 @@ describe("a line of the signal log", () => {
       title: "The run ended: permission ran out",
       detail: "The time you allowed it to trade is over.",
     })
+    const changed = logWords(
+      entryOf(15, {
+        kind: "limits",
+        ts: NOW,
+        runId: "run-1",
+        limits: { ...DEFAULT_LIMITS, maxOpenOrders: 2 },
+      })
+    )
+    expect(changed.title).toBe("The limits changed")
+    expect(changed.detail).toMatch(
+      /^From here on: most contracts in one order /
+    )
+    expect(changed.detail).toContain(", waiting orders 2, ")
+  })
+})
+
+describe("the limit changes of a run", () => {
+  it("name every limit that is new, against the one before it", () => {
+    const first = {
+      ...DEFAULT_LIMITS,
+      maxOpenOrders: 2,
+      maxDailyLoss: 25_000_000,
+    }
+    const limits = {
+      ...DEFAULT_LIMITS,
+      maxOpenOrders: 5,
+      maxDailyLoss: 500_000_000,
+    }
+    expect(
+      limitChangeWords({
+        limits,
+        limitChanges: [
+          { ts: NOW, limits: first },
+          { ts: NOW + MINUTE, limits: { ...first, maxOpenOrders: 3 } },
+        ],
+      })
+    ).toEqual([
+      {
+        ts: NOW,
+        words: "Loss in a day: $25.00, was $500.00. Waiting orders: 2, was 5.",
+      },
+      { ts: NOW + MINUTE, words: "Waiting orders: 3, was 2." },
+    ])
   })
 })
 
