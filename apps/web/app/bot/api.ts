@@ -65,6 +65,11 @@ export type BotCommand =
       /** Starts over with the account value, also when it is the same as before. */
       newAccount: boolean
     }
+  /**
+   * Starts the 90-day paper run, or ends it. Both open a new paper account, end the
+   * run under way and take the permission back.
+   */
+  | { kind: "paper_run"; starts: boolean }
   /** Gives an order up for lost that nobody can find. `clientId` is our own id for it. */
   | { kind: "clear"; clientId: string }
 
@@ -250,6 +255,7 @@ export type RefusalReason =
   | "bad_money"
   | "old_bot"
   | "not_paper"
+  | "paper_run"
   | "no_such_order"
   | "not_lost"
 

@@ -22,10 +22,15 @@ import {
   usesMoney,
 } from "@ktrader/core"
 import { hasDefaultLimits } from "@ktrader/core/bot"
-import { moneyWarnings } from "@ktrader/core/money"
+import {
+  PAPER_RUN,
+  type PaperRunState,
+  paperRunStart,
+} from "@ktrader/core/go-live/paper-run"
+import { DEFAULT_MONEY, moneyWarnings } from "@ktrader/core/money"
 import { EVERY_MINUTE } from "@ktrader/core/rules/every-minute"
 import { PRESETS } from "@ktrader/core/rules/presets"
-import { CONTRACT, opposite } from "@ktrader/core/units"
+import { CONTRACT, DOLLAR, opposite } from "@ktrader/core/units"
 import type { FeedState } from "@ktrader/ui/lib/contract"
 import {
   ago,
@@ -50,6 +55,7 @@ import type {
 } from "./api"
 import { LIMIT_FIELDS, type LimitField, limitWords } from "./limits"
 import { settingsNow } from "./money"
+import { type PaperRunReading, paperRunOf } from "./reading"
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -165,6 +171,65 @@ export function askedWords(
 /** What to do about a bot from before there were trading settings. */
 export const OLD_BOT =
   "The bot on your server is an older version. It ignores trading settings and buys 1 contract each time. Run the command under Trading settings on the bot's server, then set them here."
+
+/** The same for the 90-day run. */
+export const OLD_FOR_PAPER_RUN =
+  "The bot on your server is an older version that cannot keep a 90-day run. Run the command under 90-day paper run on the bot's server, then start the run here."
+
+/** Why the bot cannot be armed after the run. */
+export const PAPER_RUN_OVER =
+  "The 90-day run is over. End it before you arm the bot again."
+
+export const PAPER_RUN_STATES: Record<PaperRunState, string> = {
+  running: "Running",
+  passed: "Passed",
+  missed: "Missed",
+  stopped: "Stopped",
+}
+
+/** What the run is, what decides it, and what it does not say. */
+export const PAPER_RUN_TERMS = `The bot buys ${PAPER_RUN.contracts} contracts in every minute that still looks cheap. The run passes with a profit of ${dollars(PAPER_RUN.passProfit, 0)} or more after ${PAPER_RUN.days} days. It stops when it falls ${dollars(PAPER_RUN.stopFall, 0)} from its best point.`
+
+/** How the 90-day run stands, and what it needs from the owner. A paragraph each. */
+export function paperRunWords(
+  { isOpen, state, endsTs, toStop }: PaperRunReading,
+  { permission }: Pick<BotReading, "permission">
+): string[] {
+  switch (state) {
+    case "running":
+      return [
+        PAPER_RUN_TERMS,
+        ...(permission.ok
+          ? isOpen
+            ? []
+            : [
+                "Its paper account opens once everything the old one holds has its result.",
+              ]
+          : [
+              isOpen
+                ? "The bot is not armed. The days go on without a trade until you arm it again."
+                : "Its paper account opens when you arm the bot. The days count already.",
+            ]),
+        ...(isOpen && toStop < PAPER_RUN.contracts * DOLLAR
+          ? [
+              `Only ${dollars(toStop)} is left above the stop line. An order that could lose more is not sent, so most trades no longer fit.`,
+            ]
+          : []),
+      ]
+    case "passed":
+      return [
+        `It ended ${momentWords(endsTs)} with the profit it needed. End it to trade on paper as before.`,
+      ]
+    case "missed":
+      return [
+        `It ended ${momentWords(endsTs)} without the profit it needed. End it to trade on paper as before.`,
+      ]
+    case "stopped":
+      return [
+        "It fell to its stop line, so the bot switched itself off. End it to trade on paper as before.",
+      ]
+  }
+}
 
 /**
  * The whole command that brings the bot to the version of this page. The server
@@ -302,13 +367,20 @@ export function armedWords({ control, permission }: BotReading): string | null {
  * The rule and the money that the next arm uses. Null for real money, which is
  * never armed here, and while the bot's commands cannot be read.
  */
-export function nextArmWords({
-  control,
-  controlProblem,
-  checksum,
-}: Pick<BotReading, "control" | "controlProblem" | "checksum">): string | null {
+export function nextArmWords(
+  reading: Pick<
+    BotReading,
+    "control" | "controlProblem" | "checksum" | "status" | "now"
+  >
+): string | null {
+  const { control, controlProblem, checksum, now } = reading
   const { mode } = control
   if (mode === "live" || controlProblem === "unreachable") return null
+  const paperRun = paperRunOf(reading, now)
+  if (paperRun !== null)
+    return paperRun.state === "running"
+      ? `The next arm goes on with the 90-day run, with ${MODE_MONEY[mode]}.`
+      : PAPER_RUN_OVER
   const plan = takesDefaultPlan(control) ? defaultPlan() : control.plan
   const what = ((): string => {
     if (plan?.kind !== "rule") return "uses the playbook"
@@ -424,6 +496,20 @@ export function actionWords(
           "The strategy decides what to buy and when. You decide everything about the money. On paper the bot goes by these settings alone.",
           nobody,
         ]
+      case "paper_run":
+        return paperRunStart(control) === null
+          ? [
+              `This opens a new paper account with ${dollars(PAPER_RUN.bankroll, 0)} and ends the run under way now. The profit on this page and your trading settings go with the old account. The trade record stays.`,
+              PAPER_RUN_TERMS,
+              "The rule and the limits are fixed until you end it. No real money is involved.",
+              "The 90 days begin now. Arm the bot right after, and arm it again before each permission runs out: 31 days is the longest. Days without a permission count too.",
+              nobody,
+            ]
+          : [
+              `This opens a new paper account with ${dollars(DEFAULT_MONEY.bankroll, 0)} and ends the 90-day run. It cannot be taken up again.`,
+              `The bot goes back to the rule ${EVERY_MINUTE.name}, with the trading settings and limits of a first arm. The trade record stays.`,
+              nobody,
+            ]
       case "clear":
         return [
           "Clearing tells the bot to count this order as over, with nothing more traded. Nothing is sent to the exchange.",
@@ -602,6 +688,8 @@ export function commandWords({ command, outcome }: CommandEntry): LogWords {
         return command.newAccount
           ? `Open a new paper account with ${dollars(command.money.bankroll)}`
           : "Change trading settings"
+      case "paper_run":
+        return command.starts ? "Start the 90-day run" : "End the 90-day run"
       case "size":
         return `Change the order size to ${contractWords(command.contracts * CONTRACT)}`
       case "clear":

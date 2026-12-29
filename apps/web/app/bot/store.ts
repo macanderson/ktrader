@@ -105,6 +105,10 @@ const doneWords = (
         return reading.permission.ok
           ? "The trading settings are saved. The bot uses them within seconds."
           : "The trading settings are saved. Arm the bot to trade with them."
+      case "paper_run":
+        return command.starts
+          ? "The 90-day run has begun. Arm the bot, and it opens the new paper account."
+          : "The 90-day run is ended. Arm the bot to trade on paper as before."
       case "clear":
         return "The bot is told to count the order as over."
     }

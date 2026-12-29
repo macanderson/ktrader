@@ -10,7 +10,7 @@
  *   Arming the bot for real money asks for that permission as well.
  * - **What is written down.** A command goes into the list of commands before
  *   it is carried out. A command that can add risk (arm, new limits, new
- *   trading settings, clearing an order) is not carried out when it cannot be written
+ *   trading settings, the 90-day run, clearing an order) is not carried out when it cannot be written
  *   down. One that only takes risk away (disarm, stop) is carried out all the
  *   same, and the answer says so.
  * - **Real money stays off.** This version of the bot does not trade it, so no
@@ -30,6 +30,7 @@ import {
   type SignalHead,
   usesMoney,
 } from "@ktrader/core"
+import { PAPER_RUN_PLAN } from "@ktrader/core/go-live/paper-run"
 import {
   mergeTallies,
   orderStats,
@@ -43,6 +44,7 @@ import {
   checkSignalLog,
   clearBotOrder,
   disarmBot,
+  endPaperRun,
   listEquity,
   listOrders,
   listOrderTallies,
@@ -54,6 +56,7 @@ import {
   readSignals,
   setBotLimits,
   setBotMoney,
+  startPaperRun,
   stopBot,
 } from "@ktrader/db"
 import { isId } from "@ktrader/db/check"
@@ -77,8 +80,14 @@ import type {
 } from "../../bot/api"
 import { limitsProblem } from "../../bot/limits"
 import { moneyProblem } from "../../bot/money"
-import { choosesSale, lostOrders, readingOf } from "../../bot/reading"
-import { OLD_BOT } from "../../bot/words"
+import {
+  choosesSale,
+  keepsPaperRun,
+  lostOrders,
+  paperRunOf,
+  readingOf,
+} from "../../bot/reading"
+import { OLD_BOT, OLD_FOR_PAPER_RUN, PAPER_RUN_OVER } from "../../bot/words"
 import { logError } from "../../../server/log"
 import {
   commandsName,
@@ -441,6 +450,10 @@ function parseCommand(body: unknown): BotCommand | Answer<never> {
         newAccount,
       }
     }
+    case "paper_run":
+      return typeof sent.starts === "boolean"
+        ? { kind: "paper_run", starts: sent.starts }
+        : BAD_REQUEST
     case "clear": {
       const { clientId } = sent
       return isId(clientId) ? { kind: "clear", clientId } : BAD_REQUEST
@@ -455,6 +468,7 @@ const TAKES_RISK_AWAY: Record<BotCommand["kind"], boolean> = {
   arm: false,
   limits: false,
   money: false,
+  paper_run: false,
   // Without the order in its books the bot can be armed again.
   clear: false,
   disarm: true,
@@ -526,7 +540,8 @@ async function carryOut(
   switch (command.kind) {
     case "arm": {
       // Nobody but this page changes the mode or the plan, so they are still the same a moment later.
-      const { mode, plan } = await controlNow(store, viewer)
+      const control = await controlNow(store, viewer)
+      const { mode, plan } = control
       if (mode === "live" && !can(viewer, "real_money"))
         throw new Refused(
           "not_allowed",
@@ -544,8 +559,11 @@ async function carryOut(
           "too_long",
           `A permission for ${MODE_WORDS[mode]} lasts ${LONGEST_ARM_MS[mode] / (24 * 60 * MINUTE)} days at most. Choose a shorter time.`
         )
-      // An older bot takes commands with money settings for damaged ones.
       const status = await readBotStatus(store, viewer)
+      const paperRun = paperRunOf({ control, status }, now)
+      if (paperRun !== null && paperRun.state !== "running")
+        throw new Refused("paper_run", PAPER_RUN_OVER)
+      // An older bot takes commands with money settings for damaged ones.
       await armBot(store, viewer, now, command.forMs, knowsMoney(status))
       break
     }
@@ -561,6 +579,16 @@ async function carryOut(
       break
     }
     case "limits":
+      if (
+        paperRunOf(
+          { control: await controlNow(store, viewer), status: null },
+          now
+        )
+      )
+        throw new Refused(
+          "paper_run",
+          "The limits of the 90-day run are fixed. End the run to change them."
+        )
       await setBotLimits(store, viewer, now, command.limits)
       break
     case "money": {
@@ -573,6 +601,33 @@ async function carryOut(
       if (!knowsMoney(await readBotStatus(store, viewer)))
         throw new Refused("old_bot", OLD_BOT)
       await setBotMoney(store, viewer, now, money, limits, newAccount)
+      break
+    }
+    case "paper_run": {
+      const control = await controlNow(store, viewer)
+      const status = await readBotStatus(store, viewer)
+      const paperRun = paperRunOf({ control, status }, now)
+      if (!command.starts) {
+        if (paperRun === null)
+          throw new Refused("paper_run", "There is no 90-day run to end.")
+        await endPaperRun(store, viewer, now)
+        break
+      }
+      if (control.mode !== "paper")
+        throw new Refused(
+          "not_paper",
+          `The 90-day run is for paper money, and the bot is set to trade with ${MODE_WORDS[control.mode]}.`
+        )
+      if (paperRun !== null)
+        throw new Refused(
+          "paper_run",
+          "The 90-day run has begun already. End it before you start a new one."
+        )
+      const problem = planProblem(PAPER_RUN_PLAN)
+      if (problem !== null) throw new Refused("bad_plan", problem)
+      if (!keepsPaperRun({ status }))
+        throw new Refused("old_bot", OLD_FOR_PAPER_RUN)
+      await startPaperRun(store, viewer, now)
       break
     }
     case "clear": {

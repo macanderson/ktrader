@@ -25,7 +25,7 @@ import {
   type LimitTexts,
   parseLimits,
 } from "./limits"
-import { choosesSale, lostOrders } from "./reading"
+import { choosesSale, lostOrders, paperRunOf } from "./reading"
 import type { Sent } from "./store"
 import {
   actionWords,
@@ -48,6 +48,7 @@ const SPANS = [
   { value: "12h", label: "12 hours", ms: 12 * HOUR },
   { value: "1d", label: "1 day", ms: 24 * HOUR },
   { value: "7d", label: "1 week", ms: 7 * 24 * HOUR },
+  { value: "31d", label: "31 days", ms: 31 * 24 * HOUR },
 ] as const
 type SpanName = (typeof SPANS)[number]["value"]
 
@@ -129,6 +130,9 @@ export function BotActions({
   const canSell = choosesSale(reading)
   const nextArm = nextArmWords(reading)
   const armWaits = !isLive && mustArmWait(reading, now)
+  // After the 90-day run there is nothing to arm for until it is ended.
+  const paperRun = paperRunOf(reading, now)
+  const isRunOver = paperRun !== null && paperRun.state !== "running"
   // Anything that might be on can be told to stop, also when the commands cannot be read.
   const canStop =
     control.enabled ||
@@ -150,7 +154,7 @@ export function BotActions({
       <div className="flex flex-wrap gap-2.5">
         {!isLive && (
           <Button
-            disabled={armWaits}
+            disabled={armWaits || isRunOver}
             onClick={() => show("arm")}
             className="touch-target"
           >
