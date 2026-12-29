@@ -58,7 +58,11 @@ describe("a rule from the database", () => {
       rule: JSON.parse(STORED_RULE.rule) as never,
       ruleHash: STORED_RULE.ruleHash,
     }
-    await test.db.insert(users).values({ id: userId, role })
+    // The migrations already make a row for the owner.
+    await test.db
+      .insert(users)
+      .values({ id: userId, role })
+      .onConflictDoNothing()
     await test.db.insert(savedRules).values({
       ...row,
       id: "a",

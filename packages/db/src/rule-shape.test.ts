@@ -161,7 +161,8 @@ describe("the rules in the database", () => {
     const { db } = test
     const { userId, role } = owner
     const row = { userId, rule: stored as never, ruleHash }
-    await db.insert(users).values({ id: userId, role })
+    // The migrations already make a row for the owner.
+    await db.insert(users).values({ id: userId, role }).onConflictDoNothing()
     await db.insert(savedRules).values({
       ...row,
       id: "old",
