@@ -13,24 +13,30 @@
  */
 import {
   type BotControl,
+  type BotMoney,
   type BotPlan,
   type BotRule,
   type BotShift,
   type BotState,
   type BotStatus,
+  type BotStatusDetails,
   DEFAULT_LIMITS,
+  DEFAULT_MONEY,
   defaultPlan,
   type Fill,
+  hasDefaultLimits,
+  type MoneySizing,
   type Order,
-  orderSize,
   type OrderStatus,
+  opensAccount,
+  PAPER_LIMITS,
   type Position,
   type RiskLimits,
   type RunMode,
   type SignalHead,
-  sizedPlan,
   type StopReason,
   takesDefaultPlan,
+  usesMoney,
 } from "@ktrader/core"
 
 import type { DocumentStore } from "./blob"
@@ -155,6 +161,37 @@ const isPlaybookPlan = exactly<Extract<BotPlan, { kind: "playbook" }>>({
 export const isPlan: Check<BotPlan> = (value): value is BotPlan =>
   isRulePlan(value) || isPlaybookPlan(value)
 
+/** An amount of money: whole, and not below zero. `isCount` ends at some two thousand dollars. */
+const isCash: Check<number> = (value): value is number =>
+  isInteger(value) && value >= 0
+
+const isKelly = exactly<Extract<MoneySizing, { kind: "kelly" }>>({
+  kind: oneOf({ kelly: true }),
+  fraction: isAmount,
+})
+const isPercent = exactly<Extract<MoneySizing, { kind: "percent" }>>({
+  kind: oneOf({ percent: true }),
+  percent: isAmount,
+})
+const isDollars = exactly<Extract<MoneySizing, { kind: "dollars" }>>({
+  kind: oneOf({ dollars: true }),
+  dollars: isCash,
+})
+const isContracts = exactly<Extract<MoneySizing, { kind: "contracts" }>>({
+  kind: oneOf({ contracts: true }),
+  contracts: isCount,
+})
+const isSizing: Check<MoneySizing> = (value): value is MoneySizing =>
+  isKelly(value) || isPercent(value) || isDollars(value) || isContracts(value)
+
+export const isMoney = exactly<BotMoney>({
+  bankroll: isCash,
+  openedTs: isMoment,
+  sizing: isSizing,
+  minTrade: isCash,
+  maxTrade: orNull(isCash),
+})
+
 const isControl = exactly<BotControl>({
   revision: isInteger,
   updatedTs: isMoment,
@@ -162,6 +199,7 @@ const isControl = exactly<BotControl>({
   mode: isMode,
   plan: orNull(isPlan),
   limits: isLimits,
+  money: orNull(isMoney),
   armedTs: isMoment,
   armedUntil: isMoment,
   flattenOnStop: isBoolean,
@@ -176,17 +214,18 @@ const off = (): BotControl => ({
   mode: "paper",
   plan: null,
   limits: { ...DEFAULT_LIMITS },
+  money: null,
   armedTs: 0,
   armedUntil: 0,
   flattenOnStop: false,
   clearedOrders: [],
 })
 
-/** A document from before orders could be cleared has no list of them. That is the one part that may be missing. */
+/** An older document has no list of cleared orders and no money settings. Those are the parts that may be missing. */
 const parseControl = (saved: unknown): BotControl | null => {
   const whole: unknown =
     typeof saved === "object" && saved !== null
-      ? { clearedOrders: [], ...saved }
+      ? { clearedOrders: [], money: null, ...saved }
       : saved
   return isControl(whole) ? whole : null
 }
@@ -251,18 +290,30 @@ export async function changeBotControl(
  * else it needs, such as its own switch for real money. When no rule was chosen,
  * the rule on duty is `defaultPlan`, in a run that does not count. It also takes
  * the place of the rule that was on duty before it.
+ *
+ * On paper the first arm also sets the money: `DEFAULT_MONEY`, and `PAPER_LIMITS`
+ * in place of limits that nobody chose. Limits that the owner chose stay.
+ *
+ * @param withMoney False for a bot that cannot read money settings yet (`knowsMoney`).
  */
 export const armBot = (
   store: DocumentStore,
   viewer: Viewer,
   now: number,
-  forMs: number
+  forMs: number,
+  withMoney = true
 ): Promise<void> =>
   changeBotControl(store, viewer, now, (current) => ({
     enabled: true,
     armedTs: now,
     armedUntil: now + forMs,
     ...(takesDefaultPlan(current) && { plan: defaultPlan() }),
+    ...(withMoney &&
+      current.money === null &&
+      usesMoney(current) && {
+        money: DEFAULT_MONEY,
+        ...(hasDefaultLimits(current.limits) && { limits: PAPER_LIMITS }),
+      }),
   }))
 
 /** Takes the permission back. The bot cancels what waits and opens nothing new. */
@@ -304,7 +355,7 @@ export const clearBotOrder = (
       : { clearedOrders: [...clearedOrders, clientId].slice(-MOST_CLEARED) }
   )
 
-/** New limits. The bot applies them at its next look, together with its own ceilings. */
+/** New limits. The bot applies them at its next look, together with its own ceilings when it does not trade on paper. */
 export const setBotLimits = (
   store: DocumentStore,
   viewer: Viewer,
@@ -312,27 +363,32 @@ export const setBotLimits = (
   limits: RiskLimits
 ): Promise<void> => changeBotControl(store, viewer, now, () => ({ limits }))
 
+/** What the owner sets about the paper account. When the account was opened is written here, by the clock of the server. */
+export type MoneySettings = Omit<BotMoney, "openedTs">
+
 /**
- * Another number of contracts in every buy, on paper. That is another rule, so
- * a run that is under way ends, and the permission is taken back: the new size
- * trades only after a new arm. The size the plan has already changes nothing.
- * Answers with the reason when this plan keeps its size, and null when it is done.
+ * The paper account, the size of its trades and the limits, as one change. Sizes
+ * and limits apply at the bot's next look. A new amount of money, or
+ * `newAccount`, opens a new account: that ends the run and takes the permission
+ * back, so the new account trades only after a new arm.
  */
-export async function setBotOrderSize(
+export const setBotMoney = (
   store: DocumentStore,
   viewer: Viewer,
   now: number,
-  contracts: number
-): Promise<string | null> {
-  let problem: string | null = null
-  await changeBotControl(store, viewer, now, (current) => {
-    const sized = sizedPlan(current, contracts)
-    problem = sized.ok ? null : sized.reason
-    if (!sized.ok || orderSize(current) === contracts) return null
-    return { plan: sized.plan, armedUntil: 0 }
+  settings: MoneySettings,
+  limits: RiskLimits,
+  newAccount: boolean
+): Promise<void> =>
+  changeBotControl(store, viewer, now, ({ money }) => {
+    const { openedTs } = money ?? DEFAULT_MONEY
+    const opens = opensAccount(money, settings, newAccount)
+    return {
+      limits,
+      money: { ...settings, openedTs: opens ? now : openedTs },
+      ...(opens && { armedUntil: 0 }),
+    }
   })
-  return problem
-}
 
 /**
  * What to trade, where, and what to do with positions at a stop. A run that is
@@ -396,18 +452,26 @@ const isStatus = shape<BotStatus>({
   problem: orNull(isText),
 })
 
-const statusOf = ({ userId }: Viewer): JsonDocument<BotStatus> =>
-  jsonDocument(`bot/${userId}/status.json`, parseWith(isStatus))
+/** The details are optional, and a bot of any age may leave them out. */
+const isReport: Check<BotStatus & BotStatusDetails> = (
+  value
+): value is BotStatus & BotStatusDetails => isStatus(value)
+
+const statusOf = ({
+  userId,
+}: Viewer): JsonDocument<BotStatus & BotStatusDetails> =>
+  jsonDocument(`bot/${userId}/status.json`, parseWith(isReport))
 
 /** Only the bot calls this. */
 export const writeBotStatus = (
   store: DocumentStore,
   viewer: Viewer,
-  status: BotStatus
+  status: BotStatus & BotStatusDetails
 ): Promise<void> => statusOf(viewer).save(store, status)
 
 /** Null when the bot has never run, or left something unreadable. */
 export const readBotStatus = async (
   store: DocumentStore,
   viewer: Viewer
-): Promise<BotStatus | null> => (await statusOf(viewer).load(store)).value
+): Promise<(BotStatus & BotStatusDetails) | null> =>
+  (await statusOf(viewer).load(store)).value

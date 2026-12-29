@@ -15,6 +15,7 @@ import type { MarketView } from "./engine"
 import { combine } from "./learning/trust"
 import type { Trust } from "./learning/trust"
 import type { MarketSpec, Side } from "./market"
+import type { BotMoney } from "./money"
 import type {
   BookSide,
   Fill,
@@ -86,52 +87,23 @@ const rulePlanOf = (
   return control.plan?.kind === "rule" ? control.plan : null
 }
 
-/** Contracts in every buy of the plan. Null when the plan has no fixed number. */
-export function orderSize(
-  control: Pick<BotControl, "mode" | "plan">
-): number | null {
-  const size = rulePlanOf(control)?.rule.size
-  return size?.kind === "contracts" ? size.contracts : null
-}
-
-export type SizedPlan =
-  | { ok: true; plan: Extract<BotPlan, { kind: "rule" }> }
-  /** One sentence that says why this plan keeps its size. */
-  | { ok: false; reason: string }
-
 /**
- * The same plan with another number of contracts in every buy. On paper only,
- * and never for a plan that counts: its checksum names the size as well.
+ * Whether the owner's money settings size the trades of this control document.
+ * On paper only, and never for a plan that counts: its checksum names the size
+ * as well, so that size has to be the one that trades.
  */
-export function sizedPlan(
-  control: Pick<BotControl, "mode" | "plan">,
-  contracts: number
-): SizedPlan {
-  if (control.mode !== "paper")
-    return {
-      ok: false,
-      reason: "The order size can be changed for paper money only.",
-    }
-  const plan = rulePlanOf(control)
-  if (plan?.rule.size.kind !== "contracts")
-    return {
-      ok: false,
-      reason: "This plan has no fixed number of contracts to change.",
-    }
-  if (plan.counted)
-    return {
-      ok: false,
-      reason:
-        "This rule is frozen so that its results count as proof. Its order size is part of that.",
-    }
-  return {
-    ok: true,
-    plan: {
-      ...plan,
-      rule: { ...plan.rule, size: { kind: "contracts", contracts } },
-    },
-  }
-}
+export const usesMoney = (
+  control: Pick<BotControl, "mode" | "plan">
+): boolean => control.mode === "paper" && rulePlanOf(control)?.counted === false
+
+/** The settings that size the trades. Null when the size in the rule does. */
+export const moneyOf = (
+  control: Pick<BotControl, "mode" | "plan" | "money">
+): BotMoney | null => (usesMoney(control) ? control.money : null)
+
+/** Whether the limits are still the ones that nobody chose. */
+export const hasDefaultLimits = (limits: RiskLimits): boolean =>
+  canonicalJson(limits) === canonicalJson(DEFAULT_LIMITS)
 
 /* Commands: what the owner wants. The page writes them, the bot reads them every few seconds. */
 
@@ -145,8 +117,10 @@ export interface BotControl {
   mode: RunMode
   /** Null trades nothing. */
   plan: BotPlan | null
-  /** The bot applies the stricter of these and the ceilings in its own environment. */
+  /** On paper these are the only limits. Anywhere else the bot applies the stricter of these and the ceilings in its own environment. */
   limits: RiskLimits
+  /** The paper account and the size of its trades. Null when the owner never set them: then the size in the rule counts. */
+  money: BotMoney | null
   /** When the permission to trade was given. A run that has ended needs one that is newer than its end. */
   armedTs: number
   /** The permission runs out at this time and has to be given again. */
@@ -837,9 +811,25 @@ export interface BotStatusDetails {
   quietSinceTs?: number | null
   /** The profit of the run alone. `pnlTotal` also has what the same day brought before the run, because the stops count that. */
   pnlRun?: Micros
+  /** The settings that size its trades, null when the size in the rule does. A bot that leaves this out does not know these settings and cannot read commands that have them. */
+  money?: BotMoney | null
+  /** Where the prices come from that it decides on and fills against. */
+  prices?: BotPrices
   /** Why something that is held and still trades could not be sold. Null when nothing waits for that. The bot may go on buying all the same, so it is no `problem`. */
   unsold?: string | null
 }
+
+export interface BotPrices {
+  /** The real exchange, or Kalshi's demo exchange with its made-up market. */
+  source: "kalshi" | "kalshi_demo"
+  /** When the newest price that it has was quoted. Null before the first one. */
+  lastTs: number | null
+}
+
+/** Whether a bot can read commands with money settings. Nobody has to read them while no bot has reported. */
+export const knowsMoney = (
+  status: Pick<BotStatusDetails, "money"> | null
+): boolean => status === null || status.money !== undefined
 
 /** The profit of the run alone. An older bot does not say it, and then the total is all there is. */
 export const runPnl = ({

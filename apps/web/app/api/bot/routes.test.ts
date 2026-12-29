@@ -81,7 +81,17 @@ const COMMANDS: BotCommand[] = [
   { kind: "disarm" },
   { kind: "stop" },
   { kind: "limits", limits: { ...DEFAULT_LIMITS, maxDailyLoss: 10_000_000 } },
-  { kind: "size", contracts: 5 },
+  {
+    kind: "money",
+    money: {
+      bankroll: 5_000_000_000,
+      sizing: { kind: "kelly", fraction: 0.5 },
+      minTrade: 25_000_000,
+      maxTrade: null,
+    },
+    limits: { ...DEFAULT_LIMITS, maxDailyLoss: 500_000_000 },
+    newAccount: false,
+  },
 ]
 
 let store: DocumentStore

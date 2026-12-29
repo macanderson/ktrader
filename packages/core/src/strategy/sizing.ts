@@ -7,7 +7,7 @@
  */
 import type { MarketView } from "../engine"
 import type { OrderRequest, RiskLimits } from "../orders"
-import { checkOrder } from "../risk/limits"
+import { fitOrder } from "../risk/fit"
 import type { OrderContext } from "../risk/limits"
 import type { Sizing } from "../rule"
 import { entryPrice, entrySize } from "../rules/signal"
@@ -63,24 +63,11 @@ export function sizeOrder(
     return { qty: 0, reason: "The stake does not buy one contract." }
 
   const { spec, quoteAgeMs } = view
-  const problemWith = (contracts: number): string | null => {
-    const check = checkOrder(
-      { ...order, qty: contracts * CONTRACT },
-      { ...account, spec, quoteAgeMs, limits }
-    )
-    return check.ok ? null : check.reason
-  }
-  if (problemWith(wanted) === null)
-    return { qty: wanted * CONTRACT, reason: null }
-  const reason = problemWith(1)
-  if (reason !== null) return { qty: 0, reason }
-  // One contract fits and `wanted` does not. The answer is in between.
-  let fits = 1
-  let tooMany = wanted
-  while (tooMany - fits > 1) {
-    const middle = Math.floor((fits + tooMany) / 2)
-    if (problemWith(middle) === null) fits = middle
-    else tooMany = middle
-  }
-  return { qty: fits * CONTRACT, reason: null }
+  const fitted = fitOrder(
+    { ...order, qty: wanted * CONTRACT },
+    { ...account, spec, quoteAgeMs, limits }
+  )
+  return fitted.ok
+    ? { qty: fitted.qty, reason: null }
+    : { qty: 0, reason: fitted.reason }
 }

@@ -24,6 +24,7 @@ import {
   entrySize,
   riseInBps,
 } from "../rules/signal"
+import type { EntrySizer } from "../rules/signal"
 import { bestBid, onGrid, onYesScale, otherSide } from "../rules/side"
 import { newYork } from "../time"
 import { CENT, PRICE_ONE, priceFromCents } from "../units"
@@ -108,13 +109,17 @@ const LEAVE_WORDS: Record<LeaveReason, string> = {
   reversal: "The signal turned around.",
 }
 
+/**
+ * @param sizeOf How many contracts an entry buys. Left out, the rule's own size.
+ */
 export function stepRule(
   rule: Rule,
   before: RuleState,
-  view: MarketView
+  view: MarketView,
+  sizeOf: EntrySizer = entrySize
 ): RuleStep {
   if (rule.every !== undefined)
-    return takeTurn(rule, rule.every * 1_000, before, view)
+    return takeTurn(rule, rule.every * 1_000, before, view, sizeOf)
   const step: RuleStep = { state: notice(rule, before, view), intents: [] }
   const { spec, ts, orders } = view
   if (spec.status !== "open" || ts >= spec.closeTs) return step
@@ -127,7 +132,7 @@ export function stepRule(
   if (orders.some(({ status }) => status === "unknown")) return step
   return orders.length > 0
     ? pullOrders(rule, step, orders, view)
-    : enter(rule, step, view)
+    : enter(rule, step, view, sizeOf)
 }
 
 /** Brings the state up to date with what happened to the position and the orders. */
@@ -172,7 +177,12 @@ function forgetCanceled(state: RuleState, orders: readonly Order[]): RuleState {
 
 /* Getting in */
 
-function enter(rule: Rule, step: RuleStep, view: MarketView): RuleStep {
+function enter(
+  rule: Rule,
+  step: RuleStep,
+  view: MarketView,
+  sizeOf: EntrySizer
+): RuleStep {
   const { state } = step
   const { ts, past } = view
   if (state.entries >= rule.maxEntries || ts < state.pausedUntil) return step
@@ -183,7 +193,7 @@ function enter(rule: Rule, step: RuleStep, view: MarketView): RuleStep {
   if (signal === null) return step
 
   const sides: Side[] = signal === "both" ? ["yes", "no"] : [signal]
-  const requests = sides.map((side) => entryOrder(rule, side, view))
+  const requests = sides.map((side) => entryOrder(rule, side, view, sizeOf))
   // Quoting both sides means both or none: one alone would be a bet on that side.
   if (!requests.every((request) => request !== null)) return step
   const [bid, offer] = requests
@@ -245,13 +255,18 @@ export type Turn =
  * answer, and the bot's live log tells it, so the log cannot say anything else than
  * what was decided.
  */
-export function judgeTurn(rule: Rule, view: MarketView, turn: number): Turn {
+export function judgeTurn(
+  rule: Rule,
+  view: MarketView,
+  turn: number,
+  sizeOf: EntrySizer = entrySize
+): Turn {
   const keptOut = whyKeptOut(rule.filters, view, turn)
   if (keptOut !== null) return { side: null, request: null, why: keptOut }
   const side = entrySignal(rule, view)
   if (side === null || side === "both")
     return { side: null, request: null, why: "no signal" }
-  const request = entryOrder(rule, side, view)
+  const request = entryOrder(rule, side, view, sizeOf)
   if (request !== null) return { side, request, why: null }
   const { min, max } = rule.filters.price
   const price = entryPrice(rule, side, view)
@@ -272,7 +287,8 @@ function takeTurn(
   rule: Rule,
   everyMs: number,
   before: RuleState,
-  view: MarketView
+  view: MarketView,
+  sizeOf: EntrySizer
 ): RuleStep {
   const { spec, ts, orders, bid, ask } = view
   const state = forgetCanceled(before, orders)
@@ -294,20 +310,25 @@ function takeTurn(
   const turn = ts - late
   const decided = { ...state, pausedUntil: turn + everyMs }
   const pass: RuleStep = { state: decided, intents: [] }
-  const { request } = judgeTurn(rule, view, turn)
+  const { request } = judgeTurn(rule, view, turn, sizeOf)
   if (request === null) return pass
   const entries = state.entries + 1
   return place({ state: { ...decided, entries }, intents: [] }, request)
 }
 
-function entryOrder(rule: Rule, side: Side, view: MarketView): NewOrder | null {
+function entryOrder(
+  rule: Rule,
+  side: Side,
+  view: MarketView,
+  sizeOf: EntrySizer
+): NewOrder | null {
   const { filters, order } = rule
   const { spec, ts } = view
   const lowest = priceFromCents(filters.price.min)
   const highest = priceFromCents(filters.price.max)
   const price = entryPrice(rule, side, view)
   if (price === null || price < lowest || price > highest) return null
-  const qty = entrySize(rule, side, price, view)
+  const qty = sizeOf(rule, side, price, view)
   if (!(qty > 0)) return null
 
   const waits = order.kind === "wait"

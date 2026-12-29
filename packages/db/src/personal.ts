@@ -7,6 +7,7 @@
  */
 import type {
   Alert,
+  BookSide,
   BotPlan,
   EquityPoint,
   Fill,
@@ -18,6 +19,7 @@ import type {
   StopReason,
   TrialRecord,
 } from "@ktrader/core"
+import type { OrderTally, TradeTally } from "@ktrader/core/records/bot-trades"
 import { ruleHash as hashOf } from "@ktrader/core/rules/schema"
 import {
   and,
@@ -26,6 +28,7 @@ import {
   desc,
   eq,
   getTableColumns,
+  type SQL,
   sql,
 } from "drizzle-orm"
 
@@ -47,6 +50,7 @@ import {
   botFills,
   botOrders,
   botRuns,
+  outcomes,
   savedRules,
   settings,
   trials,
@@ -415,6 +419,83 @@ export async function listFills(
     .orderBy(...newestFirst(botFills.ts, botFills.id))
     .limit(size + 1)
   return toPage(rows, size, (fill) => fill)
+}
+
+/** The fills of one run on one market, added up. */
+export type RunTally = TradeTally & { runId: string }
+
+/**
+ * Every market that the owner's runs in this mode traded, a line for each run,
+ * with the result of the market once the journal has it. Newest first, up to
+ * 5,000. Postgres adds the fills up, so that only one line a market is sent.
+ */
+export async function listTradeTallies(
+  db: Db,
+  { userId }: Viewer,
+  mode: RunMode,
+  limit = 5_000
+): Promise<RunTally[]> {
+  const { book, price, qty, fee, ts, ticker, runId } = botFills
+  const total = (value: SQL, side: BookSide) =>
+    sql`coalesce(sum(${value}) filter (where ${book} = ${side}), 0)`.mapWith(
+      Number
+    )
+  const value = sql`${price}::bigint * ${qty}`
+  const last = sql`max(${ts})`.mapWith(ts)
+  return db
+    .select({
+      runId,
+      ticker,
+      ts: last,
+      result: outcomes.result,
+      yesQty: total(sql`${qty}`, "bid"),
+      yesValue: total(value, "bid"),
+      noQty: total(sql`${qty}`, "ask"),
+      noValue: total(value, "ask"),
+      fees: sql`sum(${fee})`.mapWith(Number),
+    })
+    .from(botFills)
+    .innerJoin(
+      botRuns,
+      and(eq(botRuns.userId, botFills.userId), eq(botRuns.id, runId))
+    )
+    .leftJoin(outcomes, eq(outcomes.ticker, ticker))
+    .where(and(eq(botFills.userId, userId), eq(botRuns.mode, mode)))
+    .groupBy(runId, ticker, outcomes.result)
+    .orderBy(desc(last), desc(ticker), desc(runId))
+    .limit(pageSize(limit, 5_000))
+}
+
+/** What became of the orders of every run in this mode, a line for each run. */
+export function listOrderTallies(
+  db: Db,
+  { userId }: Viewer,
+  mode: RunMode
+): Promise<(OrderTally & { runId: string })[]> {
+  const { runId, status, qty, filledQty } = botOrders
+  const isOpen = sql`${status} in ('pending', 'resting', 'unknown')`
+  const count = (where: SQL) =>
+    sql`count(*) filter (where ${where})`.mapWith(Number)
+  return db
+    .select({
+      runId,
+      sent: sql`count(*)`.mapWith(Number),
+      filled: count(sql`not ${isOpen} and ${filledQty} = ${qty}`),
+      partly: count(
+        sql`not ${isOpen} and ${filledQty} > 0 and ${filledQty} < ${qty}`
+      ),
+      unfilled: count(sql`not ${isOpen} and ${filledQty} = 0`),
+      open: count(isOpen),
+      qty: sql`sum(${qty})`.mapWith(Number),
+      filledQty: sql`sum(${filledQty})`.mapWith(Number),
+    })
+    .from(botOrders)
+    .innerJoin(
+      botRuns,
+      and(eq(botRuns.userId, botOrders.userId), eq(botRuns.id, runId))
+    )
+    .where(and(eq(botOrders.userId, userId), eq(botRuns.mode, mode)))
+    .groupBy(runId)
 }
 
 /** Newest first, up to 5,000 a page. */

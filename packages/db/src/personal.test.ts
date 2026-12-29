@@ -9,7 +9,16 @@ import type { Page } from "./paging"
 import * as personal from "./personal"
 import * as schema from "./schema"
 import { openTestDatabase, type TestDatabase } from "./testing/database"
-import { fill, newsItem, NOW, order, RULE, run, trial } from "./testing/samples"
+import {
+  fill,
+  newsItem,
+  NOW,
+  order,
+  outcome,
+  RULE,
+  run,
+  trial,
+} from "./testing/samples"
 import type { Viewer } from "./viewer"
 
 const first: Viewer = { userId: "first", role: "owner" }
@@ -65,7 +74,7 @@ const writes: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
   saveBotHistory: (who, n) =>
     personal.saveBotHistory(db, who, {
       run: run({ pnl: n }),
-      orders: [order({ reason: `person ${n}` })],
+      orders: [order({ reason: `person ${n}`, qty: 1_000 + n })],
       fills: [fill({ ticker: `person ${n}` })],
       equity: [{ ts: NOW, pnl: n }],
     }),
@@ -95,6 +104,8 @@ const reads: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
   listTrials: (who) => personal.listTrials(db, who),
   listRuns: (who) => personal.listRuns(db, who),
   listOrders: (who) => personal.listOrders(db, who, "run-1"),
+  listTradeTallies: (who) => personal.listTradeTallies(db, who, "paper"),
+  listOrderTallies: (who) => personal.listOrderTallies(db, who, "paper"),
   listFills: (who) => personal.listFills(db, who, "run-1"),
   listEquity: (who) => personal.listEquity(db, who, "run-1"),
   listAlerts: (who) => personal.listAlerts(db, who),
@@ -398,6 +409,95 @@ describe("trials", () => {
       ).map((row) => row.id)
     expect(await ids()).toEqual(["t6", "t5", "t4", "t3", "t2", "t1", "t0"])
     expect(await ids("hourly")).toEqual(["t5", "t3", "t1"])
+  })
+})
+
+describe("the bot's record", () => {
+  const save = (id: string, history: Partial<personal.BotHistory>) =>
+    personal.saveBotHistory(db, first, { run: run({ id }), ...history })
+
+  it("adds the fills of a market up and names its result once it is known", async () => {
+    await db
+      .insert(schema.outcomes)
+      .values({ ...outcome({ ticker: "WON" }), recordedTs: NOW })
+      .onConflictDoNothing()
+    const one = { ticker: "WON", price: 4_000, qty: 200, fee: 30_000 }
+    await save("run-1", {
+      fills: [
+        fill({ ...one, id: "a", book: "bid", ts: NOW }),
+        fill({ ...one, id: "b", book: "bid", price: 5_000, ts: NOW + 2 }),
+        fill({ ...one, id: "c", book: "ask", price: 7_000, ts: NOW + 1 }),
+        fill({ ...one, id: "d", book: "ask", ticker: "OPEN", ts: NOW + 9 }),
+      ],
+    })
+    await save("run-2", {
+      fills: [fill({ ...one, id: "a", book: "bid", ts: NOW + 5 })],
+    })
+    const none = { yesQty: 0, yesValue: 0, noQty: 0, noValue: 0 }
+    expect(await personal.listTradeTallies(db, first, "paper")).toEqual([
+      {
+        ...none,
+        runId: "run-1",
+        ticker: "OPEN",
+        ts: NOW + 9,
+        result: null,
+        noQty: 200,
+        noValue: 800_000,
+        fees: 30_000,
+      },
+      {
+        ...none,
+        runId: "run-2",
+        ticker: "WON",
+        ts: NOW + 5,
+        result: "yes",
+        yesQty: 200,
+        yesValue: 800_000,
+        fees: 30_000,
+      },
+      {
+        runId: "run-1",
+        ticker: "WON",
+        ts: NOW + 2,
+        result: "yes",
+        yesQty: 400,
+        yesValue: 1_800_000,
+        noQty: 200,
+        noValue: 1_400_000,
+        fees: 90_000,
+      },
+    ])
+    expect(await personal.listTradeTallies(db, first, "paper", 1)).toHaveLength(
+      1
+    )
+    expect(await personal.listTradeTallies(db, first, "demo")).toEqual([])
+  })
+
+  it("counts what became of the orders of each run", async () => {
+    const ended = (id: string, status: Order["status"], filledQty: number) =>
+      order({ clientId: id, status, qty: 300, filledQty })
+    await save("run-1", {
+      orders: [
+        ended("a", "filled", 300),
+        ended("b", "canceled", 100),
+        ended("c", "canceled", 0),
+        ended("d", "rejected", 0),
+        ended("e", "resting", 100),
+      ],
+    })
+    expect(await personal.listOrderTallies(db, first, "paper")).toEqual([
+      {
+        runId: "run-1",
+        sent: 5,
+        filled: 1,
+        partly: 1,
+        unfilled: 2,
+        open: 1,
+        qty: 1_500,
+        filledQty: 500,
+      },
+    ])
+    expect(await personal.listOrderTallies(db, first, "live")).toEqual([])
   })
 })
 

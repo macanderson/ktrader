@@ -311,6 +311,7 @@ export function bench(start = OPEN + 60_000): Bench {
         mode: "paper",
         plan: { kind: "rule", rule, counted: false, checksum: null },
         limits: LIMITS,
+        money: null,
         armedTs: now,
         armedUntil: now + 3_600_000,
         flattenOnStop: false,

@@ -119,24 +119,48 @@ const entryFee = (
 ): number =>
   feePerContract(price, spec.fees, order.kind === "take" ? "taker" : "maker")
 
-/** Whole contracts. None when the stake does not buy a single one. */
-export function entrySize(
-  { size, entry, order }: Rule,
+/** What one contract costs with its fee, in price units. */
+export const entryCost = (
+  { order }: Rule,
+  price: Price,
+  view: MarketView
+): number => price + entryFee(order, price, view)
+
+/**
+ * The share of the money that lets it grow fastest: the edge divided by what
+ * can be won. Zero when the odds are not known or do not beat the price.
+ */
+export function kellyShare(
+  rule: Rule,
   side: Side,
   price: Price,
   view: MarketView
-): Qty {
+): number {
+  const { entry } = rule
+  const each = entryCost(rule, price, view)
+  const which = entry.kind === "edge" ? entry.odds : "blended"
+  const odds = oddsOf(side, view, which) ?? 0
+  return Math.max(0, (odds * PRICE_ONE - each) / (PRICE_ONE - each))
+}
+
+/** How many contracts an entry buys. */
+export type EntrySizer = (
+  rule: Rule,
+  side: Side,
+  price: Price,
+  view: MarketView
+) => Qty
+
+/** The size that is written in the rule itself. Whole contracts, and none when the stake does not buy a single one. */
+export const entrySize: EntrySizer = (rule, side, price, view) => {
+  const { size } = rule
   if (size.kind === "contracts") return size.contracts * CONTRACT
-  const each = price + entryFee(order, price, view)
+  const each = entryCost(rule, price, view)
   let dollars: number
   if (size.kind === "dollars") dollars = size.dollars
   else {
-    // The share of a bankroll that lets it grow fastest: the edge divided by what can be won.
-    const which = entry.kind === "edge" ? entry.odds : "blended"
-    const odds = oddsOf(side, view, which) ?? 0
-    const share = (odds * PRICE_ONE - each) / (PRICE_ONE - each)
     const { bankroll, cap } = kellyMoney(size)
-    const stake = Math.max(0, share) * size.fraction * bankroll
+    const stake = kellyShare(rule, side, price, view) * size.fraction * bankroll
     dollars = cap === null ? stake : Math.min(stake, cap)
   }
   const contracts = Math.floor((dollars * DOLLAR) / (each * CONTRACT) + 1e-9)
