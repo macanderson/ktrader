@@ -843,7 +843,10 @@ describe("a command", () => {
     ])
   })
 
-  it.each([32 * 24 * HOUR, null])("does not arm paper for longer than a permission may last: %j", async (forMs) => {
+  it.each([
+    ["32 days", 32 * 24 * HOUR],
+    ["no end", null],
+  ])("does not arm paper for longer than allowed: %s", async (_, forMs) => {
     const tools = bench()
     const answer = await sendCommand(tools, { kind: "arm", forMs })
     expect(answer).toMatchObject({
@@ -1306,7 +1309,10 @@ describe("the history", () => {
 
       // Real money has runs and a record of its own.
       const live = { ...run, id: "l-1", mode: "live" as const }
-      await saveBotHistory(database.db, owner, { run: live, orders: [order(1)] })
+      await saveBotHistory(database.db, owner, {
+        run: live,
+        orders: [order(1)],
+      })
       const real = valueOf(await readHistory({ ...tools, viewer: REAL }, ask))
       expect(real.orders).toMatchObject({
         runId: "l-1",
@@ -1317,7 +1323,9 @@ describe("the history", () => {
         all: { orders: { sent: 1 } },
       })
       const paper = valueOf(await readHistory(tools, ask))
-      expect(paper.orders).toMatchObject({ runs: [{ id: "run-1" }, { id: "run-0" }] })
+      expect(paper.orders).toMatchObject({
+        runs: [{ id: "run-1" }, { id: "run-0" }],
+      })
       expect(paper.record).toMatchObject({ all: { orders: { sent: 131 } } })
     } finally {
       await database.close()

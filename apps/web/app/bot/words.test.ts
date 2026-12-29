@@ -505,8 +505,10 @@ describe("what an action will do", () => {
   })
 
   it("says before an arm with real money what can be lost", () => {
-    const arm = (limits: BotControl["limits"]) =>
-      actionWords("arm", reading({ mode: "live" }, { mode: "live", limits }), NOW)
+    const arm = (limits: BotControl["limits"]) => {
+      const armed = reading({ mode: "live" }, { mode: "live", limits })
+      return actionWords("arm", armed, NOW)
+    }
     const set = {
       ...DEFAULT_LIMITS,
       maxOrderContracts: 10,

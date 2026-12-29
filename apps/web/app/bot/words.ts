@@ -55,9 +55,9 @@ import type {
   RunView,
 } from "./api"
 import { LIMIT_FIELDS, type LimitField, limitWords } from "./limits"
-import type { BotSide } from "./side"
 import { settingsNow } from "./money"
 import { type PaperRunReading, paperRunOf } from "./reading"
+import type { BotSide } from "./side"
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -372,7 +372,10 @@ export function headline(reading: Reported, now: number): Headline {
 }
 
 /** "May trade until Dec 29, 1:04 PM", or that it is not armed. */
-export const armedWords = ({ control, permission }: BotReading): string =>
+export const armedWords = ({
+  control,
+  permission,
+}: Pick<BotReading, "control" | "permission">): string =>
   permission.ok ? `May trade ${untilWords(control)}` : "Not armed"
 
 /** The rule and the money that the next arm uses. Null while the bot's commands cannot be read. */

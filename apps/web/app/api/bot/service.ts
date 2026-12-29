@@ -85,7 +85,6 @@ import type {
 } from "../../bot/api"
 import { limitsProblem } from "../../bot/limits"
 import { moneyProblem } from "../../bot/money"
-import { type BotOwner, type BotSide, MODES_OF, sideOf } from "../../bot/side"
 import {
   choosesSale,
   keepsPaperRun,
@@ -93,6 +92,7 @@ import {
   paperRunOf,
   readingOf,
 } from "../../bot/reading"
+import { type BotOwner, type BotSide, MODES_OF, sideOf } from "../../bot/side"
 import { OLD_BOT, OLD_FOR_PAPER_RUN, PAPER_RUN_OVER } from "../../bot/words"
 import { logError } from "../../../server/log"
 import {

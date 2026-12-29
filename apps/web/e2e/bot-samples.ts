@@ -566,10 +566,7 @@ async function writeLog(
 }
 
 /** Changes the reason of one line the way an editor would: the line stays where it is and its hash no longer fits. */
-async function changeLine(
-  store: DocumentStore,
-  viewer: Viewer
-): Promise<void> {
+async function changeLine(store: DocumentStore, viewer: Viewer): Promise<void> {
   const name = `bot/${viewer.userId}/signals/0000000001.jsonl`
   const found = await store.read(name)
   if (!found) throw new Error("The sample log is not there.")
@@ -821,10 +818,7 @@ async function build(
 }
 
 /** The stand-in with this name, for one of the two bots. Throws for a name that is not one. */
-export function sampleBotTools(
-  name: string,
-  side: BotSide
-): Promise<BotTools> {
+export function sampleBotTools(name: string, side: BotSide): Promise<BotTools> {
   const [, scene = ""] = /^bot-([a-z]+)(\.[\w-]{1,80})?$/.exec(name) ?? []
   if (!isScene(scene))
     return Promise.reject(new Error(`There is no stand-in called ${name}.`))
@@ -833,8 +827,7 @@ export function sampleBotTools(
   const found = samples.tools.get(key)
   if (found) return found
   // File storage that is away is away for both of them.
-  const told =
-    scene === "failed" || sideOfScene(scene) === side ? scene : "new"
+  const told = scene === "failed" || sideOfScene(scene) === side ? scene : "new"
   const built = build(name, told, side)
   samples.tools.set(key, built)
   const [oldest] = samples.tools.keys()
