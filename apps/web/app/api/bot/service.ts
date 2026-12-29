@@ -138,8 +138,6 @@ export const MOST_TRADES = 5_000
 export const TRADES_LISTED = 50
 /** Commands on the page. */
 export const NEWEST_COMMANDS = 20
-/** A run writes its profit down about twice a minute. */
-const MOST_EQUITY = 5_000
 
 const MODE_WORDS: Record<RunMode, string> = {
   paper: "paper money",
@@ -264,17 +262,14 @@ async function readOrders(
       limit: ORDERS_AT_ONCE,
     })
     // The curve belongs to the run, not to a page of its orders.
-    const equity =
-      before === null
-        ? (await listEquity(db, viewer, runId, { limit: MOST_EQUITY })).rows
-        : []
+    const equity = before === null ? await listEquity(db, viewer, runId) : []
     return {
       state: "ready",
       runs,
       runId,
       orders: orders.rows,
       older: orders.next,
-      equity: [...equity].reverse(),
+      equity,
     }
   } catch {
     return { state: "unreachable" }
