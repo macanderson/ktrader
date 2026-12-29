@@ -1,33 +1,27 @@
-/** What the odds rest on besides the stream: how it is kept when a read fails, and what is said about it. */
+/** What is said about what the odds rest on besides the stream. */
 import type { EngineInputs } from "@ktrader/core/live/engine"
 
 import type { Log } from "./log"
 
-type LearnedBySeries = EngineInputs["learned"]
-
 const HOUR_MS = 3_600_000
 
 /**
- * What was learned, from the newest read and the ones before it. A series whose
- * document is gone or damaged keeps what was known: without it the odds would
- * fall back to Kalshi's price, and the rule would hardly buy, without a word.
+ * What is wrong with what was learned, as one sentence. Null when all is well. A
+ * series whose document is gone or damaged is left out of the read, and then its
+ * odds fall back to Kalshi's price and the rule hardly buys there.
  */
-export function learnedMemory(): (read: LearnedBySeries) => {
-  learned: LearnedBySeries
-  /** One sentence. Null when all is well. */
-  problem: string | null
-} {
-  let known: LearnedBySeries = {}
+export function learnedNews(): (
+  read: EngineInputs["learned"]
+) => string | null {
+  const known = new Set<string>()
   return (read) => {
-    const gone = Object.keys(known).filter((series) => !(series in read))
-    known = { ...known, ...read }
-    const problem =
-      gone.length > 0
-        ? `What was learned about ${gone.join(" and ")} is gone or damaged. The bot goes on with what it knew before.`
-        : Object.keys(known).length === 0
-          ? "Nothing that was learned could be found, so the odds stay close to Kalshi's price and the rule hardly buys."
-          : null
-    return { learned: known, problem }
+    for (const series of Object.keys(read)) known.add(series)
+    if (known.size === 0)
+      return "Nothing that was learned could be found, so the odds stay close to Kalshi's price and the rule hardly buys."
+    const gone = [...known].filter((series) => !(series in read))
+    return gone.length === 0
+      ? null
+      : `What was learned about ${gone.join(" and ")} is gone or damaged. The odds there fall back to Kalshi's price, so the rule hardly buys.`
   }
 }
 

@@ -230,6 +230,7 @@ export function headline(reading: Reported, now: number): Headline {
     )
   if (problem !== null && problem !== note)
     say(`It opens nothing new right now. ${problem}`)
+  say(status.unsold ?? null)
   if (!permission.ok) say(permission.reason)
   if (behind)
     say(

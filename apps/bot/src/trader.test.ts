@@ -656,6 +656,32 @@ describe("the paper bot", () => {
 })
 
 describe("what is held and cannot be sold", () => {
+  const UNSOLD =
+    "What is held on TEST-1 cannot be sold. Nobody bids for it right now."
+  /** From now on somebody offers YES at 50 cents, and nobody bids for it. */
+  const noBids = (desk: ReturnType<typeof bench>): void => {
+    const ts = desk.now
+    const ask = { price: 5_000, qty: CONTRACT }
+    desk.feed({
+      type: "quotes",
+      quotes: [
+        {
+          ticker: TICKER,
+          ts,
+          bid: null,
+          bidQty: 0,
+          ask: ask.price,
+          askQty: ask.qty,
+          last: null,
+        },
+      ],
+    })
+    desk.feed({
+      type: "book",
+      book: { ticker: TICKER, ts, bids: [], asks: [ask] },
+    })
+  }
+
   it("is said once and stays in the status until the sale goes out", async () => {
     const desk = bench()
     const lines: string[] = []
@@ -667,19 +693,49 @@ describe("what is held and cannot be sold", () => {
     desk.list(market())
     desk.quote(TICKER, 48, 50)
     await desk.arm(TAKE, { flattenOnStop: true })
-    // No new price arrives, so the one there is gets too old for the limits.
-    await desk.run(12_000)
-    expect(trader.state?.account.positions[TICKER]?.qty).toBe(CONTRACT)
+    await desk.run(8_000)
+    noBids(desk)
     await desk.control({ enabled: false })
-    await desk.run(16_000)
+    await desk.run(12_000)
+    expect(trader.state?.run?.stopReason).toBe("stopped_by_owner")
     expect(trader.state?.account.positions[TICKER]?.qty).toBe(CONTRACT)
-    expect(lines).toHaveLength(1)
-    expect(lines[0]).toMatch(/^Not sent: sell 1 UP at /)
-    expect((await desk.status())?.problem).toContain("cannot be sold")
+    expect(lines).toEqual(["Not sold. Nobody bids for it right now."])
+    // It is no `problem`: that word means that nothing new is opened.
+    expect(await desk.status()).toMatchObject({ problem: null, unsold: UNSOLD })
 
     desk.quote(TICKER, 47, 49)
     await desk.run(4_000)
-    expect(await desk.status()).toMatchObject({ positions: [], problem: null })
+    expect(await desk.status()).toMatchObject({ positions: [], unsold: null })
+    expect(lines).toHaveLength(1)
+  })
+
+  it("is said as well when the rule itself wants to get out", async () => {
+    const desk = bench()
+    const lines: string[] = []
+    const trader = desk.trader("a", {
+      trace: ({ level, text }) => {
+        if (level === "warn") lines.push(text)
+      },
+    })
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    // Sells ten seconds after it has bought.
+    await desk.arm(ruleWith({ exit: { after: 10 } }))
+    await desk.run(8_000)
+    expect(trader.state?.account.positions[TICKER]?.qty).toBe(CONTRACT)
+    noBids(desk)
+    await desk.run(12_000)
+    expect(trader.state?.account.positions[TICKER]?.qty).toBe(CONTRACT)
+    expect(lines).toEqual(["Not sold. Nobody bids for it right now."])
+    expect(await desk.status()).toMatchObject({
+      state: "running",
+      problem: null,
+      unsold: UNSOLD,
+    })
+
+    desk.quote(TICKER, 47, 49)
+    await desk.run(4_000)
+    expect(await desk.status()).toMatchObject({ positions: [], unsold: null })
     expect(lines).toHaveLength(1)
   })
 

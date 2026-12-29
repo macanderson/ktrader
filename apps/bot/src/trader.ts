@@ -94,6 +94,7 @@ import {
   startOrder,
 } from "@ktrader/core/risk/order-machine"
 import { ruleHash } from "@ktrader/core/rules/schema"
+import { bestBid } from "@ktrader/core/rules/side"
 import {
   NEW_RULE_STATE,
   sinceTurn,
@@ -218,6 +219,9 @@ export const TIMING: TraderTiming = {
 
 /** Why an order that needs the signal log is not even tried where something is held. */
 const NO_LOG = "The signal log cannot be written right now."
+
+/** Why something that is held cannot be sold when the other side of the market is empty. */
+const NOBODY_BIDS = "Nobody bids for it right now."
 
 /** After this many position checks in a row without an answer, nothing new is opened. */
 const MOST_MISSED_CHECKS = 3
@@ -1591,6 +1595,16 @@ export class Trader {
       if (told !== null) this.trace(look, "minute", ticker, told)
       if (step.state !== before)
         draft.rules = { ...draft.rules, [ticker]: step.state }
+      const { trade } = step.state
+      // The rule has to get out, and without a bid it does not even ask for a sale.
+      if (
+        trade !== null &&
+        trade.leaving !== null &&
+        view.position.qty !== 0 &&
+        view.orders.length === 0 &&
+        bestBid(trade.side, view) === null
+      )
+        this.keep(look, spec, NOBODY_BIDS)
       for (const command of commandsOf(run.id, step, now)) {
         if (command.kind === "cancel") {
           this.cancel(look, command.clientId)
@@ -1705,7 +1719,7 @@ export class Trader {
       const view = this.viewOf(look, spec)
       const request = view && flattenRequest(run.id, view, position)
       if (!view || !request) {
-        this.keep(look, spec, "Nobody bids for it right now.")
+        this.keep(look, spec, NOBODY_BIDS)
         continue
       }
       const check = checkOrder(
@@ -2273,7 +2287,7 @@ export class Trader {
   }
 
   /** Why something that is held and still trades could not be sold. */
-  private unsoldProblem(
+  private unsoldWords(
     { account, markets }: BotSaved,
     now: number
   ): string | null {
@@ -2303,8 +2317,7 @@ export class Trader {
       (isActive ? this.positionsProblem : null) ??
       this.trouble ??
       commands ??
-      (isActive ? (this.venue?.gateway.problem ?? null) : null) ??
-      this.unsoldProblem(saved, now)
+      (isActive ? (this.venue?.gateway.problem ?? null) : null)
     return {
       runId: run?.id ?? null,
       heartbeatTs: now,
@@ -2330,6 +2343,7 @@ export class Trader {
       // Only what has reached the log: a check of the log has to arrive here.
       signals: first ? { seq: first.seq - 1, hash: first.prev } : signals.head,
       problem,
+      unsold: this.unsoldWords(saved, now),
       positionsCheckedTs: this.positionsCheckedTs,
       quietSinceTs: this.venue?.quietSinceTs?.() ?? null,
     }

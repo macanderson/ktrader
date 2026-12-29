@@ -837,6 +837,8 @@ export interface BotStatusDetails {
   quietSinceTs?: number | null
   /** The profit of the run alone. `pnlTotal` also has what the same day brought before the run, because the stops count that. */
   pnlRun?: Micros
+  /** Why something that is held and still trades could not be sold. Null when nothing waits for that. The bot may go on buying all the same, so it is no `problem`. */
+  unsold?: string | null
 }
 
 /** The profit of the run alone. An older bot does not say it, and then the total is all there is. */
