@@ -1,11 +1,17 @@
 /**
  * Signing in and out. Signing in trades the access key for a session cookie.
  * The key is compared and forgotten: it is never stored, logged or sent back.
+ *
+ * Both are open to strangers, so `openRoute` in `server/http.ts` stands in
+ * front of them. It turns other sites and large bodies away.
  */
+import { isObject, refuse, tooMany } from "../../../server/http"
+import type { Asked } from "../../../server/http"
+import { networkAddressOf } from "../../../server/limits"
+import type { Limiter } from "../../../server/limits"
 import { SIGN_IN_PATH } from "../../../lib/owner/gate"
 import { noKey } from "../../../lib/owner/lock"
-import type { Lock, OwnerRefusal } from "../../../lib/owner/lock"
-import { senderOf } from "../../../lib/owner/sender"
+import type { Lock } from "../../../lib/owner/lock"
 import {
   isAccessKey,
   makeSession,
@@ -13,31 +19,25 @@ import {
   SESSION_MS,
   sessionCookie,
 } from "../../../lib/owner/session"
+import { accountCookie } from "../../../lib/settings/who"
 
 const HEADERS = { "Cache-Control": "no-store" }
 
 /** Every wrong key waits this long for its answer, so that guessing is slow. */
 export const WRONG_KEY_WAIT_MS = 500
 
-export interface SessionRefusal {
-  reason: "wrong_key" | "locked" | "not_locked" | "other_site"
-  error: string
-}
+/** So many wrong keys from one address within a minute get an answer. The next one has to wait. */
+export const WRONG_KEYS_A_MINUTE = 10
 
-const WRONG_KEY: SessionRefusal = {
+const WRONG_KEY = {
   reason: "wrong_key",
   error:
     "That is not the access key. Check it for a missing or extra character, then try again.",
 }
 
-const NOT_LOCKED: SessionRefusal = {
+const NOT_LOCKED = {
   reason: "not_locked",
   error: "This server has no lock, so there is nothing to sign in to.",
-}
-
-const OTHER_SITE: SessionRefusal = {
-  reason: "other_site",
-  error: "Signing in and out has to happen on ktrader's own pages.",
 }
 
 export interface SignInParts {
@@ -46,45 +46,35 @@ export interface SignInParts {
   now(): number
   /** Resolves after so many milliseconds. */
   wait(ms: number): Promise<void>
+  /** Counts wrong keys by the address they came from. */
+  attempts: Limiter
 }
 
-const refuse = (
-  status: number,
-  refusal: SessionRefusal | OwnerRefusal
-): Response => Response.json(refusal, { status, headers: HEADERS })
+/** What was typed as the key. Nothing for anything that is not `{ "key": "..." }`. */
+const typedKey = (body: unknown): string =>
+  isObject(body) && typeof body.key === "string" ? body.key : ""
 
-/** What was typed as the key. Null for anything that is not `{ "key": "..." }`. */
-async function typedKey(request: Request): Promise<string | null> {
-  try {
-    const body = (await request.json()) as unknown
-    const key =
-      typeof body === "object" && body !== null && "key" in body
-        ? body.key
-        : null
-    return typeof key === "string" ? key : null
-  } catch {
-    return null
-  }
-}
-
-/** The handler that signs in: `{ "key": "..." }` for a session cookie. */
+/** What signs in: `{ "key": "..." }` for a session cookie. */
 export function createSignIn({
   lock: lockNow,
   now,
   wait,
-}: SignInParts): (request: Request) => Promise<Response> {
-  return async (request) => {
-    if (senderOf(request.headers) === "other_site")
-      return refuse(403, OTHER_SITE)
+  attempts,
+}: SignInParts): (asked: Asked<unknown>) => Promise<Response> {
+  return async ({ request, body }) => {
     const lock = lockNow()
     if (lock.state === "open") return refuse(409, NOT_LOCKED)
     if (lock.state === "no_key") return refuse(401, noKey(lock.onVercel))
-    const typed = await typedKey(request)
+    // Counted before the key is looked at, so that keys sent at the same moment all count.
+    const address = networkAddressOf(request.headers)
+    const taken = await attempts.take(address)
+    if (!taken.ok) return tooMany(taken.waitMs)
     // Nothing typed is a wrong key like any other: the answer says nothing about what was sent.
-    if (!(await isAccessKey(typed ?? "", lock.key))) {
+    if (!(await isAccessKey(typedKey(body), lock.key))) {
       await wait(WRONG_KEY_WAIT_MS)
       return refuse(401, WRONG_KEY)
     }
+    await attempts.giveBack(address)
     const session = await makeSession(lock.key, now() + SESSION_MS)
     return Response.json(
       { ok: true },
@@ -99,17 +89,17 @@ export function createSignIn({
 }
 
 /**
- * Signs out: ends the session cookie. The form in the header sends this, so
- * the answer is the page to show next.
+ * Signs out: ends the session cookie, and the one that names whose settings
+ * this browser keeps. Without that name the sign-in page clears them, see
+ * `lib/settings/who.ts`. The form in the header sends this, so the answer is
+ * the page to show next.
  */
-export function signOut(request: Request): Response {
-  if (senderOf(request.headers) === "other_site") return refuse(403, OTHER_SITE)
-  return new Response(null, {
-    status: 303,
-    headers: {
-      ...HEADERS,
-      Location: SIGN_IN_PATH,
-      "Set-Cookie": sessionCookie("", needsSecureCookie(request)),
-    },
-  })
+export function signOut({
+  request,
+}: Pick<Asked<unknown>, "request">): Response {
+  const isSecure = needsSecureCookie(request)
+  const headers = new Headers({ ...HEADERS, Location: SIGN_IN_PATH })
+  headers.append("Set-Cookie", sessionCookie("", isSecure))
+  headers.append("Set-Cookie", accountCookie("", isSecure))
+  return new Response(null, { status: 303, headers })
 }

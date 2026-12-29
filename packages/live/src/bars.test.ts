@@ -4,8 +4,8 @@ import type { MarketRow } from "@ktrader/kalshi/rest"
 import { parseEvent, parseMarket } from "@ktrader/kalshi/tickers"
 import { describe, expect, it } from "vitest"
 
-import { createBarsLoader, nextBars, openBefore } from "./bars"
-import type { BarsRest } from "./bars"
+import { createBarsLoader, nextBars, openBefore, RESULT_WAIT_MS } from "./bars"
+import type { BarsLoader, BarsRest } from "./bars"
 import { fakeCharts } from "./testing/fake-charts"
 import { fakePast } from "./testing/fake-past"
 import { hourSpecs, windowSpec } from "./testing/specs"
@@ -253,6 +253,24 @@ describe("nextBars", () => {
     const news = await next([lost], lost - WINDOW)
     expect(news?.through).toBe(CLOSE)
     expect(news?.bars).toHaveLength(6)
+  })
+
+  it("waits three hours for a result that Kalshi says is still to come", async () => {
+    const late = CLOSE - 90 * MINUTE
+    const { load } = fakePast({ missing: [late] })
+    const waits: BarsLoader = (request, signal, onWaiting) => {
+      onWaiting?.(late)
+      return load(request, signal)
+    }
+    const at = (now: number) =>
+      nextBars(waits, "KXBTC15M", late - 2 * WINDOW, now)
+    expect((await at(CLOSE))?.through).toBe(late - WINDOW)
+    expect((await at(late + RESULT_WAIT_MS - 1))?.through).toBe(late - WINDOW)
+    expect((await at(late + RESULT_WAIT_MS))?.through).toBe(
+      late + RESULT_WAIT_MS
+    )
+    // Longer than Kalshi's weekly maintenance.
+    expect(RESULT_WAIT_MS).toBeGreaterThan(2 * HOUR)
   })
 
   it("says when there is more than a day to catch up with", async () => {

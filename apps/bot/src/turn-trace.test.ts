@@ -14,9 +14,11 @@ const TURNS = ruleWith({
 function told(start = OPEN + 30_000) {
   const desk = bench(start)
   const lines: TraceLine[] = []
-  desk.trader("a", {
-    trace: (line) => {
+  const runs = new Set<string | null>()
+  const trader = desk.trader("a", {
+    trace: (line, runId) => {
       lines.push(line)
+      runs.add(runId)
     },
   })
   desk.list(market())
@@ -28,7 +30,7 @@ function told(start = OPEN + 30_000) {
   }
   const of = (kind: TraceLine["kind"]): string[] =>
     lines.filter((line) => line.kind === kind).map(({ text }) => text)
-  return { desk, lines, pass, of }
+  return { desk, trader, lines, runs, pass, of }
 }
 
 describe("the bot's live log of its turns", () => {
@@ -63,6 +65,34 @@ describe("the bot's live log of its turns", () => {
     expect(refused).toHaveLength(1)
     expect(refused[0]?.text).toMatch(/^Not sent: buy 1 UP at 50\.0¢\. /)
     expect(refused[0]?.ticker).toBe(TICKER)
+  })
+
+  it("names the run with every line", async () => {
+    const { desk, trader, runs, pass } = told()
+    await desk.arm(TURNS)
+    await pass(100)
+    expect([...runs]).toEqual([trader.state?.run?.id])
+  })
+
+  it("tells of no turn while a run may only close what it holds", async () => {
+    const { desk, trader, pass } = told()
+    await desk.arm(TURNS)
+    await pass(60)
+    expect(trader.state?.account.positions[TICKER]?.qty).toBeGreaterThan(0)
+    trader.leave()
+    await desk.run(2_000)
+    const later: TraceLine[] = []
+    const after = desk.trader("b", {
+      checksumLike: (frozen) => `${frozen.slice(0, 3)}${"0".repeat(28)}`,
+      trace: (line) => {
+        later.push(line)
+      },
+    })
+    desk.list(market())
+    await pass(100)
+    expect((await desk.status())?.note).toContain("The bot's code has changed")
+    expect(after.state?.account.positions[TICKER]?.qty).toBeGreaterThan(0)
+    expect(later.filter(({ kind }) => kind === "minute")).toEqual([])
   })
 
   it("says nothing while no run is on", async () => {

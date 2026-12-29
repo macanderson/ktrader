@@ -3,6 +3,7 @@
  * is not connected in this version, whatever the settings say.
  */
 import type { BotSwitches, RunMode } from "@ktrader/core"
+import type { LiveCheck } from "@ktrader/core/go-live/checks"
 import type { Account } from "@ktrader/core/risk/account"
 import { KalshiGateway } from "@ktrader/kalshi/gateway"
 import type { GatewayOptions } from "@ktrader/kalshi/gateway"
@@ -17,8 +18,29 @@ export interface VenueOptions {
   holder: string
   /** The key for the demo exchange. Null when none is set. */
   demoKey: KalshiCredentials | null
+  /** Makes the go-live checks, `liveChecks` of `packages/core`. Nothing does so yet. */
+  liveChecks?: (now: number) => readonly LiveCheck[]
   /** For tests: a stand-in for the demo exchange on this computer, and its timing. */
   gateway?: Pick<GatewayOptions, "hosts" | "timing" | "now">
+}
+
+const NOT_CONNECTED =
+  "This version of the bot does not trade with real money. It trades on paper and on the demo exchange."
+
+/**
+ * The one way to real money. It takes the answers of `liveChecks` and refuses
+ * unless every check passed. With all of them passed it still refuses: this
+ * version has no gateway for real money.
+ */
+export function openLive(checks: readonly LiveCheck[]): Venue {
+  const failed = checks.find(({ ok }) => !ok)
+  if (failed)
+    throw new Error(
+      `Real money needs every go-live check to pass. ${failed.reason}`
+    )
+  if (checks.length === 0)
+    throw new Error("Real money needs the go-live checks. None was made.")
+  throw new Error(NOT_CONNECTED)
 }
 
 /**
@@ -46,6 +68,7 @@ export function venueOpener(
         })
         return {
           gateway,
+          quietSinceTs: () => gateway.quietSinceTs,
           hear: (event, ts) => {
             gateway.hear(event, ts)
           },
@@ -72,9 +95,8 @@ export function venueOpener(
         return { gateway }
       }
       case "live":
-        throw new Error(
-          "This version of the bot does not trade with real money. It trades on paper and on the demo exchange."
-        )
+        if (options.liveChecks) return openLive(options.liveChecks(now))
+        throw new Error(NOT_CONNECTED)
     }
   }
 }

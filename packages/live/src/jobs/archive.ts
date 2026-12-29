@@ -3,7 +3,7 @@
  * day by day, before Kalshi's fast archive forgets them after about seven weeks.
  *
  * One compressed document per series and UTC day:
- * "archive/<series>/<yyyy-mm-dd>.json.gz". A day is saved once, two hours after
+ * "archive/<series>/<yyyy-mm-dd>.json.gz". A day is saved once, three hours after
  * it ended, and never changed. "jobs/archive.json" remembers how far each series
  * has come.
  *
@@ -33,6 +33,7 @@ import type { Check } from "@ktrader/db/check"
 import type { Candle } from "@ktrader/kalshi/normalize"
 import type { KalshiRest, MarketRow } from "@ktrader/kalshi/rest"
 
+import { newestFullDay } from "./history"
 import { KALSHI_LEASE, takeLease } from "./lease"
 import { sentenceOf } from "./learn"
 import type { JobReport, JobTools } from "./report"
@@ -43,8 +44,6 @@ const SECOND = 1_000
 const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
-/** A market without a result this long after its close will never have one. */
-const RESULT_WAIT_MS = 2 * HOUR
 /** Kalshi's quick endpoints reach back 45 to 57 days. Older days cost many times as much. */
 const DAYS_BACK = 45
 /** A contract that trades for a week is kept for its last day only. */
@@ -243,13 +242,20 @@ export async function runArchive(
     problem: null,
   }
   const done = (left: string | null = null) =>
-    reportOf("archive", request, startedTs, { did, left })
+    reportOf("archive", request, startedTs, {
+      did,
+      left,
+      failed:
+        did.problem !== null && Object.keys(did.days).length === 0
+          ? `Nothing was added to the archive. ${did.problem}`
+          : null,
+    })
   if (store.kind === "memory") {
     did.state = "no_file_storage"
     return done("The archive needs file storage. Nothing was read.")
   }
 
-  const newest = dayStart(startedTs - RESULT_WAIT_MS)
+  const newest = newestFullDay(startedTs)
   const { signal, cancel } = abortAt(clock, end, request.signal)
   let lease: Awaited<ReturnType<typeof takeLease>> = null
   try {

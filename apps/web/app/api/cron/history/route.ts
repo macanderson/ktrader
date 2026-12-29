@@ -10,6 +10,6 @@ export const maxDuration = 800
 const load = createBarsLoader(bulkRest())
 
 /** Every quarter of an hour: adds finished days to the data that backtests run on. */
-export const GET = cronJob(maxDuration, (tools) =>
+export const GET = cronJob("history", maxDuration, (tools) =>
   runHistory({ ...tools, load })
 )

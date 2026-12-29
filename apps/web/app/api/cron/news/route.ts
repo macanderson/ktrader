@@ -10,7 +10,7 @@ export const maxDuration = 60
 const contact = process.env.SOURCE_CONTACT
 
 /** Every minute: reads the headlines and, a few times a day, the dates that are scheduled. */
-export const GET = cronJob(maxDuration, (tools) =>
+export const GET = cronJob("news", maxDuration, (tools) =>
   runNews({
     ...tools,
     pollNews: (state, options) => pollNews(state, { ...options, contact }),

@@ -8,6 +8,10 @@
  * 1. A change made here that the account has not got yet wins over the account.
  * 2. Otherwise what the account holds wins over this browser.
  * 3. Where the account holds nothing, a choice made here before is carried over.
+ *
+ * "Here" is what this browser keeps for this one account, see `who.ts`. When
+ * somebody else has signed in since the page was loaded, nothing is sent and
+ * nothing is taken over.
  */
 import type { SettingsStore } from "../live/settings"
 import { SETTINGS_API } from "./api"
@@ -20,8 +24,8 @@ import {
   validSettings,
 } from "./values"
 import type { SettingKey, Settings } from "./values"
+import { unsavedKey } from "./who"
 
-const UNSAVED_KEY = "ktrader.settings.unsaved"
 /** Coming back to the settings a moment later does not ask again: every question wakes the database. */
 const FRESH_MS = 60_000
 
@@ -56,6 +60,10 @@ export interface AccountSettings {
   retry(): Promise<void>
 }
 
+/** What the page of one person says once another has signed in, in another tab. */
+export const OTHER_ACCOUNT =
+  "Somebody else has signed in to ktrader in this browser. Load this page again to see their settings."
+
 const OFFLINE =
   "ktrader's server did not answer. Check your connection, then try again."
 
@@ -78,6 +86,8 @@ export function createAccountSettings({
   now,
 }: AccountOptions): AccountSettings {
   const listeners = new Set<() => void>()
+  const { account } = settings
+  const place = account === null ? null : unsavedKey(account)
   let state: AccountState = practice
     ? { kind: "browser_only", why: "practice" }
     : { kind: "asking" }
@@ -96,9 +106,9 @@ export function createAccountSettings({
 
   /** Read anew every time: another tab may have sent some of it. */
   function unsaved(): readonly SettingKey[] {
-    if (!isKept) return unsavedHere
+    if (!isKept || place === null) return unsavedHere
     try {
-      const kept = storage?.getItem(UNSAVED_KEY)
+      const kept = storage?.getItem(place)
       if (kept != null)
         return namesIn(JSON.parse(kept)).filter((key) =>
           ACCOUNT_KEYS.includes(key)
@@ -112,8 +122,9 @@ export function createAccountSettings({
   function setUnsaved(keys: Iterable<SettingKey>): void {
     unsavedHere = [...new Set(keys)]
     try {
-      storage?.setItem(UNSAVED_KEY, JSON.stringify(unsavedHere))
-      isKept = true
+      isKept = settings.mayKeep()
+      if (isKept && place !== null)
+        storage?.setItem(place, JSON.stringify(unsavedHere))
     } catch {
       // Full or blocked. It is still sent for as long as the page is open.
       isKept = false
@@ -184,6 +195,11 @@ export function createAccountSettings({
       })
       return false
     }
+    const theirs = reply.body.account
+    if (account !== null && typeof theirs === "string" && theirs !== account) {
+      set({ kind: "failed", isWaiting: false, problem: OTHER_ACCOUNT })
+      return false
+    }
     readAt = now()
     if (reply.body.storage !== "account") {
       set({ kind: "browser_only", why: "no_database" })
@@ -201,7 +217,8 @@ export function createAccountSettings({
       const reply = await ask({
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ values }),
+        // The server refuses it when the session is somebody else's by now.
+        body: JSON.stringify({ ...(account !== null && { account }), values }),
         // It arrives even when the page is closed right after the change.
         keepalive: true,
       })

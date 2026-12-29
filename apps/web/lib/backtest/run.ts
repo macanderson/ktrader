@@ -9,6 +9,7 @@ import { triesBar, verdictAfterTries } from "@ktrader/core/tries"
 import { unpackBars } from "@ktrader/db/bars"
 
 import type { DayView, RunTicket } from "./api"
+import { calendarOf } from "./calendar"
 import type { FromWorker } from "./messages"
 
 /** Days asked for at once: enough to keep a fast line busy, and few enough for a phone. */
@@ -92,6 +93,7 @@ export async function runTicket(
       reaction: run.reaction,
       dataset,
       markets: byDay.flat(),
+      calendar: calendarOf(days),
       locked: run.locked,
       tried,
     })

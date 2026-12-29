@@ -41,7 +41,6 @@ lock"). Without that setting in Vercel the app shows "ktrader is locked" to ever
 4. **17 January 2027.** Run the sealed-weeks test from `ktrader-data/notes/specs/SEALED-WEEKS-PLAN.md`,
    with the rule as it was frozen. The owner opened these weeks in the app on 28 December 2026, so it is
    no longer a blind test. Say so in its report.
-5. `/api/kalshi/check` should ask `can()` and use the vault instead of reading the key itself.
 
 ## Not proven
 

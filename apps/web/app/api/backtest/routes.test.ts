@@ -60,9 +60,14 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-const post = (path: string, body: unknown): Request =>
+const post = (
+  path: string,
+  body: unknown,
+  headers: Record<string, string> = {}
+): Request =>
   new Request(ORIGIN + path, {
     method: "POST",
+    headers,
     body: typeof body === "string" ? body : JSON.stringify(body),
   })
 
@@ -211,6 +216,43 @@ describe("the routes of the Backtest page", () => {
     expect(responses.map(({ status }) => status)).toEqual([
       200, 503, 503, 503, 503,
     ])
+  })
+
+  it("take a command from ktrader's own pages and from no other site", async () => {
+    const rule = { name: "Always yes", rule: ruleWith() }
+    const end = {
+      datasetId: SAMPLE_DATASET,
+      end: { kind: "problem", problem: "It broke." },
+    }
+    const run = {
+      datasetId: SAMPLE_DATASET,
+      locked: false,
+      rule: ruleWith(),
+      reaction: BOT_REACTION,
+      from: FIRST_DAY,
+      to: FIRST_DAY + 30 * DAY,
+    }
+    const commands = (headers: Record<string, string>) => [
+      postRule(post(PATHS.rules, rule, headers)),
+      postRun(post(PATHS.runs, run, headers)),
+      postResult(post(PATHS.result("run"), end, headers), {
+        params: Promise.resolve({ run: "run" }),
+      }),
+    ]
+    for (const site of ["cross-site", "same-site"])
+      for (const command of commands({ "sec-fetch-site": site })) {
+        const response = await command
+        expect(response.status).toBe(403)
+        expect(response.headers.get("cache-control")).toBe("no-store")
+        expect(((await response.json()) as Refusal).reason).toBe("other_site")
+      }
+    // Nothing was written down.
+    const setup = (await (await getSetup()).json()) as BacktestSetup
+    expect(setup.datasets[0]?.tries).toBe(0)
+
+    const own = await Promise.all(commands({ "sec-fetch-site": "same-origin" }))
+    // No database here, a run that starts, and one that nobody knows.
+    expect(own.map(({ status }) => status)).toEqual([503, 200, 404])
   })
 
   it("turn away whoever may not backtest", async () => {

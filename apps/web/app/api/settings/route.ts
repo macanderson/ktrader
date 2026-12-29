@@ -1,22 +1,28 @@
-import { connection } from "next/server"
+import { getDb } from "@ktrader/db"
+import type { Viewer } from "@ktrader/db"
 
-import { requireOwner } from "../../owner"
+import { isObject, route } from "../../../server/http"
 
 import { readAccount, saveAccount } from "./service"
-import { answer, answerChange, bodyOf } from "./tools"
+import type { SettingsTools } from "./service"
 
-/** The settings that the account holds, and which of all settings its plan leaves out. */
-export async function GET(): Promise<Response> {
-  await connection()
-  const stranger = await requireOwner()
-  if (stranger) return stranger
-  return answer(readAccount)
-}
+const toolsFor = (viewer: Viewer): SettingsTools => ({
+  viewer,
+  openDb: getDb,
+  now: () => Date.now(),
+})
+
+/**
+ * The settings that the account holds, and which of all settings its plan
+ * leaves out. Everybody has settings, so no feature is needed for the address:
+ * the service asks for each setting on its own.
+ */
+export const GET = route({ feature: "signed_in" }, ({ viewer }) =>
+  readAccount(toolsFor(viewer))
+)
 
 /** Saves one or more of them. */
-export async function POST(request: Request): Promise<Response> {
-  const stranger = await requireOwner()
-  if (stranger) return stranger
-  const body = await bodyOf(request)
-  return answerChange(request, (tools) => saveAccount(tools, body))
-}
+export const POST = route(
+  { feature: "signed_in", changes: true, body: isObject },
+  ({ viewer, body }) => saveAccount(toolsFor(viewer), body)
+)

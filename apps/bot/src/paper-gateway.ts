@@ -39,6 +39,8 @@ export interface PaperGateway extends OrderGateway {
   hear(event: LiveEvent, now: number): void
   /** Lets time pass, so that orders arrive and expire while the stream is quiet. */
   advance(now: number): void
+  /** Since when no prices have arrived. Null while they do. */
+  readonly quietSinceTs: number | null
 }
 
 export interface PaperGatewayOptions {
@@ -130,10 +132,14 @@ export function createPaperGateway(options: PaperGatewayOptions): PaperGateway {
 
     get problem() {
       if (halted !== null) return halted
-      const quietMs = clock - lastPriceTs
-      return quietMs > QUIET_MS
-        ? `No prices have arrived for ${Math.round(quietMs / 1_000)} seconds.`
+      // The moment, not the seconds since: a text that counts would be written down again every second.
+      return clock - lastPriceTs > QUIET_MS
+        ? `No prices have arrived since ${new Date(lastPriceTs).toISOString().slice(11, 19)} UTC.`
         : null
+    },
+
+    get quietSinceTs() {
+      return clock - lastPriceTs > QUIET_MS ? lastPriceTs : null
     },
 
     start(unsettled = []) {

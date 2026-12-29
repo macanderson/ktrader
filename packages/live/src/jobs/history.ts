@@ -22,7 +22,7 @@ import {
 import { isMoment, recordOf, shape } from "@ktrader/db/check"
 
 import type { BarsLoader, PastSeries } from "../bars"
-import { startFor } from "../bars"
+import { RESULT_WAIT_MS, startFor } from "../bars"
 import { KALSHI_LEASE, takeLease } from "./lease"
 import { sentenceOf } from "./learn"
 import type { JobReport, JobTools } from "./report"
@@ -34,8 +34,6 @@ const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 const WEEK = 7 * DAY
-/** A market without a result this long after its close will never have one. */
-const RESULT_WAIT_MS = 2 * HOUR
 /** A day of hourly contracts takes four and a half minutes to read at the pace the jobs keep. A second one only starts with this much time left. */
 const LONGEST_STEP_MS = 400 * SECOND
 const END_MARGIN_MS = 15 * SECOND
@@ -105,8 +103,12 @@ export const lockedFromAt = (now: number): number =>
  * every dataset, locked or not, until they are opened. After that the
  * job catches up with them like with any other day.
  */
-const newestDay = ({ series }: DatasetPlan, now: number): number =>
-  Math.min(dayStart(now - RESULT_WAIT_MS), sealedFrom(series, now))
+export const newestDay = ({ series }: DatasetPlan, now: number): number =>
+  Math.min(newestFullDay(now), sealedFrom(series, now))
+
+/** The end of the last day whose results are in, for whoever saves whole days. */
+export const newestFullDay = (now: number): number =>
+  dayStart(now - RESULT_WAIT_MS)
 
 /** The end of the day before the first one: nothing older is read, as for learning. */
 const beginning = ({ series }: DatasetPlan, now: number): number =>
@@ -122,6 +124,8 @@ export interface HistoryDid {
   /** Days added, by dataset. */
   days: Record<string, number>
   markets: number
+  /** Events of those days that were left out, because Kalshi still had no result for them. */
+  unsettled: number
   /** Datasets whose locked weeks moved on. */
   relocked: string[]
   problem: string | null
@@ -137,11 +141,19 @@ export async function runHistory(
     state: "up_to_date",
     days: {},
     markets: 0,
+    unsettled: 0,
     relocked: [],
     problem: null,
   }
   const done = (left: string | null = null) =>
-    reportOf("history", request, startedTs, { did, left })
+    reportOf("history", request, startedTs, {
+      did,
+      left,
+      failed:
+        did.problem !== null && Object.keys(did.days).length === 0
+          ? `Nothing was added to the datasets. ${did.problem}`
+          : null,
+    })
   if (store.kind === "memory") {
     did.state = "no_file_storage"
     return done("The datasets need file storage. Nothing was read.")
@@ -212,9 +224,11 @@ export async function runHistory(
         hasRead = true
         const from = through(plan)
         const dayEnd = from + DAY
+        const unsettled = new Set<number>()
         const bars = await load(
           { series: plan.series, from: from + MINUTE, to: dayEnd },
-          signal
+          signal,
+          (closeTs) => unsettled.add(closeTs)
         )
         const kept = (await loadDataset(store, plan.id))?.shards ?? []
         if (bars.length > 0) {
@@ -226,6 +240,7 @@ export async function runHistory(
         }
         await remember(plan, dayEnd)
         did.days[plan.id] = (did.days[plan.id] ?? 0) + 1
+        did.unsettled += unsettled.size
       }
       if (isStale(plan) && !signal.aborted) {
         const kept = (await loadDataset(store, plan.id))?.shards ?? []

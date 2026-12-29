@@ -39,7 +39,7 @@ windows too, so nothing is held back any more.
 
 ## Rules for every lane
 
-- Start a branch from `claude/jolly-keller-cuzb10` (or from `main` once that is merged). Run `pnpm install --frozen-lockfile`.
+- Start a branch from the newest `main`. Run `pnpm install --frozen-lockfile`.
 - Read `AGENTS.md`, `docs/architecture.md` and `docs/handoff.md` first. In `apps/web`, read the Next.js 16 guide in
   `node_modules/next/dist/docs/` before writing route or page code.
 - Stay inside the lane's files. If the work needs an edit elsewhere, keep it small and list it in the report.

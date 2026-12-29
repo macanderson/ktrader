@@ -6,8 +6,11 @@ import type { Reaction, Rule } from "@ktrader/core"
 import { BOT_REACTION, HAND_REACTION } from "@ktrader/core"
 import { PRESETS } from "@ktrader/core/rules/presets"
 import { ruleHash } from "@ktrader/core/rules/schema"
+import { withBankroll } from "@ktrader/core/rules/size"
+import { tradeHash } from "@ktrader/core/rules/trade-hash"
 
 import type { DatasetView, RunView, SavedRuleView, StartRequest } from "./api"
+import { missingIn } from "./calendar"
 import { checkDraft, lockedDays, openDays, periodOf } from "./draft"
 import type { Draft } from "./draft"
 
@@ -52,7 +55,8 @@ export function ruleChoices(
         value: `saved:${id}`,
         label: name,
         group: "Your rules",
-        rule,
+        // The form has a field for the bankroll and one for the cap, also for an older rule.
+        rule: withBankroll(rule),
         note:
           committedTs === null
             ? null
@@ -161,7 +165,7 @@ export interface LockSteps {
   days: number
   /** It has shown a result on the open days. */
   tested: boolean
-  /** The saved rule that is this very rule and is committed, if there is one. */
+  /** The committed rule that trades exactly like this one, if there is one. */
   committed: SavedRuleView | null
   /** Its look at the locked weeks, once it has been asked for. */
   look: RunView | null
@@ -172,15 +176,23 @@ export function lockSteps(
   rules: readonly SavedRuleView[],
   rule: Rule | null
 ): LockSteps {
-  const hash = rule ? ruleHash(rule) : null
+  const days = lockedDays(dataset).length
+  if (!rule) return { days, tested: false, committed: null, look: null }
+  // The names that the server goes by: worked out from the rules, because an older record holds other hashes.
+  const missing = missingIn(dataset.days)
+  const here = tradeHash(rule, missing)
+  const everywhere = tradeHash(rule)
   return {
-    days: lockedDays(dataset).length,
-    tested: hash !== null && dataset.tested.includes(hash),
+    days,
+    tested: dataset.tested.includes(here),
     committed:
       rules.find(
-        (saved) => saved.ruleHash === hash && saved.committedTs !== null
+        (saved) =>
+          saved.committedTs !== null && tradeHash(saved.rule) === everywhere
       ) ?? null,
-    look: dataset.looks.find((run) => run.ruleHash === hash) ?? null,
+    look:
+      dataset.looks.find((run) => tradeHash(run.rule, missing) === here) ??
+      null,
   }
 }
 

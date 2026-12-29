@@ -6,7 +6,15 @@
  *
  * `getViewer()` in `@ktrader/db` still says who the owner is, for the jobs and
  * the bot. This says whether the request at hand comes from them.
+ *
+ * Being signed in is not enough: a page or a route also names the feature that
+ * the account has to include. A route does so through `route` in
+ * `server/http.ts`, a page through `requireViewerPage`. The checks without a
+ * feature are for the routes and readers that have not moved yet, which
+ * `api/owner-check.test.ts` lists.
  */
+import { can, getViewer } from "@ktrader/db"
+import type { Feature, Viewer } from "@ktrader/db"
 import { cookies, headers } from "next/headers"
 import { redirect } from "next/navigation"
 
@@ -36,6 +44,18 @@ export async function ownerRefusal(): Promise<OwnerRefusal | null> {
 
 /** How this deployment is locked. For what the page shows, never for a decision about data. */
 export const lockState = (): LockState => deploymentLock().state
+
+/** What an account has to include. `signed_in` is for what everybody with an account may do. */
+export type Access = Feature | "signed_in"
+
+/**
+ * Who is asking, or null when their account does not include `feature`. It
+ * does not look at the session: ask `requireOwner` or `requireViewerPage`.
+ */
+export async function viewerWith(feature: Access): Promise<Viewer | null> {
+  const viewer = await getViewer()
+  return feature === "signed_in" || can(viewer, feature) ? viewer : null
+}
 
 const refuse = (refusal: OwnerRefusal): Response =>
   Response.json(refusal, { status: 401, headers: HEADERS })
@@ -71,4 +91,16 @@ export async function requireOwnerOrJob(): Promise<Response | null> {
  */
 export async function requireOwnerPage(): Promise<void> {
   if ((await ownerRefusal()) !== null) redirect(SIGN_IN_PATH)
+}
+
+/**
+ * The same with a feature: comes back with whoever is asking, or with null
+ * when they are signed in and their account does not include it. The page then
+ * says so.
+ */
+export async function requireViewerPage(
+  feature: Access
+): Promise<Viewer | null> {
+  await requireOwnerPage()
+  return viewerWith(feature)
 }
