@@ -130,7 +130,10 @@ export async function listPredictions(
 const madeWith = ({ min, max }: { min: number; max: number }) =>
   sql`extract(epoch from ${predictions.closeTs} - ${predictions.ts}) between ${min} and ${max}`
 
-/** The prices of the same contract in the minutes after a prediction, oldest first, as `[ts, bid, ask]`. */
+/**
+ * The prices of the same contract in the minutes after a prediction, oldest first,
+ * as `[ts, bid, ask]`. The minute is in the primary key, so only later rows are read.
+ */
 const quotesAfter = sql<[number, Price | null, Price | null][]>`(
   select coalesce(
     json_agg(
@@ -140,7 +143,9 @@ const quotesAfter = sql<[number, Price | null, Price | null][]>`(
     '[]'
   )
   from ${predictions} as later
-  where later.ticker = ${predictions.ticker} and later.ts > ${predictions.ts}
+  where later.ticker = ${predictions.ticker}
+    and later.minute > ${predictions.minute}
+    and later.ts > ${predictions.ts}
 )`
 
 /**

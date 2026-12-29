@@ -119,7 +119,7 @@ export async function readJournal(
       ? {
           score: page?.score ?? null,
           bins: page?.bins ?? [],
-          picks: page?.picks ?? null,
+          picks: page?.picks,
           entries,
           tiers: page?.tiers ?? [],
         }

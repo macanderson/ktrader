@@ -214,6 +214,8 @@ describe("a journal that cannot be read", () => {
     )
     expect(withoutDatabase.problems).toEqual([DATABASE_PROBLEM])
     expect(entriesOf(withoutDatabase).length).toBeGreaterThan(0)
+    // Not null, which would say that no pick has a result yet.
+    expect(withoutDatabase.data?.picks).toBeUndefined()
 
     const nothing = await readJournal(await sampleSources("failed"), NEWEST)
     expect(nothing.data).toBeNull()

@@ -71,8 +71,11 @@ export interface JournalData {
   /** The combined odds, the ones its calls are based on. */
   score: ScoreLine | null
   bins: CalibrationBin[]
-  /** How the picks turned out. Null until one has a result. */
-  picks: PickRecord | null
+  /**
+   * How the picks turned out. Null until one has a result. Undefined while the
+   * permanent journal cannot be read: the page then says nothing about them.
+   */
+  picks: PickRecord | null | undefined
   /** Newest first. */
   entries: Entry[]
   /** Largest size first. */
@@ -152,7 +155,7 @@ export function JournalView({
       <div className="grid gap-x-10 gap-y-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,30rem)]">
         <div className="grid min-w-0 content-start gap-10">
           {score && <TrackRecord score={score} />}
-          <Picks picks={picks} notEnough={notEnough} />
+          {picks !== undefined && <Picks picks={picks} notEnough={notEnough} />}
           <Panel
             title="Latest predictions"
             description="Newest first"
