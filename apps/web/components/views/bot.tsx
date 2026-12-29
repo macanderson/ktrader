@@ -343,8 +343,6 @@ function Status({
     )
   const reported: Reported = { ...reading, status }
   const { word, dot, trouble, stop, lines } = headline(reported, now)
-  const armed = armedWords(reading)
-  const prices = priceWords(status, now)
   const { limits } = status
   const run = paperRunOf(reading, now)
   const facts = [

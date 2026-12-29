@@ -121,16 +121,8 @@ export function tickerName(ticker: string): string {
 
 /** What a contract is a bet on, when only its ticker is known. */
 export function kindOf(ticker: string): MarketKind {
-  switch (parseMarket(ticker)?.strike.kind) {
-    case "updown":
-      return "updown"
-    case "above":
-      return "above"
-    case "range":
-      return "range"
-    default:
-      return "other"
-  }
+  const kind = parseMarket(ticker)?.strike.kind
+  return kind === undefined || kind === "tail" ? "other" : kind
 }
 
 /** A side of a contract, as its owner says it: "UP" and "DOWN" in a 15-minute window, "YES" and "NO" elsewhere. */
