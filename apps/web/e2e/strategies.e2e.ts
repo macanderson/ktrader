@@ -94,7 +94,7 @@ test.describe("Strategies", () => {
     await expect(card(main, "2. Every minute")).toContainText(
       "Assigned to the paper bot"
     )
-    await page.goto("/bot")
+    await page.goto("/bot?tab=setup")
     const strategy = seen(page.getByRole("main")).getByRole("region", {
       name: "Strategy",
       exact: true,

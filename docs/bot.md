@@ -324,14 +324,16 @@ that judges the run (`judgePaperRun`).
 
 ## The Bot page
 
-The status and its numbers stay at the top. Below it one of three tabs is open,
-and the address keeps which one (`?tab=history`).
+The switch beside the title picks one of the two bots, real money or paper, and
+everything on the page is about that one. The status and its numbers stay at the top.
+Below it one of three tabs is open. The address keeps the bot and the tab
+(`?side=paper&tab=history`), and changing the bot keeps the tab.
 
-| Tab     | Holds                                                                                                           |
-| ------- | --------------------------------------------------------------------------------------------------------------- |
-| Live    | The contract that trades now: the call, what is held, what waits, every decision so far                         |
-| History | What is over: the trade record, profit, orders, the signal log, the live log, commands                          |
-| Setup   | What the owner decides: the 90-day run, the trading settings, the rule and the limits, and how far each stop is |
+| Tab     | Holds                                                                                                        |
+| ------- | ------------------------------------------------------------------------------------------------------------ |
+| Live    | The contract that trades now: the call, what is held, what waits, every decision so far                      |
+| History | What is over: the trade record, profit, orders, the signal log, the live log, commands                       |
+| Setup   | What the owner decides: the 90-day run, the trading settings, the strategy, the limits, how far each stop is |
 
 **Two answers stand side by side on the Live tab.** The big words follow the
 bot's rule on the prices that this browser reads, a few times a second
@@ -350,7 +352,7 @@ buys, and the page then shows the command that updates it.
 ticker, so on `?practice` the Live tab says that it has no live prices.
 
 **The alert** is a choice of this device (`botAlerts` in the settings). It plays a
-sound at every new buy of the bot, and shows a notification while the owner looks
+sound at every new buy of the bot that the page shows, and shows a notification while the owner looks
 elsewhere. The page has to stay open. `apps/web/worker/beat.worker.ts` keeps it asking
 while it is hidden, because a browser slows down the timers of a hidden page.
 
