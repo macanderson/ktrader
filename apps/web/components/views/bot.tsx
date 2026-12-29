@@ -125,6 +125,7 @@ export function BotView({
   problems = [],
   empty,
   setup,
+  liveLog,
 }: {
   data: BotData | null
   /** The moment the page is looked at, by the clock of the server that read the status. */
@@ -136,6 +137,8 @@ export function BotView({
   /** What to say when there is nothing to show. */
   empty?: { title: string; description: string; action?: React.ReactNode }
   setup?: React.ReactNode
+  /** The bot's live log. It reads itself again while it is open. */
+  liveLog?: React.ReactNode
 }) {
   if (!data || !handlers)
     return (
@@ -177,6 +180,7 @@ export function BotView({
               />
             </Open>
           )}
+          {liveLog}
           <Orders
             orders={orders}
             failed={failed}

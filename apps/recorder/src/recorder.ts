@@ -405,16 +405,16 @@ export class Recorder {
     void rm(closed.path, { force: true }).catch(() => undefined)
   }
 
-  /** Leaves the health report in the primary store. A store that is down is no news: health itself says so. */
+  /** Leaves the health report where the web app can read it. A store that is down is no news: health itself says so. */
   private async publish(): Promise<void> {
     const { config } = this.options
-    if (!config.publishHealth) return
+    if (config.healthStore === null) return
     const report: PublishedHealth = {
       ...this.health(),
       secondCopy: config.second !== null,
     }
     try {
-      await config.primary.put(
+      await config.healthStore.put(
         SERVER_HEALTH,
         new TextEncoder().encode(JSON.stringify(report))
       )

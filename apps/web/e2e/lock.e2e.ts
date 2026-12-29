@@ -170,6 +170,7 @@ test.describe("locked with a key", () => {
     for (const path of [
       "/api/bot",
       "/api/bot/history",
+      "/api/bot/activity",
       "/api/backtest",
       "/api/backtest/shards/set/part",
       "/api/kalshi/check",
