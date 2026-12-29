@@ -22,6 +22,7 @@ import * as React from "react"
 
 import type { DatasetView, RunView } from "@/lib/backtest/api"
 import { dayOf, daysWords, dayWords, lockedDays } from "@/lib/backtest/draft"
+import { missingEventsOf, missingWords } from "@/lib/backtest/missing"
 import type { LockSteps } from "@/lib/backtest/settings"
 
 const counted = (count: number, one: string, many: string): string =>
@@ -69,6 +70,10 @@ export function LockedWeeks({
     )
   const contracts = locked.reduce((sum, day) => sum + day.markets, 0)
   const days = daysWords(first.day, last.day)
+  const missing = missingEventsOf(
+    locked,
+    dataset.emptyDays.filter((day) => day.locked)
+  )
   return (
     <Panel title="Locked weeks">
       <div className="rounded-xl border bg-card p-4 text-ui">
@@ -89,6 +94,11 @@ export function LockedWeeks({
         <p className="mt-2 text-muted-foreground">
           Before that, a committed rule may look at them once.
         </p>
+        {missingWords(missing).map((text) => (
+          <p key={text} className="mt-2">
+            {text}
+          </p>
+        ))}
         <ol className="mt-4 grid gap-3 border-t pt-4">
           <Step done={steps.tested} title="Run it on the open days">
             {steps.tested
