@@ -111,7 +111,7 @@ setup() {
 # also when it goes on as another script. "now" gives up when another one is at it.
 take_turn() {
   # The keys are in this folder, so nobody else looks into it.
-  mkdir -p -m 700 /run/ktrader
+  install -d -m 700 /run/ktrader
   exec 9>/run/ktrader/release.lock
   if [[ ${1:-} == now ]]; then flock --nonblock 9; else flock 9; fi
 }
@@ -189,7 +189,7 @@ is_newer() {
 }
 
 # Fetches the image that CI made of this commit, as "next". 1 when there is none,
-# 2 when GitHub does not hand it out.
+# 2 when GitHub does not hand it out, 3 when it does not answer.
 fetch_image() {
   local image=$IMAGES:$1 why
   if ! why=$(docker pull --quiet "$image" 2>&1); then
@@ -198,7 +198,7 @@ fetch_image() {
     *"manifest unknown"* | *"not found"*) return 1 ;;
     *)
       say "$why" >&2
-      return 1
+      return 3
       ;;
     esac
   fi
@@ -228,7 +228,7 @@ fetch_newest() {
     code=0
     fetch_image "$commit" || code=$?
     case $code in
-    0) return ;;
+    0 | 3) return ;;
     2)
       echo "GitHub does not hand out the new versions. Open the package ktrader-bot on GitHub, then Package settings, and make it public." >"$PROBLEM"
       return
@@ -273,7 +273,7 @@ tell() {
   docker run --rm --interactive --name ktrader-bot-release \
     --read-only --tmpfs /tmp \
     --cap-drop ALL --security-opt no-new-privileges \
-    --memory 256m --log-driver none \
+    --memory 256m --cpu-shares 128 --log-driver none \
     --mount "type=bind,source=/run/ktrader/bot-$(place).env,target=/run/ktrader/bot.env,readonly" \
     ktrader-bot:next \
     node --env-file=/run/ktrader/bot.env --import tsx src/release.ts "$@"
@@ -297,7 +297,11 @@ releases() {
   local step kind commit id before
   # A move ends with another look, and so does a new version.
   for _ in 1 2 3; do
-    step=$(facts | tell look)
+    if ! step=$(facts | tell look); then
+      # When it is the newest version that cannot do this, the one that mends it has to get here.
+      fetch_newest
+      fail "the page could not be told what is here."
+    fi
     read -r kind commit id <<<"$step" || true
     case $kind in
     move)

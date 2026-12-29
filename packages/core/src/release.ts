@@ -83,7 +83,10 @@ export const RELEASE_NEWS_MS = 10 * MINUTE
 export const RELEASE_SILENT_MS = 3 * RELEASE_NEWS_MS
 
 /** Whether a move is under way. No other one can begin before it has ended. */
-export const isMoving = (move: BotMove | null, now: number): move is BotMove =>
+export const isMoving = (
+  move: BotMove | null,
+  now: number
+): move is BotMove & { state: "asked" | "moving" } =>
   (move?.state === "asked" && now - move.askedTs <= MOVE_ASK_MS) ||
   (move?.state === "moving" && now - move.ts <= MOVE_MS)
 

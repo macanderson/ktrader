@@ -28,6 +28,7 @@ case "$1 ${2:-}" in
 "run "*)
   told=${*#*src/release.ts }
   if [[ $told == look ]]; then
+    [[ ! -e $STATE/speechless ]] || exit 1
     cat >"$STATE/facts"
     if [[ -e $STATE/asked ]]; then cat "$STATE/asked" && rm "$STATE/asked"; fi
   else
@@ -185,6 +186,18 @@ rm "$STATE/private"
 look
 look
 is "$(fact .problem)" null
+
+echo "A version that cannot tell the page anything does not keep the next one away."
+fifth=$(commit apps/bot/code "The fifth version")
+passes "$fifth"
+touch "$STATE/speechless"
+if look; then
+  echo "It must say that the page was not told."
+  exit 1
+fi
+rm "$STATE/speechless"
+is "$(image next)" "$fifth"
+none "systemctl (start|stop)"
 
 echo "While one is at it, another one does nothing."
 (

@@ -844,6 +844,8 @@ export class Trader {
       this.leaseHolder = answer.lease.holder
       return
     }
+    const decided = await this.decisionsBefore()
+    // From here on nothing waits, so that nobody sees half of the change.
     // What had no answer when the last process ended may have been sent or not.
     const { books, lost } = booksOf(answer.saved)
     this.saved = { ...books, ledger: recoverLedger(books.ledger) }
@@ -856,7 +858,7 @@ export class Trader {
     this.inbox = []
     this.held = []
     this.unsent = []
-    this.decided = await this.decisionsBefore()
+    this.decided = decided
     this.forgetHistory()
     this.controlAt = -Infinity
     const waiting = openOrders(this.saved.ledger).length
