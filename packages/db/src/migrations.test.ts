@@ -457,10 +457,10 @@ describe("the deploy step", () => {
       deploy(test.db, { onlyLook, say: (line) => lines.push(line) })
     const names = MIGRATIONS.map(({ tag }) => tag).join(", ")
 
-    await step(true)
+    expect(await step(true)).toBe(MIGRATIONS.length)
     expect(await appliedMigrations(test.db)).toEqual([])
-    await step(false)
-    await step(false)
+    expect(await step(false)).toBe(0)
+    expect(await step(false)).toBe(0)
     expect(await appliedMigrations(test.db)).toHaveLength(MIGRATIONS.length)
     expect(lines).toEqual([
       `Still to apply: ${names}`,

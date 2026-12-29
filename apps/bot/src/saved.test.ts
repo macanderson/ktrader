@@ -1,7 +1,7 @@
 import type { Order, Position } from "@ktrader/core"
 import { DEFAULT_LIMITS, DOLLAR } from "@ktrader/core"
 import { openAccount } from "@ktrader/core/risk/account"
-import { orderWith, ruleWith } from "@ktrader/core/sim/testing"
+import { market, orderWith, ruleWith } from "@ktrader/core/sim/testing"
 import type { BotSaved, SavedRun } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
@@ -61,6 +61,7 @@ describe("the saved state", () => {
     const document = old([])
     const saved = {
       ...document,
+      markets: { C: market({ ticker: "C" }) },
       account: {
         ...document.account,
         positions: { A: held("A", 300), B: held("B", 200), C: held("C", 0) },
@@ -80,6 +81,11 @@ describe("the saved state", () => {
       A: noted.A,
       B: last.B,
       C: noted.C,
+    })
+    // Without the market nobody will ever hear that result.
+    expect(booksOf({ ...mixed, markets: {} }).books.shares).toEqual({
+      A: noted.A,
+      B: last.B,
     })
   })
 

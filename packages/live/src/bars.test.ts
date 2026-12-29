@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest"
 import {
   beginningOf,
   createBarsLoader,
+  goOnFrom,
   nextBars,
   openBefore,
   RESULT_WAIT_MS,
@@ -312,6 +313,26 @@ describe("beginningOf", () => {
     expect(await beginningOf(fakePast().load, "KXBTC15M", CLOSE)).toBe(
       startFor("KXBTC15M", CLOSE)
     )
+  })
+})
+
+describe("goOnFrom", () => {
+  const DAY = 24 * HOUR
+  const archiveEnd = CLOSE - 40 * DAY
+  const load = Object.assign(fakePast().load, {
+    archiveEnd: () => Promise.resolve(archiveEnd),
+  })
+  const from = (through: number | null) =>
+    goOnFrom(load, "KXBTC15M", through, CLOSE)
+
+  it("goes on where the last run stopped", async () => {
+    expect(await from(CLOSE - DAY)).toBe(CLOSE - DAY)
+    expect(await from(CLOSE - 35 * DAY)).toBe(CLOSE - 35 * DAY)
+  })
+
+  it("begins outside Kalshi's archive, and leaves it when it has grown over a long pause", async () => {
+    expect(await from(null)).toBe(archiveEnd + DAY)
+    expect(await from(CLOSE - 44 * DAY)).toBe(archiveEnd + DAY)
   })
 })
 

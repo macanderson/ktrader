@@ -393,8 +393,10 @@ export class KalshiSocket {
 
   private tick(): void {
     const now = this.now()
-    // The clock can also be set back, and then a second would take that much longer.
-    if (Math.abs(now - this.secondTs) >= SECOND) {
+    // Otherwise a second would take that much longer.
+    const isSetBack = now < this.secondTs
+    if (isSetBack) this.clockSetBack(this.secondTs - now)
+    if (isSetBack || now - this.secondTs >= SECOND) {
       this.secondTs = now
       this.askForBooks()
       this.checkBooks()
@@ -408,6 +410,18 @@ export class KalshiSocket {
       if (book) this.emit({ type: "book", book })
     }
     this.changedBooks.clear()
+  }
+
+  /** Our clock was set back by about `ms`. What waits for a time, or counts from one, moves back with it. */
+  private clockSetBack(ms: number): void {
+    this.booksTs -= ms
+    this.booksHeardTs -= ms
+    for (const entry of this.missing.values()) {
+      entry.since -= ms
+      entry.askAt -= ms
+    }
+    for (const [ticker, since] of this.unconfirmed)
+      this.unconfirmed.set(ticker, since - ms)
   }
 
   /** A book we can vouch for. One that is crossed for a moment comes right by itself. */

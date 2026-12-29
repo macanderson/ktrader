@@ -340,8 +340,9 @@ The minute job writes about 51 predictions a minute: the window, and 25 levels
 and 25 ranges of the hour that is open. That is about 73,000 a day, too many for the
 database. `isForPostgres` in `packages/db/src/journal.ts` picks the ones that go there:
 every minute of a 15-minute window, every call to buy, and for each hourly contract
-the prediction that is scored, made with five minutes left. That is about 2,700 rows a
-day, and the calls. The Blob store has all of them, in `journal-archive/`.
+the prediction that is scored, made with five minutes left, and the one before it, in
+case that one is missing. That is about 3,900 rows a day, and the calls. The Blob store
+has all of them, in `journal-archive/`.
 `flushJournal` stops copying when the database holds `JOURNAL_LIMIT_MB` (900 when it is
 not set) and reports `database_full`. Then the minutes wait in the Blob store and the
 minute job answers `500` each time it tries. From 70% on every copy says so in the

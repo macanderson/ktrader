@@ -316,7 +316,9 @@ and the fall from the best point count everything the account books.
 **A change of limits during a run.** The run goes on with the new limits. The bot
 writes a `limits` line into the signal log and adds the change, with its time, to
 the run's row (`limit_changes`). `limits` in the row stays what the run started with.
-The Bot page lists the changes above the orders of the run.
+The Bot page lists the changes above the orders of the run. A change that was made
+under an older bot, which did not write them down, gets the time at which the newer
+bot first looks.
 
 With `flattenOnStop` the bot also sells what it holds when a run ends: orders
 that can only close, that fill at once or not at all, up to five cents worse
@@ -591,7 +593,9 @@ only.
   again, about a second later. When the two clocks differ by a second or more, the
   log says so once, and so does the live log on the Bot page. Set the clock right
   then. The time to a market's close is still measured with it, and so is the age
-  of the official Bitcoin index.
+  of the official Bitcoin index. A rule that looks at past prices or at big orders
+  finds them by Kalshi's time, so with a wrong clock it looks at a moment that is off
+  by as much.
 - **Without a Kalshi key** the hub reads prices once a second. When Kalshi
   answers slowly they are too old for the limits, and the order is refused.
 - **Operations on the store.** A running bot saves about twice a minute when

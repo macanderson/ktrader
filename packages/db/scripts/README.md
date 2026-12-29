@@ -24,7 +24,14 @@ a migration fails, the build fails, its log says why, and the version before sta
 Correct the migration and merge again. If only the database did not answer, choose
 Redeploy in Vercel.
 
-A preview applies nothing. It has no database.
+A preview applies nothing. It has no database. When you promote a preview of another
+branch to production, its build only looks, and fails when a migration is missing: merge
+the branch instead.
+
+**Going back.** Vercel's Instant Rollback keeps the new tables, and the older version
+works with them. From then on merges are built and still change the tables, but none goes
+live until you promote one. When you revert a pull request that had a migration, keep the
+migration's files: without them the next new migration fails every build.
 
 The version that is live must still work with the new tables, because it runs on until
 the new one is built. So take something away in two steps: first the code that uses it,

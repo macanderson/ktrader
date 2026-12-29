@@ -1027,6 +1027,57 @@ describe("Connection, message by message", () => {
       expect(connection.provenTs).toBe(NOON + 200)
       expect(connection.clockGapMs).toBe(0)
     })
+
+    /** A line with one channel, on a computer whose clock can be set. */
+    function settable() {
+      const setting = { backMs: 0 }
+      const clock = new StepClock(NOON)
+      const line = new ScriptLine()
+      const connection = new Connection({
+        url: "wss://script.test",
+        credentials: { keyId: "script", privateKey: KEY },
+        channels: [listenTo(BOOKS).channel],
+        now: () => clock.now() - setting.backMs,
+        dial: line.dial,
+        timers: clock.timers,
+        timing: { ...QUICK, ...TIMING },
+      })
+      return { setting, clock, line, connection }
+    }
+
+    it("is not proven by the answer to a command from before the clock was set back", () => {
+      const { setting, clock, line, connection } = settable()
+      connection.want(BOOKS, [A])
+      connection.start()
+      line.open()
+      const msg = { channel: BOOKS, sid: 1 }
+      line.hear({ id: line.lastId, type: "subscribed", msg })
+      expect(connection.provenTs).toBe(NOON)
+
+      // The next command does not wait until the old time comes round again.
+      setting.backMs = 60_000
+      connection.want(BOOKS, [A, B])
+      clock.runUntil(NOON + 200)
+      expect(line.asked(names)).toEqual(["subscribe A", "add_markets B"])
+
+      setting.backMs = 120_000
+      line.hear({ id: line.lastId, sid: 1, seq: 1, type: "ok", msg: {} })
+      expect(connection.has(BOOKS, B)).toBe(true)
+      expect(connection.provenTs).toBeNull()
+    })
+
+    it("does not take our own time for Kalshi's when the clock was set ahead", () => {
+      const { setting, clock, line, connection } = settable()
+      connection.start()
+      line.open()
+      line.hear({ type: "hello", msg: {}, sending_ts_ms: NOON })
+      setting.backMs = -5_000
+      clock.runUntil(NOON + 100)
+      connection.ping()
+      line.pong()
+      expect(connection.asOfTs).toBe(NOON)
+      expect(connection.provenTs).toBe(NOON + 100 + 5_000)
+    })
   })
 
   /** Notes which market each message was about. */

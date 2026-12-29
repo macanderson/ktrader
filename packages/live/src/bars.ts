@@ -181,6 +181,25 @@ export async function beginningOf(
     : Math.max(start, lastClose(series, Math.min(now, archived + DAY)))
 }
 
+/** Kalshi's archive never came this close. Whoever has read further need not ask where it ends. */
+const NEVER_ARCHIVED_MS = 30 * DAY
+
+/**
+ * Where to go on for someone who has read everything until `through`, or null for
+ * nothing yet. The archive grows, and after a long pause it holds what comes next.
+ * Nobody would get out of it again, so what it holds by then is left out.
+ */
+export async function goOnFrom(
+  load: BarsLoader,
+  series: PastSeries,
+  through: number | null,
+  now: number,
+  signal?: AbortSignal
+): Promise<number> {
+  if (through !== null && now - through < NEVER_ARCHIVED_MS) return through
+  return Math.max(through ?? 0, await beginningOf(load, series, now, signal))
+}
+
 export interface NextBars {
   bars: MarketBars[]
   /** Everything that closed by then is in, or will never come. */

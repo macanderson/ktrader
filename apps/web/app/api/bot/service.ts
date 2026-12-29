@@ -225,6 +225,14 @@ async function readLog(
   }
 }
 
+/** Says in the log what could not be read. The answer goes on without it. */
+const unread =
+  (doing: string) =>
+  (error: unknown): null => {
+    logError(doing, error)
+    return null
+  }
+
 async function readOrders(
   { openDb, viewer, store }: BotTools,
   { run, before }: HistoryRequest
@@ -262,7 +270,7 @@ async function readOrders(
       run === null
         ? await readBotStatus(store, viewer)
             .then((status) => status?.runId ?? null)
-            .catch(() => null)
+            .catch(unread("reading the bot's status"))
         : run
     const runId =
       runs.find(({ id }) => id === current)?.id ?? runs[0]?.id ?? null
@@ -308,9 +316,13 @@ async function readRecord({
   try {
     const db = await openDb()
     if (!db) return { state: "no_database" }
+    const status = await readBotStatus(store, viewer).catch(
+      unread("reading the bot's status")
+    )
+    const onError = unread("reading the bot's commands")
     const mode =
-      (await readBotStatus(store, viewer).catch(() => null))?.mode ??
-      (await readBotControl(store, viewer)).control.mode
+      status?.mode ??
+      (await readBotControl(store, viewer, onError)).control.mode
     const [runs, tallies, orders] = await Promise.all([
       listRuns(db, viewer, { limit: NEWEST_RUNS }),
       listTradeTallies(db, viewer, mode, MOST_TRADES),

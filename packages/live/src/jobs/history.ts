@@ -22,7 +22,7 @@ import {
 import { isMoment, recordOf, shape } from "@ktrader/db/check"
 
 import type { BarsLoader, PastSeries } from "../bars"
-import { beginningOf, RESULT_WAIT_MS, startFor } from "../bars"
+import { goOnFrom, RESULT_WAIT_MS, startFor } from "../bars"
 import { KALSHI_LEASE, waitForLease } from "./lease"
 import type { Lease } from "./lease"
 import { sentenceOf } from "./learn"
@@ -119,16 +119,17 @@ export const newestDay = ({ series }: DatasetPlan, now: number): number =>
 export const newestFullDay = (now: number): number =>
   dayStart(now - RESULT_WAIT_MS)
 
-/** The end of the day before the first whole one: nothing older is read, as for learning. */
-async function beginning(
+/** Where a dataset goes on that has every day until `through`. A new one begins with the first whole day: nothing older is read, as for learning. */
+async function nextStart(
   { series, readsArchive }: DatasetPlan,
+  through: number | undefined,
   load: BarsLoader,
   now: number,
   signal: AbortSignal
 ): Promise<number> {
   const from = readsArchive
-    ? startFor(series, now)
-    : await beginningOf(load, series, now, signal)
+    ? (through ?? startFor(series, now))
+    : await goOnFrom(load, series, through ?? null, now, signal)
   return Math.ceil(from / DAY) * DAY
 }
 
@@ -207,7 +208,13 @@ export async function runHistory(
     // Whoever had the lease until now may have been another run of this job.
     state = await readHistoryState(store)
     for (const plan of DATASETS)
-      state.through[plan.id] ??= await beginning(plan, load, startedTs, signal)
+      state.through[plan.id] = await nextStart(
+        plan,
+        state.through[plan.id],
+        load,
+        startedTs,
+        signal
+      )
 
     const remember = async (plan: DatasetPlan, dayEnd: number) => {
       await updateDocument(store, document, (saved) => {

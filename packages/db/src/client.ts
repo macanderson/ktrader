@@ -203,8 +203,9 @@ export async function ensureSchema(
 /** Applies the oldest migration that is missing. Returns how many are left. */
 const applyNext = (db: Db, migrations: readonly Migration[]): Promise<number> =>
   db.transaction(async (tx) => {
-    await tx.execute(sql`set local lock_timeout = '20s'`)
+    // Another deployment may need long for a large table. Only the locks on tables that the app uses have a limit.
     await tx.execute(sql`select pg_advisory_xact_lock(${MIGRATION_LOCK})`)
+    await tx.execute(sql`set local lock_timeout = '20s'`)
     await tx.execute(sql`create schema if not exists drizzle`)
     await tx.execute(
       sql`create table if not exists ${migrationLog} (id serial primary key, hash text not null, created_at bigint)`

@@ -47,7 +47,7 @@ import {
 
 import {
   type BarsLoader,
-  beginningOf,
+  goOnFrom,
   nextBars,
   type PastSeries,
   STEPS,
@@ -208,8 +208,10 @@ export async function advancePlaybook(
     readTrust(store, series),
   ])
   if (!trust) return false
-  const { through, memory, picks } = (value && stateOf(value, playbook)) ?? {
-    through: await beginningOf(load, series, now, signal),
+  const saved = value && stateOf(value, playbook)
+  const reached = saved?.through ?? null
+  const through = await goOnFrom(load, series, reached, now, signal)
+  const { memory, picks } = saved ?? {
     memory: newMemory(
       rules.map(({ id }) => id),
       settings
