@@ -96,6 +96,17 @@ describe("the bot's server", () => {
     )
   })
 
+  it("says whether the bot trades with the numbers that the server reads", () => {
+    assert.match(
+      read("apps/bot/src/release.ts"),
+      /\{ yes: 0, no: 3, unknown: 1 \}/
+    )
+    assert.match(
+      read("apps/bot/deploy/aws/ktrader-bot.sh"),
+      /trades "\$1" \|\| code=\$\?\n.*code == 0.*return 0.*\n.*code != 3.*return 3/
+    )
+  })
+
   it("takes a version for new when anything that the bot is built from has changed", () => {
     const script = read("apps/bot/deploy/aws/ktrader-bot.sh")
     const [, list = ""] = /^PARTS=\(([^)]*)\)/m.exec(script) ?? []

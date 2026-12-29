@@ -8,6 +8,8 @@ set -euo pipefail
 folder=$(mktemp -d)
 PATH=$folder/bin:$PATH
 export STATE=$folder/state CALLS=$folder/calls
+# Where systemd notes what starts with the server. The script reads it there.
+export WANTS=/etc/systemd/system/multi-user.target.wants
 mkdir -p "$folder/bin" "$STATE/images" "$STATE/registry"
 
 cat >"$folder/bin/docker" <<'STUB'
@@ -46,13 +48,13 @@ cat >"$folder/bin/systemctl" <<'STUB'
 echo "systemctl $*" >>"$CALLS"
 unit=${*: -1}
 case $1 in
-is-enabled) [[ $(<"$STATE/place") == "${unit#ktrader-bot@}" ]] ;;
-enable) [[ $unit != ktrader-bot@? ]] || echo "${unit#ktrader-bot@}" >"$STATE/place" ;;
+enable) [[ $unit != ktrader-bot@? ]] || ln -sf /etc/systemd/system/ktrader-bot@.service "$WANTS/$unit.service" ;;
+disable) rm -f "$WANTS/$unit.service" ;;
 start) [[ ! -e $STATE/broken ]] ;;
 show)
   if [[ $* != *ActiveState* ]]; then
     echo 4242
-  elif [[ $unit == "ktrader-bot@$(<"$STATE/place")" ]]; then
+  elif [[ -L $WANTS/$unit.service ]]; then
     if [[ -e $STATE/stopped ]]; then echo inactive; else echo active; fi
   elif [[ -e $STATE/left-behind ]]; then
     rm "$STATE/left-behind"
@@ -96,7 +98,8 @@ passes() { echo "$1" >"$STATE/registry/$1"; }
 first=$(commit apps/bot/code "The first version")
 rm -rf /opt/ktrader
 git clone --quiet "$main" /opt/ktrader
-echo a >"$STATE/place"
+mkdir -p "$WANTS"
+ln -sf /etc/systemd/system/ktrader-bot@.service "$WANTS/ktrader-bot@a.service"
 echo "$first" | tee "$STATE/images/ktrader-bot:a" >"$STATE/images/ktrader-bot:next"
 
 look() {
@@ -111,6 +114,11 @@ is() {
     cat "$CALLS"
     exit 1
   fi
+}
+in_use() { # The places that start with the server: one, unless a move was cut off.
+  for one in a b; do
+    [[ ! -L $WANTS/ktrader-bot@$one.service ]] || echo "$one"
+  done | paste -sd ' ' -
 }
 image() { cat "$STATE/images/ktrader-bot:$1"; }
 none() { # Nothing of this kind was called.
@@ -146,7 +154,7 @@ is "$(fact .ready.commit)" "$second"
 is "$(fact .ready.count)" 1
 is "$(fact '.ready.changes | join("|")')" "The second version"
 is "$(fact .own)" "$second"
-is "$(<"$STATE/place")" a
+is "$(in_use)" a
 none "systemctl (start|stop)"
 
 echo "It is not fetched again."
@@ -156,7 +164,7 @@ none "docker pull .*$second"
 echo "The owner's click starts it next to the old one, and only then ends the old one."
 echo "move $second click-1" >"$STATE/asked"
 look
-is "$(<"$STATE/place")" b
+is "$(in_use)" b
 is "$(image b)" "$second"
 is "$(<"$STATE/told")" "finish click-1"
 is "$(grep -oE "systemctl (start|enable|stop) ktrader-bot@.$" "$CALLS" | tail -3 | paste -sd ,)" \
@@ -171,7 +179,7 @@ is "$(fact .previous.commit)" "$first"
 echo "The version before is still there, so going back fetches nothing."
 echo "move $first click-2" >"$STATE/asked"
 look
-is "$(<"$STATE/place")" a
+is "$(in_use)" a
 is "$(<"$STATE/told")" "finish click-2"
 none "docker (pull .*$first|build)"
 # The newer script stays: the old version may not know how to look for new ones.
@@ -190,7 +198,7 @@ if look; then
   exit 1
 fi
 rm "$STATE/broken"
-is "$(<"$STATE/place")" a
+is "$(in_use)" a
 is "$(cut -d' ' -f1,2 "$STATE/told")" "fail click-3"
 none "systemctl (stop|disable) ktrader-bot@a"
 
@@ -202,7 +210,7 @@ if look; then
   exit 1
 fi
 rm "$STATE/one-sided"
-is "$(<"$STATE/place")" a
+is "$(in_use)" a
 is "$(cut -d' ' -f1,2 "$STATE/told")" "fail click-3b"
 none "systemctl (stop|disable) ktrader-bot@a"
 
@@ -214,7 +222,7 @@ if look; then
   exit 1
 fi
 rm "$STATE/idle"
-is "$(<"$STATE/place")" a
+is "$(in_use)" a
 is "$(cut -d' ' -f1,2 "$STATE/told")" "fail click-3c"
 is "$(grep -c "it did not trade" "$STATE/told")" 1
 is "$(grep -oE "systemctl (start|stop) ktrader-bot@.$" "$CALLS" | tail -4 | paste -sd ,)" \
@@ -228,7 +236,7 @@ if look; then
   exit 1
 fi
 rm "$STATE/mute"
-is "$(<"$STATE/place")" b
+is "$(in_use)" b
 is "$(<"$STATE/told")" ""
 echo "finish $third click-3d" >"$STATE/asked"
 look
@@ -236,19 +244,19 @@ is "$(<"$STATE/told")" "finish click-3d"
 none "systemctl (start|stop)"
 echo "move $first click-3e" >"$STATE/asked"
 look
-is "$(<"$STATE/place")" a
+is "$(in_use)" a
 
 echo "A bot that somebody stops meanwhile is not started again."
 echo "move $third click-3f" >"$STATE/asked"
 touch "$STATE/idle" "$STATE/stopped"
 look
-is "$(<"$STATE/place")" b
+is "$(in_use)" b
 is "$(<"$STATE/told")" "finish click-3f"
 none "systemctl start ktrader-bot@a"
 rm "$STATE/idle" "$STATE/stopped"
 echo "move $first click-3g" >"$STATE/asked"
 look
-is "$(<"$STATE/place")" a
+is "$(in_use)" a
 
 echo "What a move that was cut off left behind is ended, unless it is the only one that runs."
 touch "$STATE/left-behind" "$STATE/stopped"
@@ -316,11 +324,37 @@ echo "An update by hand takes the image that CI made, and builds when there is n
 : >"$CALLS"
 /usr/local/bin/ktrader-bot update "$fourth"
 grep -q "docker build" "$CALLS"
-is "$(<"$STATE/place")" b
+is "$(in_use)" b
 is "$(image b)" "$fourth"
 passes "$third"
 : >"$CALLS"
 /usr/local/bin/ktrader-bot update "$third"
 none "docker build"
 is "$(image a)" "$third"
+is "$(in_use)" a
+
+echo "A move that was cut off half way leaves one place in use."
+ln -sf /etc/systemd/system/ktrader-bot@.service "$WANTS/ktrader-bot@b.service"
+look
+is "$(in_use)" b
+grep -q "systemctl stop ktrader-bot@a" "$CALLS"
+none "systemctl (stop|disable) ktrader-bot@b"
+
+echo "An update by hand goes back when the new version does not trade."
+touch "$STATE/idle"
+if /usr/local/bin/ktrader-bot update "$third"; then
+  echo "It must say that the update failed."
+  exit 1
+fi
+rm "$STATE/idle"
+is "$(in_use)" b
+
+echo "It stays, and says so, when nobody can tell."
+touch "$STATE/mute"
+if /usr/local/bin/ktrader-bot update "$third"; then
+  echo "It must say that nobody can tell."
+  exit 1
+fi
+rm "$STATE/mute"
+is "$(in_use)" a
 echo "All as it should be."

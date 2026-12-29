@@ -71,9 +71,13 @@ secrets() {
   chmod 400 "$file"
 }
 
+# Whether this place starts with the server. systemd notes it as this link. Asked
+# itself, it can fail to answer, and that would look like a no.
+is_enabled() { [[ -L /etc/systemd/system/multi-user.target.wants/ktrader-bot@$1.service ]]; }
+
 # The place in use: the one that systemd starts with the server.
 place() {
-  if systemctl is-enabled --quiet ktrader-bot@b; then echo b; else echo a; fi
+  if is_enabled b; then echo b; else echo a; fi
 }
 
 other_place() {
@@ -243,7 +247,7 @@ clear_other() {
   [[ $(state_of "$(place)") == active ]] || return 0
   other=$(other_place)
   state=$(state_of "$other")
-  if [[ $state != inactive && $state != failed ]] || systemctl is-enabled --quiet "ktrader-bot@$other"; then
+  if [[ $state != inactive && $state != failed ]] || is_enabled "$other"; then
     say "ending the version in place $other, which a move has left behind."
     systemctl disable "ktrader-bot@$other" || true
     systemctl stop "ktrader-bot@$other" || true
