@@ -295,6 +295,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `jobs/minute.json`                     | minute       | `ResultsState`: events waiting for a result, and order sizes by series |
 | `jobs/tapes/<ticker>/<to>-<from>.json` | minute       | Trades of a contract that is not counted yet. Removed once it is       |
 | `trust/<series>.json`                  | minute       | `TrustState`: what was learned. Changes when a market finishes         |
+| `trust/earlier/<series>.json`          | by hand      | `Learned` of the days before learning began. Added once                |
 | `playbook/<userId>.json`               | minute       | The record of the 15-minute playbook. Read it with `readPlaybook`      |
 | `playbook/KXBTCD/<userId>.json`        | minute       | The same for the hourly price levels                                   |
 | `news/latest.json`                     | news         | `NewsDocument`: `{ ts, events, items, sources }`. A minute old at most |

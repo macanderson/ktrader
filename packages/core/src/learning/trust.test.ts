@@ -4,7 +4,14 @@ import { barsFrom, CLOSE, OPEN } from "../sim/testing"
 import type { Row } from "../sim/testing"
 import { createRandom } from "../testing/random"
 import { logit, sigmoid } from "./odds"
-import { combine, learnFrom, PARTS, trustAt, trustOn } from "./trust"
+import {
+  combine,
+  learnFrom,
+  PARTS,
+  trustAt,
+  trustOn,
+  withEarlier,
+} from "./trust"
 import type { Learned, Trust } from "./trust"
 
 const MINUTE = 60_000
@@ -171,6 +178,28 @@ describe("learning how far to trust our odds", () => {
     const second = learnFrom(first.learned, events.slice(100))
     expect(second.learned).toEqual(all.learned)
     expect([...first.nights, ...second.nights]).toEqual(all.nights)
+  })
+
+  it("can be told later what the days before had taught", () => {
+    const windows = windowsWith(0.5, { seed: 5, days: 60, aDay: 6 })
+    // A week without a window lies between the two stretches.
+    const [old, recent] = [windows.slice(0, 180), windows.slice(222)]
+    const all = learnAll([...old, ...recent])
+    const [earlier, known] = [learnAll(old), learnAll(recent)]
+    if (!all || !earlier || !known) throw new Error("nothing was learned")
+
+    const both = withEarlier(known, earlier)
+    expect([both.first, both.day]).toEqual([all.first, all.day])
+    for (const days of [0, 1, 9]) {
+      const ts = MIDNIGHT + (60 + days) * DAY
+      trustAt(both, ts).forEach(({ share, error }, i) => {
+        expect(share).toBeCloseTo(trustAt(all, ts)[i]?.share ?? 9, 12)
+        expect(error).toBeCloseTo(trustAt(all, ts)[i]?.error ?? 9, 12)
+      })
+    }
+    // Telling it again changes nothing, and neither do days it has seen itself.
+    expect(withEarlier(both, earlier)).toBe(both)
+    expect(withEarlier(known, all)).toBe(known)
   })
 
   it("changes nothing without a market, and leaves what it was given alone", () => {
