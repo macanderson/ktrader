@@ -11,6 +11,7 @@ import type { Refusal } from "@/lib/backtest/api"
 import type { Answer, BacktestTools } from "@/lib/backtest/server/service"
 
 import { senderOf } from "../../../lib/owner/sender"
+import { inRequest, logError, whereOf } from "../../../server/log"
 
 import { requireOwnerPage } from "../../owner"
 
@@ -55,19 +56,23 @@ export async function bodyOf(request: Request): Promise<unknown> {
 
 /**
  * Asks the service and sends its answer. Storage that breaks in the middle is an
- * answer too: what it said stays here, because it can name what is secret.
+ * answer too: what it said goes into the log only, because it can name what is
+ * secret.
  */
 export async function answer<T>(
+  request: Request,
   ask: (tools: BacktestTools) => Promise<Answer<T>>,
   send: (value: T) => Response = (value) =>
     Response.json(value, { headers: HEADERS })
 ): Promise<Response> {
+  const where = whereOf(request)
   try {
-    const found = await ask(await backtestTools())
+    const found = await inRequest(where, async () => ask(await backtestTools()))
     return found.ok
       ? send(found.value)
       : Response.json(found.refusal, { status: found.status, headers: HEADERS })
-  } catch {
+  } catch (error) {
+    logError("answering", error, where)
     return Response.json(NO_ANSWER, { status: 503, headers: HEADERS })
   }
 }

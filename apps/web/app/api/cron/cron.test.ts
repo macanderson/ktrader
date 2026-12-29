@@ -4,7 +4,9 @@ import type { JobReport, JobTools } from "@ktrader/live/jobs/report"
 import { readRuns } from "@ktrader/live/jobs/runs"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { cronJob, readKey, withoutSecrets } from "./cron"
+import { withoutSecrets } from "../../../server/secrets"
+
+import { cronJob, readKey } from "./cron"
 
 vi.mock("next/server", () => ({ connection: () => Promise.resolve() }))
 
