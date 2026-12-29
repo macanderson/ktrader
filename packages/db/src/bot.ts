@@ -256,11 +256,6 @@ const writeControl = ({ money, ...rest }: BotControl): unknown => {
   return { ...rest, plan, ...(money !== null && { money }) }
 }
 
-const parseWith =
-  <T>(check: Check<T>) =>
-  (saved: unknown): T | null =>
-    check(saved) ? saved : null
-
 const controlOf = ({ userId }: Viewer): JsonDocument<BotControl> =>
   jsonDocument(`bot/${userId}/control.json`, parseControl, writeControl)
 
