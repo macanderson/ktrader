@@ -887,7 +887,7 @@ describe("the ready-made rules for an early dip under 10 cents", () => {
     )
   const SLOWLY: Row = [18, 20, 18, 20]
 
-  it("buy the side that fell and sell it 6 cents higher", () => {
+  it("buy the side that fell and sell it 6 cents higher, rounded up to a price that exists", () => {
     for (const rule of [DIP, DROP]) {
       const { trades } = replay(dipIn(3, CALM), rule)
       expect(trades).toHaveLength(1)
@@ -897,7 +897,11 @@ describe("the ready-made rules for an early dip under 10 cents", () => {
       expect(trade.entryPrice).toBeGreaterThanOrEqual(300)
       expect(trade.entryPrice).toBeLessThanOrEqual(1_000)
       expect(trade.exit).toBe("target")
-      expect(trade.exitPrice - trade.entryPrice).toBe(600)
+      // Under 10 cents a price can have a tenth of a cent, above it cannot: the target is rounded up.
+      expect(trade.exitPrice % 100).toBe(0)
+      const gain = trade.exitPrice - trade.entryPrice
+      expect(gain).toBeGreaterThanOrEqual(600)
+      expect(gain).toBeLessThan(700)
       expect(trade.pnl).toBeGreaterThan(0)
     }
   })
