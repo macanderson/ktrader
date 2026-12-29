@@ -906,7 +906,7 @@ function OrderSize({
         <dl className={ROWS}>
           <div className="flex items-baseline justify-between gap-4 py-2.5">
             <dt className="text-muted-foreground">{SIZE_FIELD.label}</dt>
-            <dd className="figure text-right font-medium">
+            <dd className="text-right figure font-medium">
               {limitWords(SIZE_FIELD, size)}
             </dd>
           </div>
