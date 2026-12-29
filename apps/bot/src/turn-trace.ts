@@ -1,9 +1,11 @@
-/** Tells of every turn of a rule once: what was decided and why, or that the turn was missed. */
+/** Tells of every turn of a rule once, in words and in numbers: what was decided and why, or that the turn was missed. */
 import type { MarketView, Rule } from "@ktrader/core"
 import { turnPause } from "@ktrader/core/rule"
 import type { EntrySizer } from "@ktrader/core/rules/signal"
 import { judgeTurn, sinceTurn, TURN_MS } from "@ktrader/core/sim/rule-engine"
 import type { RuleState } from "@ktrader/core/sim/rule-engine"
+import { emptyTurn, turnReading } from "@ktrader/core/sim/turn-reading"
+import type { TurnReading } from "@ktrader/core/sim/turn-reading"
 import {
   missedWords,
   pausedWords,
@@ -16,6 +18,12 @@ interface Seen {
   isTold: boolean
   /** Why it was not decided, going by the last look in time. */
   why: string
+}
+
+/** One turn, for the live log and for the status. */
+export interface ToldTurn {
+  words: string
+  reading: TurnReading
 }
 
 /** Markets that are remembered. Old ones are long closed. */
@@ -37,7 +45,7 @@ export class TurnTracer {
     after: RuleState,
     view: MarketView,
     sizeOf?: EntrySizer
-  ): string | null {
+  ): ToldTurn | null {
     if (rule.every === undefined) return null
     const { spec, ts } = view
     const late = sinceTurn(rule.every * 1_000, spec.closeTs, ts)
@@ -51,7 +59,11 @@ export class TurnTracer {
     }
     if (after.pausedUntil !== before.pausedUntil) {
       note(true)
-      return turnWords(rule, view, turn, judgeTurn(rule, view, turn, sizeOf))
+      const judged = judgeTurn(rule, view, turn, sizeOf)
+      return {
+        words: turnWords(rule, view, turn, judged),
+        reading: turnReading(rule, view, turn, judged),
+      }
     }
     const last = this.seen.get(spec.ticker)
     if (last?.turn === turn && last.isTold) return null
@@ -59,7 +71,10 @@ export class TurnTracer {
     // The turn that bought is `pause` before the end of it. Those after it are left out.
     if (after.pausedUntil > ts && turn > after.pausedUntil - pause) {
       note(true)
-      return pausedWords(spec, turn)
+      return {
+        words: pausedWords(spec, turn),
+        reading: emptyTurn(spec, turn, ts, "paused"),
+      }
     }
     // Decided by an earlier process, or under way when this one came.
     if (ts < after.pausedUntil || (!last && late > TURN_MS)) {
@@ -71,6 +86,10 @@ export class TurnTracer {
       return null
     }
     note(true)
-    return missedWords(spec, turn, last?.turn === turn ? last.why : NOT_SEEN)
+    const why = last?.turn === turn ? last.why : NOT_SEEN
+    return {
+      words: missedWords(spec, turn, why),
+      reading: emptyTurn(spec, turn, ts, "missed"),
+    }
   }
 }

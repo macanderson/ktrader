@@ -45,6 +45,7 @@ import type {
   BotStatus,
   BotStatusDetails,
   BotSwitches,
+  BotTurn,
   Fill,
   LiveEvent,
   MarketSpec,
@@ -77,6 +78,7 @@ import {
   planProblem,
   QUOTE_AFTER_MS,
   stakeOf,
+  withTurn,
 } from "@ktrader/core"
 import {
   judgePaperRun,
@@ -416,6 +418,20 @@ const plain = (order: Order & { mayHaveClosed?: number }): Order => {
   return rest
 }
 
+/** The newest turn of a market, with why its order was not sent. The first reason stays. */
+const refusedTurn = (
+  turns: readonly BotTurn[],
+  ticker: string,
+  reason: string
+): BotTurn[] => {
+  const newest = turns.findLastIndex((one) => one.ticker === ticker)
+  return turns.map((one, i) =>
+    i === newest && one.why === null && one.refused === null
+      ? { ...one, refused: reason }
+      : one
+  )
+}
+
 /** What changes in a run's row of the history. */
 const wordsOf = ({
   id,
@@ -502,6 +518,8 @@ export class Trader {
   /** The row of the run on duty as the history has it. */
   private savedRow: string | null = null
   private readonly turns = new TurnTracer()
+  /** The newest decisions, for the status. */
+  private decided: BotTurn[] = []
   private hadMismatch = false
   /** Counts the questions for the positions. A question that has no answer when the next one is due was missed. */
   private positionAsk = 0
@@ -1799,7 +1817,15 @@ export class Trader {
         this.closingOnly === null
           ? this.turns.look(run.rule, before, step.state, view, sizer)
           : null
-      if (told !== null) this.trace(look, "minute", ticker, told)
+      if (told !== null) {
+        this.trace(look, "minute", ticker, told.words)
+        look.after.push(() => {
+          this.decided = withTurn(this.decided, {
+            ...told.reading,
+            refused: null,
+          })
+        })
+      }
       if (step.state !== before)
         draft.rules = { ...draft.rules, [ticker]: step.state }
       const { trade } = step.state
@@ -2197,6 +2223,9 @@ export class Trader {
         ? ""
         : `${look.now - sinceTurn(every * 1_000, closeTs, look.now)} `
     const key = `${turn}${side}: ${withoutNumbers(reason)}`
+    look.after.push(() => {
+      this.decided = refusedTurn(this.decided, ticker, sentence(reason))
+    })
     const known = look.draft.signals.refused[ticker] ?? []
     if (known.includes(key)) return
     this.trace(
@@ -2643,6 +2672,7 @@ export class Trader {
       },
       positionsCheckedTs: this.positionsCheckedTs,
       quietSinceTs: this.venue?.quietSinceTs?.() ?? null,
+      turns: this.decided,
     }
   }
 
