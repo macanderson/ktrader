@@ -1,0 +1,15 @@
+# Tells AWS that the bot is alive, once, and says nothing when it is not. The alarm
+# in stack.yaml goes off when this has said nothing for five minutes.
+
+[Unit]
+Description=ktrader paper bot, sign of life
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/ktrader-bot heartbeat
+# Left behind only when the last one was cut off.
+ExecStopPost=-/usr/bin/docker rm -f ktrader-bot-heartbeat
+TimeoutStartSec=50

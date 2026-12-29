@@ -25,9 +25,13 @@ test-results/
 *.pem
 *.key
 
-# research data and Python tooling (data is downloaded, never committed)
-data/
-journal/
+# research data (downloaded, never committed). Only these folders: anywhere else
+# "data" and "journal" are ordinary names for code.
+/data/
+/research/data/
+/research/journal/
+
+# Python tooling
 .venv/
 __pycache__/
 *.pyc
@@ -37,7 +41,6 @@ __pycache__/
 
 # misc
 .DS_Store
-journal/
 .env.*.local
 .env.local
 .env
