@@ -1,6 +1,7 @@
 /** The hub on Kalshi's live feed: the real clients against the mock exchange, in real time. */
 import { THRESHOLDS } from "@ktrader/core/decide"
 import type { LiveEvent, LiveEventOf } from "@ktrader/core"
+import { createEngine } from "@ktrader/core/live/engine"
 import { wait } from "@ktrader/kalshi/budget"
 import { KalshiRest } from "@ktrader/kalshi/rest"
 import { NOON, testClock } from "@ktrader/kalshi/testing/markets"
@@ -37,9 +38,11 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
-async function setup(startTs: number, options: MockOptions = {}) {
-  const { now, jump } = testClock(startTs)
-  const exchange = await MockExchange.start({ now, ...options })
+/** `aheadMs` is how far our clock is ahead of the exchange's. */
+async function setup(startTs: number, options: MockOptions = {}, aheadMs = 0) {
+  const { now: theirNow, jump } = testClock(startTs)
+  const now = (): number => theirNow() + aheadMs
+  const exchange = await MockExchange.start({ now: theirNow, ...options })
   cleanups.push(() => exchange.stop())
   for (const spec of [first, second, third, last, ...hour]) {
     exchange.floor.addMarket(spec)
@@ -237,6 +240,50 @@ it("keeps the prices of a quiet market young enough to trade on, until the line 
   exchange.silent = true
   await wait(THRESHOLDS.maxQuoteAgeMs + 500)
   expect(age()).toBeGreaterThan(THRESHOLDS.maxQuoteAgeMs)
+})
+
+it("knows the age of a price when our clock is 5 seconds ahead or behind", async () => {
+  const run = async (aheadMs: number): Promise<void> => {
+    const { exchange, hub, now, all, health } = await setup(
+      NOON + 5 * MINUTE,
+      {},
+      aheadMs
+    )
+    // What the bot goes by.
+    const engine = createEngine({
+      closes: [],
+      learned: {},
+      events: [],
+      settings: { bankroll: 0, risk: "standard" },
+    })
+    hub.on((event) => engine.push(event))
+    const age = (): number =>
+      engine.view(first.ticker, now())?.quoteAgeMs ?? Infinity
+    hub.start()
+    await eventually(() => {
+      expect(age()).toBeLessThan(THRESHOLDS.maxQuoteAgeMs)
+      expect(health("kalshi")?.state).toBe("live")
+    })
+
+    // Nobody trades and no order changes, for longer than the hub waits before it gives a feed up.
+    let oldest = 0
+    let youngest = Infinity
+    for (let i = 0; i < 240; i++) {
+      await wait(50)
+      oldest = Math.max(oldest, age())
+      youngest = Math.min(youngest, age())
+    }
+    expect(oldest).toBeLessThan(THRESHOLDS.maxQuoteAgeMs)
+    expect(youngest).toBeGreaterThanOrEqual(0)
+    expect(all("hello")).toEqual([])
+    const gapMs = health("kalshi")?.clockGapMs ?? 0
+    expect(Math.abs(gapMs + aheadMs)).toBeLessThan(500)
+
+    exchange.silent = true
+    await wait(THRESHOLDS.maxQuoteAgeMs + 100)
+    expect(age()).toBeGreaterThan(THRESHOLDS.maxQuoteAgeMs)
+  }
+  await Promise.all([run(5_000), run(-5_000)])
 })
 
 const FAULTS = {

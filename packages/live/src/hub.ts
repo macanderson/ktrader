@@ -3,6 +3,7 @@
  * stream of events. It remembers how things stand, so that a listener can join
  * at any moment and be caught up at once.
  */
+import { isOlder } from "@ktrader/core"
 import type {
   Book,
   CompleteFrom,
@@ -127,25 +128,27 @@ export function createHub(options: HubOptions): Hub {
   })
 
   /** Whether a price is newer than the last one and from before the close. After that nobody can trade at it. */
-  const isNews = (
-    { ticker, ts }: Quote | Book,
-    last: Quote | Book | undefined
+  const isNews = <T extends Quote | Book>(
+    news: T,
+    last: T | undefined,
+    isLate: (news: T, last: T) => boolean
   ): boolean =>
-    followed.has(ticker) &&
-    ts >= (last?.ts ?? 0) &&
-    ts < (listing.specs.get(ticker)?.closeTs ?? 0)
+    followed.has(news.ticker) &&
+    !(last && isLate(news, last)) &&
+    news.ts < (listing.specs.get(news.ticker)?.closeTs ?? 0)
 
   const sink: Sink = {
     quotes(some) {
       const news = some.filter((quote) =>
-        isNews(quote, quotes.get(quote.ticker))
+        isNews(quote, quotes.get(quote.ticker), isOlder)
       )
       if (news.length === 0) return
       for (const quote of news) quotes.set(quote.ticker, quote)
       emit({ type: "quotes", quotes: news })
     },
     book(book) {
-      if (!isNews(book, books.get(book.ticker))) return
+      const isLate = (one: Book, last: Book): boolean => one.ts < last.ts
+      if (!isNews(book, books.get(book.ticker), isLate)) return
       books.set(book.ticker, book)
       emit({ type: "book", book })
     },

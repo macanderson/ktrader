@@ -16,7 +16,7 @@ import {
 import type { ScoreInputs } from "./decide"
 import type { Basis, Plan } from "./desk"
 import { feePerContract } from "./fees"
-import { impliedOdds } from "./market"
+import { impliedOdds, quoteAge } from "./market"
 import type { MarketSpec, Quote, Side } from "./market"
 import { mirrorBands, snapUp, tickUp } from "./ticks"
 import { PRICE_ONE } from "./units"
@@ -65,7 +65,7 @@ export function planOf(
   const sure = proven ? worth : Math.min(worth, marketWorth(side, quote))
 
   const isFresh =
-    quote !== null && Math.abs(now - quote.ts) <= THRESHOLDS.maxQuoteAgeMs
+    quote !== null && Math.abs(quoteAge(quote, now)) <= THRESHOLDS.maxQuoteAgeMs
   const needed = isFresh ? neededEdge(oddsError) : Infinity
   // Odds that have done worse than Kalshi's price are no ground to buy or sell at any price.
   const isReliable = Number.isFinite(needed) && !(modelWeight < 0)

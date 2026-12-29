@@ -104,6 +104,19 @@ describe("openStream", () => {
     expect(events.at(-1)).toEqual(quote(99))
   })
 
+  it("sends prices with Kalshi's time only, because this server's clock means nothing to a browser", async () => {
+    const { hub, stream } = open()
+    const { events } = readStream(stream)
+    const proven = quote(1)
+    if (proven.type !== "quotes") throw new Error("not a price")
+    const quotes = proven.quotes.map((one) => ({ ...one, provenTs: 7 }))
+    hub.say({ ...proven, quotes })
+    await pass(250)
+    expect(events.at(-1)).toEqual(quote(1))
+    // The hub's own prices stay as they are.
+    expect(quotes[0]?.provenTs).toBe(7)
+  })
+
   it("sends a comment every 15 seconds", async () => {
     const reader = readStream(open().stream)
     await pass(60_000)

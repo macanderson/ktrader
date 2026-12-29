@@ -7,7 +7,7 @@
  */
 import type { ContractView, HourView, WindowView } from "./desk"
 import { feePerContract } from "./fees"
-import { impliedOdds } from "./market"
+import { impliedOdds, quoteAge } from "./market"
 import type { MarketSpec, Side } from "./market"
 import { normCdf, normInv } from "./math/normal"
 import { PRICE_ONE } from "./units"
@@ -68,7 +68,9 @@ const gap = (view: ContractView, strike: number): number =>
 
 function isLive({ spec, quote }: ContractView, now: number): boolean {
   return (
-    spec.status === "open" && quote !== null && now - quote.ts <= MAX_AGE_MS
+    spec.status === "open" &&
+    quote !== null &&
+    quoteAge(quote, now) <= MAX_AGE_MS
   )
 }
 

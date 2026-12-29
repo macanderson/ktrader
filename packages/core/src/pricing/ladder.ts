@@ -9,7 +9,7 @@
  */
 import type { Bucket, Lock } from "../desk"
 import { cashChange, tradeFee } from "../fees"
-import { impliedOdds } from "../market"
+import { impliedOdds, quoteAge } from "../market"
 import type { FeeSchedule, MarketSpec, Quote, Side } from "../market"
 import { studentInv, studentPdf } from "../math/student"
 import { CONTRACT, opposite, PRICE_ONE } from "../units"
@@ -218,7 +218,7 @@ function locksAmong(rungs: readonly Rung[], now: number): Lock[] {
 function offersOf({ spec, quote }: Rung, now: number): Road[] {
   const pays = payingRange(spec)
   if (!pays || !quote || spec.status !== "open") return []
-  if (!(Math.abs(now - quote.ts) <= FRESHNESS_MS)) return []
+  if (!(Math.abs(quoteAge(quote, now)) <= FRESHNESS_MS)) return []
   const { bid, ask, bidQty, askQty } = quote
   // A bid at or above the ask is a book that is being rebuilt, not a bargain.
   if (bid !== null && ask !== null && bid >= ask) return []

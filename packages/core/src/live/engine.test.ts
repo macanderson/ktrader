@@ -1114,6 +1114,30 @@ describe("one contract for a trading rule", () => {
     expect(engine.view("SOMETHING-ELSE", at(200))).toBeNull()
   })
 
+  it.each([
+    ["ahead of", -5],
+    ["behind", 5],
+  ])(
+    "knows the age of a price when our clock is 5 seconds %s Kalshi's",
+    (_way, gap) => {
+      const engine = start()
+      const steady = (seconds: number): LiveEvent =>
+        quote(seconds + gap, 60, 61, { provenTs: at(seconds) })
+      play(engine, hello(200), markets(window), tick(200, 50_060), steady(200))
+      play(engine, steady(201), tick(201, 50_060))
+      const verdict = (seconds: number) =>
+        current(engine.read(at(seconds)).desk).score.verdict
+      const stale = { kind: "wait", reason: "stale_data" }
+      expect(engine.view(window.ticker, at(201.5))?.quoteAgeMs).toBe(500)
+      expect(verdict(201.5)).not.toEqual(stale)
+      // Bitcoin's price goes on, and nobody confirms the contract's.
+      play(engine, tick(203, 50_060))
+      expect(verdict(203)).not.toEqual(stale)
+      expect(verdict(203.001)).toEqual(stale)
+      expect(engine.view(window.ticker, at(203.5))?.quoteAgeMs).toBe(2_500)
+    }
+  )
+
   it("has no price before the first quote", () => {
     const engine = start()
     play(engine, hello(200), markets(window), tick(200, 50_000))

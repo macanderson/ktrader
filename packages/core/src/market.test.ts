@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { impliedOdds, isSamePrice } from "./market"
+import { impliedOdds, isOlder, isSamePrice, quoteAge } from "./market"
 import type { Quote } from "./market"
 
 describe("impliedOdds", () => {
@@ -36,4 +36,41 @@ describe("isSamePrice", () => {
       expect(isSamePrice(quote, { ...quote, [key]: 1 })).toBe(false)
     }
   )
+})
+
+describe("the age of a price", () => {
+  const NOW = 1_800_000_000_000
+  const at = (ts: number, provenTs?: number): Quote => ({
+    ticker: "A",
+    ts,
+    ...(provenTs !== undefined && { provenTs }),
+    bid: 6_000,
+    bidQty: 100,
+    ask: 6_100,
+    askQty: 200,
+    last: null,
+  })
+
+  it("is counted by our own clock, whatever Kalshi's says", () => {
+    for (const gapMs of [-5_000, 0, 5_000])
+      expect(quoteAge(at(NOW + gapMs, NOW - 300), NOW)).toBe(300)
+  })
+
+  it("is counted from its only time when it has one, as in a replay", () => {
+    expect(quoteAge(at(NOW - 700), NOW)).toBe(700)
+  })
+
+  it("has no limit while nothing is proven", () => {
+    expect(quoteAge(at(NOW, 0), NOW)).toBe(Infinity)
+  })
+
+  it("does not take a difference between two clocks for a difference in age", () => {
+    // Two of Kalshi's times compare, and so do two of ours.
+    expect(isOlder(at(NOW - 1, NOW), at(NOW, NOW))).toBe(true)
+    expect(isOlder(at(NOW, NOW - 9), at(NOW, NOW))).toBe(false)
+    expect(isOlder(at(NOW - 1), at(NOW))).toBe(true)
+    // One of each: Kalshi's clock is 5 seconds behind, and its price is the newer one.
+    expect(isOlder(at(NOW - 5_000, NOW), at(NOW - 100))).toBe(false)
+    expect(isOlder(at(NOW - 100), at(NOW - 5_000, NOW))).toBe(true)
+  })
 })
