@@ -6,8 +6,15 @@
   "private": true,
   "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts",
-    "./*": "./src/*.ts"
+    ".": {
+      "browser": null,
+      "default": "./src/index.ts"
+    },
+    "./bars": "./src/bars.ts",
+    "./*": {
+      "browser": null,
+      "default": "./src/*.ts"
+    }
   },
   "scripts": {
     "lint": "eslint",
