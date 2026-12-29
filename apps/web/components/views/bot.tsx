@@ -2,6 +2,7 @@
 
 import type { BotStatus, Order, StopDistance } from "@ktrader/core"
 import { knowsMoney, moneyOf, runPnl, usesMoney } from "@ktrader/core/bot"
+import { PAPER_RUN } from "@ktrader/core/go-live/paper-run"
 import { accountValue } from "@ktrader/core/money"
 import type { Qty } from "@ktrader/core/units"
 import { Badge } from "@ktrader/ui/components/badge"
@@ -51,6 +52,8 @@ import type {
 } from "@/app/bot/api"
 import { LIMIT_FIELDS, limitWords } from "@/app/bot/limits"
 import { settingsNow, sizingWords } from "@/app/bot/money"
+import { ChangePaperRun } from "@/app/bot/paper-run"
+import { keepsPaperRun, paperRunOf } from "@/app/bot/reading"
 import { ChangeSettings } from "@/app/bot/settings"
 import {
   armedWords,
@@ -63,7 +66,11 @@ import {
   MODE_WORDS,
   momentWords,
   OLD_BOT,
+  OLD_FOR_PAPER_RUN,
   ORDER_WORDS,
+  PAPER_RUN_STATES,
+  PAPER_RUN_TERMS,
+  paperRunWords,
   priceWords,
   type Reported,
   updateCommand,
@@ -174,6 +181,7 @@ export function BotView({
     <div className="grid gap-10">
       <Problems problems={problems} />
       <Status reading={reading} now={now} onCommand={handlers.onCommand} />
+      <PaperRun reading={reading} now={now} onCommand={handlers.onCommand} />
       <Settings reading={reading} now={now} onCommand={handlers.onCommand} />
       <BotRecord record={history?.record ?? null} failed={failed} />
       <div className={cn(COLUMNS, "xl:grid-rows-[auto_1fr]")}>
@@ -908,6 +916,117 @@ function Stops({ reading, now }: { reading: BotReading; now: number }) {
   )
 }
 
+/** What an older bot cannot do, and the command that brings it up to date. */
+function OldBot({
+  problem,
+  commit,
+}: {
+  problem: string
+  commit: string | null
+}) {
+  return (
+    <div className="grid gap-3">
+      <Problems problems={[problem]} />
+      <div className="grid gap-2 rounded-xl border bg-card p-4 text-ui">
+        <code className="font-mono wrap-anywhere select-all">
+          {updateCommand(commit)}
+        </code>
+        {commit === null && (
+          <p className="text-muted-foreground">
+            Put the full hash of a commit on main in place of {"<commit>"}.
+          </p>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The 90-day paper run: how it stands against its two lines, or how to start it.
+ * Nothing where it cannot be started: on an exchange, without a bot, and with
+ * one so old that the trading settings ask for the update already.
+ */
+function PaperRun({
+  reading,
+  now,
+  onCommand,
+}: {
+  reading: BotReading
+  now: number
+  onCommand: SendCommand
+}) {
+  const { control, controlProblem, status } = reading
+  const run = paperRunOf(reading, now)
+  const canStart =
+    control.mode === "paper" &&
+    controlProblem !== "unreachable" &&
+    status !== null &&
+    knowsMoney(status)
+  if (run === null && !canStart) return null
+  const change = (
+    <ChangePaperRun
+      reading={reading}
+      now={now}
+      isOn={run !== null}
+      onCommand={onCommand}
+    />
+  )
+  const card = "grid gap-6 rounded-xl border bg-card p-5 md:p-7"
+  const words = "grid max-w-[62ch] gap-2 text-ui text-muted-foreground"
+  return (
+    <Panel
+      title="90-day paper run"
+      description="One frozen rule, one paper account, and two lines that do not move"
+    >
+      {run !== null ? (
+        <div className={card}>
+          <StatRow>
+            <StatTile
+              label="90-day run"
+              value={PAPER_RUN_STATES[run.state]}
+              note={
+                run.state === "running"
+                  ? `${run.daysLeft} of ${PAPER_RUN.days} days left`
+                  : null
+              }
+            />
+            <StatTile
+              label="Profit"
+              value={run.isOpen ? signedDollars(run.profit) : null}
+              direction={directionOf(run.profit)}
+              note={
+                run.toPass > 0
+                  ? `${dollars(run.toPass)} short of the ${dollars(PAPER_RUN.passProfit, 0)} it needs at the end`
+                  : `Above the ${dollars(PAPER_RUN.passProfit, 0)} it needs at the end`
+              }
+            />
+            <StatTile
+              label="Below its best point"
+              value={run.isOpen ? dollars(run.fall) : null}
+              note={`${dollars(run.toStop)} left before it stops at ${dollars(PAPER_RUN.stopFall, 0)}`}
+            />
+          </StatRow>
+          <div className={words}>
+            {paperRunWords(run, reading).map((line) => (
+              <p key={line}>{line}</p>
+            ))}
+          </div>
+          {change}
+        </div>
+      ) : keepsPaperRun(reading) ? (
+        <div className={card}>
+          <div className={words}>
+            <p>{PAPER_RUN_TERMS}</p>
+          </div>
+          {change}
+        </div>
+      ) : (
+        <OldBot problem={OLD_FOR_PAPER_RUN} commit={reading.commit} />
+      )}
+    </Panel>
+  )
+}
+
 /** The paper account and how the bot sizes its trades. Nothing for a plan whose rule names the size itself. */
 function Settings({
   reading,
@@ -955,19 +1074,7 @@ function Settings({
           )}
         </div>
       ) : (
-        <div className="grid gap-3">
-          <Problems problems={[OLD_BOT]} />
-          <div className="grid gap-2 rounded-xl border bg-card p-4 text-ui">
-            <code className="font-mono wrap-anywhere select-all">
-              {updateCommand(reading.commit)}
-            </code>
-            {reading.commit === null && (
-              <p className="text-muted-foreground">
-                Put the full hash of a commit on main in place of {"<commit>"}.
-              </p>
-            )}
-          </div>
-        </div>
+        <OldBot problem={OLD_BOT} commit={reading.commit} />
       )}
     </Panel>
   )
@@ -987,19 +1094,22 @@ function Limits({
   // An older bot has ceilings of its own on paper as well.
   const isPaper =
     (status?.mode ?? control.mode) === "paper" && knowsMoney(status)
+  const isFixed = paperRunOf(reading, now) !== null
   return (
     <Panel
       title="Limits"
       description={
-        isPaper
-          ? "What the bot goes by on paper: your limits and no others"
-          : status
-            ? "What the bot goes by: the stricter of yours and its own ceilings"
-            : "What you asked for. A bot goes by the stricter of these and its own ceilings"
+        isFixed
+          ? "Fixed for the 90-day run"
+          : isPaper
+            ? "What the bot goes by on paper: your limits and no others"
+            : status
+              ? "What the bot goes by: the stricter of yours and its own ceilings"
+              : "What you asked for. A bot goes by the stricter of these and its own ceilings"
       }
       action={
         // On paper the limits are part of the trading settings.
-        usesMoney(control) && knowsMoney(status) ? undefined : (
+        isFixed || (usesMoney(control) && knowsMoney(status)) ? undefined : (
           <ChangeLimits reading={reading} now={now} onCommand={onCommand} />
         )
       }

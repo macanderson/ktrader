@@ -26,7 +26,7 @@ export interface TradedRun extends SavedRun {
   limits?: RiskLimits
   /** Those changes, oldest first. */
   limitChanges?: LimitChange[]
-  /** What the account has booked since the run started for orders of other runs: profit after fees, and fees. It is not this run's. */
+  /** What is in the account and is not this run's: what it has booked since the run started for orders of other runs, profit after fees, and fees. The fees of earlier runs too, when the run went on with their books. */
   elsewhere?: { pnl: Micros; fees: Micros }
   /** `behaviourChecksum` of the rule at the start. It notices more than `checksum` does. */
   behaviour?: string
@@ -214,7 +214,7 @@ export function gainOfRun(
 ): { pnl: Micros; fees: Micros } {
   const account = accountOf(saved, run)
   const { elsewhere = { pnl: 0, fees: 0 } } = run
-  // The books of a run begin with what the day had brought before it.
+  // The books of a run begin with what the day, or the 90-day run it goes on with, had brought before it.
   return {
     pnl: totalPnl(account) - run.carried - elsewhere.pnl,
     fees: account.fees - elsewhere.fees,

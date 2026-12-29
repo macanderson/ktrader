@@ -8,6 +8,11 @@ import {
   ruleChecksum,
   SIGNAL_GENESIS,
 } from "@ktrader/core"
+import {
+  PAPER_RUN_LIMITS,
+  PAPER_RUN_PLAN,
+  paperRunStart,
+} from "@ktrader/core/go-live/paper-run"
 import { LEARNED_ODDS } from "@ktrader/core/rules/every-minute"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -17,11 +22,13 @@ import {
   changeBotControl,
   clearBotOrder,
   disarmBot,
+  endPaperRun,
   readBotControl,
   readBotStatus,
   setBotLimits,
   setBotMoney,
   setBotPlan,
+  startPaperRun,
   stopBot,
   writeBotStatus,
 } from "./bot"
@@ -615,6 +622,50 @@ describe("the commands", () => {
     expect(await read()).toMatchObject({
       armedUntil: 0,
       money: { openedTs: NOW + 4 },
+    })
+  })
+
+  it("begin the 90-day run with a new account and no permission, and an arm keeps it as it is", async () => {
+    await armBot(store, owner, NOW, 3_600_000)
+    await startPaperRun(store, owner, NOW + 1)
+    const begun = await read()
+    expect(begun).toMatchObject({
+      mode: "paper",
+      plan: PAPER_RUN_PLAN,
+      limits: PAPER_RUN_LIMITS,
+      money: { bankroll: 10_000_000_000, openedTs: NOW + 1 },
+      armedUntil: 0,
+    })
+    for (const ts of [NOW + 2, NOW + 3]) {
+      await armBot(store, owner, ts, 31 * 24 * 3_600_000)
+      const { plan, limits, money, armedTs } = await read()
+      expect({ plan, limits, money }).toEqual({
+        plan: begun.plan,
+        limits: begun.limits,
+        money: begun.money,
+      })
+      expect(armedTs).toBe(ts)
+    }
+    expect(paperRunStart(await read())).toBe(NOW + 1)
+  })
+
+  it("end the 90-day run with the settings of a first arm, in a new account", async () => {
+    // Nothing to end.
+    await armBot(store, owner, NOW, 3_600_000)
+    const before = await read()
+    await endPaperRun(store, owner, NOW + 1)
+    expect(await read()).toEqual(before)
+
+    await startPaperRun(store, owner, NOW + 2)
+    await endPaperRun(store, owner, NOW + 3)
+    const ended = await read()
+    expect(paperRunStart(ended)).toBe(null)
+    expect(ended).toMatchObject({
+      mode: "paper",
+      plan: defaultPlan(),
+      limits: PAPER_LIMITS,
+      money: { ...DEFAULT_MONEY, openedTs: NOW + 3 },
+      armedUntil: 0,
     })
   })
 

@@ -198,11 +198,6 @@ export function permission(
       "Real money is not allowed here. Set BOT_ALLOW_LIVE=true in the bot's environment.",
       "stopped_by_owner"
     )
-  if (mode !== "paper" && plan.rule.every !== undefined)
-    return no(
-      `A rule that buys in turns trades on paper only, not with ${MODE_WORDS[mode]}. Choose another rule.`,
-      "stopped_by_owner"
-    )
   if (mode === "live" && !plan.counted)
     return no(
       "Real money needs a frozen rule: a plan that counts, with its checksum.",
@@ -813,6 +808,8 @@ export interface BotStatusDetails {
   pnlRun?: Micros
   /** The settings that size its trades, null when the size in the rule does. A bot that leaves this out does not know these settings and cannot read commands that have them. */
   money?: BotMoney | null
+  /** `openedTs` of the money settings that its paper account was opened with, 0 for an account that nobody asked for. A bot that leaves this out cannot keep a 90-day run. */
+  paperOpenedTs?: number
   /** Where the prices come from that it decides on and fills against. */
   prices?: BotPrices
   /** Why something that is held and still trades could not be sold. Null when nothing waits for that. The bot may go on buying all the same, so it is no `problem`. */

@@ -10,12 +10,17 @@ import {
   type SignalEntry,
   type SignalLine,
 } from "@ktrader/core"
+import {
+  PAPER_RUN_LIMITS,
+  PAPER_RUN_PLAN,
+  paperRunMoney,
+} from "@ktrader/core/go-live/paper-run"
 import { LEARNED_ODDS } from "@ktrader/core/rules/every-minute"
 import { describe, expect, it } from "vitest"
 
 import type { BotReading, CommandEntry, LogCheck } from "./api"
 import { LIMIT_FIELDS } from "./limits"
-import { choosesSale, readingOf } from "./reading"
+import { choosesSale, keepsPaperRun, paperRunOf, readingOf } from "./reading"
 import {
   actionWords,
   armedWords,
@@ -29,6 +34,9 @@ import {
   mustArmWait,
   nextArmWords,
   NO_REAL_MONEY,
+  PAPER_RUN_OVER,
+  PAPER_RUN_TERMS,
+  paperRunWords,
   readingProblems,
   type Reported,
   spanWords,
@@ -278,6 +286,110 @@ describe("the rule and the mode of the next arm", () => {
     expect(
       nextArmWords({ ...reading(), controlProblem: "unreachable" })
     ).toBeNull()
+  })
+})
+
+describe("the 90-day paper run", () => {
+  const DAY = 24 * HOUR
+  const DOLLAR = 1_000_000
+  const begun = (
+    startedTs: number,
+    status: Partial<BotStatus & BotStatusDetails> | null = {},
+    control: Partial<BotControl> = {}
+  ) => {
+    const now = reading(
+      { paperOpenedTs: startedTs, pnlTotal: 0, drawdown: 0, ...status },
+      {
+        plan: PAPER_RUN_PLAN,
+        limits: PAPER_RUN_LIMITS,
+        money: paperRunMoney(startedTs),
+        ...control,
+      }
+    )
+    return { now, run: paperRunOf(now, NOW)! }
+  }
+  const words = (...parts: Parameters<typeof begun>) => {
+    const { now, run } = begun(...parts)
+    return paperRunWords(run, now)
+  }
+
+  it("is read off the commands, and its profit off its own account only", () => {
+    expect(paperRunOf(reading(), NOW)).toBeNull()
+    const books = { pnlTotal: 310 * DOLLAR, drawdown: 120 * DOLLAR }
+    expect(begun(NOW - 12 * DAY, books).run).toEqual({
+      isOpen: true,
+      profit: 310 * DOLLAR,
+      fall: 120 * DOLLAR,
+      state: "running",
+      endsTs: NOW + 78 * DAY,
+      daysLeft: 78,
+      toPass: 2_244 * DOLLAR,
+      toStop: 3_489 * DOLLAR,
+    })
+    // The bot still trades with the account before it.
+    expect(
+      begun(NOW - 12 * DAY, { ...books, paperOpenedTs: 0 }).run
+    ).toMatchObject({ isOpen: false, profit: 0, fall: 0 })
+  })
+
+  it("cannot be kept by a bot that does not say which account it trades with", () => {
+    expect(keepsPaperRun(reading())).toBe(false)
+    expect(keepsPaperRun(reading(null))).toBe(false)
+    expect(keepsPaperRun(reading({ paperOpenedTs: 0 }))).toBe(true)
+  })
+
+  it("says what it needs from the owner while it runs", () => {
+    expect(words(NOW - DAY)).toEqual([PAPER_RUN_TERMS])
+    expect(words(NOW - DAY, {}, { armedUntil: 0 })[1]).toBe(
+      "The bot is not armed. The days go on without a trade until you arm it again."
+    )
+    const before = { paperOpenedTs: 0 }
+    expect(words(NOW - DAY, before, { armedUntil: 0 })[1]).toBe(
+      "Its paper account opens when you arm the bot. The days count already."
+    )
+    expect(words(NOW - DAY, before)[1]).toBe(
+      "Its paper account opens once everything the old one holds has its result."
+    )
+    const low = { pnlTotal: -3_550 * DOLLAR, drawdown: 3_550 * DOLLAR }
+    expect(words(NOW - DAY, low)[1]).toContain(
+      "Only $59.00 is left above the stop line."
+    )
+  })
+
+  it("says how it ended", () => {
+    const over = NOW - 90 * DAY
+    const [passed, ...rest] = words(over, { pnlTotal: 2_554 * DOLLAR })
+    expect(passed).toContain("with the profit it needed")
+    expect(rest).toEqual([])
+    expect(words(over)[0]).toContain("without the profit it needed")
+    const held = { ticker: TICKER, qty: 100, cost: 1, realized: 0, fees: 0 }
+    expect(words(over, { positions: [held] })[1]).toBe(
+      "The trades that are still open can change this."
+    )
+    const fallen = { pnlTotal: -3_608 * DOLLAR, drawdown: 3_608 * DOLLAR }
+    expect(words(NOW - DAY, fallen)[0]).toContain("It fell to its stop line")
+  })
+
+  it("is what the next arm goes on with, until it is over", () => {
+    expect(nextArmWords(begun(NOW - DAY).now)).toBe(
+      "The next arm goes on with the 90-day run, with paper money."
+    )
+    expect(nextArmWords(begun(NOW - 90 * DAY).now)).toBe(PAPER_RUN_OVER)
+  })
+
+  it("says before the start and before the end what goes with the old account", () => {
+    const start = actionWords("paper_run", reading(), NOW)
+    expect(start[0]).toContain(
+      "This opens a new paper account with $10,000 and ends the run under way now."
+    )
+    expect(start[1]).toBe(PAPER_RUN_TERMS)
+    expect(start).toContain(
+      "The rule and the limits are fixed until you end it. No real money is involved."
+    )
+    const end = actionWords("paper_run", begun(NOW - DAY).now, NOW)
+    expect(end[0]).toBe(
+      "This opens a new paper account with $1,000 and ends the 90-day run. It cannot be taken up again."
+    )
   })
 })
 
@@ -813,6 +925,12 @@ describe("a line of the list of commands", () => {
     expect(
       commandWords(entry({ kind: "stop", sells: false }, null)).title
     ).toBe("Stop now")
+    expect(
+      [true, false].map(
+        (starts) =>
+          commandWords(entry({ kind: "paper_run", starts }, null)).title
+      )
+    ).toEqual(["Start the 90-day run", "End the 90-day run"])
     // No longer given, and still in older lists.
     expect(
       commandWords(entry({ kind: "size", contracts: 5 }, null)).title

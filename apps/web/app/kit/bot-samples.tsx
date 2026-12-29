@@ -316,6 +316,7 @@ function botSample({
       ...status,
       signals: head,
       money: DEFAULT_MONEY,
+      paperOpenedTs: 0,
       prices: { source: "kalshi", lastTs: status.heartbeatTs - SECOND },
     },
     statusUnreachable: false,

@@ -13,6 +13,11 @@ import {
   ruleChecksum,
   stopDistances,
 } from "@ktrader/core"
+import {
+  judgePaperRun,
+  type PaperRunProgress,
+  paperRunStart,
+} from "@ktrader/core/go-live/paper-run"
 import { isHopeless } from "@ktrader/core/risk/order-machine"
 
 import type { BotReading } from "./api"
@@ -58,6 +63,42 @@ export const choosesSale = ({
   !statusUnreachable &&
   control.mode === "paper" &&
   status?.mode === "paper"
+
+/** The 90-day paper run as the page shows it. */
+export interface PaperRunReading extends PaperRunProgress {
+  /** False until the bot has opened the paper account of the run. Its books say nothing about the run before that. */
+  isOpen: boolean
+  /** After fees, since the account was opened. */
+  profit: number
+  /** How far the profit is below its best point. */
+  fall: number
+}
+
+/** Null while the bot's commands hold no 90-day run. */
+export function paperRunOf(
+  { control, status }: Pick<BotReading, "control" | "status">,
+  now: number
+): PaperRunReading | null {
+  const startedTs = paperRunStart(control)
+  if (startedTs === null) return null
+  const isOpen = status?.mode === "paper" && status.paperOpenedTs === startedTs
+  const profit = isOpen ? status.pnlTotal : 0
+  const fall = isOpen ? status.drawdown : 0
+  return {
+    isOpen,
+    profit,
+    fall,
+    ...judgePaperRun({ startedTs, now, profit, fall }),
+  }
+}
+
+/**
+ * Whether the bot can keep a 90-day run. One that has not reported may be an older
+ * one, which would trade the plan in the paper account there is.
+ */
+export const keepsPaperRun = ({
+  status,
+}: Pick<BotReading, "status">): boolean => status?.paperOpenedTs !== undefined
 
 export function readingOf(parts: ReadingParts): BotReading {
   const { control, status, now } = parts

@@ -126,6 +126,25 @@ describe("the list of commands", () => {
     })
   })
 
+  it("keeps whether the 90-day run was started or ended", async () => {
+    const store = memoryStore()
+    const both: CommandEntry[] = [
+      {
+        ...entry("a", DECEMBER),
+        command: { kind: "paper_run", starts: true },
+      },
+      {
+        ...entry("b", DECEMBER + 1),
+        command: { kind: "paper_run", starts: false },
+      },
+    ]
+    for (const one of both) await recordCommand(store, owner, one)
+    expect(await readCommands(store, owner, 20)).toEqual({
+      state: "ready",
+      entries: both.toReversed(),
+    })
+  })
+
   it("keeps the lists of two people apart", async () => {
     const store = memoryStore()
     await recordCommand(store, owner, entry("a", DECEMBER))

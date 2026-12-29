@@ -61,6 +61,8 @@ const isCommand: Check<PastCommand> = (value): value is PastCommand => {
         isLimits(command.limits) &&
         typeof command.newAccount === "boolean"
       )
+    case "paper_run":
+      return typeof command.starts === "boolean"
     // No longer given, and still in older lists.
     case "size":
       return isInteger(command.contracts)

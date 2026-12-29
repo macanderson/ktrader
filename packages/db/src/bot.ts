@@ -38,6 +38,12 @@ import {
   takesDefaultPlan,
   usesMoney,
 } from "@ktrader/core"
+import {
+  PAPER_RUN_LIMITS,
+  PAPER_RUN_PLAN,
+  paperRunMoney,
+  paperRunStart,
+} from "@ktrader/core/go-live/paper-run"
 
 import type { DocumentStore } from "./blob"
 import {
@@ -429,6 +435,45 @@ export const setBotMoney = (
       ...(opens && { armedUntil: 0 }),
     }
   })
+
+/**
+ * Begins the 90-day paper run: its frozen plan, its limits and a new paper account,
+ * as one change. That ends the run under way and takes the permission back, so
+ * the first trade needs a new arm. The 90 days count from now.
+ */
+export const startPaperRun = (
+  store: DocumentStore,
+  viewer: Viewer,
+  now: number
+): Promise<void> =>
+  changeBotControl(store, viewer, now, () => ({
+    mode: "paper",
+    plan: PAPER_RUN_PLAN,
+    limits: PAPER_RUN_LIMITS,
+    money: paperRunMoney(now),
+    armedUntil: 0,
+  }))
+
+/**
+ * Ends the 90-day paper run, over or not. The bot goes back to the rule on duty with
+ * the money and the limits of a first arm, in a new paper account. Leaves any other
+ * plan alone.
+ */
+export const endPaperRun = (
+  store: DocumentStore,
+  viewer: Viewer,
+  now: number
+): Promise<void> =>
+  changeBotControl(store, viewer, now, (current) =>
+    paperRunStart(current) === null
+      ? null
+      : {
+          plan: defaultPlan(),
+          limits: PAPER_LIMITS,
+          money: { ...DEFAULT_MONEY, openedTs: now },
+          armedUntil: 0,
+        }
+  )
 
 /**
  * What to trade, where, and what to do with positions at a stop. A run that is

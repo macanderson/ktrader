@@ -98,8 +98,7 @@ export interface Rule {
    * looks once and may buy again, also while it holds what it bought before.
    * Then `maxEntries` counts the orders sent, filled or not, and `cooldown` counts
    * from the turn that sent one: turns within it are left out (`turnPause`). Left
-   * out, the rule makes one trade after the other. Such a rule trades on paper only
-   * (`permission` in `bot.ts`).
+   * out, the rule makes one trade after the other.
    */
   every?: number
 }
