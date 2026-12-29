@@ -56,6 +56,25 @@ To add a schema version:
 
 A test fails when a frozen hash moves, or when a version has no step or no example.
 
+### Rules saved with their size
+
+The bot's plan (`control.json`), its last run (`state.json`), the saved rules, the trials
+and the record of backtests hold a whole `Rule`. They go by the same `SCHEMA_VERSION` and
+the same steps. A rule without a `schemaVersion` is at version 1.
+
+- `readRule` runs the steps, then checks the rule like a new one with `parseRule`. An
+  unknown field or a number out of bounds is refused, because the bot trades what it reads.
+  So before a bound gets tighter, make sure that no saved rule is outside it.
+- `ruleToStore` writes a rule that was read back exactly as it was stored. A new rule gets
+  its `schemaVersion` from version 2 on.
+- The hashes and checksums next to a rule are never worked out again. `ruleChecksum` covers
+  every field of today's shape. So after a new field, a run that counts needs its rule
+  frozen again.
+
+`packages/db/src/testing/stored.ts` and `apps/web/lib/backtest/server/testing.ts` hold one
+stored document for each reader. Never change one that is there. A test fails when it can
+no longer be read. Add one when the shape changes.
+
 ## Versions
 
 `firstVersion` and `nextVersion` make drafts. `nextVersion` refuses a body with the hash of

@@ -62,6 +62,8 @@ import {
   type JsonDocument,
   jsonDocument,
   updateDocument,
+  withRuleOfToday,
+  withStoredRule,
 } from "./documents"
 import type { Viewer } from "./viewer"
 
@@ -221,11 +223,16 @@ const off = (): BotControl => ({
   clearedOrders: [],
 })
 
-/** An older document has no list of cleared orders and no money settings. Those are the parts that may be missing. */
+/** An older document has no list of cleared orders and no money settings. Those are the parts that may be missing. Its rule may be in an older shape. */
 const parseControl = (saved: unknown): BotControl | null => {
   const whole: unknown =
     typeof saved === "object" && saved !== null
-      ? { clearedOrders: [], money: null, ...saved }
+      ? {
+          clearedOrders: [],
+          money: null,
+          ...saved,
+          ...("plan" in saved && { plan: withRuleOfToday(saved.plan) }),
+        }
       : saved
   return isControl(whole) ? whole : null
 }
@@ -234,8 +241,11 @@ const parseControl = (saved: unknown): BotControl | null => {
  * A bot from before there were money settings refuses a document that names them,
  * even as null, and then stops. So they are only there when there are some.
  */
-const writeControl = ({ money, ...rest }: BotControl): unknown =>
-  money === null ? rest : { ...rest, money }
+const writeControl = ({ money, ...rest }: BotControl): unknown => {
+  const plan =
+    rest.plan?.kind === "rule" ? withStoredRule(rest.plan) : rest.plan
+  return { ...rest, plan, ...(money !== null && { money }) }
+}
 
 const parseWith =
   <T>(check: Check<T>) =>

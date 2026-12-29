@@ -57,7 +57,7 @@ import {
   recordOf,
   shape,
 } from "./check"
-import { fromJson, isRule } from "./documents"
+import { fromJson, isRule, withRuleOfToday, withStoredRule } from "./documents"
 import type { Viewer } from "./viewer"
 
 /** One period of trading, from an arm to a stop. Its orders carry its id. */
@@ -269,6 +269,12 @@ const isSaved = shape<BotSaved>({
   }),
 })
 
+/** The saved state with the rule of its run in the shape of today. The rest stays as it is. */
+const inShapeOfToday = (saved: unknown): unknown =>
+  isRecord(saved) && "run" in saved
+    ? { ...saved, run: withRuleOfToday(saved.run) }
+    : saved
+
 /**
  * Says in plain words what is wrong with a saved state. The limits refuse books
  * without `settled` and `peak` and orders without `booked` and `mayHaveClosed`,
@@ -311,7 +317,7 @@ export async function readBotState(
 ): Promise<StateReading> {
   const found = await store.read(nameOf(viewer))
   if (!found) return { saved: null, etag: null, problem: null }
-  const saved = fromJson(found.body)
+  const saved = inShapeOfToday(fromJson(found.body))
   const problem = problemWith(saved)
   return {
     saved: problem === null ? (saved as BotSaved) : null,
@@ -331,9 +337,12 @@ export async function replaceBotState(
   saved: BotSaved,
   etag: string | null
 ): Promise<string | null> {
-  const text = JSON.stringify(saved)
+  const text = JSON.stringify({
+    ...saved,
+    run: saved.run && withStoredRule(saved.run),
+  })
   // A number that is not finite becomes null in JSON. Better to fail now than to find the books damaged later.
-  const problem = problemWith(JSON.parse(text))
+  const problem = problemWith(inShapeOfToday(JSON.parse(text)))
   if (problem !== null) throw new Error(`Refused to save: ${problem}`)
   return store.compareAndSwap(nameOf(viewer), text, etag)
 }
