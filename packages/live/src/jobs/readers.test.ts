@@ -30,11 +30,9 @@ import {
   loadNews,
   loadPlaybook,
   loadRecentJournal,
-  loadScan,
   loadScores,
   loadWeights,
 } from "./readers"
-import { runScan } from "./scan"
 import { SEALED_UNTIL } from "./seal"
 import { blobLike, fakeMarket, finish } from "./testing/market"
 
@@ -102,13 +100,6 @@ beforeAll(async () => {
         pollNews: (state, options) =>
           pollNews(state, { ...options, fetch: offline }),
         loadCalendar: (options) => loadCalendar({ ...options, fetch: offline }),
-      })
-    )
-    await finish(
-      runScan({
-        ...tools,
-        openHub: market.openHub,
-        rest: { markets: () => Promise.resolve([]) },
       })
     )
     await finish(runHistory({ ...tools, load: past.load }))
@@ -391,7 +382,7 @@ describe("the readers, after the jobs have run", () => {
     expect(await loadNews(blobLike())).toBeNull()
   })
 
-  it("loadDatasets, loadScan and loadArchive read what their jobs left", async () => {
+  it("loadDatasets and loadArchive read what their jobs left", async () => {
     const datasets = await loadDatasets(store)
     expect(datasets.map(({ manifest }) => manifest.info.id)).toEqual([
       "btc-15m",
@@ -399,11 +390,6 @@ describe("the readers, after the jobs have run", () => {
     ])
     // Nothing is held back: up to the last full day.
     expect(datasets[0]?.through).toBe(Date.UTC(2026, 11, 28))
-
-    const scan = await loadScan(store)
-    expect(scan?.ts).toBeGreaterThanOrEqual(END)
-    expect(scan?.others).toEqual([])
-    expect(await loadScan(blobLike())).toBeNull()
 
     expect(await loadArchive(store)).toEqual({
       through: {},
@@ -418,7 +404,6 @@ describe("the readers, after the jobs have run", () => {
   it("loadFreshness says how far every job has come", async () => {
     const fresh = await loadFreshness(store)
     expect(fresh.news).toBe(END)
-    expect(fresh.scan).toBeGreaterThanOrEqual(END)
     expect(Object.keys(fresh.learned)).toEqual(["KXBTC15M", "KXBTCD"])
     for (const through of Object.values(fresh.learned)) {
       expect(through).toBeGreaterThan(START - 2 * 60 * MINUTE)
@@ -432,7 +417,6 @@ describe("the readers, after the jobs have run", () => {
 
     expect(await loadFreshness(blobLike())).toEqual({
       news: null,
-      scan: null,
       learned: { KXBTC15M: null, KXBTCD: null },
       datasets: {},
       archive: {},

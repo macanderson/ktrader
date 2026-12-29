@@ -146,12 +146,12 @@ describe("runHistory", () => {
       (await store.read("jobs/leases/kalshi.json"))?.etag
     const before = await lease()
 
-    const early = await run(store, load, clockAt(utc(11, 21, 2) - 1))
+    const early = await run(store, load, clockAt(utc(11, 21, 3) - 1))
     expect(early.did).toMatchObject({ state: "up_to_date", days: {} })
     expect(asked).toEqual([])
     expect(await lease()).toBe(before)
 
-    const due = await run(store, load, clockAt(utc(11, 21, 2)))
+    const due = await run(store, load, clockAt(utc(11, 21, 3)))
     expect(due.did.days).toEqual({ "btc-15m": 1, "btc-hourly": 1 })
     expect(asked.map(({ to }) => to)).toEqual([utc(11, 21), utc(11, 21)])
     expect((await loadDataset(store, "btc-15m"))?.shards).toHaveLength(45)
@@ -214,6 +214,19 @@ describe("runHistory", () => {
     const sealed = shards.filter(({ to }) => to > utc(12, 6))
     expect(sealed).toHaveLength(22)
     expect(sealed.filter((shard) => isLocked(info, shard))).toHaveLength(22)
+  })
+
+  it("says how many events were left out for want of a result", async () => {
+    const { load } = past()
+    const late: BarsLoader = (request, signal, onWaiting) => {
+      // Two levels of one event are one event.
+      if (request.to === utc(11, 20))
+        for (const closeTs of [utc(11, 20), utc(11, 20)]) onWaiting?.(closeTs)
+      return load(request, signal)
+    }
+    const report = await run(blobLike(), late, clockAt(NOW))
+    expect(report.did).toMatchObject({ state: "up_to_date", unsettled: 2 })
+    expect(report.failed).toBeUndefined()
   })
 
   it("starts another day only when there is time to finish it", async () => {
@@ -307,6 +320,9 @@ describe("runHistory", () => {
       days: {},
       problem: "Kalshi answered 503.",
     })
+    expect(report.failed).toBe(
+      "Nothing was added to the datasets. Kalshi answered 503."
+    )
     expect(await takeLease(store, KALSHI_LEASE, NOW, NOW + 1)).not.toBeNull()
   })
 })

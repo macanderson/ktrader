@@ -57,8 +57,6 @@ import { readDatasets, readHistoryState } from "./history"
 import type { DatasetReading } from "./history"
 import { readNewsDocument } from "./news"
 import type { NewsPage } from "./news"
-import { readScan } from "./scan"
-import type { ScanDocument } from "./scan"
 import { heldBack, isSealedMarket, sealedFrom, sealedSeries } from "./seal"
 import type { HeldBack } from "./seal"
 
@@ -319,14 +317,6 @@ export async function loadFlowHistory(
 export const loadDatasets = (store: DocumentStore): Promise<DatasetReading[]> =>
   readDatasets(store)
 
-/**
- * What the last scan found: twins, locks, the other coins' markets and a log of
- * earlier finds. Null before the first scan. One read from file storage, five
- * minutes old at most.
- */
-export const loadScan = (store: DocumentStore): Promise<ScanDocument | null> =>
-  readScan(store)
-
 /** How far the archive has come, series by series. One read from file storage. */
 export const loadArchive = (store: DocumentStore): Promise<ArchiveState> =>
   readArchiveState(store)
@@ -346,8 +336,6 @@ export const loadArchiveDay = (
 export interface Freshness {
   /** When the news job last had something new. */
   news: number | null
-  /** When the scan last read prices. */
-  scan: number | null
   /** By series: what closed by then has been learned from. */
   learned: Record<string, number | null>
   /** By dataset: every day that ended by then is in. */
@@ -356,18 +344,16 @@ export interface Freshness {
   archive: Record<string, number>
 }
 
-/** One look at how far every job has come, for a status line. Six small reads from file storage. */
+/** One look at how far every job has come, for `/api/jobs/health`. Five small reads from file storage. */
 export async function loadFreshness(store: DocumentStore): Promise<Freshness> {
-  const [news, scan, history, archive, ...trust] = await Promise.all([
+  const [news, history, archive, ...trust] = await Promise.all([
     readNewsDocument(store),
-    readScan(store),
     readHistoryState(store),
     readArchiveState(store),
     ...PAST_SERIES.map((series) => readTrust(store, series)),
   ])
   return {
     news: news?.ts ?? null,
-    scan: scan?.ts ?? null,
     learned: Object.fromEntries(
       PAST_SERIES.map((series, i) => [series, trust[i]?.through ?? null])
     ),

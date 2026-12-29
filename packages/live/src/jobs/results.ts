@@ -30,8 +30,10 @@ import type { DocumentStore, Minute } from "@ktrader/db"
 import { jsonDocument, updateDocument } from "@ktrader/db"
 import { isId, isMoment, listOf, recordOf, shape } from "@ktrader/db/check"
 import type { Check } from "@ktrader/db/check"
+import { KalshiError } from "@ktrader/kalshi/rest"
 import type { KalshiRest, MarketRow } from "@ktrader/kalshi/rest"
 
+import { RESULT_WAIT_MS } from "../bars"
 import type { Clock } from "../clock"
 import { sentenceOf } from "./learn"
 import { abortAt } from "./report"
@@ -39,13 +41,10 @@ import { forgetTapes, listTapeParts, readTape } from "./tapes"
 import type { TapeParts } from "./tapes"
 
 const MINUTE = 60_000
-const HOUR = 60 * MINUTE
 /** Kalshi is asked about a finished event every minute at first, then less and less often. */
 const LONGEST_PAUSE_MS = 15 * MINUTE
 /** The average follows the result within seconds. One that is still missing after this long is not coming. */
 const AVERAGE_WAIT_MS = 30 * MINUTE
-/** A contract without a result after this long will never have one. Maintenance takes two hours. */
-const GIVE_UP_MS = 6 * HOUR
 
 /** One window or one hour that got a prediction, until everything about it is written down. */
 export interface FollowedEvent {
@@ -59,6 +58,13 @@ export interface FollowedEvent {
   tapes: string[]
   /** When to ask Kalshi again. */
   nextTs: number
+  /**
+   * When Kalshi first answered that something is still missing, counted anew each
+   * time something came in. The waiting time runs from here and not from the
+   * close: a contract that closed while nobody was asking, or while Kalshi was
+   * away, has not been waited for yet. Not set before the first answer.
+   */
+  missedTs?: number
 }
 
 export interface ResultsState {
@@ -80,6 +86,9 @@ const isState = shape<ResultsState>({
       average: listOf(isId),
       tapes: listOf(isId),
       nextTs: isMoment,
+      // Documents from before this was kept do not have it.
+      missedTs: (value): value is number | undefined =>
+        value === undefined || isMoment(value),
     })
   ),
   sizes: recordOf(isSizes),
@@ -113,6 +122,8 @@ export interface ResultsReport {
   tapes: number
   /** Events that still wait for a result, an average or their trades. */
   waiting: number
+  /** Contracts whose result is no longer waited for. The repair job asks once more. */
+  gaveUp: number
   problem: string | null
 }
 
@@ -125,7 +136,7 @@ interface Found {
   averaged: Set<string>
   /** Contracts whose trades were counted, with their orders. */
   counted: Map<string, { series: string; orders: ParentOrder[] }>
-  /** Whether Kalshi answered. */
+  /** Whether Kalshi answered, be it that it knows no such event. */
   wasRead: boolean
 }
 
@@ -147,6 +158,58 @@ export async function followPredictions(
 ): Promise<void> {
   await remember(store, new Map(), predictions, now)
 }
+
+/** An event with contracts that got a prediction and never a result. */
+export interface UnresolvedEvent {
+  eventTicker: string
+  closeTs: number
+  tickers: string[]
+}
+
+/** Puts finished events back on the list. The minute job asks about them on its next run. */
+export async function followAgain(
+  store: DocumentStore,
+  events: readonly UnresolvedEvent[],
+  now: number
+): Promise<void> {
+  await updateDocument(store, document, (saved) => {
+    const before = saved ?? nothing()
+    const known = new Set(
+      before.events.flatMap(({ open, average, tapes }) => [
+        ...open,
+        ...average,
+        ...tapes,
+      ])
+    )
+    const byTicker = new Map(
+      before.events.map((event) => [event.eventTicker, event])
+    )
+    let isChanged = false
+    for (const { eventTicker, closeTs, tickers } of events) {
+      const fresh = tickers.filter((ticker) => !known.has(ticker))
+      if (fresh.length === 0) continue
+      isChanged = true
+      const event = byTicker.get(eventTicker) ?? {
+        eventTicker,
+        closeTs,
+        open: [],
+        average: [],
+        tapes: [],
+        nextTs: now,
+      }
+      byTicker.set(eventTicker, { ...event, open: [...event.open, ...fresh] })
+    }
+    return isChanged
+      ? { ...before, events: inOrder([...byTicker.values()]) }
+      : null
+  })
+}
+
+/** Soonest to close first. */
+const inOrder = (events: FollowedEvent[]): FollowedEvent[] =>
+  events.sort(
+    (a, b) => a.closeTs - b.closeTs || (a.eventTicker < b.eventTicker ? -1 : 1)
+  )
 
 /**
  * Changes the document when there is something to change. Trades that were kept of
@@ -203,6 +266,7 @@ export async function collectResults(
     outcomes: 0,
     tapes: 0,
     waiting: 0,
+    gaveUp: 0,
     problem: null,
   }
   const found = new Map<string, Found>()
@@ -259,6 +323,9 @@ export async function collectResults(
       } catch (error) {
         if (signal.aborted) break
         report.problem = sentenceOf(error)
+        // Kalshi did answer: it has no such event. Any other failure says nothing about the result.
+        if (error instanceof KalshiError && error.status === 404)
+          facts.wasRead = true
       }
     }
 
@@ -305,9 +372,14 @@ export async function collectResults(
     (total, { counted }) => total + counted.size,
     0
   )
-  report.waiting = advance(state, found, [], clock.now()).events.filter(
-    ({ closeTs }) => closeTs <= clock.now()
-  ).length
+  const { events } = advance(state, found, [], clock.now())
+  const kept = new Set(events.map(({ eventTicker }) => eventTicker))
+  report.waiting = events.filter(({ closeTs }) => closeTs <= clock.now()).length
+  for (const { eventTicker, open } of state.events)
+    if (!kept.has(eventTicker))
+      report.gaveUp += open.filter(
+        (ticker) => !found.get(eventTicker)?.resolved.has(ticker)
+      ).length
 
   return {
     rows,
@@ -355,6 +427,8 @@ export function advance(
   now: number
 ): ResultsState {
   const sizes = { ...state.sizes }
+  /** Events that Kalshi has just answered about. Nothing is given up without asking once more. */
+  const asked = new Set<string>()
   const events = new Map(
     state.events.map((event) => [event.eventTicker, { ...event }])
   )
@@ -381,7 +455,11 @@ export function advance(
     event.tapes = without([...event.tapes, ...waits("tape")], (ticker) =>
       facts.counted.has(ticker)
     )
-    if (facts.wasRead && event.tapes.length === 0)
+    if (!facts.wasRead) continue
+    asked.add(eventTicker)
+    const isNews = resolved.length + counted.length + facts.averaged.size > 0
+    if (isNews || event.missedTs === undefined) event.missedTs = now
+    if (event.tapes.length === 0)
       event.nextTs =
         now +
         Math.min(LONGEST_PAUSE_MS, Math.max(MINUTE, (now - event.closeTs) / 4))
@@ -401,20 +479,18 @@ export function advance(
     events.set(eventTicker, event)
   }
 
+  const hasWaited = (event: FollowedEvent, ms: number): boolean =>
+    asked.has(event.eventTicker) && now - (event.missedTs ?? now) > ms
   const kept = [...events.values()]
     .map((event) => ({
       ...event,
       nextTs: Math.round(event.nextTs),
-      average: now - event.closeTs > AVERAGE_WAIT_MS ? [] : event.average,
+      average: hasWaited(event, AVERAGE_WAIT_MS) ? [] : event.average,
     }))
     .filter(
-      ({ closeTs, open, average, tapes }) =>
-        now - closeTs <= GIVE_UP_MS &&
-        open.length + average.length + tapes.length > 0
+      (event) =>
+        !hasWaited(event, RESULT_WAIT_MS) &&
+        event.open.length + event.average.length + event.tapes.length > 0
     )
-    .sort(
-      (a, b) =>
-        a.closeTs - b.closeTs || (a.eventTicker < b.eventTicker ? -1 : 1)
-    )
-  return { events: kept, sizes }
+  return { events: inOrder(kept), sizes }
 }

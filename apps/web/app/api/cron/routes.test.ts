@@ -4,9 +4,9 @@ import type { HistoryDid } from "@ktrader/live/jobs/history"
 import type { ArchiveDid } from "@ktrader/live/jobs/archive"
 import type { MinuteDid } from "@ktrader/live/jobs/minute"
 import type { NewsDid } from "@ktrader/live/jobs/news"
-import { loadNews, loadScan } from "@ktrader/live/jobs/readers"
+import { loadNews } from "@ktrader/live/jobs/readers"
 import type { JobReport } from "@ktrader/live/jobs/report"
-import type { ScanDid } from "@ktrader/live/jobs/scan"
+import type { RepairDid } from "@ktrader/live/jobs/repair"
 import { blobLike } from "@ktrader/live/jobs/testing/market"
 import type { Hub } from "@ktrader/live/hub"
 import type * as OpenHubModule from "@ktrader/live/open-hub"
@@ -34,7 +34,7 @@ type Handler = (request: Request) => Promise<Response>
 const ROUTES: Record<string, () => Promise<{ GET: Handler }>> = {
   minute: () => import("./minute/route"),
   news: () => import("./news/route"),
-  scan: () => import("./scan/route"),
+  repair: () => import("./repair/route"),
   history: () => import("./history/route"),
   archive: () => import("./archive/route"),
 }
@@ -81,9 +81,13 @@ const connect = (store: DocumentStore | undefined): void => {
 }
 
 let hub: ReturnType<typeof quietHub>
+const logError = vi.spyOn(console, "error")
+const log = vi.spyOn(console, "log")
 
 beforeEach(() => {
   vi.resetModules()
+  logError.mockReset().mockReturnValue(undefined)
+  log.mockReset().mockReturnValue(undefined)
   vi.useFakeTimers()
   vi.setSystemTime(NOW)
   offline.mockClear()
@@ -123,7 +127,8 @@ describe("the scheduled jobs", () => {
   it("answer with what is missing when no storage is connected", async () => {
     for (const job of Object.keys(ROUTES)) {
       const { status, report } = await call<unknown>(job)
-      expect(status).toBe(200)
+      // Nothing can be reached either, so there are no odds and no headlines.
+      expect(status).toBe(["minute", "news"].includes(job) ? 500 : 200)
       expect(report.job).toBe(job)
       expect(report.startedTs).toBeGreaterThanOrEqual(NOW)
       expect(report.missing).toContain("file_storage")
@@ -135,7 +140,8 @@ describe("the scheduled jobs", () => {
 describe("GET /api/cron/minute", () => {
   it("gets through a minute in which nothing can be reached", async () => {
     const { status, report } = await call<MinuteDid>("minute")
-    expect(status).toBe(200)
+    expect(status).toBe(500)
+    expect(report.failed).toBe("No odds were written down for this minute.")
     expect(report.missing.sort()).toEqual(["database", "file_storage"])
     expect(report.did).toMatchObject({
       learning: { state: "no_file_storage", steps: 0 },
@@ -158,22 +164,51 @@ describe("GET /api/cron/minute", () => {
   it("says that the database is missing when only file storage is there", async () => {
     connect(blobLike())
     const { status, report } = await call<MinuteDid>("minute")
-    expect(status).toBe(200)
+    expect(status).toBe(500)
     expect(report.missing).toEqual(["database"])
-    // Kalshi cannot be reached from here, and the job says so instead of failing.
+    // Kalshi cannot be reached from here, and the job says so in its report.
     expect(report.did.learning.state).toBe("behind")
     expect(report.did.learning.problem).toBeTypeOf("string")
     expect(report.did.desk).toBe("partial")
     expect(report.left).toContain("learn")
   })
+
+  it("answers 500 when Kalshi, the file storage and the database refuse every call", async () => {
+    const refuse = () => Promise.reject(new Error("The store refused."))
+    connect({
+      kind: "blob",
+      read: refuse,
+      write: refuse,
+      compareAndSwap: refuse,
+      list: refuse,
+      remove: refuse,
+    })
+    // Nobody listens there.
+    vi.stubEnv(
+      "DATABASE_URL",
+      "postgres://nobody:nothing-here@127.0.0.1:1/none"
+    )
+    const { status, report } = await call<MinuteDid>("minute")
+    expect(status).toBe(500)
+    expect(report.failed).toContain(
+      "No odds were written down for this minute."
+    )
+    expect(report.failed).toContain("could not be copied into the database")
+    expect(report.did.predictions).toBe(0)
+    expect(report.did.problems).toContain("The store refused.")
+    expect(logError).toHaveBeenCalledTimes(1)
+    expect(hub.running).toBe(0)
+  })
 })
 
 describe("GET /api/cron/news", () => {
-  it("saves the dates it knows by heart when no source answers", async () => {
+  it("answers 500 when no source answers, and saves the dates it knows by heart", async () => {
     const store = blobLike()
     connect(store)
     const { status, report } = await call<NewsDid>("news")
-    expect(status).toBe(200)
+    expect(status).toBe(500)
+    expect(report.failed).toBe("No source of headlines could be read.")
+    expect(logError).toHaveBeenCalledTimes(1)
     expect(report.missing).toEqual([])
     expect(report.did).toMatchObject({
       newItems: 0,
@@ -188,21 +223,13 @@ describe("GET /api/cron/news", () => {
   })
 })
 
-describe("GET /api/cron/scan", () => {
-  it("saves an empty scan and names what it could not read", async () => {
-    const store = blobLike()
-    connect(store)
-    const { status, report } = await call<ScanDid>("scan")
+describe("GET /api/cron/repair", () => {
+  it("does without a database, and says so", async () => {
+    connect(blobLike())
+    const { status, report } = await call<RepairDid>("repair")
     expect(status).toBe(200)
-    expect(report.did).toMatchObject({ state: "done", twins: 0, locks: 0 })
-    expect(report.did.problems).toContain(
-      "Kalshi's Bitcoin prices did not arrive in time."
-    )
-    expect(report.left).toBeNull()
-    expect((await loadScan(store))?.others).toEqual([])
-    // It needs no Bitcoin price of its own, so it watches no exchange.
-    expect(openHub.mock.calls[0]?.[0].watchExchanges).toBeUndefined()
-    expect(hub.running).toBe(0)
+    expect(report.missing).toEqual(["database"])
+    expect(report.did).toMatchObject({ state: "no_database", contracts: 0 })
   })
 })
 
@@ -211,7 +238,7 @@ describe("GET /api/cron/history and /api/cron/archive", () => {
     const store = blobLike()
     connect(store)
     const built = await call<HistoryDid>("history")
-    expect(built.status).toBe(200)
+    expect(built.status).toBe(500)
     expect(built.report.did).toMatchObject({ state: "behind", days: {} })
     expect(built.report.did.problem).toBeTypeOf("string")
     expect(built.report.left).toBe(
@@ -219,7 +246,7 @@ describe("GET /api/cron/history and /api/cron/archive", () => {
     )
 
     const kept = await call<ArchiveDid>("archive")
-    expect(kept.status).toBe(200)
+    expect(kept.status).toBe(500)
     expect(kept.report.did).toMatchObject({ state: "behind", days: {} })
     expect(kept.report.left).toBe(
       "There are finished days left to save. The next run carries on."
