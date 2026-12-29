@@ -34,7 +34,8 @@ import type { Candle } from "@ktrader/kalshi/normalize"
 import type { KalshiRest, MarketRow } from "@ktrader/kalshi/rest"
 
 import { newestFullDay } from "./history"
-import { KALSHI_LEASE, takeLease } from "./lease"
+import { KALSHI_LEASE, waitForLease } from "./lease"
+import type { Lease } from "./lease"
 import { sentenceOf } from "./learn"
 import type { JobReport, JobTools } from "./report"
 import { abortAt, reportOf } from "./report"
@@ -51,7 +52,7 @@ const LONGEST_KEPT_MS = DAY
 /** What Kalshi answers at once: this many candles, for this many markets. */
 const CANDLES_AT_ONCE = 10_000
 const MARKETS_AT_ONCE = 100
-/** A day of the largest series is some hundred requests: four and a half minutes or more at the pace the jobs keep. Another day only starts with this much time left. */
+/** A day of the largest series is about seventy requests: more than three minutes at the pace the jobs keep. Another day only starts with this much time left. */
 const LONGEST_STEP_MS = 400 * SECOND
 const END_MARGIN_MS = 15 * SECOND
 const LEASE_MARGIN_MS = 30 * SECOND
@@ -257,26 +258,29 @@ export async function runArchive(
 
   const newest = newestFullDay(startedTs)
   const { signal, cancel } = abortAt(clock, end, request.signal)
-  let lease: Awaited<ReturnType<typeof takeLease>> = null
+  let lease: Lease | null = null
   try {
-    const state = await readArchiveState(store)
+    let state = await readArchiveState(store)
     const isBehind = (name: string): boolean =>
       (state.through[name] ?? 0) < newest
     const cleanIsDue = startedTs - state.cleanedTs >= DAY
     if (!series.some(isBehind) && !cleanIsDue) return done()
 
-    lease = await takeLease(
+    lease = await waitForLease({
       store,
-      KALSHI_LEASE,
-      startedTs,
-      end + LEASE_MARGIN_MS
-    )
+      job: KALSHI_LEASE,
+      clock,
+      until: end + LEASE_MARGIN_MS,
+      signal,
+    })
     if (!lease) {
       did.state = "busy"
       return done(
         "Another job is reading Kalshi's past right now. The next run tries again."
       )
     }
+    // Whoever had the lease until now may have been another run of this job.
+    state = await readArchiveState(store)
     const change = (make: (before: ArchiveState) => ArchiveState) =>
       updateDocument(store, stateDocument, (saved) => make(saved ?? nothing()))
 

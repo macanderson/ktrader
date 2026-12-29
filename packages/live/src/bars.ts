@@ -52,12 +52,16 @@ interface Group {
   closeTs: number
 }
 
-export type BarsLoader = (
-  request: BarsRequest,
-  signal?: AbortSignal,
-  /** Hears the close time of every event that was left out because Kalshi has no result for it yet. */
-  onWaiting?: (closeTs: number) => void
-) => Promise<MarketBars[]>
+export interface BarsLoader {
+  (
+    request: BarsRequest,
+    signal?: AbortSignal,
+    /** Hears the close time of every event that was left out because Kalshi has no result for it yet. */
+    onWaiting?: (closeTs: number) => void
+  ): Promise<MarketBars[]>
+  /** Everything settled before this moment is only in Kalshi's archive. Not there when nothing is. */
+  archiveEnd?: (signal?: AbortSignal) => Promise<number>
+}
 
 /**
  * How long a result is waited for, wherever one is: by the minute job, by
@@ -101,12 +105,15 @@ export function createBarsLoader(rest: BarsRest): BarsLoader {
     }))
   }
 
-  return async (request, signal, onWaiting) => {
+  const archiveEnd = async (signal?: AbortSignal): Promise<number> =>
+    (await rest.cutoff(signal)).marketsTs
+
+  const load: BarsLoader = async (request, signal, onWaiting) => {
     const groups = groupsIn(request)
     const [first, last] = [groups[0], groups.at(-1)]
     if (!first || !last) return []
     const hours = Math.ceil((last.closeTs - first.openTs) / HOUR) + HOURS_BEFORE
-    const { marketsTs } = await rest.cutoff(signal)
+    const marketsTs = await archiveEnd(signal)
     const [index, found] = await Promise.all([
       readIndex(last.closeTs, hours),
       Promise.all(
@@ -126,6 +133,7 @@ export function createBarsLoader(rest: BarsRest): BarsLoader {
       .filter(isTradable)
     return withForecasts(bars, index.minutes)
   }
+  return Object.assign(load, { archiveEnd })
 }
 
 /** How far back to begin, in days. Prices from before that cost Kalshi and us many times as much work. */
@@ -137,9 +145,9 @@ const DAYS = 45
  */
 const UNEXPLAINED_WAIT_MS = HOUR
 /**
- * What `nextBars` reads at once. A day of hourly contracts takes four and a half
+ * What `nextBars` reads at once. A day of hourly contracts takes more than three
  * minutes at the pace the jobs keep (`BULK_PACE`), which is nearly all the time a
- * run has: it was cut off every time, and nothing was ever learned from them.
+ * run of learning has. This holds outside Kalshi's archive: see `beginningOf`.
  */
 const AT_ONCE: Record<PastSeries, number> = {
   KXBTC15M: DAY,
@@ -149,9 +157,29 @@ const AT_ONCE: Record<PastSeries, number> = {
 const lastClose = (series: PastSeries, ts: number): number =>
   Math.floor(ts / STEPS[series]) * STEPS[series]
 
-/** Where to begin for someone who knows nothing yet. */
+/** Where to begin for someone who knows nothing yet, if nothing is in Kalshi's archive. */
 export const startFor = (series: PastSeries, now: number): number =>
   lastClose(series, now - DAYS * DAY)
+
+/**
+ * Where to begin for someone who knows nothing yet: as far back as `startFor`, but
+ * not in Kalshi's archive. There every contract costs a request of its own, so that
+ * six hours of hourly contracts take nine minutes instead of one. A run that has
+ * less time than that is cut off, starts over, and never gets anywhere. The archive
+ * grows by a day at a time, so the first day after it is left out too.
+ */
+export async function beginningOf(
+  load: BarsLoader,
+  series: PastSeries,
+  now: number,
+  signal?: AbortSignal
+): Promise<number> {
+  const start = startFor(series, now)
+  const archived = await load.archiveEnd?.(signal)
+  return archived === undefined
+    ? start
+    : Math.max(start, lastClose(series, Math.min(now, archived + DAY)))
+}
 
 export interface NextBars {
   bars: MarketBars[]
