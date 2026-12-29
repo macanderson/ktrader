@@ -48,7 +48,7 @@ describe("leaveForSignIn", () => {
       page
     )
     leaveForSignIn(page)
-    await Promise.all([refused("/api/settings"), refused("/api/playbook")])
+    await Promise.all([refused("/api/settings"), refused("/api/bot")])
     expect(assign).toHaveBeenCalledExactlyOnceWith("/sign-in?next=%2Flevels")
   })
 

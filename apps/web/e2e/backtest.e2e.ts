@@ -1,7 +1,7 @@
 import { BOT_REACTION } from "@ktrader/core"
 import type { BacktestResult } from "@ktrader/core"
-import { SAMPLE_RULES } from "@ktrader/core/testing/sample-rules"
 import { runBacktest } from "@ktrader/core/sim/backtest"
+import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { triesBar } from "@ktrader/core/tries"
 import { cents, signedCentsValue } from "@ktrader/ui/lib/format"
 import { expect } from "@playwright/test"
@@ -25,15 +25,15 @@ import { accessibilityProblems, seen } from "./support"
 // One after the other: every test fills the storage of its worker's app anew.
 test.describe.configure({ mode: "default" })
 
-const [preset] = SAMPLE_RULES
-if (!preset) throw new Error("the presets are gone")
+const [strategy] = STRATEGY_VERSIONS
+if (!strategy) throw new Error("the strategies are gone")
 /** The rule the page opens with. */
-const favorite = preset.rule
+const opening = strategy.rule
 
 /** What the engine makes of that rule on the open days of the sample. */
 function expected(tried: number): BacktestResult {
   return runBacktest({
-    rule: favorite,
+    rule: opening,
     reaction: BOT_REACTION,
     dataset: { id: SAMPLE_DATASET, version: "any", lockedFrom: LOCKED_FROM },
     markets: sampleMarkets().slice(0, OPEN_DAYS).flat(),
@@ -92,7 +92,7 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
   await open(page, sample.origin)
   const form = settings(page)
   await expect(form.getByLabel("Data")).toHaveValue(SAMPLE_DATASET)
-  await expect(form.getByLabel("Rule")).toHaveValue("preset:late-favorite")
+  await expect(form.getByLabel("Rule")).toHaveValue("version:learned-odds@1")
   await expect(form.getByLabel("First day")).toHaveValue("2026-09-07")
   await expect(form.getByLabel("Last day")).toHaveValue("2026-10-11")
   await expect(
@@ -244,7 +244,7 @@ test("checks the rule as it is typed, and passes on why a rule cannot run", asyn
   const form = settings(page)
   await form.getByRole("button", { name: "Change the rule" }).click()
   const least = form.getByLabel("Price, at least")
-  await least.fill("95")
+  await least.fill("98")
   await expect(least).toHaveAttribute("aria-invalid", "true")
   await expect(least).toHaveAccessibleDescription(
     "The lowest price has to be below the highest."
@@ -260,7 +260,8 @@ test("checks the rule as it is typed, and passes on why a rule cannot run", asyn
   await expect(runButton(page)).toBeEnabled()
 
   // A rule that looks back ten seconds, on data with one price a minute.
-  await form.getByLabel("Rule").selectOption("preset:follow-bitcoin")
+  await form.getByLabel("Signal").selectOption({ label: "Bitcoin moved" })
+  await form.getByLabel("Within").fill("10")
   await runButton(page).click()
   await expect(form.getByRole("alert")).toContainText(
     "This data has one price every 60 seconds, too few for this rule. Its signal looks back 10 seconds."
@@ -361,7 +362,7 @@ test("keeps the locked weeks shut, whatever the browser's clock says", async ({
     data: {
       datasetId: SAMPLE_DATASET,
       locked: false,
-      rule: favorite,
+      rule: opening,
       reaction: BOT_REACTION,
       from: 0,
       to: Date.UTC(2040, 0, 1),
@@ -400,8 +401,8 @@ test("takes a committed rule to the locked weeks once, and no second time", asyn
   const { origin } = sampleWithDatabase
   // A rule of its own for every run of this test: the database remembers the looks of earlier ones.
   const pause = 31 + (Date.now() % 3_500)
-  const rule = { ...favorite, cooldown: pause }
-  const name = `Late favorite, paused ${pause} s`
+  const rule = { ...opening, cooldown: pause }
+  const name = `Learned odds, paused ${pause} s`
 
   await open(page, origin)
   const form = settings(page)

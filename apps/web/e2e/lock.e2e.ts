@@ -174,8 +174,6 @@ test.describe("locked with a key", () => {
       "/api/backtest",
       "/api/backtest/shards/set/part",
       "/api/kalshi/check",
-      "/api/playbook",
-      "/api/playbook/hourly",
       "/api/recorder/health",
       "/api/start",
       "/api/stream",
@@ -326,7 +324,7 @@ test.describe("locked with a key", () => {
     })
     // Whatever else the page asks for first is answered while the session lasts.
     const firstAnswers = Promise.all(
-      ["start", "settings", "playbook/hourly"].map((name) =>
+      ["start", "settings"].map((name) =>
         page.waitForResponse(`**/api/${name}`)
       )
     )

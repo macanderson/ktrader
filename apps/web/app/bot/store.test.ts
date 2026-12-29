@@ -319,7 +319,7 @@ describe("the page's side of the bot", () => {
     clock.now += 700
     expect(await desk.send(entry.command)).toEqual({
       ok: true,
-      text: "The bot may trade until Dec 28, 3:22 PM.",
+      text: "The bot is started. It may trade until Dec 28, 3:22 PM.",
     })
     expect(desk.get().reading).toBe(armed)
     expect(desk.get().heardAt).toBe(clock.now)
@@ -384,12 +384,12 @@ describe("the page's side of the bot", () => {
   it("passes on why a command was refused, and changes nothing", async () => {
     const { desk, answers } = bench()
     const before = desk.get().reading
-    expect(await desk.send({ kind: "disarm" })).toEqual({
+    expect(await desk.send({ kind: "stop" })).toEqual({
       ok: false,
       text: "No answer just now.",
     })
     answers.command = () => ({ ok: false, refusal: "offline" })
-    expect(await desk.send({ kind: "disarm" })).toEqual({
+    expect(await desk.send({ kind: "stop" })).toEqual({
       ok: false,
       text: "The server did not answer. Check your connection.",
     })

@@ -1,11 +1,11 @@
-import { expect, test as plain } from "@playwright/test"
+import { expect } from "@playwright/test"
 import type { BrowserContext, Locator, Page } from "@playwright/test"
 
-import { accessibilityProblems, openPractice, seen, test } from "./support"
+import { accessibilityProblems, seen, test } from "./support"
 
 /**
- * The Journal, the Lab and the playbook card on stored records. The records are
- * made up and written by the app's own writers: see `journal-lab-samples.ts`.
+ * The Journal and the Lab on stored records. The records are made up and
+ * written by the app's own writers: see `journal-lab-samples.ts`.
  * A test asks for them by name in a cookie, which only this test server reads.
  */
 const SCREENS = "test-results/screens"
@@ -235,116 +235,3 @@ test.describe("Lab", () => {
     await looksRight(page, "lab-failed")
   })
 })
-
-test.describe("The playbook card on the Now page", () => {
-  /** The card on the real page, once it has been read. Without a network the page has no prices, and says so. */
-  async function openCard(page: Page): Promise<Locator> {
-    await page.goto("/")
-    const card = seen(page.getByRole("main")).getByRole("region", {
-      name: "The playbook",
-    })
-    await expect(card).toBeVisible()
-    await expect(card.getByRole("status")).toHaveCount(0)
-    return card
-  }
-
-  test("names the rule on duty, why and since when, and holds back the paper results", async ({
-    page,
-    context,
-  }) => {
-    await ask(context, "sealed")
-    const card = await openCard(page)
-    await expect(card).toContainText("Learned odds is on duty")
-    await expect(card).toContainText("it has the best outlook")
-    await expect(card).toContainText(
-      /It has been picked for every window since Dec \d+, \d+:\d\d [AP]M\./
-    )
-    await expect(card).toContainText(HELD)
-    await expect(card.getByRole("table")).toHaveCount(0)
-    await looksRight(page, "playbook-sealed")
-  })
-
-  test("shows how each rule did on paper once the sealed weeks are over", async ({
-    page,
-    context,
-  }) => {
-    await ask(context, "opened")
-    const card = await openCard(page)
-    await expect(card).toContainText("Learned odds is on duty")
-    await expect(card).not.toContainText("Held back")
-    const rules = card.getByRole("table").getByRole("row")
-    await expect(rules).toHaveCount(6)
-    await expect(rules.nth(1)).toContainText("Learned odds")
-    await expect(rules.nth(1)).toContainText("Picked")
-    await expect(rules.nth(1)).toContainText(/[\d,]+ windows so far/)
-    await looksRight(page, "playbook-opened")
-  })
-
-  test("says that nobody may trade while the record is behind", async ({
-    page,
-    context,
-  }) => {
-    await ask(context, "behind")
-    const card = await openCard(page)
-    await expect(card).toContainText("Nobody may trade right now.")
-    await expect(card).toContainText("is catching up")
-    await looksRight(page, "playbook-behind")
-  })
-
-  test("says what is missing when there is no record", async ({
-    page,
-    request,
-  }) => {
-    const answer = await request.get("/api/playbook")
-    expect(answer.status()).toBe(200)
-    expect(answer.headers()["cache-control"]).toBe("no-store")
-    expect(await answer.json()).toEqual({
-      state: "no_record",
-      storage: "memory",
-    })
-
-    const card = await openCard(page)
-    await expect(card).toContainText("No record yet")
-    await expect(card).toContainText("Connect file storage")
-    await looksRight(page, "playbook-empty")
-  })
-
-  test("is not read in practice mode, which runs without the server", async ({
-    page,
-    context,
-  }) => {
-    await ask(context, "opened")
-    const asked: string[] = []
-    page.on("request", (request) => asked.push(new URL(request.url()).pathname))
-    await openPractice(page, "/")
-    const card = seen(page.getByRole("main")).getByRole("region", {
-      name: "The playbook",
-    })
-    await expect(card).toContainText("Not part of practice mode")
-    expect(asked).not.toContain("/api/playbook")
-    await looksRight(page, "playbook-practice")
-  })
-})
-
-// Without the check for failed requests: this one is about a request that fails.
-plain(
-  "the playbook card says so when it cannot be read",
-  async ({ page, context, baseURL }) => {
-    await context.addCookies([
-      { name: "ktrader-sample", value: "failed", url: baseURL ?? "" },
-    ])
-    const answers: number[] = []
-    page.on("response", (response) => {
-      if (new URL(response.url()).pathname === "/api/playbook")
-        answers.push(response.status())
-    })
-    await page.goto("/")
-    const card = seen(page.getByRole("main")).getByRole("region", {
-      name: "The playbook",
-    })
-    await expect(card).toContainText("The playbook could not be read")
-    await expect(card).toContainText("It is tried again every minute.")
-    expect(answers).toEqual([503])
-    expect(await accessibilityProblems(page)).toEqual([])
-  }
-)

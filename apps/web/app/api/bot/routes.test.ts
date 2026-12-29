@@ -78,7 +78,6 @@ const STATUS: BotStatus = {
 
 const COMMANDS: BotCommand[] = [
   { kind: "arm", forMs: 4 * HOUR },
-  { kind: "disarm" },
   { kind: "stop" },
   { kind: "limits", limits: { ...DEFAULT_LIMITS, maxDailyLoss: 10_000_000 } },
   {
@@ -326,8 +325,7 @@ describe("POST /api/bot/commands", () => {
       statuses.push((await postCommand(post(arm))).status)
     expect(statuses.slice(0, 30)).toEqual(Array(30).fill(200))
     expect(statuses[30]).toBe(429)
-    for (const kind of ["stop", "disarm"])
-      expect((await postCommand(post({ kind }))).status, kind).toBe(200)
+    expect((await postCommand(post({ kind: "stop" }))).status).toBe(200)
   })
 
   it("refuses every command without file storage", async () => {

@@ -12,14 +12,13 @@
  * reads every few seconds. Three things are decided here and nowhere else:
  *
  * - **Who may.** Every read and every command takes a viewer and asks `can()`.
- *   Arming the bot for real money asks for that permission as well.
+ *   Starting the bot with real money asks for that permission as well.
  * - **What is written down.** A command goes into the list of commands before
- *   it is carried out. A command that can add risk (arm, new limits, new
- *   trading settings, the 90-day run, clearing an order) is not carried out when it cannot be written
- *   down. One that only takes risk away (disarm, stop) is carried out all the
- *   same, and the answer says so.
- * - **Whose money.** Real money is armed only through the bot that is for it,
- *   and the bot on paper is never armed for real money.
+ *   it is carried out. A command that can add risk (start, new limits, new
+ *   trading settings, clearing an order) is not carried out when it cannot be
+ *   written down. A stop is carried out all the same, and the answer says so.
+ * - **Whose money.** Real money trades only through the bot that is for it,
+ *   and the bot on paper never starts with real money.
  *
  * Every function answers with a value or a refusal in plain words.
  */
@@ -48,8 +47,6 @@ import {
   can,
   checkSignalLog,
   clearBotOrder,
-  disarmBot,
-  endPaperRun,
   listEquity,
   listOrders,
   listOrderTallies,
@@ -98,7 +95,6 @@ import {
   OLD_FOR_OPEN_ENDS,
   OLD_FOR_PAPER_RUN,
   OLD_LONGEST_ARM_MS,
-  PAPER_RUN_OVER,
 } from "../../bot/words"
 import { logError } from "../../../server/log"
 import {
@@ -453,8 +449,6 @@ function parseCommand(
         forMs >= SHORTEST_ARM_MS
       return isSpan ? { kind: "arm", forMs } : BAD_REQUEST
     }
-    case "disarm":
-      return { kind: "disarm" }
     case "stop":
       // Whatever else was sent with it: a stop is never turned away.
       return typeof sent.sells === "boolean"
@@ -482,8 +476,8 @@ function parseCommand(
       }
     }
     case "paper_run":
-      return typeof sent.starts === "boolean"
-        ? { kind: "paper_run", starts: sent.starts }
+      return sent.starts === true
+        ? { kind: "paper_run", starts: true }
         : BAD_REQUEST
     case "clear": {
       const { clientId } = sent
@@ -500,9 +494,8 @@ const TAKES_RISK_AWAY: Record<BotCommand["kind"], boolean> = {
   limits: false,
   money: false,
   paper_run: false,
-  // Without the order in its books the bot can be armed again.
+  // Without the order in its books the bot can be started again.
   clear: false,
-  disarm: true,
   stop: true,
 }
 
@@ -594,7 +587,7 @@ async function carryOut(
       } else if (mode === "live")
         throw new Refused(
           "not_paper",
-          "This is the bot on paper, and its commands name real money. Arm real money on its own side of the Bot page."
+          "This is the bot on paper, and its commands name real money. Start real money on its own side of the Bot page."
         )
       const problem = plan === null ? null : planProblem(plan)
       if (problem !== null) throw new Refused("bad_plan", problem)
@@ -605,16 +598,10 @@ async function carryOut(
         (forMs === null || forMs > OLD_LONGEST_ARM_MS)
       )
         throw new Refused("old_bot", OLD_FOR_OPEN_ENDS)
-      const paperRun = paperRunOf({ control, status }, now)
-      if (paperRun !== null && paperRun.state !== "running")
-        throw new Refused("paper_run", PAPER_RUN_OVER)
       // An older bot takes commands with money settings for damaged ones.
       await armBot(store, viewer, now, command.forMs, knowsMoney(status))
       break
     }
-    case "disarm":
-      await disarmBot(store, viewer, now)
-      break
     case "stop": {
       const sells = await Promise.race([
         saleOf(tools, command.sells),
@@ -632,7 +619,7 @@ async function carryOut(
       )
         throw new Refused(
           "paper_run",
-          "The limits of the 90-day run are fixed. End the run to change them."
+          "The limits of the 90-day run are fixed. They can be changed again once the bot is started on a strategy."
         )
       await mustKnowOpenLimits(tools, command.limits)
       await setBotLimits(store, viewer, now, command.limits)
@@ -654,27 +641,22 @@ async function carryOut(
       const control = await controlNow(store, viewer)
       const status = await readBotStatus(store, viewer)
       const paperRun = paperRunOf({ control, status }, now)
-      if (!command.starts) {
-        if (paperRun === null)
-          throw new Refused("paper_run", "There is no 90-day run to end.")
-        await endPaperRun(store, viewer, now)
-        break
-      }
       if (control.mode !== "paper")
         throw new Refused(
           "not_paper",
           `The 90-day run is for paper money, and this bot is set to trade with ${control.mode === "live" ? "real money" : MODE_WORDS[control.mode]}.`
         )
-      if (paperRun !== null)
-        throw new Refused(
-          "paper_run",
-          "The 90-day run has begun already. End it before you start a new one."
-        )
       const problem = planProblem(PAPER_RUN_PLAN)
       if (problem !== null) throw new Refused("bad_plan", problem)
       if (!keepsPaperRun({ status }))
         throw new Refused("old_bot", OLD_FOR_PAPER_RUN)
-      await startPaperRun(store, viewer, now)
+      await startPaperRun(
+        store,
+        viewer,
+        now,
+        paperRun?.state !== "running",
+        knowsOpenEnds(status) ? null : OLD_LONGEST_ARM_MS
+      )
       break
     }
     case "clear": {

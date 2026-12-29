@@ -46,6 +46,7 @@ export const sampleMarkets = (): MarketBars[][] =>
     firstDay: FIRST_DAY,
     days: OPEN_DAYS + LOCKED_DAYS,
     perDay: PER_DAY,
+    withOdds: true,
   })
 
 const APP = fileURLToPath(new URL("..", import.meta.url))

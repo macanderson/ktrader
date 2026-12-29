@@ -1,7 +1,7 @@
 import { BOT_REACTION, HAND_REACTION } from "@ktrader/core"
-import { SAMPLE_RULES } from "@ktrader/core/testing/sample-rules"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { tradeHash } from "@ktrader/core/rules/trade-hash"
+import { STRATEGY_VERSIONS, versionName } from "@ktrader/core/strategy/catalog"
 import { describe, expect, it } from "vitest"
 
 import type { DatasetView, RunView, SavedRuleView } from "./api"
@@ -57,12 +57,12 @@ const dataset = (
   ...changes,
 })
 
-const [favorite, , snapBack] = SAMPLE_RULES
-if (!favorite || !snapBack) throw new Error("the presets are gone")
+const [once, , , favorites] = STRATEGY_VERSIONS
+if (!once || !favorites) throw new Error("the strategies are gone")
 
 const saved = (
   id: string,
-  rule = snapBack.rule,
+  rule = favorites.rule,
   committedTs: number | null = null
 ): SavedRuleView => ({
   id,
@@ -74,10 +74,12 @@ const saved = (
 })
 
 describe("the rules to start from", () => {
-  it("are the owner's own, then the ready-made ones, for this kind of market only", () => {
-    const forHours = SAMPLE_RULES.filter(({ rule }) => rule.market === "above")
+  it("are the owner's own, then ktrader's strategies, for this kind of market only", () => {
+    const forHours = STRATEGY_VERSIONS.filter(
+      ({ rule }) => rule.market === "above"
+    )
     const [hourly] = forHours
-    if (!hourly) throw new Error("no hourly preset")
+    if (!hourly) throw new Error("no hourly strategy")
     const rules = [saved("a"), saved("b", hourly.rule, 5)]
 
     const quarter = ruleChoices(dataset("updown"), rules)
@@ -87,19 +89,24 @@ describe("the rules to start from", () => {
       group: "Your rules",
       note: null,
     })
-    expect(quarter.slice(1).every(({ group }) => group === "Ready-made")).toBe(
+    expect(quarter.slice(1).every(({ group }) => group === "Strategies")).toBe(
       true
     )
     expect(quarter.every(({ rule }) => rule.market === "updown")).toBe(true)
-    expect(quarter.map(({ value }) => value)).toContain("preset:late-favorite")
+    expect(quarter.map(({ value }) => value)).toContain(
+      "version:learned-odds@1"
+    )
 
     const hour = ruleChoices(dataset("above"), rules)
     expect(hour.map(({ value }) => value)).toEqual([
       "saved:b",
-      ...forHours.map(({ id }) => `preset:${id}`),
+      ...forHours.map(({ id }) => `version:${id}`),
     ])
     expect(hour[0]?.note).toMatch(/^Committed\./)
-    expect(hour[1]?.note).toBe(hourly.note)
+    expect(hour[1]).toMatchObject({
+      label: versionName(hourly),
+      note: hourly.note,
+    })
   })
 })
 
@@ -107,8 +114,8 @@ describe("the form", () => {
   it("opens with the first rule for the data, on all of its open days", () => {
     expect(settingsFor(dataset(), [])).toEqual({
       datasetId: "btc-15m",
-      source: "preset:late-favorite",
-      draft: favorite.rule,
+      source: "version:learned-odds@1",
+      draft: once.rule,
       firstDay: "2026-10-05",
       lastDay: "2026-10-09",
       reaction: "bot",
@@ -126,7 +133,7 @@ describe("the form", () => {
     const choices = ruleChoices(dataset(), [])
     const settings = settingsFor(dataset(), [])
     if (!settings) throw new Error("no settings")
-    expect(sourceOf(settings, choices)).toBe("preset:late-favorite")
+    expect(sourceOf(settings, choices)).toBe("version:learned-odds@1")
 
     const changed = {
       ...settings,
@@ -140,17 +147,17 @@ describe("the form", () => {
     expect(sourceOf(emptied, choices)).toBe(CHANGED)
     const undone = {
       ...changed,
-      draft: withValue(changed.draft, "cooldown", favorite.rule.cooldown),
+      draft: withValue(changed.draft, "cooldown", once.rule.cooldown),
     }
-    expect(sourceOf(undone, choices)).toBe("preset:late-favorite")
+    expect(sourceOf(undone, choices)).toBe("version:learned-odds@1")
 
     const other = withRule(
       changed,
-      choices.find((c) => c.rule === snapBack.rule)
+      choices.find((c) => c.rule === favorites.rule)
     )
     expect(other).toMatchObject({
-      source: "preset:snap-back",
-      draft: snapBack.rule,
+      source: "version:learned-odds@4",
+      draft: favorites.rule,
       firstDay: "2026-10-05",
     })
     expect(withRule(changed, undefined)).toBe(changed)
@@ -159,7 +166,7 @@ describe("the form", () => {
 
 describe("a Kelly size from before the cap", () => {
   const old = {
-    ...snapBack.rule,
+    ...once.rule,
     size: { kind: "kelly", fraction: 0.25, maxDollars: 20 },
   } as const
   const rules = [saved("a", old, 5)]
@@ -192,7 +199,7 @@ describe("the request for a run", () => {
       request: {
         datasetId: "btc-15m",
         locked: false,
-        rule: favorite.rule,
+        rule: once.rule,
         reaction: BOT_REACTION,
         from: FIRST,
         to: FIRST + 5 * DAY,
@@ -251,13 +258,13 @@ describe("the request for a run", () => {
 
 describe("the way to the locked weeks", () => {
   /** As the server names it on data without news. */
-  const name = tradeHash(snapBack.rule, ["skipNews"])
+  const name = tradeHash(favorites.rule, ["skipNews"])
   const look: RunView = {
     id: "look",
     ts: 9,
     datasetVersion: "v1",
-    ruleHash: ruleHash(snapBack.rule),
-    rule: snapBack.rule,
+    ruleHash: ruleHash(favorites.rule),
+    rule: favorites.rule,
     reaction: BOT_REACTION,
     locked: true,
     from: 0,
@@ -266,26 +273,28 @@ describe("the way to the locked weeks", () => {
   }
 
   it("starts with nothing done", () => {
-    expect(lockSteps(dataset(), [], snapBack.rule)).toEqual({
+    expect(lockSteps(dataset(), [], favorites.rule)).toEqual({
       days: 2,
       tested: false,
       committed: null,
       look: null,
     })
-    expect(lockSteps(dataset(), [saved("a", snapBack.rule, 5)], null)).toEqual({
-      days: 2,
-      tested: false,
-      committed: null,
-      look: null,
-    })
+    expect(lockSteps(dataset(), [saved("a", favorites.rule, 5)], null)).toEqual(
+      {
+        days: 2,
+        tested: false,
+        committed: null,
+        look: null,
+      }
+    )
   })
 
   it("goes by this very rule: tested, committed, looked", () => {
-    const committed = saved("a", snapBack.rule, 5)
+    const committed = saved("a", favorites.rule, 5)
     const steps = lockSteps(
       dataset("updown", { tested: [name], looks: [look] }),
-      [saved("draft", snapBack.rule), committed],
-      snapBack.rule
+      [saved("draft", favorites.rule), committed],
+      favorites.rule
     )
     expect(steps).toEqual({ days: 2, tested: true, committed, look })
 
@@ -294,17 +303,17 @@ describe("the way to the locked weeks", () => {
       lockSteps(
         dataset("updown", { tested: [name], looks: [look] }),
         [committed],
-        favorite.rule
+        once.rule
       )
     ).toMatchObject({ tested: false, committed: null, look: null })
     expect(
-      lockSteps(dataset(), [saved("draft", snapBack.rule)], snapBack.rule)
+      lockSteps(dataset(), [saved("draft", favorites.rule)], favorites.rule)
         .committed
     ).toBeNull()
   })
 
   it("takes a rule that trades alike for the same rule", () => {
-    const committed = saved("a", { ...snapBack.rule, maxEntries: 1 }, 5)
+    const committed = saved("a", { ...favorites.rule, maxEntries: 1 }, 5)
     const twin = { ...committed.rule, cooldown: 600 }
     const data = dataset("updown", {
       tested: [tradeHash(committed.rule, ["skipNews"])],
@@ -331,7 +340,7 @@ describe("the way to the locked weeks", () => {
     const open = dataset("updown", {
       days: dataset().days.map((day) => ({ ...day, locked: false })),
     })
-    expect(lockSteps(open, [], snapBack.rule).days).toBe(0)
+    expect(lockSteps(open, [], favorites.rule).days).toBe(0)
   })
 })
 

@@ -247,8 +247,10 @@ export function ChangeSettings({
             {isNew && (
               <p>
                 This opens a new account with ${texts.bankroll.replace("$", "")}
-                . The run ends, and what it holds stays open until the result.
-                Then arm the bot again.
+                . What the old one holds stays open until the result.{" "}
+                {mayBeOff
+                  ? "A bot that is on then goes on with the new account."
+                  : "The run ends. Start the bot again after that."}
               </p>
             )}
             {isChecked && !parsed.ok && (

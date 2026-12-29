@@ -51,11 +51,9 @@ import {
 } from "@ktrader/core"
 import { createFlowTracker } from "@ktrader/core/flow/stats"
 import { planOf } from "@ktrader/core/plan"
-import { SAMPLE_RULES } from "@ktrader/core/testing/sample-rules"
 import { createRandom } from "@ktrader/core/testing/random"
 import { formatEvent, formatMarket } from "@ktrader/kalshi/tickers"
 
-import type { PlaybookData } from "@/components/playbook"
 import type { TierRecord } from "@/lib/records"
 
 export const SAMPLE_NOW = Date.UTC(2026, 11, 9, 19, 23, 18)
@@ -1326,24 +1324,4 @@ export const stoppedBot: BotStatus = {
   pnlTotal: dollars(-31.4),
   openOrders: [],
   positions: [],
-}
-
-export const samplePlaybook: PlaybookData = {
-  rules: SAMPLE_RULES,
-  choice: {
-    ruleId: "late-favorite",
-    share: 0.78,
-    standings: [
-      { ruleId: "late-favorite", results: 412, edge: 0.71, doubt: 0.38 },
-      { ruleId: "follow-bitcoin", results: 268, edge: 0.22, doubt: 0.61 },
-      { ruleId: "both-sides", results: 951, edge: -0.18, doubt: 0.4 },
-      { ruleId: "snap-back", results: 377, edge: -0.62, doubt: 0.58 },
-      { ruleId: "big-orders", results: 190, edge: -1.05, doubt: 0.77 },
-    ].map(({ edge, doubt, ...standing }) => ({
-      ...standing,
-      edge: cents(edge),
-      doubt: cents(doubt),
-      chance: normCdf(edge / doubt),
-    })),
-  },
 }

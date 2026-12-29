@@ -91,9 +91,9 @@ const doneWords = (
   const what = ((): string => {
     switch (command.kind) {
       case "arm":
-        return `The bot may trade ${untilWords(reading.control)}.`
-      case "disarm":
-        return "The permission to trade is taken back."
+        return `The bot is started. It may trade ${untilWords(reading.control)}.`
+      case "paper_run":
+        return "The bot is started on the 90-day run."
       case "stop":
         // What the bot's commands say now, which is not always what was asked for.
         return command.sells === undefined
@@ -104,11 +104,7 @@ const doneWords = (
       case "money":
         return reading.permission.ok
           ? "The trading settings are saved. The bot uses them within seconds."
-          : "The trading settings are saved. Arm the bot to trade with them."
-      case "paper_run":
-        return command.starts
-          ? "The 90-day run has begun. Arm the bot, and it opens the new paper account."
-          : "The 90-day run is ended. Arm the bot to trade on paper as before."
+          : "The trading settings are saved. Start the bot to trade with them."
       case "clear":
         return "The bot is told to count the order as over."
     }

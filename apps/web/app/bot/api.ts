@@ -45,10 +45,16 @@ export type MoneySettings = Omit<BotMoney, "openedTs">
 
 /** What the owner can tell the bot from the page. */
 export type BotCommand =
-  /** Lets the bot open positions for `forMs` from now, and switches it on. Null lasts until it is taken back. */
+  /**
+   * Starts the bot on the strategy that is assigned to it, for `forMs` from now. Null
+   * lasts until it is stopped. A 90-day run ends with it.
+   */
   | { kind: "arm"; forMs: number | null }
-  /** Takes the permission back. */
-  | { kind: "disarm" }
+  /**
+   * Starts the bot on the 90-day paper run. One that is under way goes on, any other
+   * start begins one, in a new paper account.
+   */
+  | { kind: "paper_run"; starts: true }
   /**
    * Switches the bot off. `sells` says whether it then sells what it holds. That
    * can be chosen on paper only. Without it the bot does what was set before.
@@ -57,9 +63,8 @@ export type BotCommand =
   /** The limits alone, for a plan whose rule names the size of its trades. */
   | { kind: "limits"; limits: RiskLimits }
   /**
-   * The size of the trades, the limits and the paper account, all at once. A new
-   * account ends the run and takes the permission back. Anything else applies
-   * at the bot's next look. With real money the account is the one at Kalshi, so
+   * The size of the trades, the limits and the paper account, all at once. They
+   * apply at the bot's next look, and a bot that is on goes on with a new account. With real money the account is the one at Kalshi, so
    * there the account value is 0 and nothing starts over.
    */
   | {
@@ -69,18 +74,20 @@ export type BotCommand =
       /** Starts over with the account value, also when it is the same as before. */
       newAccount: boolean
     }
-  /**
-   * Starts the 90-day paper run, or ends it. Both open a new paper account, end the
-   * run under way and take the permission back.
-   */
-  | { kind: "paper_run"; starts: boolean }
   /** Gives an order up for lost that nobody can find. `clientId` is our own id for it. */
   | { kind: "clear"; clientId: string }
 
 export type CommandKind = BotCommand["kind"]
 
-/** A command in the list. An older list also has one that is no longer given: the contracts in every buy. */
-export type PastCommand = BotCommand | { kind: "size"; contracts: number }
+/**
+ * A command in the list. An older list also has some that are no longer given: the
+ * contracts in every buy, the permission taken back, and the end of the 90-day run.
+ */
+export type PastCommand =
+  | BotCommand
+  | { kind: "size"; contracts: number }
+  | { kind: "disarm" }
+  | { kind: "paper_run"; starts: false }
 
 /** How a command ended. */
 export type CommandOutcome =

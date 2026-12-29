@@ -58,11 +58,9 @@ import type {
 } from "@/app/bot/api"
 import { LIMIT_FIELDS, limitWords, NO_LIMIT } from "@/app/bot/limits"
 import { settingsNow, sizingWords } from "@/app/bot/money"
-import { ChangePaperRun } from "@/app/bot/paper-run"
-import { isArmed, keepsPaperRun, paperRunOf } from "@/app/bot/reading"
+import { isArmed, paperRunOf } from "@/app/bot/reading"
 import { ChangeSettings } from "@/app/bot/settings"
 import {
-  armedWords,
   askedWords,
   checkWords,
   commandWords,
@@ -72,10 +70,8 @@ import {
   MODE_WORDS,
   momentWords,
   OLD_BOT,
-  OLD_FOR_PAPER_RUN,
   ORDER_WORDS,
   PAPER_RUN_STATES,
-  PAPER_RUN_TERMS,
   paperRunWords,
   priceWords,
   type Reported,
@@ -185,9 +181,7 @@ export function BotView({
     <div className="grid gap-10">
       <Problems problems={problems} />
       <Status reading={reading} now={now} onCommand={handlers.onCommand} />
-      {reading.side === "paper" && (
-        <PaperRun reading={reading} now={now} onCommand={handlers.onCommand} />
-      )}
+      {reading.side === "paper" && <PaperRun reading={reading} now={now} />}
       <Settings reading={reading} now={now} onCommand={handlers.onCommand} />
       <BotRecord record={history?.record ?? null} failed={failed} />
       <div className={cn(COLUMNS, "xl:grid-rows-[auto_1fr]")}>
@@ -286,7 +280,6 @@ function Status({
     )
   const reported: Reported = { ...reading, status }
   const { word, dot, trouble, stop, lines } = headline(reported, now)
-  const armed = armedWords(reading)
   const prices = priceWords(status, now)
   const { limits } = status
   return (
@@ -311,9 +304,6 @@ function Status({
           </Badge>
           <span className="text-ui text-muted-foreground tabular-nums">
             Last heard {ago(Math.max(0, now - status.heartbeatTs))}
-          </span>
-          <span className="text-ui text-muted-foreground tabular-nums">
-            {armed}
           </span>
           {prices !== null && (
             <span className="text-ui text-muted-foreground tabular-nums">
@@ -986,87 +976,50 @@ function OldBot({
 }
 
 /**
- * The 90-day paper run: how it stands against its two lines, or how to start it.
- * Nothing where it cannot be started: on an exchange, without a bot, and with
- * one so old that the trading settings ask for the update already.
+ * The 90-day paper run while the bot's commands hold one: how it stands against its
+ * two lines. The start of the bot is what begins it, goes on with it and ends it.
  */
-function PaperRun({
-  reading,
-  now,
-  onCommand,
-}: {
-  reading: BotReading
-  now: number
-  onCommand: SendCommand
-}) {
-  const { control, controlProblem, status } = reading
+function PaperRun({ reading, now }: { reading: BotReading; now: number }) {
   const run = paperRunOf(reading, now)
-  const canStart =
-    control.mode === "paper" &&
-    controlProblem !== "unreachable" &&
-    status !== null &&
-    knowsMoney(status)
-  if (run === null && !canStart) return null
-  const change = (
-    <ChangePaperRun
-      reading={reading}
-      now={now}
-      isOn={run !== null}
-      onCommand={onCommand}
-    />
-  )
-  const card = "grid gap-6 rounded-xl border bg-card p-5 md:p-7"
-  const words = "grid max-w-[62ch] gap-2 text-ui text-muted-foreground"
+  if (run === null) return null
   return (
     <Panel
       title="90-day paper run"
       description="One frozen rule, one paper account, and two lines that do not move"
     >
-      {run !== null ? (
-        <div className={card}>
-          <StatRow>
-            <StatTile
-              label="90-day run"
-              value={PAPER_RUN_STATES[run.state]}
-              note={
-                run.state === "running"
-                  ? `${run.daysLeft} of ${PAPER_RUN.days} days left`
-                  : null
-              }
-            />
-            <StatTile
-              label="Profit"
-              value={run.isOpen ? signedDollars(run.profit) : null}
-              direction={directionOf(run.profit)}
-              note={
-                run.toPass > 0
-                  ? `${dollars(run.toPass)} short of the ${dollars(PAPER_RUN.passProfit, 0)} it needs at the end`
-                  : `Above the ${dollars(PAPER_RUN.passProfit, 0)} it needs at the end`
-              }
-            />
-            <StatTile
-              label="Below its best point"
-              value={run.isOpen ? dollars(run.fall) : null}
-              note={`${dollars(run.toStop)} left before it stops at ${dollars(PAPER_RUN.stopFall, 0)}`}
-            />
-          </StatRow>
-          <div className={words}>
-            {paperRunWords(run, reading).map((line) => (
-              <p key={line}>{line}</p>
-            ))}
-          </div>
-          {change}
+      <div className="grid gap-6 rounded-xl border bg-card p-5 md:p-7">
+        <StatRow>
+          <StatTile
+            label="90-day run"
+            value={PAPER_RUN_STATES[run.state]}
+            note={
+              run.state === "running"
+                ? `${run.daysLeft} of ${PAPER_RUN.days} days left`
+                : null
+            }
+          />
+          <StatTile
+            label="Profit"
+            value={run.isOpen ? signedDollars(run.profit) : null}
+            direction={directionOf(run.profit)}
+            note={
+              run.toPass > 0
+                ? `${dollars(run.toPass)} short of the ${dollars(PAPER_RUN.passProfit, 0)} it needs at the end`
+                : `Above the ${dollars(PAPER_RUN.passProfit, 0)} it needs at the end`
+            }
+          />
+          <StatTile
+            label="Below its best point"
+            value={run.isOpen ? dollars(run.fall) : null}
+            note={`${dollars(run.toStop)} left before it stops at ${dollars(PAPER_RUN.stopFall, 0)}`}
+          />
+        </StatRow>
+        <div className="grid max-w-[62ch] gap-2 text-ui text-muted-foreground">
+          {paperRunWords(run, reading).map((line) => (
+            <p key={line}>{line}</p>
+          ))}
         </div>
-      ) : keepsPaperRun(reading) ? (
-        <div className={card}>
-          <div className={words}>
-            <p>{PAPER_RUN_TERMS}</p>
-          </div>
-          {change}
-        </div>
-      ) : (
-        <OldBot problem={OLD_FOR_PAPER_RUN} commit={reading.commit} />
-      )}
+      </div>
     </Panel>
   )
 }
@@ -1119,7 +1072,7 @@ function Settings({
           </StatRow>
           {reading.control.money === null && (
             <p className="text-xs text-muted-foreground">
-              These apply from the next time you arm the bot.
+              These apply from the next start.
             </p>
           )}
         </div>
@@ -1202,7 +1155,7 @@ function Strategy({ reading }: { reading: BotReading }) {
       {note !== null && <p className="text-ui text-muted-foreground">{note}</p>}
       {!isChosen && (
         <p className="text-ui text-muted-foreground">
-          Nothing is assigned yet, so the first arm takes this one.
+          Nothing is assigned yet, so the first start takes this one.
         </p>
       )}
       {other !== null && (
@@ -1284,13 +1237,13 @@ function Commands({
         <EmptyState
           size="small"
           title="The list cannot be read"
-          description={`"${commands.name}" in file storage is damaged. Until it is repaired or moved away, the bot cannot be armed and its limits cannot be changed. Disarm and stop still work.`}
+          description={`"${commands.name}" in file storage is damaged. Until it is repaired or moved away, the bot cannot be started and its settings cannot be changed. A stop still works.`}
         />
       ) : commands.entries.length === 0 ? (
         <EmptyState
           size="small"
           title="None yet"
-          description="Arm, disarm, stop and new limits are written down here before they are carried out."
+          description="Every start, stop and change is written down here before it is carried out."
         />
       ) : (
         <ol className={LIST}>
