@@ -87,7 +87,8 @@ test.describe("Bot", () => {
     )
     // What to set, by name.
     await expect(main).toContainText("BLOB_STORE_ID")
-    await expect(main.getByRole("button")).toHaveCount(0)
+    // Nothing to tell a bot. Only the switch between the two is there.
+    await expect(main.getByRole("button")).toHaveText(["Real money", "Paper"])
     await expect(main).not.toContainText(MADE_UP)
     await looksRight(page, "bot-no-storage")
   })
@@ -178,9 +179,6 @@ test.describe("Bot", () => {
 
     const rule = panel(main, "Strategy")
     await expect(rule).toContainText("Learned odds 2: every minute")
-    await expect(
-      rule.getByRole("link", { name: "All strategies" })
-    ).toHaveAttribute("href", "/strategies")
     await expect(rule).toContainText(ruleChecksum(defaultPlan().rule))
     await expect(rule).toContainText("Counts as proofNo")
     await expect(rule).toContainText("The size in this rule is not used.")

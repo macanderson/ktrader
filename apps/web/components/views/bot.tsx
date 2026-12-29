@@ -41,7 +41,6 @@ import {
   CircleCheckIcon,
   CircleDashedIcon,
 } from "lucide-react"
-import type { Route } from "next"
 
 import {
   BotActions,
@@ -1192,7 +1191,7 @@ function Limits({
   )
 }
 
-/** The strategy version that this bot trades. Another one is assigned on the Strategies page. */
+/** The strategy version that this bot trades. */
 function Strategy({ reading }: { reading: BotReading }) {
   const { control, status, checksum, planProblem } = reading
   const { plan } = control
@@ -1214,16 +1213,10 @@ function Strategy({ reading }: { reading: BotReading }) {
       )}
     </div>
   )
-  const more = <MoreLink href={"/strategies" as Route}>All strategies</MoreLink>
-  if (!plan)
-    return (
-      <Panel title="Strategy" action={more}>
-        {about}
-      </Panel>
-    )
+  if (!plan) return <Panel title="Strategy">{about}</Panel>
   const running = status?.rule ?? null
   return (
-    <Panel title="Strategy" action={more}>
+    <Panel title="Strategy">
       <div className="grid gap-3">
         {planProblem !== null && <Problems problems={[planProblem]} />}
         {about}
