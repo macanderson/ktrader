@@ -1,7 +1,7 @@
 "use client"
 
 import type { BotStatus, Order, StopDistance } from "@ktrader/core"
-import { knowsMoney, runPnl, usesMoney } from "@ktrader/core/bot"
+import { knowsMoney, moneyOf, runPnl, usesMoney } from "@ktrader/core/bot"
 import { accountValue } from "@ktrader/core/money"
 import type { Qty } from "@ktrader/core/units"
 import { Badge } from "@ktrader/ui/components/badge"
@@ -1047,6 +1047,12 @@ function Plan({
       <div className="grid gap-3">
         {planProblem !== null && <Problems problems={[planProblem]} />}
         <RuleSummary rule={plan.rule} />
+        {moneyOf(control) !== null && knowsMoney(status) && (
+          <p className="text-ui text-muted-foreground">
+            The size in this rule is not used. Your trading settings pick the
+            size of each trade.
+          </p>
+        )}
         <dl className={ROWS}>
           <div className="grid gap-1 py-2.5">
             <dt className="text-muted-foreground">Checksum</dt>

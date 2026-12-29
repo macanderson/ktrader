@@ -159,6 +159,7 @@ test.describe("Bot", () => {
     const rule = panel(main, "The rule it trades")
     await expect(rule).toContainText(ruleChecksum(defaultPlan().rule))
     await expect(rule).toContainText("Counts as proofNo")
+    await expect(rule).toContainText("The size in this rule is not used.")
 
     await expect(
       panel(main, "Holding").getByRole("table", { name: "Open positions" })
