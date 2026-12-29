@@ -356,6 +356,7 @@ test.describe("Bot", () => {
   test("says so when file storage does not answer", async ({
     page,
     context,
+    problems,
   }) => {
     await ask(context, "failed")
     const main = await open(page)
@@ -371,7 +372,26 @@ test.describe("Bot", () => {
     await expect(panel(main, "Commands")).toContainText(
       "The list could not be read"
     )
+    const log = panel(main, "Live log")
+    await expect(log).toContainText("The live log could not be read")
     await looksRight(page, "bot-failed")
+
+    // The page asks for the live log again every few seconds, until it is hidden.
+    await log.getByRole("button", { name: "Hide" }).click()
+    // The only trouble in the browser is the answer that the storage is away.
+    expect(problems).toContainEqual(
+      expect.stringMatching(/^503: .*\/api\/bot\/activity$/)
+    )
+    await expect
+      .poll(() =>
+        problems.every((problem) =>
+          /^503: .*\/api\/bot\/activity$|^console: Failed to load resource: .* 503 /.test(
+            problem
+          )
+        )
+      )
+      .toBe(true)
+    problems.length = 0
   })
 
   test("arms, changes limits, disarms and stops, each after saying what it will do", async ({

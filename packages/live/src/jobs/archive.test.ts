@@ -279,12 +279,12 @@ describe("runArchive", () => {
       (await store.read("jobs/leases/kalshi.json"))?.etag
     const before = await lease()
 
-    const early = await run(store, rest, clockAt(utc(11, 21, 2) - 1))
+    const early = await run(store, rest, clockAt(utc(11, 21, 3) - 1))
     expect(early.did).toMatchObject({ state: "up_to_date", days: {} })
     expect(asked.markets).toEqual([])
     expect(await lease()).toBe(before)
 
-    const due = await run(store, rest, clockAt(utc(11, 21, 2)))
+    const due = await run(store, rest, clockAt(utc(11, 21, 3)))
     expect(due.did.days).toEqual({ KXBTC15M: 1, KXBTCD: 1, KXNOPE15M: 1 })
     expect(asked.cutoff).toBe(1)
     expect((await readArchiveState(store)).days.KXBTC15M).toBe(2)

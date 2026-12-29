@@ -24,7 +24,7 @@ import type {
   Verdict,
 } from "@ktrader/core"
 import { predictionId } from "@ktrader/core/records/prediction"
-import { sql } from "drizzle-orm"
+import { and, eq, gt, isNull, lte, sql } from "drizzle-orm"
 
 import type { DocumentStore } from "./blob"
 import {
@@ -348,26 +348,81 @@ export async function readMinutes(
 }
 
 const WINDOW_MS = 15 * MINUTE_MS
-/** Results can come six hours late, and the first prediction of an hourly contract is made an hour before it closes. */
+/** Results can come hours late, and the first prediction of an hourly contract is made an hour before it closes. */
 const KEEP_MS = 8 * 60 * MINUTE_MS
 /** Progress is saved after every batch, so a run that is cut off still gets somewhere. */
 const BATCH = 25
 const MOST_BATCHES = 8
+const MB = 1_000_000
 /** Neon's free plan refuses writes at 1 GB. The rest is for rules, trials and the bot's history. */
-const FULL_BYTES = 900_000_000
+const USUAL_LIMIT_MB = 900
+/** From this part of the limit on somebody should hear about it, while there is time to act. */
+const NEARLY_FULL = 0.7
+
+/** How much of what the database may hold is used. */
+export interface JournalSpace {
+  usedBytes: number
+  limitBytes: number
+  /** When it was measured. */
+  ts: number
+}
+
+/** The size at which the journal stops being copied: `JOURNAL_LIMIT_MB`, or 900 without a usable one. */
+export function journalLimit(
+  env: Readonly<Record<string, string | undefined>> = process.env
+): number {
+  const megabytes = Number(env.JOURNAL_LIMIT_MB?.trim() || NaN)
+  return Number.isFinite(megabytes) && megabytes > 0
+    ? Math.round(megabytes * MB)
+    : USUAL_LIMIT_MB * MB
+}
+
+export const isNearlyFull = ({
+  usedBytes,
+  limitBytes,
+}: JournalSpace): boolean => usedBytes >= limitBytes * NEARLY_FULL
+
+export const spaceInWords = ({ usedBytes, limitBytes }: JournalSpace): string =>
+  `The database holds ${Math.round(usedBytes / MB)} MB of the ${Math.round(limitBytes / MB)} MB the journal may fill (${Math.floor((100 * usedBytes) / limitBytes)}%). At 100% nothing more is copied into it.`
 
 interface Progress {
   /** The quarter of an hour somebody last started a run in. */
   window: number
   /** Which version of each document is in Postgres. */
   done: Record<string, string>
+  /** Null before the first look. */
+  space: JournalSpace | null
+  /** When a run last ended with every document in Postgres. Null when none has. */
+  copiedTs: number | null
 }
 
-const progress = jsonDocument<Progress>("journal-progress.json", (saved) =>
-  shape<Progress>({ window: isInteger, done: recordOf(isText) })(saved)
-    ? saved
-    : null
-)
+const isProgress = shape<Progress>({
+  window: isInteger,
+  done: recordOf(isText),
+  space: orNull(
+    shape<JournalSpace>({
+      usedBytes: isNumber,
+      limitBytes: isNumber,
+      ts: isMoment,
+    })
+  ),
+  copiedTs: orNull(isMoment),
+})
+
+const progress = jsonDocument<Progress>("journal-progress.json", (saved) => {
+  if (typeof saved !== "object") return null
+  // Documents from before the last two were kept do not have them.
+  const whole: unknown = { space: null, copiedTs: null, ...saved }
+  return isProgress(whole) ? whole : null
+})
+
+/** How the copying into Postgres is doing, as the last run left it. One small read. */
+export async function readJournalState(
+  store: DocumentStore
+): Promise<Pick<Progress, "space" | "copiedTs">> {
+  const { value } = await progress.load(store)
+  return { space: value?.space ?? null, copiedTs: value?.copiedTs ?? null }
+}
 
 export interface FlushReport {
   status:
@@ -383,6 +438,8 @@ export interface FlushReport {
   waiting: number
   /** Documents that could not be used. They were moved to `journal-damaged/`. */
   damaged: string[]
+  /** How full the database was. Null when this call did not look. */
+  space: JournalSpace | null
 }
 
 /**
@@ -396,20 +453,31 @@ export interface FlushReport {
 export async function flushJournal(
   store: DocumentStore,
   now: number,
-  openDb: () => Promise<Db | null> = getDb
+  openDb: () => Promise<Db | null> = getDb,
+  limitBytes: number = journalLimit()
 ): Promise<FlushReport> {
   const report: FlushReport = {
     status: "not_due",
     copied: 0,
     waiting: 0,
     damaged: [],
+    space: null,
   }
   const window = Math.floor(now / WINDOW_MS)
   const last = await progress.load(store)
   if (last.value?.window === window) return report
   // Two functions can get here together. Only the one that writes this first goes on.
-  let done = last.value?.done ?? {}
-  let version = await progress.replace(store, { window, done }, last.etag)
+  const before: Omit<Progress, "window"> = last.value ?? {
+    done: {},
+    space: null,
+    copiedTs: null,
+  }
+  let { done, space, copiedTs } = before
+  let version = await progress.replace(
+    store,
+    { window, done, space, copiedTs },
+    last.etag
+  )
   if (version === null) return report
 
   const { documents } = await store.list(PREFIX)
@@ -431,8 +499,12 @@ export async function flushJournal(
         await store.remove(documents.map((d) => d.name).filter(isOld))
       return { ...report, status: "no_database" }
     }
-    if ((await bytesUsed(db)) > FULL_BYTES)
+    space = { usedBytes: await bytesUsed(db), limitBytes, ts: now }
+    report.space = space
+    if (space.usedBytes > limitBytes) {
+      await progress.replace(store, { window, done, space, copiedTs }, version)
       return { ...report, status: "database_full" }
+    }
 
     for (const batch of chunks(waiting, BATCH).slice(0, MOST_BATCHES)) {
       for (const { name, etag } of batch) {
@@ -442,13 +514,108 @@ export async function flushJournal(
           done[name] = etag
         } else report.damaged.push(name)
       }
-      version = await progress.replace(store, { window, done }, version)
+      if (report.waiting === 0) copiedTs = now
+      version = await progress.replace(
+        store,
+        { window, done, space, copiedTs },
+        version
+      )
       // This took so long that the next run has started. It carries on from here.
       if (version === null) return { ...report, status: "done" }
     }
-  }
+  } else
+    await progress.replace(
+      store,
+      { window, done, space, copiedTs: now },
+      version
+    )
   await store.remove(Object.keys(done).filter(isOld))
   return { ...report, status: "done" }
+}
+
+/** Contracts of one event that got a prediction and no result. */
+export interface Unresolved {
+  eventTicker: string
+  closeTs: number
+  tickers: string[]
+}
+
+export interface UnresolvedPage {
+  /** First to close first. */
+  events: Unresolved[]
+  /** Every contract that closed by then was looked at. */
+  through: number
+}
+
+/** A contract gets a prediction every minute until it closes. The last one can be older when nobody was there to make more. */
+const LONGEST_AHEAD_MS = 24 * 60 * MINUTE_MS
+/** Many times what closes at any one moment: about a hundred contracts. */
+const UNRESOLVED_AT_ONCE = 1_000
+
+/**
+ * The contracts that closed after `from` and by `to` with a prediction in Postgres
+ * and no result there. Ask for a few days at most: it reads all their predictions.
+ */
+export async function listUnresolved(
+  db: Db,
+  from: number,
+  to: number
+): Promise<UnresolvedPage> {
+  const rows = await db
+    .selectDistinct({
+      closeTs: predictions.closeTs,
+      eventTicker: predictions.eventTicker,
+      ticker: predictions.ticker,
+    })
+    .from(predictions)
+    .leftJoin(outcomes, eq(outcomes.ticker, predictions.ticker))
+    .where(
+      and(
+        // The index is on the moment of the prediction, so this keeps the rest of the journal out of it.
+        gt(predictions.ts, from - LONGEST_AHEAD_MS),
+        lte(predictions.ts, to),
+        gt(predictions.closeTs, from),
+        lte(predictions.closeTs, to),
+        isNull(outcomes.ticker)
+      )
+    )
+    .orderBy(predictions.closeTs, predictions.eventTicker, predictions.ticker)
+    .limit(UNRESOLVED_AT_ONCE)
+  // The last moment of a full page can be cut in half. It comes first on the next one.
+  const cut =
+    rows.length === UNRESOLVED_AT_ONCE ? rows.at(-1)?.closeTs : undefined
+  const events = new Map<string, Unresolved>()
+  let through = cut === undefined ? to : from
+  for (const { closeTs, eventTicker, ticker } of rows) {
+    if (closeTs === cut) break
+    if (cut !== undefined) through = closeTs
+    const event = events.get(eventTicker) ?? {
+      eventTicker,
+      closeTs,
+      tickers: [],
+    }
+    event.tickers.push(ticker)
+    events.set(eventTicker, event)
+  }
+  return { events: [...events.values()], through }
+}
+
+/**
+ * The start of the oldest minute that is not in Postgres yet. Null when all are.
+ * What was written down before it is there. One list and one read.
+ */
+export async function oldestUncopied(
+  store: DocumentStore
+): Promise<number | null> {
+  const [{ value }, { documents }] = await Promise.all([
+    progress.load(store),
+    store.list(PREFIX),
+  ])
+  const minutes = documents.flatMap(({ name, etag }) => {
+    const ts = value?.done[name] === etag ? NaN : minuteOf(name)
+    return Number.isFinite(ts) ? [ts] : []
+  })
+  return minutes.length > 0 ? Math.min(...minutes) : null
 }
 
 async function bytesUsed(db: Db): Promise<number> {

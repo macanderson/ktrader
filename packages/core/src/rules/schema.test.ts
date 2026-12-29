@@ -29,6 +29,14 @@ describe("parseRule", () => {
     })
   })
 
+  it("returns a Kelly size from before the cap as it is, and never half of each", () => {
+    const old = { kind: "kelly", fraction: 0.25, maxDollars: 20 } as const
+    const rule = ruleWith({ size: old })
+    expect(parseRule(rule)).toEqual({ ok: true, rule })
+    const mixed = { ...rule, size: { ...old, bankroll: 20, cap: 5 } }
+    expect(wrongWith(mixed)).toEqual(["size"])
+  })
+
   it.each([
     ["nothing", undefined],
     ["null", null],
@@ -52,6 +60,8 @@ describe("parseRule", () => {
     ["size.contracts", { size: { kind: "contracts", contracts: 0 } }],
     ["size.dollars", { size: { kind: "dollars", dollars: Infinity } }],
     ["size.fraction", { size: { kind: "kelly", fraction: 2, maxDollars: 10 } }],
+    ["size.bankroll", { size: { kind: "kelly", fraction: 1, cap: null } }],
+    ["size.cap", { size: { kind: "kelly", fraction: 1, bankroll: 10 } }],
     ["maxEntries", { maxEntries: 0 }],
     ["cooldown", { cooldown: -1 }],
     ["every", { every: null }],
@@ -221,6 +231,22 @@ describe("parseRule", () => {
       1,
       0.001,
       (fraction) => ({ size: { kind: "kelly", fraction, maxDollars: 10 } }),
+    ],
+    [
+      "size.bankroll",
+      1,
+      10_000,
+      0.1,
+      (bankroll) => ({
+        size: { kind: "kelly", fraction: 1, bankroll, cap: null },
+      }),
+    ],
+    [
+      "size.cap",
+      1,
+      10_000,
+      0.1,
+      (cap) => ({ size: { kind: "kelly", fraction: 1, bankroll: 10, cap } }),
     ],
     [
       "size.maxDollars",

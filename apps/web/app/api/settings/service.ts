@@ -40,7 +40,9 @@ export async function readAccount({
 }: SettingsTools): Promise<Answer> {
   const locked = lockedSettings(viewer)
   const db = await openDb()
-  if (!db) return { ok: true, value: { storage: "none", values: {}, locked } }
+  const account = viewer.userId
+  if (!db)
+    return { ok: true, value: { account, storage: "none", values: {}, locked } }
   const saved = await readSettings(db, viewer)
   // Something else may keep rows here, and an older version may have saved what is no longer valid.
   const values = validSettings(
@@ -51,14 +53,25 @@ export async function readAccount({
       ])
     )
   )
-  return { ok: true, value: { storage: "account", values, locked } }
+  return { ok: true, value: { account, storage: "account", values, locked } }
 }
 
-/** Saves `{ "values": { ... } }`. Everything is checked before anything is written. */
+/**
+ * Saves `{ "account": "...", "values": { ... } }`. Everything is checked before
+ * anything is written. The account is the one the page was loaded for: when
+ * somebody else has signed in since, it is not theirs to change.
+ */
 export async function saveAccount(
   tools: SettingsTools,
   body: unknown
 ): Promise<Answer> {
+  const { account } = fieldsIn(body)
+  if (account !== undefined && account !== tools.viewer.userId)
+    return refuse(
+      409,
+      "other_account",
+      "Somebody else has signed in to ktrader in this browser. Load this page again to see their settings."
+    )
   const asked = Object.entries(fieldsIn(fieldsIn(body).values))
   if (asked.length === 0)
     return refuse(400, "bad_request", "There is nothing to save.")

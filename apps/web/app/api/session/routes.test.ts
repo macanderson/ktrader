@@ -151,7 +151,7 @@ describe("/api/session", () => {
 describe("/api/session/sign-out", () => {
   it("ends the session and shows the sign-in page", async () => {
     const { POST } = await import("./sign-out/route")
-    const response = POST(
+    const response = await POST(
       new Request(`${SITE}/api/session/sign-out`, {
         method: "POST",
         headers: { "sec-fetch-site": "same-origin" },

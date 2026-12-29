@@ -1,12 +1,9 @@
-import { connection } from "next/server"
-
-import { requireOwner } from "../../../owner"
+import { route } from "../../../../server/http"
 
 import { readActivity } from "../service"
-import { answer } from "../tools"
+import { botTools } from "../tools"
 
 /** The newest lines of the bot's live log. One read from file storage. */
-export async function GET(): Promise<Response> {
-  await connection()
-  return (await requireOwner()) ?? answer(readActivity)
-}
+export const GET = route({ feature: "practice_bot" }, async ({ viewer }) =>
+  readActivity(await botTools(viewer))
+)

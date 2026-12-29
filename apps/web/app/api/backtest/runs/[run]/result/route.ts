@@ -2,7 +2,7 @@ import { requireOwner } from "../../../../../owner"
 
 import { finishRun } from "../../../../../../lib/backtest/server/service"
 
-import { answer, bodyOf } from "../../../tools"
+import { answer, bodyOf, refuseOtherSite } from "../../../tools"
 
 /** Writes down how a run ended. The first report stands. */
 export async function POST(
@@ -11,6 +11,8 @@ export async function POST(
 ): Promise<Response> {
   const stranger = await requireOwner()
   if (stranger) return stranger
+  const otherSite = refuseOtherSite(request)
+  if (otherSite) return otherSite
   const [{ run }, body] = await Promise.all([context.params, bodyOf(request)])
   return answer((tools) => finishRun(tools, run, body))
 }
