@@ -1,4 +1,4 @@
-import type { Outcome, Prediction } from "@ktrader/core"
+import type { Outcome, PickBuying, Prediction } from "@ktrader/core"
 import { scoreboard } from "@ktrader/core/learning/scoreboard"
 import { describe, expect, it } from "vitest"
 
@@ -6,6 +6,7 @@ import {
   dayAndTime,
   heldBackWords,
   isKalshi,
+  pickWords,
   predictedContract,
   tickerName,
   tradeWords,
@@ -31,6 +32,48 @@ describe("versusKalshi", () => {
 
   it("claims nothing after a single day, however good it was", () => {
     expect(verdict(-0.5, 1)).toBe("early")
+  })
+})
+
+describe("pickWords", () => {
+  const words = (
+    hasEnough: boolean,
+    buying: Partial<PickBuying> = {},
+    contracts = 2_000
+  ) =>
+    pickWords({
+      contracts,
+      days: hasEnough ? 25 : 1,
+      hasEnough,
+      buying: {
+        priced: 1_500,
+        bought: 600,
+        days: 25,
+        made: 100,
+        margin: 90,
+        hasEnough: true,
+        ...buying,
+      },
+    })
+
+  it("says plainly when there is too little, however good it looks", () => {
+    expect(words(false, {}, 1)).toBe(
+      "Too little to go on: 1 contract over 1 day. It takes 100 over 20 days before these numbers say how good a pick is."
+    )
+    expect(words(true, { bought: 12, days: 3, hasEnough: false })).toContain(
+      "too little to judge their prices: 12 contracts over 3 days could be bought"
+    )
+    const none = { bought: 0, days: 0, made: null, margin: null }
+    expect(words(true, { ...none, hasEnough: false })).toContain(
+      "too little to judge their prices"
+    )
+  })
+
+  it("believes a profit or a loss only beyond its margin", () => {
+    expect(words(true)).toContain("would have made money")
+    expect(words(true, { made: -100 })).toContain("would have lost money")
+    expect(words(true, { made: 80 })).toContain("cannot be told yet")
+    expect(words(true, { made: -80 })).toContain("cannot be told yet")
   })
 })
 

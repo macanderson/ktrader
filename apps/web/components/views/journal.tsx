@@ -1,6 +1,9 @@
 import type {
   CalibrationBin,
   Outcome,
+  PickBuying,
+  PickLine,
+  PickRecord,
   Prediction,
   ScoreLine,
 } from "@ktrader/core"
@@ -17,16 +20,18 @@ import { SizeTierLabel } from "@ktrader/ui/kit/size-tier"
 import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
 import {
   compactDollars,
+  cents,
   dayOfYear,
   decimal,
   odds,
+  percent,
   signedCents,
   signedCompactDollars,
   signedDecimal,
   timeOfDay,
 } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
-import { callWord, sideWord } from "@ktrader/ui/lib/words"
+import { callWord, CONFIDENCE_WORDS, sideWord } from "@ktrader/ui/lib/words"
 import { BookOpenIcon, CheckIcon, XIcon } from "lucide-react"
 
 import { DataTable } from "@/components/data-table"
@@ -36,6 +41,7 @@ import { RowsSkeleton } from "@/components/views/now"
 import {
   type HeldBack,
   heldBackWords,
+  pickWords,
   predictedContract,
   type TierRecord,
   versusKalshi,
@@ -65,6 +71,8 @@ export interface JournalData {
   /** The combined odds, the ones its calls are based on. */
   score: ScoreLine | null
   bins: CalibrationBin[]
+  /** How the picks turned out. Null until one has a result. */
+  picks: PickRecord | null
   /** Newest first. */
   entries: Entry[]
   /** Largest size first. */
@@ -134,7 +142,7 @@ export function JournalView({
         </div>
       </>
     )
-  const { score, bins, entries, tiers } = data
+  const { score, bins, picks, entries, tiers } = data
   const notEnough = held
     ? `Nothing that may be counted has finished in the last 30 days. The rest is held back until ${heldBackWords(held).until}.`
     : null
@@ -144,6 +152,7 @@ export function JournalView({
       <div className="grid gap-x-10 gap-y-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,30rem)]">
         <div className="grid min-w-0 content-start gap-10">
           {score && <TrackRecord score={score} />}
+          <Picks picks={picks} notEnough={notEnough} />
           <Panel
             title="Latest predictions"
             description="Newest first"
@@ -245,6 +254,178 @@ function TrackRecord({ score }: { score: ScoreLine }) {
         />
       </StatRow>
     </Panel>
+  )
+}
+
+/** Said out loud wherever the numbers are: nobody bought anything. */
+const PICKS_NOTE =
+  "Nobody traded this. It is worked out afterwards from the prices saved each minute: one contract at the full price the pick named, bought when a later minute had it on offer for that or less, and held to the result. How many were on offer is not known. Being right often is not the same as making money, because the likely side also costs more."
+
+function Picks({
+  picks,
+  notEnough,
+}: {
+  picks: PickRecord | null
+  /** Why there is nothing yet, while results are held back. */
+  notEnough: string | null
+}) {
+  return (
+    <Panel
+      title="How the picks turned out"
+      description="15-minute contracts of the last 30 days, one pick of each, made with five minutes left"
+    >
+      {picks ? (
+        <>
+          <p className="mb-5 max-w-[70ch] font-medium">
+            {pickWords(picks.all)}
+          </p>
+          <PickNumbers line={picks.all} />
+          <PickLines lines={picks.lines} />
+          <p className="mt-4 max-w-[70ch] text-ui text-muted-foreground">
+            {PICKS_NOTE}
+          </p>
+        </>
+      ) : (
+        <EmptyState
+          size="small"
+          title="No pick has a result yet"
+          description={
+            notEnough ??
+            "Every pick is saved before the result is known. Until some have one, nobody knows how often such a pick is right."
+          }
+        />
+      )}
+    </Panel>
+  )
+}
+
+/** The 95% interval of how often the finish was right. One day has none. */
+const rightRange = ({ low, high, days }: PickLine): string | null =>
+  days < 2 ? null : `${percent(low)} to ${percent(high)}`
+
+/** "3.1¢" each way. One day has no margin. */
+const madeMargin = ({ margin }: PickBuying): string | null =>
+  margin === null ? null : cents(margin, 1)
+
+function PickNumbers({ line }: { line: PickLine }) {
+  const { buying } = line
+  const range = rightRange(line)
+  const margin = madeMargin(buying)
+  return (
+    <StatRow>
+      <StatTile
+        label="Right"
+        value={percent(line.right)}
+        note={
+          range
+            ? `95% sure: ${range}. The odds said ${percent(line.expected)}`
+            : `One day has no margin of error. The odds said ${percent(line.expected)}`
+        }
+      />
+      <StatTile
+        label="Contracts"
+        value={line.contracts.toLocaleString("en-US")}
+        note={`Over ${line.days} ${line.days === 1 ? "day" : "days"}`}
+      />
+      <StatTile
+        label="Bought"
+        value={buying.bought.toLocaleString("en-US")}
+        note={`Of ${buying.priced.toLocaleString("en-US")} that named a price`}
+      />
+      <StatTile
+        label="Made each"
+        value={buying.made === null ? null : signedCents(buying.made)}
+        note={
+          buying.made === null
+            ? "Nothing was on offer at the price"
+            : margin
+              ? `After the fee. Give or take ${margin}`
+              : "After the fee. One day has no margin of error"
+        }
+      />
+    </StatRow>
+  )
+}
+
+/** A figure with how far off it can be under it. */
+function WithMargin({
+  value,
+  margin,
+}: {
+  value: string
+  margin: string | null
+}) {
+  return (
+    <>
+      {value}
+      <span className="block text-xs font-normal text-muted-foreground">
+        {margin ?? "no margin yet"}
+      </span>
+    </>
+  )
+}
+
+function PickLines({ lines }: { lines: readonly PickLine[] }) {
+  return (
+    <DataTable
+      caption="Picks by confidence"
+      className="mt-6"
+      rows={lines}
+      keyOf={({ confidence }) => confidence ?? "all"}
+      columns={[
+        {
+          head: "Confidence",
+          cell: ({ confidence, hasEnough }) => (
+            <>
+              {confidence && CONFIDENCE_WORDS[confidence]}
+              {!hasEnough && (
+                <span className="block text-xs font-normal text-muted-foreground">
+                  Too few to go on
+                </span>
+              )}
+            </>
+          ),
+        },
+        {
+          head: "Contracts",
+          numeric: true,
+          cell: ({ contracts }) => contracts.toLocaleString("en-US"),
+        },
+        {
+          head: "Right",
+          numeric: true,
+          cell: (line) => (
+            <WithMargin value={percent(line.right)} margin={rightRange(line)} />
+          ),
+        },
+        {
+          head: "Odds said",
+          numeric: true,
+          wideOnly: true,
+          cell: ({ expected }) => percent(expected),
+        },
+        {
+          head: "Bought",
+          numeric: true,
+          wideOnly: true,
+          cell: ({ buying }) => buying.bought.toLocaleString("en-US"),
+        },
+        {
+          head: "Made each",
+          numeric: true,
+          cell: ({ buying }) => {
+            if (buying.made === null) return "–"
+            const margin = madeMargin(buying)
+            return (
+              <WithMargin
+                value={signedCents(buying.made)}
+                margin={margin && `± ${margin}`}
+              />
+            )
+          },
+        },
+      ]}
+    />
   )
 }
 

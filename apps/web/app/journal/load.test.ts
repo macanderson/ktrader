@@ -10,12 +10,7 @@ import {
   readJournal,
   STORAGE_PROBLEM,
 } from "./load"
-import {
-  openSources,
-  quarterOf,
-  samplesAllowed,
-  type Sources,
-} from "./sources"
+import { openSources, quarterOf, samplesAllowed, type Sources } from "./sources"
 
 const MINUTE = 60_000
 /** The owner opened the sealed weeks on this day. */
@@ -56,6 +51,15 @@ describe("the journal and the sealed weeks", () => {
     // and three levels in each of the last eight hours.
     expect(before.data?.score?.n).toBe(49 + 39 + 39 + 8 * 3)
     expect(counted(before)).toBe(49 + 39 + 39 + 8 * 3)
+    // The picks are those of the windows only, and all of one day.
+    expect(before.data?.picks?.all).toMatchObject({
+      contracts: 49,
+      days: 1,
+      hasEnough: false,
+      buying: { priced: 49, margin: null },
+    })
+    expect(before.data?.picks?.all.buying.bought).toBeGreaterThan(0)
+    expect(before.data?.picks?.all.buying.bought).toBeLessThan(49)
     const held = entriesOf(before).filter(isSealed)
     expect(held.length).toBeGreaterThan(75)
     for (const entry of entriesOf(before)) {
@@ -71,6 +75,7 @@ describe("the journal and the sealed weeks", () => {
     expect(after.held).toBeNull()
     expect(after.data?.score?.n).toBeGreaterThan(49 + 39 + 39 + 8 * 3)
     expect(counted(after)).toBe(after.data?.score?.n)
+    expect(after.data?.picks?.all.contracts).toBeGreaterThan(49)
     expect(after.data?.tiers).toHaveLength(4)
     expect(entriesOf(after).some((entry) => entry.held)).toBe(false)
     expect(
@@ -151,9 +156,10 @@ describe("the list of predictions", () => {
     expect(journalPath("calls")).toBe("/journal?show=calls")
     expect(journalPath("all", "a b")).toBe("/journal?show=all&before=a+b")
     const address = new URL(journalPath("all", "a b"), "http://localhost")
-    expect(
-      journalRequest(Object.fromEntries(address.searchParams))
-    ).toEqual({ show: "all", before: "a b" })
+    expect(journalRequest(Object.fromEntries(address.searchParams))).toEqual({
+      show: "all",
+      before: "a b",
+    })
   })
 })
 

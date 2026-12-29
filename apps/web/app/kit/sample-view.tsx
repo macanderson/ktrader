@@ -18,6 +18,7 @@ import {
   sampleDesk,
   sampleNews,
   sampleOrders,
+  samplePicks,
   samplePredictions,
   sampleScoreLines,
   sampleSources,
@@ -111,6 +112,7 @@ const VIEWS: Record<SampleName, React.ReactNode> = {
         data={{
           score: blendedScore ?? null,
           bins: sampleBins,
+          picks: samplePicks,
           entries: samplePredictions,
           tiers: sampleTiers,
         }}

@@ -1,6 +1,7 @@
 import {
   type BookSide,
   opposite,
+  type PickLine,
   type Prediction,
   type Price,
   type ScoreLine,
@@ -8,6 +9,7 @@ import {
   type TradeWords,
 } from "@ktrader/core"
 import { PARTS } from "@ktrader/core/learning/trust"
+import { MIN_DAYS, MIN_TRADES } from "@ktrader/core/sim/stats"
 import type { Night, PartTrust } from "@ktrader/core/learning/trust"
 import type { Micros } from "@ktrader/core/units"
 import { parseMarket } from "@ktrader/kalshi/tickers"
@@ -52,6 +54,36 @@ export function versusKalshi({
   if (days < 2) return "early"
   if (versusMarket + margin < 0) return "better"
   return versusMarket - margin > 0 ? "worse" : "unclear"
+}
+
+const counted = (n: number, unit: string): string =>
+  `${n.toLocaleString("en-US")} ${unit}${n === 1 ? "" : "s"}`
+
+/** "49 contracts over 1 day". */
+const contractsOver = ({
+  contracts,
+  days,
+}: Pick<PickLine, "contracts" | "days">): string =>
+  `${counted(contracts, "contract")} over ${counted(days, "day")}`
+
+/** What the record of the picks allows to be said, in one or two sentences. */
+export function pickWords({
+  contracts,
+  days,
+  hasEnough,
+  buying,
+}: Pick<PickLine, "contracts" | "days" | "hasEnough" | "buying">): string {
+  const bar = `It takes ${MIN_TRADES} over ${MIN_DAYS} days`
+  if (!hasEnough)
+    return `Too little to go on: ${contractsOver({ contracts, days })}. ${bar} before these numbers say how good a pick is.`
+  const { made, margin } = buying
+  if (!buying.hasEnough || made === null || margin === null)
+    return `There is enough to say how often the picks were right, and too little to judge their prices: ${contractsOver({ contracts: buying.bought, days: buying.days })} could be bought. ${bar}.`
+  if (made - margin > 0)
+    return "Buying at the prices they named would have made money, by more than the margin of error."
+  return made + margin < 0
+    ? "Buying at the prices they named would have lost money, by more than the margin of error."
+    : "Whether buying at the prices they named makes or loses money cannot be told yet: the average is within the margin of error."
 }
 
 /** A saved prediction knows its strikes and when the contract ended. */

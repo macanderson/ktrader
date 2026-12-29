@@ -138,6 +138,10 @@ The schedules and limits are in `apps/web/vercel.json`. A test
 5. **`recordMinute`** for the results, then **`flushJournal`**. What is still waited
    for is only forgotten once the rows are in the journal.
 
+With each minute's odds the journal keeps the pick on the card: the likely finish,
+the side, the prices to buy and sell at, and the confidence. The Journal page scores
+them (`learning/picks.ts` in core).
+
 The engine runs with a bankroll of $1,000 and the standard risk setting, so that a
 "buy" in the journal means the same thing every day. `MODEL_VERSION` is `engine-1`.
 

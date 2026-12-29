@@ -25,6 +25,8 @@ import type {
   Outcome,
   ParentOrder,
   PathPoint,
+  PickLine,
+  PickRecord,
   Plan,
   Prediction,
   Print,
@@ -832,6 +834,52 @@ export const sampleBins: CalibrationBin[] = [
   }
 })
 
+/** Enough picks in all, too few that results have backed. */
+const pickLine = (
+  confidence: PickLine["confidence"],
+  contracts: number,
+  days: number,
+  [low, right, high, expected]: [number, number, number, number],
+  [bought, made, margin]: [number, number, number]
+): PickLine => ({
+  confidence,
+  contracts,
+  days,
+  right,
+  low,
+  high,
+  expected,
+  hasEnough: contracts >= 100 && days >= 20,
+  buying: {
+    priced: Math.round(contracts * 0.9),
+    bought,
+    days,
+    made: made * 100,
+    margin: margin * 100,
+    hasEnough: bought >= 100 && days >= 20,
+  },
+})
+export const samplePicks: PickRecord = {
+  all: pickLine(
+    null,
+    1_980,
+    21,
+    [0.762, 0.784, 0.804, 0.791],
+    [604, -1.3, 2.9]
+  ),
+  lines: [
+    pickLine("backed", 38, 9, [0.63, 0.82, 0.92, 0.79], [17, 4.1, 21.6]),
+    pickLine("margin", 412, 21, [0.74, 0.79, 0.83, 0.78], [131, -0.4, 6.8]),
+    pickLine(
+      "unproven",
+      1_530,
+      21,
+      [0.757, 0.782, 0.805, 0.794],
+      [456, -1.8, 3.4]
+    ),
+  ],
+}
+
 /** A random walk from nothing to `total` dollars, with a trade every three hours or every `gap`. */
 export const equityOf = (
   seed: number,
@@ -1144,6 +1192,7 @@ export const samplePredictions: {
       verdict: call
         ? tradeAt(call, call === "yes" ? market + 1 : 101 - market, 5.2)
         : { kind: "wait", reason: i % 3 === 0 ? "unproven" : "fair_price" },
+      pick: null,
       features: [],
       featureVersion: 1,
       modelVersion: "sample",
