@@ -81,7 +81,7 @@ export const takesDefaultPlan = ({
     canonicalJson(plan.rule) === canonicalJson(LEARNED_ODDS))
 
 /** The rule plan that the next arm trades, or null when it is no rule. */
-const rulePlanOf = (
+export const rulePlanOf = (
   control: Pick<BotControl, "mode" | "plan">
 ): Extract<BotPlan, { kind: "rule" }> | null => {
   if (takesDefaultPlan(control)) return defaultPlan()

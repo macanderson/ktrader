@@ -14,6 +14,7 @@ import type {
   BotReading,
   CommandAnswer,
   OrderHistory,
+  OwnTradeList,
   Refusal,
 } from "./api"
 import { PATHS } from "./api"
@@ -137,6 +138,7 @@ const history = (
   orders,
   record: null,
   commands: { state: "ready", entries: [] },
+  own: { state: "ready", trades: [] },
 })
 
 const REFUSED: Refusal = { reason: "unreachable", error: "No answer just now." }
@@ -149,10 +151,12 @@ function bench(initial = reading()) {
     reading: () => Reply<BotReading>
     history: (ask: HistoryAsk) => Reply<BotHistory>
     command: () => Reply<CommandAnswer>
+    ownPrice: () => Reply<OwnTradeList>
   } = {
     reading: () => ({ ok: true, value: initial }),
     history: (ask) => ({ ok: true, value: history(ask) }),
     command: () => ({ ok: false, refusal: REFUSED }),
+    ownPrice: () => ({ ok: false, refusal: REFUSED }),
   }
   const api: DeskApi = {
     reading() {
@@ -164,6 +168,7 @@ function bench(initial = reading()) {
       return Promise.resolve(answers.history(ask))
     },
     command: () => Promise.resolve(answers.command()),
+    ownPrice: () => Promise.resolve(answers.ownPrice()),
   }
   const clock = { now: 5_000 }
   interface Timer {
@@ -642,6 +647,50 @@ describe("the page's side of the bot", () => {
     await settle()
     await desk.checkLog()
     expect(asked.at(-1)).toEqual({ check: true, run: "run-1", before: null })
+  })
+
+  it("asks for a decision when it is woken, also while nobody looks, and not in between", async () => {
+    const { desk, calls, page, settle } = bench(running(1))
+    desk.start()
+    await settle()
+    page.seen = false
+    const before = calls.reading
+    desk.watch()
+    await settle()
+    expect(calls.reading).toBe(before + 1)
+    const quiet = bench(running(30))
+    quiet.desk.start()
+    await quiet.settle()
+    const asked = quiet.calls.reading
+    quiet.desk.watch()
+    await quiet.settle()
+    expect(quiet.calls.reading).toBe(asked)
+  })
+
+  it("shows the price that the owner paid as soon as it is saved", async () => {
+    const { desk, answers, settle } = bench()
+    desk.start()
+    await settle()
+    const price = {
+      ticker: "KXBTC15M-26DEC281430-30",
+      side: "yes" as const,
+      price: 5_400,
+    }
+    expect(await desk.ownPrice(price)).toEqual({
+      ok: false,
+      text: REFUSED.error,
+    })
+    expect(desk.get().history?.own).toEqual({ state: "ready", trades: [] })
+    const own: OwnTradeList = {
+      state: "ready",
+      trades: [{ ...price, ts: NOW }],
+    }
+    answers.ownPrice = () => ({ ok: true, value: own })
+    expect(await desk.ownPrice(price)).toEqual({
+      ok: true,
+      text: "Your price is saved.",
+    })
+    expect(desk.get().history?.own).toEqual(own)
   })
 
   it("stops asking when the page is left", async () => {

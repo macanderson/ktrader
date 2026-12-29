@@ -54,6 +54,7 @@ describe("the registry", () => {
       sound: false,
       notifications: false,
       backgroundAlerts: false,
+      botAlerts: false,
     })
   })
 
@@ -68,6 +69,7 @@ describe("the registry", () => {
       sound: boolean
       notifications: boolean
       backgroundAlerts: boolean
+      botAlerts: boolean
     }>()
   })
 })

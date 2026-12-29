@@ -46,6 +46,7 @@ import {
   LOG_LINES,
   readBot,
   readHistory,
+  saveOwnPrice,
   sendCommand,
 } from "./service"
 
@@ -1105,6 +1106,91 @@ const order = (n: number, changes: Partial<Order> = {}): Order => ({
   updatedTs: NOW - HOUR + n * SECOND + 300,
   error: null,
   ...changes,
+})
+
+describe("the owner's own price", () => {
+  const PRICE = {
+    ticker: "KXBTC15M-26DEC281430-30",
+    side: "yes" as const,
+    price: 5_400,
+  }
+  const ask = { check: false, run: null, before: null }
+
+  it("is kept with its time, replaced by a newer one and taken away", async () => {
+    const tools = bench()
+    expect(valueOf(await saveOwnPrice(tools, PRICE))).toEqual({
+      state: "ready",
+      trades: [{ ...PRICE, ts: NOW }],
+    })
+    await saveOwnPrice(tools, { ...PRICE, price: 5_500 })
+    expect(valueOf(await readHistory(tools, ask)).own).toEqual({
+      state: "ready",
+      trades: [{ ...PRICE, price: 5_500, ts: NOW }],
+    })
+    await saveOwnPrice(tools, { ...PRICE, price: null })
+    expect(valueOf(await readHistory(tools, ask)).own).toEqual({
+      state: "ready",
+      trades: [],
+    })
+  })
+
+  it("is refused when it is no price, no side or no market", async () => {
+    const tools = bench()
+    for (const price of [0, 10_000, -100, 54.5, "5400", undefined])
+      expect(await saveOwnPrice(tools, { ...PRICE, price })).toMatchObject({
+        ok: false,
+        status: 400,
+        refusal: { reason: "bad_price" },
+      })
+    for (const wrong of [
+      { ...PRICE, side: "up" },
+      { ...PRICE, ticker: "TEST" },
+      { ...PRICE, ticker: 7 },
+    ])
+      expect(await saveOwnPrice(tools, wrong)).toMatchObject({
+        ok: false,
+        status: 400,
+        refusal: { reason: "bad_request" },
+      })
+    expect((await tools.store.list("", null)).documents).toEqual([])
+  })
+
+  it("is refused without permission or file storage", async () => {
+    expect(await saveOwnPrice(bench(member), PRICE)).toMatchObject({
+      ok: false,
+      status: 403,
+    })
+    expect(
+      await saveOwnPrice(bench(owner, memoryStore()), PRICE)
+    ).toMatchObject({ ok: false, status: 503 })
+  })
+
+  it("never writes over a list that it cannot read, and says so", async () => {
+    const tools = bench()
+    await tools.store.write("bot/owner/own-trades.json", "{")
+    expect(await saveOwnPrice(tools, PRICE)).toMatchObject({
+      ok: false,
+      status: 409,
+      refusal: { reason: "not_written_down" },
+    })
+    expect(valueOf(await readHistory(tools, ask)).own).toEqual({
+      state: "damaged",
+    })
+  })
+
+  it("says so when storage does not answer, and still reads the rest", async () => {
+    const tools = bench(
+      owner,
+      breaking(blobStore(), (name) => name.endsWith("own-trades.json"))
+    )
+    expect(await saveOwnPrice(tools, PRICE)).toMatchObject({
+      ok: false,
+      refusal: { reason: "unreachable" },
+    })
+    const history = valueOf(await readHistory(tools, ask))
+    expect(history.own).toEqual({ state: "unreachable" })
+    expect(history.log.state).toBe("ready")
+  })
 })
 
 describe("the history", () => {

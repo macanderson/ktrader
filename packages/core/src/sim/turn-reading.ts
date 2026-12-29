@@ -145,7 +145,7 @@ export function turnReading(
     side,
     why: judged.why,
     qty: request?.qty ?? null,
-    limit: request && side ? onYesScale(side, request.price) : null,
+    limit: request === null ? null : onYesScale(side, request.price),
     highest: named && highestPrice(rule, named, view),
     needed,
     sides,

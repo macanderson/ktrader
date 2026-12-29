@@ -18,9 +18,11 @@ import { alertsOf, callOf, deskOf, ordersOf, problemOf, sourceOf } from "./live"
 import type { Live, LiveSource } from "./live"
 import {
   browserBanner,
+  createBuyAlert,
   createChime,
   createNotifier,
   notificationAccess,
+  showBuy,
 } from "./notify"
 import { createSettingsStore, DEFAULT_SETTINGS } from "./settings"
 import type { Settings } from "./settings"
@@ -31,6 +33,7 @@ export { fixedSource } from "./live"
 export type { Live, LiveSource } from "./live"
 export type { AccountState } from "../settings/account"
 export type { Settings } from "./settings"
+export type { BuyNews } from "./notify"
 export type { Problem } from "./store"
 
 /** This file also runs on the server, where there is no window and nothing below is ever used. */
@@ -72,7 +75,8 @@ for (const gesture of ["click", "keydown"])
   browser?.addEventListener(
     gesture,
     () => {
-      if (settings.get().sound) void chime.wake()
+      const { sound, botAlerts } = settings.get()
+      if (sound || botAlerts) void chime.wake()
     },
     { capture: true }
   )
@@ -237,6 +241,14 @@ export const useNotificationAccess = (): NotificationAccess =>
     notificationAccess,
     () => "default" as const
   )
+
+/** Tells of a buy of the bot with a sound, and with a notification while somebody looks elsewhere. Silent unless it was asked for. */
+export const alertOfBuy = createBuyAlert({
+  settings,
+  chime,
+  tell: showBuy,
+  isWatched: () => document.hasFocus(),
+})
 
 /** Plays the tones of a call for yes. Call it from a click. */
 export async function playTestSound(): Promise<void> {

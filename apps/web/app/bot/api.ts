@@ -18,6 +18,7 @@ import type {
   Permission,
   RiskLimits,
   RunMode,
+  Side,
   SignalCost,
   SignalEntry,
   SignalHead,
@@ -29,12 +30,14 @@ import type {
   OrderStats,
   TradeStats,
 } from "@ktrader/core/records/bot-trades"
+import type { OwnTrade } from "@ktrader/core/records/own-trades"
 
 export const PATHS = {
   reading: "/api/bot",
   history: "/api/bot/history",
   activity: "/api/bot/activity",
   commands: "/api/bot/commands",
+  ownTrades: "/api/bot/own-trades",
 } as const
 
 /** The paper account and the size of its trades. The server adds when an account was opened. */
@@ -212,6 +215,18 @@ export type CommandList =
   | { state: "damaged"; name: string }
   | { state: "unreachable" }
 
+/** What the owner paid when they bought by hand what the bot had called. */
+export type OwnTradeList =
+  /** Oldest first. */
+  { state: "ready"; trades: OwnTrade[] } | { state: "unreachable" | "damaged" }
+
+/** The price of one contract that the owner bought by hand. Null takes it away again. */
+export interface OwnPrice {
+  ticker: string
+  side: Side
+  price: number | null
+}
+
 /** Everything that is looked up on demand and not every few seconds. */
 export interface BotHistory {
   now: number
@@ -230,6 +245,8 @@ export interface BotHistory {
   /** Null in an answer that only brings older orders. */
   record: TradeRecord | null
   commands: CommandList
+  /** Null in an answer that only brings older orders. */
+  own: OwnTradeList | null
 }
 
 /** The bot's live log, as far as it is kept. */
@@ -257,6 +274,7 @@ export type RefusalReason =
   | "not_paper"
   | "paper_run"
   | "no_such_order"
+  | "bad_price"
   | "not_lost"
 
 /** Why the server said no, in words for the person. */

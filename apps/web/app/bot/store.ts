@@ -13,6 +13,8 @@ import type {
   CommandAnswer,
   LogCheck,
   OrderHistory,
+  OwnPrice,
+  OwnTradeList,
   Refusal,
 } from "./api"
 import { expectsTurn, waitsForResult } from "./reading"
@@ -33,6 +35,7 @@ export interface DeskApi {
   reading(): Promise<Reply<BotReading>>
   history(ask: HistoryAsk): Promise<Reply<BotHistory>>
   command(command: BotCommand): Promise<Reply<CommandAnswer>>
+  ownPrice(price: OwnPrice): Promise<Reply<OwnTradeList>>
 }
 
 export interface DeskState {
@@ -67,6 +70,10 @@ export interface Desk {
   /** Begins to ask. Returns what ends it. */
   start(): () => void
   send(command: BotCommand): Promise<Sent>
+  /** Asks at once when the bot is deciding right now, also while nobody looks at the page. */
+  watch(): void
+  /** Writes down what the owner paid for one contract. */
+  ownPrice(price: OwnPrice): Promise<Sent>
   /** Reads the whole signal log again and proves its chain. */
   checkLog(): Promise<void>
   /** Lists the orders of another run. */
@@ -315,6 +322,22 @@ export function createDesk({
         },
       })
       return { ok: true, text: doneWords(command, value) }
+    },
+    watch() {
+      if (expectsTurn(state.reading, serverNow())) void ask()
+    },
+    async ownPrice(price) {
+      const reply = await api.ownPrice(price)
+      if (!reply.ok) return { ok: false, text: problemOf(reply.refusal) }
+      const { history } = state
+      if (history) set({ history: { ...history, own: reply.value } })
+      return {
+        ok: true,
+        text:
+          price.price === null
+            ? "Your price is removed."
+            : "Your price is saved.",
+      }
     },
     async checkLog() {
       if (state.busy.check) return
