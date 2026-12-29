@@ -77,7 +77,7 @@ export const BOT_SCENES = [
   "lost",
   /** A line of the signal log was changed after it was written. */
   "broken",
-  /** A bot that runs and was never armed. No database. */
+  /** A bot that runs and was never started. No database. */
   "off",
   /** File storage that no bot has written to yet. */
   "new",
@@ -87,11 +87,11 @@ export const BOT_SCENES = [
   "proof",
   /** A paper bot that a test runs next to the browser: see `bot-desk.ts`. No database. */
   "desk",
-  /** Real money: a bot that has its key, shows the cash at Kalshi and was never armed. No database. */
+  /** Real money: a bot that has its key, shows the cash at Kalshi and was never started. No database. */
   "ready",
   /** Real money: a bot without a key that may trade. No database. */
   "nokey",
-  /** Real money: armed until the owner stops it, and holding a contract. No database. */
+  /** Real money: started until the owner stops it, and holding a contract. No database. */
   "live",
 ] as const
 export type BotScene = (typeof BOT_SCENES)[number]
@@ -518,7 +518,7 @@ const OFF: BotStatus = {
   rule: null,
 }
 
-/** What the real-money bot says before it is armed. */
+/** What the real-money bot says before it is started. */
 const REAL_OFF: BotStatus & BotStatusDetails = {
   ...OFF,
   mode: "live",
@@ -664,14 +664,8 @@ async function writeScene(
       starts: true,
     })
     if (!started.ok) throw new Error(started.refusal.error)
-    clock.now = begun + MINUTE
-    const armed = await sendCommand(tools, {
-      kind: "arm",
-      forMs: 31 * 24 * HOUR,
-    })
-    if (!armed.ok) throw new Error(armed.refusal.error)
     clock.now = BOT_SAMPLE_NOW
-    const { control } = armed.value.reading
+    const { control } = started.value.reading
     const checksum = ruleChecksum(PAPER_RUN_PLAN.rule)
     return writeBotStatus(store, viewer, {
       ...RUNNING,
@@ -692,7 +686,7 @@ async function writeScene(
       positions: [],
     })
   }
-  // The owner armed the bot for a day just before the run started, with the page's own command.
+  // The owner started the bot for a day just before the run started, with the page's own command.
   clock.now = RUN_START - 20 * SECOND
   const armed = await sendCommand(tools, {
     kind: "arm",

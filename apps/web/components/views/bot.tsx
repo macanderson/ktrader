@@ -373,9 +373,10 @@ function RealMoneySteps({ commit }: { commit: string | null }) {
   return (
     <ol className="grid list-decimal gap-2 pl-5">
       <li>
-        Make a key on Kalshi that may trade, and store it for the bot&apos;s
-        server. <code className="font-mono text-ui">docs/bot-on-aws.md</code>{" "}
-        says how.
+        The bot trades with the Kalshi key that is stored on its server. If
+        there is none yet,{" "}
+        <code className="font-mono text-ui">docs/bot-on-aws.md</code> says how
+        to store it.
       </li>
       <li>
         Bring the bot up to date on its server:{" "}
