@@ -7,6 +7,7 @@
  * time it is asked at, and nothing dated later goes into the answer.
  */
 import { score, stakeOf, THRESHOLDS } from "../decide"
+import type { ScoreInputs } from "../decide"
 import type {
   Alert,
   ContractView,
@@ -23,8 +24,9 @@ import { buildFeatures } from "../learning/features"
 import { combine, trustAt } from "../learning/trust"
 import type { Learned } from "../learning/trust"
 import { impliedOdds } from "../market"
-import type { Book, IndexTick, MarketSpec, Quote } from "../market"
+import type { Book, IndexTick, MarketSpec, Quote, Side } from "../market"
 import type { CalendarEvent } from "../news"
+import { planOf } from "../plan"
 import { fairValue } from "../pricing/fair-value"
 import { forecastAverage, settling } from "../pricing/settlement"
 import type { AverageForecast } from "../pricing/settlement"
@@ -107,6 +109,8 @@ export function createEngine(inputs: EngineInputs): Engine {
   const books = new Map<string, Book>()
   /** The middle of each contract's spread, second by second. NaN while one side was missing. */
   const middles = new Map<string, Recent>()
+  /** The side of each contract's last plan. A pick holds until the odds or the price have clearly moved. */
+  const sides = new Map<string, Side>()
   /** Results that came in since the last read. */
   let settled: MarketSpec[] = []
   /** Time of the newest event. */
@@ -175,7 +179,7 @@ export function createEngine(inputs: EngineInputs): Engine {
       if (spec.result !== null && specs.get(spec.ticker)?.result === null)
         settled.push(spec)
     specs = new Map(markets.map((spec) => [spec.ticker, spec]))
-    for (const map of [quotes, books, middles])
+    for (const map of [quotes, books, middles, sides])
       for (const ticker of map.keys())
         if (!specs.has(ticker)) map.delete(ticker)
     trades.follow(markets, newestTs)
@@ -297,27 +301,26 @@ export function createEngine(inputs: EngineInputs): Engine {
         fair && market !== null
           ? combine(trust, spec, now, fair.yes, market)
           : null
+      const known: ScoreInputs = {
+        now,
+        spec,
+        // An old price is another reason to wait than no price at all.
+        quote: last,
+        fair,
+        blended: combined?.odds ?? null,
+        modelWeight: combined?.share ?? 0,
+        oddsError: isSound && combined ? combined.error : null,
+        newsWindow,
+        bankroll,
+        atRisk,
+      }
       return {
         view: {
           spec,
           quote,
           fair,
-          score: {
-            ...score({
-              now,
-              spec,
-              // An old price is another reason to wait than no price at all.
-              quote: last,
-              fair,
-              blended: combined?.odds ?? null,
-              modelWeight: combined?.share ?? 0,
-              oddsError: isSound && combined ? combined.error : null,
-              newsWindow,
-              bankroll,
-              atRisk,
-            }),
-            market,
-          },
+          score: { ...score(known), market },
+          plan: planOf(known, sides.get(ticker)),
         },
         lastWindowSd: kind === "updown" ? bitcoin.windowBefore(openTs) : null,
         isSound,
@@ -460,6 +463,8 @@ export function createEngine(inputs: EngineInputs): Engine {
       ...[live, later].flatMap((spec) => spec ?? []),
       ...hourly.filter(({ closeTs }) => closings.includes(closeTs)),
     ])
+    for (const [ticker, { plan }] of views)
+      if (plan) sides.set(ticker, plan.side)
     const windowOf = (spec: MarketSpec | undefined): WindowView | null => {
       const view = spec && views.get(spec.ticker)
       return view ? windowView(view, now) : null

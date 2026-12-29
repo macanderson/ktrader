@@ -15,6 +15,7 @@ import type {
 } from "@ktrader/core"
 import { impliedOdds } from "@ktrader/core"
 import { score } from "@ktrader/core/decide"
+import type { ScoreInputs } from "@ktrader/core/decide"
 import { isQuiet } from "@ktrader/core/live/calendar"
 import type {
   ModelInputs,
@@ -23,6 +24,7 @@ import type {
 import { signalId } from "@ktrader/core/platform/signal"
 import type { Signal } from "@ktrader/core/platform/signal"
 import type { StrategyPackage } from "@ktrader/core/platform/strategy"
+import { planOf } from "@ktrader/core/plan"
 import { fairValue } from "@ktrader/core/pricing/fair-value"
 import { edgeAt } from "@ktrader/core/rules/signal"
 import { bestOffer, onYesScale } from "@ktrader/core/rules/side"
@@ -97,24 +99,20 @@ export function createSampleModel(
         mean: tick.value,
         sd: tick.value * YEARLY_VOLATILITY * Math.sqrt(left / YEAR),
       })
-    return {
+    const known: ScoreInputs = {
+      now,
       spec,
       quote,
       fair,
-      score: score({
-        now,
-        spec,
-        quote,
-        fair,
-        // The sample has proven nothing, so only Kalshi's price counts for a verdict.
-        blended: quote && impliedOdds(quote),
-        modelWeight: 0,
-        oddsError: null,
-        newsWindow: isQuiet(events, now),
-        bankroll: 0,
-        atRisk: 0,
-      }),
+      // The sample has proven nothing, so only Kalshi's price counts for a verdict.
+      blended: quote && impliedOdds(quote),
+      modelWeight: 0,
+      oddsError: null,
+      newsWindow: isQuiet(events, now),
+      bankroll: 0,
+      atRisk: 0,
     }
+    return { spec, quote, fair, score: score(known), plan: planOf(known) }
   }
 
   function signalOf(

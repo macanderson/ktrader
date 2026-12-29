@@ -65,8 +65,20 @@ function firstRow(count: number, size: number, slot: number | null): number {
   return clamp(start, 0, Math.max(0, count - size))
 }
 
+/** The `most` rows around the price, and where among them the price belongs. The slot is -1 while it is unknown. */
+export function rowsAround(
+  all: readonly ContractRow[],
+  most: number,
+  price: number | null
+): { rows: readonly ContractRow[]; slot: number } {
+  const place = price === null ? null : priceSlot(all, price)
+  const first = firstRow(all.length, most, place)
+  const rows = all.slice(first, first + most)
+  return { rows, slot: price === null ? -1 : priceSlot(rows, price) }
+}
+
 /** True for the range that Bitcoin is in now. */
-const holds = ({ spec }: ContractRow, price: number): boolean =>
+export const holds = ({ spec }: ContractRow, price: number): boolean =>
   spec.kind === "range" &&
   (spec.floorStrike ?? -Infinity) <= price &&
   price < (spec.capStrike ?? Infinity)
@@ -90,16 +102,10 @@ export function LadderTable({
   linkTo: (ticker: string) => string
   className?: string
 }) {
-  const first = firstRow(
-    all.length,
-    most,
-    price === null ? null : priceSlot(all, price)
-  )
-  const rows = all.slice(first, first + most)
+  const { rows, slot } = rowsAround(all, most, price)
   const closeTs = rows[0]?.spec.closeTs
   const isRange = rows[0]?.spec.kind === "range"
   const caption = `${isRange ? "Price ranges" : "Price levels"}${closeTs ? ` for ${hourOfDay(closeTs)}` : ""}: Kalshi's price, ktrader's odds and the edge after fees`
-  const slot = price === null ? -1 : priceSlot(rows, price)
   return (
     <div className={cn("@container/ladder", className)}>
       <div
@@ -273,7 +279,7 @@ function buyLabel({ quote }: ContractRow, side: Side, name: string): string {
   return `${name}: ${sideWord(side)}${at}, opens Kalshi in a new tab`
 }
 
-function PriceRow({
+export function PriceRow({
   price,
   inside = false,
 }: {

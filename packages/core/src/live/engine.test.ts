@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { Alert, Desk } from "../desk"
+import { feePerContract } from "../fees"
 import { market, OPEN, print } from "../flow/testing"
 import { FEATURES } from "../learning/features"
 import { learnedWith } from "../learning/testing"
@@ -289,6 +290,57 @@ describe("prices and verdicts", () => {
     })
     const other = { KXBTCD: learnedWith(0.5, 0.02, OPEN) }
     expect(verdictAt(cheap({ learned: other }), 200)).toEqual(unproven)
+  })
+
+  it("plans ahead for a contract with and without results behind our odds", () => {
+    const backed = current(cheap().read(at(200)).desk)
+    const { verdict } = backed.score
+    expect(backed.plan).toMatchObject({
+      finish: "yes",
+      side: "yes",
+      odds: backed.score.blended,
+      edge: backed.score.edgeYes,
+      proven: true,
+    })
+    expect(verdict.kind === "trade" && verdict.maxPrice).toBe(
+      backed.plan?.buyUpTo
+    )
+    // Alone, the blend is Kalshi's price. The plan then says what ktrader itself thinks.
+    const alone = current(cheap({ learned: {} }).read(at(200)).desk)
+    expect(alone.plan).toMatchObject({
+      side: "yes",
+      odds: alone.fair?.yes,
+      proven: false,
+    })
+    // Kalshi says 60.5¢. The price to buy at stays below that until results back our odds.
+    expect(alone.plan?.buyUpTo).toBeGreaterThan(5_000)
+    expect(alone.plan?.buyUpTo).toBeLessThan(6_000)
+    expect(alone.score.verdict.kind).toBe("wait")
+  })
+
+  it("does not turn its pick around while the edge hovers near a cent", () => {
+    const engine = start()
+    play(engine, hello(200), markets(window), tick(200, 50_050))
+    const fair = current(engine.read(at(200)).desk).fair?.yes ?? NaN
+    expect(fair).toBeGreaterThan(0.5)
+    /** The side while buying NO leaves this much after the fee, or at most a tenth of a cent more. */
+    const sideAt = (edge: number) => {
+      let bid = 5_000
+      const left = () =>
+        bid - fair * 10_000 - feePerContract(10_000 - bid, window.fees, "taker")
+      while (left() < edge) bid += 10
+      play(engine, quote(200, null, null, { bid, ask: bid + 100 }))
+      return current(engine.read(at(200)).desk).plan?.side
+    }
+    expect([70, 110, 70, 110, 70, 20, 70].map(sideAt)).toEqual([
+      "yes",
+      "no",
+      "no",
+      "no",
+      "no",
+      "yes",
+      "yes",
+    ])
   })
 
   it("follows what was learned overnight at once", () => {
@@ -916,6 +968,12 @@ describe("the hour", () => {
     expect(hours.map((hour) => hour.closeTs)).toEqual([closeTs, closeTs + HOUR])
     const [hour] = hours
     expect(hour?.eventTicker).toBe("KXBTCD-26DEC2810")
+    // Every hourly contract says which way it is likely to end.
+    for (const { plan, fair } of [
+      ...(hour?.above ?? []),
+      ...(hour?.ranges ?? []),
+    ])
+      expect(plan?.finish).toBe((fair?.yes ?? NaN) >= 0.5 ? "yes" : "no")
     expect(hour?.above.map(({ spec }) => spec.floorStrike)).toEqual([
       50_199.99, 50_099.99, 49_999.99, 49_899.99,
     ])
