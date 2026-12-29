@@ -25,7 +25,7 @@ import {
   newMemory,
   pickFor,
 } from "@ktrader/core/playbook/memory"
-import { playEvent } from "@ktrader/core/playbook/window"
+import { playEvent } from "@ktrader/core/strategy/window"
 import {
   type DocumentStore,
   type JsonDocument,

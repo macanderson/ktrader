@@ -2,7 +2,7 @@ import type { MarketBars, PlaybookRule, Rule } from "@ktrader/core"
 import { learnFrom, trustOn } from "@ktrader/core/learning/trust"
 import { follow, newMemory } from "@ktrader/core/playbook/memory"
 import { replayPlaybook } from "@ktrader/core/playbook/replay"
-import { playWindow } from "@ktrader/core/playbook/window"
+import { playWindow } from "@ktrader/core/strategy/window"
 import { memoryStore, type Viewer } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
