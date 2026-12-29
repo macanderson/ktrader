@@ -2,7 +2,9 @@ import {
   type BotControl,
   type BotStatus,
   DEFAULT_LIMITS,
+  DEFAULT_MONEY,
   defaultPlan,
+  PAPER_LIMITS,
   ruleChecksum,
   SIGNAL_GENESIS,
 } from "@ktrader/core"
@@ -18,7 +20,7 @@ import {
   readBotControl,
   readBotStatus,
   setBotLimits,
-  setBotOrderSize,
+  setBotMoney,
   setBotPlan,
   stopBot,
   writeBotStatus,
@@ -48,6 +50,7 @@ describe("the bot's control document", () => {
       checksum: ruleChecksum(RULE),
     },
     limits: DEFAULT_LIMITS,
+    money: DEFAULT_MONEY,
     armedTs: NOW - 60_000,
     armedUntil: NOW + 3_600_000,
     flattenOnStop: true,
@@ -60,6 +63,7 @@ describe("the bot's control document", () => {
     mode: "paper",
     plan: null,
     limits: DEFAULT_LIMITS,
+    money: null,
     armedTs: 0,
     armedUntil: 0,
     flattenOnStop: false,
@@ -111,10 +115,12 @@ describe("the bot's control document", () => {
     const all = paths(armed)
     expect(all.length).toBeGreaterThan(45)
     for (const path of all)
-      // An undefined field disappears from the JSON. Only the cleared orders are a list, and only they may be missing.
+      // An undefined field disappears from the JSON. Only the cleared orders are a list, and only they and the money settings may be missing.
       for (const broken of [undefined, [], "?", -Infinity, { kind: "?" }]) {
         const isList = broken === undefined || Array.isArray(broken)
         if (path.join(".") === "clearedOrders" && isList) continue
+        // Money settings are missing from an older document.
+        if (path.join(".") === "money" && broken === undefined) continue
         const text = change(path, broken)
         // Infinity becomes null, which is a proper value for a few of the fields.
         if (broken === -Infinity && isNullable(path)) continue
@@ -137,6 +143,8 @@ describe("the bot's control document", () => {
 
   const isNullable = (path: string[]): boolean =>
     [
+      "money",
+      "money.maxTrade",
       "plan",
       "plan.checksum",
       "plan.rule.filters.hours",
@@ -453,40 +461,97 @@ describe("the commands", () => {
     expect((await read()).limits).toEqual(limits)
   })
 
-  it("set the order size, take the permission back, and keep the size when armed again", async () => {
+  const { openedTs: _, ...USUAL } = DEFAULT_MONEY
+
+  it("give paper its money and its limits at the first arm, and never again", async () => {
     await armBot(store, owner, NOW, 3_600_000)
-    const before = await read()
-    expect(await setBotOrderSize(store, owner, NOW + 1, 5)).toBeNull()
-    const sized = await read()
-    expect(sized).toMatchObject({
-      enabled: true,
-      armedUntil: 0,
-      limits: before.limits,
-      plan: {
-        kind: "rule",
-        counted: false,
-        checksum: null,
-        rule: { every: 60, size: { kind: "contracts", contracts: 5 } },
-      },
+    expect(await read()).toMatchObject({
+      money: DEFAULT_MONEY,
+      limits: PAPER_LIMITS,
     })
-    // Sent twice it changes nothing more.
-    expect(await setBotOrderSize(store, owner, NOW + 2, 5)).toBeNull()
-    expect(await read()).toEqual(sized)
-    await armBot(store, owner, NOW + 3, 3_600_000)
-    expect((await read()).plan).toEqual(sized.plan)
+    await setBotLimits(store, owner, NOW + 1, DEFAULT_LIMITS)
+    await armBot(store, owner, NOW + 2, 3_600_000)
+    expect((await read()).limits).toEqual(DEFAULT_LIMITS)
   })
 
-  it("leave the order size of real money alone, and say why", async () => {
+  it("keep limits that the owner chose before there were money settings", async () => {
+    const limits = { ...DEFAULT_LIMITS, maxMarketLoss: 15_000_000 }
+    await setBotLimits(store, owner, NOW, limits)
+    await armBot(store, owner, NOW + 1, 3_600_000)
+    expect(await read()).toMatchObject({ money: DEFAULT_MONEY, limits })
+  })
+
+  it("write no money settings for a bot that cannot read them", async () => {
+    await armBot(store, owner, NOW, 3_600_000, false)
+    expect(await read()).toMatchObject({ money: null, limits: DEFAULT_LIMITS })
+  })
+
+  it("write no money settings where the size in the rule counts", async () => {
     await setBotPlan(store, owner, NOW, {
-      mode: "live",
-      plan: null,
+      mode: "demo",
+      plan: defaultPlan(),
       flattenOnStop: false,
     })
-    const before = await read()
-    expect(await setBotOrderSize(store, owner, NOW + 1, 5)).toContain(
-      "paper money only"
-    )
-    expect(await read()).toEqual(before)
+    await armBot(store, owner, NOW + 1, 3_600_000)
+    expect(await read()).toMatchObject({ money: null, limits: DEFAULT_LIMITS })
+  })
+
+  it("set the size of the trades while the bot goes on trading", async () => {
+    await armBot(store, owner, NOW, 3_600_000)
+    const settings = {
+      ...USUAL,
+      sizing: { kind: "percent" as const, percent: 5 },
+      minTrade: 25_000_000,
+      maxTrade: null,
+    }
+    await setBotMoney(store, owner, NOW + 1, settings, DEFAULT_LIMITS, false)
+    expect(await read()).toMatchObject({
+      armedUntil: NOW + 3_600_000,
+      money: { ...settings, openedTs: 0 },
+      limits: DEFAULT_LIMITS,
+      plan: defaultPlan(),
+    })
+  })
+
+  it("open a new paper account for other money or when asked, and take the permission back", async () => {
+    await armBot(store, owner, NOW, 3_600_000)
+    const richer = { ...USUAL, bankroll: 5_000_000_000 }
+    await setBotMoney(store, owner, NOW + 1, richer, PAPER_LIMITS, false)
+    expect(await read()).toMatchObject({
+      armedUntil: 0,
+      money: { ...richer, openedTs: NOW + 1 },
+    })
+    await armBot(store, owner, NOW + 2, 3_600_000)
+    await setBotMoney(store, owner, NOW + 3, richer, PAPER_LIMITS, false)
+    expect(await read()).toMatchObject({
+      armedUntil: NOW + 3_600_002,
+      money: { openedTs: NOW + 1 },
+    })
+    await setBotMoney(store, owner, NOW + 4, richer, PAPER_LIMITS, true)
+    expect(await read()).toMatchObject({
+      armedUntil: 0,
+      money: { openedTs: NOW + 4 },
+    })
+  })
+
+  it("read a document from before there were money settings, and refuse broken ones", async () => {
+    const FILE = "bot/owner/control.json"
+    await armBot(store, owner, NOW, 3_600_000)
+    const { money, ...old } = await read()
+    await store.write(FILE, JSON.stringify(old))
+    expect(await readBotControl(store, owner)).toEqual({
+      control: { ...old, money: null },
+      problem: null,
+    })
+    for (const broken of [
+      { ...money, minTrade: -1 },
+      { ...money, sizing: { kind: "kelly" } },
+      { ...money, sizing: { kind: "all of it" } },
+      { ...money, more: 1 },
+    ]) {
+      await store.write(FILE, JSON.stringify({ ...old, money: broken }))
+      expect((await readBotControl(store, owner)).problem).toBe("damaged")
+    }
   })
 
   it("clear an order once, and change nothing else", async () => {

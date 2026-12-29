@@ -1,12 +1,15 @@
+import type { BotMoney } from "@ktrader/core"
 import {
   CONTRACT,
+  DEFAULT_MONEY,
   defaultPlan,
   DOLLAR,
+  PAPER_LIMITS,
   ruleChecksum,
   signalCosts,
 } from "@ktrader/core"
 import { openOrders } from "@ktrader/core/risk/order-machine"
-import { armBot, readBotControl, setBotOrderSize } from "@ktrader/db"
+import { armBot, readBotControl } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -109,49 +112,136 @@ describe("the paper bot", () => {
     expect(refused[0]).toContain("on this market")
   })
 
-  it("ends the run on a new order size, and buys that many after the next arm", async () => {
-    const desk = bench(OPEN + 30_000)
-    desk.trader("a")
-    desk.list(market())
-    await desk.arm(TURNS)
-    await trade(desk, 40)
-    expect((await desk.status())?.positions).toMatchObject([{ qty: CONTRACT }])
-    expect(await setBotOrderSize(desk.store, OWNER, desk.now, 3)).toBeNull()
-    await trade(desk, 10)
-    expect(await desk.status()).toMatchObject({
-      state: "off",
-      note: "The permission to trade has run out. Arm the bot again.",
+  describe("with the owner's money settings", () => {
+    const settings = (changes: Partial<BotMoney> = {}): BotMoney => ({
+      ...DEFAULT_MONEY,
+      sizing: { kind: "dollars", dollars: 100 * DOLLAR },
+      ...changes,
     })
-    await armBot(desk.store, OWNER, desk.now, 3_600_000)
-    await trade(desk, 60)
-    // The one from before is held to the result, next to the three of the new run.
-    expect((await desk.status())?.positions).toMatchObject([
-      { qty: 4 * CONTRACT },
-    ])
-    expect(desk.sends).toHaveLength(2)
+    /** A bot that has bought in one turn, at 50 cents. */
+    const afterOneTurn = async (money: BotMoney, limits = PAPER_LIMITS) => {
+      const desk = bench(OPEN + 30_000)
+      const trader = desk.trader("a")
+      desk.list(market())
+      await desk.arm(TURNS, { money, limits })
+      for (let passed = 0; passed < 40; passed += 5) {
+        desk.quote(TICKER, 48, 50, 5_000)
+        await desk.run(5_000)
+      }
+      return { desk, trader }
+    }
+    const refusals = async (desk: ReturnType<typeof bench>) =>
+      (await desk.signals()).flatMap(({ line }) =>
+        line.kind === "signal" && line.refused !== null ? [line.refused] : []
+      )
+
+    it("buys for that much money, and not the one contract in the rule", async () => {
+      const { desk } = await afterOneTurn(settings())
+      // 50 cents and a fee of 1.75 cents go into $100 193 times.
+      expect(await desk.status()).toMatchObject({
+        positions: [{ qty: 193 * CONTRACT }],
+        money: settings(),
+        limits: PAPER_LIMITS,
+      })
+    })
+
+    it("takes a new size at its next look, without ending the run", async () => {
+      const { desk } = await afterOneTurn(settings())
+      const runId = (await desk.status())?.runId
+      await desk.control({
+        money: settings({ sizing: { kind: "contracts", contracts: 40 } }),
+      })
+      for (let passed = 0; passed < 60; passed += 5) {
+        desk.quote(TICKER, 48, 50, 5_000)
+        await desk.run(5_000)
+      }
+      expect(await desk.status()).toMatchObject({
+        runId,
+        state: "running",
+        positions: [{ qty: 233 * CONTRACT }],
+      })
+    })
+
+    it("makes an order smaller to fit a limit instead of dropping it", async () => {
+      const { desk } = await afterOneTurn(settings(), {
+        ...PAPER_LIMITS,
+        maxMarketLoss: 30 * DOLLAR,
+      })
+      const [held] = (await desk.status())?.positions ?? []
+      const cost = (held?.cost ?? 0) + (held?.fees ?? 0)
+      expect(cost).toBeLessThanOrEqual(30 * DOLLAR)
+      expect(cost).toBeGreaterThan(29 * DOLLAR)
+      expect(await refusals(desk)).toEqual([])
+    })
+
+    it("sends nothing below the smallest trade, and says why", async () => {
+      const { desk } = await afterOneTurn(settings({ minTrade: 50 * DOLLAR }), {
+        ...PAPER_LIMITS,
+        maxMarketLoss: 30 * DOLLAR,
+      })
+      expect(desk.sends).toEqual([])
+      const [why] = await refusals(desk)
+      expect(why).toContain("your smallest trade is $50.00")
+      expect(why).toContain("on this market")
+    })
+
+    it("opens a new account with the money that was asked for, once the old one holds nothing", async () => {
+      const { desk, trader } = await afterOneTurn(settings())
+      const money = settings({ bankroll: 5_000 * DOLLAR, openedTs: desk.now })
+      await desk.control({ money, armedUntil: 0 })
+      await trade(desk, 10)
+      expect((await desk.status())?.state).toBe("off")
+      const again = { armedTs: desk.now, armedUntil: desk.now + 3_600_000 }
+      await desk.control(again)
+      await trade(desk, 10)
+      expect(await desk.status()).toMatchObject({
+        state: "halted",
+        note: "The new paper account opens once everything the old one holds has its result.",
+      })
+      desk.list(market({ status: "settled", result: "yes" }))
+      await desk.run(10_000)
+      expect(await desk.status()).toMatchObject({
+        state: "running",
+        cash: 5_000 * DOLLAR,
+        pnlTotal: 0,
+        positions: [],
+      })
+      expect(trader.state?.paperOpenedTs).toBe(money.openedTs)
+      // The next process goes on with the same account.
+      desk.kill(trader)
+      desk.trader("b")
+      await desk.run(120_000)
+      expect(await desk.status()).toMatchObject({
+        shift: { holder: "b" },
+        cash: 5_000 * DOLLAR,
+      })
+    })
+
+    it("leaves a run that counts with the size in its rule", async () => {
+      const desk = bench(OPEN + 30_000)
+      desk.trader("a")
+      desk.list(market())
+      await desk.arm(TURNS, { money: settings(), plan: frozen(TURNS) })
+      await trade(desk, 40)
+      expect(await desk.status()).toMatchObject({
+        positions: [{ qty: CONTRACT }],
+        money: null,
+      })
+    })
   })
 
-  it("starts nothing on an arm that it reads together with a new order size", async () => {
-    // Why the Bot page keeps the arm button off until the new size has been read.
-    const desk = bench(OPEN + 30_000)
+  it("says where its prices come from and how new they are", async () => {
+    const desk = bench()
     desk.trader("a")
     desk.list(market())
-    await desk.arm(TURNS)
-    await trade(desk, 40)
-    expect(await setBotOrderSize(desk.store, OWNER, desk.now, 3)).toBeNull()
-    await armBot(desk.store, OWNER, desk.now, 3_600_000)
-    await trade(desk, 70)
+    await desk.run(3_000)
+    expect((await desk.status())?.state).toBe("off")
+    const quotedAt = desk.now
+    desk.quote(TICKER, 48, 50)
+    await desk.run(31_000)
     expect(await desk.status()).toMatchObject({
-      state: "off",
-      note: "The plan was changed. Arm the bot again to trade the new one.",
+      prices: { source: "kalshi", lastTs: quotedAt },
     })
-    expect(desk.sends).toHaveLength(1)
-    // An arm that comes after the end of the run trades the new size.
-    await armBot(desk.store, OWNER, desk.now, 3_600_000)
-    await trade(desk, 60)
-    expect((await desk.status())?.positions).toMatchObject([
-      { qty: 4 * CONTRACT },
-    ])
   })
 
   it("puts the rule on duty into the plan when it is armed without a rule chosen", async () => {
@@ -320,14 +410,32 @@ describe("the paper bot", () => {
     expect(await desk.status()).toMatchObject({ state: "running", cash: CASH })
   })
 
-  it("applies the stricter of the owner's limits and its own ceilings", async () => {
+  const NARROW = { ...LIMITS, maxOrderContracts: 1, minSecondsToClose: 30 }
+
+  it("goes by the owner's limits alone on paper", async () => {
     const desk = bench()
-    desk.trader("a", {
-      ceilings: { ...LIMITS, maxOrderContracts: 1, minSecondsToClose: 30 },
-    })
+    desk.trader("a", { ceilings: NARROW })
     desk.list(market())
     desk.quote(TICKER, 48, 50)
     await desk.arm(ruleWith({ size: { kind: "contracts", contracts: 2 } }))
+    await desk.run(6_000)
+    expect(await desk.status()).toMatchObject({
+      limits: LIMITS,
+      positions: [{ qty: 2 * CONTRACT }],
+    })
+  })
+
+  it("applies the stricter of the owner's limits and its own ceilings anywhere else", async () => {
+    const desk = bench()
+    desk.trader("a", {
+      ceilings: NARROW,
+      switches: { allowLive: false, allowDemo: true },
+    })
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(ruleWith({ size: { kind: "contracts", contracts: 2 } }), {
+      mode: "demo",
+    })
     await desk.run(6_000)
     expect(desk.trail.filter((step) => step.startsWith("place"))).toEqual([])
     expect((await desk.status())?.limits).toMatchObject({

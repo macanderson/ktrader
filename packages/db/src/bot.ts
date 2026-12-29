@@ -159,6 +159,10 @@ const isPlaybookPlan = exactly<Extract<BotPlan, { kind: "playbook" }>>({
 export const isPlan: Check<BotPlan> = (value): value is BotPlan =>
   isRulePlan(value) || isPlaybookPlan(value)
 
+/** An amount of money: whole, and not below zero. `isCount` ends at some two thousand dollars. */
+const isCash: Check<number> = (value): value is number =>
+  isInteger(value) && value >= 0
+
 const isKelly = exactly<Extract<MoneySizing, { kind: "kelly" }>>({
   kind: oneOf({ kelly: true }),
   fraction: isAmount,
@@ -169,7 +173,7 @@ const isPercent = exactly<Extract<MoneySizing, { kind: "percent" }>>({
 })
 const isDollars = exactly<Extract<MoneySizing, { kind: "dollars" }>>({
   kind: oneOf({ dollars: true }),
-  dollars: isCount,
+  dollars: isCash,
 })
 const isContracts = exactly<Extract<MoneySizing, { kind: "contracts" }>>({
   kind: oneOf({ contracts: true }),
@@ -179,11 +183,11 @@ const isSizing: Check<MoneySizing> = (value): value is MoneySizing =>
   isKelly(value) || isPercent(value) || isDollars(value) || isContracts(value)
 
 export const isMoney = exactly<BotMoney>({
-  bankroll: isCount,
+  bankroll: isCash,
   openedTs: isMoment,
   sizing: isSizing,
-  minTrade: isCount,
-  maxTrade: orNull(isCount),
+  minTrade: isCash,
+  maxTrade: orNull(isCash),
 })
 
 const isControl = exactly<BotControl>({
