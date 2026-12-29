@@ -6,6 +6,8 @@ import { describeRule } from "./describe"
 import { EVERY_MINUTE } from "./every-minute"
 import { PRESETS } from "./presets"
 import { parseRule, ruleHash } from "./schema"
+import { kellyMoney } from "./size"
+import { tradeHash } from "./trade-hash"
 
 describe("the rule on duty in the bot", () => {
   it("is valid, has a name of its own and is not one of the ready-made rules", () => {
@@ -18,7 +20,7 @@ describe("the rule on duty in the bot", () => {
     }
     expect(note.length).toBeLessThan(160)
     expect(describeRule(rule)).toBe(
-      "Every 60 seconds, up to 13 times, buys the side that the blended odds put at least 1 cent above its price after the fee when it costs 2 to 98 cents with 2 to 14 minutes left. Holds to the result."
+      "Every 60 seconds, up to 13 times, buys the side that the blended odds put at least 1 cent above its price after the fee when it costs 2 to 98 cents with 2 to 14 minutes left and a spread of at most 3 cents, but not around scheduled news. Holds to the result."
     )
   })
 })
@@ -43,6 +45,7 @@ describe("the ready-made rules", () => {
       PRESETS.map(({ id }) => id),
       PRESETS.map(({ name }) => name),
       PRESETS.map(({ rule }) => ruleHash(rule)),
+      PRESETS.map(({ rule }) => tradeHash(rule)),
     ])
       expect(new Set(names).size).toBe(PRESETS.length)
   })
@@ -56,7 +59,7 @@ describe("the ready-made rules", () => {
         ? size.contracts * (most + 0.02)
         : size.kind === "dollars"
           ? size.dollars
-          : size.fraction * size.maxDollars
+          : size.fraction * kellyMoney(size).bankroll
     // One entry has to fit for sure. Kelly stakes a small part of its bankroll at most.
     if (size.kind !== "kelly")
       expect(stake * DOLLAR).toBeLessThan(DEFAULT_LIMITS.maxMarketLoss)

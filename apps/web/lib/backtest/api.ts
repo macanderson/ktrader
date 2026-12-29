@@ -8,6 +8,7 @@
 import type {
   BacktestStats,
   BacktestVerdict,
+  CalendarEvent,
   DatasetInfo,
   Reaction,
   Rule,
@@ -26,6 +27,8 @@ export interface DayView {
   bytes: number
   /** Decided by the server. A locked day is only handed out for the one look of a committed rule. */
   locked: boolean
+  /** The scheduled news of the day. Missing where the data does not know it, which is not the same as none. */
+  events?: CalendarEvent[]
 }
 
 /** How a run ended. A run without an end was stopped, or its page was closed. */
@@ -68,7 +71,7 @@ export interface DatasetView {
   tries: number
   /** The newest runs that count, newest first. */
   runs: RunView[]
-  /** Hashes of the rules that have shown a result on open days. Only such a rule gets a look at the locked weeks. */
+  /** The `tradeHash` of every rule that has shown a result on open days. Only such a rule gets a look at the locked weeks. */
   tested: string[]
   /** Every look at the locked weeks so far, newest first. A rule gets one. */
   looks: RunView[]
@@ -152,6 +155,7 @@ export interface CommitAnswer {
 
 export type RefusalReason =
   | "not_allowed"
+  | "other_site"
   | "bad_request"
   | "no_file_storage"
   | "no_database"
