@@ -22,6 +22,11 @@ export interface FeedHealth {
   lastTs: number | null
   /** Typical delay between the source's own timestamp and ours, in ms. */
   delayMs: number | null
+  /**
+   * How far the source's clock is ahead of this computer's, at least. Below zero
+   * when it is behind, 0 when the two may agree. Left out while nobody can tell.
+   */
+  clockGapMs?: number
   /** One plain sentence when something is wrong. */
   note: string | null
 }

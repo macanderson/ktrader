@@ -32,7 +32,7 @@ import { readLearned } from "@ktrader/live/trust"
 import { ActivityLog } from "./activity"
 import { ConfigError, readConfig } from "./config"
 import { inputNews, learnedNews } from "./inputs"
-import { jsonLog, priceNews, reasonOf, sentence } from "./log"
+import { clockNews, jsonLog, priceNews, reasonOf, sentence } from "./log"
 import type { Log } from "./log"
 import { Trader } from "./trader"
 import type { TraceLine } from "./trader"
@@ -201,8 +201,10 @@ async function main(): Promise<number> {
     )
 
   const tellOfPrices = priceNews(log)
+  const tellOfClock = clockNews(log)
   const hear = (event: LiveEvent): void => {
     tellOfPrices(event)
+    tellOfClock(event)
     trader.hear(event, Date.now())
   }
   hub.snapshot().forEach(hear)

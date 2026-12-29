@@ -59,10 +59,12 @@ import type {
 } from "@ktrader/core"
 import {
   accountValue,
+  confirmedTs,
   asksNewAccount,
   checksumLike,
   CONTRACT,
   DOLLAR,
+  isOlder,
   moneyOf,
   moneySizer,
   permission,
@@ -543,9 +545,10 @@ export class Trader {
         return
       case "quotes":
         for (const quote of event.quotes) {
-          if (quote.ts >= (this.quotes.get(quote.ticker)?.ts ?? 0))
+          const last = this.quotes.get(quote.ticker)
+          if (!last || !isOlder(quote, last))
             this.quotes.set(quote.ticker, quote)
-          this.lastPriceTs = Math.max(this.lastPriceTs ?? 0, quote.ts)
+          this.lastPriceTs = Math.max(this.lastPriceTs ?? 0, confirmedTs(quote))
         }
         return
       case "book":
@@ -2119,7 +2122,7 @@ export class Trader {
           quote:
             why === null && quote
               ? {
-                  ts: quote.ts,
+                  ts: confirmedTs(quote),
                   bid: quote.bid,
                   bidQty: quote.bidQty,
                   ask: quote.ask,

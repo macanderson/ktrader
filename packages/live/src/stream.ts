@@ -5,7 +5,7 @@
  * bot and the scheduled jobs.
  */
 import { BOOK_LEVELS_SENT } from "@ktrader/core"
-import type { LiveEvent } from "@ktrader/core"
+import type { LiveEvent, Quote } from "@ktrader/core"
 
 import { systemClock } from "./clock"
 import type { Clock } from "./clock"
@@ -23,6 +23,16 @@ const PIECE_BYTES = 32 * 1024
 const STALLED_AFTER = 15_000
 /** Whoever has not caught up after this long never will: more arrives than gets through. */
 const TOO_SLOW_AFTER = 60_000
+
+/**
+ * A browser sets its own clock by the times that it receives, so it gets one kind
+ * of time only. `provenTs` is by this server's clock and would mean nothing there.
+ */
+function byKalshisClock(quote: Quote): Quote {
+  const sent = { ...quote }
+  delete sent.provenTs
+  return sent
+}
 
 export interface StreamOptions {
   /** Tells the listener how things stand, then everything that happens. Returns the way out. */
@@ -85,6 +95,10 @@ export function openStream({
     }
 
     function receive(event: LiveEvent): void {
+      if (event.type === "quotes") {
+        const quotes = event.quotes.map(byKalshisClock)
+        return pending.push({ ...event, quotes })
+      }
       if (event.type !== "hello") return pending.push(event)
       // A new start: whatever was still waiting is out of date.
       pending = createConflator({ bookLevels })

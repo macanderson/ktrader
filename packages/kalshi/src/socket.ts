@@ -125,6 +125,8 @@ export interface SocketStatus {
   lastTs: number | null
   /** How long messages take to get here. */
   delayMs: number | null
+  /** How far Kalshi's clock is ahead of ours, at least. See `Connection.clockGapMs`. */
+  clockGapMs: number | null
   /** What is wrong, as one sentence. */
   problem: string | null
   /** The official index, which not every key may read. */
@@ -221,13 +223,14 @@ export class KalshiSocket {
   }
 
   status(): SocketStatus {
-    const { isRefused, heardTs, delayMs } = this.connection
+    const { isRefused, heardTs, delayMs, clockGapMs } = this.connection
     const problem = this.problem(this.now())
     return {
       isLive: problem === null,
       isRefused,
       lastTs: heardTs,
       delayMs,
+      clockGapMs,
       problem,
       index: {
         lastTs: this.indexTs,
@@ -329,7 +332,7 @@ export class KalshiSocket {
     ]
   }
 
-  /** Up to when we know all there is to know. */
+  /** Up to when we know all there is to know, by Kalshi's clock where it says the time. */
   private asOf(): number {
     // Never simply the current time: a price would look fresh although nothing arrives any more.
     return this.connection.asOfTs ?? this.now()
@@ -390,7 +393,8 @@ export class KalshiSocket {
 
   private tick(): void {
     const now = this.now()
-    if (now - this.secondTs >= SECOND) {
+    // The clock can also be set back, and then a second would take that much longer.
+    if (Math.abs(now - this.secondTs) >= SECOND) {
       this.secondTs = now
       this.askForBooks()
       this.checkBooks()
@@ -459,7 +463,8 @@ export class KalshiSocket {
     const now = this.now()
     const silentMs = now - this.booksHeardTs
     if (this.books.size > 0 && silentMs > BOOK_QUIET + PATIENCE) return
-    if (now - this.asOf() >= PING_AFTER) this.connection.ping()
+    if (now - (this.connection.provenTs ?? 0) >= PING_AFTER)
+      this.connection.ping()
   }
 
   /** Whether Kalshi has yet to confirm a market for its prices or its trades. Until it does, nothing about it arrives. */
@@ -486,15 +491,17 @@ export class KalshiSocket {
   private quote(ticker: string): Quote | null {
     const last = this.lastPrices.get(ticker) ?? null
     const ts = this.asOf()
+    const provenTs = this.connection.provenTs ?? 0
     const book = this.exact(ticker)
     if (!book) {
       const summary = this.summaries.get(ticker)
-      return summary ? { ...summary, ts, last } : null
+      return summary ? { ...summary, ts, provenTs, last } : null
     }
     const [bid, ask] = [book.top("bid"), book.top("ask")]
     return {
       ticker,
       ts,
+      provenTs,
       bid: bid?.price ?? null,
       bidQty: bid?.qty ?? 0,
       ask: ask?.price ?? null,
@@ -521,9 +528,11 @@ export class KalshiSocket {
   private confirmPrices(): void {
     if (!this.connection.isOpen) return
     const ts = this.asOf()
+    const provenTs = this.connection.provenTs ?? 0
     const quotes: Quote[] = []
     for (const ticker of new Set([...this.booked, ...this.quoted])) {
-      if (this.told.get(ticker)?.ts === ts) continue
+      const told = this.told.get(ticker)
+      if (told?.ts === ts && told.provenTs === provenTs) continue
       const quote = this.quote(ticker)
       if (!quote) continue
       this.told.set(ticker, quote)

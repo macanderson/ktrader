@@ -4,6 +4,7 @@ import {
   impliedDistribution,
   ladderBuckets,
 } from "../pricing/ladder"
+import { quoteAge } from "../market"
 import type { Distribution } from "../pricing/fair-value"
 
 /** Kalshi's prices are confirmed every second. One that was not for this long says nothing about now. */
@@ -27,7 +28,7 @@ export function hourView(
   const ranges = highestFirst.filter(({ spec }) => spec.kind === "range")
   const ladder = [...above, ...ranges]
   const priced = above.filter(
-    ({ quote }) => quote && now - quote.ts <= QUOTE_MS
+    ({ quote }) => quote && quoteAge(quote, now) <= QUOTE_MS
   )
   return {
     // Kalshi lists "above" and range contracts as two events. The first is the better known one.
