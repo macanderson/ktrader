@@ -189,6 +189,8 @@ export interface Venue {
   advance?(now: number): void
   /** For a gateway that goes by the live stream: since when it shows no prices. Null while it does. */
   quietSinceTs?(): number | null
+  /** For an exchange with order groups: the ids of those that this bot made there. */
+  groups?(): string[]
 }
 
 export interface TraderTiming {
@@ -275,8 +277,13 @@ export interface TraderOptions {
   shiftEndsTs: number | null
   /** The engine that turns the stream into what a rule sees. Whoever starts the traders feeds it, once for all of them. */
   engine: Pick<Engine, "view">
-  /** Opens the place to trade for a mode. Throws one plain sentence when that is not possible here. */
-  open(mode: RunMode, account: Account, now: number): Venue
+  /** Opens the place to trade for a mode. `groups` are the order groups that this bot has made. Throws one plain sentence when that is not possible here. */
+  open(
+    mode: RunMode,
+    account: Account,
+    now: number,
+    groups: readonly string[]
+  ): Venue
   /** Looks up the result of a market that the stream no longer lists. Null when there is none yet. */
   findResult?: (spec: MarketSpec) => Promise<Side | null>
   /** For tests: what this code calls a rule, in the way of the frozen name. */
@@ -299,6 +306,8 @@ type Phase =
   | "gone"
 
 type News =
+  /** What the account at the exchange holds, read before the first start. */
+  | { kind: "seen"; positions: Position[]; cash: Micros }
   | { kind: "fill"; fill: Fill }
   | { kind: "order"; order: Order }
   | { kind: "halt"; why: string }
@@ -506,7 +515,8 @@ export class Trader {
   private startedTs: number | null = null
 
   private venue: Venue | null = null
-  private venueState: "none" | "starting" | "ready" = "none"
+  /** `watching`: the account at the exchange is only read, because this bot has never been started. */
+  private venueState: "none" | "watching" | "starting" | "ready" = "none"
   private venueRetryAt = -Infinity
   private venueProblem: string | null = null
   private isResuming = false
@@ -752,7 +762,11 @@ export class Trader {
 
     const look: Look = {
       now,
-      draft: { ...this.saved },
+      // A new order group is saved before any order goes into it: orders leave after the save, and only once the group is there.
+      draft: {
+        ...this.saved,
+        groups: this.venue?.groups?.() ?? this.saved.groups,
+      },
       taken: this.inbox.length,
       held: [...this.held],
       limits: this.control.limits,
@@ -874,12 +888,16 @@ export class Trader {
     this.startVenue(now)
   }
 
+  /**
+   * Opens the place to trade. Before the first start with an exchange the account
+   * there is only read: a gateway that starts makes an order group.
+   */
   private startVenue(now: number): void {
     const { saved } = this
     if (!saved) return
     let venue: Venue
     try {
-      venue = this.options.open(saved.mode, saved.account, now)
+      venue = this.options.open(saved.mode, saved.account, now, saved.groups)
     } catch (error) {
       const problem = sentence(reasonOf(error))
       if (problem !== this.venueProblem)
@@ -889,7 +907,6 @@ export class Trader {
       return
     }
     this.venue = venue
-    this.venueState = "starting"
     this.venueProblem = null
     this.isAskingPositions = false
     this.missedChecks = 0
@@ -914,6 +931,30 @@ export class Trader {
     for (const book of this.books.values())
       venue.hear?.({ type: "book", book }, now)
 
+    if (saved.mode === "paper" || saved.run !== null)
+      return this.startGateway(venue, saved)
+    this.venueState = "watching"
+    // This is the first question for the positions. The next one is due in its turn.
+    this.asked.set("positions", now)
+    Promise.all([gateway.positions(), gateway.balance()]).then(
+      ([positions, cash]) => {
+        // After a start in the meantime the gateway's own answer counts, which is newer.
+        if (this.venueState === "watching")
+          tell({ kind: "seen", positions, cash })
+      },
+      (error: unknown) => {
+        if (this.venueState === "watching")
+          tell({ kind: "start failed", why: whyNotStarted(error) })
+      }
+    )
+  }
+
+  private startGateway(venue: Venue, saved: Books): void {
+    this.venueState = "starting"
+    const { gateway } = venue
+    const tell = (news: News): void => {
+      if (this.venue === venue) this.inbox.push(news)
+    }
     const unsettled = openOrders(saved.ledger).map(plain)
     const isPaper = saved.mode === "paper"
     gateway
@@ -1029,6 +1070,10 @@ export class Trader {
           break
         case "halt":
           look.halt = news.why
+          break
+        case "seen":
+          look.shown = { positions: news.positions, cash: news.cash }
+          this.checkedPositions(now)
           break
         case "started":
           this.venueState = "ready"
@@ -1378,7 +1423,7 @@ export class Trader {
       if (order.status === "pending" && now - order.createdTs >= answerMs)
         this.note(look, { ...plain(order), status: "unknown", updatedTs: now })
 
-    // The gateway has just started, and what the last process left open is taken in.
+    // The gateway has just started, and what the last process left open is taken in. Or the account was read before the first start.
     const { shown } = look
     if (!shown) return
     if (shown.cash !== null && isClean(draft, look.held))
@@ -1574,6 +1619,11 @@ export class Trader {
     const money = accountAsked(control)
     if (money !== null && asksNewAccount(money, draft.paperOpenedTs))
       return this.openPaper(look, money)
+    if (this.venueState === "watching")
+      look.after.push(() => {
+        // The first start. From here on the bot may change something at the exchange.
+        if (this.venue && this.saved) this.startGateway(this.venue, this.saved)
+      })
     if (this.venueState !== "ready") return
     // A new run belongs into a log that can be written.
     if (draft.signalBreak !== null) return
@@ -2509,7 +2559,8 @@ export class Trader {
   /** Asks the exchange for what only it knows: the positions, and results that the stream no longer shows. */
   private askAround({ draft, now }: Look): void {
     const venue = this.venue
-    if (this.venueState !== "ready" || !venue) return
+    const isOpen = this.venueState === "ready" || this.venueState === "watching"
+    if (!isOpen || !venue) return
     if (this.isDue("positions", now, this.timing.positionsMs)) {
       if (this.isAskingPositions)
         this.missedPositions("The last question has no answer yet.")

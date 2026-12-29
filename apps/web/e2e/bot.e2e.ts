@@ -508,6 +508,15 @@ test.describe("Bot", () => {
     )
     await expect(status).toContainText(WITH_REAL_MONEY)
     await looksRight(page, "bot-real-new")
+    // Without a bot a start would wait, and trade at a moment nobody chose.
+    await main.getByRole("button", { name: "Start the bot" }).click()
+    const start = page.getByRole("dialog", { name: "Start the bot" })
+    await expect(start).toContainText(
+      "No bot for real money has reported yet, so it cannot be started."
+    )
+    await expect(
+      start.getByRole("button", { name: "Start with real money" })
+    ).toBeDisabled()
   })
 
   test("says plainly that the bot has no key that may trade", async ({

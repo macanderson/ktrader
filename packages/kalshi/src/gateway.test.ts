@@ -70,14 +70,22 @@ async function openExchange(options: MockOptions = {}) {
       ],
     })
   }
-  return { clock, exchange }
+  /** The order groups that the bot of a test has made, as its processes find them in its saved state. */
+  const ownGroups = new Set<string>()
+  /** One that an earlier process of the same bot made. */
+  const earlierGroup = () => {
+    const group = exchange.floor.createGroup(3_000)
+    ownGroups.add(group.id)
+    return group
+  }
+  return { clock, exchange, ownGroups, earlierGroup }
 }
 
 type Setting = Awaited<ReturnType<typeof openExchange>>
 
-/** A gateway and everything it reports. */
+/** A gateway of the bot, and everything it reports. */
 function connect(
-  { clock, exchange }: Setting,
+  { clock, exchange, ownGroups }: Setting,
   extra: Partial<GatewayOptions> = {}
 ) {
   const gateway = new KalshiGateway({
@@ -86,6 +94,7 @@ function connect(
     hosts: exchange.hosts,
     now: clock.now,
     timing: TIMING,
+    ownGroups,
     ...extra,
   })
   running.push(gateway)
@@ -257,7 +266,7 @@ describe("starting", () => {
   it("cancels what the last run left waiting and nothing placed by hand", async () => {
     const setting = await openExchange()
     const { floor } = setting.exchange
-    const old = floor.createGroup(3_000)
+    const old = setting.earlierGroup()
     const place = (groupId: string | null, clientId: string) =>
       floor.place({
         clientId,
@@ -289,10 +298,62 @@ describe("starting", () => {
     expect(groups[0]?.id).not.toBe(old.id)
   })
 
+  it("never touches an order group that this bot did not make, nor the orders in it", async () => {
+    const setting = await openExchange()
+    const { floor } = setting.exchange
+    const open = floor.createGroup(3_000)
+    const tripped = floor.createGroup(3_000)
+    floor.trip(tripped.id)
+    const theirs = floor.place({
+      clientId: "another tool",
+      ticker: A,
+      book: "bid",
+      price: 4_300,
+      qty: 100,
+      tif: "gtc",
+      postOnly: true,
+      reduceOnly: false,
+      expiresTs: null,
+      groupId: open.id,
+    })
+    const isUntouched = () => {
+      expect(theirs.status).toBe("resting")
+      expect(floor.groups.get(open.id)?.tripped).toBe(false)
+      expect(floor.groups.has(tripped.id)).toBe(true)
+    }
+    const { gateway } = connect(setting)
+    await gateway.start()
+    // Another tool's stop is not ours.
+    expect(gateway.halted).toBeNull()
+    isUntouched()
+    await gateway.halt()
+    isUntouched()
+    await gateway.resume()
+    isUntouched()
+    await gateway.halt()
+    // A stop without a start leaves its own mark, and the next one takes that away.
+    await connect(setting).gateway.halt()
+    isUntouched()
+  })
+
+  it("tells which groups are its own, so that the next process clears them away", async () => {
+    const setting = await openExchange()
+    const { floor } = setting.exchange
+    const { ownGroups } = setting
+    await connect(setting).gateway.start()
+    const [first = ""] = floor.groups.keys()
+    expect([...ownGroups]).toEqual([first])
+    const next = connect(setting, { ownGroups: new Set(ownGroups) })
+    await next.gateway.start()
+    expect(floor.groups.has(first)).toBe(false)
+    expect(floor.groups.size).toBe(1)
+  })
+
   it("leaves the order groups of Kalshi's other exchanges alone", async () => {
     const setting = await openExchange()
     const { floor } = setting.exchange
     const elsewhere = floor.createGroup(3_000, 0)
+    setting.ownGroups.add(elsewhere.id)
     floor.trip(elsewhere.id)
     const { gateway } = connect(setting)
     await gateway.start()
@@ -347,7 +408,7 @@ describe("starting", () => {
   it("stays stopped after a stop until someone lifts it", async () => {
     const setting = await openExchange()
     const { floor } = setting.exchange
-    const stopped = floor.createGroup(3_000)
+    const stopped = setting.earlierGroup()
     floor.trip(stopped.id)
     const { gateway } = connect(setting)
     await gateway.start()
@@ -364,7 +425,7 @@ describe("starting", () => {
   it("notices a stop from another process that comes while it starts", async () => {
     const setting = await openExchange()
     const { exchange } = setting
-    exchange.floor.createGroup(3_000)
+    setting.earlierGroup()
     const create = "POST /portfolio/order_groups/create"
     exchange.trouble(create, { kind: "request slow", ms: 200 })
     const { gateway } = connect(setting)
@@ -1092,9 +1153,10 @@ describe("stopping", () => {
   })
 
   it("works from another process, which the running one notices", async () => {
-    const { gateway, exchange, clock, request, latest, halts } = await setUp()
+    const setting = await setUp()
+    const { gateway, exchange, request, latest, halts } = setting
     const order = await gateway.place(request())
-    const button = connect({ clock, exchange })
+    const button = connect(setting)
     await button.gateway.halt()
     expect(exchange.floor.resting()).toEqual([])
     await eventually(() => {
@@ -1122,13 +1184,13 @@ describe("stopping", () => {
     expect(left()).toEqual([true])
   })
 
-  it("trips the group it made although the answer got lost", async () => {
+  it("makes another group when the answer about the first got lost", async () => {
     const setting = await openExchange()
     setting.exchange.trouble(CREATE_GROUP, { kind: "answer lost" })
     await connect(setting).gateway.halt()
-    // Nobody can tell that the first one is ours, so there is a second.
+    // Nobody can tell that the first one is ours, so it stays as it is. No order is in it.
     const groups = [...setting.exchange.floor.groups.values()]
-    expect(groups.map(({ tripped }) => tripped)).toEqual([true, true])
+    expect(groups.map(({ tripped }) => tripped)).toEqual([false, true])
   })
 
   it("leaves a group that tells of it although the first try to make one failed", async () => {
@@ -1159,9 +1221,10 @@ describe("stopping", () => {
   })
 
   it("notices a stop although the socket lost the message", async () => {
-    const { gateway, exchange, clock, halts } = await setUp()
+    const setting = await setUp()
+    const { gateway, exchange, halts } = setting
     exchange.muted.add("order_group_updates")
-    await connect({ clock, exchange }).gateway.halt()
+    await connect(setting).gateway.halt()
     await eventually(() => {
       expect(halts).toHaveLength(1)
     })

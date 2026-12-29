@@ -36,6 +36,7 @@ import {
   limitChangeWords,
   logWords,
   mustStartWait,
+  noBotForReal,
   PAPER_RUN_TERMS,
   paperRunWords,
   readingProblems,
@@ -636,6 +637,26 @@ describe("what an action will do", () => {
     ).toContain("Look at your demo account first")
     expect(actionWords("clear", reading(), NOW + 2 * MINUTE).at(-1)).toContain(
       "The bot is not running, so nobody carries this out now."
+    )
+  })
+
+  it("says that real money cannot be started while no bot is there, and lets a start on paper wait", () => {
+    const real = (status: Partial<BotStatus> | null): BotReading => ({
+      ...reading(status, { mode: "live" }),
+      side: "real",
+    })
+    const none =
+      "No bot for real money has reported yet, so it cannot be started. Start or update the bot's program first."
+    const gone =
+      "The bot's program is not running, so real money cannot be started. Start the program first."
+    expect(noBotForReal(real(null), NOW)).toBe(none)
+    expect(actionWords("arm", real(null), NOW).at(-1)).toBe(none)
+    expect(noBotForReal(real({}), NOW)).toBeNull()
+    expect(noBotForReal(real({}), NOW + 2 * MINUTE)).toBe(gone)
+    expect(actionWords("arm", real({}), NOW + 2 * MINUTE).at(-1)).toBe(gone)
+    expect(noBotForReal(reading(null), NOW)).toBeNull()
+    expect(actionWords("arm", reading({}), NOW + 2 * MINUTE).at(-1)).toContain(
+      "The start waits in file storage"
     )
   })
 

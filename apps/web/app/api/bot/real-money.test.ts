@@ -1,7 +1,8 @@
 /** Arming the bot for real money asks for a permission of its own. */
+import { type BotStatus, DEFAULT_LIMITS, NO_SIGNALS } from "@ktrader/core"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import type * as Db from "@ktrader/db"
-import { memoryStore, readBotControl } from "@ktrader/db"
+import { memoryStore, readBotControl, writeBotStatus } from "@ktrader/db"
 import { beforeEach, expect, it, vi } from "vitest"
 
 import type { BotSide } from "../../bot/side"
@@ -16,6 +17,31 @@ vi.mock("@ktrader/db", async (original) => ({
 const NOW = Date.UTC(2026, 11, 28, 19)
 const HOUR = 3_600_000
 const viewer: Viewer = { userId: "owner", role: "owner" }
+
+/** The bot with real money, which waits for its start. */
+const WAITING: BotStatus = {
+  runId: null,
+  heartbeatTs: NOW,
+  revision: 0,
+  mode: "live",
+  state: "off",
+  stopReason: null,
+  note: "The bot is switched off.",
+  limits: DEFAULT_LIMITS,
+  cash: 0,
+  atRisk: 0,
+  pnlToday: 0,
+  pnlTotal: 0,
+  feesTotal: 0,
+  drawdown: 0,
+  openOrders: [],
+  positions: [],
+  armedUntil: 0,
+  rule: null,
+  shift: { holder: "a", startedTs: NOW, endsTs: null, leaseUntil: NOW },
+  signals: NO_SIGNALS,
+  problem: null,
+}
 
 let store: DocumentStore
 
@@ -35,8 +61,9 @@ const send = (side: BotSide, body: unknown) =>
 
 const arm = { kind: "arm", forMs: HOUR }
 
-beforeEach(() => {
+beforeEach(async () => {
   store = { ...memoryStore(), kind: "blob" }
+  await writeBotStatus(store, { ...viewer, side: "real" }, WAITING)
   can.mockReset().mockImplementation((_, feature) => feature !== "real_money")
 })
 

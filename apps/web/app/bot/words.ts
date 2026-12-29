@@ -17,6 +17,7 @@ import type {
 import {
   DAY_PAUSE,
   defaultPlan,
+  isBotSilent,
   knowsMoney,
   knowsOpenEnds,
   ruleOf,
@@ -519,13 +520,31 @@ const nobodyThere = (reading: BotReading, now: number): string | null =>
       ? "The bot is not running, so nobody carries this out now. It waits in file storage until a bot starts and reads it. Orders that still wait at the exchange expire within seconds by themselves."
       : null
 
+/**
+ * Why the bot with real money cannot be started: no bot is there to read it. A
+ * start that waits would trade real money later, at a moment nobody chose. Null
+ * when one is there, and on paper, where a start may wait.
+ */
+export const noBotForReal = (
+  { side, status }: Pick<BotReading, "side" | "status">,
+  now: number
+): string | null =>
+  side !== "real"
+    ? null
+    : status === null
+      ? "No bot for real money has reported yet, so it cannot be started. Start or update the bot's program first."
+      : isBotSilent(status.heartbeatTs, now)
+        ? "The bot's program is not running, so real money cannot be started. Start the program first."
+        : null
+
 /** What becomes of a start that no bot is there to read. */
 const waitsForBot = (reading: BotReading, now: number): string | null =>
-  reading.status === null
+  noBotForReal(reading, now) ??
+  (reading.status === null
     ? "No bot has reported yet. The start waits in file storage, and a bot that reads it while it lasts begins to trade."
     : isSilent(reading, now)
       ? "The bot's program is not running. The start waits in file storage, and a bot that reads it while it lasts begins to trade."
-      : null
+      : null)
 
 /** Where to look before an order is given up for lost. */
 const LOOK_FIRST: Record<RunMode, string> = {

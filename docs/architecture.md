@@ -193,7 +193,8 @@ every few seconds and writes `BotStatus`.
 Kalshi has no automatic cancel on disconnect. So nothing may depend on the bot
 being alive: waiting orders expire within seconds, every order carries
 `cancel_order_on_pause`, the order group caps how much can fill in 15 seconds, and
-what is held goes to its result. When the bot's status is stale the page says so.
+what is held goes to its result. When the bot's status is stale the page says so, and
+real money cannot be started.
 
 **A lost answer** is the dangerous moment: the order may exist or not, and sending it
 again can create a second one. Kalshi does not promise to refuse a repeated client id.

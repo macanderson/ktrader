@@ -88,17 +88,61 @@ describe("the bot with real money", () => {
 
   it("does nothing before its owner starts it, and shows the cash at Kalshi", async () => {
     const desk = await setUp("real")
+    const { floor, requests } = desk.exchange
     desk.show(A, 45, 47)
-    desk.trader("a")
+    const theirs = floor.createGroup(3_000)
+    const trader = desk.trader("a")
     await desk.until(async () => {
       expect(await desk.status()).toMatchObject({
         mode: "live",
         state: "off",
-        cash: desk.exchange.floor.account(0).cash,
+        cash: floor.account(0).cash,
       })
     })
-    await desk.pass(300)
+    // Money that is paid in shows without a start as well.
+    floor.deposit(200 * DOLLAR)
+    await desk.until(() => {
+      expect(trader.state?.account.cash).toBe(floor.account(0).cash)
+    })
     expect(desk.created()).toEqual([])
+    // It has only read the account.
+    expect(requests.filter(({ call }) => !call.startsWith("GET "))).toEqual([])
+    expect([...floor.groups.keys()]).toEqual([theirs.id])
+  })
+
+  it("clears away its own order group after a restart, and never another one", async () => {
+    const desk = await setUp("real")
+    const { floor } = desk.exchange
+    desk.show(A, 45, 47)
+    const theirs = floor.createGroup(3_000)
+    const own = (): string[] =>
+      [...floor.groups.keys()].filter((id) => id !== theirs.id)
+    const old = desk.trader("a")
+    await desk.arm(WAIT)
+    await desk.until(() => {
+      expect(floor.resting()).toHaveLength(1)
+    })
+    const before = own()
+    expect(before).toHaveLength(1)
+    // Saved before the order went out, so that the next process knows it.
+    expect((await readBotState(desk.store, desk.owner)).saved).toMatchObject({
+      groups: before,
+    })
+    desk.kill(old)
+    desk.clock.jump(2_500)
+    desk.show(A, 45, 47)
+    desk.trader("b")
+    await desk.until(async () => {
+      expect((await desk.status())?.state).toBe("running")
+      expect(own()).toHaveLength(1)
+      expect(own()).not.toEqual(before)
+    })
+    await stopBot(desk.store, desk.owner, desk.clock.now())
+    await desk.until(async () => {
+      expect((await desk.status())?.state).toBe("off")
+      expect(floor.resting()).toEqual([])
+    })
+    expect(floor.groups.get(theirs.id)?.tripped).toBe(false)
   })
 
   it("goes on with a newly assigned strategy by itself, and keeps what it holds", async () => {
@@ -177,6 +221,8 @@ describe("the bot with real money", () => {
     )
     const said: string[] = []
     desk.trader("a", { log: (_level, words) => said.push(words) })
+    // A key that may only read says no at the first start.
+    await desk.arm(TAKE)
     await desk.until(async () => {
       expect((await desk.status())?.problem).toContain(
         "Kalshi refused the key. It needs one that may trade."

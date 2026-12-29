@@ -258,6 +258,11 @@ describe("GET /api/bot/accounts", () => {
     await command({ kind: "assign", strategy: "version:learned-odds@3" })
     // Assigned is not started.
     expect((await read()).signal.side).toBe("paper")
+    await writeBotStatus(store, REAL, {
+      ...STATUS,
+      mode: "live",
+      openEnds: true,
+    })
     await command({ kind: "arm", forMs: null })
     expect((await read()).signal).toEqual({
       side: "real",
@@ -374,6 +379,11 @@ describe("POST /api/bot/commands", () => {
       )
     const listed = async (query: string): Promise<BotHistory["commands"]> =>
       ((await (await history(query)).json()) as BotHistory).commands
+    await writeBotStatus(
+      store,
+      { ...owner, side: "real" },
+      { ...STATUS, mode: "live", heartbeatTs: Date.now() }
+    )
     expect((await arm("?side=real")).status).toBe(200)
     expect(await listed("?side=real")).toMatchObject({
       entries: [{ command: { kind: "arm" } }],
