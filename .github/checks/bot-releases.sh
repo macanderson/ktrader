@@ -26,7 +26,8 @@ case "$1 ${2:-}" in
 "rmi "*) rm "$(file "$2")" ;;
 "build "*) git -C /opt/ktrader rev-parse HEAD >"$(file ktrader-bot:next)" ;;
 "run "*)
-  told=${*#*src/release.ts }
+  all=$*
+  told=${all#*src/release.ts }
   if [[ $told == look ]]; then
     [[ ! -e $STATE/speechless ]] || exit 1
     cat >"$STATE/facts"
