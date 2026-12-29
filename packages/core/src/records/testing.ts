@@ -34,6 +34,7 @@ export function prediction(
     market: odds,
     blended: odds,
     verdict: { kind: "wait", reason: "fair_price" },
+    pick: null,
     features: FEATURES.map(() => 0),
     featureVersion: FEATURE_VERSION,
     modelVersion: "test",

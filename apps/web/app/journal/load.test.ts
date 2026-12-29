@@ -51,6 +51,15 @@ describe("the journal and the sealed weeks", () => {
     // and three levels in each of the last eight hours.
     expect(before.data?.score?.n).toBe(49 + 39 + 39 + 8 * 3)
     expect(counted(before)).toBe(49 + 39 + 39 + 8 * 3)
+    // The picks are those of the windows only, and all of one day.
+    expect(before.data?.picks?.all).toMatchObject({
+      contracts: 49,
+      days: 1,
+      hasEnough: false,
+      buying: { priced: 49, margin: null },
+    })
+    expect(before.data?.picks?.all.buying.bought).toBeGreaterThan(0)
+    expect(before.data?.picks?.all.buying.bought).toBeLessThan(49)
     const held = entriesOf(before).filter(isSealed)
     expect(held.length).toBeGreaterThan(75)
     for (const entry of entriesOf(before)) {
@@ -66,6 +75,7 @@ describe("the journal and the sealed weeks", () => {
     expect(after.held).toBeNull()
     expect(after.data?.score?.n).toBeGreaterThan(49 + 39 + 39 + 8 * 3)
     expect(counted(after)).toBe(after.data?.score?.n)
+    expect(after.data?.picks?.all.contracts).toBeGreaterThan(49)
     expect(after.data?.tiers).toHaveLength(4)
     expect(entriesOf(after).some((entry) => entry.held)).toBe(false)
     expect(
@@ -204,6 +214,8 @@ describe("a journal that cannot be read", () => {
     )
     expect(withoutDatabase.problems).toEqual([DATABASE_PROBLEM])
     expect(entriesOf(withoutDatabase).length).toBeGreaterThan(0)
+    // Not null, which would say that no pick has a result yet.
+    expect(withoutDatabase.data?.picks).toBeUndefined()
 
     const nothing = await readJournal(await sampleSources("failed"), NEWEST)
     expect(nothing.data).toBeNull()

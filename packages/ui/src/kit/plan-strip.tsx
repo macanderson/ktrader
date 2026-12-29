@@ -3,15 +3,10 @@ import {
   DirectionMark,
   type Direction,
 } from "@ktrader/ui/kit/direction"
-import type {
-  Confidence,
-  MarketKind,
-  Plan,
-  Side,
-} from "@ktrader/ui/lib/contract"
+import type { MarketKind, Plan, Side } from "@ktrader/ui/lib/contract"
 import { cents, odds, oddsValue, percent } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
-import { sideName, sideWord } from "@ktrader/ui/lib/words"
+import { CONFIDENCE_WORDS, sideName, sideWord } from "@ktrader/ui/lib/words"
 
 const directionOfSide = (side: Side): Direction =>
   side === "yes" ? "up" : "down"
@@ -36,14 +31,6 @@ function noteOn(
   if (side !== finish)
     return `A result of ${sideName(kind, finish)} is more likely, but ${sideName(kind, side)} costs less than its chance is worth.`
   return "Selling at that price pays more than waiting for the result. Both prices move with the odds."
-}
-
-const CONFIDENCE: Record<Confidence, string> = {
-  against: "Results speak against it",
-  unproven: "Not proven",
-  unknown: "Not known right now",
-  margin: "Within the margin of error",
-  backed: "Backed by results",
 }
 
 /** "62–64%", or "63%" when both ends read the same. */
@@ -165,7 +152,7 @@ function Sureness({ kind, plan }: { kind: MarketKind; plan: Plan | null }) {
       <p className="flex flex-wrap items-baseline justify-between gap-x-3">
         <span className="eyebrow text-muted-foreground">Confidence</span>
         <span className="text-ui font-semibold">
-          {basis ? CONFIDENCE[basis.confidence] : "No odds yet"}
+          {basis ? CONFIDENCE_WORDS[basis.confidence] : "No odds yet"}
         </span>
       </p>
       <dl className="mt-2.5 grid grid-cols-[auto_auto_auto] justify-between gap-x-3">

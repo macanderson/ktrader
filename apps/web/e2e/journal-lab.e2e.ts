@@ -65,6 +65,15 @@ test.describe("Journal", () => {
     // The score counts the 151 contracts that are not sealed.
     const record = main.getByRole("region", { name: /Kalshi's price$/ })
     await expect(record).toContainText("151")
+    // Of those, 49 are 15-minute windows, all of one day: too little for the picks.
+    const picks = main.getByRole("region", { name: "How the picks turned out" })
+    await expect(picks).toContainText(
+      "Too little to go on: 49 contracts over 1 day."
+    )
+    await expect(picks).toContainText("Nobody traded this.")
+    await expect(
+      picks.getByRole("table", { name: "Picks by confidence" })
+    ).toContainText("Not proven")
     const list = main.getByRole("table", { name: /predictions/i })
     const results = await resultsIn(list)
     expect(results.length).toBeGreaterThan(100)

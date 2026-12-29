@@ -91,6 +91,7 @@ export {
   type JournalEntry,
   listNews,
   listPredictions,
+  listSettledPicks,
   listTierDays,
   listWhaleOrders,
   type PredictionQuery,

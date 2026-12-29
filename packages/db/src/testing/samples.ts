@@ -43,6 +43,13 @@ export const prediction = (changes: Partial<Prediction> = {}): Prediction => {
     market: 0.565,
     blended: 1 / 3,
     verdict: { kind: "wait", reason: "fair_price" },
+    pick: {
+      finish: "no",
+      side: "yes",
+      buyUpTo: 5_400,
+      sellFrom: null,
+      confidence: "unproven",
+    },
     features: [1, -0.1, 1 / 3, 5e-324, 0],
     featureVersion: 1,
     modelVersion: "test-1",

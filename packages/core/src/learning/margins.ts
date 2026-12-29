@@ -56,3 +56,28 @@ export function averageByDay(
         : Math.sqrt((spread * days) / (days - 1)) / rows.length,
   }
 }
+
+/**
+ * Wilson's 95% interval for a share: how often something happens, from rows that
+ * are 1 when it did and 0 when it did not. The rows of one day hang together, so
+ * they are worth fewer independent ones: at least one per day.
+ */
+export function shareInterval(
+  rows: readonly { day: string; value: number }[]
+): {
+  low: number
+  high: number
+} {
+  const { average, days, error } = averageByDay(rows)
+  if (days < 2) return { low: 0, high: 1 }
+  const worth = (average * (1 - average)) / error ** 2
+  // When every row is the same the error is 0 and says nothing: fall back to the days.
+  const n = Math.min(rows.length, Math.max(days, worth || days))
+  const t2n = errorsFor95(days) ** 2 / n
+  const middle = (average + t2n / 2) / (1 + t2n)
+  const half = Math.sqrt(t2n * (average * (1 - average) + t2n / 4)) / (1 + t2n)
+  return {
+    low: Math.max(0, middle - half),
+    high: Math.min(1, middle + half),
+  }
+}

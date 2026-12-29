@@ -21,6 +21,7 @@ import type {
   BacktestVerdict,
   BookSide,
   BotPlan,
+  Confidence,
   Impact,
   MarketKind,
   NewsTopic,
@@ -189,6 +190,12 @@ export const predictions = ktrader.table(
       .notNull(),
     modelVersion: text("model_version").notNull(),
     features: doublePrecision("features").array().notNull(),
+    // What the card said, for rows from after 0003. Prices are those of `pick_side`.
+    pickBuyUpTo: integer("pick_buy_up_to"),
+    pickSellFrom: integer("pick_sell_from"),
+    pickFinish: text("pick_finish").$type<Side>(),
+    pickSide: text("pick_side").$type<Side>(),
+    pickConfidence: text("pick_confidence").$type<Confidence>(),
   },
   (t) => [
     primaryKey({ columns: [t.ticker, t.minute] }),
@@ -224,6 +231,22 @@ export const predictions = ktrader.table(
     isPrice("predictions_bid", t.bid),
     isPrice("predictions_ask", t.ask),
     notNegative("predictions_contracts", t.contracts),
+    words("predictions_pick_finish", t.pickFinish, SIDES),
+    words("predictions_pick_side", t.pickSide, SIDES),
+    words<Confidence>("predictions_pick_confidence", t.pickConfidence, {
+      against: true,
+      unproven: true,
+      unknown: true,
+      margin: true,
+      backed: true,
+    }),
+    isPrice("predictions_pick_buy_up_to", t.pickBuyUpTo),
+    isPrice("predictions_pick_sell_from", t.pickSellFrom),
+    // A pick is there as a whole or not at all. Only its prices may be missing.
+    check(
+      "predictions_pick_whole",
+      sql`num_nulls(${t.pickFinish}, ${t.pickSide}, ${t.pickConfidence}) = 0 or num_nonnulls(${t.pickFinish}, ${t.pickSide}, ${t.pickConfidence}, ${t.pickBuyUpTo}, ${t.pickSellFrom}) = 0`
+    ),
   ]
 )
 

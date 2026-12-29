@@ -1,4 +1,4 @@
-import type { Prediction } from "@ktrader/core"
+import type { Prediction, SavedPick } from "@ktrader/core"
 import {
   afterAll,
   beforeAll,
@@ -47,6 +47,22 @@ let store: DocumentStore
 beforeEach(() => {
   store = memoryStore()
 })
+
+const EMPTY: Minute = {
+  predictions: [],
+  outcomes: [],
+  tierResults: [],
+  whaleOrders: [],
+  news: [],
+}
+
+const PICK: SavedPick = {
+  finish: "yes",
+  side: "no",
+  buyUpTo: 4_000,
+  sellFrom: 4_700,
+  confidence: "margin",
+}
 
 const names = async (prefix = "") =>
   (await store.list(prefix)).documents.map((document) => document.name)
@@ -130,6 +146,8 @@ describe("recordMinute", () => {
       { featureVersion: 2 ** 31 },
       { verdict: { kind: "wait", reason: "bored" as "closing" } },
       { id: "TEST-A@1" },
+      { pick: { ...PICK, buyUpTo: 10_001 } },
+      { pick: { ...PICK, confidence: "sure" as "backed" } },
     ]
     const rows = broken.map((row, i) =>
       prediction({ ticker: `BAD-${i}`, ...row })
@@ -163,6 +181,22 @@ describe("recordMinute", () => {
     expect(await names()).toEqual([])
   })
 
+  it("reads a minute from before picks were saved as one without picks", async () => {
+    const { pick: _pick, ...old } = prediction()
+    const saved = { ...EMPTY, predictions: [old] }
+    await store.write("journal/2026-12-28/13-15.json", JSON.stringify(saved))
+    const { predictions } = await readMinutes(store, NOW, NOW)
+    expect(predictions).toEqual([prediction({ pick: null })])
+
+    // Adding to it does not lose it either.
+    const later = prediction({ ticker: "TEST-B", pick: PICK })
+    await recordMinute(store, NOW, { predictions: [later] })
+    expect((await readMinutes(store, NOW, NOW)).predictions).toEqual([
+      prediction({ pick: null }),
+      later,
+    ])
+  })
+
   it("goes on after a damaged document", async () => {
     await store.write("journal/2026-12-28/13-15.json", '{"predictions":[{}]}')
     await recordMinute(store, NOW, minute)
@@ -185,15 +219,8 @@ describe("readMinutes", () => {
   })
 
   it("finds nothing in an empty store or a span that ends before it starts", async () => {
-    const nothing = {
-      predictions: [],
-      outcomes: [],
-      tierResults: [],
-      whaleOrders: [],
-      news: [],
-    }
-    expect(await readMinutes(store, NOW, NOW + HOUR)).toEqual(nothing)
-    expect(await readMinutes(store, NOW + HOUR, NOW)).toEqual(nothing)
+    expect(await readMinutes(store, NOW, NOW + HOUR)).toEqual(EMPTY)
+    expect(await readMinutes(store, NOW + HOUR, NOW)).toEqual(EMPTY)
   })
 })
 

@@ -11,8 +11,11 @@ import {
   type Outcome,
   type ParentOrder,
   type Prediction,
+  type Price,
+  type SavedPick,
   type SizeTier,
 } from "@ktrader/core"
+import type { SettledPick } from "@ktrader/core/learning/picks"
 import { predictionId } from "@ktrader/core/records/prediction"
 import {
   and,
@@ -107,8 +110,7 @@ export async function listPredictions(
         ticker === undefined ? undefined : eq(predictions.ticker, ticker),
         query.trades ? eq(predictions.verdict, "trade") : undefined,
         query.settled ? isNotNull(outcomes.ticker) : undefined,
-        secondsLeft &&
-          sql`extract(epoch from ${predictions.closeTs} - ${predictions.ts}) between ${secondsLeft.min} and ${secondsLeft.max}`,
+        secondsLeft && madeWith(secondsLeft),
         without(query.leftOut, predictions.seriesTicker, predictions.closeTs)
       )
     )
@@ -124,6 +126,103 @@ export async function listPredictions(
   )
 }
 
+/** Predictions made with this many seconds left. */
+const madeWith = ({ min, max }: { min: number; max: number }) =>
+  sql`extract(epoch from ${predictions.closeTs} - ${predictions.ts}) between ${min} and ${max}`
+
+/**
+ * The prices of the same contract in the minutes after a prediction, oldest first,
+ * as `[ts, bid, ask]`. The minute is in the primary key, so only later rows are read.
+ */
+const quotesAfter = sql<[number, Price | null, Price | null][]>`(
+  select coalesce(
+    json_agg(
+      json_build_array((extract(epoch from later.ts) * 1000)::bigint, later.bid, later.ask)
+      order by later.ts
+    ),
+    '[]'
+  )
+  from ${predictions} as later
+  where later.ticker = ${predictions.ticker}
+    and later.minute > ${predictions.minute}
+    and later.ts > ${predictions.ts}
+)`
+
+/**
+ * The picks whose result is known, for `scorePicks`, each with the prices that
+ * were saved after it. One row a pick, with nothing else of the minutes that
+ * follow, so that a month of them stays small. Predictions from before picks were
+ * saved are not in it.
+ */
+export async function listSettledPicks(
+  db: Db,
+  {
+    from,
+    kind,
+    secondsLeft,
+    leftOut,
+  }: Pick<PredictionQuery, "kind" | "leftOut"> &
+    Required<Pick<PredictionQuery, "from" | "secondsLeft">>
+): Promise<SettledPick[]> {
+  const { ticker, ts, model, blended, seriesTicker, closeTs } = predictions
+  const rows = await db
+    .select({
+      ticker,
+      ts,
+      model,
+      blended,
+      closeTs: outcomes.closeTs,
+      settledTs: outcomes.settledTs,
+      result: outcomes.result,
+      pickFinish: predictions.pickFinish,
+      pickSide: predictions.pickSide,
+      pickBuyUpTo: predictions.pickBuyUpTo,
+      pickSellFrom: predictions.pickSellFrom,
+      pickConfidence: predictions.pickConfidence,
+      quotes: quotesAfter,
+    })
+    .from(predictions)
+    .innerJoin(outcomes, eq(outcomes.ticker, ticker))
+    .where(
+      and(
+        gte(ts, from),
+        kind && eq(predictions.kind, kind),
+        isNotNull(predictions.pickFinish),
+        madeWith(secondsLeft),
+        without(leftOut, seriesTicker, closeTs)
+      )
+    )
+    .orderBy(ts, ticker)
+  return rows.flatMap(
+    ({
+      pickFinish,
+      pickSide,
+      pickBuyUpTo,
+      pickSellFrom,
+      pickConfidence,
+      quotes,
+      ...row
+    }) => {
+      const pick = toPick({
+        pickFinish,
+        pickSide,
+        pickBuyUpTo,
+        pickSellFrom,
+        pickConfidence,
+      })
+      return pick
+        ? [
+            {
+              ...row,
+              pick,
+              quotes: quotes.map(([at, bid, ask]) => ({ ts: at, bid, ask })),
+            },
+          ]
+        : []
+    }
+  )
+}
+
 function toPrediction({
   minute: _minute,
   indexValue,
@@ -133,12 +232,24 @@ function toPrediction({
   maxPrice,
   edge,
   contracts,
+  pickFinish,
+  pickSide,
+  pickBuyUpTo,
+  pickSellFrom,
+  pickConfidence,
   ...row
 }: typeof predictions.$inferSelect): Prediction {
   const made = {
     ...row,
     id: predictionId(row.ticker, row.ts),
     index: indexValue,
+    pick: toPick({
+      pickFinish,
+      pickSide,
+      pickBuyUpTo,
+      pickSellFrom,
+      pickConfidence,
+    }),
   }
   if (verdict !== "trade")
     return { ...made, verdict: { kind: "wait", reason: verdict } }
@@ -155,6 +266,21 @@ function toPrediction({
     verdict: { kind: "trade", side, price, maxPrice, edge, contracts },
   }
 }
+
+/** The pick of one row. Null in rows from before picks were saved. */
+const toPick = ({
+  pickFinish: finish,
+  pickSide: side,
+  pickBuyUpTo: buyUpTo,
+  pickSellFrom: sellFrom,
+  pickConfidence: confidence,
+}: Pick<
+  typeof predictions.$inferSelect,
+  "pickFinish" | "pickSide" | "pickBuyUpTo" | "pickSellFrom" | "pickConfidence"
+>): SavedPick | null =>
+  finish === null || side === null || confidence === null
+    ? null
+    : { finish, side, buyUpTo, sellFrom, confidence }
 
 const toOutcome = ({
   recordedTs: _recordedTs,
