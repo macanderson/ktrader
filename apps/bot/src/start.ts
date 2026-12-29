@@ -35,7 +35,7 @@ import { ActivityLog } from "./activity"
 import { ConfigError, readConfig } from "./config"
 import type { Env } from "./config"
 import { inputNews, learnedNews } from "./inputs"
-import { jsonLog, priceNews, reasonOf, sentence } from "./log"
+import { clockNews, jsonLog, priceNews, reasonOf, sentence } from "./log"
 import type { Log } from "./log"
 import { Trader } from "./trader"
 import type { TraceLine } from "./trader"
@@ -258,8 +258,10 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
     })
 
     const tellOfPrices = priceNews(log)
+    const tellOfClock = clockNews(log)
     const hear = (event: LiveEvent): void => {
       tellOfPrices(event)
+      tellOfClock(event)
       trader.hear(event, clock.now())
     }
     hub.snapshot().forEach(hear)

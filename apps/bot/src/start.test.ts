@@ -238,6 +238,25 @@ describe("the start", () => {
     expect(bot.events()).toContain("lease_taken")
   })
 
+  it("says when this computer's clock is wrong", async () => {
+    const bot = processWith({})
+    await bot.settle()
+    const kalshi = {
+      id: "kalshi",
+      label: "Kalshi",
+      state: "live",
+      lastTs: null,
+      delayMs: null,
+      clockGapMs: 5_000,
+      note: null,
+    } as const
+    for (const listener of bot.hub.listeners)
+      listener({ type: "health", feeds: [kalshi] })
+    expect(bot.lines).toContainEqual(
+      expect.objectContaining({ level: "warn", event: "clock" })
+    )
+  })
+
   it("reads the demo exchange with the demo's key when that is allowed", async () => {
     const bot = processWith({
       NODE_ENV: "production",
@@ -254,7 +273,7 @@ describe("the start", () => {
     expect(JSON.stringify(bot.lines)).not.toContain("PRIVATE KEY-----")
   })
 
-  it("saves the history when the environment names a database", async () => {
+  it("asks for the database when the environment names one", async () => {
     const bot = await trading({ DATABASE_URL: "postgres://made-up" })
     expect(bot.seen.databases).toBeGreaterThan(0)
   })
