@@ -13,6 +13,7 @@ import { getDb, getDocuments, getViewer } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db"
 import { cookies } from "next/headers"
 
+import type { BotSide } from "../../bot/side"
 import { SAMPLE_COOKIE, samplesAllowed } from "../../journal/sources"
 import { requireOwnerPage } from "../../owner"
 
@@ -35,11 +36,14 @@ export const deployedCommit = (
 }
 
 /**
- * The storage for the request at hand. A route passes on whom it let in. A page
- * passes nobody, and then only the owner gets it: anybody else is sent to the
+ * The storage for the request at hand, and the bot it is about. A route passes
+ * on whom it let in. A page passes nobody, and then only the owner gets it: anybody else is sent to the
  * sign-in page. Call `await connection()` first in a page.
  */
-export async function botTools(knownViewer?: Viewer): Promise<BotTools> {
+export async function botTools(
+  side: BotSide,
+  knownViewer?: Viewer
+): Promise<BotTools> {
   if (!knownViewer) await requireOwnerPage()
   const sample = samplesAllowed()
     ? ((await cookies()).get(SAMPLE_COOKIE)?.value ?? null)
@@ -47,11 +51,11 @@ export async function botTools(knownViewer?: Viewer): Promise<BotTools> {
   if (sample?.startsWith(SAMPLE_PREFIX)) {
     // Loaded here and nowhere else, so that an ordinary server never runs any of it.
     const { sampleBotTools } = await import("../../../e2e/bot-samples")
-    return sampleBotTools(sample)
+    return sampleBotTools(sample, side)
   }
   return {
     sample: null,
-    viewer: knownViewer ?? (await getViewer()),
+    viewer: { ...(knownViewer ?? (await getViewer())), side },
     store: getDocuments(),
     openDb: getDb,
     commit: deployedCommit(),

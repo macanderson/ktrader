@@ -36,6 +36,7 @@ import {
   desc,
   eq,
   getTableColumns,
+  inArray,
   type SQL,
   sql,
 } from "drizzle-orm"
@@ -419,10 +420,11 @@ export async function saveBotHistory(
 /** Where a row of a run belongs, which whoever asked for it knows already. */
 const PLACE = ["userId", "accountId", "botId", "runId"] as const
 
+/** @param request `modes` leaves out the runs that traded other money. */
 export async function listRuns(
   db: Db,
   { userId }: Viewer,
-  { cursor, limit }: PageRequest = {}
+  { cursor, limit, modes }: PageRequest & { modes?: readonly RunMode[] } = {}
 ): Promise<Page<BotRun>> {
   const size = pageSize(limit)
   const rows = await db
@@ -431,6 +433,7 @@ export async function listRuns(
     .where(
       and(
         eq(botRuns.userId, userId),
+        modes && inArray(botRuns.mode, [...modes]),
         olderThan(botRuns.startedTs, botRuns.id, cursor)
       )
     )

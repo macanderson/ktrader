@@ -15,7 +15,7 @@ import type {
   OrderHistory,
   Refusal,
 } from "./api"
-import { momentWords, positionWords } from "./words"
+import { positionWords, untilWords } from "./words"
 
 /** The server's answer, or its no. `offline` when it did not answer at all. */
 export type Reply<T> =
@@ -91,7 +91,7 @@ const doneWords = (
   const what = ((): string => {
     switch (command.kind) {
       case "arm":
-        return `The bot may trade until ${momentWords(reading.control.armedUntil)}.`
+        return `The bot may trade ${untilWords(reading.control)}.`
       case "disarm":
         return "The permission to trade is taken back."
       case "stop":

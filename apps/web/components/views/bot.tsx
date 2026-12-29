@@ -50,10 +50,10 @@ import type {
   OrderHistory,
   RunView,
 } from "@/app/bot/api"
-import { LIMIT_FIELDS, limitWords } from "@/app/bot/limits"
+import { LIMIT_FIELDS, limitWords, NO_LIMIT } from "@/app/bot/limits"
 import { settingsNow, sizingWords } from "@/app/bot/money"
 import { ChangePaperRun } from "@/app/bot/paper-run"
-import { keepsPaperRun, paperRunOf } from "@/app/bot/reading"
+import { isArmed, keepsPaperRun, paperRunOf } from "@/app/bot/reading"
 import { ChangeSettings } from "@/app/bot/settings"
 import {
   armedWords,
@@ -181,7 +181,9 @@ export function BotView({
     <div className="grid gap-10">
       <Problems problems={problems} />
       <Status reading={reading} now={now} onCommand={handlers.onCommand} />
-      <PaperRun reading={reading} now={now} onCommand={handlers.onCommand} />
+      {reading.side === "paper" && (
+        <PaperRun reading={reading} now={now} onCommand={handlers.onCommand} />
+      )}
       <Settings reading={reading} now={now} onCommand={handlers.onCommand} />
       <BotRecord record={history?.record ?? null} failed={failed} />
       <div className={cn(COLUMNS, "xl:grid-rows-[auto_1fr]")}>
@@ -256,18 +258,20 @@ function Status({
             No bot yet
           </p>
           <div className="mt-5 grid max-w-[62ch] gap-2 text-soft">
-            <p>
-              {reading.statusUnreachable
-                ? "File storage did not answer, so the bot's status could not be read."
-                : "No bot has written a status to file storage yet. The bot is a separate program."}
-            </p>
-            <p>
-              <code className="font-mono text-ui">docs/bot-on-aws.md</code> puts
-              it on a server. On your own computer, start it with{" "}
-              <code className="font-mono text-ui">pnpm --filter bot start</code>
-              . It needs the same file storage as this app. Then it shows up
-              here within half a minute.
-            </p>
+            <p>{noStatusWords(reading)}</p>
+            {reading.side === "real" ? (
+              <RealMoneySteps commit={reading.commit} />
+            ) : (
+              <p>
+                <code className="font-mono text-ui">docs/bot-on-aws.md</code>{" "}
+                puts it on a server. On your own computer, start it with{" "}
+                <code className="font-mono text-ui">
+                  pnpm --filter bot start
+                </code>
+                . It needs the same file storage as this app. Then it shows up
+                here within half a minute.
+              </p>
+            )}
             {!reading.permission.ok && control.revision > 0 && (
               <p>{reading.permission.reason}</p>
             )}
@@ -304,11 +308,9 @@ function Status({
           <span className="text-ui text-muted-foreground tabular-nums">
             Last heard {ago(Math.max(0, now - status.heartbeatTs))}
           </span>
-          {armed !== null && (
-            <span className="text-ui text-muted-foreground tabular-nums">
-              {armed}
-            </span>
-          )}
+          <span className="text-ui text-muted-foreground tabular-nums">
+            {armed}
+          </span>
           {prices !== null && (
             <span className="text-ui text-muted-foreground tabular-nums">
               {prices}
@@ -332,7 +334,11 @@ function Status({
           label="Today"
           value={signedDollars(status.pnlToday)}
           direction={directionOf(status.pnlToday)}
-          note={`Stops for the day after losing ${dollars(limits.maxDailyLoss)}`}
+          note={
+            limits.maxDailyLoss === null
+              ? "No limit on a day's loss"
+              : `Stops for the day after losing ${dollars(limits.maxDailyLoss)}`
+          }
         />
         <StatTile
           label="This run"
@@ -343,15 +349,48 @@ function Status({
         <StatTile
           label="At risk"
           value={dollars(status.atRisk)}
-          note={`Of ${dollars(limits.maxOpenLoss)} allowed`}
+          note={
+            limits.maxOpenLoss === null
+              ? "No limit"
+              : `Of ${dollars(limits.maxOpenLoss)} allowed`
+          }
         />
         <StatTile
           label="Account value"
           value={dollars(accountValue(status.cash, status.positions))}
-          note={`Cash ${dollars(status.cash)}`}
+          note={`${reading.side === "real" ? "Cash at Kalshi" : "Cash"} ${dollars(status.cash)}`}
         />
       </StatRow>
     </section>
+  )
+}
+
+/** Why there is no status to show. */
+function noStatusWords({ side, statusUnreachable }: BotReading): string {
+  if (statusUnreachable)
+    return "File storage did not answer, so the bot's status could not be read."
+  return side === "real"
+    ? "No bot has reported for real money yet. One that shows up on the paper side only is an older version."
+    : "No bot has written a status to file storage yet. The bot is a separate program."
+}
+
+/** What the owner does once, on Kalshi and on the bot's server, before the bot can trade real money. */
+function RealMoneySteps({ commit }: { commit: string | null }) {
+  return (
+    <ol className="grid list-decimal gap-2 pl-5">
+      <li>
+        Make a key on Kalshi that may trade, and store it for the bot&apos;s
+        server. <code className="font-mono text-ui">docs/bot-on-aws.md</code>{" "}
+        says how.
+      </li>
+      <li>
+        Bring the bot up to date on its server:{" "}
+        <code className="font-mono text-ui wrap-anywhere select-all">
+          {updateCommand(commit)}
+        </code>
+      </li>
+      <li>Come back here. The bot shows up within half a minute.</li>
+    </ol>
   )
 }
 
@@ -869,14 +908,15 @@ const ROWS = "divide-y rounded-xl border bg-card px-4 text-ui"
 
 function Stops({ reading, now }: { reading: BotReading; now: number }) {
   const { stops, control, permission } = reading
-  const until =
-    control.mode === "live"
-      ? "Real money is never armed here"
-      : permission.ok
-        ? `Ends ${momentWords(control.armedUntil)}`
-        : control.armedUntil > 0 && control.armedUntil <= now
-          ? `Ran out ${momentWords(control.armedUntil)}`
-          : "None"
+  const { armedUntil } = control
+  const until = ((): string => {
+    if (armedUntil === null)
+      return isArmed(control, now) ? "Until you stop it" : "None"
+    if (permission.ok) return `Ends ${momentWords(armedUntil)}`
+    return armedUntil > 0 && armedUntil <= now
+      ? `Ran out ${momentWords(armedUntil)}`
+      : "None"
+  })()
   return (
     <Panel
       title="Distance to each stop"
@@ -1092,8 +1132,9 @@ function Limits({
   const { status, control } = reading
   const inForce = status?.limits ?? control.limits
   // An older bot has ceilings of its own on paper as well.
-  const isPaper =
-    (status?.mode ?? control.mode) === "paper" && knowsMoney(status)
+  const isAlone =
+    reading.side === "real" ||
+    ((status?.mode ?? control.mode) === "paper" && knowsMoney(status))
   const isFixed = paperRunOf(reading, now) !== null
   return (
     <Panel
@@ -1101,8 +1142,8 @@ function Limits({
       description={
         isFixed
           ? "Fixed for the 90-day run"
-          : isPaper
-            ? "What the bot goes by on paper: your limits and no others"
+          : isAlone
+            ? "What the bot goes by: your limits and no others"
             : status
               ? "What the bot goes by: the stricter of yours and its own ceilings"
               : "What you asked for. A bot goes by the stricter of these and its own ceilings"
@@ -1126,7 +1167,7 @@ function Limits({
               <dt className="text-muted-foreground">{field.label}</dt>
               <dd className="text-right">
                 <span className="figure font-medium">
-                  {limitWords(field, value)}
+                  {value === null ? NO_LIMIT : limitWords(field, value)}
                 </span>
                 {asked !== null && (
                   <span className="block text-xs text-muted-foreground tabular-nums">
@@ -1284,11 +1325,17 @@ function Commands({
   )
 }
 
-export function BotHeader() {
+export function BotHeader({
+  action,
+}: {
+  /** The switch between the two bots. */
+  action?: React.ReactNode
+}) {
   return (
     <PageHeader
       title="Bot"
       description="Trades by itself, with the money and the limits you set."
+      action={action}
     />
   )
 }

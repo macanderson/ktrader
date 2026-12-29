@@ -1,3 +1,4 @@
+import { askedSide } from "../../../bot/side"
 import { route } from "../../../../server/http"
 
 import { readHistory } from "../service"
@@ -11,7 +12,7 @@ import { botTools } from "../tools"
 export const GET = route(
   { feature: "practice_bot" },
   async ({ viewer, query }) =>
-    readHistory(await botTools(viewer), {
+    readHistory(await botTools(askedSide(query), viewer), {
       check: query.get("check") === "1",
       run: query.get("run"),
       before: query.get("before"),

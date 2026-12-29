@@ -15,8 +15,10 @@ import { accessibilityProblems, seen, test } from "./support"
  */
 const SCREENS = "test-results/screens"
 const MADE_UP = "These records are made up for a test."
-const NO_REAL_MONEY =
-  "Real money is not connected in this version of the bot. It trades on paper and on Kalshi's demo exchange."
+const ON_PAPER =
+  "No real money is involved here. The switch at the top of the page shows the bot that trades with it."
+const WITH_REAL_MONEY =
+  "This bot buys and sells on your Kalshi account. What it loses is your money."
 
 /** Asks for a scene. With `own`, for documents that no other test reads or changes. */
 async function ask(
@@ -36,9 +38,18 @@ async function ask(
   return name
 }
 
-/** Opens the page and waits until what was read is there in place of the placeholders. */
-async function open(page: Page): Promise<Locator> {
-  await page.goto("/bot")
+/** The paper bot's page. */
+const open = (page: Page): Promise<Locator> => openAt(page, "/bot?side=paper")
+/** What the page opens on. */
+const openReal = (page: Page): Promise<Locator> => openAt(page, "/bot")
+
+/** Opens a page of the bot and waits until what was read is there in place of the placeholders. */
+async function openAt(page: Page, path: string): Promise<Locator> {
+  await page.goto(path)
+  return settled(page)
+}
+
+async function settled(page: Page): Promise<Locator> {
   const main = seen(page.getByRole("main"))
   await expect(main.getByRole("heading", { name: "Bot" })).toBeVisible()
   await expect(main.getByRole("status")).toHaveCount(0)
@@ -56,6 +67,12 @@ async function looksRight(page: Page, name: string): Promise<void> {
 
 const panel = (main: Locator, name: string): Locator =>
   main.getByRole("region", { name, exact: true })
+
+/** The switch between the two bots, and which one it says is shown. */
+const sideButton = (main: Locator, name: string): Locator =>
+  main
+    .getByRole("group", { name: "Which bot to show" })
+    .getByRole("button", { name, exact: true })
 
 const isDesktop = (): boolean => test.info().project.name === "desktop"
 
@@ -89,7 +106,7 @@ test.describe("Bot", () => {
     )
     await expect(status).toContainText("docs/bot-on-aws.md")
     await expect(status).toContainText("pnpm --filter bot start")
-    await expect(status).toContainText(NO_REAL_MONEY)
+    await expect(status).toContainText(ON_PAPER)
     await expect(panel(main, "Signal log")).toContainText(
       "The signal log is empty"
     )
@@ -128,7 +145,7 @@ test.describe("Bot", () => {
   }) => {
     await ask(context, "running")
     // What the server sends first is the page with placeholders.
-    expect(await (await request.get("/bot")).text()).toContain(
+    expect(await (await request.get("/bot?side=paper")).text()).toContain(
       'aria-label="Loading the bot"'
     )
     const main = await open(page)
@@ -139,7 +156,7 @@ test.describe("Bot", () => {
     await expect(status).toContainText("Running")
     await expect(status).toContainText(/Last heard (just now|\d+ s ago)/)
     await expect(status).toContainText("May trade until Dec 29, 1:04 PM")
-    await expect(status).toContainText(NO_REAL_MONEY)
+    await expect(status).toContainText(ON_PAPER)
     // Today's result carries its sign and a mark, not a colour alone.
     const today = status.locator("div", { hasText: /^Today/ }).last()
     await expect(today).toContainText("−$4.25")
@@ -259,32 +276,136 @@ test.describe("Bot", () => {
     await looksRight(page, "bot-silent")
   })
 
-  test("shows a bot that was told to trade real money as not trading, and offers no way to arm it", async ({
+  test("opens on real money, and a switch changes the page over to paper", async ({
     page,
     context,
   }) => {
     await ask(context, "live")
-    const main = await open(page)
+    const main = await openReal(page)
+    await expect(sideButton(main, "Real money")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    )
     const status = panel(main, "Bot status")
     await expect(status).toContainText("Real money")
-    await expect(status).toContainText("Not trading")
-    await expect(status).toContainText(
-      "This version of the bot does not trade with real money. It trades on paper and on the demo exchange."
-    )
-    await expect(status).toContainText(
-      `${NO_REAL_MONEY} So there is nothing to arm here.`
-    )
-    await expect(status).not.toContainText("May trade until")
-    await expect(main.getByRole("button", { name: /^Arm/ })).toHaveCount(0)
-    await expect(main.getByRole("button", { name: "Disarm" })).toBeVisible()
-    await expect(main.getByRole("button", { name: "Stop now" })).toBeVisible()
+    await expect(status).toContainText("Running")
+    await expect(status).toContainText("May trade until you stop it")
+    await expect(status).toContainText(WITH_REAL_MONEY)
+    await expect(status).toContainText("Cash at Kalshi $412.38")
     await expect(panel(main, "Distance to each stop")).toContainText(
-      "Real money is never armed here"
+      "Until you stop it"
     )
-    await expect(panel(main, "The rule it trades")).toContainText(
-      "Counts as proofYes, the rule is frozen"
+    await expect(panel(main, "Commands")).toContainText("Arm until you stop it")
+    // What is only on paper is not on this side.
+    await expect(panel(main, "90-day paper run")).toHaveCount(0)
+    await looksRight(page, "bot-real-running")
+
+    await sideButton(main, "Paper").click()
+    await page.waitForURL("**/bot?side=paper")
+    const paper = await settled(page)
+    await expect(sideButton(paper, "Paper")).toHaveAttribute(
+      "aria-pressed",
+      "true"
     )
-    await looksRight(page, "bot-live")
+    // Nothing of the one is on the page of the other.
+    await expect(panel(paper, "Bot status")).toContainText("No bot yet")
+    await expect(panel(paper, "Bot status")).toContainText(ON_PAPER)
+    await expect(paper).not.toContainText("$412.38")
+    await expect(panel(paper, "Commands")).toContainText("None yet")
+
+    await sideButton(paper, "Real money").click()
+    await page.waitForURL("**/bot")
+    await expect(panel(await settled(page), "Bot status")).toContainText(
+      "Running"
+    )
+  })
+
+  test("says what real money needs before the first start", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "new")
+    const main = await openReal(page)
+    const status = panel(main, "Bot status")
+    await expect(status).toContainText("No bot yet")
+    await expect(status).toContainText("Make a key on Kalshi that may trade")
+    await expect(status).toContainText(
+      `sudo ktrader-bot update ${SAMPLE_COMMIT}`
+    )
+    await expect(status).toContainText(WITH_REAL_MONEY)
+    await looksRight(page, "bot-real-new")
+  })
+
+  test("says plainly that the bot has no key that may trade", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "nokey")
+    const main = await openReal(page)
+    await expect(panel(main, "Bot status")).toContainText(
+      "The bot has no Kalshi key that may trade."
+    )
+    await looksRight(page, "bot-real-no-key")
+  })
+
+  test("arms real money until it is stopped, with limits that can be taken away", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "ready", true)
+    const main = await openReal(page)
+    const status = panel(main, "Bot status")
+    const limits = panel(main, "Limits")
+    const commands = panel(main, "Commands").getByRole("listitem")
+    await expect(status).toContainText("Not armed")
+    await expect(limits).toContainText("Most contracts in one order10")
+    await expect(limits).toContainText("Loss in a day$60.00")
+    await expect(limits).toContainText("Loss in the whole runNo limit")
+
+    // An empty field is no limit.
+    await limits.getByRole("button", { name: "Change limits" }).click()
+    const form = page.getByRole("dialog", { name: "Change limits" })
+    await expect(form).toContainText("Leave a field empty for no limit.")
+    const daily = form.getByLabel("Loss in a day, in dollars")
+    await expect(daily).toHaveValue("60")
+    await expect(form.getByLabel("Loss in the whole run")).toHaveValue("")
+    await daily.fill("")
+    expect(await accessibilityProblems(page)).toEqual([])
+    await page.screenshot({
+      path: `${SCREENS}/${test.info().project.name}/bot-real-limits.png`,
+    })
+    await form.getByRole("button", { name: "Save the limits" }).click()
+    await expect(form).toHaveCount(0)
+    await expect(limits).toContainText("You asked for no limit")
+
+    await main.getByRole("button", { name: "Arm the bot" }).click()
+    const arm = page.getByRole("dialog", { name: "Arm the bot" })
+    await expect(arm).toContainText(
+      "It then buys and sells on your Kalshi account by itself, and you can lose what it pays."
+    )
+    await expect(arm).toContainText(
+      "An order is for 10 contracts at most. There is no limit on what it may lose in a day."
+    )
+    expect(await accessibilityProblems(page)).toEqual([])
+    await page.screenshot({
+      path: `${SCREENS}/${test.info().project.name}/bot-real-arm.png`,
+    })
+    // Looking is not doing.
+    await arm.getByRole("button", { name: "Not now" }).click()
+    await expect(arm).toHaveCount(0)
+    await expect(commands).toHaveCount(1)
+    await main.getByRole("button", { name: "Arm the bot" }).click()
+    await arm.getByRole("button", { name: "Arm until I stop it" }).click()
+    await expect(arm).toHaveCount(0)
+    await expect(status).toContainText("The bot may trade until you stop it.")
+    await expect(commands.first()).toContainText("Arm until you stop it")
+    // Nothing is longer than that. It can still be taken back.
+    await expect(main.getByRole("button", { name: /^Arm/ })).toHaveCount(0)
+    await main.getByRole("button", { name: "Disarm" }).click()
+    const disarm = page.getByRole("dialog", { name: "Disarm the bot" })
+    await disarm.getByRole("button", { name: "Disarm the bot" }).click()
+    await expect(disarm).toHaveCount(0)
+    await expect(status).toContainText("Not armed")
   })
 
   test("shows a bot whose saved books cannot be read as stopped, with the last numbers it knew", async ({
@@ -393,12 +514,12 @@ test.describe("Bot", () => {
     await log.getByRole("button", { name: "Hide" }).click()
     // The only trouble in the browser is the answer that the storage is away.
     expect(problems).toContainEqual(
-      expect.stringMatching(/^503: .*\/api\/bot\/activity$/)
+      expect.stringMatching(/^503: .*\/api\/bot\/activity\?side=paper$/)
     )
     await expect
       .poll(() =>
         problems.every((problem) =>
-          /^503: .*\/api\/bot\/activity$|^console: Failed to load resource: .* 503 /.test(
+          /^503: .*\/api\/bot\/activity\?side=paper$|^console: Failed to load resource: .* 503 /.test(
             problem
           )
         )
@@ -676,10 +797,10 @@ test.describe("Bot", () => {
     ).toHaveCount(0)
   })
 
-  for (const [name, word] of [
-    ["bot", "Running"],
-    ["bot-stopped", "Stopped itself"],
-    ["bot-playbook", "Not running"],
+  for (const [name, word, says] of [
+    ["bot", "Running", ON_PAPER],
+    ["bot-stopped", "Stopped itself", ON_PAPER],
+    ["bot-playbook", "Not running", WITH_REAL_MONEY],
   ] as const)
     test(`the gallery's sample ${name} shows the same page and sends nothing`, async ({
       page,
@@ -688,7 +809,7 @@ test.describe("Bot", () => {
       const main = seen(page.getByRole("main"))
       const status = panel(main, "Bot status")
       await expect(status).toContainText(word)
-      await expect(status).toContainText(NO_REAL_MONEY)
+      await expect(status).toContainText(says)
       await expect(panel(main, "Signal log")).toContainText(
         "The chain check passed"
       )
@@ -769,8 +890,7 @@ test.describe("Bot", () => {
     context,
   }) => {
     await ask(context, "live", true)
-    const main = await open(page)
-    await expect(main).not.toContainText("The next arm")
+    const main = await openReal(page)
     await main.getByRole("button", { name: "Stop now" }).click()
     const stop = page.getByRole("dialog", { name: "Stop the bot now" })
     await expect(

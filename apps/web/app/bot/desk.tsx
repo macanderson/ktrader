@@ -13,14 +13,15 @@ import { createDesk } from "./store"
 import { readingProblems } from "./words"
 
 /**
- * The Bot page once the server has read the bot's documents for the first
- * time. From here on the page asks again by itself while somebody looks at it.
+ * The Bot page once the server has read the documents of one of the two bots
+ * for the first time. From here on the page asks again by itself while somebody
+ * looks at it, always about that bot: the other one gets a desk of its own.
  */
 export function Desk({ initial }: { initial: BotReading }) {
   const [desk] = React.useState(() =>
     createDesk({
       initial,
-      api: createApi(ownerFetch),
+      api: createApi(ownerFetch, initial.side),
       isSeen: () => document.visibilityState === "visible",
       onSeen(listener) {
         document.addEventListener("visibilitychange", listener)
@@ -55,7 +56,7 @@ export function Desk({ initial }: { initial: BotReading }) {
       now={now}
       busy={state.busy}
       problems={problems}
-      liveLog={<LiveLog />}
+      liveLog={<LiveLog side={initial.side} />}
       handlers={{
         onCommand: desk.send,
         onCheck: () => void desk.checkLog(),

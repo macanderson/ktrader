@@ -30,6 +30,9 @@ import type {
   TradeStats,
 } from "@ktrader/core/records/bot-trades"
 
+import type { BotSide } from "./side"
+
+/** Each takes `side=real` for the bot with real money. Without it the bot on paper is meant. */
 export const PATHS = {
   reading: "/api/bot",
   history: "/api/bot/history",
@@ -42,8 +45,8 @@ export type MoneySettings = Omit<BotMoney, "openedTs">
 
 /** What the owner can tell the bot from the page. */
 export type BotCommand =
-  /** Lets the bot open positions for `forMs` from now, and switches it on. */
-  | { kind: "arm"; forMs: number }
+  /** Lets the bot open positions for `forMs` from now, and switches it on. Null lasts until it is taken back, with real money only. */
+  | { kind: "arm"; forMs: number | null }
   /** Takes the permission back. */
   | { kind: "disarm" }
   /**
@@ -104,6 +107,8 @@ export type Storage = "blob" | "folder" | "memory"
 
 /** The bot as it stands: its commands and its last status. Read again every few seconds. */
 export interface BotReading {
+  /** Which of the two bots this is. */
+  side: BotSide
   /** The stand-in that was read, by name. Null for the deployment's own storage. */
   sample: string | null
   /** The server's clock when this was read. Every age on the page is counted from it. */
@@ -248,7 +253,6 @@ export type RefusalReason =
   | "no_file_storage"
   | "unreachable"
   | "not_written_down"
-  | "real_money_off"
   | "bad_plan"
   | "too_long"
   | "bad_limits"

@@ -21,8 +21,11 @@ import {
 import { isHopeless } from "@ktrader/core/risk/order-machine"
 
 import type { BotReading } from "./api"
+import type { BotSide } from "./side"
 
 export interface ReadingParts {
+  /** The bot on paper when it is left out. */
+  side?: BotSide
   sample: string | null
   /** The clock of whoever read the documents. */
   now: number
@@ -33,6 +36,12 @@ export interface ReadingParts {
   status: (BotStatus & BotStatusDetails) | null
   statusUnreachable: boolean
 }
+
+/** Whether the owner's permission to trade holds at this moment. One without an end holds until it is taken back. */
+export const isArmed = (
+  { enabled, armedUntil }: Pick<BotControl, "enabled" | "armedUntil">,
+  now: number
+): boolean => enabled && (armedUntil === null || armedUntil > now)
 
 /** The orders that nobody can find any more and that the owner has not cleared yet. */
 export const lostOrders = (
@@ -105,6 +114,7 @@ export function readingOf(parts: ReadingParts): BotReading {
   const { plan } = control
   return {
     ...parts,
+    side: parts.side ?? "paper",
     silentAfter: status ? status.heartbeatTs + BOT_SILENT_MS : null,
     // Whether the demo exchange is allowed is not in the status. The bot's own note says so when it is not.
     // Nor is the end of the last run: an arm that is older than it reads as given here, and the note says more.

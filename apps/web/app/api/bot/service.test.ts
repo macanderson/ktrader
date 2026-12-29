@@ -32,11 +32,11 @@ import { describe, expect, it } from "vitest"
 import type { BotCommand, BotReading } from "../../bot/api"
 import { LIMIT_FIELDS } from "../../bot/limits"
 import { lostOrders } from "../../bot/reading"
+import type { BotOwner } from "../../bot/side"
 import {
   checkWords,
   headline,
   isSilent,
-  NO_REAL_MONEY,
   PAPER_RUN_OVER,
   type Reported,
 } from "../../bot/words"
@@ -56,6 +56,8 @@ const NOW = Date.UTC(2026, 11, 28, 19, 22, 30)
 
 const owner: Viewer = { userId: "owner", role: "owner" }
 const member: Viewer = { userId: "someone", role: "member" }
+/** The same owner, about the bot with real money. */
+const REAL: BotOwner = { ...owner, side: "real" }
 
 /** File storage in this process that the page takes for a Blob store. */
 const blobStore = (): DocumentStore => ({ ...memoryStore(), kind: "blob" })
@@ -83,7 +85,7 @@ interface Bench extends BotTools {
 }
 
 function bench(
-  viewer: Viewer = owner,
+  viewer: BotOwner = owner,
   store: DocumentStore = blobStore(),
   db: Db | null = null
 ): Bench {
@@ -271,69 +273,19 @@ describe("reading the bot", () => {
     )
   })
 
-  it("shows a bot that was told to trade real money as not trading, with its own note", async () => {
-    const tools = bench()
-    const note =
-      "This version of the bot does not trade with real money. It trades on paper and on the demo exchange."
-    await setBotPlan(tools.store, owner, NOW - MINUTE, {
-      mode: "live",
-      plan: {
-        ...defaultPlan(),
-        rule: LEARNED_ODDS,
-        counted: true,
-        checksum: ruleChecksum(LEARNED_ODDS),
-      },
-      flattenOnStop: false,
+  it("shows the bot with real money and the one on paper apart", async () => {
+    const paper = bench()
+    const real = { ...paper, viewer: REAL }
+    await writeBotStatus(paper.store, owner, STATUS)
+    const live: BotStatus = { ...STATUS, mode: "live", runId: "l-1", cash: 1 }
+    await writeBotStatus(real.store, REAL, live)
+    expect(valueOf(await readBot(paper))).toMatchObject({
+      side: "paper",
+      status: STATUS,
     })
-    await writeBotStatus(tools.store, owner, {
-      ...STATUS,
-      runId: null,
-      revision: NOW - MINUTE,
-      mode: "live",
-      state: "starting",
-      liveAllowed: true,
-      note,
-    })
-    const reading = valueOf(await readBot(tools))
-    expect(reading.control.mode).toBe("live")
-    const said = headline(reported(reading), NOW)
-    expect(said.word).toBe("Not trading")
-    expect(said.lines).toContain(note)
-    expect(said.trouble).toBe(false)
-  })
-
-  it("says what real money is missing when the bot's own switch is off", async () => {
-    const tools = bench()
-    await setBotPlan(tools.store, owner, NOW - MINUTE, {
-      mode: "live",
-      plan: defaultPlan(),
-      flattenOnStop: false,
-    })
-    // Switched on by hand: the page has no command that arms real money.
-    const { control } = await readBotControl(tools.store, owner)
-    await tools.store.write(
-      "bot/owner/control.json",
-      JSON.stringify({
-        ...control,
-        enabled: true,
-        armedTs: NOW - MINUTE,
-        armedUntil: NOW + HOUR,
-      })
-    )
-    await writeBotStatus(tools.store, owner, {
-      ...STATUS,
-      state: "off",
-      revision: NOW,
-    })
-    const reading = valueOf(await readBot(tools))
-    expect(reading.permission).toMatchObject({
-      ok: false,
-      reason:
-        "Real money is not allowed here. Set BOT_ALLOW_LIVE=true in the bot's environment.",
-    })
-    expect(headline(reported(reading), NOW).lines).toContain(
-      "Real money is not allowed here. Set BOT_ALLOW_LIVE=true in the bot's environment."
-    )
+    const reading = valueOf(await readBot(real))
+    expect(reading).toMatchObject({ side: "real", status: live })
+    expect(headline(reported(reading), NOW).word).toBe("Running")
   })
 
   it("shows a bot whose saved books cannot be read as stopped, with the last numbers it knew", async () => {
@@ -817,16 +769,64 @@ describe("a command", () => {
     })
   })
 
-  it("never arms real money, and writes down that it was asked", async () => {
+  it("arms real money until the owner stops it, and leaves the bot on paper alone", async () => {
+    const paper = bench()
+    const real = { ...paper, viewer: REAL }
+    const arm: BotCommand = { kind: "arm", forMs: null }
+    const { reading } = valueOf(await sendCommand(real, arm))
+    expect(reading).toMatchObject({
+      side: "real",
+      permission: { ok: true },
+      control: { enabled: true, mode: "live", armedTs: NOW, armedUntil: null },
+    })
+    expect(await entriesOf(real)).toMatchObject([
+      { command: arm, outcome: { kind: "done" } },
+    ])
+    // Neither armed nor told anything.
+    expect((await readBotControl(paper.store, owner)).problem).toBe("missing")
+    expect(await entriesOf(paper)).toEqual([])
+
+    paper.clock.now += MINUTE
+    const stopped = valueOf(await sendCommand(real, { kind: "stop" }))
+    expect(stopped.reading.permission.ok).toBe(false)
+    expect(stopped.reading.control.enabled).toBe(false)
+  })
+
+  it("starts real money at 10 contracts an order and 60 dollars a day", async () => {
+    const real = bench(REAL)
+    const before = valueOf(await readBot(real)).control.limits
+    expect(before).toMatchObject({
+      maxOrderContracts: 10,
+      maxDailyLoss: 60_000_000,
+      maxTotalLoss: null,
+      maxDrawdown: null,
+    })
+    const armed = valueOf(await sendCommand(real, { kind: "arm", forMs: HOUR }))
+    expect(armed.reading.control.limits).toEqual(before)
+  })
+
+  it("takes every limit away from real money when the owner says so, and none on paper", async () => {
+    const real = bench(REAL)
+    const limits = {
+      ...DEFAULT_LIMITS,
+      maxOrderContracts: null,
+      maxDailyLoss: null,
+    }
+    const command = { kind: "limits", limits }
+    const { reading } = valueOf(await sendCommand(real, command))
+    expect(reading.control.limits).toEqual(limits)
+    expect(await sendCommand(bench(), command)).toMatchObject({
+      ok: false,
+      status: 400,
+      refusal: { reason: "bad_limits" },
+    })
+  })
+
+  it("never arms the bot on paper for real money, and writes down that it was asked", async () => {
     const tools = bench()
     await setBotPlan(tools.store, owner, NOW - MINUTE, {
       mode: "live",
-      plan: {
-        ...defaultPlan(),
-        rule: LEARNED_ODDS,
-        counted: true,
-        checksum: ruleChecksum(LEARNED_ODDS),
-      },
+      plan: defaultPlan(),
       flattenOnStop: false,
     })
     const before = await readBotControl(tools.store, owner)
@@ -834,29 +834,21 @@ describe("a command", () => {
     expect(answer).toMatchObject({
       ok: false,
       status: 409,
-      refusal: { reason: "real_money_off" },
+      refusal: { reason: "not_paper" },
     })
     expect(await readBotControl(tools.store, owner)).toEqual(before)
     expect(before.control).toMatchObject({ enabled: false, armedUntil: 0 })
     expect(await entriesOf(tools)).toMatchObject([
-      {
-        command: { kind: "arm", forMs: HOUR },
-        outcome: {
-          kind: "refused",
-          problem:
-            "This version of the bot does not trade with real money, so it cannot be armed for it. It trades on paper and on the demo exchange.",
-        },
-      },
+      { command: { kind: "arm", forMs: HOUR }, outcome: { kind: "refused" } },
     ])
-    expect(NO_REAL_MONEY).toContain("Real money is not connected")
   })
 
-  it("does not arm for longer than a permission may last", async () => {
+  it.each([
+    ["32 days", 32 * 24 * HOUR],
+    ["no end", null],
+  ])("does not arm paper for longer than allowed: %s", async (_, forMs) => {
     const tools = bench()
-    const answer = await sendCommand(tools, {
-      kind: "arm",
-      forMs: 32 * 24 * HOUR,
-    })
+    const answer = await sendCommand(tools, { kind: "arm", forMs })
     expect(answer).toMatchObject({
       ok: false,
       status: 409,
@@ -1314,6 +1306,27 @@ describe("the history", () => {
         await readHistory(tools, { ...ask, check: false, run: "run-9" })
       ).orders
       expect(unknown).toMatchObject({ state: "ready", runId: "run-1" })
+
+      // Real money has runs and a record of its own.
+      const live = { ...run, id: "l-1", mode: "live" as const }
+      await saveBotHistory(database.db, owner, {
+        run: live,
+        orders: [order(1)],
+      })
+      const real = valueOf(await readHistory({ ...tools, viewer: REAL }, ask))
+      expect(real.orders).toMatchObject({
+        runId: "l-1",
+        runs: [{ id: "l-1", mode: "live" }],
+      })
+      expect(real.record).toMatchObject({
+        mode: "live",
+        all: { orders: { sent: 1 } },
+      })
+      const paper = valueOf(await readHistory(tools, ask))
+      expect(paper.orders).toMatchObject({
+        runs: [{ id: "run-1" }, { id: "run-0" }],
+      })
+      expect(paper.record).toMatchObject({ all: { orders: { sent: 131 } } })
     } finally {
       await database.close()
     }

@@ -479,7 +479,7 @@ describe("the page's way to the server", () => {
     createApi((input, init) => {
       sent.push({ url: String(input), init })
       return respond()
-    })
+    }, "real")
 
   it("asks for the status, the history and a command where the server has them", async () => {
     sent.length = 0
@@ -489,10 +489,10 @@ describe("the page's way to the server", () => {
     await server.history({ check: true, run: "run 1", before: "abc" })
     await server.command({ kind: "stop" })
     expect(sent.map(({ url }) => url)).toEqual([
-      PATHS.reading,
-      PATHS.history,
-      `${PATHS.history}?check=1&run=run+1&before=abc`,
-      PATHS.commands,
+      `${PATHS.reading}?side=real`,
+      `${PATHS.history}?side=real`,
+      `${PATHS.history}?check=1&run=run+1&before=abc&side=real`,
+      `${PATHS.commands}?side=real`,
     ])
     expect(sent[3]?.init).toMatchObject({
       method: "POST",

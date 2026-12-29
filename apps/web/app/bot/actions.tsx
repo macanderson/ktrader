@@ -23,9 +23,11 @@ import {
   type LimitKey,
   limitTexts,
   type LimitTexts,
+  NO_LIMIT,
   parseLimits,
 } from "./limits"
-import { choosesSale, lostOrders, paperRunOf } from "./reading"
+import { choosesSale, isArmed, lostOrders, paperRunOf } from "./reading"
+import type { BotSide } from "./side"
 import type { Sent } from "./store"
 import {
   actionWords,
@@ -33,7 +35,7 @@ import {
   askedWords,
   mustArmWait,
   nextArmWords,
-  NO_REAL_MONEY,
+  SIDE_WORDS,
 } from "./words"
 
 /** Gives a command to the server and says how it went. Never rejects. */
@@ -41,16 +43,31 @@ export type SendCommand = (command: BotCommand) => Promise<Sent>
 
 const HOUR = 3_600_000
 
+interface Span {
+  value: string
+  label: string
+  /** Null lasts until the owner takes it back. */
+  ms: number | null
+}
+
+const FOUR_HOURS: Span = { value: "4h", label: "4 hours", ms: 4 * HOUR }
+const UNTIL_STOPPED: Span = { value: "on", label: "Until I stop it", ms: null }
+
 /** How long a permission can be asked for. All of them fit paper money and the demo exchange. */
-const SPANS = [
+const SPANS: readonly Span[] = [
   { value: "1h", label: "1 hour", ms: HOUR },
-  { value: "4h", label: "4 hours", ms: 4 * HOUR },
+  FOUR_HOURS,
   { value: "12h", label: "12 hours", ms: 12 * HOUR },
   { value: "1d", label: "1 day", ms: 24 * HOUR },
   { value: "7d", label: "1 week", ms: 7 * 24 * HOUR },
   { value: "31d", label: "31 days", ms: 31 * 24 * HOUR },
-] as const
-type SpanName = (typeof SPANS)[number]["value"]
+]
+
+/** What each of the two bots can be armed for, and what the dialog opens on. */
+const ARMS: Record<BotSide, { spans: readonly Span[]; first: Span }> = {
+  real: { spans: [UNTIL_STOPPED, ...SPANS], first: UNTIL_STOPPED },
+  paper: { spans: SPANS, first: FOUR_HOURS },
+}
 
 /** What a dialog needs to send one command and to say how it went. */
 export function useSend(onCommand: SendCommand, onDone: (sent: Sent) => void) {
@@ -103,9 +120,8 @@ type Action = "arm" | "disarm" | "stop"
 
 /**
  * Arm, disarm and stop now. Each opens a dialog that says what it will do, and
- * only its button there gives the command. Real money has no button: this
- * version of the bot does not trade it. Whether a stop also sells is chosen in
- * its dialog, on paper only.
+ * only its button there gives the command. Whether a stop also sells is chosen
+ * in its dialog, on paper only.
  */
 export function BotActions({
   reading,
@@ -118,18 +134,18 @@ export function BotActions({
 }) {
   const [open, setOpen] = React.useState<Action | null>(null)
   const [done, setDone] = React.useState<string | null>(null)
-  const [span, setSpan] = React.useState<SpanName>("4h")
+  const { spans, first } = ARMS[reading.side]
+  const [span, setSpan] = React.useState(first.value)
   const [sells, setSells] = React.useState(false)
   const { isSending, problem, send, forget } = useSend(onCommand, (sent) => {
     setOpen(null)
     setDone(sent.text)
   })
   const { control, status, controlProblem } = reading
-  const isLive = control.mode === "live"
-  const isArmed = control.enabled && control.armedUntil > now
+  const canDisarm = isArmed(control, now)
   const canSell = choosesSale(reading)
   const nextArm = nextArmWords(reading)
-  const armWaits = !isLive && mustArmWait(reading, now)
+  const armWaits = mustArmWait(reading, now)
   // After the 90-day run there is nothing to arm for until it is ended.
   const paperRun = paperRunOf(reading, now)
   const isRunOver = paperRun !== null && paperRun.state !== "running"
@@ -148,20 +164,21 @@ export function BotActions({
   const close = (isOpen: boolean): void => {
     if (!isOpen && !isSending) setOpen(null)
   }
-  const picked = SPANS.find(({ value }) => value === span) ?? SPANS[1]
+  const picked = spans.find(({ value }) => value === span) ?? first
   return (
     <div className="grid gap-3">
       <div className="flex flex-wrap gap-2.5">
-        {!isLive && (
+        {/* An arm without an end cannot last longer. */}
+        {!(canDisarm && control.armedUntil === null) && (
           <Button
             disabled={armWaits || isRunOver}
             onClick={() => show("arm")}
             className="touch-target"
           >
-            {isArmed ? "Arm for longer" : "Arm the bot"}
+            {canDisarm ? "Arm for longer" : "Arm the bot"}
           </Button>
         )}
-        {isArmed && (
+        {canDisarm && (
           <Button
             variant="outline"
             onClick={() => show("disarm")}
@@ -181,8 +198,7 @@ export function BotActions({
         )}
       </div>
       <p className="max-w-[62ch] text-ui text-muted-foreground">
-        {NO_REAL_MONEY}
-        {isLive && " So there is nothing to arm here."}
+        {SIDE_WORDS[reading.side]}
       </p>
       {nextArm !== null && (
         <p className="max-w-[62ch] text-ui text-muted-foreground">{nextArm}</p>
@@ -207,10 +223,14 @@ export function BotActions({
           </DialogHeader>
           <SelectField
             label="How long it may trade"
-            hint="When the time is over it opens nothing new. Arm it again to go on."
+            hint={
+              picked.ms === null
+                ? "It trades until you disarm it or stop it, or until a limit stops it."
+                : "When the time is over it opens nothing new. Arm it again to go on."
+            }
             value={span}
             onChange={setSpan}
-            choices={SPANS}
+            choices={spans}
           />
           <Problem problem={problem} />
           <DialogFooter>
@@ -220,7 +240,11 @@ export function BotActions({
               onClick={() => void send({ kind: "arm", forMs: picked.ms })}
               className="touch-target"
             >
-              {isSending ? "Arming" : `Arm for ${picked.label}`}
+              {isSending
+                ? "Arming"
+                : picked.ms === null
+                  ? "Arm until I stop it"
+                  : `Arm for ${picked.label}`}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -404,7 +428,8 @@ export function ChangeLimits({
   })
   // The form starts from what was asked for, not from what the bot made of it.
   const typed = texts ?? limitTexts(reading.control.limits)
-  const parsed = parseLimits(typed)
+  const mayBeOff = reading.side === "real"
+  const parsed = parseLimits(typed, mayBeOff)
   const problems: Partial<Record<LimitKey, string>> =
     isChecked && !parsed.ok ? parsed.problems : {}
   return (
@@ -469,6 +494,7 @@ export function ChangeLimits({
                 error={problems[field.key] ?? null}
                 value={typed[field.key]}
                 maxLength={16}
+                placeholder={mayBeOff ? NO_LIMIT : undefined}
                 onChange={(value) => setTexts({ ...typed, [field.key]: value })}
               />
             ))}

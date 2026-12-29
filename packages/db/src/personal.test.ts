@@ -1,4 +1,4 @@
-import type { Alert, Fill, Order } from "@ktrader/core"
+import type { Alert, Fill, Order, RunMode } from "@ktrader/core"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { is } from "drizzle-orm"
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core"
@@ -665,6 +665,20 @@ describe("the bot's history", () => {
       "run-1",
       "run-0",
     ])
+  })
+
+  it("lists the runs that traded some kinds of money only, and pages through those", async () => {
+    const modes = ["live", "paper", "demo", "live", "paper"] as const
+    for (const [i, mode] of modes.entries())
+      await save({ run: run({ id: `run-${i}`, mode, startedTs: NOW + i }) })
+    const idsOf = async (wanted: readonly RunMode[]): Promise<string[]> =>
+      (
+        await all((cursor) =>
+          personal.listRuns(db, first, { limit: 1, cursor, modes: wanted })
+        )
+      ).map(({ id }) => id)
+    expect(await idsOf(["live"])).toEqual(["run-3", "run-0"])
+    expect(await idsOf(["paper", "demo"])).toEqual(["run-4", "run-2", "run-1"])
   })
 
   it("cannot be attached to somebody else's run, not even by hand", async () => {
