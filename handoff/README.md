@@ -84,9 +84,6 @@ only what someone who works in this repository should know first.
 
 ## Open doubts
 
-- Profit by day depends on the order in which fills are booked: [#81](https://github.com/macanderson/ktrader/issues/81).
-- A stopped backtest run is not counted as a try: [#81](https://github.com/macanderson/ktrader/issues/81).
-- `runBacktest` has no progress hook and takes no period: [#81](https://github.com/macanderson/ktrader/issues/81).
 - Flow says "Live prices are not connected" in its page title when prices are
   off: [#82](https://github.com/macanderson/ktrader/issues/82).
 - The Markets tables redraw every second, and their quotes can be up to 15

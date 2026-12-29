@@ -298,6 +298,14 @@ function waysToBreak({
       [...NO_NUMBER, -1, 0.5, 3 * CONTRACT * PRICE_ONE + 1],
     ],
     [["fillIds"], NO_LIST],
+    // Books that were saved before the fills were kept do not have this one.
+    [["trades"], [null, 7, "x", []]],
+    [
+      ["trades", "TEST-8"],
+      [undefined, null, 7, "x", [], {}],
+    ],
+    [["trades", "TEST-8", "base"], NO_RECORD],
+    [["trades", "TEST-8", "fills"], NO_LIST],
     ...held.flatMap((ticker): [Path, readonly unknown[]][] => {
       const at = account.positions[ticker]
       if (!at) return []

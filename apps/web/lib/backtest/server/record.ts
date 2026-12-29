@@ -120,7 +120,7 @@ const documentOf = (
     isRecord(saved) ? saved : null
   )
 
-/** Runs that count as tries: all but those that could not run at all. */
+/** Runs that count as tries: all but those that are known to have ended before they showed a result. */
 export const tries = (runs: readonly RunView[]): RunView[] =>
   runs.filter(({ end }) => end?.kind !== "problem")
 

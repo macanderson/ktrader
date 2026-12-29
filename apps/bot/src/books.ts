@@ -165,16 +165,16 @@ export function newRunAccount(account: Account, now: number): Account {
     fees: 0,
   })
   // What was counted stays counted: a trade or a result that is reported again changes nothing.
-  const { results, settled, fillIds } = account
-  return { ...fresh, results, settled, fillIds }
+  const { results, settled, trades, fillIds } = account
+  return { ...fresh, results, settled, trades, fillIds }
 }
 
 /** The same books with the cash that the exchange shows. Only for books with nothing open: then cash is all there is. */
 export function withCash(account: Account, cash: number): Account {
   const { days, fees, peak } = account
   const fresh = openAccount(cash, { days, fees, peak })
-  const { results, settled, fillIds, positions } = account
-  return { ...fresh, positions, results, settled, fillIds }
+  const { results, settled, trades, fillIds, positions } = account
+  return { ...fresh, positions, results, settled, trades, fillIds }
 }
 
 /**
@@ -199,6 +199,12 @@ export function forgetMarkets(
     positions: without(account.positions),
     results: without(account.results),
     settled: without(account.settled),
+    // An older version leaves the fills of a market behind when it forgets the rest.
+    trades: Object.fromEntries(
+      Object.entries(without(account.trades ?? {})).filter(
+        ([ticker]) => account.positions[ticker]
+      )
+    ),
     fillIds: account.fillIds.filter((id) => !fillIds.has(id)),
   }
 }

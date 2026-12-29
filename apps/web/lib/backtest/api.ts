@@ -31,7 +31,12 @@ export interface DayView {
   events?: CalendarEvent[]
 }
 
-/** How a run ended. A run without an end was stopped, or its page was closed. */
+/**
+ * How a run ended. A run is a try as soon as any of its result was shown. The server
+ * cannot see that, so a run counts from its start, and only a report that it ended
+ * without a result takes it out again. A run without an end counts: its page was
+ * closed, or its report got lost.
+ */
 export type RunEnd =
   | {
       kind: "result"
@@ -39,7 +44,7 @@ export type RunEnd =
       stats: BacktestStats
       verdict: BacktestVerdict
     }
-  /** It could not run at all, for example because the data lacks what the rule needs. Such a run is not a try. */
+  /** It ended before it showed a result: it was stopped, or the data lacks what the rule needs. Such a run is not a try. */
   | { kind: "problem"; ts: number; problem: string }
 
 /** One line of the record of runs. Written when the run starts, before any data is handed out. */

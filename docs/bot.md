@@ -290,6 +290,14 @@ the run and the fall from the best point. When one of them is reached the run
 ends, waiting orders are canceled, the gateway is halted, and the bot switches
 itself off. The status says `halted` and which limit it was.
 
+A trade counts on the New York day it traded, a result on the day it was booked.
+Fills can be reported late and in another order than they traded, and what a sale
+made depends on what was held at that moment. So `recordFill` keeps the fills of
+each market (`trades` in the books) and plays them again in the order they traded.
+The profit of each day is then the same in whatever order the fills are booked. The
+fills are forgotten together with their market. Books that an older bot saved come
+without them. For such a market the order counts from the next fill on.
+
 The loss of a day counts across runs. A run that starts after a loss on the
 same day starts that far below its best point, so arming again does not buy a
 second daily limit. `pnlTotal` in the status counts that way too. `pnlRun` is the

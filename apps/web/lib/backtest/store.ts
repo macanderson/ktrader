@@ -68,6 +68,8 @@ export interface Note {
   text: string
   /** It was a look at the locked weeks, and that look is used up. */
   lookUsed: boolean
+  /** Whether the run counts as a try. Null while the server has not answered. True when it did not confirm the end. */
+  isTry: boolean | null
 }
 
 export interface BenchState {
@@ -83,7 +85,7 @@ export interface Bench {
   subscribe(listener: () => void): () => void
   /** Asks the server for a run and starts it. Does nothing while one is under way. */
   start(request: StartRequest): Promise<void>
-  /** Ends the run that is under way. It still counts when it was a look at the locked weeks. */
+  /** Ends the run that is under way. It showed no result, so it is no try. A look at the locked weeks is used up all the same. */
   stop(): void
   /** Sends the last result again after the server did not take it. */
   saveAgain(): Promise<void>
@@ -105,8 +107,40 @@ const NO_WORKER =
 const BROKE_OFF = "The run broke off inside the browser. Start it again."
 export const STOPPED = "Stopped before it finished."
 
+/** What the page says about a run without a result: what happened, whether it counts, and whether a look is gone. */
+export function noteWords({ kind, text, lookUsed, isTry }: Note): string {
+  const words: string[] = kind === "stopped" ? [] : [text]
+  if (kind !== "refused")
+    words.push(
+      isTry === null
+        ? "It counts as a try until the server has written down that it showed no result."
+        : isTry
+          ? "The server did not confirm that it ended without a result, so expect it to count as a try."
+          : "It showed no result, so it does not count as a try."
+    )
+  if (lookUsed)
+    words.push(
+      "This was the rule's one look at the locked weeks. It was used up when the run started."
+    )
+  return words.join(" ")
+}
+
 const wordsOf = (refusal: Refusal | "offline"): string =>
   refusal === "offline" ? OFFLINE : refusal.error
+
+/** A server that said no wrote nothing down. One that gave no proper answer may have. */
+const isNo = (refusal: Refusal | "offline"): boolean =>
+  refusal !== "offline" && refusal.reason !== "unreachable"
+
+/** Why a run did not start, and what it may have cost all the same. */
+function startWords(refusal: Refusal | "offline", locked: boolean): string {
+  const words = wordsOf(refusal)
+  if (isNo(refusal)) return words
+  const cost = locked
+    ? "it counts as a try and the look is used up"
+    : "it counts as a try"
+  return `${words} The run may have been written down. If so, ${cost}.`
+}
 
 export function createBench({
   setup,
@@ -122,6 +156,8 @@ export function createBench({
     note: null,
   }
   let worker: WorkerLike | null = null
+  /** The note of a run that was stopped while the server was being asked, and which run that was. */
+  let early: { run: number; note: Note } | null = null
   /** Counts the runs asked for, so that an answer for an earlier one is known as such. */
   let asked = 0
 
@@ -159,17 +195,43 @@ export function createBench({
       end,
     })
     if (reply.ok) setDataset(reply.value.dataset)
+    else {
+      // The server wrote the run down when it started. It counts until the server hears of the end.
+      const known = state.setup.datasets.find(
+        ({ info }) => info.id === ticket.dataset.id
+      )
+      if (known && known.tries < ticket.tried)
+        setDataset({ ...known, tries: ticket.tried })
+    }
     return reply
   }
 
-  /** A run that ends without a result. The server is told, so that it does not count as a try. */
+  /** Adds to a note whether its run counts. Does nothing once another note or run has taken its place. */
+  function setIsTry(note: Note, isTry: boolean): void {
+    if (state.note === note) set({ note: { ...note, isTry } })
+  }
+
+  /** Tells the server that a run ended before it showed a result. Only its yes takes the run out of the tries. */
+  async function reportNoResult(
+    ticket: RunTicket,
+    problem: string,
+    note: Note | null
+  ): Promise<void> {
+    const reply = await report(ticket, { kind: "problem", problem })
+    if (note) setIsTry(note, !reply.ok)
+  }
+
+  /** A run that ends without a result. */
   function giveUp(ticket: RunTicket, kind: Note["kind"], text: string): void {
     endWorker()
-    set({
-      progress: { phase: "idle" },
-      note: { kind, text, lookUsed: ticket.run.locked },
-    })
-    void report(ticket, { kind: "problem", problem: text })
+    const note: Note = {
+      kind,
+      text,
+      lookUsed: ticket.run.locked,
+      isTry: null,
+    }
+    set({ progress: { phase: "idle" }, note })
+    void reportNoResult(ticket, text, note)
   }
 
   async function save(outcome: Outcome): Promise<void> {
@@ -238,26 +300,34 @@ export function createBench({
       })
       const reply = await api.start(request)
       const isStopped = mine !== asked || phase() !== "starting"
+      let note = early?.run === mine ? early.note : null
       if (!reply.ok) {
-        if (!isStopped)
-          set({
-            progress: { phase: "idle" },
-            note: {
-              kind: "refused",
-              text: wordsOf(reply.refusal),
-              lookUsed: false,
-            },
-          })
+        const { refusal } = reply
+        const refused: Note = {
+          kind: "refused",
+          text: startWords(refusal, request.locked),
+          lookUsed: false,
+          isTry: null,
+        }
+        if (!isStopped) set({ progress: { phase: "idle" }, note: refused })
+        else if (isNo(refusal)) {
+          if (note) setIsTry(note, false)
+        } else if (request.locked) set({ note: refused })
         return
       }
       const ticket = reply.value
       // Stopped while the server was being asked: the run is in its record already.
       if (isStopped) {
-        if (ticket.run.locked)
-          set({
-            note: { kind: "stopped", text: STOPPED, lookUsed: true },
-          })
-        void report(ticket, { kind: "problem", problem: STOPPED })
+        if (ticket.run.locked) {
+          note = {
+            kind: "stopped",
+            text: STOPPED,
+            lookUsed: true,
+            isTry: null,
+          }
+          set({ note })
+        }
+        void reportNoResult(ticket, STOPPED, note)
         return
       }
       const total = ticket.days.reduce((sum, day) => sum + day.bytes, 0)
@@ -292,13 +362,12 @@ export function createBench({
       if (progress.phase === "idle") return
       if (progress.phase === "starting") {
         // The answer is on its way. `start` deals with it when it comes.
+        const note: Note | null = progress.locked
+          ? null
+          : { kind: "stopped", text: STOPPED, lookUsed: false, isTry: null }
+        early = note && { run: asked, note }
         asked += 1
-        return set({
-          progress: { phase: "idle" },
-          note: progress.locked
-            ? null
-            : { kind: "stopped", text: STOPPED, lookUsed: false },
-        })
+        return set({ progress: { phase: "idle" }, note })
       }
       giveUp(progress.ticket, "stopped", STOPPED)
     },

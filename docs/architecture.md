@@ -154,6 +154,24 @@ fooling ourselves:
 - The newest weeks are locked. A rule can be run on them once, after its owner commits to it.
 - Every run is counted. The more rules have been tried, the stronger a result has to be.
 
+A run counts as a try as soon as any of its result was shown. The page shows no
+number before the end, so a run that was stopped or that failed is no try. The server
+cannot see what the page showed. So it writes every run down before it hands out data,
+and takes a run out of the count only when the page reports that it ended without a
+result. When that report gets lost, the run counts, and the page says so. A look at the
+locked weeks is different: it is used up when its run starts, because by then the
+locked days can be loaded.
+
+`runBacktest` takes no period and reports no progress, on purpose:
+
+- **No period.** The server decides which days a run may load, and the run gets the
+  markets of those days. A second period in the engine could disagree with the one that
+  was written down.
+- **No progress.** The replay is short next to loading the days, and that part does show
+  its progress. The page can stop a run at any moment by ending its worker. A count of
+  finished markets would tell its owner nothing about the rule, and anything more would
+  be a result.
+
 **The bot** is a separate process. The web app writes a `BotControl` document;
 the bot reads it every few seconds and writes `BotStatus`.
 

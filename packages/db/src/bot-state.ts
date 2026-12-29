@@ -24,7 +24,12 @@ import type {
   SignalHead,
   StopReason,
 } from "@ktrader/core"
-import type { Account, SettledMarket } from "@ktrader/core/risk/account"
+import type {
+  Account,
+  KeptFill,
+  MarketTrades,
+  SettledMarket,
+} from "@ktrader/core/risk/account"
 import type {
   OrderLedger,
   TrackedOrder,
@@ -50,9 +55,11 @@ import {
   isInteger,
   isMoment,
   isNumber,
+  isPrice,
   isText,
   listOf,
   oneOf,
+  orMissing,
   orNull,
   recordOf,
   shape,
@@ -138,6 +145,24 @@ const isAccount = shape<Account>({
   results: recordOf(isSide),
   settled: recordOf(
     shape<SettledMarket>({ ts: isMoment, qty: isInteger, cost: isInteger })
+  ),
+  // Books of an older version come without it, and an older bot saves them that way.
+  trades: orMissing(
+    recordOf(
+      shape<MarketTrades>({
+        base: isPosition,
+        fills: listOf(
+          shape<KeptFill>({
+            id: isId,
+            ts: isMoment,
+            book: oneOf({ bid: true, ask: true }),
+            price: isPrice,
+            qty: isInteger,
+            fee: isInteger,
+          })
+        ),
+      })
+    )
   ),
   fees: isInteger,
   days: recordOf(isInteger),
