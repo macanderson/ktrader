@@ -18,5 +18,7 @@ test("without a connection a page says so, and shows no old price", async ({
   await expect(page.getByText(/\$\d/)).toHaveCount(0)
   await context.setOffline(false)
   await page.getByRole("button", { name: "Try again" }).click()
-  await expect(page.getByRole("heading", { name: "Journal" })).toBeVisible()
+  await expect(
+    page.getByRole("heading", { name: "Journal", exact: true })
+  ).toBeVisible()
 })

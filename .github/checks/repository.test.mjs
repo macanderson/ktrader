@@ -1,0 +1,109 @@
+/**
+ * Rules for the files around the code. CI runs them with `node --test`,
+ * after `pnpm install`.
+ */
+import assert from "node:assert/strict"
+import { execFileSync, spawnSync } from "node:child_process"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+import { describe, it } from "node:test"
+
+const ROOT = join(import.meta.dirname, "../..")
+const git = (...args) => spawnSync("git", args, { cwd: ROOT, encoding: "utf8" })
+const tracked = git("ls-files").stdout.trim().split("\n")
+
+describe(".gitignore", () => {
+  /** @param {string} path */
+  const isIgnored = (path) =>
+    git("check-ignore", "--quiet", "--no-index", path).status === 0
+
+  for (const path of [
+    "packages/db/src/journal/x.ts",
+    "packages/core/src/data/x.ts",
+    "apps/web/lib/data/x.ts",
+    "apps/web/app/journal/x.ts",
+  ])
+    it(`keeps code: ${path}`, () => assert.equal(isIgnored(path), false))
+
+  for (const path of [
+    "data/x",
+    "research/data/x",
+    "research/journal/x",
+    "apps/web/.env",
+    "apps/bot/a.pem",
+  ])
+    it(`leaves out what is private: ${path}`, () =>
+      assert.equal(isIgnored(path), true))
+
+  it("has nothing in the repository that it leaves out", () => {
+    const { stdout } = git(
+      "ls-files",
+      "--cached",
+      "--ignored",
+      "--exclude-standard"
+    )
+    assert.equal(stdout, "")
+  })
+})
+
+describe("market data", () => {
+  it("is in no file of the repository", () => {
+    const isData =
+      /\.(parquet|feather|arrow|csv|jsonl|ndjson|zst|sqlite|duckdb)(\.gz)?$/
+    assert.deepEqual(
+      tracked.filter((path) => isData.test(path)),
+      []
+    )
+  })
+})
+
+describe("the images of the servers", () => {
+  // Not pinned yet. Nothing runs them so far. Take a line out when its file has the hash.
+  const notYet = [
+    "apps/engine/deploy/Dockerfile",
+    "apps/stream/deploy/Dockerfile",
+  ]
+  const files = tracked.filter(
+    (path) => /(^|\/)Dockerfile$/.test(path) && !notYet.includes(path)
+  )
+
+  it("are found", () => assert.ok(files.length >= 2))
+
+  for (const file of files)
+    it(`start from a base that is pinned by its hash: ${file}`, () => {
+      const text = readFileSync(join(ROOT, file), "utf8")
+      const stages = [
+        ...text.matchAll(/^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?/gim),
+      ]
+      const names = stages.map(([, , name]) => name)
+      assert.ok(stages.length > 0)
+      for (const [, base] of stages)
+        assert.ok(
+          names.includes(base) || /@sha256:[0-9a-f]{64}$/.test(base),
+          `${base} can change from one day to the next. Add its hash, "@sha256:" and 64 characters.`
+        )
+    })
+})
+
+describe("the build cache", () => {
+  /** What turbo names the build of the web app in this environment. */
+  const buildFor = (environment) => {
+    const plan = JSON.parse(
+      execFileSync(
+        "pnpm",
+        ["exec", "turbo", "run", "build", "--filter=web", "--dry=json"],
+        {
+          cwd: ROOT,
+          encoding: "utf8",
+          env: { ...process.env, VERCEL_ENV: environment },
+        }
+      )
+    )
+    return plan.tasks.find(({ taskId }) => taskId === "web#build").hash
+  }
+
+  it("keeps a preview's build apart from production's", () => {
+    assert.equal(buildFor("preview"), buildFor("preview"))
+    assert.notEqual(buildFor("preview"), buildFor("production"))
+  })
+})
