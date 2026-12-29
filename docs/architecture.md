@@ -88,7 +88,9 @@ in which nobody traded from one whose trades are not known.
 
 One worker in the browser owns the stream and connects to public exchanges
 directly, so public data never passes through our server. It runs the engine and
-posts a compact snapshot to the page. The page never computes a number.
+posts a compact snapshot to the page. The page never computes a number. The Bot page
+also has the worker follow the bot's rule on these prices (`useCall`), which is what
+its live call shows.
 
 **The index.** These contracts settle on a 60-second average of the CF Benchmarks
 real-time index. If the key is entitled to it we use it (`official`). Otherwise we
