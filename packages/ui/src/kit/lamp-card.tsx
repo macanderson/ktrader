@@ -55,6 +55,7 @@ export function LampCard({
   lead,
   answer,
   lean,
+  proven = true,
   reason,
   children,
 }: {
@@ -73,12 +74,14 @@ export function LampCard({
   answer: string
   /** The side ktrader leans to while the card waits. It colours the word, never the card. */
   lean?: "up" | "down" | null
+  /** Whether results back that side. The word has no colour until they do. */
+  proven?: boolean
   reason?: React.ReactNode
   /** Figures at the foot of the card. */
   children?: React.ReactNode
 }) {
   const arrow = tone === "wait" ? lean : tone
-  const shade = tone === "wait" ? (lean ?? "soft") : "ink"
+  const shade = tone === "wait" ? ((proven && lean) || "soft") : "ink"
   const size = tone === "wait" ? "quiet" : answer.length <= 3 ? "short" : "long"
   return (
     <div className={lamp({ tone })}>

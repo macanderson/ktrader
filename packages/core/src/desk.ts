@@ -24,6 +24,30 @@ export interface IndexView {
 }
 
 /**
+ * How far a plan's odds can be relied on.
+ *
+ * - `unproven`: past results give ktrader's own odds no weight.
+ * - `unknown`: they do, but the odds or the price are too old to say how much.
+ * - `margin`: Kalshi's odds are inside the margin of error, so the difference may be luck.
+ * - `backed`: ktrader differs from Kalshi by more than the margin of error.
+ */
+export type Confidence = "unproven" | "unknown" | "margin" | "backed"
+
+/** What a plan's odds are made of. All of them are chances of `finish`. */
+export interface Basis {
+  /** ktrader's own odds. */
+  ktrader: number | null
+  /** Kalshi's price, read as odds. */
+  kalshi: number | null
+  /** The share of the gap between the two that past results give to ktrader. */
+  weight: number
+  /** Two standard errors around `finishOdds`, as a call needs. Null while they are unproven or not known. */
+  low: number | null
+  high: number | null
+  confidence: Confidence
+}
+
+/**
  * Which way ktrader thinks a contract ends, the side to buy, and at which prices
  * to get in and out. It is there while the verdict is "wait" too, so it is never
  * a call by itself. Prices are those of `side`, not YES prices.
@@ -48,6 +72,7 @@ export interface Plan {
   sellFrom: Price | null
   /** False while results have not backed ktrader's odds here. The numbers then come from its own odds alone, and nothing is a call. */
   proven: boolean
+  basis: Basis
 }
 
 /** One contract with both sets of odds. */

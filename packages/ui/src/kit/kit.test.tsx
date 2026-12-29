@@ -86,7 +86,27 @@ const planUp: Plan = {
   buyUpTo: 5800,
   sellFrom: 6500,
   proven: true,
+  basis: {
+    ktrader: 0.67,
+    kalshi: 0.54,
+    weight: 0.6,
+    low: 0.59,
+    high: 0.67,
+    confidence: "backed",
+  },
 }
+/** The same without results behind it. */
+const notProven = (plan: Plan): Plan => ({
+  ...plan,
+  proven: false,
+  basis: {
+    ...plan.basis,
+    weight: 0,
+    low: null,
+    high: null,
+    confidence: "unproven",
+  },
+})
 
 describe("CallCard", () => {
   const card = (
@@ -189,6 +209,7 @@ describe("CallCard", () => {
       buyUpTo: 6700,
       sellFrom: 7200,
       proven: true,
+      basis: { ...planUp.basis, ktrader: 0.75, kalshi: 0.54 },
     }
 
     it("names the side ktrader leans to and its prices, and still makes no call", () => {
@@ -211,8 +232,46 @@ describe("CallCard", () => {
     })
 
     it("says when the prices rest on odds that results have not backed", () => {
-      const text = words(card(waiting, { plan: { ...down, proven: false } }))
+      const element = card(waiting, { plan: notProven(down) })
+      const text = words(element)
       expect(text).toContain("so this is not a call")
+      expect(text).toContain("Wait, not proven. Leaning DOWN")
+      expect(text).toContain("Confidence Not proven")
+      expect(text).toContain("Our weight 0%")
+      expect(text).toContain("How often a pick like this is right is not known")
+      // Without results behind them the odds make no promise about being wrong.
+      expect(text).not.toContain("in 100")
+    })
+
+    it("says what the odds are made of and how sure they are", () => {
+      const text = words(card(waiting, { plan: planUp }))
+      for (const part of [
+        "Confidence Backed by results",
+        "ktrader says 67% for up",
+        "Kalshi says 54% for up",
+        "Our weight 60%",
+        "Likely 59–67%",
+        "about 37 in 100 picks are wrong",
+      ])
+        expect(text).toContain(part)
+    })
+
+    it("owns up when the difference from Kalshi may be luck", () => {
+      const basis = { ...planUp.basis, low: 0.5, confidence: "margin" } as const
+      const text = words(card(waiting, { plan: { ...planUp, basis } }))
+      expect(text).toContain("Confidence Within the margin of error")
+      expect(text).toContain("the difference may be luck")
+    })
+
+    it("does not call the cheap side the likely one", () => {
+      const cheap: Plan = { ...planUp, side: "no", odds: 0.37 }
+      expect(words(card(waiting, { plan: cheap }))).toContain(
+        "Wait, but the cheap side is DOWN"
+      )
+      const unlikely: Plan = { ...planUp, finish: "no", finishOdds: 0.6 }
+      expect(words(card(scoreOf(buy), { plan: unlikely }))).toContain(
+        "Buy now, the less likely side UP"
+      )
     })
 
     it("says when the cheap side is not the likely one", () => {
@@ -416,6 +475,7 @@ describe("PickTable", () => {
     buyUpTo: 2700,
     sellFrom: 3300,
     proven: true,
+    basis: planUp.basis,
   }
   const row = (
     plan: Plan | null,
@@ -470,8 +530,8 @@ describe("PickTable", () => {
   })
 
   it("marks prices that rest on odds without results behind them", () => {
-    const text = words(table([row({ ...likelyNo, proven: false })]))
-    expect(text).toContain("YES 27¢*")
+    const text = words(table([row(notProven(likelyNo))]))
+    expect(text).toContain("NO 69%*")
     expect(text).toContain("which results have not backed yet")
     expect(words(table([row(likelyNo)]))).not.toContain("not backed")
   })

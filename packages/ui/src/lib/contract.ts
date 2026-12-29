@@ -108,6 +108,18 @@ export interface Score {
   verdict: Verdict
 }
 
+export type Confidence = "unproven" | "unknown" | "margin" | "backed"
+
+/** What a plan's odds are made of, as chances of its `finish`. */
+export interface Basis {
+  ktrader: number | null
+  kalshi: number | null
+  weight: number
+  low: number | null
+  high: number | null
+  confidence: Confidence
+}
+
 export interface Plan {
   finish: Side
   finishOdds: number
@@ -117,6 +129,7 @@ export interface Plan {
   buyUpTo: Price | null
   sellFrom: Price | null
   proven: boolean
+  basis: Basis
 }
 
 /** One contract with both sets of odds: the fields of `ContractView` a row shows. */

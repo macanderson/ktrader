@@ -202,6 +202,9 @@ function CurrentWindow({
         now={now}
         href={contractUrl(spec)}
       />
+      <p className="-mt-3 text-right">
+        <MoreLink href="/journal">How often the odds came true</MoreLink>
+      </p>
       {settling && spec.floorStrike !== null && (
         <SettlingStrip settling={settling} target={spec.floorStrike} />
       )}

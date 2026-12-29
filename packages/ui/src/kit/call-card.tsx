@@ -102,6 +102,15 @@ function Figure({
   )
 }
 
+/** What the big word stands for while the card waits. */
+function leadOf(plan: Plan | null): string {
+  if (plan && plan.side !== plan.finish)
+    return plan.proven
+      ? "Wait, but the cheap side is"
+      : "Wait, not proven. The cheap side is"
+  return plan?.proven ? "Wait, but leaning" : "Wait, not proven. Leaning"
+}
+
 export interface CallCardProps {
   market: MarketName
   /** Kalshi's prices and when they were last known to be right. Null while the desk has none. */
@@ -198,15 +207,18 @@ export function CallCard({
         now={now}
         lead={
           trade
-            ? "Buy now"
+            ? plan && plan.side !== plan.finish
+              ? "Buy now, the less likely side"
+              : "Buy now"
             : closed
               ? "Time is up"
               : lean
-                ? "Wait, but leaning"
+                ? leadOf(plan)
                 : "No pick yet"
         }
         answer={word}
         lean={lean && (lean === "yes" ? "up" : "down")}
+        proven={plan?.proven}
         reason={
           text && (
             // Room for the longest text, so that the buttons below stay where they are.

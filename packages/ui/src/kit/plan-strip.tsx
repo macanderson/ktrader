@@ -3,8 +3,13 @@ import {
   DirectionMark,
   type Direction,
 } from "@ktrader/ui/kit/direction"
-import type { MarketKind, Plan, Side } from "@ktrader/ui/lib/contract"
-import { cents, odds } from "@ktrader/ui/lib/format"
+import type {
+  Confidence,
+  MarketKind,
+  Plan,
+  Side,
+} from "@ktrader/ui/lib/contract"
+import { cents, odds, oddsValue, percent } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
 import { sideName, sideWord } from "@ktrader/ui/lib/words"
 
@@ -17,15 +22,48 @@ function noteOn(plan: Plan | null, kind: MarketKind): string {
   if (buyUpTo === null && sellFrom === null)
     return "The prices to buy and sell at need fresh odds and a fresh price from Kalshi."
   if (!proven)
-    return "Results have not backed these odds yet, so this is not a call. The buy price allows for that."
+    return "Not proven, so this is not a call. The buy price allows for that."
   if (side !== finish)
     return `A result of ${sideName(kind, finish)} is more likely, but ${sideName(kind, side)} costs less than its chance is worth.`
   return "Selling at that price pays more than waiting for the result. Both prices move with the odds."
 }
 
+const CONFIDENCE: Record<Confidence, string> = {
+  unproven: "Not proven",
+  unknown: "Not known right now",
+  margin: "Within the margin of error",
+  backed: "Backed by results",
+}
+
+/** "62–64%", or "63%" when both ends read the same. */
+const range = (low: number, high: number): string =>
+  oddsValue(low) === oddsValue(high)
+    ? odds(low)
+    : `${oddsValue(low)}–${odds(high)}`
+
+/** How often a pick with these odds is wrong, if the odds are right. */
+function missesOf(finishOdds: number): string {
+  const misses = Math.round((1 - finishOdds) * 100)
+  return misses < 1 ? "fewer than 1" : `about ${misses}`
+}
+
+/** What the confidence rests on, in at most three lines on a phone. */
+function reasonFor({ finishOdds, basis }: Plan): string {
+  const { confidence, low, high } = basis
+  if (confidence === "unproven")
+    return "Past results give ktrader's odds no weight against Kalshi's price. How often a pick like this is right is not known."
+  if (low === null || high === null)
+    return "This needs fresh odds and a fresh price from Kalshi."
+  const wrong = `At these odds ${missesOf(finishOdds)} in 100 picks are wrong.`
+  return confidence === "margin"
+    ? `Likely ${range(low, high)}. Kalshi's odds are inside that range, so the difference may be luck. ${wrong}`
+    : `Likely ${range(low, high)}, and past results back the difference from Kalshi. ${wrong}`
+}
+
 /**
  * What ktrader would do with a contract, call or no call: how it thinks the
- * contract ends, the most to pay for a side, and the price to get out at.
+ * contract ends, the most to pay for a side, and the price to get out at. Below
+ * that, where the odds come from and how far they can be relied on.
  */
 export function PlanStrip({
   kind,
@@ -85,6 +123,41 @@ export function PlanStrip({
       {/* Room for two lines, so that what is below stays where it is. */}
       <p className="mt-2.5 min-h-[2lh] text-ui text-muted-foreground">
         {noteOn(plan, kind)}
+      </p>
+      <Sureness kind={kind} plan={plan} />
+    </div>
+  )
+}
+
+function Sureness({ kind, plan }: { kind: MarketKind; plan: Plan | null }) {
+  const basis = plan?.basis
+  const says = (chance: number | null | undefined) =>
+    chance == null ? null : odds(chance)
+  const finish = plan && `for ${sideName(kind, plan.finish)}`
+  return (
+    <div className="mt-3 border-t pt-3">
+      <p className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <span className="eyebrow text-muted-foreground">Confidence</span>
+        <span className="text-ui font-semibold">
+          {basis ? CONFIDENCE[basis.confidence] : "No odds yet"}
+        </span>
+      </p>
+      <dl className="mt-2.5 grid grid-cols-[auto_auto_auto] justify-between gap-x-3">
+        <Step
+          label="ktrader says"
+          value={says(basis?.ktrader)}
+          detail={finish}
+        />
+        <Step label="Kalshi says" value={says(basis?.kalshi)} detail={finish} />
+        <Step
+          label="Our weight"
+          value={basis ? percent(Math.max(0, basis.weight)) : null}
+          detail="from results"
+        />
+      </dl>
+      {/* Room for the longest reason: three lines on a phone, two on a wide card. */}
+      <p className="mt-2.5 min-h-[3lh] text-ui text-muted-foreground @md/call:min-h-[2lh]">
+        {plan ? reasonFor(plan) : null}
       </p>
     </div>
   )

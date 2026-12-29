@@ -123,6 +123,9 @@ likely to end, which side to buy, the most to pay and the price to sell at.
 - **Not proven.** Where results do not support our odds, the blend is Kalshi's own price.
   The plan then uses ktrader's own odds and says so. Its buy-in price must also be good by
   Kalshi's odds, so it is always below the price on offer. It is never a call.
+- **Basis.** ktrader's odds, Kalshi's odds, the weight past results give to ktrader and the
+  margin of error, two standard errors. `confidence` sums them up. The margin holds the doubt
+  about that weight only: how often such odds came true is in the Journal's calibration.
 
 A plan is for reading. The rules, the backtests and the bot do not use it.
 

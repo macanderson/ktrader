@@ -92,7 +92,7 @@ describe("a plan", () => {
   })
 
   it("treats both sides alike", () => {
-    const { odds, edge, finishOdds, ...no } = plan({
+    const { odds, edge, finishOdds, basis, ...no } = plan({
       quote: quoteOf(5_000, 5_100),
       blended: 0.44,
     })
@@ -106,6 +106,9 @@ describe("a plan", () => {
     expect(odds).toBeCloseTo(0.56, 12)
     expect(finishOdds).toBeCloseTo(0.56, 12)
     expect(edge).toBeCloseTo(425, 9)
+    // YES is 60% by ktrader and 50.5% by Kalshi. Both are told as the chance of NO.
+    expect(basis.ktrader).toBeCloseTo(0.4, 12)
+    expect(basis.kalshi).toBeCloseTo(0.495, 12)
   })
 
   it("names the likely side while neither is worth its price", () => {
@@ -166,7 +169,42 @@ describe("a plan", () => {
       buyUpTo: null,
       sellFrom: null,
       proven: false,
+      basis: {
+        ktrader: 0.6,
+        kalshi: null,
+        weight: 0,
+        low: null,
+        high: null,
+        confidence: "unproven",
+      },
     })
+  })
+
+  it("says what its odds are made of and how far they can be relied on", () => {
+    const { basis } = plan()
+    expect(basis).toMatchObject({
+      ktrader: 0.6,
+      kalshi: 0.495,
+      weight: 0.5,
+      confidence: "backed",
+    })
+    // 56%, give or take two standard errors of 1%.
+    expect(basis.low).toBeCloseTo(0.54, 12)
+    expect(basis.high).toBeCloseTo(0.58, 12)
+    // Give or take 8%, Kalshi's 49.5% is as good an answer.
+    expect(plan({ oddsError: 0.04 }).basis.confidence).toBe("margin")
+    expect(plan({ oddsError: 0.4 }).basis).toMatchObject({ low: 0, high: 1 })
+    const none = { low: null, high: null }
+    for (const oddsError of [null, NaN, -1])
+      expect(plan({ oddsError }).basis).toMatchObject({
+        ...none,
+        confidence: "unknown",
+      })
+    for (const modelWeight of [0, -0.2])
+      expect(plan({ modelWeight }).basis).toMatchObject({
+        ...none,
+        confidence: "unproven",
+      })
   })
 
   it("names no price while the odds or the quote cannot be relied on", () => {
@@ -218,12 +256,14 @@ describe("whatever the market does", () => {
       const { verdict } = score(inputs)
       if (verdict.kind !== "trade") continue
       calls++
-      const { side, edge, buyUpTo, proven } = plan(inputs)
-      expect({ side, edge, buyUpTo, proven }).toEqual({
+      const { side, edge, buyUpTo, proven, basis } = plan(inputs)
+      const { confidence } = basis
+      expect({ side, edge, buyUpTo, proven, confidence }).toEqual({
         side: verdict.side,
         edge: verdict.edge,
         buyUpTo: verdict.maxPrice,
         proven: true,
+        confidence: "backed",
       })
     }
     expect(calls).toBeGreaterThan(200)

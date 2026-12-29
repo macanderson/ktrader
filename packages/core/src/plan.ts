@@ -14,7 +14,7 @@ import {
   THRESHOLDS,
 } from "./decide"
 import type { ScoreInputs } from "./decide"
-import type { Plan } from "./desk"
+import type { Basis, Plan } from "./desk"
 import { feePerContract } from "./fees"
 import { impliedOdds } from "./market"
 import type { MarketSpec, Quote, Side } from "./market"
@@ -55,7 +55,34 @@ export function planOf(inputs: PlanInputs): Plan | null {
     buyUpTo: isReliable ? highestPrice(side, sure, needed, spec) : null,
     sellFrom: isReliable ? lowestSale(side, worth, spec) : null,
     proven,
+    basis: basisOf(inputs, finish, oddsFor(finish), proven),
   }
+}
+
+/** Where the odds of `finish` come from, and how far they can be relied on. */
+function basisOf(
+  { quote, fair, modelWeight, oddsError }: PlanInputs,
+  finish: Side,
+  odds: number,
+  proven: boolean
+): Basis {
+  const chance = (yes: number | null): number | null =>
+    !isChance(yes) ? null : finish === "yes" ? yes : 1 - yes
+  const known = {
+    ktrader: chance(fair?.yes ?? null),
+    kalshi: chance(quote && impliedOdds(quote)),
+    weight: modelWeight,
+  }
+  const nothing = { low: null, high: null }
+  if (!proven) return { ...known, ...nothing, confidence: "unproven" }
+  if (oddsError === null || !(oddsError >= 0) || known.kalshi === null)
+    return { ...known, ...nothing, confidence: "unknown" }
+
+  const margin = THRESHOLDS.minErrors * oddsError
+  const low = Math.max(0, odds - margin)
+  const high = Math.min(1, odds + margin)
+  const isInside = low <= known.kalshi && known.kalshi <= high
+  return { ...known, low, high, confidence: isInside ? "margin" : "backed" }
 }
 
 /** What `side` is worth by Kalshi's odds. Nothing when there are none. */

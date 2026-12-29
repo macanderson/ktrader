@@ -55,9 +55,7 @@ export function PickTable({
 }) {
   const { rows, slot } = rowsAround(all, most, price)
   const kind = rows[0]?.spec.kind
-  const isUnproven = rows.some(
-    ({ plan }) => plan?.proven === false && plan.buyUpTo !== null
-  )
+  const isUnproven = rows.some(({ plan }) => plan?.proven === false)
   return (
     <div className={cn("@container/picks", className)}>
       <div
@@ -112,7 +110,7 @@ export function PickTable({
         Buy at that price or less. Sell at that price or more, or hold to the
         result. A filled price is worth buying now.
         {isUnproven &&
-          " * From ktrader's own odds, which results have not backed yet."}
+          " * ktrader's own odds, which results have not backed yet."}
       </p>
     </div>
   )
@@ -174,6 +172,7 @@ function Pick({
               {callWord(kind, plan.finish)}
             </span>
             {odds(plan.finishOdds)}
+            {!plan.proven && "*"}
           </span>
         ) : (
           <Missing />
@@ -190,7 +189,6 @@ function Pick({
             <>
               {call !== null && "Buy "}
               {sideWord(plan.side)} {cents(plan.buyUpTo)}
-              {!plan.proven && "*"}
             </>
           )}
         </span>
