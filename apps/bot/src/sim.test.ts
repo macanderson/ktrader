@@ -17,6 +17,13 @@
  * 7. The signal log is one unbroken chain: every order that opens a position
  *    has exactly one line, written before its market closed, and every trade
  *    of such an order is in it once.
+ * 8. Once a loss has reached its limit the run ends for that reason. What waits
+ *    is canceled, nothing that opens a position leaves any more, and a process
+ *    that starts later leaves it at that.
+ *
+ * A limit on losses is hard to reach: an order is refused when its worst case
+ * would go past one. So promise 8 has days of its own, on which the owner narrows
+ * a limit to what is lost already.
  *
  * A few seeds run with every check. `SIM_SEEDS=2000` runs more.
  */
@@ -26,8 +33,10 @@ import type {
   MarketSpec,
   OrderRequest,
   RiskLimits,
+  StopReason,
 } from "@ktrader/core"
 import { CONTRACT, DOLLAR, PRICE_ONE } from "@ktrader/core"
+import type { Account } from "@ktrader/core/risk/account"
 import {
   drawdown,
   marketRisk,
@@ -37,6 +46,7 @@ import {
   totalPnl,
   totalRisk,
 } from "@ktrader/core/risk/account"
+import { MAX_ORDER_LIFE_MS } from "@ktrader/core/risk/limits"
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import { createPaperExchange } from "@ktrader/core/sim/paper-exchange"
 import type { Faults, News } from "@ktrader/core/sim/unreliable-exchange"
@@ -129,6 +139,31 @@ function must(ok: boolean, what: string): asserts ok {
   if (!ok) throw new Error(what)
 }
 
+type LossStop = Extract<StopReason, "daily_loss" | "total_loss" | "drawdown">
+
+/** The limits that end a run once a loss has reached them. */
+const LOSS_LIMITS = [
+  ["daily_loss", "maxDailyLoss"],
+  ["total_loss", "maxTotalLoss"],
+  ["drawdown", "maxDrawdown"],
+] as const satisfies readonly (readonly [LossStop, keyof RiskLimits])[]
+
+const isLossStop = (reason: StopReason | null): reason is LossStop =>
+  LOSS_LIMITS.some(([stop]) => stop === reason)
+
+/** What counts against each of them, by an account's books. */
+const lossOf = (account: Account, stop: LossStop, now: number): number =>
+  stop === "drawdown"
+    ? drawdown(account)
+    : stop === "total_loss"
+      ? -totalPnl(account)
+      : -pnlOnDay(account, now)
+
+/** A loss may stand at its limit for this long before the run ends: the lease of a dead process, and a few tries to read and to save. */
+const STOP_WITHIN_MS = 15_000
+/** What waits is gone this long after the stop: an order that is not renewed lives no longer, whatever gets lost. */
+const GONE_WITHIN_MS = MAX_ORDER_LIFE_MS + 5_000
+
 const newTally = () => ({
   sent: 0,
   filled: 0,
@@ -141,8 +176,25 @@ const newTally = () => ({
   refusedSignals: 0,
   remainders: 0,
   stops: {} as Record<string, number>,
+  /** Days on which the owner narrowed a limit to a loss. */
+  narrowed: 0,
+  /** Orders that were in the book when a loss ended the run. */
+  waitingAtStop: 0,
+  /** Processes that started after such a stop, while the markets were still open. */
+  startsAfterStop: 0,
+  /** Days on which the bot could also switch itself off. */
+  switchedOff: 0,
 })
 type Tally = ReturnType<typeof newTally>
+
+function addTo(total: Tally, tally: Tally): void {
+  for (const key of Object.keys(tally) as (keyof Tally)[]) {
+    if (key === "stops") continue
+    total[key] += tally[key]
+  }
+  for (const [reason, count] of Object.entries(tally.stops))
+    total.stops[reason] = (total.stops[reason] ?? 0) + count
+}
 
 /** One process: a trader, its gateway and whether it is still alive. */
 interface Process {
@@ -152,7 +204,12 @@ interface Process {
   gateways: FlakyGateway[]
 }
 
-async function run(seed: number, trouble: Trouble): Promise<Tally> {
+/** One day. With `loss` the owner narrows that limit during the day to what is lost by then. */
+async function run(
+  seed: number,
+  trouble: Trouble,
+  loss?: (typeof LOSS_LIMITS)[number]
+): Promise<Tally> {
   const feed = dayOf(seed)
   const random = createRandom(seed * 7_919 + 13)
   const pick = (limit: number): number => Math.floor(random.uniform() * limit)
@@ -188,7 +245,25 @@ async function run(seed: number, trouble: Trouble): Promise<Tally> {
       waiting = []
       return news
     },
+    // Promise 8, at the line itself: a gateway that was told to stop refuses before this.
+    place(request: OrderRequest, ts: number): void {
+      hold(
+        request.reduceOnly || inStore.stopped === null,
+        `${request.clientId} left after a loss had ended the run`
+      )
+      exchange.place(request, ts)
+    },
+    renew(clientId: string, expiresTs: number, ts: number): void {
+      hold(inStore.stopped === null, `${clientId} was renewed after the stop`)
+      exchange.renew(clientId, expiresTs, ts)
+    },
+    cancel(clientId: string, ts: number): void {
+      canceled.add(clientId)
+      exchange.cancel(clientId, ts)
+    },
   }
+  /** Every order that somebody tried to cancel. */
+  const canceled = new Set<string>()
 
   const limits: RiskLimits = limitsOf(pick)
   const mode = seed % 2 === 0 ? "paper" : "demo"
@@ -204,6 +279,8 @@ async function run(seed: number, trouble: Trouble): Promise<Tally> {
   const inStore = {
     lease: { holder: "", leaseUntil: 0 },
     state: null as BotSaved | null,
+    /** How a loss ended the run, once that is saved. */
+    stopped: null as { runId: string; ts: number; reason: LossStop } | null,
     /** Our own ids of the orders that have a line in the signal log. */
     logged: new Set<string>(),
   }
@@ -214,6 +291,9 @@ async function run(seed: number, trouble: Trouble): Promise<Tally> {
       const state = JSON.parse(text) as BotSaved
       inStore.state = state
       inStore.lease = state.lease
+      const { run: last } = state
+      if (last?.endedTs != null && isLossStop(last.stopReason))
+        inStore.stopped ??= { runId: last.id, ts: now, reason: last.stopReason }
     }
     if (name.includes("/signals/"))
       for (const row of text.split("\n")) {
@@ -445,6 +525,68 @@ async function run(seed: number, trouble: Trouble): Promise<Tally> {
     )
   }
 
+  /* Promise 8: the days with a loss that reaches its limit. */
+
+  /** The limit as the owner has narrowed it. Null before that. */
+  let narrowed: number | null = null
+  /** Since when a loss has stood at the narrowed limit while the run went on. */
+  let lostSince: number | null = null
+  let isRestarted = false
+  // Numbers of its own, so that all other days stay as they are.
+  const narrowsFrom =
+    start + Math.floor(createRandom(seed + 2_000_000).uniform() * 60_000)
+
+  /** The owner narrows the limit to what is lost by now, once there is a loss. */
+  async function narrow(): Promise<void> {
+    const { state } = inStore
+    if (!loss || narrowed !== null || now < narrowsFrom) return
+    if (!state?.run || state.run.endedTs !== null) return
+    const [stop, limit] = loss
+    const lost = lossOf(state.account, stop, now)
+    if (lost <= 0) return
+    narrowed = lost
+    tally.narrowed++
+    await changeBotControl(store, OWNER, now, () => ({
+      limits: { ...limits, [limit]: lost },
+    }))
+  }
+
+  function judgeStop(alive: readonly Process[]): void {
+    const { state, stopped } = inStore
+    if (!loss || narrowed === null || !state?.run) return
+    if (stopped === null) {
+      const isLost = lossOf(state.account, loss[0], now) >= narrowed
+      lostSince =
+        isLost && state.run.endedTs === null ? (lostSince ?? now) : null
+      must(
+        lostSince === null || now - lostSince <= STOP_WITHIN_MS,
+        `the run goes on with a loss at its limit (${loss[0]})`
+      )
+      return
+    }
+    must(
+      state.run.id === stopped.runId && state.run.endedTs !== null,
+      "a run started after a loss had ended the last one"
+    )
+    must(state.run.stopReason === loss[0], `it ended for ${stopped.reason}`)
+    const inBook = paper.openOrders()
+    // The look that ends the run asks for everything that waits to be canceled. What left
+    // in the same look is the sale of what is held. When the answer to the save got lost,
+    // the books are read again first, and then the deadline below counts.
+    const isToldNow = alive.some(
+      ({ trader }) => trader.state?.run?.endedTs === now
+    )
+    if (isToldNow)
+      for (const { clientId, createdTs } of inBook) {
+        if (createdTs === now) continue
+        tally.waitingAtStop++
+        must(canceled.has(clientId), `${clientId} was not canceled at the stop`)
+      }
+    if (now > stopped.ts + GONE_WITHIN_MS)
+      for (const { clientId, reduceOnly } of inBook)
+        must(reduceOnly, `${clientId} still waits long after the stop`)
+  }
+
   let processes: Process[] = [spawn()]
 
   for (const moment of feed) {
@@ -471,11 +613,21 @@ async function run(seed: number, trouble: Trouble): Promise<Tally> {
       must(broken.length === 0, broken[0] ?? "")
     }
     judgeBooks()
+    judgeStop(processes)
+    await narrow()
 
     const [first] = processes
     const isAlone = processes.length === 1 && first !== undefined
     if (isAlone && !first.life.isDead && chance(trouble.restart))
       first.life.isDead = true
+    // Some seconds after the stop everybody is gone, and a new process finds the books.
+    const { stopped } = inStore
+    if (stopped !== null && !isRestarted && now >= stopped.ts + 3_000) {
+      isRestarted = true
+      if (latest.specs.some(({ status }) => status === "open"))
+        tally.startsAfterStop++
+      for (const { life } of processes) life.isDead = true
+    }
     if (processes.some(({ life }) => life.isDead)) {
       tally.deaths++
       processes = processes.filter(({ life }) => !life.isDead)
@@ -639,6 +791,7 @@ async function run(seed: number, trouble: Trouble): Promise<Tally> {
   // The commands were only ever read: the owner's arm is as it was, unless the bot switched itself off.
   const after = await readBotControl(store, OWNER)
   must(after.control.armedTs === start, "the arm was changed")
+  if (inStore.stopped !== null && !after.control.enabled) tally.switchedOff++
   return tally
 }
 
@@ -654,12 +807,7 @@ describe("the trader behind a bad line", () => {
       for (const seed of seeds) {
         try {
           const tally = await run(seed, badDay(createRandom(seed + 500_000)))
-          for (const key of Object.keys(tally) as (keyof Tally)[]) {
-            if (key === "stops") continue
-            total[key] += tally[key]
-          }
-          for (const [reason, count] of Object.entries(tally.stops))
-            total.stops[reason] = (total.stops[reason] ?? 0) + count
+          addTo(total, tally)
         } catch (error) {
           failed.push(
             `seed ${seed}: ${error instanceof Error ? error.message : String(error)}`
@@ -683,6 +831,38 @@ describe("the trader behind a bad line", () => {
         // and a store that does not answer never looks like the owner's stop.
         expect(total.stops.position_mismatch ?? 0).toBe(0)
         expect(total.stops.stopped_by_owner ?? 0).toBe(0)
+      }
+    }
+  )
+
+  it(
+    "ends the run when a loss reaches its limit, and a restart leaves it ended",
+    { timeout: 60_000 + SEEDS * 3_000 },
+    async () => {
+      const total = newTally()
+      const failed: string[] = []
+      for (const seed of seeds) {
+        const loss = LOSS_LIMITS[seed % LOSS_LIMITS.length]
+        try {
+          const trouble = badDay(createRandom(seed + 500_000))
+          const tally = await run(seed, trouble, loss)
+          addTo(total, tally)
+        } catch (error) {
+          failed.push(
+            `seed ${seed}: ${error instanceof Error ? error.message : String(error)}`
+          )
+        }
+      }
+      process.stderr.write(`loss days: ${JSON.stringify(total)}\n`)
+      expect(failed).toEqual([])
+      if (SEEDS >= 40) {
+        // The promise had something to hold: losses of each kind, orders that waited, and starts afterwards.
+        for (const [stop] of LOSS_LIMITS)
+          expect(total.stops[stop] ?? 0, stop).toBeGreaterThan(0)
+        expect(total.narrowed).toBeGreaterThan(SEEDS / 4)
+        expect(total.waitingAtStop).toBeGreaterThan(0)
+        expect(total.startsAfterStop).toBeGreaterThan(SEEDS / 4)
+        expect(total.switchedOff).toBeGreaterThan(SEEDS / 4)
       }
     }
   )

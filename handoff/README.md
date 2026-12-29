@@ -58,16 +58,19 @@ only what someone who works in this repository should know first.
 
 ## Not proven
 
-- An update of the bot that fails on the real server. The old version should go on
-  trading. The bot's memory limit of 768 MB is also still a guess: [data #57](https://github.com/macanderson/ktrader-data/issues/57).
-- `apps/bot/src/main.ts` has no test. `lossStop` is covered by unit tests only, not
-  by the test with the unreliable exchange: [#96](https://github.com/macanderson/ktrader/issues/96).
-- That a ping keeps prices young in a quiet market. It is tested against
-  stand-ins, not against the real Kalshi: [data #55](https://github.com/macanderson/ktrader-data/issues/55).
+- The bot's template and script never ran against real AWS. CI builds its image
+  and checks that it refuses to start without its keys. The handover during an
+  update is tested with made-up time, not with two containers. Its memory limit
+  of 768 MB is a guess.
+- The bot never traded against live Kalshi prices.
 - The demo exchange is proven against the stand-in only. Nobody knows yet whether
   Kalshi's own behaves the same (answers, timing, order groups, rate limits), or
   whether it lists the Bitcoin markets this bot trades, with the same tickers and
-  an index feed. Watch the first demo run, with small limits: [data #72](https://github.com/macanderson/ktrader-data/issues/72).
+  an index feed. Watch the first demo run, with small limits.
+- The Bot page never ran against a real bot, Vercel Blob or Neon. Its tests use
+  an in-memory store and documents written by the database package's own writers.
+- That a ping keeps prices young in a quiet market is tested against stand-ins,
+  not against the real Kalshi.
 - The kept reading of the Flow history (`use cache: remote`) has only run
   without a database: [#98](https://github.com/macanderson/ktrader/issues/98).
 - The series names of the other coins were not checked against Kalshi. The
