@@ -28,6 +28,7 @@ import {
   isText,
   listOf,
   oneOf,
+  orMissing,
   shape,
 } from "./check"
 
@@ -131,12 +132,28 @@ export interface DatasetShard {
   from: number
   to: number
   bytes: number
+  /**
+   * Events of these days that are not in the shard, because they had no result when
+   * it was saved. Missing for a shard from before this was counted: then nobody knows.
+   */
+  missingEvents?: number
+}
+
+/** A day that was given up because nothing at all came back for it. It has no shard. */
+export interface EmptyDay {
+  /** Epoch ms of its first and its last midnight. */
+  from: number
+  to: number
+  /** All events that closed on it. */
+  missingEvents: number
 }
 
 export interface DatasetManifest {
   info: DatasetInfo
   /** Oldest first. */
   shards: DatasetShard[]
+  /** Oldest first. Missing in a manifest from before these were written down. */
+  emptyDays?: EmptyDay[]
   /** Shards only the version before this one had. They go when the next one is published. */
   retired: string[]
 }
@@ -167,7 +184,17 @@ const isManifest = shape<DatasetManifest>({
       from: isMoment,
       to: isMoment,
       bytes: isInteger,
+      missingEvents: orMissing(isCount),
     })
+  ),
+  emptyDays: orMissing(
+    listOf(
+      shape<EmptyDay>({
+        from: isMoment,
+        to: isMoment,
+        missingEvents: isCount,
+      })
+    )
   ),
   retired: listOf(isId),
 })
@@ -223,6 +250,7 @@ export async function saveShard(
  * Makes these shards the contents of a dataset, in one step: a browser sees the
  * old set or the new one, never a mixture. The shards of the version before stay
  * until the next publication, so a download that is under way can finish.
+ * `emptyDays` are the days between them that have no shard.
  */
 export async function publishDataset(
   store: DocumentStore,
@@ -230,7 +258,8 @@ export async function publishDataset(
     DatasetInfo,
     "id" | "title" | "kind" | "stepMs" | "lockedFrom" | "source"
   >,
-  shards: readonly DatasetShard[]
+  shards: readonly DatasetShard[],
+  emptyDays: readonly EmptyDay[] = []
 ): Promise<DatasetManifest> {
   const ordered = [...new Map(shards.map((s) => [s.name, s])).values()].sort(
     (a, b) => a.from - b.from || a.to - b.to
@@ -251,7 +280,12 @@ export async function publishDataset(
     bytes: total((shard) => shard.bytes),
   }
 
-  let manifest: DatasetManifest = { info, shards: ordered, retired: [] }
+  const contents = {
+    info,
+    shards: ordered,
+    emptyDays: [...emptyDays].sort((a, b) => a.from - b.from),
+  }
+  let manifest: DatasetManifest = { ...contents, retired: [] }
   let unused: string[] = []
   await updateDocument(store, manifestOf(about.id), (saved) => {
     const before = saved?.shards.map((shard) => shard.name) ?? []
@@ -259,7 +293,7 @@ export async function publishDataset(
     unused = (saved?.retired ?? []).filter(
       (name) => !names.includes(name) && !retired.includes(name)
     )
-    manifest = { info, shards: ordered, retired }
+    manifest = { ...contents, retired }
     return manifest
   })
   await store.remove(unused.map((name) => shardsOf(about.id) + name))
@@ -281,8 +315,10 @@ async function namesUnder(
 }
 
 /** Holds markets a rule may look at only once, after its owner has committed to it. */
-export const isLocked = (info: DatasetInfo, shard: DatasetShard): boolean =>
-  shard.to > info.lockedFrom
+export const isLocked = (
+  info: DatasetInfo,
+  { to }: Pick<DatasetShard, "to">
+): boolean => to > info.lockedFrom
 
 /** The packed markets, for `unpackBars`. Null when the shard is gone or damaged: load the manifest again. */
 export async function readShard(

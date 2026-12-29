@@ -32,11 +32,12 @@ import {
   isText,
   listOf,
   oneOf,
+  orMissing,
   orNull,
   shape,
 } from "@ktrader/db/check"
 
-import type { RunEnd, RunView } from "../api"
+import type { MissingEvents, RunEnd, RunView } from "../api"
 
 export interface RunRecord {
   /** Oldest first. */
@@ -91,6 +92,18 @@ const isProblem = shape<Extract<RunEnd, { kind: "problem" }>>({
 const isEnd: Check<RunEnd> = (value): value is RunEnd =>
   isResult(value) || isProblem(value)
 
+const isMissing = shape<MissingEvents>({
+  events: isCount,
+  days: listOf(
+    shape<MissingEvents["days"][number]>({
+      day: isId,
+      events: isCount,
+      isEmpty: isBoolean,
+    })
+  ),
+  uncountedDays: isCount,
+})
+
 const isRecord = shape<RunRecord>({
   runs: listOf(
     shape<RunView>({
@@ -103,6 +116,7 @@ const isRecord = shape<RunRecord>({
       locked: isBoolean,
       from: isMoment,
       to: isMoment,
+      missing: orMissing(isMissing),
       end: orNull(isEnd),
     })
   ),

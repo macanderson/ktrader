@@ -46,6 +46,7 @@ const dataset = (
     bytes: 1_000,
     locked: at >= 5,
   })),
+  emptyDays: [],
   opensTs: FIRST + 40 * DAY,
   through: null,
   tries: 0,

@@ -52,10 +52,16 @@ export async function publishSample(
   store: DocumentStore,
   days: readonly MarketBars[][],
   lockedFrom: number,
-  id = SAMPLE_DATASET
+  id = SAMPLE_DATASET,
+  /** How many events a day lacks, by its place in the list. The others lack none. */
+  missingEvents: Readonly<Record<number, number>> = {}
 ): Promise<DatasetManifest> {
   const shards = []
-  for (const markets of days) shards.push(await saveShard(store, id, markets))
+  for (const [at, markets] of days.entries())
+    shards.push({
+      ...(await saveShard(store, id, markets)),
+      missingEvents: missingEvents[at] ?? 0,
+    })
   return publishDataset(
     store,
     {

@@ -243,6 +243,14 @@ function isPlainHour(closeTs: number): boolean {
   return next?.closeTs === closeTs && next.length === "hour"
 }
 
+/** How many events of a series close in a period, whether or not Kalshi has them. */
+export function eventsIn(request: BarsRequest): number {
+  const { series, from, to } = request
+  // A group is one event of the hourly contracts, and many of the short ones.
+  if (series === "KXBTCD") return groupsIn(request).length
+  return Math.max(0, Math.floor(to / WINDOW) - Math.ceil(from / WINDOW) + 1)
+}
+
 type Finished = MarketSpec & { floorStrike: number; result: Side }
 
 const isFinished = (spec: MarketSpec): spec is Finished =>

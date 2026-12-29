@@ -53,6 +53,7 @@ import type {
   CommitAnswer,
   DatasetView,
   DayView,
+  EmptyDayView,
   EndReport,
   FinishAnswer,
   Refusal,
@@ -62,6 +63,7 @@ import type {
   SavedRuleView,
 } from "../api"
 import { missingIn } from "../calendar"
+import { missingEventsOf } from "../missing"
 import {
   isReaction,
   isStats,
@@ -164,7 +166,19 @@ const dayOf =
     markets: shard.markets,
     bytes: shard.bytes,
     locked: isLocked(info, shard),
+    missingEvents: shard.missingEvents,
   })
+
+const emptyDaysOf = ({
+  info,
+  emptyDays = [],
+}: DatasetManifest): EmptyDayView[] =>
+  emptyDays.map(({ from, to, missingEvents }) => ({
+    day: dayName(from),
+    to,
+    missingEvents,
+    locked: isLocked(info, { to }),
+  }))
 
 /**
  * The day on which the history job moves the lock on and the oldest locked week
@@ -216,6 +230,7 @@ function datasetView(
   return {
     info: manifest.info,
     days,
+    emptyDays: emptyDaysOf(manifest),
     opensTs: days.some(({ locked }) => locked)
       ? opensAt(manifest.info.lockedFrom)
       : null,
@@ -361,6 +376,7 @@ export async function startRun(
   if (!manifest) return NO_DATASET
   const { info } = manifest
   const days = manifest.shards.map(dayOf(manifest))
+  const emptyDays = emptyDaysOf(manifest)
   const open = days.filter(({ locked }) => !locked)
   const nameOf = namesOn(days)
 
@@ -411,6 +427,10 @@ export async function startRun(
       locked: true,
       from: info.lockedFrom,
       to: info.to,
+      missing: missingEventsOf(
+        locked,
+        emptyDays.filter((day) => day.locked)
+      ),
       end: null,
     }
     load = days
@@ -425,7 +445,9 @@ export async function startRun(
     const { rule } = parsed
     if (rule.market !== info.kind) return wrongMarket(rule.market)
     const { from, to } = request
-    load = open.filter((day) => day.to > from && day.to <= to)
+    const isAsked = (day: { to: number }): boolean =>
+      day.to > from && day.to <= to
+    load = open.filter(isAsked)
     if (load.length === 0)
       return no(
         409,
@@ -444,6 +466,10 @@ export async function startRun(
       locked: false,
       from,
       to,
+      missing: missingEventsOf(
+        load,
+        emptyDays.filter((day) => !day.locked && isAsked(day))
+      ),
       end: null,
     }
   }

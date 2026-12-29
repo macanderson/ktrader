@@ -1,11 +1,11 @@
 import { prediction } from "@ktrader/core/records/testing"
 import type { DocumentStore } from "@ktrader/db"
-import { memoryStore } from "@ktrader/db"
+import { memoryStore, publishDataset, saveShard } from "@ktrader/db"
 import { KalshiError } from "@ktrader/kalshi/rest"
 import { beforeEach, describe, expect, it } from "vitest"
 
 import { systemClock } from "../clock"
-import { fakePast } from "../testing/fake-past"
+import { fakePast, windowAt } from "../testing/fake-past"
 import { advanceTrust } from "../trust"
 import { ARCHIVE_SERIES } from "./archive"
 import { jobsHealth, LATE_AFTER_MS } from "./health"
@@ -101,6 +101,7 @@ describe("jobsHealth", () => {
       late: [],
       problems: [],
       missing: [],
+      incompleteDays: [],
     })
     expect(health.jobs.minute).toEqual({
       lastTs: NOW - MINUTE,
@@ -156,6 +157,37 @@ describe("jobsHealth", () => {
     expect(unlearned.problems).toEqual([
       "Nothing has been learned from KXBTCD yet.",
     ])
+  })
+
+  it("lists the days of a dataset that lack events, and raises no alarm", async () => {
+    const DAY = 24 * HOUR
+    const shard = async (dayEnd: number, missingEvents?: number) => ({
+      ...(await saveShard(store, "btc-15m", [windowAt(dayEnd)])),
+      missingEvents,
+    })
+    await publishDataset(
+      store,
+      {
+        id: "btc-15m",
+        title: "Bitcoin, 15 minutes",
+        kind: "updown",
+        stepMs: MINUTE,
+        lockedFrom: TODAY,
+        source: "Made up for a test.",
+      },
+      [
+        await shard(TODAY - 4 * DAY),
+        await shard(TODAY - 3 * DAY, 0),
+        await shard(TODAY - 2 * DAY, 3),
+      ],
+      [{ from: TODAY - 2 * DAY, to: TODAY - DAY, missingEvents: 96 }]
+    )
+    const health = await look()
+    expect(health.incompleteDays).toEqual([
+      { dataset: "btc-15m", day: "2026-12-26", missingEvents: 96 },
+      { dataset: "btc-15m", day: "2026-12-25", missingEvents: 3 },
+    ])
+    expect(health).toMatchObject({ ok: true, late: [], problems: [] })
   })
 
   it("says so when results cannot be looked up", async () => {

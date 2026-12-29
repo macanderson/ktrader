@@ -61,6 +61,7 @@ const dataset = (tries = 0): DatasetView => ({
     source: "Made up for a test.",
   },
   days: [],
+  emptyDays: [],
   opensTs: null,
   through: null,
   tries,

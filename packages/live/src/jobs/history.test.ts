@@ -231,6 +231,94 @@ describe("runHistory", () => {
     expect(report.failed).toBeUndefined()
   })
 
+  /** `past`, but the 15-minute day that ends at `dayEnd` has nothing to give. */
+  const pastWithout = (dayEnd: number) => {
+    const { load, asked } = past()
+    const gone: BarsLoader = async (request, signal, onWaiting) => {
+      const bars = await load(request, signal, onWaiting)
+      return request.series === "KXBTC15M" && request.to === dayEnd ? [] : bars
+    }
+    return { load, gone, asked }
+  }
+
+  it("saves how many events a day lacks with the day", async () => {
+    const store = blobLike()
+    const { load } = past()
+    const lacking: BarsLoader = async (request, signal, onWaiting) => {
+      const bars = await load(request, signal, onWaiting)
+      if (request.series !== "KXBTC15M" || request.to !== utc(11, 20))
+        return bars
+      const unsettled = bars.slice(10, 13).map(({ closeTs }) => closeTs)
+      // Two levels of one event are one event.
+      for (const closeTs of [...unsettled, ...unsettled]) onWaiting?.(closeTs)
+      return bars.filter(({ closeTs }) => !unsettled.includes(closeTs))
+    }
+    const report = await run(store, lacking, clockAt(NOW))
+    expect(report.did).toMatchObject({ state: "up_to_date", unsettled: 3 })
+    const lacks = async () => {
+      const { shards = [] } = (await loadDataset(store, "btc-15m")) ?? {}
+      return shards.map(({ missingEvents }) => missingEvents)
+    }
+    const expected = [...Array.from({ length: 43 }, () => 0), 3]
+    expect(await lacks()).toEqual(expected)
+
+    // The number stays when the lock moves on.
+    await run(store, load, clockAt(utc(11, 23) + 30 * MINUTE))
+    expect((await lacks()).slice(0, 44)).toEqual(expected)
+  })
+
+  it("asks again for a day that nothing came back for, and adds it when it comes", async () => {
+    const store = blobLike()
+    const { load, gone, asked } = pastWithout(utc(11, 20))
+    const report = await run(store, gone, clockAt(NOW))
+    expect(report.did).toMatchObject({
+      state: "waiting",
+      days: { "btc-15m": 43, "btc-hourly": 44 },
+      unsettled: 0,
+    })
+    expect(report.left).toBe(
+      "Nothing came back for the newest finished day yet. The next run asks again."
+    )
+    expect(report.failed).toBeUndefined()
+    expect((await readHistoryState(store)).through["btc-15m"]).toBe(utc(11, 19))
+
+    asked.length = 0
+    const next = await run(store, load, clockAt(NOW + 15 * MINUTE))
+    expect(asked.map(({ to }) => to)).toEqual([utc(11, 20)])
+    expect(next.did).toMatchObject({
+      state: "up_to_date",
+      days: { "btc-15m": 1 },
+    })
+    const manifest = await loadDataset(store, "btc-15m")
+    expect(manifest?.shards).toHaveLength(44)
+    expect(manifest?.emptyDays).toEqual([])
+  })
+
+  it("gives an empty day up once the next one is due, and says that all of it is missing", async () => {
+    const store = blobLike()
+    const { gone } = pastWithout(utc(11, 20))
+    const last = await run(store, gone, clockAt(utc(11, 21, 3) - 1))
+    expect(last.did.state).toBe("waiting")
+
+    const report = await run(store, gone, clockAt(utc(11, 21, 3)))
+    expect(report.did).toMatchObject({
+      state: "up_to_date",
+      days: { "btc-15m": 2, "btc-hourly": 1 },
+      unsettled: 96,
+    })
+    const emptyDays = [
+      { from: utc(11, 19), to: utc(11, 20), missingEvents: 96 },
+    ]
+    const manifest = await loadDataset(store, "btc-15m")
+    // From 8 October to 20 November: 44 days, and one of them is empty.
+    expect(manifest?.shards).toHaveLength(43)
+    expect(manifest?.emptyDays).toEqual(emptyDays)
+
+    // It is still there after the lock has moved on and more days came in.
+    await run(store, gone, clockAt(utc(11, 24, 12)))
+    expect((await loadDataset(store, "btc-15m"))?.emptyDays).toEqual(emptyDays)
+  })
+
   it("starts another day only when there is time to finish it", async () => {
     const store = blobLike()
     const clock = clockAt(NOW)
