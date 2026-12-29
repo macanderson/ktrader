@@ -368,7 +368,7 @@ const PAPER_RUN_NOTES = {
 
 /** The limit of the day is no end: the run waits for the next day. */
 const DAY_NOTE =
-  "The loss of the day reached your limit. Nothing new is opened until midnight in New York, and then the bot goes on by itself. What it holds is still managed."
+  "The loss of the day reached your limit. The bot opens nothing new until midnight in New York, or until a win brings the loss below the limit. Then it goes on by itself. What it holds is still managed."
 
 const STOP_NOTES: Record<"total_loss" | "drawdown", string> = {
   total_loss: "The loss of the run reached its limit.",
@@ -455,7 +455,7 @@ const withoutRun = <T extends { runId: string }>(row: T): Omit<T, "runId"> => {
 }
 
 /** Whether an order can only make a position smaller. */
-const closes = (
+export const closes = (
   { book, qty }: Pick<OrderRequest, "book" | "qty">,
   { qty: held }: Pick<Position, "qty">
 ): boolean => (book === "ask" ? qty <= held : qty <= -held)
@@ -1461,9 +1461,8 @@ export class Trader {
         )
       if (plan?.kind !== "rule") return
       if (control.mode !== run.mode)
-        return this.endRun(
+        return this.replaceRun(
           look,
-          "stopped_by_owner",
           `The bot was told to trade on ${MODE_WORDS[control.mode]}.`
         )
       // Before the stops: the new limits can be why the run ends.
@@ -1473,16 +1472,16 @@ export class Trader {
         ruleHash(plan.rule) !== ruleHash(run.rule) ||
         plan.counted !== run.counted
       )
-        return this.endRun(
+        return this.replaceRun(
           look,
-          "stopped_by_owner",
           "Another strategy was chosen. The bot goes on with that one."
         )
+      // An arm that is read together with the new account must not go on with the old one.
       if (asksNewAccount(accountAsked(control), draft.paperOpenedTs))
         return this.endRun(
           look,
           "stopped_by_owner",
-          "A new paper account was asked for."
+          "A new paper account was asked for. Arm the bot again to open it."
         )
       if (look.mismatch !== null)
         return this.endRun(look, "position_mismatch", look.mismatch)
@@ -1532,7 +1531,7 @@ export class Trader {
 
     if (look.mismatch !== null) this.alarm = look.mismatch
     if (this.phase !== "holding") return
-    if (!permission(control, switches, ownEndOf(run), now).ok) return
+    if (!permission(control, switches, lastEndOf(run), now).ok) return
     const { plan } = control
     if (plan?.kind !== "rule" || planProblem(plan) !== null) return
     // Before the place to trade is ready: it may be the old one that cannot be opened here.
@@ -1641,6 +1640,13 @@ export class Trader {
     const row = this.historyRun(draft, run, now)
     const isSaved = wordsOf(row) === this.savedRow
     draft.pastRuns = [...draft.pastRuns, { row, isSaved }]
+  }
+
+  /** The owner wants something else traded. That needs no new arm: the next run starts at the next look. */
+  private replaceRun(look: Look, note: string): void {
+    this.endRun(look, "stopped_by_owner", note)
+    const { run } = look.draft
+    if (run) look.draft.run = { ...run, isReplaced: true }
   }
 
   private endRun(look: Look, reason: StopReason, note: string): void {
@@ -1985,7 +1991,7 @@ export class Trader {
       this.phase !== "holding" ||
       this.venueState !== "ready" ||
       // It goes on with another strategy. That is no stop, so what it holds stays.
-      permission(this.control, this.options.switches, ownEndOf(run), now).ok
+      permission(this.control, this.options.switches, lastEndOf(run), now).ok
     )
       return
     for (const position of openPositions(draft.account)) {
@@ -2583,7 +2589,7 @@ export class Trader {
     // Armed, and only the place to trade is missing.
     const { switches } = this.options
     const wants =
-      permission(this.control, switches, ownEndOf(run), now).ok &&
+      permission(this.control, switches, lastEndOf(run), now).ok &&
       planProblem(this.control.plan) === null
     if (wants) return this.blocked === null ? "starting" : "halted"
     const byBot =
@@ -2606,7 +2612,7 @@ export class Trader {
         return this.blocked ?? this.closingOnly ?? run?.note ?? ""
       case "off": {
         const { switches } = this.options
-        const allowed = permission(this.control, switches, ownEndOf(run), now)
+        const allowed = permission(this.control, switches, lastEndOf(run), now)
         if (allowed.ok) return planProblem(this.control.plan) ?? "Starting."
         // An arm that is older than the end of the last run: why that run ended says more.
         return (allowed.stop === null && run?.note) || allowed.reason
@@ -2831,15 +2837,11 @@ const accountAsked = ({
   mode === "paper" ? money : null
 
 /**
- * When the last run ended by itself, for example at a loss limit: it takes a new arm
- * to go on after that. 0 when the owner ended it, for example with another strategy.
+ * When the last run ended, for `permission`: an arm from before that starts no new
+ * one. 0 when the run only made room for another strategy: that one may start at once.
  */
-const ownEndOf = (
-  run: Pick<SavedRun, "endedTs" | "stopReason"> | null
-): number =>
-  run === null || (run.stopReason && OWNER_STOPS.includes(run.stopReason))
-    ? 0
-    : (run.endedTs ?? 0)
+const lastEndOf = (run: TradedRun | null): number =>
+  run === null || run.isReplaced ? 0 : (run.endedTs ?? 0)
 
 /** The profit of the last run. Once its row is put aside, other books may have taken the place of its own. */
 const pnlOf = (saved: Books, run: TradedRun): Micros =>

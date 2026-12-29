@@ -616,7 +616,7 @@ describe("the history", () => {
     }
     const trader = desk.trader("a", {
       saveHistory: db.save,
-      switches: { allowLive: false, allowDemo: true },
+      switches: { allowDemo: true },
       open,
     })
     const first = market()

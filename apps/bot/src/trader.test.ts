@@ -45,7 +45,6 @@ describe("the paper bot", () => {
       mode: "paper",
       runId: null,
       note: "The bot is switched off.",
-      liveAllowed: false,
       cash: CASH,
       openOrders: [],
       positions: [],
@@ -463,38 +462,19 @@ describe("the paper bot", () => {
     expect(await desk.status()).toMatchObject({ state: "running", cash: CASH })
   })
 
-  const NARROW = { ...LIMITS, maxOrderContracts: 1, minSecondsToClose: 30 }
-
-  it("goes by the owner's limits alone on paper", async () => {
+  it("goes by the owner's limits alone, and by none that the owner has taken away", async () => {
     const desk = bench()
-    desk.trader("a", { ceilings: NARROW })
+    desk.trader("a")
     desk.list(market())
     desk.quote(TICKER, 48, 50)
-    await desk.arm(ruleWith({ size: { kind: "contracts", contracts: 2 } }))
+    const limits = { ...LIMITS, maxOrderContracts: null, maxMarketLoss: null }
+    await desk.arm(ruleWith({ size: { kind: "contracts", contracts: 40 } }), {
+      limits,
+    })
     await desk.run(6_000)
     expect(await desk.status()).toMatchObject({
-      limits: LIMITS,
-      positions: [{ qty: 2 * CONTRACT }],
-    })
-  })
-
-  it("applies the stricter of the owner's limits and its own ceilings anywhere else", async () => {
-    const desk = bench()
-    desk.trader("a", {
-      ceilings: NARROW,
-      switches: { allowLive: false, allowDemo: true },
-    })
-    desk.list(market())
-    desk.quote(TICKER, 48, 50)
-    await desk.arm(ruleWith({ size: { kind: "contracts", contracts: 2 } }), {
-      mode: "demo",
-    })
-    await desk.run(6_000)
-    expect(desk.trail.filter((step) => step.startsWith("place"))).toEqual([])
-    expect((await desk.status())?.limits).toMatchObject({
-      maxOrderContracts: 1,
-      minSecondsToClose: 30,
-      maxQuoteAgeMs: LIMITS.maxQuoteAgeMs,
+      limits,
+      positions: [{ qty: 40 * CONTRACT }],
     })
   })
 
@@ -503,7 +483,7 @@ describe("the paper bot", () => {
     desk.trader("a")
     desk.list(market())
     desk.quote(TICKER, 48, 50)
-    await desk.run(LIMITS.maxQuoteAgeMs + 1_000)
+    await desk.run((LIMITS.maxQuoteAgeMs ?? 0) + 1_000)
     await desk.arm(TAKE)
     await desk.run(6_000)
     expect(desk.trail.filter((step) => step.startsWith("place"))).toEqual([])
@@ -1077,14 +1057,28 @@ describe("a run that counts", () => {
     await desk.arm(WAIT, { plan: frozen(WAIT) })
     await desk.run(8_000)
     expect((await desk.status())?.state).toBe("running")
-    await desk.control({ plan: frozen(ruleWith({ cooldown: 9 })) })
-    await desk.run(8_000)
-    expect(await desk.status()).toMatchObject({
-      state: "off",
-      stopReason: "stopped_by_owner",
-      note: "The plan was changed. Arm the bot again to trade the new one.",
-      openOrders: [],
+    const runId = (await desk.status())?.runId
+    await desk.control({
+      plan: frozen(ruleWith({ order: WAIT.order, cooldown: 9 })),
     })
+    await desk.run(8_000)
+    // The new one trades in a run of its own, without a new arm.
+    expect(await desk.status()).toMatchObject({
+      state: "running",
+      stopReason: null,
+      openOrders: [{ ticker: TICKER }],
+    })
+    expect((await desk.status())?.runId).not.toBe(runId)
+    const stops = (await desk.signals()).flatMap(({ line }) =>
+      line.kind === "stop" ? [line] : []
+    )
+    expect(stops).toMatchObject([
+      {
+        runId,
+        reason: "stopped_by_owner",
+        note: "Another strategy was chosen. The bot goes on with that one.",
+      },
+    ])
   })
 })
 
