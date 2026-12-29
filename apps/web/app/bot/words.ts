@@ -170,7 +170,8 @@ export function askedWords(
 ): string | null {
   const { control, status } = reading
   const asked = control.limits[field.key]
-  const inForce = status?.limits[field.key] ?? asked
+  // No limit is null, so a missing status is not the same as a limit that is off.
+  const inForce = status ? status.limits[field.key] : asked
   if (asked === inForce) return null
   const words = `You asked for ${limitWords(field, asked)}`
   // Until the bot has read the newest limits, the old ones say nothing about its server.

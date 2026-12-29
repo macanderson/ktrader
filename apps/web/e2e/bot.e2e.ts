@@ -376,7 +376,7 @@ test.describe("Bot", () => {
     })
     await form.getByRole("button", { name: "Save the limits" }).click()
     await expect(form).toHaveCount(0)
-    await expect(limits).toContainText("You asked for No limit")
+    await expect(limits).toContainText("You asked for no limit")
 
     await main.getByRole("button", { name: "Arm the bot" }).click()
     const arm = page.getByRole("dialog", { name: "Arm the bot" })

@@ -142,9 +142,9 @@ export function limitText({ kind }: AmountField, value: number): string {
   return rest === "" ? String(whole) : `${whole}.${rest}`
 }
 
-/** A limit as the page lists it: "$25.00", "10", "2.0 s", "No limit". */
+/** A limit within a sentence: "$25.00", "10", "2.0 s", "no limit". */
 export function limitWords(field: AmountField, value: number | null): string {
-  if (value === null) return NO_LIMIT
+  if (value === null) return NO_LIMIT.toLowerCase()
   switch (field.kind) {
     case "dollars":
       return dollars(value)

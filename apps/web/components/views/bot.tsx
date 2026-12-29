@@ -50,7 +50,7 @@ import type {
   OrderHistory,
   RunView,
 } from "@/app/bot/api"
-import { LIMIT_FIELDS, limitWords } from "@/app/bot/limits"
+import { LIMIT_FIELDS, limitWords, NO_LIMIT } from "@/app/bot/limits"
 import { settingsNow, sizingWords } from "@/app/bot/money"
 import { ChangePaperRun } from "@/app/bot/paper-run"
 import { isArmed, keepsPaperRun, paperRunOf } from "@/app/bot/reading"
@@ -1167,7 +1167,7 @@ function Limits({
               <dt className="text-muted-foreground">{field.label}</dt>
               <dd className="text-right">
                 <span className="figure font-medium">
-                  {limitWords(field, value)}
+                  {value === null ? NO_LIMIT : limitWords(field, value)}
                 </span>
                 {asked !== null && (
                   <span className="block text-xs text-muted-foreground tabular-nums">

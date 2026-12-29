@@ -868,6 +868,26 @@ describe("what was asked for and what the bot goes by", () => {
     expect(askedWords(asked(100, NOW), most)).toBe("You asked for 100")
     expect(askedWords({ ...asked(100), status: null }, most)).toBeNull()
   })
+
+  it("knows a limit that is off from one that is not known", () => {
+    const daily = LIMIT_FIELDS.find(({ key }) => key === "maxDailyLoss")
+    if (!daily) throw new Error("The field is not there.")
+    const limited = (maxDailyLoss: number | null) => ({
+      ...DEFAULT_LIMITS,
+      maxDailyLoss,
+    })
+    const both = (inForce: number | null, wanted: number | null) =>
+      askedWords(
+        reading(
+          { mode: "live", limits: limited(inForce) },
+          { mode: "live", limits: limited(wanted), revision: NOW }
+        ),
+        daily
+      )
+    expect(both(60_000_000, null)).toBe("You asked for no limit")
+    expect(both(null, 60_000_000)).toBe("You asked for $60.00")
+    expect(both(null, null)).toBeNull()
+  })
 })
 
 describe("where the prices come from", () => {
