@@ -531,7 +531,6 @@ async function run(
   let narrowed: number | null = null
   /** Since when a loss has stood at the narrowed limit while the run went on. */
   let lostSince: number | null = null
-  let isStopJudged = false
   let isRestarted = false
   // Numbers of its own, so that all other days stay as they are.
   const narrowsFrom =
@@ -571,15 +570,18 @@ async function run(
     )
     must(state.run.stopReason === loss[0], `it ended for ${stopped.reason}`)
     const inBook = paper.openOrders()
-    // The process that ended the run asks at once for everything that waits to be canceled.
-    const [one] = alive
-    const knows = one?.trader.state?.run?.endedTs != null
-    if (!isStopJudged && knows) {
-      isStopJudged = true
-      tally.waitingAtStop += inBook.length
-      for (const { clientId } of inBook)
+    // The look that ends the run asks for everything that waits to be canceled. What left
+    // in the same look is the sale of what is held. When the answer to the save got lost,
+    // the books are read again first, and then the deadline below counts.
+    const isToldNow = alive.some(
+      ({ trader }) => trader.state?.run?.endedTs === now
+    )
+    if (isToldNow)
+      for (const { clientId, createdTs } of inBook) {
+        if (createdTs === now) continue
+        tally.waitingAtStop++
         must(canceled.has(clientId), `${clientId} was not canceled at the stop`)
-    }
+      }
     if (now > stopped.ts + GONE_WITHIN_MS)
       for (const { clientId, reduceOnly } of inBook)
         must(reduceOnly, `${clientId} still waits long after the stop`)
