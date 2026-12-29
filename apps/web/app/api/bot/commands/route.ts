@@ -1,5 +1,6 @@
 import { getDocuments } from "@ktrader/db"
 
+import { askedSide } from "../../../bot/side"
 import { isObject, route } from "../../../../server/http"
 import { sharedLimiter } from "../../../../server/limits"
 
@@ -18,8 +19,9 @@ const often = sharedLimiter({
 })
 
 /**
- * Arm, disarm, stop now or new limits. Each is one change of the bot's control
- * document, written to the list of commands first. No order is placed here:
+ * Arm, disarm, stop now or new limits, for the bot that the address names.
+ * Each is one change of its control document, written to its list of commands
+ * first. No order is placed here:
  * the bot reads the document and acts on it. Disarming and stopping are never
  * held up, however often they are asked for.
  */
@@ -30,5 +32,6 @@ export const POST = route(
     body: isObject,
     limit: { by: often, spares: ({ kind }) => takesRiskAway(kind) },
   },
-  async ({ viewer, body }) => sendCommand(await botTools(viewer), body)
+  async ({ viewer, query, body }) =>
+    sendCommand(await botTools(askedSide(query), viewer), body)
 )

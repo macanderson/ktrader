@@ -21,8 +21,11 @@ import {
 import { isHopeless } from "@ktrader/core/risk/order-machine"
 
 import type { BotReading } from "./api"
+import type { BotSide } from "./side"
 
 export interface ReadingParts {
+  /** The bot on paper when it is left out. */
+  side?: BotSide
   sample: string | null
   /** The clock of whoever read the documents. */
   now: number
@@ -105,6 +108,7 @@ export function readingOf(parts: ReadingParts): BotReading {
   const { plan } = control
   return {
     ...parts,
+    side: parts.side ?? "paper",
     silentAfter: status ? status.heartbeatTs + BOT_SILENT_MS : null,
     // Whether the demo exchange is allowed is not in the status. The bot's own note says so when it is not.
     // Nor is the end of the last run: an arm that is older than it reads as given here, and the note says more.

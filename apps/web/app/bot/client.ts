@@ -1,6 +1,7 @@
 /** The server of the Bot page, as the page reaches it. Nothing here rejects. */
 import { PATHS } from "./api"
 import type { BotActivity, Refusal } from "./api"
+import { type BotSide, withSide } from "./side"
 import type { DeskApi, Reply } from "./store"
 
 const isRefusal = (answer: unknown): answer is Refusal =>
@@ -35,14 +36,17 @@ async function askServer<T>(
   }
 }
 
-/** The bot's live log. */
-export const readActivity = (send: typeof fetch): Promise<Reply<BotActivity>> =>
-  askServer(send, PATHS.activity, {})
+/** The live log of one of the two bots. */
+export const readActivity = (
+  send: typeof fetch,
+  side: BotSide
+): Promise<Reply<BotActivity>> =>
+  askServer(send, withSide(PATHS.activity, side), {})
 
-/** `send` is the browser's `fetch`, or a stand-in for it in a test. */
-export function createApi(send: typeof fetch): DeskApi {
+/** Everything it asks is about the bot of `side`. `send` is the browser's `fetch`, or a stand-in for it in a test. */
+export function createApi(send: typeof fetch, side: BotSide): DeskApi {
   const ask = <T>(path: string, init: RequestInit): Promise<Reply<T>> =>
-    askServer(send, path, init)
+    askServer(send, withSide(path, side), init)
   return {
     reading: () => ask(PATHS.reading, {}),
     history({ check, run, before }) {

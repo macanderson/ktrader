@@ -7,14 +7,15 @@
  * says exactly that: it may or may not have been carried out.
  *
  * The list is kept in file storage next to the commands themselves, one
- * document for every month: `bot/<owner>/commands/<year>-<month>.json`. Every
- * change is a compare-and-swap, and nothing is ever removed. A document that
- * cannot be read is never taken for an empty one: that would lose what it holds.
+ * document for every month: `commands/<year>-<month>.json` in the folder of the
+ * bot, so the bot with real money has a list of its own. Every change is a
+ * compare-and-swap, and nothing is ever removed. A document that cannot be read
+ * is never taken for an empty one: that would lose what it holds.
  */
 import { setTimeout as sleep } from "node:timers/promises"
 
-import type { DocumentStore, JsonDocument, Viewer } from "@ktrader/db"
-import { jsonDocument } from "@ktrader/db"
+import type { DocumentStore, JsonDocument } from "@ktrader/db"
+import { botFolder, jsonDocument } from "@ktrader/db"
 import { isLimits, isMoney } from "@ktrader/db/bot"
 import {
   type Check,
@@ -34,6 +35,7 @@ import type {
   CommandOutcome,
   PastCommand,
 } from "../../bot/api"
+import type { BotOwner } from "../../bot/side"
 
 interface CommandFile {
   /** Oldest first. */
@@ -45,7 +47,7 @@ const isCommand: Check<PastCommand> = (value): value is PastCommand => {
   const command = value as Readonly<Record<string, unknown>>
   switch (command.kind) {
     case "arm":
-      return isInteger(command.forMs)
+      return command.forMs === null || isInteger(command.forMs)
     case "disarm":
       return true
     case "stop":
@@ -102,14 +104,14 @@ const isFile = shape<CommandFile>({
   ),
 })
 
-const folderOf = ({ userId }: Viewer): string => `bot/${userId}/commands/`
+const folderOf = (owner: BotOwner): string => `${botFolder(owner)}commands/`
 
 /** The UTC month of a moment, as "2026-12". */
 const monthOf = (ts: number): string => new Date(ts).toISOString().slice(0, 7)
 
 /** The document that holds the commands given in the month of `ts`. */
-export const commandsName = (viewer: Viewer, ts: number): string =>
-  `${folderOf(viewer)}${monthOf(ts)}.json`
+export const commandsName = (owner: BotOwner, ts: number): string =>
+  `${folderOf(owner)}${monthOf(ts)}.json`
 
 const fileOf = (name: string): JsonDocument<CommandFile> =>
   jsonDocument(name, (saved) => (isFile(saved) ? saved : null))
@@ -143,10 +145,10 @@ async function change(
 /** Writes a command down before it is carried out. `damaged` when the month's document cannot be read: nothing is written then. */
 export const recordCommand = (
   store: DocumentStore,
-  viewer: Viewer,
+  owner: BotOwner,
   entry: CommandEntry
 ): Promise<"saved" | "damaged"> =>
-  change(store, commandsName(viewer, entry.ts), (file) =>
+  change(store, commandsName(owner, entry.ts), (file) =>
     // After a lost answer this very line can be there already.
     file.entries.some(({ id }) => id === entry.id)
       ? file
@@ -156,11 +158,11 @@ export const recordCommand = (
 /** Adds what came of a command. The first word stands: a second one changes nothing. */
 export const recordOutcome = (
   store: DocumentStore,
-  viewer: Viewer,
+  owner: BotOwner,
   entry: Pick<CommandEntry, "id" | "ts">,
   outcome: CommandOutcome
 ): Promise<"saved" | "damaged"> =>
-  change(store, commandsName(viewer, entry.ts), (file) => {
+  change(store, commandsName(owner, entry.ts), (file) => {
     const found = file.entries.find(({ id }) => id === entry.id)
     if (!found || found.outcome !== null) return file
     return {
@@ -177,10 +179,10 @@ export const recordOutcome = (
  */
 export async function readCommands(
   store: DocumentStore,
-  viewer: Viewer,
+  owner: BotOwner,
   most: number
 ): Promise<Exclude<CommandList, { state: "unreachable" }>> {
-  const folder = folderOf(viewer)
+  const folder = folderOf(owner)
   const names: string[] = []
   let next: string | null = null
   do {
