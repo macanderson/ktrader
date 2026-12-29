@@ -29,14 +29,14 @@ describe("missingWords", () => {
       [{ day: "2026-10-07", to: 1, missingEvents: 96, locked: false }]
     )
     expect(missingWords(missing)).toEqual([
-      "100 events are missing from these days, because Kalshi had no result for them in time: Oct 5, 2026 (3); Oct 7, 2026 (96, the whole day); Oct 8, 2026 (1).",
+      "100 events are missing from these days, because Kalshi gave no result or no prices for them in time: Oct 5, 2026 (3); Oct 7, 2026 (96, the whole day); Oct 8, 2026 (1).",
     ])
     expect(missingCount(missing)).toBe("100 events missing")
   })
 
   it("speaks of one event, and cuts a long list of days", () => {
     expect(missingWords(missingEventsOf([day(5, 1)], []))).toEqual([
-      "1 event is missing from these days, because Kalshi had no result for it in time: Oct 5, 2026 (1).",
+      "1 event is missing from these days, because Kalshi gave no result or no prices for it in time: Oct 5, 2026 (1).",
     ])
     const many = [5, 6, 7, 8, 9, 10, 11].map((date) => day(date, 2))
     expect(missingWords(missingEventsOf(many, []))[0]).toMatch(

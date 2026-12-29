@@ -104,7 +104,7 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
     })
   ).toContainText("This will be run number 1 on this data.")
   // A day with holes says so before the run, beside its result and in the list of runs.
-  const holes = `${MISSING_EVENTS} events are missing from these days, because Kalshi had no result for them in time: Sep 8, 2026 (${MISSING_EVENTS}).`
+  const holes = `${MISSING_EVENTS} events are missing from these days, because Kalshi gave no result or no prices for them in time: Sep 8, 2026 (${MISSING_EVENTS}).`
   await expect(form).toContainText(holes)
   await expect(main(page).getByText("No test yet")).toBeVisible()
   expect(await accessibilityProblems(page)).toEqual([])

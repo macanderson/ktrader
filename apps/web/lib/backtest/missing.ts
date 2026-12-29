@@ -1,7 +1,7 @@
 /**
- * The events that a run's days lack, because Kalshi had no result for them when the
- * day was saved. For the server's record of the run and for the page, so that both
- * count the same.
+ * The events that a run's days lack, because Kalshi gave no result or no prices for
+ * them when the day was saved. For the server's record of the run and for the page,
+ * so that both count the same.
  */
 import type { DayView, EmptyDayView, MissingEvents } from "./api"
 import { dayWords } from "./draft"
@@ -63,7 +63,7 @@ export function missingWords(missing: MissingEvents | undefined): string[] {
     const others = days.length - named.length
     if (others > 0) named.push(counted(others, "other day", "other days"))
     words.push(
-      `${counted(events, "event is", "events are")} missing from these days, because Kalshi had no result for ${events === 1 ? "it" : "them"} in time: ${named.join("; ")}.`
+      `${counted(events, "event is", "events are")} missing from these days, because Kalshi gave no result or no prices for ${events === 1 ? "it" : "them"} in time: ${named.join("; ")}.`
     )
   }
   if (uncountedDays > 0)
