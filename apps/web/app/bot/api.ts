@@ -38,6 +38,8 @@ export type BotCommand =
   /** Switches the bot off. */
   | { kind: "stop" }
   | { kind: "limits"; limits: RiskLimits }
+  /** Contracts in every buy, on paper. Ends the run and takes the permission back. */
+  | { kind: "size"; contracts: number }
   /** Gives an order up for lost that nobody can find. `clientId` is our own id for it. */
   | { kind: "clear"; clientId: string }
 
@@ -185,6 +187,7 @@ export type RefusalReason =
   | "bad_plan"
   | "too_long"
   | "bad_limits"
+  | "bad_size"
   | "no_such_order"
   | "not_lost"
 

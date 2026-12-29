@@ -6,6 +6,8 @@
  * the bot said: every reading carries the server's time, and the page counts
  * on from the moment the reading arrived.
  */
+import { CONTRACT } from "@ktrader/core/units"
+
 import type {
   BotCommand,
   BotHistory,
@@ -15,7 +17,7 @@ import type {
   OrderHistory,
   Refusal,
 } from "./api"
-import { momentWords } from "./words"
+import { contractWords, momentWords } from "./words"
 
 /** The server's answer, or its no. `offline` when it did not answer at all. */
 export type Reply<T> =
@@ -98,6 +100,8 @@ const doneWords = (
         return "The bot is told to stop."
       case "limits":
         return "The new limits are saved."
+      case "size":
+        return `Every buy is now for ${contractWords(command.contracts * CONTRACT)}. Arm the bot again to trade with this size.`
       case "clear":
         return "The bot is told to count the order as over."
     }

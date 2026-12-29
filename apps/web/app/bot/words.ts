@@ -16,7 +16,7 @@ import type {
 } from "@ktrader/core"
 import { takesDefaultPlan } from "@ktrader/core"
 import { EVERY_MINUTE } from "@ktrader/core/rules/every-minute"
-import { opposite } from "@ktrader/core/units"
+import { CONTRACT, opposite } from "@ktrader/core/units"
 import type { FeedState } from "@ktrader/ui/lib/contract"
 import {
   ago,
@@ -33,6 +33,7 @@ import { sideWord, STOP_WORDS } from "@ktrader/ui/lib/words"
 import { tickerName } from "../../lib/records"
 
 import type { BotCommand, BotReading, CommandEntry, LogCheck } from "./api"
+import { type LimitField, limitWords } from "./limits"
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -73,7 +74,7 @@ export const NO_REAL_MONEY =
   "Real money is not connected in this version of the bot. It trades on paper and on Kalshi's demo exchange."
 
 /** "10 contracts", "1 contract", "2.5 contracts". */
-const contractWords = (qty: number): string =>
+export const contractWords = (qty: number): string =>
   `${contracts(qty)} ${qty === 100 ? "contract" : "contracts"}`
 
 /** "45 minutes", "4 hours", "1 day": a length of time as it was chosen. */
@@ -101,11 +102,49 @@ export const isSilent = (
 ): boolean => silentAfter !== null && now > silentAfter
 
 /** Whether a command has been given that the bot has not read yet. */
-export const isBehind = ({ control, status }: BotReading): boolean =>
+export const isBehind = ({
+  control,
+  status,
+}: Pick<BotReading, "control" | "status">): boolean =>
   status !== null &&
   control.revision > status.revision &&
   // A control document that was never written has nothing to read.
   control.revision > 0
+
+/**
+ * What was asked for when the bot goes by something stricter, and what its own
+ * server allows. Null when both are the same.
+ */
+export function askedWords(
+  reading: Pick<BotReading, "control" | "status">,
+  field: LimitField
+): string | null {
+  const { control, status } = reading
+  const asked = control.limits[field.key]
+  const inForce = status?.limits[field.key] ?? asked
+  if (asked === inForce) return null
+  const words = `You asked for ${limitWords(field, asked)}`
+  // Until the bot has read the newest limits, the old ones say nothing about its server.
+  return isBehind(reading)
+    ? words
+    : `${words}. The bot's server ${field.key === "minSecondsToClose" ? "needs" : "allows"} ${limitWords(field, inForce)}`
+}
+
+/** Why the bot would send no order of this size. Null when the limit on one order leaves room for it. */
+export function sizeProblem(
+  reading: Pick<BotReading, "control" | "status">,
+  size: number
+): string | null {
+  const { control, status } = reading
+  const asked = control.limits.maxOrderContracts
+  const inForce =
+    status === null || isBehind(reading)
+      ? asked
+      : Math.min(asked, status.limits.maxOrderContracts)
+  if (size <= inForce) return null
+  const whose = inForce < asked ? "The bot's server" : "Your own limit"
+  return `${whose} allows ${contractWords(inForce * CONTRACT)} in one order at most, so no buy of ${size.toLocaleString("en-US")} would be sent.`
+}
 
 /** What could not be read of the bot's two documents, and what that means. */
 export function readingProblems({
@@ -278,6 +317,14 @@ export function actionWords(
           "The bot goes by the stricter of these and the ceilings in its own environment, value by value.",
           nobody,
         ]
+      case "size":
+        return [
+          "This is how many contracts the bot buys each time, with paper money. The limits only cap it.",
+          "A new size is a new run. The run under way ends, every waiting order is canceled, and the permission to trade is taken back. Arm the bot again to trade with the new size.",
+          positionWords(control.flattenOnStop),
+          "A buy that would pass a limit is not sent, and not made smaller. Bigger buys reach the loss limits after fewer of them.",
+          nobody,
+        ]
       case "clear":
         return [
           "Clearing tells the bot to count this order as over, with nothing more traded. Nothing is sent to the exchange.",
@@ -425,6 +472,8 @@ export function commandWords({ command, outcome }: CommandEntry): LogWords {
         return "Stop now"
       case "limits":
         return "Change limits"
+      case "size":
+        return `Change the order size to ${contractWords(command.contracts * CONTRACT)}`
       case "clear":
         return "Clear a lost order"
     }

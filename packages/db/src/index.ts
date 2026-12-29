@@ -29,6 +29,7 @@ export {
   readBotControl,
   readBotStatus,
   setBotLimits,
+  setBotOrderSize,
   setBotPlan,
   stopBot,
   writeBotStatus,

@@ -1,6 +1,7 @@
 "use client"
 
 import type { BotStatus, Order, StopDistance } from "@ktrader/core"
+import { orderSize, sizedPlan } from "@ktrader/core"
 import type { Qty } from "@ktrader/core/units"
 import { Badge } from "@ktrader/ui/components/badge"
 import { Button } from "@ktrader/ui/components/button"
@@ -36,6 +37,7 @@ import {
 import {
   BotActions,
   ChangeLimits,
+  ChangeSize,
   ClearOrders,
   type SendCommand,
 } from "@/app/bot/actions"
@@ -47,9 +49,10 @@ import type {
   OrderHistory,
   RunView,
 } from "@/app/bot/api"
-import { LIMIT_FIELDS, limitWords } from "@/app/bot/limits"
+import { LIMIT_FIELDS, limitWords, SIZE_FIELD } from "@/app/bot/limits"
 import {
   armedWords,
+  askedWords,
   checkWords,
   commandWords,
   headline,
@@ -58,6 +61,7 @@ import {
   momentWords,
   ORDER_WORDS,
   type Reported,
+  sizeProblem,
 } from "@/app/bot/words"
 import { DataTable } from "@/components/data-table"
 import { Problems } from "@/components/held-back"
@@ -199,6 +203,11 @@ export function BotView({
           />
         </div>
         <div className={cn(SIDE, "xl:row-start-2")}>
+          <OrderSize
+            reading={reading}
+            now={now}
+            onCommand={handlers.onCommand}
+          />
           <Limits reading={reading} now={now} onCommand={handlers.onCommand} />
           <Plan reading={reading} playbook={playbook} />
           <Commands commands={history?.commands ?? null} failed={failed} />
@@ -873,6 +882,50 @@ function Stops({ reading, now }: { reading: BotReading; now: number }) {
   )
 }
 
+/** How many contracts the rule buys each time. Nothing for a plan without a fixed number. */
+function OrderSize({
+  reading,
+  now,
+  onCommand,
+}: {
+  reading: BotReading
+  now: number
+  onCommand: SendCommand
+}) {
+  const size = orderSize(reading.control)
+  if (size === null) return null
+  const problem = sizeProblem(reading, size)
+  const sized = sizedPlan(reading.control, size)
+  return (
+    <Panel
+      title="Order size"
+      description="What the rule buys each time. The limits only cap it"
+    >
+      <div className="grid gap-3">
+        {problem !== null && <Problems problems={[problem]} />}
+        <dl className={ROWS}>
+          <div className="flex items-baseline justify-between gap-4 py-2.5">
+            <dt className="text-muted-foreground">{SIZE_FIELD.label}</dt>
+            <dd className="figure text-right font-medium">
+              {limitWords(SIZE_FIELD, size)}
+            </dd>
+          </div>
+        </dl>
+        {sized.ok ? (
+          <ChangeSize
+            reading={reading}
+            size={size}
+            now={now}
+            onCommand={onCommand}
+          />
+        ) : (
+          <p className="text-xs text-muted-foreground">{sized.reason}</p>
+        )}
+      </div>
+    </Panel>
+  )
+}
+
 function Limits({
   reading,
   now,
@@ -898,8 +951,8 @@ function Limits({
     >
       <dl className={ROWS}>
         {LIMIT_FIELDS.map((field) => {
-          const asked = control.limits[field.key]
           const value = inForce[field.key]
+          const asked = askedWords(reading, field)
           return (
             <div
               key={field.key}
@@ -910,9 +963,9 @@ function Limits({
                 <span className="figure font-medium">
                   {limitWords(field, value)}
                 </span>
-                {asked !== value && (
+                {asked !== null && (
                   <span className="block text-xs text-muted-foreground tabular-nums">
-                    You asked for {limitWords(field, asked)}
+                    {asked}
                   </span>
                 )}
               </dd>
