@@ -2303,7 +2303,7 @@ export class Trader {
       (isActive ? this.positionsProblem : null) ??
       this.trouble ??
       commands ??
-      (isActive ? (this.venue?.gateway.problem ?? null) : null) ??
+      (isActive ? this.venue?.gateway.problem : null) ??
       this.unsoldProblem(saved, now)
     return {
       runId: run?.id ?? null,
