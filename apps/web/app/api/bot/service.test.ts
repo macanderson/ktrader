@@ -432,6 +432,7 @@ describe("a command", () => {
     "stop now writes down whether it sells: %s",
     async (sells) => {
       const tools = bench()
+      await writeBotStatus(tools.store, owner, STATUS)
       valueOf(await sendCommand(tools, { kind: "arm", forMs: HOUR }))
       tools.clock.now += MINUTE
       const answer = valueOf(await sendCommand(tools, { kind: "stop", sells }))
@@ -442,6 +443,31 @@ describe("a command", () => {
       expect(answer.entry.command).toEqual({ kind: "stop", sells })
     }
   )
+
+  it("stop now does not wait for a status that does not come", async () => {
+    const store = blobStore()
+    let silent = false
+    const tools = bench(owner, {
+      ...store,
+      read: (name) => {
+        if (!silent || !name.endsWith("status.json")) return store.read(name)
+        // Only the read before the stop: the answer to the page reads it again.
+        silent = false
+        return new Promise(() => undefined)
+      },
+    })
+    await writeBotStatus(tools.store, owner, STATUS)
+    valueOf(await sendCommand(tools, { kind: "arm", forMs: HOUR }))
+    silent = true
+    const answer = valueOf(
+      await sendCommand(tools, { kind: "stop", sells: true })
+    )
+    expect(silent).toBe(false)
+    expect(answer.reading.control).toMatchObject({
+      enabled: false,
+      flattenOnStop: false,
+    })
+  })
 
   it("stop now is carried out whatever is sent as the choice", async () => {
     const tools = bench()

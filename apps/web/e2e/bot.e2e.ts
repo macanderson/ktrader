@@ -673,7 +673,9 @@ test.describe("Bot", () => {
         await expect(stop).toHaveCount(0)
         await expect(
           panel(before, "Commands").getByRole("listitem").first()
-        ).toContainText(sells ? "Stop now and sell what it holds" : "Stop now")
+        ).toContainText(
+          sells ? "Stop now, asked to sell what it holds" : "Stop now"
+        )
 
         await desk.goOn()
         const after = await open(page)

@@ -283,14 +283,13 @@ describe("the rule and the mode of the next arm", () => {
 describe("whether a stop can be told to sell", () => {
   it("is so on paper only, where the bot is told to trade and where it last did", () => {
     expect(choosesSale(reading())).toBe(true)
-    expect(choosesSale(reading(null))).toBe(true)
+    // No status, or a damaged one: nobody can tell where it trades.
+    expect(choosesSale(reading(null))).toBe(false)
     for (const mode of ["demo", "live"] as const) {
       expect(choosesSale(reading({}, { mode }))).toBe(false)
       expect(choosesSale(reading({ mode }))).toBe(false)
     }
-    expect(choosesSale({ ...reading(null), statusUnreachable: true })).toBe(
-      false
-    )
+    expect(choosesSale({ ...reading(), statusUnreachable: true })).toBe(false)
     // Commands that cannot be read look like paper.
     for (const controlProblem of ["damaged", "unreachable"] as const)
       expect(choosesSale({ ...reading(), controlProblem })).toBe(false)
@@ -765,7 +764,7 @@ describe("a line of the list of commands", () => {
       "Open a new paper account with $1,000.00"
     )
     expect(commandWords(entry({ kind: "stop", sells: true }, null)).title).toBe(
-      "Stop now and sell what it holds"
+      "Stop now, asked to sell what it holds"
     )
     expect(
       commandWords(entry({ kind: "stop", sells: false }, null)).title

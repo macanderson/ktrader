@@ -41,7 +41,8 @@ export const lostOrders = (
 
 /**
  * Whether a stop can be told to sell as well. On paper only, both where the bot is
- * told to trade and where it last did: what it holds is there.
+ * told to trade and where it last did: what it holds is there. A bot without a status
+ * has nothing to sell, and a status that cannot be read says nothing about where it trades.
  */
 export const choosesSale = ({
   control,
@@ -56,7 +57,7 @@ export const choosesSale = ({
   (controlProblem === null || controlProblem === "missing") &&
   !statusUnreachable &&
   control.mode === "paper" &&
-  (status === null || status.mode === "paper")
+  status?.mode === "paper"
 
 export function readingOf(parts: ReadingParts): BotReading {
   const { control, status, now } = parts

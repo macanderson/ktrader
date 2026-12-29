@@ -563,7 +563,7 @@ export function commandWords({ command, outcome }: CommandEntry): LogWords {
         return "Disarm"
       case "stop":
         return command.sells === true
-          ? "Stop now and sell what it holds"
+          ? "Stop now, asked to sell what it holds"
           : "Stop now"
       case "limits":
         return "Change limits"

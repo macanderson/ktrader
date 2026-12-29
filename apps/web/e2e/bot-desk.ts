@@ -10,16 +10,12 @@
 import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-/** Monday 28 December 2026, half past twenty-two minutes past two in the afternoon in New York. */
-export const BOT_SAMPLE_NOW = Date.UTC(2026, 11, 28, 19, 22, 30)
+import { BOT_SAMPLE_NOW, deskFolder } from "./bot-desk-folder"
 
-/** Where the documents of a sample are, when a bot outside the web app writes them. */
-export const deskFolder = (name: string): string =>
-  join(tmpdir(), "ktrader-bot-samples", name)
+const APP = fileURLToPath(new URL("..", import.meta.url))
 
 export interface Desk {
   /** Lets the bot read its commands and go on. Comes back when it has ended and left its documents. */
@@ -42,9 +38,9 @@ export async function openDesk(name: string): Promise<Desk> {
       String(BOT_SAMPLE_NOW),
     ],
     {
-      cwd: fileURLToPath(new URL("../../bot", import.meta.url)),
+      cwd: join(APP, "..", "bot"),
       // Nothing of this machine's settings reaches it.
-      env: { NODE_ENV: "test", PATH: process.env.PATH },
+      env: { NODE_ENV: "test" },
     }
   )
   let said = ""

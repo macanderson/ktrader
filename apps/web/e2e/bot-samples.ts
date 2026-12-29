@@ -49,7 +49,7 @@ import { formatMarket } from "@ktrader/kalshi/tickers"
 
 import { sendCommand } from "../app/api/bot/service"
 import type { BotTools } from "../app/api/bot/service"
-import { BOT_SAMPLE_NOW, deskFolder } from "./bot-desk"
+import { BOT_SAMPLE_NOW, deskFolder } from "./bot-desk-folder"
 import { SAMPLE_COMMIT } from "./sample-commit"
 import { openPostgres } from "./journal-lab-samples"
 

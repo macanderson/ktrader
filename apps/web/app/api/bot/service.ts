@@ -18,6 +18,8 @@
  *
  * Every function answers with a value or a refusal in plain words.
  */
+import { setTimeout as sleep } from "node:timers/promises"
+
 import {
   type BotControl,
   knowsMoney,
@@ -456,6 +458,9 @@ async function controlNow(
   return control
 }
 
+/** How long a stop waits to learn whether it may sell. Storage that does not answer may not hold it up. */
+const SALE_WAIT_MS = 2_000
+
 /** What a stop may say about selling. Undefined leaves the setting as it is, also when nobody can tell where the bot trades. */
 async function saleOf(
   { store, viewer }: BotTools,
@@ -514,9 +519,14 @@ async function carryOut(
     case "disarm":
       await disarmBot(store, viewer, now)
       break
-    case "stop":
-      await stopBot(store, viewer, now, await saleOf(tools, command.sells))
+    case "stop": {
+      const sells = await Promise.race([
+        saleOf(tools, command.sells),
+        sleep(SALE_WAIT_MS, undefined, { ref: false }),
+      ])
+      await stopBot(store, viewer, now, sells)
       break
+    }
     case "limits":
       await setBotLimits(store, viewer, now, command.limits)
       break
