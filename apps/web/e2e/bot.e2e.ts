@@ -984,6 +984,7 @@ test.describe("Bot", () => {
     await expect(status).toContainText(
       "Your last command has not reached the bot yet."
     )
+    await show(main, "History")
     await expect(
       panel(main, "Commands").getByRole("listitem").first()
     ).toContainText("Stop now")
