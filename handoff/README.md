@@ -53,8 +53,7 @@ work that is still open. So:
   and checks that it refuses to start without its keys. The handover during an
   update is tested with made-up time, not with two containers. Its memory limit
   of 768 MB is a guess.
-- The bot never traded against live Kalshi prices, and `apps/bot/src/main.ts`
-  was started once by hand and has no test.
+- The bot never traded against live Kalshi prices.
 - The demo exchange is proven against the stand-in only. Nobody knows yet whether
   Kalshi's own behaves the same (answers, timing, order groups, rate limits), or
   whether it lists the Bitcoin markets this bot trades, with the same tickers and
@@ -63,8 +62,6 @@ work that is still open. So:
   an in-memory store and documents written by the database package's own writers.
 - That a ping keeps prices young in a quiet market is tested against stand-ins,
   not against the real Kalshi.
-- `lossStop` is covered by unit tests only, not by the test with the unreliable
-  exchange.
 - The kept reading of the Flow history (`use cache: remote`) has only run
   without a database.
 - Saving settings to an account never ran against the real Neon database. On the
