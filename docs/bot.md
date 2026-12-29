@@ -205,7 +205,8 @@ from the turn that sent an order: the turns before its end are left out, and the
 log says so. One no longer than `every` changes nothing. When the other side
 is bought, the exchange sets it off against what is held. The contracts of one window
 mostly win or lose together, so the limit for the loss on one market is what caps
-them. `permission` allows such a rule on paper only.
+them. Such a rule may trade wherever any other rule may: `permission` asks both for
+the same.
 
 `permission(control, switches, lastEndTs, now)` in `@ktrader/core` is the one
 function that decides whether the bot may open positions. The page can call it

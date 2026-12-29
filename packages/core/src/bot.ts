@@ -198,11 +198,6 @@ export function permission(
       "Real money is not allowed here. Set BOT_ALLOW_LIVE=true in the bot's environment.",
       "stopped_by_owner"
     )
-  if (mode !== "paper" && plan.rule.every !== undefined)
-    return no(
-      `A rule that buys in turns trades on paper only, not with ${MODE_WORDS[mode]}. Choose another rule.`,
-      "stopped_by_owner"
-    )
   if (mode === "live" && !plan.counted)
     return no(
       "Real money needs a frozen rule: a plan that counts, with its checksum.",

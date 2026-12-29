@@ -166,17 +166,29 @@ describe("the permission to trade", () => {
     ).toMatchObject({ ok: false, stop: "stopped_by_owner" })
   })
 
-  it("is given on paper only to a rule that buys in turns", () => {
+  it("asks a rule that buys in turns for what any rule needs, wherever it trades", () => {
     const { rule } = EVERY_MINUTE
-    for (const plan of [plain(rule), frozen(rule)]) {
-      expect(permission(control({ plan }), BOTH, 0, NOW)).toEqual({ ok: true })
-      for (const mode of ["demo", "live"] as const)
-        expect(permission(control({ mode, plan }), BOTH, 0, NOW)).toEqual({
-          ok: false,
-          stop: "stopped_by_owner",
-          reason: expect.stringContaining("trades on paper only") as string,
-        })
-    }
+    const ask = (changes: Partial<BotControl>, switches = BOTH) =>
+      permission(control(changes), switches, 0, NOW)
+    for (const plan of [plain(rule), frozen(rule)])
+      for (const mode of ["paper", "demo"] as const)
+        expect(ask({ mode, plan })).toEqual({ ok: true })
+    const live = { mode: "live", plan: frozen(rule) } as const
+    expect(ask(live)).toEqual({ ok: true })
+    // Every lock in front of real money is still there.
+    expect(ask({ ...live, plan: plain(rule) })).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("needs a frozen rule") as string,
+    })
+    expect(ask(live, { allowLive: false, allowDemo: true })).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("BOT_ALLOW_LIVE=true") as string,
+    })
+    const tooLong = { armedTs: NOW, armedUntil: NOW + 8 * 24 * 3_600_000 }
+    expect(ask({ ...live, ...tooLong })).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("lasts 7 days at most") as string,
+    })
   })
 
   it("does not take a run up again with the arm it ended under", () => {

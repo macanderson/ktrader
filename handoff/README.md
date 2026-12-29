@@ -43,8 +43,7 @@ only what someone who works in this repository should know first.
    the 15-minute rule.
 5. **The studies that need recorded order books** start when enough full days are
    recorded: [data #43](https://github.com/macanderson/ktrader-data/issues/43) and [data #107](https://github.com/macanderson/ktrader-data/issues/107).
-6. **The demo exchange**: a rehearsal and a stop drill, [data #70](https://github.com/macanderson/ktrader-data/issues/70). The rule on duty
-   trades on paper only, so the demo exchange needs another rule.
+6. **The demo exchange**: a rehearsal and a stop drill, [data #70](https://github.com/macanderson/ktrader-data/issues/70).
 
 ## Waiting for the owner
 

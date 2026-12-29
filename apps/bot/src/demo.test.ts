@@ -82,6 +82,15 @@ const WAIT = ruleWith({
   filters: { maxSpread: 20 },
 })
 
+/** Buys two contracts of the side that leads, in every minute with 14 to 2 minutes left, and holds them to the result. */
+const EVERY_MINUTE = ruleWith({
+  entry: { kind: "leader", pick: "leader" },
+  every: 60,
+  maxEntries: 13,
+  filters: { secondsLeft: { min: 120, max: 840 } },
+  size: { kind: "contracts", contracts: 2 },
+})
+
 const running: { stop: () => unknown }[] = []
 afterEach(async () => {
   for (const item of running.splice(0).reverse()) await item.stop()
@@ -556,6 +565,122 @@ describe("the trader on the demo exchange", () => {
     expect(desk.created()).toHaveLength(2)
     const stops = (await desk.signals()).filter(({ kind }) => kind === "stop")
     expect(stops).toMatchObject([{ reason: "daily_loss" }])
+  })
+})
+
+describe("a rule that buys every minute on the demo exchange", () => {
+  type Desk = Awaited<ReturnType<typeof setUp>>
+  /** Moves on to just after the turn with this many minutes left, and shows the prices of that minute. */
+  const turn = (
+    desk: Desk,
+    minutesLeft: number,
+    ...prices: [bid: number, ask: number, contracts?: number]
+  ): void => {
+    const { clock } = desk
+    clock.jump(first.closeTs - minutesLeft * 60_000 + 200 - clock.now())
+    desk.show(A, ...prices)
+  }
+  /** Waits until the books and the exchange both hold `contracts` of YES, or of NO when it is negative. */
+  const holds = async (desk: Desk, trader: Trader, contracts: number) => {
+    await desk.until(() => {
+      expect(desk.held(A)).toBe(contracts * CONTRACT)
+      expect(positionOf(trader, A)).toBe(contracts * CONTRACT)
+      expect(openOrders(trader.state?.ledger ?? {})).toEqual([])
+    })
+    const { cash } = desk.exchange.floor.account(0)
+    expect(trader.state?.account.cash).toBe(cash)
+  }
+
+  it("keeps the exchange's books when it buys again, and when it buys the other side", async () => {
+    const desk = await setUp()
+    const trader = desk.trader("a")
+    await desk.arm(EVERY_MINUTE)
+    await desk.until(async () => {
+      expect((await desk.status())?.state).toBe("running")
+    })
+    turn(desk, 13, 60, 62)
+    await holds(desk, trader, 2)
+    // Only one contract is on offer. The bot takes the other one back at once.
+    turn(desk, 12, 64, 66, 1)
+    await holds(desk, trader, 3)
+    // Now NO leads. Kalshi sets what is bought off against what is held.
+    turn(desk, 11, 30, 32)
+    await holds(desk, trader, 1)
+    // This order closes the last YES contract and opens a NO contract.
+    turn(desk, 10, 28, 30)
+    await holds(desk, trader, -1)
+    turn(desk, 9, 25, 27)
+    await holds(desk, trader, -3)
+    // Two looks in one minute buy once.
+    await desk.pass(300)
+    expect(desk.created()).toHaveLength(5)
+    expect(desk.held(A)).toBe(-3 * CONTRACT)
+
+    // The positions are compared with the exchange's all the time, and nothing was wrong.
+    const { positionsCheckedTs, ...status } = (await desk.status())!
+    expect(positionsCheckedTs).toBeGreaterThan(0)
+    expect(status).toMatchObject({
+      state: "running",
+      stopReason: null,
+      problem: null,
+      positions: [{ ticker: A, qty: -3 * CONTRACT }],
+    })
+    const start = trader.state!.account.start
+    desk.settle(A, "no")
+    await desk.until(() => {
+      expect(openPositions(trader.state!.account)).toEqual([])
+      expect(trader.state?.account.cash).toBe(
+        desk.exchange.floor.account(0).cash
+      )
+    })
+    // Bought at 62, 62, 66, 70, 70, 72, 72, 75 and 75 cents: three pay nothing, six a dollar.
+    const fees = trader.state!.account.fees
+    expect(fees).toBeGreaterThan(0)
+    expect(trader.state!.account.cash - start).toBe(
+      6 * DOLLAR - 624 * 10_000 - fees
+    )
+    expect(await checkSignalLog(desk.store, OWNER)).toMatchObject({ ok: true })
+  })
+
+  // Two contracts cost $1.24 and their fee. Two turns fit into $2.60, a third does not.
+  it.each<[keyof typeof LIMITS, string]>([
+    ["maxMarketLoss", "on this market"],
+    ["maxDailyLoss", "loss today"],
+    ["maxDrawdown", "since the best point"],
+  ])("buys no more once %s is used up", async (name, words) => {
+    const limit = 2.6 * DOLLAR
+    const desk = await setUp()
+    const trader = desk.trader("a")
+    await desk.arm(EVERY_MINUTE, { limits: { ...LIMITS, [name]: limit } })
+    await desk.until(async () => {
+      expect((await desk.status())?.state).toBe("running")
+    })
+    turn(desk, 13, 60, 62)
+    await holds(desk, trader, 2)
+    turn(desk, 12, 60, 62)
+    await holds(desk, trader, 4)
+    const refusals = async () =>
+      (await desk.signals()).flatMap((line) =>
+        line.kind === "signal" && line.refused !== null ? [line.refused] : []
+      )
+    for (const minutesLeft of [11, 10]) {
+      turn(desk, minutesLeft, 60, 62)
+      await desk.until(async () => {
+        expect(await refusals()).toHaveLength(12 - minutesLeft)
+      })
+    }
+    expect((await refusals()).join()).toContain(words)
+    expect(desk.created()).toHaveLength(2)
+    expect(desk.held(A)).toBe(4 * CONTRACT)
+    // All of it is lost, and that is still within the limit.
+    desk.settle(A, "no")
+    await desk.until(() => {
+      expect(openPositions(trader.state!.account)).toEqual([])
+    })
+    const { cash, start } = trader.state!.account
+    expect(cash).toBe(desk.exchange.floor.account(0).cash)
+    expect(start - cash).toBeGreaterThan(2.48 * DOLLAR)
+    expect(start - cash).toBeLessThan(limit)
   })
 })
 
