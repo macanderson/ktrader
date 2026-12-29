@@ -472,7 +472,9 @@ and a store that is down can be told apart. The answer to the browser never says
 - **What it never holds.** `withoutSecrets` in `apps/web/server/secrets.ts` hides the
   value of every secret setting. The part of the address behind the question mark,
   the body and the values of a query are left out. A new secret setting has to be
-  added to the list of names there.
+  added to the list of names there. Next.js also prints an error that nobody caught,
+  in its own words and with nothing hidden. So catch what a store or a database
+  throws, and call `logError`.
 - **Who writes them.** `logError` in `apps/web/server/log.ts`. `server/http.ts` calls
   it for every route made with its helper, and the Bot, Backtest and Kalshi check
   code calls it where a caught error becomes an answer. What nobody catches, in a

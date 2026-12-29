@@ -92,6 +92,11 @@ export function remainderFills(
  * later run sells what an earlier one bought, the later one gets the price of its
  * sale and the earlier one the result, as in the trade record: of a contract and
  * its opposite exactly one pays, so the two add up to what the account made.
+ *
+ * The account replays the fills of a market in the order in which they traded. A
+ * share takes them as they are heard. When one comes late, the profit that a run
+ * shows can differ by some cents until it holds nothing there. Limits and stops use
+ * the account.
  */
 export type Shares = Readonly<
   Record<string, Readonly<Record<string, Position>>>

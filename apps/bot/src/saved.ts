@@ -122,12 +122,14 @@ const isPosition = (value: unknown): boolean =>
  * does not keep them, and one that ran in between leaves them behind. What is held
  * on a market without a fitting share counts to the last run, as it did then.
  */
-function sharesOf({ account, run }: BotSaved, value: unknown): Shares {
+function sharesOf({ account, markets, run }: BotSaved, value: unknown): Shares {
   const saved = isRecord(value) ? (value as Shares) : {}
   const heldOn = (ticker: string): number => account.positions[ticker]?.qty ?? 0
   const fitting = Object.entries(saved).filter(
     ([ticker, runs]) =>
       !account.results[ticker] &&
+      // An older bot forgets a market, and its result with it. Nothing would clear a share that adds up to nothing then.
+      (heldOn(ticker) !== 0 || markets[ticker] !== undefined) &&
       isRecord(runs) &&
       Object.values(runs).every(isPosition) &&
       Object.values(runs).reduce((sum, { qty }) => sum + qty, 0) ===

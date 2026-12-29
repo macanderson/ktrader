@@ -505,6 +505,9 @@ describe("flushJournal", () => {
       "journal-damaged/2026-12-28/13-17.json",
       "journal-damaged/notes.txt",
     ])
+    // Postgres refused this one, but it can be read. So it outlives the folder above.
+    const { predictions } = await readArchivedHour(store, NOW)
+    expect(predictions.map(({ ticker }) => ticker)).toEqual(["HALF"])
   })
 
   /** Runs `work` with a database that says it is this big. */
@@ -693,15 +696,17 @@ describe("flushJournal", () => {
     await flushJournal(store, NOW + 30 * MINUTE, open)
     const { rows } = await test.postgres.query<{ ticker: string; at: number }>(
       `select ticker, (minute - ${NOW / MINUTE})::int as at
-       from ktrader.predictions where ticker <> 'WINDOW' order by ticker`
+       from ktrader.predictions where ticker <> 'WINDOW' order by ticker, minute`
     )
-    // Five minutes are left at 25, and at 24 it is six: one minute too early.
+    // Five minutes are left at 25, which is scored. The one before it keeps a trace of the contract when that is missing.
     expect(rows).toEqual([
       { ticker: "CALL", at: 3 },
+      { ticker: "RANGE", at: 24 },
       { ticker: "RANGE", at: 25 },
+      { ticker: "TEST-A", at: 24 },
       { ticker: "TEST-A", at: 25 },
     ])
-    expect(await count("predictions")).toBe(30 + 3)
+    expect(await count("predictions")).toBe(30 + 5)
 
     // What was left out of the database is in the archive once the documents go.
     await flushJournal(store, NOW + 12 * HOUR, open)
@@ -743,6 +748,58 @@ describe("flushJournal", () => {
 
     it("is empty for an hour that has none", async () => {
       expect(await readArchivedHour(store, NOW)).toEqual(EMPTY)
+    })
+
+    it("keeps what another run archives at the same moment", async () => {
+      await save(0)
+      await save(1)
+      const other = { hasRun: false }
+      const slow: DocumentStore = {
+        ...store,
+        async read(name) {
+          const found = await store.read(name)
+          // The other run does all its work between our reading the file and our writing it.
+          if (name === FILE && !other.hasRun) {
+            other.hasRun = true
+            await flushJournal(store, at(15) + 9 * HOUR, open)
+          }
+          return found
+        },
+      }
+      await flushJournal(slow, at(0) + 9 * HOUR, open)
+      expect(other.hasRun).toBe(true)
+      expect((await readArchivedHour(store, NOW)).news).toHaveLength(2)
+      expect(await names("journal/")).toEqual([])
+    })
+
+    /** Fine on its own, but Postgres refuses two results for one contract. */
+    const saveRefused = () =>
+      store.write(
+        "journal/2026-12-28/13-15.json",
+        JSON.stringify({
+          ...EMPTY,
+          outcomes: [outcome(), { ...outcome(), result: "no" }],
+          news: [newsItem({ id: "refused" })],
+        })
+      )
+
+    it("adds to a refused minute that is recorded once more", async () => {
+      await saveRefused()
+      await flushJournal(store, at(1), open)
+      await save(0)
+      await flushJournal(store, at(0) + 9 * HOUR, open)
+      const { news } = await readArchivedHour(store, NOW)
+      expect(news.map(({ id }) => id)).toEqual(["refused", "news-0"])
+    })
+
+    it("copies the minutes after a refused one although its file is damaged", async () => {
+      await store.write(FILE, "damaged")
+      await saveRefused()
+      await save(1)
+      const report = await flushJournal(store, at(2), open)
+      expect(report).toMatchObject({ status: "done", copied: 1 })
+      expect(await count("predictions")).toBe(1)
+      expect(await names("journal/")).toContain("journal/2026-12-28/13-15.json")
     })
 
     it("does not write over a damaged file, and keeps the documents", async () => {

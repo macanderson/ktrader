@@ -87,6 +87,42 @@ describe("logError", () => {
     ])
   })
 
+  it("leaves out a value that Postgres quotes", () => {
+    const lines = loggedLines()
+    const said = 'invalid input syntax for type bigint: "somebody "x" else"'
+    logError("reading", coded(said, "22P02"))
+    logError("reading", coded('relation "ktrader.runs" is missing', "42P01"))
+    expect(lines()).toMatchObject([
+      {
+        causes: [
+          { message: 'invalid input syntax for type bigint: "[value]"' },
+        ],
+      },
+      { causes: [{ message: 'relation "ktrader.runs" is missing' }] },
+    ])
+  })
+
+  it("hides the secrets that the platform for customers will bring", () => {
+    const lines = loggedLines()
+    vi.stubEnv("STRIPE_SECRET_KEY", "made-up-stripe-key")
+    vi.stubEnv("AWS_SECRET_ACCESS_KEY", "made-up-aws-key")
+    vi.stubEnv("BETTER_AUTH_SECRET", "made-up-auth-secret")
+    vi.stubEnv("BETTER_AUTH_URL", "https://ktrader.test")
+    logError(
+      "paying",
+      new Error(
+        "made-up-stripe-key made-up-aws-key made-up-auth-secret https://ktrader.test"
+      )
+    )
+    expect(lines()).toMatchObject([
+      {
+        causes: [
+          { message: "[hidden] [hidden] [hidden] https://ktrader.test" },
+        ],
+      },
+    ])
+  })
+
   it("takes whatever is thrown, also outside a request", () => {
     const lines = loggedLines()
     const circle = new Error("round")

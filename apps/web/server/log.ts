@@ -50,11 +50,18 @@ interface Cause {
   code?: string | number
 }
 
-function messageOf({ message }: Error): string {
+/** Postgres's codes for a value it cannot use. Its message then quotes the value. */
+const IS_ABOUT_A_VALUE = /^22/
+
+function messageOf({ message }: Error, code: unknown): string {
   // Drizzle adds the values of a query to its message. They can be somebody's data.
-  const own = message.startsWith("Failed query:")
+  const known = message.startsWith("Failed query:")
     ? (message.split("\nparams:", 1)[0] ?? "")
     : message
+  const own =
+    typeof code === "string" && IS_ABOUT_A_VALUE.test(code)
+      ? known.replace(/".*"/s, '"[value]"')
+      : known
   // Hidden first: a secret that is cut in half would no longer be found.
   return withoutSecrets(own).slice(0, LONGEST_MESSAGE)
 }
@@ -67,7 +74,7 @@ function causesOf(error: unknown): Cause[] {
     const { code } = next as { code?: unknown }
     causes.push({
       name: next.name,
-      message: messageOf(next),
+      message: messageOf(next, code),
       ...((typeof code === "string" || typeof code === "number") && { code }),
     })
     next = next.cause

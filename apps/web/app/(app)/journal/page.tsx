@@ -38,7 +38,7 @@ const KIND: Record<Show, string> = {
   scored:
     "One for each contract: the prediction made with five minutes left, which is the one the score counts.",
   calls: "Only the times ktrader said buy.",
-  all: "Every minute of a 15-minute window. For an hourly contract, the scored one and the calls.",
+  all: "Every minute of a 15-minute window. For an hourly contract, the scored one, the one before it and the calls.",
 }
 
 /** What the list says about its rows: which predictions they are and where they come from. */

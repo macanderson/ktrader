@@ -143,8 +143,8 @@ interface Command {
   tickers: string[]
   /** The subscription it is about. Null for a subscribe, which has none yet. */
   sid: number | null
-  /** When it left, by our clock. */
-  sentTs: number
+  /** When it left, by our clock. Null when that was set back since: then the answer proves nothing. */
+  sentTs: number | null
   deadline: number
 }
 
@@ -276,7 +276,7 @@ export class Connection {
     const read = options.now ?? Date.now
     this.now = () => {
       const now = read()
-      if (now < this.lastNow) this.clockSetBack()
+      if (now < this.lastNow) this.clockSetBack(this.lastNow - now)
       // It was set forward, or this computer slept. Proven times from before then seem older than they are, never younger.
       else if (this.isOpen && now - this.lastNow > LEAP_MS) this.forgetGap()
       this.lastNow = now
@@ -644,7 +644,9 @@ export class Connection {
     if (asked?.text !== text) return
     this.asked = null
     const ts = asked.ts - (delays.length > 0 ? Math.min(...delays) : 0)
-    this.pongTs = Math.max(ts, pongTs ?? -Infinity)
+    // Without a delay this would be our time, which does not compare with Kalshi's.
+    if (delays.length > 0 || this.sentTs === null)
+      this.pongTs = Math.max(ts, pongTs ?? -Infinity)
     this.vouch(asked.ts)
     this.options.onPong?.()
   }
@@ -691,10 +693,26 @@ export class Connection {
     this.delays = []
   }
 
-  /** Our clock was set back, so no earlier time of ours means anything any more. The next answer starts afresh. */
-  private clockSetBack(): void {
+  /**
+   * Our clock was set back by about `ms`, so no earlier time of ours proves anything
+   * any more. The next question that is answered starts afresh. What only waits for a
+   * time moves back with the clock, or it would wait until the old time comes round again.
+   */
+  private clockSetBack(ms: number): void {
     this.provenTs = this.answeredTs = this.asked = null
     this.forgetGap()
+    // As long as Kalshi says no time, this one is ours too.
+    if (this.sentTs === null) this.pongTs = null
+    if (this.heardTs !== null) this.heardTs -= ms
+    this.openedTs -= ms
+    for (const subscription of this.subscriptions.values()) {
+      const { command, waiting } = subscription
+      subscription.notBefore -= ms
+      for (const [ticker, ts] of waiting) waiting.set(ticker, ts - ms)
+      if (!command) continue
+      command.sentTs = null
+      command.deadline -= ms
+    }
   }
 
   private receive(text: string): void {
@@ -710,7 +728,7 @@ export class Connection {
     const answered = [...this.subscriptions.values()].find(
       ({ command }) => command !== null && command.id === id
     )?.command
-    if (answered) this.vouch(answered.sentTs)
+    if (answered && answered.sentTs !== null) this.vouch(answered.sentTs)
     if (frame.sentTs !== null) {
       // Until now the only clock was ours, and what it said does not compare.
       if (this.sentTs === null) this.pongTs = null
