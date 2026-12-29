@@ -57,13 +57,6 @@ export function isKind({ id }: CalendarEvent, kind: EventKind): boolean {
   return id.startsWith(`${kind}-`)
 }
 
-/** Whether a rule that skips news stays out at this moment. */
-export function isQuiet(events: readonly CalendarEvent[], ts: number): boolean {
-  return events.some(
-    ({ quietFrom, quietTo }) => quietFrom <= ts && ts < quietTo
-  )
-}
-
 /** The instant a New York clock shows this time on this day: ("2027-01-13", "08:30"). */
 export function newYorkTime(day: string, clock: string): number {
   const [year = 0, month = 0, date = 0] = day.split("-").map(Number)

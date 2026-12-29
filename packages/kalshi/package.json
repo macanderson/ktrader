@@ -6,7 +6,34 @@
   "private": true,
   "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts",
+    "./check": {
+      "browser": null,
+      "default": "./src/check.ts"
+    },
+    "./connection": {
+      "browser": null,
+      "default": "./src/connection.ts"
+    },
+    "./gateway": {
+      "browser": null,
+      "default": "./src/gateway.ts"
+    },
+    "./sign": {
+      "browser": null,
+      "default": "./src/sign.ts"
+    },
+    "./socket": {
+      "browser": null,
+      "default": "./src/socket.ts"
+    },
+    "./testing/mock-exchange": {
+      "browser": null,
+      "default": "./src/testing/mock-exchange.ts"
+    },
+    "./testing/storm": {
+      "browser": null,
+      "default": "./src/testing/storm.ts"
+    },
     "./*": "./src/*.ts"
   },
   "scripts": {
@@ -20,7 +47,6 @@
     "@types/node": "catalog:",
     "@types/ws": "catalog:",
     "eslint": "catalog:",
-    "https-proxy-agent": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   },
