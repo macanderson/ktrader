@@ -227,6 +227,10 @@ series on its own. It needs no journal: like the playbook's record, everything i
 can be worked out again from Kalshi's past prices. A backtest learns the same way as it
 goes along, so on every day it knows only what was known then.
 
+A new store starts learning 45 days back, so it knows less than a rule that was tested on
+months of prices. `trust/earlier/<series>.json` closes that gap: it holds what the days
+before had taught, worked out by a study, and `advanceTrust` adds it once.
+
 The app runs without either store: predictions are then kept in memory and the
 page says they are not being saved.
 

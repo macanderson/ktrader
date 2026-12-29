@@ -49,6 +49,35 @@ describe("advanceTrust", () => {
       expect(share).toBeGreaterThan(0.7)
   })
 
+  it("adds once what the months before had taught", async () => {
+    const old = Array.from({ length: 60 * 96 }, (_, i) =>
+      windowAt(Date.UTC(2026, 10, 1) - i * WINDOW, 0.7)
+    )
+    const earlier = learnFrom(null, old).learned
+    const { load } = fakePast({ ours: 0.7 })
+    const doubtIn = async (store: Store): Promise<number> =>
+      trustAt((await readTrust(store, SERIES))?.learned ?? null, NOW)[1]
+        ?.error ?? 9
+
+    // It may be there from the start, or come when the app has watched for weeks.
+    const [without, early, late] = [memoryStore(), memoryStore(), memoryStore()]
+    const name = `trust/earlier/${SERIES}.json`
+    await early.write(name, JSON.stringify(earlier))
+    for (const store of [without, early, late]) await catchUp(store, load, NOW)
+    expect(await doubtIn(late)).toBe(await doubtIn(without))
+    await late.write(name, JSON.stringify(earlier))
+    for (const store of [without, early, late])
+      for (const windows of [1, 2])
+        await catchUp(store, load, NOW + windows * WINDOW)
+
+    expect(await doubtIn(early)).toBeLessThan(await doubtIn(without))
+    expect(await doubtIn(late)).toBeCloseTo(await doubtIn(early), 12)
+    for (const store of [early, late])
+      expect((await readTrust(store, SERIES))?.learned?.first).toBe(
+        earlier?.first
+      )
+  })
+
   it("adds what has finished since, and saves nothing without news", async () => {
     const store = memoryStore()
     const { load, asked } = fakePast()
