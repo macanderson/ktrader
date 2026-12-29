@@ -59,6 +59,7 @@ import type {
 } from "@ktrader/core"
 import {
   accountValue,
+  asksNewAccount,
   checksumLike,
   CONTRACT,
   DOLLAR,
@@ -1354,6 +1355,13 @@ export class Trader {
           "stopped_by_owner",
           "The plan was changed. Arm the bot again to trade the new one."
         )
+      // An arm that is read together with the new account must not go on with the old one.
+      if (asksNewAccount(moneyOf(control), draft.paperOpenedTs))
+        return this.endRun(
+          look,
+          "stopped_by_owner",
+          "A new paper account was asked for. Arm the bot again to open it."
+        )
       if (look.mismatch !== null)
         return this.endRun(look, "position_mismatch", look.mismatch)
       if (this.alarm !== null)
@@ -1387,7 +1395,7 @@ export class Trader {
     // Before the place to trade is ready: it may be the old one that cannot be opened here.
     if (control.mode !== draft.mode) return this.changeMode(look)
     const money = moneyOf(control)
-    if (money !== null && money.openedTs !== draft.paperOpenedTs)
+    if (money !== null && asksNewAccount(money, draft.paperOpenedTs))
       return this.openPaper(look, money)
     if (this.venueState !== "ready") return
     // A new run belongs into a log that can be written.

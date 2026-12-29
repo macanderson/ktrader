@@ -50,8 +50,8 @@ import type {
   RunView,
 } from "@/app/bot/api"
 import { LIMIT_FIELDS, limitWords } from "@/app/bot/limits"
-import { sizingWords } from "@/app/bot/money"
-import { ChangeSettings, settingsNow } from "@/app/bot/settings"
+import { settingsNow, sizingWords } from "@/app/bot/money"
+import { ChangeSettings } from "@/app/bot/settings"
 import {
   armedWords,
   askedWords,

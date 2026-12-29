@@ -53,13 +53,17 @@ export interface JsonDocument<T> {
   save(store: DocumentStore, value: T): Promise<void>
 }
 
-/** `parse` gets whatever was in the document and answers null when that is not a `T`. */
+/**
+ * `parse` gets whatever was in the document and answers null when that is not a
+ * `T`. `write` answers what goes into the document, for one that leaves parts out.
+ */
 export function jsonDocument<T>(
   name: string,
-  parse: (saved: unknown) => T | null
+  parse: (saved: unknown) => T | null,
+  write: (value: T) => unknown = (value) => value
 ): JsonDocument<T> {
   const toJson = (value: T): Uint8Array => {
-    const body = new TextEncoder().encode(JSON.stringify(value))
+    const body = new TextEncoder().encode(JSON.stringify(write(value)))
     // A number that is not finite becomes null in JSON. Better to fail now than to find the document damaged later.
     if (parse(fromJson(body)) === null)
       throw new Error(`refused to save a broken ${name}`)

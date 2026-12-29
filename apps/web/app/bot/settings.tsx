@@ -1,13 +1,6 @@
 "use client"
 
-import type { RiskLimits } from "@ktrader/core"
-import {
-  DEFAULT_MONEY,
-  moneyWarnings,
-  opensAccount,
-  PAPER_LIMITS,
-} from "@ktrader/core/money"
-import { hasDefaultLimits } from "@ktrader/core/bot"
+import { moneyWarnings, opensAccount } from "@ktrader/core/money"
 import { Button } from "@ktrader/ui/components/button"
 import {
   Dialog,
@@ -33,6 +26,7 @@ import {
   parseMoney,
   PRESET_NAMES,
   presetTexts,
+  settingsNow,
   SIZING_FIELDS,
   SIZING_KINDS,
 } from "./money"
@@ -41,18 +35,6 @@ import { actionWords } from "./words"
 const UNITS = { $: ", in dollars", "%": ", in percent", s: ", in seconds" }
 const labelOf = ({ label, unit }: AmountField): string =>
   `${label}${unit === null ? "" : UNITS[unit]}`
-
-/** What the form starts with. Before the first arm it is what that arm would set. */
-export function settingsNow({ control }: Pick<BotReading, "control">): {
-  money: typeof DEFAULT_MONEY
-  limits: RiskLimits
-} {
-  const { money, limits } = control
-  return {
-    money: money ?? DEFAULT_MONEY,
-    limits: money === null && hasDefaultLimits(limits) ? PAPER_LIMITS : limits,
-  }
-}
 
 const NO_PROBLEMS: MoneyProblems = { limits: {} }
 

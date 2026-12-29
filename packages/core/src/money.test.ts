@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   accountValue,
+  asksNewAccount,
   type BotMoney,
   DEFAULT_MONEY,
   moneyPreset,
@@ -149,6 +150,16 @@ describe("what money is at stake", () => {
   })
 })
 
+describe("another paper account", () => {
+  it("is asked for by a time that is not the one of the account there is", () => {
+    expect(asksNewAccount(null, 7)).toBe(false)
+    expect(asksNewAccount({ openedTs: 7 }, 7)).toBe(false)
+    expect(asksNewAccount({ openedTs: 8 }, 7)).toBe(true)
+    // Settings that were lost and set again keep the account there is.
+    expect(asksNewAccount({ openedTs: 0 }, 7)).toBe(false)
+  })
+})
+
 describe("settings that work against each other", () => {
   it("are none of the ones the bot starts with", () => {
     expect(moneyWarnings(DEFAULT_MONEY, PAPER_LIMITS)).toEqual([])
@@ -169,5 +180,20 @@ describe("settings that work against each other", () => {
     expect(
       moneyWarnings(money({ minTrade: 20 * DOLLAR }), limits)
     ).toHaveLength(1)
+  })
+
+  it("name a limit of contracts that no trade can keep to", () => {
+    const warning =
+      "The limit for contracts per order is smaller than one trade."
+    const upTo = (maxOrderContracts: number) => ({
+      ...PAPER_LIMITS,
+      maxOrderContracts,
+    })
+    // Ten contracts cost less than the smallest trade of $10 at any price.
+    expect(moneyWarnings(DEFAULT_MONEY, upTo(10))).toEqual([warning])
+    expect(moneyWarnings(DEFAULT_MONEY, upTo(11))).toEqual([])
+    const fixed = money({ sizing: { kind: "contracts", contracts: 40 } })
+    expect(moneyWarnings(fixed, upTo(39))).toEqual([warning])
+    expect(moneyWarnings(fixed, upTo(40))).toEqual([])
   })
 })
