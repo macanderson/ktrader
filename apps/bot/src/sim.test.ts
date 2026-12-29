@@ -29,6 +29,7 @@
  */
 import type {
   BotControl,
+  Fill,
   LiveEvent,
   MarketSpec,
   OrderRequest,
@@ -372,6 +373,8 @@ async function run(
 
   const sentIds = new Map<string, number>()
   const history = {
+    /** The row of each run as it was saved last, and the trades saved with it. */
+    runs: new Map<string, { pnl: number; fees: number; trades: Fill[] }>(),
     orders: new Map<string, string>(),
     fills: new Set<string>(),
   }
@@ -436,6 +439,11 @@ async function run(
         for (const order of saved.orders ?? [])
           history.orders.set(order.clientId, order.status)
         for (const fill of saved.fills ?? []) history.fills.add(fill.id)
+        const { id, pnl, fees } = saved.run
+        const trades = history.runs.get(id)?.trades ?? []
+        for (const fill of saved.fills ?? [])
+          if (!trades.some((one) => one.id === fill.id)) trades.push(fill)
+        history.runs.set(id, { pnl, fees, trades })
         return Promise.resolve()
       },
     })
@@ -737,6 +745,19 @@ async function run(
       `${clientId} is ${order.status} in the books and ${history.orders.get(clientId)} in the history`
     )
   expect([...history.fills].sort()).toEqual([...account.fillIds].sort())
+
+  // The profit of each run is what its own trades brought, whichever run was on at the result.
+  for (const [id, run] of history.runs) {
+    let own = 0
+    for (const { ticker, book: side, price, qty, fee } of run.trades) {
+      const sign = side === "bid" ? 1 : -1
+      own -= sign * price * qty + fee
+      if (truth.results[ticker] === "yes") own += sign * qty * PRICE_ONE
+    }
+    must(run.pnl === own, `run ${id} made ${own}, and its row says ${run.pnl}`)
+    const fees = run.trades.reduce((sum, { fee }) => sum + fee, 0)
+    must(run.fees === fees, `run ${id} paid ${fees}, its row says ${run.fees}`)
+  }
 
   // Trades that were never told one by one, and came out of an order's totals after a restart.
   tally.remainders = account.fillIds.filter((id) =>

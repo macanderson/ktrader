@@ -57,9 +57,12 @@ it("only looks at which migrations there are, and refuses a database without the
   apply("0006_platform_tables")
   await expect(getDb()).rejects.toThrow("0007_platform_guards")
   apply("0007_platform_guards")
+  // The bot writes how the limits of a run changed, and the page shows it.
+  await expect(getDb()).rejects.toThrow("0008_limit_changes")
+  apply("0008_limit_changes")
   expect(await getDb()).not.toBe(null)
 
-  expect(asked).toHaveLength(6)
+  expect(asked).toHaveLength(7)
   for (const question of asked)
     expect(question).toMatch(
       /^select "hash", "created_at" from "drizzle"\."ktrader_migrations"$/
