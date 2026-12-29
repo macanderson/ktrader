@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { PageLike } from "./leave"
 import { leaveForSignIn, watchSession } from "./leave"
@@ -15,6 +15,10 @@ const pageAt = (pathname: string, search = "") => {
   const hide = () => events.dispatchEvent(new Event("pagehide"))
   return { page, assign, hide }
 }
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 describe("leaveForSignIn", () => {
   it("goes to the sign-in page, which leads back to this one", () => {
@@ -52,6 +56,18 @@ describe("leaveForSignIn", () => {
     const { page, assign, hide } = pageAt("/levels")
     leaveForSignIn(page)
     hide()
+    leaveForSignIn(page)
+    expect(assign).toHaveBeenCalledTimes(2)
+  })
+
+  it("tries again after half a minute when the loading was stopped and the page is still here", () => {
+    vi.useFakeTimers()
+    const { page, assign } = pageAt("/levels")
+    leaveForSignIn(page)
+    vi.advanceTimersByTime(29_000)
+    leaveForSignIn(page)
+    expect(assign).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(1_000)
     leaveForSignIn(page)
     expect(assign).toHaveBeenCalledTimes(2)
   })

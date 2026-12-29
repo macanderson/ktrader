@@ -7,6 +7,9 @@ import { SIGN_IN_PATH, signInPath } from "./gate"
 /** What the server answers in place of data once the session has ended. */
 const SIGNED_OUT_STATUS = 401
 
+/** After this long on the way, a page that is still here was held back, and may try again. */
+const GIVE_UP_MS = 30_000
+
 /** The part of a window used here. */
 export interface PageLike {
   readonly location: Pick<Location, "pathname" | "search" | "assign">
@@ -33,6 +36,8 @@ export function leaveForSignIn(page: PageLike = window): void {
   leaving.add(page)
   // The browser may keep the page and show it again on the way back. It can then leave once more.
   page.addEventListener("pagehide", () => leaving.delete(page), { once: true })
+  // Whoever stops the loading stays on the page, and no event tells of it.
+  setTimeout(() => leaving.delete(page), GIVE_UP_MS)
   page.location.assign(signInPath(`${pathname}${search}`))
 }
 

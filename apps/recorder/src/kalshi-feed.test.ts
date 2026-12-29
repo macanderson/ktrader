@@ -533,6 +533,30 @@ describe("after every loss", () => {
     expect(book?.bids).toMatchObject([{ price: 4_000, qty: 1_000 }])
   })
 
+  it("dates the loss by the last message, also when the clock was set back before it", async () => {
+    const spec = marketOf("KXBTC15M", NOON)
+    const test = await run({
+      start: NOON + MINUTE,
+      before: ({ exchange }) => {
+        exchange.floor.addMarket(spec)
+      },
+    })
+    await test.whole()
+    test.clock.jump(-5_000)
+    const setBackAt = test.clock.now()
+    test.exchange.floor.setBook(spec.ticker, { bid: [[4_000, 1_000]] })
+    await until(
+      () => only(test.of(), "delta").some(({ seenTs }) => seenTs >= setBackAt),
+      "the change"
+    )
+    const before = test.of().length
+    const lostAt = test.clock.now()
+    test.exchange.disconnect()
+    await until(() => causes(test.of().slice(before)).length > 0, "the gap")
+    const [gap] = only(test.of().slice(before), "gap")
+    expect(gap?.fromTs).toBeLessThanOrEqual(lostAt)
+  })
+
   it("finds a book that went wrong without a trace by comparing it with a fresh one", async () => {
     const spec = marketOf("KXBTC15M", NOON)
     const test = await run({

@@ -95,6 +95,8 @@ export class KalshiFeed {
   private readonly following: Following
   private readonly listings = new Map<string, Listing>()
   private readonly heard = new Map<string, number>()
+  /** When the last message of any channel was handled, by the clock as it was then. */
+  private handledTs = -Infinity
   private readonly stopping = new AbortController()
   /** Lists asked for before this moment may lack a market that opened while the news was off. */
   private recheckAt = -Infinity
@@ -224,7 +226,8 @@ export class KalshiFeed {
             `A message on ${name} could not be handled: ${sentence(reasonOf(error))}`
           )
         } finally {
-          this.heard.set(name, this.options.now())
+          this.handledTs = this.options.now()
+          this.heard.set(name, this.handledTs)
         }
       }
     const broke = (name: string) => (): void => {
@@ -291,10 +294,12 @@ export class KalshiFeed {
    * When the last thing arrived on the connection, or was written down if that
    * was later. A line gets its time a moment after its message arrived. Without
    * that moment a loss would put the last line in doubt, though it is known.
+   * Only the last message counts: a clock that was set back leaves later times
+   * behind on the channels that have been quiet since.
    */
   private lastHeard(): number | null {
     const { heardTs } = this.connection
-    return heardTs === null ? null : Math.max(heardTs, ...this.heard.values())
+    return heardTs === null ? null : Math.max(heardTs, this.handledTs)
   }
 
   private listAllNow(): void {
