@@ -206,9 +206,8 @@ test("nothing jumps when the last minute of a window starts", async ({
     page.evaluate(stability, { comesAndGoes: "Contradicting prices", time }),
   ])
   await picture("during")
-  await expect(main.getByRole("region", { name: "Final minute" })).toContainText(
-    /\b\d+ of 60 readings in/
-  )
+  const strip = main.getByRole("region", { name: "Final minute" })
+  await expect(strip).toContainText(/\d of 60 readings in/)
   expect(places).toHaveLength(1)
   expect(places[0]).toMatch(/^\d+ and \d+$/)
   expect(total, moved.join("\n")).toBeLessThan(0.01)
