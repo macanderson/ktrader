@@ -10,7 +10,7 @@
  * In Next.js, `await connection()` comes first. See `@ktrader/db`.
  *
  * The sealed weeks (`seal.ts`) stay shut here, so that no page has to think of
- * them: until they are opened, `loadRecentJournal`, `loadScores`,
+ * them: until they are opened, `loadRecentJournal`, `loadScores`, `loadPicks`,
  * `loadJournal`, `loadFlowHistory`, `loadWeights` and `loadPlaybook` give out
  * no score, total, order or history that rests on a sealed market, and no
  * result of one. `loadArchiveDay` gives out no sealed day. Each goes by the
@@ -21,11 +21,13 @@ import type {
   Choice,
   MarketKind,
   ParentOrder,
+  PickRecord,
   ScoreLine,
   TierResult,
 } from "@ktrader/core"
 import { newYorkDay, newYorkDayStart } from "@ktrader/core"
 import { calibrationBins } from "@ktrader/core/learning/calibration"
+import { scorePicks } from "@ktrader/core/learning/picks"
 import { scoreboard } from "@ktrader/core/learning/scoreboard"
 import type { Night } from "@ktrader/core/learning/trust"
 import { joinOutcomes } from "@ktrader/core/records/prediction"
@@ -40,6 +42,7 @@ import type {
 } from "@ktrader/db"
 import {
   listPredictions,
+  listSettledPicks,
   listTierDays,
   listWhaleOrders,
   readMinutes,
@@ -216,6 +219,29 @@ export async function loadScores(
   }
 }
 
+/**
+ * How the picks on the card turned out, from Postgres. For the Journal page.
+ *
+ * Only the 15-minute contracts, one pick of each: the one made with five to six
+ * minutes left, like the predictions that are scored. The levels and ranges of an
+ * hour are left out, because most of them are far from the price and right
+ * without any skill. Null until a pick has a result. Sealed contracts are not read.
+ */
+export async function loadPicks(
+  db: Db,
+  now: number,
+  { days = 30 }: Pick<ScoresQuery, "days"> = {}
+): Promise<PickRecord | null> {
+  return scorePicks(
+    await listSettledPicks(db, {
+      from: now - days * DAY,
+      kind: "updown",
+      secondsLeft: SCORED_SECONDS_LEFT,
+      leftOut: sealedSeries(now),
+    })
+  )
+}
+
 export interface JournalQuery extends ScoresQuery {
   /** Which predictions to list. The newest 200 without what they rested on, unless said otherwise. */
   entries?: PredictionQuery
@@ -227,6 +253,8 @@ export interface JournalPage extends Pick<Scores, "score" | "bins"> {
   entries: JournalLine[]
   /** For the next page of entries. Null on the last one. */
   next: string | null
+  /** How the picks turned out, over the same days as the score. Null until one has a result. */
+  picks: PickRecord | null
   /** Largest size first, over the same days as the score. Sealed contracts are not counted. */
   tiers: TierTotal[]
   /** When the newest prediction in Postgres was made: a quarter of an hour old at most while the jobs run. */
@@ -244,8 +272,9 @@ export async function loadJournal(
   { entries, ...query }: JournalQuery = {}
 ): Promise<JournalPage> {
   const { days = 30, kind } = query
-  const [scores, listed, tiers, newest] = await Promise.all([
+  const [scores, picks, listed, tiers, newest] = await Promise.all([
     loadScores(db, now, query),
+    loadPicks(db, now, { days }),
     listPredictions(db, { limit: 200, features: false, kind, ...entries }),
     sumTiers(db, { from: now - days * DAY, kind, leftOut: sealedSeries(now) }),
     listPredictions(db, { limit: 1, features: false }),
@@ -253,6 +282,7 @@ export async function loadJournal(
   return {
     score: scores.score,
     bins: scores.bins,
+    picks,
     entries: listed.rows.map(withoutSealed(now)),
     next: listed.next,
     tiers,

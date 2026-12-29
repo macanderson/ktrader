@@ -1,4 +1,9 @@
-import { newYorkDay, type SizeTier, type TierResult } from "@ktrader/core"
+import {
+  newYorkDay,
+  type Prediction,
+  type SizeTier,
+  type TierResult,
+} from "@ktrader/core"
 import { joinOutcomes } from "@ktrader/core/records/prediction"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
@@ -8,6 +13,7 @@ import { flushJournal, type Minute, recordMinute } from "./journal"
 import {
   listNews,
   listPredictions,
+  listSettledPicks,
   listTierDays,
   listWhaleOrders,
   type PredictionQuery,
@@ -474,5 +480,101 @@ describe("listWhaleOrders and listNews", () => {
     await expect(
       listWhaleOrders(db, { leftOut: { LATE: Infinity } })
     ).rejects.toThrow("not a moment")
+  })
+})
+
+describe("listSettledPicks", () => {
+  const FROM = NOW + 40 * 24 * HOUR
+  const LEFT = { min: 300, max: 359 }
+  const pick = {
+    finish: "yes",
+    side: "no",
+    buyUpTo: 4_550,
+    sellFrom: null,
+    confidence: "margin",
+  } as const
+
+  /** A contract with a prediction in each of its last seven minutes. */
+  const contract = (ticker: string, changes: Partial<Prediction> = {}) =>
+    [7, 6, 5, 4, 3, 2, 1].map((left) =>
+      prediction({
+        ticker,
+        seriesTicker: "PICKS",
+        ts: FROM + (10 - left) * MINUTE,
+        closeTs: FROM + 10 * MINUTE,
+        bid: 5_000 + left,
+        ask: left === 2 ? null : 5_100 + left,
+        pick,
+        ...changes,
+      })
+    )
+  const settled = (ticker: string) =>
+    outcome({ ticker, seriesTicker: "PICKS", closeTs: FROM + 10 * MINUTE })
+
+  beforeAll(() =>
+    save({
+      predictions: [
+        ...contract("PICKS-A"),
+        ...contract("PICKS-B", { bid: null, ask: null }),
+        ...contract("PICKS-OLD", { pick: null }),
+        ...contract("PICKS-OPEN"),
+        ...contract("PICKS-HOUR", { kind: "above" }),
+      ],
+      outcomes: ["A", "B", "OLD", "HOUR"].map((name) =>
+        settled(`PICKS-${name}`)
+      ),
+    })
+  )
+
+  it("gives one pick of each finished contract, with the prices of the minutes after it", async () => {
+    const found = await listSettledPicks(db, {
+      from: FROM,
+      kind: "updown",
+      secondsLeft: LEFT,
+    })
+    expect(found.map(({ ticker }) => ticker)).toEqual(["PICKS-A", "PICKS-B"])
+    expect(found[0]).toEqual({
+      ticker: "PICKS-A",
+      ts: FROM + 5 * MINUTE,
+      closeTs: FROM + 10 * MINUTE,
+      settledTs: FROM + 11 * MINUTE,
+      model: prediction().model,
+      blended: prediction().blended,
+      pick,
+      result: "yes",
+      quotes: [
+        { ts: FROM + 6 * MINUTE, bid: 5_004, ask: 5_104 },
+        { ts: FROM + 7 * MINUTE, bid: 5_003, ask: 5_103 },
+        { ts: FROM + 8 * MINUTE, bid: 5_002, ask: null },
+        { ts: FROM + 9 * MINUTE, bid: 5_001, ask: 5_101 },
+      ],
+    })
+    expect(found[1]?.quotes).toHaveLength(4)
+    expect(found[1]?.quotes[0]).toMatchObject({ bid: null, ask: null })
+  })
+
+  it("has no prices for a pick of the last minute", async () => {
+    const found = await listSettledPicks(db, {
+      from: FROM,
+      kind: "above",
+      secondsLeft: { min: 60, max: 60 },
+    })
+    expect(found).toMatchObject([{ ticker: "PICKS-HOUR", quotes: [] }])
+  })
+
+  it("reads nothing from before the start or about what is left out", async () => {
+    const query = { kind: "updown", secondsLeft: LEFT } as const
+    const count = async (from: number, after?: number) =>
+      (
+        await listSettledPicks(db, {
+          ...query,
+          from,
+          leftOut: after === undefined ? undefined : { PICKS: after },
+        })
+      ).length
+    expect(await count(FROM + 5 * MINUTE)).toBe(2)
+    expect(await count(FROM + 5 * MINUTE + 1)).toBe(0)
+    expect(await count(FROM, FROM + 10 * MINUTE)).toBe(2)
+    expect(await count(FROM, FROM + 10 * MINUTE - 1)).toBe(0)
   })
 })

@@ -163,6 +163,15 @@ describe("the readers, after the jobs have run", () => {
     // One finished window, scored on the prediction made with five minutes left.
     expect(page.score).toMatchObject({ source: "blended", n: 1, days: 1 })
     expect(page.bins.reduce((sum, { n }) => sum + n, 0)).toBe(1)
+    // Its pick was right. One contract says nothing about the next one.
+    expect(page.picks?.all).toMatchObject({
+      contracts: 1,
+      days: 1,
+      right: 1,
+      low: 0,
+      high: 1,
+      hasEnough: false,
+    })
     expect(page.tiers.map(({ tier, orders }) => [tier, orders])).toEqual([
       ["mega", 0],
       ["whale", 0],
@@ -193,6 +202,7 @@ describe("the readers, after the jobs have run", () => {
         expect(held).toBe(prediction.seriesTicker === "KXBTC15M")
       expect(page.score).toBeNull()
       expect(page.bins).toEqual([])
+      expect(page.picks).toBeNull()
       expect(page.tiers).toEqual([])
 
       // Asking for the finished window by name does not open it either.
@@ -207,6 +217,7 @@ describe("the readers, after the jobs have run", () => {
     // The same rows, one millisecond later.
     const open = await loadJournal(db, OPENED)
     expect(open.score?.n).toBe(1)
+    expect(open.picks?.all.contracts).toBe(1)
     expect(open.tiers).toHaveLength(4)
     expect(open.entries.some((entry) => entry.outcome !== null)).toBe(true)
     expect(open.entries.some((entry) => entry.held)).toBe(false)
