@@ -36,6 +36,12 @@ const TIMING = {
 const CREATE = "POST /portfolio/events/orders"
 const CREATE_GROUP = "POST /portfolio/order_groups/create"
 const LIST_GROUPS = "GET /portfolio/order_groups"
+const TRIP_GROUP = "PUT /portfolio/order_groups"
+const DELETE_GROUP = "DELETE /portfolio/order_groups"
+
+const STOPPED = "Trading was stopped."
+const BY_KALSHI =
+  "Kalshi stopped the order group: someone tripped it, or too much filled at once."
 
 const running: { stop: () => unknown }[] = []
 afterEach(async () => {
@@ -160,6 +166,9 @@ async function comparedAgain({ requests }: MockExchange): Promise<void> {
     expect(positions().length).toBeGreaterThan(2)
   })
 }
+
+const untripped = ({ floor }: MockExchange) =>
+  [...floor.groups.values()].filter(({ tripped }) => !tripped)
 
 const inSeconds = (now: number, seconds: number): number =>
   Math.floor(now / 1_000 + seconds) * 1_000
@@ -417,10 +426,6 @@ describe("starting", () => {
 })
 
 describe("a stop while it starts", () => {
-  const STOPPED = "Trading was stopped."
-  const BY_KALSHI =
-    "Kalshi stopped the order group: someone tripped it, or too much filled at once."
-
   /** Every step of a start at which a stop can come, in their order. */
   const MOMENTS = [
     ["before its group exists", CREATE_GROUP, "request"],
@@ -447,9 +452,6 @@ describe("a stop while it starts", () => {
     return { ...setting, ...connected, setting, starting, release }
   }
 
-  const untripped = ({ floor }: MockExchange) =>
-    [...floor.groups.values()].filter(({ tripped }) => !tripped)
-
   it.each(MOMENTS)("is noticed %s", async (_, call, what) => {
     const { gateway, exchange, halts, setting, starting, release } =
       await startUpTo(call, what)
@@ -473,6 +475,7 @@ describe("a stop while it starts", () => {
   })
 
   it.each([
+    [...MOMENTS[0], STOPPED],
     [...MOMENTS[1], STOPPED],
     [...MOMENTS[2], STOPPED],
     [...MOMENTS[3], BY_KALSHI],
@@ -488,14 +491,65 @@ describe("a stop while it starts", () => {
       expect(gateway.halted).toBe(why)
       expect(halts).toEqual(why === BY_KALSHI ? [why] : [])
       expect(untripped(exchange)).toEqual([])
+
+      // It still knows after a crash.
+      gateway.stop()
+      const next = connect(setting).gateway
+      await next.start()
+      expect(next.halted).toBe(STOPPED)
     }
   )
+
+  it("is noticed when the start deletes the other process's group before that one is tripped", async () => {
+    const setting = await openExchange()
+    const { exchange } = setting
+    const trip = exchange.hold(TRIP_GROUP, "request")
+    const stopping = connect(setting).gateway.halt()
+    await trip.arrived
+    const [marker = ""] = exchange.floor.groups.keys()
+    const { gateway, halts } = connect(setting)
+    await gateway.start()
+    expect(exchange.floor.groups.has(marker)).toBe(false)
+    trip.release()
+    await stopping
+    await eventually(() => {
+      expect(gateway.halted).toBe(BY_KALSHI)
+    })
+    expect(halts).toEqual([BY_KALSHI])
+    expect(exchange.floor.groups.size).toBe(1)
+    expect(untripped(exchange)).toEqual([])
+  })
+
+  it("is noticed when the start deletes the other process's group after that one was tripped", async () => {
+    const setting = await openExchange()
+    const { exchange } = setting
+    const trip = exchange.hold(TRIP_GROUP, "request")
+    const stopping = connect(setting).gateway.halt()
+    await trip.arrived
+    const [marker = ""] = exchange.floor.groups.keys()
+    // The start has read by now that the group is open.
+    const removal = exchange.hold(DELETE_GROUP, "request")
+    const { gateway } = connect(setting)
+    const starting = gateway.start()
+    await removal.arrived
+    trip.release()
+    await stopping
+    removal.release()
+    await starting
+    expect(gateway.halted).toBe(BY_KALSHI)
+    expect(exchange.floor.groups.has(marker)).toBe(false)
+    // The start's own group is what tells the next one.
+    expect(exchange.floor.groups.size).toBe(1)
+    expect(untripped(exchange)).toEqual([])
+  })
 
   it("counts as well when it came before the start and Kalshi had nothing to stop", async () => {
     const setting = await openExchange()
     const { gateway } = connect(setting)
     await gateway.halt()
-    expect(setting.exchange.floor.groups.size).toBe(0)
+    // So that other processes know as well.
+    const groups = [...setting.exchange.floor.groups.values()]
+    expect(groups.map(({ tripped }) => tripped)).toEqual([true])
     await gateway.start()
     expect(gateway.halted).toBe(STOPPED)
     expect(untripped(setting.exchange)).toEqual([])
@@ -1050,6 +1104,43 @@ describe("stopping", () => {
     expect((await gateway.place(request())).error).toBe(halts[0])
   })
 
+  it("leaves one group behind, however often it is repeated", async () => {
+    const setting = await openExchange()
+    const { groups } = setting.exchange.floor
+    const left = () => [...groups.values()].map(({ tripped }) => tripped)
+    for (let i = 0; i < 3; i++) {
+      await connect(setting).gateway.halt()
+      expect(left()).toEqual([true])
+    }
+    // Several at the same time may leave one each. The next one clears them away.
+    const buttons = [1, 2, 3].map(() => connect(setting).gateway)
+    await Promise.all(buttons.map((gateway) => gateway.halt()))
+    expect(left().length).toBeGreaterThan(0)
+    expect(left()).not.toContain(false)
+    await connect(setting).gateway.halt()
+    expect(left()).toEqual([true])
+  })
+
+  it("trips the group it made although the answer got lost", async () => {
+    const setting = await openExchange()
+    setting.exchange.trouble(CREATE_GROUP, { kind: "answer lost" })
+    await connect(setting).gateway.halt()
+    const groups = [...setting.exchange.floor.groups.values()]
+    expect(groups.map(({ tripped }) => tripped)).toEqual([true])
+  })
+
+  it("is not confirmed when Kalshi has no group and makes none", async () => {
+    const setting = await openExchange()
+    const timing = { ...TIMING, stopMs: 100 }
+    const { gateway } = connect(setting, { timing })
+    setting.exchange.trouble(
+      CREATE_GROUP,
+      { kind: "refused", status: 503, code: "service_unavailable" },
+      1_000
+    )
+    await expect(gateway.halt()).rejects.toThrow("not confirmed the stop")
+  })
+
   it("notices a stop although the socket lost the message", async () => {
     const { gateway, exchange, clock, halts } = await setUp()
     exchange.muted.add("order_group_updates")
@@ -1227,22 +1318,100 @@ describe("going on after a stop", () => {
     expect(gateway.halted).toBeNull()
   })
 
-  it("loses against a stop from another process that finds no new group yet", async () => {
+  /** Every step of a resume at which a stop can come, in their order. */
+  const MOMENTS = [
+    ["before its new group exists", CREATE_GROUP, "request"],
+    ["before it knows its new group", CREATE_GROUP, "answer"],
+    ["before the groups are read", LIST_GROUPS, "request"],
+    ["after the groups were read", LIST_GROUPS, "answer"],
+    ["before the old group is gone", DELETE_GROUP, "request"],
+    ["after the old group is gone", DELETE_GROUP, "answer"],
+  ] as const
+
+  /** A stopped gateway that reads the groups only when it is told to. */
+  async function stopped() {
+    const timing = { ...TIMING, routineMs: 1e9 }
+    const setting = await setUp({}, { timing })
+    await setting.gateway.halt()
+    return setting
+  }
+
+  it.each(MOMENTS)(
+    "loses against a stop from another process %s",
+    async (_, call, what) => {
+      const setting = await stopped()
+      const { gateway, exchange } = setting
+      const { arrived, release } = exchange.hold(call, what)
+      // It fails when it finds out by itself. Otherwise Kalshi's message stops it again.
+      const resuming = gateway.resume().catch(() => undefined)
+      await arrived
+      await connect(setting).gateway.halt()
+      release()
+      await resuming
+      await eventually(() => {
+        expect(gateway.halted).not.toBeNull()
+      })
+      expect(untripped(exchange)).toEqual([])
+
+      // It still knows after a crash.
+      gateway.stop()
+      const next = connect(setting).gateway
+      await next.start()
+      expect(next.halted).toBe(STOPPED)
+    }
+  )
+
+  it("says that another process stopped it before its new group existed, also when the socket lost that", async () => {
+    const setting = await stopped()
+    const { gateway, exchange } = setting
+    exchange.muted.add("order_group_updates")
+    const { arrived, release } = exchange.hold(CREATE_GROUP, "request")
+    const resuming = gateway.resume()
+    await arrived
+    await connect(setting).gateway.halt()
+    release()
+    await expect(resuming).rejects.toThrow("stopped again")
+    expect(gateway.halted).toBe(STOPPED)
+
+    // From here on it knows about that stop, so this lifts it.
+    await gateway.resume()
+    expect(gateway.halted).toBeNull()
+    expect(exchange.floor.groups.size).toBe(1)
+    expect(untripped(exchange)).toHaveLength(1)
+  })
+
+  it("loses against a stop whose group it deletes before that one is tripped", async () => {
+    const setting = await stopped()
+    const { gateway, exchange } = setting
+    const trip = exchange.hold(TRIP_GROUP, "request")
+    const stopping = connect(setting).gateway.halt()
+    await trip.arrived
+    await gateway.resume()
+    expect(gateway.halted).toBeNull()
+    trip.release()
+    await stopping
+    await eventually(() => {
+      expect(gateway.halted).toBe(BY_KALSHI)
+    })
+    expect(untripped(exchange)).toEqual([])
+  })
+
+  it("lifts every stop that came before it", async () => {
     const setting = await setUp()
     const { gateway, exchange } = setting
+    // The lists have to tell.
+    exchange.muted.add("order_group_updates")
     await gateway.halt()
-    exchange.trouble("POST /portfolio/order_groups/create", {
-      kind: "request slow",
-      ms: 80,
-    })
-    const resuming = gateway.resume()
     await connect(setting).gateway.halt()
-    await resuming
+    const from = exchange.requests.length
+    const lists = () =>
+      exchange.requests.slice(from).filter(({ call }) => call === LIST_GROUPS)
     await eventually(() => {
-      expect(gateway.halted).toContain("Kalshi stopped the order group")
+      expect(lists().length).toBeGreaterThan(1)
     })
-    const groups = [...exchange.floor.groups.values()]
-    expect(groups.every(({ tripped }) => tripped)).toBe(true)
+    await gateway.resume()
+    expect(gateway.halted).toBeNull()
+    expect(exchange.floor.groups.size).toBe(1)
   })
 
   it("happens once when it is asked for twice", async () => {
