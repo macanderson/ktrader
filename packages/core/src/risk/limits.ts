@@ -33,7 +33,7 @@ import {
   totalPnl,
   totalRisk,
 } from "./account"
-import type { Account, OpenOrder, SettledMarket } from "./account"
+import type { Account, MarketTrades, OpenOrder, SettledMarket } from "./account"
 
 /** A waiting order expires this soon unless it is renewed, so it does not outlive the bot for long. */
 export const MAX_ORDER_LIFE_MS = 10_000
@@ -244,7 +244,7 @@ function booksProblem({
 
 function isSoundAccount(account: Unchecked<Account>): boolean {
   const { start, cash, fees, peak, positions, days, fillIds } = account
-  const { results, settled } = account
+  const { results, settled, trades } = account
   if (!isWhole(start) || !isWhole(cash) || !isWhole(fees) || !isWhole(peak))
     return false
   if (!isRecord(positions) || !isRecord(days)) return false
@@ -263,8 +263,17 @@ function isSoundAccount(account: Unchecked<Account>): boolean {
     Object.entries(results).every(
       ([ticker, side]) => isSide(side) && isSoundSettled(settled[ticker])
     ) &&
+    // Books that were saved before the fills were kept do not have them.
+    (trades === undefined ||
+      (isRecord(trades) && Object.values(trades).every(isSoundTrades))) &&
     Array.isArray(fillIds)
   )
+}
+
+function isSoundTrades(market: unknown): boolean {
+  if (!isRecord(market)) return false
+  const { base, fills }: Unchecked<MarketTrades> = market
+  return isRecord(base) && Array.isArray(fills)
 }
 
 function isSoundSettled(market: unknown): boolean {

@@ -129,7 +129,7 @@ export interface Account {
   /** By market: the fills that made its position. Books that were saved before these were kept do not have them. */
   readonly trades?: Readonly<Record<string, MarketTrades>>
   readonly fees: Micros
-  /** Profit after fees booked on each New York day. */
+  /** Profit after fees on each New York day. A trade counts on the day it traded, a result on the day it was booked. */
   readonly days: Readonly<Record<string, Micros>>
   /** The best point: the most that the profit after fees has been since the books were opened. It starts at zero and never goes down. */
   readonly peak: Micros
@@ -157,6 +157,7 @@ export function openAccount(
     positions,
     results: {},
     settled: {},
+    trades: {},
     fees: carried.fees ?? 0,
     days,
     // Without a best point from before, it is the start or where the books stand now.
@@ -165,48 +166,112 @@ export function openAccount(
   }
 }
 
+/** The order of trading. Ids tell fills of one moment apart, and of two numbered ids the shorter one is the lower number. */
+const byTrading = (a: KeptFill, b: KeptFill): number =>
+  a.ts - b.ts ||
+  a.id.length - b.id.length ||
+  (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+
+/** Plays the fills of one market, and then its result if there is one. */
+function play(
+  { base, fills }: MarketTrades,
+  result: Side | undefined,
+  resultTs: number
+): { held: Position; after: Position; days: ReadonlyMap<string, Micros> } {
+  const days = new Map<string, Micros>()
+  const step = (from: Position, to: Position, ts: number): Position => {
+    const day = newYorkDay(ts)
+    days.set(day, (days.get(day) ?? 0) + netOf(to) - netOf(from))
+    return to
+  }
+  const held = fills.reduce(
+    (position, fill) => step(position, applyFill(position, fill), fill.ts),
+    base
+  )
+  const after = result
+    ? step(held, settlePosition(held, result), resultTs)
+    : held
+  return { held, after, days }
+}
+
+const netOf = ({ realized, fees }: Position): Micros => realized - fees
+
+const isSamePosition = (a: Position, b: Position): boolean =>
+  a.qty === b.qty &&
+  a.cost === b.cost &&
+  a.realized === b.realized &&
+  a.fees === b.fees
+
+/**
+ * The kept fills of a market. Without them, or when they do not lead to the position
+ * in the books, an older version kept these books. Then the position is where the
+ * market starts, and only the fills from now on can be put in order.
+ */
+function tradesOf(account: Account, ticker: string): MarketTrades {
+  const position = account.positions[ticker] ?? flatPosition(ticker)
+  const result = account.results[ticker]
+  const settled = account.settled[ticker]
+  const held = result
+    ? { ...position, qty: settled?.qty ?? 0, cost: settled?.cost ?? 0 }
+    : position
+  const kept = account.trades?.[ticker]
+  if (kept) {
+    const played = play(kept, result, settled?.ts ?? 0)
+    if (
+      isSamePosition(played.after, position) &&
+      played.held.qty === held.qty &&
+      played.held.cost === held.cost
+    )
+      return kept
+  }
+  const paid = result
+    ? settlePosition(held, result).realized - held.realized
+    : 0
+  return { base: { ...held, realized: held.realized - paid }, fills: [] }
+}
+
+/**
+ * Books a trade. Fills can be reported in another order than they traded, also after
+ * the result of their market. What a sale made depends on what was held at that
+ * moment, so the fills of the market are played again in the order they traded. The
+ * profit of every day is then the same, in whatever order the fills were heard of.
+ */
 export function recordFill(account: Account, fill: Fill): Account {
   if (account.fillIds.includes(fill.id)) return account
-  const fillIds = [...account.fillIds, fill.id]
-  const before = account.positions[fill.ticker] ?? flatPosition(fill.ticker)
-  const result = account.results[fill.ticker]
-  if (!result) {
-    const after = applyFill(before, fill)
-    return { ...book(account, before, after, fill.ts), fillIds }
+  const { id, ts, book, price, qty, fee, ticker } = fill
+  const result = account.results[ticker]
+  const resultTs = account.settled[ticker]?.ts ?? ts
+  const known = tradesOf(account, ticker)
+  const next: MarketTrades = {
+    base: known.base,
+    fills: [...known.fills, { id, ts, book, price, qty, fee }].sort(byTrading),
   }
+  const before = play(known, result, resultTs)
+  const now = play(next, result, resultTs)
 
-  // The fill is reported after the result, but it traded before it. So the books are
-  // put the way they would be if it had come in time: the trade counts on its own day,
-  // and what the result paid changes on the day of the result.
-  const then = account.settled[fill.ticker] ?? { ts: fill.ts, qty: 0, cost: 0 }
-  const held = { ...before, qty: then.qty, cost: then.cost }
-  const traded = applyFill(held, fill)
-  const paid = (position: Position): Micros =>
-    settlePosition(position, result).realized - position.realized
-  const afterTrade: Position = {
-    ...before,
-    realized: before.realized + traded.realized - held.realized,
-    fees: traded.fees,
+  const days = { ...account.days }
+  for (const [day, profit] of now.days) {
+    const change = profit - (before.days.get(day) ?? 0)
+    // A day that a new run has left behind comes back only when its profit changes.
+    if (change !== 0 || day === newYorkDay(ts))
+      days[day] = (days[day] ?? 0) + change
   }
-  const afterResult: Position = {
-    ...afterTrade,
-    realized: afterTrade.realized + paid(traded) - paid(held),
-  }
-  const corrected = book(
-    book(account, before, afterTrade, fill.ts),
-    afterTrade,
-    afterResult,
-    then.ts
-  )
+  const profit = netOf(now.after) - netOf(before.after)
   return {
-    ...corrected,
-    // The books never stood where they were between these two steps.
-    peak: Math.max(account.peak, totalPnl(corrected)),
-    settled: {
-      ...account.settled,
-      [fill.ticker]: { ts: then.ts, qty: traded.qty, cost: traded.cost },
-    },
-    fillIds,
+    ...account,
+    cash: account.cash + profit - (now.after.cost - before.after.cost),
+    positions: { ...account.positions, [ticker]: now.after },
+    settled: result
+      ? {
+          ...account.settled,
+          [ticker]: { ts: resultTs, qty: now.held.qty, cost: now.held.cost },
+        }
+      : account.settled,
+    trades: { ...account.trades, [ticker]: next },
+    fees: account.fees + fee,
+    days,
+    peak: Math.max(account.peak, sum(Object.values(days))),
+    fillIds: [...account.fillIds, id],
   }
 }
 
@@ -230,28 +295,16 @@ export function recordResult(
     [ticker]: { ts, qty: before?.qty ?? 0, cost: before?.cost ?? 0 },
   }
   if (!before) return { ...account, results, settled }
-  return {
-    ...book(account, before, settlePosition(before, result), ts),
-    results,
-    settled,
-  }
-}
-
-function book(
-  account: Account,
-  before: Position,
-  after: Position,
-  ts: number
-): Account {
-  const fees = after.fees - before.fees
-  const profit = after.realized - before.realized - fees
+  const after = settlePosition(before, result)
+  const profit = netOf(after) - netOf(before)
   const day = newYorkDay(ts)
   const days = { ...account.days, [day]: (account.days[day] ?? 0) + profit }
   return {
     ...account,
-    cash: account.cash + profit - (after.cost - before.cost),
-    positions: { ...account.positions, [after.ticker]: after },
-    fees: account.fees + fees,
+    cash: account.cash + profit + before.cost,
+    positions: { ...account.positions, [ticker]: after },
+    results,
+    settled,
     days,
     peak: Math.max(account.peak, sum(Object.values(days))),
   }
