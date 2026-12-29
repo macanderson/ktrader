@@ -1,7 +1,8 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   The ktrader recorder: one small server that only reads from Kalshi, and a
-  private bucket for the recordings. See docs/recorder-on-aws.md.
+  private bucket for the recordings. The paper bot may run on the same server.
+  See docs/recorder-on-aws.md and docs/bot-on-aws.md.
 
 Parameters:
   Commit:
@@ -13,6 +14,19 @@ Parameters:
     Description: >-
       Amazon Linux 2023 for arm64. Looked up once, when the stack is made. On an
       update keep the value: another image means another server.
+  AlarmEmail:
+    Type: String
+    Default: ""
+    AllowedPattern: "([^@\\s]+@[^@\\s]+\\.[^@\\s]+)?"
+    ConstraintDescription: must be one e-mail address, or empty
+    Description: >-
+      Where a message goes when the paper bot on this server shows no sign of
+      life. Leave it empty while no bot runs here: then there is no alarm. AWS
+      first sends a link to this address, and nothing arrives until somebody has
+      opened it.
+
+Conditions:
+  HasAlarm: !Not [!Equals [!Ref AlarmEmail, ""]]
 
 Resources:
   Recordings:
@@ -105,15 +119,31 @@ Resources:
                 Resource: !GetAtt Recordings.Arn
               - Effect: Allow
                 Action: ssm:GetParameter
-                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/ktrader/recorder/*"
-              # Whatever another policy allows, this server reads its own keys and no other parameter.
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/ktrader/recorder/*"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/ktrader/bot/*"
+              # Whatever another policy allows, this server reads the keys of the recorder
+              # and of the paper bot beside it, and no other parameter.
               - Effect: Deny
                 Action:
                   - ssm:GetParameter
                   - ssm:GetParameters
                   - ssm:GetParametersByPath
                   - ssm:GetParameterHistory
-                NotResource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/ktrader/recorder/*"
+                NotResource:
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/ktrader/recorder/*"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/ktrader/bot/*"
+        - PolicyName: bot-heartbeat
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # CloudWatch has no narrower resource for this. The condition is what limits it.
+              - Effect: Allow
+                Action: cloudwatch:PutMetricData
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    cloudwatch:namespace: ktrader/bot
 
   Profile:
     Type: AWS::IAM::InstanceProfile
@@ -162,6 +192,42 @@ Resources:
           git clone https://github.com/macanderson/ktrader.git /opt/ktrader
           git -C /opt/ktrader checkout --detach ${Commit}
           bash /opt/ktrader/apps/recorder/deploy/aws/ktrader-recorder.sh install
+
+  # The same alarm as in the bot's own stack, for a bot that shares this server.
+  Alarms:
+    Type: AWS::SNS::Topic
+    Condition: HasAlarm
+    Properties:
+      DisplayName: ktrader bot
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref AlarmEmail
+
+  # `ktrader-bot heartbeat` sends the metric once a minute, as long as the bot
+  # itself writes signs of life. Silence is the alarm, so it also goes off when
+  # the whole server is gone.
+  NoHeartbeat:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasAlarm
+    Properties:
+      AlarmDescription: >-
+        The ktrader paper bot has shown no sign of life for five minutes. Nothing
+        looks after its open positions until it is back. Look at the Bot page, or
+        run "sudo ktrader-bot status" on the recorder's server.
+      Namespace: ktrader/bot
+      MetricName: Heartbeat
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 5
+      DatapointsToAlarm: 5
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions:
+        - !Ref Alarms
+      # And once more when it is back.
+      OKActions:
+        - !Ref Alarms
 
 Outputs:
   Bucket:

@@ -28,6 +28,8 @@ reads it there. No page and no job reads the recordings themselves.
   goes through AWS Session Manager.
 - The server's role may add and read files in the bucket. It cannot delete one.
   Old versions of a file are kept for 30 days.
+- The role reads the recorder's keys and those of the paper bot, which may run on
+  the same server, and no other parameter.
 - The keys are fetched at every start and live in memory (`/run`). They are not
   in the template, the image, Docker's files or a log.
 - Deleting the stack leaves the bucket and the server's disk.
@@ -163,9 +165,11 @@ the Blob store, the health page keeps talking about the server: delete it.
 
 A change to the bucket in `apps/recorder/deploy/aws/stack.yaml` reaches AWS only
 when the stack is updated. Make a change set first and read it. Keep `Commit` and
-`ImageId` as they are ("Use existing value"). It may list `Recordings` with
-`Replacement: False` and nothing else. If it lists `Server`, stop: the recorder
-is running there.
+`ImageId` as they are ("Use existing value"), and `AlarmEmail` too once it is set:
+an empty one removes the alarm. For a change to the bucket it may list
+`Recordings` with `Replacement: False` and nothing else. If it lists `Server`,
+stop: the recorder is running there, and the paper bot may be too
+(`docs/bot-on-aws.md`).
 
 A new version of the code, a commit that is on `main`:
 

@@ -14,8 +14,9 @@ Nothing here was tried on real AWS yet.
 | The keys                                   | Parameter Store, encrypted              |
 | What it does right now                     | The Bot page, and `ktrader-bot status`  |
 
-It is a server of its own, apart from the recorder's, so an update of one never
-touches the other.
+It can have a server of its own, apart from the recorder's, so that an update of
+one never touches the other. Or it shares the recorder's server, which costs
+nothing more: see "On the recorder's server".
 
 ## What protects it
 
@@ -28,8 +29,11 @@ touches the other.
   goes through AWS Session Manager.
 - The keys are fetched at every start and live in memory (`/run`). They are not
   in the template, the image, Docker's files or a log.
-- The container cannot get the server's AWS role, and that role cannot read the
-  recorder's keys.
+- The container cannot get the server's AWS role. On a server of its own that
+  role cannot read the recorder's keys. On the recorder's server it can read both
+  and nothing else.
+- When the bot shows no sign of life for five minutes, AWS sends an e-mail, and
+  another one when it is back.
 - Nothing on the disk is worth keeping. A new server goes on with the same books.
 
 ## What it costs
@@ -41,6 +45,10 @@ Public prices for us-east-2. Check them on the day you start.
 | Server, `t4g.small` | About $12.26. AWS has a free trial of this size with an end date |
 | Public IPv4 address | About $3.65                                                      |
 | Disk, 20 GB `gp3`   | About $1.60                                                      |
+| The alarm           | At most about $0.83, less within AWS's free tier                 |
+
+The alarm is one custom metric ($0.30), one alarm ($0.10) and about 43,000
+requests ($0.01 for each 1,000). On the recorder's server it is the only cost.
 
 The bot also reads and writes the Blob store: about 17,000 reads and 6,000
 writes a day when nothing happens, and more when it trades. Look at the usage
@@ -83,8 +91,11 @@ aws cloudformation create-stack --profile ktrader --region us-east-2 \
     ParameterKey=Commit,ParameterValue="$(git rev-parse origin/main)" \
     ParameterKey=ImageId,ParameterValue="$(aws ssm get-parameter \
       --profile ktrader --region us-east-2 --query Parameter.Value --output text \
-      --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64)"
+      --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64)" \
+    ParameterKey=AlarmEmail,ParameterValue="you@example.com"
 ```
+
+AWS sends a link to that address. Open it, or no alarm ever arrives.
 
 The server installs itself in some minutes and starts the bot. The bot trades
 nothing until you arm it on the Bot page.
@@ -106,6 +117,65 @@ sudo ktrader-bot status
 
 Then arm the bot on the Bot page. In a quiet hour, look at the signal log: only
 a few signals should be refused because the price is too old.
+
+## On the recorder's server
+
+The bot can run beside the recorder (`docs/recorder-on-aws.md`). The stack
+`ktrader-recorder` then holds everything: do not create the stack `ktrader-bot`.
+The keys are the same four parameters under `/ktrader/bot/`.
+
+Once, before the bot is installed:
+
+- Add a swap file of 2 GB. During an update two bots run at once, up to 768 MB
+  each.
+- Set the server's metadata hop limit to 1, so that the bot's container cannot
+  get the server's role: EC2, Instances, Actions, Instance settings, Modify
+  instance metadata options. The template does not set it.
+
+Then, on the server, with a commit of `main` that passed CI:
+
+```bash
+sudo git -C /opt/ktrader fetch origin main
+sudo git -C /opt/ktrader checkout --detach <commit>
+sudo bash /opt/ktrader/apps/bot/deploy/aws/ktrader-bot.sh install
+```
+
+This does not restart the recorder. Both use the folder `/opt/ktrader`, so do not
+update the two at the same time.
+
+### The alarm
+
+The stack makes the alarm when `AlarmEmail` is filled in. The server's part, a
+sign of life once a minute, comes with `ktrader-bot install` or `update`. Bring
+the bot up to date first, or the alarm goes off at once.
+
+A change of the template reaches AWS only when the stack is updated. Make a
+change set and read it before you run it:
+
+```bash
+aws cloudformation create-change-set --profile ktrader --region us-east-2 \
+  --stack-name ktrader-recorder --change-set-name bot-alarm \
+  --capabilities CAPABILITY_IAM \
+  --template-body file://apps/recorder/deploy/aws/stack.yaml \
+  --parameters \
+    ParameterKey=Commit,UsePreviousValue=true \
+    ParameterKey=ImageId,UsePreviousValue=true \
+    ParameterKey=AlarmEmail,ParameterValue="you@example.com"
+aws cloudformation describe-change-set --profile ktrader --region us-east-2 \
+  --stack-name ktrader-recorder --change-set-name bot-alarm \
+  --query 'Changes[].ResourceChange.[Action,LogicalResourceId,Replacement]' --output text
+```
+
+It may add `Alarms` and `NoHeartbeat` and change `Role` and `Recordings`, both
+with `False`. If it lists `Server`, stop: the recorder and the bot run there.
+
+To try the alarm without stopping the bot, stop only the sign of life. The
+message comes after about five minutes, and another one after the second command:
+
+```bash
+sudo systemctl stop ktrader-bot-heartbeat.timer
+sudo systemctl start ktrader-bot-heartbeat.timer
+```
 
 ## Later
 
