@@ -444,6 +444,7 @@ describe("loadJournal, on rows of its own", () => {
       expect(await loadJournal(empty.db, END)).toEqual({
         score: null,
         bins: [],
+        picks: null,
         entries: [],
         next: null,
         tiers: [],
