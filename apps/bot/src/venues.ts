@@ -1,9 +1,8 @@
 /**
- * Where the bot can trade: on paper, or on Kalshi's demo exchange. Real money
- * is not connected in this version, whatever the settings say.
+ * Where the bot can trade: on paper, with real money on Kalshi, or on Kalshi's
+ * demo exchange.
  */
 import type { BotSwitches, RunMode } from "@ktrader/core"
-import type { LiveCheck } from "@ktrader/core/go-live/checks"
 import type { Account } from "@ktrader/core/risk/account"
 import { KalshiGateway } from "@ktrader/kalshi/gateway"
 import type { GatewayOptions } from "@ktrader/kalshi/gateway"
@@ -12,35 +11,19 @@ import type { KalshiCredentials } from "@ktrader/kalshi/sign"
 import { createPaperGateway } from "./paper-gateway"
 import type { Venue } from "./trader"
 
+export type TradeKey =
+  { credentials: KalshiCredentials } | { credentials: null; why: string }
+
 export interface VenueOptions {
   switches: BotSwitches
   /** Names this process. Paper fills carry it, so that no id comes twice. */
   holder: string
   /** The key for the demo exchange. Null when none is set. */
   demoKey: KalshiCredentials | null
-  /** Makes the go-live checks, `liveChecks` of `packages/core`. Nothing does so yet. */
-  liveChecks?: (now: number) => readonly LiveCheck[]
-  /** For tests: a stand-in for the demo exchange on this computer, and its timing. */
+  /** The key that may trade with real money, or one sentence that says why there is none. */
+  tradeKey: TradeKey
+  /** For tests: a stand-in for the exchange on this computer, and its timing. */
   gateway?: Pick<GatewayOptions, "hosts" | "timing" | "now">
-}
-
-const NOT_CONNECTED =
-  "This version of the bot does not trade with real money. It trades on paper and on the demo exchange."
-
-/**
- * The one way to real money. It takes the answers of `liveChecks` and refuses
- * unless every check passed. With all of them passed it still refuses: this
- * version has no gateway for real money.
- */
-export function openLive(checks: readonly LiveCheck[]): Venue {
-  const failed = checks.find(({ ok }) => !ok)
-  if (failed)
-    throw new Error(
-      `Real money needs every go-live check to pass. ${failed.reason}`
-    )
-  if (checks.length === 0)
-    throw new Error("Real money needs the go-live checks. None was made.")
-  throw new Error(NOT_CONNECTED)
 }
 
 /**
@@ -51,7 +34,7 @@ export function openLive(checks: readonly LiveCheck[]): Venue {
 export function venueOpener(
   options: VenueOptions
 ): (mode: RunMode, account: Account, now: number) => Venue {
-  const { switches, holder, demoKey } = options
+  const { switches, holder, demoKey, tradeKey } = options
   let opened = 0
   return (mode, account, now) => {
     switch (mode) {
@@ -88,15 +71,25 @@ export function venueOpener(
           )
         const gateway = new KalshiGateway({
           ...options.gateway,
-          // Never "live": this function has no way to make a gateway for real money.
           mode: "demo",
           credentials: demoKey,
         })
         return { gateway }
       }
-      case "live":
-        if (options.liveChecks) return openLive(options.liveChecks(now))
-        throw new Error(NOT_CONNECTED)
+      case "live": {
+        if (switches.allowDemo)
+          throw new Error(
+            "This bot reads the prices of the demo exchange, because BOT_ALLOW_DEMO=true is set. Real money needs the real prices. Start the bot without that setting."
+          )
+        if (tradeKey.credentials === null) throw new Error(tradeKey.why)
+        const gateway = new KalshiGateway({
+          ...options.gateway,
+          mode: "live",
+          allowLive: true,
+          credentials: tradeKey.credentials,
+        })
+        return { gateway }
+      }
     }
   }
 }

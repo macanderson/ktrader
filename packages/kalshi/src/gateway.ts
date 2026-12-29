@@ -85,7 +85,7 @@ export interface GatewayOptions {
   shard?: number
   /** The main account, 0, unless given. A key that is locked to a subaccount needs that one's number. */
   subaccount?: number
-  /** Kalshi stops everything when more contracts than this fill within 15 seconds. */
+  /** Kalshi stops everything when more contracts than this fill within 15 seconds. Left out, no size stops it. */
   groupLimit?: number
   /** Share it with other readers behind the same key. */
   budget?: TokenBudget
@@ -102,6 +102,9 @@ const HOSTS = new Map([
   ["live", LIVE_HOSTS],
 ])
 const CHANNELS = ["fill", "user_orders", "order_group_updates"]
+
+/** Kalshi wants a number for every group. The group is there for the stop: how much is bought is up to the owner's limits. */
+const NO_GROUP_LIMIT = 1_000_000
 
 const MINUTE = 60_000
 /** Kalshi's lists trail by a fraction of a second. If it is more than this, they or our clock cannot be trusted. */
@@ -187,7 +190,7 @@ export class KalshiGateway implements OrderGateway {
     this.mode = mode
     this.now = options.now ?? Date.now
     this.timing = { ...TIMING, ...options.timing }
-    this.groupLimit = options.groupLimit ?? 30
+    this.groupLimit = options.groupLimit ?? NO_GROUP_LIMIT
 
     const rest = new KalshiRest({
       hosts,

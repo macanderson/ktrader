@@ -1,7 +1,7 @@
 /**
  * The bot's process. It joins the live stream, runs the engine and hands both
- * to the trader. It trades on paper unless its own environment allows the demo
- * exchange. Real money is not connected: see `venues.ts`.
+ * to two traders: one with paper money and one with real money. Each trades what
+ * its owner set on the Bot page.
  *
  * This file only names the real clients. What the process does with them is in
  * `start.ts`, where a test can run it.
