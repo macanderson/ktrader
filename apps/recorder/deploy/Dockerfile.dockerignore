@@ -11,6 +11,6 @@
 **/.env*
 **/*.pem
 **/*.key
-**/data
+data
 research
 journal

@@ -136,7 +136,7 @@ test.describe("Journal", () => {
     const main = await open(page, "/journal")
     await expect(main).toContainText("No predictions yet")
     await expect(main).toContainText("Connect file storage")
-    await expect(main).toContainText(HELD)
+    await expect(main).not.toContainText("Held back until")
     await expect(main).not.toContainText(MADE_UP)
     await looksRight(page, "journal-empty")
   })
