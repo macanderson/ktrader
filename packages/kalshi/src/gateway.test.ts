@@ -516,8 +516,9 @@ describe("a stop while it starts", () => {
       expect(gateway.halted).toBe(BY_KALSHI)
     })
     expect(halts).toEqual([BY_KALSHI])
-    expect(exchange.floor.groups.size).toBe(1)
-    expect(untripped(exchange)).toEqual([])
+    // The start's own group, and the one that the stop made again.
+    const groups = [...exchange.floor.groups.values()]
+    expect(groups.map(({ tripped }) => tripped)).toEqual([true, true])
   })
 
   it("is noticed when the start deletes the other process's group after that one was tripped", async () => {
