@@ -17,7 +17,7 @@ import type {
   StartRequest,
 } from "./api"
 import type { FromWorker, ToWorker } from "./messages"
-import { createBench, STOPPED } from "./store"
+import { createBench, noteWords, STOPPED } from "./store"
 import type { BacktestApi, Reply, WorkerLike } from "./store"
 
 const DAY = 86_400_000
@@ -470,6 +470,28 @@ describe("the bench", () => {
     starts.answer({ ok: false, refusal: "offline" })
     await settle()
     expect(bench.get().note).toMatchObject({ kind: "stopped", isTry: null })
+  })
+
+  it("says in words whether a run counts and when a look was used up", () => {
+    const note = { kind: "stopped", text: STOPPED, lookUsed: false } as const
+    expect(noteWords({ ...note, isTry: false })).toBe(
+      "It showed no result, so it does not count as a try."
+    )
+    expect(noteWords({ ...note, isTry: true })).toMatch(
+      /did not confirm.*expect it to count as a try/
+    )
+    expect(noteWords({ ...note, isTry: null })).toMatch(/counts as a try until/)
+    expect(noteWords({ ...note, lookUsed: true, isTry: false })).toMatch(
+      /used up when the run started/
+    )
+    expect(
+      noteWords({
+        kind: "refused",
+        text: "Not now.",
+        lookUsed: false,
+        isTry: null,
+      })
+    ).toBe("Not now.")
   })
 
   it("says that a stopped look at the locked weeks is used up", async () => {

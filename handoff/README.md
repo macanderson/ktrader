@@ -81,10 +81,6 @@ work that is still open. So:
 
 ## Open doubts
 
-- Profit by day depends on the order in which fills are booked.
-- A stopped backtest run is not counted as a try. A locked look is used up when
-  it starts, not when it ends.
-- `runBacktest` has no progress hook and takes no period.
 - Flow says "Live prices are not connected" in its page title when prices are
   off, and the Journal's note about held-back weeks is in UTC while Flow's is in
   New York time.
