@@ -22,6 +22,7 @@ import {
   headline,
   isBehind,
   logWords,
+  mustArmWait,
   NO_REAL_MONEY,
   readingProblems,
   type Reported,
@@ -99,6 +100,23 @@ const said = (
   control: Partial<BotControl> = {},
   now = NOW
 ) => headline(reading(status, control) as Reported, now)
+
+describe("an arm right after another command", () => {
+  const behind = { revision: NOW - SECOND }
+
+  it("waits while a bot with a run has not read that command", () => {
+    expect(mustArmWait(reading({ state: "running" }, behind), NOW)).toBe(true)
+    expect(mustArmWait(reading({ state: "starting" }, behind), NOW)).toBe(true)
+  })
+
+  it("does not wait once it is read, without a run, or for a bot that is not running", () => {
+    expect(mustArmWait(reading(), NOW)).toBe(false)
+    expect(mustArmWait(reading({ state: "off" }, behind), NOW)).toBe(false)
+    expect(mustArmWait(reading({ state: "halted" }, behind), NOW)).toBe(false)
+    expect(mustArmWait(reading(null, behind), NOW)).toBe(false)
+    expect(mustArmWait(reading({}, behind), NOW + 2 * MINUTE)).toBe(false)
+  })
+})
 
 describe("the headline", () => {
   it("is the bot's own word and note while it is heard", () => {
