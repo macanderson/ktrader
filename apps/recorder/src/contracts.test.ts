@@ -455,6 +455,62 @@ describe("gaps", () => {
     expect(test.logs.at(-1)).toContain("had drifted from Kalshi's")
   })
 
+  it("logs in counts how a book differed, a second later, without a price or a size", () => {
+    const test = setup(5 * MINUTE)
+    test.whole(A)
+    test.tick(60_000)
+    test.delta(A, "yes", "0.4100", "3.00")
+    test.tick(4 * MINUTE)
+    test.recorder.tick()
+    expect(test.link.refreshed).toEqual([[A]])
+    test.tick(20)
+    test.delta(A, "yes", "0.4200", "7.00")
+    // Ours: 40, 41 and 42 cents, and 60. Kalshi's: 40 with another size, 42, 60 and 61.
+    test.tick(20)
+    test.snapshot(
+      A,
+      [
+        ["0.4000", "9.00"],
+        ["0.4200", "7.00"],
+      ],
+      [
+        ["0.6000", "5.00"],
+        ["0.6100", "2.00"],
+      ]
+    )
+    expect(test.logs).toHaveLength(1)
+    test.tick(300)
+    test.delta(A, "yes", "0.4000", "1.00")
+    test.recorder.tick()
+    expect(test.logs).toHaveLength(1)
+    test.tick(700)
+    test.recorder.tick()
+    expect(test.logs.slice(1)).toEqual([
+      `Counts for the order book of ${A}. ` +
+        "Levels only in ours: 1, only in Kalshi's: 1, with another size: 1. " +
+        "Changes since the last whole book: 2, while waiting for this one: 1. " +
+        "Kalshi's number on the last change: 3, on this book: 4. " +
+        "Changes in the 1 s after it: 1.",
+    ])
+    // Once is enough, and nothing stays in memory.
+    test.tick(SECOND)
+    test.recorder.tick()
+    expect(test.logs).toHaveLength(2)
+  })
+
+  it("says so when a book that differs came without being asked for", () => {
+    const test = setup()
+    test.whole(A)
+    test.tick(60_000)
+    test.snapshot(A, [["0.4000", "9.00"]], [["0.6000", "5.00"]])
+    test.recorder.follow([])
+    test.tick(SECOND)
+    test.recorder.tick()
+    expect(test.logs.at(-1)).toContain("while waiting for this one: not asked.")
+    expect(test.logs.at(-1)).toContain("last change: none, on this book: 2.")
+    expect(test.logs.at(-1)).toContain("Changes in the 1 s after it: 0.")
+  })
+
   it("takes Kalshi's empty book at the end of a market as a goodbye, not as a loss", () => {
     const test = setup()
     test.whole(A)
