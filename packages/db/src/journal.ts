@@ -7,9 +7,15 @@
  * can sleep in between. A document stays for some hours after it was copied, so
  * that the newest predictions and their results can be shown without waking it.
  *
+ * Postgres gets the predictions that a page reads (`isForPostgres`), because all of
+ * them would fill it within weeks. Before a document goes, everything in it moves to
+ * the archive in the document store: one compressed file for each hour.
+ *
  * Every step can be repeated: rows have natural keys, a row that is already there
  * wins, and nothing is deleted before Postgres has confirmed it.
  */
+import { gunzipSync, gzipSync } from "node:zlib"
+
 import type {
   Confidence,
   Impact,
@@ -387,6 +393,100 @@ export async function readMinutes(
   return join(found)
 }
 
+/**
+ * Which prediction of a contract is scored: the one made with five to six
+ * minutes left. The job writes one a minute, so this is one per contract. By
+ * then there is something to say, and still time to act on it.
+ */
+export const SCORED_SECONDS_LEFT = { min: 300, max: 359 }
+
+/**
+ * Whether a prediction is copied to Postgres. An hour has some fifty contracts, and
+ * one row a minute for each of them would be nearly everything the database holds.
+ * So it gets every minute of an up or down window, every call to buy, and of every
+ * other contract the prediction that is scored. The archive has them all.
+ */
+export function isForPostgres({
+  kind,
+  verdict,
+  ts,
+  closeTs,
+}: Prediction): boolean {
+  const left = (closeTs - ts) / 1_000
+  return (
+    kind === "updown" ||
+    verdict.kind === "trade" ||
+    (left >= SCORED_SECONDS_LEFT.min && left <= SCORED_SECONDS_LEFT.max)
+  )
+}
+
+const HOUR_MS = 60 * MINUTE_MS
+const ARCHIVE = "journal-archive/"
+/** "journal-archive/2026-12-28/13.json.gz", in UTC. */
+const archiveOf = (hour: number): string => {
+  const [day = "", time = ""] = new Date(hour).toISOString().split("T")
+  return `${ARCHIVE}${day}/${time.slice(0, 2)}.json.gz`
+}
+
+/** The documents of one hour by name, just as they were in the journal. */
+type SavedHour = Record<string, unknown>
+
+/**
+ * A damaged file throws, so that it is not taken for an empty one and written over.
+ * The documents then stay in the journal.
+ */
+async function loadHour(
+  store: DocumentStore,
+  hour: number
+): Promise<SavedHour> {
+  const name = archiveOf(hour)
+  const found = await store.read(name)
+  if (!found) return {}
+  try {
+    return JSON.parse(gunzipSync(found.body).toString("utf8")) as SavedHour
+  } catch (cause) {
+    throw new Error(`${name} is damaged.`, { cause })
+  }
+}
+
+const hourOf = (ts: number): number => Math.floor(ts / HOUR_MS) * HOUR_MS
+
+/** Everything the archive has of the hour that contains `ts`, joined. */
+export async function readArchivedHour(
+  store: DocumentStore,
+  ts: number
+): Promise<Minute> {
+  const saved = await loadHour(store, hourOf(ts))
+  return join(
+    Object.keys(saved)
+      .sort()
+      .flatMap((name) => parseMinute(saved[name]) ?? [])
+  )
+}
+
+/** Moves documents out of the journal into the archive. None goes before it is there. */
+async function archive(
+  store: DocumentStore,
+  names: readonly string[]
+): Promise<void> {
+  const hours = new Map<number, string[]>()
+  for (const name of names) {
+    const hour = hourOf(minuteOf(name))
+    hours.set(hour, [...(hours.get(hour) ?? []), name])
+  }
+  for (const [hour, documents] of hours) {
+    // An hour gets old a quarter at a time, and a run can be cut off before it removes anything.
+    const saved = await loadHour(store, hour)
+    const found = await Promise.all(documents.map((name) => store.read(name)))
+    documents.forEach((name, i) => {
+      const document = found[i]
+      if (document) saved[name] = fromJson(document.body)
+    })
+    await store.write(archiveOf(hour), gzipSync(JSON.stringify(saved)))
+    await store.remove(documents)
+  }
+}
+
 const WINDOW_MS = 15 * MINUTE_MS
 /** Results can come hours late, and the first prediction of an hourly contract is made an hour before it closes. */
 const KEEP_MS = 8 * 60 * MINUTE_MS
@@ -569,7 +669,7 @@ export async function flushJournal(
       { window, done, space, copiedTs: now },
       version
     )
-  await store.remove(Object.keys(done).filter(isOld))
+  await archive(store, Object.keys(done).filter(isOld))
   return { ...report, status: "done" }
 }
 
@@ -679,7 +779,8 @@ async function copyDocument(
   const recordedTs = minuteOf(name)
   if (minute && Number.isFinite(recordedTs)) {
     try {
-      await insertMinute(db, minute, recordedTs)
+      const chosen = minute.predictions.filter(isForPostgres)
+      await insertMinute(db, { ...minute, predictions: chosen }, recordedTs)
       return true
     } catch (error) {
       if (!isAboutTheData(error)) throw error
@@ -695,8 +796,8 @@ async function copyDocument(
 const isAboutTheData = (error: unknown): boolean =>
   ["21", "22", "23", "54"].includes(sqlState(error)?.slice(0, 2) ?? "")
 
-/** All of it or nothing. */
-async function insertMinute(
+/** All of it or nothing, whatever the rows are: `flushJournal` chooses them. */
+export async function insertMinute(
   db: Db,
   minute: Minute,
   recordedTs: number

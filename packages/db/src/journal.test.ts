@@ -18,6 +18,7 @@ import {
   listUnresolved,
   type Minute,
   oldestUncopied,
+  readArchivedHour,
   readJournalState,
   readMinutes,
   recordMinute,
@@ -666,6 +667,97 @@ describe("flushJournal", () => {
     expect(await count("predictions")).toBe(230)
   })
 
+  it("copies of the many contracts of an hour only the predictions a page reads", async () => {
+    const closeTs = NOW + 30 * MINUTE
+    const level = (at: number, changes: Partial<Prediction> = {}) =>
+      prediction({ kind: "above", ts: NOW + at * MINUTE, closeTs, ...changes })
+    const buy: Prediction["verdict"] = {
+      kind: "trade",
+      side: "yes",
+      price: 5_700,
+      maxPrice: 5_800,
+      edge: 0.05,
+      contracts: 3,
+    }
+    const every: Prediction[] = []
+    for (let at = 0; at < 30; at++) {
+      const rows = [
+        level(at),
+        level(at, { ticker: "RANGE", kind: "range" }),
+        level(at, { ticker: "WINDOW", kind: "updown" }),
+        ...(at === 3 ? [level(at, { ticker: "CALL", verdict: buy })] : []),
+      ]
+      every.push(...rows)
+      await recordMinute(store, NOW + at * MINUTE, { predictions: rows })
+    }
+    await flushJournal(store, NOW + 30 * MINUTE, open)
+    const { rows } = await test.postgres.query<{ ticker: string; at: number }>(
+      `select ticker, (minute - ${NOW / MINUTE})::int as at
+       from ktrader.predictions where ticker <> 'WINDOW' order by ticker`
+    )
+    // Five minutes are left at 25, and at 24 it is six: one minute too early.
+    expect(rows).toEqual([
+      { ticker: "CALL", at: 3 },
+      { ticker: "RANGE", at: 25 },
+      { ticker: "TEST-A", at: 25 },
+    ])
+    expect(await count("predictions")).toBe(30 + 3)
+
+    // What was left out of the database is in the archive once the documents go.
+    await flushJournal(store, NOW + 12 * HOUR, open)
+    expect(await names("journal/")).toEqual([])
+    const kept = [
+      ...(await readArchivedHour(store, NOW)).predictions,
+      ...(await readArchivedHour(store, NOW + HOUR)).predictions,
+    ]
+    expect(kept).toEqual(every)
+  })
+
+  describe("the archive", () => {
+    const at = (minutes: number) => NOW + minutes * MINUTE
+    const save = (minutes: number) =>
+      recordMinute(store, at(minutes), {
+        predictions: [prediction({ ts: at(minutes) })],
+        news: [newsItem({ id: `news-${minutes}` })],
+      })
+    const FILE = "journal-archive/2026-12-28/13.json.gz"
+
+    it("gathers an hour that gets old a quarter at a time in one file", async () => {
+      for (const minutes of [0, 14, 15, 44, 45]) await save(minutes)
+      await flushJournal(store, at(0) + 8 * HOUR, open)
+      expect(await names("journal-archive/")).toEqual([])
+      const found = []
+      for (const quarter of [1, 2, 3]) {
+        await flushJournal(store, at(quarter * 15) + 8 * HOUR, open)
+        found.push((await readArchivedHour(store, NOW)).news.length)
+      }
+      expect(found).toEqual([2, 3, 4])
+      expect(await names("journal-archive/")).toEqual([FILE])
+      await flushJournal(store, at(60) + 8 * HOUR, open)
+      expect(await names()).toEqual([
+        FILE,
+        "journal-archive/2026-12-28/14.json.gz",
+        "journal-progress.json",
+      ])
+    })
+
+    it("is empty for an hour that has none", async () => {
+      expect(await readArchivedHour(store, NOW)).toEqual(EMPTY)
+    })
+
+    it("does not write over a damaged file, and keeps the documents", async () => {
+      await store.write(FILE, "damaged")
+      await save(0)
+      await expect(flushJournal(store, at(0) + 9 * HOUR, open)).rejects.toThrow(
+        `${FILE} is damaged.`
+      )
+      expect(await count("predictions")).toBe(1)
+      expect(await names("journal/")).toEqual(["journal/2026-12-28/13-15.json"])
+      const file = await store.read(FILE)
+      expect(Buffer.from(file?.body ?? []).toString()).toBe("damaged")
+    })
+  })
+
   it("saves its progress along the way, and stops when the next run has started", async () => {
     for (let at = 0; at < 60; at++)
       await recordMinute(store, NOW + at * MINUTE, {
@@ -706,6 +798,7 @@ describe("flushJournal", () => {
     }
     const everything = async () => ({
       tables: await contents(),
+      archived: await readArchivedHour(store, NOW - 9 * HOUR),
       documents: (await names()).filter((n) => n !== "journal-progress.json"),
     })
 
@@ -754,13 +847,16 @@ describe("flushJournal", () => {
       expect(expected.tables.map((rows) => rows.length)).toEqual([
         4, 1, 1, 1, 1,
       ])
+      expect(expected.archived.predictions).toHaveLength(1)
+      expect(expected.archived.news).toHaveLength(1)
       expect(expected.documents).toEqual([
+        "journal-archive/2026-12-28/04.json.gz",
         "journal-damaged/2026-12-28/12-50.json",
         "journal/2026-12-28/13-05.json",
         "journal/2026-12-28/13-14.json",
       ])
-      // 11 for the store, 1 to connect, 1 for the size, and 3 times BEGIN, inserts, COMMIT.
-      expect(total).toBe(11 + 1 + 1 + (5 + 2) + (2 + 2) + (1 + 2))
+      // 14 for the store, 1 to connect, 1 for the size, and 3 times BEGIN, inserts, COMMIT.
+      expect(total).toBe(14 + 1 + 1 + (5 + 2) + (2 + 2) + (1 + 2))
 
       let cases = 0
       for (let step = 1; step <= total; step++)
