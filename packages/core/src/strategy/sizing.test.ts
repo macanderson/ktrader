@@ -7,8 +7,8 @@ import { openAccount } from "../risk/account"
 import { checkOrder } from "../risk/limits"
 import { commandsOf } from "../risk/order-machine"
 import type { Rule, Sizing } from "../rule"
-import { EVERY_MINUTE } from "../rules/every-minute"
-import { PRESETS } from "../rules/presets"
+import { EVERY_MINUTE } from "../rules/learned-odds"
+import { SAMPLE_RULES } from "../testing/sample-rules"
 import { NEW_RULE_STATE, stepRule } from "../sim/rule-engine"
 import { market, OPEN, orderWith, ruleWith, viewWith } from "../sim/testing"
 import { createRandom } from "../testing/random"
@@ -161,8 +161,8 @@ describe("with room in every limit", () => {
     minSecondsToClose: 0,
   }
 
-  it.each([...PRESETS, EVERY_MINUTE])(
-    "$name buys what the engine would buy",
+  it.each([...SAMPLE_RULES, { id: "every-minute", rule: EVERY_MINUTE }])(
+    "$id buys what the engine would buy",
     ({ rule }) => {
       let entries = 0
       for (const view of viewsFor(rule)) {

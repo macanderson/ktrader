@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import type { Entry, Filters, Rule } from "../rule"
 import { NO_EXIT, ruleWith } from "../sim/testing"
 import { describeRule, ruleInWords } from "./describe"
-import { PRESETS } from "./presets"
+import { SAMPLE_RULES } from "../testing/sample-rules"
 
 const FILTERS = {
   secondsLeft: { min: 120, max: 300 },
@@ -290,8 +290,8 @@ describe("the parts of a rule", () => {
     )
   })
 
-  it("leave no gap in any ready-made rule", () => {
-    for (const { id, rule } of PRESETS)
+  it("leave no gap in any sample rule", () => {
+    for (const { id, rule } of SAMPLE_RULES)
       for (const { label, text } of ruleInWords(rule).parts)
         expect(`${id} ${label}: ${text}`).not.toMatch(
           /undefined|null|NaN|false|: $|, ,/

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { PRESETS } from "../rules/presets"
+import { LEARNED_ODDS } from "../rules/learned-odds"
 import { accessFor, isAllowed, missingAccess } from "./access"
 import type { Grant } from "./access"
 import { access, grant, NOW, STRATEGY, TYPE } from "./testing"
@@ -118,8 +118,7 @@ describe("what a bot needs", () => {
   })
 
   it("is only bot trading for a rule of its own", () => {
-    const rule = PRESETS[0]?.rule
-    if (!rule) throw new Error("no preset")
+    const rule = LEARNED_ODDS
     const wanted = accessFor({
       kind: "rule",
       contractTypeId: TYPE,

@@ -30,7 +30,7 @@ import {
 } from "../risk/order-machine"
 import type { OrderLedger } from "../risk/order-machine"
 import type { Rule } from "../rule"
-import { PRESETS } from "../rules/presets"
+import { SAMPLE_RULES } from "../testing/sample-rules"
 import type { LiveEvent } from "../stream"
 import { createRandom } from "../testing/random"
 import { createScenario } from "../testing/scenario"
@@ -225,7 +225,9 @@ describe("a rule on the paper account", () => {
         createRun(quoting, tight, chance),
       ]
       const runs = [
-        ...PRESETS.map(({ rule }) => createRun(rule, DEFAULT_LIMITS, chance)),
+        ...SAMPLE_RULES.map(({ rule }) =>
+          createRun(rule, DEFAULT_LIMITS, chance)
+        ),
         ...restless,
       ]
 

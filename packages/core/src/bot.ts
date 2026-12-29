@@ -27,7 +27,7 @@ import type {
   StopReason,
 } from "./orders"
 import type { Rule } from "./rule"
-import { EVERY_MINUTE } from "./rules/every-minute"
+import { EVERY_MINUTE } from "./rules/learned-odds"
 import { onYesScale } from "./rules/side"
 import { NEW_RULE_STATE, sinceTurn, stepRule } from "./sim/rule-engine"
 import type { RuleState } from "./sim/rule-engine"
@@ -66,7 +66,7 @@ export const planFor = (rule: Rule): BotPlan => ({
 })
 
 /** What a bot trades while its owner has not chosen anything: the learned odds, bought in every minute that qualifies. */
-export const defaultPlan = (): BotPlan => planFor(EVERY_MINUTE.rule)
+export const defaultPlan = (): BotPlan => planFor(EVERY_MINUTE)
 
 /**
  * Whether the owner's money settings size the trades of this control document.

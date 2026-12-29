@@ -1,16 +1,12 @@
 /**
- * Ready-made rules to start from, at least one for every kind of signal.
- *
- * They are ideas, not advice: each note says what the rule bets on and what speaks
- * against it. Whether one makes money is for the backtest to say. All of them are
- * small enough for the default limits.
+ * Rules for tests: at least one for every kind of signal, order, exit and size, with
+ * the numbers a person would choose. They are not strategies. What ktrader trades is
+ * in `strategy/catalog.ts`.
  */
 import type { Entry, Filters, Rule } from "../rule"
 
-export interface Preset {
+export interface SampleRule {
   id: string
-  name: string
-  note: string
   rule: Rule
 }
 
@@ -44,11 +40,9 @@ const earlyDip = (entry: Entry): Rule => ({
   cooldown: 0,
 })
 
-export const PRESETS: readonly Preset[] = [
+export const SAMPLE_RULES: readonly SampleRule[] = [
   {
     id: "late-favorite",
-    name: "Late favorite",
-    note: "Wins often and little. A few losses can take back the profit of many wins.",
     rule: {
       version: 1,
       market: "updown",
@@ -74,8 +68,6 @@ export const PRESETS: readonly Preset[] = [
   },
   {
     id: "first-to-30",
-    name: "First to 30¢",
-    note: "Buys whichever side falls to 30¢ first and sells it at 40¢. At a fair price that works three times out of four, which only breaks even before the fee.",
     rule: {
       version: 1,
       market: "updown",
@@ -101,8 +93,6 @@ export const PRESETS: readonly Preset[] = [
   },
   {
     id: "snap-back",
-    name: "Snap back",
-    note: "Bets that a sudden move of the contract went too far. If Bitcoin really moved, it does not come back.",
     rule: {
       version: 1,
       market: "updown",
@@ -128,8 +118,6 @@ export const PRESETS: readonly Preset[] = [
   },
   {
     id: "follow-bitcoin",
-    name: "Follow Bitcoin",
-    note: "Kalshi's prices follow Bitcoin within a fraction of a second. By hand this is too late.",
     rule: {
       version: 1,
       market: "updown",
@@ -155,8 +143,6 @@ export const PRESETS: readonly Preset[] = [
   },
   {
     id: "after-a-big-window",
-    name: "After a big window",
-    note: "Bets that Bitcoin gives back part of a large move in the next window. The opening price may already allow for that.",
     rule: {
       version: 1,
       market: "updown",
@@ -182,8 +168,6 @@ export const PRESETS: readonly Preset[] = [
   },
   {
     id: "big-orders",
-    name: "Follow big orders",
-    note: "Copies whoever buys large. Nobody can see why they buy, and their own order has already moved the price.",
     rule: {
       version: 1,
       market: "updown",
@@ -214,8 +198,6 @@ export const PRESETS: readonly Preset[] = [
   },
   {
     id: "both-sides",
-    name: "Quote both sides",
-    note: "Earns the spread without a fee when both orders fill. The one that fills first is often the one about to lose.",
     rule: {
       version: 1,
       market: "updown",
@@ -241,8 +223,6 @@ export const PRESETS: readonly Preset[] = [
   },
   {
     id: "learned-odds",
-    name: "Learned odds",
-    note: "Trusts our odds only as far as they were right in the weeks before, two weeks at least, and buys what then looks cheap. Kalshi's price alone is hard to beat.",
     rule: {
       version: 1,
       market: "updown",
@@ -268,14 +248,10 @@ export const PRESETS: readonly Preset[] = [
   },
   {
     id: "early-dip",
-    name: "Early dip under 10¢",
-    note: "Buys a side at 10¢ or less in the first five minutes and sells it 6¢ higher. At a fair price that works six times in ten, which does not pay the fee.",
     rule: earlyDip({ kind: "leader", pick: "trailer" }),
   },
   {
     id: "early-drop",
-    name: "Early dip after a fast drop",
-    note: "The early dip, but only when the side fell by 15¢ or more within a minute. It bets that the fall went too far, and a fast fall often has a reason.",
     rule: earlyDip({
       kind: "price_move",
       move: 15,
@@ -285,8 +261,6 @@ export const PRESETS: readonly Preset[] = [
   },
   {
     id: "long-shot",
-    name: "Hourly long shot",
-    note: "Loses most of the time and pays several times the stake when it wins. Cheap contracts often cost more than they are worth.",
     rule: {
       version: 1,
       market: "above",
@@ -312,8 +286,6 @@ export const PRESETS: readonly Preset[] = [
   },
   {
     id: "patient-favorite",
-    name: "Hourly patient favorite",
-    note: "Bids for the likely side of a price level and pays no fee. It tends to fill just when the price turns, which may cost more than it saves.",
     rule: {
       version: 1,
       market: "above",
@@ -339,8 +311,6 @@ export const PRESETS: readonly Preset[] = [
   },
   {
     id: "hourly-learned-odds",
-    name: "Hourly learned odds",
-    note: "Learned odds for the price levels. Our odds have been worse than Kalshi's price there, so it hardly ever trades until they earn some trust.",
     rule: {
       version: 1,
       market: "above",
@@ -366,3 +336,9 @@ export const PRESETS: readonly Preset[] = [
     },
   },
 ]
+
+export function sampleRule(id: string): Rule {
+  const sample = SAMPLE_RULES.find((one) => one.id === id)
+  if (!sample) throw new Error(`There is no sample rule ${id}.`)
+  return sample.rule
+}

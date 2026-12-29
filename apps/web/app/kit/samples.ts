@@ -51,7 +51,7 @@ import {
 } from "@ktrader/core"
 import { createFlowTracker } from "@ktrader/core/flow/stats"
 import { planOf } from "@ktrader/core/plan"
-import { PRESETS } from "@ktrader/core/rules/presets"
+import { SAMPLE_RULES } from "@ktrader/core/testing/sample-rules"
 import { createRandom } from "@ktrader/core/testing/random"
 import { formatEvent, formatMarket } from "@ktrader/kalshi/tickers"
 
@@ -1329,7 +1329,7 @@ export const stoppedBot: BotStatus = {
 }
 
 export const samplePlaybook: PlaybookData = {
-  rules: PRESETS,
+  rules: SAMPLE_RULES,
   choice: {
     ruleId: "late-favorite",
     share: 0.78,

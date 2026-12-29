@@ -8,8 +8,11 @@
  * No result is written down here. The app works them out and keeps them private.
  */
 import type { Rule, RuleMarket } from "../rule"
-import { EVERY_MINUTE, LEARNED_ODDS } from "../rules/every-minute"
-import { PRESETS } from "../rules/presets"
+import {
+  EVERY_MINUTE,
+  LEARNED_ODDS,
+  PATIENT_FAVORITE,
+} from "../rules/learned-odds"
 import { toBody } from "./body"
 import { contentHash } from "./canonical"
 
@@ -66,8 +69,6 @@ const strategy = (
   })),
 })
 
-const everyMinute = EVERY_MINUTE.rule
-
 export const STRATEGIES: readonly CatalogStrategy[] = [
   strategy(
     {
@@ -84,13 +85,13 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
       {
         name: "Every minute",
         note: "Buys again in every minute that still looks cheap. The contracts of one window mostly win or lose together.",
-        rule: everyMinute,
+        rule: EVERY_MINUTE,
       },
       {
         name: "Edges above 3¢",
         note: "Every minute, but only what looks at least 3¢ too cheap after the fee. It trades much less often.",
         rule: {
-          ...everyMinute,
+          ...EVERY_MINUTE,
           entry: { kind: "edge", minEdge: 3, odds: "blended" },
         },
       },
@@ -98,10 +99,10 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "Favorites from 70¢",
         note: "Every minute, but only the side that already costs 70¢ or more. It wins often and little, so one loss takes back several wins.",
         rule: {
-          ...everyMinute,
+          ...EVERY_MINUTE,
           filters: {
-            ...everyMinute.filters,
-            price: { ...everyMinute.filters.price, min: 70 },
+            ...EVERY_MINUTE.filters,
+            price: { ...EVERY_MINUTE.filters.price, min: 70 },
           },
         },
       },
@@ -117,7 +118,7 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
       {
         name: "First version",
         note: "Waits at the best bid for 60 seconds at a time.",
-        rule: ruleOf("patient-favorite"),
+        rule: PATIENT_FAVORITE,
       },
     ]
   ),
@@ -146,10 +147,4 @@ export const findStrategy = (id: string): CatalogStrategy | null =>
 export function versionName({ strategyId, n, name }: CatalogVersion): string {
   const whole = findStrategy(strategyId)
   return `${whole?.name ?? strategyId} ${n}: ${name.charAt(0).toLowerCase()}${name.slice(1)}`
-}
-
-function ruleOf(id: string): Rule {
-  const preset = PRESETS.find((one) => one.id === id)
-  if (!preset) throw new Error(`The rule ${id} is gone from the presets.`)
-  return preset.rule
 }

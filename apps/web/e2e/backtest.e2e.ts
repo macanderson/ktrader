@@ -1,6 +1,6 @@
 import { BOT_REACTION } from "@ktrader/core"
 import type { BacktestResult } from "@ktrader/core"
-import { PRESETS } from "@ktrader/core/rules/presets"
+import { SAMPLE_RULES } from "@ktrader/core/testing/sample-rules"
 import { runBacktest } from "@ktrader/core/sim/backtest"
 import { triesBar } from "@ktrader/core/tries"
 import { cents, signedCentsValue } from "@ktrader/ui/lib/format"
@@ -25,7 +25,7 @@ import { accessibilityProblems, seen } from "./support"
 // One after the other: every test fills the storage of its worker's app anew.
 test.describe.configure({ mode: "default" })
 
-const [preset] = PRESETS
+const [preset] = SAMPLE_RULES
 if (!preset) throw new Error("the presets are gone")
 /** The rule the page opens with. */
 const favorite = preset.rule

@@ -1,5 +1,5 @@
 import { BOT_REACTION, HAND_REACTION } from "@ktrader/core"
-import { PRESETS } from "@ktrader/core/rules/presets"
+import { SAMPLE_RULES } from "@ktrader/core/testing/sample-rules"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { tradeHash } from "@ktrader/core/rules/trade-hash"
 import { describe, expect, it } from "vitest"
@@ -57,7 +57,7 @@ const dataset = (
   ...changes,
 })
 
-const [favorite, , snapBack] = PRESETS
+const [favorite, , snapBack] = SAMPLE_RULES
 if (!favorite || !snapBack) throw new Error("the presets are gone")
 
 const saved = (
@@ -75,7 +75,7 @@ const saved = (
 
 describe("the rules to start from", () => {
   it("are the owner's own, then the ready-made ones, for this kind of market only", () => {
-    const forHours = PRESETS.filter(({ rule }) => rule.market === "above")
+    const forHours = SAMPLE_RULES.filter(({ rule }) => rule.market === "above")
     const [hourly] = forHours
     if (!hourly) throw new Error("no hourly preset")
     const rules = [saved("a"), saved("b", hourly.rule, 5)]

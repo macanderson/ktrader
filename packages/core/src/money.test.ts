@@ -11,7 +11,7 @@ import {
   PAPER_LIMITS,
   stakeOf,
 } from "./money"
-import { EVERY_MINUTE } from "./rules/every-minute"
+import { EVERY_MINUTE } from "./rules/learned-odds"
 import { ruleWith, viewWith } from "./sim/testing"
 import { CONTRACT, DOLLAR } from "./units"
 
@@ -92,9 +92,9 @@ describe("the size of a trade", () => {
 
   it("takes the place of the size in the rule on duty", () => {
     const view = viewWith({ blended: 0.6, model: 0.6 })
-    expect(EVERY_MINUTE.rule.size).toEqual({ kind: "contracts", contracts: 1 })
+    expect(EVERY_MINUTE.size).toEqual({ kind: "contracts", contracts: 1 })
     const usual = moneySizer(DEFAULT_MONEY, WORTH)
-    const qty = usual(EVERY_MINUTE.rule, "yes", PRICE, view)
+    const qty = usual(EVERY_MINUTE, "yes", PRICE, view)
     expect(qty).toBeGreaterThan(100 * CONTRACT)
   })
 })

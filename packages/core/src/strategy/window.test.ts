@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest"
 import type { MarketBars } from "../backtest"
 import { PARTS } from "../learning/trust"
-import { HOURLY_PLAYBOOK_RULES } from "../playbook/defaults"
-import { netOf } from "../playbook/memory"
 import { BOT_REACTION } from "../rule"
 import type { Rule } from "../rule"
+import { PATIENT_FAVORITE } from "../rules/learned-odds"
+import { summarize } from "../sim/stats"
 import { barsFrom, OPEN, ruleWith } from "../sim/testing"
 import { CENT } from "../units"
 import { type NamedRule, playEvent, playWindow } from "./window"
@@ -103,9 +103,7 @@ describe("playEvent", () => {
       ),
       { kind: "above", expectedMove: 0.004, result }
     )
-  const patient = HOURLY_PLAYBOOK_RULES.filter(
-    ({ id }) => id === "patient-favorite"
-  )
+  const patient = [named("patient-favorite", PATIENT_FAVORITE)]
 
   it("counts all price levels of an hour as one result", () => {
     // Bids of 79 and 69 cents, both traded through. One wins, one loses, and neither pays a fee.
@@ -120,7 +118,7 @@ describe("playEvent", () => {
       69 * CENT,
     ])
     expect(made.every(({ waited, fees }) => waited && fees === 0)).toBe(true)
-    expect(netOf(made)).toBe(((21 - 69) / 2) * CENT)
+    expect(summarize(made).net).toBe(((21 - 69) / 2) * CENT)
     expect(hour).toMatchObject({
       openTs: OPEN,
       closeTs: OPEN + 60 * MINUTE,

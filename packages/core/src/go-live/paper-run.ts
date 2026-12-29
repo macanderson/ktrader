@@ -11,7 +11,7 @@ import { DEFAULT_MONEY, PAPER_LIMITS } from "../money"
 import type { BotMoney } from "../money"
 import type { RiskLimits } from "../orders"
 import type { Rule } from "../rule"
-import { EVERY_MINUTE } from "../rules/every-minute"
+import { EVERY_MINUTE } from "../rules/learned-odds"
 import { CONTRACT, cost, DOLLAR, priceFromCents } from "../units"
 import type { Micros } from "../units"
 
@@ -30,7 +30,7 @@ export const PAPER_RUN = {
 } as const
 
 const rule: Rule = {
-  ...EVERY_MINUTE.rule,
+  ...EVERY_MINUTE,
   size: { kind: "contracts", contracts: PAPER_RUN.contracts },
 }
 

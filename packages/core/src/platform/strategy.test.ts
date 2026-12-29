@@ -1,13 +1,12 @@
 import { describe, expect, it } from "vitest"
 
 import { ruleChecksum } from "../bot"
-import { PRESETS } from "../rules/presets"
+import { LEARNED_ODDS } from "../rules/learned-odds"
 import { parseStrategy, strategyProblem } from "./strategy"
 import type { StrategyPackage } from "./strategy"
 import { STRATEGY, TYPE } from "./testing"
 
-const rule = PRESETS.find(({ id }) => id === "learned-odds")?.rule
-if (!rule) throw new Error("no preset")
+const rule = LEARNED_ODDS
 
 const SAMPLE: StrategyPackage = {
   format: 1,

@@ -14,7 +14,7 @@ import {
   PAPER_RUN_LIMITS,
   PAPER_RUN_PLAN,
 } from "@ktrader/core/go-live/paper-run"
-import { LEARNED_ODDS } from "@ktrader/core/rules/every-minute"
+import { LEARNED_ODDS } from "@ktrader/core/rules/learned-odds"
 import {
   appendSignals,
   chainSignal,

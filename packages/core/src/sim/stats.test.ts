@@ -2,7 +2,14 @@ import { describe, expect, it } from "vitest"
 
 import type { BacktestStats, BacktestTrade } from "../backtest"
 import { createRandom } from "../testing/random"
-import { judge, neededT, summarize } from "./stats"
+import {
+  joinDays,
+  judge,
+  neededT,
+  summarize,
+  summarizeDays,
+  tallyDays,
+} from "./stats"
 import { OPEN } from "./testing"
 
 const DAY = 86_400_000
@@ -25,6 +32,35 @@ const trade = (
   pnl: cents * 10_000,
   waited: false,
   ...changes,
+})
+
+describe("days that are added up piece by piece", () => {
+  it("say the same as all the trades at once", () => {
+    const random = createRandom(7)
+    const trades = Array.from({ length: 400 }, (_, i) =>
+      trade(Math.floor(i / 16), random() < 0.8 ? 12 : -45, {
+        ticker: `TEST-${i}`,
+        qty: 100 + 100 * Math.floor(random() * 3),
+        fees: 7_000,
+      })
+    )
+    const pieces = [trades.slice(0, 130), trades.slice(130, 137)]
+    pieces.push(trades.slice(137))
+    const days = pieces.map(tallyDays).reduce(joinDays, [])
+    expect(days).toHaveLength(25)
+    expect(days).toEqual(tallyDays(trades))
+    // Only a fall within a day is lost.
+    const { maxDrawdown, ...rest } = summarizeDays(days)
+    const all = summarize(trades)
+    expect({ ...rest, maxDrawdown: all.maxDrawdown }).toEqual(all)
+    expect(maxDrawdown).toBeLessThanOrEqual(all.maxDrawdown)
+  })
+
+  it("come first day first, whatever came in first", () => {
+    const days = joinDays(tallyDays([trade(3, 1)]), tallyDays([trade(1, 2)]))
+    expect(days.map(({ pnl }) => pnl)).toEqual([20_000, 10_000])
+    expect(summarizeDays([])).toEqual(summarize([]))
+  })
 })
 
 describe("summarize", () => {

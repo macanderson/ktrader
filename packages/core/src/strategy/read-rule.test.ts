@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest"
 
-import { EVERY_MINUTE } from "../rules/every-minute"
-import { PRESETS } from "../rules/presets"
+import { EVERY_MINUTE } from "../rules/learned-odds"
+import { SAMPLE_RULES } from "../testing/sample-rules"
 import { ruleWith } from "../sim/testing"
 import { SCHEMA_VERSION } from "./body"
 import { newRuleToStore, readRule, ruleToStore } from "./upgrade"
 
 describe("readRule", () => {
-  it.each([...PRESETS, EVERY_MINUTE])(
-    "gives $name back as the object it was",
+  it.each([...SAMPLE_RULES, { id: "every-minute", rule: EVERY_MINUTE }])(
+    "gives $id back as the object it was",
     ({ rule }) => {
       const read = readRule(rule)
       expect(read.ok && read.rule).toBe(rule)

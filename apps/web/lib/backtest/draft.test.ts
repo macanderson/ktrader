@@ -1,5 +1,5 @@
 import type { Entry, Rule } from "@ktrader/core"
-import { PRESETS } from "@ktrader/core/rules/presets"
+import { SAMPLE_RULES } from "@ktrader/core/testing/sample-rules"
 import { parseRule } from "@ktrader/core/rules/schema"
 import { ruleWith } from "@ktrader/core/sim/testing"
 import { describe, expect, it } from "vitest"
@@ -118,7 +118,7 @@ describe("a draft", () => {
   })
 
   it("takes every ready-made rule as it is", () => {
-    for (const { id, rule } of PRESETS) {
+    for (const { id, rule } of SAMPLE_RULES) {
       expect(checkDraft(rule).rule, id).toEqual(rule)
       expect(parseRule(rule).ok, id).toBe(true)
     }

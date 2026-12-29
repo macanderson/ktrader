@@ -114,7 +114,7 @@ export const asksNewAccount = (
 export type MoneyPreset = "steady" | "bold" | "all_in"
 
 /** Shares of the starting money, except `fraction`, which is the share of the Kelly stake. */
-const PRESETS: Record<
+const SAMPLE_RULES: Record<
   MoneyPreset,
   Record<
     "fraction" | "min" | "max" | "market" | "open" | "day" | "total",
@@ -157,7 +157,7 @@ export function moneyPreset(
   bankroll: Micros,
   limits: RiskLimits
 ): { money: Omit<BotMoney, "openedTs">; limits: RiskLimits } {
-  const shares = PRESETS[name]
+  const shares = SAMPLE_RULES[name]
   // In whole cents, and never nothing.
   const of = (share: number): Micros =>
     Math.max(1, Math.round((bankroll * share) / (DOLLAR / 100))) *

@@ -6,8 +6,8 @@ import { PARTS } from "../learning/trust"
 import type { Trust } from "../learning/trust"
 import type { Rule } from "../rule"
 import { feeOnFill, STANDARD_FEES } from "../risk/account"
-import { EVERY_MINUTE } from "../rules/every-minute"
-import { PRESETS } from "../rules/presets"
+import { EVERY_MINUTE } from "../rules/learned-odds"
+import { SAMPLE_RULES, sampleRule } from "../testing/sample-rules"
 import { createRandom } from "../testing/random"
 import { DOLLAR } from "../units"
 import { replayMarket } from "./replay"
@@ -587,7 +587,7 @@ describe("any trade", () => {
     const trust = trusting(1)
     const count = { taken: 0, waited: 0, result: 0 }
 
-    for (const { rule } of PRESETS)
+    for (const { rule } of SAMPLE_RULES)
       for (const bars of markets)
         for (const delayMs of [BOT, HAND])
           for (const trade of replay(bars, rule, { delayMs, trust }).trades) {
@@ -748,7 +748,7 @@ describe("what the rule gets to see", () => {
     ) as [MarketBars[], MarketBars[]]
     const trust = trusting(1)
     let compared = 0
-    for (const { rule } of PRESETS)
+    for (const { rule } of SAMPLE_RULES)
       for (const [i, bars] of markets.entries()) {
         const other = others[i] ?? bars
         const cut = 10 + pick(75)
@@ -838,7 +838,7 @@ describe("a rule that buys in every minute", () => {
       stepMs: 60_000,
     }).map(withOdds)
     const trust = trusting(1)
-    const { every, ...once } = { ...EVERY_MINUTE.rule, maxEntries: 1 }
+    const { every, ...once } = { ...EVERY_MINUTE, maxEntries: 1 }
     expect(every).toBe(60)
     const profit = (trades: readonly BacktestTrade[]): number =>
       trades.reduce((sum, { pnl }) => sum + pnl, 0)
@@ -851,7 +851,7 @@ describe("a rule that buys in every minute", () => {
         const filters = { ...once.filters, secondsLeft }
         return replay(bars, { ...once, filters }, { trust }).trades
       }).flat()
-      const together = replay(bars, EVERY_MINUTE.rule, { trust }).trades
+      const together = replay(bars, EVERY_MINUTE, { trust }).trades
       expect(profit(together)).toBe(profit(apart))
       expect(together.every(({ exit }) => exit !== "target")).toBe(true)
       if (apart.length > 1) several++
@@ -863,14 +863,9 @@ describe("a rule that buys in every minute", () => {
   })
 })
 
-describe("the ready-made rules for an early dip under 10 cents", () => {
-  const presetOf = (id: string): Rule => {
-    const preset = PRESETS.find((one) => one.id === id)
-    if (!preset) throw new Error(`The rule ${id} is gone from the presets.`)
-    return preset.rule
-  }
-  const DIP = presetOf("early-dip")
-  const DROP = presetOf("early-drop")
+describe("a rule that buys an early dip under 10 cents", () => {
+  const DIP = sampleRule("early-dip")
+  const DROP = sampleRule("early-drop")
   const LOW: Row = [8, 9, 8, 9]
   const BOUNCE: Row = [16, 17, 9, 20]
 

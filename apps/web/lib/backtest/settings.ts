@@ -4,7 +4,7 @@
  */
 import type { Reaction, Rule } from "@ktrader/core"
 import { BOT_REACTION, HAND_REACTION } from "@ktrader/core"
-import { PRESETS } from "@ktrader/core/rules/presets"
+import { SAMPLE_RULES } from "@ktrader/core/testing/sample-rules"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { withBankroll } from "@ktrader/core/rules/size"
 import { tradeHash } from "@ktrader/core/rules/trade-hash"
@@ -62,7 +62,7 @@ export function ruleChoices(
             ? null
             : "Committed. It cannot be changed: a change makes it another rule.",
       })),
-    ...PRESETS.filter(({ rule }) => fits(rule)).map(
+    ...SAMPLE_RULES.filter(({ rule }) => fits(rule)).map(
       ({ id, name, note, rule }) => ({
         value: `preset:${id}`,
         label: name,

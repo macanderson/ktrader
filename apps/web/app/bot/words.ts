@@ -28,7 +28,7 @@ import {
   paperRunStart,
 } from "@ktrader/core/go-live/paper-run"
 import { DEFAULT_MONEY, moneyWarnings } from "@ktrader/core/money"
-import { EVERY_MINUTE } from "@ktrader/core/rules/every-minute"
+import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import {
   bodyHash,
   type CatalogVersion,

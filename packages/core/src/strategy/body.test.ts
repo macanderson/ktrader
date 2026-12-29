@@ -2,20 +2,20 @@ import { describe, expect, it } from "vitest"
 
 import { probeAnswers, ruleChecksum } from "../bot"
 import type { Rule } from "../rule"
-import { EVERY_MINUTE } from "../rules/every-minute"
-import { PRESETS } from "../rules/presets"
+import { EVERY_MINUTE } from "../rules/learned-odds"
+import { SAMPLE_RULES } from "../testing/sample-rules"
 import { ruleHash } from "../rules/schema"
 import { ruleWith } from "../sim/testing"
 import { parseBody, toBody, toRule } from "./body"
 import { contentHash } from "./canonical"
 
-/** Everything that ktrader has to trade: the presets and the rule on duty in the bot. */
-const RULES = [...PRESETS, EVERY_MINUTE]
+/** Rules of every kind, and the rule on duty in the bot. */
+const RULES = [...SAMPLE_RULES, { id: "every-minute", rule: EVERY_MINUTE }]
 
 const ONE = { kind: "contracts", contracts: 1 } as const
 
 describe("a rule as a body and back", () => {
-  it.each(RULES)("$name trades the same", ({ rule }) => {
+  it.each(RULES)("$id trades the same", ({ rule }) => {
     const back = toRule(toBody(rule, "btc-15m"), rule.size)
     expect(back).toEqual(rule)
     expect(ruleHash(back)).toBe(ruleHash(rule))
@@ -56,9 +56,9 @@ describe("parseBody", () => {
     return parsed.ok ? null : (parsed.problems[0]?.field ?? "")
   }
 
-  it.each(RULES)("takes $name", ({ rule }) => {
-    const preset = toBody(rule, "btc-15m")
-    expect(parseBody(preset)).toEqual({ ok: true, body: preset })
+  it.each(RULES)("takes $id", ({ rule }) => {
+    const body = toBody(rule, "btc-15m")
+    expect(parseBody(body)).toEqual({ ok: true, body })
   })
 
   it.each<[string, unknown, string]>([

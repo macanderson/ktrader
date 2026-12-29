@@ -9,7 +9,7 @@ import type {
 import type { CalendarEvent } from "../news"
 import { BOT_REACTION, HAND_REACTION } from "../rule"
 import type { Reaction, Rule } from "../rule"
-import { PRESETS } from "../rules/presets"
+import { SAMPLE_RULES } from "../testing/sample-rules"
 import { createRandom } from "../testing/random"
 import { WHOLE_CENTS } from "../ticks"
 import { backtestProblem, runBacktest } from "./backtest"
@@ -333,7 +333,7 @@ describe("runBacktest", () => {
       bars: 15,
       stepMs: 60_000,
     })
-    const rule = PRESETS[0]?.rule ?? ruleWith()
+    const rule = SAMPLE_RULES[0]?.rule ?? ruleWith()
     const first = test(rule, markets)
     expect(test(rule, markets)).toEqual(first)
     expect(test(rule, markets.toReversed())).toEqual(first)
@@ -667,7 +667,7 @@ describe("in a market where every price is fair", () => {
   })
 
   it("hardly any rule looks promising", () => {
-    const verdicts = PRESETS.filter(
+    const verdicts = SAMPLE_RULES.filter(
       ({ rule }) => backtestProblem(rule, markets) === null
     ).map(({ rule }) => test(rule, markets).verdict)
     expect(verdicts.length).toBeGreaterThanOrEqual(4)

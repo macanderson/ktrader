@@ -29,8 +29,8 @@ import { DEFAULT_MONEY } from "./money"
 import { drawdown, openAccount, pnlOnDay, totalPnl } from "./risk/account"
 import { lossStop } from "./risk/limits"
 import type { Rule } from "./rule"
-import { EVERY_MINUTE, LEARNED_ODDS } from "./rules/every-minute"
-import { PRESETS } from "./rules/presets"
+import { EVERY_MINUTE, LEARNED_ODDS } from "./rules/learned-odds"
+import { SAMPLE_RULES } from "./testing/sample-rules"
 import { ruleWith } from "./sim/testing"
 import { newYorkDay } from "./time"
 
@@ -135,7 +135,7 @@ describe("the permission to trade", () => {
   })
 
   it("asks a rule that buys in turns for what any rule needs, wherever it trades", () => {
-    const { rule } = EVERY_MINUTE
+    const rule = EVERY_MINUTE
     for (const plan of [plain(rule), frozen(rule)])
       for (const mode of ["paper", "demo", "live"] as const)
         expect(permission(control({ mode, plan }), DEMO, 0, NOW)).toEqual({
@@ -161,8 +161,8 @@ describe("the permission to trade", () => {
 
 describe("the rule on duty", () => {
   it("buys in every minute, on paper, in a run that does not count", () => {
-    expect(defaultPlan()).toEqual(plain(EVERY_MINUTE.rule))
-    expect(EVERY_MINUTE.rule).toEqual({ ...RULE, every: 60, maxEntries: 13 })
+    expect(defaultPlan()).toEqual(plain(EVERY_MINUTE))
+    expect(EVERY_MINUTE).toEqual({ ...RULE, every: 60, maxEntries: 13 })
   })
 })
 
@@ -234,9 +234,9 @@ describe("the checksum of a rule", () => {
     expect(sums.size).toBe(10)
   })
 
-  it("is different for every rule in the presets", () => {
-    const sums = new Set(PRESETS.map(({ rule }) => ruleChecksum(rule)))
-    expect(sums.size).toBe(PRESETS.length)
+  it("is different for every sample rule", () => {
+    const sums = new Set(SAMPLE_RULES.map(({ rule }) => ruleChecksum(rule)))
+    expect(sums.size).toBe(SAMPLE_RULES.length)
   })
 
   it("is made of markets on which the rule both acts and waits", () => {
@@ -265,13 +265,11 @@ describe("the checksum of a rule", () => {
 
   /* The same for the rule on duty, which buys in every minute. */
   it("of the rule on duty is the one that was frozen", () => {
-    expect(ruleChecksum(EVERY_MINUTE.rule)).toBe(
-      "r1-0847eec978deb71d3b1611a67156"
-    )
+    expect(ruleChecksum(EVERY_MINUTE)).toBe("r1-0847eec978deb71d3b1611a67156")
   })
 
   it("is made at the turns of a rule that buys in turns, where it acts", () => {
-    const answers = probeAnswers(EVERY_MINUTE.rule)
+    const answers = probeAnswers(EVERY_MINUTE)
     const buys = (one: unknown): boolean => JSON.stringify(one) !== "[]"
     expect(answers.filter(([fresh]) => buys(fresh)).length).toBeGreaterThan(40)
     // It also buys while it holds something, and again one turn later.
@@ -320,8 +318,10 @@ describe("the checksum on markets made for the rule", () => {
       JSON.stringify(RULE, Object.keys(flat(RULE)).reverse())
     ) as Rule
     expect(behaviourChecksum(backwards)).toBe(behaviourChecksum(RULE))
-    const sums = new Set(PRESETS.map(({ rule }) => behaviourChecksum(rule)))
-    expect(sums.size).toBe(PRESETS.length)
+    const sums = new Set(
+      SAMPLE_RULES.map(({ rule }) => behaviourChecksum(rule))
+    )
+    expect(sums.size).toBe(SAMPLE_RULES.length)
   })
 
   it("is made in the way of the name that was frozen", () => {
@@ -343,7 +343,9 @@ describe("the checksum on markets made for the rule", () => {
   })
 
   it.each(
-    [EVERY_MINUTE, ...PRESETS].map(({ id, rule }) => [id, rule] as const)
+    [{ id: "every-minute", rule: EVERY_MINUTE }, ...SAMPLE_RULES].map(
+      ({ id, rule }) => [id, rule] as const
+    )
   )("makes the rule %s both act and wait", (_id, rule) => {
     const answers = ruleProbes(rule)
     expect(answers.length).toBe(240)

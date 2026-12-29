@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { ruleChecksum } from "../bot"
-import { EVERY_MINUTE, LEARNED_ODDS } from "../rules/every-minute"
+import { EVERY_MINUTE, LEARNED_ODDS } from "../rules/learned-odds"
 import { parseRule } from "../rules/schema"
 import {
   bodyHash,
@@ -43,11 +43,18 @@ describe("the list of strategies", () => {
     expect(ruleChecksum(findVersion(id)!.rule)).toBe(checksum)
   })
 
+  it("says what each one bets on in one line and without promises", () => {
+    for (const { note } of [...STRATEGIES, ...STRATEGY_VERSIONS]) {
+      expect(note.length).toBeLessThan(200)
+      expect(note).not.toMatch(/—|–|guarantee|always wins|safe|risk-free|\n/i)
+    }
+  })
+
   it("only pays 70¢ or more in the favorites version", () => {
     const { rule } = findVersion("learned-odds@4")!
     expect(rule).toEqual({
-      ...EVERY_MINUTE.rule,
-      filters: { ...EVERY_MINUTE.rule.filters, price: { min: 70, max: 98 } },
+      ...EVERY_MINUTE,
+      filters: { ...EVERY_MINUTE.filters, price: { min: 70, max: 98 } },
     })
   })
 })

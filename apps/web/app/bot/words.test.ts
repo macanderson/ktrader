@@ -16,7 +16,7 @@ import {
   PAPER_RUN_PLAN,
   paperRunMoney,
 } from "@ktrader/core/go-live/paper-run"
-import { LEARNED_ODDS } from "@ktrader/core/rules/every-minute"
+import { LEARNED_ODDS } from "@ktrader/core/rules/learned-odds"
 import { bodyHash, versionOf } from "@ktrader/core/strategy/catalog"
 import { describe, expect, it } from "vitest"
 
