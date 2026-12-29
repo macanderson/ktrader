@@ -442,10 +442,10 @@ describe("what an action will do", () => {
       "There are no trading settings yet, so this arm sets them: $10.00 to $250.00 a trade. The limits change with them, to a loss of $250.00 on one market, $500.00 on everything open and $500.00 in a day.",
       "No bot has reported yet. The permission waits in file storage, and a bot that starts while it lasts begins to trade.",
     ])
-    // The rule that was on duty before makes room for the new one.
-    const before = { ...defaultPlan(), rule: LEARNED_ODDS }
-    expect(actionWords("arm", reading({}, { plan: before }), NOW)[1]).toBe(
-      "The rule on duty has changed: from this arm on it trades the rule Learned odds every minute, in a run that does not count as proof."
+    // Whatever was assigned stays: arming never puts another rule on duty.
+    const chosen = { ...defaultPlan(), rule: LEARNED_ODDS }
+    expect(actionWords("arm", reading({}, { plan: chosen }), NOW)).toHaveLength(
+      1
     )
     expect(actionWords("arm", reading({}, { mode: "demo" }), NOW)[0]).toContain(
       "play money on Kalshi's demo exchange"
