@@ -208,10 +208,10 @@ export async function advancePlaybook(
     readTrust(store, series),
   ])
   if (!trust) return false
-  const saved = value && stateOf(value, playbook)
-  const reached = saved?.through ?? null
+  const last = value && stateOf(value, playbook)
+  const reached = last?.through ?? null
   const through = await goOnFrom(load, series, reached, now, signal)
-  const { memory, picks } = saved ?? {
+  const { memory, picks } = last ?? {
     memory: newMemory(
       rules.map(({ id }) => id),
       settings
