@@ -180,14 +180,21 @@ sudo systemctl start ktrader-bot-heartbeat.timer
 
 ## Later
 
-**A new version**, a commit that is on `main`:
+**A new version**, a commit that is on `main`. On your own computer, in the
+folder of this repository:
 
 ```bash
-sudo ktrader-bot update <commit>
+pnpm bot:update <commit>
 ```
 
-When the bot is too old for the trading settings, the Bot page shows this command
-with the commit that the web app runs.
+It finds the server and runs `sudo ktrader-bot update <commit>` there. It needs
+the AWS CLI with the profile `ktrader`, and the Session Manager plugin
+(`brew install --cask session-manager-plugin`). It is done when it says
+`ktrader-bot: updated.`
+
+When the bot is too old for the trading settings, the Bot page shows the command
+for the server, with the commit that the web app runs. That commit is the one to
+give here.
 
 The old version trades while the new one is built and started next to it. Only
 when the new one has read the books and waits for the lease is the old one told

@@ -11,7 +11,8 @@
     "test": "turbo run test",
     "check": "turbo run lint typecheck test",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "bot:update": "bash apps/bot/deploy/aws/update-server.sh"
   },
   "devDependencies": {
     "@ktrader/eslint-config": "workspace:*",
