@@ -13,7 +13,7 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests --testTimeout 60000",
-    "check-live": "tsx scripts/check-live.ts"
+    "migrate-live": "tsx scripts/migrate-live.ts"
   },
   "dependencies": {
     "@ktrader/core": "workspace:*",

@@ -1,6 +1,7 @@
 /**
  * The deploy step: brings the tables to what this code needs, before the code is
- * live. Nothing else changes a table. README.md in this folder says how to run it.
+ * live. Nothing else changes a table. The build on Vercel runs it through
+ * migrate-live.ts. README.md in this folder says how to run it by hand.
  *
  *   DATABASE_OWNER_URL=... tsx packages/db/scripts/migrate.ts [--check]
  *
@@ -47,15 +48,11 @@ export async function deploy(
   say("Done.")
 }
 
-async function main(
-  args: readonly string[],
-  env: Record<string, string | undefined>
+/** Signs in with `url` and does the deploy step there. */
+export async function runDeploy(
+  url: string,
+  { onlyLook }: { onlyLook: boolean }
 ): Promise<void> {
-  const url = env.DATABASE_OWNER_URL
-  if (!url)
-    throw new Error(
-      "Set DATABASE_OWNER_URL to the connection string of the login that owns the tables."
-    )
   // No limit on how long a query takes, unlike the app's own pool: reading a large table is allowed here.
   const pool = new Pool({
     connectionString: withStrictTls(url),
@@ -65,12 +62,24 @@ async function main(
   pool.on("error", () => undefined)
   try {
     await deploy(onPool(pool), {
-      onlyLook: args.includes("--check"),
+      onlyLook,
       say: (line) => process.stdout.write(`${line}\n`),
     })
   } finally {
     await pool.end()
   }
+}
+
+async function main(
+  args: readonly string[],
+  env: Record<string, string | undefined>
+): Promise<void> {
+  const url = env.DATABASE_OWNER_URL
+  if (!url)
+    throw new Error(
+      "Set DATABASE_OWNER_URL to the connection string of the login that owns the tables."
+    )
+  await runDeploy(url, { onlyLook: args.includes("--check") })
 }
 
 /** Drizzle's own message is the whole statement. What Postgres said is underneath. */

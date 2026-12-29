@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "pnpm --filter @ktrader/db check-live && pnpm --workspace-root exec turbo run build --filter=web",
+  "buildCommand": "pnpm --filter @ktrader/db migrate-live && pnpm --workspace-root exec turbo run build --filter=web",
   "crons": [
     { "path": "/api/cron/minute", "schedule": "* * * * *" },
     { "path": "/api/cron/news", "schedule": "* * * * *" },
