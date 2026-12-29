@@ -18,7 +18,8 @@ const SCREENS = "test-results/screens"
 
 /** What each page must show once it is live. */
 const CONTENT = {
-  Now: /Odds (up|down)\s*[\d.]+%/,
+  // Near the end of a window the odds can read ">99.9%".
+  Now: /Odds (up|down)\s*[<>]?[\d.]+%/,
   Markets: /Yes bid \/ ask|Edge ¢/i,
   Levels: /Bitcoin above a level at/,
   Flow: /Orders a second/,
