@@ -133,9 +133,10 @@ export class Portfolio {
       .filter((group) => (group.shard ?? shard) === shard)
   }
 
-  /** Makes a group that Kalshi trips when more than `contracts` fill within 15 seconds. */
-  async createGroup(contracts: number): Promise<string> {
+  /** Makes a group that Kalshi trips when more than `contracts` fill within 15 seconds. An urgent one does not wait for the budget. */
+  async createGroup(contracts: number, urgent = false): Promise<string> {
     const answer = await this.rest.send({
+      urgent,
       method: "POST",
       path: "/portfolio/order_groups/create",
       body: {
