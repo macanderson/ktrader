@@ -1,86 +1,65 @@
 # Open work on the recorder
 
 How it works is in `docs/recorder-on-vercel.md` (shifts) and
-`docs/recorder-on-aws.md` (one server).
+`docs/recorder-on-aws.md` (one server). "data" before a number means the private
+repository `ktrader-data`.
 
 ## Next
 
-1. Work through what is open under "First deployment on Vercel" below. The
-   shifts are what records until the switch, so do not turn them off early.
-2. The server on AWS has run its trial since 28 December 2026. Check the trial,
-   then make the switch, which was never tried: steps 3 and 4 in
-   `docs/recorder-on-aws.md`.
-3. During the trial, go through "Check on first run" in `apps/recorder/README.md`,
-   and read from the first full day how many GB the recordings take. The estimate
-   in `docs/recorder-on-aws.md` comes from the first three hours, which took 144,
-   157 and 178 MB.
+1. **Make the switch to AWS.** The server has run its trial since 28 December 2026. Check the trial, then follow step 4 in `docs/recorder-on-aws.md`, which
+   was never tried: [data #20](https://github.com/macanderson/ktrader-data/issues/20). The shifts on Vercel are what records until then, so do
+   not turn them off early.
+2. **Keep the pack job until it is done.** `/api/cron/pack` stays until no hour
+   waits to be packed. Until then an hour exists only as parts in the Blob store:
+   [data #75](https://github.com/macanderson/ktrader-data/issues/75).
+3. **Go through "Check on first run"** in `apps/recorder/README.md` for the server:
+   [data #110](https://github.com/macanderson/ktrader-data/issues/110).
+4. **Measure a full day's size** and correct the cost in
+   `docs/recorder-on-aws.md`: [data #62](https://github.com/macanderson/ktrader-data/issues/62).
 
 One doubt: on a server, `Contracts.lose` writes no second gap while a whole gap
-is open. Shifts on Vercel do.
+is open. Shifts on Vercel do: [#97](https://github.com/macanderson/ktrader/issues/97).
 
 ## First deployment on Vercel
 
-Checked on 28 December 2026. The build, the crons, open sockets for 11 minutes,
-the index names and a deployment in mid-shift passed and are not listed.
+These checks are for the shifts. [data #77](https://github.com/macanderson/ktrader-data/issues/77) has the state of every point and says what
+happens to them when recording on Vercel ends first.
 
-**Look at these again after the next deployment.** They failed. For the first
-three the reason was that the pack job ran out of memory and took the shifts in
-its process with it. It works on compressed parts now.
+**Look at these again:**
 
 - **The pack.** The answer of `/api/cron/pack` lists eight hours under `packed`,
   and `removedParts` is above zero. The hour's folder under `recordings/parts` is
-  empty. The hours that were not packed still have their parts, and the pack job
-  catches up with them.
-- **Shifts live their 11 minutes.** In the log, a call of `/api/cron/record`
-  takes a little over 660 seconds and answers `200`. Its answer has
-  `"complete": true`, `"unwritten": 0` and no problems.
-- **Gaps.** After the first hour `withGaps` should be zero outside Kalshi's
-  maintenance on Thursday mornings. A gap in a quiet hour means that handovers do
-  not work as tested: keep the parts of such an hour (turn the pack cron off) and
-  look at them.
-- **Kalshi's allowance.** Kalshi answered "too many requests" now and
-  then. The client waited and tried again. No answer of the record job or the
-  minute job should speak of it.
+  empty. The pack job catches up with the hours that wait: [data #75](https://github.com/macanderson/ktrader-data/issues/75).
+- **Gaps from doubtful order books.** The cause of a `book mismatch` is not known.
+  `apps/recorder/README.md` explains the counts in the log under "When a book did
+  not match": [data #61](https://github.com/macanderson/ktrader-data/issues/61).
+- **Kalshi's allowance.** No answer of the record job or the minute job should
+  speak of "too many requests". The client waits and tries again: [data #76](https://github.com/macanderson/ktrader-data/issues/76).
 
-**Not checked yet:**
+**Not checked yet** ([data #77](https://github.com/macanderson/ktrader-data/issues/77)):
 
 - **Health.** Open `/api/recorder/health` as the owner. `recording` is true,
   `shiftsAlive` is 2 or 3 and every stream's `newestPartAgeMs` is below 30,000.
   `missing` names the second copy as long as there is none.
-- **Six connections.** Kalshi refused none so far. Look again at `problems` while
-  the terminal is open in a browser. If it refuses one, set
-  `RECORDER_SHIFT_MINUTES` to `6` and look again.
-- **The nightly line.** It comes after 06:10 UTC on the second day, once every
-  hour of the first day is packed. Health shows it under `nightly`. No webhook is
-  set. Note how long that pack job took.
-- **The costs.** After 24 hours, fill in the table under "What the shifts cost".
+- **Six connections.** Look at `problems` while the terminal is open in a browser.
+  If Kalshi refuses a connection, set `RECORDER_SHIFT_MINUTES` to `6` and look
+  again.
+- **The nightly line.** It comes after 06:10 UTC, once every hour of the day
+  before is packed. Health shows it under `nightly`. No webhook is set. Note how
+  long that pack job took, and whether the check fits into one.
+- **The costs.** Fill in the table under "What the shifts cost".
 - **A packed hour reads.** Run the two commands under "How to read an hour" in
-  `docs/recorder-on-vercel.md`. This opens sealed data, so wait until 17 January
-  2027 and until the hour's own four weeks are over. `list` works at any time.
+  `docs/recorder-on-vercel.md`. This opens sealed data, so wait until the hour's
+  own four weeks are over, about 25 January 2027 for the first ones. `list` works
+  at any time.
 - **Two machines' clocks.** Under the same condition, look at a few `snapshot`
   lines with `src: "handover"` in a packed family file. Their `seenTs` should be
   within a few milliseconds of the lines around them.
 
-### Not proven
-
-- That Kalshi accepts six connections for one key while the terminal is open as
-  well, and how it refuses one.
-- That the pace of the shifts and the other jobs together stays inside Kalshi's
-  allowance.
-- That the pack job keeps up with busy hours on Vercel, and how much memory it
-  takes next to the shifts. It was only measured with made-up lines.
-- How a second Blob store's token looks. The check that it is not the first
-  store's token reads the store's name out of the token.
-- How long the nightly check takes on a real day, and whether it fits into one
-  pack job.
-- Memory. A shift keeps at most the lines it could not write yet. That is
-  small while the store answers, and not measured.
-- Every cost.
-
 ## What the shifts cost
 
 Nobody has measured this. The amounts are what the design causes. Look the prices
-up on Vercel's pricing pages on the day and fill them in.
+up on Vercel's pricing pages on the day and fill them in: [data #77](https://github.com/macanderson/ktrader-data/issues/77).
 
 With the six families there are eight streams. A shift writes 32 parts and 4
 notes a minute.
