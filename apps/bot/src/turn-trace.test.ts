@@ -57,14 +57,54 @@ describe("the bot's live log of its turns", () => {
     ])
   })
 
-  it("tells of an order that the limits refused, as a warning", async () => {
+  it("tells of an order that the limits refused, as a warning in every turn", async () => {
     const { desk, lines, pass } = told()
     await desk.arm(TURNS, { limits: { ...LIMITS, maxMarketLoss: 1_200_000 } })
     await pass(220)
     const refused = lines.filter(({ level }) => level === "warn")
-    expect(refused).toHaveLength(1)
+    // Two contracts fit into the limit. The third and the fourth turn are refused.
+    expect(refused).toHaveLength(2)
     expect(refused[0]?.text).toMatch(/^Not sent: buy 1 UP at 50\.0¢\. /)
     expect(refused[0]?.ticker).toBe(TICKER)
+  })
+
+  it("does not call an order sent that never left", async () => {
+    const { desk, pass, of } = told()
+    const swap = desk.store.compareAndSwap.bind(desk.store)
+    desk.store.compareAndSwap = (name, body, expected) =>
+      name.includes("/signals/")
+        ? Promise.reject(new Error("The store did not answer."))
+        : swap(name, body, expected)
+    await desk.arm(TURNS)
+    await pass(60)
+    expect(desk.sends).toEqual([])
+    const orders = of("order")
+    expect(orders.some((text) => text.includes("It was never sent"))).toBe(true)
+    expect(orders.filter((text) => text.startsWith("Sent"))).toEqual([])
+  })
+
+  it("says what a settled market held and brought", async () => {
+    const { desk, pass, of } = told()
+    await desk.arm(TURNS)
+    await pass(60)
+    desk.list({ ...market(), status: "determined", result: "no" })
+    await desk.run(4_000)
+    expect(of("order").at(-1)).toBe(
+      "Settled: DOWN. Held 1 UP, lost $0.50 before fees."
+    )
+  })
+
+  it("says what a run takes over from the one before", async () => {
+    const { desk, pass, of } = told()
+    await desk.arm(TURNS)
+    await pass(40)
+    await desk.control({ enabled: false })
+    await pass(10)
+    await desk.arm(TURNS)
+    await pass(10)
+    expect(of("order")).toContain(
+      "The run starts with 1 UP from the run before. Its result counts to this run."
+    )
   })
 
   it("names the run with every line", async () => {

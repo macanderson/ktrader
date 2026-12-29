@@ -78,6 +78,61 @@ export const takesDefaultPlan = ({
     !plan.counted &&
     canonicalJson(plan.rule) === canonicalJson(LEARNED_ODDS))
 
+/** The rule plan that the next arm trades, or null when it is no rule. */
+const rulePlanOf = (
+  control: Pick<BotControl, "mode" | "plan">
+): Extract<BotPlan, { kind: "rule" }> | null => {
+  if (takesDefaultPlan(control)) return defaultPlan()
+  return control.plan?.kind === "rule" ? control.plan : null
+}
+
+/** Contracts in every buy of the plan. Null when the plan has no fixed number. */
+export function orderSize(
+  control: Pick<BotControl, "mode" | "plan">
+): number | null {
+  const size = rulePlanOf(control)?.rule.size
+  return size?.kind === "contracts" ? size.contracts : null
+}
+
+export type SizedPlan =
+  | { ok: true; plan: Extract<BotPlan, { kind: "rule" }> }
+  /** One sentence that says why this plan keeps its size. */
+  | { ok: false; reason: string }
+
+/**
+ * The same plan with another number of contracts in every buy. On paper only,
+ * and never for a plan that counts: its checksum names the size as well.
+ */
+export function sizedPlan(
+  control: Pick<BotControl, "mode" | "plan">,
+  contracts: number
+): SizedPlan {
+  if (control.mode !== "paper")
+    return {
+      ok: false,
+      reason: "The order size can be changed for paper money only.",
+    }
+  const plan = rulePlanOf(control)
+  if (plan?.rule.size.kind !== "contracts")
+    return {
+      ok: false,
+      reason: "This plan has no fixed number of contracts to change.",
+    }
+  if (plan.counted)
+    return {
+      ok: false,
+      reason:
+        "This rule is frozen so that its results count as proof. Its order size is part of that.",
+    }
+  return {
+    ok: true,
+    plan: {
+      ...plan,
+      rule: { ...plan.rule, size: { kind: "contracts", contracts } },
+    },
+  }
+}
+
 /* Commands: what the owner wants. The page writes them, the bot reads them every few seconds. */
 
 export interface BotControl {
@@ -767,7 +822,7 @@ export interface BotStatus {
   rule: BotRule | null
   shift: BotShift
   signals: SignalHead
-  /** Why no order that opens a position would go out right now, although the bot may trade. Null when nothing is in the way. */
+  /** Why no order that opens a position would go out right now, although the bot may trade, or why what is held cannot be sold. Null when nothing is in the way. */
   problem: string | null
 }
 
@@ -780,7 +835,18 @@ export interface BotStatusDetails {
   positionsCheckedTs?: number | null
   /** Since when no prices have arrived. Null while they do. The reader counts the seconds. */
   quietSinceTs?: number | null
+  /** The profit of the run alone. `pnlTotal` also has what the same day brought before the run, because the stops count that. */
+  pnlRun?: Micros
+  /** Why something that is held and still trades could not be sold. Null when nothing waits for that. The bot may go on buying all the same, so it is no `problem`. */
+  unsold?: string | null
 }
+
+/** The profit of the run alone. An older bot does not say it, and then the total is all there is. */
+export const runPnl = ({
+  pnlRun,
+  pnlTotal,
+}: Pick<BotStatus, "pnlTotal"> & Pick<BotStatusDetails, "pnlRun">): Micros =>
+  Number.isSafeInteger(pnlRun) ? (pnlRun ?? pnlTotal) : pnlTotal
 
 /** The bot writes a sign of life at least every 30 seconds. After a minute without one it is taken to be gone. */
 export const BOT_SILENT_MS = 60_000

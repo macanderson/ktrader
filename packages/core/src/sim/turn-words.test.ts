@@ -6,9 +6,11 @@ import { judgeTurn, NEW_RULE_STATE, stepRule } from "./rule-engine"
 import { market, OPEN, orderWith, ruleWith, viewWith } from "./testing"
 import {
   fillWords,
+  heldOverWords,
   missedWords,
   refusedWords,
   sentWords,
+  settledWords,
   sideName,
   turnWords,
   undecidedWords,
@@ -122,6 +124,31 @@ describe("what the live log says about an order", () => {
     expect(fillWords(spec, fill, false)).toBe(
       "Filled: bought 2 DOWN at 46.0¢, fee $0.04."
     )
+  })
+
+  it("says of a sale that it was not sent", () => {
+    expect(
+      refusedWords(market(), { ...BUY_NO, reduceOnly: true }, "Too old.")
+    ).toBe("Not sent: sell 1 UP at 54.0¢. Too old.")
+  })
+
+  it("says what a result brought to what was held", () => {
+    const spec = market()
+    const up = { qty: 200, cost: 1_080_000 }
+    const down = { qty: -100, cost: 460_000 }
+    expect(settledWords(spec, "yes", up)).toBe(
+      "Settled: UP. Held 2 UP, made $0.92 before fees."
+    )
+    expect(settledWords(spec, "no", up)).toBe(
+      "Settled: DOWN. Held 2 UP, lost $1.08 before fees."
+    )
+    expect(settledWords(spec, "no", down)).toBe(
+      "Settled: DOWN. Held 1 DOWN, made $0.54 before fees."
+    )
+    expect(settledWords(spec, "yes", { qty: 0, cost: 0 })).toBe(
+      "Settled: UP. Nothing was held."
+    )
+    expect(heldOverWords(spec, -100)).toContain("starts with 1 DOWN")
   })
 
   it("speaks of YES and NO where the contract is not about up or down", () => {

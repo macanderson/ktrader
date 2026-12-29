@@ -10,6 +10,7 @@ import type {
   BotControl,
   BotPlan,
   BotStatus,
+  BotStatusDetails,
   EquityPoint,
   Order,
   Permission,
@@ -38,6 +39,8 @@ export type BotCommand =
   /** Switches the bot off. */
   | { kind: "stop" }
   | { kind: "limits"; limits: RiskLimits }
+  /** Contracts in every buy, on paper. Ends the run and takes the permission back. */
+  | { kind: "size"; contracts: number }
   /** Gives an order up for lost that nobody can find. `clientId` is our own id for it. */
   | { kind: "clear"; clientId: string }
 
@@ -78,7 +81,7 @@ export interface BotReading {
   control: BotControl
   controlProblem: "missing" | "damaged" | "unreachable" | null
   /** The bot's last status. Null when it never wrote one, or when it could not be read. */
-  status: BotStatus | null
+  status: (BotStatus & BotStatusDetails) | null
   /** True when file storage did not answer for the status. */
   statusUnreachable: boolean
   /** With no sign of life by this moment, the bot is not running. Null without a status. */
@@ -185,6 +188,7 @@ export type RefusalReason =
   | "bad_plan"
   | "too_long"
   | "bad_limits"
+  | "bad_size"
   | "no_such_order"
   | "not_lost"
 

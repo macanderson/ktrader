@@ -49,9 +49,18 @@ export const playbookProblem = (rule: Rule): string | null =>
     ? "The playbooks work with the 15-minute windows and the hourly price levels only."
     : backtestProblem(rule, EXAMPLES)
 
+/**
+ * Ready-made rules for the Backtest page only. A new rule in the playbook makes it
+ * read the last months again and start its record over, so a rule joins on purpose.
+ */
+const BACKTEST_ONLY: ReadonlySet<string> = new Set(["early-dip", "early-drop"])
+
 const rulesFor = (kind: MarketKind): readonly PlaybookRule[] =>
   PRESETS.filter(
-    ({ rule }) => rule.market === kind && playbookProblem(rule) === null
+    ({ id, rule }) =>
+      rule.market === kind &&
+      !BACKTEST_ONLY.has(id) &&
+      playbookProblem(rule) === null
   ).map(({ id, name, rule }) => ({ id, name, rule }))
 
 /** The ready-made rules for the 15-minute windows that a playbook can judge. */

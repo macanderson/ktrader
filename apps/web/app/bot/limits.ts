@@ -14,8 +14,8 @@ export type LimitKey = keyof RiskLimits
 
 type Unit = "dollars" | "count" | "seconds" | "seconds_as_ms"
 
-export interface LimitField {
-  key: LimitKey
+/** A number that is typed into a form of the Bot page. */
+export interface AmountField {
   label: string
   /** What stands behind the number in the form. */
   unit: "$" | "s" | null
@@ -25,6 +25,10 @@ export interface LimitField {
   /** The least and the most that can be asked for, in the unit the bot reads. */
   min: number
   max: number
+}
+
+export interface LimitField extends AmountField {
+  key: LimitKey
 }
 
 const MOST_DOLLARS = 1_000_000 * DOLLAR
@@ -54,14 +58,10 @@ const count = (key: LimitKey, label: string, hint: string): LimitField => ({
 export const LIMIT_FIELDS: readonly LimitField[] = [
   count(
     "maxOrderContracts",
-    "Contracts in one order",
-    "Whole contracts, at least 1."
+    "Most contracts in one order",
+    "A larger order is not sent. The order size itself is set on its own."
   ),
-  money(
-    "maxMarketLoss",
-    "Loss on one contract",
-    "The most one market may lose."
-  ),
+  money("maxMarketLoss", "Loss on one market", "The most one market may lose."),
   money(
     "maxOpenLoss",
     "Loss on everything open",
@@ -108,6 +108,16 @@ export const LIMIT_FIELDS: readonly LimitField[] = [
   },
 ]
 
+/** How many contracts the rule buys each time. The limits only cap it. */
+export const SIZE_FIELD: AmountField = {
+  label: "Contracts in every buy",
+  unit: null,
+  hint: "Whole contracts, at least 1.",
+  kind: "count",
+  min: 1,
+  max: 10_000,
+}
+
 const DECIMALS: Record<Unit, number> = {
   dollars: 2,
   count: 0,
@@ -124,7 +134,7 @@ const SCALE: Record<Unit, number> = {
 }
 
 /** A limit as it is typed: "25", "2.5", "0.25". Trailing zeros are left off. */
-export function limitText({ kind }: LimitField, value: number): string {
+export function limitText({ kind }: AmountField, value: number): string {
   const decimals = DECIMALS[kind]
   const units = Math.round(value / SCALE[kind])
   const whole = Math.floor(units / 10 ** decimals)
@@ -135,7 +145,7 @@ export function limitText({ kind }: LimitField, value: number): string {
 }
 
 /** A limit as the page lists it: "$25.00", "10", "2.0 s". */
-export function limitWords({ kind }: LimitField, value: number): string {
+export function limitWords({ kind }: AmountField, value: number): string {
   switch (kind) {
     case "dollars":
       return dollars(value)
@@ -148,11 +158,14 @@ export function limitWords({ kind }: LimitField, value: number): string {
   }
 }
 
-const amountWords = (field: LimitField, value: number): string =>
+const amountWords = (field: AmountField, value: number): string =>
   `${field.unit === "$" ? "$" : ""}${limitText(field, value)}${field.unit === "s" ? " seconds" : ""}`
 
 /** Why a value cannot be this limit. Null when it can. */
-export function limitProblem(field: LimitField, value: unknown): string | null {
+export function limitProblem(
+  field: AmountField,
+  value: unknown
+): string | null {
   if (!Number.isSafeInteger(value)) return "Enter a number."
   const amount = value as number
   if (amount < field.min)
@@ -166,7 +179,7 @@ export function limitProblem(field: LimitField, value: unknown): string | null {
 
 /** What was typed as the number the bot reads, or the sentence that says what is wrong with it. */
 export function parseLimit(
-  field: LimitField,
+  field: AmountField,
   typed: string
 ): { value: number } | { problem: string } {
   const text = typed.trim().replace(/^\$/, "").replaceAll(",", "")

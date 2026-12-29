@@ -31,6 +31,7 @@ import { readLearned } from "@ktrader/live/trust"
 
 import { ActivityLog } from "./activity"
 import { ConfigError, readConfig } from "./config"
+import { inputNews, learnedNews } from "./inputs"
 import { jsonLog, priceNews, reasonOf, sentence } from "./log"
 import type { Log } from "./log"
 import { Trader } from "./trader"
@@ -117,26 +118,43 @@ async function main(): Promise<number> {
   // Public reads of the real exchange: Bitcoin's last hours, and results that the stream no longer shows.
   const rest = quickRest()
   const history = createMinuteHistory(rest)
+  const learnedProblem = learnedNews()
+  const tellOfInputs = {
+    closes: inputNews(log, "Bitcoin's last hours"),
+    learned: inputNews(log, "What the app has learned"),
+    news: inputNews(log, "The news calendar"),
+  }
   const refresh = async (): Promise<void> => {
     const now = Date.now()
-    const parts = await Promise.allSettled([
-      history(now).then(({ closes }) => {
-        if (closes.length > 0) engine.update({ closes })
-      }),
-      readLearned(store).then((learned) => {
-        engine.update({ learned })
-      }),
-      readNewsDocument(store).then((news) => {
-        engine.update({ events: news?.events ?? [] })
-      }),
+    const read = async (
+      tell: (problem: string | null, now: number) => void,
+      part: Promise<string | null>
+    ): Promise<void> => {
+      tell(await part.catch((error: unknown) => sentence(reasonOf(error))), now)
+    }
+    await Promise.all([
+      read(
+        tellOfInputs.closes,
+        history(now).then(({ closes }) => {
+          if (closes.length > 0) engine.update({ closes })
+          return null
+        })
+      ),
+      read(
+        tellOfInputs.learned,
+        readLearned(store).then((learned) => {
+          engine.update({ learned })
+          return learnedProblem(learned)
+        })
+      ),
+      read(
+        tellOfInputs.news,
+        readNewsDocument(store).then((news) => {
+          engine.update({ events: news?.events ?? [] })
+          return null
+        })
+      ),
     ])
-    for (const part of parts)
-      if (part.status === "rejected")
-        log(
-          "warn",
-          `Something the odds rest on could not be read: ${sentence(reasonOf(part.reason))}`,
-          { event: "inputs_failed" }
-        )
   }
 
   const findResult = async (spec: MarketSpec): Promise<Side | null> => {

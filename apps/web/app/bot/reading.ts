@@ -6,6 +6,7 @@ import {
   BOT_SILENT_MS,
   type BotControl,
   type BotStatus,
+  type BotStatusDetails,
   type Order,
   permission,
   planProblem,
@@ -23,7 +24,7 @@ export interface ReadingParts {
   storage: BotReading["storage"]
   control: BotControl
   controlProblem: BotReading["controlProblem"]
-  status: BotStatus | null
+  status: (BotStatus & BotStatusDetails) | null
   statusUnreachable: boolean
 }
 

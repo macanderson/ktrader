@@ -6,7 +6,7 @@ import {
   signalCosts,
 } from "@ktrader/core"
 import { openOrders } from "@ktrader/core/risk/order-machine"
-import { armBot, readBotControl } from "@ktrader/db"
+import { armBot, readBotControl, setBotOrderSize } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -104,7 +104,54 @@ describe("the paper bot", () => {
     const refused = (await desk.signals()).flatMap(({ line }) =>
       line.kind === "signal" && line.refused !== null ? [line.refused] : []
     )
+    // Each of the two turns after that says so.
+    expect(refused).toHaveLength(2)
     expect(refused[0]).toContain("on this market")
+  })
+
+  it("ends the run on a new order size, and buys that many after the next arm", async () => {
+    const desk = bench(OPEN + 30_000)
+    desk.trader("a")
+    desk.list(market())
+    await desk.arm(TURNS)
+    await trade(desk, 40)
+    expect((await desk.status())?.positions).toMatchObject([{ qty: CONTRACT }])
+    expect(await setBotOrderSize(desk.store, OWNER, desk.now, 3)).toBeNull()
+    await trade(desk, 10)
+    expect(await desk.status()).toMatchObject({
+      state: "off",
+      note: "The permission to trade has run out. Arm the bot again.",
+    })
+    await armBot(desk.store, OWNER, desk.now, 3_600_000)
+    await trade(desk, 60)
+    // The one from before is held to the result, next to the three of the new run.
+    expect((await desk.status())?.positions).toMatchObject([
+      { qty: 4 * CONTRACT },
+    ])
+    expect(desk.sends).toHaveLength(2)
+  })
+
+  it("starts nothing on an arm that it reads together with a new order size", async () => {
+    // Why the Bot page keeps the arm button off until the new size has been read.
+    const desk = bench(OPEN + 30_000)
+    desk.trader("a")
+    desk.list(market())
+    await desk.arm(TURNS)
+    await trade(desk, 40)
+    expect(await setBotOrderSize(desk.store, OWNER, desk.now, 3)).toBeNull()
+    await armBot(desk.store, OWNER, desk.now, 3_600_000)
+    await trade(desk, 70)
+    expect(await desk.status()).toMatchObject({
+      state: "off",
+      note: "The plan was changed. Arm the bot again to trade the new one.",
+    })
+    expect(desk.sends).toHaveLength(1)
+    // An arm that comes after the end of the run trades the new size.
+    await armBot(desk.store, OWNER, desk.now, 3_600_000)
+    await trade(desk, 60)
+    expect((await desk.status())?.positions).toMatchObject([
+      { qty: 4 * CONTRACT },
+    ])
   })
 
   it("puts the rule on duty into the plan when it is armed without a rule chosen", async () => {
@@ -628,6 +675,136 @@ describe("the paper bot", () => {
         price: 4_200,
       },
     ])
+  })
+})
+
+describe("what is held and cannot be sold", () => {
+  const UNSOLD =
+    "What is held on TEST-1 cannot be sold. Nobody bids for it right now."
+  /** From now on somebody offers YES at 50 cents, and nobody bids for it. */
+  const noBids = (desk: ReturnType<typeof bench>): void => {
+    const ts = desk.now
+    const ask = { price: 5_000, qty: CONTRACT }
+    desk.feed({
+      type: "quotes",
+      quotes: [
+        {
+          ticker: TICKER,
+          ts,
+          bid: null,
+          bidQty: 0,
+          ask: ask.price,
+          askQty: ask.qty,
+          last: null,
+        },
+      ],
+    })
+    desk.feed({
+      type: "book",
+      book: { ticker: TICKER, ts, bids: [], asks: [ask] },
+    })
+  }
+
+  it("is said once and stays in the status until the sale goes out", async () => {
+    const desk = bench()
+    const lines: string[] = []
+    const trader = desk.trader("a", {
+      trace: ({ level, text }) => {
+        if (level === "warn") lines.push(text)
+      },
+    })
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(TAKE, { flattenOnStop: true })
+    await desk.run(8_000)
+    noBids(desk)
+    await desk.control({ enabled: false })
+    await desk.run(12_000)
+    expect(trader.state?.run?.stopReason).toBe("stopped_by_owner")
+    expect(trader.state?.account.positions[TICKER]?.qty).toBe(CONTRACT)
+    expect(lines).toEqual(["Not sold. Nobody bids for it right now."])
+    // It is no `problem`: that word means that nothing new is opened.
+    expect(await desk.status()).toMatchObject({ problem: null, unsold: UNSOLD })
+
+    desk.quote(TICKER, 47, 49)
+    await desk.run(4_000)
+    expect(await desk.status()).toMatchObject({ positions: [], unsold: null })
+    expect(lines).toHaveLength(1)
+  })
+
+  it("is said as well when the rule itself wants to get out", async () => {
+    const desk = bench()
+    const lines: string[] = []
+    const trader = desk.trader("a", {
+      trace: ({ level, text }) => {
+        if (level === "warn") lines.push(text)
+      },
+    })
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    // Sells ten seconds after it has bought.
+    await desk.arm(ruleWith({ exit: { after: 10 } }))
+    await desk.run(8_000)
+    expect(trader.state?.account.positions[TICKER]?.qty).toBe(CONTRACT)
+    noBids(desk)
+    await desk.run(12_000)
+    expect(trader.state?.account.positions[TICKER]?.qty).toBe(CONTRACT)
+    expect(lines).toEqual(["Not sold. Nobody bids for it right now."])
+    expect(await desk.status()).toMatchObject({
+      state: "running",
+      problem: null,
+      unsold: UNSOLD,
+    })
+
+    desk.quote(TICKER, 47, 49)
+    await desk.run(4_000)
+    expect(await desk.status()).toMatchObject({ positions: [], unsold: null })
+    expect(lines).toHaveLength(1)
+  })
+
+  it("tells of a cancel that is not confirmed", async () => {
+    const desk = bench()
+    const events: string[] = []
+    desk.trader("a", {
+      log: (_level, _message, { event }) => {
+        events.push(event)
+      },
+    })
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(WAIT)
+    await desk.run(8_000)
+    const [gateway] = desk.gateways
+    if (!gateway) throw new Error("No gateway was opened.")
+    gateway.cancel = () => Promise.reject(new Error("No answer."))
+    await desk.control({ enabled: false })
+    await desk.run(8_000)
+    expect(events.filter((one) => one === "cancel_unconfirmed")).toHaveLength(1)
+  })
+})
+
+describe("the bot's memory", () => {
+  it("lets go of a market it never ordered on", async () => {
+    const desk = bench(OPEN + 30_000)
+    const trader = desk.trader("a", { timing: { retireMs: 1_000 } })
+    const dear = ruleWith({
+      every: 60,
+      maxEntries: 13,
+      filters: {
+        secondsLeft: { min: 120, max: 840 },
+        price: { min: 1, max: 2 },
+      },
+    })
+    desk.list(market())
+    await desk.arm(dear)
+    for (let n = 0; n < 10; n++) {
+      desk.quote(TICKER, 48, 50)
+      await desk.run(5_000)
+    }
+    expect(Object.keys(trader.state?.rules ?? {})).toEqual([TICKER])
+    desk.list(market({ ticker: "TEST-2" }))
+    await desk.run(180_000)
+    expect(Object.keys(trader.state?.rules ?? {})).not.toContain(TICKER)
   })
 })
 

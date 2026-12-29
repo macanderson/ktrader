@@ -18,6 +18,7 @@ import {
   readBotControl,
   readBotStatus,
   setBotLimits,
+  setBotOrderSize,
   setBotPlan,
   stopBot,
   writeBotStatus,
@@ -450,6 +451,42 @@ describe("the commands", () => {
       setBotLimits(store, owner, NOW + 2, { ...limits, maxDailyLoss: -1 })
     ).rejects.toThrow("refused")
     expect((await read()).limits).toEqual(limits)
+  })
+
+  it("set the order size, take the permission back, and keep the size when armed again", async () => {
+    await armBot(store, owner, NOW, 3_600_000)
+    const before = await read()
+    expect(await setBotOrderSize(store, owner, NOW + 1, 5)).toBeNull()
+    const sized = await read()
+    expect(sized).toMatchObject({
+      enabled: true,
+      armedUntil: 0,
+      limits: before.limits,
+      plan: {
+        kind: "rule",
+        counted: false,
+        checksum: null,
+        rule: { every: 60, size: { kind: "contracts", contracts: 5 } },
+      },
+    })
+    // Sent twice it changes nothing more.
+    expect(await setBotOrderSize(store, owner, NOW + 2, 5)).toBeNull()
+    expect(await read()).toEqual(sized)
+    await armBot(store, owner, NOW + 3, 3_600_000)
+    expect((await read()).plan).toEqual(sized.plan)
+  })
+
+  it("leave the order size of real money alone, and say why", async () => {
+    await setBotPlan(store, owner, NOW, {
+      mode: "live",
+      plan: null,
+      flattenOnStop: false,
+    })
+    const before = await read()
+    expect(await setBotOrderSize(store, owner, NOW + 1, 5)).toContain(
+      "paper money only"
+    )
+    expect(await read()).toEqual(before)
   })
 
   it("clear an order once, and change nothing else", async () => {
