@@ -931,7 +931,11 @@ describe("a command", () => {
     const tools = bench()
     await setBotPlan(tools.store, owner, NOW - MINUTE, {
       mode: "paper",
-      plan: { ...planFor(LEARNED_ODDS), counted: true, checksum: ruleChecksum(defaultPlan().rule) },
+      plan: {
+        ...planFor(LEARNED_ODDS),
+        counted: true,
+        checksum: ruleChecksum(defaultPlan().rule),
+      },
       flattenOnStop: false,
     })
     const answer = await sendCommand(tools, { kind: "arm", forMs: HOUR })

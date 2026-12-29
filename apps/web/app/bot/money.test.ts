@@ -112,14 +112,13 @@ describe("the trading settings as they are typed", () => {
     const { openedTs: _opened, ...real } = REAL_MONEY
     const texts = moneyTexts(real, REAL_LIMITS)
     expect(texts.amounts.contracts).toBe("10")
-    for (const bankroll of [texts.bankroll, "5000", ""])
-      expect(
-        parseMoney({ ...texts, bankroll }, { hasAccount: false })
-      ).toEqual({ ok: true, money: real, limits: REAL_LIMITS })
+    for (const bankroll of [texts.bankroll, "5000", ""]) {
+      const parsed = parseMoney({ ...texts, bankroll }, { hasAccount: false })
+      expect(parsed).toEqual({ ok: true, money: real, limits: REAL_LIMITS })
+    }
     expect(moneyProblem(real, false)).toBeNull()
-    expect(moneyProblem({ ...real, bankroll: 5_000 * DOLLAR }, false)).toContain(
-      "Account value"
-    )
+    const filled = { ...real, bankroll: 5_000 * DOLLAR }
+    expect(moneyProblem(filled, false)).toContain("Account value")
     // On paper there is no account without money.
     expect(moneyProblem(real)).toContain("Account value")
   })
@@ -137,14 +136,19 @@ describe("the trading settings as they are typed", () => {
   })
 
   it("start real money out with its own sizes, and paper with what an arm sets", () => {
-    const limits = REAL_LIMITS
-    expect(
-      settingsNow({ control: { mode: "live", money: null, limits } })
-    ).toEqual({ money: REAL_MONEY, limits })
-    expect(
-      settingsNow({
-        control: { mode: "paper", money: null, limits: DEFAULT_LIMITS },
-      })
-    ).toEqual({ money: DEFAULT_MONEY, limits: PAPER_LIMITS })
+    const live = { mode: "live", money: null, limits: REAL_LIMITS } as const
+    expect(settingsNow({ control: live })).toEqual({
+      money: REAL_MONEY,
+      limits: REAL_LIMITS,
+    })
+    const paper = {
+      mode: "paper",
+      money: null,
+      limits: DEFAULT_LIMITS,
+    } as const
+    expect(settingsNow({ control: paper })).toEqual({
+      money: DEFAULT_MONEY,
+      limits: PAPER_LIMITS,
+    })
   })
 })
