@@ -86,7 +86,6 @@ describe("the 90-day run in the bot's commands", () => {
     const other = { ...plan, rule, checksum: ruleChecksum(rule) }
     for (const changes of [
       { plan: null },
-      { plan: { kind: "playbook" } as const },
       { plan: other },
       { plan: { ...plan, counted: false } },
       { mode: "demo" } as const,

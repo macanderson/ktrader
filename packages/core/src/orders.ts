@@ -83,27 +83,33 @@ export interface Position {
   fees: Micros
 }
 
-/** Limits for one run. The bot also has hard ceilings from its own environment; the lower one always wins. */
+/**
+ * The limits of one bot. The owner sets every one of them, and null means that there
+ * is none. The bot adds no others of its own.
+ */
 export interface RiskLimits {
-  maxOrderContracts: number
+  maxOrderContracts: number | null
   /** Most that can be lost on one contract market. */
-  maxMarketLoss: Micros
+  maxMarketLoss: Micros | null
   /** Most that can be lost across everything open. */
-  maxOpenLoss: Micros
+  maxOpenLoss: Micros | null
   /** The run stops for the day (New York time) after losing this much. */
-  maxDailyLoss: Micros
+  maxDailyLoss: Micros | null
   /** The run stops for good after losing this much in total. */
-  maxTotalLoss: Micros
+  maxTotalLoss: Micros | null
   /** The run stops for good once it is this far below its best point. */
-  maxDrawdown: Micros
+  maxDrawdown: Micros | null
   /** Renewing a waiting order does not count. */
-  maxOrdersPerMinute: number
-  maxOpenOrders: number
+  maxOrdersPerMinute: number | null
+  maxOpenOrders: number | null
   /** No new orders when the price being acted on is older than this. */
-  maxQuoteAgeMs: number
+  maxQuoteAgeMs: number | null
   /** No new positions with less time than this left. */
-  minSecondsToClose: number
+  minSecondsToClose: number | null
 }
+
+/** Limits with every one of them set. */
+export type FullLimits = { [K in keyof RiskLimits]: number }
 
 export type StopReason =
   | "stopped_by_owner"

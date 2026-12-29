@@ -5,7 +5,7 @@ import { DEFAULT_LIMITS } from "../bot"
 import type { MarketView } from "../engine"
 import { createEngine } from "../live/engine"
 import type { MarketSpec } from "../market"
-import type { Order, RiskLimits } from "../orders"
+import type { Order, FullLimits } from "../orders"
 import {
   flatPosition,
   marketRisk,
@@ -52,7 +52,7 @@ type Views = ReadonlyMap<string, Omit<MarketView, "position" | "orders">>
  */
 function createRun(
   rule: Rule,
-  limits: RiskLimits,
+  limits: FullLimits,
   chance: (p: number) => boolean
 ) {
   const paper = createPaperExchange({
@@ -200,7 +200,7 @@ describe("a rule on the paper account", () => {
     () => {
       const random = createRandom(21)
       const chance = (p: number): boolean => random.uniform() < p
-      const tight: RiskLimits = {
+      const tight: FullLimits = {
         ...DEFAULT_LIMITS,
         maxMarketLoss: 4_000_000,
         maxOpenLoss: 6_000_000,

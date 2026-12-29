@@ -5,15 +5,11 @@ import type { MarketSpec } from "../market"
 import type { Fill, Order, OrderRequest, Position, RiskLimits } from "../orders"
 import { CLOSE, market, orderWith, requestWith, viewWith } from "../sim/testing"
 import { createRandom } from "../testing/random"
+import { newYorkDay } from "../time"
 import { CONTRACT, DOLLAR } from "../units"
 import { flatPosition, openAccount, recordFill, recordResult } from "./account"
 import type { Account } from "./account"
-import {
-  checkOrder,
-  combineLimits,
-  lossStop,
-  MAX_ORDER_LIFE_MS,
-} from "./limits"
+import { checkOrder, lossStop, MAX_ORDER_LIFE_MS } from "./limits"
 import type { OrderContext } from "./limits"
 import { noteFill, openOrders, startOrder } from "./order-machine"
 import type { OrderLedger } from "./order-machine"
@@ -443,7 +439,7 @@ describe("each limit", () => {
 
   it("refuses everything when one of them is missing or broken", () => {
     for (const name of Object.keys(DEFAULT_LIMITS))
-      for (const value of [undefined, null, NaN, Infinity, -1, "10"]) {
+      for (const value of [undefined, NaN, Infinity, -1, "10"]) {
         const broken = { ...DEFAULT_LIMITS, [name]: value }
         const context = { account: HOLDING, limits: broken }
         expect(reasonFor({}, context)).toMatch(/missing or not a number/)
@@ -755,7 +751,7 @@ describe("the loss of a day", () => {
 
   it("ends the run when a limit or the books are missing or broken", () => {
     const now = midnight - 1_000
-    for (const value of [undefined, null, NaN, Infinity, -1, "25000000", {}]) {
+    for (const value of [undefined, NaN, Infinity, -1, "25000000", {}]) {
       const stopWith = (name: keyof RiskLimits): string | null =>
         lossStop(lost, { ...DEFAULT_LIMITS, [name]: value }, now)
       expect(stopWith("maxDailyLoss")).toBe("daily_loss")
@@ -850,7 +846,7 @@ describe("the fall from the best point", () => {
   })
 
   it("ends the run when the limit or the best point is missing or broken", () => {
-    for (const value of [undefined, null, NaN, Infinity, -1, "10000000", {}])
+    for (const value of [undefined, NaN, Infinity, -1, "10000000", {}])
       expect(stopAt(fallen, value)).toBe("drawdown")
     const { maxDrawdown: _, ...without } = DEFAULT_LIMITS
     expect(lossStop(fallen, without as RiskLimits, NOW)).toBe("drawdown")
@@ -887,19 +883,55 @@ describe("the fall from the best point", () => {
   })
 })
 
-describe("two sets of limits", () => {
-  it("become the stricter of each pair", () => {
-    for (const name of Object.keys(DEFAULT_LIMITS)) {
-      const stricter = name === "minSecondsToClose" ? 1_000 : 1
-      const strict = limits({ [name]: stricter })
-      expect(combineLimits(DEFAULT_LIMITS, strict)).toEqual(strict)
-      expect(combineLimits(strict, DEFAULT_LIMITS)).toEqual(strict)
-    }
+describe("a limit that the owner has not set", () => {
+  const NONE = Object.fromEntries(
+    Object.keys(DEFAULT_LIMITS).map((name) => [name, null])
+  ) as unknown as RiskLimits
+
+  it("holds nothing back", () => {
+    // Refused at every one of the usual limits.
+    const large = { qty: 5_000 * CONTRACT }
+    const account = openAccount(10_000 * DOLLAR)
+    const context = { account, quoteAgeMs: 60_000 }
+    expect(reasonFor(large, { ...context, limits: DEFAULT_LIMITS })).not.toBe(
+      null
+    )
+    expect(reasonFor(large, { ...context, limits: NONE })).toBeNull()
   })
 
-  it("stay broken when one of them is", () => {
-    const broken = limits({ maxOpenLoss: NaN })
-    const both = combineLimits(DEFAULT_LIMITS, broken)
-    expect(reasonFor({}, { limits: both })).toMatch(/missing or not a number/)
+  it("does not lift the others", () => {
+    const large = { qty: 11 * CONTRACT }
+    const account = openAccount(10_000 * DOLLAR)
+    expect(
+      reasonFor(large, { account, limits: { ...NONE, maxOrderContracts: 10 } })
+    ).toBe("The order is for 11 contracts. The limit is 10.")
+  })
+
+  it("never lets an order cost more than there is", () => {
+    const account = openAccount(DOLLAR)
+    expect(
+      reasonFor({ qty: 100 * CONTRACT }, { account, limits: NONE })
+    ).toContain("in cash does not cover this order")
+  })
+
+  it("ends no run", () => {
+    const lost = openAccount(1_000 * DOLLAR, {
+      days: { [newYorkDay(NOW)]: -900 * DOLLAR },
+      peak: 0,
+    })
+    expect(lossStop(lost, NONE, NOW)).toBeNull()
+    expect(lossStop(lost, { ...NONE, maxDailyLoss: 60 * DOLLAR }, NOW)).toBe(
+      "daily_loss"
+    )
+    expect(lossStop(lost, { ...NONE, maxDrawdown: 60 * DOLLAR }, NOW)).toBe(
+      "drawdown"
+    )
+  })
+
+  it("is not the same as one that is missing", () => {
+    const { maxOpenLoss: _gone, ...rest } = NONE
+    expect(reasonFor({}, { limits: rest as RiskLimits })).toMatch(
+      /missing or not a number/
+    )
   })
 })

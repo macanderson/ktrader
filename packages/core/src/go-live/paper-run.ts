@@ -46,7 +46,7 @@ export const PAPER_RUN_PLAN: Extract<BotPlan, { kind: "rule" }> = {
 }
 
 /** The fall from the best point is the only loss that ends the run. */
-export const PAPER_RUN_LIMITS: RiskLimits = {
+export const PAPER_RUN_LIMITS = {
   ...PAPER_LIMITS,
   maxOrderContracts: PAPER_RUN.contracts,
   // Every turn of one window. No contract costs more than a dollar with its fee.
@@ -55,7 +55,7 @@ export const PAPER_RUN_LIMITS: RiskLimits = {
   maxDailyLoss: PAPER_RUN.bankroll,
   maxTotalLoss: PAPER_RUN.bankroll,
   maxDrawdown: PAPER_RUN.stopFall,
-}
+} satisfies RiskLimits
 
 /** The money settings that open its account. The size of the trades is the rule's. */
 export const paperRunMoney = (openedTs: number): BotMoney => ({

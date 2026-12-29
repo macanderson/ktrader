@@ -1,5 +1,6 @@
 /**
- * The two documents the page and the bot talk through.
+ * The two documents the page and the bot talk through. The paper bot and the
+ * real-money bot have a pair each, in the folders that `folderOf` names.
  *
  * - `bot/<owner>/control.json`: what the owner wants (`BotControl`). The page
  *   writes it with the commands below. The bot reads it every few seconds and
@@ -30,12 +31,15 @@ import {
   type OrderStatus,
   opensAccount,
   PAPER_LIMITS,
+  planFor,
   type Position,
+  REAL_LIMITS,
+  REAL_MONEY,
   type RiskLimits,
+  type Rule,
   type RunMode,
   type SignalHead,
   type StopReason,
-  takesDefaultPlan,
   usesMoney,
 } from "@ktrader/core"
 import {
@@ -46,6 +50,7 @@ import {
 } from "@ktrader/core/go-live/paper-run"
 
 import type { DocumentStore } from "./blob"
+import { type BotOwner, folderOf } from "./bot-owner"
 import {
   type Check,
   exactly,
@@ -71,21 +76,20 @@ import {
   withRuleOfToday,
   withStoredRule,
 } from "./documents"
-import type { Viewer } from "./viewer"
 
 export const isMode = oneOf<RunMode>({ paper: true, demo: true, live: true })
 
 export const isLimits = exactly<RiskLimits>({
-  maxOrderContracts: isAmount,
-  maxMarketLoss: isAmount,
-  maxOpenLoss: isAmount,
-  maxDailyLoss: isAmount,
-  maxTotalLoss: isAmount,
-  maxDrawdown: isAmount,
-  maxOrdersPerMinute: isAmount,
-  maxOpenOrders: isAmount,
-  maxQuoteAgeMs: isAmount,
-  minSecondsToClose: isAmount,
+  maxOrderContracts: orNull(isAmount),
+  maxMarketLoss: orNull(isAmount),
+  maxOpenLoss: orNull(isAmount),
+  maxDailyLoss: orNull(isAmount),
+  maxTotalLoss: orNull(isAmount),
+  maxDrawdown: orNull(isAmount),
+  maxOrdersPerMinute: orNull(isAmount),
+  maxOpenOrders: orNull(isAmount),
+  maxQuoteAgeMs: orNull(isAmount),
+  minSecondsToClose: orNull(isAmount),
 })
 
 export const isStopReason = oneOf<StopReason>({
@@ -157,17 +161,12 @@ export const isPosition = shape<Position>({
 export const isChecksum: Check<string> = (value): value is string =>
   typeof value === "string" && /^r\d{1,3}-[0-9a-f]{28}$/.test(value)
 
-const isRulePlan = exactly<Extract<BotPlan, { kind: "rule" }>>({
+export const isPlan = exactly<BotPlan>({
   kind: oneOf({ rule: true }),
   rule: isRule,
   counted: isBoolean,
   checksum: orNull(isChecksum),
 })
-const isPlaybookPlan = exactly<Extract<BotPlan, { kind: "playbook" }>>({
-  kind: oneOf({ playbook: true }),
-})
-export const isPlan: Check<BotPlan> = (value): value is BotPlan =>
-  isRulePlan(value) || isPlaybookPlan(value)
 
 /** An amount of money: whole, and not below zero. `isCount` ends at some two thousand dollars. */
 const isCash: Check<number> = (value): value is number =>
@@ -209,25 +208,33 @@ const isControl = exactly<BotControl>({
   limits: isLimits,
   money: orNull(isMoney),
   armedTs: isMoment,
-  armedUntil: isMoment,
+  armedUntil: orNull(isMoment),
   flattenOnStop: isBoolean,
   clearedOrders: listOf(isId),
 })
 
 /** A new one every time: nobody can turn "off" into something else by changing what they were given. */
-const off = (): BotControl => ({
+const off = ({ side }: BotOwner): BotControl => ({
   revision: 0,
   updatedTs: 0,
   enabled: false,
-  mode: "paper",
   plan: null,
-  limits: { ...DEFAULT_LIMITS },
-  money: null,
+  ...(side === "real"
+    ? { mode: "live", limits: { ...REAL_LIMITS }, money: { ...REAL_MONEY } }
+    : { mode: "paper", limits: { ...DEFAULT_LIMITS }, money: null }),
   armedTs: 0,
   armedUntil: 0,
   flattenOnStop: false,
   clearedOrders: [],
 })
+
+/** Earlier commands could name a plan that picked among several rules. No bot ever traded it, so it counts as no plan. */
+const isOldPicker = (plan: unknown): boolean =>
+  typeof plan === "object" &&
+  plan !== null &&
+  "kind" in plan &&
+  plan.kind === "playbook" &&
+  Object.keys(plan).length === 1
 
 /** An older document has no list of cleared orders and no money settings. Those are the parts that may be missing. Its rule may be in an older shape. */
 const parseControl = (saved: unknown): BotControl | null => {
@@ -237,7 +244,9 @@ const parseControl = (saved: unknown): BotControl | null => {
           clearedOrders: [],
           money: null,
           ...saved,
-          ...("plan" in saved && { plan: withRuleOfToday(saved.plan) }),
+          ...("plan" in saved && {
+            plan: isOldPicker(saved.plan) ? null : withRuleOfToday(saved.plan),
+          }),
         }
       : saved
   return isControl(whole) ? whole : null
@@ -248,8 +257,7 @@ const parseControl = (saved: unknown): BotControl | null => {
  * even as null, and then stops. So they are only there when there are some.
  */
 const writeControl = ({ money, ...rest }: BotControl): unknown => {
-  const plan =
-    rest.plan?.kind === "rule" ? withStoredRule(rest.plan) : rest.plan
+  const plan = rest.plan && withStoredRule(rest.plan)
   return { ...rest, plan, ...(money !== null && { money }) }
 }
 
@@ -258,11 +266,11 @@ const parseWith =
   (saved: unknown): T | null =>
     check(saved) ? saved : null
 
-const controlOf = ({ userId }: Viewer): JsonDocument<BotControl> =>
-  jsonDocument(`bot/${userId}/control.json`, parseControl, writeControl)
+const controlOf = (owner: BotOwner): JsonDocument<BotControl> =>
+  jsonDocument(`${folderOf(owner)}control.json`, parseControl, writeControl)
 
 export interface ControlReading {
-  /** Whenever there is a problem this says "off", on paper and without a plan. */
+  /** Whenever there is a problem this says "off", without a plan. */
   control: BotControl
   problem: "missing" | "damaged" | "unreachable" | null
 }
@@ -273,16 +281,19 @@ export interface ControlReading {
  */
 export async function readBotControl(
   store: DocumentStore,
-  viewer: Viewer,
+  owner: BotOwner,
   onError?: (error: unknown) => void
 ): Promise<ControlReading> {
   try {
-    const { value, etag } = await controlOf(viewer).load(store)
+    const { value, etag } = await controlOf(owner).load(store)
     if (value) return { control: value, problem: null }
-    return { control: off(), problem: etag === null ? "missing" : "damaged" }
+    return {
+      control: off(owner),
+      problem: etag === null ? "missing" : "damaged",
+    }
   } catch (error) {
     onError?.(error)
-    return { control: off(), problem: "unreachable" }
+    return { control: off(owner), problem: "unreachable" }
   }
 }
 
@@ -294,14 +305,14 @@ export async function readBotControl(
  */
 export async function changeBotControl(
   store: DocumentStore,
-  viewer: Viewer,
+  owner: BotOwner,
   now: number,
   change: (
     current: BotControl
   ) => Partial<Omit<BotControl, "revision" | "updatedTs">> | null
 ): Promise<void> {
-  await updateDocument(store, controlOf(viewer), (saved) => {
-    const current = saved ?? off()
+  await updateDocument(store, controlOf(owner), (saved) => {
+    const current = saved ?? off(owner)
     const changes = change(current)
     if (!changes) return null
     // Never repeats, not even after a damaged document made the count start over.
@@ -313,11 +324,9 @@ export async function changeBotControl(
 /* The commands. Each is one change of the control document, safe to send twice. */
 
 /**
- * Gives the bot permission to trade for `forMs` from now and switches it on.
- * Whether it then trades is for the bot to say: `permission` in core tells what
- * else it needs, such as its own switch for real money. When no rule was chosen,
- * the rule on duty is `defaultPlan`, in a run that does not count. It also takes
- * the place of the rule that was on duty before it.
+ * Gives the bot permission to trade and switches it on: for `forMs` from now, or
+ * until the owner stops it when that is null. It trades the rule that was chosen, and
+ * `defaultPlan` when none was.
  *
  * On paper the first arm also sets the money: `DEFAULT_MONEY`, and `PAPER_LIMITS`
  * in place of limits that nobody chose. Limits that the owner chose stay.
@@ -330,20 +339,21 @@ export async function changeBotControl(
  */
 export const armBot = (
   store: DocumentStore,
-  viewer: Viewer,
+  owner: BotOwner,
   now: number,
-  forMs: number,
+  forMs: number | null,
   withMoney = true
 ): Promise<void> =>
-  changeBotControl(store, viewer, now, (current) => ({
+  changeBotControl(store, owner, now, (current) => ({
     enabled: true,
     armedTs: now,
-    armedUntil: now + forMs,
+    armedUntil: forMs === null ? null : now + forMs,
     ...(current.mode === "paper" && { flattenOnStop: false }),
-    ...(takesDefaultPlan(current) && { plan: defaultPlan() }),
+    ...(current.plan === null && { plan: defaultPlan() }),
     ...(!withMoney && { money: null }),
     ...(withMoney &&
       current.money === null &&
+      current.mode === "paper" &&
       usesMoney(current) && {
         money: DEFAULT_MONEY,
         ...(hasDefaultLimits(current.limits) && { limits: PAPER_LIMITS }),
@@ -353,10 +363,10 @@ export const armBot = (
 /** Takes the permission back. The bot cancels what waits and opens nothing new. */
 export const disarmBot = (
   store: DocumentStore,
-  viewer: Viewer,
+  owner: BotOwner,
   now: number
 ): Promise<void> =>
-  changeBotControl(store, viewer, now, ({ armedUntil }) =>
+  changeBotControl(store, owner, now, ({ armedUntil }) =>
     armedUntil === 0 ? null : { armedUntil: 0 }
   )
 
@@ -368,11 +378,11 @@ export const disarmBot = (
  */
 export const stopBot = (
   store: DocumentStore,
-  viewer: Viewer,
+  owner: BotOwner,
   now: number,
   sells?: boolean
 ): Promise<void> =>
-  changeBotControl(store, viewer, now, (current) => {
+  changeBotControl(store, owner, now, (current) => {
     const flattenOnStop =
       current.mode === "paper" && sells !== undefined
         ? sells
@@ -391,23 +401,23 @@ const MOST_CLEARED = 50
  */
 export const clearBotOrder = (
   store: DocumentStore,
-  viewer: Viewer,
+  owner: BotOwner,
   now: number,
   clientId: string
 ): Promise<void> =>
-  changeBotControl(store, viewer, now, ({ clearedOrders }) =>
+  changeBotControl(store, owner, now, ({ clearedOrders }) =>
     clearedOrders.includes(clientId)
       ? null
       : { clearedOrders: [...clearedOrders, clientId].slice(-MOST_CLEARED) }
   )
 
-/** New limits. The bot applies them at its next look, together with its own ceilings when it does not trade on paper. */
+/** New limits. The bot applies them at its next look. */
 export const setBotLimits = (
   store: DocumentStore,
-  viewer: Viewer,
+  owner: BotOwner,
   now: number,
   limits: RiskLimits
-): Promise<void> => changeBotControl(store, viewer, now, () => ({ limits }))
+): Promise<void> => changeBotControl(store, owner, now, () => ({ limits }))
 
 /** What the owner sets about the paper account. When the account was opened is written here, by the clock of the server. */
 export type MoneySettings = Omit<BotMoney, "openedTs">
@@ -417,16 +427,21 @@ export type MoneySettings = Omit<BotMoney, "openedTs">
  * and limits apply at the bot's next look. A new amount of money, or
  * `newAccount`, opens a new account: that ends the run and takes the permission
  * back, so the new account trades only after a new arm.
+ *
+ * For real money the account is the one at Kalshi. There is none to open, and the
+ * amount in the settings is left out.
  */
 export const setBotMoney = (
   store: DocumentStore,
-  viewer: Viewer,
+  owner: BotOwner,
   now: number,
   settings: MoneySettings,
   limits: RiskLimits,
   newAccount: boolean
 ): Promise<void> =>
-  changeBotControl(store, viewer, now, ({ money }) => {
+  changeBotControl(store, owner, now, ({ money }) => {
+    if (owner.side === "real")
+      return { limits, money: { ...settings, bankroll: 0, openedTs: 0 } }
     const { openedTs } = money ?? DEFAULT_MONEY
     const opens = opensAccount(money, settings, newAccount)
     return {
@@ -443,10 +458,10 @@ export const setBotMoney = (
  */
 export const startPaperRun = (
   store: DocumentStore,
-  viewer: Viewer,
+  owner: BotOwner,
   now: number
 ): Promise<void> =>
-  changeBotControl(store, viewer, now, () => ({
+  changeBotControl(store, owner, now, () => ({
     mode: "paper",
     plan: PAPER_RUN_PLAN,
     limits: PAPER_RUN_LIMITS,
@@ -461,10 +476,10 @@ export const startPaperRun = (
  */
 export const endPaperRun = (
   store: DocumentStore,
-  viewer: Viewer,
+  owner: BotOwner,
   now: number
 ): Promise<void> =>
-  changeBotControl(store, viewer, now, (current) =>
+  changeBotControl(store, owner, now, (current) =>
     paperRunStart(current) === null
       ? null
       : {
@@ -476,6 +491,19 @@ export const endPaperRun = (
   )
 
 /**
+ * Puts a strategy version, or a rule of the owner's own, on duty. A bot that may trade
+ * goes on with it by itself: it ends the run of the old rule and starts one for the new
+ * rule at its next look. A bot that is off trades it from the next arm on.
+ */
+export const assignRule = (
+  store: DocumentStore,
+  owner: BotOwner,
+  now: number,
+  rule: Rule
+): Promise<void> =>
+  changeBotControl(store, owner, now, () => ({ plan: planFor(rule) }))
+
+/**
  * What to trade, where, and what to do with positions at a stop. A run that is
  * under way ends when the rule, whether it counts, or the place to trade
  * changes: a run trades one rule from start to end. The new plan needs a new
@@ -484,11 +512,11 @@ export const endPaperRun = (
  */
 export const setBotPlan = (
   store: DocumentStore,
-  viewer: Viewer,
+  owner: BotOwner,
   now: number,
   plan: Pick<BotControl, "mode" | "plan" | "flattenOnStop">
 ): Promise<void> =>
-  changeBotControl(store, viewer, now, () => ({
+  changeBotControl(store, owner, now, () => ({
     mode: plan.mode,
     plan: plan.plan,
     flattenOnStop: plan.flattenOnStop,
@@ -516,7 +544,6 @@ const isStatus = shape<BotStatus>({
   }),
   stopReason: orNull(isStopReason),
   note: isText,
-  liveAllowed: isBoolean,
   limits: isLimits,
   cash: isInteger,
   atRisk: isInteger,
@@ -526,7 +553,7 @@ const isStatus = shape<BotStatus>({
   drawdown: isInteger,
   openOrders: listOf(isOrder),
   positions: listOf(isPosition),
-  armedUntil: isMoment,
+  armedUntil: orNull(isMoment),
   rule: orNull(shape<BotRule>({ checksum: isChecksum, counted: isBoolean })),
   shift: shape<BotShift>({
     holder: isId,
@@ -543,21 +570,21 @@ const isReport: Check<BotStatus & BotStatusDetails> = (
   value
 ): value is BotStatus & BotStatusDetails => isStatus(value)
 
-const statusOf = ({
-  userId,
-}: Viewer): JsonDocument<BotStatus & BotStatusDetails> =>
-  jsonDocument(`bot/${userId}/status.json`, parseWith(isReport))
+const statusOf = (
+  owner: BotOwner
+): JsonDocument<BotStatus & BotStatusDetails> =>
+  jsonDocument(`${folderOf(owner)}status.json`, parseWith(isReport))
 
 /** Only the bot calls this. */
 export const writeBotStatus = (
   store: DocumentStore,
-  viewer: Viewer,
+  owner: BotOwner,
   status: BotStatus & BotStatusDetails
-): Promise<void> => statusOf(viewer).save(store, status)
+): Promise<void> => statusOf(owner).save(store, status)
 
 /** Null when the bot has never run, or left something unreadable. */
 export const readBotStatus = async (
   store: DocumentStore,
-  viewer: Viewer
+  owner: BotOwner
 ): Promise<(BotStatus & BotStatusDetails) | null> =>
-  (await statusOf(viewer).load(store)).value
+  (await statusOf(owner).load(store)).value

@@ -9,8 +9,8 @@ import {
   DEFAULT_LIMITS,
   defaultPlan,
   isBotSilent,
-  LONGEST_ARM_MS,
   knowsMoney,
+  knowsOpenEnds,
   moneyOf,
   permission,
   planProblem,
@@ -24,7 +24,6 @@ import {
   signalCosts,
   signalText,
   stopDistances,
-  takesDefaultPlan,
 } from "./bot"
 import { DEFAULT_MONEY } from "./money"
 import { drawdown, openAccount, pnlOnDay, totalPnl } from "./risk/account"
@@ -68,142 +67,95 @@ const frozen = (rule: Rule = RULE): BotControl["plan"] => ({
   checksum: ruleChecksum(rule),
 })
 
-const BOTH = { allowLive: true, allowDemo: true }
-const NEITHER = { allowLive: false, allowDemo: false }
+const DEMO = { allowDemo: true }
+const KALSHI = { allowDemo: false }
 
 describe("the permission to trade", () => {
   it("is given on paper when the bot is on, has a rule and a fresh arm", () => {
-    expect(permission(control(), NEITHER, 0, NOW)).toEqual({ ok: true })
+    expect(permission(control(), KALSHI, 0, NOW)).toEqual({ ok: true })
   })
 
-  it("is refused when the bot is off, has no rule or was given the playbook", () => {
+  it("is refused when the bot is off or has no strategy", () => {
     for (const changes of [
       { enabled: false },
       { plan: null },
-      { plan: { kind: "playbook" } },
     ] satisfies Partial<BotControl>[]) {
-      const answer = permission(control(changes), BOTH, 0, NOW)
+      const answer = permission(control(changes), DEMO, 0, NOW)
       expect(answer).toMatchObject({ ok: false, stop: "stopped_by_owner" })
     }
   })
 
-  it("is refused for real money without the bot's own switch", () => {
-    const live = control({ mode: "live", plan: frozen() })
-    expect(permission(live, BOTH, 0, NOW)).toEqual({ ok: true })
-    const answer = permission(
-      live,
-      { allowLive: false, allowDemo: true },
-      0,
-      NOW
-    )
-    expect(answer).toEqual({
-      ok: false,
-      stop: "stopped_by_owner",
-      reason:
-        "Real money is not allowed here. Set BOT_ALLOW_LIVE=true in the bot's environment.",
+  it("is given for real money with nothing more than for paper", () => {
+    const live = control({ mode: "live" })
+    expect(permission(live, KALSHI, 0, NOW)).toEqual({ ok: true })
+    expect(permission({ ...live, plan: frozen() }, KALSHI, 0, NOW)).toEqual({
+      ok: true,
     })
   })
 
-  it("is refused for real money without a fresh arm, whatever the switch says", () => {
-    const live = (changes: Partial<BotControl>): BotControl =>
-      control({ mode: "live", plan: frozen(), ...changes })
-    for (const stale of [
-      // Never armed.
-      { armedTs: 0, armedUntil: 0 },
-      // Ran out a second ago.
-      { armedUntil: NOW - 1_000 },
-      // Runs out this very moment.
-      { armedUntil: NOW },
-      // Armed for longer than real money allows.
-      { armedTs: NOW - HOUR, armedUntil: NOW + 7 * 24 * HOUR },
-      // Armed "for ever" long ago.
-      { armedTs: NOW - 400 * 24 * HOUR, armedUntil: NOW + 400 * 24 * HOUR },
-      // Dated ahead of the clock.
-      { armedTs: NOW + HOUR, armedUntil: NOW + 2 * HOUR },
-      { armedTs: NaN },
-      { armedUntil: NaN },
-    ]) {
-      const answer = permission(live(stale), BOTH, 0, NOW)
-      expect(answer, JSON.stringify(stale)).toMatchObject({
-        ok: false,
-        stop: "expired",
-      })
-    }
-    expect(LONGEST_ARM_MS.live).toBe(7 * 24 * HOUR)
+  it("lasts as long as the owner says, also until they stop the bot", () => {
+    const armedTs = NOW - 400 * 24 * HOUR
+    for (const mode of ["paper", "live"] as const)
+      for (const armedUntil of [null, NOW + 400 * 24 * HOUR])
+        expect(
+          permission(control({ mode, armedTs, armedUntil }), KALSHI, 0, NOW)
+        ).toEqual({ ok: true })
   })
 
-  it("lasts a week at most for real money, and says so in days", () => {
-    const armed = (forMs: number): BotControl =>
-      control({
-        mode: "live",
-        plan: frozen(),
-        armedTs: NOW - HOUR,
-        armedUntil: NOW - HOUR + forMs,
-      })
-    expect(permission(armed(7 * 24 * HOUR), BOTH, 0, NOW)).toEqual({ ok: true })
-    expect(permission(armed(7 * 24 * HOUR + 1), BOTH, 0, NOW)).toEqual({
-      ok: false,
-      stop: "expired",
-      reason:
-        "A permission for real money lasts 7 days at most. Arm the bot again.",
-    })
-  })
-
-  it("is refused for real money when the rule is not frozen", () => {
-    const loose = control({ mode: "live" })
-    expect(permission(loose, BOTH, 0, NOW)).toMatchObject({
-      ok: false,
-      reason:
-        "Real money needs a frozen rule: a plan that counts, with its checksum.",
-    })
+  it("is refused without a fresh arm, wherever the bot trades", () => {
+    for (const mode of ["paper", "live"] as const)
+      for (const stale of [
+        // Never armed.
+        { armedTs: 0, armedUntil: 0 },
+        // Ran out a second ago.
+        { armedUntil: NOW - 1_000 },
+        // Runs out this very moment.
+        { armedUntil: NOW },
+        // Dated ahead of the clock.
+        { armedTs: NOW + HOUR, armedUntil: NOW + 2 * HOUR },
+        { armedTs: NOW + HOUR, armedUntil: null },
+        { armedTs: NaN },
+        { armedUntil: NaN },
+      ]) {
+        const answer = permission(control({ mode, ...stale }), KALSHI, 0, NOW)
+        expect(answer, JSON.stringify(stale)).toMatchObject({
+          ok: false,
+          stop: "expired",
+        })
+      }
   })
 
   it("is refused for the demo exchange without its switch", () => {
     const demo = control({ mode: "demo" })
-    expect(permission(demo, BOTH, 0, NOW)).toEqual({ ok: true })
-    expect(
-      permission(demo, { allowLive: true, allowDemo: false }, 0, NOW)
-    ).toMatchObject({ ok: false, stop: "stopped_by_owner" })
+    expect(permission(demo, DEMO, 0, NOW)).toEqual({ ok: true })
+    expect(permission(demo, KALSHI, 0, NOW)).toMatchObject({
+      ok: false,
+      stop: "stopped_by_owner",
+    })
   })
 
   it("asks a rule that buys in turns for what any rule needs, wherever it trades", () => {
     const { rule } = EVERY_MINUTE
-    const ask = (changes: Partial<BotControl>, switches = BOTH) =>
-      permission(control(changes), switches, 0, NOW)
     for (const plan of [plain(rule), frozen(rule)])
-      for (const mode of ["paper", "demo"] as const)
-        expect(ask({ mode, plan })).toEqual({ ok: true })
-    const live = { mode: "live", plan: frozen(rule) } as const
-    expect(ask(live)).toEqual({ ok: true })
-    // Every lock in front of real money is still there.
-    expect(ask({ ...live, plan: plain(rule) })).toMatchObject({
-      ok: false,
-      reason: expect.stringContaining("needs a frozen rule") as string,
-    })
-    expect(ask(live, { allowLive: false, allowDemo: true })).toMatchObject({
-      ok: false,
-      reason: expect.stringContaining("BOT_ALLOW_LIVE=true") as string,
-    })
-    const tooLong = { armedTs: NOW, armedUntil: NOW + 8 * 24 * 3_600_000 }
-    expect(ask({ ...live, ...tooLong })).toMatchObject({
-      ok: false,
-      reason: expect.stringContaining("lasts 7 days at most") as string,
-    })
+      for (const mode of ["paper", "demo", "live"] as const)
+        expect(permission(control({ mode, plan }), DEMO, 0, NOW)).toEqual({
+          ok: true,
+        })
   })
 
   it("does not take a run up again with the arm it ended under", () => {
     const armed = control({ armedTs: NOW - 10 * 60_000 })
     // The run ended after that arm: by a stop, by a loss, by anything.
     const ended = NOW - 5 * 60_000
-    expect(permission(armed, BOTH, ended, NOW)).toEqual({
+    expect(permission(armed, DEMO, ended, NOW)).toEqual({
       ok: false,
       stop: null,
       reason: "The last run has ended. Arm the bot again to start a new one.",
     })
     // Ended at the very moment of the arm: still not newer.
-    expect(permission(armed, BOTH, armed.armedTs, NOW).ok).toBe(false)
+    expect(permission(armed, DEMO, armed.armedTs, NOW).ok).toBe(false)
     const again = control({ armedTs: ended + 1 })
-    expect(permission(again, BOTH, ended, NOW)).toEqual({ ok: true })
+    expect(permission(again, DEMO, ended, NOW)).toEqual({ ok: true })
   })
 })
 
@@ -212,34 +164,22 @@ describe("the rule on duty", () => {
     expect(defaultPlan()).toEqual(plain(EVERY_MINUTE.rule))
     expect(EVERY_MINUTE.rule).toEqual({ ...RULE, every: 60, maxEntries: 13 })
   })
-
-  it("takes the place of nothing, and of the one that was on duty before", () => {
-    const takes = (changes: Partial<BotControl>): boolean =>
-      takesDefaultPlan(control(changes))
-    expect(takes({ plan: null })).toBe(true)
-    expect(takes({ plan: plain() })).toBe(true)
-    // Anything else was put there on purpose.
-    expect(takes({ plan: frozen() })).toBe(false)
-    expect(takes({ plan: plain(), mode: "demo" })).toBe(false)
-    expect(takes({ plan: plain({ ...RULE, cooldown: 61 }) })).toBe(false)
-    expect(takes({ plan: defaultPlan() })).toBe(false)
-    expect(takes({ plan: { kind: "playbook" } })).toBe(false)
-  })
 })
 
 describe("the money settings", () => {
-  it("size the trades on paper", () => {
+  it("size the trades on paper and with real money", () => {
     const money = DEFAULT_MONEY
-    expect(moneyOf(control({ money }))).toBe(money)
-    expect(moneyOf(control({ money, plan: null }))).toBe(money)
-    expect(moneyOf(control())).toBeNull()
+    for (const mode of ["paper", "live"] as const) {
+      expect(moneyOf(control({ mode, money }))).toBe(money)
+      expect(moneyOf(control({ mode, money, plan: null }))).toBe(money)
+      expect(moneyOf(control({ mode }))).toBeNull()
+    }
   })
 
   it.each([
     [{ mode: "live", plan: frozen() }],
     [{ mode: "demo", plan: plain() }],
     [{ plan: frozen() }],
-    [{ plan: { kind: "playbook" } }],
   ] satisfies [Partial<BotControl>][])(
     "leave the size in the rule alone for %j",
     (changes) => {
@@ -251,6 +191,14 @@ describe("the money settings", () => {
     expect(knowsMoney(null)).toBe(true)
     expect(knowsMoney({})).toBe(false)
     expect(knowsMoney({ money: null })).toBe(true)
+  })
+})
+
+describe("limits that are not set and a permission without an end", () => {
+  it("are only written for a bot that knows them", () => {
+    expect(knowsOpenEnds(null)).toBe(true)
+    expect(knowsOpenEnds({})).toBe(false)
+    expect(knowsOpenEnds({ openEnds: true })).toBe(true)
   })
 })
 
@@ -336,8 +284,7 @@ describe("the checksum of a rule", () => {
   it("lets a counted plan pass only with the checksum of its own rule", () => {
     expect(planProblem(defaultPlan())).toBe(null)
     expect(planProblem(frozen())).toBe(null)
-    expect(planProblem(null)).toBe("No rule is chosen.")
-    expect(planProblem({ kind: "playbook" })).toContain("Choose a rule")
+    expect(planProblem(null)).toBe("No strategy is chosen.")
     const other = { ...RULE, cooldown: RULE.cooldown + 1 }
     for (const wrong of [
       { kind: "rule", rule: RULE, counted: true, checksum: null },
@@ -650,6 +597,20 @@ describe("the distance to each stop", () => {
       { stop: "total_loss", limit: 100_000_000, left: 112_600_000 },
       { stop: "drawdown", limit: 40_000_000, left: 31_000_000 },
     ])
+  })
+
+  it("leaves out a stop that the owner has not set", () => {
+    const books = { pnlToday: -4_250_000, pnlTotal: 0, drawdown: 0 }
+    const none = { maxDailyLoss: null, maxTotalLoss: null, maxDrawdown: null }
+    expect(stopDistances({ limits: { ...limits, ...none }, ...books })).toEqual(
+      []
+    )
+    expect(
+      stopDistances({
+        limits: { ...limits, ...none, maxDailyLoss: 60_000_000 },
+        ...books,
+      })
+    ).toEqual([{ stop: "daily_loss", limit: 60_000_000, left: 55_750_000 }])
   })
 
   it("is zero or less exactly when the bot's own stop fires", () => {
