@@ -146,13 +146,10 @@ function inShapeOfToday<T extends { rule: Rule }>(row: T): T {
 const column = (rule: Rule): Rule => newRuleToStore(rule) as Rule
 
 /** The same for the plan of a run, with its rule as the bot's documents have it. */
-const planColumn = (plan: BotPlan): BotPlan =>
-  plan.kind === "rule"
-    ? { ...plan, rule: ruleToStore(plan.rule) as Rule }
-    : plan
-
-const planOfToday = (plan: BotPlan): BotPlan =>
-  plan.kind === "rule" ? inShapeOfToday(plan) : plan
+const planColumn = (plan: BotPlan): BotPlan => ({
+  ...plan,
+  rule: ruleToStore(plan.rule) as Rule,
+})
 
 /** Last changed first. */
 export async function listRules(
@@ -439,7 +436,7 @@ export async function listRuns(
     )
     .orderBy(...newestFirst(botRuns.startedTs, botRuns.id))
     .limit(size + 1)
-  const runs = rows.map((run) => ({ ...run, plan: planOfToday(run.plan) }))
+  const runs = rows.map((run) => ({ ...run, plan: inShapeOfToday(run.plan) }))
   return toPage(runs, size, ({ startedTs, id }) => ({ ts: startedTs, id }))
 }
 
@@ -453,7 +450,7 @@ export async function getRun(
     .select(omit(getTableColumns(botRuns), "userId", "accountId", "botId"))
     .from(botRuns)
     .where(and(eq(botRuns.userId, userId), eq(botRuns.id, id)))
-  return run ? { ...run, plan: planOfToday(run.plan) } : null
+  return run ? { ...run, plan: inShapeOfToday(run.plan) } : null
 }
 
 export async function listOrders(
