@@ -696,6 +696,7 @@ describe("with the exchanges", () => {
       return { health: () => [], stop: () => void (exchanges.isStopped = true) }
     }
     const feed = fakeFeed()
+    feed.status = { ...feed.status, clockGapMs: 0 }
     const { hub, events } = start(NOON + 5 * MINUTE, {
       openFeed: feed.open,
       watchExchanges,
@@ -764,6 +765,49 @@ it("puts its own estimates on the time of Kalshi's side when the clocks differ",
   expect(ticks).toMatchObject([
     { source: "estimate", ts: provenTs + 5_000, provenTs },
   ])
+})
+
+it("forgets its own estimates when the clock is set back, and waits until the clocks are compared", async () => {
+  const feed = fakeFeed()
+  const setGap = (clockGapMs: number | null): void => {
+    feed.status = { ...feed.status, clockGapMs }
+  }
+  setGap(0)
+  const watched: { options: WatchOptions | null } = { options: null }
+  const { hub, events } = start(NOON + 5 * MINUTE, {
+    openFeed: feed.open,
+    watchExchanges: (options) => {
+      watched.options = options
+      return { health: () => [], stop: () => undefined }
+    },
+  })
+  const say = (middle: number): void => {
+    const now = Date.now()
+    const [bid, ask] = [middle - 1, middle + 1]
+    const quote = { ts: now, seenTs: now, bid, ask, last: null }
+    for (const venue of ["kraken", "bitstamp"])
+      watched.options?.onQuote({ venue, ...quote })
+  }
+  const last = () => only(events, "index").at(-1)?.tick
+  say(50_000)
+  await pass(2 * SECOND)
+  expect(last()).toMatchObject({ source: "estimate", value: 50_000 })
+
+  setGap(null)
+  vi.setSystemTime(Date.now() - MINUTE)
+  await pass(SECOND)
+  expect(last()).toMatchObject({ value: 50_000, provenTs: 0 })
+  expect(only(hub.snapshot(), "index")).toEqual([])
+  const told = only(events, "index").length
+  const provenTs = Date.now()
+  say(51_000)
+  await pass(2 * SECOND)
+  expect(only(events, "index")).toHaveLength(told)
+
+  setGap(MINUTE)
+  await pass(2 * SECOND)
+  const ts = provenTs + MINUTE
+  expect(last()).toMatchObject({ value: 51_000, ts, provenTs })
 })
 
 it("takes back how old the last reading is, and tells newcomers so", () => {

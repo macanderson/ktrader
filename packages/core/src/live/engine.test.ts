@@ -1186,6 +1186,32 @@ describe("one contract for a trading rule", () => {
     }
   )
 
+  it("forgets our own estimates when the clock that dated them was set back", () => {
+    const engine = start()
+    const estimate = (seconds: number, provenTs?: number): LiveEvent => ({
+      type: "index",
+      tick: {
+        ts: at(seconds),
+        ...(provenTs !== undefined && { provenTs }),
+        value: 50_000 + seconds,
+        source: "estimate",
+        venues: 2,
+      },
+    })
+    const price = (seconds: number) =>
+      engine.view(window.ticker, at(seconds))?.past.index(0)
+    play(engine, hello(180), markets(window))
+    play(engine, ...range(100, 201).map((s) => estimate(s)))
+    expect(price(201)).toBe(50_201)
+
+    // A minute back, at a time for which there is an old reading.
+    play(engine, estimate(201, 0))
+    expect(price(142)).toBeNull()
+    play(engine, estimate(142.5))
+    expect(price(143)).toBe(50_142.5)
+    expect(price(190)).toBeNull()
+  })
+
   it("has no price before the first quote", () => {
     const engine = start()
     play(engine, hello(200), markets(window), tick(200, 50_000))

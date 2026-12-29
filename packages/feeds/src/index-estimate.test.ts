@@ -51,6 +51,21 @@ describe("estimate", () => {
     })
   })
 
+  it("starts over when the clock was set back", () => {
+    const estimator = createIndexEstimator()
+    estimator.addQuote(quote("kraken", T, 60_000))
+    estimator.addQuote(quote("bitstamp", T, 60_010))
+    estimator.addOfficial({ ts: T, value: 60_004 }, T + 50)
+    estimator.clockSetBack()
+    expect(estimator.read(T - MINUTE)).toBeNull()
+    // Nothing from before holds up what comes now.
+    estimator.addQuote(quote("kraken", T - MINUTE, 61_000))
+    estimator.addQuote(quote("bitstamp", T - MINUTE, 61_010))
+    const reading = estimator.read(T - MINUTE + 100)
+    expect(reading).toMatchObject({ source: "estimate", venues: 2 })
+    expect(reading?.value).toBeGreaterThan(60_990)
+  })
+
   it("trusts one exchange alone very little", () => {
     const estimator = createIndexEstimator()
     estimator.addQuote(quote("kraken", T, 60_000))

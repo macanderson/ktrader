@@ -597,7 +597,9 @@ only.
   what comes after the answer to a question left Kalshi after the question left the
   bot. The age is never younger than that proves, and it can come out older by about
   the time a ping takes there and back. When somebody sets the clock back, no price
-  and no index reading counts until Kalshi answers again, about a second later. When
+  and no index reading counts until Kalshi answers again, about a second later. The
+  bot's own estimate of the index starts over then too. It is not used while nobody can
+  tell how far the two clocks are apart, as on a line that takes over half a second. When
   the two clocks differ by a second or more, the log says so once, and so does the
   live log on the Bot page. Set the clock right then. The time to a market's close
   is still measured with it. A rule that looks at past prices of a contract or at big

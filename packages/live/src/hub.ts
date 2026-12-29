@@ -105,7 +105,7 @@ export function createHub(options: HubOptions): Hub {
    * that the trades since then are not known.
    */
   const readAt = new Map<string, number>()
-  const index: IndexTick[] = []
+  let index: IndexTick[] = []
   /** Prices that came with the list of contracts, for as long as there are no better ones. */
   const listed = new Map<string, Quote>()
   let told = { ts: 0, summary: "" }
@@ -307,7 +307,10 @@ export function createHub(options: HubOptions): Hub {
     if (reading?.source !== "estimate") return
     const { ts, value, source, venues } = reading
     // On one line with the official readings, which carry the time of Kalshi's side.
-    const aheadMs = feed?.status().clockGapMs ?? 0
+    const gapMs = feed?.status().clockGapMs ?? null
+    // Dated before the clocks were compared, it could stand in the future and block what comes after it.
+    if (gapMs === null && mode === "socket") return
+    const aheadMs = gapMs ?? 0
     const time = aheadMs === 0 ? { ts } : { ts: ts + aheadMs, provenTs: ts }
     sink.index({ ...time, value, source, venues })
   }
@@ -365,7 +368,12 @@ export function createHub(options: HubOptions): Hub {
     quotes.clear()
     books.clear()
     feedTs = now
+    estimator.clockSetBack()
+    const estimate = index.findLast(({ source }) => source === "estimate")
+    index = index.filter(({ source }) => source !== "estimate")
     snapshot().forEach(emit)
+    // Listeners keep readings of their own, and this tells them to forget the estimates.
+    if (estimate) emit({ type: "index", tick: { ...estimate, provenTs: 0 } })
   }
 
   function everySecond(): void {

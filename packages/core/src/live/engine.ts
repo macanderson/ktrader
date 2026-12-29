@@ -216,6 +216,11 @@ export function createEngine(inputs: EngineInputs): Engine {
   function addTick(tick: IndexTick): void {
     // Also of a reading that is here already: its proof can have been taken back.
     indexAheadMs = tick.provenTs === 0 ? -Infinity : tick.ts - confirmedTs(tick)
+    // Our own clock dates the estimates, so the ones before this say nothing any more either.
+    if (tick.source === "estimate" && tick.provenTs === 0) {
+      bitcoin.dropEstimates()
+      return
+    }
     if (!bitcoin.add(tick)) return
     newestTs = Math.max(newestTs, tick.ts)
     const window = windowAt(tick.ts)
