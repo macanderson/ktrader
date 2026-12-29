@@ -316,6 +316,9 @@ export async function changeBotControl(
  * On paper the first arm also sets the money: `DEFAULT_MONEY`, and `PAPER_LIMITS`
  * in place of limits that nobody chose. Limits that the owner chose stay.
  *
+ * On paper, whether a stop also sells is chosen at each stop, so an arm goes back to holding.
+ * Otherwise a loss limit or the end of the permission would sell much later, too.
+ *
  * @param withMoney False for a bot that cannot read money settings (`knowsMoney`).
  * Settings that are there go, or that bot could not read the arm either.
  */
@@ -330,6 +333,7 @@ export const armBot = (
     enabled: true,
     armedTs: now,
     armedUntil: now + forMs,
+    ...(current.mode === "paper" && { flattenOnStop: false }),
     ...(takesDefaultPlan(current) && { plan: defaultPlan() }),
     ...(!withMoney && { money: null }),
     ...(withMoney &&
@@ -350,15 +354,27 @@ export const disarmBot = (
     armedUntil === 0 ? null : { armedUntil: 0 }
   )
 
-/** Stop now: the bot cancels every order and, if `flattenOnStop` is set, sells what it holds. */
+/**
+ * Stop now: the bot cancels every order and, if `flattenOnStop` is set, sells what it holds.
+ *
+ * @param sells Sets `flattenOnStop` in the same change. On paper only: anywhere
+ * else, and when it is left out, the setting stays as it is. The bot stops either way.
+ */
 export const stopBot = (
   store: DocumentStore,
   viewer: Viewer,
-  now: number
+  now: number,
+  sells?: boolean
 ): Promise<void> =>
-  changeBotControl(store, viewer, now, ({ enabled }) =>
-    enabled ? { enabled: false } : null
-  )
+  changeBotControl(store, viewer, now, (current) => {
+    const flattenOnStop =
+      current.mode === "paper" && sells !== undefined
+        ? sells
+        : current.flattenOnStop
+    return current.enabled || flattenOnStop !== current.flattenOnStop
+      ? { enabled: false, flattenOnStop }
+      : null
+  })
 
 /** As many cleared orders as are remembered. An id is never used twice, so an old one does no harm. */
 const MOST_CLEARED = 50
@@ -418,7 +434,8 @@ export const setBotMoney = (
  * What to trade, where, and what to do with positions at a stop. A run that is
  * under way ends when the rule, whether it counts, or the place to trade
  * changes: a run trades one rule from start to end. The new plan needs a new
- * arm. `flattenOnStop` alone changes nothing about a run and applies at once.
+ * arm. `flattenOnStop` alone changes nothing about a run and applies at once,
+ * until the next arm.
  */
 export const setBotPlan = (
   store: DocumentStore,

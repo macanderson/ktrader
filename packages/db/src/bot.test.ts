@@ -452,6 +452,50 @@ describe("the commands", () => {
     expect(await store.read("bot/owner/control.json")).toEqual(before)
   })
 
+  it("stop the bot and say in the same change whether it sells", async () => {
+    await armBot(store, owner, NOW, 3_600_000)
+    await stopBot(store, owner, NOW + 1, true)
+    expect(await read()).toMatchObject({
+      enabled: false,
+      flattenOnStop: true,
+      revision: NOW + 1,
+    })
+    // Without a word about it, the choice stands. A bot that is off can still be told otherwise.
+    await stopBot(store, owner, NOW + 2)
+    expect((await read()).flattenOnStop).toBe(true)
+    await stopBot(store, owner, NOW + 3, false)
+    expect(await read()).toMatchObject({ enabled: false, flattenOnStop: false })
+  })
+
+  it("go back to holding with the next arm", async () => {
+    await armBot(store, owner, NOW, 3_600_000)
+    await stopBot(store, owner, NOW + 1, true)
+    await armBot(store, owner, NOW + 2, 3_600_000)
+    expect(await read()).toMatchObject({ enabled: true, flattenOnStop: false })
+    // Anywhere else nobody chose it at a stop, so an arm leaves it alone.
+    await changeBotControl(store, owner, NOW + 3, () => ({
+      mode: "demo",
+      flattenOnStop: true,
+    }))
+    await armBot(store, owner, NOW + 4, 3_600_000)
+    expect((await read()).flattenOnStop).toBe(true)
+  })
+
+  it.each(["demo", "live"] as const)(
+    "stop a bot on %s without changing whether it sells",
+    async (mode) => {
+      for (const flattenOnStop of [false, true]) {
+        await changeBotControl(store, owner, NOW, () => ({
+          enabled: true,
+          mode,
+          flattenOnStop,
+        }))
+        await stopBot(store, owner, NOW + 1, !flattenOnStop)
+        expect(await read()).toMatchObject({ enabled: false, flattenOnStop })
+      }
+    }
+  )
+
   it("set the limits and leave the rest alone", async () => {
     await armBot(store, owner, NOW, 3_600_000)
     const limits = { ...DEFAULT_LIMITS, maxOrderContracts: 2 }

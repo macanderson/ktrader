@@ -10,7 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@ktrader/ui/components/dialog"
-import { SelectField, TextField } from "@ktrader/ui/kit/field"
+import { SelectField, SwitchField, TextField } from "@ktrader/ui/kit/field"
 import { cn } from "@ktrader/ui/lib/utils"
 import * as React from "react"
 
@@ -25,13 +25,14 @@ import {
   type LimitTexts,
   parseLimits,
 } from "./limits"
-import { lostOrders } from "./reading"
+import { choosesSale, lostOrders } from "./reading"
 import type { Sent } from "./store"
 import {
   actionWords,
   ARM_WAITS,
   askedWords,
   mustArmWait,
+  nextArmWords,
   NO_REAL_MONEY,
 } from "./words"
 
@@ -102,7 +103,8 @@ type Action = "arm" | "disarm" | "stop"
 /**
  * Arm, disarm and stop now. Each opens a dialog that says what it will do, and
  * only its button there gives the command. Real money has no button: this
- * version of the bot does not trade it.
+ * version of the bot does not trade it. Whether a stop also sells is chosen in
+ * its dialog, on paper only.
  */
 export function BotActions({
   reading,
@@ -116,6 +118,7 @@ export function BotActions({
   const [open, setOpen] = React.useState<Action | null>(null)
   const [done, setDone] = React.useState<string | null>(null)
   const [span, setSpan] = React.useState<SpanName>("4h")
+  const [sells, setSells] = React.useState(false)
   const { isSending, problem, send, forget } = useSend(onCommand, (sent) => {
     setOpen(null)
     setDone(sent.text)
@@ -123,6 +126,8 @@ export function BotActions({
   const { control, status, controlProblem } = reading
   const isLive = control.mode === "live"
   const isArmed = control.enabled && control.armedUntil > now
+  const canSell = choosesSale(reading)
+  const nextArm = nextArmWords(reading)
   const armWaits = !isLive && mustArmWait(reading, now)
   // Anything that might be on can be told to stop, also when the commands cannot be read.
   const canStop =
@@ -133,6 +138,7 @@ export function BotActions({
   const show = (action: Action): void => {
     forget()
     setDone(null)
+    setSells(control.flattenOnStop)
     setOpen(action)
   }
   const close = (isOpen: boolean): void => {
@@ -174,6 +180,9 @@ export function BotActions({
         {NO_REAL_MONEY}
         {isLive && " So there is nothing to arm here."}
       </p>
+      {nextArm !== null && (
+        <p className="max-w-[62ch] text-ui text-muted-foreground">{nextArm}</p>
+      )}
       {armWaits && (
         <p className="max-w-[62ch] text-ui text-muted-foreground">
           {ARM_WAITS}
@@ -237,18 +246,43 @@ export function BotActions({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Stop the bot now</DialogTitle>
-            <Words lines={actionWords("stop", reading, now)} />
+            <Words
+              lines={actionWords(
+                "stop",
+                canSell
+                  ? {
+                      ...reading,
+                      control: { ...control, flattenOnStop: sells },
+                    }
+                  : reading,
+                now
+              )}
+            />
           </DialogHeader>
+          {canSell && (
+            <SwitchField
+              label="Also sell what it holds"
+              checked={sells}
+              onChange={setSells}
+              disabled={isSending}
+            />
+          )}
           <Problem problem={problem} />
           <DialogFooter>
             <NotNow />
             <Button
               variant="destructive"
               disabled={isSending}
-              onClick={() => void send({ kind: "stop" })}
+              onClick={() =>
+                void send(canSell ? { kind: "stop", sells } : { kind: "stop" })
+              }
               className="touch-target"
             >
-              {isSending ? "Stopping" : "Stop the bot now"}
+              {isSending
+                ? "Stopping"
+                : canSell && sells
+                  ? "Stop and sell"
+                  : "Stop the bot now"}
             </Button>
           </DialogFooter>
         </DialogContent>

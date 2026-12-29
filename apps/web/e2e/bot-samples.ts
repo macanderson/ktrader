@@ -35,6 +35,7 @@ import {
   chainSignal,
   type Db,
   type DocumentStore,
+  folderStore,
   getViewer,
   memoryStore,
   NO_SIGNALS,
@@ -48,6 +49,7 @@ import { formatMarket } from "@ktrader/kalshi/tickers"
 
 import { sendCommand } from "../app/api/bot/service"
 import type { BotTools } from "../app/api/bot/service"
+import { BOT_SAMPLE_NOW, deskFolder } from "./bot-desk-folder"
 import { SAMPLE_COMMIT } from "./sample-commit"
 import { openPostgres } from "./journal-lab-samples"
 
@@ -55,9 +57,6 @@ const SECOND = 1_000
 const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
 const DOLLAR = 1_000_000
-
-/** Monday 28 December 2026, half past twenty-two minutes past two in the afternoon in New York. */
-export const BOT_SAMPLE_NOW = Date.UTC(2026, 11, 28, 19, 22, 30)
 
 export const BOT_SCENES = [
   /** Trading on paper: a position, a waiting order, a signal log that adds up, a history in the database. */
@@ -78,6 +77,8 @@ export const BOT_SCENES = [
   "new",
   /** File storage that does not answer. */
   "failed",
+  /** A paper bot that a test runs next to the browser: see `bot-desk.ts`. No database. */
+  "desk",
 ] as const
 export type BotScene = (typeof BOT_SCENES)[number]
 
@@ -579,7 +580,7 @@ async function writeScene(
   clock: { now: number }
 ): Promise<void> {
   const { store, viewer } = tools
-  if (scene === "new" || scene === "failed") return
+  if (scene === "new" || scene === "failed" || scene === "desk") return
   if (scene === "off") {
     await writeBotStatus(store, viewer, OFF)
     return
@@ -733,7 +734,11 @@ async function build(name: string, scene: BotScene): Promise<BotTools> {
   const db = WITH_HISTORY.includes(scene)
     ? await (samples.history ??= writeHistory(viewer))
     : null
-  const tools = toolsOn(name, viewer, sampleStore(), db, clock)
+  const store: DocumentStore =
+    scene === "desk"
+      ? { ...folderStore(deskFolder(name)), kind: "blob" }
+      : sampleStore()
+  const tools = toolsOn(name, viewer, store, db, clock)
   await writeScene(scene, tools, clock)
   return tools
 }

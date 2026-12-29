@@ -112,7 +112,7 @@ The Bot page calls these functions of `@ktrader/db`. Each one changes
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `armBot(store, viewer, now, forMs, withMoney)`                  | Switches the bot on and gives the permission to trade until `now + forMs`. With no rule chosen, chooses the rule on duty |
 | `disarmBot(store, viewer, now)`                                 | Takes the permission back (`armedUntil: 0`). The run ends as `expired`, and what waits is canceled                       |
-| `stopBot(store, viewer, now)`                                   | Switches the bot off (`enabled: false`). The run ends as `stopped_by_owner`, and what waits is canceled                  |
+| `stopBot(store, viewer, now, sells)`                            | Switches the bot off (`enabled: false`). The run ends as `stopped_by_owner`, and what waits is canceled                  |
 | `clearBotOrder(store, viewer, now, clientId)`                   | Gives an order without an answer up for lost. See "Orders"                                                               |
 | `setBotLimits(store, viewer, now, limits)`                      | New limits. They apply at the next look, also to a run that is under way                                                 |
 | `setBotMoney(store, viewer, now, settings, limits, newAccount)` | The paper account, the size of its trades and the limits, as one change. See "Money and trade size"                      |
@@ -122,6 +122,13 @@ The Bot page calls these functions of `@ktrader/db`. Each one changes
 
 After a disarm or a stop the bot holds its positions to the result, unless
 `flattenOnStop` is set. It trades again only after a new `armBot`.
+
+Whether a stop also sells is chosen in the stop dialog of the Bot page. The
+choice goes into `control.json` in the same change as the stop. It belongs to
+that stop: on paper `armBot` sets `flattenOnStop` back to false, so a loss limit
+or the end of a permission does not sell later because of it. The choice is there on paper
+only. On the demo exchange and with real money the page does not show it, and
+`stopBot` leaves the setting as it is. The bot stops in every case.
 
 **The rule on duty** is `learned-odds` bought in every minute that qualifies
 (`EVERY_MINUTE` in `packages/core/src/rules/every-minute.ts`, `defaultPlan()` in

@@ -14,10 +14,17 @@ import type {
   SignalEntry,
   StopReason,
 } from "@ktrader/core"
-import { knowsMoney, takesDefaultPlan, usesMoney } from "@ktrader/core"
+import {
+  defaultPlan,
+  knowsMoney,
+  ruleChecksum,
+  takesDefaultPlan,
+  usesMoney,
+} from "@ktrader/core"
 import { hasDefaultLimits } from "@ktrader/core/bot"
 import { moneyWarnings } from "@ktrader/core/money"
 import { EVERY_MINUTE } from "@ktrader/core/rules/every-minute"
+import { PRESETS } from "@ktrader/core/rules/presets"
 import { CONTRACT, opposite } from "@ktrader/core/units"
 import type { FeedState } from "@ktrader/ui/lib/contract"
 import {
@@ -291,8 +298,31 @@ export function armedWords({ control, permission }: BotReading): string | null {
     : "Not armed"
 }
 
+/**
+ * The rule and the money that the next arm uses. Null for real money, which is
+ * never armed here, and while the bot's commands cannot be read.
+ */
+export function nextArmWords({
+  control,
+  controlProblem,
+  checksum,
+}: Pick<BotReading, "control" | "controlProblem" | "checksum">): string | null {
+  const { mode } = control
+  if (mode === "live" || controlProblem === "unreachable") return null
+  const plan = takesDefaultPlan(control) ? defaultPlan() : control.plan
+  const what = ((): string => {
+    if (plan?.kind !== "rule") return "uses the playbook"
+    const rule = ruleChecksum(plan.rule)
+    const known = [EVERY_MINUTE, ...PRESETS].find(
+      (one) => ruleChecksum(one.rule) === rule
+    )
+    return `trades the rule ${known?.name ?? checksum ?? "you chose"}`
+  })()
+  return `The next arm ${what}, with ${MODE_MONEY[mode]}.`
+}
+
 /** What happens to open positions when a run ends. */
-const positionWords = (flattenOnStop: boolean): string =>
+export const positionWords = (flattenOnStop: boolean): string =>
   flattenOnStop
     ? "It then sells what it holds, for up to 5¢ less than the best bid."
     : "What it holds stays open until the result."
@@ -563,7 +593,9 @@ export function commandWords({ command, outcome }: CommandEntry): LogWords {
       case "disarm":
         return "Disarm"
       case "stop":
-        return "Stop now"
+        return command.sells === true
+          ? "Stop now, asked to sell what it holds"
+          : "Stop now"
       case "limits":
         return "Change limits"
       case "money":

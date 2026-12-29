@@ -92,6 +92,6 @@ only what someone who works in this repository should know first.
 - A refused request from another account is not written to the bot's list of
   commands: [#82](https://github.com/macanderson/ktrader/issues/82).
 - Nobody has opened each kind of contract link once to check where it leads: [#82](https://github.com/macanderson/ktrader/issues/82).
-- The Bot page cannot choose the rule, the mode or whether a stop sells what the
-  bot holds. It arms the plan the control document holds, and the default plan
-  when there is none: [#99](https://github.com/macanderson/ktrader/issues/99).
+- The Bot page says which rule and mode the next arm uses, and cannot choose
+  them. It arms the plan the control document holds, and the default plan when
+  there is none: [#99](https://github.com/macanderson/ktrader/issues/99).

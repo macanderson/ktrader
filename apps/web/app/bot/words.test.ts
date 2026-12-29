@@ -15,7 +15,7 @@ import { describe, expect, it } from "vitest"
 
 import type { BotReading, CommandEntry, LogCheck } from "./api"
 import { LIMIT_FIELDS } from "./limits"
-import { readingOf } from "./reading"
+import { choosesSale, readingOf } from "./reading"
 import {
   actionWords,
   armedWords,
@@ -27,6 +27,7 @@ import {
   limitChangeWords,
   logWords,
   mustArmWait,
+  nextArmWords,
   NO_REAL_MONEY,
   readingProblems,
   type Reported,
@@ -243,6 +244,56 @@ describe("the permission in a line", () => {
 
   it("says nothing about arming real money", () => {
     expect(armedWords(reading({}, { mode: "live" }))).toBeNull()
+  })
+})
+
+describe("the rule and the mode of the next arm", () => {
+  const plan = { ...defaultPlan(), rule: LEARNED_ODDS, counted: true }
+
+  it("names both, also when the arm itself puts the rule there", () => {
+    const words =
+      "The next arm trades the rule Learned odds every minute, with paper money."
+    expect(nextArmWords(reading())).toBe(words)
+    expect(nextArmWords(reading({}, { plan: null }))).toBe(words)
+    const before = { ...defaultPlan(), rule: LEARNED_ODDS }
+    expect(nextArmWords(reading({}, { plan: before }))).toBe(words)
+  })
+
+  it("names the rule and the mode that were chosen", () => {
+    expect(nextArmWords(reading({}, { mode: "demo", plan }))).toBe(
+      "The next arm trades the rule Learned odds, with play money on Kalshi's demo exchange."
+    )
+    const own = { ...plan, rule: { ...LEARNED_ODDS, cooldown: 77 } }
+    const mine = reading({}, { plan: own })
+    expect(nextArmWords(mine)).toBe(
+      `The next arm trades the rule ${mine.checksum}, with paper money.`
+    )
+    expect(nextArmWords(reading({}, { plan: { kind: "playbook" } }))).toBe(
+      "The next arm uses the playbook, with paper money."
+    )
+  })
+
+  it("says nothing for real money, or when the commands cannot be read", () => {
+    expect(nextArmWords(reading({}, { mode: "live", plan }))).toBeNull()
+    expect(
+      nextArmWords({ ...reading(), controlProblem: "unreachable" })
+    ).toBeNull()
+  })
+})
+
+describe("whether a stop can be told to sell", () => {
+  it("is so on paper only, where the bot is told to trade and where it last did", () => {
+    expect(choosesSale(reading())).toBe(true)
+    // No status, or a damaged one: nobody can tell where it trades.
+    expect(choosesSale(reading(null))).toBe(false)
+    for (const mode of ["demo", "live"] as const) {
+      expect(choosesSale(reading({}, { mode }))).toBe(false)
+      expect(choosesSale(reading({ mode }))).toBe(false)
+    }
+    expect(choosesSale({ ...reading(), statusUnreachable: true })).toBe(false)
+    // Commands that cannot be read look like paper.
+    for (const controlProblem of ["damaged", "unreachable"] as const)
+      expect(choosesSale({ ...reading(), controlProblem })).toBe(false)
   })
 })
 
@@ -756,6 +807,12 @@ describe("a line of the list of commands", () => {
     expect(commandWords(entry({ ...set, newAccount: true }, null)).title).toBe(
       "Open a new paper account with $1,000.00"
     )
+    expect(commandWords(entry({ kind: "stop", sells: true }, null)).title).toBe(
+      "Stop now, asked to sell what it holds"
+    )
+    expect(
+      commandWords(entry({ kind: "stop", sells: false }, null)).title
+    ).toBe("Stop now")
     // No longer given, and still in older lists.
     expect(
       commandWords(entry({ kind: "size", contracts: 5 }, null)).title

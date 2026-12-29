@@ -18,6 +18,8 @@
  *
  * Every function answers with a value or a refusal in plain words.
  */
+import { setTimeout as sleep } from "node:timers/promises"
+
 import {
   type BotControl,
   knowsMoney,
@@ -75,7 +77,7 @@ import type {
 } from "../../bot/api"
 import { limitsProblem } from "../../bot/limits"
 import { moneyProblem } from "../../bot/money"
-import { lostOrders, readingOf } from "../../bot/reading"
+import { choosesSale, lostOrders, readingOf } from "../../bot/reading"
 import { OLD_BOT } from "../../bot/words"
 import { logError } from "../../../server/log"
 import {
@@ -417,7 +419,10 @@ function parseCommand(body: unknown): BotCommand | Answer<never> {
     case "disarm":
       return { kind: "disarm" }
     case "stop":
-      return { kind: "stop" }
+      // Whatever else was sent with it: a stop is never turned away.
+      return typeof sent.sells === "boolean"
+        ? { kind: "stop", sells: sent.sells }
+        : { kind: "stop" }
     case "limits": {
       const problem = limitsProblem(sent.limits)
       return problem === null
@@ -485,12 +490,39 @@ async function controlNow(
   return control
 }
 
+/** How long a stop waits to learn whether it may sell. Storage that does not answer may not hold it up. */
+const SALE_WAIT_MS = 2_000
+
+/** What a stop may say about selling. Undefined leaves the setting as it is, also when nobody can tell where the bot trades. */
+async function saleOf(
+  { store, viewer }: BotTools,
+  sells: boolean | undefined
+): Promise<boolean | undefined> {
+  if (sells === undefined) return undefined
+  try {
+    const status = await readBotStatus(store, viewer)
+    const { control, problem } = await readBotControl(store, viewer)
+    return choosesSale({
+      control,
+      controlProblem: problem,
+      status,
+      statusUnreachable: false,
+    })
+      ? sells
+      : undefined
+  } catch (error) {
+    logError("reading what a stop does", error)
+    return undefined
+  }
+}
+
 /** Changes the control document, or throws `Refused` with the reason. Returns the revision the commands then have. */
 async function carryOut(
-  { store, viewer }: BotTools,
+  tools: BotTools,
   command: BotCommand,
   now: number
 ): Promise<number> {
+  const { store, viewer } = tools
   switch (command.kind) {
     case "arm": {
       // Nobody but this page changes the mode or the plan, so they are still the same a moment later.
@@ -520,9 +552,14 @@ async function carryOut(
     case "disarm":
       await disarmBot(store, viewer, now)
       break
-    case "stop":
-      await stopBot(store, viewer, now)
+    case "stop": {
+      const sells = await Promise.race([
+        saleOf(tools, command.sells),
+        sleep(SALE_WAIT_MS, undefined, { ref: false }),
+      ])
+      await stopBot(store, viewer, now, sells)
       break
+    }
     case "limits":
       await setBotLimits(store, viewer, now, command.limits)
       break
