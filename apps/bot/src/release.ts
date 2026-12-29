@@ -8,7 +8,7 @@
  *   the owner picked, and says that the move is done.
  * - `fail <id> <why>` says that the old version goes on.
  * - `trades <since>` waits until both bots trade in a process that started at `since` or
- *   later. It ends with 1 when they do not.
+ *   later. It ends with 3 when they do not, and with 1 when nobody can tell.
  */
 import process from "node:process"
 import { text } from "node:stream/consumers"
@@ -35,6 +35,7 @@ import {
   openDocuments,
   readBotRelease,
   readBotState,
+  readBotStatus,
 } from "@ktrader/db"
 
 import { reasonOf } from "./log"
@@ -116,41 +117,58 @@ export const fail = async (
   )
 
 const TRY_EVERY_MS = 3_000
-/** Three minutes: the lease of a process that died lasts 90 seconds, and one that trades renews its own every 30. */
-const TRIES = 60
+/** The lease of a process that died lasts 90 seconds, and one that trades renews its own every 30. */
+const WATCH_MS = 3 * 60_000
+
+const REAL_TIME = { now: () => Date.now(), wait: (ms: number) => sleep(ms) }
 
 /**
- * Whether both bots trade in a process that started at `since` or later. Holding the
- * lease is not enough: a process that fails at every look after it has taken the lease
- * never renews it. So each of the two has to be seen renewing it.
+ * Whether both bots trade in a process that started at `since` or later. `unknown` when
+ * the store did not answer at the end.
+ *
+ * Holding the lease is not enough. A process that fails at every look afterwards never
+ * renews it. One that fails while it takes over takes it again and again, but it never
+ * writes a status. So each of the two bots has to be seen doing both.
  */
 export async function trades(
   store: DocumentStore,
   since: number,
-  wait: (ms: number) => Promise<unknown> = sleep
-): Promise<boolean> {
+  {
+    now,
+    wait,
+  }: { now(): number; wait(ms: number): Promise<unknown> } = REAL_TIME
+): Promise<"yes" | "no" | "unknown"> {
   const viewer = await getViewer()
   const waiting = new Set(["paper", "real"] as const)
   /** The lease of each process when it was first seen. */
   const first = new Map<string, number>()
-  for (let n = 0; n < TRIES; n += 1) {
+  const until = now() + WATCH_MS
+  let isAnswered = true
+  while (now() < until) {
+    isAnswered = true
     for (const side of waiting) {
-      // A read that fails is tried again like everything else.
-      const lease = await readBotState(store, { ...viewer, side }).then(
-        ({ saved }) => saved?.lease,
-        () => undefined
-      )
-      if (!lease || lease.startedTs < since) continue
-      const name = `${side} ${lease.holder}`
-      const before = first.get(name)
-      if (before === undefined) first.set(name, lease.leaseUntil)
-      else if (lease.leaseUntil > before) waiting.delete(side)
+      const bot = { ...viewer, side }
+      try {
+        const lease = (await readBotState(store, bot)).saved?.lease
+        if (!lease || lease.startedTs < since) continue
+        const name = `${side} ${lease.holder}`
+        const before = first.get(name)
+        if (before === undefined) first.set(name, lease.leaseUntil)
+        else if (
+          lease.leaseUntil > before &&
+          (await readBotStatus(store, bot))?.shift.holder === lease.holder
+        )
+          waiting.delete(side)
+      } catch (error) {
+        isAnswered = false
+        process.stderr.write(`${side}: ${reasonOf(error)}\n`)
+      }
     }
-    if (waiting.size === 0) return true
+    if (waiting.size === 0) return "yes"
     await wait(TRY_EVERY_MS)
   }
-  process.stderr.write(`Does not trade: ${[...waiting].join(" and ")}.\n`)
-  return false
+  process.stderr.write(`Not seen trading: ${[...waiting].join(" and ")}.\n`)
+  return isAnswered ? "no" : "unknown"
 }
 
 async function run([command = "", id = "", why = ""]: string[]): Promise<void> {
@@ -172,7 +190,9 @@ async function run([command = "", id = "", why = ""]: string[]): Promise<void> {
     case "fail":
       return fail(store, id, why, Date.now())
     case "trades":
-      if (!(await trades(store, Number(id)))) process.exitCode = 1
+      process.exitCode = { yes: 0, no: 3, unknown: 1 }[
+        await trades(store, Number(id))
+      ]
       return
     default:
       throw new Error("Say what to do: look, finish, fail or trades.")

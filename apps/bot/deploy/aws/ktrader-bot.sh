@@ -113,7 +113,9 @@ take_turn() {
   # The keys are in this folder, so nobody else looks into it.
   install -d -m 700 /run/ktrader
   exec 9>/run/ktrader/release.lock
-  if [[ ${1:-} == now ]]; then flock --nonblock 9; else flock 9; fi
+  if [[ ${1:-} == now ]]; then flock --nonblock 9 || return 1; else flock 9; fi
+  # One that was cut off can have left this behind. Nobody else uses it now.
+  docker rm -f ktrader-bot-release >/dev/null 2>&1 || true
 }
 
 # Called by systemd once a minute. It tells AWS that the bot is alive, and stays
@@ -136,6 +138,10 @@ heartbeat() {
 }
 
 pid_of() { systemctl show --property MainPID --value "ktrader-bot@$1"; }
+
+# "active" while it runs, "activating" while it ends and starts again and again,
+# "failed" after wrong settings, and "inactive" after somebody has stopped it.
+state_of() { systemctl show --property ActiveState --value "ktrader-bot@$1"; }
 
 # Which of the two bots in this place, "paper" and "real", have read their books
 # since then. Each of them says so, because it holds the lease or waits for it.
@@ -164,23 +170,36 @@ comes_up() {
 }
 
 # True when both bots trade in a process that started then or later. It takes up to
-# three minutes to find out: apps/bot/src/release.ts.
+# three minutes to find out: apps/bot/src/release.ts. 3 when they do not.
 trades() { tell trades "${1}000" </dev/null; }
 
-# Ends the version in use and starts the one in the other place.
+# Ends the version in use and starts the one in the other place. That one starts first
+# and waits for the lease, so that nothing that cuts this off leaves nobody to trade.
 put_back() {
   local bad good
   bad=$(place)
   good=$(other_place)
+  systemctl start "ktrader-bot@$good" || true
   systemctl enable "ktrader-bot@$good" || true
   systemctl disable "ktrader-bot@$bad" || true
   systemctl stop "ktrader-bot@$bad" || true
-  systemctl start "ktrader-bot@$good" || true
+}
+
+# Whether the version in use trades since then. 2 when it does not: then the other one
+# was started again. 3 when nobody can tell, because the store does not answer.
+settle() {
+  local code=0
+  trades "$1" || code=$?
+  if ((code == 0)); then return 0; fi
+  if ((code != 3)); then return 3; fi
+  # Somebody has stopped it by hand meanwhile. The version is in its place, and stays stopped.
+  if [[ $(state_of "$(place)") == inactive ]]; then return 0; fi
+  put_back
+  return 2
 }
 
 # Starts the version in the place that is not in use and moves the trading there.
-# 1 when it did not come up: then the old one has never stopped trading. 2 when it came
-# up and then did not trade: then the old one was started again.
+# 1 when it did not come up: then the old one has never stopped trading. 2 and 3 as in "settle".
 change_over() {
   local old new since second
   old=$(place)
@@ -204,32 +223,30 @@ change_over() {
   # The old one gives the lease back, and the new one takes it within some seconds.
   systemctl stop "ktrader-bot@$old" ||
     say "the old version did not end cleanly. The new one takes over when its lease runs out." >&2
-  if ! trades "$since"; then
-    put_back
-    return 2
-  fi
+  settle "$since"
 }
 
 # What the owner reads about a move that did not work: the answer of change_over.
 why_not() {
-  if [[ $1 == 2 ]]; then
-    echo "The other version started, but it did not trade. The one from before was started again, and nothing was traded for some minutes."
-  else
-    echo "The other version did not start, so the one that trades never stopped."
-  fi
+  case $1 in
+  2) echo "The other version started, but it did not trade. The one from before was started again, and nothing was traded for some minutes." ;;
+  3) echo "The other version has started. Nobody can tell yet whether it trades, because file storage does not answer." ;;
+  *) echo "The other version did not start, so the one that trades never stopped." ;;
+  esac
 }
 
 # Whoever has the lock knows that nobody is at a move. So what still runs in the other
 # place was left there by a move that was cut off. It could take the lease one day.
 clear_other() {
   local other state
-  other=ktrader-bot@$(other_place)
-  # One that ends and starts again and again is "activating".
-  state=$(systemctl show --property ActiveState --value "$other")
-  if [[ $state != inactive && $state != failed ]] || systemctl is-enabled --quiet "$other"; then
-    say "ending $other, which a move has left behind."
-    systemctl disable "$other" || true
-    systemctl stop "$other" || true
+  # Never the only one that runs.
+  [[ $(state_of "$(place)") == active ]] || return 0
+  other=$(other_place)
+  state=$(state_of "$other")
+  if [[ $state != inactive && $state != failed ]] || systemctl is-enabled --quiet "ktrader-bot@$other"; then
+    say "ending the version in place $other, which a move has left behind."
+    systemctl disable "ktrader-bot@$other" || true
+    systemctl stop "ktrader-bot@$other" || true
   fi
 }
 
@@ -346,23 +363,34 @@ tell() {
     node --env-file=/run/ktrader/bot.env --import tsx src/release.ts "$@"
 }
 
-# Moves the trading to the version in the other place, and says on the page how it went.
-end_move() {
-  local id=$1 code=0
-  change_over || code=$?
-  if ((code == 0)); then
+# Says on the page how a move went, from the answer of change_over or settle.
+conclude() {
+  local id=$1 code=$2
+  case $code in
+  0)
     tell finish "$id" </dev/null
     say "moved. Look at it with: ktrader-bot status"
-  else
+    ;;
+  # The page goes on saying that the move is under way, and the next look brings it to its end.
+  3) fail "$(why_not 3)" ;;
+  *)
     tell fail "$id" "$(why_not "$code")" </dev/null
     fail "$(why_not "$code") Look at: journalctl -u ktrader-bot@$(other_place) -n 50"
-  fi
+    ;;
+  esac
+}
+
+# Moves the trading to the version in the other place.
+end_move() {
+  local code=0
+  change_over || code=$?
+  conclude "$1" "$code"
 }
 
 # Called by systemd once a minute. It fetches new versions and moves the bot to one of
 # them only when the owner has asked for it on the Bot page.
 releases() {
-  local step kind commit id before
+  local step kind commit id before code
   # A move ends with another look, and so does a new version.
   for _ in 1 2 3; do
     clear_other
@@ -384,13 +412,9 @@ releases() {
       ;;
     finish)
       # The move was cut off after the change, so nobody has seen yet whether it trades.
-      if trades 0; then
-        tell finish "$id" </dev/null
-      else
-        put_back
-        tell fail "$id" "$(why_not 2)" </dev/null
-        fail "$(why_not 2)"
-      fi
+      code=0
+      settle 0 || code=$?
+      conclude "$id" "$code"
       ;;
     *)
       before=$(commit_in next)

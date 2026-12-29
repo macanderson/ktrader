@@ -7,6 +7,8 @@ import {
   memoryStore,
   readBotControl,
   readBotRelease,
+  readBotState,
+  takeBotLease,
 } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
@@ -128,30 +130,60 @@ describe("whether both bots trade after a move", () => {
     return desk
   }
 
+  /** The clock of the check is the bench's, and the bots live while it waits. */
+  const clockOf = (desk: Awaited<ReturnType<typeof started>>) => ({
+    now: () => desk.now,
+    wait: (ms: number) => desk.run(ms),
+  })
+
   it("is seen once each of them has renewed its lease", async () => {
     const desk = await started()
-    let waited = 0
-    const wait = async (ms: number) => {
-      waited += ms
-      await desk.run(ms)
-    }
-    expect(await trades(desk.store, NOW, wait)).toBe(true)
+    const before = desk.now
+    expect(await trades(desk.store, NOW, clockOf(desk))).toBe("yes")
     // Holding the lease is not enough. It has to be renewed while somebody watches.
-    expect(waited).toBeGreaterThan(0)
+    expect(desk.now).toBeGreaterThan(before)
   })
 
   it("is not so when one of them does not trade, or when only an older process does", async () => {
     const desk = await started({ without: "real" })
-    const wait = (ms: number) => desk.run(ms)
-    expect(await trades(desk.store, NOW, wait)).toBe(false)
+    expect(await trades(desk.store, NOW, clockOf(desk))).toBe("no")
     const older = await started()
-    expect(await trades(older.store, NOW + MINUTE, (ms) => older.run(ms))).toBe(
-      false
+    expect(await trades(older.store, NOW + MINUTE, clockOf(older))).toBe("no")
+  })
+
+  it("is not so for one that fails while it takes over, and takes the lease again and again", async () => {
+    const desk = await started({ without: "real" })
+    const viewer = await getViewer()
+    const { saved } = await readBotState(desk.store, viewer)
+    if (!saved) throw new Error("The bot on paper has no books.")
+    const { lease: _, ...books } = saved
+    const real = { ...viewer, side: "real" } as const
+    const me = { holder: "stuck", startedTs: NOW, endsTs: null }
+    const wait = async (ms: number) => {
+      await takeBotLease(desk.store, real, me, desk.now, 90_000, () => books)
+      await desk.run(ms)
+    }
+    expect(await trades(desk.store, NOW, { now: () => desk.now, wait })).toBe(
+      "no"
     )
+  })
+
+  it("is not known while the store does not answer", async () => {
+    const desk = await started()
+    const store: DocumentStore = {
+      ...desk.store,
+      read: () => Promise.reject(new Error("no answer")),
+    }
+    expect(await trades(store, NOW, clockOf(desk))).toBe("unknown")
   })
 
   it("is not so for a process that took the lease and then got nowhere", async () => {
     const desk = await started()
-    expect(await trades(desk.store, NOW, () => Promise.resolve())).toBe(false)
+    let now = desk.now
+    const wait = (ms: number) => {
+      now += ms
+      return Promise.resolve()
+    }
+    expect(await trades(desk.store, NOW, { now: () => now, wait })).toBe("no")
   })
 })

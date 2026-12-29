@@ -88,6 +88,14 @@ describe("the images of the servers", () => {
 describe("the bot's server", () => {
   const read = (path) => readFileSync(join(ROOT, path), "utf8")
 
+  it("lets the timer end nothing that an update by hand is using", () => {
+    // systemd runs this line after every start, also one that finds the lock taken.
+    assert.doesNotMatch(
+      read("apps/bot/deploy/aws/ktrader-bot-releases.service"),
+      /^ExecStopPost=/m
+    )
+  })
+
   it("takes a version for new when anything that the bot is built from has changed", () => {
     const script = read("apps/bot/deploy/aws/ktrader-bot.sh")
     const [, list = ""] = /^PARTS=\(([^)]*)\)/m.exec(script) ?? []

@@ -33,7 +33,8 @@ case "$1 ${2:-}" in
     cat >"$STATE/facts"
     if [[ -e $STATE/asked ]]; then cat "$STATE/asked" && rm "$STATE/asked"; fi
   elif [[ $told == trades* ]]; then
-    [[ ! -e $STATE/idle ]]
+    [[ ! -e $STATE/mute ]] || exit 1
+    [[ ! -e $STATE/idle ]] || exit 3
   else
     echo "$told" >>"$STATE/told"
   fi
@@ -51,6 +52,8 @@ start) [[ ! -e $STATE/broken ]] ;;
 show)
   if [[ $* != *ActiveState* ]]; then
     echo 4242
+  elif [[ $unit == "ktrader-bot@$(<"$STATE/place")" ]]; then
+    if [[ -e $STATE/stopped ]]; then echo inactive; else echo active; fi
   elif [[ -e $STATE/left-behind ]]; then
     rm "$STATE/left-behind"
     echo activating
@@ -215,10 +218,43 @@ is "$(<"$STATE/place")" a
 is "$(cut -d' ' -f1,2 "$STATE/told")" "fail click-3c"
 is "$(grep -c "it did not trade" "$STATE/told")" 1
 is "$(grep -oE "systemctl (start|stop) ktrader-bot@.$" "$CALLS" | tail -4 | paste -sd ,)" \
-  "systemctl start ktrader-bot@b,systemctl stop ktrader-bot@a,systemctl stop ktrader-bot@b,systemctl start ktrader-bot@a"
+  "systemctl start ktrader-bot@b,systemctl stop ktrader-bot@a,systemctl start ktrader-bot@a,systemctl stop ktrader-bot@b"
 
-echo "What a move that was cut off left behind is ended."
-touch "$STATE/left-behind"
+echo "While file storage does not answer, the new one stays, and the next look decides."
+echo "move $third click-3d" >"$STATE/asked"
+touch "$STATE/mute"
+if look; then
+  echo "It must say that nobody can tell."
+  exit 1
+fi
+rm "$STATE/mute"
+is "$(<"$STATE/place")" b
+is "$(<"$STATE/told")" ""
+echo "finish $third click-3d" >"$STATE/asked"
+look
+is "$(<"$STATE/told")" "finish click-3d"
+none "systemctl (start|stop)"
+echo "move $first click-3e" >"$STATE/asked"
+look
+is "$(<"$STATE/place")" a
+
+echo "A bot that somebody stops meanwhile is not started again."
+echo "move $third click-3f" >"$STATE/asked"
+touch "$STATE/idle" "$STATE/stopped"
+look
+is "$(<"$STATE/place")" b
+is "$(<"$STATE/told")" "finish click-3f"
+none "systemctl start ktrader-bot@a"
+rm "$STATE/idle" "$STATE/stopped"
+echo "move $first click-3g" >"$STATE/asked"
+look
+is "$(<"$STATE/place")" a
+
+echo "What a move that was cut off left behind is ended, unless it is the only one that runs."
+touch "$STATE/left-behind" "$STATE/stopped"
+look
+none "systemctl (stop|disable)"
+rm "$STATE/stopped"
 look
 grep -q "systemctl stop ktrader-bot@b" "$CALLS"
 none "systemctl (stop|disable) ktrader-bot@a"

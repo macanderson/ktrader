@@ -10,8 +10,6 @@ Requires=docker.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/ktrader-bot releases
-# Left behind only when the last one was cut off.
-ExecStopPost=-/usr/bin/docker rm -f ktrader-bot-release
 # A download and a move take some minutes. The bot itself is another unit, so nothing here can end it.
 TimeoutStartSec=20min
 # Whoever trades comes first.
