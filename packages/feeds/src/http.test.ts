@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { getText, SourceError } from "./http"
+import { getText, SourceError, userAgentFor } from "./http"
 
 const answer = (body: string | null, init?: ResponseInit) => () =>
   Promise.resolve(new Response(body, init))
@@ -73,5 +73,26 @@ describe("getText", () => {
     expect(
       await failure(() => Promise.reject(new TypeError("fetch failed")))
     ).toMatchObject({ message: "The connection failed." })
+  })
+})
+
+describe("userAgentFor", () => {
+  const bls = "https://www.bls.gov/feed/cpi.rss"
+
+  it("names the owner's address to BLS and to nobody else", () => {
+    const contact = " owner@example.com "
+    expect(userAgentFor(bls, contact)).toBe(
+      "feedreader/1.0 (owner@example.com)"
+    )
+    for (const url of [
+      "https://www.sec.gov/news/pressreleases.rss",
+      "https://www.bls.gov.example.com/feed/cpi.rss",
+    ])
+      expect(userAgentFor(url, contact)).toBe("feedreader/1.0")
+  })
+
+  it("leaves out what is not an address", () => {
+    for (const contact of [undefined, "", "owner", "a@example.com\nX-More: 1"])
+      expect(userAgentFor(bls, contact)).toBe("feedreader/1.0")
   })
 })

@@ -13,7 +13,7 @@ export const maxDuration = 30
 
 const readStart = createStart({
   history: createMinuteHistory(new KalshiRest()),
-  calendar: (now) => loadCalendar({ now }),
+  calendar: (now) => loadCalendar({ now, contact: process.env.SOURCE_CONTACT }),
   learned: () => readLearned(getDocuments()),
   settings: process.env,
 })

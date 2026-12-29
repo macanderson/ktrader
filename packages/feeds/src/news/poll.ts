@@ -7,7 +7,13 @@ import { createHash } from "node:crypto"
 import type { CalendarEvent, NewsItem, SourceStatus } from "@ktrader/core"
 
 import { isKind } from "../calendar/event"
-import { explain, getText, SourceError, USER_AGENT, type Fetch } from "../http"
+import {
+  explain,
+  getText,
+  SourceError,
+  userAgentFor,
+  type Fetch,
+} from "../http"
 import { NEWS_SOURCES, type NewsSource } from "./sources"
 
 /** What we remember about one source between two reads. */
@@ -38,8 +44,8 @@ export interface PollOptions {
   now: number
   /** The calendar. The office behind an event is asked more often right after it. */
   events?: readonly CalendarEvent[]
-  /** Some offices (BLS, SEC) may refuse a reader that does not say how to reach its owner. */
-  userAgent?: string
+  /** The owner's email address. Only the sites that ask for one are told (`userAgentFor`). */
+  contact?: string
   fetch?: Fetch
   sources?: readonly NewsSource[]
 }
@@ -74,13 +80,7 @@ const NEVER_READ: SourceMemory = {
 /** Asks only the sources that are due, so call it as often as you like, but one call at a time. */
 export async function pollNews(
   state: NewsState,
-  {
-    now,
-    events = [],
-    userAgent = USER_AGENT,
-    fetch,
-    sources = NEWS_SOURCES,
-  }: PollOptions
+  { now, events = [], contact, fetch, sources = NEWS_SOURCES }: PollOptions
 ): Promise<NewsPoll> {
   const known = sources.map((source) => ({
     source,
@@ -101,7 +101,7 @@ export async function pollNews(
   const read = await Promise.all(
     known.map(async ({ source, memory }) => {
       const latest = chosen.has(source)
-        ? await readSource(source, memory, { now, userAgent, fetch })
+        ? await readSource(source, memory, { now, contact, fetch })
         : memory
       return {
         source,
@@ -148,11 +148,13 @@ async function readSource(
   memory: SourceMemory,
   {
     now,
-    userAgent,
+    contact,
     fetch,
-  }: { now: number; userAgent: string; fetch: Fetch | undefined }
+  }: { now: number; contact: string | undefined; fetch: Fetch | undefined }
 ): Promise<SourceMemory> {
-  const headers: Record<string, string> = { "User-Agent": userAgent }
+  const headers: Record<string, string> = {
+    "User-Agent": userAgentFor(source.url, contact),
+  }
   if (memory.etag !== null) headers["If-None-Match"] = memory.etag
   if (memory.lastModified !== null)
     headers["If-Modified-Since"] = memory.lastModified
