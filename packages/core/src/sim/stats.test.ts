@@ -38,9 +38,9 @@ describe("days that are added up piece by piece", () => {
   it("say the same as all the trades at once", () => {
     const random = createRandom(7)
     const trades = Array.from({ length: 400 }, (_, i) =>
-      trade(Math.floor(i / 16), random() < 0.8 ? 12 : -45, {
+      trade(Math.floor(i / 16), random.uniform() < 0.8 ? 12 : -45, {
         ticker: `TEST-${i}`,
-        qty: 100 + 100 * Math.floor(random() * 3),
+        qty: 100 + 100 * Math.floor(random.uniform() * 3),
         fees: 7_000,
       })
     )

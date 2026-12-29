@@ -1,0 +1,251 @@
+import type { MarketBars, Rule } from "@ktrader/core"
+import { learnFrom, trustOn } from "@ktrader/core/learning/trust"
+import {
+  LEARNED_ODDS,
+  PATIENT_FAVORITE,
+} from "@ktrader/core/rules/learned-odds"
+import { ruleWith } from "@ktrader/core/sim/testing"
+import { summarizeDays, tallyDays } from "@ktrader/core/sim/stats"
+import { bodyHash } from "@ktrader/core/strategy/catalog"
+import { playWindow } from "@ktrader/core/strategy/window"
+import type { DocumentStore, Viewer } from "@ktrader/db"
+import { memoryStore } from "@ktrader/db"
+import { describe, expect, it } from "vitest"
+
+import type { BarsLoader } from "./bars"
+import type { FollowedVersion } from "./strategies"
+import { advanceStrategies, readStrategies } from "./strategies"
+import { fakePast, windowAt } from "./testing/fake-past"
+import { advanceTrust, readTrust } from "./trust"
+
+const MINUTE = 60_000
+const WINDOW = 15 * MINUTE
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+/** A Monday, a few seconds after a window closed. */
+const CLOSE = Date.UTC(2026, 11, 28, 15)
+const NOW = CLOSE + 20_000
+const ME: Viewer = { userId: "me", role: "owner" }
+const DOCUMENT = "strategies/me/KXBTC15M.json"
+
+const versionOf = (rule: Rule): FollowedVersion => ({
+  hash: bodyHash(rule),
+  rule,
+})
+/** Buys one side early on and holds it to the result. */
+const always = (side: "yes" | "no"): FollowedVersion =>
+  versionOf(ruleWith({ entry: { kind: "always", side } }))
+const [UP, DOWN, LEARNED] = [
+  always("yes"),
+  always("no"),
+  versionOf(LEARNED_ODDS),
+]
+
+/** Works until there is nothing left to do. Returns how many calls that took. */
+async function catchUp(
+  store: DocumentStore,
+  load: BarsLoader,
+  now: number,
+  catalog = [UP, DOWN]
+): Promise<number> {
+  while (await advanceTrust(store, "KXBTC15M", load, now));
+  let calls = 1
+  while (
+    await advanceStrategies(
+      store,
+      ME,
+      "KXBTC15M",
+      load,
+      now,
+      undefined,
+      catalog
+    )
+  )
+    calls++
+  return calls
+}
+
+const read = (store: DocumentStore) => readStrategies(store, ME, "KXBTC15M")
+
+async function statsOf(store: DocumentStore, { hash }: FollowedVersion) {
+  const record = await read(store)
+  const found = record?.versions.find((one) => one.hash === hash)
+  return found && { ...summarizeDays(found.days), from: found.from }
+}
+
+describe("advanceStrategies", () => {
+  it("follows every version over the past month and a half", async () => {
+    const store = memoryStore()
+    const { load } = fakePast()
+    expect(await read(store)).toBeNull()
+    expect(await catchUp(store, load, NOW)).toBe(45)
+    expect((await read(store))?.through).toBe(CLOSE)
+    const [up, down] = [await statsOf(store, UP), await statsOf(store, DOWN)]
+    // Up wins seven times out of ten, and both sides cost 50 or 51 cents and a fee.
+    expect(up).toMatchObject({
+      trades: 45 * 96,
+      from: CLOSE - 45 * DAY,
+    })
+    expect(up?.net).toBeGreaterThan(1_500)
+    expect(up?.net).toBeGreaterThan(up?.margin ?? Infinity)
+    expect(down?.net).toBeLessThan(-1_500)
+  })
+
+  it("counts what a replay of the same windows does, with the trust of each night", async () => {
+    const store = memoryStore()
+    await catchUp(store, fakePast({ ours: 0.7 }).load, NOW, [LEARNED])
+    const bars = Array.from({ length: 45 * 96 }, (_, i) =>
+      windowAt(CLOSE - (45 * 96 - 1 - i) * WINDOW, 0.7)
+    )
+    const { nights } = learnFrom(null, bars)
+    const trades = bars.flatMap(
+      (one) =>
+        playWindow(
+          one,
+          [{ id: "it", rule: LEARNED_ODDS }],
+          trustOn(nights, one.openTs)
+        ).trades.get("it") ?? []
+    )
+    // It needs odds that have earned some trust, which takes them two weeks.
+    expect(trades.length).toBeGreaterThan(2_000)
+    expect(trades.length).toBeLessThan(32 * 96)
+    const record = await read(store)
+    expect(record?.versions[0]?.days).toEqual(tallyDays(trades))
+  })
+
+  it("does not get ahead of what is known about our odds", async () => {
+    const store = memoryStore()
+    const { load, asked } = fakePast()
+    const step = () => advanceStrategies(store, ME, "KXBTC15M", load, NOW)
+    expect(await step()).toBe(false)
+    expect(asked).toEqual([])
+    await advanceTrust(store, "KXBTC15M", load, NOW)
+    expect(await step()).toBe(false)
+    const through = CLOSE - 44 * DAY
+    expect((await readTrust(store, "KXBTC15M"))?.through).toBe(through)
+    expect((await read(store))?.through).toBe(through)
+  })
+
+  it("adds one window at a time from then on", async () => {
+    const store = memoryStore()
+    const { load, asked } = fakePast()
+    await catchUp(store, load, NOW)
+    asked.length = 0
+    // Nothing has closed since, so nothing is asked and nothing is saved.
+    const version = async () => (await store.read(DOCUMENT))?.etag
+    const before = await version()
+    expect(await catchUp(store, load, NOW + 14 * MINUTE)).toBe(1)
+    expect(asked).toEqual([])
+    expect(await version()).toBe(before)
+    expect(await catchUp(store, load, NOW + WINDOW)).toBe(1)
+    const window = CLOSE + WINDOW
+    // Once for our odds and once for the strategies.
+    const request = { series: "KXBTC15M", from: window, to: window }
+    expect(asked).toEqual([request, request])
+    expect((await read(store))?.through).toBe(window)
+    expect((await statsOf(store, UP))?.trades).toBe(45 * 96 + 1)
+  })
+
+  it("gives a new version the past weeks, and keeps what the others did before them", async () => {
+    const store = memoryStore()
+    const { load } = fakePast()
+    await catchUp(store, load, NOW, [UP])
+    const first = await statsOf(store, UP)
+    const later = NOW + 20 * DAY
+    await catchUp(store, load, later, [UP])
+    await catchUp(store, load, later, [UP, DOWN])
+    // The day on which the weeks begin that are read again counts from there on only.
+    const up = await statsOf(store, UP)
+    expect(up?.from).toBe(first?.from)
+    expect(up?.trades).toBeGreaterThan(64 * 96)
+    expect(up?.trades).toBeLessThanOrEqual(65 * 96)
+    expect(await statsOf(store, DOWN)).toMatchObject({
+      from: CLOSE - 25 * DAY,
+      trades: 45 * 96,
+    })
+    // One that is gone from the catalog is gone from the record.
+    await catchUp(store, load, later + WINDOW, [DOWN])
+    expect(await statsOf(store, UP)).toBeUndefined()
+    expect((await statsOf(store, DOWN))?.trades).toBe(45 * 96 + 1)
+  })
+
+  it("starts over when its document is damaged", async () => {
+    const store = memoryStore()
+    const { load } = fakePast()
+    await catchUp(store, load, NOW)
+    const before = await read(store)
+    await store.write(DOCUMENT, new TextEncoder().encode("{"))
+    expect(await read(store)).toBeNull()
+    expect(await catchUp(store, load, NOW)).toBe(45)
+    expect(await read(store)).toEqual(before)
+  })
+
+  it("throws its work away when another one was quicker", async () => {
+    const store = memoryStore()
+    const { load } = fakePast()
+    while (await advanceTrust(store, "KXBTC15M", load, NOW));
+    const step = (by: BarsLoader) =>
+      advanceStrategies(store, ME, "KXBTC15M", by, NOW, undefined, [UP])
+    const slow: BarsLoader = async (request) => {
+      await step(load)
+      await step(load)
+      return load(request)
+    }
+    expect(await step(slow)).toBe(false)
+    expect((await statsOf(store, UP))?.trades).toBe(2 * 96)
+  })
+
+  it("keeps what it knows when Kalshi does not answer", async () => {
+    const store = memoryStore()
+    const { load } = fakePast()
+    await catchUp(store, load, NOW)
+    await advanceTrust(store, "KXBTC15M", load, NOW + WINDOW)
+    const fail = () => Promise.reject(new Error("no answer"))
+    await expect(
+      advanceStrategies(store, ME, "KXBTC15M", fail, NOW + WINDOW, undefined, [
+        UP,
+        DOWN,
+      ])
+    ).rejects.toThrow("no answer")
+    expect((await read(store))?.through).toBe(CLOSE)
+  })
+
+  it("keeps the hourly versions in a record of their own", async () => {
+    /** Two price levels that trade through the bid and win. */
+    const load: BarsLoader = ({ from, to }) => {
+      const bars: MarketBars[] = []
+      for (let closeTs = from; closeTs <= to; closeTs += HOUR)
+        for (const floorStrike of [50_000, 50_100]) {
+          const column = (value: number) => new Uint16Array(60).fill(value)
+          bars.push({
+            ...windowAt(closeTs),
+            ticker: `ABOVE-${closeTs}-${floorStrike}`,
+            kind: "above",
+            openTs: closeTs - HOUR,
+            floorStrike,
+            result: "yes",
+            bid: column(7_900),
+            ask: column(8_000),
+            low: column(7_800),
+            high: column(8_000),
+            odds: column(8_000),
+            bigNet: new Float32Array(60),
+            index: new Float64Array(60).fill(50_000),
+          })
+        }
+      return Promise.resolve(bars)
+    }
+    const store = memoryStore()
+    while (await advanceTrust(store, "KXBTCD", load, NOW));
+    // The catalog has one for the hour, and the others do not trade it.
+    while (await advanceStrategies(store, ME, "KXBTCD", load, NOW));
+    const record = await readStrategies(store, ME, "KXBTCD")
+    expect(record?.through).toBe(CLOSE)
+    expect(record?.versions.map(({ hash }) => hash)).toEqual([
+      bodyHash(PATIENT_FAVORITE),
+    ])
+    const stats = summarizeDays(record?.versions[0]?.days ?? [])
+    expect(stats).toMatchObject({ trades: 2 * 45 * 24, avgPaid: 7_900 })
+    expect(await store.read(DOCUMENT)).toBeNull()
+  })
+})

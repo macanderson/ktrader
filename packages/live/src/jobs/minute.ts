@@ -23,7 +23,6 @@ import type { Viewer } from "@ktrader/db/viewer"
 import type { BarsLoader } from "../bars"
 import type { MinuteHistory } from "../history"
 import type { Hub } from "../hub"
-import { PLAYBOOKS } from "../playbook"
 import { readLearned } from "../trust"
 import { readDesk } from "./desk"
 import { learn, sentenceOf } from "./learn"
@@ -104,7 +103,6 @@ export async function runMinute(
     store,
     load: request.load,
     viewer,
-    playbooks: Object.values(PLAYBOOKS),
     clock,
     until: end - END_MARGIN_MS,
     signal,

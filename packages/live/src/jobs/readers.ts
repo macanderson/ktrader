@@ -11,14 +11,13 @@
  *
  * The sealed weeks (`seal.ts`) stay shut here, so that no page has to think of
  * them: until they are opened, `loadRecentJournal`, `loadScores`, `loadPicks`,
- * `loadJournal`, `loadFlowHistory`, `loadWeights` and `loadPlaybook` give out
+ * `loadJournal`, `loadFlowHistory` and `loadWeights` give out
  * no score, total, order or history that rests on a sealed market, and no
  * result of one. `loadArchiveDay` gives out no sealed day. Each goes by the
  * `now` it is given, and asks `seal.ts` what is sealed then.
  */
 import type {
   CalibrationBin,
-  Choice,
   MarketKind,
   ParentOrder,
   PickRecord,
@@ -38,7 +37,6 @@ import type {
   PredictionQuery,
   TierDay,
   TierTotal,
-  Viewer,
 } from "@ktrader/db"
 import {
   listPredictions,
@@ -50,10 +48,8 @@ import {
   sumTiers,
 } from "@ktrader/db"
 
-import { openBefore, PAST_SERIES, STEPS } from "../bars"
+import { PAST_SERIES } from "../bars"
 import type { PastSeries } from "../bars"
-import { choiceFor, readPlaybook } from "../playbook"
-import type { Pick as PlaybookPick, Playbook } from "../playbook"
 import { readTrust } from "../trust"
 import { readArchiveDay, readArchiveState } from "./archive"
 import type { ArchiveDay, ArchiveState } from "./archive"
@@ -61,8 +57,7 @@ import { readDatasets, readHistoryState } from "./history"
 import type { DatasetReading } from "./history"
 import { readNewsDocument } from "./news"
 import type { NewsPage } from "./news"
-import { heldBack, isSealedMarket, sealedFrom, sealedSeries } from "./seal"
-import type { HeldBack } from "./seal"
+import { isSealedMarket, sealedFrom, sealedSeries } from "./seal"
 
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
@@ -422,99 +417,4 @@ export async function loadWeights(
     const nights = state.nights.filter(({ ts }) => ts < sealedFrom(series, now))
     return [{ series, nights, held: state.nights.length - nights.length }]
   })
-}
-
-/** A rule and the part of its full size it may trade. Nobody when the rule is null. */
-export interface Duty {
-  ruleId: string | null
-  share: number
-}
-
-export interface PlaybookReading {
-  /** Every window that closed by then has been counted. */
-  through: number
-  /** When the window opened that is open at `now`: the one the pick is for. */
-  openTs: number
-  /**
-   * Who may trade that window, in a calm market and in a wild one. Null while
-   * the record is behind: nobody trades then.
-   */
-  duty: { calm: Duty; wild: Duty } | null
-  /**
-   * The open of the first window of the unbroken run that `duty` belongs to.
-   * Null when that cannot be said: the record is behind, a calm and a wild
-   * market differ, or nobody was picked for as long as the record goes back.
-   */
-  since: number | null
-  /**
-   * How each rule did on paper, as its outlook in a usual market, the best
-   * first. Null while the record is behind, and while it rests on sealed
-   * windows: then `held` says until when.
-   */
-  choice: Choice | null
-  held: HeldBack | null
-}
-
-/**
- * Which rule of the playbook is on duty, since when, and how each one did on
- * paper. For the card on the Now page and for the Bot page. Null when there is
- * no record yet, or it was made with other rules. One read from file storage.
- */
-export async function loadPlaybook(
-  store: DocumentStore,
-  viewer: Viewer,
-  playbook: Playbook,
-  now: number
-): Promise<PlaybookReading | null> {
-  const state = await readPlaybook(store, viewer, playbook)
-  if (!state) return null
-  const { series } = playbook
-  const openTs = Math.floor(now / STEPS[series]) * STEPS[series]
-  const at = (move: number | null): Choice | null =>
-    choiceFor(state, playbook, openTs, move)
-  const [calm, wild, usual] = [at(0), at(Infinity), at(null)]
-  const duty = calm && wild ? { calm: dutyOf(calm), wild: dutyOf(wild) } : null
-  // The record counts a sealed window as soon as it goes past the seal.
-  const isSealed = state.through > sealedFrom(series, now)
-  return {
-    through: state.through,
-    openTs,
-    duty,
-    since:
-      duty && duty.calm.ruleId === duty.wild.ruleId
-        ? sinceWhen(series, state.picks, duty.calm.ruleId, openTs)
-        : null,
-    choice: isSealed ? null : usual,
-    held: isSealed ? heldBack(now) : null,
-  }
-}
-
-const dutyOf = ({ ruleId, share }: Choice): Duty => ({ ruleId, share })
-
-/**
- * The picks only name the windows somebody was picked for, and end with the
- * last window whose result is in: one or two before the open one.
- */
-function sinceWhen(
-  series: PastSeries,
-  picks: readonly PlaybookPick[],
-  ruleId: string | null,
-  openTs: number
-): number | null {
-  const last = picks.at(-1)
-  if (ruleId === null)
-    return last ? Math.min(last.openTs + STEPS[series], openTs) : null
-  let since = openTs
-  const oldest = openBefore(series, openBefore(series, openTs))
-  for (let i = picks.length - 1; i >= 0; i--) {
-    const pick = picks[i]
-    // A window in between that nobody was picked for ends the run.
-    const isNext =
-      i === picks.length - 1
-        ? pick !== undefined && pick.openTs >= oldest
-        : pick?.openTs === openBefore(series, since)
-    if (!pick || !isNext || pick.ruleId !== ruleId) break
-    since = pick.openTs
-  }
-  return since
 }

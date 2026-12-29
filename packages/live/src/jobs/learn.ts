@@ -1,6 +1,6 @@
 /**
  * Keeps what ktrader has learned up to date: how far to trust its own odds on
- * each series, and which rule each playbook would pick. Both read finished
+ * each series, and what each strategy version would have made. Both read finished
  * markets from Kalshi, a day at a time at most, and save after every step.
  */
 import type { MarketBars } from "@ktrader/core"
@@ -10,8 +10,7 @@ import type { Viewer } from "@ktrader/db/viewer"
 import type { BarsLoader, BarsRequest } from "../bars"
 import { PAST_SERIES } from "../bars"
 import type { Clock } from "../clock"
-import { advancePlaybook } from "../playbook"
-import type { Playbook } from "../playbook"
+import { advanceStrategies } from "../strategies"
 import { advanceTrust } from "../trust"
 import { KALSHI_LEASE, takeLease } from "./lease"
 import type { Lease } from "./lease"
@@ -33,7 +32,6 @@ export interface LearnRequest {
   store: DocumentStore
   load: BarsLoader
   viewer: Viewer
-  playbooks: readonly Playbook[]
   clock: Clock
   /** Stop reading from Kalshi at this moment. */
   until: number
@@ -58,7 +56,7 @@ export interface LearnReport {
 class Busy extends Error {}
 
 /**
- * Remembers the last answer for each series. The playbook reads what the trust has
+ * Remembers the last answer for each series. The strategies read what the trust has
  * just read, and for hourly contracts that is a minute or more at Kalshi each time.
  */
 function rememberLast(load: BarsLoader): BarsLoader {
@@ -81,7 +79,7 @@ function rememberLast(load: BarsLoader): BarsLoader {
 }
 
 export async function learn(request: LearnRequest): Promise<LearnReport> {
-  const { store, viewer, playbooks, clock, until } = request
+  const { store, viewer, clock, until } = request
   if (store.kind === "memory")
     return { steps: 0, state: "no_file_storage", problem: null }
 
@@ -117,21 +115,13 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
 
   const { signal, cancel } = abortAt(clock, until, request.signal)
   const now = (): number => clock.now()
-  // The playbook comes right after the trust in its series, while that has its markets at hand.
+  // The strategies come right after the trust in their series, while that has its markets at hand.
   const advances = PAST_SERIES.map((series) => async (): Promise<boolean> => {
-    let isBehind = await advanceTrust(store, series, load, now(), signal)
-    for (const playbook of playbooks)
-      if (playbook.series === series)
-        isBehind =
-          (await advancePlaybook(
-            store,
-            viewer,
-            playbook,
-            load,
-            now(),
-            signal
-          )) || isBehind
-    return isBehind
+    const isBehind = await advanceTrust(store, series, load, now(), signal)
+    return (
+      (await advanceStrategies(store, viewer, series, load, now(), signal)) ||
+      isBehind
+    )
   })
   const report: LearnReport = { steps: 0, state: "up_to_date", problem: null }
   try {
