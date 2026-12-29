@@ -32,6 +32,8 @@ case "$1 ${2:-}" in
     [[ ! -e $STATE/speechless ]] || exit 1
     cat >"$STATE/facts"
     if [[ -e $STATE/asked ]]; then cat "$STATE/asked" && rm "$STATE/asked"; fi
+  elif [[ $told == trades* ]]; then
+    [[ ! -e $STATE/idle ]]
   else
     echo "$told" >>"$STATE/told"
   fi
@@ -46,10 +48,27 @@ case $1 in
 is-enabled) [[ $(<"$STATE/place") == "${unit#ktrader-bot@}" ]] ;;
 enable) [[ $unit != ktrader-bot@? ]] || echo "${unit#ktrader-bot@}" >"$STATE/place" ;;
 start) [[ ! -e $STATE/broken ]] ;;
-show) echo 4242 ;;
+show)
+  if [[ $* != *ActiveState* ]]; then
+    echo 4242
+  elif [[ -e $STATE/left-behind ]]; then
+    rm "$STATE/left-behind"
+    echo activating
+  else
+    echo inactive
+  fi
+  ;;
 esac
 STUB
-printf '#!/bin/bash\necho "Took the lease."\n' >"$folder/bin/journalctl"
+cat >"$folder/bin/journalctl" <<'STUB'
+#!/bin/bash
+# What a bot that waits for the lease has said: a line for each of the two, and others.
+echo '{"event":"bot_started","message":"The bot starts."}'
+echo 'A line that is not JSON'
+echo '{"event":"lease_waiting","message":"Another process trades. Waiting for its lease."}'
+[[ -e $STATE/one-sided ]] ||
+  echo '{"event":"lease_waiting","message":"Real money: Another process trades. Waiting for its lease."}'
+STUB
 printf '#!/bin/bash\n' >"$folder/bin/sleep"
 # A moment between two decisions of the bot.
 # shellcheck disable=SC2016
@@ -172,6 +191,38 @@ is "$(<"$STATE/place")" a
 is "$(cut -d' ' -f1,2 "$STATE/told")" "fail click-3"
 none "systemctl (stop|disable) ktrader-bot@a"
 
+echo "One bot that is ready does not count for both."
+echo "move $third click-3b" >"$STATE/asked"
+touch "$STATE/one-sided"
+if look; then
+  echo "It must say that the move failed."
+  exit 1
+fi
+rm "$STATE/one-sided"
+is "$(<"$STATE/place")" a
+is "$(cut -d' ' -f1,2 "$STATE/told")" "fail click-3b"
+none "systemctl (stop|disable) ktrader-bot@a"
+
+echo "When the new one starts but does not trade, the old one is started again."
+echo "move $third click-3c" >"$STATE/asked"
+touch "$STATE/idle"
+if look; then
+  echo "It must say that the move failed."
+  exit 1
+fi
+rm "$STATE/idle"
+is "$(<"$STATE/place")" a
+is "$(cut -d' ' -f1,2 "$STATE/told")" "fail click-3c"
+is "$(grep -c "it did not trade" "$STATE/told")" 1
+is "$(grep -oE "systemctl (start|stop) ktrader-bot@.$" "$CALLS" | tail -4 | paste -sd ,)" \
+  "systemctl start ktrader-bot@b,systemctl stop ktrader-bot@a,systemctl stop ktrader-bot@b,systemctl start ktrader-bot@a"
+
+echo "What a move that was cut off left behind is ended."
+touch "$STATE/left-behind"
+look
+grep -q "systemctl stop ktrader-bot@b" "$CALLS"
+none "systemctl (stop|disable) ktrader-bot@a"
+
 echo "A move that was cut off after the change is brought to its end."
 echo "finish $first click-4" >"$STATE/asked"
 look
@@ -199,6 +250,23 @@ fi
 rm "$STATE/speechless"
 is "$(image next)" "$fifth"
 none "systemctl (start|stop)"
+
+echo "A version that was taken back is no longer on offer."
+git -C "$main" checkout --quiet "$first" -- apps/bot
+git -C "$main" commit --quiet -m "Take the changes back"
+look
+is "$(image next)" "$first"
+is "$(fact .ready)" null
+
+echo "The owner is told when GitHub does not answer."
+mv "$main" "$main-away"
+look
+look
+is "$(fact .problem | grep -c "does not reach GitHub")" 1
+mv "$main-away" "$main"
+look
+look
+is "$(fact .problem)" null
 
 echo "While one is at it, another one does nothing."
 (

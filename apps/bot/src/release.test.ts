@@ -10,7 +10,8 @@ import {
 } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
-import { fail, finish, look, type ServerFacts } from "./release"
+import { fail, finish, look, type ServerFacts, trades } from "./release"
+import { bench } from "./testing/bench"
 
 const NOW = Date.UTC(2026, 11, 29, 15)
 const MINUTE = 60_000
@@ -110,5 +111,47 @@ describe("the server's word about the versions of the bot", () => {
     })
     await finish(store, "m1", NOW + 5 * MINUTE)
     expect(await planOf(store, "paper")).toBeNull()
+  })
+})
+
+describe("whether both bots trade after a move", () => {
+  const SIDES = ["paper", "real"] as const
+
+  /** One process for both bots. Each wait of the check lets it live for as long. */
+  async function started(changes: { without?: "paper" | "real" } = {}) {
+    const desk = bench(NOW)
+    const viewer = await getViewer()
+    for (const side of SIDES)
+      if (side !== changes.without)
+        desk.trader("new", { viewer: { ...viewer, side } })
+    await desk.run(1_000)
+    return desk
+  }
+
+  it("is seen once each of them has renewed its lease", async () => {
+    const desk = await started()
+    let waited = 0
+    const wait = async (ms: number) => {
+      waited += ms
+      await desk.run(ms)
+    }
+    expect(await trades(desk.store, NOW, wait)).toBe(true)
+    // Holding the lease is not enough. It has to be renewed while somebody watches.
+    expect(waited).toBeGreaterThan(0)
+  })
+
+  it("is not so when one of them does not trade, or when only an older process does", async () => {
+    const desk = await started({ without: "real" })
+    const wait = (ms: number) => desk.run(ms)
+    expect(await trades(desk.store, NOW, wait)).toBe(false)
+    const older = await started()
+    expect(await trades(older.store, NOW + MINUTE, (ms) => older.run(ms))).toBe(
+      false
+    )
+  })
+
+  it("is not so for a process that took the lease and then got nowhere", async () => {
+    const desk = await started()
+    expect(await trades(desk.store, NOW, () => Promise.resolve())).toBe(false)
   })
 })

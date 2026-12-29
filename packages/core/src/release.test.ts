@@ -174,6 +174,13 @@ describe("a move", () => {
     const cases: [BotRelease, Partial<ReleaseFacts>, number, string][] = [
       [cut, {}, NOW + MINUTE, "cut off"],
       [asked(), {}, NOW + MOVE_ASK_MS + 1, "too late"],
+      // Somebody moved the bot by hand meanwhile. The old click must not assign a strategy.
+      [
+        asked(),
+        { current: NEW, ready: null, previous: NOW_ON },
+        NOW + MOVE_ASK_MS + 1,
+        "too late",
+      ],
       [asked(), { ready: readyOf(NEWER) }, NOW, "Another version"],
     ]
     for (const [before, changes, now, why] of cases) {

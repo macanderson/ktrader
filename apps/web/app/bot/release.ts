@@ -32,8 +32,8 @@ export interface ReleaseNews {
   lines: string[]
   /** Something went wrong. */
   isProblem: boolean
-  /** Whether the new version can be moved to from here. */
-  canMove: boolean
+  /** The button that opens the window about the new version. Null: there is none. */
+  button: "See what is new" | "Try again" | null
 }
 
 const changesWords = (count: number): string =>
@@ -50,6 +50,13 @@ export function releaseNews(
 ): ReleaseNews | null {
   if (release === null) return null
   const { move, ready, current } = release
+  // Trying again is for a move to this version, and not for one back.
+  const button =
+    ready === null
+      ? null
+      : move?.commit === ready.commit
+        ? "Try again"
+        : "See what is new"
   if (isMoving(move, now)) {
     const isBack = move.commit === release.previous?.commit
     return {
@@ -59,20 +66,31 @@ export function releaseNews(
       lines: [
         move.state === "asked"
           ? "The server picks this up within a minute."
-          : "The server starts it next to the version that trades. That takes about two minutes.",
+          : "The server starts it next to the version that trades. That takes about three minutes.",
         "Both bots trade on until it is ready.",
       ],
       isProblem: false,
-      canMove: false,
+      button: null,
     }
   }
   const isFresh = move !== null && now - move.ts <= DONE_MS
+  // What is left to do after a move comes before news of yet another version.
+  if (move?.state === "done" && isFresh && (move.problem !== null || !ready))
+    return {
+      title: `Moved to version ${shortCommit(current.commit)}`,
+      lines: [
+        `Both bots run on it since ${timeOfDay(move.ts)}.`,
+        ...(move.problem === null ? [] : [move.problem]),
+      ],
+      isProblem: move.problem !== null,
+      button: ready && "See what is new",
+    }
   if (move?.state === "failed" && isFresh)
     return {
       title: "The bot was not moved",
       lines: [move.problem ?? "The version before goes on."],
       isProblem: true,
-      canMove: ready !== null,
+      button,
     }
   // Nobody at the server saw the click, or saw it and never said what came of it.
   if (move?.state === "asked" || move?.state === "moving") {
@@ -85,7 +103,7 @@ export function releaseNews(
             : "The move takes longer than it should. Look at the status below: it says whether the bot trades.",
         ],
         isProblem: true,
-        canMove: ready !== null,
+        button,
       }
   }
   if (ready)
@@ -93,17 +111,7 @@ export function releaseNews(
       title: "A new version is ready",
       lines: [changesWords(ready.count), WAITS],
       isProblem: false,
-      canMove: true,
-    }
-  if (move?.state === "done" && isFresh)
-    return {
-      title: `Moved to version ${shortCommit(current.commit)}`,
-      lines: [
-        `Both bots trade with it since ${timeOfDay(move.ts)}.`,
-        ...(move.problem === null ? [] : [move.problem]),
-      ],
-      isProblem: move.problem !== null,
-      canMove: false,
+      button: "See what is new",
     }
   return null
 }

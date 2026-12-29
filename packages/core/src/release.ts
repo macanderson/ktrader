@@ -115,6 +115,16 @@ function stepOf(
 ): { move: BotMove | null; kind: ReleaseStep["kind"] | null } {
   if (move === null || move.state === "done" || move.state === "failed")
     return { move, kind: null }
+  // Also when the version trades by now: somebody has moved the bot by hand since then.
+  if (move.state === "asked" && now - move.askedTs > MOVE_ASK_MS)
+    return {
+      move: failed(
+        move,
+        now,
+        "The server was away and saw your click too late, so it did nothing. Try it again."
+      ),
+      kind: null,
+    }
   const begun: BotMove = { ...move, state: "moving", ts: now, problem: null }
   if (move.commit === current.commit) return { move: begun, kind: "finish" }
   if (move.state === "moving")
@@ -123,15 +133,6 @@ function stepOf(
         move,
         now,
         "The move was cut off, and the version before goes on. Try it again."
-      ),
-      kind: null,
-    }
-  if (now - move.askedTs > MOVE_ASK_MS)
-    return {
-      move: failed(
-        move,
-        now,
-        "The server was away and saw your click too late, so nothing was moved. Try it again."
       ),
       kind: null,
     }

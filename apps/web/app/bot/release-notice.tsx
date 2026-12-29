@@ -1,6 +1,10 @@
 "use client"
 
-import type { StrategyPicks } from "@ktrader/core/release"
+import type {
+  BotVersion,
+  ReadyVersion,
+  StrategyPicks,
+} from "@ktrader/core/release"
 import { isMoving } from "@ktrader/core/release"
 import { Button } from "@ktrader/ui/components/button"
 import {
@@ -24,6 +28,7 @@ import {
   BACK_WORDS,
   lookProblem,
   MOVE_WORDS,
+  type NewStrategy,
   pickWords,
   releaseNews,
   strategiesToPick,
@@ -43,13 +48,19 @@ const NO_PICKS: StrategyPicks = { paper: null, real: null }
 export function NewVersion({ reading, now, onCommand }: Told) {
   const { release } = reading
   const [isOpen, setOpen] = React.useState(false)
+  // What the window was opened with. The page reads on, and another version that arrives
+  // meanwhile must not be the one that the owner's click moves to.
+  const [offer, setOffer] = React.useState<{
+    version: ReadyVersion
+    strategies: NewStrategy[]
+  } | null>(null)
   const [picks, setPicks] = React.useState<StrategyPicks>(NO_PICKS)
   const { isSending, problem, send, forget } = useSend(onCommand, () =>
     setOpen(false)
   )
   const news = releaseNews(release, now)
-  const ready = release?.ready ?? null
-  const strategies = release ? strategiesToPick(release) : []
+  const version = offer?.version ?? null
+  const strategies = offer?.strategies ?? []
   const picked = pickWords(picks.paper, picks.real)
   const pick = (side: keyof StrategyPicks, label: string) => (
     <SelectField
@@ -90,28 +101,34 @@ export function NewVersion({ reading, now, onCommand }: Told) {
                 <p className="text-soft">{news.lines.join(" ")}</p>
               </div>
             </div>
-            {news.canMove && (
+            {news.button !== null && release?.ready && (
               <Button
                 onClick={() => {
+                  const { ready } = release
+                  if (!ready) return
                   forget()
                   setPicks(NO_PICKS)
+                  setOffer({
+                    version: ready,
+                    strategies: strategiesToPick(release),
+                  })
                   setOpen(true)
                 }}
                 className="touch-target"
               >
-                {news.isProblem ? "Try again" : "See what is new"}
+                {news.button}
               </Button>
             )}
           </section>
         )}
       </div>
       <Dialog
-        open={isOpen && ready !== null}
+        open={isOpen}
         onOpenChange={(next) => {
           if (next || !isSending) setOpen(next)
         }}
       >
-        {ready && (
+        {version && (
           <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
             <DialogHeader>
               <DialogTitle>Move to the new version</DialogTitle>
@@ -120,14 +137,14 @@ export function NewVersion({ reading, now, onCommand }: Told) {
             <section aria-label="What is new" className="grid gap-2">
               <h3 className="text-sm font-semibold">What is new</h3>
               <ul className="grid list-disc gap-1 pl-5 text-sm wrap-anywhere text-soft">
-                {ready.changes.map((change, n) => (
+                {version.changes.map((change, n) => (
                   // Two changes can have the same title.
                   <li key={`${n} ${change}`}>{change}</li>
                 ))}
               </ul>
-              {ready.count > ready.changes.length && (
+              {version.count > version.changes.length && (
                 <p className="text-sm text-muted-foreground tabular-nums">
-                  And {ready.count - ready.changes.length} more.
+                  And {version.count - version.changes.length} more.
                 </p>
               )}
             </section>
@@ -165,7 +182,7 @@ export function NewVersion({ reading, now, onCommand }: Told) {
                 onClick={() =>
                   void send({
                     kind: "move",
-                    commit: ready.commit,
+                    commit: version.commit,
                     strategies: picks,
                   })
                 }
@@ -185,6 +202,8 @@ export function NewVersion({ reading, now, onCommand }: Told) {
 export function VersionPanel({ reading, now, onCommand }: Told) {
   const { release } = reading
   const [isOpen, setOpen] = React.useState(false)
+  // As above: the version that the window was opened with.
+  const [target, setTarget] = React.useState<BotVersion | null>(null)
   const { isSending, problem, send, forget } = useSend(onCommand, () =>
     setOpen(false)
   )
@@ -207,6 +226,7 @@ export function VersionPanel({ reading, now, onCommand }: Told) {
             disabled={isMoving(release.move, now)}
             onClick={() => {
               forget()
+              setTarget(previous)
               setOpen(true)
             }}
             className="touch-target"
@@ -231,12 +251,12 @@ export function VersionPanel({ reading, now, onCommand }: Told) {
         </dl>
       </div>
       <Dialog
-        open={isOpen && previous !== null}
+        open={isOpen}
         onOpenChange={(next) => {
           if (next || !isSending) setOpen(next)
         }}
       >
-        {previous && (
+        {target && (
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Go back to the version before</DialogTitle>
@@ -250,7 +270,7 @@ export function VersionPanel({ reading, now, onCommand }: Told) {
                 onClick={() =>
                   void send({
                     kind: "move",
-                    commit: previous.commit,
+                    commit: target.commit,
                     strategies: NO_PICKS,
                   })
                 }

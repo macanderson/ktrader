@@ -137,14 +137,22 @@ heartbeat() {
 
 pid_of() { systemctl show --property MainPID --value "ktrader-bot@$1"; }
 
-# True once the bot in this place has read its books and holds the lease or
-# waits for it, and has then stayed up for a while. By then it has heard enough
-# prices to know its odds, so it misses no decision when it takes over.
+# Which of the two bots in this place, "paper" and "real", have read their books
+# since then. Each of them says so, because it holds the lease or waits for it.
+ready_sides() {
+  journalctl --unit "ktrader-bot@$1" --since "@$2" --output cat |
+    jq -rR 'fromjson? | objects | select(.event == "lease_taken" or .event == "lease_waiting")
+      | if (.message | startswith("Real money: ")) then "real" else "paper" end' |
+    sort -u | paste -sd ' ' -
+}
+
+# True once both bots in this place are ready and have then stayed up for a while. By
+# then they have heard enough prices to know their odds, so they miss no decision when
+# they take over.
 comes_up() {
   local since=$2 pid
   for _ in {1..90}; do
-    if grep -qE "Took the lease|Waiting for its lease" \
-      < <(journalctl --unit "ktrader-bot@$1" --since "@$since" --output cat); then
+    if [[ $(ready_sides "$1" "$since") == "paper real" ]]; then
       pid=$(pid_of "$1")
       sleep 45
       [[ $pid != 0 && $(pid_of "$1") == "$pid" ]]
@@ -155,15 +163,31 @@ comes_up() {
   return 1
 }
 
+# True when both bots trade in a process that started then or later. It takes up to
+# three minutes to find out: apps/bot/src/release.ts.
+trades() { tell trades "${1}000" </dev/null; }
+
+# Ends the version in use and starts the one in the other place.
+put_back() {
+  local bad good
+  bad=$(place)
+  good=$(other_place)
+  systemctl enable "ktrader-bot@$good" || true
+  systemctl disable "ktrader-bot@$bad" || true
+  systemctl stop "ktrader-bot@$bad" || true
+  systemctl start "ktrader-bot@$good" || true
+}
+
 # Starts the version in the place that is not in use and moves the trading there.
-# False when it did not come up: then the old one has never stopped trading.
+# 1 when it did not come up: then the old one has never stopped trading. 2 when it came
+# up and then did not trade: then the old one was started again.
 change_over() {
   local old new since second
   old=$(place)
   new=$(other_place)
   since=$(date +%s)
   if ! systemctl start "ktrader-bot@$new" || ! comes_up "$new" "$since"; then
-    systemctl stop "ktrader-bot@$new"
+    systemctl stop "ktrader-bot@$new" || true
     return 1
   fi
   # The bot decides when a minute begins. The lease changes hands between two decisions.
@@ -172,11 +196,41 @@ change_over() {
     ((second < 10 || second > 35)) || break
     sleep 1
   done
-  systemctl enable "ktrader-bot@$new" || return 1
+  if ! systemctl enable "ktrader-bot@$new"; then
+    systemctl stop "ktrader-bot@$new" || true
+    return 1
+  fi
   systemctl disable "ktrader-bot@$old" || true
   # The old one gives the lease back, and the new one takes it within some seconds.
   systemctl stop "ktrader-bot@$old" ||
     say "the old version did not end cleanly. The new one takes over when its lease runs out." >&2
+  if ! trades "$since"; then
+    put_back
+    return 2
+  fi
+}
+
+# What the owner reads about a move that did not work: the answer of change_over.
+why_not() {
+  if [[ $1 == 2 ]]; then
+    echo "The other version started, but it did not trade. The one from before was started again, and nothing was traded for some minutes."
+  else
+    echo "The other version did not start, so the one that trades never stopped."
+  fi
+}
+
+# Whoever has the lock knows that nobody is at a move. So what still runs in the other
+# place was left there by a move that was cut off. It could take the lease one day.
+clear_other() {
+  local other state
+  other=ktrader-bot@$(other_place)
+  # One that ends and starts again and again is "activating".
+  state=$(systemctl show --property ActiveState --value "$other")
+  if [[ $state != inactive && $state != failed ]] || systemctl is-enabled --quiet "$other"; then
+    say "ending $other, which a move has left behind."
+    systemctl disable "$other" || true
+    systemctl stop "$other" || true
+  fi
 }
 
 # True when both commits make the same bot.
@@ -216,25 +270,38 @@ fetch_image() {
 # The newest version that has passed all checks. CI needs some minutes for each
 # commit, so the newest commit often has no image yet, and an older one has.
 fetch_newest() {
-  local current next commit code
+  local current next commit code why=""
   current=$(commit_in "$(place)")
   next=$(commit_in next)
-  git -C "$CODE" fetch --quiet origin main
-  rm -f "$PROBLEM"
-  for commit in $(git -C "$CODE" rev-list --first-parent --max-count=20 "$current..origin/main"); do
-    # Not newer than what is here already.
-    if same "$commit" "$current"; then return; fi
-    if [[ -n $next ]] && same "$commit" "$next"; then return; fi
-    code=0
-    fetch_image "$commit" || code=$?
-    case $code in
-    0 | 3) return ;;
-    2)
-      echo "GitHub does not hand out the new versions. Open the package ktrader-bot on GitHub, then Package settings, and make it public." >"$PROBLEM"
-      return
-      ;;
-    esac
-  done
+  if git -C "$CODE" fetch --quiet origin main; then
+    for commit in $(git -C "$CODE" rev-list --first-parent --max-count=20 "$current..origin/main"); do
+      if same "$commit" "$current"; then
+        # Nothing is newer than what trades. What was fetched before that has been taken back.
+        if is_newer "$next" "$current"; then
+          docker tag "ktrader-bot:$(place)" ktrader-bot:next
+        fi
+        break
+      fi
+      if [[ -n $next ]] && same "$commit" "$next"; then break; fi
+      code=0
+      fetch_image "$commit" || code=$?
+      case $code in
+      0) break ;;
+      1) ;; # This one has not passed yet. The one before it may have.
+      2)
+        why="GitHub does not hand out the new versions. Open the package ktrader-bot on GitHub, then Package settings, and make it public."
+        break
+        ;;
+      *)
+        why="A new version could not be fetched. The server tries again every minute. docs/bot-on-aws.md says how to find out why."
+        break
+        ;;
+      esac
+    done
+  else
+    why="The server does not reach GitHub, so there may be a newer version. It tries again every minute."
+  fi
+  if [[ -n $why ]]; then echo "$why" >"$PROBLEM"; else rm -f "$PROBLEM"; fi
 }
 
 version() {
@@ -281,13 +348,14 @@ tell() {
 
 # Moves the trading to the version in the other place, and says on the page how it went.
 end_move() {
-  local id=$1
-  if change_over; then
+  local id=$1 code=0
+  change_over || code=$?
+  if ((code == 0)); then
     tell finish "$id" </dev/null
     say "moved. Look at it with: ktrader-bot status"
   else
-    tell fail "$id" "The new version did not start, so the one before never stopped trading." </dev/null
-    fail "the version did not come up, so the old one goes on. Look at: journalctl -u ktrader-bot@$(other_place) -n 50"
+    tell fail "$id" "$(why_not "$code")" </dev/null
+    fail "$(why_not "$code") Look at: journalctl -u ktrader-bot@$(other_place) -n 50"
   fi
 }
 
@@ -297,6 +365,7 @@ releases() {
   local step kind commit id before
   # A move ends with another look, and so does a new version.
   for _ in 1 2 3; do
+    clear_other
     if ! step=$(facts | tell look); then
       # When it is the newest version that cannot do this, the one that mends it has to get here.
       fetch_newest
@@ -313,7 +382,16 @@ releases() {
         exec bash "$HERE/ktrader-bot.sh" finish-move "$id"
       fi
       ;;
-    finish) tell finish "$id" </dev/null ;;
+    finish)
+      # The move was cut off after the change, so nobody has seen yet whether it trades.
+      if trades 0; then
+        tell finish "$id" </dev/null
+      else
+        put_back
+        tell fail "$id" "$(why_not 2)" </dev/null
+        fail "$(why_not 2)"
+      fi
+      ;;
     *)
       before=$(commit_in next)
       fetch_newest
@@ -368,8 +446,9 @@ finish-update)
   # What CI has tested, when it has. This server is slow at building.
   fetch_image "$(git -C "$CODE" rev-parse HEAD)" || build
   fill "$new"
-  change_over ||
-    fail "the new version did not come up, so the old one goes on. Look at: journalctl -u ktrader-bot@$new -n 50"
+  code=0
+  change_over || code=$?
+  ((code == 0)) || fail "$(why_not "$code") Look at: journalctl -u ktrader-bot@$new -n 50"
   say "updated. Look at it with: ktrader-bot status"
   ;;
 finish-move)

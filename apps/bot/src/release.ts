@@ -7,9 +7,12 @@
  * - `finish <id>` is for a version that trades now. It puts the strategies on duty that
  *   the owner picked, and says that the move is done.
  * - `fail <id> <why>` says that the old version goes on.
+ * - `trades <since>` waits until both bots trade in a process that started at `since` or
+ *   later. It ends with 1 when they do not.
  */
 import process from "node:process"
 import { text } from "node:stream/consumers"
+import { setTimeout as sleep } from "node:timers/promises"
 
 import {
   afterLook,
@@ -31,6 +34,7 @@ import {
   getViewer,
   openDocuments,
   readBotRelease,
+  readBotState,
 } from "@ktrader/db"
 
 import { reasonOf } from "./log"
@@ -111,7 +115,45 @@ export const fail = async (
     afterMove(saved, id, { ok: false, problem }, now)
   )
 
-async function run([command, id = "", why = ""]: string[]): Promise<void> {
+const TRY_EVERY_MS = 3_000
+/** Three minutes: the lease of a process that died lasts 90 seconds, and one that trades renews its own every 30. */
+const TRIES = 60
+
+/**
+ * Whether both bots trade in a process that started at `since` or later. Holding the
+ * lease is not enough: a process that fails at every look after it has taken the lease
+ * never renews it. So each of the two has to be seen renewing it.
+ */
+export async function trades(
+  store: DocumentStore,
+  since: number,
+  wait: (ms: number) => Promise<unknown> = sleep
+): Promise<boolean> {
+  const viewer = await getViewer()
+  const waiting = new Set(["paper", "real"] as const)
+  /** The lease of each process when it was first seen. */
+  const first = new Map<string, number>()
+  for (let n = 0; n < TRIES; n += 1) {
+    for (const side of waiting) {
+      // A read that fails is tried again like everything else.
+      const lease = await readBotState(store, { ...viewer, side }).then(
+        ({ saved }) => saved?.lease,
+        () => undefined
+      )
+      if (!lease || lease.startedTs < since) continue
+      const name = `${side} ${lease.holder}`
+      const before = first.get(name)
+      if (before === undefined) first.set(name, lease.leaseUntil)
+      else if (lease.leaseUntil > before) waiting.delete(side)
+    }
+    if (waiting.size === 0) return true
+    await wait(TRY_EVERY_MS)
+  }
+  process.stderr.write(`Does not trade: ${[...waiting].join(" and ")}.\n`)
+  return false
+}
+
+async function run([command = "", id = "", why = ""]: string[]): Promise<void> {
   const store = openDocuments(process.env)
   if (store.kind === "memory")
     throw new Error("BLOB_READ_WRITE_TOKEN is not set.")
@@ -129,8 +171,11 @@ async function run([command, id = "", why = ""]: string[]): Promise<void> {
       return finish(store, id, Date.now())
     case "fail":
       return fail(store, id, why, Date.now())
+    case "trades":
+      if (!(await trades(store, Number(id)))) process.exitCode = 1
+      return
     default:
-      throw new Error("Say what to do: look, finish or fail.")
+      throw new Error("Say what to do: look, finish, fail or trades.")
   }
 }
 

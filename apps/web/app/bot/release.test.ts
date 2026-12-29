@@ -56,14 +56,14 @@ describe("the notice about a new version", () => {
     expect(said(release())).toBe(
       "A new version is ready. It has 1 change since the version that trades. Both bots trade on with the old one until you move them."
     )
-    expect(releaseNews(release(), NOW)?.canMove).toBe(true)
+    expect(releaseNews(release(), NOW)?.button).toBe("See what is new")
   })
 
   it("follows a move, and offers no second one meanwhile", () => {
     const asked = releaseNews(release({ move: move() }), NOW)
     expect(asked).toMatchObject({
       title: "Moving to the new version",
-      canMove: false,
+      button: null,
     })
     expect(asked?.lines[0]).toContain("within a minute")
     expect(said(release({ move: move({ state: "moving" }) }))).toContain(
@@ -89,6 +89,13 @@ describe("the notice about a new version", () => {
     }
     expect(said(halfDone)).toContain("It could not be assigned.")
     expect(releaseNews(halfDone, NOW)?.isProblem).toBe(true)
+    // Yet another version does not hide what is left to do.
+    const { ready } = release()
+    expect(releaseNews({ ...halfDone, ready }, NOW)).toMatchObject({
+      isProblem: true,
+      button: "See what is new",
+    })
+    expect(said({ ...done, ready })).toContain("A new version is ready")
   })
 
   it("says why a move failed, and lets the owner try again", () => {
@@ -98,8 +105,13 @@ describe("the notice about a new version", () => {
     expect(said(failed)).toBe("The bot was not moved. It did not come up.")
     expect(releaseNews(failed, NOW)).toMatchObject({
       isProblem: true,
-      canMove: true,
+      button: "Try again",
     })
+    // A move back that failed is not tried again with the button for the new version.
+    const back = release({
+      move: move({ commit: BEFORE.commit, state: "failed", problem: "No." }),
+    })
+    expect(releaseNews(back, NOW)?.button).toBe("See what is new")
     // Later it is only a new version again.
     expect(said(failed, NOW + 61 * MINUTE)).toContain("A new version is ready")
   })

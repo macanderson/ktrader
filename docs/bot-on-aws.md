@@ -191,7 +191,9 @@ New versions reach the server by themselves, and the bot moves when you say so.
 3. The Bot page says that a new version is ready. Its window lists the changes and any
    new strategy version. Each bot keeps its strategy unless you pick another one there.
 4. "Move both bots" writes your click into the same document, and the server sees it
-   within a minute. It starts the new version next to the old one, as described below.
+   within a minute. It starts the new version next to the old one, as described below,
+   and then waits until both bots are seen trading in it. When one of them does not
+   within three minutes, the old version is started again and the page says so.
 
 The page also shows which version trades, and can go back to the one before while its
 image is still on the server. A click that the server has not seen after ten minutes
@@ -228,7 +230,8 @@ The old version trades while the new one is built and started next to it. Only
 when the new one has read the books and waits for the lease is the old one told
 to stop. It cancels what waits and gives the lease back, and the new one takes
 it within some seconds. The run goes on. When the new one does not come up, the
-old one goes on and the command says so.
+old one goes on. When it comes up and does not trade, the old one is started again.
+The command says so in both cases.
 
 Do not change `Commit` or `ImageId` in the stack for this. The first restarts
 the server without updating it, the second replaces it.
