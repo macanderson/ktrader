@@ -230,13 +230,20 @@ const parseControl = (saved: unknown): BotControl | null => {
   return isControl(whole) ? whole : null
 }
 
+/**
+ * A bot from before there were money settings refuses a document that names them,
+ * even as null, and then stops. So they are only there when there are some.
+ */
+const writeControl = ({ money, ...rest }: BotControl): unknown =>
+  money === null ? rest : { ...rest, money }
+
 const parseWith =
   <T>(check: Check<T>) =>
   (saved: unknown): T | null =>
     check(saved) ? saved : null
 
 const controlOf = ({ userId }: Viewer): JsonDocument<BotControl> =>
-  jsonDocument(`bot/${userId}/control.json`, parseControl)
+  jsonDocument(`bot/${userId}/control.json`, parseControl, writeControl)
 
 export interface ControlReading {
   /** Whenever there is a problem this says "off", on paper and without a plan. */
@@ -294,7 +301,8 @@ export async function changeBotControl(
  * On paper the first arm also sets the money: `DEFAULT_MONEY`, and `PAPER_LIMITS`
  * in place of limits that nobody chose. Limits that the owner chose stay.
  *
- * @param withMoney False for a bot that cannot read money settings yet (`knowsMoney`).
+ * @param withMoney False for a bot that cannot read money settings (`knowsMoney`).
+ * Settings that are there go, or that bot could not read the arm either.
  */
 export const armBot = (
   store: DocumentStore,
@@ -308,6 +316,7 @@ export const armBot = (
     armedTs: now,
     armedUntil: now + forMs,
     ...(takesDefaultPlan(current) && { plan: defaultPlan() }),
+    ...(!withMoney && { money: null }),
     ...(withMoney &&
       current.money === null &&
       usesMoney(current) && {
