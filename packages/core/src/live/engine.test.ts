@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { Alert, Desk } from "../desk"
+import { feePerContract } from "../fees"
 import { market, OPEN, print } from "../flow/testing"
 import { FEATURES } from "../learning/features"
 import { learnedWith } from "../learning/testing"
@@ -315,6 +316,31 @@ describe("prices and verdicts", () => {
     expect(alone.plan?.buyUpTo).toBeGreaterThan(5_000)
     expect(alone.plan?.buyUpTo).toBeLessThan(6_000)
     expect(alone.score.verdict.kind).toBe("wait")
+  })
+
+  it("does not turn its pick around while the edge hovers near a cent", () => {
+    const engine = start()
+    play(engine, hello(200), markets(window), tick(200, 50_050))
+    const fair = current(engine.read(at(200)).desk).fair?.yes ?? NaN
+    expect(fair).toBeGreaterThan(0.5)
+    /** The side while buying NO leaves this much after the fee, or at most a tenth of a cent more. */
+    const sideAt = (edge: number) => {
+      let bid = 5_000
+      const left = () =>
+        bid - fair * 10_000 - feePerContract(10_000 - bid, window.fees, "taker")
+      while (left() < edge) bid += 10
+      play(engine, quote(200, null, null, { bid, ask: bid + 100 }))
+      return current(engine.read(at(200)).desk).plan?.side
+    }
+    expect([70, 110, 70, 110, 70, 20, 70].map(sideAt)).toEqual([
+      "yes",
+      "no",
+      "no",
+      "no",
+      "no",
+      "yes",
+      "yes",
+    ])
   })
 
   it("follows what was learned overnight at once", () => {

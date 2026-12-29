@@ -65,6 +65,22 @@ export const NO_TRADE_WORDS: Record<NoTradeReason, Words> = {
   },
 }
 
+/**
+ * What stands in the way of any trade, in the space of a price. Null where nothing
+ * does: the price is then what a trade is waiting for.
+ */
+export const BLOCKED_WORDS: Record<NoTradeReason, string | null> = {
+  fair_price: null,
+  unproven: null,
+  no_quote: "No price",
+  wide_spread: "Wide spread",
+  stale_data: "Old price",
+  just_opened: "Just opened",
+  closing: "Too late",
+  news_window: "Near event",
+  no_room: "No room",
+}
+
 export const STOP_WORDS: Record<StopReason, Words> = {
   stopped_by_owner: {
     title: "You stopped it",

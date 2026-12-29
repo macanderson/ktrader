@@ -10,6 +10,7 @@ import { cents, odds } from "@ktrader/ui/lib/format"
 import { priceOf } from "@ktrader/ui/lib/score"
 import { cn } from "@ktrader/ui/lib/utils"
 import {
+  BLOCKED_WORDS,
   callWord,
   contractName,
   levelName,
@@ -19,6 +20,12 @@ import {
 /** The columns that a phone does without. */
 const PRICE_NOW = "hidden @min-[26rem]/picks:table-cell"
 const EDGE = "hidden @min-[31rem]/picks:table-cell"
+
+/** Why nobody should buy at the plan's price right now. Null when it stands. */
+const blockOf = ({ score: { verdict }, plan }: ContractRow): string | null =>
+  verdict.kind === "wait" && plan && plan.buyUpTo !== null
+    ? BLOCKED_WORDS[verdict.reason]
+    : null
 
 /** As wide as its longest text, "Buy YES 58¢". Columns that move with every price are hard to read. */
 const buyIn = cva("inline-block min-w-24 rounded-md px-1.5 py-0.5", {
@@ -56,6 +63,7 @@ export function PickTable({
   const { rows, slot } = rowsAround(all, most, price)
   const kind = rows[0]?.spec.kind
   const isUnproven = rows.some(({ plan }) => plan?.proven === false)
+  const isBlocked = rows.some((row) => blockOf(row) !== null)
   return (
     <div className={cn("@container/picks", className)}>
       <div
@@ -109,15 +117,15 @@ export function PickTable({
       <p className="mt-3 text-xs text-muted-foreground">
         Buy at that price or less. Sell at that price or more, or hold to the
         result. A filled price is worth buying now.
-        {isUnproven &&
-          " *\u00a0ktrader's own odds, which results have not backed yet."}
+        {isBlocked && " A word in place of a price says why to wait."}
+        {isUnproven && " *\u00a0ktrader's own odds, which results do not back."}
       </p>
     </div>
   )
 }
 
 function Pick({
-  row: { spec, quote, score, plan },
+  row,
   here,
   href,
 }: {
@@ -126,6 +134,8 @@ function Pick({
   here: boolean
   href: string
 }) {
+  const { spec, quote, score, plan } = row
+  const block = blockOf(row)
   const call = score.verdict.kind === "trade" ? score.verdict.side : null
   const { kind } = spec
   const price = plan && priceOf(plan.side, quote)
@@ -141,11 +151,8 @@ function Pick({
         here && "bg-muted"
       )}
     >
-      {/* On a phone a long name takes two lines, so that both prices stay in sight. */}
-      <th
-        scope="row"
-        className="text-left font-medium @min-[26rem]/picks:whitespace-nowrap"
-      >
+      {/* Where there is no room a long name takes two lines, so that both prices stay in sight. */}
+      <th scope="row" className="text-left font-medium">
         <a
           href={href}
           target="_blank"
@@ -186,6 +193,8 @@ function Pick({
         <span className={buyIn({ call: call ?? "none" })}>
           {plan === null || plan.buyUpTo === null ? (
             <Missing />
+          ) : block !== null ? (
+            <span className="font-sans text-muted-foreground">{block}</span>
           ) : (
             <>
               {call !== null && "Buy "}

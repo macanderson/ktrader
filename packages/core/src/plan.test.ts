@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { offer, score } from "./decide"
 import type { ScoreInputs } from "./decide"
 import { feePerContract } from "./fees"
-import type { MarketSpec, Quote } from "./market"
+import type { MarketSpec, Quote, Side } from "./market"
 import { planOf } from "./plan"
 import { createRandom } from "./testing/random"
 import {
@@ -200,11 +200,43 @@ describe("a plan", () => {
         ...none,
         confidence: "unknown",
       })
-    for (const modelWeight of [0, -0.2])
-      expect(plan({ modelWeight }).basis).toMatchObject({
-        ...none,
-        confidence: "unproven",
-      })
+    expect(plan({ modelWeight: 0 }).basis).toMatchObject({
+      ...none,
+      confidence: "unproven",
+    })
+  })
+
+  it("names no price when past results speak against its odds", () => {
+    const against = plan({ modelWeight: -0.2, blended: 0.474 })
+    expect(against).toMatchObject({
+      odds: 0.6,
+      buyUpTo: null,
+      sellFrom: null,
+      proven: false,
+      basis: { weight: -0.2, low: null, high: null, confidence: "against" },
+    })
+  })
+
+  it("keeps the cheap side until half of the edge that made it one is gone", () => {
+    // YES costs 30¢ and a fee of 1.47¢. NO is the likely end throughout.
+    const sideAt = (blended: number, previous: Side | null) =>
+      planOf({ ...good, quote: quoteOf(2_900, 3_000), blended }, previous)?.side
+    expect(sideAt(0.33, "no")).toBe("yes")
+    expect(sideAt(0.322, "yes")).toBe("yes")
+    expect(sideAt(0.322, "no")).toBe("no")
+    expect(sideAt(0.322, null)).toBe("no")
+    expect(sideAt(0.317, "yes")).toBe("no")
+  })
+
+  it("keeps the likely side until its odds are down to 49%", () => {
+    const at = (blended: number, previous: Side | null) =>
+      planOf({ ...good, blended }, previous)
+    // It still says which end is the likelier one.
+    expect(at(0.495, "yes")).toMatchObject({ side: "yes", finish: "no" })
+    expect(at(0.495, null)).toMatchObject({ side: "no", finish: "no" })
+    expect(at(0.485, "yes")).toMatchObject({ side: "no", finish: "no" })
+    // A side worth buying never waits.
+    expect(at(0.56, "no")).toMatchObject({ side: "yes" })
   })
 
   it("names no price while the odds or the quote cannot be relied on", () => {
@@ -256,6 +288,8 @@ describe("whatever the market does", () => {
       const { verdict } = score(inputs)
       if (verdict.kind !== "trade") continue
       calls++
+      const other = verdict.side === "yes" ? "no" : "yes"
+      expect(planOf(inputs, other)?.side).toBe(verdict.side)
       const { side, edge, buyUpTo, proven, basis } = plan(inputs)
       const { confidence } = basis
       expect({ side, edge, buyUpTo, proven, confidence }).toEqual({

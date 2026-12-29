@@ -26,12 +26,18 @@ export interface IndexView {
 /**
  * How far a plan's odds can be relied on.
  *
+ * - `against`: ktrader's own odds have done worse than Kalshi's price.
  * - `unproven`: past results give ktrader's own odds no weight.
  * - `unknown`: Kalshi has no price to compare with, or the odds are too old to say.
  * - `margin`: Kalshi's odds are inside the margin of error, so the difference may be luck.
  * - `backed`: ktrader differs from Kalshi by more than the margin of error.
  */
-export type Confidence = "unproven" | "unknown" | "margin" | "backed"
+export type Confidence =
+  | "against"
+  | "unproven"
+  | "unknown"
+  | "margin"
+  | "backed"
 
 /** What a plan's odds are made of. All of them are chances of `finish`. */
 export interface Basis {
@@ -39,7 +45,7 @@ export interface Basis {
   ktrader: number | null
   /** Kalshi's price, read as odds. */
   kalshi: number | null
-  /** The share of the gap between the two that past results give to ktrader. */
+  /** The share of the gap between the two that past results give to ktrader. Below 0 they speak against it. */
   weight: number
   /** Two standard errors around `finishOdds`, as a call needs. Null while they are unproven or not known. */
   low: number | null
@@ -56,7 +62,11 @@ export interface Plan {
   /** The result ktrader thinks is more likely, and how likely it is. */
   finish: Side
   finishOdds: number
-  /** The side to buy: the one that is cheap now, or else the more likely one. */
+  /**
+   * The side to buy: the one that is cheap now, or else the more likely one. It
+   * holds until the odds or the price have clearly moved, so near 50% it can differ
+   * from `finish` without being cheap.
+   */
   side: Side
   /** Chance that `side` pays. */
   odds: number
@@ -64,8 +74,8 @@ export interface Plan {
   edge: number | null
   /**
    * The most still worth paying. While the odds are not proven, it has to be worth it
-   * by Kalshi's odds too. Null when no price is, or while the odds or the quote
-   * cannot be relied on.
+   * by Kalshi's odds too. Null when no price is, while the odds or the quote
+   * cannot be relied on, or when past results speak against the odds.
    */
   buyUpTo: Price | null
   /** Sold at this price or higher, it brings in more than it is worth. Null when holding to the result is better at any price. */

@@ -104,7 +104,11 @@ function Figure({
 
 /** What the big word stands for while the card waits. */
 function leadOf(plan: Plan | null): string {
-  const isUnproven = plan?.basis.confidence === "unproven"
+  const confidence = plan?.basis.confidence
+  const isUnproven = confidence === "unproven" || confidence === "against"
+  // Near 50% the pick holds on for a moment after the other side has become the likelier one.
+  if (plan && plan.side !== plan.finish && !((plan.edge ?? 0) > 0))
+    return "Wait, close to even. Leaning"
   if (plan && plan.side !== plan.finish)
     return isUnproven
       ? "Wait, not proven. The cheap side is"

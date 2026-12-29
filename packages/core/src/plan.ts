@@ -27,7 +27,19 @@ export type PlanInputs = Pick<
   "now" | "spec" | "quote" | "fair" | "blended" | "modelWeight" | "oddsError"
 >
 
-export function planOf(inputs: PlanInputs): Plan | null {
+/** What it takes to leave the side picked last. Without it a price or odds on the edge would turn the pick around every second. */
+const HOLD = {
+  /** The cheap side stays the pick until its edge is down to half of what made it one. */
+  edge: THRESHOLDS.minEdge / 2,
+  /** The likely side stays the pick until its odds are down to 49%. */
+  odds: 0.01,
+} as const
+
+/** `previous` is the side of this contract's last plan, if there was one. */
+export function planOf(
+  inputs: PlanInputs,
+  previous: Side | null = null
+): Plan | null {
   const { now, spec, quote, fair, blended, modelWeight, oddsError } = inputs
   // Without results behind them the blended odds are Kalshi's own price, which says nothing about what ktrader thinks.
   const proven = modelWeight > 0 && isChance(blended)
@@ -37,7 +49,17 @@ export function planOf(inputs: PlanInputs): Plan | null {
   const oddsFor = (side: Side): number => (side === "yes" ? yes : 1 - yes)
   const finish: Side = yes >= 0.5 ? "yes" : "no"
   const best = betterSide(yes, quote, spec)
-  const side = best && best.edge >= THRESHOLDS.minEdge ? best.side : finish
+  const isCheap = (side: Side, edge: number): boolean =>
+    best?.side === side && best.edge >= edge
+  const holds =
+    previous !== null &&
+    (isCheap(previous, HOLD.edge) || Math.abs(yes - 0.5) < HOLD.odds)
+  const side =
+    best && best.edge >= THRESHOLDS.minEdge
+      ? best.side
+      : holds
+        ? previous
+        : finish
   const worth = oddsFor(side) * PRICE_ONE
   // Nobody knows yet how far off unproven odds are. The price to buy at must then be good by Kalshi's odds too.
   const sure = proven ? worth : Math.min(worth, marketWorth(side, quote))
@@ -45,7 +67,8 @@ export function planOf(inputs: PlanInputs): Plan | null {
   const isFresh =
     quote !== null && Math.abs(now - quote.ts) <= THRESHOLDS.maxQuoteAgeMs
   const needed = isFresh ? neededEdge(oddsError) : Infinity
-  const isReliable = Number.isFinite(needed)
+  // Odds that have done worse than Kalshi's price are no ground to buy or sell at any price.
+  const isReliable = Number.isFinite(needed) && !(modelWeight < 0)
   return {
     finish,
     finishOdds: oddsFor(finish),
@@ -77,6 +100,7 @@ function basisOf(
   // Without Kalshi's price nothing was weighed, so a weight of 0 says nothing about past results.
   if (known.kalshi === null)
     return { ...known, ...nothing, confidence: "unknown" }
+  if (modelWeight < 0) return { ...known, ...nothing, confidence: "against" }
   if (!proven) return { ...known, ...nothing, confidence: "unproven" }
   if (oddsError === null || !(oddsError >= 0))
     return { ...known, ...nothing, confidence: "unknown" }

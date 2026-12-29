@@ -18,17 +18,22 @@ const directionOfSide = (side: Side): Direction =>
 
 function noteOn(plan: Plan | null, kind: MarketKind): string {
   if (!plan) return "ktrader has no odds for this contract yet."
-  const { finish, side, buyUpTo, sellFrom, proven } = plan
+  const { finish, side, edge, buyUpTo, sellFrom, proven, basis } = plan
+  if (basis.confidence === "against")
+    return "No price to buy or sell at, because past results speak against these odds."
   if (buyUpTo === null && sellFrom === null)
     return "The prices to buy and sell at need fresh odds and a fresh price from Kalshi."
   if (!proven)
     return "Not proven, so this is not a call. The buy price allows for that."
+  if (side !== finish && !(edge !== null && edge > 0))
+    return "Too close to even to call. The pick stays until the odds have clearly moved."
   if (side !== finish)
     return `A result of ${sideName(kind, finish)} is more likely, but ${sideName(kind, side)} costs less than its chance is worth.`
   return "Selling at that price pays more than waiting for the result. Both prices move with the odds."
 }
 
 const CONFIDENCE: Record<Confidence, string> = {
+  against: "Results speak against it",
   unproven: "Not proven",
   unknown: "Not known right now",
   margin: "Within the margin of error",
@@ -50,6 +55,8 @@ function missesOf(finishOdds: number): string {
 /** What the confidence rests on, in at most three lines on a phone. */
 function reasonFor({ finishOdds, basis }: Plan): string {
   const { confidence, low, high } = basis
+  if (confidence === "against")
+    return "At this point of a contract ktrader's odds have done worse than Kalshi's price. Results decide this anew every night."
   if (confidence === "unproven")
     return "Past results give ktrader's odds no weight against Kalshi's price. How often a pick like this is right is not known."
   if (low === null || high === null)
@@ -152,11 +159,7 @@ function Sureness({ kind, plan }: { kind: MarketKind; plan: Plan | null }) {
         <Step label="Kalshi says" value={says(basis?.kalshi)} detail={finish} />
         <Step
           label="Our weight"
-          value={
-            basis && basis.kalshi !== null
-              ? percent(Math.max(0, basis.weight))
-              : null
-          }
+          value={basis && basis.kalshi !== null ? percent(basis.weight) : null}
           detail="from results"
         />
       </dl>

@@ -19,6 +19,7 @@ import type {
   ContractRow,
   FeedState,
   MarketName,
+  NoTradeReason,
   ParentOrder,
   Plan,
   Score,
@@ -277,6 +278,40 @@ describe("CallCard", () => {
       expect(text).toContain("Our weight – not available")
       expect(text).not.toContain("not proven")
       expect(text).not.toContain("no weight")
+    })
+
+    it("says so when past results speak against its odds", () => {
+      const unproven = notProven(planUp)
+      const plan: Plan = {
+        ...unproven,
+        buyUpTo: null,
+        sellFrom: null,
+        basis: { ...unproven.basis, weight: -0.2, confidence: "against" },
+      }
+      const text = words(card(waiting, { plan }))
+      for (const part of [
+        "Wait, not proven. Leaning UP",
+        "Confidence Results speak against it",
+        "Our weight −20%",
+        "have done worse than Kalshi's price",
+        "Buy YES at – not available",
+      ])
+        expect(text).toContain(part)
+      expect(text).not.toContain("no weight")
+    })
+
+    it("does not call a side cheap that only holds on near 50%", () => {
+      const plan: Plan = {
+        ...planUp,
+        finish: "no",
+        finishOdds: 0.505,
+        odds: 0.495,
+        edge: -220,
+      }
+      const text = words(card(waiting, { plan }))
+      expect(text).toContain("Wait, close to even. Leaning UP")
+      expect(text).toContain("Too close to even to call")
+      expect(text).not.toContain("cheap")
     })
 
     it("does not call the cheap side the likely one", () => {
@@ -548,8 +583,32 @@ describe("PickTable", () => {
   it("marks prices that rest on odds without results behind them", () => {
     const text = words(table([row(notProven(likelyNo))]))
     expect(text).toContain("NO 69%*")
-    expect(text).toContain("which results have not backed yet")
-    expect(words(table([row(likelyNo)]))).not.toContain("not backed")
+    expect(text).toContain("which results do not back")
+    expect(words(table([row(likelyNo)]))).not.toContain("do not back")
+  })
+
+  it("gives the reason instead of a price to buy at while no trade is allowed", () => {
+    const blocked: [NoTradeReason, string][] = [
+      ["news_window", "Near event"],
+      ["just_opened", "Just opened"],
+      ["closing", "Too late"],
+      ["wide_spread", "Wide spread"],
+      ["no_quote", "No price"],
+      ["stale_data", "Old price"],
+      ["no_room", "No room"],
+    ]
+    for (const [reason, word] of blocked) {
+      const text = words(table([row(likelyNo, { kind: "wait", reason })]))
+      expect(text).toContain(`${word} 33¢`)
+      expect(text).not.toContain("27¢")
+      expect(text).toContain("says why to wait")
+    }
+    // These two are about the price itself, so the price to wait for stays.
+    for (const reason of ["fair_price", "unproven"] as const) {
+      const text = words(table([row(likelyNo, { kind: "wait", reason })]))
+      expect(text).toContain("YES 27¢")
+      expect(text).not.toContain("says why to wait")
+    }
   })
 
   it("invents nothing for a contract without odds", () => {

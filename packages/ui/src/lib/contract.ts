@@ -108,7 +108,12 @@ export interface Score {
   verdict: Verdict
 }
 
-export type Confidence = "unproven" | "unknown" | "margin" | "backed"
+export type Confidence =
+  | "against"
+  | "unproven"
+  | "unknown"
+  | "margin"
+  | "backed"
 
 /** What a plan's odds are made of, as chances of its `finish`. */
 export interface Basis {

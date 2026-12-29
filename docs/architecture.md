@@ -115,14 +115,16 @@ two private stores, and a reader refuses the newest 28 days unless a reason is l
 likely to end, which side to buy, the most to pay and the price to sell at.
 
 - **Side.** The one worth at least 1¢ more than it costs after the fee, or else the more
-  likely one.
+  likely one. The engine remembers the last side: a cheap one stays until its edge is under
+  0.5¢, a likely one until its odds are down to 49%. So a pick does not flicker.
 - **Buy-in price.** The highest price that still leaves the edge a call needs. For a call
   it is the verdict's `maxPrice`.
 - **Exit price.** The lowest price that, after the fee, brings in more than the contract is
   worth. When no price does, holding to the result is better.
 - **Not proven.** Where results do not support our odds, the blend is Kalshi's own price.
   The plan then uses ktrader's own odds and says so. Its buy-in price must also be good by
-  Kalshi's odds, so it is always below the price on offer. It is never a call.
+  Kalshi's odds, so it is always below the price on offer. It is never a call. Where results
+  speak against our odds (a weight below 0), the plan names no price at all.
 - **Basis.** ktrader's odds, Kalshi's odds, the weight past results give to ktrader and the
   margin of error, two standard errors. `confidence` sums them up. The margin holds the doubt
   about that weight only: how often such odds came true is in the Journal's calibration.
