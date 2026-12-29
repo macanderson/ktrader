@@ -1,6 +1,6 @@
 /** The server of the Bot page, as the page reaches it. Nothing here rejects. */
 import { PATHS } from "./api"
-import type { Refusal } from "./api"
+import type { BotActivity, Refusal } from "./api"
 import type { DeskApi, Reply } from "./store"
 
 const isRefusal = (answer: unknown): answer is Refusal =>
@@ -11,27 +11,38 @@ const isRefusal = (answer: unknown): answer is Refusal =>
   "reason" in answer &&
   typeof answer.reason === "string"
 
+async function askServer<T>(
+  send: typeof fetch,
+  path: string,
+  init: RequestInit
+): Promise<Reply<T>> {
+  let response: Response
+  try {
+    response = await send(path, { cache: "no-store", ...init })
+  } catch {
+    return { ok: false, refusal: "offline" }
+  }
+  const answer = (await response.json().catch(() => null)) as unknown
+  if (response.ok && answer !== null) return { ok: true, value: answer as T }
+  return {
+    ok: false,
+    refusal: isRefusal(answer)
+      ? answer
+      : {
+          reason: "unreachable",
+          error: `The server could not answer (${response.status}). Try again in a moment.`,
+        },
+  }
+}
+
+/** The bot's live log. */
+export const readActivity = (send: typeof fetch): Promise<Reply<BotActivity>> =>
+  askServer(send, PATHS.activity, {})
+
 /** `send` is the browser's `fetch`, or a stand-in for it in a test. */
 export function createApi(send: typeof fetch): DeskApi {
-  async function ask<T>(path: string, init: RequestInit): Promise<Reply<T>> {
-    let response: Response
-    try {
-      response = await send(path, { cache: "no-store", ...init })
-    } catch {
-      return { ok: false, refusal: "offline" }
-    }
-    const answer = (await response.json().catch(() => null)) as unknown
-    if (response.ok && answer !== null) return { ok: true, value: answer as T }
-    return {
-      ok: false,
-      refusal: isRefusal(answer)
-        ? answer
-        : {
-            reason: "unreachable",
-            error: `The server could not answer (${response.status}). Try again in a moment.`,
-          },
-    }
-  }
+  const ask = <T>(path: string, init: RequestInit): Promise<Reply<T>> =>
+    askServer(send, path, init)
   return {
     reading: () => ask(PATHS.reading, {}),
     history({ check, run, before }) {

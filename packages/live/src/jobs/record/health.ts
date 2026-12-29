@@ -142,20 +142,14 @@ function serverHealth(
   const shiftsAlive = facts.shifts.filter(({ alive }) => alive).length
   if (shiftsAlive > 0)
     problems.push(
-      "Shifts on Vercel are recording into the same store as the server. That is right only while one takes over from the other. Otherwise remove the record job from apps/web/vercel.json and deploy."
+      "Shifts on Vercel are recording as well as the server. That is right only while one takes over from the other. Otherwise remove the record job from apps/web/vercel.json and deploy."
     )
   const atOnce = shiftsAtOnce(minutes)
   return {
     checkedTs: now,
     recording: server.recording && !silent,
-    missing: [
-      ...(forbidden === null ? [] : [forbidden]),
-      ...(server.secondCopy
-        ? []
-        : [
-            "The recorder on the server keeps one copy only. Set RECORDER_SECOND_COPY there.",
-          ]),
-    ],
+    // A server starts only when its settings are whole. One copy is then a choice, and `secondCopy` says it.
+    missing: forbidden === null ? [] : [forbidden],
     problems,
     shiftMinutes: minutes,
     shiftsAtOnce: atOnce,

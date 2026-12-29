@@ -26,11 +26,16 @@ export const test = base.extend<{ problems: string[] }>({
           problems.push(`console: ${message.text()}`)
       })
       page.on("pageerror", (error) => problems.push(`script: ${error.message}`))
-      page.on("requestfailed", (request) =>
-        problems.push(
-          `request failed: ${request.url()} ${request.failure()?.errorText ?? ""}`
+      page.on("requestfailed", (request) => {
+        const error = request.failure()?.errorText ?? ""
+        // Next.js cancels the rest of a page answer that it no longer needs.
+        if (
+          error === "net::ERR_ABORTED" &&
+          new URL(request.url()).searchParams.has("_rsc")
         )
-      )
+          return
+        problems.push(`request failed: ${request.url()} ${error}`)
+      })
       page.on("response", (response) => {
         if (response.status() >= 400)
           problems.push(`${response.status()}: ${response.url()}`)

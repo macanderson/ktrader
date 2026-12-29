@@ -1,0 +1,89 @@
+/**
+ * Which part of the repository may import which. This is the only list: the lint rule
+ * and the check of every package.json both read it.
+ *
+ * A new workspace has to be added here before it can import anything.
+ */
+
+/**
+ * The packages that each workspace may import, by folder. Its own name and the shared
+ * settings in `TOOLS` are always allowed.
+ *
+ * @type {Readonly<Record<string, readonly string[]>>}
+ */
+export const MAY_IMPORT = {
+  // Pure: no clock, no network, no other package.
+  "packages/core": [],
+  "packages/kalshi": ["core"],
+  "packages/feeds": ["core"],
+  "packages/db": ["core"],
+  "packages/ui": ["core"],
+  "packages/live": ["core", "kalshi", "feeds", "db"],
+  // Models are market work. They know no database and no account.
+  "packages/contracts": ["core", "kalshi", "feeds"],
+  "packages/billing": ["core", "db"],
+  "packages/vault": ["core", "db", "kalshi"],
+
+  // No contracts: a page never holds a model or a strategy.
+  "apps/web": [
+    "core",
+    "kalshi",
+    "feeds",
+    "live",
+    "db",
+    "ui",
+    "recorder",
+    "billing",
+    "vault",
+  ],
+  "apps/engine": ["core", "contracts", "kalshi", "feeds", "live", "db"],
+  // Neither Kalshi nor a model: it only passes on what the engine has published.
+  "apps/stream": ["core", "db"],
+  // `feeds` is for the price watch of today's bot. It goes once the bot follows the engine.
+  "apps/bot": ["core", "contracts", "kalshi", "feeds", "live", "db", "vault"],
+  "apps/recorder": ["core", "kalshi", "feeds", "live", "db"],
+
+  // Tests of everything together, from the outside.
+  "packages/platform-tests": [
+    "core",
+    "kalshi",
+    "feeds",
+    "live",
+    "db",
+    "contracts",
+    "billing",
+    "vault",
+  ],
+
+  "packages/eslint-config": [],
+  "packages/typescript-config": [],
+}
+
+/** Settings of the tools, which every workspace shares. */
+export const TOOLS = ["eslint-config", "typescript-config"]
+
+/**
+ * Modules that only the bot may import, with everything below them. In the package that
+ * holds one, only its own tests may.
+ */
+export const BOT_ONLY = [
+  {
+    workspace: "packages/kalshi",
+    module: "gateway",
+    why: "It places real orders.",
+  },
+  {
+    workspace: "packages/vault",
+    module: "open",
+    why: "It reads customers' Kalshi keys.",
+  },
+]
+
+/**
+ * The one file that may import a module whose name is known only when it runs: the
+ * loader for packages of contract types.
+ */
+export const LOADER = "packages/contracts/src/load.ts"
+
+/** The scope of the private packages. They are named in a setting, never in the code. */
+export const PRIVATE_SCOPE = "@macanderson/"
