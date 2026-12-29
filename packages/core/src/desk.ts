@@ -33,11 +33,7 @@ export interface IndexView {
  * - `backed`: ktrader differs from Kalshi by more than the margin of error.
  */
 export type Confidence =
-  | "against"
-  | "unproven"
-  | "unknown"
-  | "margin"
-  | "backed"
+  "against" | "unproven" | "unknown" | "margin" | "backed"
 
 /** What a plan's odds are made of. All of them are chances of `finish`. */
 export interface Basis {

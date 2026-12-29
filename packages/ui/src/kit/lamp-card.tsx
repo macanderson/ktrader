@@ -81,7 +81,7 @@ export function LampCard({
   children?: React.ReactNode
 }) {
   const arrow = tone === "wait" ? lean : tone
-  const shade = tone === "wait" ? ((proven && lean) || "soft") : "ink"
+  const shade = tone === "wait" ? (proven && lean) || "soft" : "ink"
   const size = tone === "wait" ? "quiet" : answer.length <= 3 ? "short" : "long"
   return (
     <div className={lamp({ tone })}>
