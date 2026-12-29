@@ -31,6 +31,8 @@ async function run(
     verifyMs?: number
     booksOnAdd?: boolean
     answerDelayMs?: number
+    /** Moves the feed's clock on by a millisecond each time it is read, as on a machine that is slow. */
+    slow?: boolean
     before?: (test: TestExchange) => void
   } = {}
 ): Promise<Running> {
@@ -42,6 +44,10 @@ async function run(
   options.before?.(test)
   const lines = new Map<string, Line[]>()
   const logs: string[] = []
+  const now = (): number => {
+    if (options.slow) test.clock.jump(1)
+    return test.clock.now()
+  }
   const feed = new KalshiFeed({
     credentials: test.exchange.credentials,
     url: test.exchange.hosts.socket,
@@ -50,7 +56,7 @@ async function run(
     write: (stream, line) => {
       lines.set(stream, [...(lines.get(stream) ?? []), line])
     },
-    now: test.clock.now,
+    now,
     log: (_, message) => logs.push(message),
     verifyMs: options.verifyMs ?? 0,
     listMs: 5 * MINUTE,
@@ -501,6 +507,30 @@ describe("after every loss", () => {
       () => test.feed.contracts.followed.includes(lost?.ticker ?? ""),
       "the market whose news was lost"
     )
+  })
+
+  it("does not doubt the last change that was written down before the connection was lost", async () => {
+    const spec = marketOf("KXBTC15M", NOON)
+    const test = await run({
+      start: NOON + MINUTE,
+      slow: true,
+      before: ({ exchange }) => {
+        exchange.floor.addMarket(spec)
+      },
+    })
+    await test.whole()
+    test.exchange.floor.setBook(spec.ticker, { bid: [[4_000, 1_000]] })
+    await until(() => only(test.of(), "delta").length > 0, "the change")
+    const before = test.of().length
+    test.exchange.disconnect()
+    await until(() => causes(test.of().slice(before)).length > 0, "the gap")
+
+    const [change] = only(test.of(), "delta")
+    const [gap] = only(test.of().slice(before), "gap")
+    expect(gap?.cause).toBe("lost connection")
+    expect(gap?.fromTs).toBeGreaterThanOrEqual(change?.seenTs ?? Infinity)
+    const book = await bookAt(test.of(), spec.ticker, change?.seenTs ?? 0)
+    expect(book?.bids).toMatchObject([{ price: 4_000, qty: 1_000 }])
   })
 
   it("finds a book that went wrong without a trace by comparing it with a fresh one", async () => {

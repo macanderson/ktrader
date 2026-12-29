@@ -5,8 +5,15 @@ import { leaveForSignIn, watchSession } from "./leave"
 
 const pageAt = (pathname: string, search = "") => {
   const assign = vi.fn<(url: string | URL) => void>()
-  const page: PageLike = { location: { pathname, search, assign } }
-  return { page, assign }
+  const events = new EventTarget()
+  const page: PageLike = {
+    location: { pathname, search, assign },
+    addEventListener: (type, listener, options) =>
+      events.addEventListener(type, listener, options),
+  }
+  /** The browser puts another page in its place. */
+  const hide = () => events.dispatchEvent(new Event("pagehide"))
+  return { page, assign, hide }
 }
 
 describe("leaveForSignIn", () => {
@@ -28,6 +35,25 @@ describe("leaveForSignIn", () => {
     const { page, assign } = pageAt("/sign-in", "?next=%2Fbot")
     leaveForSignIn(page)
     expect(assign).not.toHaveBeenCalled()
+  })
+
+  it("starts once, however many requests are refused, so that no start cancels the one before", async () => {
+    const { page, assign } = pageAt("/levels")
+    const refused = watchSession(
+      () => Promise.resolve(new Response(null, { status: 401 })),
+      page
+    )
+    leaveForSignIn(page)
+    await Promise.all([refused("/api/settings"), refused("/api/playbook")])
+    expect(assign).toHaveBeenCalledExactlyOnceWith("/sign-in?next=%2Flevels")
+  })
+
+  it("leaves again when the browser brings the page back and the session is still over", () => {
+    const { page, assign, hide } = pageAt("/levels")
+    leaveForSignIn(page)
+    hide()
+    leaveForSignIn(page)
+    expect(assign).toHaveBeenCalledTimes(2)
   })
 })
 

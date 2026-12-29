@@ -235,7 +235,7 @@ export class KalshiFeed {
       // A lost connection was good until the last thing heard on it, a channel until its last message.
       const fromTs = this.connection.isOpen
         ? (this.heard.get(name) ?? null)
-        : this.connection.heardTs
+        : this.lastHeard()
       if (name === NEWS) {
         this.contracts.unlist(cause, fromTs)
         if (this.connection.isOpen) this.listAllNow()
@@ -285,6 +285,16 @@ export class KalshiFeed {
         onBreak: broke(NEWS),
       },
     ]
+  }
+
+  /**
+   * When the last thing arrived on the connection, or was written down if that
+   * was later. A line gets its time a moment after its message arrived. Without
+   * that moment a loss would put the last line in doubt, though it is known.
+   */
+  private lastHeard(): number | null {
+    const { heardTs } = this.connection
+    return heardTs === null ? null : Math.max(heardTs, ...this.heard.values())
   }
 
   private listAllNow(): void {
