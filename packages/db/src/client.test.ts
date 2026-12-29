@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 
 import { sql } from "drizzle-orm"
@@ -7,14 +8,22 @@ import {
   afterAll,
   afterEach,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   it,
   vi,
 } from "vitest"
 
-import { ensureSchema, getDb, sqlState, withStrictTls } from "./client"
-import { MIGRATIONS } from "./migrations"
+import {
+  checkSchema,
+  ensureSchema,
+  getDb,
+  pendingMigrations,
+  sqlState,
+  withStrictTls,
+} from "./client"
+import { type Migration, MIGRATIONS } from "./migrations"
 import * as schema from "./schema"
 import { openTestDatabase, type TestDatabase } from "./testing/database"
 
@@ -50,11 +59,19 @@ describe("migrations", () => {
 })
 
 let test: TestDatabase
+/** Starts every test without tables. */
+let own: TestDatabase
 beforeAll(async () => {
   test = await openTestDatabase()
   await Promise.all([ensureSchema(test.db), ensureSchema(test.db)])
 })
-afterAll(() => test.close())
+beforeAll(async () => {
+  own = await openTestDatabase()
+})
+afterAll(() => Promise.all([test.close(), own.close()]))
+beforeEach(() =>
+  own.postgres.exec("drop schema if exists ktrader, drizzle cascade")
+)
 
 describe("onPool", () => {
   it("uses a connection again, unless a transaction failed on it", async () => {
@@ -125,6 +142,35 @@ describe("ensureSchema", () => {
     // A function still running the previous version of the app must not touch newer tables.
     await ensureSchema(test.db)
     await test.postgres.exec("drop table ktrader.extra")
+  })
+
+  it("keeps the migrations that worked when a later one fails", async () => {
+    const good = later("good", 1, "create table ktrader.good (id int)")
+    const bad = later("bad", 2, "alter table ktrader.nothing add x int")
+    await expect(
+      ensureSchema(own.db, [...MIGRATIONS, good, bad])
+    ).rejects.toThrow("ktrader.nothing")
+    await checkSchema(own.db, [...MIGRATIONS, good])
+    await expect(
+      checkSchema(own.db, [...MIGRATIONS, good, bad])
+    ).rejects.toThrow("migration bad")
+  })
+
+  it("names an older migration that arrives after a newer one, and does not apply it", async () => {
+    const older = later("older", 1, "create table ktrader.older (id int)")
+    const newer = later("newer", 2, "create table ktrader.newer (id int)")
+    await ensureSchema(own.db, [...MIGRATIONS, newer])
+    for (const all of [
+      [...MIGRATIONS, older, newer],
+      [...MIGRATIONS, newer, older],
+      [...MIGRATIONS, older],
+    ])
+      for (const work of [ensureSchema, checkSchema])
+        await expect(work(own.db, all)).rejects.toThrow("Migration older")
+    const { rows } = await own.postgres.query(
+      "select to_regclass('ktrader.older') as older"
+    )
+    expect(rows).toEqual([{ older: null }])
   })
 
   it("starts the key of every personal table with its owner", async () => {
@@ -200,6 +246,58 @@ describe("ensureSchema", () => {
       null
     )
     expect(sqlState("text")).toBe(null)
+  })
+})
+
+/** A migration that is `steps` newer than the newest one there is. */
+const later = (tag: string, steps: number, text: string): Migration => ({
+  tag,
+  when: (MIGRATIONS.at(-1)?.when ?? 0) + steps,
+  sql: text,
+})
+
+describe("pendingMigrations", () => {
+  const list = ["a", "b", "c"].map((tag, i) => later(tag, i + 1, tag))
+  const [a, b, c] = list as [Migration, Migration, Migration]
+  const applied = (...migrations: Migration[]) =>
+    migrations.map(({ sql: text, when }) => ({
+      hash: createHash("sha256").update(text).digest("hex"),
+      when,
+    }))
+
+  it("lists what is missing at the end", () => {
+    expect(pendingMigrations([], list)).toEqual(list)
+    expect(pendingMigrations(applied(a), list)).toEqual([b, c])
+    expect(pendingMigrations(applied(c, a, b), list)).toEqual([])
+  })
+
+  it("does not mind newer ones that this version of the code does not know", () => {
+    expect(pendingMigrations(applied(a, b, c), [a, b])).toEqual([])
+  })
+
+  it("names a gap, a changed text and one it should know", () => {
+    expect(() => pendingMigrations(applied(a, c), list)).toThrow("Migration b")
+    expect(() =>
+      pendingMigrations(applied(a, { ...b, sql: "other" }, c), list)
+    ).toThrow("Migration b")
+    expect(() => pendingMigrations(applied(a, b, c), [a, c])).toThrow(
+      new Date(b.when).toISOString()
+    )
+  })
+})
+
+describe("checkSchema", () => {
+  it("refuses an empty database and leaves it empty", async () => {
+    await expect(checkSchema(own.db)).rejects.toThrow("0000_init")
+    const { rows } = await own.postgres.query(
+      "select nspname from pg_namespace where nspname in ('ktrader', 'drizzle')"
+    )
+    expect(rows).toEqual([])
+  })
+
+  it("lets the app run before the migrations that can wait", async () => {
+    await ensureSchema(own.db, MIGRATIONS.slice(0, 1))
+    await checkSchema(own.db, MIGRATIONS.slice(0, 3))
   })
 })
 
