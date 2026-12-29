@@ -15,7 +15,7 @@ import type {
   OrderHistory,
   Refusal,
 } from "./api"
-import { momentWords } from "./words"
+import { momentWords, positionWords } from "./words"
 
 /** The server's answer, or its no. `offline` when it did not answer at all. */
 export type Reply<T> =
@@ -95,7 +95,10 @@ const doneWords = (
       case "disarm":
         return "The permission to trade is taken back."
       case "stop":
-        return "The bot is told to stop."
+        // What the bot's commands say now, which is not always what was asked for.
+        return command.sells === undefined
+          ? "The bot is told to stop."
+          : `The bot is told to stop. ${positionWords(reading.control.flattenOnStop)}`
       case "limits":
         return "The new limits are saved."
       case "money":

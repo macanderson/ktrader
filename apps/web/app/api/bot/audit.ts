@@ -47,8 +47,10 @@ const isCommand: Check<PastCommand> = (value): value is PastCommand => {
     case "arm":
       return isInteger(command.forMs)
     case "disarm":
-    case "stop":
       return true
+    case "stop":
+      // An older line does not say whether the bot was told to sell.
+      return command.sells === undefined || typeof command.sells === "boolean"
     case "limits":
       // As loose as the bot's own check: a line stays readable when the page's bounds change.
       return isLimits(command.limits)

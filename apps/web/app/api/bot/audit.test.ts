@@ -85,6 +85,20 @@ describe("the list of commands", () => {
     })
   })
 
+  it("keeps whether a stop was told to sell, and reads older lines that do not say", async () => {
+    const store = memoryStore()
+    const stops: CommandEntry[] = [
+      { ...entry("a", DECEMBER), command: { kind: "stop" } },
+      { ...entry("b", DECEMBER + 1), command: { kind: "stop", sells: true } },
+      { ...entry("c", DECEMBER + 2), command: { kind: "stop", sells: false } },
+    ]
+    for (const one of stops) await recordCommand(store, owner, one)
+    expect(await readCommands(store, owner, 20)).toEqual({
+      state: "ready",
+      entries: stops.toReversed(),
+    })
+  })
+
   it("keeps the limits that were asked for", async () => {
     const store = memoryStore()
     const limits = { ...DEFAULT_LIMITS, maxDailyLoss: 10_000_000 }

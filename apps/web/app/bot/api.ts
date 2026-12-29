@@ -45,8 +45,11 @@ export type BotCommand =
   | { kind: "arm"; forMs: number }
   /** Takes the permission back. */
   | { kind: "disarm" }
-  /** Switches the bot off. */
-  | { kind: "stop" }
+  /**
+   * Switches the bot off. `sells` says whether it then sells what it holds. That
+   * can be chosen on paper only. Without it the bot does what was set before.
+   */
+  | { kind: "stop"; sells?: boolean }
   /** The limits alone, for a bot that does not trade on paper. */
   | { kind: "limits"; limits: RiskLimits }
   /**

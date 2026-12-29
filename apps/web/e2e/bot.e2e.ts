@@ -2,6 +2,7 @@ import { defaultPlan, ruleChecksum } from "@ktrader/core"
 import { expect } from "@playwright/test"
 import type { BrowserContext, Locator, Page } from "@playwright/test"
 
+import { openDesk } from "./bot-desk"
 import type { BotScene } from "./bot-samples"
 import { SAMPLE_COMMIT } from "./sample-commit"
 import { accessibilityProblems, seen, test } from "./support"
@@ -22,7 +23,7 @@ async function ask(
   context: BrowserContext,
   scene: BotScene,
   own = false
-): Promise<void> {
+): Promise<string> {
   const info = test.info()
   const { baseURL } = info.project.use
   if (!baseURL) throw new Error("The tests need a base URL.")
@@ -32,6 +33,7 @@ async function ask(
   await context.addCookies([
     { name: "ktrader-sample", value: name, url: baseURL },
   ])
+  return name
 }
 
 /** Opens the page and waits until what was read is there in place of the placeholders. */
@@ -632,6 +634,74 @@ test.describe("Bot", () => {
       await expect(stop).toHaveCount(0)
       await looksRight(page, `kit-${name}`)
     })
+
+  for (const sells of [false, true])
+    test(`stops a bot that holds a contract, ${sells ? "and sells it" : "and keeps it"}`, async ({
+      page,
+      context,
+    }) => {
+      const desk = await openDesk(await ask(context, "desk", true))
+      try {
+        const before = await open(page)
+        await expect(panel(before, "Live log")).toContainText("Filled: bought")
+        await expect(panel(before, "Holding")).toContainText("TEST-1")
+        await expect(panel(before, "Bot status")).toContainText(
+          "The next arm trades the rule"
+        )
+        await before.getByRole("button", { name: "Stop now" }).click()
+        const stop = page.getByRole("dialog", { name: "Stop the bot now" })
+        const choice = stop.getByRole("switch", {
+          name: "Also sell what it holds",
+        })
+        // Nothing is sold unless the owner says so.
+        await expect(choice).not.toBeChecked()
+        await expect(stop).toContainText(
+          "What it holds stays open until the result."
+        )
+        if (sells) {
+          await choice.click()
+          await expect(stop).toContainText(
+            "It then sells what it holds, for up to 5¢ less than the best bid."
+          )
+          await looksRight(page, "bot-stop-and-sell")
+        }
+        await stop
+          .getByRole("button", {
+            name: sells ? "Stop and sell" : "Stop the bot now",
+          })
+          .click()
+        await expect(stop).toHaveCount(0)
+        await expect(
+          panel(before, "Commands").getByRole("listitem").first()
+        ).toContainText(sells ? "Stop now and sell what it holds" : "Stop now")
+
+        await desk.goOn()
+        const after = await open(page)
+        const log = panel(after, "Live log")
+        await expect(log).toContainText("stopped_by_owner")
+        await expect(log.getByText("Filled: sold")).toHaveCount(sells ? 1 : 0)
+        await expect(panel(after, "Holding")).toContainText(
+          sells ? "No contract is open." : "TEST-1"
+        )
+      } finally {
+        await desk.close()
+      }
+    })
+
+  test("keeps the choice to sell away from real money", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "live", true)
+    const main = await open(page)
+    await expect(main).not.toContainText("The next arm")
+    await main.getByRole("button", { name: "Stop now" }).click()
+    const stop = page.getByRole("dialog", { name: "Stop the bot now" })
+    await expect(
+      stop.getByRole("button", { name: "Stop the bot now" })
+    ).toBeVisible()
+    await expect(stop.getByRole("switch")).toHaveCount(0)
+  })
 
   test("says that stop now sells nothing by itself while a position is open", async ({
     page,

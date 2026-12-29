@@ -92,8 +92,8 @@ work that is still open. So:
   seconds old.
 - The owner lock has no rate limit: a wrong key costs half a second and nothing
   more. The key is at least 32 characters, so guessing is not practical.
-- The Bot page cannot choose the rule, the mode or whether a stop sells what the
-  bot holds. It arms the plan the control document holds, and the default plan
+- The Bot page says which rule and mode the next arm uses, and cannot choose
+  them. It arms the plan the control document holds, and the default plan
   when there is none.
 - A refused request from another account is not written to the bot's list of
   commands.

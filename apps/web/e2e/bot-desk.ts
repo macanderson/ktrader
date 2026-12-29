@@ -1,0 +1,81 @@
+/**
+ * A paper bot that runs next to the browser, for the tests of the Bot page that
+ * need to see what the bot does with a command.
+ *
+ * The web app may not use the bot's code, and neither may its tests. So the bot
+ * is a program of its own (`apps/bot/src/testing/stand-in.ts`). It trades a
+ * made-up contract with paper money and has no network, no key and no settings.
+ * The page finds its documents in the folder that both know by name.
+ */
+import { spawn } from "node:child_process"
+import { once } from "node:events"
+import { rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+
+/** Monday 28 December 2026, half past twenty-two minutes past two in the afternoon in New York. */
+export const BOT_SAMPLE_NOW = Date.UTC(2026, 11, 28, 19, 22, 30)
+
+/** Where the documents of a sample are, when a bot outside the web app writes them. */
+export const deskFolder = (name: string): string =>
+  join(tmpdir(), "ktrader-bot-samples", name)
+
+export interface Desk {
+  /** Lets the bot read its commands and go on. Comes back when it has ended and left its documents. */
+  goOn(): Promise<void>
+  /** Ends the program, whatever it is doing, and removes its documents. */
+  close(): Promise<void>
+}
+
+/** Starts the bot for the sample with this name. Comes back when it holds one contract. */
+export async function openDesk(name: string): Promise<Desk> {
+  const folder = deskFolder(name)
+  await rm(folder, { recursive: true, force: true })
+  const bot = spawn(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "src/testing/stand-in.ts",
+      folder,
+      String(BOT_SAMPLE_NOW),
+    ],
+    {
+      cwd: fileURLToPath(new URL("../../bot", import.meta.url)),
+      // Nothing of this machine's settings reaches it.
+      env: { NODE_ENV: "test", PATH: process.env.PATH },
+    }
+  )
+  let said = ""
+  const ended = once(bot, "close")
+  const holding = new Promise<void>((resolve) => {
+    bot.stdout.on("data", (part: Buffer) => {
+      said += part.toString()
+      if (said.includes("holding")) resolve()
+    })
+  })
+  bot.stderr.on("data", (part: Buffer) => {
+    said += part.toString()
+  })
+  await Promise.race([
+    holding,
+    ended.then(() => {
+      throw new Error(`The bot ended before it held anything.\n${said}`)
+    }),
+  ])
+  return {
+    async goOn() {
+      bot.stdin.end("go on\n")
+      await ended
+      if (bot.exitCode !== 0) throw new Error(`The bot failed.\n${said}`)
+    },
+    async close() {
+      if (bot.exitCode === null && bot.signalCode === null) {
+        bot.kill()
+        await ended
+      }
+      await rm(folder, { recursive: true, force: true })
+    },
+  }
+}
