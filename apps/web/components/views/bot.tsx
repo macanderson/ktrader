@@ -181,7 +181,9 @@ export function BotView({
     <div className="grid gap-10">
       <Problems problems={problems} />
       <Status reading={reading} now={now} onCommand={handlers.onCommand} />
-      <PaperRun reading={reading} now={now} onCommand={handlers.onCommand} />
+      {reading.side === "paper" && (
+        <PaperRun reading={reading} now={now} onCommand={handlers.onCommand} />
+      )}
       <Settings reading={reading} now={now} onCommand={handlers.onCommand} />
       <BotRecord record={history?.record ?? null} failed={failed} />
       <div className={cn(COLUMNS, "xl:grid-rows-[auto_1fr]")}>

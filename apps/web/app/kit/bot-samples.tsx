@@ -293,6 +293,7 @@ function botSample({
   const last = entries.at(-1)
   const head = { seq: last?.seq ?? 0, hash: last?.hash ?? SIGNAL_GENESIS }
   const reading = readingOf({
+    side: status.mode === "live" ? "real" : "paper",
     sample: null,
     now: SAMPLE_NOW,
     storage: "blob",

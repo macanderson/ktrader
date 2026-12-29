@@ -9,7 +9,8 @@
  * on Vercel, and only for a request that names one of them in a cookie.
  *
  * A name is `bot-<scene>`, or `bot-<scene>.<key>` for documents of one's own:
- * a test that gives commands changes them, and tests run side by side.
+ * a test that gives commands changes them, and tests run side by side. A scene
+ * is about one of the two bots, and the other one has not reported yet.
  */
 import { randomUUID } from "node:crypto"
 
@@ -24,6 +25,7 @@ import {
   type Fill,
   type Order,
   PAPER_LIMITS,
+  REAL_LIMITS,
   ruleChecksum,
   type SignalEntry,
   type SignalLine,
@@ -33,7 +35,6 @@ import {
   PAPER_RUN_LIMITS,
   PAPER_RUN_PLAN,
 } from "@ktrader/core/go-live/paper-run"
-import { LEARNED_ODDS } from "@ktrader/core/rules/every-minute"
 import {
   activityOf,
   appendSignals,
@@ -45,7 +46,6 @@ import {
   memoryStore,
   NO_SIGNALS,
   saveBotHistory,
-  setBotPlan,
   type Viewer,
   writeBotStatus,
 } from "@ktrader/db"
@@ -54,6 +54,7 @@ import { formatMarket } from "@ktrader/kalshi/tickers"
 
 import { sendCommand } from "../app/api/bot/service"
 import type { BotTools } from "../app/api/bot/service"
+import type { BotOwner, BotSide } from "../app/bot/side"
 import { BOT_SAMPLE_NOW, deskFolder } from "./bot-desk-folder"
 import { SAMPLE_COMMIT } from "./sample-commit"
 import { openPostgres } from "./journal-lab-samples"
@@ -68,8 +69,6 @@ export const BOT_SCENES = [
   "running",
   /** The same bot four minutes after its last sign of life. */
   "silent",
-  /** Started with `BOT_ALLOW_LIVE=true` and told to trade real money, which this version does not do. */
-  "live",
   /** Saved books that cannot be read: stopped, with the last numbers it knew. */
   "halted",
   /** Stopped over an order that nobody can find. */
@@ -86,8 +85,19 @@ export const BOT_SCENES = [
   "proof",
   /** A paper bot that a test runs next to the browser: see `bot-desk.ts`. No database. */
   "desk",
+  /** Real money: a bot that has its key, shows the cash at Kalshi and was never armed. No database. */
+  "ready",
+  /** Real money: a bot without a key that may trade. No database. */
+  "nokey",
+  /** Real money: armed until the owner stops it, and holding a contract. No database. */
+  "live",
 ] as const
 export type BotScene = (typeof BOT_SCENES)[number]
+
+/** The scenes about real money. The others are about the bot on paper. */
+const WITH_REAL_MONEY: readonly BotScene[] = ["ready", "nokey", "live"]
+const sideOfScene = (scene: BotScene): BotSide =>
+  WITH_REAL_MONEY.includes(scene) ? "real" : "paper"
 
 const isScene = (name: string): name is BotScene =>
   (BOT_SCENES as readonly string[]).includes(name)
@@ -499,6 +509,14 @@ const OFF: BotStatus = {
   rule: null,
 }
 
+/** What the real-money bot says before it is armed. */
+const REAL_OFF: BotStatus = {
+  ...OFF,
+  mode: "live",
+  limits: REAL_LIMITS,
+  cash: 412_380_000,
+}
+
 const noAnswer = (): Promise<never> =>
   Promise.reject(new Error("This stand-in does not answer."))
 
@@ -519,7 +537,7 @@ function sampleStore(): DocumentStore {
 /** A set of tools with a clock that the caller can move. */
 const toolsOn = (
   sample: string,
-  viewer: Viewer,
+  viewer: BotOwner,
   store: DocumentStore,
   db: Db | null,
   clock: { now: number }
@@ -536,7 +554,7 @@ const toolsOn = (
 /** The log, with the status that names its end. */
 async function writeLog(
   store: DocumentStore,
-  viewer: Viewer,
+  viewer: BotOwner,
   status: BotStatus & BotStatusDetails
 ): Promise<BotStatus & BotStatusDetails> {
   const entries = sampleEntries()
@@ -548,7 +566,10 @@ async function writeLog(
 }
 
 /** Changes the reason of one line the way an editor would: the line stays where it is and its hash no longer fits. */
-async function changeLine(store: DocumentStore, viewer: Viewer): Promise<void> {
+async function changeLine(
+  store: DocumentStore,
+  viewer: Viewer
+): Promise<void> {
   const name = `bot/${viewer.userId}/signals/0000000001.jsonl`
   const found = await store.read(name)
   if (!found) throw new Error("The sample log is not there.")
@@ -589,9 +610,40 @@ async function writeScene(
 ): Promise<void> {
   const { store, viewer } = tools
   if (scene === "new" || scene === "failed" || scene === "desk") return
-  if (scene === "off") {
-    await writeBotStatus(store, viewer, OFF)
-    return
+  if (scene === "off") return writeBotStatus(store, viewer, OFF)
+  if (scene === "ready") return writeBotStatus(store, viewer, REAL_OFF)
+  if (scene === "nokey") {
+    const problem =
+      "The bot has no Kalshi key that may trade. Store one for the bot's server and restart it."
+    return writeBotStatus(store, viewer, {
+      ...REAL_OFF,
+      cash: 0,
+      note: problem,
+      problem,
+    })
+  }
+  if (scene === "live") {
+    clock.now = RUN_START - 20 * SECOND
+    const armed = await sendCommand(tools, { kind: "arm", forMs: null })
+    if (!armed.ok) throw new Error(armed.refusal.error)
+    clock.now = BOT_SAMPLE_NOW
+    const { control } = armed.value.reading
+    return writeBotStatus(store, viewer, {
+      ...REAL_OFF,
+      runId: `l${SAMPLE_RUN}`,
+      state: "running",
+      revision: control.revision,
+      note: `Trading the rule ${CHECKSUM} with real money.`,
+      limits: control.limits,
+      armedUntil: control.armedUntil,
+      rule: { checksum: CHECKSUM, counted: false },
+      atRisk: 3_870_000,
+      pnlToday: -4_250_000,
+      pnlTotal: -4_250_000,
+      feesTotal: 610_000,
+      drawdown: 6_460_000,
+      positions: RUNNING.positions,
+    })
   }
   if (scene === "proof") {
     await writeBotStatus(store, viewer, RUNNING)
@@ -634,8 +686,7 @@ async function writeScene(
   clock.now = RUN_START - 20 * SECOND
   const armed = await sendCommand(tools, {
     kind: "arm",
-    // Real money can be armed for half a day at most.
-    forMs: (scene === "live" ? 8 : 24) * HOUR,
+    forMs: 24 * HOUR,
   })
   if (!armed.ok) throw new Error(armed.refusal.error)
   clock.now = BOT_SAMPLE_NOW
@@ -676,29 +727,6 @@ async function writeScene(
         note: `It cannot be found out what became of an order on ${LOST.ticker}.`,
         openOrders: [LOST],
       })
-    case "live": {
-      // Somebody set the plan to real money, with a frozen rule. The page has no command for that.
-      await setBotPlan(store, viewer, BOT_SAMPLE_NOW - 2 * MINUTE, {
-        mode: "live",
-        plan: {
-          ...defaultPlan(),
-          rule: LEARNED_ODDS,
-          counted: true,
-          checksum: ruleChecksum(LEARNED_ODDS),
-        },
-        flattenOnStop: false,
-      })
-      return writeBotStatus(store, viewer, {
-        ...OFF,
-        revision: BOT_SAMPLE_NOW - 2 * MINUTE,
-        mode: "live",
-        state: "starting",
-        liveAllowed: true,
-        note: "This version of the bot does not trade with real money. It trades on paper and on the demo exchange.",
-        armedUntil: control.armedUntil,
-        signals: status.signals,
-      })
-    }
   }
 }
 
@@ -767,9 +795,13 @@ const WITH_HISTORY: readonly BotScene[] = ["running", "silent", "broken"]
 /** As many sets of documents as are kept at once. The oldest go first. */
 const MOST_KEPT = 200
 
-async function build(name: string, scene: BotScene): Promise<BotTools> {
+async function build(
+  name: string,
+  scene: BotScene,
+  side: BotSide
+): Promise<BotTools> {
   const samples = keptSamples()
-  const viewer = await getViewer()
+  const viewer: BotOwner = { ...(await getViewer()), side }
   const clock = { now: BOT_SAMPLE_NOW }
   if (scene === "failed")
     return {
@@ -788,16 +820,23 @@ async function build(name: string, scene: BotScene): Promise<BotTools> {
   return tools
 }
 
-/** The stand-in with this name. Throws for a name that is not one. */
-export function sampleBotTools(name: string): Promise<BotTools> {
+/** The stand-in with this name, for one of the two bots. Throws for a name that is not one. */
+export function sampleBotTools(
+  name: string,
+  side: BotSide
+): Promise<BotTools> {
   const [, scene = ""] = /^bot-([a-z]+)(\.[\w-]{1,80})?$/.exec(name) ?? []
   if (!isScene(scene))
     return Promise.reject(new Error(`There is no stand-in called ${name}.`))
   const samples = keptSamples()
-  const found = samples.tools.get(name)
+  const key = `${side} ${name}`
+  const found = samples.tools.get(key)
   if (found) return found
-  const built = build(name, scene)
-  samples.tools.set(name, built)
+  // File storage that is away is away for both of them.
+  const told =
+    scene === "failed" || sideOfScene(scene) === side ? scene : "new"
+  const built = build(name, told, side)
+  samples.tools.set(key, built)
   const [oldest] = samples.tools.keys()
   if (samples.tools.size > MOST_KEPT && oldest !== undefined)
     samples.tools.delete(oldest)
