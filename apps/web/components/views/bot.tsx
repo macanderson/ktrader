@@ -65,6 +65,7 @@ import {
   ORDER_WORDS,
   priceWords,
   type Reported,
+  updateCommand,
 } from "@/app/bot/words"
 import { DataTable } from "@/components/data-table"
 import { Problems } from "@/components/held-back"
@@ -940,7 +941,19 @@ function Settings({
           )}
         </div>
       ) : (
-        <Problems problems={[OLD_BOT]} />
+        <div className="grid gap-3">
+          <Problems problems={[OLD_BOT]} />
+          <div className="grid gap-2 rounded-xl border bg-card p-4 text-ui">
+            <code className="font-mono wrap-anywhere select-all">
+              {updateCommand(reading.commit)}
+            </code>
+            {reading.commit === null && (
+              <p className="text-muted-foreground">
+                Put the full hash of a commit on main in place of {"<commit>"}.
+              </p>
+            )}
+          </div>
+        </div>
       )}
     </Panel>
   )

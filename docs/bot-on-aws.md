@@ -184,6 +184,9 @@ sudo systemctl start ktrader-bot-heartbeat.timer
 sudo ktrader-bot update <commit>
 ```
 
+When the bot is too old for the trading settings, the Bot page shows this command
+with the commit that the web app runs.
+
 The old version trades while the new one is built and started next to it. Only
 when the new one has read the books and waits for the lease is the old one told
 to stop. It cancels what waits and gives the lease back, and the new one takes

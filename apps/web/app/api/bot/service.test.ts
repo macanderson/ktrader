@@ -90,6 +90,7 @@ function bench(
     viewer,
     store,
     openDb: () => Promise.resolve(db),
+    commit: "a".repeat(40),
     now: () => clock.now,
     newId: () => `command-${++ids}`,
   }
@@ -212,6 +213,7 @@ describe("reading the bot", () => {
     const reading = valueOf(await readBot(bench(owner, memoryStore())))
     expect(reading).toMatchObject({
       storage: "memory",
+      commit: "a".repeat(40),
       controlProblem: "missing",
       status: null,
       statusUnreachable: false,

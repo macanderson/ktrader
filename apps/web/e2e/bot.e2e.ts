@@ -3,6 +3,7 @@ import { expect } from "@playwright/test"
 import type { BrowserContext, Locator, Page } from "@playwright/test"
 
 import type { BotScene } from "./bot-samples"
+import { SAMPLE_COMMIT } from "./sample-commit"
 import { accessibilityProblems, seen, test } from "./support"
 
 /**
@@ -594,7 +595,9 @@ test.describe("Bot", () => {
     await ask(context, "off")
     const main = await open(page)
     const settings = panel(main, "Trading settings")
-    await expect(settings).toContainText("sudo ktrader-bot update")
+    await expect(settings).toContainText(
+      `sudo ktrader-bot update ${SAMPLE_COMMIT}`
+    )
     await expect(
       settings.getByRole("button", { name: "Change settings" })
     ).toHaveCount(0)

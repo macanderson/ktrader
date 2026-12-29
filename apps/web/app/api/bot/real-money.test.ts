@@ -26,6 +26,7 @@ const arm = () =>
       viewer,
       store,
       openDb: () => Promise.resolve(null),
+      commit: null,
       now: () => NOW,
       newId: () => "command-1",
     },

@@ -22,6 +22,19 @@ import type { BotTools } from "./service"
 const SAMPLE_PREFIX = "bot-"
 
 /**
+ * The commit that production serves. It comes from main, so the bot's server
+ * accepts it. A preview runs a branch, which that server refuses.
+ */
+export const deployedCommit = (
+  env: Readonly<Record<string, string | undefined>> = process.env
+): string | null => {
+  const commit = env.VERCEL_GIT_COMMIT_SHA ?? ""
+  return env.VERCEL_ENV === "production" && /^[0-9a-f]{40}$/.test(commit)
+    ? commit
+    : null
+}
+
+/**
  * The storage for the request at hand. A route passes on whom it let in. A page
  * passes nobody, and then only the owner gets it: anybody else is sent to the
  * sign-in page. Call `await connection()` first in a page.
@@ -41,6 +54,7 @@ export async function botTools(knownViewer?: Viewer): Promise<BotTools> {
     viewer: knownViewer ?? (await getViewer()),
     store: getDocuments(),
     openDb: getDb,
+    commit: deployedCommit(),
     now: () => Date.now(),
     newId: randomUUID,
   }

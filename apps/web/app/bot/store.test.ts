@@ -31,6 +31,7 @@ const reading = (
     sample: null,
     now: NOW,
     storage,
+    commit: null,
     control: {
       revision: 0,
       updatedTs: 0,

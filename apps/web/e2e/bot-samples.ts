@@ -48,6 +48,7 @@ import { formatMarket } from "@ktrader/kalshi/tickers"
 
 import { sendCommand } from "../app/api/bot/service"
 import type { BotTools } from "../app/api/bot/service"
+import { SAMPLE_COMMIT } from "./sample-commit"
 import { openPostgres } from "./journal-lab-samples"
 
 const SECOND = 1_000
@@ -518,6 +519,7 @@ const toolsOn = (
   viewer,
   store,
   openDb: () => Promise.resolve(db),
+  commit: SAMPLE_COMMIT,
   now: () => clock.now,
   newId: randomUUID,
 })

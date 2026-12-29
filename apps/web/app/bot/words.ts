@@ -151,7 +151,15 @@ export function askedWords(
 
 /** What to do about a bot from before there were trading settings. */
 export const OLD_BOT =
-  "The bot on your server is an older version. It ignores trading settings and buys 1 contract each time. Update it with sudo ktrader-bot update, then set them here."
+  "The bot on your server is an older version. It ignores trading settings and buys 1 contract each time. Run the command under Trading settings on the bot's server, then set them here."
+
+/**
+ * The whole command that brings the bot to the version of this page. The server
+ * takes a full commit of main and nothing shorter. A page that does not know
+ * its own commit leaves a gap to fill in.
+ */
+export const updateCommand = (commit: string | null): string =>
+  `sudo ktrader-bot update ${commit ?? "<commit>"}`
 
 /** Where the prices come from, and how new the newest one is. Null when the bot does not say. */
 export function priceWords(

@@ -91,6 +91,8 @@ export interface BotTools {
   store: DocumentStore
   /** The database, or null when none is connected. Rejects when it cannot be reached. */
   openDb: () => Promise<Db | null>
+  /** The commit of main that this app runs, in full. Null when it is not known or not on main. */
+  commit: string | null
   /** The server's clock. */
   now: () => number
   /** A new id for a line of the list of commands. */
@@ -163,6 +165,7 @@ export async function readBot(tools: BotTools): Promise<Answer<BotReading>> {
       sample,
       now,
       storage: store.kind,
+      commit: tools.commit,
       control,
       controlProblem: problem,
       status,
