@@ -194,7 +194,8 @@ New versions reach the server by themselves, and the bot moves when you say so.
 4. "Move both bots" writes your click into the same document, and the server sees it
    within a minute. It starts the new version next to the old one, as described below,
    and then waits until both bots are seen trading in it. When one of them does not
-   within three minutes, the old version is started again and the page says so.
+   within three minutes, the old version is started again and the page says so. While file storage
+   does not answer, nobody can tell, so the new version stays and the next look decides.
 
 The page also shows which version trades, and can go back to the one before while its
 image is still on the server. A click that the server has not seen after ten minutes

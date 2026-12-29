@@ -120,7 +120,15 @@ const TRY_EVERY_MS = 3_000
 /** The lease of a process that died lasts 90 seconds, and one that trades renews its own every 30. */
 const WATCH_MS = 3 * 60_000
 
-const REAL_TIME = { now: () => Date.now(), wait: (ms: number) => sleep(ms) }
+interface WatchTime {
+  now: () => number
+  wait: (ms: number) => Promise<unknown>
+}
+
+const REAL_TIME: WatchTime = {
+  now: () => Date.now(),
+  wait: (ms) => sleep(ms),
+}
 
 /**
  * Whether both bots trade in a process that started at `since` or later. `unknown` when
@@ -133,10 +141,7 @@ const REAL_TIME = { now: () => Date.now(), wait: (ms: number) => sleep(ms) }
 export async function trades(
   store: DocumentStore,
   since: number,
-  {
-    now,
-    wait,
-  }: { now(): number; wait(ms: number): Promise<unknown> } = REAL_TIME
+  { now, wait }: WatchTime = REAL_TIME
 ): Promise<"yes" | "no" | "unknown"> {
   const viewer = await getViewer()
   const waiting = new Set(["paper", "real"] as const)
