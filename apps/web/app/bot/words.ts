@@ -14,7 +14,7 @@ import type {
   SignalEntry,
   StopReason,
 } from "@ktrader/core"
-import { takesDefaultPlan } from "@ktrader/core"
+import { knowsMoney, takesDefaultPlan } from "@ktrader/core"
 import { EVERY_MINUTE } from "@ktrader/core/rules/every-minute"
 import { CONTRACT, opposite } from "@ktrader/core/units"
 import type { FeedState } from "@ktrader/ui/lib/contract"
@@ -335,7 +335,7 @@ export function actionWords(
       case "limits":
         return [
           "New limits apply from the bot's next look, also to a run that is under way.",
-          control.mode === "paper"
+          control.mode === "paper" && knowsMoney(reading.status)
             ? "On paper the bot goes by these limits alone."
             : "The bot goes by the stricter of these and the ceilings in its own environment, value by value.",
           nobody,

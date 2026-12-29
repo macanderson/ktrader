@@ -114,10 +114,10 @@ function Group({
   children: React.ReactNode
 }) {
   return (
-    <section aria-label={title} className="grid gap-4 border-t pt-5">
+    <div className="grid gap-4 border-t pt-5">
       <h3 className="font-medium">{title}</h3>
       {children}
-    </section>
+    </div>
   )
 }
 
@@ -380,7 +380,7 @@ export function BotRecord({
       title="Trade record"
       description={
         ready
-          ? `One trade is one contract, however many orders it took. All of these are ${MODE_NOTE[ready.mode]}.`
+          ? `One trade is one market, however many orders it took. All of these are ${MODE_NOTE[ready.mode]}.`
           : "Wins, losses and orders so far"
       }
       action={

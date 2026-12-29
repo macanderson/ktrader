@@ -172,6 +172,7 @@ export function BotView({
     <div className="grid gap-10">
       <Problems problems={problems} />
       <Status reading={reading} now={now} onCommand={handlers.onCommand} />
+      <Settings reading={reading} now={now} onCommand={handlers.onCommand} />
       <BotRecord record={history?.record ?? null} failed={failed} />
       <div className={cn(COLUMNS, "xl:grid-rows-[auto_1fr]")}>
         {/* First in the document, so that a phone shows it right below the status. On a wide screen it heads the side column. */}
@@ -208,11 +209,6 @@ export function BotView({
           />
         </div>
         <div className={cn(SIDE, "xl:row-start-2")}>
-          <Settings
-            reading={reading}
-            now={now}
-            onCommand={handlers.onCommand}
-          />
           <Limits reading={reading} now={now} onCommand={handlers.onCommand} />
           <Plan reading={reading} playbook={playbook} />
           <Commands commands={history?.commands ?? null} failed={failed} />
@@ -909,39 +905,39 @@ function Settings({
 }) {
   if (!usesMoney(reading.control)) return null
   const { money } = settingsNow(reading)
-  const rows: [name: string, value: string][] = [
-    ["Account started with", dollars(money.bankroll)],
-    ["Trade size", sizingWords(money.sizing)],
-    ["Smallest trade", dollars(money.minTrade)],
-    [
-      "Largest trade",
-      money.maxTrade === null ? "No cap" : dollars(money.maxTrade),
-    ],
-  ]
+  const size = sizingWords(money.sizing)
+  const isKnown = knowsMoney(reading.status)
   return (
     <Panel
       title="Trading settings"
       description="Yours to change. Only the strategy is fixed"
+      action={
+        isKnown && (
+          <ChangeSettings reading={reading} now={now} onCommand={onCommand} />
+        )
+      }
     >
-      {knowsMoney(reading.status) ? (
-        <div className="grid gap-3">
-          <dl className={ROWS}>
-            {rows.map(([name, value]) => (
-              <div
-                key={name}
-                className="flex items-baseline justify-between gap-4 py-2.5"
-              >
-                <dt className="text-muted-foreground">{name}</dt>
-                <dd className="text-right font-medium tabular-nums">{value}</dd>
-              </div>
-            ))}
-          </dl>
+      {isKnown ? (
+        <div className="grid gap-4 rounded-xl border bg-card p-5 md:p-7">
+          <StatRow>
+            <StatTile
+              label="Account started with"
+              value={dollars(money.bankroll)}
+            />
+            <StatTile label="Trade size" value={size.value} note={size.note} />
+            <StatTile label="Smallest trade" value={dollars(money.minTrade)} />
+            <StatTile
+              label="Largest trade"
+              value={
+                money.maxTrade === null ? "No cap" : dollars(money.maxTrade)
+              }
+            />
+          </StatRow>
           {reading.control.money === null && (
             <p className="text-xs text-muted-foreground">
               These apply from the next time you arm the bot.
             </p>
           )}
-          <ChangeSettings reading={reading} now={now} onCommand={onCommand} />
         </div>
       ) : (
         <Problems problems={[OLD_BOT]} />
@@ -961,7 +957,9 @@ function Limits({
 }) {
   const { status, control } = reading
   const inForce = status?.limits ?? control.limits
-  const isPaper = (status?.mode ?? control.mode) === "paper"
+  // An older bot has ceilings of its own on paper as well.
+  const isPaper =
+    (status?.mode ?? control.mode) === "paper" && knowsMoney(status)
   return (
     <Panel
       title="Limits"
@@ -973,7 +971,7 @@ function Limits({
             : "What you asked for. A bot goes by the stricter of these and its own ceilings"
       }
       action={
-        // On paper the limits are part of the trading settings, one panel up.
+        // On paper the limits are part of the trading settings.
         usesMoney(control) && knowsMoney(status) ? undefined : (
           <ChangeLimits reading={reading} now={now} onCommand={onCommand} />
         )

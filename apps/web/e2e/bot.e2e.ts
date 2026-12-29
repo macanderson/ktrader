@@ -140,18 +140,19 @@ test.describe("Bot", () => {
     // Today's result carries its sign and a mark, not a colour alone.
     const today = status.locator("div", { hasText: /^Today/ }).last()
     await expect(today).toContainText("−$4.25")
-    await expect(today).toContainText("Stops for the day after losing $25.00")
+    await expect(today).toContainText("Stops for the day after losing $500.00")
     await expect(status).toContainText("Fees $0.61")
     await expect(status).toContainText("$3.87")
-    await expect(status).toContainText("$992.05")
+    // The cash, and what was paid for the open position.
+    await expect(status).toContainText("Account value$995.75Cash $992.05")
 
     const stops = panel(main, "Distance to each stop")
-    await expect(stops).toContainText("Loss in a day$20.75 leftLimit $25.00")
+    await expect(stops).toContainText("Loss in a day$495.75 leftLimit $500.00")
     await expect(stops).toContainText(
-      "Loss in the whole run$95.75 leftLimit $100.00"
+      "Loss in the whole run$995.75 leftLimit $1,000.00"
     )
     await expect(stops).toContainText(
-      "Fall from the best point$93.54 leftLimit $100.00"
+      "Fall from the best point$993.54 leftLimit $1,000.00"
     )
     await expect(stops).toContainText("Ends Dec 29, 1:04 PM")
 
@@ -291,7 +292,7 @@ test.describe("Bot", () => {
     await expect(status).toContainText("−$4.25")
     await expect(status).toContainText("$992.05")
     await expect(panel(main, "Distance to each stop")).toContainText(
-      "$20.75 left"
+      "$495.75 left"
     )
     await looksRight(page, "bot-halted")
   })
@@ -551,7 +552,7 @@ test.describe("Bot", () => {
     await form.getByRole("button", { name: "Save settings" }).click()
     await expect(form).toHaveCount(0)
     await expect(settings).toContainText("Account started with$5,000.00")
-    await expect(settings).toContainText("Trade size$250.00")
+    await expect(settings).toContainText("Trade size$250.00The same each time")
     await expect(settings).toContainText("Arm the bot to trade with them.")
     const status = panel(main, "Bot status")
     await expect(status).toContainText("Not armed")

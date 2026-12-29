@@ -88,7 +88,7 @@ export function ChangeSettings({
     : []
   const sizing = SIZING_FIELDS[texts.sizing]
   return (
-    <div className="grid justify-items-start gap-3">
+    <div className="flex flex-wrap items-center justify-end gap-3">
       <Button
         onClick={() => {
           forget()

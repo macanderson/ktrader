@@ -474,6 +474,7 @@ const RUNNING: BotStatus & BotStatusDetails = {
 const { money: _, ...OLDER } = RUNNING
 const OFF: BotStatus = {
   ...OLDER,
+  limits: DEFAULT_LIMITS,
   runId: null,
   state: "off",
   note: "The bot is switched off.",

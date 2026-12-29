@@ -10,7 +10,7 @@ export type Env = Readonly<Record<string, string | undefined>>
 export interface Config {
   /** What this process may trade on besides paper. */
   switches: BotSwitches
-  /** The ceilings of this process. The owner's limits count where they are stricter. */
+  /** The ceilings of this process, for the demo exchange and for real money. On paper the owner's limits are the only ones. */
   ceilings: RiskLimits
   /** Paper money that new paper books start with. */
   paperCash: Micros

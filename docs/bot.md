@@ -58,7 +58,7 @@ start without the Blob store or without a Kalshi key.
 | `BOT_ALLOW_DEMO`                                    | off     | `true` lets this process trade on the demo exchange                 |
 | `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY` | none    | The key for the demo exchange                                       |
 | `BOT_ALLOW_LIVE`                                    | off     | `true` is one of the two things real money needs. See "Real money"  |
-| `BOT_PAPER_CASH`                                    | 1000    | Dollars that new paper books start with                             |
+| `BOT_PAPER_CASH`                                    | 1000    | Dollars that paper books start with before there are money settings |
 | `BOT_SHIFT_MINUTES`                                 | none    | 1 to 1440. The process hands over after this long                   |
 | `BOT_MAX_ORDER_CONTRACTS`                           | 10      | Ceiling: contracts in one order                                     |
 | `BOT_MAX_MARKET_LOSS`                               | 10      | Ceiling: dollars that one market may lose                           |
@@ -68,6 +68,9 @@ start without the Blob store or without a Kalshi key.
 | `BOT_MAX_DRAWDOWN`                                  | 100     | Ceiling: dollars that a run may fall from its best point            |
 | `BOT_MAX_ORDERS_PER_MINUTE`, `BOT_MAX_OPEN_ORDERS`  | 30, 10  | Ceilings on how busy the bot may be                                 |
 | `DATABASE_URL`                                      | none    | With it, runs, orders, fills and the equity curve go to the journal |
+
+The ceilings count on the demo exchange and for real money. On paper the owner's
+limits are the only ones, so a smaller ceiling here never overrules the page.
 
 A switch is on with exactly `true`. Any other value that is not empty or `false`
 is a mistake, and a mistake never switches something on. `BOT_ALLOW_LIVE` and
@@ -83,20 +86,20 @@ development reads too. That folder is git-ignored.
 All six live under `bot/<user id>/` in the private store. Shapes are in
 `packages/core/src/bot.ts` and `packages/db/src/bot*.ts`.
 
-| Document                       | Written by   | Holds                                                         |
-| ------------------------------ | ------------ | ------------------------------------------------------------- |
-| `control.json`                 | the owner    | `BotControl`: on or off, mode, plan, limits, the permission   |
-| `status.json`                  | the bot      | `BotStatus`: what it is doing, its numbers, why it is stopped |
-| `state.json`                   | the bot      | `BotSaved`: the lease, the books, every order, the log's end  |
-| `signals/<first seq>.jsonl`    | the bot      | The signal log, 200 lines to a file                           |
-| `activity.json`                | the bot      | The live log: its newest 500 lines                            |
-| `commands/<year>-<month>.json` | the Bot page | The list of commands: who told the bot what, and the outcome  |
+| Document                       | Written by   | Holds                                                              |
+| ------------------------------ | ------------ | ------------------------------------------------------------------ |
+| `control.json`                 | the owner    | `BotControl`: on or off, mode, plan, limits, money, the permission |
+| `status.json`                  | the bot      | `BotStatus`: what it is doing, its numbers, why it is stopped      |
+| `state.json`                   | the bot      | `BotSaved`: the lease, the books, every order, the log's end       |
+| `signals/<first seq>.jsonl`    | the bot      | The signal log, 200 lines to a file                                |
+| `activity.json`                | the bot      | The live log: its newest 500 lines                                 |
+| `commands/<year>-<month>.json` | the Bot page | The list of commands: who told the bot what, and the outcome       |
 
 The list of commands is the page's audit log (`apps/web/app/api/bot/audit.ts`).
 The bot never reads it. A command is written there before `control.json` is
 changed, and what came of it is added afterwards: done, refused or failed. A
 line without an outcome means the answer got lost, so the command may or may
-not have arrived. Arm, new limits, a new order size and clearing an order are not
+not have arrived. Arm, new limits, new trading settings and clearing an order are not
 carried out when they cannot be written down. Disarm and stop are carried out all the same, and the page says
 that they are missing from the list.
 
@@ -105,17 +108,17 @@ that they are missing from the list.
 The Bot page calls these functions of `@ktrader/db`. Each one changes
 `control.json` and raises its `revision`.
 
-| Function                                                      | What it does                                                                                                             |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `armBot(store, viewer, now, forMs)`                           | Switches the bot on and gives the permission to trade until `now + forMs`. With no rule chosen, chooses the rule on duty |
-| `disarmBot(store, viewer, now)`                               | Takes the permission back (`armedUntil: 0`). The run ends as `expired`, and what waits is canceled                       |
-| `stopBot(store, viewer, now)`                                 | Switches the bot off (`enabled: false`). The run ends as `stopped_by_owner`, and what waits is canceled                  |
-| `clearBotOrder(store, viewer, now, clientId)`                 | Gives an order without an answer up for lost. See "Orders"                                                               |
-| `setBotLimits(store, viewer, now, limits)`                    | New limits. They apply at the next look, also to a run that is under way                                                 |
-| `setBotOrderSize(store, viewer, now, contracts)`              | Contracts in every buy, on paper only. Ends the run and takes the permission back, so the new size needs a new arm       |
-| `setBotPlan(store, viewer, now, {mode, plan, flattenOnStop})` | The rule, where to trade it, and whether a stop also sells. A new rule or mode ends the run                              |
-| `readBotControl(store, viewer)`                               | The commands as the bot reads them. A missing or damaged document reads as off                                           |
-| `readBotStatus(store, viewer)`                                | The bot's last status. Null when it never wrote one                                                                      |
+| Function                                                        | What it does                                                                                                             |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `armBot(store, viewer, now, forMs, withMoney)`                  | Switches the bot on and gives the permission to trade until `now + forMs`. With no rule chosen, chooses the rule on duty |
+| `disarmBot(store, viewer, now)`                                 | Takes the permission back (`armedUntil: 0`). The run ends as `expired`, and what waits is canceled                       |
+| `stopBot(store, viewer, now)`                                   | Switches the bot off (`enabled: false`). The run ends as `stopped_by_owner`, and what waits is canceled                  |
+| `clearBotOrder(store, viewer, now, clientId)`                   | Gives an order without an answer up for lost. See "Orders"                                                               |
+| `setBotLimits(store, viewer, now, limits)`                      | New limits. They apply at the next look, also to a run that is under way                                                 |
+| `setBotMoney(store, viewer, now, settings, limits, newAccount)` | The paper account, the size of its trades and the limits, as one change. See "Money and trade size"                      |
+| `setBotPlan(store, viewer, now, {mode, plan, flattenOnStop})`   | The rule, where to trade it, and whether a stop also sells. A new rule or mode ends the run                              |
+| `readBotControl(store, viewer)`                                 | The commands as the bot reads them. A missing or damaged document reads as off                                           |
+| `readBotStatus(store, viewer)`                                  | The bot's last status. Null when it never wrote one                                                                      |
 
 After a disarm or a stop the bot holds its positions to the result, unless
 `flattenOnStop` is set. It trades again only after a new `armBot`.
@@ -127,24 +130,59 @@ the plan when the owner has chosen nothing. It also replaces the rule that was o
 duty before, `learned-odds` once a window, when that is the plan of a paper run
 that does not count. Any other plan that was chosen is never replaced.
 
-**The order size** is part of the rule, and starts at 1 contract in every buy. The
-limits only cap it: an order above one of them is not sent, and not made smaller.
-"Order size" on the Bot page changes it on paper, for a rule with a fixed number
-of contracts that does not count as proof. The page refuses a size that the limit
-on one order in force would turn down. The chosen size stays through later arms.
-A bot that reads the new size and a new arm at once ends the run and does not start
+### Money and trade size
+
+The strategy decides what to buy, at what price and when. Everything about the
+money is the owner's, in "Trading settings" on the Bot page: `BotMoney` in
+`packages/core/src/money.ts`, next to the limits in `control.json`.
+
+| Setting    | Meaning                                                                              | At the first arm     |
+| ---------- | ------------------------------------------------------------------------------------ | -------------------- |
+| `bankroll` | What a new paper account starts with                                                 | $1,000               |
+| `sizing`   | By the edge (`kelly`), a share of the account, the same money, or the same contracts | half the Kelly stake |
+| `minTrade` | A smaller trade is raised to this                                                    | $10                  |
+| `maxTrade` | A larger trade is cut to this. Null for no cap                                       | $250                 |
+
+- **By the edge.** The Kelly stake is the share of the account that grows it
+  fastest over time when the odds are right. It is larger the more the odds beat
+  the price. What the bot already holds on the same side of the same contract
+  comes off the stake, because a rule that buys every minute would otherwise bet
+  it many times over. The smallest trade still applies to each of those buys.
+- **The account value** is the cash and what was paid for open positions. Sizes
+  by the edge and by a share of the account grow and shrink with it.
+- **An order that is too large for a limit is made smaller**, to the largest
+  whole number of contracts that fits (`fitOrder`). The live log says so. When
+  that is worth less than the smallest trade, nothing is sent, and the signal
+  log has the reason.
+- **New sizes and limits** apply at the bot's next look, also to a run that is
+  under way. The page has three presets, Steady, Bold and All in, that fill in
+  the form for the account value typed there.
+- **A new account** opens when the account value changes or when the owner asks to
+  start over. The run ends and the permission is taken back. The next arm opens the
+  account once everything the old one holds has its result. The trade record in
+  the database stays.
+
+The settings count on paper only, and only for a plan that does not count as
+proof. The checksum of a counted rule names its size, so there the size in the
+rule trades. The rule's size also trades while `money` is null.
+
+The first `armBot` on paper writes the values in the table, and `PAPER_LIMITS` in
+place of limits that nobody changed. A bot from before there were money settings
+takes a document that has them for a damaged one. Such a bot leaves `money` out of
+its status, and then the page writes none and asks for an update of the bot.
+
+A bot that reads a new account and a new arm at once ends the run and does not start
 another, because an arm has to be newer than the end of the last run. So while a run
 is on, the page arms the bot only after it has read the last command.
 
 **Buying in turns.** A rule with `every: 60` looks once a minute, counted back from
 the close, and may buy again while it holds what it bought before. With 14 to 2
-minutes left there are 13 turns, one contract each. The first look within five
+minutes left there are 13 turns. The first look within five
 seconds of a turn that shows a price and the odds decides it. After that the turn is
 over, also when the order did not fill or the limits refused it. When the other side
 is bought, the exchange sets it off against what is held. The contracts of one window
-mostly win or lose together, and at 98 cents 13 of them would cost more than the
-default limit of $10 for one market: then the later purchases are refused, and the
-log says so. `permission` allows such a rule on paper only.
+mostly win or lose together, so the limit for the loss on one market is what caps
+them. `permission` allows such a rule on paper only.
 
 `permission(control, switches, lastEndTs, now)` in `@ktrader/core` is the one
 function that decides whether the bot may open positions. The page can call it
@@ -154,21 +192,23 @@ to say what an arm would still need. It answers with one sentence.
 
 The fields the page needs most:
 
-| Field                                                             | Meaning                                                                                    |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `heartbeatTs`                                                     | Last sign of life. Written at least every 30 seconds. Older than a minute: the bot is gone |
-| `state`                                                           | `off`, `starting`, `running`, `stopping`, `halted`                                         |
-| `note`                                                            | One plain sentence: what it is doing, or why it stopped                                    |
-| `stopReason`                                                      | Why the last run ended. Null while it runs                                                 |
-| `problem`                                                         | Why no new position would be opened right now, although the bot may trade. Null when fine  |
-| `revision`                                                        | The revision of the commands it has read. Behind the page's: the command has not arrived   |
-| `mode`, `liveAllowed`                                             | Where it trades, and whether the process was started with `BOT_ALLOW_LIVE=true`            |
-| `limits`                                                          | The limits in force: the stricter of the owner's and the process's ceilings                |
-| `cash`, `atRisk`, `pnlToday`, `pnlTotal`, `feesTotal`, `drawdown` | Micro-dollars. With `limits` they give the distance to every stop                          |
-| `openOrders`, `positions`                                         | As the books have them                                                                     |
-| `rule`                                                            | `{checksum, counted}` of the run. Null before the first run                                |
-| `shift`                                                           | `{holder, startedTs, endsTs, leaseUntil}` of the process that trades                       |
-| `signals`                                                         | `{seq, hash}`: the end of the signal log as far as it is in the store                      |
+| Field                                                             | Meaning                                                                                       |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `heartbeatTs`                                                     | Last sign of life. Written at least every 30 seconds. Older than a minute: the bot is gone    |
+| `state`                                                           | `off`, `starting`, `running`, `stopping`, `halted`                                            |
+| `note`                                                            | One plain sentence: what it is doing, or why it stopped                                       |
+| `stopReason`                                                      | Why the last run ended. Null while it runs                                                    |
+| `problem`                                                         | Why no new position would be opened right now, although the bot may trade. Null when fine     |
+| `revision`                                                        | The revision of the commands it has read. Behind the page's: the command has not arrived      |
+| `mode`, `liveAllowed`                                             | Where it trades, and whether the process was started with `BOT_ALLOW_LIVE=true`               |
+| `limits`                                                          | The limits in force. See \"Limits and stops\"                                                 |
+| `cash`, `atRisk`, `pnlToday`, `pnlTotal`, `feesTotal`, `drawdown` | Micro-dollars. With `limits` they give the distance to every stop                             |
+| `money`                                                           | The money settings in force. Null when the size in the rule trades. Missing from an older bot |
+| `prices`                                                          | Which exchange the prices come from, and when the newest one was quoted                       |
+| `openOrders`, `positions`                                         | As the books have them                                                                        |
+| `rule`                                                            | `{checksum, counted}` of the run. Null before the first run                                   |
+| `shift`                                                           | `{holder, startedTs, endsTs, leaseUntil}` of the process that trades                          |
+| `signals`                                                         | `{seq, hash}`: the end of the signal log as far as it is in the store                         |
 
 `halted` means the bot stopped itself and wants the owner to look: a loss limit,
 books that do not match the exchange, an order whose fate nobody can find out,
@@ -198,11 +238,23 @@ made by the rule that was frozen, and by nothing else. The checksum is in the
 
 A plan of the kind `playbook` is refused: this bot trades one rule.
 
+## The trade record
+
+The Bot page shows wins, losses, streaks, money traded and what became of the
+orders, for every run in the bot's mode or for the newest one. One trade is one
+contract market, however many orders and runs went into it. The database adds up
+the fills of each market (`listTradeTallies`) and joins the result from the
+journal. `packages/core/src/records/bot-trades.ts` works out every figure from
+that, after fees. A trade without a result counts as waiting and is in no other
+figure. The break-even win rate is the share of trades that has to win for wins and
+losses of the average size to cancel out. The newest 5,000 lines are read, one for
+each market of a run.
+
 ## Limits and stops
 
 Every order passes `checkOrder` of `packages/core/src/risk` before it is saved.
-The limits are the stricter of `control.limits` and the ceilings in the bot's
-environment, value by value. `checkOrder` looks at the size, the worst loss of
+On paper the limits are `control.limits`. Anywhere else they are the stricter of
+those and the ceilings in the bot's environment, value by value. `checkOrder` looks at the size, the worst loss of
 the market, of everything open, of the day and of the run, the fall from the
 best point, the age of the quote, the time to the close, and how many orders
 are open and were sent in the last minute. It counts orders that wait and

@@ -128,18 +128,24 @@ function sizingOf(kind: SizingKind, amount: number): MoneySizing {
   }
 }
 
-/** "By the edge, 50% of the Kelly stake". */
-export function sizingWords(sizing: MoneySizing): string {
+/** The size of a trade as a short value and a line below it: "By the edge", "50% of the Kelly stake". */
+export function sizingWords(sizing: MoneySizing): {
+  value: string
+  note: string
+} {
   const amount = limitText(SIZING_FIELDS[sizing.kind], amountOf(sizing))
   switch (sizing.kind) {
     case "kelly":
-      return `By the edge, ${amount}% of the Kelly stake`
+      return { value: "By the edge", note: `${amount}% of the Kelly stake` }
     case "percent":
-      return `${amount}% of the account`
+      return { value: `${amount}%`, note: "Of the account, each time" }
     case "dollars":
-      return dollars(sizing.dollars)
+      return { value: dollars(sizing.dollars), note: "The same each time" }
     case "contracts":
-      return `${sizing.contracts.toLocaleString("en-US")} ${sizing.contracts === 1 ? "contract" : "contracts"}`
+      return {
+        value: sizing.contracts.toLocaleString("en-US"),
+        note: `${sizing.contracts === 1 ? "Contract" : "Contracts"} each time`,
+      }
   }
 }
 

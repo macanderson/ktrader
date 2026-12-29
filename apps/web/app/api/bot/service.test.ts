@@ -1062,7 +1062,15 @@ describe("the history", () => {
       const tools = bench(owner, blobStore(), database.db)
       await writeBotStatus(tools.store, owner, STATUS)
 
-      const first = valueOf(await readHistory(tools, ask)).orders
+      const { orders: first, record } = valueOf(await readHistory(tools, ask))
+      // Two runs of this owner, 131 orders, and no fill that could have won or lost.
+      expect(record).toMatchObject({
+        state: "ready",
+        mode: "paper",
+        all: { orders: { sent: 131 }, trades: { settled: 0, winRate: null } },
+        run: { orders: { sent: 130 } },
+        isCut: false,
+      })
       if (first.state !== "ready") throw new Error("No orders were read.")
       expect(first.runs.map(({ id }) => id)).toEqual(["run-1", "run-0"])
       expect(first.runId).toBe("run-1")

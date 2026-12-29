@@ -88,10 +88,10 @@ describe("the trading settings as they are typed", () => {
 
   it("are said in words", () => {
     expect(SIZINGS.map(sizingWords)).toEqual([
-      "By the edge, 29% of the Kelly stake",
-      "12.34% of the account",
-      "$75.50",
-      "250 contracts",
+      { value: "By the edge", note: "29% of the Kelly stake" },
+      { value: "12.34%", note: "Of the account, each time" },
+      { value: "$75.50", note: "The same each time" },
+      { value: "250", note: "Contracts each time" },
     ])
   })
 })
