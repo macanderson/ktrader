@@ -7,8 +7,9 @@
  * - An order that can open a position expires within seconds, so none outlives
  *   this process for long. One that cannot expire can only close a position.
  * - All orders join one of Kalshi's order groups. Tripping it cancels them and
- *   turns away those still on their way. The gateway treats every order group on
- *   its exchange and subaccount as its own. Orders placed by hand are in none.
+ *   turns away those still on their way. The gateway stops and deletes only the
+ *   groups that this bot made, by the ids in `ownGroups`. Those of other tools on
+ *   the same account are none of its business. Orders placed by hand are in none.
  * - When an answer gets lost, nothing that could open a position is sent to that
  *   market until it is known what became of the order. Kalshi's socket and lists
  *   tell. Not finding it counts only after a wait, twice in a row, and when the
@@ -87,6 +88,14 @@ export interface GatewayOptions {
   subaccount?: number
   /** Kalshi stops everything when more contracts than this fill within 15 seconds. Left out, no size stops it. */
   groupLimit?: number
+  /**
+   * The ids of the order groups that this bot made. The gateway adds and removes
+   * them as it makes and deletes groups. Save them before an order goes out, and
+   * pass them to the next gateway: a group that is not in here is never touched.
+   * One that somebody else deletes stays in here, because a list can trail and a
+   * new group that is missing in it must not be forgotten.
+   */
+  ownGroups?: Set<string>
   /** Share it with other readers behind the same key. */
   budget?: TokenBudget
   /** For networks that need a proxy. */
@@ -133,6 +142,7 @@ export class KalshiGateway implements OrderGateway {
   private readonly now: () => number
   private readonly timing: typeof TIMING
   private readonly groupLimit: number
+  private readonly ownGroups: Set<string>
   private readonly portfolio: Portfolio
   private readonly connection: Connection
   private readonly log: OrderLog
@@ -191,6 +201,7 @@ export class KalshiGateway implements OrderGateway {
     this.now = options.now ?? Date.now
     this.timing = { ...TIMING, ...options.timing }
     this.groupLimit = options.groupLimit ?? NO_GROUP_LIMIT
+    this.ownGroups = options.ownGroups ?? new Set()
 
     const rest = new KalshiRest({
       hosts,
@@ -267,7 +278,7 @@ export class KalshiGateway implements OrderGateway {
     if (this.state !== "off") throw new Error("The gateway is running already.")
     this.state = "starting"
     this.startedTs = this.now()
-    const { run, portfolio } = this
+    const { run } = this
     /** Waits for a step, and goes no further when `stop` came in the meantime. */
     const step = async <T>(answer: Promise<T>): Promise<T> => {
       const result = await answer
@@ -275,7 +286,9 @@ export class KalshiGateway implements OrderGateway {
       return result
     }
     try {
-      const made = await step(portfolio.createGroup(this.groupLimit))
+      if (this.ownGroups.size === 0 && unsettled.length > 0)
+        await step(this.recognize(unsettled))
+      const made = await step(this.makeGroup())
       this.groupId = made
       // Read after that, so that a stop pressed elsewhere right now either shows up here or trips the new group.
       const groups = await step(this.groups())
@@ -285,8 +298,7 @@ export class KalshiGateway implements OrderGateway {
       // Our own `halt` can have looked before there was a group. From here on it knows the new one and trips it itself.
       else if (this.isStopped) await step(this.trip(made))
       for (const { id, isTripped } of groups)
-        if (!isTripped && id !== this.groupId)
-          await step(portfolio.deleteGroup(id))
+        if (!isTripped && id !== this.groupId) await step(this.removeGroup(id))
       const records = unsettled.map((order) => this.log.adopt(order))
       await step(this.connect(() => records.every(isDone)))
       this.state = "on"
@@ -461,9 +473,11 @@ export class KalshiGateway implements OrderGateway {
   }
 
   /**
-   * Works without `start` and from another process, because it trips every group
-   * it finds. It also makes one and trips that, unless it could trip its own. So a
-   * gateway elsewhere notices the stop although it is still starting or resuming.
+   * Works without `start`, because it trips every group in `ownGroups`. It also
+   * makes one and trips that, unless it could trip its own. So a gateway that
+   * shares the set notices the stop although it is still starting or resuming. A
+   * gateway with a copy, as in another process, notices only that a group it uses
+   * was tripped.
    * Resolves once Kalshi shows a group that was tripped since the call, none that is
    * still open and no order that is waiting in one. Otherwise it throws. New orders
    * are blocked here either way, and what is waiting expires by itself.
@@ -543,13 +557,40 @@ export class KalshiGateway implements OrderGateway {
    * the new one was made. So stops at the same time never delete the newest one.
    */
   private async mark(groups: readonly OrderGroup[]): Promise<void> {
-    const { portfolio } = this
-    // If the answer gets lost, the next look finds the group, trips it and makes another.
-    const made = await portfolio.createGroup(this.groupLimit, true)
+    // If the answer gets lost, the next look makes another. Nobody can tell that the lost one is ours, and it holds no order.
+    const made = await this.makeGroup(true)
     await this.trip(made, true)
     // They go last, because until then a start has to know about the stop before.
     for (const { id, isTripped } of groups)
-      if (isTripped) await portfolio.deleteGroup(id)
+      if (isTripped) await this.removeGroup(id)
+  }
+
+  /**
+   * An older bot did not save which groups it made. Our own ids of its orders
+   * prove which ones they are in.
+   */
+  private async recognize(unsettled: readonly Order[]): Promise<void> {
+    const ours = new Set(unsettled.map(({ clientId }) => clientId))
+    const made = unsettled.map(({ createdTs }) => createdTs)
+    const fromTs = Math.min(...made) - MINUTE
+    for (const row of await this.portfolio.orders({ fromTs })) {
+      const clientId = optional(readText, row, "client_order_id")
+      const groupId = optional(readText, row, "order_group_id")
+      if (clientId !== null && groupId !== null && ours.has(clientId))
+        this.ownGroups.add(groupId)
+    }
+  }
+
+  /** Noted at once, also when the start that asked for it was broken off. */
+  private async makeGroup(urgent = false): Promise<string> {
+    const id = await this.portfolio.createGroup(this.groupLimit, urgent)
+    this.ownGroups.add(id)
+    return id
+  }
+
+  private async removeGroup(id: string): Promise<void> {
+    await this.portfolio.deleteGroup(id)
+    this.ownGroups.delete(id)
   }
 
   /** A group that is not ours can tell of someone else's stop, which a `resume` that is waiting must not lift. */
@@ -559,20 +600,22 @@ export class KalshiGateway implements OrderGateway {
     if (isOurs) this.trippedHere.add(id)
   }
 
-  /** Kalshi's list. Remembers which ones are tripped. */
+  /** The groups of this bot in Kalshi's list. Remembers which ones are tripped. */
   private async groups(): Promise<OrderGroup[]> {
-    const groups = await this.portfolio.groups()
+    const all = await this.portfolio.groups()
+    const groups = all.filter(({ id }) => this.ownGroups.has(id))
     for (const { id, isTripped } of groups) if (isTripped) this.tripped.add(id)
     return groups
   }
 
-  /** Cancels the waiting orders of all groups one by one. Returns how many there were. */
+  /** Cancels the waiting orders of this bot's groups one by one. Returns how many there were. */
   private async cancelWaiting(): Promise<number> {
     const { portfolio } = this
     const rows = await portfolio.orders({ status: "resting" })
-    const waiting = rows.filter(
-      (row) => optional(readText, row, "order_group_id") !== null
-    )
+    const waiting = rows.filter((row) => {
+      const id = optional(readText, row, "order_group_id")
+      return id !== null && this.ownGroups.has(id)
+    })
     await Promise.all(
       waiting.map((row) =>
         portfolio.cancel(readText(row, "order_id"), readText(row, "ticker"))
@@ -597,7 +640,7 @@ export class KalshiGateway implements OrderGateway {
   private async reopen(): Promise<void> {
     if (this.state !== "on") throw new Error(NOT_RUNNING)
     if (this.halted === null) return
-    const { calls, portfolio } = this
+    const { calls } = this
     const known = new Set(this.tripped)
     // One of ours that is still under way would trip the new group too.
     await Promise.allSettled(this.halting)
@@ -606,7 +649,7 @@ export class KalshiGateway implements OrderGateway {
     const { stops } = this
     // News about the old group is no longer a reason to stop.
     this.groupId = null
-    const made = await portfolio.createGroup(this.groupLimit)
+    const made = await this.makeGroup()
     this.groupId = made
     // Read after that, so that a stop from another process either shows up here or trips the new group.
     const groups = await this.groups()
@@ -615,8 +658,7 @@ export class KalshiGateway implements OrderGateway {
     )
     // They go last, because until then the next start has to know about the stop.
     if (!isNews)
-      for (const { id } of groups)
-        if (id !== made) await portfolio.deleteGroup(id)
+      for (const { id } of groups) if (id !== made) await this.removeGroup(id)
     if (isNews || stops !== this.stops) return this.giveWay()
     this.isStopped = false
     this.halted = null

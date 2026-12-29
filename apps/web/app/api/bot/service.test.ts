@@ -137,6 +137,15 @@ const STATUS: BotStatus = {
 /** A bot that knows money settings. */
 const REPORT = { ...STATUS, money: null }
 
+/** The bot with real money, off and waiting for its first start. */
+const REAL_BOT = {
+  ...REPORT,
+  runId: null,
+  mode: "live" as const,
+  state: "off" as const,
+  openEnds: true,
+}
+
 /** A bot that says which paper account it trades with, as the 90-day run needs. */
 const TODAY = { ...REPORT, paperOpenedTs: 0 }
 const START: BotCommand = { kind: "paper_run", starts: true }
@@ -602,6 +611,7 @@ describe("a command", () => {
 
   it("sets the size of a real trade and its limits, and opens no account there", async () => {
     const real = bench(REAL)
+    await writeBotStatus(real.store, REAL, REAL_BOT)
     const before = valueOf(await readBot(real)).control
     expect(before.money).toEqual(REAL_MONEY)
     valueOf(await sendCommand(real, { kind: "arm", forMs: null }))
@@ -909,6 +919,7 @@ describe("a command", () => {
   it("arms real money until the owner stops it, and leaves the bot on paper alone", async () => {
     const paper = bench()
     const real = { ...paper, viewer: REAL }
+    await writeBotStatus(real.store, REAL, REAL_BOT)
     const arm: BotCommand = { kind: "arm", forMs: null }
     const { reading } = valueOf(await sendCommand(real, arm))
     expect(reading).toMatchObject({
@@ -929,8 +940,71 @@ describe("a command", () => {
     expect(stopped.reading.control.enabled).toBe(false)
   })
 
+  it("does not start real money while no bot is there to read it, so that nothing trades later by itself", async () => {
+    const real = bench(REAL)
+    const refused = async (error: string): Promise<void> => {
+      for (const forMs of [null, HOUR])
+        expect(await sendCommand(real, { kind: "arm", forMs })).toMatchObject({
+          ok: false,
+          status: 409,
+          refusal: { reason: "no_bot", error },
+        })
+      expect((await readBotControl(real.store, REAL)).control.enabled).toBe(
+        false
+      )
+    }
+    await refused(
+      "No bot for real money has reported yet, so it cannot be started. Start or update the bot's program first."
+    )
+    // The one on paper is another bot.
+    await writeBotStatus(real.store, owner, { ...REPORT, openEnds: true })
+    await refused(
+      "No bot for real money has reported yet, so it cannot be started. Start or update the bot's program first."
+    )
+    await writeBotStatus(real.store, REAL, {
+      ...REAL_BOT,
+      heartbeatTs: NOW - MINUTE - 1,
+    })
+    await refused(
+      "The bot's program is not running, so real money cannot be started. Start the program first."
+    )
+    // It reports, but nobody holds the lease: after a clean end, and on books that cannot be read.
+    await writeBotStatus(real.store, REAL, {
+      ...REAL_BOT,
+      shift: { ...REAL_BOT.shift, leaseUntil: 0 },
+    })
+    await refused(
+      "No bot can trade with real money right now, so it cannot be started. Wait until the bot's program is back."
+    )
+    await writeBotStatus(real.store, REAL, {
+      ...REAL_BOT,
+      state: "halted",
+      problem: "The saved books cannot be read.",
+      shift: { ...REAL_BOT.shift, leaseUntil: REAL_BOT.heartbeatTs },
+    })
+    await refused(
+      "No bot can trade with real money right now, so it cannot be started. The saved books cannot be read."
+    )
+    await writeBotStatus(real.store, REAL, {
+      ...REAL_BOT,
+      problem: "There is no key for real money.",
+    })
+    await refused(
+      "The bot cannot trade with real money yet, so it cannot be started. There is no key for real money."
+    )
+    await writeBotStatus(real.store, REAL, {
+      ...REAL_BOT,
+      heartbeatTs: NOW - MINUTE,
+    })
+    valueOf(await sendCommand(real, { kind: "arm", forMs: null }))
+    // A stop needs nobody there.
+    real.clock.now += HOUR
+    valueOf(await sendCommand(real, { kind: "stop" }))
+  })
+
   it("starts real money at 10 contracts an order and 60 dollars a day", async () => {
     const real = bench(REAL)
+    await writeBotStatus(real.store, REAL, REAL_BOT)
     const before = valueOf(await readBot(real)).control.limits
     expect(before).toMatchObject({
       maxOrderContracts: 10,
@@ -1000,6 +1074,10 @@ describe("a command", () => {
   ])("arms for as long as the owner says: %s", async (_, forMs) => {
     for (const viewer of [owner, REAL]) {
       const tools = bench(viewer)
+      await writeBotStatus(tools.store, viewer, {
+        ...REAL_BOT,
+        mode: viewer === REAL ? "live" : "paper",
+      })
       const sent = await sendCommand(tools, { kind: "arm", forMs })
       expect(valueOf(sent).reading.control).toMatchObject({
         enabled: true,

@@ -55,9 +55,9 @@ function realBot(desk: Bench) {
   })
   const options: Partial<TraderOptions> = {
     switches,
-    open(mode, account, now) {
+    open(mode, ...rest) {
       asked.push(mode)
-      const venue = open(mode, account, now)
+      const venue = open(mode, ...rest)
       opened.push(venue.gateway.mode)
       const place = venue.gateway.place.bind(venue.gateway)
       venue.gateway.place = (request) => {
@@ -225,8 +225,8 @@ describe("an order that nobody can find", () => {
     const asked: string[] = []
     // The order leaves, and no answer and no news ever comes back.
     const trader = desk.trader("a", {
-      open(mode, account, now) {
-        const venue = open(mode, account, now)
+      open(...args) {
+        const venue = open(...args)
         venue.gateway.place = (request) => {
           asked.push(request.clientId)
           return new Promise(() => undefined)
@@ -295,8 +295,8 @@ describe("clearing an order that nobody can find", () => {
     const line = { isDown: true }
     const asked: string[] = []
     const options: Partial<TraderOptions> = {
-      open(mode, account, now) {
-        const venue = open(mode, account, now)
+      open(...args) {
+        const venue = open(...args)
         const place = venue.gateway.place.bind(venue.gateway)
         venue.gateway.place = (request) => {
           asked.push(request.clientId)
@@ -386,8 +386,8 @@ describe("clearing an order that nobody can find", () => {
     line.isDown = false
 
     const next = desk.trader("b", {
-      open(mode, account, now) {
-        const venue = options.open?.(mode, account, now)
+      open(...args) {
+        const venue = options.open?.(...args)
         if (!venue) throw new Error("There is no place to trade.")
         const start = venue.gateway.start.bind(venue.gateway)
         // As at a real exchange: it does not start before it knows about every open order.

@@ -103,6 +103,7 @@ import {
 } from "../../bot/reading"
 import { type BotOwner, type BotSide, MODES_OF, sideOf } from "../../bot/side"
 import {
+  noBotForReal,
   OLD_BOT,
   OLD_FOR_OPEN_ENDS,
   OLD_FOR_PAPER_RUN,
@@ -686,6 +687,11 @@ async function carryOut(
       const problem = plan === null ? null : planProblem(plan)
       if (problem !== null) throw new Refused("bad_plan", problem)
       const status = await readBotStatus(store, viewer)
+      const missing = noBotForReal(
+        { side: sideOf(viewer), status, statusUnreachable: false },
+        now
+      )
+      if (missing !== null) throw new Refused("no_bot", missing)
       const { forMs } = command
       if (
         !knowsOpenEnds(status) &&

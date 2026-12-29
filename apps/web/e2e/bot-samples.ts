@@ -672,6 +672,11 @@ async function writeScene(
   }
   if (scene === "live") {
     clock.now = RUN_START - 20 * SECOND
+    // Real money starts only when its bot is there.
+    await writeBotStatus(store, viewer, {
+      ...REAL_OFF,
+      heartbeatTs: clock.now - 3 * SECOND,
+    })
     const armed = await sendCommand(tools, { kind: "arm", forMs: null })
     if (!armed.ok) throw new Error(armed.refusal.error)
     clock.now = BOT_SAMPLE_NOW

@@ -663,6 +663,20 @@ The real-money bot is a trader of its own in the same process, with the live gat
 (`apps/bot/src/venues.ts`). It trades when its owner has pressed Start on the real-money
 side of the Bot page, and until the owner presses Stop.
 
+- **The start** needs a bot that is there. The web app refuses it when the real-money bot
+  has never reported, or not within the last minute, when no process holds its lease, and
+  when it says before the first start what keeps it from trading, such as a missing key. A
+  start on paper may wait in file storage. One with real money may not: it would trade
+  later, at a moment nobody chose.
+- **Before the first start** the bot only reads the account: the cash and the positions. It
+  changes nothing there. So whether the key may trade shows only once the bot starts.
+- **Order groups.** From the first start on, the bot puts its opening orders into an order
+  group at Kalshi, so that one call can cancel them all. It saves the ids of the groups it
+  made in its state, and it stops and deletes only those. The groups of other tools on the
+  same account, and orders placed by hand, stay as they are. A bot from before this did not
+  save the ids. The next one recognizes such a group by the orders in it that had not ended.
+  A group without one stays at Kalshi, also as the mark of a stop. So stop the bot before
+  you update from such a version.
 - **The key.** It uses `KALSHI_TRADE_API_KEY_ID` and `KALSHI_TRADE_PRIVATE_KEY` when they are
   set, and otherwise the key that reads the prices. The key needs the right to trade at
   Kalshi. Without one, or when Kalshi refuses it, the Bot page says what to set, and the
@@ -685,7 +699,7 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 
 | File                              | What it proves                                                                                                    |
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `real.test.ts`                    | Real money on a stand-in exchange: starts, sizes, another strategy, cash that changes, a refused or missing key   |
+| `real.test.ts`                    | Real money on a stand-in exchange: starts, sizes, restarts, another tool's orders, a refused or missing key       |
 | `trader.test.ts`                  | The paper bot: starting, limits, save then log then send, stops, results, the quotes after a signal, counted runs |
 | `guards.test.ts`                  | Permission, restart, handover, a lost lease, an order nobody can find, the log and its checker, bad books         |
 | `turn-trace.test.ts`              | The live log: every turn told once, missed turns, refusals                                                        |
