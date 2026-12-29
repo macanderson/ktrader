@@ -10,8 +10,12 @@ import { PRICE_ONE } from "@ktrader/core"
 
 export type Check<T> = (value: unknown) => value is T
 
-/** One check for every field of `T`. */
-export type Fields<T> = { [K in keyof T]-?: Check<T[K]> }
+/** One check for every field of `T`. One that may be missing takes `optional`. */
+export type Fields<T> = {
+  [K in keyof Required<T>]: Check<
+    undefined extends T[K] ? T[K] | undefined : T[K]
+  >
+}
 
 export const isBoolean: Check<boolean> = (value) => typeof value === "boolean"
 
@@ -52,6 +56,12 @@ export const orNull =
   <T>(check: Check<T>): Check<T | null> =>
   (value): value is T | null =>
     value === null || check(value)
+
+/** For a field that older documents do not have. */
+export const optional =
+  <T>(check: Check<T>): Check<T | undefined> =>
+  (value): value is T | undefined =>
+    value === undefined || check(value)
 
 export const listOf =
   <T>(check: Check<T>): Check<T[]> =>

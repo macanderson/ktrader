@@ -174,9 +174,16 @@ is in the server's environment only, never in the repository.
 
 - One shard per dataset and UTC day, through `createBarsLoader`, `saveShard` and
   `publishDataset`. A day is saved three hours after it ended, when its results are
-  in, and never changed. The report counts the events that still had no result then
-  as `unsettled`: they are not in the data. It begins 45 days back, where Kalshi's quick endpoints
+  in, and never changed. It begins 45 days back, where Kalshi's quick endpoints
   begin.
+- **Missing events.** An event that still has no result when its day is saved is not in
+  the data. The manifest keeps the number of them with the day (`missingEvents`), the
+  report adds them up as `unsettled`, and the Backtest page shows them. A day from before
+  this was counted has no number, which is not the same as zero.
+- **Empty days.** When nothing at all comes back for a day, it stays open and every run
+  asks again. The state of the report is `waiting` then. Once the next day is due, 27
+  hours after the day ended, it is given up. The manifest lists it under `emptyDays`,
+  with all of its events as missing.
 - **The locked weeks.** `lockedFrom` is the Monday (00:00 UTC) of this week, less
   four weeks. A shard that ends after it is locked (`isLocked`): a rule may see it
   once, after its owner has committed to it. When a new week begins the datasets
@@ -262,6 +269,8 @@ interface JobsHealth {
   /** What is wrong, one sentence each. */
   problems: string[]
   missing: Missing[]
+  /** Days of the datasets that lack events, the newest first: { dataset, day, missingEvents }. */
+  incompleteDays: IncompleteDay[]
   /** By job: lastTs, goodTs, failed, lateAfterMs, isLate. */
   jobs: Record<JobName, JobHealth | null>
   /** When the journal was last copied, and how full the database was. */
@@ -280,6 +289,8 @@ interface JobsHealth {
 - The minute job is late as well when a finished event has waited more than two hours
   for a result, because the lookups fail or because Kalshi has none. An event is given
   up after three, so while no results come in there is always one that says so.
+- A day with missing events is listed in `incompleteDays` and does not change `ok`:
+  nothing brings the events back, and an alarm that never ends would hide the next one.
 - `ok` is also false once the database holds 70% of what the journal may fill.
 - It needs the owner's session, or `CRON_SECRET` sent the way the jobs get it. The
   sign-in gate (`apps/web/lib/owner/gate.ts`) does not let the secret through to this
@@ -302,7 +313,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `playbook/KXBTCD/<userId>.json`        | minute       | The same for the hourly price levels                                   |
 | `news/latest.json`                     | news         | `NewsDocument`: `{ ts, events, items, sources }`. A minute old at most |
 | `jobs/news.json`                       | news         | What the poller remembers between runs                                 |
-| `datasets/manifests/<id>.json`         | history      | `DatasetManifest`: `{ info, shards, retired }`                         |
+| `datasets/manifests/<id>.json`         | history      | `DatasetManifest`: `{ info, shards, emptyDays, retired }`              |
 | `datasets/shards/<id>/<hash>.bin`      | history      | One day of markets, packed (`unpackBars`). Never changes               |
 | `jobs/history.json`                    | history      | `HistoryState`: `{ through, lockedFrom }` by dataset                   |
 | `archive/<series>/<day>.json.gz`       | archive      | `ArchiveDay`, gzip: `{ series, day, savedTs, markets }`. Never changes |

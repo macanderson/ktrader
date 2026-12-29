@@ -74,6 +74,7 @@ export {
 export {
   type DatasetManifest,
   type DatasetShard,
+  type EmptyDay,
   isLocked,
   type JsonDocument,
   jsonDocument,
