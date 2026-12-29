@@ -287,6 +287,21 @@ function linesOf(body: Uint8Array): unknown[] {
 const textOf = (entries: readonly SignalEntry[]): string =>
   entries.map((entry) => `${JSON.stringify(entry)}\n`).join("")
 
+/** One file of the log. What is there has to be the chain so far, or nothing may be added to it. */
+async function readSegment(
+  store: DocumentStore,
+  name: string,
+  first: number
+): Promise<{ etag: string | null; kept: SignalEntry[] }> {
+  const found = await store.read(name)
+  const kept = (found ? linesOf(found.body) : []).map((line, index) => {
+    if (!isSignalEntry(line) || line.seq !== first + index)
+      throw new SignalConflict(first + index)
+    return line
+  })
+  return { etag: found ? found.etag : null, kept }
+}
+
 /** Thrown when the log holds something else where a line should go: another process wrote, or the log was changed. */
 export class SignalConflict extends Error {
   constructor(seq: number) {
@@ -297,30 +312,35 @@ export class SignalConflict extends Error {
   }
 }
 
+/** The last file of the log as its only writer left it. Hand the same one in each time: it saves reading the file before every line. */
+export interface LogTail {
+  last: { name: string; etag: string; kept: readonly SignalEntry[] } | null
+}
+
 /**
  * Adds lines at the end of the log. `entries` follow each other without a gap.
  * Safe to repeat: a line that is there already is left alone, so after a crash
  * the same lines can be handed in again. A different line under the same number
  * throws `SignalConflict`, and so does a gap before the first one.
+ *
+ * What `tail` remembers is only used for a write on the condition that the file
+ * is still that version. When it is not, the file is read again and checked.
  */
 export async function appendSignals(
   store: DocumentStore,
   viewer: Viewer,
-  entries: readonly SignalEntry[]
+  entries: readonly SignalEntry[],
+  tail: LogTail = { last: null }
 ): Promise<void> {
   const firsts = [...new Set(entries.map(({ seq }) => firstOf(seq)))]
   for (const first of firsts) {
     const mine = entries.filter(({ seq }) => firstOf(seq) === first)
+    const name = nameOf(viewer, first)
     for (let attempt = 1; ; attempt++) {
-      const found = await store.read(nameOf(viewer, first))
-      const there = found ? linesOf(found.body) : []
-      const kept: SignalEntry[] = []
-      for (const [index, line] of there.entries()) {
-        // What is there has to be the chain so far, or nothing may be added to it.
-        if (!isSignalEntry(line) || line.seq !== first + index)
-          throw new SignalConflict(first + index)
-        kept.push(line)
-      }
+      const known = tail.last?.name === name ? tail.last : null
+      // Whatever goes wrong from here on, the next try reads the file.
+      tail.last = null
+      const { etag, kept } = known ?? (await readSegment(store, name, first))
       const added: SignalEntry[] = []
       for (const entry of mine) {
         const same = kept[entry.seq - first]
@@ -336,12 +356,12 @@ export async function appendSignals(
         added.push(entry)
       }
       if (added.length === 0) break
-      const saved = await store.compareAndSwap(
-        nameOf(viewer, first),
-        textOf([...kept, ...added]),
-        found ? found.etag : null
-      )
-      if (saved !== null) break
+      const lines = [...kept, ...added]
+      const saved = await store.compareAndSwap(name, textOf(lines), etag)
+      if (saved !== null) {
+        tail.last = { name, etag: saved, kept: lines }
+        break
+      }
       // Somebody wrote in between. That can be this very write, after a lost answer: look again.
       if (attempt >= 5) throw new SignalConflict(mine[0]?.seq ?? first)
     }

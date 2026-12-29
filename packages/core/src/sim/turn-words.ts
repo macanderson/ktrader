@@ -5,11 +5,11 @@
  */
 import type { MarketView } from "../engine"
 import type { MarketSpec, Side } from "../market"
-import type { Fill, OrderRequest } from "../orders"
+import type { Fill, OrderRequest, Position } from "../orders"
 import type { Rule } from "../rule"
 import { edgeAt, entryPrice } from "../rules/signal"
 import { onYesScale } from "../rules/side"
-import { CENT, CONTRACT, DOLLAR } from "../units"
+import { CENT, CONTRACT, DOLLAR, PRICE_ONE } from "../units"
 import type { RuleState, Turn } from "./rule-engine"
 
 type Kind = Pick<MarketSpec, "kind">
@@ -131,12 +131,34 @@ export const sentWords = (
 ): string =>
   `Sent: ${request.reduceOnly ? "sell" : "buy"} ${orderName(spec, request)} or better. ${request.reason}`
 
-/** "Not sent: buy 10 UP at 54.0¢. The price is too old." */
+/** "Not sent: buy 10 UP at 54.0¢. The price is too old." A sale says "sell". */
 export const refusedWords = (
   spec: Kind,
   request: Omit<OrderRequest, "clientId">,
   why: string
-): string => `Not sent: buy ${orderName(spec, request)}. ${why}`
+): string =>
+  `Not sent: ${request.reduceOnly ? "sell" : "buy"} ${orderName(spec, request)}. ${why}`
+
+const heldName = (spec: Kind, qty: number): string =>
+  `${amount(Math.abs(qty))} ${sideName(spec, qty > 0 ? "yes" : "no")}`
+
+/** "Settled: UP. Held 2 DOWN, lost $0.92 before fees." */
+export function settledWords(
+  spec: Kind,
+  result: Side,
+  { qty, cost }: Pick<Position, "qty" | "cost">
+): string {
+  const settled = `Settled: ${sideName(spec, result)}.`
+  if (qty === 0) return `${settled} Nothing was held.`
+  const won = qty > 0 === (result === "yes")
+  const profit = (won ? Math.abs(qty) * PRICE_ONE : 0) - cost
+  const change = `${profit < 0 ? "lost" : "made"} $${(Math.abs(profit) / DOLLAR).toFixed(2)}`
+  return `${settled} Held ${heldName(spec, qty)}, ${change} before fees.`
+}
+
+/** "The run starts with 1 DOWN from the run before. Its result counts to this run." */
+export const heldOverWords = (spec: Kind, qty: number): string =>
+  `The run starts with ${heldName(spec, qty)} from the run before. Its result counts to this run.`
 
 /** "Filled: bought 10 UP at 54.0¢, fee $0.18." */
 export const fillWords = (

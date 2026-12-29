@@ -47,6 +47,7 @@ export {
   chainSignal,
   checkSignalLog,
   checkSignals,
+  type LogTail,
   NO_SIGNALS,
   readSignalLines,
   readSignals,
