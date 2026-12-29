@@ -1,3 +1,5 @@
+import * as React from "react"
+
 import { Countdown, FINAL_MINUTE } from "@ktrader/ui/kit/countdown"
 import type { Settling } from "@ktrader/ui/lib/contract"
 import { bitcoin } from "@ktrader/ui/lib/format"
@@ -5,12 +7,16 @@ import { cn } from "@ktrader/ui/lib/utils"
 
 const READINGS = 60
 
-const WIDEST = bitcoin(1_000_000)
-/**
- * Wider than any text below while Bitcoin costs less than a million. It is never
- * seen or read out: it only keeps the room for as many lines as it takes.
- */
-const LONGEST = `The average so far is ${WIDEST}, above the target of ${WIDEST}. To change the result, the rest has to average above ${WIDEST}.`
+const PRICE = "figure leading-none font-medium text-foreground"
+
+const WIDEST = bitcoin(100_000)
+/** The most this strip ever says. A price belongs between each two. */
+const LONGEST = [
+  "The average so far is ",
+  ", above the target of ",
+  ". To change the result, the rest has to average above ",
+  ".",
+]
 
 /**
  * The last minute. The result is the average of 60 readings, so as they come in
@@ -69,10 +75,8 @@ export function SettlingStrip({
           style={{ width: `${(readings / READINGS) * 100}%` }}
         />
       </div>
-      <div
-        data-longest={LONGEST}
-        className="mt-3 grid text-ui text-soft *:col-start-1 *:row-start-1 before:invisible before:col-start-1 before:row-start-1 before:font-medium before:tabular-nums before:content-[attr(data-longest)]"
-      >
+      <div className="mt-3 grid text-ui text-soft *:col-start-1 *:row-start-1">
+        <RoomForLongest />
         {settling && target !== null ? (
           <AverageSoFar settling={settling} target={target} />
         ) : (
@@ -119,7 +123,25 @@ function AverageSoFar({
 
 /** Its own line height is low: the other typeface would make every line with a price in it a little taller. */
 const Price = ({ value }: { value: number }) => (
-  <span className="figure leading-none font-medium text-foreground">
-    {bitcoin(value)}
-  </span>
+  <span className={PRICE}>{bitcoin(value)}</span>
+)
+
+/**
+ * Takes as many lines as the longest text would, at any width, and shows nothing.
+ * The words are drawn by the style sheet, so that nobody finds or hears them.
+ */
+const RoomForLongest = () => (
+  <p aria-hidden="true" className="invisible">
+    {LONGEST.map((text, i) => (
+      <React.Fragment key={text}>
+        {i > 0 && (
+          <span
+            data-text={WIDEST}
+            className={cn(PRICE, "before:content-[attr(data-text)]")}
+          />
+        )}
+        <span data-text={text} className="before:content-[attr(data-text)]" />
+      </React.Fragment>
+    ))}
+  </p>
 )
