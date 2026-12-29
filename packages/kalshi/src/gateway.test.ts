@@ -1396,6 +1396,35 @@ describe("going on after a stop", () => {
     expect(untripped(exchange)).toEqual([])
   })
 
+  it("waits for a stop of its own that is still under way", async () => {
+    const { gateway, exchange } = await setUp()
+    const { arrived, release } = exchange.hold(LIST_GROUPS, "request")
+    const stopping = gateway.halt()
+    await arrived
+    const resuming = gateway.resume()
+    release()
+    await Promise.all([stopping, resuming])
+    expect(gateway.halted).toBeNull()
+    expect(untripped(exchange)).toHaveLength(1)
+  })
+
+  it("loses against a stop from another process while it waits for its own", async () => {
+    const timing = { ...TIMING, routineMs: 1e9 }
+    const setting = await setUp({}, { timing })
+    const { gateway, exchange } = setting
+    // The other process finds the group still open and trips it. That alone would look like our own stop.
+    exchange.trouble(TRIP_GROUP, { kind: "request lost" })
+    const { arrived, release } = exchange.hold(LIST_GROUPS, "request")
+    const stopping = gateway.halt()
+    await arrived
+    const resuming = expect(gateway.resume()).rejects.toThrow("stopped again")
+    await connect(setting).gateway.halt()
+    release()
+    await Promise.all([stopping, resuming])
+    expect(gateway.halted).toBe(STOPPED)
+    expect(untripped(exchange)).toEqual([])
+  })
+
   it("lifts every stop that came before it", async () => {
     const setting = await setUp()
     const { gateway, exchange } = setting
