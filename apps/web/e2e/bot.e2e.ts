@@ -510,49 +510,92 @@ test.describe("Bot", () => {
     await looksRight(page, "bot-after-commands")
   })
 
-  test("changes the order size, and says that the bot has to be armed again", async ({
+  test("changes the account, the trade size and the limits in one form", async ({
     page,
     context,
   }) => {
     await ask(context, "running", true)
     const main = await open(page)
-    const size = panel(main, "Order size")
-    await expect(size).toContainText("Contracts in every buy1")
-    await size.getByRole("button", { name: "Change order size" }).click()
-    const form = page.getByRole("dialog", { name: "Change order size" })
+    const settings = panel(main, "Trading settings")
+    await expect(settings).toContainText("Account started with$1,000.00")
+    await expect(settings).toContainText("50% of the Kelly stake")
+    // On paper the limits are part of the settings.
+    await expect(
+      main.getByRole("button", { name: "Change limits" })
+    ).toHaveCount(0)
+    await settings.getByRole("button", { name: "Change settings" }).click()
+    const form = page.getByRole("dialog", { name: "Change trading settings" })
+    await form.getByLabel("Account value, in dollars").fill("5000")
+    await form.getByRole("button", { name: "All in" }).click()
+    const largest = form.getByLabel("Largest trade, in dollars")
+    await expect(largest).toHaveValue("5000")
+    await expect(form.getByLabel("Loss in a day, in dollars")).toHaveValue(
+      "5000"
+    )
+    await form
+      .getByLabel("How the bot picks the size")
+      .selectOption({ label: "The same money each time" })
+    await form.getByLabel("Money in each trade, in dollars").fill("250")
+    await form.getByLabel("Smallest trade, in dollars").fill("6000")
+    await form.getByRole("button", { name: "Save settings" }).click()
     await expect(form).toContainText(
-      "Arm the bot again to trade with the new size."
+      "The largest trade is below the smallest one."
     )
-    const field = form.getByLabel("Contracts in every buy")
-    await expect(field).toHaveValue("1")
-    await field.fill("100")
-    await form.getByRole("button", { name: "Save the order size" }).click()
-    await expect(form).toContainText("so no buy of 100 would be sent.")
-    await expect(field).toHaveAttribute("aria-invalid", "true")
+    await expect(largest).toHaveAttribute("aria-invalid", "true")
     expect(await accessibilityProblems(page)).toEqual([])
+    await form.getByLabel("Smallest trade, in dollars").fill("50")
+    await expect(form).toContainText("This opens a new account with $5000.")
     await page.screenshot({
-      path: `${SCREENS}/${test.info().project.name}/bot-size.png`,
+      path: `${SCREENS}/${test.info().project.name}/bot-settings.png`,
     })
-    await field.fill("5")
-    await form.getByRole("button", { name: "Save the order size" }).click()
+    await form.getByRole("button", { name: "Save settings" }).click()
     await expect(form).toHaveCount(0)
-    await expect(size).toContainText("Contracts in every buy5")
-    await expect(size).toContainText(
-      "Every buy is now for 5 contracts. Arm the bot again to trade with this size."
-    )
+    await expect(settings).toContainText("Account started with$5,000.00")
+    await expect(settings).toContainText("Trade size$250.00")
+    await expect(settings).toContainText("Arm the bot to trade with them.")
     const status = panel(main, "Bot status")
     await expect(status).toContainText("Not armed")
-    // The bot of this scene reads no commands. An arm that it read together with the new size would start nothing.
+    // The bot of this scene reads no commands. An arm that it read together with the new account would start nothing.
     await expect(
       status.getByRole("button", { name: "Arm the bot" })
     ).toBeDisabled()
-    await expect(status).toContainText(
-      "You can arm it once it has, in a few seconds."
-    )
     await expect(
       panel(main, "Commands").getByRole("listitem").first()
-    ).toContainText("Change the order size to 5 contracts")
-    await looksRight(page, "bot-size-changed")
+    ).toContainText("Change trading settings")
+    await looksRight(page, "bot-settings-changed")
+  })
+
+  test("shows wins, losses and orders, and where the prices come from", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "running")
+    const main = await open(page)
+    await expect(panel(main, "Bot status")).toContainText(
+      "Live prices from Kalshi: newest"
+    )
+    const record = panel(main, "Trade record")
+    await expect(record).toContainText("Win rate100.0%")
+    await expect(record).toContainText("1 win, 100.0%")
+    // Five contracts at 54 cents, with a fee of 9 cents.
+    await expect(record).toContainText("+$2.21")
+    await expect(record).toContainText("1 waiting for a result")
+    await expect(record).toContainText("Sent5")
+    await record.getByRole("button", { name: "Newest run" }).click()
+    await expect(record).toContainText("Sent5")
+  })
+
+  test("tells the owner to update a bot that ignores the settings", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "off")
+    const main = await open(page)
+    const settings = panel(main, "Trading settings")
+    await expect(settings).toContainText("sudo ktrader-bot update")
+    await expect(
+      settings.getByRole("button", { name: "Change settings" })
+    ).toHaveCount(0)
   })
 
   for (const [name, word] of [

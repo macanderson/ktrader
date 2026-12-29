@@ -9,8 +9,8 @@
  * - **Who may.** Every read and every command takes a viewer and asks `can()`.
  *   Arming the bot for real money asks for that permission as well.
  * - **What is written down.** A command goes into the list of commands before
- *   it is carried out. A command that can add risk (arm, new limits, a new
- *   order size, clearing an order) is not carried out when it cannot be written
+ *   it is carried out. A command that can add risk (arm, new limits, new
+ *   trading settings, clearing an order) is not carried out when it cannot be written
  *   down. One that only takes risk away (disarm, stop) is carried out all the
  *   same, and the answer says so.
  * - **Real money stays off.** This version of the bot does not trade it, so no
@@ -20,12 +20,20 @@
  */
 import {
   type BotControl,
+  knowsMoney,
   LONGEST_ARM_MS,
   planProblem,
   type RunMode,
   signalCosts,
   type SignalHead,
+  usesMoney,
 } from "@ktrader/core"
+import {
+  mergeTallies,
+  orderStats,
+  tradeOf,
+  tradeStats,
+} from "@ktrader/core/records/bot-trades"
 import type { Db, DocumentStore, Viewer } from "@ktrader/db"
 import {
   armBot,
@@ -35,13 +43,15 @@ import {
   disarmBot,
   listEquity,
   listOrders,
+  listOrderTallies,
   listRuns,
+  listTradeTallies,
   readBotActivity,
   readBotControl,
   readBotStatus,
   readSignals,
   setBotLimits,
-  setBotOrderSize,
+  setBotMoney,
   stopBot,
 } from "@ktrader/db"
 import { isId } from "@ktrader/db/check"
@@ -56,13 +66,17 @@ import type {
   CommandList,
   CommandOutcome,
   LogCheck,
+  MoneySettings,
   OrderHistory,
+  RecordView,
   Refusal,
   RefusalReason,
+  TradeRecord,
 } from "../../bot/api"
-import { limitProblem, limitsProblem, SIZE_FIELD } from "../../bot/limits"
+import { limitsProblem } from "../../bot/limits"
+import { moneyProblem } from "../../bot/money"
 import { lostOrders, readingOf } from "../../bot/reading"
-import { sizeProblem } from "../../bot/words"
+import { OLD_BOT } from "../../bot/words"
 import {
   commandsName,
   readCommands,
@@ -117,6 +131,9 @@ export const LOG_LINES = 100
 export const ORDERS_AT_ONCE = 100
 /** Runs to choose from. */
 const NEWEST_RUNS = 20
+/** Markets that the record counts, and how many of them are listed. */
+export const MOST_TRADES = 5_000
+export const TRADES_LISTED = 50
 /** Commands on the page. */
 export const NEWEST_COMMANDS = 20
 /** A run writes its profit down about twice a minute. */
@@ -261,6 +278,50 @@ async function readOrders(
   }
 }
 
+/**
+ * Wins, losses and orders of every run in the mode that the bot trades in. The
+ * record is counted from the fills and the results in the database, so it
+ * covers what the bot did before it had one.
+ */
+async function readRecord({
+  openDb,
+  viewer,
+  store,
+}: BotTools): Promise<TradeRecord> {
+  try {
+    const db = await openDb()
+    if (!db) return { state: "no_database" }
+    const mode =
+      (await readBotStatus(store, viewer).catch(() => null))?.mode ??
+      (await readBotControl(store, viewer)).control.mode
+    const [runs, tallies, orders] = await Promise.all([
+      listRuns(db, viewer, { limit: NEWEST_RUNS }),
+      listTradeTallies(db, viewer, mode, MOST_TRADES),
+      listOrderTallies(db, viewer, mode),
+    ])
+    const viewOf = (isIn: (runId: string) => boolean): RecordView => {
+      const trades = mergeTallies(
+        tallies.filter(({ runId }) => isIn(runId))
+      ).map(tradeOf)
+      return {
+        trades: tradeStats(trades),
+        orders: orderStats(orders.filter(({ runId }) => isIn(runId))),
+        recent: trades.sort((a, b) => b.ts - a.ts).slice(0, TRADES_LISTED),
+      }
+    }
+    const newest = runs.rows.find((run) => run.mode === mode)
+    return {
+      state: "ready",
+      mode,
+      all: viewOf(() => true),
+      run: newest ? viewOf((runId) => runId === newest.id) : null,
+      isCut: tallies.length === MOST_TRADES,
+    }
+  } catch {
+    return { state: "unreachable" }
+  }
+}
+
 const listCommands = async ({
   store,
   viewer,
@@ -280,12 +341,13 @@ export async function readHistory(
   if (!can(tools.viewer, "practice_bot")) return NOT_ALLOWED
   if (tools.store.kind === "memory") return NO_FILE_STORAGE
   const now = tools.now()
-  const [log, orders, commands] = await Promise.all([
+  const [log, orders, record, commands] = await Promise.all([
     readLog(tools, request.check, now),
     readOrders(tools, request),
+    request.before === null ? readRecord(tools) : null,
     listCommands(tools),
   ])
-  return yes({ now, ...log, orders, commands })
+  return yes({ now, ...log, orders, record, commands })
 }
 
 /** The bot's live log, newest line first. */
@@ -330,11 +392,17 @@ function parseCommand(body: unknown): BotCommand | Answer<never> {
         ? { kind: "limits", limits: sent.limits as BotControl["limits"] }
         : no(400, "bad_limits", problem)
     }
-    case "size": {
-      const problem = limitProblem(SIZE_FIELD, sent.contracts)
-      return problem === null
-        ? { kind: "size", contracts: sent.contracts as number }
-        : no(400, "bad_size", `${SIZE_FIELD.label}: ${problem}`)
+    case "money": {
+      const { money, limits, newAccount } = sent
+      const problem = moneyProblem(money) ?? limitsProblem(limits)
+      if (problem !== null) return no(400, "bad_money", problem)
+      if (typeof newAccount !== "boolean") return BAD_REQUEST
+      return {
+        kind: "money",
+        money: money as MoneySettings,
+        limits: limits as BotControl["limits"],
+        newAccount,
+      }
     }
     case "clear": {
       const { clientId } = sent
@@ -349,7 +417,7 @@ function parseCommand(body: unknown): BotCommand | Answer<never> {
 const TAKES_RISK_AWAY: Record<BotCommand["kind"], boolean> = {
   arm: false,
   limits: false,
-  size: false,
+  money: false,
   // Without the order in its books the bot can be armed again.
   clear: false,
   disarm: true,
@@ -409,7 +477,9 @@ async function carryOut(
           "too_long",
           `A permission for ${MODE_WORDS[mode]} lasts ${LONGEST_ARM_MS[mode] / (24 * 60 * MINUTE)} days at most. Choose a shorter time.`
         )
-      await armBot(store, viewer, now, command.forMs)
+      // An older bot takes commands with money settings for damaged ones.
+      const status = await readBotStatus(store, viewer)
+      await armBot(store, viewer, now, command.forMs, knowsMoney(status))
       break
     }
     case "disarm":
@@ -421,14 +491,16 @@ async function carryOut(
     case "limits":
       await setBotLimits(store, viewer, now, command.limits)
       break
-    case "size": {
-      const { contracts } = command
-      const control = await controlNow(store, viewer)
-      const status = await readBotStatus(store, viewer)
-      const problem =
-        sizeProblem({ control, status }, contracts) ??
-        (await setBotOrderSize(store, viewer, now, contracts))
-      if (problem !== null) throw new Refused("bad_size", problem)
+    case "money": {
+      const { money, limits, newAccount } = command
+      if (!usesMoney(await controlNow(store, viewer)))
+        throw new Refused(
+          "not_paper",
+          "These settings are for paper money, and for a rule that is not frozen as proof."
+        )
+      if (!knowsMoney(await readBotStatus(store, viewer)))
+        throw new Refused("old_bot", OLD_BOT)
+      await setBotMoney(store, viewer, now, money, limits, newAccount)
       break
     }
     case "clear": {

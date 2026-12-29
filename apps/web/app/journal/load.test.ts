@@ -10,12 +10,7 @@ import {
   readJournal,
   STORAGE_PROBLEM,
 } from "./load"
-import {
-  openSources,
-  quarterOf,
-  samplesAllowed,
-  type Sources,
-} from "./sources"
+import { openSources, quarterOf, samplesAllowed, type Sources } from "./sources"
 
 const MINUTE = 60_000
 /** The owner opened the sealed weeks on this day. */
@@ -151,9 +146,10 @@ describe("the list of predictions", () => {
     expect(journalPath("calls")).toBe("/journal?show=calls")
     expect(journalPath("all", "a b")).toBe("/journal?show=all&before=a+b")
     const address = new URL(journalPath("all", "a b"), "http://localhost")
-    expect(
-      journalRequest(Object.fromEntries(address.searchParams))
-    ).toEqual({ show: "all", before: "a b" })
+    expect(journalRequest(Object.fromEntries(address.searchParams))).toEqual({
+      show: "all",
+      before: "a b",
+    })
   })
 })
 

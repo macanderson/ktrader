@@ -21,12 +21,9 @@ import {
   LIMIT_FIELDS,
   type LimitField,
   type LimitKey,
-  limitText,
   limitTexts,
   type LimitTexts,
-  parseLimit,
   parseLimits,
-  SIZE_FIELD,
 } from "./limits"
 import { lostOrders } from "./reading"
 import type { Sent } from "./store"
@@ -36,7 +33,6 @@ import {
   askedWords,
   mustArmWait,
   NO_REAL_MONEY,
-  sizeProblem,
 } from "./words"
 
 /** Gives a command to the server and says how it went. Never rejects. */
@@ -55,7 +51,7 @@ const SPANS = [
 type SpanName = (typeof SPANS)[number]["value"]
 
 /** What a dialog needs to send one command and to say how it went. */
-function useSend(onCommand: SendCommand, onDone: (sent: Sent) => void) {
+export function useSend(onCommand: SendCommand, onDone: (sent: Sent) => void) {
   const [isSending, setSending] = React.useState(false)
   const [problem, setProblem] = React.useState<string | null>(null)
   async function send(command: BotCommand): Promise<void> {
@@ -70,7 +66,7 @@ function useSend(onCommand: SendCommand, onDone: (sent: Sent) => void) {
 }
 
 /** What the action will do, a paragraph each. The first is the dialog's description. */
-function Words({ lines }: { lines: readonly string[] }) {
+export function Words({ lines }: { lines: readonly string[] }) {
   const [first, ...rest] = lines
   return (
     <>
@@ -84,7 +80,7 @@ function Words({ lines }: { lines: readonly string[] }) {
   )
 }
 
-function Problem({ problem }: { problem: string | null }) {
+export function Problem({ problem }: { problem: string | null }) {
   if (problem === null) return null
   return (
     <p role="alert" className="text-sm font-medium text-destructive">
@@ -93,7 +89,7 @@ function Problem({ problem }: { problem: string | null }) {
   )
 }
 
-function NotNow() {
+export function NotNow() {
   return (
     <DialogClose render={<Button variant="outline" className="touch-target" />}>
       Not now
@@ -348,109 +344,6 @@ export function ClearOrders({
 function hintOf(reading: BotReading, field: LimitField): string {
   const asked = askedWords(reading, field)
   return asked === null ? field.hint : `${field.hint} ${asked}.`
-}
-
-/** What is wrong with a typed order size, or the size. */
-function readSize(
-  reading: BotReading,
-  size: number,
-  typed: string
-): { value: number } | { problem: string } {
-  const parsed = parseLimit(SIZE_FIELD, typed)
-  if ("problem" in parsed) return parsed
-  if (parsed.value === size) return { problem: "This is the size already." }
-  const problem = sizeProblem(reading, parsed.value)
-  return problem === null ? parsed : { problem }
-}
-
-/** The button that opens the order size, and the form behind it. `size` is what the plan has now. */
-export function ChangeSize({
-  reading,
-  size,
-  now,
-  onCommand,
-}: {
-  reading: BotReading
-  size: number
-  now: number
-  onCommand: SendCommand
-}) {
-  const [isOpen, setOpen] = React.useState(false)
-  const [text, setText] = React.useState("")
-  const [isChecked, setChecked] = React.useState(false)
-  const [done, setDone] = React.useState<string | null>(null)
-  const { isSending, problem, send, forget } = useSend(onCommand, (sent) => {
-    setOpen(false)
-    setDone(sent.text)
-  })
-  const parsed = readSize(reading, size, text)
-  return (
-    <div className="grid justify-items-start gap-3">
-      <Button
-        variant="outline"
-        onClick={() => {
-          forget()
-          setDone(null)
-          setText(limitText(SIZE_FIELD, size))
-          setChecked(false)
-          setOpen(true)
-        }}
-        className="touch-target"
-      >
-        Change order size
-      </Button>
-      <p
-        aria-live="polite"
-        className={cn("text-ui font-medium", done === null && "sr-only")}
-      >
-        {done}
-      </p>
-      <Dialog
-        open={isOpen}
-        onOpenChange={(next) => {
-          if (next || !isSending) setOpen(next)
-        }}
-      >
-        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Change order size</DialogTitle>
-            <Words lines={actionWords("size", reading, now)} />
-          </DialogHeader>
-          <form
-            id="bot-size"
-            noValidate
-            onSubmit={(event) => {
-              event.preventDefault()
-              setChecked(true)
-              if ("value" in parsed)
-                void send({ kind: "size", contracts: parsed.value })
-            }}
-          >
-            <TextField
-              label={SIZE_FIELD.label}
-              hint={SIZE_FIELD.hint}
-              error={isChecked && "problem" in parsed ? parsed.problem : null}
-              value={text}
-              maxLength={16}
-              onChange={setText}
-            />
-          </form>
-          <Problem problem={problem} />
-          <DialogFooter>
-            <NotNow />
-            <Button
-              type="submit"
-              form="bot-size"
-              disabled={isSending}
-              className="touch-target"
-            >
-              {isSending ? "Saving" : "Save the order size"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
-  )
 }
 
 /** The button that opens the limits, and the form behind it. */

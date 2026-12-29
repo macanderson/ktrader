@@ -68,6 +68,87 @@ export const PAPER_LIMITS: RiskLimits = {
   minSecondsToClose: 5,
 }
 
+/** Whether settings start a new paper account: when they ask for one, or for another amount of money. */
+export const opensAccount = (
+  before: Pick<BotMoney, "bankroll"> | null,
+  settings: Pick<BotMoney, "bankroll">,
+  newAccount: boolean
+): boolean =>
+  newAccount || settings.bankroll !== (before ?? DEFAULT_MONEY).bankroll
+
+export type MoneyPreset = "steady" | "bold" | "all_in"
+
+/** Shares of the starting money, except `fraction`, which is the share of the Kelly stake. */
+const PRESETS: Record<
+  MoneyPreset,
+  Record<
+    "fraction" | "min" | "max" | "market" | "open" | "day" | "total",
+    number
+  >
+> = {
+  steady: {
+    fraction: 0.25,
+    min: 0.01,
+    max: 0.1,
+    market: 0.1,
+    open: 0.25,
+    day: 0.2,
+    total: 0.5,
+  },
+  // For a thousand dollars this is `DEFAULT_MONEY` with `PAPER_LIMITS`.
+  bold: {
+    fraction: 0.5,
+    min: 0.01,
+    max: 0.25,
+    market: 0.25,
+    open: 0.5,
+    day: 0.5,
+    total: 1,
+  },
+  all_in: {
+    fraction: 1,
+    min: 0.02,
+    max: 1,
+    market: 1,
+    open: 1,
+    day: 1,
+    total: 1,
+  },
+}
+
+/** A whole set of sizes and loss limits for an account of this size. The limits that are no amounts of money stay as they are. */
+export function moneyPreset(
+  name: MoneyPreset,
+  bankroll: Micros,
+  limits: RiskLimits
+): { money: Omit<BotMoney, "openedTs">; limits: RiskLimits } {
+  const shares = PRESETS[name]
+  // In whole cents, and never nothing.
+  const of = (share: number): Micros =>
+    Math.max(1, Math.round((bankroll * share) / (DOLLAR / 100))) *
+    (DOLLAR / 100)
+  return {
+    money: {
+      bankroll,
+      sizing: { kind: "kelly", fraction: shares.fraction },
+      minTrade: of(shares.min),
+      maxTrade: of(shares.max),
+    },
+    limits: {
+      ...limits,
+      maxOrderContracts: Math.max(
+        limits.maxOrderContracts,
+        PAPER_LIMITS.maxOrderContracts
+      ),
+      maxMarketLoss: of(shares.market),
+      maxOpenLoss: of(shares.open),
+      maxDailyLoss: of(shares.day),
+      maxTotalLoss: of(shares.total),
+      maxDrawdown: of(shares.total),
+    },
+  }
+}
+
 /** What an account is worth: its cash, and what is open at what it cost. */
 export const accountValue = (
   cash: Micros,

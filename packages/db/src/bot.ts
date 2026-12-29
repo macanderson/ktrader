@@ -19,6 +19,7 @@ import {
   type BotShift,
   type BotState,
   type BotStatus,
+  type BotStatusDetails,
   DEFAULT_LIMITS,
   DEFAULT_MONEY,
   defaultPlan,
@@ -27,6 +28,7 @@ import {
   type MoneySizing,
   type Order,
   type OrderStatus,
+  opensAccount,
   PAPER_LIMITS,
   type Position,
   type RiskLimits,
@@ -379,11 +381,11 @@ export const setBotMoney = (
   newAccount: boolean
 ): Promise<void> =>
   changeBotControl(store, viewer, now, ({ money }) => {
-    const before = money ?? DEFAULT_MONEY
-    const opens = newAccount || settings.bankroll !== before.bankroll
+    const { openedTs } = money ?? DEFAULT_MONEY
+    const opens = opensAccount(money, settings, newAccount)
     return {
       limits,
-      money: { ...settings, openedTs: opens ? now : before.openedTs },
+      money: { ...settings, openedTs: opens ? now : openedTs },
       ...(opens && { armedUntil: 0 }),
     }
   })
@@ -450,18 +452,26 @@ const isStatus = shape<BotStatus>({
   problem: orNull(isText),
 })
 
-const statusOf = ({ userId }: Viewer): JsonDocument<BotStatus> =>
-  jsonDocument(`bot/${userId}/status.json`, parseWith(isStatus))
+/** The details are optional, and a bot of any age may leave them out. */
+const isReport: Check<BotStatus & BotStatusDetails> = (
+  value
+): value is BotStatus & BotStatusDetails => isStatus(value)
+
+const statusOf = ({
+  userId,
+}: Viewer): JsonDocument<BotStatus & BotStatusDetails> =>
+  jsonDocument(`bot/${userId}/status.json`, parseWith(isReport))
 
 /** Only the bot calls this. */
 export const writeBotStatus = (
   store: DocumentStore,
   viewer: Viewer,
-  status: BotStatus
+  status: BotStatus & BotStatusDetails
 ): Promise<void> => statusOf(viewer).save(store, status)
 
 /** Null when the bot has never run, or left something unreadable. */
 export const readBotStatus = async (
   store: DocumentStore,
   viewer: Viewer
-): Promise<BotStatus | null> => (await statusOf(viewer).load(store)).value
+): Promise<(BotStatus & BotStatusDetails) | null> =>
+  (await statusOf(viewer).load(store)).value

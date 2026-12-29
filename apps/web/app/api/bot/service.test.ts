@@ -125,12 +125,25 @@ const STATUS: BotStatus = {
   problem: null,
 }
 
+/** A bot that knows money settings. */
+const REPORT = { ...STATUS, money: null }
+
 const COMMANDS: BotCommand[] = [
   { kind: "arm", forMs: 4 * HOUR },
   { kind: "disarm" },
   { kind: "stop" },
   { kind: "limits", limits: { ...DEFAULT_LIMITS, maxDailyLoss: 10_000_000 } },
-  { kind: "size", contracts: 5 },
+  {
+    kind: "money",
+    money: {
+      bankroll: 5_000_000_000,
+      sizing: { kind: "kelly", fraction: 0.5 },
+      minTrade: 25_000_000,
+      maxTrade: null,
+    },
+    limits: { ...DEFAULT_LIMITS, maxDailyLoss: 500_000_000 },
+    newAccount: false,
+  },
 ]
 
 const LOST: Order = {
@@ -491,63 +504,100 @@ describe("a command", () => {
     expect((await tools.store.list("", null)).documents).toEqual([])
   })
 
-  it.each([0, -1, 2.5, "5", null, undefined, 10_001])(
-    "refuses the order size %j",
-    async (contracts) => {
-      const tools = bench()
-      expect(
-        await sendCommand(tools, { kind: "size", contracts })
-      ).toMatchObject({
-        ok: false,
-        status: 400,
-        refusal: { reason: "bad_size" },
-      })
-      expect((await tools.store.list("", null)).documents).toEqual([])
-    }
-  )
+  const SETTINGS = {
+    bankroll: 5_000_000_000,
+    sizing: { kind: "percent", percent: 5 },
+    minTrade: 25_000_000,
+    maxTrade: 400_000_000,
+  } as const
+  const setMoney = (changes: object = {}, more: object = {}) => ({
+    kind: "money",
+    money: { ...SETTINGS, ...changes },
+    limits: { ...DEFAULT_LIMITS, maxMarketLoss: 500_000_000 },
+    newAccount: false,
+    ...more,
+  })
 
-  it("a new order size takes the permission back, and the next arm keeps it", async () => {
+  it.each([
+    [{ bankroll: 0 }, "Account value"],
+    [{ bankroll: "5000" }, "Account value"],
+    [{ minTrade: -1 }, "Smallest trade"],
+    [{ maxTrade: 0 }, "Largest trade"],
+    [{ maxTrade: 10_000_000 }, "below the smallest"],
+    [{ sizing: { kind: "percent", percent: 101 } }, "Share of the account"],
+    [{ sizing: { kind: "contracts", contracts: 2.5 } }, "Contracts in each"],
+    [{ sizing: { kind: "percent" } }, "incomplete"],
+    [{ sizing: { kind: "martingale", times: 2 } }, "incomplete"],
+    [{ openedTs: 7 }, "incomplete"],
+  ])("refuses the money settings %j", async (changes, says) => {
     const tools = bench()
+    const answer = await sendCommand(tools, setMoney(changes))
+    expect(answer).toMatchObject({
+      ok: false,
+      status: 400,
+      refusal: { reason: "bad_money" },
+    })
+    expect(!answer.ok && answer.refusal.error).toContain(says)
+    expect((await tools.store.list("", null)).documents).toEqual([])
+  })
+
+  it("saves the money settings with the limits, and a new account takes the permission back", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, REPORT)
     valueOf(await sendCommand(tools, { kind: "arm", forMs: HOUR }))
     tools.clock.now += MINUTE
-    const sized = valueOf(
-      await sendCommand(tools, { kind: "size", contracts: 5 })
-    )
-    expect(sized.reading.permission.ok).toBe(false)
-    expect(sized.reading.control.limits).toEqual(DEFAULT_LIMITS)
+    const opened = valueOf(await sendCommand(tools, setMoney()))
+    expect(opened.reading.permission.ok).toBe(false)
+    expect(opened.reading.control).toMatchObject({
+      money: { ...SETTINGS, openedTs: tools.clock.now },
+      limits: { maxMarketLoss: 500_000_000 },
+    })
     tools.clock.now += MINUTE
+    valueOf(await sendCommand(tools, { kind: "arm", forMs: HOUR }))
+    // Another size alone goes to the run that is under way.
+    const sized = valueOf(
+      await sendCommand(tools, setMoney({ minTrade: 50_000_000 }))
+    )
+    expect(sized.reading.permission.ok).toBe(true)
+    expect(sized.reading.control.money).toMatchObject({ minTrade: 50_000_000 })
+  })
+
+  it("never writes money settings for a bot that cannot read them", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, STATUS)
+    expect(await sendCommand(tools, setMoney())).toMatchObject({
+      ok: false,
+      status: 409,
+      refusal: { reason: "old_bot" },
+    })
     const armed = valueOf(
       await sendCommand(tools, { kind: "arm", forMs: HOUR })
     )
-    expect(armed.reading.permission.ok).toBe(true)
-    expect(armed.reading.control.plan).toMatchObject({
-      rule: { size: { kind: "contracts", contracts: 5 } },
+    expect(armed.reading.control).toMatchObject({
+      money: null,
+      limits: DEFAULT_LIMITS,
     })
   })
 
-  it("refuses an order size that the bot's server would never let through", async () => {
+  it("leaves a plan alone whose rule names the size", async () => {
     const tools = bench()
-    const limits = { ...DEFAULT_LIMITS, maxOrderContracts: 100 }
-    const { reading } = valueOf(
-      await sendCommand(tools, { kind: "limits", limits })
-    )
-    await writeBotStatus(tools.store, owner, {
-      ...STATUS,
-      revision: reading.control.revision,
+    await setBotPlan(tools.store, owner, NOW - MINUTE, {
+      mode: "demo",
+      plan: defaultPlan(),
+      flattenOnStop: false,
     })
-    const answer = await sendCommand(tools, { kind: "size", contracts: 100 })
-    expect(answer).toMatchObject({
+    expect(await sendCommand(tools, setMoney())).toMatchObject({
       ok: false,
       status: 409,
-      refusal: {
-        reason: "bad_size",
-        error:
-          "The bot's server allows 10 contracts in one order at most, so no buy of 100 would be sent.",
-      },
+      refusal: { reason: "not_paper" },
     })
-    const { control } = await readBotControl(tools.store, owner)
-    expect(control.revision).toBe(reading.control.revision)
-    valueOf(await sendCommand(tools, { kind: "size", contracts: 10 }))
+    expect((await readBotControl(tools.store, owner)).control.money).toBeNull()
+  })
+
+  it("no longer takes a bare number of contracts", async () => {
+    expect(
+      await sendCommand(bench(), { kind: "size", contracts: 5 })
+    ).toMatchObject({ ok: false, status: 400 })
   })
 
   it("has a field for every limit the bot knows", () => {

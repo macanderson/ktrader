@@ -16,11 +16,14 @@ import { randomUUID } from "node:crypto"
 import {
   type ActivityLine,
   type BotStatus,
+  type BotStatusDetails,
   DEFAULT_LIMITS,
+  DEFAULT_MONEY,
   defaultPlan,
   type EquityPoint,
   type Fill,
   type Order,
+  PAPER_LIMITS,
   ruleChecksum,
   type SignalEntry,
   type SignalLine,
@@ -40,6 +43,7 @@ import {
   type Viewer,
   writeBotStatus,
 } from "@ktrader/db"
+import { outcomes } from "@ktrader/db/schema"
 import { formatMarket } from "@ktrader/kalshi/tickers"
 
 import { sendCommand } from "../app/api/bot/service"
@@ -426,7 +430,7 @@ const SAMPLE_EQUITY: EquityPoint[] = [
   pnl: Math.round(pnl * DOLLAR),
 }))
 
-const RUNNING: BotStatus = {
+const RUNNING: BotStatus & BotStatusDetails = {
   runId: SAMPLE_RUN,
   heartbeatTs: BOT_SAMPLE_NOW - 3 * SECOND,
   revision: 0,
@@ -435,7 +439,7 @@ const RUNNING: BotStatus = {
   stopReason: null,
   note: `Trading the rule ${CHECKSUM} on paper money.`,
   liveAllowed: false,
-  limits: DEFAULT_LIMITS,
+  limits: PAPER_LIMITS,
   cash: 992_050_000,
   atRisk: 3_870_000,
   pnlToday: -4_250_000,
@@ -462,10 +466,14 @@ const RUNNING: BotStatus = {
   },
   signals: NO_SIGNALS,
   problem: null,
+  money: DEFAULT_MONEY,
+  prices: { source: "kalshi", lastTs: BOT_SAMPLE_NOW - 4 * SECOND },
 }
 
+/** An older bot: it says nothing about money settings, because it does not know them. */
+const { money: _, ...OLDER } = RUNNING
 const OFF: BotStatus = {
-  ...RUNNING,
+  ...OLDER,
   runId: null,
   state: "off",
   note: "The bot is switched off.",
@@ -517,8 +525,8 @@ const toolsOn = (
 async function writeLog(
   store: DocumentStore,
   viewer: Viewer,
-  status: BotStatus
-): Promise<BotStatus> {
+  status: BotStatus & BotStatusDetails
+): Promise<BotStatus & BotStatusDetails> {
   const entries = sampleEntries()
   await appendSignals(store, viewer, entries)
   const last = entries.at(-1)
@@ -665,6 +673,25 @@ async function writeHistory(viewer: Viewer): Promise<Db> {
     fills: SAMPLE_FILLS,
     equity: SAMPLE_EQUITY,
   })
+  // The journal has the result of the first window. The other one is still open.
+  await db
+    .insert(outcomes)
+    .values({
+      ticker: windowClosing(FIRST),
+      eventTicker: "SAMPLE",
+      seriesTicker: "KXBTC15M",
+      kind: "updown",
+      openTs: FIRST - 15 * MINUTE,
+      closeTs: FIRST,
+      floorStrike: 88_400,
+      capStrike: null,
+      settledAt: 88_431.5,
+      result: "yes",
+      volume: 1_000,
+      settledTs: FIRST + MINUTE,
+      recordedTs: FIRST + MINUTE,
+    })
+    .onConflictDoNothing()
   return db
 }
 

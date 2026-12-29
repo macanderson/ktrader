@@ -84,12 +84,10 @@ export async function readJournal(
 ): Promise<JournalRead> {
   const { now, store } = sources
   const problems: string[] = []
-  const page = await fromDatabase(quarterOf(now), request).catch(
-    () => {
-      problems.push(DATABASE_PROBLEM)
-      return null
-    }
-  )
+  const page = await fromDatabase(quarterOf(now), request).catch(() => {
+    problems.push(DATABASE_PROBLEM)
+    return null
+  })
   // In the permanent journal every minute is a page of its own, so the list of
   // all of them is not mixed with file storage: it would not fit together.
   const wantsRecent =

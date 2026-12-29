@@ -1,8 +1,8 @@
 "use client"
 
 import type { BotStatus, Order, StopDistance } from "@ktrader/core"
-import { orderSize, sizedPlan } from "@ktrader/core"
-import { runPnl } from "@ktrader/core/bot"
+import { knowsMoney, runPnl, usesMoney } from "@ktrader/core/bot"
+import { accountValue } from "@ktrader/core/money"
 import type { Qty } from "@ktrader/core/units"
 import { Badge } from "@ktrader/ui/components/badge"
 import { Button } from "@ktrader/ui/components/button"
@@ -38,7 +38,6 @@ import {
 import {
   BotActions,
   ChangeLimits,
-  ChangeSize,
   ClearOrders,
   type SendCommand,
 } from "@/app/bot/actions"
@@ -50,7 +49,9 @@ import type {
   OrderHistory,
   RunView,
 } from "@/app/bot/api"
-import { LIMIT_FIELDS, limitWords, SIZE_FIELD } from "@/app/bot/limits"
+import { LIMIT_FIELDS, limitWords } from "@/app/bot/limits"
+import { sizingWords } from "@/app/bot/money"
+import { ChangeSettings, settingsNow } from "@/app/bot/settings"
 import {
   armedWords,
   askedWords,
@@ -60,9 +61,10 @@ import {
   logWords,
   MODE_WORDS,
   momentWords,
+  OLD_BOT,
   ORDER_WORDS,
+  priceWords,
   type Reported,
-  sizeProblem,
 } from "@/app/bot/words"
 import { DataTable } from "@/components/data-table"
 import { Problems } from "@/components/held-back"
@@ -70,6 +72,7 @@ import { MoreLink } from "@/components/more-link"
 import { PageHeader } from "@/components/page-header"
 import { Playbook, type PlaybookData } from "@/components/playbook"
 import { RuleSummary } from "@/components/views/backtest"
+import { BotRecord } from "@/components/views/bot-record"
 import { RowsSkeleton } from "@/components/views/now"
 import { tickerName, tradeWords } from "@/lib/records"
 
@@ -169,6 +172,7 @@ export function BotView({
     <div className="grid gap-10">
       <Problems problems={problems} />
       <Status reading={reading} now={now} onCommand={handlers.onCommand} />
+      <BotRecord record={history?.record ?? null} failed={failed} />
       <div className={cn(COLUMNS, "xl:grid-rows-[auto_1fr]")}>
         {/* First in the document, so that a phone shows it right below the status. On a wide screen it heads the side column. */}
         <div className={cn(SIDE, "xl:row-start-1")}>
@@ -204,7 +208,7 @@ export function BotView({
           />
         </div>
         <div className={cn(SIDE, "xl:row-start-2")}>
-          <OrderSize
+          <Settings
             reading={reading}
             now={now}
             onCommand={handlers.onCommand}
@@ -269,6 +273,7 @@ function Status({
   const reported: Reported = { ...reading, status }
   const { word, dot, trouble, stop, lines } = headline(reported, now)
   const armed = armedWords(reading)
+  const prices = priceWords(status, now)
   const { limits } = status
   return (
     <section
@@ -296,6 +301,11 @@ function Status({
           {armed !== null && (
             <span className="text-ui text-muted-foreground tabular-nums">
               {armed}
+            </span>
+          )}
+          {prices !== null && (
+            <span className="text-ui text-muted-foreground tabular-nums">
+              {prices}
             </span>
           )}
         </div>
@@ -329,7 +339,11 @@ function Status({
           value={dollars(status.atRisk)}
           note={`Of ${dollars(limits.maxOpenLoss)} allowed`}
         />
-        <StatTile label="Cash" value={dollars(status.cash)} />
+        <StatTile
+          label="Account value"
+          value={dollars(accountValue(status.cash, status.positions))}
+          note={`Cash ${dollars(status.cash)}`}
+        />
       </StatRow>
     </section>
   )
@@ -883,8 +897,8 @@ function Stops({ reading, now }: { reading: BotReading; now: number }) {
   )
 }
 
-/** How many contracts the rule buys each time. Nothing for a plan without a fixed number. */
-function OrderSize({
+/** The paper account and how the bot sizes its trades. Nothing for a plan whose rule names the size itself. */
+function Settings({
   reading,
   now,
   onCommand,
@@ -893,36 +907,45 @@ function OrderSize({
   now: number
   onCommand: SendCommand
 }) {
-  const size = orderSize(reading.control)
-  if (size === null) return null
-  const problem = sizeProblem(reading, size)
-  const sized = sizedPlan(reading.control, size)
+  if (!usesMoney(reading.control)) return null
+  const { money } = settingsNow(reading)
+  const rows: [name: string, value: string][] = [
+    ["Account started with", dollars(money.bankroll)],
+    ["Trade size", sizingWords(money.sizing)],
+    ["Smallest trade", dollars(money.minTrade)],
+    [
+      "Largest trade",
+      money.maxTrade === null ? "No cap" : dollars(money.maxTrade),
+    ],
+  ]
   return (
     <Panel
-      title="Order size"
-      description="What the rule buys each time. The limits only cap it"
+      title="Trading settings"
+      description="Yours to change. Only the strategy is fixed"
     >
-      <div className="grid gap-3">
-        {problem !== null && <Problems problems={[problem]} />}
-        <dl className={ROWS}>
-          <div className="flex items-baseline justify-between gap-4 py-2.5">
-            <dt className="text-muted-foreground">{SIZE_FIELD.label}</dt>
-            <dd className="text-right figure font-medium">
-              {limitWords(SIZE_FIELD, size)}
-            </dd>
-          </div>
-        </dl>
-        {sized.ok ? (
-          <ChangeSize
-            reading={reading}
-            size={size}
-            now={now}
-            onCommand={onCommand}
-          />
-        ) : (
-          <p className="text-xs text-muted-foreground">{sized.reason}</p>
-        )}
-      </div>
+      {knowsMoney(reading.status) ? (
+        <div className="grid gap-3">
+          <dl className={ROWS}>
+            {rows.map(([name, value]) => (
+              <div
+                key={name}
+                className="flex items-baseline justify-between gap-4 py-2.5"
+              >
+                <dt className="text-muted-foreground">{name}</dt>
+                <dd className="text-right font-medium tabular-nums">{value}</dd>
+              </div>
+            ))}
+          </dl>
+          {reading.control.money === null && (
+            <p className="text-xs text-muted-foreground">
+              These apply from the next time you arm the bot.
+            </p>
+          )}
+          <ChangeSettings reading={reading} now={now} onCommand={onCommand} />
+        </div>
+      ) : (
+        <Problems problems={[OLD_BOT]} />
+      )}
     </Panel>
   )
 }
@@ -938,16 +961,22 @@ function Limits({
 }) {
   const { status, control } = reading
   const inForce = status?.limits ?? control.limits
+  const isPaper = (status?.mode ?? control.mode) === "paper"
   return (
     <Panel
       title="Limits"
       description={
-        status
-          ? "What the bot goes by: the stricter of yours and its own ceilings"
-          : "What you asked for. A bot goes by the stricter of these and its own ceilings"
+        isPaper
+          ? "What the bot goes by on paper: your limits and no others"
+          : status
+            ? "What the bot goes by: the stricter of yours and its own ceilings"
+            : "What you asked for. A bot goes by the stricter of these and its own ceilings"
       }
       action={
-        <ChangeLimits reading={reading} now={now} onCommand={onCommand} />
+        // On paper the limits are part of the trading settings, one panel up.
+        usesMoney(control) && knowsMoney(status) ? undefined : (
+          <ChangeLimits reading={reading} now={now} onCommand={onCommand} />
+        )
       }
     >
       <dl className={ROWS}>
@@ -1118,7 +1147,7 @@ export function BotHeader() {
   return (
     <PageHeader
       title="Bot"
-      description="Trades by itself, inside limits it cannot change."
+      description="Trades by itself, with the money and the limits you set."
     />
   )
 }

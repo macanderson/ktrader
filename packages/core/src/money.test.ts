@@ -4,6 +4,7 @@ import {
   accountValue,
   type BotMoney,
   DEFAULT_MONEY,
+  moneyPreset,
   moneySizer,
   moneyWarnings,
   PAPER_LIMITS,
@@ -94,6 +95,42 @@ describe("the size of a trade", () => {
     const usual = moneySizer(DEFAULT_MONEY, WORTH)
     const qty = usual(EVERY_MINUTE.rule, "yes", PRICE, view)
     expect(qty).toBeGreaterThan(100 * CONTRACT)
+  })
+})
+
+describe("a preset", () => {
+  it("called bold is what the bot starts with on a thousand dollars", () => {
+    const { openedTs: _, ...usual } = DEFAULT_MONEY
+    expect(moneyPreset("bold", WORTH, PAPER_LIMITS)).toEqual({
+      money: usual,
+      limits: PAPER_LIMITS,
+    })
+  })
+
+  it("grows with the account, and never works against itself", () => {
+    for (const name of ["steady", "bold", "all_in"] as const)
+      for (const bankroll of [DOLLAR, 1_234_567_891, 1_000_000 * DOLLAR]) {
+        const { money: settings, limits } = moneyPreset(
+          name,
+          bankroll,
+          PAPER_LIMITS
+        )
+        expect(moneyWarnings({ ...settings, openedTs: 0 }, limits)).toEqual([])
+        expect(settings.minTrade % 10_000).toBe(0)
+      }
+    const { money: settings, limits } = moneyPreset(
+      "all_in",
+      5 * WORTH,
+      PAPER_LIMITS
+    )
+    expect(settings).toMatchObject({
+      sizing: { fraction: 1 },
+      maxTrade: 5 * WORTH,
+    })
+    expect(limits).toMatchObject({
+      maxDailyLoss: 5 * WORTH,
+      maxOpenOrders: PAPER_LIMITS.maxOpenOrders,
+    })
   })
 })
 

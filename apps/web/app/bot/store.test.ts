@@ -38,6 +38,7 @@ const reading = (
       mode: "paper",
       plan: null,
       limits: DEFAULT_LIMITS,
+      money: null,
       armedTs: 0,
       armedUntil: 0,
       flattenOnStop: false,
@@ -123,6 +124,7 @@ const history = (
     : null,
   log: { state: "ready", entries: [], costs: [] },
   orders,
+  record: null,
   commands: { state: "ready", entries: [] },
 })
 

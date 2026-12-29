@@ -3,6 +3,7 @@ import {
   type BotStatus,
   type BotStatusDetails,
   DEFAULT_LIMITS,
+  DEFAULT_MONEY,
   defaultPlan,
   type SignalCost,
   type SignalEntry,
@@ -27,8 +28,8 @@ import {
   NO_REAL_MONEY,
   readingProblems,
   type Reported,
-  sizeProblem,
   spanWords,
+  priceWords,
 } from "./words"
 
 const SECOND = 1_000
@@ -46,6 +47,7 @@ const CONTROL: BotControl = {
   mode: "paper",
   plan: defaultPlan(),
   limits: DEFAULT_LIMITS,
+  money: null,
   armedTs: NOW - HOUR,
   armedUntil: NOW + 3 * HOUR,
   flattenOnStop: false,
@@ -593,17 +595,29 @@ describe("what was asked for and what the bot goes by", () => {
     expect(askedWords(asked(100, NOW), most)).toBe("You asked for 100")
     expect(askedWords({ ...asked(100), status: null }, most)).toBeNull()
   })
+})
 
-  it("says when no order of this size would be sent", () => {
-    expect(sizeProblem(asked(100), 10)).toBeNull()
-    expect(sizeProblem(asked(100), 100)).toBe(
-      "The bot's server allows 10 contracts in one order at most, so no buy of 100 would be sent."
+describe("where the prices come from", () => {
+  const words = (
+    prices: NonNullable<BotStatusDetails["prices"]> | undefined,
+    now = NOW
+  ) => priceWords(prices === undefined ? STATUS : { ...STATUS, prices }, now)
+
+  it("names the exchange and how new the newest price is", () => {
+    // The status is three seconds old. What came since is not known.
+    expect(words({ source: "kalshi", lastTs: NOW - 4 * SECOND })).toBe(
+      "Live prices from Kalshi: newest just now"
     )
-    expect(sizeProblem({ ...asked(1), status: null }, 2)).toBe(
-      "Your own limit allows 1 contract in one order at most, so no buy of 2 would be sent."
+    expect(words({ source: "kalshi_demo", lastTs: null })).toBe(
+      "Made-up prices from Kalshi's demo exchange: none yet"
     )
-    // What the server allows is not known until the bot has read the limits.
-    expect(sizeProblem(asked(100, NOW), 100)).toBeNull()
+    expect(
+      words({ source: "kalshi", lastTs: NOW - 4 * SECOND }, NOW + HOUR)
+    ).toContain("when the bot was last heard")
+  })
+
+  it("says nothing for a bot that does not say", () => {
+    expect(words(undefined)).toBeNull()
   })
 })
 
@@ -644,6 +658,18 @@ describe("a line of the list of commands", () => {
         )
       ).title
     ).toBe("Clear a lost order")
+    const { openedTs: _, ...money } = DEFAULT_MONEY
+    const set = { kind: "money", money, limits: DEFAULT_LIMITS } as const
+    expect(commandWords(entry({ ...set, newAccount: false }, null)).title).toBe(
+      "Change trading settings"
+    )
+    expect(commandWords(entry({ ...set, newAccount: true }, null)).title).toBe(
+      "Open a new paper account with $1,000.00"
+    )
+    // No longer given, and still in older lists.
+    expect(
+      commandWords(entry({ kind: "size", contracts: 5 }, null)).title
+    ).toBe("Change the order size to 5 contracts")
     expect(commandWords(entry({ kind: "disarm" }, null))).toEqual({
       title: "Disarm",
       detail:

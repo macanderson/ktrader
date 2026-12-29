@@ -146,20 +146,24 @@ export function askedWords(
     : `${words}. The bot's server ${field.key === "minSecondsToClose" ? "needs" : "allows"} ${limitWords(field, inForce)}`
 }
 
-/** Why the bot would send no order of this size. Null when the limit on one order leaves room for it. */
-export function sizeProblem(
-  reading: Pick<BotReading, "control" | "status">,
-  size: number
+/** What to do about a bot from before there were trading settings. */
+export const OLD_BOT =
+  "The bot on your server is an older version. It ignores trading settings and buys 1 contract each time. Update it with sudo ktrader-bot update, then set them here."
+
+/** Where the prices come from, and how new the newest one is. Null when the bot does not say. */
+export function priceWords(
+  { prices, heartbeatTs }: Reported["status"],
+  now: number
 ): string | null {
-  const { control, status } = reading
-  const asked = control.limits.maxOrderContracts
-  const inForce =
-    status === null || isBehind(reading)
-      ? asked
-      : Math.min(asked, status.limits.maxOrderContracts)
-  if (size <= inForce) return null
-  const whose = inForce < asked ? "The bot's server" : "Your own limit"
-  return `${whose} allows ${contractWords(inForce * CONTRACT)} in one order at most, so no buy of ${size.toLocaleString("en-US")} would be sent.`
+  if (prices === undefined) return null
+  const { source, lastTs } = prices
+  const from =
+    source === "kalshi"
+      ? "Live prices from Kalshi"
+      : "Made-up prices from Kalshi's demo exchange"
+  return lastTs === null
+    ? `${from}: none yet`
+    : `${from}: newest ${ago(Math.max(0, Math.min(now, heartbeatTs) - lastTs))}${now - heartbeatTs > MINUTE ? " when the bot was last heard" : ""}`
 }
 
 /** What could not be read of the bot's two documents, and what that means. */
@@ -331,15 +335,14 @@ export function actionWords(
       case "limits":
         return [
           "New limits apply from the bot's next look, also to a run that is under way.",
-          "The bot goes by the stricter of these and the ceilings in its own environment, value by value.",
+          control.mode === "paper"
+            ? "On paper the bot goes by these limits alone."
+            : "The bot goes by the stricter of these and the ceilings in its own environment, value by value.",
           nobody,
         ]
-      case "size":
+      case "money":
         return [
-          "This is how many contracts the bot buys each time, with paper money. The limits only cap it.",
-          "A new size is a new run. The run under way ends, every waiting order is canceled, and the permission to trade is taken back. Arm the bot again to trade with the new size.",
-          positionWords(control.flattenOnStop),
-          "A buy that would pass a limit is not sent, and not made smaller. Bigger buys reach the loss limits after fewer of them.",
+          "The strategy decides what to buy and when. You decide everything about the money. On paper the bot goes by these settings alone.",
           nobody,
         ]
       case "clear":
@@ -489,6 +492,10 @@ export function commandWords({ command, outcome }: CommandEntry): LogWords {
         return "Stop now"
       case "limits":
         return "Change limits"
+      case "money":
+        return command.newAccount
+          ? `Open a new paper account with ${dollars(command.money.bankroll)}`
+          : "Change trading settings"
       case "size":
         return `Change the order size to ${contractWords(command.contracts * CONTRACT)}`
       case "clear":
