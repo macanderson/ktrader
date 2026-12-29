@@ -132,6 +132,7 @@ describe("the readers, after the jobs have run", () => {
     expect(window).toHaveLength(10)
     for (const { prediction, outcome: result, held } of window) {
       expect(prediction.ts).toBeLessThan(CLOSE)
+      expect(prediction.pick).not.toBeNull()
       expect(result).toMatchObject({ result: "yes", settledAt: 50_010 })
       expect(held).toBe(false)
     }

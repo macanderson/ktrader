@@ -88,6 +88,7 @@ describe("runMinute", { timeout: 60_000 }, () => {
       bid: 4_900,
       ask: 5_100,
       market: 0.5,
+      pick: { finish: "yes" },
       featureVersion: 1,
       modelVersion: MODEL_VERSION,
     })
@@ -215,6 +216,9 @@ describe("runMinute", { timeout: 60_000 }, () => {
     const { predictions } = await readMinutes(store, START, START)
     const window = predictions.find(({ ticker }) => ticker === WINDOW)
     expect(window?.blended).toBeGreaterThan(window?.market ?? 1)
+    // The pick says so too, and names a price of its own side.
+    expect(["margin", "backed"]).toContain(window?.pick?.confidence)
+    expect(window?.pick?.buyUpTo).toBeGreaterThan(0)
 
     const again = await run(store, market, START + MINUTE)
     expect(again.did.learning).toEqual({

@@ -53,6 +53,7 @@ it("recognizes Kalshi's own line among those core reports", () => {
     market: 0.51,
     blended: 0.6,
     verdict: { kind: "wait", reason: "fair_price" },
+    pick: null,
     features: [],
     featureVersion: 1,
     modelVersion: "sample",

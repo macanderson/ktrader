@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { market, OPEN } from "../flow/testing"
+import { planOf } from "../plan"
 import type { Score } from "../score"
 import { CENT } from "../units"
 import {
@@ -24,10 +25,36 @@ const score: Score = {
   edgeNo: -300,
   verdict: { kind: "wait", reason: "fair_price" },
 }
+/** YES is worth 62¢ and costs as much now: a pick, but no call. */
+const plan = planOf({
+  now: score.ts,
+  spec,
+  quote: {
+    ticker: spec.ticker,
+    ts: score.ts,
+    bid: 60 * CENT,
+    bidQty: 100,
+    ask: 62 * CENT,
+    askQty: 100,
+    last: null,
+  },
+  fair: {
+    ticker: spec.ticker,
+    ts: score.ts,
+    yes: 0.7,
+    expected: 50_010,
+    sd: 40,
+    z: 0.5,
+  },
+  blended: 0.62,
+  modelWeight: 0.1,
+  oddsError: 0.01,
+})
 const INPUTS: PredictionInputs = {
   spec,
   score,
   quote: { bid: 60 * CENT, ask: 62 * CENT },
+  plan,
   index: { value: 50_010, source: "official" },
   features: [1, 0.5],
   featureVersion: 1,
@@ -63,10 +90,22 @@ describe("buildPrediction", () => {
       market: 0.61,
       blended: 0.62,
       verdict: score.verdict,
+      pick: {
+        finish: "yes",
+        side: "yes",
+        buyUpTo: plan?.buyUpTo,
+        sellFrom: plan?.sellFrom,
+        confidence: "margin",
+      },
       features: [1, 0.5],
       featureVersion: 1,
       modelVersion: "v1",
     })
+  })
+
+  it("saves the pick only when there was one", () => {
+    expect(plan?.buyUpTo).toBeGreaterThan(50 * CENT)
+    expect(buildPrediction({ ...INPUTS, plan: null })?.pick).toBeNull()
   })
 
   it("falls back to ktrader's own odds when Kalshi has no price", () => {

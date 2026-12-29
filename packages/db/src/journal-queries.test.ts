@@ -68,6 +68,13 @@ describe("listPredictions", () => {
     edge: 0.1 + 0.2,
     contracts: 3.5,
   } as const
+  const pick = {
+    finish: "yes",
+    side: "no",
+    buyUpTo: 4_550,
+    sellFrom: 5_000,
+    confidence: "backed",
+  } as const
   // Three contracts a minute for seven minutes, so three rows share every moment.
   const rows = Array.from({ length: 21 }, (_, i) => {
     const ts = NOW + Math.floor(i / 3) * MINUTE
@@ -77,6 +84,7 @@ describe("listPredictions", () => {
       closeTs: NOW + 10 * MINUTE,
       kind: i % 3 === 0 ? "above" : "updown",
       ...(i % 5 === 0 ? { verdict: trade } : {}),
+      ...(i % 4 === 0 ? { pick } : i % 4 === 1 ? { pick: null } : {}),
       ...(i % 7 === 0 ? { index: null, indexSource: "official" } : {}),
     })
   })

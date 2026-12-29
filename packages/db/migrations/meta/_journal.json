@@ -22,6 +22,20 @@
       "when": 1798491651205,
       "tag": "0002_validate_allowed_values",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798505640951,
+      "tag": "0003_saved_pick",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798505641178,
+      "tag": "0004_validate_saved_pick",
+      "breakpoints": true
     }
   ]
 }

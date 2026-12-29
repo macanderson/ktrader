@@ -284,6 +284,13 @@ const contractsOn = ({ current, next, hours }: Desk): ContractView[] => [
  * to act on: with odds of our own, and a Bitcoin price that is fresh and comes
  * from more than one exchange. Anything else would be scored as ktrader's
  * opinion without being one.
+ *
+ * The pick is saved as the card shows it to somebody who opens the page in this
+ * minute. A page that stays open keeps the side it showed last until the odds or
+ * the price have clearly moved. The job does not: every run starts an engine of
+ * its own, so a saved pick can be worked out again from its own row and never
+ * depends on whether the job ran the minute before. Only `side` could differ, and
+ * only near the edge. The likely finish never rests on what came before.
  */
 export function predictionsOf(
   desk: Desk,
@@ -292,13 +299,14 @@ export function predictionsOf(
 ): Prediction[] {
   const { index } = desk
   if (!index) return []
-  return contractsOn(desk).flatMap(({ spec, score, quote }) => {
+  return contractsOn(desk).flatMap(({ spec, score, quote, plan }) => {
     const features = engine.features(spec.ticker, now)
     if (!features || engine.view(spec.ticker, now)?.model == null) return []
     const prediction = buildPrediction({
       spec,
       score,
       quote,
+      plan,
       index,
       features,
       featureVersion: FEATURE_VERSION,

@@ -11,6 +11,7 @@
  * wins, and nothing is deleted before Postgres has confirmed it.
  */
 import type {
+  Confidence,
   Impact,
   MarketKind,
   NewsItem,
@@ -18,6 +19,7 @@ import type {
   Outcome,
   ParentOrder,
   Prediction,
+  SavedPick,
   Side,
   SizeTier,
   TierResult,
@@ -83,6 +85,20 @@ const isTier = oneOf<SizeTier>({
   mega: true,
 })
 
+const isPick = shape<SavedPick>({
+  finish: isSide,
+  side: isSide,
+  buyUpTo: orNull(isPrice),
+  sellFrom: orNull(isPrice),
+  confidence: oneOf<Confidence>({
+    against: true,
+    unproven: true,
+    unknown: true,
+    margin: true,
+    backed: true,
+  }),
+})
+
 const hasPredictionFields = shape<Prediction>({
   id: isId,
   ticker: isId,
@@ -122,6 +138,7 @@ const hasPredictionFields = shape<Prediction>({
       }),
     },
   }),
+  pick: orNull(isPick),
   features: listOf(isNumber),
   featureVersion: isCount,
   modelVersion: isText,
@@ -208,8 +225,31 @@ const isMinute: Check<Minute> = shape<Minute>({
   news: listOf(isNews),
 })
 
-const parseMinute = (saved: unknown): Minute | null =>
-  isMinute(saved) ? saved : null
+/**
+ * Says of every prediction from before picks were saved that it has none.
+ * Without that, the minutes that wait while a new version starts would count as
+ * damaged, and never reach Postgres.
+ */
+function withPicks(saved: unknown): unknown {
+  if (
+    typeof saved !== "object" ||
+    saved === null ||
+    !("predictions" in saved) ||
+    !Array.isArray(saved.predictions)
+  )
+    return saved
+  const predictions = saved.predictions.map((row: unknown) =>
+    typeof row === "object" && row !== null && !("pick" in row)
+      ? { ...row, pick: null }
+      : row
+  )
+  return { ...saved, predictions }
+}
+
+function parseMinute(saved: unknown): Minute | null {
+  const minute = withPicks(saved)
+  return isMinute(minute) ? minute : null
+}
 
 const MINUTE_MS = 60_000
 const PREFIX = "journal/"
@@ -693,12 +733,18 @@ function toRow({
   id: _id,
   index,
   verdict,
+  pick,
   ...row
 }: Prediction): typeof predictions.$inferInsert {
   return {
     ...row,
     minute: Math.floor(row.ts / MINUTE_MS),
     indexValue: index,
+    pickFinish: pick?.finish,
+    pickSide: pick?.side,
+    pickBuyUpTo: pick?.buyUpTo,
+    pickSellFrom: pick?.sellFrom,
+    pickConfidence: pick?.confidence,
     ...(verdict.kind === "trade"
       ? {
           verdict: "trade",

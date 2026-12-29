@@ -3,10 +3,27 @@
  * never edited; the outcome is a separate record. Every later claim about how
  * good the odds are comes from joining the two.
  */
+import type { Confidence } from "./desk"
 import type { SizeTier } from "./flow"
 import type { MarketKind, Side } from "./market"
 import type { Verdict } from "./score"
 import type { Micros, Price } from "./units"
+
+/**
+ * What the card said about a contract when the prediction was made: the parts of
+ * the plan that are scored afterwards. Prices are those of `side`, not YES prices.
+ */
+export interface SavedPick {
+  /** The result ktrader thought was more likely. */
+  finish: Side
+  /** The side to buy. */
+  side: Side
+  /** The most to pay for it. Null when no price was worth paying. */
+  buyUpTo: Price | null
+  /** Where to sell again. Null when it was better to hold. */
+  sellFrom: Price | null
+  confidence: Confidence
+}
 
 export interface Prediction {
   /** `<ticker>@<minute>`: writing the same one twice changes nothing. */
@@ -29,6 +46,8 @@ export interface Prediction {
   market: number | null
   blended: number
   verdict: Verdict
+  /** Null in predictions from before picks were saved. */
+  pick: SavedPick | null
   /** What the odds rested on, exactly as it was, in `FEATURES` order. Later learning uses these and never works them out again. */
   features: number[]
   featureVersion: number

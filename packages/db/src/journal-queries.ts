@@ -11,6 +11,7 @@ import {
   type Outcome,
   type ParentOrder,
   type Prediction,
+  type SavedPick,
   type SizeTier,
 } from "@ktrader/core"
 import { predictionId } from "@ktrader/core/records/prediction"
@@ -133,12 +134,24 @@ function toPrediction({
   maxPrice,
   edge,
   contracts,
+  pickFinish,
+  pickSide,
+  pickBuyUpTo,
+  pickSellFrom,
+  pickConfidence,
   ...row
 }: typeof predictions.$inferSelect): Prediction {
   const made = {
     ...row,
     id: predictionId(row.ticker, row.ts),
     index: indexValue,
+    pick: toPick({
+      pickFinish,
+      pickSide,
+      pickBuyUpTo,
+      pickSellFrom,
+      pickConfidence,
+    }),
   }
   if (verdict !== "trade")
     return { ...made, verdict: { kind: "wait", reason: verdict } }
@@ -155,6 +168,21 @@ function toPrediction({
     verdict: { kind: "trade", side, price, maxPrice, edge, contracts },
   }
 }
+
+/** The pick of one row. Null in rows from before picks were saved. */
+export const toPick = ({
+  pickFinish: finish,
+  pickSide: side,
+  pickBuyUpTo: buyUpTo,
+  pickSellFrom: sellFrom,
+  pickConfidence: confidence,
+}: Pick<
+  typeof predictions.$inferSelect,
+  "pickFinish" | "pickSide" | "pickBuyUpTo" | "pickSellFrom" | "pickConfidence"
+>): SavedPick | null =>
+  finish === null || side === null || confidence === null
+    ? null
+    : { finish, side, buyUpTo, sellFrom, confidence }
 
 const toOutcome = ({
   recordedTs: _recordedTs,
