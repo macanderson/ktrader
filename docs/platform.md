@@ -173,7 +173,8 @@ These markets are small. If every bot buys at once, the price moves and nobody h
   signal to signal.
 - Several bots of one account share that account's part, so more bots do not mean a bigger share.
 - The owner's own bot is one more account, with no priority.
-- When typical shares get too small, the catalog stops selling bot places for that contract type or strategy.
+- When typical shares get too small, the catalog stops selling bot places for that contract type or strategy. What
+  counts as too small is a setting, not a constant in code.
 
 **A customer's key.** The customer makes it at Kalshi with only the `read` and `write::trade` scopes, so it cannot
 move money out. Where their Kalshi tier has numbered subaccounts, the key is locked to one. ktrader refuses a key that can
@@ -224,7 +225,8 @@ must say so plainly.
 
 ## 10. Unpaid bills
 
-A failed payment starts a grace period, and access goes on during it. When it ends:
+A failed payment starts a grace period, and access goes on during it. Its length is a setting, not a constant in
+code. When it ends:
 
 - Signals stop.
 - A bot opens nothing new. It keeps managing and closing what it holds, for as long as it holds something.
@@ -245,8 +247,8 @@ A table records, for each data source, what ktrader may use it for, until when, 
 Each use is a right of its own. No row means no. Code asks `rightsProblem` and refuses to put a contract type on sale, or
 to send a field to a customer, without the right.
 
-As of 28 December 2026 no source has given `derived` or `display` rights. Until it does, its data and what is made from it
-are for the owner alone, and customers get practice data. Some sources are ruled out for good, whatever the table
+Until a source has given `derived` or `display` rights, its data and what is made from it are for the owner alone, and
+customers get practice data. Some sources are ruled out for good, whatever the table
 says: `AGENTS.md` lists them under "Price sources".
 
 ## 12. Launch gates
@@ -286,7 +288,7 @@ for is developed elsewhere:
 | `macanderson/ktrader-contracts` | Private. ktrader's contract types, models and strategies, published as `@macanderson/ktrader-contracts`                    |
 | `macanderson/ktrader-data`      | Private. Research data and results, permissions, legal questions and customer matters                                      |
 
-- Today's models and strategies are still in this repository. A later lane moves them. No new paid one is added here.
+- No new paid model or strategy is added to this repository.
 - The private package has the same shape as the sample. The engine and the bot load it by name from a setting when they
   start. They refuse to start when a named package is missing.
 - The web app and the stream never load it. They read names and versions from Postgres. A customer can read a
@@ -336,12 +338,3 @@ All are in the `ktrader` schema. Rows marked "account" carry `account_id` and ha
 
 Consents, the audit log and signals are only ever added to. A published price, a published strategy version and
 a final statement never change. The database itself refuses.
-
-## Open points
-
-The lane that builds each of these settles it and updates this document in the same pull request:
-
-- How the stream recognises a customer who signed in on the web app.
-- Where the allocator runs, and how every worker comes to the same split.
-- How a signal's capacity is measured from the order book.
-- How long the grace period is, and when a share counts as too small. Both are settings, not constants in code.

@@ -99,6 +99,19 @@ describe("the list of commands", () => {
     })
   })
 
+  it("keeps the order size that was asked for", async () => {
+    const store = memoryStore()
+    const one: CommandEntry = {
+      ...entry("a", DECEMBER),
+      command: { kind: "size", contracts: 5 },
+    }
+    await recordCommand(store, owner, one)
+    expect(await readCommands(store, owner, 20)).toEqual({
+      state: "ready",
+      entries: [one],
+    })
+  })
+
   it("keeps the lists of two people apart", async () => {
     const store = memoryStore()
     await recordCommand(store, owner, entry("a", DECEMBER))

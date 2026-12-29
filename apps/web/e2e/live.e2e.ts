@@ -5,6 +5,7 @@ import {
   bitcoin,
   expectLive,
   openPractice,
+  openPracticeAt,
   PAGES,
   SCHEMES,
   seen,
@@ -18,7 +19,8 @@ const SCREENS = "test-results/screens"
 
 /** What each page must show once it is live. */
 const CONTENT = {
-  Now: /Odds (up|down)\s*[\d.]+%/,
+  // Near the end of a contract the odds can read >99.9% or <0.1%.
+  Now: /Odds (up|down)\s*[<>]?[\d.]+%/,
   Markets: /Yes bid \/ ask|Edge ¢/i,
   Levels: /Bitcoin above a level at/,
   Flow: /Orders a second/,
@@ -97,6 +99,38 @@ function stability({
   })
 }
 
+/**
+ * Runs in the page. How far the chart and what follows it stand below the call,
+ * in every frame for `time` milliseconds. The call itself may grow with its news.
+ */
+function placesBelowCall(time: number): Promise<string[]> {
+  const main = document.querySelector("main")
+  const call = main?.querySelector("article")
+  const below = [
+    main?.querySelector("figure"),
+    [...(main?.querySelectorAll("a") ?? [])].find((link) =>
+      link.textContent?.startsWith("Next")
+    ),
+  ]
+  const seen = new Set<string>()
+  const end = performance.now() + time
+  return new Promise((resolve) => {
+    const look = () => {
+      const from = call?.getBoundingClientRect().bottom ?? NaN
+      seen.add(
+        below
+          .map((each) =>
+            Math.round((each?.getBoundingClientRect().top ?? NaN) - from)
+          )
+          .join(" and ")
+      )
+      if (performance.now() < end) requestAnimationFrame(look)
+      else resolve([...seen])
+    }
+    look()
+  })
+}
+
 for (const { name, path, loading } of PAGES) {
   test.describe(name, () => {
     test("arrives with its layout in place, then shows live numbers that change", async ({
@@ -145,6 +179,41 @@ for (const { name, path, loading } of PAGES) {
     })
   })
 }
+
+/** The last minute of the window from 10:00 to 10:15 in New York, on a Monday. */
+const LAST_MINUTE = Date.UTC(2026, 11, 28, 15, 14)
+
+test("nothing jumps when the last minute of a window starts", async ({
+  page,
+  isMobile,
+}, { project }) => {
+  // The narrowest phone in wide use, where the texts take the most lines.
+  if (isMobile) await page.setViewportSize({ width: 375, height: 812 })
+  await openPracticeAt(page, "/", LAST_MINUTE - 15_000)
+  const main = seen(page.getByRole("main"))
+  const strip = main.getByRole("region", { name: "Final minute" })
+  await expect(main.locator("figure canvas").first()).toBeVisible()
+  await expect(strip).toContainText("Starts in")
+  const picture = (when: string) =>
+    page.screenshot({
+      path: `${SCREENS}/${project.name}/last-minute-${when}.png`,
+      fullPage: true,
+    })
+  await picture("before")
+
+  const left = LAST_MINUTE - (await page.evaluate(() => Date.now()))
+  expect(left, "milliseconds before the last minute").toBeGreaterThan(1_000)
+  const time = left + 5_000
+  const [places, { total, moved }] = await Promise.all([
+    page.evaluate(placesBelowCall, time),
+    page.evaluate(stability, { comesAndGoes: "Contradicting prices", time }),
+  ])
+  await picture("during")
+  await expect(strip).toContainText(/\d of 60 readings in/)
+  expect(places).toHaveLength(1)
+  expect(places[0]).toMatch(/^\d+ and \d+$/)
+  expect(total, moved.join("\n")).toBeLessThan(0.01)
+})
 
 test("moving between pages keeps the made-up market", async ({
   page,
@@ -231,4 +300,32 @@ test("the gallery shows its own samples under a clock that stands still", async 
   await expect(bitcoin(page)).not.toHaveText(price)
   await page.waitForTimeout(2_000)
   expect(await sample.innerText()).toBe(words)
+})
+
+test("the note under a table of picks takes the same room, whatever it says", async ({
+  page,
+}) => {
+  await openPractice(page, "/markets")
+  // A copy is changed and measured, so that the page itself stays as it is.
+  const heights = await seen(page.getByRole("main")).evaluate((main) =>
+    [...main.querySelectorAll("table")].map((table) => {
+      const note = table.parentElement?.nextElementSibling
+      const copy = note?.cloneNode(true) as HTMLElement
+      note?.after(copy)
+      const [room, text] = copy.querySelectorAll("p")
+      const longest = room?.dataset.text ?? ""
+      const taken = ["Short.", longest].map((words) => {
+        if (text) text.textContent = words
+        return copy.offsetHeight
+      })
+      copy.remove()
+      return { longest, taken }
+    })
+  )
+  expect(heights.length).toBeGreaterThan(1)
+  for (const { longest, taken } of heights) {
+    expect(longest).toContain("says why to wait")
+    expect(taken[0]).toBeGreaterThan(0)
+    expect(taken[0]).toBe(taken[1])
+  }
 })

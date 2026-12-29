@@ -9,9 +9,10 @@
  * - **Who may.** Every read and every command takes a viewer and asks `can()`.
  *   Arming the bot for real money asks for that permission as well.
  * - **What is written down.** A command goes into the list of commands before
- *   it is carried out. A command that can add risk (arm, new limits, clearing an
- *   order) is not carried out when it cannot be written down. One that only takes risk away
- *   (disarm, stop) is carried out all the same, and the answer says so.
+ *   it is carried out. A command that can add risk (arm, new limits, a new
+ *   order size, clearing an order) is not carried out when it cannot be written
+ *   down. One that only takes risk away (disarm, stop) is carried out all the
+ *   same, and the answer says so.
  * - **Real money stays off.** This version of the bot does not trade it, so no
  *   command arms it.
  *
@@ -40,6 +41,7 @@ import {
   readBotStatus,
   readSignals,
   setBotLimits,
+  setBotOrderSize,
   stopBot,
 } from "@ktrader/db"
 import { isId } from "@ktrader/db/check"
@@ -58,8 +60,9 @@ import type {
   Refusal,
   RefusalReason,
 } from "../../bot/api"
-import { limitsProblem } from "../../bot/limits"
+import { limitProblem, limitsProblem, SIZE_FIELD } from "../../bot/limits"
 import { lostOrders, readingOf } from "../../bot/reading"
+import { sizeProblem } from "../../bot/words"
 import {
   commandsName,
   readCommands,
@@ -327,6 +330,12 @@ function parseCommand(body: unknown): BotCommand | Answer<never> {
         ? { kind: "limits", limits: sent.limits as BotControl["limits"] }
         : no(400, "bad_limits", problem)
     }
+    case "size": {
+      const problem = limitProblem(SIZE_FIELD, sent.contracts)
+      return problem === null
+        ? { kind: "size", contracts: sent.contracts as number }
+        : no(400, "bad_size", `${SIZE_FIELD.label}: ${problem}`)
+    }
     case "clear": {
       const { clientId } = sent
       return isId(clientId) ? { kind: "clear", clientId } : BAD_REQUEST
@@ -340,6 +349,7 @@ function parseCommand(body: unknown): BotCommand | Answer<never> {
 const TAKES_RISK_AWAY: Record<BotCommand["kind"], boolean> = {
   arm: false,
   limits: false,
+  size: false,
   // Without the order in its books the bot can be armed again.
   clear: false,
   disarm: true,
@@ -411,6 +421,16 @@ async function carryOut(
     case "limits":
       await setBotLimits(store, viewer, now, command.limits)
       break
+    case "size": {
+      const { contracts } = command
+      const control = await controlNow(store, viewer)
+      const status = await readBotStatus(store, viewer)
+      const problem =
+        sizeProblem({ control, status }, contracts) ??
+        (await setBotOrderSize(store, viewer, now, contracts))
+      if (problem !== null) throw new Refused("bad_size", problem)
+      break
+    }
     case "clear": {
       const { clientId } = command
       const control = await controlNow(store, viewer)

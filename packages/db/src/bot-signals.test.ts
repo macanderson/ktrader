@@ -13,6 +13,7 @@ import {
   chainSignal,
   checkSignalLog,
   checkSignals,
+  type LogTail,
   NO_SIGNALS,
   readSignalLines,
   readSignals,
@@ -388,6 +389,29 @@ describe("the signal log in the store", () => {
     }
     await appendSignals(store, owner, entries.slice(2))
     expect(await readSignals(store, owner)).toEqual(entries)
+  })
+
+  it("reads the file once when it is told what it wrote, and still finds a change", async () => {
+    const entries = chain(6)
+    const tail: LogTail = { last: null }
+    const read = store.read.bind(store)
+    let reads = 0
+    store.read = (name) => {
+      reads++
+      return read(name)
+    }
+    await appendSignals(store, owner, entries.slice(0, 2), tail)
+    await appendSignals(store, owner, entries.slice(2, 4), tail)
+    await appendSignals(store, owner, entries.slice(3, 5), tail)
+    expect(reads).toBe(1)
+    expect(await readSignals(store, owner)).toEqual(entries.slice(0, 5))
+
+    const name = "bot/owner/signals/0000000001.jsonl"
+    const text = new TextDecoder().decode((await read(name))?.body)
+    await store.write(name, text.split("\n").slice(1).join("\n"))
+    await expect(
+      appendSignals(store, owner, entries.slice(5), tail)
+    ).rejects.toThrow(SignalConflict)
   })
 
   it("shows a damaged file to the check as it is", async () => {

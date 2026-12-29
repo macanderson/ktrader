@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { BULK_PACE, bulkRest, QUICK_PACE, quickRest } from "./kalshi"
 
-/** Kalshi allows 200 tokens a second. The handoff says to stay below 40. */
+/** Kalshi allows 200 tokens a second. The project stays below 40 (docs/jobs.md). */
 const MOST_A_SECOND = 40
 /** What Kalshi gives an address to start with. */
 const START = 600

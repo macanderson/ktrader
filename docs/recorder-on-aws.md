@@ -4,9 +4,6 @@ One small server that runs the recorder all day (`apps/recorder/README.md`),
 and a private bucket for the recordings. It takes over from the shifts on
 Vercel (`docs/recorder-on-vercel.md`).
 
-The server and its trial have run on real AWS since 28 December 2026. The
-switch has not been made yet.
-
 | What                                      | Where                                        |
 | ----------------------------------------- | -------------------------------------------- |
 | The server, `t4g.small`, 30 GB disk       | us-east-2 (Ohio), close to Kalshi            |
@@ -14,7 +11,7 @@ switch has not been made yet.
 | The Kalshi key and the Blob store's token | Parameter Store, encrypted                   |
 | Health                                    | `GET /api/recorder/health`, as before        |
 
-The recordings are in S3 only. The owner chose this on 28 December 2026, because
+The recordings are in S3 only. The owner chose this, because
 writing them to Vercel costs much more. S3 keeps each file in several data
 centers, but it is one copy in one account: losing the account loses the
 recordings.
@@ -50,9 +47,8 @@ bills at least 90 days in that class. Download old files once and read them from
 instead of from the bucket again and again. Files under 1 MB and the trial do not
 move.
 
-The first three hours took 144, 157 and 178 MB. At that rate a month adds about
-115 GB. That is about $2.65 for its first month and $0.46 for each month after.
-Read the real size from the first full day.
+At about 160 MB an hour, a month adds about 115 GB. That is about $2.65 for its
+first month and $0.46 for each month after.
 
 The health report is about 43,000 small writes to the Blob store a month. At
 Vercel's price of $5 a million that is about $0.22.

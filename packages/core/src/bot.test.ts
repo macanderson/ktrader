@@ -10,16 +10,19 @@ import {
   defaultPlan,
   isBotSilent,
   LONGEST_ARM_MS,
+  orderSize,
   permission,
   planProblem,
   probeAnswers,
   ruleChecksum,
   ruleProbes,
+  runPnl,
   SIGNAL_GENESIS,
   type SignalEntry,
   type SignalLine,
   signalCosts,
   signalText,
+  sizedPlan,
   stopDistances,
   takesDefaultPlan,
 } from "./bot"
@@ -208,6 +211,59 @@ describe("the rule on duty", () => {
     expect(takes({ plan: defaultPlan() })).toBe(false)
     expect(takes({ plan: { kind: "playbook" } })).toBe(false)
   })
+})
+
+describe("the order size", () => {
+  const sized = (contracts: number): Rule => ({
+    ...EVERY_MINUTE.rule,
+    size: { kind: "contracts", contracts },
+  })
+
+  it("is what the next arm would buy each time", () => {
+    expect(orderSize(control({ plan: null }))).toBe(1)
+    expect(orderSize(control({ plan: defaultPlan() }))).toBe(1)
+    expect(orderSize(control({ plan: plain(sized(25)) }))).toBe(25)
+    const dollars: Rule = { ...RULE, size: { kind: "dollars", dollars: 5 } }
+    expect(orderSize(control({ plan: plain(dollars) }))).toBeNull()
+    expect(orderSize(control({ plan: { kind: "playbook" } }))).toBeNull()
+  })
+
+  it("changes the size and nothing else, from whichever rule is on duty", () => {
+    const wanted = { ok: true, plan: plain(sized(25)) }
+    expect(sizedPlan(control({ plan: null }), 25)).toEqual(wanted)
+    // The rule that was on duty before makes room for the new one here as well.
+    expect(sizedPlan(control({ plan: plain() }), 25)).toEqual(wanted)
+    expect(sizedPlan(control({ plan: defaultPlan() }), 25)).toEqual(wanted)
+    expect(sizedPlan(control({ plan: plain(sized(3)) }), 25)).toEqual(wanted)
+    expect(EVERY_MINUTE.rule.size).toEqual({ kind: "contracts", contracts: 1 })
+  })
+
+  it("stays through the next arm", () => {
+    expect(takesDefaultPlan(control({ plan: plain(sized(25)) }))).toBe(false)
+  })
+
+  it("is another rule, and only paper money may trade it", () => {
+    const plan = plain(sized(25))
+    expect(planProblem(plan)).toBeNull()
+    expect(ruleChecksum(sized(25))).not.toBe(ruleChecksum(EVERY_MINUTE.rule))
+    expect(permission(control({ plan }), BOTH, 0, NOW).ok).toBe(true)
+    for (const mode of ["demo", "live"] as const)
+      expect(permission(control({ plan, mode }), BOTH, 0, NOW).ok).toBe(false)
+  })
+
+  it.each([
+    [{ mode: "live", plan: frozen() }, "for paper money only"],
+    [{ mode: "demo", plan: plain() }, "for paper money only"],
+    [{ plan: frozen() }, "frozen"],
+    [{ plan: { kind: "playbook" } }, "no fixed number"],
+  ] satisfies [Partial<BotControl>, string][])(
+    "of %j stays as it is",
+    (changes, why) => {
+      const answer = sizedPlan(control(changes), 25)
+      expect(answer.ok).toBe(false)
+      expect(!answer.ok && answer.reason).toContain(why)
+    }
+  )
 })
 
 describe("the checksum of a rule", () => {
@@ -653,5 +709,13 @@ describe("the distance to each stop", () => {
         .map((distance) => distance.stop)
       expect(reached).toEqual(stop === null ? [] : [stop])
     }
+  })
+})
+
+describe("the profit of the run alone", () => {
+  it("is what the bot says it is, and the total when an older bot says nothing", () => {
+    expect(runPnl({ pnlTotal: -35_000, pnlRun: 482_500 })).toBe(482_500)
+    expect(runPnl({ pnlTotal: -35_000, pnlRun: 0 })).toBe(0)
+    expect(runPnl({ pnlTotal: -35_000 })).toBe(-35_000)
   })
 })

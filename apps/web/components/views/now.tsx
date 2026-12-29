@@ -205,9 +205,6 @@ function CurrentWindow({
       <p className="-mt-3 text-right">
         <MoreLink href="/journal">How often the odds came true</MoreLink>
       </p>
-      {settling && spec.floorStrike !== null && (
-        <SettlingStrip settling={settling} target={spec.floorStrike} />
-      )}
       {path.length > 0 ? (
         <PriceChart
           path={path}
@@ -223,6 +220,13 @@ function CurrentWindow({
           description="Bitcoin against the target, with both sets of odds underneath."
         />
       )}
+      {/* Here from the start of the window: if it came with the last minute, it would push down what follows. */}
+      <SettlingStrip
+        settling={settling}
+        target={spec.floorStrike}
+        closeTs={spec.closeTs}
+        now={now}
+      />
     </>
   )
 }
