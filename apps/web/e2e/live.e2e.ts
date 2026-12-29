@@ -31,13 +31,17 @@ const CONTENT = {
  * measures it for "cumulative layout shift", and says what moved.
  *
  * News is left out: a new call changes the card, and the page announces it. A
- * list under the heading `comesAndGoes` is news from top to bottom.
+ * list under the heading `comesAndGoes` is news from top to bottom. A new line on
+ * top of the list under `newestFirst` moves the older ones down. That is news too,
+ * as long as nothing outside the list moves with them.
  */
 function stability({
   comesAndGoes,
+  newestFirst,
   time,
 }: {
   comesAndGoes: string
+  newestFirst: string
   time: number
 }): Promise<{ total: number; moved: string[] }> {
   interface Shift extends PerformanceEntry {
@@ -53,9 +57,12 @@ function stability({
   const place = ({ x, y, width, height }: DOMRectReadOnly) =>
     [x, y, width, height].map(Math.round).join(" ")
 
-  const lists = [...document.querySelectorAll("section")].filter(
-    (section) => section.querySelector("h2")?.textContent === comesAndGoes
-  )
+  const under = (heading: string) =>
+    [...document.querySelectorAll("section")].filter(
+      (section) => section.querySelector("h2")?.textContent === heading
+    )
+  const lists = under(comesAndGoes)
+  const feeds = under(newestFirst)
   const announced: number[] = []
   const announcements = new MutationObserver(() => {
     announced.push(performance.now())
@@ -86,6 +93,11 @@ function stability({
         )
         const isNews =
           lists.some((section) => section.contains(most?.node ?? null)) ||
+          feeds.some(
+            (section) =>
+              sources.length > 0 &&
+              sources.every(({ node }) => section.contains(node))
+          ) ||
           announced.some((at) => Math.abs(at - startTime) < ANNOUNCED_MS)
         if (isNews) continue
         total += value
@@ -172,6 +184,7 @@ for (const { name, path, loading } of PAGES) {
       const { total, moved } = await page.evaluate(stability, {
         // Sets of contradicting prices come and go by the second.
         comesAndGoes: "Contradicting prices",
+        newestFirst: "Signals",
         time: 8_000,
       })
       // Google calls a page stable below 0.1. Numbers that keep their width stay far under it.
@@ -206,7 +219,11 @@ test("nothing jumps when the last minute of a window starts", async ({
   const time = left + 5_000
   const [places, { total, moved }] = await Promise.all([
     page.evaluate(placesBelowCall, time),
-    page.evaluate(stability, { comesAndGoes: "Contradicting prices", time }),
+    page.evaluate(stability, {
+      comesAndGoes: "Contradicting prices",
+      newestFirst: "Signals",
+      time,
+    }),
   ])
   await picture("during")
   await expect(strip).toContainText(/\d of 60 readings in/)
