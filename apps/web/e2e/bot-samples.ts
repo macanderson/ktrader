@@ -26,6 +26,7 @@ import {
   type Order,
   PAPER_LIMITS,
   REAL_LIMITS,
+  REAL_MONEY,
   ruleChecksum,
   type SignalEntry,
   type SignalLine,
@@ -35,6 +36,7 @@ import {
   PAPER_RUN_LIMITS,
   PAPER_RUN_PLAN,
 } from "@ktrader/core/go-live/paper-run"
+import { bodyHash } from "@ktrader/core/strategy/catalog"
 import {
   activityOf,
   appendSignals,
@@ -487,10 +489,18 @@ const RUNNING: BotStatus & BotStatusDetails = {
   money: DEFAULT_MONEY,
   paperOpenedTs: 0,
   prices: { source: "kalshi", lastTs: BOT_SAMPLE_NOW - 4 * SECOND },
+  strategy: bodyHash(defaultPlan().rule),
+  openEnds: true,
 }
 
-/** An older bot: it says nothing about money settings, because it does not know them. */
-const { money: _, paperOpenedTs: __, ...OLDER } = RUNNING
+/** An older bot: it says nothing about money settings or open ends, because it does not know them. */
+const {
+  money: _money,
+  paperOpenedTs: _openedTs,
+  strategy: _strategy,
+  openEnds: _openEnds,
+  ...OLDER
+} = RUNNING
 const OFF: BotStatus = {
   ...OLDER,
   limits: DEFAULT_LIMITS,
@@ -509,10 +519,13 @@ const OFF: BotStatus = {
 }
 
 /** What the real-money bot says before it is armed. */
-const REAL_OFF: BotStatus = {
+const REAL_OFF: BotStatus & BotStatusDetails = {
   ...OFF,
   mode: "live",
   limits: REAL_LIMITS,
+  money: REAL_MONEY,
+  strategy: null,
+  openEnds: true,
   cash: 412_380_000,
 }
 
@@ -633,6 +646,7 @@ async function writeScene(
       limits: control.limits,
       armedUntil: control.armedUntil,
       rule: { checksum: CHECKSUM, counted: false },
+      strategy: bodyHash(defaultPlan().rule),
       atRisk: 3_870_000,
       pnlToday: -4_250_000,
       pnlTotal: -4_250_000,

@@ -1,7 +1,13 @@
 "use client"
 
 import type { BotStatus, Order, StopDistance } from "@ktrader/core"
-import { knowsMoney, moneyOf, runPnl, usesMoney } from "@ktrader/core/bot"
+import {
+  knowsMoney,
+  knowsOpenEnds,
+  moneyOf,
+  runPnl,
+  usesMoney,
+} from "@ktrader/core/bot"
 import { PAPER_RUN } from "@ktrader/core/go-live/paper-run"
 import { accountValue } from "@ktrader/core/money"
 import type { Qty } from "@ktrader/core/units"
@@ -35,6 +41,7 @@ import {
   CircleCheckIcon,
   CircleDashedIcon,
 } from "lucide-react"
+import type { Route } from "next"
 
 import {
   BotActions,
@@ -73,6 +80,7 @@ import {
   paperRunWords,
   priceWords,
   type Reported,
+  strategyNow,
   updateCommand,
 } from "@/app/bot/words"
 import { DataTable } from "@/components/data-table"
@@ -219,7 +227,7 @@ export function BotView({
         </div>
         <div className={cn(SIDE, "xl:row-start-2")}>
           <Limits reading={reading} now={now} onCommand={handlers.onCommand} />
-          <Plan reading={reading} />
+          <Strategy reading={reading} />
           <Commands commands={history?.commands ?? null} failed={failed} />
         </div>
       </div>
@@ -1064,7 +1072,7 @@ function PaperRun({
   )
 }
 
-/** The paper account and how the bot sizes its trades. Nothing for a plan whose rule names the size itself. */
+/** How the bot sizes its trades and, on paper, its account. Nothing for a plan whose rule names the size itself. */
 function Settings({
   reading,
   now,
@@ -1091,12 +1099,18 @@ function Settings({
       {isKnown ? (
         <div className="grid gap-4 rounded-xl border bg-card p-5 md:p-7">
           <StatRow>
-            <StatTile
-              label="Account started with"
-              value={dollars(money.bankroll)}
-            />
+            {/* With real money the account is the one at Kalshi. */}
+            {reading.side === "paper" && (
+              <StatTile
+                label="Account started with"
+                value={dollars(money.bankroll)}
+              />
+            )}
             <StatTile label="Trade size" value={size.value} note={size.note} />
-            <StatTile label="Smallest trade" value={dollars(money.minTrade)} />
+            <StatTile
+              label="Smallest trade"
+              value={money.minTrade === 0 ? "None" : dollars(money.minTrade)}
+            />
             <StatTile
               label="Largest trade"
               value={
@@ -1128,9 +1142,9 @@ function Limits({
 }) {
   const { status, control } = reading
   const inForce = status?.limits ?? control.limits
-  // An older bot has ceilings of its own on paper as well.
+  // An older bot has ceilings of its own.
   const isAlone =
-    reading.side === "real" ||
+    knowsOpenEnds(status) ||
     ((status?.mode ?? control.mode) === "paper" && knowsMoney(status))
   const isFixed = paperRunOf(reading, now) !== null
   return (
@@ -1141,12 +1155,10 @@ function Limits({
           ? "Fixed for the 90-day run"
           : isAlone
             ? "What the bot goes by: your limits and no others"
-            : status
-              ? "What the bot goes by: the stricter of yours and its own ceilings"
-              : "What you asked for. A bot goes by the stricter of these and its own ceilings"
+            : "What the bot goes by: the stricter of yours and its own ceilings"
       }
       action={
-        // On paper the limits are part of the trading settings.
+        // Where the trading settings count, the limits are part of them.
         isFixed || (usesMoney(control) && knowsMoney(status)) ? undefined : (
           <ChangeLimits reading={reading} now={now} onCommand={onCommand} />
         )
@@ -1180,24 +1192,41 @@ function Limits({
   )
 }
 
-function Plan({ reading }: { reading: BotReading }) {
+/** The strategy version that this bot trades. Another one is assigned on the Strategies page. */
+function Strategy({ reading }: { reading: BotReading }) {
   const { control, status, checksum, planProblem } = reading
   const { plan } = control
+  const { name, note, isChosen, running: other } = strategyNow(reading)
+  const about = (
+    <div className="grid gap-1 rounded-xl border bg-card p-4">
+      <p className="font-medium">{name}</p>
+      {note !== null && <p className="text-ui text-muted-foreground">{note}</p>}
+      {!isChosen && (
+        <p className="text-ui text-muted-foreground">
+          Nothing is assigned yet, so the first arm takes this one.
+        </p>
+      )}
+      {other !== null && (
+        <p className="text-ui font-medium text-warn">
+          The run under way still trades another one: {other}. The bot changes
+          over at its next look.
+        </p>
+      )}
+    </div>
+  )
+  const more = <MoreLink href={"/strategies" as Route}>All strategies</MoreLink>
   if (!plan)
     return (
-      <Panel title="The rule it trades">
-        <EmptyState
-          size="small"
-          title="No rule chosen"
-          description="When you arm the bot it trades the rule Learned odds, in a run that does not count as proof."
-        />
+      <Panel title="Strategy" action={more}>
+        {about}
       </Panel>
     )
   const running = status?.rule ?? null
   return (
-    <Panel title="The rule it trades">
+    <Panel title="Strategy" action={more}>
       <div className="grid gap-3">
         {planProblem !== null && <Problems problems={[planProblem]} />}
+        {about}
         <RuleSummary rule={plan.rule} />
         {moneyOf(control) !== null && knowsMoney(status) && (
           <p className="text-ui text-muted-foreground">

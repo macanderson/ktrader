@@ -92,7 +92,7 @@ import {
   paperRunOf,
   readingOf,
 } from "../../bot/reading"
-import { type BotOwner, MODES_OF, sideOf } from "../../bot/side"
+import { type BotOwner, type BotSide, MODES_OF, sideOf } from "../../bot/side"
 import {
   OLD_BOT,
   OLD_FOR_OPEN_ENDS,
@@ -436,8 +436,11 @@ export async function readActivity(
 /** The shortest permission that can be asked for. */
 const SHORTEST_ARM_MS = MINUTE
 
-/** What the page sent as a command, or the answer that says why it is none. */
-function parseCommand(body: unknown): BotCommand | Answer<never> {
+/** What the page sent as a command for this bot, or the answer that says why it is none. */
+function parseCommand(
+  body: unknown,
+  side: BotSide
+): BotCommand | Answer<never> {
   if (typeof body !== "object" || body === null) return BAD_REQUEST
   const sent = body as Readonly<Record<string, unknown>>
   switch (sent.kind) {
@@ -465,9 +468,12 @@ function parseCommand(body: unknown): BotCommand | Answer<never> {
     }
     case "money": {
       const { money, limits, newAccount } = sent
-      const problem = moneyProblem(money) ?? limitsProblem(limits)
+      // With real money there is no account to open: it is the one at Kalshi.
+      const hasAccount = side === "paper"
+      const problem = moneyProblem(money, hasAccount) ?? limitsProblem(limits)
       if (problem !== null) return no(400, "bad_money", problem)
-      if (typeof newAccount !== "boolean") return BAD_REQUEST
+      if (typeof newAccount !== "boolean" || (newAccount && !hasAccount))
+        return BAD_REQUEST
       return {
         kind: "money",
         money: money as MoneySettings,
@@ -636,7 +642,7 @@ async function carryOut(
       if (!usesMoney(await controlNow(store, viewer)))
         throw new Refused(
           "not_paper",
-          "These settings are for paper money, and for a rule that is not frozen as proof."
+          "These settings are not used on the demo exchange, nor for a rule that is frozen as proof."
         )
       if (!knowsMoney(await readBotStatus(store, viewer)))
         throw new Refused("old_bot", OLD_BOT)
@@ -706,7 +712,7 @@ export async function sendCommand(
 ): Promise<Answer<CommandAnswer>> {
   const { viewer, store } = tools
   if (!can(viewer, "practice_bot")) return NOT_ALLOWED
-  const command = parseCommand(body)
+  const command = parseCommand(body, sideOf(viewer))
   if ("ok" in command) return command
   if (store.kind === "memory") return NO_FILE_STORAGE
   const now = tools.now()
