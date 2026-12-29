@@ -35,15 +35,20 @@ export type { Problem } from "./store"
 /** This file also runs on the server, where there is no window and nothing below is ever used. */
 const browser = typeof window === "undefined" ? null : window
 
+/**
+ * Whether the prices are made up. The address decides once, when the app starts,
+ * as it does for the prices in `store.ts`: links to other pages leave it out.
+ */
+const practice =
+  browser !== null &&
+  new URLSearchParams(browser.location.search).has("practice")
+
 const settings = createSettingsStore(findStorage(), browser)
 const account = createAccountSettings({
   settings,
   storage: findStorage(),
   send: ownerFetch,
-  // The address decides once, as it does for the prices in `store.ts`.
-  practice:
-    browser !== null &&
-    new URLSearchParams(browser.location.search).has("practice"),
+  practice,
   now: () => Date.now(),
 })
 // What could not be saved while there was no network is saved when it is back.
@@ -146,6 +151,19 @@ export function useHeldDesk(everyMs: number): Desk | null {
   )
   return React.useSyncExternalStore(subscribe, read, () => deskOf(getServer()))
 }
+
+const never = () => () => undefined
+
+/**
+ * Whether everything here is made up, and so nothing may be asked of the server.
+ * Null until the page runs in the browser: the server does not see the address.
+ */
+export const useIsPractice = (): boolean | null =>
+  React.useSyncExternalStore(
+    never,
+    () => practice,
+    () => null
+  )
 
 /** What happened lately, newest first. At most 200. */
 export function useAlerts(): readonly Alert[] {

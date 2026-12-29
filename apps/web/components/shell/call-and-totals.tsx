@@ -20,7 +20,7 @@ import type { Accounts, AccountTotal } from "@/app/bot/api"
 import { readAccounts } from "@/app/bot/client"
 import { ASK_EVERY_MS } from "@/app/bot/store"
 import { sidePath } from "@/app/bot/side"
-import { useHeldDesk } from "@/lib/live"
+import { useHeldDesk, useIsPractice } from "@/lib/live"
 import { ownerFetch } from "@/lib/owner/leave"
 import { createPoll, pageSeen } from "@/lib/poll"
 
@@ -33,11 +33,9 @@ const CALL_EVERY_MS = 3_000
  * worth. It is in the bar of every page.
  */
 export function CallAndTotals({ className }: { className?: string }) {
-  const isPractice = React.useSyncExternalStore(
-    never,
-    () => new URLSearchParams(window.location.search).has("practice"),
-    () => false
-  )
+  const isPractice = useIsPractice()
+  if (isPractice === null)
+    return <CallAndTotalsRow accounts={null} className={className} />
   // Practice runs without a server, and its prices have nothing to do with the accounts.
   return isPractice ? (
     <Row className={className}>
@@ -47,8 +45,6 @@ export function CallAndTotals({ className }: { className?: string }) {
     <Asking className={className} />
   )
 }
-
-const never = () => () => undefined
 
 function Asking({ className }: { className?: string }) {
   const [poll] = React.useState(() =>

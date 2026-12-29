@@ -4,7 +4,9 @@ import type { BrowserContext, Page } from "@playwright/test"
 import type { BotScene } from "./bot-samples"
 import {
   accessibilityProblems,
+  bitcoin,
   openPractice,
+  openPracticeAt,
   seen,
   statusBar,
   test,
@@ -37,6 +39,17 @@ async function ask(context: BrowserContext, scene: BotScene): Promise<void> {
   ])
 }
 
+/** Early enough in a window that the chance still moves. */
+const MID_WINDOW = Date.parse("2027-01-05T15:04:00Z")
+
+/** Waits until two more pictures of the market have reached the page. */
+async function afterNewPrices(page: Page): Promise<void> {
+  for (let i = 0; i < 2; i++) {
+    const price = await bitcoin(page).innerText()
+    await expect(bitcoin(page)).not.toHaveText(price)
+  }
+}
+
 const call = (page: Page) => statusBar(page).getByText(CALL)
 const account = (page: Page, name: "Real-money" | "Paper") =>
   statusBar(page).getByRole("link", { name: new RegExp(`^${name} account`) })
@@ -65,27 +78,41 @@ test("every page says which side is more likely, and with what chance", async ({
 test("the call stays for three seconds, while Bitcoin's price goes on", async ({
   page,
 }) => {
-  await openPractice(page, "/")
-  await expect(call(page)).toBeVisible()
-  const times = await statusBar(page).evaluate(async (bar) => {
-    const words = () =>
-      [...bar.querySelectorAll("p")].find((p) =>
-        /chance that/.test(p.innerText)
-      )?.innerText ?? ""
-    const changes: number[] = []
-    let before = words()
-    const until = performance.now() + 20_000
-    while (performance.now() < until && changes.length < 4) {
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      if (words() !== before) changes.push(performance.now())
-      before = words()
-    }
-    return changes
+  await openPracticeAt(page, "/", MID_WINDOW)
+  // From here on time only passes for the page when the test says so. The market goes on.
+  await page.evaluate(() => {
+    const began = performance.now()
+    let passed = 0
+    performance.now = () => began + passed
+    window.addEventListener("pass", (event) => {
+      passed += (event as CustomEvent<number>).detail
+    })
   })
-  expect(times.length).toBeGreaterThan(1)
-  const gaps = times.slice(1).map((time, i) => time - (times[i] ?? 0))
-  // A little less than three seconds between two looks of this test.
-  expect(Math.min(...gaps)).toBeGreaterThan(2_800)
+  const pass = (ms: number) =>
+    page.evaluate((detail) => {
+      window.dispatchEvent(new CustomEvent("pass", { detail }))
+    }, ms)
+  // The page below shows the same chance without holding it.
+  const newest = seen(page.getByRole("main").getByText(/^[\d.]+% likely$/))
+  const chance = async (): Promise<string> =>
+    CALL.exec(await call(page).innerText())?.[2] ?? ""
+
+  // One picture may still have been on its way when the time stopped.
+  await pass(3_000)
+  await afterNewPrices(page)
+  const held = await chance()
+  await expect(newest).not.toHaveText(`${held}% likely`, { timeout: 20_000 })
+  expect(await chance()).toBe(held)
+
+  await pass(2_999)
+  await afterNewPrices(page)
+  expect(await chance()).toBe(held)
+
+  await expect(async () => {
+    await pass(3_000)
+    await afterNewPrices(page)
+    expect(await chance()).not.toBe(held)
+  }).toPass()
 })
 
 test("both accounts are there on every page and lead to their bot", async ({
