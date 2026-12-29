@@ -96,8 +96,8 @@ The list of commands is the page's audit log (`apps/web/app/api/bot/audit.ts`).
 The bot never reads it. A command is written there before `control.json` is
 changed, and what came of it is added afterwards: done, refused or failed. A
 line without an outcome means the answer got lost, so the command may or may
-not have arrived. Arm, new limits and clearing an order are not carried out when they cannot be
-written down. Disarm and stop are carried out all the same, and the page says
+not have arrived. Arm, new limits, a new order size and clearing an order are not
+carried out when they cannot be written down. Disarm and stop are carried out all the same, and the page says
 that they are missing from the list.
 
 ### Commands
@@ -112,6 +112,7 @@ The Bot page calls these functions of `@ktrader/db`. Each one changes
 | `stopBot(store, viewer, now)`                                 | Switches the bot off (`enabled: false`). The run ends as `stopped_by_owner`, and what waits is canceled                  |
 | `clearBotOrder(store, viewer, now, clientId)`                 | Gives an order without an answer up for lost. See "Orders"                                                               |
 | `setBotLimits(store, viewer, now, limits)`                    | New limits. They apply at the next look, also to a run that is under way                                                 |
+| `setBotOrderSize(store, viewer, now, contracts)`              | Contracts in every buy, on paper only. Ends the run and takes the permission back, so the new size needs a new arm       |
 | `setBotPlan(store, viewer, now, {mode, plan, flattenOnStop})` | The rule, where to trade it, and whether a stop also sells. A new rule or mode ends the run                              |
 | `readBotControl(store, viewer)`                               | The commands as the bot reads them. A missing or damaged document reads as off                                           |
 | `readBotStatus(store, viewer)`                                | The bot's last status. Null when it never wrote one                                                                      |
@@ -126,7 +127,13 @@ the plan when the owner has chosen nothing. It also replaces the rule that was o
 duty before, `learned-odds` once a window, when that is the plan of a paper run
 that does not count. Any other plan that was chosen is never replaced.
 
-**Buying in turns.** A rule with `every: 60` looks once a minute, counted back from
+**The order size** is part of the rule, and starts at 1 contract in every buy. The
+limits only cap it: an order above one of them is not sent, and not made smaller.
+"Order size" on the Bot page changes it on paper, for a rule with a fixed number
+of contracts that does not count as proof. The page refuses a size that the limit
+on one order in force would turn down. The chosen size stays through later arms.
+
+**Buying in turns. A rule with `every: 60` looks once a minute, counted back from
 the close, and may buy again while it holds what it bought before. With 14 to 2
 minutes left there are 13 turns, one contract each. The first look within five
 seconds of a turn that shows a price and the odds decides it. After that the turn is

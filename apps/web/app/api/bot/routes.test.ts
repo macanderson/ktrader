@@ -81,6 +81,7 @@ const COMMANDS: BotCommand[] = [
   { kind: "disarm" },
   { kind: "stop" },
   { kind: "limits", limits: { ...DEFAULT_LIMITS, maxDailyLoss: 10_000_000 } },
+  { kind: "size", contracts: 5 },
 ]
 
 let store: DocumentStore

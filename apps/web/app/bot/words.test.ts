@@ -11,10 +11,12 @@ import { LEARNED_ODDS } from "@ktrader/core/rules/every-minute"
 import { describe, expect, it } from "vitest"
 
 import type { BotReading, CommandEntry, LogCheck } from "./api"
+import { LIMIT_FIELDS } from "./limits"
 import { readingOf } from "./reading"
 import {
   actionWords,
   armedWords,
+  askedWords,
   checkWords,
   commandWords,
   headline,
@@ -23,6 +25,7 @@ import {
   NO_REAL_MONEY,
   readingProblems,
   type Reported,
+  sizeProblem,
   spanWords,
 } from "./words"
 
@@ -539,6 +542,40 @@ describe("the result of the chain check", () => {
         15
       ).title
     ).toBe("The signal log is broken: lines are missing at the end")
+  })
+})
+
+describe("what was asked for and what the bot goes by", () => {
+  const most = LIMIT_FIELDS.find(({ key }) => key === "maxOrderContracts")
+  if (!most) throw new Error("There is no such limit.")
+  const asked = (maxOrderContracts: number, revision = CONTROL.revision) => ({
+    control: {
+      ...CONTROL,
+      revision,
+      limits: { ...DEFAULT_LIMITS, maxOrderContracts },
+    },
+    status: STATUS,
+  })
+
+  it("names the server's limit once the bot has read the newest limits", () => {
+    expect(askedWords(asked(10), most)).toBeNull()
+    expect(askedWords(asked(100), most)).toBe(
+      "You asked for 100. The bot's server allows 10"
+    )
+    expect(askedWords(asked(100, NOW), most)).toBe("You asked for 100")
+    expect(askedWords({ ...asked(100), status: null }, most)).toBeNull()
+  })
+
+  it("says when no order of this size would be sent", () => {
+    expect(sizeProblem(asked(100), 10)).toBeNull()
+    expect(sizeProblem(asked(100), 100)).toBe(
+      "The bot's server allows 10 contracts in one order at most, so no buy of 100 would be sent."
+    )
+    expect(sizeProblem({ ...asked(1), status: null }, 2)).toBe(
+      "Your own limit allows 1 contract in one order at most, so no buy of 2 would be sent."
+    )
+    // What the server allows is not known until the bot has read the limits.
+    expect(sizeProblem(asked(100, NOW), 100)).toBeNull()
   })
 })
 

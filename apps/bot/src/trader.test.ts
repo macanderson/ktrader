@@ -6,7 +6,7 @@ import {
   signalCosts,
 } from "@ktrader/core"
 import { openOrders } from "@ktrader/core/risk/order-machine"
-import { armBot, readBotControl } from "@ktrader/db"
+import { armBot, readBotControl, setBotOrderSize } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -105,6 +105,28 @@ describe("the paper bot", () => {
       line.kind === "signal" && line.refused !== null ? [line.refused] : []
     )
     expect(refused[0]).toContain("on this market")
+  })
+
+  it("ends the run on a new order size, and buys that many after the next arm", async () => {
+    const desk = bench(OPEN + 30_000)
+    desk.trader("a")
+    desk.list(market())
+    await desk.arm(TURNS)
+    await trade(desk, 40)
+    expect((await desk.status())?.positions).toMatchObject([{ qty: CONTRACT }])
+    expect(await setBotOrderSize(desk.store, OWNER, desk.now, 3)).toBeNull()
+    await trade(desk, 10)
+    expect(await desk.status()).toMatchObject({
+      state: "off",
+      note: "The permission to trade has run out. Arm the bot again.",
+    })
+    await armBot(desk.store, OWNER, desk.now, 3_600_000)
+    await trade(desk, 60)
+    // The one from before is held to the result, next to the three of the new run.
+    expect((await desk.status())?.positions).toMatchObject([
+      { qty: 4 * CONTRACT },
+    ])
+    expect(desk.sends).toHaveLength(2)
   })
 
   it("puts the rule on duty into the plan when it is armed without a rule chosen", async () => {

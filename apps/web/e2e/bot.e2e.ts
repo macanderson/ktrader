@@ -510,6 +510,43 @@ test.describe("Bot", () => {
     await looksRight(page, "bot-after-commands")
   })
 
+  test("changes the order size, and says that the bot has to be armed again", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "running", true)
+    const main = await open(page)
+    const size = panel(main, "Order size")
+    await expect(size).toContainText("Contracts in every buy1")
+    await size.getByRole("button", { name: "Change order size" }).click()
+    const form = page.getByRole("dialog", { name: "Change order size" })
+    await expect(form).toContainText(
+      "Arm the bot again to trade with the new size."
+    )
+    const field = form.getByLabel("Contracts in every buy")
+    await expect(field).toHaveValue("1")
+    await field.fill("100")
+    await form.getByRole("button", { name: "Save the order size" }).click()
+    await expect(form).toContainText("so no buy of 100 would be sent.")
+    await expect(field).toHaveAttribute("aria-invalid", "true")
+    expect(await accessibilityProblems(page)).toEqual([])
+    await page.screenshot({
+      path: `${SCREENS}/${test.info().project.name}/bot-size.png`,
+    })
+    await field.fill("5")
+    await form.getByRole("button", { name: "Save the order size" }).click()
+    await expect(form).toHaveCount(0)
+    await expect(size).toContainText("Contracts in every buy5")
+    await expect(size).toContainText(
+      "Every buy is now for 5 contracts. Arm the bot again to trade with this size."
+    )
+    await expect(panel(main, "Bot status")).toContainText("Not armed")
+    await expect(
+      panel(main, "Commands").getByRole("listitem").first()
+    ).toContainText("Change the order size to 5 contracts")
+    await looksRight(page, "bot-size-changed")
+  })
+
   for (const [name, word] of [
     ["bot", "Running"],
     ["bot-stopped", "Stopped itself"],

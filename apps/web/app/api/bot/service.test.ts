@@ -130,6 +130,7 @@ const COMMANDS: BotCommand[] = [
   { kind: "disarm" },
   { kind: "stop" },
   { kind: "limits", limits: { ...DEFAULT_LIMITS, maxDailyLoss: 10_000_000 } },
+  { kind: "size", contracts: 5 },
 ]
 
 const LOST: Order = {
@@ -470,10 +471,13 @@ describe("a command", () => {
   it.each([
     [{ ...DEFAULT_LIMITS, maxDailyLoss: 0 }, "Loss in a day"],
     [{ ...DEFAULT_LIMITS, maxDailyLoss: -5_000_000 }, "Loss in a day"],
-    [{ ...DEFAULT_LIMITS, maxOrderContracts: 2.5 }, "Contracts in one order"],
+    [
+      { ...DEFAULT_LIMITS, maxOrderContracts: 2.5 },
+      "Most contracts in one order",
+    ],
     [{ ...DEFAULT_LIMITS, maxTotalLoss: "100" }, "Loss in the whole run"],
     [{ ...DEFAULT_LIMITS, extra: 1 }, '"extra" is not a limit'],
-    [{ maxDailyLoss: 10_000_000 }, "Contracts in one order"],
+    [{ maxDailyLoss: 10_000_000 }, "Most contracts in one order"],
     [null, "The limits are missing"],
   ])("refuses the limits %j", async (limits, says) => {
     const tools = bench()
@@ -485,6 +489,65 @@ describe("a command", () => {
     })
     expect(!answer.ok && answer.refusal.error).toContain(says)
     expect((await tools.store.list("", null)).documents).toEqual([])
+  })
+
+  it.each([0, -1, 2.5, "5", null, undefined, 10_001])(
+    "refuses the order size %j",
+    async (contracts) => {
+      const tools = bench()
+      expect(
+        await sendCommand(tools, { kind: "size", contracts })
+      ).toMatchObject({
+        ok: false,
+        status: 400,
+        refusal: { reason: "bad_size" },
+      })
+      expect((await tools.store.list("", null)).documents).toEqual([])
+    }
+  )
+
+  it("a new order size takes the permission back, and the next arm keeps it", async () => {
+    const tools = bench()
+    valueOf(await sendCommand(tools, { kind: "arm", forMs: HOUR }))
+    tools.clock.now += MINUTE
+    const sized = valueOf(
+      await sendCommand(tools, { kind: "size", contracts: 5 })
+    )
+    expect(sized.reading.permission.ok).toBe(false)
+    expect(sized.reading.control.limits).toEqual(DEFAULT_LIMITS)
+    tools.clock.now += MINUTE
+    const armed = valueOf(
+      await sendCommand(tools, { kind: "arm", forMs: HOUR })
+    )
+    expect(armed.reading.permission.ok).toBe(true)
+    expect(armed.reading.control.plan).toMatchObject({
+      rule: { size: { kind: "contracts", contracts: 5 } },
+    })
+  })
+
+  it("refuses an order size that the bot's server would never let through", async () => {
+    const tools = bench()
+    const limits = { ...DEFAULT_LIMITS, maxOrderContracts: 100 }
+    const { reading } = valueOf(
+      await sendCommand(tools, { kind: "limits", limits })
+    )
+    await writeBotStatus(tools.store, owner, {
+      ...STATUS,
+      revision: reading.control.revision,
+    })
+    const answer = await sendCommand(tools, { kind: "size", contracts: 100 })
+    expect(answer).toMatchObject({
+      ok: false,
+      status: 409,
+      refusal: {
+        reason: "bad_size",
+        error:
+          "The bot's server allows 10 contracts in one order at most, so no buy of 100 would be sent.",
+      },
+    })
+    const { control } = await readBotControl(tools.store, owner)
+    expect(control.revision).toBe(reading.control.revision)
+    valueOf(await sendCommand(tools, { kind: "size", contracts: 10 }))
   })
 
   it("has a field for every limit the bot knows", () => {
@@ -649,7 +712,7 @@ describe("a command", () => {
   describe("that cannot be written down", () => {
     const month = commandsName(owner, NOW)
 
-    it.each([COMMANDS[0], COMMANDS[3]] as BotCommand[])(
+    it.each([COMMANDS[0], COMMANDS[3], COMMANDS[4]] as BotCommand[])(
       "$kind is not carried out while the list is damaged",
       async (command) => {
         const tools = bench()
@@ -667,7 +730,7 @@ describe("a command", () => {
       }
     )
 
-    it.each([COMMANDS[0], COMMANDS[3]] as BotCommand[])(
+    it.each([COMMANDS[0], COMMANDS[3], COMMANDS[4]] as BotCommand[])(
       "$kind is not carried out while the list does not answer",
       async (command) => {
         const store = blobStore()
