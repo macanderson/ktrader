@@ -595,7 +595,9 @@ only.
   then. The time to a market's close is still measured with it, and so is the age
   of the official Bitcoin index. A rule that looks at past prices or at big orders
   finds them by Kalshi's time, so with a wrong clock it looks at a moment that is off
-  by as much.
+  by as much. On paper a trade fills a waiting order when it is newer than the order,
+  and that compares the two clocks too: paper results from a wrong clock can be too
+  good or too bad.
 - **Without a Kalshi key** the hub reads prices once a second. When Kalshi
   answers slowly they are too old for the limits, and the order is refused.
 - **Operations on the store.** A running bot saves about twice a minute when
