@@ -8,12 +8,13 @@
  * With `?practice` in the address everything runs on made-up prices, without a
  * server or a network. The desk's `feeds` then say so.
  */
-import type { Alert, Desk, ParentOrder } from "@ktrader/core"
+import type { Alert, Desk, ParentOrder, Rule } from "@ktrader/core"
+import type { TurnReading } from "@ktrader/core/sim/turn-reading"
 import * as React from "react"
 import { leaveForSignIn, ownerFetch } from "../owner/leave"
 import { createAccountSettings } from "../settings/account"
 import type { AccountState } from "../settings/account"
-import { alertsOf, deskOf, ordersOf, problemOf, sourceOf } from "./live"
+import { alertsOf, callOf, deskOf, ordersOf, problemOf, sourceOf } from "./live"
 import type { Live, LiveSource } from "./live"
 import {
   browserBanner,
@@ -154,6 +155,27 @@ export function useOrders(): readonly ParentOrder[] {
     subscribe,
     () => ordersOf(get()),
     () => ordersOf(getServer())
+  )
+}
+
+/**
+ * What this rule makes of the current 15-minute contract, a few times a second.
+ * Null while nothing is known. Only one rule is followed at a time: the one of the
+ * component that asked last.
+ */
+export function useCall(rule: Rule | null): TurnReading | null {
+  const { subscribe, get, getServer, follow } =
+    React.useContext(LiveSourceContext)
+  // The status brings the same rule again and again, every time as another object.
+  const named = JSON.stringify(rule)
+  React.useEffect(() => {
+    follow?.(JSON.parse(named) as Rule | null)
+    return () => follow?.(null)
+  }, [follow, named])
+  return React.useSyncExternalStore(
+    subscribe,
+    () => callOf(get()),
+    () => callOf(getServer())
   )
 }
 

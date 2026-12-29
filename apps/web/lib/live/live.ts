@@ -1,5 +1,6 @@
 /** What a page knows about the market right now, and where it gets that from. */
-import type { Alert, Desk, ParentOrder } from "@ktrader/core"
+import type { Alert, Desk, ParentOrder, Rule } from "@ktrader/core"
+import type { TurnReading } from "@ktrader/core/sim/turn-reading"
 import type { LiveState, LiveStore, Problem } from "./store"
 
 export type Live =
@@ -13,6 +14,8 @@ export type Live =
       desk: Desk
       alerts: readonly Alert[]
       orders: readonly ParentOrder[]
+      /** What the rule that is followed would do right now. */
+      call?: TurnReading | null
     }
 
 /** Where the pages read from: the worker on the real pages, one fixed picture in a sample. */
@@ -23,6 +26,8 @@ export interface LiveSource {
   getServer(): Live
   /** Calls back after every change. Returns the way out. */
   subscribe(listener: () => void): () => void
+  /** Asks what a rule makes of the current 15-minute contract. A fixed picture cannot be asked. */
+  follow?(rule: Rule | null): void
 }
 
 const CONNECTING: Live = { state: "connecting" }
@@ -35,7 +40,7 @@ const NO_ORDERS: readonly ParentOrder[] = []
 
 /** Prices come first: a desk that is there is shown, whatever went wrong before. */
 function liveOf(
-  { desk, alerts, orders, problem }: LiveState,
+  { desk, alerts, orders, call, problem }: LiveState,
   before: Live
 ): Live {
   if (!desk) return problem ? OFF[problem] : CONNECTING
@@ -43,8 +48,9 @@ function liveOf(
     before.state === "ready" &&
     before.desk === desk &&
     before.alerts === alerts &&
-    before.orders === orders
-  return isSame ? before : { state: "ready", desk, alerts, orders }
+    before.orders === orders &&
+    before.call === call
+  return isSame ? before : { state: "ready", desk, alerts, orders, call }
 }
 
 /** The worker's store, the way the pages read it. A server has no worker, so there it is always on its way. */
@@ -62,6 +68,7 @@ export function sourceOf(store: LiveStore): LiveSource {
     },
     getServer: () => CONNECTING,
     subscribe: store.subscribe,
+    follow: store.follow,
   }
 }
 
@@ -81,5 +88,7 @@ export const alertsOf = (live: Live): readonly Alert[] =>
   live.state === "ready" ? live.alerts : NO_ALERTS
 export const ordersOf = (live: Live): readonly ParentOrder[] =>
   live.state === "ready" ? live.orders : NO_ORDERS
+export const callOf = (live: Live): TurnReading | null =>
+  live.state === "ready" ? (live.call ?? null) : null
 export const problemOf = (live: Live): Problem | null =>
   live.state === "off" ? live.problem : null
