@@ -14,6 +14,7 @@ import { NO_TRADE_KEY, OWNER } from "./testing/bench"
 import {
   A,
   B,
+  later,
   LIMITS,
   positionOf,
   setUp,
@@ -151,14 +152,55 @@ describe("the bot with real money", () => {
     })
     await other.pass(50)
     await other.arm(TAKE)
+    // The next look reads the start and renews the lease. The failure comes in while that is being saved.
+    other.clock.jump(700)
+    const swap = other.store.compareAndSwap.bind(other.store)
+    let hasFailed = false
+    other.store.compareAndSwap = async (name, body, expected) => {
+      if (!hasFailed && name.endsWith("/state.json")) {
+        hasFailed = true
+        fail()
+        await later(5)
+      }
+      return swap(name, body, expected)
+    }
     await other.until(() => {
-      expect(other.exchange.floor.groups.size).toBe(1)
+      expect(hasFailed).toBe(true)
     })
-    fail()
     await other.until(async () => {
       expect((await other.status())?.state).toBe("running")
     })
     expect(opened).toBe(1)
+  })
+
+  it("says before the first start that a position was bought by hand, and no longer once it is sold", async () => {
+    const desk = await setUp("real")
+    const { floor } = desk.exchange
+    desk.show(A, 45, 47)
+    const byHand = (book: "bid" | "ask", price: number) =>
+      floor.place({
+        clientId: `by hand ${book}`,
+        ticker: A,
+        book,
+        price,
+        qty: CONTRACT,
+        tif: "ioc",
+        postOnly: false,
+        reduceOnly: false,
+        expiresTs: null,
+        groupId: null,
+      })
+    byHand("bid", 4_700)
+    expect(desk.held(A)).toBe(CONTRACT)
+    desk.trader("a")
+    await desk.until(async () => {
+      expect((await desk.status())?.problem).toContain(A)
+    })
+    byHand("ask", 4_500)
+    expect(desk.held(A)).toBe(0)
+    await desk.until(async () => {
+      expect(await desk.status()).toMatchObject({ state: "off", problem: null })
+    })
   })
 
   it("changes nothing at Kalshi when it leaves or loses its lease before the first start", async () => {

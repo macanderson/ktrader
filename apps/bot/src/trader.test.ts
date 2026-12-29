@@ -394,7 +394,7 @@ describe("the paper bot", () => {
 
   it("never sends an order whose run ended while it waited for the signal log", async () => {
     const desk = bench()
-    const trader = desk.trader("a")
+    const trader = desk.trader("a", { timing: { controlMs: 500 } })
     const swap = desk.store.compareAndSwap.bind(desk.store)
     let isDown = true
     desk.store.compareAndSwap = (name, body, expected) =>

@@ -578,6 +578,8 @@ export class Trader {
   private trouble: string | null = null
   /** Something that needs the owner: it stays until a new run starts. */
   private alarm: string | null = null
+  /** Before the first run: how the positions at the exchange differ from the books. It is over once they fit, and nothing has to be started for that. */
+  private unmatched: string | null = null
   /** What the signal log said when it held a line that is not ours. */
   private conflict: string | null = null
   /** True after a look that could not write what the signal log is owed. */
@@ -1120,6 +1122,7 @@ export class Trader {
           // Once can be a list that trails. Twice in a row, some seconds apart, is a difference.
           if (problem !== null && this.hadMismatch) look.mismatch ??= problem
           this.hadMismatch = problem !== null
+          if (problem === null) this.unmatched = null
           if (problem !== null) {
             const { positionsMs, recheckMs } = this.timing
             this.asked.set("positions", now - positionsMs + recheckMs)
@@ -1613,7 +1616,10 @@ export class Trader {
       return
     }
 
-    if (look.mismatch !== null) this.alarm = look.mismatch
+    if (look.mismatch !== null) {
+      if (run === null) this.unmatched = look.mismatch
+      else this.alarm = look.mismatch
+    }
     if (this.phase !== "holding") return
     if (!permission(control, switches, lastEndOf(run), now).ok) return
     const { plan } = control
@@ -1677,6 +1683,7 @@ export class Trader {
     this.turns.clear()
     this.unsold.clear()
     this.alarm = null
+    this.unmatched = null
     this.hadMismatch = false
     look.started = true
     look.hasNews = true
@@ -2253,8 +2260,8 @@ export class Trader {
     if (!gateway || !saved || this.venueState !== "ready") return
     this.giveUpOutlived(saved, look.now)
     // A group made while this look was saved is not saved yet. No order goes into it before the next look.
-    if ([...this.ownGroups].some((id) => !saved.groups.includes(id))) return
-    this.place(gateway, () => true)
+    if ([...this.ownGroups].every((id) => saved.groups.includes(id)))
+      this.place(gateway, () => true)
     const tell = this.teller()
     for (const { order, expiresTs } of look.renews)
       gateway.renew(order, expiresTs).then(tell, () => {
@@ -2784,6 +2791,7 @@ export class Trader {
       this.blocked ??
       this.closingOnly ??
       this.alarm ??
+      this.unmatched ??
       this.venueProblem ??
       (isActive ? this.positionsProblem : null) ??
       this.trouble ??
