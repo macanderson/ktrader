@@ -12,9 +12,20 @@ import type {
   SignalEntry,
   SignalLine,
 } from "@ktrader/core"
-import { DEFAULT_LIMITS, SIGNAL_GENESIS, signalCosts } from "@ktrader/core"
+import {
+  DEFAULT_LIMITS,
+  DEFAULT_MONEY,
+  SIGNAL_GENESIS,
+  signalCosts,
+} from "@ktrader/core"
+import {
+  orderStats,
+  tradeOf,
+  tradeStats,
+} from "@ktrader/core/records/bot-trades"
+import { formatMarket } from "@ktrader/kalshi/tickers"
 
-import type { BotHistory, CommandEntry } from "@/app/bot/api"
+import type { BotHistory, CommandEntry, RecordView } from "@/app/bot/api"
 import { readingOf } from "@/app/bot/reading"
 import {
   equityOf,
@@ -213,6 +224,39 @@ const COMMANDS: CommandEntry[] = [
   },
 ]
 
+/** Made-up trades of about $50 each: every fourth one lost, and one without a result. */
+const TRADES = Array.from({ length: 24 }, (_, n) =>
+  tradeOf({
+    ticker: formatMarket({
+      series: "KXBTC15M",
+      closeTs: CLOSE - n * 15 * MINUTE,
+      strike: { kind: "updown" },
+    }),
+    ts: CLOSE - n * 15 * MINUTE - 8 * MINUTE,
+    result: n === 0 ? null : n % 4 === 1 ? "no" : "yes",
+    yesQty: 9_000 + (n % 5) * 1_000,
+    yesValue: (9_000 + (n % 5) * 1_000) * (3_600 + (n % 6) * 600),
+    noQty: 0,
+    noValue: 0,
+    fees: 1_500_000 + n * 10_000,
+  })
+)
+const RECORD: RecordView = {
+  trades: tradeStats(TRADES),
+  orders: orderStats([
+    {
+      sent: 61,
+      filled: 48,
+      partly: 7,
+      unfilled: 6,
+      open: 0,
+      qty: 312_000,
+      filledQty: 263_000,
+    },
+  ]),
+  recent: TRADES,
+}
+
 /** Nothing is sent from the gallery. */
 const HANDLERS: BotHandlers = {
   onCommand: () =>
@@ -259,6 +303,7 @@ function botSample({
       mode: status.mode,
       plan: RULE_PLAN,
       limits: DEFAULT_LIMITS,
+      money: DEFAULT_MONEY,
       armedTs: RUN_START - 20 * SECOND,
       armedUntil: SAMPLE_NOW + 2 * HOUR,
       flattenOnStop: false,
@@ -266,7 +311,12 @@ function botSample({
       ...control,
     },
     controlProblem: null,
-    status: { ...status, signals: head },
+    status: {
+      ...status,
+      signals: head,
+      money: DEFAULT_MONEY,
+      prices: { source: "kalshi", lastTs: status.heartbeatTs - SECOND },
+    },
     statusUnreachable: false,
   })
   const history: BotHistory = {
@@ -299,6 +349,13 @@ function botSample({
           : [entry],
       older: null,
       equity,
+    },
+    record: {
+      state: "ready",
+      mode: status.mode,
+      all: RECORD,
+      run: null,
+      isCut: false,
     },
     commands: { state: "ready", entries: COMMANDS },
   }

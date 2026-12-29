@@ -35,6 +35,7 @@ import type {
   ActivityLine,
   Book,
   BotControl,
+  BotMoney,
   BotState,
   BotStatus,
   BotStatusDetails,
@@ -57,11 +58,16 @@ import type {
   StopReason,
 } from "@ktrader/core"
 import {
+  accountValue,
   checksumLike,
   CONTRACT,
+  DOLLAR,
+  moneyOf,
+  moneySizer,
   permission,
   planProblem,
   QUOTE_AFTER_MS,
+  stakeOf,
 } from "@ktrader/core"
 import type { Engine } from "@ktrader/core/live/engine"
 import type { Account } from "@ktrader/core/risk/account"
@@ -76,6 +82,7 @@ import {
   totalPnl,
   totalRisk,
 } from "@ktrader/core/risk/account"
+import { fitOrder } from "@ktrader/core/risk/fit"
 import type { OrderContext } from "@ktrader/core/risk/limits"
 import { checkOrder, combineLimits, lossStop } from "@ktrader/core/risk/limits"
 import {
@@ -93,6 +100,7 @@ import {
   recoverLedger,
   startOrder,
 } from "@ktrader/core/risk/order-machine"
+import type { NewOrder } from "@ktrader/core/risk/order-machine"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { bestBid } from "@ktrader/core/rules/side"
 import {
@@ -236,7 +244,7 @@ export interface TraderOptions {
   holder: string
   /** What this process's own environment allows. */
   switches: BotSwitches
-  /** The ceilings of this process's own environment. The stricter of these and the owner's limits applies. */
+  /** The ceilings of this process's own environment. Anywhere but on paper the stricter of these and the owner's limits applies. */
   ceilings: RiskLimits
   /** Paper money to start with, when there are no paper books yet. */
   paperCash: Micros
@@ -362,7 +370,11 @@ const newsOf = (status: BotStatus & BotStatusDetails): string =>
     heartbeatTs: 0,
     shift: { ...status.shift, leaseUntil: 0 },
     positionsCheckedTs: status.positionsCheckedTs == null ? null : 0,
+    prices: status.prices && { source: status.prices.source },
   })
+
+const dollarWords = (micros: Micros): string =>
+  `$${(micros / DOLLAR).toFixed(2)}`
 
 /** A reason without its amounts and ages, so that the same one is known again. */
 const withoutNumbers = (reason: string): string =>
@@ -434,6 +446,8 @@ export class Trader {
   private specs = new Map<string, MarketSpec>()
   private readonly quotes = new Map<string, Quote>()
   private readonly books = new Map<string, Book>()
+  /** When the newest price was quoted. */
+  private lastPriceTs: number | null = null
   private readonly results = new Map<string, Side>()
 
   /** When something was last asked for, so that it is not asked for at every look. */
@@ -527,9 +541,11 @@ export class Trader {
           if (result !== null) this.results.set(ticker, result)
         return
       case "quotes":
-        for (const quote of event.quotes)
+        for (const quote of event.quotes) {
           if (quote.ts >= (this.quotes.get(quote.ticker)?.ts ?? 0))
             this.quotes.set(quote.ticker, quote)
+          this.lastPriceTs = Math.max(this.lastPriceTs ?? 0, quote.ts)
+        }
         return
       case "book":
         if (event.book.ts >= (this.books.get(event.book.ticker)?.ts ?? 0))
@@ -891,8 +907,21 @@ export class Trader {
     return this.reading.control
   }
 
+  /**
+   * On paper the owner's limits are the only ones: nothing real can be lost, and
+   * a ceiling that nobody sees would only overrule the owner. The ceilings hold
+   * as soon as the bot trades, or is told to trade, anywhere else.
+   */
   private limitsNow(): RiskLimits {
-    return combineLimits(this.control.limits, this.options.ceilings)
+    const { limits, mode } = this.control
+    return mode === "paper" && (this.saved?.mode ?? mode) === "paper"
+      ? limits
+      : combineLimits(limits, this.options.ceilings)
+  }
+
+  /** The owner's settings for the size of the trades. Null when the size in the rule counts. */
+  private moneyFor(run: SavedRun | null): BotMoney | null {
+    return run?.mode === "paper" && !run.counted ? moneyOf(this.control) : null
   }
 
   /** What this code calls a rule, in the way of the frozen name. */
@@ -1357,6 +1386,9 @@ export class Trader {
     if (plan?.kind !== "rule" || planProblem(plan) !== null) return
     // Before the place to trade is ready: it may be the old one that cannot be opened here.
     if (control.mode !== draft.mode) return this.changeMode(look)
+    const money = moneyOf(control)
+    if (money !== null && money.openedTs !== draft.paperOpenedTs)
+      return this.openPaper(look, money)
     if (this.venueState !== "ready") return
     // A new run belongs into a log that can be written.
     if (draft.signalBreak !== null) return
@@ -1495,7 +1527,7 @@ export class Trader {
 
   /** Puts the books of one mode aside and takes up those of another. Only with nothing open: one set of books is traded at a time. */
   private changeMode(look: Look): void {
-    const { draft, now } = look
+    const { draft } = look
     const next = this.control.mode
     if (!isClean(draft, look.held)) {
       this.blocked = `The bot still has positions or orders on ${MODE_WORDS[draft.mode]}. They have to end before it trades on ${MODE_WORDS[next]}.`
@@ -1513,7 +1545,34 @@ export class Trader {
       [draft.mode]: put,
     }
     draft.mode = next
-    draft.account = taken
+    this.takeBooks(look, taken)
+    this.say("info", "mode_changed", `Changing to ${MODE_WORDS[next]}.`)
+  }
+
+  /** Opens the new paper account that the owner asked for. What the old one still holds has to end first. */
+  private openPaper(look: Look, { bankroll, openedTs }: BotMoney): void {
+    const { draft } = look
+    if (!isClean(draft, look.held)) {
+      this.blocked =
+        "The new paper account opens once everything the old one holds has its result."
+      return
+    }
+    this.closeRun(look)
+    draft.paperOpenedTs = openedTs
+    this.takeBooks(look, openAccount(bankroll))
+    look.after.push(() => {
+      this.say(
+        "info",
+        "account_opened",
+        `A new paper account opens with ${dollarWords(bankroll)}.`
+      )
+    })
+  }
+
+  /** Goes on with other books, and with nothing of what the old ones knew. */
+  private takeBooks(look: Look, account: Account): void {
+    const { draft, now } = look
+    draft.account = account
     draft.ledger = {}
     draft.booked = {}
     draft.fills = {}
@@ -1524,7 +1583,6 @@ export class Trader {
       this.dropVenue(now, null)
       this.startVenue(now)
     })
-    this.say("info", "mode_changed", `Changing to ${MODE_WORDS[next]}.`)
   }
 
   private mayTrade({ draft, started }: Look): boolean {
@@ -1575,6 +1633,7 @@ export class Trader {
     const { draft, now } = look
     const { run } = draft
     if (!run) return
+    const money = this.moneyFor(run)
     for (const spec of this.specs.values()) {
       if (spec.kind !== run.rule.market || spec.status !== "open") continue
       if (now >= spec.closeTs) continue
@@ -1586,11 +1645,18 @@ export class Trader {
         if (view.position.qty === 0) continue
       }
       const before = draft.rules[ticker] ?? NEW_RULE_STATE
-      const step = stepRule(run.rule, before, view)
+      const sizer =
+        money === null
+          ? undefined
+          : moneySizer(
+              money,
+              accountValue(draft.account.cash, openPositions(draft.account))
+            )
+      const step = stepRule(run.rule, before, view, sizer)
       // A run that may only close buys in no turn, so there is no decision to tell.
       const told =
         this.closingOnly === null
-          ? this.turns.look(run.rule, before, step.state, view)
+          ? this.turns.look(run.rule, before, step.state, view, sizer)
           : null
       if (told !== null) this.trace(look, "minute", ticker, told)
       if (step.state !== before)
@@ -1605,14 +1671,23 @@ export class Trader {
         bestBid(trade.side, view) === null
       )
         this.keep(look, spec, NOBODY_BIDS)
-      for (const command of commandsOf(run.id, step, now)) {
-        if (command.kind === "cancel") {
-          this.cancel(look, command.clientId)
+      const commands = commandsOf(run.id, step, now)
+      // Two orders that quote both sides belong together: one that is made smaller alone would be a bet on the other.
+      const isAlone = commands.filter(({ kind }) => kind === "place").length < 2
+      for (const planned of commands) {
+        if (planned.kind === "cancel") {
+          this.cancel(look, planned.clientId)
           continue
         }
-        const { request } = command
-        const isClosing = closes(request, view.position)
+        const isClosing = closes(planned.request, view.position)
         if (this.closingOnly !== null && !isClosing) continue
+        const isEntry = !planned.request.reduceOnly && !isClosing
+        const command =
+          money !== null && isEntry && isAlone
+            ? this.fit(look, view, planned, money)
+            : planned
+        if (command === null) continue
+        const { request } = command
         const check = checkOrder(
           request,
           this.contextOf(look, spec, view.quoteAgeMs)
@@ -1641,6 +1716,42 @@ export class Trader {
         look.sends.push(request)
       }
     }
+  }
+
+  /**
+   * The same order, as large as the limits allow. Null when what is left of it
+   * would be below the smallest trade: that is written down like any other no.
+   * One that does not fit at all comes back as it is, for the gate to refuse.
+   */
+  private fit(
+    look: Look,
+    view: MarketView,
+    command: NewOrder,
+    { minTrade }: BotMoney
+  ): NewOrder | null {
+    const { spec, quoteAgeMs } = view
+    const { request } = command
+    const fitted = fitOrder(request, this.contextOf(look, spec, quoteAgeMs))
+    if (!fitted.ok || fitted.cut === null) return command
+    const smaller = { ...request, qty: fitted.qty }
+    const why = sentence(fitted.cut)
+    const cost = stakeOf(smaller, spec.fees)
+    if (cost < minTrade) {
+      this.refuse(
+        look,
+        view,
+        request,
+        `Only ${dollarWords(cost)} of it fits, and your smallest trade is ${dollarWords(minTrade)}. ${why}`
+      )
+      return null
+    }
+    this.trace(
+      look,
+      "order",
+      spec.ticker,
+      `Made smaller to fit your limits: ${request.qty / CONTRACT} contracts became ${fitted.qty / CONTRACT}. ${why}`
+    )
+    return { ...command, request: smaller }
   }
 
   /** Something held was to be sold and is not. Said once for each reason, and part of the status until a sale goes out. */
@@ -2299,7 +2410,7 @@ export class Trader {
     return null
   }
 
-  private statusOf(saved: BotSaved, now: number): BotStatus & BotStatusDetails {
+  private statusOf(saved: Books, now: number): BotStatus & BotStatusDetails {
     const { run, account, ledger, signals } = saved
     const state = this.stateOf(saved, now)
     const orders = openOrders(ledger)
@@ -2332,7 +2443,7 @@ export class Trader {
       atRisk: totalRisk(openPositions(account), orders),
       pnlToday: pnlOnDay(account, now),
       pnlTotal: totalPnl(account),
-      pnlRun: run ? totalPnl(accountOf(saved, run)) - run.carried : 0,
+      pnlRun: run ? pnlOf(saved, run) : 0,
       feesTotal: account.fees,
       drawdown: drawdown(account),
       openOrders: orders.map(plain),
@@ -2344,6 +2455,11 @@ export class Trader {
       signals: first ? { seq: first.seq - 1, hash: first.prev } : signals.head,
       problem,
       unsold: this.unsoldWords(saved, now),
+      money: moneyOf(this.control),
+      prices: {
+        source: this.options.switches.allowDemo ? "kalshi_demo" : "kalshi",
+        lastTs: this.lastPriceTs,
+      },
       positionsCheckedTs: this.positionsCheckedTs,
       quietSinceTs: this.venue?.quietSinceTs?.() ?? null,
     }
@@ -2484,6 +2600,11 @@ export class Trader {
       })
   }
 }
+
+/** The profit of the last run. Once its row is put aside, other books may have taken the place of its own. */
+const pnlOf = (saved: Books, run: TradedRun): Micros =>
+  saved.pastRuns.find(({ row }) => row.id === run.id)?.row.pnl ??
+  totalPnl(accountOf(saved, run)) - run.carried
 
 /** Whether the row of this run is put aside already. */
 const isPast = ({ pastRuns }: Books, { id }: TradedRun): boolean =>

@@ -12,13 +12,13 @@ import { delay, dollars } from "@ktrader/ui/lib/format"
 
 export type LimitKey = keyof RiskLimits
 
-type Unit = "dollars" | "count" | "seconds" | "seconds_as_ms"
+type Unit = "dollars" | "count" | "percent" | "seconds" | "seconds_as_ms"
 
 /** A number that is typed into a form of the Bot page. */
 export interface AmountField {
   label: string
   /** What stands behind the number in the form. */
-  unit: "$" | "s" | null
+  unit: "$" | "s" | "%" | null
   /** One line below the field. */
   hint: string
   kind: Unit
@@ -56,11 +56,14 @@ const count = (key: LimitKey, label: string, hint: string): LimitField => ({
 
 /** Every limit, in the order the page lists them. */
 export const LIMIT_FIELDS: readonly LimitField[] = [
-  count(
-    "maxOrderContracts",
-    "Most contracts in one order",
-    "A larger order is not sent. The order size itself is set on its own."
-  ),
+  {
+    ...count(
+      "maxOrderContracts",
+      "Most contracts in one order",
+      "On paper, a larger order is made smaller to fit."
+    ),
+    max: 1_000_000,
+  },
   money("maxMarketLoss", "Loss on one market", "The most one market may lose."),
   money(
     "maxOpenLoss",
@@ -108,19 +111,10 @@ export const LIMIT_FIELDS: readonly LimitField[] = [
   },
 ]
 
-/** How many contracts the rule buys each time. The limits only cap it. */
-export const SIZE_FIELD: AmountField = {
-  label: "Contracts in every buy",
-  unit: null,
-  hint: "Whole contracts, at least 1.",
-  kind: "count",
-  min: 1,
-  max: 10_000,
-}
-
 const DECIMALS: Record<Unit, number> = {
   dollars: 2,
   count: 0,
+  percent: 2,
   seconds: 0,
   seconds_as_ms: 3,
 }
@@ -129,6 +123,7 @@ const DECIMALS: Record<Unit, number> = {
 const SCALE: Record<Unit, number> = {
   dollars: DOLLAR / 100,
   count: 1,
+  percent: 1,
   seconds: 1,
   seconds_as_ms: 1,
 }
@@ -145,12 +140,14 @@ export function limitText({ kind }: AmountField, value: number): string {
 }
 
 /** A limit as the page lists it: "$25.00", "10", "2.0 s". */
-export function limitWords({ kind }: AmountField, value: number): string {
-  switch (kind) {
+export function limitWords(field: AmountField, value: number): string {
+  switch (field.kind) {
     case "dollars":
       return dollars(value)
     case "count":
       return value.toLocaleString("en-US")
+    case "percent":
+      return `${limitText(field, value)}%`
     case "seconds":
       return delay(value * 1000)
     case "seconds_as_ms":
@@ -159,7 +156,7 @@ export function limitWords({ kind }: AmountField, value: number): string {
 }
 
 const amountWords = (field: AmountField, value: number): string =>
-  `${field.unit === "$" ? "$" : ""}${limitText(field, value)}${field.unit === "s" ? " seconds" : ""}`
+  `${field.unit === "$" ? "$" : ""}${limitText(field, value)}${field.unit === "s" ? " seconds" : field.unit === "%" ? "%" : ""}`
 
 /** Why a value cannot be this limit. Null when it can. */
 export function limitProblem(
@@ -169,7 +166,7 @@ export function limitProblem(
   if (!Number.isSafeInteger(value)) return "Enter a number."
   const amount = value as number
   if (amount < field.min)
-    return field.kind === "dollars"
+    return field.kind === "dollars" && field.min > 0
       ? `Enter at least ${amountWords(field, field.min)}. To keep the bot from trading, stop it.`
       : `Enter at least ${amountWords(field, field.min)}.`
   if (amount > field.max)

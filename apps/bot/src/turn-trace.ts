@@ -1,5 +1,6 @@
 /** Tells of every turn of a rule once: what was decided and why, or that the turn was missed. */
 import type { MarketView, Rule } from "@ktrader/core"
+import type { EntrySizer } from "@ktrader/core/rules/signal"
 import { judgeTurn, sinceTurn, TURN_MS } from "@ktrader/core/sim/rule-engine"
 import type { RuleState } from "@ktrader/core/sim/rule-engine"
 import {
@@ -32,7 +33,8 @@ export class TurnTracer {
     rule: Rule,
     before: RuleState,
     after: RuleState,
-    view: MarketView
+    view: MarketView,
+    sizeOf?: EntrySizer
   ): string | null {
     if (rule.every === undefined) return null
     const { spec, ts } = view
@@ -47,7 +49,7 @@ export class TurnTracer {
     }
     if (after.pausedUntil !== before.pausedUntil) {
       note(true)
-      return turnWords(rule, view, turn, judgeTurn(rule, view, turn))
+      return turnWords(rule, view, turn, judgeTurn(rule, view, turn, sizeOf))
     }
     const last = this.seen.get(spec.ticker)
     if (last?.turn === turn && last.isTold) return null

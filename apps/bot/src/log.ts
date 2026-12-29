@@ -21,6 +21,7 @@ export type LogEvent =
   | "venue_ready"
   | "venue_failed"
   | "mode_changed"
+  | "account_opened"
   | "run_started"
   | "run_ended"
   | "run_code_changed"

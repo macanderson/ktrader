@@ -43,6 +43,8 @@ export interface Books extends Omit<BotSaved, "run" | "unsaved"> {
   equity: OfRun<EquityPoint>[]
   /** Set until the lines of the old signal log are put aside. */
   signalBreak: SignalBreak | null
+  /** `openedTs` of the money settings that the paper account was opened with. 0 for the account there was before the owner could ask for one. */
+  paperOpenedTs: number
 }
 
 /** Which of these runs an order id belongs to. An order that sells what a stopped run held has an x after the run's id. */
@@ -54,7 +56,10 @@ export const runIdOf = (
     (id) => clientId.startsWith(`${id}-`) || clientId.startsWith(`${id}x-`)
   ) ?? null
 
-type Unread = Record<"pastRuns" | "equity" | "signalBreak", unknown>
+type Unread = Record<
+  "pastRuns" | "equity" | "signalBreak" | "paperOpenedTs",
+  unknown
+>
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -111,6 +116,8 @@ export function booksOf(saved: BotSaved): { books: Books; lost: number } {
         runIds.includes(runId)
       ),
       signalBreak: isSignalBreak(more.signalBreak) ? more.signalBreak : null,
+      paperOpenedTs:
+        typeof more.paperOpenedTs === "number" ? more.paperOpenedTs : 0,
     },
     lost:
       orders.length +

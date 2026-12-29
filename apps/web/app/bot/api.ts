@@ -7,6 +7,7 @@
  */
 import type {
   ActivityLine,
+  BotMoney,
   BotControl,
   BotPlan,
   BotStatus,
@@ -22,6 +23,11 @@ import type {
   StopDistance,
   StopReason,
 } from "@ktrader/core"
+import type {
+  BotTrade,
+  OrderStats,
+  TradeStats,
+} from "@ktrader/core/records/bot-trades"
 
 export const PATHS = {
   reading: "/api/bot",
@@ -29,6 +35,9 @@ export const PATHS = {
   activity: "/api/bot/activity",
   commands: "/api/bot/commands",
 } as const
+
+/** The paper account and the size of its trades. The server adds when an account was opened. */
+export type MoneySettings = Omit<BotMoney, "openedTs">
 
 /** What the owner can tell the bot from the page. */
 export type BotCommand =
@@ -38,13 +47,27 @@ export type BotCommand =
   | { kind: "disarm" }
   /** Switches the bot off. */
   | { kind: "stop" }
+  /** The limits alone, for a bot that does not trade on paper. */
   | { kind: "limits"; limits: RiskLimits }
-  /** Contracts in every buy, on paper. Ends the run and takes the permission back. */
-  | { kind: "size"; contracts: number }
+  /**
+   * The paper account, the size of its trades and the limits, all at once. A new
+   * account ends the run and takes the permission back. Anything else applies
+   * at the bot's next look.
+   */
+  | {
+      kind: "money"
+      money: MoneySettings
+      limits: RiskLimits
+      /** Starts over with the account value, also when it is the same as before. */
+      newAccount: boolean
+    }
   /** Gives an order up for lost that nobody can find. `clientId` is our own id for it. */
   | { kind: "clear"; clientId: string }
 
 export type CommandKind = BotCommand["kind"]
+
+/** A command in the list. An older list also has one that is no longer given: the contracts in every buy. */
+export type PastCommand = BotCommand | { kind: "size"; contracts: number }
 
 /** How a command ended. */
 export type CommandOutcome =
@@ -62,7 +85,7 @@ export interface CommandEntry {
   ts: number
   /** Who gave it. */
   userId: string
-  command: BotCommand
+  command: PastCommand
   /** Null when the answer was never written down: the command may or may not have been carried out. */
   outcome: CommandOutcome | null
 }
@@ -144,6 +167,30 @@ export type OrderHistory =
       equity: EquityPoint[]
     }
 
+/** How the trades of some runs turned out. */
+export interface RecordView {
+  trades: TradeStats
+  orders: OrderStats
+  /** The newest trades, newest first. */
+  recent: BotTrade[]
+}
+
+/** The bot's record: wins, losses and what its orders came to. */
+export type TradeRecord =
+  | { state: "no_database" }
+  | { state: "unreachable" }
+  | {
+      state: "ready"
+      /** Whose money these runs traded. Paper and real money are never counted together. */
+      mode: RunMode
+      /** Every run in this mode. */
+      all: RecordView
+      /** The newest run in this mode. Null when there is none. */
+      run: RecordView | null
+      /** True when there are more trades than were read, so the oldest are left out. */
+      isCut: boolean
+    }
+
 export type CommandList =
   | { state: "ready"; entries: CommandEntry[] }
   /** A document of the list cannot be read. */
@@ -165,6 +212,8 @@ export interface BotHistory {
       }
     | { state: "unreachable" }
   orders: OrderHistory
+  /** Null in an answer that only brings older orders. */
+  record: TradeRecord | null
   commands: CommandList
 }
 
@@ -188,7 +237,9 @@ export type RefusalReason =
   | "bad_plan"
   | "too_long"
   | "bad_limits"
-  | "bad_size"
+  | "bad_money"
+  | "old_bot"
+  | "not_paper"
   | "no_such_order"
   | "not_lost"
 

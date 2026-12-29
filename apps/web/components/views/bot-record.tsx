@@ -1,0 +1,436 @@
+"use client"
+
+import type { RunMode } from "@ktrader/core"
+import type {
+  BotTrade,
+  PriceRange,
+  TradeGroup,
+  TradeStats,
+} from "@ktrader/core/records/bot-trades"
+import { Skeleton } from "@ktrader/ui/components/skeleton"
+import {
+  DIRECTION_TEXT,
+  DirectionMark,
+  directionOf,
+} from "@ktrader/ui/kit/direction"
+import { EmptyState } from "@ktrader/ui/kit/empty-state"
+import { Panel } from "@ktrader/ui/kit/panel"
+import { Segmented } from "@ktrader/ui/kit/segmented"
+import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
+import {
+  cents,
+  contracts,
+  dayOfYear,
+  decimal,
+  dollars,
+  percent,
+  signedDollars,
+  timeOfDay,
+} from "@ktrader/ui/lib/format"
+import { cn } from "@ktrader/ui/lib/utils"
+import { sideWord } from "@ktrader/ui/lib/words"
+import * as React from "react"
+
+import type { RecordView, TradeRecord } from "@/app/bot/api"
+import { DataTable } from "@/components/data-table"
+import { tickerName } from "@/lib/records"
+
+type Scope = "all" | "run"
+
+const count = (n: number): string => n.toLocaleString("en-US")
+const counted = (n: number, one: string, many: string): string =>
+  `${count(n)} ${n === 1 ? one : many}`
+/** A number that is not known shows as a dash. */
+const known = <T,>(
+  value: T | null,
+  words: (value: T) => string
+): string | null => (value === null ? null : words(value))
+
+const MODE_NOTE: Record<RunMode, string> = {
+  paper: "on paper money",
+  demo: "on Kalshi's demo exchange",
+  live: "with real money",
+}
+
+function Money({ amount }: { amount: number }) {
+  const direction = directionOf(amount)
+  return (
+    <span
+      className={cn(
+        "inline-flex items-baseline gap-1 whitespace-nowrap",
+        DIRECTION_TEXT[direction]
+      )}
+    >
+      <DirectionMark direction={direction} className="size-2" />
+      {signedDollars(amount)}
+    </span>
+  )
+}
+
+/** Wins and losses as two parts of one bar. The words above it say the same. */
+function WinBar({ trades }: { trades: TradeStats }) {
+  const { settled, wins, losses, even, winRate, lossRate } = trades
+  if (winRate === null || lossRate === null) return null
+  return (
+    <div className="grid gap-2">
+      <p className="flex flex-wrap justify-between gap-x-6 gap-y-1 text-ui font-medium tabular-nums">
+        <span className="inline-flex items-baseline gap-1.5">
+          <DirectionMark direction="up" className="size-2 text-up" />
+          {counted(wins, "win", "wins")}, {percent(winRate, 1)}
+        </span>
+        {even > 0 && (
+          <span className="text-muted-foreground">{count(even)} even</span>
+        )}
+        <span className="inline-flex items-baseline gap-1.5">
+          <DirectionMark direction="down" className="size-2 text-down" />
+          {counted(losses, "loss", "losses")}, {percent(lossRate, 1)}
+        </span>
+      </p>
+      <div aria-hidden="true" className="flex h-3 gap-0.5">
+        {[
+          { key: "wins", n: wins, look: "bg-up-mark" },
+          { key: "even", n: even, look: "bg-border-strong" },
+          { key: "losses", n: losses, look: "bg-down-mark" },
+        ].map(
+          ({ key, n, look }) =>
+            n > 0 && (
+              <span
+                key={key}
+                className={cn("block min-w-1 rounded-sm", look)}
+                style={{ flexGrow: n / settled }}
+              />
+            )
+        )}
+      </div>
+    </div>
+  )
+}
+
+function Group({
+  title,
+  children,
+}: {
+  title: string
+  children: React.ReactNode
+}) {
+  return (
+    <div className="grid gap-4 border-t pt-5">
+      <h3 className="font-medium">{title}</h3>
+      {children}
+    </div>
+  )
+}
+
+const SIDE_ROWS = [
+  { key: "yes", name: "Bought YES" },
+  { key: "no", name: "Bought NO" },
+  { key: "both", name: "Bought both sides" },
+] as const
+const PRICE_ROWS: readonly { key: PriceRange; name: string }[] = [
+  { key: "low", name: "Under 40¢" },
+  { key: "middle", name: "40¢ to 60¢" },
+  { key: "high", name: "Over 60¢" },
+]
+
+function Groups({
+  caption,
+  head,
+  rows,
+}: {
+  caption: string
+  head: string
+  rows: { key: string; name: string; group: TradeGroup }[]
+}) {
+  return (
+    <DataTable
+      caption={caption}
+      rows={rows.filter(({ group }) => group.settled > 0)}
+      keyOf={({ key }) => key}
+      columns={[
+        {
+          head,
+          cell: ({ name }) => <span className="font-medium">{name}</span>,
+        },
+        {
+          head: "Trades",
+          numeric: true,
+          cell: ({ group }) => count(group.settled),
+        },
+        {
+          head: "Win rate",
+          numeric: true,
+          cell: ({ group }) => known(group.winRate, (rate) => percent(rate, 1)),
+        },
+        {
+          head: "Profit",
+          numeric: true,
+          cell: ({ group }) => <Money amount={group.net} />,
+        },
+      ]}
+    />
+  )
+}
+
+const sideOf = ({ side }: BotTrade): string =>
+  side === "both" ? "YES and NO" : sideWord(side)
+
+function Recent({ trades }: { trades: readonly BotTrade[] }) {
+  return (
+    <div className="max-h-96 overflow-y-auto">
+      <DataTable
+        caption="Newest trades"
+        rows={trades}
+        keyOf={({ ticker }) => ticker}
+        columns={[
+          {
+            head: "Contract",
+            cell: ({ ticker, ts }) => (
+              <span className="whitespace-nowrap">
+                <span className="block font-medium">{tickerName(ticker)}</span>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {dayOfYear(ts)}, {timeOfDay(ts)}
+                </span>
+              </span>
+            ),
+          },
+          {
+            head: "Bought",
+            wideOnly: true,
+            cell: (trade) => (
+              <span className="whitespace-nowrap">
+                {contracts(trade.qty)} {sideOf(trade)} at {cents(trade.price)}
+              </span>
+            ),
+          },
+          {
+            head: "Paid",
+            numeric: true,
+            cell: ({ paid }) => dollars(paid),
+          },
+          {
+            head: "Profit",
+            numeric: true,
+            cell: ({ pnl }) =>
+              pnl === null ? (
+                <span className="text-muted-foreground">No result yet</span>
+              ) : (
+                <Money amount={pnl} />
+              ),
+          },
+        ]}
+      />
+    </div>
+  )
+}
+
+function Stats({ view }: { view: RecordView }) {
+  const { trades, orders, recent } = view
+  const { streak, best, worst } = trades
+  return (
+    <div className="grid gap-7">
+      <StatRow>
+        <StatTile
+          size="large"
+          label="Win rate"
+          value={known(trades.winRate, (rate) => percent(rate, 1))}
+          note={
+            trades.neededWinRate === null
+              ? "Trades that made money"
+              : `Breaks even at ${percent(trades.neededWinRate, 1)}`
+          }
+        />
+        <StatTile
+          size="large"
+          label="Profit"
+          value={signedDollars(trades.net)}
+          direction={directionOf(trades.net)}
+          note="After fees"
+        />
+        <StatTile
+          size="large"
+          label="Trades"
+          value={count(trades.settled)}
+          note={`${count(trades.waiting)} waiting for a result`}
+        />
+        <StatTile
+          size="large"
+          label="Current streak"
+          value={known(streak, ({ kind, count: n }) =>
+            kind === "win"
+              ? counted(n, "win", "wins")
+              : counted(n, "loss", "losses")
+          )}
+          note="In a row, up to the newest result"
+        />
+      </StatRow>
+      <WinBar trades={trades} />
+      <Group title="Wins and losses">
+        <StatRow>
+          <StatTile
+            label="Average win"
+            value={known(trades.averageWin, (won) => signedDollars(won))}
+          />
+          <StatTile
+            label="Average loss"
+            value={known(trades.averageLoss, (lost) => signedDollars(-lost))}
+          />
+          <StatTile
+            label="Profit factor"
+            value={known(trades.profitFactor, (factor) => decimal(factor, 2))}
+            note="Dollars won for each dollar lost"
+          />
+          <StatTile
+            label="Best trade"
+            value={known(best?.pnl ?? null, (pnl) => signedDollars(pnl))}
+            note={best && tickerName(best.ticker)}
+          />
+          <StatTile
+            label="Worst trade"
+            value={known(worst?.pnl ?? null, (pnl) => signedDollars(pnl))}
+            note={worst && tickerName(worst.ticker)}
+          />
+          <StatTile
+            label="Most wins in a row"
+            value={count(trades.longestWins)}
+          />
+          <StatTile
+            label="Most losses in a row"
+            value={count(trades.longestLosses)}
+          />
+        </StatRow>
+      </Group>
+      <Group title="Money traded">
+        <StatRow>
+          <StatTile label="Total paid" value={dollars(trades.paid)} />
+          <StatTile
+            label="Average trade"
+            value={known(trades.averagePaid, (paid) => dollars(paid))}
+          />
+          <StatTile
+            label="Largest trade"
+            value={known(trades.largestPaid, (paid) => dollars(paid))}
+          />
+          <StatTile label="Fees" value={dollars(trades.fees)} />
+          <StatTile
+            label="Return"
+            value={known(trades.returnOnPaid, (share) => percent(share, 1))}
+            note="Profit for the money paid"
+          />
+        </StatRow>
+      </Group>
+      <Group title="Orders">
+        <StatRow>
+          <StatTile label="Sent" value={count(orders.sent)} />
+          <StatTile label="Filled" value={count(orders.filled)} />
+          <StatTile label="Partly filled" value={count(orders.partly)} />
+          <StatTile label="Not filled" value={count(orders.unfilled)} />
+          <StatTile
+            label="Fill rate"
+            value={known(orders.fillRate, (rate) => percent(rate, 1))}
+            note={`${contracts(orders.filledQty)} of ${contracts(orders.qty)} contracts`}
+          />
+        </StatRow>
+      </Group>
+      {trades.settled > 0 && (
+        <Group title="Where it wins">
+          <div className="grid gap-x-10 gap-y-6 lg:grid-cols-2">
+            <Groups
+              caption="Results by side"
+              head="Side"
+              rows={SIDE_ROWS.map(({ key, name }) => ({
+                key,
+                name,
+                group: trades.bySide[key],
+              }))}
+            />
+            <Groups
+              caption="Results by the price paid"
+              head="Price paid"
+              rows={PRICE_ROWS.map(({ key, name }) => ({
+                key,
+                name,
+                group: trades.byPrice[key],
+              }))}
+            />
+          </div>
+        </Group>
+      )}
+      <Group title="Newest trades">
+        <Recent trades={recent} />
+      </Group>
+    </div>
+  )
+}
+
+/** Win rate, wins and losses, money and orders, for every run or for the newest one. */
+export function BotRecord({
+  record,
+  failed,
+}: {
+  /** Null until it has been read. */
+  record: TradeRecord | null
+  /** Why it could not be read. */
+  failed: string | null
+}) {
+  const [scope, setScope] = React.useState<Scope>("all")
+  const ready = record?.state === "ready" ? record : null
+  const view = ready && (scope === "run" ? (ready.run ?? ready.all) : ready.all)
+  return (
+    <Panel
+      title="Trade record"
+      description={
+        ready
+          ? `One trade is one market, however many orders it took. All of these are ${MODE_NOTE[ready.mode]}.`
+          : "Wins, losses and orders so far"
+      }
+      action={
+        ready?.run && (
+          <Segmented
+            label="Trades to count"
+            value={scope}
+            onChange={setScope}
+            segments={[
+              { value: "all", label: "All runs" },
+              { value: "run", label: "Newest run" },
+            ]}
+          />
+        )
+      }
+    >
+      {view ? (
+        view.orders.sent === 0 && view.recent.length === 0 ? (
+          <EmptyState
+            size="small"
+            title="No trade yet"
+            description="The record starts with the first order."
+          />
+        ) : (
+          <div className="grid gap-4 rounded-xl border bg-card p-5 md:p-7">
+            <Stats view={view} />
+            <p className="text-xs text-muted-foreground">
+              The bot saves its trades about every 15 minutes, so the newest
+              ones can be missing.
+              {ready.isCut && " Only the newest 5,000 trades are counted."}
+            </p>
+          </div>
+        )
+      ) : record?.state === "no_database" ? (
+        <EmptyState
+          size="small"
+          title="The database is not connected"
+          description="The record is counted from the trades in the database. Connect a Neon database to the project on Vercel, give the bot the same one, and deploy again."
+        />
+      ) : record?.state === "unreachable" || failed !== null ? (
+        <EmptyState
+          size="small"
+          title="The trade record could not be read"
+          description={failed ?? "Load the page again in a moment."}
+        />
+      ) : (
+        <div role="status" aria-label="Loading the trade record">
+          <Skeleton className="h-96 rounded-xl" />
+        </div>
+      )}
+    </Panel>
+  )
+}

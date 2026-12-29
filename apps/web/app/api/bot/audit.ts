@@ -15,7 +15,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 
 import type { DocumentStore, JsonDocument, Viewer } from "@ktrader/db"
 import { jsonDocument } from "@ktrader/db"
-import { isLimits } from "@ktrader/db/bot"
+import { isLimits, isMoney } from "@ktrader/db/bot"
 import {
   type Check,
   isId,
@@ -29,10 +29,10 @@ import {
 } from "@ktrader/db/check"
 
 import type {
-  BotCommand,
   CommandEntry,
   CommandList,
   CommandOutcome,
+  PastCommand,
 } from "../../bot/api"
 
 interface CommandFile {
@@ -40,7 +40,7 @@ interface CommandFile {
   entries: CommandEntry[]
 }
 
-const isCommand: Check<BotCommand> = (value): value is BotCommand => {
+const isCommand: Check<PastCommand> = (value): value is PastCommand => {
   if (typeof value !== "object" || value === null) return false
   const command = value as Readonly<Record<string, unknown>>
   switch (command.kind) {
@@ -52,6 +52,14 @@ const isCommand: Check<BotCommand> = (value): value is BotCommand => {
     case "limits":
       // As loose as the bot's own check: a line stays readable when the page's bounds change.
       return isLimits(command.limits)
+    case "money":
+      return (
+        typeof command.money === "object" &&
+        isMoney({ ...command.money, openedTs: 0 }) &&
+        isLimits(command.limits) &&
+        typeof command.newAccount === "boolean"
+      )
+    // No longer given, and still in older lists.
     case "size":
       return isInteger(command.contracts)
     case "clear":
