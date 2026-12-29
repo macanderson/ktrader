@@ -271,7 +271,8 @@ describe("CallCard", () => {
         sellFrom: null,
         basis: { ...unproven.basis, kalshi: null, confidence: "unknown" },
       }
-      const text = words(card(waiting, { plan }))
+      const noPrice = scoreOf({ kind: "wait", reason: "no_quote" })
+      const text = words(card(noPrice, { plan }))
       expect(text).toContain("Confidence Not known right now")
       expect(text).toContain("Our weight – not available")
       expect(text).not.toContain("not proven")
