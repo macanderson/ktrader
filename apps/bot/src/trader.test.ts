@@ -256,6 +256,31 @@ describe("the paper bot", () => {
         money: null,
       })
     })
+
+    it("starts the books of any run that counts anew with each arm, but for the 90-day run", async () => {
+      const desk = bench(OPEN + 30_000)
+      desk.trader("a")
+      desk.list(market())
+      await desk.arm(TURNS, { money: settings(), plan: frozen(TURNS) })
+      await trade(desk, 40)
+      desk.list(market({ status: "settled", result: "no" }))
+      await desk.control({ armedUntil: 0 })
+      await desk.run(8_000)
+      const lapsed = (await desk.status())!
+      expect(lapsed).toMatchObject({ state: "off", positions: [] })
+      expect(lapsed.feesTotal).toBeGreaterThan(0)
+      await desk.control({
+        armedTs: desk.now,
+        armedUntil: desk.now + 3_600_000,
+      })
+      await desk.run(8_000)
+      // What the day has lost still counts, as for every run.
+      expect(await desk.status()).toMatchObject({
+        state: "running",
+        feesTotal: 0,
+        pnlTotal: lapsed.pnlTotal,
+      })
+    })
   })
 
   it("says where its prices come from and how new they are", async () => {

@@ -1535,10 +1535,9 @@ export class Trader {
     this.closeRun(look)
     const behaviour = this.checksumOf(rule, "r2-")
     const { account, run: last } = draft
-    // The same proof goes on after a pause, with its profit, its fees and its best point. A new arm is no fresh start.
+    // The 90-day run goes on after a pause, with its profit, its fees and its best point. A new arm is no fresh start.
     const goesOn =
-      counted &&
-      draft.mode === "paper" &&
+      paperRunStart(this.control) !== null &&
       last?.mode === "paper" &&
       last.counted &&
       last.checksum === checksum

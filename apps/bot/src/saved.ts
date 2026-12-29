@@ -214,7 +214,7 @@ export function gainOfRun(
 ): { pnl: Micros; fees: Micros } {
   const account = accountOf(saved, run)
   const { elsewhere = { pnl: 0, fees: 0 } } = run
-  // The books of a run begin with what the day, or the proof it goes on with, had brought before it.
+  // The books of a run begin with what the day, or the 90-day run it goes on with, had brought before it.
   return {
     pnl: totalPnl(account) - run.carried - elsewhere.pnl,
     fees: account.fees - elsewhere.fees,
