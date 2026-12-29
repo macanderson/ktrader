@@ -117,6 +117,9 @@ function AverageSoFar({
   )
 }
 
+/** Its own line height is low: the other typeface would make every line with a price in it a little taller. */
 const Price = ({ value }: { value: number }) => (
-  <span className="figure font-medium text-foreground">{bitcoin(value)}</span>
+  <span className="figure leading-none font-medium text-foreground">
+    {bitcoin(value)}
+  </span>
 )
