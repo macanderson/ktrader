@@ -5,8 +5,8 @@
  */
 import type {
   BotControl,
-  BotPlan,
   BotStatus,
+  BotTurn,
   EquityPoint,
   Order,
   SignalEntry,
@@ -15,6 +15,8 @@ import type {
 import {
   DEFAULT_LIMITS,
   DEFAULT_MONEY,
+  defaultPlan,
+  ruleChecksum,
   SIGNAL_GENESIS,
   signalCosts,
 } from "@ktrader/core"
@@ -23,28 +25,40 @@ import {
   tradeOf,
   tradeStats,
 } from "@ktrader/core/records/bot-trades"
+import type { OwnTrade } from "@ktrader/core/records/own-trades"
+import { buys, readingNow } from "@ktrader/core/sim/turn-reading"
+import type { TurnReading } from "@ktrader/core/sim/turn-reading"
 import { formatMarket } from "@ktrader/kalshi/tickers"
+import * as React from "react"
 
 import type { BotHistory, CommandEntry, RecordView } from "@/app/bot/api"
 import { readingOf } from "@/app/bot/reading"
+import type { Tab } from "@/app/bot/tabs"
 import {
   equityOf,
   SAMPLE_NOW,
   sampleBot,
   samplePlaybook,
-  sampleRule,
   silentBot,
   stoppedBot,
+  windowQuote,
+  windowSpec,
 } from "@/app/kit/samples"
 import type { PlaybookData } from "@/components/playbook"
-import { BotHeader, type BotHandlers, BotView } from "@/components/views/bot"
+import {
+  type BotData,
+  BotHeader,
+  type BotHandlers,
+  BotView,
+} from "@/components/views/bot"
 
 const SECOND = 1000
 const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
 const RUN = "sample-run"
 const RUN_START = SAMPLE_NOW - 2 * HOUR
-const CHECKSUM = sampleBot.rule?.checksum ?? ""
+const RULE_PLAN = defaultPlan()
+const CHECKSUM = ruleChecksum(RULE_PLAN.rule)
 
 const [position] = sampleBot.positions
 const [waiting] = sampleBot.openOrders
@@ -60,7 +74,67 @@ const chained = (lines: SignalLine[]): SignalEntry[] =>
     line,
   }))
 
-const BOUGHT = SAMPLE_NOW - 3 * MINUTE - 35 * SECOND
+/** A second after the turn with eleven minutes left. */
+const BOUGHT = SAMPLE_NOW - 4 * MINUTE - 17 * SECOND
+const HELD_BACK = "It would hold more than $10.00 in one contract."
+
+/** What the rule makes of a price and of the odds of UP, by the bot's own code. */
+const judged = (
+  ts: number,
+  bid: number | null,
+  ask: number | null,
+  chance: number
+): TurnReading =>
+  readingNow(RULE_PLAN.rule, {
+    ts,
+    spec: windowSpec,
+    bid,
+    ask,
+    bidQty: 41_200,
+    askQty: 38_500,
+    quoteAgeMs: 0,
+    model: chance,
+    blended: chance,
+    lastWindowSd: null,
+    newsWindow: false,
+    past: { mid: () => null, index: () => null, bigNet: () => null },
+  })
+
+/** The same rule on the prices that the sample's desk shows. */
+export const sampleCall: TurnReading = judged(
+  SAMPLE_NOW,
+  windowQuote.bid,
+  windowQuote.ask,
+  0.63
+)
+
+/** The bot's decisions so far: minutes left, best bid and ask, the odds of UP. */
+const TURNS: BotTurn[] = (
+  [
+    [14, 4900, 5100, 0.516],
+    [13, 5000, 5200, 0.528],
+    [12, 5300, 5500, 0.592],
+    [11, 5300, 5500, 0.613],
+    [10, 5700, 5900, 0.601],
+    [9, 5800, 6000, 0.604],
+    [8, 5600, 5800, 0.588],
+    [7, 5500, 5700, 0.579],
+  ] as const
+).map(([left, bid, ask, chance]) => {
+  const turn = CLOSE - left * MINUTE
+  const reading = judged(turn + SECOND, bid, ask, chance)
+  return {
+    ...reading,
+    turn,
+    qty: buys(reading) ? 1000 : null,
+    refused: left === 12 ? HELD_BACK : null,
+  }
+})
+
+/** The sample's owner bought by hand as well, a little later. */
+const OWN: OwnTrade[] = [
+  { ticker: TICKER, side: "yes", price: 5600, ts: BOUGHT + 20 * SECOND },
+]
 
 const RUNNING_LINES: SignalLine[] = [
   {
@@ -91,7 +165,7 @@ const RUNNING_LINES: SignalLine[] = [
     blended: 0.578,
     index: 50_101.3,
     order: null,
-    refused: "It would hold more than $10.00 in one contract.",
+    refused: HELD_BACK,
   },
   {
     kind: "signal",
@@ -267,13 +341,25 @@ const HANDLERS: BotHandlers = {
   onCheck: () => undefined,
   onRun: () => undefined,
   onOlder: () => undefined,
+  onOwnPrice: () =>
+    Promise.resolve({
+      ok: false,
+      text: "This is a sample page. Nothing was saved.",
+    }),
 }
 
-const RULE_PLAN: BotPlan = {
-  kind: "rule",
-  rule: sampleRule,
-  counted: false,
-  checksum: null,
+/** The page with tabs that open. The gallery's address stays as it is. */
+function SampleBotView({ data }: { data: BotData }) {
+  const [tab, setTab] = React.useState<Tab>("live")
+  return (
+    <BotView
+      data={data}
+      now={SAMPLE_NOW}
+      tab={tab}
+      onTab={setTab}
+      handlers={HANDLERS}
+    />
+  )
 }
 
 function botSample({
@@ -282,12 +368,16 @@ function botSample({
   lines,
   control = {},
   playbook = null,
+  turns = [],
+  own = [],
 }: {
   status: BotStatus
   equity: EquityPoint[]
   lines: SignalLine[]
   control?: Partial<BotControl>
   playbook?: PlaybookData | null
+  turns?: BotTurn[]
+  own?: OwnTrade[]
 }) {
   const entries = chained(lines)
   const last = entries.at(-1)
@@ -314,6 +404,8 @@ function botSample({
     controlProblem: null,
     status: {
       ...status,
+      rule: { checksum: CHECKSUM, counted: false },
+      turns,
       signals: head,
       money: DEFAULT_MONEY,
       paperOpenedTs: 0,
@@ -367,11 +459,12 @@ function botSample({
       isCut: false,
     },
     commands: { state: "ready", entries: COMMANDS },
+    own: { state: "ready", trades: own },
   }
   return (
     <>
       <BotHeader />
-      <BotView
+      <SampleBotView
         data={{
           reading,
           history,
@@ -387,8 +480,6 @@ function botSample({
           },
           playbook,
         }}
-        now={SAMPLE_NOW}
-        handlers={HANDLERS}
       />
     </>
   )
@@ -399,6 +490,8 @@ export const BOT_SAMPLES = {
     status: sampleBot,
     equity: equityOf(5, -8.1),
     lines: RUNNING_LINES,
+    turns: TURNS,
+    own: OWN,
   }),
   "bot-stopped": botSample({
     status: stoppedBot,

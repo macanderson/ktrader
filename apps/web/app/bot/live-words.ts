@@ -1,5 +1,6 @@
 /** The sentences of the Live tab. The numbers come from `live.ts`. */
 import type { MarketKind } from "@ktrader/core"
+import type { BotTrade } from "@ktrader/core/records/bot-trades"
 import type { Decision } from "@ktrader/core/records/decisions"
 import { paidMore } from "@ktrader/core/records/own-trades"
 import type { OwnTrade } from "@ktrader/core/records/own-trades"
@@ -7,8 +8,7 @@ import { noTradeWords } from "@ktrader/core/sim/turn-words"
 import {
   cents,
   contracts,
-  odds,
-  signedCents,
+  countdown,
   strike,
   timeOfDay,
 } from "@ktrader/ui/lib/format"
@@ -20,18 +20,16 @@ import type { Cell, Holding, LiveView } from "./live"
 
 const UPDOWN: MarketKind = "updown"
 
-/** "none", "1¢ more", "0.5¢ less" than the bot. */
+/** "1¢ more than the bot". Null while the bot's own price is not known. */
 export function comparedWords(
   own: OwnTrade,
-  decision: Decision
+  bot: Pick<BotTrade, "side" | "price">
 ): string | null {
-  const { side, paid } = decision
-  if (side === null || paid === null) return null
-  const more = paidMore(own, { side, price: paid })
+  const more = paidMore(own, bot)
   if (more === null) return null
   // Less than a tenth of a cent is the rounding of an average.
   if (Math.abs(more) < 10) return "the same as the bot"
-  return `${cents(Math.abs(more), 1)} ${more > 0 ? "more" : "less"} than the bot`
+  return `${cents(Math.abs(more))} ${more > 0 ? "more" : "less"} than the bot`
 }
 
 /** What the order of a buy brought. Null while that is not known. */
@@ -42,20 +40,20 @@ function filledWords({ filled, paid, qty }: Decision): string | null {
     qty === null || filled === qty
       ? contracts(filled)
       : `${contracts(filled)} of ${contracts(qty)}`
-  return `${share} filled${paid === null ? "" : ` at ${cents(paid, 1)}`}.`
+  return `${share} filled${paid === null ? "" : ` at ${cents(paid)}`}.`
 }
 
 /** One decision of the bot, as a sentence or two. */
 export function decisionWords(decision: Decision): string {
   const { outcome, side, limit, qty, why, turn } = decision
   const at = timeOfDay(turn)
-  const word = side === null ? null : callWord(UPDOWN, side)
+  const word = side === null ? "one side" : callWord(UPDOWN, side)
   switch (outcome) {
     case "bought": {
       const order =
         qty === null || limit === null
           ? "."
-          : `: buy ${contracts(qty)} at ${cents(limit, 1)} or better.`
+          : `: buy ${contracts(qty)} at ${cents(limit)} or better.`
       return [`At ${at} the bot called ${word}${order}`, filledWords(decision)]
         .filter((part) => part !== null)
         .join(" ")
@@ -86,15 +84,30 @@ export function liveWords({
   isOld,
   rule,
   call,
+  isDeciding,
 }: LiveView): string | null {
   if (rule === null) return null
   if (live === null)
     return "There are no live prices of this contract here yet."
   if (isOld) return "The newest price is too old to act on."
   if (call.kind === "buy")
-    return "The rule buys at the price of this moment. The bot itself decides at its next minute."
+    return isDeciding
+      ? "The rule buys at the price of this moment. The bot itself decides at its next minute."
+      : "The rule buys at the price of this moment. The bot itself is not running."
   const why = noTradeWords(live)
   return why === null ? null : `Right now the rule would not buy: ${why}.`
+}
+
+/** When the bot decides next. */
+export function nextWords(
+  { nextTs, isDeciding }: Pick<LiveView, "nextTs" | "isDeciding">,
+  now: number
+): string {
+  if (nextTs !== null)
+    return `The bot decides next at ${timeOfDay(nextTs)}, in ${countdown(nextTs - now)}.`
+  return isDeciding
+    ? "The bot makes no more decisions on this contract."
+    : "The bot is not deciding right now."
 }
 
 /** What has to happen for a position to pay. */
@@ -118,21 +131,6 @@ const STATES: Record<Cell["state"], string> = {
 export const cellWord = ({ state }: Pick<Cell, "state">): string =>
   STATES[state]
 
-/** The numbers behind one decision: "UP 63%, costs 55¢, edge +6.3¢". */
-export function cellDetail({
-  decision,
-}: Pick<Cell, "decision">): string | null {
-  if (decision === null || decision.side === null) return null
-  const { side, odds: chance, price, edge } = decision
-  return [
-    `${callWord(UPDOWN, side)}${chance === null ? "" : ` ${odds(chance)}`}`,
-    price === null ? null : `costs ${cents(price)}`,
-    edge === null ? null : `edge ${signedCents(edge)}`,
-  ]
-    .filter((part) => part !== null)
-    .join(", ")
-}
-
 /** What an alert says about a buy. */
 export function buyNews(decision: Decision): BuyNews | null {
   const { ticker, side, limit, qty } = decision
@@ -144,6 +142,6 @@ export function buyNews(decision: Decision): BuyNews | null {
     detail:
       qty === null || limit === null
         ? `${tickerName(ticker)}.`
-        : `${tickerName(ticker)}: buy ${contracts(qty)} at ${cents(limit, 1)} or better.`,
+        : `${tickerName(ticker)}: buy ${contracts(qty)} at ${cents(limit)} or better.`,
   }
 }

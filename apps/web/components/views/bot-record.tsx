@@ -7,6 +7,7 @@ import type {
   TradeGroup,
   TradeStats,
 } from "@ktrader/core/records/bot-trades"
+import type { OwnTrade } from "@ktrader/core/records/own-trades"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
 import {
   DIRECTION_TEXT,
@@ -28,12 +29,12 @@ import {
   timeOfDay,
 } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
-import { sideWord } from "@ktrader/ui/lib/words"
 import * as React from "react"
 
-import type { RecordView, TradeRecord } from "@/app/bot/api"
+import type { OwnTradeList, RecordView, TradeRecord } from "@/app/bot/api"
+import { comparedWords } from "@/app/bot/live-words"
 import { DataTable } from "@/components/data-table"
-import { tickerName } from "@/lib/records"
+import { sideOn, tickerName } from "@/lib/records"
 
 type Scope = "all" | "run"
 
@@ -171,10 +172,39 @@ function Groups({
   )
 }
 
-const sideOf = ({ side }: BotTrade): string =>
-  side === "both" ? "YES and NO" : sideWord(side)
+const sideOf = ({ ticker, side }: BotTrade): string =>
+  side === "both"
+    ? `${sideOn(ticker, "yes")} and ${sideOn(ticker, "no")}`
+    : sideOn(ticker, side)
 
-function Recent({ trades }: { trades: readonly BotTrade[] }) {
+/** What the owner paid for the same contract, beside what the bot paid. */
+function OwnPaid({
+  trade,
+  own,
+}: {
+  trade: BotTrade
+  own: readonly OwnTrade[]
+}) {
+  const mine = own.filter(({ ticker }) => ticker === trade.ticker)
+  if (mine.length === 0)
+    return <span className="text-muted-foreground">Not noted</span>
+  return mine.map((each) => (
+    <span key={each.side} className="block whitespace-nowrap">
+      {sideOn(each.ticker, each.side)} at {cents(each.price)}
+      <span className="block text-xs text-muted-foreground">
+        {comparedWords(each, trade)}
+      </span>
+    </span>
+  ))
+}
+
+function Recent({
+  trades,
+  own,
+}: {
+  trades: readonly BotTrade[]
+  own: readonly OwnTrade[]
+}) {
   return (
     <div className="max-h-96 overflow-y-auto">
       <DataTable
@@ -207,6 +237,18 @@ function Recent({ trades }: { trades: readonly BotTrade[] }) {
             numeric: true,
             cell: ({ paid }) => dollars(paid),
           },
+          // No column for somebody who has never bought by hand.
+          ...(own.length === 0
+            ? []
+            : [
+                {
+                  head: "You paid",
+                  numeric: true,
+                  cell: (trade: BotTrade) => (
+                    <OwnPaid trade={trade} own={own} />
+                  ),
+                },
+              ]),
           {
             head: "Profit",
             numeric: true,
@@ -223,7 +265,7 @@ function Recent({ trades }: { trades: readonly BotTrade[] }) {
   )
 }
 
-function Stats({ view }: { view: RecordView }) {
+function Stats({ view, own }: { view: RecordView; own: readonly OwnTrade[] }) {
   const { trades, orders, recent } = view
   const { streak, best, worst } = trades
   return (
@@ -356,7 +398,7 @@ function Stats({ view }: { view: RecordView }) {
         </Group>
       )}
       <Group title="Newest trades">
-        <Recent trades={recent} />
+        <Recent trades={recent} own={own} />
       </Group>
     </div>
   )
@@ -365,10 +407,13 @@ function Stats({ view }: { view: RecordView }) {
 /** Win rate, wins and losses, money and orders, for every run or for the newest one. */
 export function BotRecord({
   record,
+  own,
   failed,
 }: {
   /** Null until it has been read. */
   record: TradeRecord | null
+  /** What the owner paid when they bought by hand. Null until it has been read. */
+  own: OwnTradeList | null
   /** Why it could not be read. */
   failed: string | null
 }) {

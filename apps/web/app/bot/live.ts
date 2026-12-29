@@ -22,7 +22,7 @@ import {
 import type { Price } from "@ktrader/core/units"
 import { currentWindow, parseMarket } from "@ktrader/kalshi/tickers"
 
-import { tradeWords } from "@/lib/records"
+import { kindOf, tradeWords } from "@/lib/records"
 
 import type { BotHistory, BotReading } from "./api"
 import { isSilent } from "./words"
@@ -100,23 +100,11 @@ export interface LiveView {
   target: number | null
 }
 
-const kindOf = (ticker: string): MarketKind => {
-  switch (parseMarket(ticker)?.strike.kind) {
-    case "updown":
-      return "updown"
-    case "above":
-      return "above"
-    case "range":
-      return "range"
-    default:
-      return "other"
-  }
-}
-
 function holdingOf(
   position: Position,
   current: WindowView | null,
-  now: number
+  now: number,
+  clock: number | null
 ): Holding | null {
   const { ticker } = position
   const here = current?.spec.ticker === ticker ? current : null
@@ -124,7 +112,7 @@ function holdingOf(
   const isPriced =
     here !== null &&
     quote !== null &&
-    quoteAge(quote, here.score.ts) <= WORTH_MS
+    quoteAge(quote, clock ?? quote.ts) <= WORTH_MS
   const worth = heldWorth(
     position,
     isPriced ? quote : { bid: null, ask: null },
@@ -156,6 +144,9 @@ const byClose = (now: number) => (a: Holding, b: Holding) =>
   Number(a.isOver) - Number(b.isOver) ||
   Math.abs((a.closeTs ?? now) - now) - Math.abs((b.closeTs ?? now) - now)
 
+const everyMsOf = (rule: Rule | null): number | null =>
+  rule?.every === undefined ? null : rule.every * 1_000
+
 function cellsOf(
   rule: Rule,
   { openTs, closeTs }: { openTs: number; closeTs: number },
@@ -180,12 +171,39 @@ function cellsOf(
   })
 }
 
+/** The bot's decisions on the market `ticker`, oldest first. */
+export const decisionsOn = (
+  ticker: string,
+  { control, status }: Pick<BotReading, "control" | "status">,
+  history: Pick<BotHistory, "log"> | null
+): Decision[] =>
+  decisionsOf(ticker, {
+    turns: status?.turns ?? [],
+    log: history?.log.state === "ready" ? history.log.entries : [],
+    everyMs: everyMsOf(rulePlanOf(control)?.rule ?? null),
+  })
+
+/** Every buy on the contract that trades now, for the alert. */
+export function buysNow(
+  reading: BotReading,
+  history: BotHistory | null,
+  now: number
+): Decision[] {
+  const window = currentWindow(now)
+  return window === null
+    ? []
+    : decisionsOn(window.ticker, reading, history).filter(
+        ({ outcome }) => outcome === "bought"
+      )
+}
+
 export function liveView({
   reading,
   history,
   current,
   call: heard,
   now,
+  clock,
 }: {
   reading: BotReading
   history: BotHistory | null
@@ -195,6 +213,8 @@ export function liveView({
   call: TurnReading | null
   /** By the clock of the server that read the status. */
   now: number
+  /** By the clock that the prices in this browser go by. Null until it runs. */
+  clock: number | null
 }): LiveView {
   const { control, status } = reading
   const rule = rulePlanOf(control)?.rule ?? null
@@ -209,14 +229,10 @@ export function liveView({
   const live = window && heard?.ticker === window.ticker ? heard : null
   const isOld =
     live !== null &&
-    (live.ageMs === null || live.ageMs > FRESH_MS || now - live.ts > STOPPED_MS)
-  const decisions = window
-    ? decisionsOf(window.ticker, {
-        turns: status?.turns ?? [],
-        log: history?.log.state === "ready" ? history.log.entries : [],
-        everyMs: rule?.every === undefined ? null : rule.every * 1_000,
-      })
-    : []
+    (live.ageMs === null ||
+      live.ageMs > FRESH_MS ||
+      (clock !== null && clock - live.ts > STOPPED_MS))
+  const decisions = window ? decisionsOn(window.ticker, reading, history) : []
   const bought = decisions.findLast(({ outcome }) => outcome === "bought")
   const isDeciding =
     rule !== null && status?.state === "running" && !isSilent(reading, now)
@@ -252,7 +268,7 @@ export function liveView({
       status?.rule != null &&
       status.rule.checksum !== reading.checksum,
     holdings: positions
-      .map((position) => holdingOf(position, here, now))
+      .map((position) => holdingOf(position, here, now, clock))
       .filter((holding) => holding !== null)
       .sort(byClose(now)),
     waiting: (status?.openOrders ?? []).map((order) =>
@@ -280,16 +296,13 @@ const NEWS_MS = 60_000
  * is: nobody is alerted to what stood on the page when it opened.
  */
 export function createBuyWatch(): (
-  decisions: readonly (Decision | null)[],
+  decisions: readonly Decision[],
   now: number
 ) => Decision[] {
   const known = new Set<string>()
   let isFirst = true
   return (decisions, now) => {
-    const fresh = decisions.filter(
-      (each): each is Decision =>
-        each !== null && each.outcome === "bought" && !known.has(nameOf(each))
-    )
+    const fresh = decisions.filter((each) => !known.has(nameOf(each)))
     for (const each of fresh) known.add(nameOf(each))
     if (isFirst) {
       isFirst = false
