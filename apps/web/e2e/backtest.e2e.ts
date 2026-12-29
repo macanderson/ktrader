@@ -260,7 +260,7 @@ test("checks the rule as it is typed, and passes on why a rule cannot run", asyn
   await expect(runButton(page)).toBeEnabled()
 
   // A rule that looks back ten seconds, on data with one price a minute.
-  await form.getByLabel("Signal").selectOption({ label: "Bitcoin moved" })
+  await form.getByLabel("Signal", { exact: true }).selectOption({ label: "Bitcoin moved" })
   await form.getByLabel("Within").fill("10")
   await runButton(page).click()
   await expect(form.getByRole("alert")).toContainText(
