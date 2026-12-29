@@ -213,19 +213,33 @@ export function Gallery() {
         <State name="Ten updates a second">
           <BusyChart />
         </State>
+        <State name="Final minute, still to come">
+          <SettlingStrip
+            settling={null}
+            target={floorStrike}
+            closeTs={closeTs}
+            now={SAMPLE_NOW}
+          />
+        </State>
         <State name="Final minute, average so far">
           <div className="grid gap-4">
             <SettlingStrip
               settling={{ readings: 28, average: 50_104.31, needed: 50_049.77 }}
               target={50_075.22}
+              closeTs={closeTs}
+              now={closeTs - 32_000}
             />
             <SettlingStrip
               settling={{ readings: 51, average: 50_061.4, needed: 50_153.54 }}
               target={50_075.22}
+              closeTs={closeTs}
+              now={closeTs - 9_000}
             />
             <SettlingStrip
               settling={{ readings: 60, average: 50_104.31, needed: null }}
               target={50_075.22}
+              closeTs={closeTs}
+              now={closeTs}
             />
           </div>
         </State>

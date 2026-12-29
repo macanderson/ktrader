@@ -190,7 +190,9 @@ test("nothing jumps when the last minute of a window starts", async ({
   if (isMobile) await page.setViewportSize({ width: 375, height: 812 })
   await openPracticeAt(page, "/", LAST_MINUTE - 15_000)
   const main = seen(page.getByRole("main"))
+  const strip = main.getByRole("region", { name: "Final minute" })
   await expect(main.locator("figure canvas").first()).toBeVisible()
+  await expect(strip).toContainText("Starts in")
   const picture = (when: string) =>
     page.screenshot({
       path: `${SCREENS}/${project.name}/last-minute-${when}.png`,
@@ -206,7 +208,6 @@ test("nothing jumps when the last minute of a window starts", async ({
     page.evaluate(stability, { comesAndGoes: "Contradicting prices", time }),
   ])
   await picture("during")
-  const strip = main.getByRole("region", { name: "Final minute" })
   await expect(strip).toContainText(/\d of 60 readings in/)
   expect(places).toHaveLength(1)
   expect(places[0]).toMatch(/^\d+ and \d+$/)
