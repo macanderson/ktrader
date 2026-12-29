@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { isQuiet, newYorkTime, toEvent, type Plan } from "./event"
+import { newYorkTime, toEvent, type Plan } from "./event"
 
 const MINUTE = 60_000
 const TS = Date.UTC(2027, 0, 13, 13, 30)
@@ -31,21 +31,6 @@ describe("the quiet time", () => {
 
   it("lasts through an event that goes on for a while", () => {
     expect(around({ impact: 2, minutes: 120 })).toEqual([-5, 135])
-  })
-
-  it("includes its first moment but not its last", () => {
-    const events = [toEvent(plan())]
-    expect(isQuiet(events, TS - 15 * MINUTE - 1)).toBe(false)
-    expect(isQuiet(events, TS - 15 * MINUTE)).toBe(true)
-    expect(isQuiet(events, TS)).toBe(true)
-    expect(isQuiet(events, TS + 30 * MINUTE - 1)).toBe(true)
-    expect(isQuiet(events, TS + 30 * MINUTE)).toBe(false)
-  })
-
-  it("is on when any one event is on", () => {
-    const events = [toEvent(plan({ ts: TS + 1e9 })), toEvent(plan())]
-    expect(isQuiet(events, TS)).toBe(true)
-    expect(isQuiet([], TS)).toBe(false)
   })
 })
 

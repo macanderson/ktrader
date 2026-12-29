@@ -1,4 +1,4 @@
-import type { BacktestResult, MarketBars } from "@ktrader/core"
+import type { BacktestResult, CalendarEvent, MarketBars } from "@ktrader/core"
 import { BOT_REACTION } from "@ktrader/core"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { runBacktest } from "@ktrader/core/sim/backtest"
@@ -158,6 +158,36 @@ describe("runTicket", () => {
     const last = posted.at(-1)
     expect(last?.type === "done" && last.bar).toEqual(triesBar(expected.all, 4))
     expect(last?.type === "done" && last.bar.errors).toBe(errorsForTries(4))
+  })
+
+  it("hands the news of each day to the engine", async () => {
+    const rule = ruleWith({ filters: { skipNews: true } })
+    const quiet = ticketFor(OPEN, { rule })
+    expect(resultOf((await run(quiet)).posted).ignored).toEqual(["skipNews"])
+
+    const days = quiet.days.map((day): DayView => ({ ...day, events: [] }))
+    const known = resultOf((await run({ ...quiet, days })).posted)
+    expect(known.ignored).toEqual([])
+    expect(known.all.trades).toBe(42)
+
+    const [first, ...others] = days
+    if (!first) throw new Error("There is no day.")
+    const { from, to } = first
+    const event: CalendarEvent = {
+      id: "test",
+      ts: from,
+      title: "A made-up number",
+      source: "Test",
+      url: null,
+      impact: 3,
+      topic: "inflation",
+      quietFrom: from,
+      quietTo: to,
+      exact: true,
+    }
+    const busy = [{ ...first, events: [event] }, ...others]
+    const result = resultOf((await run({ ...quiet, days: busy })).posted)
+    expect(result.all.trades).toBe(36)
   })
 
   it("puts the days in order, whichever arrives first", async () => {

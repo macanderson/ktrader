@@ -91,14 +91,10 @@ function decide(inputs: ScoreInputs): Verdict {
   if (reason) return { kind: "wait", reason }
 
   const best = betterSide(blended, quote, spec)
-  const doubt = oddsError !== null && oddsError >= 0 ? oddsError : Infinity
-  const needed = Math.max(
-    THRESHOLDS.minEdge,
-    THRESHOLDS.minErrors * doubt * PRICE_ONE
-  )
+  const needed = neededEdge(oddsError)
   if (best && modelWeight > 0 && best.edge >= needed) {
-    const { side, price, edge } = best
-    const maxPrice = highestPrice(best, needed, spec)
+    const { side, price, worth, edge } = best
+    const maxPrice = highestPrice(side, worth, needed, spec) ?? price
     const contracts = contractsFor(best, inputs)
     return contracts > 0
       ? { kind: "trade", side, price, maxPrice, edge, contracts }
@@ -112,7 +108,13 @@ function decide(inputs: ScoreInputs): Verdict {
   }
 }
 
-const isChance = (odds: number | null): boolean =>
+/** What a trade must be expected to earn per contract after the fee, given the doubt about the odds. */
+export function neededEdge(oddsError: number | null): number {
+  const doubt = oddsError !== null && oddsError >= 0 ? oddsError : Infinity
+  return Math.max(THRESHOLDS.minEdge, THRESHOLDS.minErrors * doubt * PRICE_ONE)
+}
+
+export const isChance = (odds: number | null): odds is number =>
   odds !== null && odds >= 0 && odds <= 1
 
 /** What stands in the way of any trade, whatever the odds. Comparisons are written so that a broken number blocks too. */
@@ -137,7 +139,7 @@ function obstacle(inputs: ScoreInputs): NoTradeReason | null {
   return null
 }
 
-interface Offer {
+export interface Offer {
   side: Side
   /** What the side costs now. */
   price: Price
@@ -147,7 +149,7 @@ interface Offer {
   edge: number
 }
 
-function offer(
+export function offer(
   side: Side,
   yes: number | null,
   quote: Quote | null,
@@ -161,7 +163,7 @@ function offer(
   return { side, price, worth, edge }
 }
 
-function betterSide(
+export function betterSide(
   yes: number | null,
   quote: Quote | null,
   spec: MarketSpec
@@ -170,12 +172,13 @@ function betterSide(
   return a && b && b.edge > a.edge ? b : a
 }
 
-/** The highest price the market accepts that still leaves `needed` after the fee. */
-function highestPrice(
-  { side, price, worth }: Offer,
+/** The highest price the market accepts that still leaves `needed` after the fee. Null when none does. */
+export function highestPrice(
+  side: Side,
+  worth: number,
   needed: number,
   { bands, fees }: MarketSpec
-): Price {
+): Price | null {
   const valid = side === "yes" ? bands : mirrorBands(bands)
   let highest = snapDown(worth - needed, valid)
   while (
@@ -183,7 +186,7 @@ function highestPrice(
     worth - highest - feePerContract(highest, fees, "taker") < needed
   )
     highest = tickDown(highest, valid)
-  return highest ?? price
+  return highest
 }
 
 /** Money that leaves the account when this many contracts are bought at once, fee included. */

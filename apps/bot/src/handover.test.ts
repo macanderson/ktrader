@@ -149,6 +149,8 @@ async function run(seed: number): Promise<Tally> {
   ): Shift => {
     const trader = desk.trader(name, {
       shiftEndsTs: lasts === null ? null : desk.now + lasts,
+      // The end of the night comes sooner than a quarter of an hour.
+      timing: { historyMs: 5_000 },
       saveHistory(history) {
         for (const order of history.orders ?? [])
           orders.set(order.clientId, order)

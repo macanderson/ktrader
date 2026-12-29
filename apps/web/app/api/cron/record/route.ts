@@ -18,7 +18,7 @@ export const maxDuration = 800
  */
 const rest = new KalshiRest({ budget: createBudget(SHIFT_PACE) })
 
-/** No job logs anything. What went wrong is in the shift's report and in its note in the store. */
+/** `cronJob` logs one line per run. What went wrong is in the shift's report and in its note in the store. */
 const quiet = (): void => undefined
 
 /**
@@ -26,7 +26,7 @@ const quiet = (): void => undefined
  * trades, the official index and prices from Kraken and Bitstamp, and only
  * reads. See `docs/recorder-on-vercel.md`.
  */
-export const GET = cronJob(maxDuration, async (tools) => {
+export const GET = cronJob("record", maxDuration, async (tools) => {
   const key = await readKey()
   const settings = readShiftSettings(process.env)
   const length = readShiftMinutes(process.env)

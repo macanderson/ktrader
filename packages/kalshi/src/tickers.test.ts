@@ -6,7 +6,6 @@ import {
   formatMarket,
   nextEvents,
   nextWindow,
-  openEvents,
   parseEvent,
   parseMarket,
   windowsAround,
@@ -165,10 +164,14 @@ describe("the 15-minute timetable", () => {
 })
 
 describe("the hourly timetable", () => {
+  /** What trades at this moment. The longest events trade for a week and an hour, so eight days of them are enough. */
+  const trading = (series: "KXBTCD" | "KXBTC", now: number) =>
+    nextEvents(series, now, 8 * 24).filter((event) => event.openTs <= now)
+
   it("lists the hour, the day and the week that are open together", () => {
     // Tuesday, January 5, 2027, 3:20 PM in New York.
     const now = at("2027-01-05T20:20:00Z")
-    expect(openEvents("KXBTCD", now)).toEqual([
+    expect(trading("KXBTCD", now)).toEqual([
       {
         series: "KXBTCD",
         eventTicker: "KXBTCD-27JAN0516",
@@ -199,7 +202,7 @@ describe("the hourly timetable", () => {
   it("opens on the hour", () => {
     const opening = at("2027-01-05T19:00:00Z")
     const tickers = (now: number): string[] =>
-      openEvents("KXBTC", now).map((event) => event.eventTicker)
+      trading("KXBTC", now).map((event) => event.eventTicker)
     expect(tickers(opening - 1)[0]).toBe("KXBTC-27JAN0514")
     expect(tickers(opening)[0]).toBe("KXBTC-27JAN0515")
   })

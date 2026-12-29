@@ -1,19 +1,13 @@
 "use client"
 
-import type { ContractView } from "@ktrader/core"
 import { contractUrl } from "@ktrader/kalshi/links"
-import { EdgeChip } from "@ktrader/ui/kit/edge-chip"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { Panel } from "@ktrader/ui/kit/panel"
+import { PickTable } from "@ktrader/ui/kit/pick-table"
 import { Segmented } from "@ktrader/ui/kit/segmented"
-import { cents, centsValue, odds } from "@ktrader/ui/lib/format"
-import { betterSide, oddsOf, priceOf } from "@ktrader/ui/lib/score"
-import { cn } from "@ktrader/ui/lib/utils"
-import { contractName, levelName, sideWord } from "@ktrader/ui/lib/words"
-import { ArrowUpRightIcon, ListIcon } from "lucide-react"
+import { ListIcon } from "lucide-react"
 import * as React from "react"
 
-import { type Column, DataTable } from "@/components/data-table"
 import { TimeLeft } from "@/components/live-provider"
 import { PageHeader } from "@/components/page-header"
 import { RowsSkeleton } from "@/components/views/now"
@@ -36,85 +30,6 @@ const NOTHING: Record<GroupKind, string> = {
   range: "No range is listed right now.",
 }
 
-const COLUMNS: Column<ContractView>[] = [
-  {
-    head: "Contract",
-    width: "w-[36%] @min-[34rem]/table:w-[30%]",
-    cell: ({ spec, score }) => (
-      <span
-        className={cn(
-          "whitespace-nowrap",
-          betterSide(score) === null && "text-muted-foreground"
-        )}
-      >
-        {spec.kind === "updown" ? contractName(spec) : levelName(spec)}
-      </span>
-    ),
-  },
-  {
-    head: "Side",
-    cell: ({ score, quote }) => {
-      const side = betterSide(score)
-      if (!side) return "–"
-      const price = priceOf(side, quote)
-      return (
-        <span className="whitespace-nowrap">
-          {sideWord(side)}
-          {price !== null && (
-            <span className="text-muted-foreground"> {cents(price)}</span>
-          )}
-        </span>
-      )
-    },
-  },
-  {
-    head: "Odds",
-    numeric: true,
-    // Next to a side and its price only the odds of that side make sense.
-    cell: ({ score }) => {
-      const side = betterSide(score)
-      const chance = side && oddsOf(side, score)
-      return chance === null ? "–" : odds(chance)
-    },
-  },
-  {
-    head: "Yes bid / ask",
-    numeric: true,
-    wideOnly: true,
-    cell: ({ quote }) =>
-      `${quote?.bid == null ? "–" : centsValue(quote.bid)} / ${quote?.ask == null ? "–" : centsValue(quote.ask)}`,
-  },
-  {
-    head: "Edge ¢",
-    numeric: true,
-    cell: ({ score }) => {
-      const side = betterSide(score) ?? "yes"
-      return (
-        <EdgeChip
-          edge={side === "yes" ? score.edgeYes : score.edgeNo}
-          side={side}
-          call={score.verdict.kind === "trade"}
-        />
-      )
-    },
-  },
-  {
-    head: "Open on Kalshi",
-    action: true,
-    cell: ({ spec }) => (
-      <a
-        href={contractUrl(spec)}
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label={`Open ${contractName(spec)} on Kalshi in a new tab`}
-        className="-my-2 ml-auto grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-raised hover:text-foreground pointer-coarse:size-11"
-      >
-        <ArrowUpRightIcon aria-hidden="true" className="size-4" />
-      </a>
-    ),
-  },
-]
-
 /** Everything ktrader follows, grouped by when it ends. */
 export function MarketsView({ setup }: { setup?: React.ReactNode }) {
   const state = useLiveState()
@@ -129,7 +44,7 @@ export function MarketsView({ setup }: { setup?: React.ReactNode }) {
             size="page"
             icon={<ListIcon />}
             title="Live prices are not connected"
-            description="Every Bitcoin contract ktrader follows, in one list, with the side that pays better."
+            description="Every Bitcoin contract ktrader follows, in one list, with the side to buy and the prices to get in and out."
           />
           {setup}
         </div>
@@ -187,11 +102,10 @@ function GroupPanel({
         )
       }
     >
-      <DataTable
+      <PickTable
         caption={title}
-        columns={COLUMNS}
         rows={contracts}
-        keyOf={({ spec }) => spec.ticker}
+        linkTo={(ticker) => contractUrl({ ticker })}
       />
     </Panel>
   )
@@ -201,7 +115,7 @@ function MarketsHeader() {
   return (
     <PageHeader
       title="Markets"
-      description="Every Bitcoin contract ktrader follows on Kalshi, with the side that pays better."
+      description="Every Bitcoin contract ktrader follows on Kalshi: how it is likely to end, which side to buy, and the prices to get in and out."
     />
   )
 }

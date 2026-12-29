@@ -8,11 +8,14 @@ import type {
   BacktestResult,
   BacktestStats,
   BacktestTrade,
+  CalendarDay,
   DatasetInfo,
   MarketBars,
 } from "../backtest"
 import { learnFrom, trustOn } from "../learning/trust"
+import { isQuiet } from "../live/calendar"
 import type { FeeSchedule, PriceBand } from "../market"
+import type { CalendarEvent } from "../news"
 import { STANDARD_FEES } from "../risk/account"
 import type { Reaction, Rule } from "../rule"
 import { parseRule } from "../rules/schema"
@@ -37,8 +40,11 @@ export interface BacktestInput {
   locked: boolean
   /** Different rules tried on this dataset so far, this one included. */
   tried: number
-  /** Whether a moment is too close to scheduled news. Without it no news is known. */
-  isQuiet?: (ts: number) => boolean
+  /**
+   * The scheduled events, day by day. A rule that skips news trades straight
+   * through the days that are missing here, and the result says so.
+   */
+  calendar?: readonly CalendarDay[]
   /** What the series charges and which prices it takes, if not the usual. */
   fees?: FeeSchedule
   bands?: PriceBand[]
@@ -68,16 +74,23 @@ export function runBacktest(input: BacktestInput): BacktestResult {
 
   const isUpdown = rule.market === "updown"
   const { nights } = learnFrom(null, oddsUsed(rule) === "blended" ? known : [])
-  const settings: Omit<ReplaySettings, "trust"> = {
+  const settings: Omit<ReplaySettings, "trust" | "isQuiet"> = {
     rule,
     delayMs: reaction.delayMs,
     fees: input.fees ?? STANDARD_FEES,
     bands: input.bands ?? (isUpdown ? FINE_TAILS : WHOLE_CENTS),
-    isQuiet: input.isQuiet ?? (() => false),
   }
-  const replays = markets.map((market) =>
-    replayMarket(market, { ...settings, trust: trustOn(nights, market.openTs) })
-  )
+  const news = rule.filters.skipNews
+    ? markets.map(newsOf(input.calendar ?? []))
+    : []
+  const replays = markets.map((market, i) => {
+    const events = news[i] ?? []
+    return replayMarket(market, {
+      ...settings,
+      trust: trustOn(nights, market.openTs),
+      isQuiet: (ts) => isQuiet(events, ts),
+    })
+  })
   const trades = replays.flatMap((replay) => replay.trades).sort(inOrder)
 
   const split = halfway(markets)
@@ -110,6 +123,34 @@ export function runBacktest(input: BacktestInput): BacktestResult {
     verdict: judge(all, firstHalf, secondHalf, needed),
     tried,
     neededT: needed,
+    ignored: news.includes(null) ? ["skipNews"] : [],
+  }
+}
+
+/**
+ * The events whose quiet time touches a market. Null when no day speaks for the
+ * whole of it. The price levels of an hour share one answer.
+ */
+function newsOf(
+  calendar: readonly CalendarDay[]
+): (market: MarketBars) => readonly CalendarEvent[] | null {
+  // A quiet time can begin on the day before its event.
+  const all = calendar.flatMap(({ events }) => events)
+  const known = new Map<string, readonly CalendarEvent[] | null>()
+  return ({ openTs, closeTs }) => {
+    const key = `${openTs}-${closeTs}`
+    const before = known.get(key)
+    if (before !== undefined) return before
+    const isKnown = calendar.some(
+      ({ from, to }) => from <= openTs && closeTs <= to
+    )
+    const found = isKnown
+      ? all.filter(
+          ({ quietFrom, quietTo }) => quietFrom < closeTs && quietTo > openTs
+        )
+      : null
+    known.set(key, found)
+    return found
   }
 }
 

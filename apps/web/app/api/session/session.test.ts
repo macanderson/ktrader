@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { Lock } from "../../../lib/owner/lock"
 import {
@@ -7,8 +7,21 @@ import {
   verifySession,
 } from "../../../lib/owner/session"
 import { MADE_UP_KEY, OTHER_MADE_UP_KEY } from "../../../lib/owner/testing"
+import { MOST_BYTES, openRoute } from "../../../server/http"
+import { memoryLimiter } from "../../../server/limits"
 
-import { createSignIn, signOut, WRONG_KEY_WAIT_MS } from "./session"
+import {
+  createSignIn,
+  signOut as signOutWith,
+  WRONG_KEY_WAIT_MS,
+  WRONG_KEYS_A_MINUTE,
+} from "./session"
+
+vi.mock("next/server", () => ({ connection: () => Promise.resolve() }))
+vi.mock("next/headers", () => ({
+  cookies: () => Promise.reject(new Error("No cookie is read here.")),
+  headers: () => Promise.reject(new Error("No header is read here.")),
+}))
 
 const NOW = Date.UTC(2026, 11, 28, 12)
 const SITE = "https://ktrader.test"
@@ -16,8 +29,28 @@ const LOCKED: Lock = { state: "locked", key: MADE_UP_KEY }
 
 const wait = vi.fn<(ms: number) => Promise<void>>()
 
+const attempts = () =>
+  memoryLimiter({
+    most: WRONG_KEYS_A_MINUTE,
+    withinMs: 60_000,
+    now: () => clock,
+  })
+
+/** The address as the route file makes it, with a count of its own. */
 const signInWith = (lock: Lock) =>
-  createSignIn({ lock: () => lock, now: () => NOW, wait })
+  openRoute(
+    createSignIn({
+      lock: () => lock,
+      now: () => NOW,
+      wait,
+      attempts: attempts(),
+    })
+  )
+
+const signOut = openRoute(signOutWith)
+
+/** The clock of the count. */
+let clock = NOW
 
 const post = (
   body: unknown,
@@ -39,7 +72,13 @@ const sessionOf = (response: Response): string | null => {
 }
 
 beforeEach(() => {
+  clock = NOW
+  vi.stubEnv("VERCEL", "1")
   wait.mockReset().mockResolvedValue()
+})
+
+afterEach(() => {
+  vi.unstubAllEnvs()
 })
 
 describe("signing in", () => {
@@ -100,7 +139,7 @@ describe("signing in", () => {
     ["a key that is one character long", { key: `${MADE_UP_KEY}0` }],
     ["the key in other letters", { key: MADE_UP_KEY.toUpperCase() }],
     ["an empty key", { key: "" }],
-    ["a very long key", { key: "k".repeat(100_000) }],
+    ["a very long key", { key: "k".repeat(10_000) }],
     ["no key", {}],
     ["a key that is no text", { key: 12345 }],
     ["a key in a list", { key: [MADE_UP_KEY] }],
@@ -169,6 +208,47 @@ describe("signing in", () => {
     expect(await response.json()).toMatchObject({ reason: "other_site" })
   })
 
+  it("answers the eleventh wrong key within a minute from one address with 429", async () => {
+    const signIn = signInWith(LOCKED)
+    const from = (address: string, key: string) =>
+      signIn(post({ key }, { "x-real-ip": address }))
+    for (let tries = 1; tries <= 10; tries++)
+      expect((await from("192.0.2.7", "wrong")).status, `${tries}`).toBe(401)
+    const eleventh = await from("192.0.2.7", "wrong")
+    expect(eleventh.status).toBe(429)
+    expect(eleventh.headers.get("retry-after")).toBe("60")
+    expect(await eleventh.json()).toMatchObject({ reason: "too_many" })
+    // It is not even compared, so the right key has to wait too.
+    expect((await from("192.0.2.7", MADE_UP_KEY)).status).toBe(429)
+    // Nobody else is held up.
+    expect((await from("192.0.2.8", MADE_UP_KEY)).status).toBe(200)
+    clock += 60_000
+    expect((await from("192.0.2.7", MADE_UP_KEY)).status).toBe(200)
+  })
+
+  it("counts wrong keys that arrive at the same moment", async () => {
+    const signIn = signInWith(LOCKED)
+    const answers = await Promise.all(
+      Array.from({ length: 30 }, () => signIn(post({ key: "wrong" })))
+    )
+    expect(answers.filter(({ status }) => status === 401)).toHaveLength(10)
+    expect(answers.filter(({ status }) => status === 429)).toHaveLength(20)
+  })
+
+  it("does not count the right key", async () => {
+    const signIn = signInWith(LOCKED)
+    for (let tries = 0; tries < 15; tries++)
+      expect((await signIn(post({ key: MADE_UP_KEY }))).status).toBe(200)
+  })
+
+  it("refuses more than the server takes, without comparing it", async () => {
+    const response = await signInWith(LOCKED)(
+      post({ key: "k".repeat(MOST_BYTES) })
+    )
+    expect(response.status).toBe(413)
+    expect(wait).not.toHaveBeenCalled()
+  })
+
   it("signs in from a terminal too, which has the key or has nothing", async () => {
     const request = new Request(`${SITE}/api/session`, {
       method: "POST",
@@ -207,25 +287,28 @@ describe("signing out", () => {
   const request = (headers: Record<string, string> = {}, site = SITE) =>
     new Request(`${site}/api/session/sign-out`, { method: "POST", headers })
 
-  it("ends the cookie and shows the sign-in page", () => {
-    const response = signOut(request({ "sec-fetch-site": "same-origin" }))
+  it("ends both cookies and shows the sign-in page", async () => {
+    const response = await signOut(request({ "sec-fetch-site": "same-origin" }))
     expect(response.status).toBe(303)
     expect(response.headers.get("location")).toBe("/sign-in")
     expect(response.headers.get("cache-control")).toBe("no-store")
-    expect(response.headers.get("set-cookie")).toBe(
-      "ktrader-owner=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure"
-    )
+    // Without the second one the sign-in page clears the settings of whoever was here.
+    expect(response.headers.getSetCookie()).toEqual([
+      "ktrader-owner=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure",
+      "ktrader-account=; Path=/; Max-Age=0; SameSite=Lax; Secure",
+    ])
   })
 
-  it("ends the cookie the way it was set on a developer's own machine", () => {
-    const response = signOut(request({}, "http://localhost:3476"))
-    expect(response.headers.get("set-cookie")).toBe(
-      "ktrader-owner=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
-    )
+  it("ends the cookies the way they were set on a developer's own machine", async () => {
+    const response = await signOut(request({}, "http://localhost:3476"))
+    expect(response.headers.getSetCookie()).toEqual([
+      "ktrader-owner=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax",
+      "ktrader-account=; Path=/; Max-Age=0; SameSite=Lax",
+    ])
   })
 
-  it("does not let another site sign the owner out", () => {
-    const response = signOut(request({ "sec-fetch-site": "cross-site" }))
+  it("does not let another site sign the owner out", async () => {
+    const response = await signOut(request({ "sec-fetch-site": "cross-site" }))
     expect(response.status).toBe(403)
     expect(response.headers.get("set-cookie")).toBeNull()
   })

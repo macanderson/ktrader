@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  behaviourChecksum,
   BOT_SILENT_MS,
   type BotControl,
   canonicalJson,
+  checksumLike,
   DEFAULT_LIMITS,
   defaultPlan,
   isBotSilent,
@@ -12,6 +14,7 @@ import {
   planProblem,
   probeAnswers,
   ruleChecksum,
+  ruleProbes,
   SIGNAL_GENESIS,
   type SignalEntry,
   type SignalLine,
@@ -25,6 +28,7 @@ import { lossStop } from "./risk/limits"
 import type { Rule } from "./rule"
 import { EVERY_MINUTE, LEARNED_ODDS } from "./rules/every-minute"
 import { PRESETS } from "./rules/presets"
+import { ruleWith } from "./sim/testing"
 import { newYorkDay } from "./time"
 
 const NOW = Date.UTC(2026, 11, 28, 15)
@@ -106,7 +110,7 @@ describe("the permission to trade", () => {
       // Runs out this very moment.
       { armedUntil: NOW },
       // Armed for longer than real money allows.
-      { armedTs: NOW - HOUR, armedUntil: NOW + 12 * HOUR },
+      { armedTs: NOW - HOUR, armedUntil: NOW + 7 * 24 * HOUR },
       // Armed "for ever" long ago.
       { armedTs: NOW - 400 * 24 * HOUR, armedUntil: NOW + 400 * 24 * HOUR },
       // Dated ahead of the clock.
@@ -120,7 +124,24 @@ describe("the permission to trade", () => {
         stop: "expired",
       })
     }
-    expect(LONGEST_ARM_MS.live).toBe(12 * HOUR)
+    expect(LONGEST_ARM_MS.live).toBe(7 * 24 * HOUR)
+  })
+
+  it("lasts a week at most for real money, and says so in days", () => {
+    const armed = (forMs: number): BotControl =>
+      control({
+        mode: "live",
+        plan: frozen(),
+        armedTs: NOW - HOUR,
+        armedUntil: NOW - HOUR + forMs,
+      })
+    expect(permission(armed(7 * 24 * HOUR), BOTH, 0, NOW)).toEqual({ ok: true })
+    expect(permission(armed(7 * 24 * HOUR + 1), BOTH, 0, NOW)).toEqual({
+      ok: false,
+      stop: "expired",
+      reason:
+        "A permission for real money lasts 7 days at most. Arm the bot again.",
+    })
   })
 
   it("is refused for real money when the rule is not frozen", () => {
@@ -294,6 +315,109 @@ describe("the checksum of a rule", () => {
       expect(planProblem(wrong)).toContain(
         "A run that counts needs the same rule."
       )
+  })
+})
+
+describe("the checksum on markets made for the rule", () => {
+  /** How many of the markets make a rule buy when it holds nothing. */
+  const entries = (answers: unknown[][]): number =>
+    answers.filter(([fresh]) => JSON.stringify(fresh) !== "[]").length
+
+  it("starts with r2-, and is the same however the rule's parts are ordered", () => {
+    expect(behaviourChecksum(RULE)).toMatch(/^r2-[0-9a-f]{28}$/)
+    const backwards = JSON.parse(
+      JSON.stringify(RULE, Object.keys(flat(RULE)).reverse())
+    ) as Rule
+    expect(behaviourChecksum(backwards)).toBe(behaviourChecksum(RULE))
+    const sums = new Set(PRESETS.map(({ rule }) => behaviourChecksum(rule)))
+    expect(sums.size).toBe(PRESETS.length)
+  })
+
+  it("is made in the way of the name that was frozen", () => {
+    expect(checksumLike(ruleChecksum(RULE), RULE)).toBe(ruleChecksum(RULE))
+    expect(checksumLike(behaviourChecksum(RULE), RULE)).toBe(
+      behaviourChecksum(RULE)
+    )
+    const plan = (checksum: string): BotControl["plan"] => ({
+      kind: "rule",
+      rule: RULE,
+      counted: true,
+      checksum,
+    })
+    expect(planProblem(plan(behaviourChecksum(RULE)))).toBe(null)
+    const other = { ...RULE, cooldown: RULE.cooldown + 1 }
+    expect(planProblem(plan(behaviourChecksum(other)))).toContain(
+      `This bot would trade it as ${behaviourChecksum(RULE)}.`
+    )
+  })
+
+  it.each(
+    [EVERY_MINUTE, ...PRESETS].map(({ id, rule }) => [id, rule] as const)
+  )("makes the rule %s both act and wait", (_id, rule) => {
+    const answers = ruleProbes(rule)
+    expect(answers.length).toBe(240)
+    expect(entries(answers)).toBeGreaterThan(10)
+    expect(answers.length - entries(answers)).toBeGreaterThan(10)
+  })
+
+  it.each<[string, Rule]>([
+    [
+      "trades in the afternoon only",
+      ruleWith({ filters: { hours: { from: 14, to: 16 } } }),
+    ],
+    [
+      "trades overnight only",
+      ruleWith({ filters: { hours: { from: 22, to: 3 } } }),
+    ],
+    [
+      "buys an hourly contract early on",
+      ruleWith({
+        market: "above",
+        filters: { secondsLeft: { min: 1_800, max: 3_000 } },
+      }),
+    ],
+  ])("makes a rule act that %s, which the older markets do not", (_n, rule) => {
+    expect(entries(probeAnswers(rule))).toBe(0)
+    expect(entries(ruleProbes(rule))).toBeGreaterThan(40)
+  })
+
+  it("sees what the rule does about its orders that wait and about what it holds", () => {
+    const rule = ruleWith({
+      entry: { kind: "edge", minEdge: 2, odds: "model" },
+      order: { kind: "wait", offset: 1, cancelAfter: 120, cancelOnMove: 5 },
+      filters: { skipNews: true },
+      exit: {
+        target: 5,
+        stop: 5,
+        after: 60,
+        beforeClose: 30,
+        onReversal: true,
+      },
+    })
+    const waits = JSON.stringify(ruleProbes(rule))
+    for (const reason of [
+      "The odds beat the price.",
+      "It has waited long enough.",
+      "News is due.",
+      "Bitcoin moved against it.",
+      "Nobody can say how Bitcoin moves.",
+      "The signal turned around.",
+      "The odds are not known.",
+      "The odds no longer beat its price.",
+      "It is left over from a finished trade.",
+      "It does not match what is held.",
+      "The target is reached.",
+      "Waiting at the profit target.",
+      "The stop is reached.",
+      "The holding time is over.",
+      "The close is near.",
+    ])
+      expect(waits, reason).toContain(reason)
+    // The older markets have no orders in them.
+    expect(JSON.stringify(probeAnswers(rule))).not.toContain("long enough")
+    expect(JSON.stringify(ruleProbes(ruleWith()))).toContain(
+      "It did not trade at once."
+    )
   })
 })
 

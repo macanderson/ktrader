@@ -83,6 +83,8 @@ const TIMING: Partial<TraderTiming> = {
   leaveMs: 4_000,
   venueRetryMs: 1_000,
   historyMs: 3_000,
+  historyRetryMs: 1_000,
+  equityMs: 2_000,
 }
 
 /** What goes wrong in a run. */

@@ -2,6 +2,7 @@ import type { Quote } from "@ktrader/core"
 import { score, THRESHOLDS } from "@ktrader/core/decide"
 import type { ScoreInputs } from "@ktrader/core/decide"
 import { market, OPEN } from "@ktrader/core/flow/testing"
+import { planOf } from "@ktrader/core/plan"
 import { CONTRACT, DOLLAR } from "@ktrader/core/units"
 import { CallCard, PRICE_STANDS_MS } from "@ktrader/ui/kit/call-card"
 import { createElement } from "react"
@@ -44,6 +45,7 @@ function buttonsFor(inputs: ScoreInputs): { reason: string; text: string } {
       market: spec,
       quote: inputs.quote,
       score: made,
+      plan: planOf(inputs),
       now: inputs.now,
       href: "https://kalshi.com/markets/sample",
     })

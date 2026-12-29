@@ -172,6 +172,18 @@ export interface NewsDid {
 
 const jsonOf = (value: unknown): string => JSON.stringify(value)
 
+/**
+ * Whether no source of headlines can be read: every one that has been asked failed
+ * the last time. A source rests after a failure, so this holds in the runs in
+ * between as well. The offices' dates do not count: those are kept for hours.
+ */
+const isCutOff = (statuses: readonly SourceStatus[]): boolean => {
+  const asked = statuses.filter(
+    ({ okTs, error }) => okTs !== null || error !== null
+  )
+  return asked.length > 0 && asked.every(({ error }) => error !== null)
+}
+
 export async function runNews(
   request: NewsRequest
 ): Promise<JobReport<NewsDid>> {
@@ -186,8 +198,9 @@ export async function runNews(
     saved: false,
     problem: null,
   }
+  let failed: string | null = null
   const done = (left: string | null = null) =>
-    reportOf("news", request, now, { did, left })
+    reportOf("news", request, now, { did, left, failed })
 
   try {
     const { value: before, etag } = await memory.load(store)
@@ -211,6 +224,9 @@ export async function runNews(
     did.items = poll.items.length
     did.events = events.length
     did.failing = sources.flatMap(({ id, error }) => (error ? [id] : []))
+    // The page still gets the dates, and which sources are away.
+    if (isCutOff(poll.statuses))
+      failed = "No source of headlines could be read."
 
     const after: NewsMemory = {
       ts: now,
@@ -239,6 +255,7 @@ export async function runNews(
     return done()
   } catch (error) {
     did.problem = sentenceOf(error)
+    failed = `No news was saved. ${did.problem}`
     return done("The news could not be read. The next run tries again.")
   }
 }

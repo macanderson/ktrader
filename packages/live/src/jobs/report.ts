@@ -19,6 +19,12 @@ export interface JobReport<Did> {
   did: Did
   /** What is still to do, in plain words. Null when the job is up to date. */
   left: string | null
+  /**
+   * Why the run did not do what the job is there for, in plain words. The job then
+   * answers 500 and the run does not count as a good one. Missing when it went well,
+   * and when only something beside the main task went wrong.
+   */
+  failed?: string
 }
 
 export interface JobTools {
@@ -76,7 +82,12 @@ export function reportOf<Did>(
   job: string,
   { store, clock }: Pick<JobTools, "store" | "clock">,
   startedTs: number,
-  rest: { did: Did; left: string | null; missing?: Missing[] }
+  rest: {
+    did: Did
+    left: string | null
+    missing?: Missing[]
+    failed?: string | null
+  }
 ): JobReport<Did> {
   const missing = new Set<Missing>(rest.missing)
   if (store.kind === "memory") missing.add("file_storage")
@@ -87,5 +98,6 @@ export function reportOf<Did>(
     missing: [...missing],
     did: rest.did,
     left: rest.left,
+    ...(rest.failed ? { failed: rest.failed } : {}),
   }
 }

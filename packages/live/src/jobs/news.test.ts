@@ -1,5 +1,6 @@
 import type { CalendarEvent, NewsItem, SourceStatus } from "@ktrader/core"
 import { memoryStore, readMinutes } from "@ktrader/db"
+import type { DocumentStore } from "@ktrader/db"
 import { loadCalendar } from "@ktrader/feeds/calendar/load"
 import { pollNews } from "@ktrader/feeds/news/poll"
 import type { NewsState } from "@ktrader/feeds/news/poll"
@@ -223,6 +224,7 @@ describe("runNews", () => {
       pollNews: () => Promise.reject(new Error("No network.")),
     })
     expect(report.did.problem).toBe("No network.")
+    expect(report.failed).toBe("No news was saved. No network.")
     expect(report.left).toBe(
       "The news could not be read. The next run tries again."
     )
@@ -230,6 +232,60 @@ describe("runNews", () => {
     expect(
       (await runNews({ store, ...at(NOW + MINUTE), ...request })).did.saved
     ).toBe(true)
+  })
+
+  it("has failed when the store refuses", async () => {
+    const { request } = sources(
+      () => [item("a", NOW - HOUR)],
+      () => []
+    )
+    const refuse = () => Promise.reject(new Error("The store refused."))
+    const good = await runNews({ store: blobLike(), ...at(NOW), ...request })
+    expect(good.failed).toBeUndefined()
+    const broken: DocumentStore[] = [
+      { ...blobLike(), read: refuse },
+      { ...blobLike(), compareAndSwap: refuse },
+    ]
+    for (const store of broken) {
+      const report = await runNews({ store, ...at(NOW), ...request })
+      expect(report.failed).toBe("No news was saved. The store refused.")
+      expect(report.did.saved).toBe(false)
+    }
+  })
+
+  it("has failed while no source of headlines can be read", async () => {
+    const store = blobLike()
+    const { request } = sources(
+      () => [],
+      () => []
+    )
+    const away = (id: string): SourceStatus => ({
+      ...ok(id, NOW - HOUR),
+      error: "It did not answer.",
+    })
+    const unasked: SourceStatus = { ...ok("cftc", NOW), okTs: null }
+    const run = (minute: number, statuses: SourceStatus[]) =>
+      runNews({
+        store,
+        ...at(NOW + minute * MINUTE),
+        ...request,
+        pollNews: () => Promise.resolve({ items: [], statuses, state: {} }),
+      })
+
+    // The office's dates came in. They are no headlines.
+    const cutOff = [away("fed"), away("bea"), unasked]
+    const first = await run(0, cutOff)
+    expect(first.failed).toBe("No source of headlines could be read.")
+    expect(first.did).toMatchObject({ saved: true, problem: null })
+    // Nothing is new a minute later, and it is no better for that.
+    const second = await run(1, cutOff)
+    expect(second.did.saved).toBe(false)
+    expect(second.failed).toBe("No source of headlines could be read.")
+
+    // One that answers is enough.
+    const back = await run(2, [away("fed"), ok("bea", NOW), unasked])
+    expect(back.failed).toBeUndefined()
+    expect(back.did.failing).toEqual(["fed"])
   })
 
   it("says when there is no file storage", async () => {
@@ -259,6 +315,7 @@ describe("runNews", () => {
     const first = await runNews(request)
     expect(first.did).toMatchObject({ saved: true, problem: null, items: 0 })
     expect(first.did.failing.length).toBeGreaterThan(0)
+    expect(first.failed).toBe("No source of headlines could be read.")
     const saved = await readNewsDocument(store)
     // The calendar knows the dates that are set long in advance.
     expect(saved?.events.length).toBeGreaterThan(0)
