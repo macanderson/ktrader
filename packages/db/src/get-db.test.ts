@@ -50,11 +50,16 @@ it("only looks at which migrations there are, and refuses a database without the
   apply("0002_validate_allowed_values")
   await expect(getDb()).rejects.toThrow("0003_saved_pick")
 
-  // The app does not wait for the one after it, which only checks older rows.
+  // The app does not wait for the one after it, which only checks older rows. It
+  // waits for the next three, because it needs the tables for accounts.
   apply("0003_saved_pick")
+  await expect(getDb()).rejects.toThrow("0005_platform_roles")
+  apply("0006_platform_tables")
+  await expect(getDb()).rejects.toThrow("0007_platform_guards")
+  apply("0007_platform_guards")
   expect(await getDb()).not.toBe(null)
 
-  expect(asked).toHaveLength(4)
+  expect(asked).toHaveLength(6)
   for (const question of asked)
     expect(question).toMatch(
       /^select "hash", "created_at" from "drizzle"\."ktrader_migrations"$/
