@@ -54,6 +54,8 @@ const PATIENCE = 3 * SECOND
 const BOOK_QUIET = 10 * SECOND
 /** Prices whose time is older than this are checked with a ping. */
 const PING_AFTER = SECOND / 2
+/** The clocks are compared again before their drift adds more than this to the age of an index reading. */
+const MOST_SLACK = SECOND / 10
 /** Kalshi pings after 10 quiet seconds. */
 const QUIET = 12 * SECOND
 const LATE = 1.5 * SECOND
@@ -164,7 +166,8 @@ export class KalshiSocket {
   private readonly tradesUntil = new Map<string, number>()
   /** When Kalshi sent the last message about trades that followed on the one before. */
   private tradesTs = 0
-  private indexTs: number | null = null
+  /** The last reading of the index, and how often our clock had been set back by then. */
+  private index: { tick: IndexTick; setBacks: number } | null = null
   private indexDelayMs: number | null = null
 
   constructor({ onEvent, url, now, ...options }: SocketOptions) {
@@ -233,7 +236,7 @@ export class KalshiSocket {
       clockGapMs,
       problem,
       index: {
-        lastTs: this.indexTs,
+        lastTs: this.indexSeenTs,
         delayMs: this.indexDelayMs,
         problem: this.indexProblem(this.now()),
       },
@@ -320,12 +323,17 @@ export class KalshiSocket {
       {
         name: INDEX,
         params: { index_ids: ["BRTI"] },
-        onMessage: ({ msg }) => {
-          const tick = indexTickFrom(msg)
+        onMessage: ({ msg, sentTs }) => {
+          const reading = indexTickFrom(msg)
           // The same reading once more, as after a new start of the channel.
-          if (this.indexTs !== null && tick.ts <= this.indexTs) return
-          this.indexTs = tick.ts
-          this.indexDelayMs = Math.max(0, this.now() - tick.ts)
+          if (this.index && reading.ts <= this.index.tick.ts) return
+          // No reading is newer than the message that brought it, whatever it says itself.
+          const provenTs =
+            this.connection.dated(Math.min(reading.ts, sentTs ?? Infinity)) ?? 0
+          const tick = { ...reading, provenTs }
+          this.index = { tick, setBacks: this.connection.setBacks }
+          this.indexDelayMs =
+            provenTs === 0 ? null : Math.max(0, this.now() - provenTs)
           this.emit({ type: "index", tick })
         },
       },
@@ -393,6 +401,7 @@ export class KalshiSocket {
 
   private tick(): void {
     const now = this.now()
+    this.doubtIndex()
     // The clock can also be set back, and then a second would take that much longer.
     if (Math.abs(now - this.secondTs) >= SECOND) {
       this.secondTs = now
@@ -463,8 +472,23 @@ export class KalshiSocket {
     const now = this.now()
     const silentMs = now - this.booksHeardTs
     if (this.books.size > 0 && silentMs > BOOK_QUIET + PATIENCE) return
-    if (now - (this.connection.provenTs ?? 0) >= PING_AFTER)
-      this.connection.ping()
+    const isQuiet = now - (this.connection.provenTs ?? 0) >= PING_AFTER
+    if (isQuiet || this.connection.slackMs > MOST_SLACK) this.connection.ping()
+  }
+
+  /** The time of the last reading of the index by our own clock, or its own time while nobody can tell. */
+  private get indexSeenTs(): number | null {
+    return this.index && (this.index.tick.provenTs || this.index.tick.ts)
+  }
+
+  /** Our clock was set back, so nobody knows any more how old the last reading of the index is. Says so once. */
+  private doubtIndex(): void {
+    const { index } = this
+    const { setBacks } = this.connection
+    if (!index || index.setBacks === setBacks) return
+    const tick = { ...index.tick, provenTs: 0 }
+    this.index = { tick, setBacks }
+    this.emit({ type: "index", tick })
   }
 
   /** Whether Kalshi has yet to confirm a market for its prices or its trades. Until it does, nothing about it arrives. */
@@ -570,7 +594,8 @@ export class KalshiSocket {
   private indexProblem(now: number): string | null {
     if (this.connection.refusal(INDEX) !== null)
       return "This API key may not read the official index."
-    return this.indexTs !== null && now - this.indexTs > INDEX_QUIET
+    const { indexSeenTs } = this
+    return indexSeenTs !== null && now - indexSeenTs > INDEX_QUIET
       ? "The official index has stopped arriving."
       : null
   }

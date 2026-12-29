@@ -5,7 +5,7 @@
  * bot and the scheduled jobs.
  */
 import { BOOK_LEVELS_SENT } from "@ktrader/core"
-import type { LiveEvent, Quote } from "@ktrader/core"
+import type { LiveEvent } from "@ktrader/core"
 
 import { systemClock } from "./clock"
 import type { Clock } from "./clock"
@@ -28,8 +28,8 @@ const TOO_SLOW_AFTER = 60_000
  * A browser sets its own clock by the times that it receives, so it gets one kind
  * of time only. `provenTs` is by this server's clock and would mean nothing there.
  */
-function byKalshisClock(quote: Quote): Quote {
-  const sent = { ...quote }
+function byKalshisClock<T extends { provenTs?: number }>(dated: T): T {
+  const sent = { ...dated }
   delete sent.provenTs
   return sent
 }
@@ -99,6 +99,8 @@ export function openStream({
         const quotes = event.quotes.map(byKalshisClock)
         return pending.push({ ...event, quotes })
       }
+      if (event.type === "index")
+        return pending.push({ ...event, tick: byKalshisClock(event.tick) })
       if (event.type !== "hello") return pending.push(event)
       // A new start: whatever was still waiting is out of date.
       pending = createConflator({ bookLevels })

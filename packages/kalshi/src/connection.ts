@@ -267,6 +267,8 @@ export class Connection {
    * date by our clock that is never too late. Null while nothing is proven.
    */
   provenTs: number | null = null
+  /** How often our clock was set back. Whatever was dated by it before then has no date any more. */
+  setBacks = 0
   /** Between Kalshi's clock when it sent a message and ours when it came, for the latest ones. Below zero when our clock is behind. */
   private delays: number[] = []
   private stopTicking: (() => void) | undefined
@@ -337,6 +339,23 @@ export class Connection {
     return gap.doubt > DOUBT_MS && Math.abs(gap.ms) < 2 * DOUBT_MS
       ? null
       : gap.ms
+  }
+
+  /**
+   * When something happened by our own clock, and never later than what is
+   * proven, from the time that Kalshi gives for it. Null while nobody can tell.
+   */
+  dated(theirTs: number): number | null {
+    // Notices first when our clock was changed, because then nothing is known.
+    this.now()
+    const { mostAhead } = this
+    return mostAhead && theirTs - mostAhead.ms - this.slackMs
+  }
+
+  /** How far the clocks may have drifted since they were last compared. A `ping` makes a new comparison possible. */
+  get slackMs(): number {
+    const { mostAhead } = this
+    return mostAhead ? DRIFT * Math.max(0, this.now() - mostAhead.ts) : 0
   }
 
   /** The smallest difference between the clocks that explains what was heard, and how much larger it may be. */
@@ -693,6 +712,7 @@ export class Connection {
 
   /** Our clock was set back, so no earlier time of ours means anything any more. The next answer starts afresh. */
   private clockSetBack(): void {
+    this.setBacks += 1
     this.provenTs = this.answeredTs = this.asked = null
     this.forgetGap()
   }

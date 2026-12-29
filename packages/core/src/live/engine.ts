@@ -23,7 +23,7 @@ import type { ParentOrder } from "../flow"
 import { buildFeatures } from "../learning/features"
 import { combine, trustAt } from "../learning/trust"
 import type { Learned } from "../learning/trust"
-import { impliedOdds, isOlder, quoteAge } from "../market"
+import { confirmedTs, impliedOdds, isOlder, quoteAge } from "../market"
 import type { Book, IndexTick, MarketSpec, Quote, Side } from "../market"
 import type { CalendarEvent } from "../news"
 import { planOf } from "../plan"
@@ -115,6 +115,13 @@ export function createEngine(inputs: EngineInputs): Engine {
   let settled: MarketSpec[] = []
   /** Time of the newest event. */
   let newestTs = 0
+  /**
+   * How far the clock of the index is ahead of the one that `now` comes from. The
+   * readings are looked up by their own clock, or one that seems to come from
+   * the future would hide behind an older one. Minus infinity while nobody
+   * knows: then there is no reading.
+   */
+  let indexAheadMs = 0
   /** The last sign of life from Kalshi's side. The exchanges can go on without it. */
   let kalshiTs = 0
   /** The window on the chart: Bitcoin and our own odds by the second, as they were known then. */
@@ -207,6 +214,8 @@ export function createEngine(inputs: EngineInputs): Engine {
   }
 
   function addTick(tick: IndexTick): void {
+    // Also of a reading that is here already: its proof can have been taken back.
+    indexAheadMs = tick.provenTs === 0 ? -Infinity : tick.ts - confirmedTs(tick)
     if (!bitcoin.add(tick)) return
     newestTs = Math.max(newestTs, tick.ts)
     const window = windowAt(tick.ts)
@@ -242,6 +251,7 @@ export function createEngine(inputs: EngineInputs): Engine {
       if (!hadOdds || !chart.points.has(ts)) draw(window, ts)
   }
 
+  /** @param now By the clock of the index. */
   function indexAt(now: number): IndexView | null {
     const reading = bitcoin.latest(now)
     if (!reading || now - reading.ts > READING_MS) return null
@@ -263,11 +273,12 @@ export function createEngine(inputs: EngineInputs): Engine {
 
   /** Scores contracts at one moment. */
   function assessor(now: number) {
-    const index = indexAt(now)
+    const indexNow = now + indexAheadMs
+    const index = indexAt(indexNow)
     const newsWindow = isQuiet(events, now)
     const bankroll = sizingBankroll(settings)
     /** One exchange alone can be wrong without anyone noticing. */
-    const isConfirmed = bitcoin.latest(now)?.venues !== 1
+    const isConfirmed = bitcoin.latest(indexNow)?.venues !== 1
     const trusts = new Map(
       Object.entries(learned).map(([series, known]) => [
         series,
@@ -280,7 +291,7 @@ export function createEngine(inputs: EngineInputs): Engine {
     function forecast(closeTs: number): AverageForecast | null {
       const known = forecasts.get(closeTs)
       if (known !== undefined) return known
-      const made = index && forecastAt(closeTs, now)
+      const made = index && forecastAt(closeTs, indexNow)
       forecasts.set(closeTs, made)
       return made
     }
@@ -296,7 +307,7 @@ export function createEngine(inputs: EngineInputs): Engine {
       const isSound =
         fair !== null &&
         isConfirmed &&
-        now - fair.ts <= THRESHOLDS.maxIndexAgeMs
+        now - confirmedTs(fair) <= THRESHOLDS.maxIndexAgeMs
       const trust = trusts.get(seriesTicker) ?? []
       const combined =
         fair && market !== null
@@ -362,7 +373,7 @@ export function createEngine(inputs: EngineInputs): Engine {
           spec,
           quote: quote ?? { bid: null, ask: null },
           fair,
-          index: (secondsAgo) => bitcoin.at(now - secondsAgo * SECOND),
+          index: (secondsAgo) => bitcoin.at(indexNow - secondsAgo * SECOND),
           sd15m: index?.sd15m ?? null,
           lastWindowSd,
           flow: isFlowKnown ? trades.stats(spec.ticker, MINUTE, now) : null,
@@ -372,7 +383,7 @@ export function createEngine(inputs: EngineInputs): Engine {
     return { index, newsWindow, forecast, assess, look, featuresOf }
   }
 
-  /** The last minute so far. Seconds missing at its end count like a hole in the middle, or the average would stand still unnoticed. */
+  /** The last minute so far, with `now` by the clock of the index. Seconds missing at its end count like a hole in the middle, or the average would stand still unnoticed. */
   function settlingAt(
     { closeTs, floorStrike }: MarketSpec,
     now: number
@@ -431,7 +442,7 @@ export function createEngine(inputs: EngineInputs): Engine {
     return {
       ...view,
       path: points
-        .filter(({ ts }) => ts <= now)
+        .filter(({ ts }) => ts <= now + indexAheadMs)
         .sort((a, b) => a.ts - b.ts)
         .map((point) => {
           // Kalshi's last price of the same second.
@@ -439,7 +450,7 @@ export function createEngine(inputs: EngineInputs): Engine {
           const middle = middleAt(ticker, second + SECOND - 1)
           return { ...point, market: middle && middle / PRICE_ONE }
         }),
-      settling: settlingAt(view.spec, now),
+      settling: settlingAt(view.spec, now + indexAheadMs),
       book: view.quote && (books.get(ticker) ?? null),
       ...flowOf(view.spec, now),
     }
@@ -528,7 +539,8 @@ export function createEngine(inputs: EngineInputs): Engine {
         newsWindow,
         past: {
           mid: (secondsAgo) => middleAt(ticker, now - secondsAgo * SECOND),
-          index: (secondsAgo) => bitcoin.at(now - secondsAgo * SECOND),
+          index: (secondsAgo) =>
+            bitcoin.at(now + indexAheadMs - secondsAgo * SECOND),
           bigNet: (seconds) => bigNetOf(spec, seconds, now),
         },
       }

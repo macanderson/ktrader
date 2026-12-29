@@ -5,7 +5,10 @@ import type { Price } from "./units"
 /** Our own probability, from the Bitcoin price, the strike, the time left and recent volatility. Kalshi's price is not an input. */
 export interface FairValue {
   ticker: string
+  /** Time of the Bitcoin reading behind it. */
   ts: number
+  /** The same by our own clock: see `IndexTick`. */
+  provenTs?: number
   /** Probability that YES wins, 0 to 1. */
   yes: number
   /** Where the settlement average is expected to land, in index dollars. */

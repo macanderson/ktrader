@@ -705,6 +705,56 @@ describe("with the exchanges", () => {
   })
 })
 
+it("puts its own estimates on the time of Kalshi's side when the clocks differ", async () => {
+  const feed = fakeFeed()
+  const { events } = start(NOON + 5 * MINUTE, {
+    openFeed: (sink) => {
+      const opened = feed.open(sink)
+      const status = () => ({ ...opened.status(), clockGapMs: 5_000 })
+      return {
+        follow: (...call) => opened.follow(...call),
+        status,
+        stop: () => {
+          opened.stop()
+        },
+      }
+    },
+    watchExchanges: (watch) => {
+      for (const venue of ["kraken", "bitstamp"])
+        watch.onQuote({
+          venue,
+          ts: Date.now(),
+          seenTs: Date.now(),
+          bid: 49_999,
+          ask: 50_001,
+          last: null,
+        })
+      return { health: () => [], stop: () => undefined }
+    },
+  })
+  await pass(2 * SECOND)
+  const ticks = only(events, "index").map(({ tick }) => tick)
+  const provenTs = NOON + 5 * MINUTE
+  expect(ticks).toMatchObject([
+    { source: "estimate", ts: provenTs + 5_000, provenTs },
+  ])
+})
+
+it("takes back how old the last reading is, and tells newcomers so", () => {
+  const feed = fakeFeed()
+  const { hub, events } = start(NOON + 5 * MINUTE, { openFeed: feed.open })
+  const tick = { ts: 1, value: 50_000, source: "official" } as const
+  feed.sink?.index({ ...tick, provenTs: 7 })
+  feed.sink?.index({ ...tick, provenTs: 7 })
+  feed.sink?.index({ ...tick, provenTs: 0 })
+  feed.sink?.index({ ...tick, provenTs: 0 })
+  const told = only(events, "index").map((event) => event.tick.provenTs)
+  expect(told).toEqual([7, 0])
+  expect(only(hub.snapshot(), "index")).toEqual([
+    { type: "index", tick: { ...tick, provenTs: 0 } },
+  ])
+})
+
 it("gives a listener in the process every price of a book, and a browser the best ones", async () => {
   vi.setSystemTime(NOON + 5 * MINUTE)
   const feed = fakeFeed()

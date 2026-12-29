@@ -116,6 +116,7 @@ export function fairValue(
   return {
     ticker: spec.ticker,
     ts: forecast.ts,
+    ...(forecast.provenTs !== undefined && { provenTs: forecast.provenTs }),
     yes,
     expected: forecast.mean,
     sd: forecast.sd,
