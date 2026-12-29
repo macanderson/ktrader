@@ -115,7 +115,7 @@ The schedules and limits are in `apps/web/vercel.json`. A test
    is later. The archive gives prices for one contract at a time, and six hours of
    price levels take longer that way than a run has. A step that never ends saves
    nothing. After a pause of more than a month it goes on after the archive too, and
-   what closed in between is never learned from.
+   what the archive holds by then is never learned from.
 
 2. **One desk.** It builds the same engine the browser's worker runs, gives it
    Bitcoin's last 26 hours and the calendar, opens a hub of its own and listens.

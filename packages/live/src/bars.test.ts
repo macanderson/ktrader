@@ -341,6 +341,12 @@ describe("goOnFrom", () => {
     expect(await from(CLOSE - 35 * DAY)).toBe(CLOSE - 35 * DAY)
   })
 
+  it("leaves nothing out after a long pause that the archive does not hold", async () => {
+    const through = CLOSE - 60 * DAY
+    const { load: unarchived } = fakePast()
+    expect(await goOnFrom(unarchived, "KXBTC15M", through, CLOSE)).toBe(through)
+  })
+
   it("begins outside Kalshi's archive, and leaves it when it has grown over a long pause", async () => {
     expect(await from(null)).toBe(archiveEnd + DAY)
     expect(await from(CLOSE - 44 * DAY)).toBe(archiveEnd + DAY)

@@ -174,7 +174,17 @@ export async function beginningOf(
   now: number,
   signal?: AbortSignal
 ): Promise<number> {
-  const start = startFor(series, now)
+  return outsideArchive(load, series, startFor(series, now), now, signal)
+}
+
+/** `start`, or a day after the end of Kalshi's archive when that is later. */
+async function outsideArchive(
+  load: BarsLoader,
+  series: PastSeries,
+  start: number,
+  now: number,
+  signal?: AbortSignal
+): Promise<number> {
   const archived = await load.archiveEnd?.(signal)
   return archived === undefined
     ? start
@@ -196,8 +206,9 @@ export async function goOnFrom(
   now: number,
   signal?: AbortSignal
 ): Promise<number> {
-  if (through !== null && now - through < NEVER_ARCHIVED_MS) return through
-  return Math.max(through ?? 0, await beginningOf(load, series, now, signal))
+  if (through === null) return beginningOf(load, series, now, signal)
+  if (now - through < NEVER_ARCHIVED_MS) return through
+  return outsideArchive(load, series, through, now, signal)
 }
 
 export interface NextBars {
