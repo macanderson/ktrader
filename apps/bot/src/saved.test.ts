@@ -1,4 +1,4 @@
-import type { Order } from "@ktrader/core"
+import type { Order, Position } from "@ktrader/core"
 import { DEFAULT_LIMITS, DOLLAR } from "@ktrader/core"
 import { openAccount } from "@ktrader/core/risk/account"
 import { orderWith, ruleWith } from "@ktrader/core/sim/testing"
@@ -50,6 +50,39 @@ describe("the saved state", () => {
     expect(books).toMatchObject({ pastRuns: [], equity: [], signalBreak: null })
   })
 
+  it("gives what is held to the last run when nobody noted who bought it, or the note does not fit", () => {
+    const held = (ticker: string, qty: number): Position => ({
+      ticker,
+      qty,
+      cost: qty * 5_000,
+      realized: 0,
+      fees: 0,
+    })
+    const document = old([])
+    const saved = {
+      ...document,
+      account: {
+        ...document.account,
+        positions: { A: held("A", 300), B: held("B", 200), C: held("C", 0) },
+      },
+    }
+    const last = { A: { rabcx: held("A", 300) }, B: { rabcx: held("B", 200) } }
+    expect(booksOf(saved).books.shares).toEqual(last)
+    const noted = {
+      A: { rfirst: held("A", 100), rabcx: held("A", 200) },
+      // An older bot traded on and left this behind.
+      B: { rfirst: held("B", 100) },
+      // Two runs on opposite sides: both still need the result.
+      C: { rfirst: held("C", 100), rabcx: held("C", -100) },
+    }
+    const mixed = { ...saved, shares: noted }
+    expect(booksOf(mixed).books.shares).toEqual({
+      A: noted.A,
+      B: last.B,
+      C: noted.C,
+    })
+  })
+
   it("reads back what it wrote, and leaves out what makes no sense", () => {
     const { books } = booksOf(old([order("rabcx-TEST-1-1")]))
     const full = {
@@ -75,6 +108,7 @@ describe("an earlier run", () => {
       mode: "paper",
       plan: { kind: "rule", rule: run.rule, counted: false, checksum: null },
       limits: DEFAULT_LIMITS,
+      limitChanges: [],
       startedTs: 1,
       updatedTs: 2,
       endedTs: 2,
@@ -86,17 +120,22 @@ describe("an earlier run", () => {
   })
   const { books } = booksOf(old([]))
 
-  it("is kept while it is the last run, is not saved, or has a point of its curve waiting", () => {
+  it("is kept while it is the last run, is not saved, has a point of its curve waiting, or a result to come", () => {
     const pastRuns = [
       past("rabcx"),
       past("runsaved", false),
       past("rpoint"),
+      past("rbought"),
       past("rdone"),
     ]
+    const position = { ticker: "A", qty: 100, cost: 1, realized: 0, fees: 0 }
+    const shares = { A: { rbought: position } }
     const equity = [{ runId: "rpoint", ts: 2, pnl: 0 }]
     expect(
-      usefulRuns({ ...books, pastRuns, equity }).map(({ row }) => row.id)
-    ).toEqual(["rabcx", "runsaved", "rpoint"])
+      usefulRuns({ ...books, pastRuns, equity, shares }).map(
+        ({ row }) => row.id
+      )
+    ).toEqual(["rabcx", "runsaved", "rpoint", "rbought"])
   })
 
   it("is counted with its own books after a change of mode", () => {

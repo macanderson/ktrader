@@ -24,12 +24,18 @@ import type {
   SignalHead,
   StopReason,
 } from "@ktrader/core"
-import type { Account, SettledMarket } from "@ktrader/core/risk/account"
+import type {
+  Account,
+  KeptFill,
+  MarketTrades,
+  SettledMarket,
+} from "@ktrader/core/risk/account"
 import type {
   OrderLedger,
   TrackedOrder,
 } from "@ktrader/core/risk/order-machine"
 import type { RuleState } from "@ktrader/core/sim/rule-engine"
+import { SCHEMA_VERSION } from "@ktrader/core/strategy/body"
 
 import type { DocumentStore } from "./blob"
 import {
@@ -50,14 +56,16 @@ import {
   isInteger,
   isMoment,
   isNumber,
+  isPrice,
   isText,
   listOf,
   oneOf,
+  orMissing,
   orNull,
   recordOf,
   shape,
 } from "./check"
-import { fromJson, isRule } from "./documents"
+import { fromJson, isRule, withRuleOfToday, withStoredRule } from "./documents"
 import type { Viewer } from "./viewer"
 
 /** One period of trading, from an arm to a stop. Its orders carry its id. */
@@ -138,6 +146,24 @@ const isAccount = shape<Account>({
   results: recordOf(isSide),
   settled: recordOf(
     shape<SettledMarket>({ ts: isMoment, qty: isInteger, cost: isInteger })
+  ),
+  // Books of an older version come without it, and an older bot saves them that way.
+  trades: orMissing(
+    recordOf(
+      shape<MarketTrades>({
+        base: isPosition,
+        fills: listOf(
+          shape<KeptFill>({
+            id: isId,
+            ts: isMoment,
+            book: oneOf({ bid: true, ask: true }),
+            price: isPrice,
+            qty: isInteger,
+            fee: isInteger,
+          })
+        ),
+      })
+    )
   ),
   fees: isInteger,
   days: recordOf(isInteger),
@@ -269,6 +295,23 @@ const isSaved = shape<BotSaved>({
   }),
 })
 
+/** The saved state with the rule of its run in the shape of today. The rest stays as it is. */
+const inShapeOfToday = (saved: unknown): unknown =>
+  isRecord(saved) && "run" in saved
+    ? { ...saved, run: withRuleOfToday(saved.run) }
+    : saved
+
+/** Whether the rule of the run was written by a newer version, in a shape this one does not know. */
+const isFromNewer = (saved: unknown): boolean =>
+  isRecord(saved) &&
+  isRecord(saved.run) &&
+  isRecord(saved.run.rule) &&
+  Number(saved.run.rule.schemaVersion) > SCHEMA_VERSION
+
+/** Moving these books away would lose what the bot holds, so nothing here says to. */
+const FROM_NEWER =
+  "The bot's saved state was written by a newer version of the bot. This one cannot read it and does not trade on it. Update the bot, and leave bot/<owner>/state.json where it is."
+
 /**
  * Says in plain words what is wrong with a saved state. The limits refuse books
  * without `settled` and `peak` and orders without `booked` and `mayHaveClosed`,
@@ -311,8 +354,9 @@ export async function readBotState(
 ): Promise<StateReading> {
   const found = await store.read(nameOf(viewer))
   if (!found) return { saved: null, etag: null, problem: null }
-  const saved = fromJson(found.body)
-  const problem = problemWith(saved)
+  const stored = fromJson(found.body)
+  const saved = inShapeOfToday(stored)
+  const problem = isFromNewer(stored) ? FROM_NEWER : problemWith(saved)
   return {
     saved: problem === null ? (saved as BotSaved) : null,
     etag: found.etag,
@@ -331,9 +375,12 @@ export async function replaceBotState(
   saved: BotSaved,
   etag: string | null
 ): Promise<string | null> {
-  const text = JSON.stringify(saved)
+  const text = JSON.stringify({
+    ...saved,
+    run: saved.run && withStoredRule(saved.run),
+  })
   // A number that is not finite becomes null in JSON. Better to fail now than to find the books damaged later.
-  const problem = problemWith(JSON.parse(text))
+  const problem = problemWith(inShapeOfToday(JSON.parse(text)))
   if (problem !== null) throw new Error(`Refused to save: ${problem}`)
   return store.compareAndSwap(nameOf(viewer), text, etag)
 }

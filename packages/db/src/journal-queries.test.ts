@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { memoryStore } from "./blob"
 import { type Db, ensureSchema } from "./client"
-import { flushJournal, type Minute, recordMinute } from "./journal"
+import { insertMinute, type Minute, readMinutes, recordMinute } from "./journal"
 import {
   listNews,
   listPredictions,
@@ -36,12 +36,14 @@ const HOUR = 60 * MINUTE
 let test: TestDatabase
 let db: Db
 
-/** The way every row gets there in production. */
+/**
+ * Written down and inserted the way production does it, but with every prediction:
+ * the database also has rows from before `isForPostgres` chose among them.
+ */
 async function save(rows: Partial<Minute>): Promise<void> {
   const store = memoryStore()
   expect(await recordMinute(store, NOW, rows)).toEqual({ rejected: [] })
-  const { status } = await flushJournal(store, NOW, () => Promise.resolve(db))
-  expect(status).toBe("done")
+  await insertMinute(db, await readMinutes(store, NOW, NOW), NOW)
 }
 
 /** Follows `next` to the end. */

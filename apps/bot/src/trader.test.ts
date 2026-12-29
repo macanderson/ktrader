@@ -711,7 +711,9 @@ describe("the paper bot", () => {
     desk.quote(TICKER, 51, 53)
     await desk.run(at + 179_000 - desk.now)
     desk.quote(TICKER, 55, 57)
-    await desk.run(at + 301_000 - desk.now)
+    await desk.run(at + 299_000 - desk.now)
+    desk.quote(TICKER, 55, 57)
+    await desk.run(2_000)
 
     const quotes = (await desk.signals()).flatMap(({ line }) =>
       line.kind === "quote" ? [line] : []
@@ -764,7 +766,9 @@ describe("the paper bot", () => {
     desk.list(spec)
     desk.quote(TICKER, 48, 50)
     await desk.arm(TAKE)
-    await desk.run(4 * 60_000)
+    await desk.run(60_000)
+    desk.quote(TICKER, 48, 50)
+    await desk.run(3 * 60_000)
     desk.list({ ...spec, status: "determined", result: "yes" })
     await desk.run(2 * 60_000)
     const quotes = (await desk.signals()).flatMap(({ line }) =>
@@ -774,6 +778,62 @@ describe("the paper bot", () => {
       { afterMs: 60_000, quote: { bid: 4_800 }, why: null },
       { afterMs: 180_000, quote: null, why: "The market had closed." },
       { afterMs: 300_000, quote: null, why: "The market had closed." },
+    ])
+  })
+
+  it("does not pass off an old price as the price after a signal", async () => {
+    const desk = bench()
+    desk.trader("a")
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(TAKE)
+    await desk.run(8_000)
+    const at = (await desk.signals())[1]?.line.ts ?? 0
+    // Five seconds is still the price of that moment. A little more is not.
+    await desk.run(at + 55_000 - desk.now)
+    desk.quote(TICKER, 51, 53)
+    await desk.run(at + 174_500 - desk.now)
+    desk.quote(TICKER, 55, 57)
+    await desk.run(at + 181_000 - desk.now)
+    const quotes = (await desk.signals()).flatMap(({ line }) =>
+      line.kind === "quote" ? [line] : []
+    )
+    expect(quotes).toMatchObject([
+      { afterMs: 60_000, quote: { bid: 5_100 }, why: null },
+      {
+        afterMs: 180_000,
+        quote: null,
+        why: "The newest price was too old.",
+      },
+    ])
+  })
+
+  it("takes the price after a signal as fresh when Kalshi's clock is behind", async () => {
+    const desk = bench()
+    const trader = desk.trader("a")
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(TAKE)
+    await desk.run(8_000)
+    const at = (await desk.signals())[1]?.line.ts ?? 0
+    await desk.run(at + 58_000 - desk.now)
+    const quote = {
+      ticker: TICKER,
+      ts: desk.now - 60_000,
+      provenTs: desk.now,
+      bid: 5_100,
+      bidQty: CONTRACT,
+      ask: 5_300,
+      askQty: CONTRACT,
+      last: null,
+    }
+    trader.hear({ type: "quotes", quotes: [quote] }, desk.now)
+    await desk.run(at + 61_000 - desk.now)
+    const quotes = (await desk.signals()).flatMap(({ line }) =>
+      line.kind === "quote" ? [line] : []
+    )
+    expect(quotes).toMatchObject([
+      { afterMs: 60_000, quote: { bid: 5_100 }, why: null },
     ])
   })
 

@@ -4,7 +4,15 @@ import type { MarketRow } from "@ktrader/kalshi/rest"
 import { parseEvent, parseMarket } from "@ktrader/kalshi/tickers"
 import { describe, expect, it } from "vitest"
 
-import { createBarsLoader, nextBars, openBefore, RESULT_WAIT_MS } from "./bars"
+import {
+  beginningOf,
+  createBarsLoader,
+  eventsIn,
+  nextBars,
+  openBefore,
+  RESULT_WAIT_MS,
+  startFor,
+} from "./bars"
 import type { BarsLoader, BarsRest } from "./bars"
 import { fakeCharts } from "./testing/fake-charts"
 import { fakePast } from "./testing/fake-past"
@@ -277,6 +285,44 @@ describe("nextBars", () => {
     const news = await next([], CLOSE - 30 * HOUR)
     expect(news?.through).toBe(CLOSE - 6 * HOUR)
     expect(news?.isBehind).toBe(true)
+  })
+})
+
+describe("eventsIn", () => {
+  it("counts the events that close on a day, without the 5 PM one of the hourly contracts", () => {
+    const from = Date.UTC(2026, 11, 28) + MINUTE
+    const to = Date.UTC(2026, 11, 29)
+    expect(eventsIn({ series: "KXBTC15M", from, to })).toBe(96)
+    expect(eventsIn({ series: "KXBTCD", from, to })).toBe(23)
+    expect(eventsIn({ series: "KXBTC15M", from, to: from })).toBe(0)
+  })
+})
+
+describe("beginningOf", () => {
+  const DAY = 24 * HOUR
+  const begin = (archivedBefore: number, now = CLOSE) =>
+    beginningOf(
+      createBarsLoader(kalshi({ archivedBefore }).rest),
+      "KXBTCD",
+      now
+    )
+
+  it("stays out of Kalshi's archive, with a day to spare", async () => {
+    const midnight = Date.UTC(2026, 10, 20)
+    expect(await begin(midnight)).toBe(midnight + DAY)
+    // The archive can end in the middle of an hour.
+    expect(await begin(midnight + 20 * MINUTE)).toBe(midnight + DAY)
+  })
+
+  it("goes back no further than 45 days, and never past now", async () => {
+    expect(await begin(CLOSE - 60 * DAY)).toBe(startFor("KXBTCD", CLOSE))
+    expect(await begin(CLOSE - HOUR)).toBe(CLOSE)
+  })
+
+  it("asks a loader without an archive nothing", async () => {
+    expect(await beginningOf(fakePast().load, "KXBTC15M", CLOSE)).toBe(
+      startFor("KXBTC15M", CLOSE)
+    )
   })
 })
 

@@ -6,7 +6,7 @@
  * the doubt about the odds behind it.
  */
 import { cashChange, feePerContract, tradeFee } from "./fees"
-import { impliedOdds } from "./market"
+import { confirmedTs, impliedOdds } from "./market"
 import type { MarketSpec, Quote, Side } from "./market"
 import type { FairValue, NoTradeReason, Score, Verdict } from "./score"
 import { mirrorBands, snapDown, tickDown } from "./ticks"
@@ -48,10 +48,10 @@ export const THRESHOLDS = {
 } as const
 
 export interface ScoreInputs {
-  /** Epoch milliseconds, by the clock that stamped the quote and the Bitcoin reading. */
+  /** Epoch milliseconds, by the clock that dated the quote (see `confirmedTs`) and the Bitcoin reading. */
   now: number
   spec: MarketSpec
-  /** `ts` must be when these prices were last known to be right, not when they last changed. */
+  /** Dated when these prices were last known to be right, not when they last changed. */
   quote: Quote | null
   /** ktrader's own odds. */
   fair: FairValue | null
@@ -129,7 +129,7 @@ function obstacle(inputs: ScoreInputs): NoTradeReason | null {
   if (!quote || quote.bid === null || quote.ask === null) return "no_quote"
   // Contracts trade in hundredths. A price for less than one whole contract is no offer.
   if (!(Math.min(quote.bidQty, quote.askQty) >= CONTRACT)) return "no_quote"
-  if (!within(quote.ts, THRESHOLDS.maxQuoteAgeMs)) return "stale_data"
+  if (!within(confirmedTs(quote), THRESHOLDS.maxQuoteAgeMs)) return "stale_data"
   if (!fair || !within(fair.ts, THRESHOLDS.maxIndexAgeMs)) return "stale_data"
   // Odds outside 0 to 1, or a bid at or above the ask: something is broken or still being put together.
   if (!isChance(fair.yes) || !isChance(blended)) return "stale_data"

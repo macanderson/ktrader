@@ -554,9 +554,9 @@ describe("the bot's history", () => {
       fill({ id: "fill-2" }),
       fill(),
     ])
-    expect((await personal.listEquity(db, first, "run-1")).rows).toEqual([
-      { ts: NOW + 1, pnl: 3 },
+    expect(await personal.listEquity(db, first, "run-1")).toEqual([
       { ts: NOW, pnl: 1 },
+      { ts: NOW + 1, pnl: 3 },
     ])
   })
 
@@ -585,15 +585,71 @@ describe("the bot's history", () => {
     )
     expect(new Set(found.map((row) => row.id)).size).toBe(1_203)
     expect(
-      await all((cursor) =>
-        personal.listEquity(db, first, "run-1", { limit: 500, cursor })
-      )
-    ).toEqual(equity.toReversed())
+      await db
+        .select({ ts: schema.botEquity.ts, pnl: schema.botEquity.pnl })
+        .from(schema.botEquity)
+        .orderBy(schema.botEquity.ts)
+    ).toEqual(equity)
     expect(
       await all((cursor) =>
         personal.listOrders(db, first, "run-1", { limit: 500, cursor })
       )
     ).toEqual(many.toReversed())
+  })
+
+  it("shows a run of 31 days from its start to its end in at most 400 points", async () => {
+    const minutes = 31 * 24 * 60
+    // Profit goes up and down all the time. One minute each is the worst and the best.
+    const equity = Array.from({ length: minutes + 1 }, (_, i) => ({
+      ts: NOW + i * 60_000,
+      pnl: i === 0 ? 0 : ((i * 7_919) % 1_000) - 500,
+    }))
+    const worst = { ts: NOW + 12_345 * 60_000, pnl: -9_000_000 }
+    const best = { ts: NOW + 23_456 * 60_000, pnl: 9_000_000 }
+    equity[12_345] = worst
+    equity[23_456] = best
+    await save({ equity })
+    // Another run at the same time has no say in it.
+    await save({ run: run({ id: "run-2" }), equity: [{ ts: NOW - 1, pnl: 5 }] })
+
+    const curve = await personal.listEquity(db, first, "run-1")
+    expect(curve.length).toBeLessThanOrEqual(400)
+    expect(curve.length).toBeGreaterThan(390)
+    expect(curve[0]).toEqual({ ts: NOW, pnl: 0 })
+    expect(curve.at(-1)).toEqual(equity.at(-1))
+    expect(curve).toContainEqual(worst)
+    expect(curve).toContainEqual(best)
+    // Real points only, in order, and no stretch of the run is missing.
+    const written = new Map(equity.map(({ ts, pnl }) => [ts, pnl]))
+    curve.forEach(({ ts, pnl }, i) => {
+      expect(written.get(ts)).toBe(pnl)
+      const before = curve[i - 1]?.ts ?? NOW - 1
+      expect(ts).toBeGreaterThan(before)
+      expect(ts - before).toBeLessThan((2 * minutes * 60_000) / 199 + 60_000)
+    })
+  })
+
+  it("keeps every point of a curve of 400, and thins one of 401", async () => {
+    // All but the last within a second: evenly cut steps would keep only a few.
+    const equity = Array.from({ length: 400 }, (_, i) => ({
+      ts: i === 399 ? NOW + 86_400_000 : NOW + i,
+      pnl: i,
+    }))
+    await save({ equity })
+    expect(await personal.listEquity(db, first, "run-1")).toEqual(equity)
+    await save({ equity: [{ ts: NOW + 500, pnl: 0 }] })
+    expect((await personal.listEquity(db, first, "run-1")).length).toBeLessThan(
+      400
+    )
+  })
+
+  it("has no curve before the first point, and one point after it", async () => {
+    await save({})
+    expect(await personal.listEquity(db, first, "run-1")).toEqual([])
+    await save({ equity: [{ ts: NOW, pnl: 0 }] })
+    expect(await personal.listEquity(db, first, "run-1")).toEqual([
+      { ts: NOW, pnl: 0 },
+    ])
   })
 
   it("lists runs newest first, page by page", async () => {

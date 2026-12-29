@@ -459,6 +459,7 @@ function fakeFeed(): FakeFeed {
       isRefused: false,
       lastTs: null,
       delayMs: null,
+      clockGapMs: null,
       problem: null,
       index: { lastTs: null, delayMs: null, problem: null },
     },

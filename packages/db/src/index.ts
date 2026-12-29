@@ -3,7 +3,7 @@
  * everything personal; a private Blob store holds what changes every minute.
  *
  * Server only. A browser may load one part of it, `@ktrader/db/bars`, to unpack
- * the backtest data.
+ * the backtest data. `package.json` closes everything else to it.
  *
  * What belongs to customers is not listed here. Open a scope with `withAccount` or
  * `withOperator` and hand it to the functions of `@ktrader/db/accounts`, `audit`,
@@ -74,6 +74,7 @@ export {
 export {
   type DatasetManifest,
   type DatasetShard,
+  type EmptyDay,
   isLocked,
   type JsonDocument,
   jsonDocument,
@@ -89,8 +90,10 @@ export {
   flushJournal,
   type FlushReport,
   type Minute,
+  readArchivedHour,
   readMinutes,
   recordMinute,
+  SCORED_SECONDS_LEFT,
 } from "./journal"
 export {
   type JournalEntry,

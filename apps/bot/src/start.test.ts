@@ -1,0 +1,412 @@
+/** The bot's process from its start to its end, with a made-up environment and stand-ins for everything outside it. */
+import { generateKeyPairSync } from "node:crypto"
+import { EventEmitter } from "node:events"
+
+import type { BotControl, LiveEvent } from "@ktrader/core"
+import { CONTRACT, DOLLAR } from "@ktrader/core"
+import { openOrders } from "@ktrader/core/risk/order-machine"
+import type { DocumentStore } from "@ktrader/db"
+import {
+  activityOf,
+  changeBotControl,
+  memoryStore,
+  readBotState,
+  readBotStatus,
+} from "@ktrader/db"
+import { DEMO_HOSTS } from "@ktrader/kalshi/hosts"
+import { StepClock } from "@ktrader/kalshi/testing/step-clock"
+import type { OpenHubOptions } from "@ktrader/live/open-hub"
+import { describe, expect, it } from "vitest"
+
+import type { Env } from "./config"
+import { EXIT, runBot } from "./start"
+import type { BotClients } from "./start"
+import { LIMITS, market, OPEN, OWNER, ruleWith } from "./testing/bench"
+
+const START = OPEN + 60_000
+const TICKER = "TEST-1"
+const LOOK_MS = 250
+
+/** Bids next to the best bid and waits there. */
+const WAITS = ruleWith({
+  order: { kind: "wait", offset: 0, cancelAfter: 600, cancelOnMove: null },
+})
+
+const { privateKey } = generateKeyPairSync("rsa", {
+  modulusLength: 2048,
+  privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  publicKeyEncoding: { type: "spki", format: "pem" },
+})
+
+interface Line {
+  level: string
+  event: string
+  botId: string | null
+  message: string
+}
+
+/** A process on made-up time. Nothing it does leaves this computer. */
+function processWith(env: Env, changes: Partial<BotClients> = {}) {
+  const step = new StepClock(START)
+  const signals = new EventEmitter()
+  // The bot refuses a store that forgets. This one stands in for the real one.
+  const store: DocumentStore = { ...memoryStore(), kind: "blob" }
+  const lines: Line[] = []
+  const hubs: OpenHubOptions[] = []
+  const hub = { isRunning: false, listeners: new Set<(e: LiveEvent) => void>() }
+  const seen = { databases: 0, minutes: 0 }
+
+  const prices = (): LiveEvent[] => {
+    const ts = step.now()
+    const bid = { price: 4_800, qty: 100 * CONTRACT }
+    const ask = { price: 5_000, qty: 100 * CONTRACT }
+    const quote = {
+      ticker: TICKER,
+      ts,
+      bid: bid.price,
+      bidQty: bid.qty,
+      ask: ask.price,
+      askQty: ask.qty,
+      last: null,
+    }
+    return [
+      { type: "quotes", quotes: [quote] },
+      { type: "book", book: { ticker: TICKER, ts, bids: [bid], asks: [ask] } },
+    ]
+  }
+
+  const clients: BotClients = {
+    openDocuments: () => store,
+    getDb() {
+      seen.databases++
+      return Promise.resolve(null)
+    },
+    openHub(options) {
+      hubs.push(options)
+      return {
+        start() {
+          hub.isRunning = true
+        },
+        stop() {
+          hub.isRunning = false
+        },
+        on(listener) {
+          hub.listeners.add(listener)
+          return () => hub.listeners.delete(listener)
+        },
+        snapshot: () => [
+          {
+            type: "hello",
+            mode: "socket",
+            now: step.now(),
+            lifetimeMs: 3_600_000,
+          },
+          { type: "markets", markets: [market()] },
+          ...prices(),
+        ],
+      }
+    },
+    rest: { event: () => Promise.reject(new Error("Nobody should ask.")) },
+    readMinutes() {
+      seen.minutes++
+      return Promise.resolve({ closes: [] })
+    },
+    clock: { now: step.now, ...step.timers },
+    signals,
+    write(line) {
+      lines.push(JSON.parse(line) as Line)
+    },
+    ...changes,
+  }
+
+  let code: number | null = null
+  const ended = runBot(env, clients).then((answer) => (code = answer))
+  /** Lets everything run that needs no time to pass. */
+  const settle = async (): Promise<void> => {
+    for (let turn = 0; turn < 5; turn++)
+      await new Promise((done) => setImmediate(done))
+  }
+  return {
+    store,
+    signals,
+    lines,
+    hubs,
+    hub,
+    seen,
+    ended,
+    settle,
+    get code() {
+      return code
+    },
+    now: step.now,
+    events: () => lines.map(({ event }) => event),
+    /** Lets time pass, with fresh prices at every step. */
+    async run(ms: number): Promise<void> {
+      await settle()
+      for (let passed = 0; passed < ms; passed += LOOK_MS) {
+        for (const event of prices())
+          for (const listener of hub.listeners) listener(event)
+        step.runUntil(step.now() + LOOK_MS)
+        await settle()
+      }
+    },
+    arm: () =>
+      changeBotControl(store, OWNER, step.now(), (): Partial<BotControl> => ({
+        enabled: true,
+        mode: "paper",
+        plan: { kind: "rule", rule: WAITS, counted: false, checksum: null },
+        limits: LIMITS,
+        armedTs: step.now(),
+        armedUntil: step.now() + 3_600_000,
+        flattenOnStop: false,
+      })),
+    state: async () => (await readBotState(store, OWNER)).saved,
+  }
+}
+type Started = ReturnType<typeof processWith>
+
+/** Armed on paper, with an order that waits in the book. */
+async function trading(env: Env): Promise<Started> {
+  const bot = processWith(env)
+  await bot.arm()
+  await bot.run(10_000)
+  const state = await bot.state()
+  expect(openOrders(state?.ledger ?? {})).toMatchObject([
+    { ticker: TICKER, status: "resting" },
+  ])
+  return bot
+}
+
+/** It went the clean way: nothing waits, the lease is free and nothing listens any more. */
+async function expectCleanEnd(bot: Started): Promise<void> {
+  expect(bot.code).toBe(EXIT.done)
+  const state = await bot.state()
+  expect(openOrders(state?.ledger ?? {})).toEqual([])
+  expect(state?.lease.leaseUntil).toBeLessThanOrEqual(bot.now())
+  expect(bot.hub.isRunning).toBe(false)
+  expect(bot.hub.listeners.size).toBe(0)
+  expect(bot.events()).toContain("lease_released")
+  // The page can read why it went: the last lines are saved before the process ends.
+  const { value } = await activityOf(OWNER).load(bot.store)
+  expect(value?.lines.map(({ text }) => text)).toContain(
+    "The lease is given up. This shift has ended."
+  )
+}
+
+describe("the start", () => {
+  it("trades on paper with the prices of the real exchange", async () => {
+    const bot = await trading({ BOT_PAPER_CASH: "250" })
+    expect(bot.code).toBeNull()
+    expect(bot.hub.isRunning).toBe(true)
+    expect(bot.hubs).toHaveLength(1)
+    // Without hosts of its own the hub reads the real exchange.
+    expect(bot.hubs[0]).toMatchObject({ credentials: null })
+    expect(bot.hubs[0]?.hosts).toBeUndefined()
+    expect(bot.events()).toEqual(
+      expect.arrayContaining(["bot_started", "lease_taken", "run_started"])
+    )
+    expect(bot.lines.every(({ botId }) => botId === OWNER.userId)).toBe(true)
+    const state = await bot.state()
+    expect(state).toMatchObject({
+      mode: "paper",
+      account: { start: 250 * DOLLAR },
+    })
+    expect(await readBotStatus(bot.store, OWNER)).toMatchObject({
+      state: "running",
+      mode: "paper",
+    })
+    // No database is named, so none is asked for.
+    expect(bot.seen.databases).toBe(0)
+  })
+
+  it("reads Bitcoin's last hours at the start and every minute", async () => {
+    const bot = processWith({})
+    await bot.settle()
+    expect(bot.seen.minutes).toBe(1)
+    await bot.run(120_000)
+    expect(bot.seen.minutes).toBe(3)
+  })
+
+  it("starts although its inputs cannot be read, and says so", async () => {
+    const bot = processWith(
+      {},
+      { readMinutes: () => Promise.reject(new Error("No answer")) }
+    )
+    await bot.run(1_000)
+    expect(bot.code).toBeNull()
+    expect(bot.events()).toContain("inputs_failed")
+    expect(bot.events()).toContain("lease_taken")
+  })
+
+  it("says when this computer's clock is wrong", async () => {
+    const bot = processWith({})
+    await bot.settle()
+    const kalshi = {
+      id: "kalshi",
+      label: "Kalshi",
+      state: "live",
+      lastTs: null,
+      delayMs: null,
+      clockGapMs: 5_000,
+      note: null,
+    } as const
+    for (const listener of bot.hub.listeners)
+      listener({ type: "health", feeds: [kalshi] })
+    expect(bot.lines).toContainEqual(
+      expect.objectContaining({ level: "warn", event: "clock" })
+    )
+  })
+
+  it("reads the demo exchange with the demo's key when that is allowed", async () => {
+    const bot = processWith({
+      NODE_ENV: "production",
+      BOT_ALLOW_DEMO: "true",
+      KALSHI_API_KEY_ID: "the-real-one",
+      KALSHI_PRIVATE_KEY: "not used",
+      KALSHI_DEMO_API_KEY_ID: "the-demo-one",
+      KALSHI_DEMO_PRIVATE_KEY: privateKey,
+    })
+    await bot.settle()
+    expect(bot.hubs).toMatchObject([
+      { hosts: DEMO_HOSTS, credentials: { keyId: "the-demo-one" } },
+    ])
+    expect(JSON.stringify(bot.lines)).not.toContain("PRIVATE KEY-----")
+  })
+
+  it("asks for the database when the environment names one", async () => {
+    const bot = await trading({ DATABASE_URL: "postgres://made-up" })
+    expect(bot.seen.databases).toBeGreaterThan(0)
+  })
+})
+
+describe("a refusal to start", () => {
+  const refused = async (
+    env: Env,
+    changes: Partial<BotClients> = {}
+  ): Promise<{ bot: Started; words: string }> => {
+    const bot = processWith(env, changes)
+    await bot.run(6_000)
+    const last = bot.lines.at(-1)
+    expect(last).toMatchObject({ level: "error", event: "bot_not_started" })
+    expect(bot.events()).not.toContain("lease_taken")
+    expect(await bot.state()).toBeNull()
+    return { bot, words: last?.message ?? "" }
+  }
+
+  it("names every setting that is wrong", async () => {
+    const { bot, words } = await refused({
+      BOT_PAPER_CASH: "a lot",
+      BOT_SHIFT_MINUTES: "-5",
+    })
+    expect(bot.code).toBe(EXIT.wrongSettings)
+    expect(words).toContain("BOT_PAPER_CASH")
+    expect(words).toContain("BOT_SHIFT_MINUTES")
+    expect(bot.hubs).toEqual([])
+  })
+
+  it("needs a store that outlives the process", async () => {
+    const { bot, words } = await refused({}, { openDocuments: memoryStore })
+    expect(bot.code).toBe(EXIT.wrongSettings)
+    expect(words).toContain("BLOB_READ_WRITE_TOKEN")
+    expect(bot.hubs).toEqual([])
+  })
+
+  it.each([
+    [{}, "KALSHI_API_KEY_ID and KALSHI_PRIVATE_KEY"],
+    [
+      { KALSHI_API_KEY_ID: "an-id", KALSHI_PRIVATE_KEY: "SECRET-WORDS" },
+      "KALSHI_API_KEY_ID and KALSHI_PRIVATE_KEY",
+    ],
+    [
+      // The key of the real exchange is no key for the demo.
+      { BOT_ALLOW_DEMO: "true", KALSHI_API_KEY_ID: "an-id" },
+      "KALSHI_DEMO_API_KEY_ID and KALSHI_DEMO_PRIVATE_KEY",
+    ],
+  ])("needs a key that works on a server: %#", async (env, names) => {
+    const { bot, words } = await refused({ NODE_ENV: "production", ...env })
+    expect(bot.code).toBe(EXIT.wrongSettings)
+    expect(words).toContain(names)
+    expect(JSON.stringify(bot.lines)).not.toContain("SECRET-WORDS")
+    expect(bot.hubs).toEqual([])
+    // The Bot page shows the reason too.
+    const { value } = await activityOf(OWNER).load(bot.store)
+    expect(value?.lines.at(-1)?.text).toBe(words)
+  })
+
+  it("ends with another code when something else fails, so that it is started again", async () => {
+    const { bot, words } = await refused(
+      {},
+      {
+        openHub() {
+          throw new Error("No sockets left")
+        },
+      }
+    )
+    expect(bot.code).toBe(EXIT.failed)
+    expect(words).toBe("The bot could not start: No sockets left.")
+  })
+})
+
+describe("the shutdown", () => {
+  it.each(["SIGTERM", "SIGINT"])(
+    "cancels what waits and gives the lease up on %s",
+    async (signal) => {
+      const bot = await trading({})
+      bot.signals.emit(signal)
+      await bot.run(5_000)
+      await expectCleanEnd(bot)
+      // The run goes on with the next process. Only the owner or a limit ends it.
+      expect((await bot.state())?.run?.endedTs).toBeNull()
+    }
+  )
+
+  it("hands over by itself when its shift is over", async () => {
+    const bot = await trading({ BOT_SHIFT_MINUTES: "1" })
+    await bot.run(45_000)
+    expect(bot.code).toBeNull()
+    await bot.run(10_000)
+    await expectCleanEnd(bot)
+  })
+
+  it("never takes the lease when it is told to stop while it still starts", async () => {
+    let answer: () => void = () => undefined
+    const slow = new Promise<{ closes: [] }>((done) => {
+      answer = () => done({ closes: [] })
+    })
+    const bot = processWith({}, { readMinutes: () => slow })
+    await bot.settle()
+    bot.signals.emit("SIGTERM")
+    answer()
+    await bot.run(1_000)
+    expect(bot.code).toBe(EXIT.done)
+    expect(bot.events()).not.toContain("lease_taken")
+    expect(await bot.state()).toBeNull()
+    expect(bot.hub.isRunning).toBe(false)
+  })
+
+  it("does not wait for ever for a store that takes its last lines and never answers", async () => {
+    const bot = await trading({})
+    const { store } = bot
+    const swap = store.compareAndSwap.bind(store)
+    store.compareAndSwap = (name, body, expected) =>
+      name.endsWith("/activity.json")
+        ? new Promise(() => undefined)
+        : swap(name, body, expected)
+    bot.signals.emit("SIGTERM")
+    await bot.run(1_000)
+    expect(bot.events()).toContain("lease_released")
+    expect(bot.code).toBeNull()
+    await bot.run(6_000)
+    expect(bot.code).toBe(EXIT.done)
+  })
+
+  it("writes down a failure that nobody handled, and goes on", async () => {
+    const bot = await trading({})
+    bot.signals.emit("unhandledRejection", new Error("Lost"))
+    await bot.run(1_000)
+    expect(bot.lines).toContainEqual(
+      expect.objectContaining({ level: "error", event: "unhandled" })
+    )
+    expect(bot.code).toBeNull()
+  })
+})

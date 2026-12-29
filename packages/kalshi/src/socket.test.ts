@@ -1,5 +1,6 @@
 import { generateKeyPairSync } from "node:crypto"
 
+import { quoteAge } from "@ktrader/core"
 import type { Book, BookSide, Price, Qty } from "@ktrader/core"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { WebSocketServer } from "ws"
@@ -635,14 +636,15 @@ describe("message by message", () => {
     [CLOSED, "CLOSED"],
   ])
 
-  function script(followed: Followed) {
+  /** `aheadMs` is how far our clock is ahead of Kalshi's, which is `clock`. */
+  function script(followed: Followed, aheadMs = 0) {
     const clock = new StepClock(NOON + 60_000)
     const line = new ScriptLine()
     const events: SocketEvent[] = []
     const socket = new KalshiSocket({
       credentials: { keyId: "script", privateKey: KEY },
       url: "wss://script.test",
-      now: clock.now,
+      now: () => clock.now() + aheadMs,
       // The longest pause each time.
       random: () => 1,
       dial: line.dial,
@@ -932,6 +934,36 @@ describe("message by message", () => {
       const ts = only("quotes").at(-1)?.quotes[0]?.ts ?? 0
       expect(ts).toBeGreaterThan(heardTs + 11_000)
       expect(ts).toBeLessThan(heardTs + 14_000)
+    })
+
+    it.each([
+      ["ahead", 5_000],
+      ["behind", -5_000],
+    ])("have the right age when our clock is 5 seconds %s", (_way, aheadMs) => {
+      const test = script({ books: [A] }, aheadMs)
+      const { snapshot, wait, only, clock, socket } = test
+      const age = (): number => {
+        const quote = only("quotes").at(-1)?.quotes.at(-1)
+        return quote ? quoteAge(quote, clock.now() + aheadMs) : Infinity
+      }
+      snapshot(A, ["0.4500", "10.00"])
+      const answer = answerBooks(test)
+      let oldest = 0
+      pass(test, 60_000, () => {
+        answer()
+        oldest = Math.max(oldest, age())
+        expect(age()).toBeGreaterThanOrEqual(0)
+      })
+      expect(oldest).toBeLessThan(1_500)
+      expect(socket.status()).toMatchObject({ isLive: true, problem: null })
+      expect(socket.status().clockGapMs).toBeCloseTo(-aheadMs, -2)
+
+      // Kalshi goes silent, and from here on nobody confirms the price.
+      const before = age()
+      wait(2_001)
+      expect(age()).toBe(before + 2_001)
+      // Kalshi's own time stays on it, for whatever is compared with other times of Kalshi.
+      expect(only("quotes").at(-1)?.quotes[0]?.ts).toBeLessThan(clock.now())
     })
 
     it("are not asked about while messages say that they are right", () => {

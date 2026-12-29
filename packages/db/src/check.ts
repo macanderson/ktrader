@@ -53,6 +53,12 @@ export const orNull =
   (value): value is T | null =>
     value === null || check(value)
 
+/** For a field that documents of an older version do not have. */
+export const orMissing =
+  <T>(check: Check<T>): Check<T | undefined> =>
+  (value): value is T | undefined =>
+    value === undefined || check(value)
+
 export const listOf =
   <T>(check: Check<T>): Check<T[]> =>
   (value): value is T[] =>

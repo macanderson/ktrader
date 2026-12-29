@@ -27,11 +27,37 @@ export interface DayView {
   bytes: number
   /** Decided by the server. A locked day is only handed out for the one look of a committed rule. */
   locked: boolean
+  /** Events that are not in it, because they had no result in time. Missing where nobody counted them, which is not the same as none. */
+  missingEvents?: number
   /** The scheduled news of the day. Missing where the data does not know it, which is not the same as none. */
   events?: CalendarEvent[]
 }
 
-/** How a run ended. A run without an end was stopped, or its page was closed. */
+/** A day of a dataset that nothing came back for. There is no file to load. */
+export interface EmptyDayView {
+  /** The UTC day, as "2026-11-30". */
+  day: string
+  to: number
+  /** All events that closed on it. */
+  missingEvents: number
+  locked: boolean
+}
+
+/** What the days of a run lack. */
+export interface MissingEvents {
+  events: number
+  /** The days that lack some, oldest first. `isEmpty` when the whole day is missing. */
+  days: { day: string; events: number; isEmpty: boolean }[]
+  /** Days that were saved before missing events were counted. */
+  uncountedDays: number
+}
+
+/**
+ * How a run ended. A run is a try as soon as any of its result was shown. The server
+ * cannot see that, so a run counts from its start, and only a report that it ended
+ * without a result takes it out again. A run without an end counts: its page was
+ * closed, or its report got lost.
+ */
 export type RunEnd =
   | {
       kind: "result"
@@ -39,7 +65,7 @@ export type RunEnd =
       stats: BacktestStats
       verdict: BacktestVerdict
     }
-  /** It could not run at all, for example because the data lacks what the rule needs. Such a run is not a try. */
+  /** It ended before it showed a result: it was stopped, or the data lacks what the rule needs. Such a run is not a try. */
   | { kind: "problem"; ts: number; problem: string }
 
 /** One line of the record of runs. Written when the run starts, before any data is handed out. */
@@ -56,6 +82,8 @@ export interface RunView {
   /** The days it ran on: closes after `from`, up to `to`. */
   from: number
   to: number
+  /** What those days lacked when it started. Missing in a run from before this was written down. */
+  missing?: MissingEvents
   end: RunEnd | null
 }
 
@@ -63,6 +91,8 @@ export interface DatasetView {
   info: DatasetInfo
   /** Oldest first. */
   days: DayView[]
+  /** The days in between that have no data at all, oldest first. */
+  emptyDays: EmptyDayView[]
   /** When the oldest locked week opens. Null when nothing is locked. */
   opensTs: number | null
   /** The end of the last UTC day the history job has looked at. Null when it never ran. */

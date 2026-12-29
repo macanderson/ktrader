@@ -41,8 +41,14 @@ import { sideWord, STOP_WORDS } from "@ktrader/ui/lib/words"
 
 import { tickerName } from "../../lib/records"
 
-import type { BotCommand, BotReading, CommandEntry, LogCheck } from "./api"
-import { type LimitField, limitWords } from "./limits"
+import type {
+  BotCommand,
+  BotReading,
+  CommandEntry,
+  LogCheck,
+  RunView,
+} from "./api"
+import { LIMIT_FIELDS, type LimitField, limitWords } from "./limits"
 import { settingsNow } from "./money"
 
 const MINUTE = 60_000
@@ -458,6 +464,23 @@ function costWords(cost: SignalCost | undefined): string {
   return `${quoted}${paid}${worth}`
 }
 
+/** Each change of the limits during a run: when it came, and every limit that is new, with what it was. */
+export function limitChangeWords({
+  limits,
+  limitChanges,
+}: Pick<RunView, "limits" | "limitChanges">): { ts: number; words: string }[] {
+  return limitChanges.map((change, i) => {
+    const before = limitChanges[i - 1]?.limits ?? limits
+    const changed = LIMIT_FIELDS.filter(
+      ({ key }) => change.limits[key] !== before[key]
+    ).map(
+      (field) =>
+        `${field.label}: ${limitWords(field, change.limits[field.key])}, was ${limitWords(field, before[field.key])}.`
+    )
+    return { ts: change.ts, words: changed.join(" ") }
+  })
+}
+
 /** One line of the signal log in words. `cost` is what the signal cost, when the line is a signal whose order went out. */
 export function logWords({ line }: SignalEntry, cost?: SignalCost): LogWords {
   switch (line.kind) {
@@ -501,6 +524,14 @@ export function logWords({ line }: SignalEntry, cost?: SignalCost): LogWords {
           : (line.why ?? "There was no price to see."),
       }
     }
+    case "limits":
+      return {
+        title: "The limits changed",
+        detail: `From here on: ${LIMIT_FIELDS.map(
+          (field) =>
+            `${field.label.toLowerCase()} ${limitWords(field, line.limits[field.key])}`
+        ).join(", ")}.`,
+      }
     case "stop":
       return {
         title: `The run ended: ${STOP_WORDS[line.reason].title.toLowerCase()}`,

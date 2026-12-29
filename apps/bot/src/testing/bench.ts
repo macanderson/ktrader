@@ -10,7 +10,13 @@ import type {
   RunMode,
   SignalEntry,
 } from "@ktrader/core"
-import { CONTRACT, DEFAULT_LIMITS, DOLLAR, ruleChecksum } from "@ktrader/core"
+import {
+  CONTRACT,
+  DEFAULT_LIMITS,
+  DOLLAR,
+  quoteAge,
+  ruleChecksum,
+} from "@ktrader/core"
 import type { Engine } from "@ktrader/core/live/engine"
 import type { Account } from "@ktrader/core/risk/account"
 import { market, OPEN, ruleWith } from "@ktrader/core/sim/testing"
@@ -87,7 +93,7 @@ export function plainEngine() {
         ask: quote?.ask ?? null,
         bidQty: quote?.bidQty ?? 0,
         askQty: quote?.askQty ?? 0,
-        quoteAgeMs: quote ? now - quote.ts : Infinity,
+        quoteAgeMs: quote ? quoteAge(quote, now) : Infinity,
         model: known?.model ?? null,
         blended: known?.blended ?? null,
         lastWindowSd: null,

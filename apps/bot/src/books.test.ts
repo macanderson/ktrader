@@ -12,10 +12,15 @@ import { describe, expect, it } from "vitest"
 
 import {
   flattenRequest,
+  forgetMarkets,
   newRunAccount,
   positionMismatch,
   remainderFills,
+  sharedMarkets,
+  shareFill,
+  shareResult,
 } from "./books"
+import type { Shares } from "./books"
 
 const TICKER = "TEST-1"
 
@@ -119,6 +124,63 @@ describe("the fills that the exchange only reported as totals", () => {
   )
 })
 
+describe("what each run has traded", () => {
+  const trade = (book: "bid" | "ask", price: number, contracts = 1) => ({
+    id: `${book}-${price}`,
+    orderId: "x1",
+    clientId: "one",
+    ticker: TICKER,
+    book,
+    price,
+    qty: contracts * CONTRACT,
+    maker: false,
+    fee: 20_000,
+    ts: OPEN,
+  })
+  const NONE: Shares = {}
+
+  it.each(["yes", "no"] as const)(
+    "adds up to what the account made, with the result %s",
+    (result) => {
+      const trades = [
+        { runId: "r1", fill: trade("bid", 5_000, 3) },
+        { runId: "r2", fill: trade("ask", 6_000, 2) },
+        { runId: "r2", fill: trade("bid", 4_000, 1) },
+        { runId: "r1", fill: trade("ask", 5_500, 2) },
+      ]
+      let shares = NONE
+      let account = openAccount(1_000 * DOLLAR)
+      const pnl: Record<string, number> = { r1: 0, r2: 0 }
+      const fees: Record<string, number> = { r1: 0, r2: 0 }
+      const count = (gain: { runId: string; pnl: number; fees: number }) => {
+        pnl[gain.runId] = (pnl[gain.runId] ?? 0) + gain.pnl
+        fees[gain.runId] = (fees[gain.runId] ?? 0) + gain.fees
+      }
+      for (const { runId, fill } of trades) {
+        const next = shareFill(shares, runId, fill, undefined)
+        shares = next.shares
+        account = recordFill(account, fill)
+        count(next.gain)
+      }
+      expect(account.positions[TICKER]?.qty ?? 0).toBe(0)
+      // The account holds nothing. Each run still waits for the result.
+      expect(sharedMarkets(shares)).toEqual([TICKER])
+      const settled = shareResult(shares, TICKER, result)
+      settled.gains.forEach(count)
+      account = recordResult(account, TICKER, result, OPEN)
+      expect(settled.shares).toEqual({})
+      expect((pnl.r1 ?? 0) + (pnl.r2 ?? 0)).toBe(totalPnl(account))
+      expect(fees).toEqual({ r1: 40_000, r2: 40_000 })
+    }
+  )
+
+  it("counts a trade that is told after the result with that result", () => {
+    const { shares, gain } = shareFill(NONE, "r1", trade("bid", 5_000), "yes")
+    expect(shares).toEqual({})
+    expect(gain).toEqual({ runId: "r1", pnl: 480_000, fees: 20_000 })
+  })
+})
+
 describe("the books of a new run", () => {
   const fill = {
     id: "f1",
@@ -153,11 +215,58 @@ describe("the books of a new run", () => {
     expect(recordResult(next, TICKER, "no", OPEN + 62_000)).toEqual(next)
   })
 
+  it("keep the fills of what is held, so that one heard late still counts in its place", () => {
+    const at = (
+      id: string,
+      book: "bid" | "ask",
+      price: number,
+      ts: number
+    ) => ({
+      ...fill,
+      id,
+      book,
+      price,
+      fee: 0,
+      ts: OPEN + ts,
+    })
+    const first = { ...at("a", "bid", 5_000, 1_000), qty: 2 * CONTRACT }
+    const sold = at("b", "ask", 6_000, 2_000)
+    const more = at("c", "bid", 4_000, 3_000)
+    const next = newRunAccount(
+      [first, more].reduce(recordFill, openAccount(1_000 * DOLLAR)),
+      OPEN + 61_000
+    )
+    // Sold at 60¢ when only contracts at 50¢ were held.
+    expect(pnlOnDay(recordFill(next, sold), OPEN)).toBe(100_000)
+  })
+
   it("keep what is held", () => {
     const holding = recordFill(openAccount(1_000 * DOLLAR), fill)
     const next = newRunAccount(holding, OPEN + 61_000)
     expect(next.positions[TICKER]).toMatchObject({ qty: CONTRACT })
     expect(next.cash).toBe(holding.cash)
+  })
+})
+
+describe("the books without markets that are over", () => {
+  it("lose the fills of a market that an older version forgot only in part", () => {
+    const fill = {
+      id: "f1",
+      orderId: "x1",
+      clientId: "one",
+      ticker: TICKER,
+      book: "bid" as const,
+      price: 5_000,
+      qty: CONTRACT,
+      fee: 17_500,
+      maker: false,
+      ts: OPEN,
+    }
+    const held = recordFill(openAccount(100 * DOLLAR), fill)
+    const gone = { ...held, positions: {} }
+    const nothing = new Set<string>()
+    expect(forgetMarkets(gone, nothing, nothing).trades).toEqual({})
+    expect(forgetMarkets(held, nothing, nothing)).toEqual(held)
   })
 })
 

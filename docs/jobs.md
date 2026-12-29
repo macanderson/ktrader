@@ -88,8 +88,11 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   second, one for the few quick reads at 10. With the recorder's shifts at 8 that is 38, below
   the 40 a second the project allows itself. Learning, the datasets and the
   archive share one lease, `jobs/leases/kalshi.json`, so only one of them reads in
-  bulk at a time. A job that finds the lease taken reports `busy` and tries again
-  on its next run. A lease runs out by itself soon after its job's time is up.
+  bulk at a time. The datasets and the archive wait up to five minutes for their
+  turn, and say in the lease that somebody waits. Learning then starts no new step,
+  so they get in between two steps. A job whose turn did not come reports `busy` and
+  tries again on its next run. A lease runs out by itself soon after its job's time
+  is up.
 - **Neon.** Only two jobs touch Neon. The minute job does it through `flushJournal`,
   which does something once per quarter of an hour. The repair job runs a minute
   after that, once an hour, while Neon is still awake.
@@ -103,9 +106,16 @@ The schedules and limits are in `apps/web/vercel.json`. A test
 `runMinute` in `jobs/minute.ts`. In this order:
 
 1. **Learn**, alongside everything else (`jobs/learn.ts`). It calls `advanceTrust`
-   for `KXBTC15M` and `KXBTCD`, then `advancePlaybook` for each of the two playbooks,
-   round after round until all four return false or time is short. Most minutes there is nothing new, and then
+   for a series and `advancePlaybook` for its playbook, which uses the prices that
+   were just read. It does so for `KXBTC15M` and `KXBTCD`, round after round until
+   nothing is new or time is short. Most minutes there is nothing new, and then
    it reads nothing from Kalshi and writes nothing.
+
+   Learning begins 45 days back, or a day after the end of Kalshi's archive when that
+   is later. The archive gives prices for one contract at a time, and six hours of
+   price levels take longer that way than a run has. A step that never ends saves
+   nothing.
+
 2. **One desk.** It builds the same engine the browser's worker runs, gives it
    Bitcoin's last 26 hours and the calendar, opens a hub of its own and listens.
    Once contracts, prices, trades and eleven seconds of Bitcoin prices are in, it
@@ -174,9 +184,17 @@ is in the server's environment only, never in the repository.
 
 - One shard per dataset and UTC day, through `createBarsLoader`, `saveShard` and
   `publishDataset`. A day is saved three hours after it ended, when its results are
-  in, and never changed. The report counts the events that still had no result then
-  as `unsettled`: they are not in the data. It begins 45 days back, where Kalshi's quick endpoints
-  begin.
+  in, and never changed. It begins 45 days back. The hourly dataset
+  begins where Kalshi's quick endpoints do when that is later, for the same reason as
+  learning. The 15-minute one has few contracts and can be read from the archive.
+- **Missing events.** An event that still has no result when its day is saved is not in
+  the data. The manifest keeps the number of them with the day (`missingEvents`), the
+  report adds them up as `unsettled`, and the Backtest page shows them. A day from before
+  this was counted has no number, which is not the same as zero.
+- **Empty days.** When nothing at all comes back for a day, it stays open and every run
+  asks again. The state of the report is `waiting` then. Once the next day is due, 27
+  hours after the day ended, it is given up. The manifest lists it under `emptyDays`,
+  with all of its events as missing.
 - **The locked weeks.** `lockedFrom` is the Monday (00:00 UTC) of this week, less
   four weeks. A shard that ends after it is locked (`isLocked`): a rule may see it
   once, after its owner has committed to it. When a new week begins the datasets
@@ -194,7 +212,8 @@ result, its average and its trades on the next run.
 
 `jobs/repair.json` remembers how far it has come, so every contract gets one more
 chance and not one an hour for ever. The first run begins 45 days back. It never goes
-past the oldest minute of the journal that is not in the database yet.
+past the oldest minute of the journal that is not in the database yet. It sees the
+contracts that have a prediction in the database (see "What is stored where").
 
 ## The archive job
 
@@ -213,8 +232,9 @@ for about seven weeks. The archive saves them before that, for:
   `empty`. A name Kalshi does not know looks the same.
 - The sealed weeks are saved like any other day, because they would be gone
   otherwise. `readArchiveDay` gives nobody a sealed day before it is opened.
-- **Tidying up.** The journal removes its own minutes from the Blob store eight
-  hours after they were copied (`flushJournal`). What it could not read it moves
+- **Tidying up.** Eight hours after a minute of the journal was written, `flushJournal`
+  moves it to `journal-archive/`, one compressed file for each hour, and removes the
+  document. It removes nothing that is not in the archive. What it could not read it moves
   to `journal-damaged/`. Once a day the archive job removes what has been there
   for 30 days.
 
@@ -262,6 +282,8 @@ interface JobsHealth {
   /** What is wrong, one sentence each. */
   problems: string[]
   missing: Missing[]
+  /** Days of the datasets that lack events, the newest first: { dataset, day, missingEvents }. */
+  incompleteDays: IncompleteDay[]
   /** By job: lastTs, goodTs, failed, lateAfterMs, isLate. */
   jobs: Record<JobName, JobHealth | null>
   /** When the journal was last copied, and how full the database was. */
@@ -280,6 +302,8 @@ interface JobsHealth {
 - The minute job is late as well when a finished event has waited more than two hours
   for a result, because the lookups fail or because Kalshi has none. An event is given
   up after three, so while no results come in there is always one that says so.
+- A day with missing events is listed in `incompleteDays` and does not change `ok`:
+  nothing brings the events back, and an alarm that never ends would hide the next one.
 - `ok` is also false once the database holds 70% of what the journal may fill.
 - It needs the owner's session, or `CRON_SECRET` sent the way the jobs get it. The
   sign-in gate (`apps/web/lib/owner/gate.ts`) does not let the secret through to this
@@ -292,6 +316,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | Name                                   | Written by   | Shape, and how fresh                                                   |
 | -------------------------------------- | ------------ | ---------------------------------------------------------------------- |
 | `journal/<yyyy-mm-dd>/<hh-mm>.json`    | minute, news | `Minute` (`@ktrader/db`): the rows of one minute. Kept 8 hours         |
+| `journal-archive/<day>/<hh>.json.gz`   | minute       | Every minute of one hour, gzip (`readArchivedHour`). Kept for good     |
 | `journal-progress.json`                | minute       | Which minutes are in Neon, and how full it is (`readJournalState`)     |
 | `journal-damaged/<day>/<hh-mm>.json`   | minute       | Minutes that could not be copied. Removed after 30 days                |
 | `jobs/minute.json`                     | minute       | `ResultsState`: events waiting for a result, and order sizes by series |
@@ -302,7 +327,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `playbook/KXBTCD/<userId>.json`        | minute       | The same for the hourly price levels                                   |
 | `news/latest.json`                     | news         | `NewsDocument`: `{ ts, events, items, sources }`. A minute old at most |
 | `jobs/news.json`                       | news         | What the poller remembers between runs                                 |
-| `datasets/manifests/<id>.json`         | history      | `DatasetManifest`: `{ info, shards, retired }`                         |
+| `datasets/manifests/<id>.json`         | history      | `DatasetManifest`: `{ info, shards, emptyDays, retired }`              |
 | `datasets/shards/<id>/<hash>.bin`      | history      | One day of markets, packed (`unpackBars`). Never changes               |
 | `jobs/history.json`                    | history      | `HistoryState`: `{ through, lockedFrom }` by dataset                   |
 | `archive/<series>/<day>.json.gz`       | archive      | `ArchiveDay`, gzip: `{ series, day, savedTs, markets }`. Never changes |
@@ -314,16 +339,20 @@ Private Blob store. Every document is JSON unless said otherwise.
 Neon Postgres, schema `ktrader`. Rows arrive with `flushJournal`, so they are up to
 a quarter of an hour behind the Blob store.
 
-| Table          | Rows                                      |
-| -------------- | ----------------------------------------- |
-| `predictions`  | One per contract and minute. Never edited |
-| `outcomes`     | One per finished contract                 |
-| `tier_results` | One per finished contract and size class  |
-| `whale_orders` | Orders of the two biggest size classes    |
-| `news_items`   | Headlines, once each                      |
+| Table          | Rows                                            |
+| -------------- | ----------------------------------------------- |
+| `predictions`  | The predictions that a page reads. Never edited |
+| `outcomes`     | One per finished contract                       |
+| `tier_results` | One per finished contract and size class        |
+| `whale_orders` | Orders of the two biggest size classes          |
+| `news_items`   | Headlines, once each                            |
 
 The minute job writes about 51 predictions a minute: the window, and 25 levels
-and 25 ranges of the hour that is open. That is about 73,000 rows a day.
+and 25 ranges of the hour that is open. That is about 73,000 a day, too many for the
+database. `isForPostgres` in `packages/db/src/journal.ts` picks the ones that go there:
+every minute of a 15-minute window, every call to buy, and for each hourly contract
+the prediction that is scored, made with five minutes left. That is about 2,700 rows a
+day, and the calls. The Blob store has all of them, in `journal-archive/`.
 `flushJournal` stops copying when the database holds `JOURNAL_LIMIT_MB` (900 when it is
 not set) and reports `database_full`. Then the minutes wait in the Blob store and the
 minute job answers `500` each time it tries. From 70% on every copy says so in the

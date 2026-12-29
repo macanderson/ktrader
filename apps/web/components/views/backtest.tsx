@@ -43,6 +43,8 @@ import { type Column, DataTable } from "@/components/data-table"
 import { PageHeader } from "@/components/page-header"
 import { RowsSkeleton } from "@/components/views/now"
 import { ignoredWords } from "@/lib/backtest/calendar"
+import type { MissingEvents } from "@/lib/backtest/api"
+import { missingCount, missingWords } from "@/lib/backtest/missing"
 import { tickerName } from "@/lib/records"
 
 export interface BacktestData {
@@ -51,6 +53,8 @@ export interface BacktestData {
     days?: string
   }
   result: BacktestResult
+  /** The events that the days of the run lack. */
+  missing?: MissingEvents
   /** Every rule tried on this dataset, newest first. */
   trials: TrialRecord[]
   /** What the tries so far ask of this result. */
@@ -63,6 +67,8 @@ export interface TriedRun {
   ts: number
   rule: Rule
   locked: boolean
+  /** The events that its days lacked. */
+  missing?: MissingEvents
   /** Null for a run whose page never said how it ended. */
   outcome: Pick<TrialRecord, "stats" | "verdict"> | null
 }
@@ -157,12 +163,12 @@ export function BacktestView({
         </div>
       </div>
     )
-  const { dataset, result, bar } = data
+  const { dataset, result, missing, bar } = data
   const traded = result.all.trades > 0
   return (
     <div className="grid gap-10">
       {controls}
-      {traded && <Verdict result={result} bar={bar} />}
+      {traded && <Verdict result={result} missing={missing} bar={bar} />}
       <div className={cn(COLUMNS, "xl:grid-rows-[auto_1fr]")}>
         {traded ? (
           <div className="grid min-w-0 content-start gap-10">
@@ -178,7 +184,7 @@ export function BacktestView({
             <Breakdown result={result} />
           </div>
         ) : (
-          <NeverTraded unfilled={result.unfilled} />
+          <NeverTraded unfilled={result.unfilled} missing={missing} />
         )}
         <div className="grid min-w-0 content-start gap-10 xl:col-start-2 xl:row-span-2 xl:row-start-1">
           {side}
@@ -237,17 +243,23 @@ function EquityTable({ points }: { points: BacktestResult["equity"] }) {
   )
 }
 
-function NeverTraded({ unfilled }: { unfilled: number }) {
+function NeverTraded({
+  unfilled,
+  missing,
+}: {
+  unfilled: number
+  missing?: MissingEvents
+}) {
+  const words =
+    unfilled > 0
+      ? `It left ${unfilled.toLocaleString("en-US")} ${unfilled === 1 ? "order" : "orders"} waiting, and nobody took one. Offer a better price, or buy at once.`
+      : "Its signal never came up within its limits. Give it more time, a wider price range or a weaker signal."
   return (
     <EmptyState
       size="page"
       icon={<HistoryIcon />}
       title="It never traded"
-      description={
-        unfilled > 0
-          ? `It left ${unfilled.toLocaleString("en-US")} ${unfilled === 1 ? "order" : "orders"} waiting, and nobody took one. Offer a better price, or buy at once.`
-          : "Its signal never came up within its limits. Give it more time, a wider price range or a weaker signal."
-      }
+      description={[words, ...missingWords(missing)].join(" ")}
     />
   )
 }
@@ -268,7 +280,15 @@ function triesWords({ all }: BacktestResult, bar: TriesBar): string {
   return `${before} ${asked}: ${cents(margin, 2)} a contract here. This one ${clears ? "does" : all.net > 0 ? "does not" : "lost money"}.`
 }
 
-function Verdict({ result, bar }: { result: BacktestResult; bar?: TriesBar }) {
+function Verdict({
+  result,
+  missing,
+  bar,
+}: {
+  result: BacktestResult
+  missing?: MissingEvents
+  bar?: TriesBar
+}) {
   const { all, verdict, tried, neededT, reaction, locked, unfilled } = result
   // Green would promise more than a lucky run can keep.
   const direction =
@@ -323,11 +343,13 @@ function Verdict({ result, bar }: { result: BacktestResult; bar?: TriesBar }) {
               ? "This was the one look at the locked weeks."
               : "The newest weeks are locked and not part of this."}
           </p>
-          {ignoredWords(result.ignored).map((text) => (
-            <p key={text} className="mt-2 max-w-[60ch] text-ui">
-              {text}
-            </p>
-          ))}
+          {[...ignoredWords(result.ignored), ...missingWords(missing)].map(
+            (text) => (
+              <p key={text} className="mt-2 max-w-[60ch] text-ui">
+                {text}
+              </p>
+            )
+          )}
         </div>
         <StatRow>
           <StatTile
@@ -569,7 +591,7 @@ function Trials({ trials }: { trials: readonly TriedRun[] }) {
     )
   return (
     <ol className="divide-y border-y">
-      {trials.map(({ id, ts, rule, outcome, locked }) => (
+      {trials.map(({ id, ts, rule, outcome, locked, missing }) => (
         <li key={id} className="flex items-baseline gap-4 py-3">
           <div className="min-w-0 flex-1">
             <p className="text-ui leading-snug">{describeRule(rule)}</p>
@@ -578,6 +600,7 @@ function Trials({ trials }: { trials: readonly TriedRun[] }) {
               {outcome
                 ? BACKTEST_WORDS[outcome.verdict].title
                 : "No result came back"}
+              {missingCount(missing) && <span>{missingCount(missing)}</span>}
               {locked && <Badge variant="outline">Locked weeks</Badge>}
             </p>
           </div>

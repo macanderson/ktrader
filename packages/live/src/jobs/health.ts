@@ -6,6 +6,7 @@
  * well and what they are there for falls behind all the same.
  */
 import type { DocumentStore } from "@ktrader/db"
+import { listDatasets } from "@ktrader/db"
 import {
   isNearlyFull,
   readJournalState,
@@ -57,8 +58,20 @@ export interface JobHealth extends JobRun {
   isLate: boolean
 }
 
+/** A day that is in a dataset without all of its events, or not at all. */
+export interface IncompleteDay {
+  dataset: string
+  /** The UTC day, as "2026-11-30". */
+  day: string
+  missingEvents: number
+}
+
 export interface JobsHealth {
-  /** False when somebody should look: a job is late, or the database fills up. */
+  /**
+   * False when somebody should look: a job is late, or the database fills up. A day
+   * with missing events leaves it as it is: nothing brings them back, and an alarm
+   * that never ends would hide the next one.
+   */
   ok: boolean
   checkedTs: number
   /** Jobs that are late, by name. */
@@ -66,6 +79,8 @@ export interface JobsHealth {
   /** What is wrong, one sentence each. */
   problems: string[]
   missing: Missing[]
+  /** Days of the datasets that lack events, the newest first. Days from before this was counted are not among them. */
+  incompleteDays: IncompleteDay[]
   /** Null for a job that has not ended a run yet. */
   jobs: Record<JobName, JobHealth | null>
   journal: { copiedTs: number | null; space: JournalSpace | null } | null
@@ -77,6 +92,21 @@ export interface HealthRequest {
   now: number
   /** Whether a database is set up. Without one the journal waits, and that is no fault. */
   hasDatabase: boolean
+}
+
+async function incompleteDays(store: DocumentStore): Promise<IncompleteDay[]> {
+  const manifests = await listDatasets(store)
+  return manifests
+    .flatMap(({ info, shards, emptyDays = [] }) =>
+      [...shards, ...emptyDays].map(({ to, missingEvents = 0 }) => ({
+        dataset: info.id,
+        // A day's last market closes at its last midnight, which already carries the next day's date.
+        day: new Date(to - 1).toISOString().slice(0, 10),
+        missingEvents,
+      }))
+    )
+    .filter(({ missingEvents }) => missingEvents > 0)
+    .sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0))
 }
 
 const when = (ts: number): string =>
@@ -97,6 +127,7 @@ export async function jobsHealth({
         "File storage is not connected, so nothing the jobs do is kept.",
       ],
       missing: ["file_storage", ...missing],
+      incompleteDays: [],
       jobs: Object.fromEntries(JOBS.map((job) => [job, null])) as Record<
         JobName,
         null
@@ -105,11 +136,12 @@ export async function jobsHealth({
       freshness: null,
     }
 
-  const [runs, journal, freshness, results] = await Promise.all([
+  const [runs, journal, freshness, results, incomplete] = await Promise.all([
     readRuns(store),
     readJournalState(store),
     loadFreshness(store),
     readResultsState(store),
+    incompleteDays(store),
   ])
   const late = new Set<JobName>()
   const problems: string[] = []
@@ -191,6 +223,7 @@ export async function jobsHealth({
     late: [...late],
     problems,
     missing,
+    incompleteDays: incomplete,
     jobs,
     journal,
     freshness,

@@ -11,6 +11,7 @@ import type {
   Rule,
   RuleMarket,
 } from "../rule"
+import { turnPause } from "../rule"
 import { kellyMoney } from "./size"
 
 export interface RuleWords {
@@ -163,8 +164,12 @@ function sizePart(size: Rule["size"]): string {
 }
 
 function oftenPart({ every, maxEntries, cooldown }: Rule): string {
-  if (every !== undefined)
-    return `Every ${span(every)} while it holds, up to ${maxEntries} orders per contract`
+  if (every !== undefined) {
+    const pause = turnPause(every, cooldown)
+    const apart =
+      maxEntries > 1 && pause > every ? `, ${span(pause)} apart at least` : ""
+    return `Every ${span(every)} while it holds, up to ${maxEntries} orders per contract${apart}`
+  }
   return maxEntries === 1
     ? "Once per contract"
     : `Up to ${maxEntries} times per contract, ${span(cooldown)} apart`

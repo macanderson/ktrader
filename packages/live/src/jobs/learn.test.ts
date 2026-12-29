@@ -7,7 +7,7 @@ import type { Clock } from "../clock"
 import { systemClock } from "../clock"
 import { PLAYBOOKS, readPlaybook } from "../playbook"
 import { fakePast } from "../testing/fake-past"
-import { readLearned } from "../trust"
+import { readLearned, readTrust } from "../trust"
 import { BULK_PACE } from "./kalshi"
 import { KALSHI_LEASE, takeLease } from "./lease"
 import { learn } from "./learn"
@@ -106,14 +106,105 @@ describe("learn", () => {
       clock: clockAt(NOW),
       until: NOW + 10 * MINUTE,
     })
-    // An hour of hourly contracts is about 225 of Kalshi's tokens. A step only
+    // An hour of hourly contracts is about 270 of Kalshi's tokens. A step only
     // starts with 200 seconds left, and one that is cut off has read for nothing.
     const hourly = asked.filter(({ series }) => series === "KXBTCD")
     expect(hourly.length).toBeGreaterThan(0)
     for (const { from, to } of hourly) {
-      const tokens = ((to - from) / HOUR + 1) * 225
+      const tokens = ((to - from) / HOUR + 1) * 270
       expect(tokens / BULK_PACE.perSecond).toBeLessThan(200)
     }
+  })
+
+  it("gets through the hourly contracts although the first of 45 days are in Kalshi's archive", async () => {
+    const store = blobLike()
+    const clock = clockAt(NOW)
+    const past = fakePast({ ours: 0.7 })
+    const archivedTs = Date.UTC(2026, 10, 20)
+    const load: BarsLoader = Object.assign(
+      (async (request, signal) => {
+        const bars = await past.load(request)
+        // 36 contracts an hour, one request of 50 tokens for each of them in the
+        // archive. Elsewhere a hundred contracts come with one request.
+        const isArchived = request.from - HOUR < archivedTs
+        const hours = (request.to - request.from) / HOUR + 1
+        const tokens =
+          request.series === "KXBTCD"
+            ? hours * (isArchived ? 100 + 36 * 50 : 270)
+            : 1_000
+        clock.pass((tokens / BULK_PACE.perSecond) * SECOND)
+        if (clock.now() > until) throw new Error("The request was stopped.")
+        signal?.throwIfAborted()
+        return bars
+      }) satisfies BarsLoader,
+      { archiveEnd: () => Promise.resolve(archivedTs) }
+    )
+    let until = 0
+    let reached = 0
+    for (let run = 0; run < 5; run++) {
+      until = clock.now() + 270 * SECOND
+      const report = await learn({
+        store,
+        load,
+        viewer,
+        playbooks,
+        clock,
+        until,
+      })
+      expect(report.problem).toBeNull()
+      const through = (await readTrust(store, "KXBTCD"))?.through ?? 0
+      expect(through).toBeGreaterThan(reached)
+      reached = through
+      // The playbook goes by the same markets, and nobody read them twice.
+      expect(
+        (await readPlaybook(store, viewer, PLAYBOOKS.KXBTCD))?.through
+      ).toBe(through)
+      clock.pass(MINUTE)
+    }
+    const hourly = past.asked.filter(({ series }) => series === "KXBTCD")
+    expect(hourly[0]?.from).toBe(archivedTs + 25 * HOUR)
+    expect(new Set(hourly.map(({ from }) => from)).size).toBe(hourly.length)
+  })
+
+  it("tells the playbook too which results are still to come", async () => {
+    const store = blobLike()
+    const { load } = fakePast({ missing: [NOW - 20 * SECOND] })
+    const waits: BarsLoader = (request, signal, onWaiting) => {
+      if (request.to >= NOW - 20 * SECOND) onWaiting?.(NOW - 20 * SECOND)
+      return load(request, signal)
+    }
+    await learn({
+      store,
+      load: waits,
+      viewer,
+      playbooks,
+      clock: clockAt(NOW),
+      until: NOW + 10 * MINUTE,
+    })
+    const through = (await readTrust(store, "KXBTC15M"))?.through
+    expect(through).toBe(NOW - 20 * SECOND - 15 * MINUTE)
+    expect(
+      (await readPlaybook(store, viewer, PLAYBOOKS.KXBTC15M))?.through
+    ).toBe(through)
+  })
+
+  it("leaves the reading to a job that waits for its turn", async () => {
+    const store = blobLike()
+    const { load, asked } = fakePast()
+    await store.write(
+      LEASE,
+      JSON.stringify({ holder: "a", until: 0, wantedUntil: NOW + MINUTE })
+    )
+    const request = {
+      store,
+      load,
+      viewer,
+      playbooks,
+      clock: clockAt(NOW),
+      until: NOW + MINUTE,
+    }
+    expect((await learn(request)).state).toBe("busy")
+    expect(asked).toEqual([])
   })
 
   it("leaves the reading to a run that is already at it", async () => {

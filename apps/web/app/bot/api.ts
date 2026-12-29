@@ -13,6 +13,7 @@ import type {
   BotStatus,
   BotStatusDetails,
   EquityPoint,
+  LimitChange,
   Order,
   Permission,
   RiskLimits,
@@ -145,6 +146,10 @@ export interface RunView {
   id: string
   mode: RunMode
   plan: BotPlan
+  /** The limits it started with. */
+  limits: RiskLimits
+  /** How they changed while it traded, oldest first. */
+  limitChanges: LimitChange[]
   startedTs: number
   /** Null while it trades. */
   endedTs: number | null

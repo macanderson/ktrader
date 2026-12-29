@@ -46,6 +46,7 @@ import {
   listTierDays,
   listWhaleOrders,
   readMinutes,
+  SCORED_SECONDS_LEFT,
   sumTiers,
 } from "@ktrader/db"
 
@@ -66,12 +67,7 @@ import type { HeldBack } from "./seal"
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
 
-/**
- * Which prediction of a contract is scored: the one made with five to six
- * minutes left. The job writes one a minute, so this is one per contract. By
- * then there is something to say, and still time to act on it.
- */
-export const SCORED_SECONDS_LEFT = { min: 300, max: 359 }
+export { SCORED_SECONDS_LEFT }
 /** The last page of predictions a scoreboard reads: 200,000 of them. */
 const MOST_PAGES = 40
 

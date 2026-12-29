@@ -8,6 +8,7 @@ import {
   commitRule,
   listTrials,
   memoryStore,
+  publishDataset,
   recordTrial,
   saveRule,
 } from "@ktrader/db"
@@ -260,6 +261,7 @@ describe("an open run", () => {
           locked: false,
           from: FIRST_DAY,
           to: LAST_DAY,
+          missing: { events: 0, days: [], uncountedDays: 0 },
           end: null,
         },
         {
@@ -272,6 +274,7 @@ describe("an open run", () => {
           locked: false,
           from: FIRST_DAY + DAY,
           to: FIRST_DAY + 3 * DAY,
+          missing: { events: 0, days: [], uncountedDays: 0 },
           end: null,
         },
       ],
@@ -279,6 +282,77 @@ describe("an open run", () => {
     const { datasets } = await readSetup(tools)
     expect(datasets[0]).toMatchObject({ tries: 2 })
     expect(datasets[0]?.runs.map(({ id }) => id)).toEqual(["run-2", "run-1"])
+  })
+
+  it("writes down which events its days lack, and no others", async () => {
+    const store = sampleStore()
+    const sample = sampleDays({ firstDay: FIRST_DAY, days: DAYS, perDay: 4 })
+    const manifest = await publishSample(
+      store,
+      // Nothing came back for the fourth day.
+      sample.filter((_, at) => at !== 3),
+      LOCKED_FROM,
+      SAMPLE_DATASET,
+      // The second day, and one that is locked.
+      { 1: 3, 8: 2 }
+    )
+    const [first, ...others] = manifest.shards
+    if (!first) throw new Error("no first day")
+    // The first day is from before missing events were counted.
+    const { missingEvents: _, ...uncounted } = first
+    await publishDataset(
+      store,
+      manifest.info,
+      [uncounted, ...others],
+      [
+        {
+          from: FIRST_DAY + 3 * DAY,
+          to: FIRST_DAY + 4 * DAY,
+          missingEvents: 96,
+        },
+      ]
+    )
+    const tools = await desk({ store })
+
+    const whole = {
+      events: 99,
+      days: [
+        { day: "2026-10-06", events: 3, isEmpty: false },
+        { day: "2026-10-08", events: 96, isEmpty: true },
+      ],
+      uncountedDays: 1,
+    }
+    expect(ticketOf(await startRun(tools, openStart())).run.missing).toEqual(
+      whole
+    )
+    const record = await readRecord(store, owner, SAMPLE_DATASET)
+    expect(record === "damaged" ? null : record.runs[0]?.missing).toEqual(whole)
+
+    const later = openStart({ from: FIRST_DAY + 4 * DAY })
+    expect(ticketOf(await startRun(tools, later)).run.missing).toEqual({
+      events: 0,
+      days: [],
+      uncountedDays: 0,
+    })
+
+    const ruleId = await committed(tools)
+    const look = ticketOf(await startRun(tools, lockedStart(ruleId)))
+    expect(look.run.missing).toEqual({
+      events: 2,
+      days: [{ day: "2026-10-14", events: 2, isEmpty: false }],
+      uncountedDays: 0,
+    })
+  })
+
+  it("still reads a record from before missing events were written down", async () => {
+    const tools = await desk()
+    const { run } = ticketOf(await startRun(tools, openStart()))
+    const { missing: _, ...older } = run
+    await tools.store.write(
+      recordName(owner, SAMPLE_DATASET),
+      JSON.stringify({ runs: [older] })
+    )
+    expect(ticketOf(await startRun(tools, openStart())).tried).toBe(2)
   })
 
   it("counts the same rule again, and runs from two tabs one after the other", async () => {

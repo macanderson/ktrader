@@ -898,6 +898,36 @@ describe("buying in turns", () => {
     expect(state).toMatchObject({ entries: 13, sent: 13, trade: null })
   })
 
+  it("leaves out the turns within the pause after the last order", () => {
+    const looks = Array.from({ length: 13 }, (_, n): Look => ({
+      after: n * 60 + (n % 3),
+    }))
+    const turnsWith = (cooldown: number): number[] =>
+      play({ ...TURNS, cooldown }, looks).did.flatMap((one, turn) =>
+        one.length > 0 ? [turn] : []
+      )
+    const all = looks.map((_, turn) => turn)
+    expect(turnsWith(0)).toEqual(all)
+    expect(turnsWith(60)).toEqual(all)
+    // A pause that ends between two turns lasts until the next one, also when the look came late.
+    expect(turnsWith(90)).toEqual([0, 2, 4, 6, 8, 10, 12])
+    expect(turnsWith(120)).toEqual([0, 2, 4, 6, 8, 10, 12])
+    expect(turnsWith(300)).toEqual([0, 5, 10])
+  })
+
+  it("pauses after an order alone, not after a turn that sent none", () => {
+    const rule = {
+      ...TURNS,
+      cooldown: 180,
+      entry: { kind: "edge", minEdge: 1, odds: "model" },
+    } as const
+    const { did } = play(
+      rule,
+      [0.5, 0.9, 0.9, 0.9, 0.9].map((model, n) => ({ after: n * 60, model }))
+    )
+    expect(count(did)).toEqual([0, 1, 0, 0, 1])
+  })
+
   it("buys the other side when that is the cheap one", () => {
     const rule = {
       ...TURNS,

@@ -12,6 +12,7 @@ import type {
   BookSide,
   BotPlan,
   EquityPoint,
+  LimitChange,
   Fill,
   Micros,
   Order,
@@ -23,6 +24,11 @@ import type {
 } from "@ktrader/core"
 import type { OrderTally, TradeTally } from "@ktrader/core/records/bot-trades"
 import { ruleHash as hashOf } from "@ktrader/core/rules/schema"
+import {
+  newRuleToStore,
+  readRule,
+  ruleToStore,
+} from "@ktrader/core/strategy/upgrade"
 import {
   and,
   asc,
@@ -125,16 +131,39 @@ export interface SavedRule {
   committedTs: number | null
 }
 
+/**
+ * A row with its rule in the shape of today. The hash stays the one of the rule as it
+ * was saved. A rule that cannot be read stays as it is: its owner still sees it in the
+ * list, and the backtest refuses to run it.
+ */
+function inShapeOfToday<T extends { rule: Rule }>(row: T): T {
+  const read = readRule(row.rule)
+  return read.ok ? { ...row, rule: read.rule } : row
+}
+
+/** What goes into the column. Its type is the rule of today, and storage keeps every shape there was. */
+const column = (rule: Rule): Rule => newRuleToStore(rule) as Rule
+
+/** The same for the plan of a run, with its rule as the bot's documents have it. */
+const planColumn = (plan: BotPlan): BotPlan =>
+  plan.kind === "rule"
+    ? { ...plan, rule: ruleToStore(plan.rule) as Rule }
+    : plan
+
+const planOfToday = (plan: BotPlan): BotPlan =>
+  plan.kind === "rule" ? inShapeOfToday(plan) : plan
+
 /** Last changed first. */
 export async function listRules(
   db: Db,
   { userId }: Viewer
 ): Promise<SavedRule[]> {
-  return db
+  const rows = await db
     .select(omit(getTableColumns(savedRules), "userId", "accountId"))
     .from(savedRules)
     .where(eq(savedRules.userId, userId))
     .orderBy(desc(savedRules.updatedTs), asc(savedRules.id))
+  return rows.map(inShapeOfToday)
 }
 
 /** Creates or changes a rule. Any change to the rule itself makes it a draft again. */
@@ -156,7 +185,7 @@ export async function saveRule(
       accountId,
       id,
       name,
-      rule,
+      rule: column(rule),
       ruleHash,
       createdTs: now,
       updatedTs: now,
@@ -165,7 +194,7 @@ export async function saveRule(
       target: [savedRules.userId, savedRules.id],
       set: {
         name,
-        rule,
+        rule: column(rule),
         ruleHash,
         updatedTs: now,
         committedTs: sql`case when ${savedRules.ruleHash} = ${ruleHash} then ${savedRules.committedTs} end`,
@@ -228,7 +257,13 @@ export async function recordTrial(
   // Refused in two cases: this trial is already there, or the rule has had its one locked look.
   await db
     .insert(trials)
-    .values({ ...trial, userId, accountId, ruleHash: hashOf(trial.rule) })
+    .values({
+      ...trial,
+      rule: column(trial.rule),
+      userId,
+      accountId,
+      ruleHash: hashOf(trial.rule),
+    })
     .onConflictDoNothing()
   const found = await db
     .select({ id: trials.id })
@@ -271,7 +306,7 @@ export async function findLockedTrial(
         eq(trials.locked, true)
       )
     )
-  return row ?? null
+  return row ? inShapeOfToday(row) : null
 }
 
 export async function listTrials(
@@ -292,7 +327,8 @@ export async function listTrials(
     )
     .orderBy(...newestFirst(trials.ts, trials.id))
     .limit(size + 1)
-  return toPage(rows, size, (trial) => trial)
+  // A look at the locked weeks is found by comparing these rules with a saved one, so both need one shape.
+  return toPage(rows.map(inShapeOfToday), size, (trial) => trial)
 }
 
 // The bot's history
@@ -301,7 +337,10 @@ export interface BotRun {
   id: string
   mode: RunMode
   plan: BotPlan
+  /** The limits it started with. */
   limits: RiskLimits
+  /** What the owner made of them while it was on, oldest first. */
+  limitChanges: LimitChange[]
   startedTs: number
   updatedTs: number
   /** Null while it is running. */
@@ -343,7 +382,13 @@ export async function saveBotHistory(
   await db.transaction(async (tx) => {
     await tx
       .insert(botRuns)
-      .values({ ...run, userId, accountId, botId })
+      .values({
+        ...run,
+        plan: planColumn(run.plan),
+        userId,
+        accountId,
+        botId,
+      })
       .onConflictDoUpdate({
         target: [botRuns.userId, botRuns.id],
         set: incoming(botRuns),
@@ -391,7 +436,8 @@ export async function listRuns(
     )
     .orderBy(...newestFirst(botRuns.startedTs, botRuns.id))
     .limit(size + 1)
-  return toPage(rows, size, ({ startedTs, id }) => ({ ts: startedTs, id }))
+  const runs = rows.map((run) => ({ ...run, plan: planOfToday(run.plan) }))
+  return toPage(runs, size, ({ startedTs, id }) => ({ ts: startedTs, id }))
 }
 
 export async function listOrders(
@@ -518,27 +564,70 @@ export function listOrderTallies(
     .groupBy(runId)
 }
 
-/** Newest first, up to 5,000 a page. */
+/** The most points of one curve: more only repeat pixels of the chart. */
+const MOST_POINTS = 400
+
+/**
+ * The profit curve of a whole run, oldest first, in at most 400 points. A longer
+ * curve is cut into steps of the same length in time. Its first and last point
+ * stay, and so do the lowest and highest of each step, so that no dip is lost.
+ *
+ * The curves of the oldest runs include the profit their day had brought before
+ * the run. They are shown as they were written: no row says how much that was,
+ * and one run can hold points with it and without it.
+ */
 export async function listEquity(
   db: Db,
   { userId }: Viewer,
-  runId: string,
-  { cursor, limit }: PageRequest = {}
-): Promise<Page<EquityPoint>> {
-  const size = pageSize(limit, 5_000)
-  const rows = await db
-    .select({ ts: botEquity.ts, pnl: botEquity.pnl })
-    .from(botEquity)
+  runId: string
+): Promise<EquityPoint[]> {
+  const { ts, pnl } = botEquity
+  const points = db.$with("points").as(
+    db
+      .select({
+        ts,
+        pnl,
+        count: sql<string>`count(*) over ()`.as("count"),
+        first: sql`min(${ts}) over ()`.as("first"),
+        last: sql`max(${ts}) over ()`.as("last"),
+      })
+      .from(botEquity)
+      .where(and(eq(botEquity.userId, userId), eq(botEquity.runId, runId)))
+  )
+  // Two points a step, besides the first and the last. Rounded up to a whole
+  // millisecond, so that nothing but the last point can fall behind the steps.
+  const steps = MOST_POINTS / 2 - 1
+  const seconds = sql`greatest(ceil(extract(epoch from ${points.last} - ${points.first}) * 1000 / ${steps}::int), 1) / 1000`
+  const step = sql`date_bin(make_interval(secs => ${seconds}), ${points.ts}, ${points.first})`
+  const ranked = db.$with("ranked").as(
+    db
+      .select({
+        ts: points.ts,
+        pnl: points.pnl,
+        isEnd:
+          sql<boolean>`${points.ts} in (${points.first}, ${points.last})`.as(
+            "is_end"
+          ),
+        isShort: sql<boolean>`${points.count} <= ${MOST_POINTS}::int`.as(
+          "is_short"
+        ),
+        low: sql`row_number() over (partition by ${step} order by ${points.pnl}, ${points.ts})`.as(
+          "low"
+        ),
+        high: sql`row_number() over (partition by ${step} order by ${points.pnl} desc, ${points.ts})`.as(
+          "high"
+        ),
+      })
+      .from(points)
+  )
+  return db
+    .with(points, ranked)
+    .select({ ts: ranked.ts, pnl: ranked.pnl })
+    .from(ranked)
     .where(
-      and(
-        eq(botEquity.userId, userId),
-        eq(botEquity.runId, runId),
-        olderThan(botEquity.ts, botEquity.runId, cursor)
-      )
+      sql`${ranked.isShort} or ${ranked.isEnd} or ${ranked.low} = 1 or ${ranked.high} = 1`
     )
-    .orderBy(desc(botEquity.ts))
-    .limit(size + 1)
-  return toPage(rows, size, ({ ts }) => ({ ts, id: runId }))
+    .orderBy(asc(ranked.ts))
 }
 
 // Alerts

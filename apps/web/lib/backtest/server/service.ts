@@ -53,6 +53,7 @@ import type {
   CommitAnswer,
   DatasetView,
   DayView,
+  EmptyDayView,
   EndReport,
   FinishAnswer,
   Refusal,
@@ -62,6 +63,7 @@ import type {
   SavedRuleView,
 } from "../api"
 import { missingIn } from "../calendar"
+import { missingEventsOf } from "../missing"
 import {
   isReaction,
   isStats,
@@ -73,6 +75,7 @@ import {
   tries,
 } from "./record"
 import type { RunRecord } from "./record"
+import { logError } from "../../../server/log"
 
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
@@ -163,7 +166,19 @@ const dayOf =
     markets: shard.markets,
     bytes: shard.bytes,
     locked: isLocked(info, shard),
+    missingEvents: shard.missingEvents,
   })
+
+const emptyDaysOf = ({
+  info,
+  emptyDays = [],
+}: DatasetManifest): EmptyDayView[] =>
+  emptyDays.map(({ from, to, missingEvents }) => ({
+    day: dayName(from),
+    to,
+    missingEvents,
+    locked: isLocked(info, { to }),
+  }))
 
 /**
  * The day on which the history job moves the lock on and the oldest locked week
@@ -215,6 +230,7 @@ function datasetView(
   return {
     info: manifest.info,
     days,
+    emptyDays: emptyDaysOf(manifest),
     opensTs: days.some(({ locked }) => locked)
       ? opensAt(manifest.info.lockedFrom)
       : null,
@@ -271,7 +287,8 @@ export async function readSetup(tools: BacktestTools): Promise<BacktestSetup> {
         )
       )
       setup.datasets = views.sort((a, b) => (a.info.id < b.info.id ? -1 : 1))
-    } catch {
+    } catch (error) {
+      logError("reading the data for backtests", error)
       setup.problems.push(
         "The data for backtests could not be read from file storage. Load the page again in a moment."
       )
@@ -280,7 +297,8 @@ export async function readSetup(tools: BacktestTools): Promise<BacktestSetup> {
     const db = await tools.database()
     if (!db) setup.missing.push("database")
     else setup.rules = (await listRules(db, viewer)).map(ruleView)
-  } catch {
+  } catch (error) {
+    logError("reading the saved rules", error)
     setup.problems.push(
       "The database did not answer, so saved rules are not shown. Load the page again in a moment."
     )
@@ -358,6 +376,7 @@ export async function startRun(
   if (!manifest) return NO_DATASET
   const { info } = manifest
   const days = manifest.shards.map(dayOf(manifest))
+  const emptyDays = emptyDaysOf(manifest)
   const open = days.filter(({ locked }) => !locked)
   const nameOf = namesOn(days)
 
@@ -367,7 +386,8 @@ export async function startRun(
     let db: Db | null
     try {
       db = await tools.database()
-    } catch {
+    } catch (error) {
+      logError("connecting to the database", error)
       return UNREACHABLE
     }
     if (!db) return NO_DATABASE
@@ -401,12 +421,17 @@ export async function startRun(
       id: tools.newId(),
       ts: tools.now(),
       datasetVersion: info.version,
-      ruleHash: ruleHash(saved.rule),
+      // The record gets the rule as it was stored, and this is the hash of that.
+      ruleHash: saved.ruleHash,
       rule: saved.rule,
       reaction: request.reaction,
       locked: true,
       from: info.lockedFrom,
       to: info.to,
+      missing: missingEventsOf(
+        locked,
+        emptyDays.filter((day) => day.locked)
+      ),
       end: null,
     }
     load = days
@@ -421,7 +446,9 @@ export async function startRun(
     const { rule } = parsed
     if (rule.market !== info.kind) return wrongMarket(rule.market)
     const { from, to } = request
-    load = open.filter((day) => day.to > from && day.to <= to)
+    const isAsked = (day: { to: number }): boolean =>
+      day.to > from && day.to <= to
+    load = open.filter(isAsked)
     if (load.length === 0)
       return no(
         409,
@@ -440,6 +467,10 @@ export async function startRun(
       locked: false,
       from,
       to,
+      missing: missingEventsOf(
+        load,
+        emptyDays.filter((day) => !day.locked && isAsked(day))
+      ),
       end: null,
     }
   }
@@ -584,7 +615,8 @@ export async function finishRun(
           stats,
           verdict,
         })
-    } catch {
+    } catch (error) {
+      logError("copying a result to the database", error)
       // The record in file storage has the result. The table is a second copy.
     }
   }
@@ -627,7 +659,8 @@ export async function commit(
   let db: Db | null
   try {
     db = await tools.database()
-  } catch {
+  } catch (error) {
+    logError("connecting to the database", error)
     return UNREACHABLE
   }
   if (!db) return NO_DATABASE

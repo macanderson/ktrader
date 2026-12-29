@@ -43,11 +43,12 @@ function emptyWords({ missing, problems }: BacktestSetup) {
 }
 
 const tried = ({ runs, tries }: DatasetView): TriedRuns => ({
-  list: runs.map(({ id, ts, rule, locked, end }) => ({
+  list: runs.map(({ id, ts, rule, locked, missing, end }) => ({
     id,
     ts,
     rule,
     locked,
+    missing,
     outcome:
       end?.kind === "result"
         ? { stats: end.stats, verdict: end.verdict }
@@ -72,6 +73,7 @@ function dataOf({ ticket, result, bar }: Outcome): BacktestData {
           : undefined,
     },
     result,
+    missing: run.missing,
     trials: [],
     bar,
   }

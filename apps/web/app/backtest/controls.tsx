@@ -33,6 +33,7 @@ import {
   withSize,
   withValue,
 } from "@/lib/backtest/draft"
+import { missingEventsOf, missingWords } from "@/lib/backtest/missing"
 import type { RunProblem, Settings } from "@/lib/backtest/settings"
 import {
   CHANGED,
@@ -48,6 +49,7 @@ import type {
   Outcome,
   Progress as RunProgress,
 } from "@/lib/backtest/store"
+import { noteWords } from "@/lib/backtest/store"
 
 import { RuleForm } from "./rule-form"
 
@@ -282,8 +284,12 @@ function RunRow({
   onStop: () => void
 }) {
   if (progress.phase === "idle") {
-    const days = openDays(dataset).filter(
-      ({ day }) => day >= settings.firstDay && day <= settings.lastDay
+    const isPicked = ({ day }: { day: string }): boolean =>
+      day >= settings.firstDay && day <= settings.lastDay
+    const days = openDays(dataset).filter(isPicked)
+    const missing = missingEventsOf(
+      days,
+      dataset.emptyDays.filter((day) => !day.locked && isPicked(day))
     )
     const contracts = days.reduce((sum, day) => sum + day.markets, 0)
     const bytes = days.reduce((sum, day) => sum + day.bytes, 0)
@@ -305,6 +311,12 @@ function RunRow({
               ? "Pick the days of the run first."
               : `${counted(days.length, "day", "days")}, ${counted(contracts, "contract", "contracts")}, ${megabytes(bytes)} to load. This will be run number ${(dataset.tries + 1).toLocaleString("en-US")} on this data.`}
         </p>
+        {!problem &&
+          missingWords(missing).map((text) => (
+            <p key={text} className="basis-full text-ui">
+              {text}
+            </p>
+          ))}
       </div>
     )
   }
@@ -372,7 +384,8 @@ const NOTE_TITLES: Record<Note["kind"], string> = {
   stopped: "The run was stopped",
 }
 
-function RunNote({ note: { kind, text, lookUsed } }: { note: Note }) {
+function RunNote({ note }: { note: Note }) {
+  const { kind } = note
   return (
     <div
       role={kind === "stopped" ? "status" : "alert"}
@@ -384,11 +397,7 @@ function RunNote({ note: { kind, text, lookUsed } }: { note: Note }) {
       />
       <div className="min-w-0">
         <p className="font-medium">{NOTE_TITLES[kind]}</p>
-        <p className="text-muted-foreground">
-          {kind === "stopped" ? "It does not count as a try." : text}{" "}
-          {lookUsed &&
-            "This was the rule's one look at the locked weeks, and it is used up."}
-        </p>
+        <p className="text-muted-foreground">{noteWords(note)}</p>
       </div>
     </div>
   )

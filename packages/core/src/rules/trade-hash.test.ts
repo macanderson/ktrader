@@ -45,9 +45,14 @@ describe("tradeHash", () => {
       { maxEntries: 1, cooldown: 300 },
     ],
     [
-      "a pause in a rule that buys in turns",
+      "a pause that leaves no turn out",
       { every: 60, maxEntries: 5, cooldown: 0 },
-      { every: 60, maxEntries: 5, cooldown: 300 },
+      { every: 60, maxEntries: 5, cooldown: 60 },
+    ],
+    [
+      "a pause that ends between two turns",
+      { every: 60, maxEntries: 5, cooldown: 61 },
+      { every: 60, maxEntries: 5, cooldown: 120 },
     ],
     [
       "more trades for a rule that holds its first to the result",
@@ -259,6 +264,11 @@ describe("tradeHash", () => {
       { ...TURNS, maxEntries: 13 },
     ],
     [
+      "a pause that leaves turns out",
+      { ...TURNS, maxEntries: 5, cooldown: 0 },
+      { ...TURNS, maxEntries: 5, cooldown: 300 },
+    ],
+    [
       "how far apart the turns are",
       { ...TURNS, maxEntries: 5 },
       { ...TURNS, maxEntries: 5, every: 120 },
@@ -367,7 +377,7 @@ describe("plainRule", () => {
         order: { kind: "take", maxSlippage: under(4) },
         every: pick(30, 60, 90, 120, 300),
         maxEntries: pick(1, 2, 5, 100),
-        cooldown: pick(0, 60),
+        cooldown: pick(0, 60, 100, 300),
       })
     }
   }

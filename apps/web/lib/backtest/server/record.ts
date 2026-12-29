@@ -17,7 +17,6 @@ import type {
   Reaction,
   Rule,
 } from "@ktrader/core"
-import { parseRule } from "@ktrader/core/rules/schema"
 import { tradeHash } from "@ktrader/core/rules/trade-hash"
 import type { DocumentStore, JsonDocument, Viewer } from "@ktrader/db"
 import { jsonDocument } from "@ktrader/db"
@@ -32,11 +31,13 @@ import {
   isText,
   listOf,
   oneOf,
+  orMissing,
   orNull,
   shape,
 } from "@ktrader/db/check"
+import { isRule, withRuleOfToday, withStoredRule } from "@ktrader/db/documents"
 
-import type { RunEnd, RunView } from "../api"
+import type { MissingEvents, RunEnd, RunView } from "../api"
 
 export interface RunRecord {
   /** Oldest first. */
@@ -75,8 +76,6 @@ export const isReaction: Check<Reaction> = (value): value is Reaction =>
     delayMs: isAmount,
   })(value) && value.delayMs <= LONGEST_DELAY_MS
 
-const isRule: Check<Rule> = (value): value is Rule => parseRule(value).ok
-
 const isResult = shape<Extract<RunEnd, { kind: "result" }>>({
   kind: oneOf({ result: true }),
   ts: isMoment,
@@ -91,6 +90,18 @@ const isProblem = shape<Extract<RunEnd, { kind: "problem" }>>({
 const isEnd: Check<RunEnd> = (value): value is RunEnd =>
   isResult(value) || isProblem(value)
 
+const isMissing = shape<MissingEvents>({
+  events: isCount,
+  days: listOf(
+    shape<MissingEvents["days"][number]>({
+      day: isId,
+      events: isCount,
+      isEmpty: isBoolean,
+    })
+  ),
+  uncountedDays: isCount,
+})
+
 const isRecord = shape<RunRecord>({
   runs: listOf(
     shape<RunView>({
@@ -103,10 +114,20 @@ const isRecord = shape<RunRecord>({
       locked: isBoolean,
       from: isMoment,
       to: isMoment,
+      missing: orMissing(isMissing),
       end: orNull(isEnd),
     })
   ),
 })
+
+/** The record as it is in storage, with every rule in the shape of today. */
+const inShapeOfToday = (saved: unknown): unknown =>
+  typeof saved === "object" &&
+  saved !== null &&
+  "runs" in saved &&
+  Array.isArray(saved.runs)
+    ? { ...saved, runs: saved.runs.map(withRuleOfToday) }
+    : saved
 
 /** The document's name. A dataset's id is a plain word, and so is a person's. */
 export const recordName = ({ userId }: Viewer, datasetId: string): string =>
@@ -116,11 +137,17 @@ const documentOf = (
   viewer: Viewer,
   datasetId: string
 ): JsonDocument<RunRecord> =>
-  jsonDocument(recordName(viewer, datasetId), (saved) =>
-    isRecord(saved) ? saved : null
+  jsonDocument(
+    recordName(viewer, datasetId),
+    (saved) => {
+      const record = inShapeOfToday(saved)
+      return isRecord(record) ? record : null
+    },
+    // Runs from before are written back as they were: nothing in the record changes.
+    (record) => ({ ...record, runs: record.runs.map(withStoredRule) })
   )
 
-/** Runs that count as tries: all but those that could not run at all. */
+/** Runs that count as tries: all but those that are known to have ended before they showed a result. */
 export const tries = (runs: readonly RunView[]): RunView[] =>
   runs.filter(({ end }) => end?.kind !== "problem")
 

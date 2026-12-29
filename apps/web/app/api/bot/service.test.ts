@@ -1107,6 +1107,12 @@ describe("the history", () => {
         mode: "paper" as const,
         plan: defaultPlan(),
         limits: DEFAULT_LIMITS,
+        limitChanges: [
+          {
+            ts: NOW - 20 * MINUTE,
+            limits: { ...DEFAULT_LIMITS, maxOpenOrders: 2 },
+          },
+        ],
         startedTs: NOW - HOUR,
         updatedTs: NOW,
         endedTs: null,
@@ -1152,6 +1158,11 @@ describe("the history", () => {
       })
       if (first.state !== "ready") throw new Error("No orders were read.")
       expect(first.runs.map(({ id }) => id)).toEqual(["run-1", "run-0"])
+      // The page shows how the limits of a run changed.
+      expect(first.runs[0]).toMatchObject({
+        limits: DEFAULT_LIMITS,
+        limitChanges: run.limitChanges,
+      })
       expect(first.runId).toBe("run-1")
       expect(first.orders).toHaveLength(100)
       expect(first.orders[0]).toEqual(orders[129])

@@ -275,6 +275,18 @@ describe("the bot's saved state", () => {
     })
   })
 
+  it("comes back without the kept fills when an older bot saved it, and is refused when they are damaged", async () => {
+    const good: BotSaved = { ...busy(), lease }
+    const { trades, ...older } = good.account
+    expect(Object.keys(trades ?? {})).not.toEqual([])
+    await write({ ...good, account: older })
+    expect((await readBotState(store, owner)).saved?.account).toEqual(older)
+    await write({ ...good, account: { ...older, trades: { "TEST-1": 7 } } })
+    const { saved, problem } = await readBotState(store, owner)
+    expect(saved).toBeNull()
+    expect(problem).not.toBeNull()
+  })
+
   it("is refused without the parts the limits need, and says which", async () => {
     const good: BotSaved = { ...busy(), lease }
     const { settled: _s, ...noSettled } = good.account
@@ -317,6 +329,19 @@ describe("the bot's saved state", () => {
       const kept = await store.read("bot/owner/state.json")
       expect(new TextDecoder().decode(kept?.body)).toBe(JSON.stringify(saved))
     }
+  })
+
+  it("is refused without the advice to move it away when a newer version wrote it", async () => {
+    const good: BotSaved = { ...busy(), lease }
+    const run = good.run && {
+      ...good.run,
+      rule: { ...good.run.rule, schemaVersion: 1_000 },
+    }
+    await write({ ...good, run })
+    const { saved, problem } = await readBotState(store, owner)
+    expect(saved).toBe(null)
+    expect(problem).toContain("written by a newer version")
+    expect(problem).not.toContain("move it away")
   })
 
   it("is refused when it is damaged in any other way", async () => {

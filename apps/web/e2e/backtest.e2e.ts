@@ -14,6 +14,7 @@ import {
   DATABASE,
   LOCKED_DAYS,
   LOCKED_FROM,
+  MISSING_EVENTS,
   OPEN_DAYS,
   PER_DAY,
   sampleMarkets,
@@ -102,6 +103,9 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
       exact: false,
     })
   ).toContainText("This will be run number 1 on this data.")
+  // A day with holes says so before the run, beside its result and in the list of runs.
+  const holes = `${MISSING_EVENTS} events are missing from these days, because Kalshi gave no result or no prices for them in time: Sep 8, 2026 (${MISSING_EVENTS}).`
+  await expect(form).toContainText(holes)
   await expect(main(page).getByText("No test yet")).toBeVisible()
   expect(await accessibilityProblems(page)).toEqual([])
   await page.screenshot({
@@ -125,6 +129,7 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
     )
   ).toBeVisible()
   await expect(verdict).toContainText("No run came before this one.")
+  await expect(verdict).toContainText(holes)
   await expect(verdict).toContainText(
     `After 1 try a result has to beat zero by 1.96 standard errors: ${cents(bar.margin, 2)} a contract here.`
   )
@@ -151,6 +156,7 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
   // It is counted, and the next one knows.
   const tried = main(page).getByRole("region", { name: "Rules tried" })
   await expect(tried.getByRole("listitem")).toHaveCount(1)
+  await expect(tried).toContainText(`${MISSING_EVENTS} events missing`)
   await expect(form).toContainText("This will be run number 2 on this data.")
   expect(await accessibilityProblems(page)).toEqual([])
   await page.screenshot({
@@ -211,6 +217,9 @@ test("stays usable while a run is under way, and stops it", async ({
 
   await form.getByRole("button", { name: "Stop" }).click()
   await expect(form.getByRole("status")).toContainText("The run was stopped")
+  await expect(form.getByRole("status")).toContainText(
+    "It showed no result, so it does not count as a try."
+  )
   await expect(progress).toHaveCount(0)
   await expect(runButton(page)).toBeEnabled()
   // A run that showed no result is no try.
@@ -301,6 +310,9 @@ test("keeps the locked weeks shut, whatever the browser's clock says", async ({
     `Oct 12 to Oct 15, 2026: ${LOCKED_DAYS} days, ${LOCKED_DAYS * PER_DAY} contracts`
   )
   await expect(lock).toContainText("The oldest of them opens on Nov 16, 2026")
+  await expect(lock).toContainText(
+    "The look is used up as soon as its run starts, even when you stop the run."
+  )
   // Without a database no rule can be committed, so nothing opens them.
   await expect(lock).toContainText(
     "A committed rule is kept in the database, and there is none."

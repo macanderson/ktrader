@@ -37,12 +37,17 @@ flowchart LR
 | `apps/recorder`   | Order books, trades and the index, written down as they happen                        | core, kalshi, feeds, live, db |
 
 `packages/kalshi`, `packages/live` and `packages/db` have server-only modules.
-`packages/kalshi` closes its own to a browser in `package.json`, where their entry under
-`exports` is `null` for the `browser` condition, and a test keeps that list complete
-(`packages/kalshi/README.md`). In the other two it is a rule to follow: from `packages/live`
-and `packages/db` a client component or a worker imports types and `@ktrader/db/bars`, and
-nothing else. No module imports the `server-only` package. The bot and the recorder load the
-three packages outside React, where it throws.
+`packages/kalshi` and `packages/db` close theirs to a browser in `package.json`, where their entry
+under `exports` is `null` for the `browser` condition. A build that imports one in a client component
+or a worker then fails. In `packages/kalshi` a test keeps that list complete
+(`packages/kalshi/README.md`). In `packages/db` everything is closed but `@ktrader/db/bars`. An
+`import type` is always fine, because nothing of it is left in the build. In `packages/live` it is a
+rule to follow: a client component or a worker imports types from it, and nothing else.
+
+The packages do not import `server-only`, because the bot and the recorder load them outside React,
+where it throws. A file of `apps/web` that must stay on the server does import it, as
+`lib/owner/deployment.ts` does. `apps/web/server/browser-imports.test.ts` builds a small app that
+breaks these rules and expects Next.js to refuse it.
 
 ## Conventions
 
@@ -149,6 +154,24 @@ fooling ourselves:
 - The newest weeks are locked. A rule can be run on them once, after its owner commits to it.
 - Every run is counted. The more rules have been tried, the stronger a result has to be.
 
+A run counts as a try as soon as any of its result was shown. The page shows no
+number before the end, so a run that was stopped or that failed is no try. The server
+cannot see what the page showed. So it writes every run down before it hands out data,
+and takes a run out of the count only when the page reports that it ended without a
+result. When that report gets lost, the run counts, and the page says so. A look at the
+locked weeks is different: it is used up when its run starts, because by then the
+locked days can be loaded.
+
+`runBacktest` takes no period and reports no progress, on purpose:
+
+- **No period.** The server decides which days a run may load, and the run gets the
+  markets of those days. A second period in the engine could disagree with the one that
+  was written down.
+- **No progress.** The replay is short next to loading the days, and that part does show
+  its progress. The page can stop a run at any moment by ending its worker. A count of
+  finished markets would tell its owner nothing about the rule, and anything more would
+  be a result.
+
 **The bot** is a separate process. The web app writes a `BotControl` document;
 the bot reads it every few seconds and writes `BotStatus`.
 
@@ -244,8 +267,10 @@ followed, before the result is known. When a contract settles it writes the
 
 - **Private Blob store**: what was learned, the playbook's record and the last hours of
   the journal. Checked every minute.
-- **Neon Postgres**: the permanent journal and everything personal. Written in
-  batches every 15 minutes, so the database can sleep in between.
+- **Private Blob store, `journal-archive/`**: every prediction since the archive began, one
+  file an hour.
+- **Neon Postgres**: the predictions that pages read, all results and everything
+  personal. Written in batches every 15 minutes, so the database can sleep in between.
 
 `advanceTrust` in `packages/live/src/trust.ts` learns from finished contracts, for each
 series on its own. It needs no journal: like the playbook's record, everything it knows
@@ -429,6 +454,33 @@ locked state only shows in the gallery (`/kit`). There are no plans yet.
    `mostAtRisk` in `live/risk-profile.ts`.
 
 The limits of the bot are not settings of this kind. They stay on the Bot page.
+
+## Errors in the log
+
+An error on the server that a person only sees as "Try again in a moment" leaves
+one line of JSON in the log, so that a wrong password, a schema that does not fit
+and a store that is down can be told apart. The answer to the browser never says why.
+
+- **Where to read them.** In Vercel, open the project and choose Logs. Search for
+  `request_error`. `vercel logs` shows the same lines in a terminal. Vercel keeps
+  them for a limited time that depends on the plan. On your own machine they are in
+  the terminal that runs the app.
+- **What a line holds.** `route` and `method`, `requestId` (Vercel's own
+  `x-vercel-id`, null elsewhere), `doing` (what the server was doing) and `causes`:
+  the error and what caused it, outermost first, with a `code` where there is one.
+  Postgres says `28P01` for a wrong password and `42P01` for a missing table.
+- **What it never holds.** `withoutSecrets` in `apps/web/server/secrets.ts` hides the
+  value of every secret setting. The part of the address behind the question mark,
+  the body and the values of a query are left out. A new secret setting has to be
+  added to the list of names there.
+- **Who writes them.** `logError` in `apps/web/server/log.ts`. `server/http.ts` calls
+  it for every route made with its helper, and the Bot, Backtest and Kalshi check
+  code calls it where a caught error becomes an answer. What nobody catches, in a
+  page or a route, goes through `apps/web/instrumentation.ts`. That line also has
+  `file`, `kind` and `digest`, the number that Next.js gives the error.
+
+Any other code that catches an error leaves no line, unless it calls `logError` itself.
+A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 
 ## Environment variables
 
