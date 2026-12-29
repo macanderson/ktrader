@@ -126,9 +126,26 @@ export const wordsOf = (page: Page): Promise<string> =>
     return copy.innerText ?? copy.textContent ?? ""
   })
 
-/** What the accessibility checker finds wrong, one line each. Empty when all is well. */
+/**
+ * What the accessibility checker finds wrong, one line each. Empty when all is well.
+ *
+ * Transitions are off while it looks. A new call fades a button from one colour to
+ * another, and in the middle of that the checker would measure a colour that is
+ * there for a few frames only. Without the fade it measures the colours that stay.
+ */
 export async function accessibilityProblems(page: Page): Promise<string[]> {
+  const still = await page.evaluateHandle(() => {
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync("*, ::before, ::after { transition: none !important }")
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
+    return sheet
+  })
   const { violations } = await new AxeBuilder({ page }).analyze()
+  await still.evaluate((sheet) => {
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
+      (each) => each !== sheet
+    )
+  })
   return violations.flatMap(({ id, help, nodes }) =>
     nodes.map(
       ({ target, failureSummary }) =>
