@@ -78,6 +78,11 @@ import {
   QUOTE_AFTER_MS,
   stakeOf,
 } from "@ktrader/core"
+import {
+  judgePaperRun,
+  PAPER_RUN,
+  paperRunStart,
+} from "@ktrader/core/go-live/paper-run"
 import type { Engine } from "@ktrader/core/live/engine"
 import type { Account } from "@ktrader/core/risk/account"
 import {
@@ -344,6 +349,25 @@ const MODE_WORDS: Record<RunMode, string> = {
   paper: "paper",
   demo: "the demo exchange",
   live: "real money",
+}
+
+/** Why the 90-day paper run is over. */
+const PAPER_RUN_NOTES: Record<
+  "passed" | "missed" | "stopped",
+  [reason: StopReason, note: string]
+> = {
+  passed: [
+    "expired",
+    `The ${PAPER_RUN.days}-day run is over, with the profit it needed.`,
+  ],
+  missed: [
+    "expired",
+    `The ${PAPER_RUN.days}-day run is over, without the profit it needed.`,
+  ],
+  stopped: [
+    "drawdown",
+    `The ${PAPER_RUN.days}-day run fell to its stop line: not one more order fits above it.`,
+  ],
 }
 
 const STOP_NOTES: Record<"daily_loss" | "total_loss" | "drawdown", string> = {
@@ -1451,7 +1475,7 @@ export class Trader {
           "The plan was changed. Arm the bot again to trade the new one."
         )
       // An arm that is read together with the new account must not go on with the old one.
-      if (asksNewAccount(moneyOf(control), draft.paperOpenedTs))
+      if (asksNewAccount(accountAsked(control), draft.paperOpenedTs))
         return this.endRun(
           look,
           "stopped_by_owner",
@@ -1468,6 +1492,17 @@ export class Trader {
           `The gateway stopped trading. ${look.halt}`
         )
       if (loss !== null) return this.endRun(look, loss, STOP_NOTES[loss])
+      const startedTs = paperRunStart(control)
+      if (startedTs !== null) {
+        const { state } = judgePaperRun({
+          startedTs,
+          now,
+          profit: totalPnl(draft.account),
+          fall: drawdown(draft.account),
+        })
+        if (state !== "running")
+          return this.endRun(look, ...PAPER_RUN_NOTES[state])
+      }
       if (doubt)
         return this.endRun(
           look,
@@ -1489,7 +1524,7 @@ export class Trader {
     if (plan?.kind !== "rule" || planProblem(plan) !== null) return
     // Before the place to trade is ready: it may be the old one that cannot be opened here.
     if (control.mode !== draft.mode) return this.changeMode(look)
-    const money = moneyOf(control)
+    const money = accountAsked(control)
     if (money !== null && asksNewAccount(money, draft.paperOpenedTs))
       return this.openPaper(look, money)
     if (this.venueState !== "ready") return
@@ -1510,6 +1545,14 @@ export class Trader {
     const { draft, now, limits } = look
     this.closeRun(look)
     const behaviour = this.checksumOf(rule, "r2-")
+    const { account, run: last } = draft
+    // The same proof goes on after a pause, with its profit, its fees and its best point. A new arm is no fresh start.
+    const goesOn =
+      counted &&
+      draft.mode === "paper" &&
+      last?.mode === "paper" &&
+      last.counted &&
+      last.checksum === checksum
     const run: TradedRun = {
       id: `r${now.toString(36)}`,
       mode: draft.mode,
@@ -1520,12 +1563,13 @@ export class Trader {
       rule,
       checksum,
       counted,
-      carried: pnlOnDay(draft.account, now),
+      carried: goesOn ? totalPnl(account) : pnlOnDay(account, now),
+      ...(goesOn && { elsewhere: { pnl: 0, fees: account.fees } }),
       limits,
       behaviour,
     }
     draft.run = run
-    draft.account = newRunAccount(draft.account, now)
+    if (!goesOn) draft.account = newRunAccount(account, now)
     // The rule starts over, and with the new run id so do the ids of its orders.
     draft.rules = {}
     draft.signals = { ...draft.signals, refused: {} }
@@ -2604,6 +2648,7 @@ export class Trader {
       problem,
       unsold: this.unsoldWords(saved, now),
       money: moneyOf(this.control),
+      paperOpenedTs: saved.paperOpenedTs,
       prices: {
         source: this.options.switches.allowDemo ? "kalshi_demo" : "kalshi",
         lastTs: this.lastPriceTs,
@@ -2751,6 +2796,13 @@ export class Trader {
       })
   }
 }
+
+/** The settings of the paper account. They count for a frozen rule too, which only keeps its own size. */
+const accountAsked = ({
+  mode,
+  money,
+}: Pick<BotControl, "mode" | "money">): BotMoney | null =>
+  mode === "paper" ? money : null
 
 /** The profit of the last run. Once its row is put aside, other books may have taken the place of its own. */
 const pnlOf = (saved: Books, run: TradedRun): Micros =>

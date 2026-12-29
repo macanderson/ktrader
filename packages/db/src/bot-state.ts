@@ -82,7 +82,7 @@ export interface SavedRun {
   rule: Rule
   checksum: string
   counted: boolean
-  /** What the day had brought before the run started. The books of a run begin with it, so the run's own profit is their total less this. */
+  /** What the books already held when the run started: what the day had brought, or all of the proof that it goes on with. The run's own profit is their total less this. */
   carried: Micros
 }
 
