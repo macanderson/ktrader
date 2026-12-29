@@ -353,6 +353,35 @@ describe("the page's side of the bot", () => {
     })
   })
 
+  it.each([
+    [true, "It then sells what it holds, for up to 5¢ less than the best bid."],
+    [false, "What it holds stays open until the result."],
+  ])(
+    "says what the bot's commands say about selling after a stop: %s",
+    async (flattenOnStop, words) => {
+      const { desk, answers } = bench()
+      const after = reading()
+      answers.command = () => ({
+        ok: true,
+        value: {
+          entry: {
+            id: "a",
+            ts: NOW,
+            userId: "owner",
+            command: { kind: "stop", sells: true },
+            outcome: { kind: "done", ts: NOW, revision: 1 },
+          },
+          logged: true,
+          reading: { ...after, control: { ...after.control, flattenOnStop } },
+          commands: { state: "unreachable" },
+        },
+      })
+      expect((await desk.send({ kind: "stop", sells: true })).text).toBe(
+        `The bot is told to stop. ${words}`
+      )
+    }
+  )
+
   it("passes on why a command was refused, and changes nothing", async () => {
     const { desk, answers } = bench()
     const before = desk.get().reading
