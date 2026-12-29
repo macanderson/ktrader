@@ -28,7 +28,12 @@ import {
 } from "@ktrader/ui/lib/format"
 import { betterSide, oddsOf, priceOf } from "@ktrader/ui/lib/score"
 import { cn } from "@ktrader/ui/lib/utils"
-import { callWord, KIND_WORDS, type Words } from "@ktrader/ui/lib/words"
+import {
+  blockOf,
+  callWord,
+  KIND_WORDS,
+  type Words,
+} from "@ktrader/ui/lib/words"
 
 const SIDES: Side[] = ["yes", "no"]
 const ENDED: Words = {
@@ -280,7 +285,13 @@ export function CallCard({
         </dl>
       </LampCard>
 
-      {!closed && <PlanStrip kind={market.kind} plan={plan} />}
+      {!closed && (
+        <PlanStrip
+          kind={market.kind}
+          plan={plan}
+          block={blockOf(score, plan)}
+        />
+      )}
 
       {trade && (
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3 px-1 py-1 @min-[21rem]/call:flex @min-[21rem]/call:flex-wrap @min-[21rem]/call:justify-between @md/call:px-2">

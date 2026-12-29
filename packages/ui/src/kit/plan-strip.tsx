@@ -16,13 +16,19 @@ import { sideName, sideWord } from "@ktrader/ui/lib/words"
 const directionOfSide = (side: Side): Direction =>
   side === "yes" ? "up" : "down"
 
-function noteOn(plan: Plan | null, kind: MarketKind): string {
+function noteOn(
+  plan: Plan | null,
+  kind: MarketKind,
+  block: string | null
+): string {
   if (!plan) return "ktrader has no odds for this contract yet."
   const { finish, side, edge, buyUpTo, sellFrom, proven, basis } = plan
   if (basis.confidence === "against")
     return "No price to buy or sell at, because past results speak against these odds."
   if (buyUpTo === null && sellFrom === null)
     return "The prices to buy and sell at need fresh odds and a fresh price from Kalshi."
+  if (block !== null)
+    return "The card above says why this is no moment to buy. The price to sell at still stands."
   if (!proven)
     return "Not proven, so this is not a call. The buy price allows for that."
   if (side !== finish && !(edge !== null && edge > 0))
@@ -75,15 +81,19 @@ function reasonFor({ finishOdds, basis }: Plan): string {
 export function PlanStrip({
   kind,
   plan,
+  block,
   className,
 }: {
   kind: MarketKind
   /** Null while ktrader has no odds. */
   plan: Plan | null
+  /** Takes the place of the price to buy at while no trade is allowed. */
+  block: string | null
   className?: string
 }) {
   // As on the buttons, which open the same side on Kalshi.
   const side = plan && sideWord(plan.side)
+  const buyUpTo = plan?.buyUpTo == null ? null : cents(plan.buyUpTo)
   return (
     <div className={cn("rounded-xl border bg-card px-4 py-3.5", className)}>
       <dl className="grid grid-cols-[auto_auto_auto] justify-between gap-x-3">
@@ -107,8 +117,16 @@ export function PlanStrip({
         />
         <Step
           label={side ? `Buy ${side} at` : "Buy at"}
-          value={plan?.buyUpTo == null ? null : cents(plan.buyUpTo)}
-          detail={plan?.buyUpTo == null ? null : "or less"}
+          value={
+            block === null ? (
+              buyUpTo
+            ) : (
+              <span className="font-sans text-ui font-medium tracking-normal">
+                {block}
+              </span>
+            )
+          }
+          detail={block === null ? buyUpTo && "or less" : "not now"}
         />
         <Step
           label={side ? `Sell ${side} at` : "Sell at"}
@@ -130,7 +148,7 @@ export function PlanStrip({
       </dl>
       {/* Room for two lines, so that what is below stays where it is. */}
       <p className="mt-2.5 min-h-[2lh] text-ui text-muted-foreground">
-        {noteOn(plan, kind)}
+        {noteOn(plan, kind, block)}
       </p>
       <Sureness kind={kind} plan={plan} />
     </div>

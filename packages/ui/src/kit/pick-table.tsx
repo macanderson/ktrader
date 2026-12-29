@@ -10,7 +10,7 @@ import { cents, odds } from "@ktrader/ui/lib/format"
 import { priceOf } from "@ktrader/ui/lib/score"
 import { cn } from "@ktrader/ui/lib/utils"
 import {
-  BLOCKED_WORDS,
+  blockOf,
   callWord,
   contractName,
   levelName,
@@ -20,12 +20,6 @@ import {
 /** The columns that a phone does without. */
 const PRICE_NOW = "hidden @min-[26rem]/picks:table-cell"
 const EDGE = "hidden @min-[31rem]/picks:table-cell"
-
-/** Why nobody should buy at the plan's price right now. Null when it stands. */
-const blockOf = ({ score: { verdict }, plan }: ContractRow): string | null =>
-  verdict.kind === "wait" && plan && plan.buyUpTo !== null
-    ? BLOCKED_WORDS[verdict.reason]
-    : null
 
 /** As wide as its longest text, "Buy YES 58¢". Columns that move with every price are hard to read. */
 const buyIn = cva("inline-block min-w-24 rounded-md px-1.5 py-0.5", {
@@ -63,7 +57,7 @@ export function PickTable({
   const { rows, slot } = rowsAround(all, most, price)
   const kind = rows[0]?.spec.kind
   const isUnproven = rows.some(({ plan }) => plan?.proven === false)
-  const isBlocked = rows.some((row) => blockOf(row) !== null)
+  const isBlocked = rows.some(({ score, plan }) => blockOf(score, plan))
   return (
     <div className={cn("@container/picks", className)}>
       <div
@@ -125,7 +119,7 @@ export function PickTable({
 }
 
 function Pick({
-  row,
+  row: { spec, quote, score, plan },
   here,
   href,
 }: {
@@ -134,8 +128,7 @@ function Pick({
   here: boolean
   href: string
 }) {
-  const { spec, quote, score, plan } = row
-  const block = blockOf(row)
+  const block = blockOf(score, plan)
   const call = score.verdict.kind === "trade" ? score.verdict.side : null
   const { kind } = spec
   const price = plan && priceOf(plan.side, quote)

@@ -280,6 +280,24 @@ describe("CallCard", () => {
       expect(text).not.toContain("no weight")
     })
 
+    it("names no price to buy at while no trade is allowed", () => {
+      const blocked: [NoTradeReason, string][] = [
+        ["news_window", "Near event"],
+        ["just_opened", "Just opened"],
+        ["closing", "Too late"],
+        ["wide_spread", "Wide spread"],
+      ]
+      for (const [reason, word] of blocked) {
+        const score = scoreOf({ kind: "wait", reason })
+        const text = words(card(score, { plan: planUp }))
+        expect(text).toContain(`Buy YES at ${word} not now`)
+        expect(text).not.toContain("58¢")
+        // Whoever holds the contract can still sell it.
+        expect(text).toContain("Sell YES at 65¢ or more")
+        expect(text).toContain("no moment to buy")
+      }
+    })
+
     it("says so when past results speak against its odds", () => {
       const unproven = notProven(planUp)
       const plan: Plan = {

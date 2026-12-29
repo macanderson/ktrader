@@ -8,6 +8,8 @@ import type {
   MarketKind,
   MarketName,
   NoTradeReason,
+  Plan,
+  Score,
   Side,
   SizeTier,
   StopReason,
@@ -69,7 +71,7 @@ export const NO_TRADE_WORDS: Record<NoTradeReason, Words> = {
  * What stands in the way of any trade, in the space of a price. Null where nothing
  * does: the price is then what a trade is waiting for.
  */
-export const BLOCKED_WORDS: Record<NoTradeReason, string | null> = {
+const BLOCKED_WORDS: Record<NoTradeReason, string | null> = {
   fair_price: null,
   unproven: null,
   no_quote: "No price",
@@ -80,6 +82,15 @@ export const BLOCKED_WORDS: Record<NoTradeReason, string | null> = {
   news_window: "Near event",
   no_room: "No room",
 }
+
+/** Why nobody should buy at the plan's price right now. Null when it stands, or when there is none. */
+export const blockOf = (
+  { verdict }: Pick<Score, "verdict">,
+  plan: Pick<Plan, "buyUpTo"> | null
+): string | null =>
+  verdict.kind === "wait" && plan && plan.buyUpTo !== null
+    ? BLOCKED_WORDS[verdict.reason]
+    : null
 
 export const STOP_WORDS: Record<StopReason, Words> = {
   stopped_by_owner: {
