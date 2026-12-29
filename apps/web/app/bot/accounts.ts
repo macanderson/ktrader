@@ -1,5 +1,5 @@
 /** What the bar at the top of every page is told about the two bots. */
-import { defaultPlan, isBotSilent } from "@ktrader/core"
+import { isBotSilent, ruleOf } from "@ktrader/core"
 import { accountValue } from "@ktrader/core/money"
 
 import type { Accounts, AccountTotal, BotReading } from "./api"
@@ -31,7 +31,7 @@ export function accountsOf(real: BotReading, paper: BotReading): Accounts {
     paper: totalOf(paper),
     signal: {
       side: followed.side,
-      rule: (followed.control.plan ?? defaultPlan()).rule,
+      rule: ruleOf(followed.control),
       name: strategyNow(followed).name,
     },
   }

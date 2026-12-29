@@ -1,6 +1,6 @@
 /** The server of the Bot page, as the page reaches it. Nothing here rejects. */
 import { PATHS } from "./api"
-import type { Accounts, BotActivity, Refusal } from "./api"
+import type { Accounts, BotActivity, OwnTradeList, Refusal } from "./api"
 import { type BotSide, withSide } from "./side"
 import type { DeskApi, Reply } from "./store"
 
@@ -51,6 +51,12 @@ export const readActivity = (
 export function createApi(send: typeof fetch, side: BotSide): DeskApi {
   const ask = <T>(path: string, init: RequestInit): Promise<Reply<T>> =>
     askServer(send, withSide(path, side), init)
+  const post = <T>(path: string, body: unknown): Promise<Reply<T>> =>
+    ask(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })
   return {
     reading: () => ask(PATHS.reading, {}),
     history({ check, run, before }) {
@@ -61,11 +67,7 @@ export function createApi(send: typeof fetch, side: BotSide): DeskApi {
       const query = asked.toString()
       return ask(query === "" ? PATHS.history : `${PATHS.history}?${query}`, {})
     },
-    command: (command) =>
-      ask(PATHS.commands, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(command),
-      }),
+    command: (command) => post(PATHS.commands, command),
+    ownPrice: (price) => post<OwnTradeList>(PATHS.ownTrades, price),
   }
 }

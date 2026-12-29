@@ -11,6 +11,7 @@ const chosen = {
   sound: true,
   notifications: true,
   backgroundAlerts: true,
+  botAlerts: true,
 }
 
 /** What a browser keeps for one site, and a way to pretend that another tab changed it. */
@@ -59,6 +60,7 @@ describe("readSettings", () => {
       { risk: "toString" },
       { sound: 1 },
       { notifications: "yes" },
+      { botAlerts: 1 },
     ]
     for (const part of damaged) {
       const [field] = Object.keys(part) as (keyof typeof DEFAULT_SETTINGS)[]

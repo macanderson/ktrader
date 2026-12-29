@@ -41,6 +41,7 @@ import {
   tradeOf,
   tradeStats,
 } from "@ktrader/core/records/bot-trades"
+import { PRICE_ONE } from "@ktrader/core/units"
 import type { Db, DocumentStore } from "@ktrader/db"
 import {
   armBot,
@@ -56,13 +57,16 @@ import {
   readBotActivity,
   readBotControl,
   readBotStatus,
+  readOwnTrades,
   readSignals,
+  saveOwnTrade,
   setBotLimits,
   setBotMoney,
   startPaperRun,
   stopBot,
 } from "@ktrader/db"
-import { isId } from "@ktrader/db/check"
+import { isId, isPrice } from "@ktrader/db/check"
+import { parseMarket } from "@ktrader/kalshi/tickers"
 
 import type {
   Accounts,
@@ -77,6 +81,7 @@ import type {
   LogCheck,
   MoneySettings,
   OrderHistory,
+  OwnTradeList,
   RecordView,
   Refusal,
   RefusalReason,
@@ -409,6 +414,16 @@ const listCommands = async ({
   }
 }
 
+async function readOwn({ store, viewer }: BotTools): Promise<OwnTradeList> {
+  try {
+    const trades = await readOwnTrades(store, viewer)
+    return trades === null ? { state: "damaged" } : { state: "ready", trades }
+  } catch (error) {
+    logError("reading the owner's own trades", error)
+    return { state: "unreachable" }
+  }
+}
+
 /** Every order with its reason, the signal log with its check, and the commands so far. */
 export async function readHistory(
   tools: BotTools,
@@ -417,13 +432,14 @@ export async function readHistory(
   if (!can(tools.viewer, "practice_bot")) return NOT_ALLOWED
   if (tools.store.kind === "memory") return NO_FILE_STORAGE
   const now = tools.now()
-  const [log, orders, record, commands] = await Promise.all([
+  const [log, orders, record, commands, own] = await Promise.all([
     readLog(tools, request.check, now),
     readOrders(tools, request),
     request.before === null ? readRecord(tools) : null,
     listCommands(tools),
+    request.before === null ? readOwn(tools) : null,
   ])
-  return yes({ now, ...log, orders, record, commands })
+  return yes({ now, ...log, orders, record, commands, own })
 }
 
 /** The bot's live log, newest line first. */
@@ -439,6 +455,46 @@ export async function readActivity(
     return yes({ now: tools.now(), state: found.state, lines })
   } catch (error) {
     logError("reading the bot's live log", error)
+    return UNREACHABLE
+  }
+}
+
+const BAD_PRICE = no(
+  400,
+  "bad_price",
+  "Enter the price of one contract, above 0¢ and below 100¢."
+)
+
+/** The bot trades with it nowhere, so it is no command: it only stands beside the bot's own price. */
+export async function saveOwnPrice(
+  tools: BotTools,
+  body: Readonly<Record<string, unknown>>
+): Promise<Answer<OwnTradeList>> {
+  const { viewer, store } = tools
+  if (!can(viewer, "practice_bot")) return NOT_ALLOWED
+  if (store.kind === "memory") return NO_FILE_STORAGE
+  const { ticker, side, price } = body
+  if (!isId(ticker) || parseMarket(ticker) === null) return BAD_REQUEST
+  if (side !== "yes" && side !== "no") return BAD_REQUEST
+  // The two ends of the range are results, not prices.
+  if (price !== null && (!isPrice(price) || price <= 0 || price >= PRICE_ONE))
+    return BAD_PRICE
+  try {
+    const ts = tools.now()
+    const trades = await saveOwnTrade(store, viewer, {
+      ticker,
+      side,
+      price,
+      ts,
+    })
+    if (trades !== null) return yes({ state: "ready", trades })
+    return no(
+      409,
+      "not_written_down",
+      "The list of your own prices cannot be read, so nothing was saved. Repair or move away own-trades.json in file storage."
+    )
+  } catch (error) {
+    logError("saving the owner's own price", error)
     return UNREACHABLE
   }
 }

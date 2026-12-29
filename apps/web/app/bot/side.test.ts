@@ -16,6 +16,12 @@ describe("the side of the Bot page", () => {
       expect(shownSide(searchParams.get("side") ?? undefined)).toBe(side)
     }
   })
+
+  it("keeps the part of the page that is open", () => {
+    expect(sidePath("real", "setup")).toBe("/bot?tab=setup")
+    expect(sidePath("paper", "history")).toBe("/bot?side=paper&tab=history")
+    expect(sidePath("paper", "live")).toBe("/bot?side=paper")
+  })
 })
 
 describe("the side of a request", () => {

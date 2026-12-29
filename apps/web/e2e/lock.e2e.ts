@@ -80,7 +80,10 @@ test.describe("locked with a key", () => {
     await signIn(page)
     await page.waitForURL("**/bot")
     await expect(
-      seen(page.getByRole("main")).getByRole("heading", { name: "Bot" })
+      seen(page.getByRole("main")).getByRole("heading", {
+        name: "Bot",
+        exact: true,
+      })
     ).toBeVisible()
     await expect(userMenu(page)).toBeVisible()
 
@@ -292,7 +295,7 @@ test.describe("locked with a key", () => {
     await page.waitForURL("**/bot?practice=1")
     await expect(
       seen(page.getByRole("main")).getByRole("button", {
-        name: "Check the chain",
+        name: "Show the history",
       })
     ).toBeVisible()
     // The session ends: it ran out, or the owner signed out in another tab.
@@ -565,7 +568,10 @@ test.describe("a production build started with OWNER_LOCK=off", () => {
     await page.goto("/sign-in?next=%2Fbot")
     expect(where(page)).toBe("/bot")
     await expect(
-      seen(page.getByRole("main")).getByRole("heading", { name: "Bot" })
+      seen(page.getByRole("main")).getByRole("heading", {
+        name: "Bot",
+        exact: true,
+      })
     ).toBeVisible()
     await openUserMenu(page)
     await expect(signOutItem(page)).toHaveCount(0)

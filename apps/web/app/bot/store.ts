@@ -15,8 +15,11 @@ import type {
   CommandAnswer,
   LogCheck,
   OrderHistory,
+  OwnPrice,
+  OwnTradeList,
   Refusal,
 } from "./api"
+import { expectsTurn, waitsForResult } from "./reading"
 import { positionWords, startStrategyName, untilWords } from "./words"
 
 /** The server's answer, or its no. `offline` when it did not answer at all. */
@@ -34,6 +37,7 @@ export interface DeskApi {
   reading(): Promise<Reply<BotReading>>
   history(ask: HistoryAsk): Promise<Reply<BotHistory>>
   command(command: BotCommand): Promise<Reply<CommandAnswer>>
+  ownPrice(price: OwnPrice): Promise<Reply<OwnTradeList>>
 }
 
 export interface DeskState {
@@ -68,6 +72,10 @@ export interface Desk {
   /** Begins to ask. Returns what ends it. */
   start(): () => void
   send(command: BotCommand): Promise<Sent>
+  /** Asks at once when the bot is deciding right now, also while nobody looks at the page. */
+  watch(): void
+  /** Writes down what the owner paid for one contract. */
+  ownPrice(price: OwnPrice): Promise<Sent>
   /** Reads the whole signal log again and proves its chain. */
   checkLog(): Promise<void>
   /** Lists the orders of another run. */
@@ -78,8 +86,12 @@ export interface Desk {
 
 /** The status is written at least every 30 seconds, and a command is read within five. */
 export const ASK_EVERY_MS = 10_000
+/** While the bot is about to decide, so that its decision is on the page within seconds. */
+export const ASK_AT_TURN_MS = 2_000
 /** The history is not read again more often than this, however fast the log grows. */
 export const HISTORY_EVERY_MS = 15_000
+/** While a trade of a closed market waits for its result, which nothing in the status announces. */
+export const RESULT_EVERY_MS = 60_000
 
 const OFFLINE = "The server did not answer. Check your connection."
 
@@ -138,6 +150,20 @@ function mergeOrders(shown: OrderHistory, fresh: OrderHistory): OrderHistory {
   }
 }
 
+/**
+ * What the history follows from. New lines in the log mean new orders and fills. A
+ * result is no line of the log: it only shows in what is held and in the profit.
+ */
+const booksOf = ({ status }: BotReading): string =>
+  status === null
+    ? ""
+    : JSON.stringify([
+        status.runId,
+        status.signals.seq,
+        status.pnlTotal,
+        status.positions.map(({ ticker, qty }) => [ticker, qty]),
+      ])
+
 export interface DeskOptions {
   initial: BotReading
   api: DeskApi
@@ -182,16 +208,21 @@ export function createDesk({
 
   let isAsking = false
   let isReadingHistory = false
-  /** When the history was last asked for, and how long the log was then. */
+  /** When the history was last asked for, and how the bot stood then. */
   let historyAt = -Infinity
-  let historySeq: number | null = null
+  let historyBooks = ""
   let isStopped = true
 
   /** Without file storage there is nothing to read, and nothing changes until the next deployment. */
   const hasStorage = (): boolean => state.reading.storage !== "memory"
 
-  const seqOf = (reading: BotReading): number | null =>
-    reading.status?.signals.seq ?? null
+  /** The server's clock, as far as this page can tell. */
+  const serverNow = (): number => {
+    const { reading, heardAt } = state
+    return heardAt === null
+      ? reading.now
+      : reading.now + Math.max(0, now() - heardAt)
+  }
 
   const shownRun = (): string | null =>
     state.history?.orders.state === "ready" ? state.history.orders.runId : null
@@ -201,7 +232,7 @@ export function createDesk({
     if (isReadingHistory) return false
     isReadingHistory = true
     historyAt = now()
-    historySeq = seqOf(state.reading)
+    historyBooks = booksOf(state.reading)
     if (ask.check) busy({ check: true })
     const reply = await api.history(ask)
     isReadingHistory = false
@@ -239,10 +270,12 @@ export function createDesk({
       return
     }
     set({ reading: reply.value, heardAt: now(), readingProblem: null })
-    // New lines in the log mean new orders and fills as well.
-    const isNew = seqOf(reply.value) !== historySeq
+    const isNew = booksOf(reply.value) !== historyBooks
     const isFailed = state.history === null || state.historyProblem !== null
-    if ((isNew || isFailed) && now() - historyAt >= HISTORY_EVERY_MS)
+    const age = now() - historyAt
+    const isLate =
+      age >= RESULT_EVERY_MS && waitsForResult(state.history, reply.value.now)
+    if (((isNew || isFailed) && age >= HISTORY_EVERY_MS) || isLate)
       await readHistory({
         // The first reading of the history comes with the check.
         check: state.check === null,
@@ -267,12 +300,16 @@ export function createDesk({
         if (isSeen()) void ask()
       }
       const timer = every(askIfSeen, ASK_EVERY_MS)
+      const turnTimer = every(() => {
+        if (expectsTurn(state.reading, serverNow())) askIfSeen()
+      }, ASK_AT_TURN_MS)
       const forget = onSeen(askIfSeen)
       if (hasStorage() && state.history === null)
         void readHistory({ check: true, run: null, before: null })
       return () => {
         isStopped = true
         end(timer)
+        end(turnTimer)
         forget()
       }
     },
@@ -290,6 +327,22 @@ export function createDesk({
         },
       })
       return { ok: true, text: doneWords(command, value) }
+    },
+    watch() {
+      if (expectsTurn(state.reading, serverNow())) void ask()
+    },
+    async ownPrice(price) {
+      const reply = await api.ownPrice(price)
+      if (!reply.ok) return { ok: false, text: problemOf(reply.refusal) }
+      const { history } = state
+      if (history) set({ history: { ...history, own: reply.value } })
+      return {
+        ok: true,
+        text:
+          price.price === null
+            ? "Your price is removed."
+            : "Your price is saved.",
+      }
     },
     async checkLog() {
       if (state.busy.check) return

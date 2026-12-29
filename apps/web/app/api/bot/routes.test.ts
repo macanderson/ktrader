@@ -17,6 +17,7 @@ import type {
   BotHistory,
   BotReading,
   CommandAnswer,
+  OwnTradeList,
   Refusal,
 } from "../../bot/api"
 import { PATHS } from "../../bot/api"
@@ -26,6 +27,7 @@ import { GET as getAccounts } from "./accounts/route"
 import { GET as getActivity } from "./activity/route"
 import { POST as postCommand } from "./commands/route"
 import { GET as getHistory } from "./history/route"
+import { POST as postOwnPrice } from "./own-trades/route"
 import { GET as getReading } from "./route"
 
 const { getViewer, getDocuments, getDb } = vi.hoisted(() => ({
@@ -432,6 +434,40 @@ describe("POST /api/bot/commands", () => {
     const response = await postCommand(post({ kind: "arm", forMs: HOUR }))
     expect(response.status).toBe(503)
     expect(((await response.json()) as Refusal).reason).toBe("no_file_storage")
+  })
+})
+
+describe("POST /api/bot/own-trades", () => {
+  const PRICE = {
+    ticker: "KXBTC15M-26DEC281430-30",
+    side: "yes",
+    price: 5_400,
+  }
+  const send = (body: unknown, headers: Record<string, string> = {}) =>
+    postOwnPrice(
+      new Request(ORIGIN + PATHS.ownTrades, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      })
+    )
+
+  it("writes the price down, and the history brings it back", async () => {
+    const response = await send(PRICE)
+    expect(response.status).toBe(200)
+    expect(response.headers.get("Cache-Control")).toBe("no-store")
+    const saved = (await response.json()) as OwnTradeList
+    expect(saved).toMatchObject({ state: "ready", trades: [PRICE] })
+    const read = (await (await history()).json()) as BotHistory
+    expect(read.own).toEqual(saved)
+  })
+
+  it("refuses another site and somebody who may not use the bot, and writes nothing", async () => {
+    const other = await send(PRICE, { "sec-fetch-site": "cross-site" })
+    expect(other.status).toBe(403)
+    getViewer.mockResolvedValue(member)
+    expect((await send(PRICE)).status).toBe(403)
+    expect((await store.list("", null)).documents).toEqual([])
   })
 })
 

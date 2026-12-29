@@ -1,10 +1,12 @@
 import {
   type BookSide,
+  type MarketKind,
   opposite,
   type PickLine,
   type Prediction,
   type Price,
   type ScoreLine,
+  type Side,
   type SizeTier,
   type TradeWords,
 } from "@ktrader/core"
@@ -20,7 +22,7 @@ import {
   timeOfDay,
   timeRange,
 } from "@ktrader/ui/lib/format"
-import { contractName } from "@ktrader/ui/lib/words"
+import { callWord, contractName } from "@ktrader/ui/lib/words"
 
 const QUARTER_HOUR = 15 * 60_000
 
@@ -116,6 +118,16 @@ export function tickerName(ticker: string): string {
       return `${hourOfDay(closeTs)} ${named.end === "lower" ? "below" : "above"} ${strike(named.edge)}`
   }
 }
+
+/** What a contract is a bet on, when only its ticker is known. */
+export function kindOf(ticker: string): MarketKind {
+  const kind = parseMarket(ticker)?.strike.kind
+  return kind === undefined || kind === "tail" ? "other" : kind
+}
+
+/** A side of a contract, as its owner says it: "UP" and "DOWN" in a 15-minute window, "YES" and "NO" elsewhere. */
+export const sideOn = (ticker: string, side: Side): string =>
+  callWord(kindOf(ticker), side)
 
 /**
  * An order is a bid for YES or an offer of YES. What that means to its owner

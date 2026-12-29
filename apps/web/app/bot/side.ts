@@ -7,6 +7,8 @@ import type { BotSide, RunMode } from "@ktrader/core"
 import type { BotOwner } from "@ktrader/db"
 import type { Route } from "next"
 
+import { type Tab, tabAddress } from "./tabs"
+
 export type { BotOwner, BotSide }
 
 export const sideOf = ({ side }: Pick<BotOwner, "side">): BotSide =>
@@ -29,9 +31,9 @@ export const shownSide = (asked: unknown): BotSide =>
 export const askedSide = (query: URLSearchParams): BotSide =>
   query.get("side") === "real" ? "real" : "paper"
 
-/** The page of a bot. */
-export const sidePath = (side: BotSide): Route =>
-  (side === "paper" ? "/bot?side=paper" : "/bot") as Route
+/** The page of a bot, with this part of it open. */
+export const sidePath = (side: BotSide, tab: Tab = "live"): Route =>
+  tabAddress("/bot", side === "paper" ? "side=paper" : "", tab) as Route
 
 /** The same for an address of the server, which may have a query already. */
 export const withSide = (path: string, side: BotSide): string =>

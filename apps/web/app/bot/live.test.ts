@@ -1,0 +1,446 @@
+import {
+  type BotControl,
+  type BotStatus,
+  type BotStatusDetails,
+  type BotTurn,
+  DEFAULT_LIMITS,
+  defaultPlan,
+  type Order,
+  planFor,
+  type Quote,
+  type SignalLine,
+} from "@ktrader/core"
+import { market } from "@ktrader/core/flow/testing"
+import { readingNow } from "@ktrader/core/sim/turn-reading"
+import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import { currentWindow } from "@ktrader/kalshi/tickers"
+import { describe, expect, it } from "vitest"
+
+import type { BotHistory, BotReading } from "./api"
+import { buysNow, createBuyWatch, liveView } from "./live"
+import {
+  botWords,
+  buyNews,
+  comparedWords,
+  goalWords,
+  liveWords,
+  nextWords,
+} from "./live-words"
+import { readingOf } from "./reading"
+
+const SECOND = 1_000
+const MINUTE = 60 * SECOND
+/** 2:22:30 PM in New York. The contract runs from 2:15 to 2:30. */
+const NOW = Date.UTC(2026, 11, 28, 19, 22, 30)
+const listed = currentWindow(NOW)
+if (listed === null) throw new Error("A contract trades at this time.")
+const { ticker: TICKER, openTs: OPEN, closeTs: CLOSE } = listed
+const { rule } = defaultPlan()
+const spec = market({ ticker: TICKER, openTs: OPEN, closeTs: CLOSE })
+const ZEROS = "0".repeat(64)
+
+/** What the rule makes of these prices, by the bot's own code. */
+const seen = (ts: number, bid: number, ask: number, chance: number) =>
+  readingNow(rule, {
+    ts,
+    spec,
+    bid,
+    ask,
+    bidQty: 10_000,
+    askQty: 10_000,
+    quoteAgeMs: 0,
+    model: chance,
+    blended: chance,
+    lastWindowSd: null,
+    newsWindow: false,
+    past: { mid: () => null, index: () => null, bigNet: () => null },
+  })
+
+/** The bot's turn `n` minutes after the open. */
+const turnAt = (
+  n: number,
+  chance: number,
+  refused: string | null = null
+): BotTurn => ({
+  ...seen(OPEN + n * MINUTE + SECOND, 5_300, 5_500, chance),
+  turn: OPEN + n * MINUTE,
+  qty: 10_000,
+  refused,
+})
+
+const quote = (ts: number, bid: number, ask: number): Quote => ({
+  ticker: TICKER,
+  ts,
+  bid,
+  bidQty: 10_000,
+  ask,
+  askQty: 10_000,
+  last: null,
+})
+
+function readingWith(
+  status: Partial<BotStatus & BotStatusDetails> | null = {},
+  control: Partial<BotControl> = {}
+): BotReading {
+  return readingOf({
+    sample: null,
+    now: NOW,
+    storage: "blob",
+    commit: null,
+    control: {
+      revision: 1,
+      updatedTs: 0,
+      enabled: true,
+      mode: "paper",
+      plan: defaultPlan(),
+      limits: DEFAULT_LIMITS,
+      money: null,
+      armedTs: OPEN,
+      armedUntil: NOW + 60 * MINUTE,
+      flattenOnStop: false,
+      clearedOrders: [],
+      ...control,
+    },
+    controlProblem: null,
+    status: status && {
+      runId: "run-1",
+      heartbeatTs: NOW - 3 * SECOND,
+      revision: 1,
+      mode: "paper",
+      state: "running",
+      stopReason: null,
+      note: "",
+      limits: DEFAULT_LIMITS,
+      cash: 1_000_000_000,
+      atRisk: 0,
+      pnlToday: 0,
+      pnlTotal: 0,
+      feesTotal: 0,
+      drawdown: 0,
+      openOrders: [],
+      positions: [],
+      armedUntil: NOW + 60 * MINUTE,
+      rule: null,
+      shift: { holder: "s", startedTs: OPEN, endsTs: null, leaseUntil: NOW },
+      signals: { seq: 0, hash: ZEROS },
+      problem: null,
+      turns: [],
+      ...status,
+    },
+    statusUnreachable: false,
+  })
+}
+
+const historyWith = (
+  lines: SignalLine[],
+  own: BotHistory["own"] = null
+): BotHistory => ({
+  now: NOW,
+  check: null,
+  log: {
+    state: "ready",
+    entries: lines
+      .map((line, i) => ({ seq: i + 1, prev: ZEROS, hash: ZEROS, line }))
+      .reverse(),
+    costs: [],
+  },
+  orders: { state: "no_database" },
+  record: { state: "no_database" },
+  commands: { state: "ready", entries: [] },
+  own,
+})
+
+const BOUGHT_DOWN: SignalLine[] = [
+  {
+    kind: "signal",
+    ts: OPEN + 2 * MINUTE + 700,
+    runId: "run-1",
+    ticker: TICKER,
+    closeTs: CLOSE,
+    side: "no",
+    reason: "",
+    quote: { ts: OPEN, bid: 6_300, bidQty: 1, ask: 6_500, askQty: 1 },
+    book: null,
+    model: 0.58,
+    blended: 0.598,
+    index: null,
+    order: {
+      clientId: "a",
+      book: "ask",
+      price: 6_300,
+      qty: 1_000,
+      expiresTs: null,
+    },
+    refused: null,
+  },
+  {
+    kind: "fill",
+    ts: OPEN + 2 * MINUTE + 900,
+    signal: 1,
+    clientId: "a",
+    price: 6_300,
+    qty: 1_000,
+    fee: 170_000,
+    maker: false,
+    fillTs: OPEN + 2 * MINUTE + 900,
+  },
+]
+
+const viewWith = (parts: Partial<Parameters<typeof liveView>[0]> = {}) =>
+  liveView({
+    reading: readingWith(),
+    history: null,
+    current: null,
+    call: null,
+    now: NOW,
+    clock: NOW,
+    ...parts,
+  })
+
+describe("the call on the contract that trades now", () => {
+  it("says to buy while the rule buys at a fresh price", () => {
+    const view = viewWith({ call: seen(NOW, 5_300, 5_500, 0.63) })
+    expect(view.call).toEqual({ kind: "buy", side: "yes", price: 5_500 })
+    expect(view.nextTs).toBe(OPEN + 8 * MINUTE)
+    expect(liveWords(view)).toMatch(/^The rule buys at the price of this/)
+    expect(nextWords(view, NOW)).toBe(
+      "The bot decides next at 2:23 PM, in 00:30."
+    )
+    expect(botWords(view)).toBe("The bot has not decided on this contract yet.")
+  })
+
+  it("does not say to buy at a price that is old or has stopped", () => {
+    const call = seen(NOW, 5_300, 5_500, 0.63)
+    for (const parts of [
+      { call: { ...call, ageMs: 2_001 } },
+      { call: { ...call, ageMs: null } },
+      { call, clock: NOW + 6 * SECOND },
+    ]) {
+      const view = viewWith(parts)
+      expect(view.call).toEqual({ kind: "none", isOver: false })
+      expect(liveWords(view)).toBe("The newest price is too old to act on.")
+    }
+  })
+
+  it("says why the rule would not buy", () => {
+    const view = viewWith({ call: seen(NOW, 5_300, 5_500, 0.54) })
+    expect(view.call).toEqual({ kind: "none", isOver: false })
+    expect(liveWords(view)).toBe(
+      "Right now the rule would not buy: neither side is cheap enough."
+    )
+  })
+
+  it("never mixes in prices of another contract, as practice prices are", () => {
+    const other = { ...seen(NOW, 5_300, 5_500, 0.63), ticker: "OTHER" }
+    const view = viewWith({
+      call: other,
+      current: {
+        spec: { ...spec, ticker: "OTHER" },
+        quote: { ...quote(NOW, 5_300, 5_500), ticker: "OTHER" },
+      },
+    })
+    expect(view.live).toBeNull()
+    expect(view.target).toBeNull()
+    expect(view.call.kind).toBe("none")
+  })
+
+  it("keeps the bot's own buy up once the price has gone", () => {
+    const turns = [turnAt(1, 0.54), turnAt(2, 0.63), turnAt(3, 0.54)]
+    const view = viewWith({
+      reading: readingWith({ turns }),
+      call: seen(NOW, 6_000, 6_200, 0.6),
+    })
+    expect(view.call).toMatchObject({ kind: "called", side: "yes" })
+    expect(botWords(view)).toMatch(
+      /^At 2:17 PM the bot called UP: buy 100 at 55¢ or better\.$/
+    )
+    expect(view.last?.outcome).toBe("passed")
+  })
+
+  it("reads the buy of an older bot from the log, with what was filled", () => {
+    const reading = readingWith({ turns: undefined })
+    const view = viewWith({ reading, history: historyWith(BOUGHT_DOWN) })
+    expect(view.tellsTurns).toBe(false)
+    expect(view.call).toMatchObject({ kind: "called", side: "no" })
+    expect(botWords(view)).toBe(
+      "At 2:17 PM the bot called DOWN: buy 10 at 37¢ or better. 10 filled at 37¢."
+    )
+  })
+
+  it("says that the time for a call is over in the last two minutes", () => {
+    const now = CLOSE - 90 * SECOND
+    const reading = readingWith({ heartbeatTs: now - SECOND })
+    const view = viewWith({ reading, now, clock: now })
+    expect(view.call).toEqual({ kind: "none", isOver: true })
+    expect(view.nextTs).toBeNull()
+    expect(nextWords(view, now)).toBe(
+      "The bot makes no more decisions on this contract."
+    )
+  })
+
+  it("does not promise a decision of a bot that is off or silent", () => {
+    for (const reading of [
+      readingWith({ state: "off" }),
+      readingWith({ heartbeatTs: NOW - 10 * MINUTE }),
+      readingWith(null),
+    ]) {
+      const view = viewWith({ reading })
+      expect(view.isDeciding).toBe(false)
+      expect(view.nextTs).toBeNull()
+      expect(botWords(view)).toBe(
+        "The bot is not running, so it makes no call on this contract."
+      )
+    }
+  })
+
+  it("says when the run under way trades another strategy than the one assigned", () => {
+    const [first, second] = STRATEGY_VERSIONS
+    if (!first || !second) throw new Error("There are two versions or more.")
+    const plan = planFor(first.rule)
+    const isOther = (strategy: string) =>
+      viewWith({ reading: readingWith({ strategy }, { plan }) }).isOtherRule
+    expect(isOther(first.hash)).toBe(false)
+    expect(isOther(second.hash)).toBe(true)
+  })
+})
+
+describe("every decision on the contract", () => {
+  it("has a place for each of the thirteen, in the order of time", () => {
+    const now = OPEN + 5 * MINUTE + 4 * SECOND
+    const turns = [
+      turnAt(1, 0.54),
+      turnAt(2, 0.63),
+      turnAt(3, 0.63, "Too much is at risk."),
+    ]
+    const reading = readingWith({ turns, heartbeatTs: now - SECOND })
+    const view = viewWith({ reading, now, clock: now })
+    expect(view.cells).toHaveLength(13)
+    expect(view.cells.slice(0, 6).map(({ state }) => state)).toEqual([
+      "passed",
+      "bought",
+      "held_back",
+      "unknown",
+      "deciding",
+      "ahead",
+    ])
+    expect(view.cells[0]?.minutesLeft).toBe(14)
+    expect(view.cells.at(-1)?.minutesLeft).toBe(2)
+  })
+})
+
+describe("what is held and what waits", () => {
+  const position = {
+    ticker: TICKER,
+    qty: -1_000,
+    cost: 3_700_000,
+    realized: 0,
+    fees: 170_000,
+  }
+  const waiting: Order = {
+    clientId: "b",
+    orderId: "b",
+    ticker: TICKER,
+    book: "bid",
+    price: 5_500,
+    qty: 1_000,
+    tif: "gtc",
+    postOnly: true,
+    reduceOnly: false,
+    expiresTs: null,
+    reason: "",
+    status: "resting",
+    filledQty: 0,
+    avgPrice: null,
+    fees: 0,
+    createdTs: NOW,
+    updatedTs: NOW,
+    error: null,
+  }
+
+  it("says what a position is worth by the price of the moment", () => {
+    const reading = readingWith({ positions: [position] })
+    const current = { spec, quote: quote(NOW, 5_300, 5_500) }
+    const [held] = viewWith({ reading, current }).holdings
+    expect(held).toMatchObject({ kind: "updown", isOver: false })
+    // DOWN sells for what UP is offered below a dollar: 45 cents.
+    expect(held?.worth).toMatchObject({ side: "no", entry: 3_700, exit: 4_500 })
+    expect(held?.worth.ifSold).toBeGreaterThan(0)
+    expect(held && goalWords(held)).toBe(
+      "Pays $1 a contract if Bitcoin ends below $50,000."
+    )
+  })
+
+  it("names no price for selling when the newest one is old", () => {
+    const reading = readingWith({ positions: [position] })
+    const current = { spec, quote: quote(NOW - 11 * SECOND, 5_300, 5_500) }
+    const [held] = viewWith({ reading, current }).holdings
+    expect(held?.worth).toMatchObject({ exit: null, ifSold: null })
+  })
+
+  it("puts the open contract before one that waits for its result", () => {
+    const closed = currentWindow(NOW - 15 * MINUTE)
+    const reading = readingWith({
+      positions: [{ ...position, ticker: closed?.ticker ?? "" }, position],
+    })
+    const { holdings } = viewWith({ reading })
+    expect(holdings.map(({ isOver }) => isOver)).toEqual([false, true])
+  })
+
+  it("tells an order that closes from one that opens", () => {
+    const openOrders = [waiting]
+    const closes = readingWith({ positions: [position], openOrders })
+    expect(viewWith({ reading: closes }).waiting).toMatchObject([
+      { verb: "Sell", side: "no", price: 4_500 },
+    ])
+    const opens = readingWith({ openOrders })
+    expect(viewWith({ reading: opens }).waiting).toMatchObject([
+      { verb: "Buy", side: "yes", price: 5_500 },
+    ])
+  })
+
+  it("finds the owner's own price for the side that the bot bought", () => {
+    const mine = { ticker: TICKER, side: "no" as const, price: 3_850, ts: NOW }
+    const history = historyWith(BOUGHT_DOWN, {
+      state: "ready",
+      trades: [{ ...mine, side: "yes" }, mine],
+    })
+    const { own } = viewWith({ history })
+    expect(own).toEqual(mine)
+    expect(comparedWords(mine, { side: "no", price: 3_700 })).toBe(
+      "1.5¢ more than the bot"
+    )
+    expect(comparedWords(mine, { side: "no", price: 3_855 })).toBe(
+      "the same as the bot"
+    )
+    expect(comparedWords(mine, { side: "both", price: 3_700 })).toBeNull()
+  })
+})
+
+describe("telling of new buys", () => {
+  it("tells of each one once, and of none that stood there at the start", () => {
+    const newBuys = createBuyWatch()
+    const before = readingWith({ turns: [turnAt(6, 0.63)] })
+    expect(newBuys(buysNow(before, null, NOW), NOW)).toEqual([])
+    const now = OPEN + 8 * MINUTE + 3 * SECOND
+    const after = readingWith({
+      turns: [turnAt(6, 0.63), turnAt(7, 0.54), turnAt(8, 0.63)],
+    })
+    const told = newBuys(buysNow(after, null, now), now)
+    expect(told.map(({ turn }) => turn)).toEqual([OPEN + 8 * MINUTE])
+    expect(newBuys(buysNow(after, null, now), now)).toEqual([])
+    const [first] = told
+    expect(first && buyNews(first)).toEqual({
+      ticker: TICKER,
+      side: "yes",
+      title: "The bot called UP",
+      detail: "2:15 – 2:30 PM: buy 100 at 55¢ or better.",
+    })
+  })
+
+  it("keeps quiet about a buy that it hears of late", () => {
+    const newBuys = createBuyWatch()
+    newBuys([], NOW)
+    const late = readingWith({ turns: [turnAt(5, 0.63)] })
+    expect(newBuys(buysNow(late, null, NOW), NOW)).toEqual([])
+  })
+})

@@ -2,7 +2,8 @@
  * The page's copy of what the worker sees. The worker starts with the first
  * component that wants to know and stops soon after the last one has gone.
  */
-import type { Alert, Desk, ParentOrder } from "@ktrader/core"
+import type { Alert, Desk, ParentOrder, Rule } from "@ktrader/core"
+import type { TurnReading } from "@ktrader/core/sim/turn-reading"
 import type { ToWorker, Update } from "./messages"
 import type { SettingsStore } from "./settings"
 import { share } from "./share"
@@ -58,6 +59,8 @@ export interface LiveState {
   alerts: readonly Alert[]
   /** Newest first. */
   orders: readonly ParentOrder[]
+  /** What the rule that is followed would do right now. Null when none is, or when it has nothing to say. */
+  call: TurnReading | null
   /** Null while the worker runs or is on its way. */
   problem: Problem | null
 }
@@ -65,12 +68,15 @@ export interface LiveState {
 export interface LiveStore {
   get(): LiveState
   subscribe(listener: () => void): () => void
+  /** Asks what this rule makes of the current 15-minute contract, from now on. Null to stop asking. */
+  follow(rule: Rule | null): void
 }
 
 export const NOTHING_YET: LiveState = {
   desk: null,
   alerts: [],
   orders: [],
+  call: null,
   problem: null,
 }
 
@@ -92,6 +98,8 @@ export function createLiveStore({
   let failures = 0
   /** Decided by the address the first time and never again, so real and made-up prices do not mix. */
   let practice: boolean | null = null
+  /** Kept here as well, so that a worker that replaces a broken one hears of it. */
+  let followed: Rule | null = null
 
   function start(): void {
     isRepairing = false
@@ -126,6 +134,7 @@ export function createLiveStore({
       settings: settings.get(),
       visible: isVisible(),
     })
+    if (followed) tell({ type: "follow", rule: followed })
     const onVisibility = (): void =>
       tell({ type: "visible", visible: isVisible() })
     document.addEventListener("visibilitychange", onVisibility)
@@ -143,7 +152,7 @@ export function createLiveStore({
     worker?.terminate()
     worker = null
     // Prices that nobody keeps up to date must not look like today's.
-    if (state.desk) set({ ...state, desk: null })
+    if (state.desk) set({ ...state, desk: null, call: null })
   }
 
   /** Nobody is left to wait for anything. Whoever comes next starts from the beginning. */
@@ -157,6 +166,7 @@ export function createLiveStore({
     desk,
     alerts = [],
     orders = [],
+    call,
     signedOut,
   }: Update): void {
     if (signedOut) {
@@ -177,6 +187,8 @@ export function createLiveStore({
           ? newestFirst([...news, ...state.alerts]).slice(0, ALERTS_KEPT)
           : state.alerts,
       orders: orders.length > 0 ? merge(state.orders, orders) : state.orders,
+      // One that was on its way when nobody wanted it any more is not kept.
+      call: followed && call !== undefined ? call : state.call,
     })
   }
 
@@ -187,6 +199,11 @@ export function createLiveStore({
 
   return {
     get: () => state,
+    follow(rule) {
+      followed = rule
+      worker?.postMessage({ type: "follow", rule })
+      if (rule === null && state.call) set({ ...state, call: null })
+    },
     subscribe(listener) {
       listeners.add(listener)
       // One more reader is no reason to cut the pause after a broken worker short.

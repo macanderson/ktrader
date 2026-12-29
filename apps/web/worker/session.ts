@@ -2,8 +2,10 @@
  * What happens inside the worker: feeds the engine, reads it a few times a
  * second and posts the result to the page.
  */
-import type { Desk, ParentOrder } from "@ktrader/core"
+import type { Desk, ParentOrder, Rule } from "@ktrader/core"
 import { createEngine } from "@ktrader/core/live/engine"
+import { readingNow } from "@ktrader/core/sim/turn-reading"
+import type { TurnReading } from "@ktrader/core/sim/turn-reading"
 import type { ToWorker, Update } from "../lib/live/messages"
 import type { Settings } from "../lib/live/settings"
 import type { Intake, Source } from "./source"
@@ -41,6 +43,7 @@ export function startSession(options: SessionOptions): Session {
   let readAt = 0
   let desk: Desk | null = null
   let orders: ParentOrder[] = []
+  let followed: Rule | null = null
 
   const engine = createEngine({ closes: [], learned: {}, events: [], settings })
   const source = options.createSource({
@@ -58,6 +61,14 @@ export function startSession(options: SessionOptions): Session {
     hiddenSince === null ||
     settings.backgroundAlerts ||
     Date.now() - hiddenSince < AWAY_MS
+
+  /** What the rule that is followed makes of the current contract. */
+  function callOf(rule: Rule, now: number): TurnReading | null {
+    const spec = desk?.current?.spec
+    if (spec?.kind !== rule.market || spec.status !== "open") return null
+    const view = engine.view(spec.ticker, now)
+    return view && readingNow(rule, view)
+  }
 
   function stop(): void {
     if (timer === null) return
@@ -84,7 +95,12 @@ export function startSession(options: SessionOptions): Session {
       if (alerts.length > 0) options.post({ alerts })
       return
     }
-    options.post({ desk, alerts, orders })
+    options.post({
+      desk,
+      alerts,
+      orders,
+      ...(followed && { call: callOf(followed, now) }),
+    })
     orders = []
   }
 
@@ -94,7 +110,8 @@ export function startSession(options: SessionOptions): Session {
       if (message.type === "settings") {
         settings = message.settings
         engine.update({ settings })
-      } else if (message.visible) hiddenSince = null
+      } else if (message.type === "follow") followed = message.rule
+      else if (message.visible) hiddenSince = null
       else hiddenSince ??= Date.now()
       hasNews = true
       tick()

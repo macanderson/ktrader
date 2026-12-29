@@ -4,6 +4,7 @@ import {
   behaviourChecksum,
   BOT_SILENT_MS,
   type BotControl,
+  type BotTurn,
   canonicalJson,
   checksumLike,
   DEFAULT_LIMITS,
@@ -24,6 +25,8 @@ import {
   signalCosts,
   signalText,
   stopDistances,
+  TURNS_TOLD,
+  withTurn,
 } from "./bot"
 import { DEFAULT_MONEY } from "./money"
 import { drawdown, openAccount, pnlOnDay, totalPnl } from "./risk/account"
@@ -31,7 +34,8 @@ import { lossStop } from "./risk/limits"
 import type { Rule } from "./rule"
 import { EVERY_MINUTE, LEARNED_ODDS } from "./rules/learned-odds"
 import { SAMPLE_RULES } from "./testing/sample-rules"
-import { ruleWith } from "./sim/testing"
+import { market, ruleWith } from "./sim/testing"
+import { emptyTurn } from "./sim/turn-reading"
 import { newYorkDay } from "./time"
 
 const NOW = Date.UTC(2026, 11, 28, 15)
@@ -660,6 +664,27 @@ describe("the distance to each stop", () => {
         .map((distance) => distance.stop)
       expect(reached).toEqual(stop === null ? [] : [stop])
     }
+  })
+})
+
+describe("the newest turns", () => {
+  const turnAt = (minute: number, refused: string | null = null): BotTurn => ({
+    ...emptyTurn(market(), NOW + minute * 60_000, NOW, "missed"),
+    refused,
+  })
+
+  it("keep the last ones only, oldest first", () => {
+    let turns: BotTurn[] = []
+    for (let minute = 0; minute < TURNS_TOLD + 5; minute++)
+      turns = withTurn(turns, turnAt(minute))
+    expect(turns).toHaveLength(TURNS_TOLD)
+    expect(turns[0]?.turn).toBe(NOW + 5 * 60_000)
+    expect(turns.at(-1)?.turn).toBe(NOW + (TURNS_TOLD + 4) * 60_000)
+  })
+
+  it("hold a turn once, as it was decided last", () => {
+    const turns = withTurn([turnAt(1), turnAt(2)], turnAt(2, "Too large."))
+    expect(turns.map(({ refused }) => refused)).toEqual([null, "Too large."])
   })
 })
 

@@ -11,6 +11,7 @@ import { edgeAt, entryPrice } from "../rules/signal"
 import { onYesScale } from "../rules/side"
 import { CENT, CONTRACT, DOLLAR, PRICE_ONE } from "../units"
 import type { RuleState, Turn } from "./rule-engine"
+import type { TurnReading } from "./turn-reading"
 
 type Kind = Pick<MarketSpec, "kind">
 
@@ -45,6 +46,21 @@ const WHY: Record<Exclude<Turn["why"], null>, string> = {
   "no signal": "the rule has no signal",
   price: "the price is outside the rule's range",
   size: "the order would be too small or too late",
+}
+
+/** Why a turn ended without an order, as the end of a sentence. Null when it wanted one. */
+export function noTradeWords({
+  why,
+  needed,
+  sides,
+}: Pick<TurnReading, "why" | "needed" | "sides">): string | null {
+  if (why === null) return null
+  if (why === "paused") return "the rule pauses after its last order"
+  if (why === "missed") return "the bot could not look at that moment"
+  if (why !== "no signal" || needed === null) return WHY[why]
+  return sides.some(({ edge }) => edge !== null)
+    ? "neither side is cheap enough"
+    : "there are no odds or no price"
 }
 
 /** "Odds of UP 55.1%. UP costs 54.0¢, edge -0.6¢. DOWN costs 47.0¢, edge -3.7¢. The rule needs 2.0¢." */

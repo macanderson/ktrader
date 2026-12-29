@@ -31,6 +31,7 @@ import { EVERY_MINUTE } from "./rules/learned-odds"
 import { onYesScale } from "./rules/side"
 import { NEW_RULE_STATE, sinceTurn, stepRule } from "./sim/rule-engine"
 import type { RuleState } from "./sim/rule-engine"
+import type { TurnReading } from "./sim/turn-reading"
 import { FINE_TAILS } from "./ticks"
 import { CENT, CONTRACT, DOLLAR, PRICE_ONE } from "./units"
 import type { Micros, Price, Qty } from "./units"
@@ -67,6 +68,10 @@ export const planFor = (rule: Rule): BotPlan => ({
 
 /** What a bot trades while its owner has not chosen anything: the learned odds, bought in every minute that qualifies. */
 export const defaultPlan = (): BotPlan => planFor(EVERY_MINUTE)
+
+/** The rule that a bot with these commands trades. */
+export const ruleOf = ({ plan }: Pick<BotControl, "plan">): Rule =>
+  (plan ?? defaultPlan()).rule
 
 /**
  * Whether the owner's money settings size the trades of this control document.
@@ -766,7 +771,30 @@ export interface BotStatusDetails {
   strategy?: string | null
   /** True for a bot that can read a limit that is not set and a permission without an end. An older one takes such commands for damaged and stays off. */
   openEnds?: boolean
+  /** The newest turns that it decided, oldest first and at most `TURNS_TOLD`. A new process starts with none. A bot that leaves this out does not report them. */
+  turns?: BotTurn[]
 }
+
+/** One decision of the bot: what it saw at its turn, and what it made of it. */
+export interface BotTurn extends TurnReading {
+  /** Why the order that the rule wanted was not sent. Null when it was sent, or when the rule wanted none. */
+  refused: string | null
+}
+
+/** Turns in the status: those of one window, and a few of the one before. */
+export const TURNS_TOLD = 20
+
+/** The list with one more turn. A turn that was decided again replaces what was there. */
+export const withTurn = (
+  turns: readonly BotTurn[],
+  added: BotTurn
+): BotTurn[] =>
+  [
+    ...turns.filter(
+      ({ ticker, turn }) => ticker !== added.ticker || turn !== added.turn
+    ),
+    added,
+  ].slice(-TURNS_TOLD)
 
 export interface BotPrices {
   /** The real exchange, or Kalshi's demo exchange with its made-up market. */

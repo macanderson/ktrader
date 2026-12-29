@@ -8,18 +8,21 @@
  * With `?practice` in the address everything runs on made-up prices, without a
  * server or a network. The desk's `feeds` then say so.
  */
-import type { Alert, Desk, ParentOrder } from "@ktrader/core"
+import type { Alert, Desk, ParentOrder, Rule } from "@ktrader/core"
+import type { TurnReading } from "@ktrader/core/sim/turn-reading"
 import * as React from "react"
 import { leaveForSignIn, ownerFetch } from "../owner/leave"
 import { createAccountSettings } from "../settings/account"
 import type { AccountState } from "../settings/account"
-import { alertsOf, deskOf, ordersOf, problemOf, sourceOf } from "./live"
+import { alertsOf, callOf, deskOf, ordersOf, problemOf, sourceOf } from "./live"
 import type { Live, LiveSource } from "./live"
 import {
   browserBanner,
+  createBuyAlert,
   createChime,
   createNotifier,
   notificationAccess,
+  showBuy,
 } from "./notify"
 import { createSettingsStore, DEFAULT_SETTINGS } from "./settings"
 import type { Settings } from "./settings"
@@ -30,6 +33,7 @@ export { fixedSource } from "./live"
 export type { Live, LiveSource } from "./live"
 export type { AccountState } from "../settings/account"
 export type { Settings } from "./settings"
+export type { BuyNews } from "./notify"
 export type { Problem } from "./store"
 
 /** This file also runs on the server, where there is no window and nothing below is ever used. */
@@ -76,7 +80,8 @@ for (const gesture of ["click", "keydown"])
   browser?.addEventListener(
     gesture,
     () => {
-      if (settings.get().sound) void chime.wake()
+      const { sound, botAlerts } = settings.get()
+      if (sound || botAlerts) void chime.wake()
     },
     { capture: true }
   )
@@ -186,6 +191,27 @@ export function useOrders(): readonly ParentOrder[] {
 }
 
 /**
+ * What this rule makes of the current 15-minute contract, a few times a second.
+ * Null while nothing is known. Only one rule is followed at a time: the one of the
+ * component that asked last.
+ */
+export function useCall(rule: Rule | null): TurnReading | null {
+  const { subscribe, get, getServer, follow } =
+    React.useContext(LiveSourceContext)
+  // The status brings the same rule again and again, every time as another object.
+  const named = JSON.stringify(rule)
+  React.useEffect(() => {
+    follow?.(JSON.parse(named) as Rule | null)
+    return () => follow?.(null)
+  }, [follow, named])
+  return React.useSyncExternalStore(
+    subscribe,
+    () => callOf(get()),
+    () => callOf(getServer())
+  )
+}
+
+/**
  * Everybody's own choices and how to change them. Turning on sound or notifications
  * must happen in a click: the browser then allows them, or asks. When the answer
  * is no, `notifications` turns itself off again.
@@ -243,6 +269,14 @@ export const useNotificationAccess = (): NotificationAccess =>
     notificationAccess,
     () => "default" as const
   )
+
+/** Tells of a buy of the bot with a sound, and with a notification while somebody looks elsewhere. Silent unless it was asked for. */
+export const alertOfBuy = createBuyAlert({
+  settings,
+  chime,
+  tell: showBuy,
+  isWatched: () => document.hasFocus(),
+})
 
 /** Plays the tones of a call for yes. Call it from a click. */
 export async function playTestSound(): Promise<void> {

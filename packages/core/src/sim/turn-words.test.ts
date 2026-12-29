@@ -4,10 +4,12 @@ import type { MarketView } from "../engine"
 import type { Rule } from "../rule"
 import { judgeTurn, NEW_RULE_STATE, stepRule } from "./rule-engine"
 import { market, OPEN, orderWith, ruleWith, viewWith } from "./testing"
+import { emptyTurn, turnReading } from "./turn-reading"
 import {
   fillWords,
   heldOverWords,
   missedWords,
+  noTradeWords,
   refusedWords,
   sentWords,
   settledWords,
@@ -34,6 +36,41 @@ const told = (
   const view = viewWith({ ts: turn, ask: 5_100, ...changes })
   return turnWords(rule, view, turn, judgeTurn(rule, view, turn))
 }
+
+describe("why a turn ended without an order", () => {
+  const reading = (
+    rule: Rule,
+    changes: Partial<MarketView> = {},
+    turn = TURN
+  ): string | null => {
+    const view = viewWith({ ts: turn, ask: 5_100, ...changes })
+    return noTradeWords(
+      turnReading(rule, view, turn, judgeTurn(rule, view, turn))
+    )
+  }
+
+  it("is nothing when it wanted one", () => {
+    expect(reading(EDGE, { model: 0.9 })).toBeNull()
+  })
+
+  it("tells a side that is too dear from odds that are not there", () => {
+    expect(reading(EDGE, { model: 0.52 })).toBe("neither side is cheap enough")
+    expect(reading(EDGE, { model: null })).toBe("there are no odds or no price")
+    expect(reading(EDGE, { model: 0.9 }, OPEN)).toBe(
+      "it is too early in the window"
+    )
+  })
+
+  it("names a turn in which nothing was judged", () => {
+    const spec = market()
+    expect(noTradeWords(emptyTurn(spec, TURN, TURN, "paused"))).toBe(
+      "the rule pauses after its last order"
+    )
+    expect(noTradeWords(emptyTurn(spec, TURN, TURN, "missed"))).toBe(
+      "the bot could not look at that moment"
+    )
+  })
+})
 
 describe("what the live log says about a turn", () => {
   it("names the order with the odds, the prices and the edge behind it", () => {

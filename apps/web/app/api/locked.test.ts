@@ -29,6 +29,7 @@ import { GET as getAccounts } from "./bot/accounts/route"
 import { GET as getBotActivity } from "./bot/activity/route"
 import { POST as postCommand } from "./bot/commands/route"
 import { GET as getBotHistory } from "./bot/history/route"
+import { POST as postOwnPrice } from "./bot/own-trades/route"
 import { GET as getBot } from "./bot/route"
 import { GET as getKalshiCheck } from "./kalshi/check/route"
 import { GET as getHealth } from "./recorder/health/route"
@@ -93,6 +94,11 @@ const post = (
   })
 
 const STOP = { kind: "stop" }
+const OWN_PRICE = {
+  ticker: "KXBTC15M-26DEC281430-30",
+  side: "yes",
+  price: 5_400,
+}
 
 /** Every address that serves the owner, asked the way its page asks it. */
 const ROUTES: [string, () => Response | Promise<Response>][] = [
@@ -103,6 +109,10 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
   [
     "POST /api/bot/commands",
     () => postCommand(post("/api/bot/commands", STOP, SAME_SITE)),
+  ],
+  [
+    "POST /api/bot/own-trades",
+    () => postOwnPrice(post("/api/bot/own-trades", OWN_PRICE, SAME_SITE)),
   ],
   ["GET /api/backtest", () => getBacktest(get("/api/backtest"))],
   [

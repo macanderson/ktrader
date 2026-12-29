@@ -1,5 +1,6 @@
 "use client"
 
+import { usePathname, useSearchParams } from "next/navigation"
 import * as React from "react"
 
 import { useClock } from "@/components/live-provider"
@@ -7,9 +8,11 @@ import { BotView } from "@/components/views/bot"
 import { ownerFetch } from "@/lib/owner/leave"
 
 import type { BotReading } from "./api"
+import { useBuyAlert } from "./buy-alert"
 import { createApi } from "./client"
 import { LiveLog } from "./live-log"
 import { createDesk } from "./store"
+import { type Tab, tabAddress, tabOf } from "./tabs"
 import { readingProblems } from "./words"
 
 /**
@@ -38,6 +41,21 @@ export function Desk({ initial }: { initial: BotReading }) {
     heardAt === null || clock === null
       ? reading.now
       : reading.now + Math.max(0, clock - heardAt)
+  useBuyAlert({
+    reading,
+    history: state.history,
+    hasLooked: state.history !== null || state.historyProblem !== null,
+    now,
+    watch: desk.watch,
+  })
+  const path = usePathname()
+  const tab = tabOf(useSearchParams().get("tab"))
+  const showTab = (next: Tab): void =>
+    window.history.replaceState(
+      null,
+      "",
+      tabAddress(path, window.location.search, next)
+    )
   const problems = [
     ...readingProblems(reading),
     state.readingProblem,
@@ -53,6 +71,8 @@ export function Desk({ initial }: { initial: BotReading }) {
         check: state.check,
       }}
       now={now}
+      tab={tab}
+      onTab={showTab}
       busy={state.busy}
       problems={problems}
       liveLog={<LiveLog side={initial.side} />}
@@ -61,6 +81,7 @@ export function Desk({ initial }: { initial: BotReading }) {
         onCheck: () => void desk.checkLog(),
         onRun: (runId) => void desk.showRun(runId),
         onOlder: () => void desk.showOlder(),
+        onOwnPrice: desk.ownPrice,
       }}
     />
   )

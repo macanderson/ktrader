@@ -19,6 +19,7 @@ import {
   defaultPlan,
   knowsMoney,
   knowsOpenEnds,
+  ruleOf,
   usesMoney,
 } from "@ktrader/core"
 import { hasDefaultLimits } from "@ktrader/core/bot"
@@ -445,7 +446,7 @@ export function strategyNow({
   control: { plan },
   status,
 }: Pick<BotReading, "control" | "status">): AssignedStrategy {
-  const wanted = bodyHash((plan ?? defaultPlan()).rule)
+  const wanted = bodyHash(ruleOf({ plan }))
   // An older bot does not say which strategy its run trades.
   const running = status?.state === "running" ? status.strategy : null
   return {
