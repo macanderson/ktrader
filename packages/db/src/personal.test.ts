@@ -24,8 +24,14 @@ beforeAll(async () => {
   await ensureSchema(db)
 })
 afterAll(() => test.close())
-// Everything personal hangs off its owner.
-beforeEach(() => test.postgres.exec("delete from ktrader.users"))
+// Everything personal hangs off its owner. What was traded has to go first, by hand.
+beforeEach(() =>
+  test.postgres.exec(
+    ["bot_equity", "bot_fills", "bot_orders", "bot_runs", "users"]
+      .map((table) => `delete from ktrader.${table};`)
+      .join("")
+  )
+)
 
 const alert = (id: string, ts: number, title: string): Alert => ({
   id,

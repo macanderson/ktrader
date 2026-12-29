@@ -1,0 +1,89 @@
+/**
+ * The deploy step: brings the tables to what this code needs, before the code is
+ * live. Nothing else changes a table. README.md in this folder says how to run it.
+ *
+ *   DATABASE_OWNER_URL=... tsx packages/db/scripts/migrate.ts [--check]
+ *
+ * With `--check` it only compares and says what it would do. Ends with 1 when the
+ * database and the code do not agree, or when a migration fails.
+ */
+import { realpathSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+
+import { Pool } from "pg"
+
+import {
+  appliedMigrations,
+  type Db,
+  ensureSchema,
+  onPool,
+  pendingMigrations,
+  withStrictTls,
+} from "../src/client"
+import { type Migration, MIGRATIONS } from "../src/migrations"
+
+/** Applies what is missing, unless `onlyLook`, and tells `say` about it. */
+export async function deploy(
+  db: Db,
+  {
+    onlyLook,
+    say,
+    migrations = MIGRATIONS,
+  }: {
+    onlyLook: boolean
+    say: (line: string) => void
+    migrations?: readonly Migration[]
+  }
+): Promise<void> {
+  const missing = pendingMigrations(await appliedMigrations(db), migrations)
+  if (missing.length === 0) {
+    say("The database is up to date.")
+    return
+  }
+  const names = missing.map(({ tag }) => tag).join(", ")
+  say(`${onlyLook ? "Still to apply" : "Applying"}: ${names}`)
+  if (onlyLook) return
+  await ensureSchema(db, migrations)
+  say("Done.")
+}
+
+async function main(
+  args: readonly string[],
+  env: Record<string, string | undefined>
+): Promise<void> {
+  const url = env.DATABASE_OWNER_URL
+  if (!url)
+    throw new Error(
+      "Set DATABASE_OWNER_URL to the connection string of the login that owns the tables."
+    )
+  // No limit on how long a query takes, unlike the app's own pool: reading a large table is allowed here.
+  const pool = new Pool({
+    connectionString: withStrictTls(url),
+    max: 1,
+    connectionTimeoutMillis: 15_000,
+  })
+  pool.on("error", () => undefined)
+  try {
+    await deploy(onPool(pool), {
+      onlyLook: args.includes("--check"),
+      say: (line) => process.stdout.write(`${line}\n`),
+    })
+  } finally {
+    await pool.end()
+  }
+}
+
+/** Drizzle's own message is the whole statement. What Postgres said is underneath. */
+function reason(error: unknown): string {
+  let deepest = error
+  while (deepest instanceof Error && deepest.cause instanceof Error)
+    deepest = deepest.cause
+  return deepest instanceof Error ? deepest.message : String(deepest)
+}
+
+const started = process.argv[1]
+if (started && realpathSync(started) === fileURLToPath(import.meta.url))
+  main(process.argv.slice(2), process.env).catch((error: unknown) => {
+    process.stderr.write(`${reason(error)}\n`)
+    process.exitCode = 1
+  })
