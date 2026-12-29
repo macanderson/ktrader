@@ -49,6 +49,11 @@ export interface IndexEstimator {
   addSettlement(closeTs: number, value: number): void
   /** Null when nothing fresh is known. */
   read(now: number): IndexReading | null
+  /**
+   * This device's clock was set back, so nobody knows how old the last prices are.
+   * They no longer count. What was learned about the exchanges stays.
+   */
+  clockSetBack(): void
 }
 
 const SECOND = 1_000
@@ -185,6 +190,11 @@ export function createIndexEstimator(): IndexEstimator {
         learn(lessons, closeTs, minute.sum / minute.count, value, 1)
         settled.add(closeTs)
       }
+    },
+
+    clockSetBack() {
+      official = null
+      for (const venue of venues.values()) venue.quote = null
     },
 
     read(now) {

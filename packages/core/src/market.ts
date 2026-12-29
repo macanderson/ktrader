@@ -123,7 +123,14 @@ export interface Print {
 
 /** One reading of the Bitcoin index that settles these contracts. */
 export interface IndexTick {
+  /** The moment it describes, by the clock of the index where it is the official one. */
   ts: number
+  /**
+   * The same moment by the clock of the computer that received it, and never
+   * later than what is proven. 0 while nothing is proven. Left out where `ts`
+   * already is by the clock that ages are measured with.
+   */
+  provenTs?: number
   value: number
   /** `official` is the licensed index from Kalshi's feed; `estimate` is ours, built from public exchange prices. */
   source: "official" | "estimate"
@@ -139,7 +146,7 @@ export const isSamePrice = (a: Quote, b: Quote): boolean =>
   a.askQty === b.askQty &&
   a.last === b.last
 
-/** When a price was last known to be right, by the clock that ages are measured with. */
+/** When a price or a reading was last known to be right, by the clock that ages are measured with. */
 export const confirmedTs = ({
   ts,
   provenTs = ts,

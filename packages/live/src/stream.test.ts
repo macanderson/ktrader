@@ -115,6 +115,12 @@ describe("openStream", () => {
     expect(events.at(-1)).toEqual(quote(1))
     // The hub's own prices stay as they are.
     expect(quotes[0]?.provenTs).toBe(7)
+
+    const reading = index(1)
+    if (reading.type !== "index") throw new Error("not a reading")
+    hub.say({ ...reading, tick: { ...reading.tick, provenTs: 7 } })
+    await pass(250)
+    expect(events.at(-1)).toEqual(index(1))
   })
 
   it("sends a comment every 15 seconds", async () => {

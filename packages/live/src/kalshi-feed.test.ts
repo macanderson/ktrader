@@ -1,5 +1,6 @@
 /** The hub on Kalshi's live feed: the real clients against the mock exchange, in real time. */
 import { THRESHOLDS } from "@ktrader/core/decide"
+import { confirmedTs } from "@ktrader/core"
 import type { LiveEvent, LiveEventOf } from "@ktrader/core"
 import { createEngine } from "@ktrader/core/live/engine"
 import { wait } from "@ktrader/kalshi/budget"
@@ -242,7 +243,7 @@ it("keeps the prices of a quiet market young enough to trade on, until the line 
   expect(age()).toBeGreaterThan(THRESHOLDS.maxQuoteAgeMs)
 })
 
-it("knows the age of a price when our clock is 5 seconds ahead or behind", async () => {
+it("knows the age of a price and of the index when our clock is 5 seconds ahead or behind", async () => {
   const run = async (aheadMs: number): Promise<void> => {
     const { exchange, hub, now, all, health } = await setup(
       NOON + 5 * MINUTE,
@@ -259,20 +260,41 @@ it("knows the age of a price when our clock is 5 seconds ahead or behind", async
     hub.on((event) => engine.push(event))
     const age = (): number =>
       engine.view(first.ticker, now())?.quoteAgeMs ?? Infinity
+    const indexAge = (): number => {
+      const tick = all("index").at(-1)?.tick
+      return tick ? now() - confirmedTs(tick) : Infinity
+    }
+    /** The index speaks once a second. */
+    let value = 50_000
+    const speak = setInterval(() => exchange.index(++value), SECOND)
+    cleanups.push(() => clearInterval(speak))
     hub.start()
     await eventually(() => {
       expect(age()).toBeLessThan(THRESHOLDS.maxQuoteAgeMs)
+      expect(indexAge()).toBeLessThan(THRESHOLDS.maxIndexAgeMs)
+      expect(health("index")?.state).toBe("live")
       expect(health("kalshi")?.state).toBe("live")
     })
 
     // Nobody trades and no order changes, for longer than the hub waits before it gives a feed up.
     let oldest = 0
     let youngest = Infinity
+    let oldestIndex = 0
+    let youngestIndex = Infinity
     for (let i = 0; i < 240; i++) {
       await wait(50)
       oldest = Math.max(oldest, age())
       youngest = Math.min(youngest, age())
+      oldestIndex = Math.max(oldestIndex, indexAge())
+      youngestIndex = Math.min(youngestIndex, indexAge())
     }
+    expect(oldestIndex).toBeLessThan(THRESHOLDS.maxIndexAgeMs)
+    expect(youngestIndex).toBeGreaterThanOrEqual(0)
+    // The newest value counts, not one that is 5 seconds old.
+    expect(engine.view(first.ticker, now())?.past.index(0)).toBe(
+      all("index").at(-1)?.tick.value
+    )
+    expect(health("index")?.state).toBe("live")
     expect(oldest).toBeLessThan(THRESHOLDS.maxQuoteAgeMs)
     expect(youngest).toBeGreaterThanOrEqual(0)
     expect(all("hello")).toEqual([])
@@ -282,6 +304,7 @@ it("knows the age of a price when our clock is 5 seconds ahead or behind", async
     exchange.silent = true
     await wait(THRESHOLDS.maxQuoteAgeMs + 100)
     expect(age()).toBeGreaterThan(THRESHOLDS.maxQuoteAgeMs)
+    expect(indexAge()).toBeGreaterThan(THRESHOLDS.maxIndexAgeMs)
   }
   await Promise.all([run(5_000), run(-5_000)])
 })

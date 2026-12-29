@@ -37,6 +37,8 @@ export interface Bitcoin {
   add(tick: IndexTick): boolean
   /** Adds a longer history, oldest first. Minutes seen here are kept if they ended later or were measured by official readings. */
   addHistory(closes: readonly MinuteClose[]): void
+  /** Forgets our own estimates, because the clock that dated them was set back. Finished minutes stay. */
+  dropEstimates(): void
   /** The newest reading at or before `ts` that counts. */
   latest(ts: number): IndexTick | null
   /** The price at `ts`. Null when unknown, or when the last reading before it was too old by then. */
@@ -175,6 +177,10 @@ export function createBitcoin(): Bitcoin {
             source: "estimate",
             venues: 1,
           })
+    },
+    dropEstimates() {
+      readings.estimate = []
+      recent.estimate = createRecent(undefined, READING_MS)
     },
     latest,
     at,

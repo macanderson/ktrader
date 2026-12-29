@@ -98,6 +98,7 @@ export function createSampleModel(
       tick &&
       fairValue(spec, {
         ts: tick.ts,
+        ...(tick.provenTs !== undefined && { provenTs: tick.provenTs }),
         closeTs: spec.closeTs,
         mean: tick.value,
         sd: tick.value * YEARLY_VOLATILITY * Math.sqrt(left / YEAR),

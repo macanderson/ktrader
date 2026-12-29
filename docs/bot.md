@@ -592,19 +592,21 @@ only.
   Kalshi does not answer, or has been silent about order books for 13 seconds,
   prices grow old, and above `maxQuoteAgeMs` (2 seconds by default) the order is
   refused. The refusal is in the log.
-- **A wrong clock on the bot's computer** does not change the age of a quote. The
-  bot dates Kalshi's messages by its own clock: what comes after the answer to a
-  question left Kalshi after the question left the bot. The age is never younger
-  than that proves, and it can come out older by about the time a ping takes there
-  and back. When somebody sets the clock back, no price counts until Kalshi answers
-  again, about a second later. When the two clocks differ by a second or more, the
-  log says so once, and so does the live log on the Bot page. Set the clock right
-  then. The time to a market's close is still measured with it, and so is the age
-  of the official Bitcoin index. A rule that looks at past prices or at big orders
-  finds them by Kalshi's time, so with a wrong clock it looks at a moment that is off
-  by as much. On paper a trade fills a waiting order when it is newer than the order,
-  and that compares the two clocks too: paper results from a wrong clock can be too
-  good or too bad.
+- **A wrong clock on the bot's computer** does not change the age of a quote or of
+  the official Bitcoin index. The bot dates Kalshi's messages by its own clock:
+  what comes after the answer to a question left Kalshi after the question left the
+  bot. The age is never younger than that proves, and it can come out older by about
+  the time a ping takes there and back. When somebody sets the clock back, no price
+  and no index reading counts until Kalshi answers again, about a second later. The
+  bot's own estimate of the index starts over then too. It is not used while nobody can
+  tell how far the two clocks are apart, as on a line that takes over half a second. When
+  the two clocks differ by a second or more, the log says so once, and so does the
+  live log on the Bot page. Set the clock right then. The time to a market's close
+  is still measured with it. A rule that looks at past prices of a contract or at big
+  orders finds them by Kalshi's time, so with a wrong clock it looks at a moment that
+  is off by as much. On paper a trade fills a waiting order when it is newer than the
+  order, and that compares the two clocks too: paper results from a wrong clock can be
+  too good or too bad.
 - **Without a Kalshi key** the hub reads prices once a second. When Kalshi
   answers slowly they are too old for the limits, and the order is refused.
 - **Operations on the store.** A running bot saves about twice a minute when

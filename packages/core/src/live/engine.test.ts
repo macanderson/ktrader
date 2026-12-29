@@ -1138,6 +1138,80 @@ describe("one contract for a trading rule", () => {
     }
   )
 
+  it.each([
+    ["ahead of", -5],
+    ["behind", 5],
+  ])(
+    "knows the age and the newest value of the index when our clock is 5 seconds %s its own",
+    (_way, gap) => {
+      const engine = start(proven)
+      /** The contract's price is confirmed all the time. Only the index is in question. */
+      const confirmed = (seconds: number): LiveEvent =>
+        quote(seconds + gap, 60, 61, { provenTs: at(seconds) })
+      const reading = (seconds: number, price: number): LiveEvent => {
+        const { ts, value } = { ts: at(seconds + gap), value: price }
+        const provenTs = at(seconds)
+        const source = "official"
+        return { type: "index", tick: { ts, provenTs, value, source } }
+      }
+      play(engine, hello(180), markets(window))
+      play(engine, ...range(180, 201).map((s) => reading(s, 50_000 + s)))
+      play(engine, confirmed(201))
+      const verdict = (seconds: number) =>
+        current(engine.read(at(seconds)).desk).score.verdict
+      const stale = { kind: "wait", reason: "stale_data" }
+      const view = (seconds: number) => engine.view(window.ticker, at(seconds))
+      // Not one of the readings from 5 seconds earlier.
+      expect(view(201.5)?.past.index(0)).toBe(50_201)
+      expect(view(201.5)?.past.index(10)).toBe(50_191)
+      expect(engine.read(at(201.5)).desk.index?.value).toBe(50_201)
+      expect(view(201.5)?.model).not.toBeNull()
+      expect(verdict(201.5)).not.toEqual(stale)
+
+      play(engine, confirmed(203))
+      expect(verdict(203)).not.toEqual(stale)
+      expect(view(203)?.model).not.toBeNull()
+      expect(verdict(203.001)).toEqual(stale)
+      expect(view(203.001)?.model).toBeNull()
+
+      // Our clock was set back, so nobody knows how old the last reading is.
+      const last = reading(201, 50_201)
+      if (last.type !== "index") throw new Error("not a reading")
+      play(engine, { ...last, tick: { ...last.tick, provenTs: 0 } })
+      expect(view(201.5)?.model).toBeNull()
+      expect(view(201.5)?.past.index(0)).toBeNull()
+      expect(engine.read(at(201.5)).desk.index).toBeNull()
+      play(engine, reading(202, 50_202))
+      expect(view(202)?.past.index(0)).toBe(50_202)
+    }
+  )
+
+  it("forgets our own estimates when the clock that dated them was set back", () => {
+    const engine = start()
+    const estimate = (seconds: number, provenTs?: number): LiveEvent => ({
+      type: "index",
+      tick: {
+        ts: at(seconds),
+        ...(provenTs !== undefined && { provenTs }),
+        value: 50_000 + seconds,
+        source: "estimate",
+        venues: 2,
+      },
+    })
+    const price = (seconds: number) =>
+      engine.view(window.ticker, at(seconds))?.past.index(0)
+    play(engine, hello(180), markets(window))
+    play(engine, ...range(100, 201).map((s) => estimate(s)))
+    expect(price(201)).toBe(50_201)
+
+    // A minute back, at a time for which there is an old reading.
+    play(engine, estimate(201, 0))
+    expect(price(142)).toBeNull()
+    play(engine, estimate(142.5))
+    expect(price(143)).toBe(50_142.5)
+    expect(price(190)).toBeNull()
+  })
+
   it("has no price before the first quote", () => {
     const engine = start()
     play(engine, hello(200), markets(window), tick(200, 50_000))

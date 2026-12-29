@@ -3,7 +3,7 @@
  * stream of events. It remembers how things stand, so that a listener can join
  * at any moment and be caught up at once.
  */
-import { isOlder } from "@ktrader/core"
+import { confirmedTs, isOlder } from "@ktrader/core"
 import type {
   Book,
   CompleteFrom,
@@ -105,7 +105,7 @@ export function createHub(options: HubOptions): Hub {
    * that the trades since then are not known.
    */
   const readAt = new Map<string, number>()
-  const index: IndexTick[] = []
+  let index: IndexTick[] = []
   /** Prices that came with the list of contracts, for as long as there are no better ones. */
   const listed = new Map<string, Quote>()
   let told = { ts: 0, summary: "" }
@@ -155,8 +155,18 @@ export function createHub(options: HubOptions): Hub {
     trades: (history) => tell(history),
     knownUntil: (ticker) => tape.knownUntil(ticker),
     index(tick) {
-      const last = index.findLast(({ source }) => source === tick.source)
-      if (last && last.ts >= tick.ts) return
+      const at = index.findLastIndex(({ source }) => source === tick.source)
+      const last = index[at]
+      if (last?.ts === tick.ts && last.provenTs && tick.provenTs === 0) {
+        // The same reading, but nobody knows any more how old it is.
+        index[at] = tick
+        emit({ type: "index", tick })
+        return
+      }
+      // Our own estimates are dated by our own clock, so that one says which is newer.
+      const isEstimate = tick.source === "estimate"
+      const time = isEstimate ? confirmedTs : ({ ts }: IndexTick) => ts
+      if (last && time(last) >= time(tick)) return
       if (tick.source === "official") estimator.addOfficial(tick, clock.now())
       index.push(tick)
       while (index[0] && index[0].ts < tick.ts - INDEX_KEPT) index.shift()
@@ -190,7 +200,7 @@ export function createHub(options: HubOptions): Hub {
   /** Where Bitcoin is, roughly. A window's strike is the index at its open, so the newest one will do. */
   function price(now: number): number | null {
     const last = index.at(-1)
-    if (last && now - last.ts < PRICE_FRESH) return last.value
+    if (last && now - confirmedTs(last) < PRICE_FRESH) return last.value
     const windows = [...listing.specs.values()]
       .filter((spec) => spec.kind === "updown" && spec.floorStrike !== null)
       .sort((a, b) => b.openTs - a.openTs)
@@ -296,7 +306,13 @@ export function createHub(options: HubOptions): Hub {
     const reading = exchanges && estimator.read(now)
     if (reading?.source !== "estimate") return
     const { ts, value, source, venues } = reading
-    sink.index({ ts, value, source, venues })
+    // On one line with the official readings, which carry the time of Kalshi's side.
+    const gapMs = feed?.status().clockGapMs ?? null
+    // Dated before the clocks were compared, it could stand in the future and block what comes after it.
+    if (gapMs === null && mode === "socket") return
+    const aheadMs = gapMs ?? 0
+    const time = aheadMs === 0 ? { ts } : { ts: ts + aheadMs, provenTs: ts }
+    sink.index({ ...time, value, source, venues })
   }
 
   function health(now: number): FeedHealth[] {
@@ -352,7 +368,12 @@ export function createHub(options: HubOptions): Hub {
     quotes.clear()
     books.clear()
     feedTs = now
+    estimator.clockSetBack()
+    const estimate = index.findLast(({ source }) => source === "estimate")
+    index = index.filter(({ source }) => source !== "estimate")
     snapshot().forEach(emit)
+    // Listeners keep readings of their own, and this tells them to forget the estimates.
+    if (estimate) emit({ type: "index", tick: { ...estimate, provenTs: 0 } })
   }
 
   function everySecond(): void {

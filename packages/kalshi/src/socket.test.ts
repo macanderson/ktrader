@@ -473,12 +473,17 @@ describe("the index", () => {
       if (only("index").length === 0) exchange.index(60_123.45, ts)
       expect(only("index")[0]?.tick).toEqual({
         ts,
+        provenTs: expect.any(Number) as number,
         value: 60_123.45,
         source: "official",
       })
     })
+    // Both clocks are the same here. The proven time is never later, and at most one question older.
+    const provenTs = only("index")[0]?.tick.provenTs ?? 0
+    expect(provenTs).toBeLessThanOrEqual(ts)
+    expect(provenTs).toBeGreaterThan(ts - 1_000)
     const { index } = socket.status()
-    expect(index).toMatchObject({ lastTs: ts, problem: null })
+    expect(index).toMatchObject({ lastTs: provenTs, problem: null })
     expect(index.delayMs).toBeGreaterThanOrEqual(30)
     clock.jump(6_000)
     expect(socket.status().index.problem).toBe(
@@ -639,12 +644,13 @@ describe("message by message", () => {
   /** `aheadMs` is how far our clock is ahead of Kalshi's, which is `clock`. */
   function script(followed: Followed, aheadMs = 0) {
     const clock = new StepClock(NOON + 60_000)
+    let ours = aheadMs
     const line = new ScriptLine()
     const events: SocketEvent[] = []
     const socket = new KalshiSocket({
       credentials: { keyId: "script", privateKey: KEY },
       url: "wss://script.test",
-      now: () => clock.now() + aheadMs,
+      now: () => clock.now() + ours,
       // The longest pause each time.
       random: () => 1,
       dial: line.dial,
@@ -708,8 +714,9 @@ describe("message by message", () => {
       clock.runUntil(clock.now() + ms)
     }
     /** One reading of the index, which has nothing to do with any market. */
-    const index = (): void => {
-      const data = JSON.stringify({ time: clock.now(), value: "60000.00" })
+    const index = (ageMs = 0): void => {
+      const time = clock.now() - ageMs
+      const data = JSON.stringify({ time, value: "60000.00" })
       hear("cfbenchmarks_value", "cfbenchmarks_value", {
         index_id: "BRTI",
         data,
@@ -728,6 +735,8 @@ describe("message by message", () => {
       Number(line.sent[asked().lastIndexOf(what)]?.id)
     return {
       clock,
+      /** Somebody changes our clock by so much. */
+      setClock: (byMs: number) => void (ours += byMs),
       line,
       socket,
       open,
@@ -834,41 +843,41 @@ describe("message by message", () => {
     expect(asked().filter((what) => what === "get_snapshot A")).toHaveLength(1)
   })
 
+  /** Runs the clock and answers pings after a moment, as Kalshi does. Returns how old the price of A got. */
+  function pass(
+    { line, clock, wait, only }: ReturnType<typeof script>,
+    ms: number,
+    onStep: () => void = () => undefined
+  ): number {
+    let oldest = 0
+    let answered = line.pings.length
+    const until = clock.now() + ms
+    while (clock.now() < until) {
+      wait(50)
+      while (answered < line.pings.length) line.pong(line.pings[answered++])
+      onStep()
+      const quote = only("quotes").at(-1)?.quotes.at(-1)
+      oldest = Math.max(oldest, clock.now() - (quote?.ts ?? 0))
+    }
+    return oldest
+  }
+
+  /** Sends the book of A whenever it is asked for, which is now and then. Nothing else may be. */
+  function answerBooks({
+    line,
+    snapshot,
+    asked,
+  }: ReturnType<typeof script>): () => void {
+    let answered = line.sent.length
+    return () => {
+      if (line.sent.length === answered) return
+      answered = line.sent.length
+      expect(asked().at(-1)).toBe("get_snapshot A")
+      snapshot(A, ["0.4500", "10.00"], { id: line.lastId })
+    }
+  }
+
   describe("prices in a quiet market", () => {
-    /** Runs the clock and answers pings after a moment, as Kalshi does. Returns how old the price of A got. */
-    function pass(
-      { line, clock, wait, only }: ReturnType<typeof script>,
-      ms: number,
-      onStep: () => void = () => undefined
-    ): number {
-      let oldest = 0
-      let answered = line.pings.length
-      const until = clock.now() + ms
-      while (clock.now() < until) {
-        wait(50)
-        while (answered < line.pings.length) line.pong(line.pings[answered++])
-        onStep()
-        const quote = only("quotes").at(-1)?.quotes.at(-1)
-        oldest = Math.max(oldest, clock.now() - (quote?.ts ?? 0))
-      }
-      return oldest
-    }
-
-    /** Sends the book of A whenever it is asked for, which is now and then. Nothing else may be. */
-    function answerBooks({
-      line,
-      snapshot,
-      asked,
-    }: ReturnType<typeof script>): () => void {
-      let answered = line.sent.length
-      return () => {
-        if (line.sent.length === answered) return
-        answered = line.sent.length
-        expect(asked().at(-1)).toBe("get_snapshot A")
-        snapshot(A, ["0.4500", "10.00"], { id: line.lastId })
-      }
-    }
-
     it("stay young while Kalshi answers, for as long as it lasts", () => {
       const test = script({ books: [A] })
       const { line, snapshot, only, clock } = test
@@ -975,6 +984,74 @@ describe("message by message", () => {
         change(A, "0.4500", "1.00")
       }
       expect(line.pings).toEqual([])
+    })
+  })
+
+  describe("the age of the index", () => {
+    const tickOf = ({ only }: ReturnType<typeof script>) => {
+      const tick = only("index").at(-1)?.tick
+      if (!tick) throw new Error("no reading")
+      return tick
+    }
+
+    it.each([
+      ["ahead", 5_000],
+      ["behind", -5_000],
+    ])("is right when our clock is 5 seconds %s", (_way, aheadMs) => {
+      const test = script({ books: [A] }, aheadMs)
+      const { snapshot, index, clock, socket } = test
+      const age = () => quoteAge(tickOf(test), clock.now() + aheadMs)
+      snapshot(A, ["0.4500", "10.00"])
+      const answer = answerBooks(test)
+      let next = clock.now()
+      pass(test, 60_000, () => {
+        answer()
+        if (clock.now() >= next) {
+          // On its way for a fifth of a second.
+          index(200)
+          next += 1_000
+          // Never younger than it is.
+          expect(age()).toBeGreaterThanOrEqual(200)
+        }
+        expect(age()).toBeLessThan(2_000)
+      })
+      expect(socket.status().index.problem).toBeNull()
+      expect(socket.status().index.delayMs).toBeLessThan(1_000)
+      // The index's own time stays on it: the settlement minute is counted by that.
+      expect(tickOf(test).ts).toBeLessThan(clock.now())
+      expect(tickOf(test).ts).toBeGreaterThan(clock.now() - 1_500)
+
+      // No reading comes any more.
+      const before = age()
+      pass(test, 6_000, answer)
+      expect(age()).toBe(before + 6_000)
+      expect(socket.status().index.problem).toBe(
+        "The official index has stopped arriving."
+      )
+    })
+
+    it("counts from the message when a reading claims to be newer than that", () => {
+      const test = script({})
+      test.index(-3_000)
+      expect(tickOf(test).provenTs).toBeLessThanOrEqual(test.clock.now())
+    })
+
+    it("is unknown once our clock was set back, until a new reading is proven", () => {
+      const test = script({ books: [A] })
+      const { index, setClock, clock, only } = test
+      index()
+      const { ts } = tickOf(test)
+      expect(tickOf(test).provenTs).toBeGreaterThan(0)
+      setClock(-1_500)
+      pass(test, 1_000)
+      expect(tickOf(test)).toMatchObject({ ts, provenTs: 0 })
+      const told = only("index").length
+      pass(test, 2_000)
+      expect(only("index")).toHaveLength(told)
+      index()
+      const age = quoteAge(tickOf(test), clock.now() - 1_500)
+      expect(age).toBeGreaterThanOrEqual(0)
+      expect(age).toBeLessThan(2_000)
     })
   })
 

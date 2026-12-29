@@ -46,6 +46,8 @@ export interface SettlementWindow {
 export interface AverageForecast {
   /** Time of the Bitcoin reading behind it. */
   ts: number
+  /** The same by our own clock: see `IndexTick`. */
+  provenTs?: number
   closeTs: number
   /** Where the average is expected to land, in index dollars. */
   mean: number
@@ -129,7 +131,7 @@ export function forecastAverage(
 ): AverageForecast | null {
   const { latest, closeTs } = window
   if (!latest) return null
-  const { ts, value } = latest
+  const { ts, value, provenTs } = latest
   if (ts - volatility.last.ts > (LONGEST_GAP + 1) * MINUTE) return null
 
   const elapsed = secondsIn(window, ts)
@@ -155,7 +157,8 @@ export function forecastAverage(
   }
   const error = estimated * ESTIMATE_ERROR
   const sd = value * Math.sqrt(variance + error * error)
-  return Number.isFinite(mean + sd) ? { ts, closeTs, mean, sd } : null
+  if (!Number.isFinite(mean + sd)) return null
+  return { ts, ...(provenTs !== undefined && { provenTs }), closeTs, mean, sd }
 }
 
 /**
