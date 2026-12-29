@@ -319,6 +319,19 @@ describe("the bot's saved state", () => {
     }
   })
 
+  it("is refused without the advice to move it away when a newer version wrote it", async () => {
+    const good: BotSaved = { ...busy(), lease }
+    const run = good.run && {
+      ...good.run,
+      rule: { ...good.run.rule, schemaVersion: 1_000 },
+    }
+    await write({ ...good, run })
+    const { saved, problem } = await readBotState(store, owner)
+    expect(saved).toBe(null)
+    expect(problem).toContain("written by a newer version")
+    expect(problem).not.toContain("move it away")
+  })
+
   it("is refused when it is damaged in any other way", async () => {
     const good: BotSaved = { ...busy(), lease }
     const damaged: unknown[] = [

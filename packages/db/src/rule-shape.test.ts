@@ -24,8 +24,15 @@ import { memoryStore } from "./blob"
 import { disarmBot, readBotControl, setBotPlan } from "./bot"
 import { readBotState, replaceBotState } from "./bot-state"
 import { ensureSchema } from "./client"
-import { findLockedTrial, listRules, listTrials, saveRule } from "./personal"
-import { savedRules, trials, users } from "./schema"
+import {
+  findLockedTrial,
+  listRules,
+  listRuns,
+  listTrials,
+  saveBotHistory,
+  saveRule,
+} from "./personal"
+import { botRuns, savedRules, trials, users } from "./schema"
 import { openTestDatabase, type TestDatabase } from "./testing/database"
 import { NOW, RULE, trial } from "./testing/samples"
 import { STORED_CONTROL, STORED_RULE, STORED_STATE } from "./testing/stored"
@@ -194,6 +201,36 @@ describe("the rules in the database", () => {
       .from(savedRules)
       .where(eq(savedRules.id, "old"))
     expect(kept).toEqual({ rule: stored, ruleHash })
+  })
+
+  it("are read in the bot's past runs, which are saved as its state has them", async () => {
+    const { db } = test
+    const store = memoryStore()
+    await store.write(CONTROL, STORED_CONTROL)
+    const { plan, limits } = (await readBotControl(store, owner)).control
+    if (plan?.kind !== "rule") throw new Error("There is no rule.")
+    const kept = json(STORED_CONTROL).plan as { rule: Rule }
+    const run = {
+      id: "old",
+      mode: "paper" as const,
+      plan,
+      limits,
+      startedTs: NOW,
+      updatedTs: NOW,
+      endedTs: null,
+      stopReason: null,
+      pnl: 0,
+      fees: 0,
+    }
+    await saveBotHistory(db, owner, { run })
+    const [row] = await db.select({ plan: botRuns.plan }).from(botRuns)
+    expect(row?.plan).toEqual(kept)
+    expect((await listRuns(db, owner)).rows).toEqual([run])
+
+    const newer = { ...run, id: "new", startedTs: NOW + 1 }
+    const changed = { ...newer, plan: { ...plan, rule: next } }
+    await saveBotHistory(db, owner, { run: changed })
+    expect((await listRuns(db, owner)).rows).toEqual([changed, run])
   })
 
   it("keep the new field of a new rule", async () => {

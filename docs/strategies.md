@@ -47,6 +47,13 @@ rewritten.
 - `contentHash` works on the body as it was stored, with the rounding of its own schema
   version.
 
+Before the first new schema version:
+
+- Give `readBotControl` its own problem for a plan from a newer version, without the advice
+  to write the commands anew. Today it says "damaged", and that means off.
+- Let the page refuse such a plan until the bot reports that it can read it, as
+  `knowsMoney` does for the money settings.
+
 To add a schema version:
 
 1. Raise `SCHEMA_VERSION` and change the fields that `readBody` checks.
@@ -54,12 +61,16 @@ To add a schema version:
 3. Add the rounding of the new version in `canonical.ts`. Leave the old ones alone.
 4. Add an example with its hash to `frozen.ts`. Never change one that is there.
 
+Then update the bot before the web app writes the new version, and do not roll either back
+afterwards. An older bot takes a new plan for a damaged one: it ends its run and holds its
+positions to the result.
+
 A test fails when a frozen hash moves, or when a version has no step or no example.
 
 ### Rules saved with their size
 
-The bot's plan (`control.json`), its last run (`state.json`), the saved rules, the trials
-and the record of backtests hold a whole `Rule`. They go by the same `SCHEMA_VERSION` and
+The bot's plan (`control.json`), its last run (`state.json`), its past runs (`bot_runs`), the
+saved rules, the trials and the record of backtests hold a whole `Rule`. They go by the same `SCHEMA_VERSION` and
 the same steps. A rule without a `schemaVersion` is at version 1.
 
 - `readRule` runs the steps, then checks the rule like a new one with `parseRule`. An

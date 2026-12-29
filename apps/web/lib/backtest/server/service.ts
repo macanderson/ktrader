@@ -401,7 +401,8 @@ export async function startRun(
       id: tools.newId(),
       ts: tools.now(),
       datasetVersion: info.version,
-      ruleHash: ruleHash(saved.rule),
+      // The record gets the rule as it was stored, and this is the hash of that.
+      ruleHash: saved.ruleHash,
       rule: saved.rule,
       reaction: request.reaction,
       locked: true,

@@ -23,7 +23,11 @@ import type {
 } from "@ktrader/core"
 import type { OrderTally, TradeTally } from "@ktrader/core/records/bot-trades"
 import { ruleHash as hashOf } from "@ktrader/core/rules/schema"
-import { newRuleToStore, readRule } from "@ktrader/core/strategy/upgrade"
+import {
+  newRuleToStore,
+  readRule,
+  ruleToStore,
+} from "@ktrader/core/strategy/upgrade"
 import {
   and,
   asc,
@@ -138,6 +142,15 @@ function inShapeOfToday<T extends { rule: Rule }>(row: T): T {
 
 /** What goes into the column. Its type is the rule of today, and storage keeps every shape there was. */
 const column = (rule: Rule): Rule => newRuleToStore(rule) as Rule
+
+/** The same for the plan of a run, with its rule as the bot's documents have it. */
+const planColumn = (plan: BotPlan): BotPlan =>
+  plan.kind === "rule"
+    ? { ...plan, rule: ruleToStore(plan.rule) as Rule }
+    : plan
+
+const planOfToday = (plan: BotPlan): BotPlan =>
+  plan.kind === "rule" ? inShapeOfToday(plan) : plan
 
 /** Last changed first. */
 export async function listRules(
@@ -365,7 +378,13 @@ export async function saveBotHistory(
   await db.transaction(async (tx) => {
     await tx
       .insert(botRuns)
-      .values({ ...run, userId, accountId, botId })
+      .values({
+        ...run,
+        plan: planColumn(run.plan),
+        userId,
+        accountId,
+        botId,
+      })
       .onConflictDoUpdate({
         target: [botRuns.userId, botRuns.id],
         set: incoming(botRuns),
@@ -413,7 +432,8 @@ export async function listRuns(
     )
     .orderBy(...newestFirst(botRuns.startedTs, botRuns.id))
     .limit(size + 1)
-  return toPage(rows, size, ({ startedTs, id }) => ({ ts: startedTs, id }))
+  const runs = rows.map((run) => ({ ...run, plan: planOfToday(run.plan) }))
+  return toPage(runs, size, ({ startedTs, id }) => ({ ts: startedTs, id }))
 }
 
 export async function listOrders(
