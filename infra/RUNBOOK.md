@@ -281,19 +281,48 @@ copied ([Neon's guide](https://neon.com/docs/import/migrate-neon-to-another-regi
    read -rs "OLD?Old connection string: "; read -rs "NEW?New connection string: "
    ```
 
+   Make the roles first, because the copy names them in its policies. This runs the part of the migration that makes them:
+
+   ```bash
+   sed '/^GRANT USAGE/,$d' packages/db/migrations/0005_platform_roles.sql | psql "$NEW" --set=ON_ERROR_STOP=1
+   ```
+
+   The policies also name the login that ran the migrations. If it has another name in the new database, make a role of that name there too.
+   Copy and count with a login that gets around row-level security. `pg_dump` stops with any other. This says `t` for the right one:
+
+   ```bash
+   psql "$OLD" -Atc "select rolbypassrls from pg_roles where rolname = current_user"
+   ```
+
    ```bash
    pg_dump --format=custom --no-owner --no-privileges "$OLD" | pg_restore --no-owner --no-privileges --exit-on-error --dbname "$NEW"
    ```
 
-   Database roles are not copied. If the tables use roles for row-level security, make them first by
-   running the migrations' role part on the new database.
+4. Give the roles their rights again. The copy leaves them out, and without them the app cannot read a table.
+   Run `packages/db/scripts/logins.sql` on the new database, then copy the rights of our roles from the old one:
 
-4. Count the rows of every table in both and compare them.
-5. In Vercel, disconnect the old database from the project and connect the new one. In the project's
+   ```bash
+   psql "$NEW" --set=ON_ERROR_STOP=1 --file=packages/db/scripts/logins.sql
+   ```
+
+   ```bash
+   pg_dump --schema-only --no-owner "$OLD" | grep -E '^(GRANT|REVOKE|ALTER DEFAULT PRIVILEGES) .* (TO|FROM) ktrader_' | psql "$NEW" --set=ON_ERROR_STOP=1 --single-transaction
+   ```
+
+   Compare the two lists of rights. This line shows nothing when they are the same:
+
+   ```bash
+   rights="select table_name, column_name, grantee, privilege_type from information_schema.column_privileges where table_schema = 'ktrader' and grantee like 'ktrader\_%' and grantee <> 'ktrader_migrator' union all select table_name, '', grantee, privilege_type from information_schema.table_privileges where table_schema = 'ktrader' and grantee like 'ktrader\_%' and grantee <> 'ktrader_migrator' order by 1, 2, 3, 4"; diff <(psql "$OLD" -Atc "$rights") <(psql "$NEW" -Atc "$rights")
+   ```
+
+   Then give the two logins their passwords, as `packages/db/scripts/README.md` says. Passwords are not copied either.
+
+5. Count the rows of every table in both and compare them.
+6. In Vercel, disconnect the old database from the project and connect the new one. In the project's
    settings, change the functions' region from `iad1` to `cle1`, which is the same place as us-east-2. Deploy again.
-6. Change every `DATABASE_URL` parameter in AWS, the paper bot's too, and start those services again.
-7. Turn the cron jobs on and look at the Journal page.
-8. Keep the old database for a week, then delete that one database. Do **not** remove the Neon integration
+7. Change every `DATABASE_URL` parameter in AWS, the paper bot's too, and start those services again.
+8. Turn the cron jobs on and look at the Journal page.
+9. Keep the old database for a week, then delete that one database. Do **not** remove the Neon integration
    from Vercel: that deletes every database in it, also those of other projects.
 
 The Blob store is in Virginia as well (`iad1`). The paper bot keeps its books there, so for it that delay stays.

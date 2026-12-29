@@ -134,7 +134,7 @@ GRANT SELECT ("account_id", "id", "exchange", "subaccount", "key_name", "scopes"
 -- What an operator may do.
 GRANT SELECT, INSERT, UPDATE, DELETE ON
 	"ktrader"."settings", "ktrader"."saved_rules", "ktrader"."trials", "ktrader"."alerts", "ktrader"."api_credentials",
-	"ktrader"."bot_runs", "ktrader"."bot_orders", "ktrader"."bot_fills", "ktrader"."bot_equity",
+	"ktrader"."bot_runs",
 	"ktrader"."accounts", "ktrader"."users", "ktrader"."members",
 	"ktrader"."products", "ktrader"."product_grants", "ktrader"."prices",
 	"ktrader"."subscriptions", "ktrader"."subscription_items", "ktrader"."access_grants", "ktrader"."billing_events",
@@ -142,6 +142,11 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
 	"ktrader"."trading_connections", "ktrader"."bots", "ktrader"."bot_state", "ktrader"."bot_status", "ktrader"."bot_control",
 	"ktrader"."profit_groups", "ktrader"."profit_statements", "ktrader"."statement_parts",
 	"ktrader"."statement_trades", "ktrader"."statement_adjustments"
+TO "ktrader_operator";
+--> statement-breakpoint
+-- What was traded stays, and so does its run: a run that has any of these cannot go.
+GRANT SELECT, INSERT, UPDATE ON
+	"ktrader"."bot_orders", "ktrader"."bot_fills", "ktrader"."bot_equity"
 TO "ktrader_operator";
 --> statement-breakpoint
 GRANT SELECT, INSERT ON

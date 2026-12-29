@@ -175,6 +175,25 @@ describe("every table with an account", () => {
     }
   })
 
+  it("keeps what a bot traded, and the run it belongs to, from everybody", async () => {
+    const remove = (table: string) =>
+      codeOf(
+        withOperator(
+          OPERATOR,
+          "test",
+          (scope) =>
+            scope.db.execute(
+              sql`delete from ktrader.${sql.identifier(table)} where account_id = 'account-1'`
+            ),
+          db
+        )
+      )
+    for (const table of ["bot_orders", "bot_fills", "bot_equity"])
+      expect(await remove(table), table).toBe("42501")
+    // The operator may remove a run, but not one that has any of these.
+    expect(["23001", "23503"]).toContain(await remove("bot_runs"))
+  })
+
   it("gives an account that does not exist nothing", async () => {
     for (const table of customerTables)
       expect(

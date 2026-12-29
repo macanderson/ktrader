@@ -9,9 +9,12 @@
  * Both are one transaction. The account and the role are set for that
  * transaction only, so the next one on the same connection starts without them.
  *
- * The database handle from `getDb` is neither: it belongs to the owner of the
- * tables, whom no policy stops. It is for market work, which belongs to nobody,
- * and for the tables from before there were accounts.
+ * The database handle from `getDb` is neither. Row-level security is forced on
+ * every table with an account, so it holds for the owner of the tables too: of
+ * those rows the handle reaches only what is the account `owner`'s, in the tables
+ * from before there were accounts. It is for that and for market work, which
+ * belongs to nobody. A superuser or a login with BYPASSRLS gets around every
+ * policy, so the app must not sign in as one once there are customers.
  */
 import { sql } from "drizzle-orm"
 import { PgTransaction } from "drizzle-orm/pg-core"
