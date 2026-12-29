@@ -14,6 +14,7 @@
 import { randomUUID } from "node:crypto"
 
 import {
+  type ActivityLine,
   type BotStatus,
   DEFAULT_LIMITS,
   defaultPlan,
@@ -26,6 +27,7 @@ import {
 } from "@ktrader/core"
 import { LEARNED_ODDS } from "@ktrader/core/rules/every-minute"
 import {
+  activityOf,
   appendSignals,
   chainSignal,
   type Db,
@@ -534,6 +536,31 @@ async function changeLine(store: DocumentStore, viewer: Viewer): Promise<void> {
   await store.write(name, text.replace("by 2.2¢", "by 9.9¢"))
 }
 
+/** The newest lines of the live log, oldest first. */
+const SAMPLE_ACTIVITY: ActivityLine[] = [
+  {
+    ts: BOT_SAMPLE_NOW - 95 * SECOND,
+    level: "warn",
+    kind: "bot",
+    ticker: null,
+    text: "Kalshi has not started sending prices yet.",
+  },
+  {
+    ts: BOT_SAMPLE_NOW - 90 * SECOND,
+    level: "info",
+    kind: "minute",
+    ticker: null,
+    text: "9 min left. No trade: neither side is cheap enough. Odds of UP 52.0%. UP costs 51.0¢, edge -0.7¢. DOWN costs 52.0¢, edge -5.7¢. The rule needs 1.0¢.",
+  },
+  {
+    ts: BOT_SAMPLE_NOW - 30 * SECOND,
+    level: "info",
+    kind: "order",
+    ticker: null,
+    text: "Sent: buy 1 UP at 51.0¢ or better. The odds beat the price.",
+  },
+].map((line, n) => ({ ...line, id: `sample-${n + 1}` }) as ActivityLine)
+
 /** Writes what a scene's bot and its owner would have written by now. */
 async function writeScene(
   scene: BotScene,
@@ -555,6 +582,7 @@ async function writeScene(
   })
   if (!armed.ok) throw new Error(armed.refusal.error)
   clock.now = BOT_SAMPLE_NOW
+  await activityOf(viewer).save(store, { lines: SAMPLE_ACTIVITY })
   const { control } = armed.value.reading
   const status = await writeLog(store, viewer, {
     ...RUNNING,

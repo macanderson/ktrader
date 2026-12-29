@@ -1,0 +1,147 @@
+/**
+ * The live log's sentences: what a rule saw in a turn and why it bought or did
+ * not, and what an order was. Every number in them comes from the same functions
+ * that decide.
+ */
+import type { MarketView } from "../engine"
+import type { MarketSpec, Side } from "../market"
+import type { Fill, OrderRequest } from "../orders"
+import type { Rule } from "../rule"
+import { edgeAt, entryPrice } from "../rules/signal"
+import { onYesScale } from "../rules/side"
+import { CENT, CONTRACT, DOLLAR } from "../units"
+import type { RuleState, Turn } from "./rule-engine"
+
+type Kind = Pick<MarketSpec, "kind">
+
+/** Only the 15-minute contract is a bet on up or down. */
+export const sideName = ({ kind }: Kind, side: Side): string =>
+  kind === "updown"
+    ? side === "yes"
+      ? "UP"
+      : "DOWN"
+    : side === "yes"
+      ? "YES"
+      : "NO"
+
+const cents = (price: number): string => {
+  const text = (price / CENT).toFixed(1)
+  return `${text === "-0.0" ? "0.0" : text}¢`
+}
+
+const amount = (qty: number): string => String(qty / CONTRACT)
+
+const minutesLeft = ({ closeTs }: MarketSpec, turn: number): string => {
+  const seconds = Math.round((closeTs - turn) / 1_000)
+  return seconds % 60 === 0 ? `${seconds / 60} min left` : `${seconds} s left`
+}
+
+const WHY: Record<Exclude<Turn["why"], null>, string> = {
+  early: "it is too early in the window",
+  late: "it is too late in the window",
+  news: "news is due",
+  spread: "the gap between the two prices is too wide",
+  hours: "it is outside the rule's hours",
+  "no signal": "the rule has no signal",
+  price: "the price is outside the rule's range",
+  size: "the order would be too small or too late",
+}
+
+/** "Odds of UP 55.1%. UP costs 54.0¢, edge -0.6¢. DOWN costs 47.0¢, edge -3.7¢. The rule needs 2.0¢." */
+function seenWords(rule: Rule, view: MarketView): string {
+  const { entry } = rule
+  const { spec } = view
+  const which = entry.kind === "edge" ? entry.odds : "blended"
+  const odds = view[which]
+  const sides = (["yes", "no"] as const).map((side) => {
+    const name = sideName(spec, side)
+    const price = entryPrice(rule, side, view)
+    if (price === null) return `${name} has no price.`
+    const edge = edgeAt(rule, side, price, view, which)
+    return `${name} costs ${cents(price)}${edge === null ? "" : `, edge ${cents(edge)}`}.`
+  })
+  return [
+    odds === null
+      ? "No odds."
+      : `Odds of ${sideName(spec, "yes")} ${(odds * 100).toFixed(1)}%.`,
+    ...sides,
+    ...(entry.kind === "edge"
+      ? [`The rule needs ${cents(entry.minEdge * CENT)}.`]
+      : []),
+  ].join(" ")
+}
+
+/** One turn that was decided. `turn` is its moment, and `view` what the decision was made on. */
+export function turnWords(
+  rule: Rule,
+  view: MarketView,
+  turn: number,
+  judged: Turn
+): string {
+  const { spec } = view
+  const isTooDear = judged.why === "no signal" && rule.entry.kind === "edge"
+  const decision =
+    judged.why === null
+      ? `Wants to buy ${orderName(spec, judged.request)}`
+      : `No trade: ${isTooDear ? "neither side is cheap enough" : WHY[judged.why]}`
+  return `${minutesLeft(spec, turn)}. ${decision}. ${seenWords(rule, view)}`
+}
+
+/** Why a turn is not decided yet, going by one look at it. */
+export function undecidedWords(
+  { entry, maxEntries }: Rule,
+  { entries }: RuleState,
+  { orders, bid, ask, ...view }: MarketView
+): string {
+  if (orders.length > 0) return "An earlier order was still open."
+  if (entries >= maxEntries)
+    return "The rule has bought as often as it may in this window."
+  if (bid === null && ask === null) return "There was no price."
+  if (entry.kind === "edge" && view[entry.odds] === null)
+    return "There were no odds."
+  return "The bot was not looking at that moment."
+}
+
+/** A turn that went by without a decision. */
+export const missedWords = (
+  spec: MarketSpec,
+  turn: number,
+  why: string
+): string => `${minutesLeft(spec, turn)}. Turn missed. ${why}`
+
+/** "10 UP at 54.0¢". */
+function orderName(
+  spec: Kind,
+  {
+    book,
+    price,
+    qty,
+    reduceOnly = false,
+  }: Pick<OrderRequest, "book" | "price" | "qty"> & { reduceOnly?: boolean }
+): string {
+  // An offer of YES sells YES when it may only close, and buys NO otherwise.
+  const side: Side = (book === "bid") === reduceOnly ? "no" : "yes"
+  return `${amount(qty)} ${sideName(spec, side)} at ${cents(onYesScale(side, price))}`
+}
+
+/** "Sent: buy 10 UP at 54.0¢ or better. The odds beat the price." */
+export const sentWords = (
+  spec: Kind,
+  request: Omit<OrderRequest, "clientId">
+): string =>
+  `Sent: ${request.reduceOnly ? "sell" : "buy"} ${orderName(spec, request)} or better. ${request.reason}`
+
+/** "Not sent: buy 10 UP at 54.0¢. The price is too old." */
+export const refusedWords = (
+  spec: Kind,
+  request: Omit<OrderRequest, "clientId">,
+  why: string
+): string => `Not sent: buy ${orderName(spec, request)}. ${why}`
+
+/** "Filled: bought 10 UP at 54.0¢, fee $0.18." */
+export const fillWords = (
+  spec: Kind,
+  fill: Pick<Fill, "book" | "price" | "qty" | "fee">,
+  reduceOnly: boolean
+): string =>
+  `Filled: ${reduceOnly ? "sold" : "bought"} ${orderName(spec, { ...fill, reduceOnly })}, fee $${(fill.fee / DOLLAR).toFixed(2)}.`

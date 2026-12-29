@@ -1,10 +1,16 @@
 import { DEFAULT_LIMITS, type BotStatus } from "@ktrader/core"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import type * as Db from "@ktrader/db"
-import { memoryStore, NO_SIGNALS, writeBotStatus } from "@ktrader/db"
+import {
+  activityOf,
+  memoryStore,
+  NO_SIGNALS,
+  writeBotStatus,
+} from "@ktrader/db"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import type {
+  BotActivity,
   BotCommand,
   BotHistory,
   BotReading,
@@ -13,6 +19,7 @@ import type {
 } from "../../bot/api"
 import { PATHS } from "../../bot/api"
 import { MOST_BYTES } from "../../../server/http"
+import { GET as getActivity } from "./activity/route"
 import { POST as postCommand } from "./commands/route"
 import { GET as getHistory } from "./history/route"
 import { GET as getReading } from "./route"
@@ -127,6 +134,47 @@ describe("GET /api/bot", () => {
     const text = await response.text()
     expect(text).not.toContain("secret")
     expect((JSON.parse(text) as Refusal).reason).toBe("unreachable")
+  })
+})
+
+describe("GET /api/bot/activity", () => {
+  const line = (n: number) => ({
+    id: `a-${n}`,
+    ts: n,
+    level: "info" as const,
+    kind: "minute" as const,
+    ticker: null,
+    text: `Line ${n}`,
+  })
+
+  it("answers the owner with the newest line first, and is never kept", async () => {
+    await activityOf(owner).save(store, { lines: [line(1), line(2)] })
+    const response = await getActivity()
+    expect(response.headers.get("Cache-Control")).toBe("no-store")
+    const activity = (await response.json()) as BotActivity
+    expect(activity).toMatchObject({
+      state: "ready",
+      lines: [line(2), line(1)],
+    })
+  })
+
+  it("says that there is none, or that it cannot be read", async () => {
+    const read = async () => (await (await getActivity()).json()) as BotActivity
+    expect(await read()).toMatchObject({ state: "missing", lines: [] })
+    await store.write("bot/owner/activity.json", "{")
+    expect(await read()).toMatchObject({ state: "damaged", lines: [] })
+  })
+
+  it("refuses somebody who may not use the bot, and says when storage is silent", async () => {
+    getViewer.mockResolvedValueOnce(member)
+    expect((await getActivity()).status).toBe(403)
+    store = {
+      ...store,
+      read: () => Promise.reject(new Error("secret://storage is down")),
+    }
+    const response = await getActivity()
+    expect(response.status).toBe(503)
+    expect(await response.text()).not.toContain("secret")
   })
 })
 

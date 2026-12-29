@@ -35,6 +35,7 @@ import {
   listEquity,
   listOrders,
   listRuns,
+  readBotActivity,
   readBotControl,
   readBotStatus,
   readSignals,
@@ -44,6 +45,7 @@ import {
 import { isId } from "@ktrader/db/check"
 
 import type {
+  BotActivity,
   BotCommand,
   BotHistory,
   BotReading,
@@ -281,6 +283,22 @@ export async function readHistory(
     listCommands(tools),
   ])
   return yes({ now, ...log, orders, commands })
+}
+
+/** The bot's live log, newest line first. */
+export async function readActivity(
+  tools: BotTools
+): Promise<Answer<BotActivity>> {
+  const { viewer, store } = tools
+  if (!can(viewer, "practice_bot")) return NOT_ALLOWED
+  if (store.kind === "memory") return NO_FILE_STORAGE
+  try {
+    const found = await readBotActivity(store, viewer)
+    const lines = found.state === "ready" ? [...found.lines].reverse() : []
+    return yes({ now: tools.now(), state: found.state, lines })
+  } catch {
+    return UNREACHABLE
+  }
 }
 
 /** The shortest permission that can be asked for. */
