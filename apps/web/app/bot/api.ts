@@ -33,6 +33,7 @@ import type {
   TradeStats,
 } from "@ktrader/core/records/bot-trades"
 import type { OwnTrade } from "@ktrader/core/records/own-trades"
+import type { BotRelease, StrategyPicks } from "@ktrader/core/release"
 
 import type { BotSide } from "./side"
 
@@ -107,6 +108,11 @@ export type BotCommand =
     }
   /** Gives an order up for lost that nobody can find. `clientId` is our own id for it. */
   | { kind: "clear"; clientId: string }
+  /**
+   * Moves both bots to another version that is ready on their server. Each keeps its
+   * strategy, unless `strategies` names a version of the catalog for it.
+   */
+  | { kind: "move"; commit: string; strategies: StrategyPicks }
 
 export type CommandKind = BotCommand["kind"]
 
@@ -172,6 +178,8 @@ export interface BotReading {
   checksum: string | null
   /** How far the run is from each stop. Null without a status. */
   stops: StopDistance[] | null
+  /** The versions on the bot's server, for both bots. Null when no server says, or when it could not be read. */
+  release: BotRelease | null
 }
 
 /** The chain check of the signal log, and when it was made. */
@@ -316,6 +324,7 @@ export type RefusalReason =
   | "no_such_strategy"
   | "bad_price"
   | "not_lost"
+  | "not_ready"
 
 /** Why the server said no, in words for the person. */
 export interface Refusal {

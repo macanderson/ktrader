@@ -856,6 +856,7 @@ export class Trader {
     this.inbox = []
     this.held = []
     this.unsent = []
+    this.decided = await this.decisionsBefore()
     this.forgetHistory()
     this.controlAt = -Infinity
     const waiting = openOrders(this.saved.ledger).length
@@ -872,6 +873,13 @@ export class Trader {
         `An older version of the bot left ${lost} orders and trades that name no run it still knew. They are in the signal log and not in the history.`
       )
     this.startVenue(now)
+  }
+
+  /** What the process before decided last, so that the page goes on listing it. Nothing else rests on it. */
+  private async decisionsBefore(): Promise<BotTurn[]> {
+    const { store, viewer } = this.options
+    const last = await readBotStatus(store, viewer).catch(() => null)
+    return last?.turns ?? this.decided
   }
 
   private startVenue(now: number): void {

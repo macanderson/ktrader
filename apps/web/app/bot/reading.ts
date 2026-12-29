@@ -19,6 +19,7 @@ import {
   type PaperRunProgress,
   paperRunStart,
 } from "@ktrader/core/go-live/paper-run"
+import type { BotRelease } from "@ktrader/core/release"
 import { isHopeless } from "@ktrader/core/risk/order-machine"
 import { sinceTurn } from "@ktrader/core/sim/rule-engine"
 import { parseMarket } from "@ktrader/kalshi/tickers"
@@ -38,6 +39,8 @@ export interface ReadingParts {
   controlProblem: BotReading["controlProblem"]
   status: (BotStatus & BotStatusDetails) | null
   statusUnreachable: boolean
+  /** None when it is left out. */
+  release?: BotRelease | null
 }
 
 /** Whether the owner's permission to trade holds at this moment. One without an end holds until it is taken back. */
@@ -158,6 +161,7 @@ export function readingOf(parts: ReadingParts): BotReading {
   return {
     ...parts,
     side: parts.side ?? "paper",
+    release: parts.release ?? null,
     silentAfter: status ? status.heartbeatTs + BOT_SILENT_MS : null,
     // Whether the demo exchange is allowed is not in the status. The bot's own note says so when it is not.
     // Nor is the end of the last run: an arm that is older than it reads as given here, and the note says more.

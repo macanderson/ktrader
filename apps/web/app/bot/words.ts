@@ -62,6 +62,7 @@ import type {
 import { LIMIT_FIELDS, type LimitField, limitWords } from "./limits"
 import { settingsNow, sizingSentence } from "./money"
 import { isArmed, type PaperRunReading, paperRunOf } from "./reading"
+import { shortCommit } from "./release"
 import type { BotSide } from "./side"
 
 const MINUTE = 60_000
@@ -586,8 +587,8 @@ function stakeWords(control: BotReading["control"]): string {
 
 /** What each action will do, said before it is done. A paragraph each. */
 export function actionWords(
-  /** The Strategies page says itself what an assigned strategy does. */
-  action: Exclude<BotCommand["kind"], "assign">,
+  /** The Strategies page says itself what an assigned strategy does, and `release.ts` what a move does. */
+  action: Exclude<BotCommand["kind"], "assign" | "move">,
   reading: BotReading,
   now: number
 ): string[] {
@@ -843,6 +844,8 @@ export function commandWords({ command, outcome }: CommandEntry): LogWords {
         return `Change the order size to ${contractWords(command.contracts * CONTRACT)}`
       case "clear":
         return "Clear a lost order"
+      case "move":
+        return `Move both bots to version ${shortCommit(command.commit)}`
     }
   })()
   const detail = ((): string => {

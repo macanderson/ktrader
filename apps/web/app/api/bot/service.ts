@@ -41,12 +41,14 @@ import {
   tradeOf,
   tradeStats,
 } from "@ktrader/core/records/bot-trades"
+import { moveProblem, withMove } from "@ktrader/core/release"
 import { PRICE_ONE } from "@ktrader/core/units"
 import type { Db, DocumentStore } from "@ktrader/db"
 import {
   armBot,
   assignRule,
   can,
+  changeBotRelease,
   checkSignalLog,
   clearBotOrder,
   listEquity,
@@ -56,6 +58,7 @@ import {
   listTradeTallies,
   readBotActivity,
   readBotControl,
+  readBotRelease,
   readBotStatus,
   readOwnTrades,
   readSignals,
@@ -65,6 +68,7 @@ import {
   startPaperRun,
   stopBot,
 } from "@ktrader/db"
+import { isCommit, isStrategyPicks } from "@ktrader/db/bot-release"
 import { isId, isPrice } from "@ktrader/db/check"
 import { parseMarket } from "@ktrader/kalshi/tickers"
 
@@ -179,9 +183,14 @@ export async function readBot(tools: BotTools): Promise<Answer<BotReading>> {
   const { viewer, store, sample } = tools
   if (!can(viewer, "practice_bot")) return NOT_ALLOWED
   const now = tools.now()
-  const { control, problem } = await readBotControl(store, viewer, (error) =>
-    logError("reading the bot's commands", error)
-  )
+  const [{ control, problem }, release] = await Promise.all([
+    readBotControl(store, viewer, (error) =>
+      logError("reading the bot's commands", error)
+    ),
+    readBotRelease(store, viewer).catch(
+      unread("reading the versions of the bot")
+    ),
+  ])
   let status: BotReading["status"] = null
   let statusUnreachable = false
   try {
@@ -201,6 +210,7 @@ export async function readBot(tools: BotTools): Promise<Answer<BotReading>> {
       controlProblem: problem,
       status,
       statusUnreachable,
+      release,
     })
   )
 }
@@ -559,6 +569,12 @@ function parseCommand(
       const { clientId } = sent
       return isId(clientId) ? { kind: "clear", clientId } : BAD_REQUEST
     }
+    case "move": {
+      const { commit, strategies } = sent
+      if (!isCommit(commit) || !isStrategyPicks(strategies)) return BAD_REQUEST
+      const { paper, real } = strategies
+      return { kind: "move", commit, strategies: { paper, real } }
+    }
     default:
       return BAD_REQUEST
   }
@@ -573,6 +589,7 @@ const TAKES_RISK_AWAY: Record<BotCommand["kind"], boolean> = {
   paper_run: false,
   // Without the order in its books the bot can be started again.
   clear: false,
+  move: false,
   stop: true,
 }
 
@@ -766,6 +783,19 @@ async function carryOut(
           "This order can still get an answer. It can be cleared once it has had none for two minutes after its last chance to trade."
         )
       await clearBotOrder(store, viewer, now, clientId)
+      break
+    }
+    case "move": {
+      const ask = { ...command, id: tools.newId() }
+      await changeBotRelease(store, viewer, (saved) => {
+        // An answer got lost on the way, and the first try was saved.
+        if (saved?.move?.id === ask.id) return null
+        const problem = moveProblem(saved, ask, now)
+        if (saved === null || problem !== null)
+          throw new Refused("not_ready", problem ?? "")
+        const { id, commit, strategies } = ask
+        return withMove(saved, { id, commit, strategies }, now)
+      })
       break
     }
   }
