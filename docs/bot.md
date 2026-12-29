@@ -77,6 +77,14 @@ Without `BLOB_READ_WRITE_TOKEN`, a process on a developer's computer keeps its
 documents in `data/documents/` of the repository, which the web app in
 development reads too. That folder is git-ignored.
 
+### Trading along by hand
+
+The status bar says on every page whether the bot's rule would buy the open
+contract, which side and at what price (`docs/architecture.md`, "The status bar").
+To do what the bot does: look at the end of each minute, buy when it says so, at that
+price or less, and hold to the result. A high chance alone is no reason to buy. A side
+that wins 9 times in 10 loses money at 92¢.
+
 ## The documents
 
 The paper bot's live under `bot/<user id>/` in the private store, and those of the bot

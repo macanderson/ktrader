@@ -389,6 +389,27 @@ The account menu (`components/shell/account.tsx`) sits at the end of the status
 bar and at the foot of the settings' sidebar. It shows the avatar and the name
 from `getProfile()`, and leads to the settings.
 
+### The status bar
+
+It is on every page of `app/(app)/`. Next to Bitcoin's price it shows the open
+15-minute contract and both accounts:
+
+- **The call:** the side that is more likely and its chance, as on the Now page.
+  Kalshi's price stands in while ktrader has no odds of its own, and the bar says so.
+- **Buy or not:** what the bot's rule makes of the contract right now, with the
+  side, the price and the expected profit per contract after the fee. It leads to
+  the contract at Kalshi. `ruleNow` in `packages/core/src/call-now.ts` asks the same
+  function that the bot buys by. The rule is the one of the real-money bot while that
+  is started, and else the one of the paper bot. The bot itself decides once in every
+  turn of its rule and holds what it buys to the result, so that is what its results
+  are about.
+- **Real and paper:** what each account is worth: its cash, and what is open at
+  what it cost. `GET /api/bot/accounts` reads it every ten seconds from the status of
+  the two bots. When a bot has gone quiet, its last total stays with the time of it.
+
+The call and the rule's answer are renewed every three seconds together
+(`useHeldDesk`), so that they can be read. In practice mode the accounts are left out.
+
 ## The settings area
 
 `apps/web/lib/settings/registry.ts` lists every setting: domains, their pages,
