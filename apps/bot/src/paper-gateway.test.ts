@@ -257,11 +257,18 @@ describe("the paper gateway", () => {
     gateway.advance(START + 14_000)
     expect(gateway.problem).toBe(null)
     gateway.advance(START + 20_000)
-    expect(gateway.problem).toBe("No prices have arrived for 20 seconds.")
+    const since = new Date(START).toISOString().slice(11, 19)
+    const problem = `No prices have arrived since ${since} UTC.`
+    expect(gateway.problem).toBe(problem)
+    expect(gateway.quietSinceTs).toBe(START)
+    // The words stay the same however long it lasts.
+    gateway.advance(START + 80_000)
+    expect(gateway.problem).toBe(problem)
     gateway.hear(
-      bookAt(START + 21_000, [[48, 100]], [[50, 100]]),
-      START + 21_000
+      bookAt(START + 81_000, [[48, 100]], [[50, 100]]),
+      START + 81_000
     )
     expect(gateway.problem).toBe(null)
+    expect(gateway.quietSinceTs).toBe(null)
   })
 })
