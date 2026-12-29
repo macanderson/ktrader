@@ -518,27 +518,70 @@ export function listOrderTallies(
     .groupBy(runId)
 }
 
-/** Newest first, up to 5,000 a page. */
+/** The most points of one curve: more only repeat pixels of the chart. */
+const MOST_POINTS = 400
+
+/**
+ * The profit curve of a whole run, oldest first, in at most 400 points. A longer
+ * curve is cut into steps of the same length in time. Its first and last point
+ * stay, and so do the lowest and highest of each step, so that no dip is lost.
+ *
+ * The curves of the oldest runs include the profit their day had brought before
+ * the run. They are shown as they were written: no row says how much that was,
+ * and one run can hold points with it and without it.
+ */
 export async function listEquity(
   db: Db,
   { userId }: Viewer,
-  runId: string,
-  { cursor, limit }: PageRequest = {}
-): Promise<Page<EquityPoint>> {
-  const size = pageSize(limit, 5_000)
-  const rows = await db
-    .select({ ts: botEquity.ts, pnl: botEquity.pnl })
-    .from(botEquity)
+  runId: string
+): Promise<EquityPoint[]> {
+  const { ts, pnl } = botEquity
+  const points = db.$with("points").as(
+    db
+      .select({
+        ts,
+        pnl,
+        count: sql<string>`count(*) over ()`.as("count"),
+        first: sql`min(${ts}) over ()`.as("first"),
+        last: sql`max(${ts}) over ()`.as("last"),
+      })
+      .from(botEquity)
+      .where(and(eq(botEquity.userId, userId), eq(botEquity.runId, runId)))
+  )
+  // Two points a step, besides the first and the last. Rounded up to a whole
+  // millisecond, so that nothing but the last point can fall behind the steps.
+  const steps = MOST_POINTS / 2 - 1
+  const seconds = sql`greatest(ceil(extract(epoch from ${points.last} - ${points.first}) * 1000 / ${steps}::int), 1) / 1000`
+  const step = sql`date_bin(make_interval(secs => ${seconds}), ${points.ts}, ${points.first})`
+  const ranked = db.$with("ranked").as(
+    db
+      .select({
+        ts: points.ts,
+        pnl: points.pnl,
+        isEnd:
+          sql<boolean>`${points.ts} in (${points.first}, ${points.last})`.as(
+            "is_end"
+          ),
+        isShort: sql<boolean>`${points.count} <= ${MOST_POINTS}::int`.as(
+          "is_short"
+        ),
+        low: sql`row_number() over (partition by ${step} order by ${points.pnl}, ${points.ts})`.as(
+          "low"
+        ),
+        high: sql`row_number() over (partition by ${step} order by ${points.pnl} desc, ${points.ts})`.as(
+          "high"
+        ),
+      })
+      .from(points)
+  )
+  return db
+    .with(points, ranked)
+    .select({ ts: ranked.ts, pnl: ranked.pnl })
+    .from(ranked)
     .where(
-      and(
-        eq(botEquity.userId, userId),
-        eq(botEquity.runId, runId),
-        olderThan(botEquity.ts, botEquity.runId, cursor)
-      )
+      sql`${ranked.isShort} or ${ranked.isEnd} or ${ranked.low} = 1 or ${ranked.high} = 1`
     )
-    .orderBy(desc(botEquity.ts))
-    .limit(size + 1)
-  return toPage(rows, size, ({ ts }) => ({ ts, id: runId }))
+    .orderBy(asc(ranked.ts))
 }
 
 // Alerts
