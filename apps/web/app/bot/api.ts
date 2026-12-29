@@ -100,6 +100,8 @@ export interface BotReading {
   /** The server's clock when this was read. Every age on the page is counted from it. */
   now: number
   storage: Storage
+  /** The commit of main that this app runs, in full. Null when it is not known or not on main. */
+  commit: string | null
   /** What the owner wants. Reads as "off" whenever `controlProblem` is set. */
   control: BotControl
   controlProblem: "missing" | "damaged" | "unreachable" | null

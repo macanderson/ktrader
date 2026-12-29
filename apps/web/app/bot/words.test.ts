@@ -31,6 +31,7 @@ import {
   type Reported,
   spanWords,
   priceWords,
+  updateCommand,
 } from "./words"
 
 const SECOND = 1_000
@@ -93,6 +94,7 @@ const reading = (
     sample: null,
     now: NOW,
     storage: "blob",
+    commit: null,
     control: { ...CONTROL, ...control },
     controlProblem: null,
     status: status === null ? null : { ...STATUS, ...status },
@@ -104,6 +106,17 @@ const said = (
   control: Partial<BotControl> = {},
   now = NOW
 ) => headline(reading(status, control) as Reported, now)
+
+describe("the command that updates an older bot", () => {
+  it("names the whole commit, which the server insists on", () => {
+    const commit = "0123456789abcdef0123456789abcdef01234567"
+    expect(updateCommand(commit)).toBe(`sudo ktrader-bot update ${commit}`)
+  })
+
+  it("leaves a gap that is plain to see when the commit is not known", () => {
+    expect(updateCommand(null)).toBe("sudo ktrader-bot update <commit>")
+  })
+})
 
 describe("an arm right after another command", () => {
   const behind = { revision: NOW - SECOND }

@@ -170,7 +170,8 @@ The first `armBot` on paper writes the values in the table, and `PAPER_LIMITS` i
 place of limits that nobody changed. A bot from before there were money settings
 takes a document that has them for a damaged one, also when they are null, and goes
 off. Such a bot leaves `money` out of its status. Then the page writes none, an arm
-takes out those that are there, and the page asks for an update of the bot.
+takes out those that are there, and the page shows the command that brings the bot to
+the commit the web app itself runs.
 
 **Going back to an older version.** An older bot stays off until the page arms it
 again. The money settings are lost with that arm, so the next version that knows

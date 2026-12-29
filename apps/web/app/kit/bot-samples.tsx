@@ -296,6 +296,7 @@ function botSample({
     sample: null,
     now: SAMPLE_NOW,
     storage: "blob",
+    commit: null,
     control: {
       revision: status.revision,
       updatedTs: RUN_START - 20 * SECOND,

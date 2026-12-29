@@ -22,6 +22,7 @@ export interface ReadingParts {
   /** The clock of whoever read the documents. */
   now: number
   storage: BotReading["storage"]
+  commit: string | null
   control: BotControl
   controlProblem: BotReading["controlProblem"]
   status: (BotStatus & BotStatusDetails) | null
