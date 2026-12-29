@@ -211,13 +211,13 @@ export async function advancePlaybook(
   const last = value && stateOf(value, playbook)
   const reached = last?.through ?? null
   const through = await goOnFrom(load, series, reached, now, signal)
-  const { memory, picks } = last ?? {
-    memory: newMemory(
+  const memory =
+    last?.memory ??
+    newMemory(
       rules.map(({ id }) => id),
       settings
-    ),
-    picks: [],
-  }
+    )
+  const picks = last?.picks ?? []
   const until = Math.min(now, trust.through)
   const next = await nextBars(load, series, through, until, signal)
   if (!next) return false

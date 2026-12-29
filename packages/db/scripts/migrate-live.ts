@@ -29,7 +29,9 @@ async function main(env: Record<string, string | undefined>): Promise<void> {
   const isMain = env.VERCEL_GIT_COMMIT_REF === "main"
   const missing = await runDeploy(url, { onlyLook: !isMain })
   if (missing > 0)
-    throw new Error("Only a build of main applies them: merge this branch.")
+    throw new Error(
+      "Only a build that Vercel starts for a push to main applies them: merge this branch."
+    )
 }
 
 const started = process.argv[1]

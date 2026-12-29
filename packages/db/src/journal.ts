@@ -485,13 +485,19 @@ async function addToHour(
     const found = await Promise.all(names.map((name) => store.read(name)))
     names.forEach((name, i) => {
       const document = found[i]
-      if (document) saved[name] = fromJson(document.body)
+      if (!document) return
+      const added = fromJson(document.body)
+      // A minute that Postgres refused goes early, and can be recorded once more after that.
+      const [before, after] = [parseMinute(saved[name]), parseMinute(added)]
+      saved[name] = before && after ? join([before, after]) : added
     })
     const body = gzipSync(JSON.stringify(saved))
     if ((await store.compareAndSwap(archiveOf(hour), body, etag)) !== null)
       return
   }
-  throw new Error(`${archiveOf(hour)} kept changing while it was being updated.`)
+  throw new Error(
+    `${archiveOf(hour)} kept changing while it was being updated.`
+  )
 }
 
 /** Moves documents out of the journal into the archive. None goes before it is there. */
@@ -812,7 +818,9 @@ async function copyDocument(
   // One bad document must not hold up all the ones after it.
   await store.write(`journal-damaged/${name.slice(PREFIX.length)}`, found.body)
   // `journal-damaged/` is emptied after a month. What can be read is kept for good, like every other minute.
-  if (minute && Number.isFinite(recordedTs)) await archive(store, [name])
+  // When that fails the document stays for the next run, and the ones after it still get their turn.
+  if (minute && Number.isFinite(recordedTs))
+    await archive(store, [name]).catch(() => undefined)
   else await store.remove([name])
   return false
 }

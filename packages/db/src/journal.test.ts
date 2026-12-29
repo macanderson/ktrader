@@ -698,7 +698,7 @@ describe("flushJournal", () => {
       `select ticker, (minute - ${NOW / MINUTE})::int as at
        from ktrader.predictions where ticker <> 'WINDOW' order by ticker, minute`
     )
-    // Five minutes are left at 25, which is scored. The one before it stands in when that is missing.
+    // Five minutes are left at 25, which is scored. The one before it keeps a trace of the contract when that is missing.
     expect(rows).toEqual([
       { ticker: "CALL", at: 3 },
       { ticker: "RANGE", at: 24 },
@@ -770,6 +770,36 @@ describe("flushJournal", () => {
       expect(other.hasRun).toBe(true)
       expect((await readArchivedHour(store, NOW)).news).toHaveLength(2)
       expect(await names("journal/")).toEqual([])
+    })
+
+    /** Fine on its own, but Postgres refuses two results for one contract. */
+    const saveRefused = () =>
+      store.write(
+        "journal/2026-12-28/13-15.json",
+        JSON.stringify({
+          ...EMPTY,
+          outcomes: [outcome(), { ...outcome(), result: "no" }],
+          news: [newsItem({ id: "refused" })],
+        })
+      )
+
+    it("adds to a refused minute that is recorded once more", async () => {
+      await saveRefused()
+      await flushJournal(store, at(1), open)
+      await save(0)
+      await flushJournal(store, at(0) + 9 * HOUR, open)
+      const { news } = await readArchivedHour(store, NOW)
+      expect(news.map(({ id }) => id)).toEqual(["refused", "news-0"])
+    })
+
+    it("copies the minutes after a refused one although its file is damaged", async () => {
+      await store.write(FILE, "damaged")
+      await saveRefused()
+      await save(1)
+      const report = await flushJournal(store, at(2), open)
+      expect(report).toMatchObject({ status: "done", copied: 1 })
+      expect(await count("predictions")).toBe(1)
+      expect(await names("journal/")).toContain("journal/2026-12-28/13-15.json")
     })
 
     it("does not write over a damaged file, and keeps the documents", async () => {

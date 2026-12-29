@@ -26,7 +26,8 @@ Redeploy in Vercel.
 
 A preview applies nothing. It has no database. When you promote a preview of another
 branch to production, its build only looks, and fails when a migration is missing: merge
-the branch instead.
+the branch instead. The same goes for a deployment that was started with Vercel's command
+line, which may not say which branch it is.
 
 **Going back.** Vercel's Instant Rollback keeps the new tables, and the older version
 works with them. From then on merges are built and still change the tables, but none goes

@@ -114,7 +114,8 @@ The schedules and limits are in `apps/web/vercel.json`. A test
    Learning begins 45 days back, or a day after the end of Kalshi's archive when that
    is later. The archive gives prices for one contract at a time, and six hours of
    price levels take longer that way than a run has. A step that never ends saves
-   nothing.
+   nothing. After a pause of more than a month it goes on after the archive too, and
+   what closed in between is never learned from.
 
 2. **One desk.** It builds the same engine the browser's worker runs, gives it
    Bitcoin's last 26 hours and the calendar, opens a hub of its own and listens.
@@ -187,6 +188,8 @@ is in the server's environment only, never in the repository.
   in, and never changed. It begins 45 days back. The hourly dataset
   begins where Kalshi's quick endpoints do when that is later, for the same reason as
   learning. The 15-minute one has few contracts and can be read from the archive.
+  After a pause of more than a month the hourly dataset skips the days that are only in
+  the archive. The manifest does not list them.
 - **Missing events.** An event that still has no result when its day is saved is not in
   the data. The manifest keeps the number of them with the day (`missingEvents`), the
   report adds them up as `unsettled`, and the Backtest page shows them. A day from before
@@ -351,9 +354,10 @@ The minute job writes about 51 predictions a minute: the window, and 25 levels
 and 25 ranges of the hour that is open. That is about 73,000 a day, too many for the
 database. `isForPostgres` in `packages/db/src/journal.ts` picks the ones that go there:
 every minute of a 15-minute window, every call to buy, and for each hourly contract
-the prediction that is scored, made with five minutes left, and the one before it, in
-case that one is missing. That is about 3,900 rows a day, and the calls. The Blob store
-has all of them, in `journal-archive/`.
+the prediction that is scored, made with five minutes left, and the one before it. That
+one is never scored. It keeps a trace of the contract, so that its result is still
+asked for when the job missed the minute after. That is about 3,900 rows a day, and
+the calls. The Blob store has all of them, in `journal-archive/`.
 `flushJournal` stops copying when the database holds `JOURNAL_LIMIT_MB` (900 when it is
 not set) and reports `database_full`. Then the minutes wait in the Blob store and the
 minute job answers `500` each time it tries. From 70% on every copy says so in the
