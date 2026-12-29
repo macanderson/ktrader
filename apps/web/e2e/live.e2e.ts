@@ -294,6 +294,8 @@ test("the gallery shows its own samples under a clock that stands still", async 
   await expect(bar).toContainText("$50,113.42")
   await expect(bar.getByRole("timer")).toHaveText(/^\d\d:\d\d/)
   await expect(sample).toContainText(/Odds (up|down)\s*[\d.]+%/)
+  // The chart's code loads after the page, and its table adds tabs and line breaks to the words.
+  await expect(sample.locator("figure canvas").first()).toBeVisible()
 
   const words = await sample.innerText()
   const price = await bitcoin(page).innerText()
