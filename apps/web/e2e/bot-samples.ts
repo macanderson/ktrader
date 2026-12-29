@@ -665,6 +665,12 @@ async function writeHistory(viewer: Viewer): Promise<Db> {
       mode: "paper",
       plan: defaultPlan(),
       limits: DEFAULT_LIMITS,
+      limitChanges: [
+        {
+          ts: BOT_SAMPLE_NOW - 10 * MINUTE,
+          limits: { ...DEFAULT_LIMITS, maxOpenOrders: 2 },
+        },
+      ],
       startedTs: RUN_START,
       updatedTs: BOT_SAMPLE_NOW - 3 * SECOND,
       endedTs: null,

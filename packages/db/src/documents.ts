@@ -28,7 +28,7 @@ import {
   isText,
   listOf,
   oneOf,
-  optional,
+  orMissing,
   shape,
 } from "./check"
 
@@ -184,10 +184,10 @@ const isManifest = shape<DatasetManifest>({
       from: isMoment,
       to: isMoment,
       bytes: isInteger,
-      missingEvents: optional(isCount),
+      missingEvents: orMissing(isCount),
     })
   ),
-  emptyDays: optional(
+  emptyDays: orMissing(
     listOf(
       shape<EmptyDay>({
         from: isMoment,

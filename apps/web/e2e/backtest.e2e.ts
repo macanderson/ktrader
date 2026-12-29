@@ -217,6 +217,9 @@ test("stays usable while a run is under way, and stops it", async ({
 
   await form.getByRole("button", { name: "Stop" }).click()
   await expect(form.getByRole("status")).toContainText("The run was stopped")
+  await expect(form.getByRole("status")).toContainText(
+    "It showed no result, so it does not count as a try."
+  )
   await expect(progress).toHaveCount(0)
   await expect(runButton(page)).toBeEnabled()
   // A run that showed no result is no try.
@@ -307,6 +310,9 @@ test("keeps the locked weeks shut, whatever the browser's clock says", async ({
     `Oct 12 to Oct 15, 2026: ${LOCKED_DAYS} days, ${LOCKED_DAYS * PER_DAY} contracts`
   )
   await expect(lock).toContainText("The oldest of them opens on Nov 16, 2026")
+  await expect(lock).toContainText(
+    "The look is used up as soon as its run starts, even when you stop the run."
+  )
   // Without a database no rule can be committed, so nothing opens them.
   await expect(lock).toContainText(
     "A committed rule is kept in the database, and there is none."

@@ -2,7 +2,7 @@
  * Keeps up to date how far our own odds can be trusted, one document per series.
  *
  * All of it follows from finished markets. If the document is lost or damaged, the
- * last month and a half is read again. What the months before that taught comes from
+ * last weeks are read again (`beginningOf`). What the months before that taught comes from
  * a second document that never changes. Without it the trust starts near zero, and
  * hardly any contract looks cheap for months.
  */
@@ -32,10 +32,10 @@ import {
 
 import {
   type BarsLoader,
+  beginningOf,
   nextBars,
   PAST_SERIES,
   type PastSeries,
-  startFor,
 } from "./bars"
 
 /** Nights kept for the Lab page and for rules that are replayed: a month and a half is needed. */
@@ -127,7 +127,7 @@ export async function advanceTrust(
 ): Promise<boolean> {
   const document = documentOf(series)
   const { value, etag } = await document.load(store)
-  const from = value?.through ?? startFor(series, now)
+  const from = value?.through ?? (await beginningOf(load, series, now, signal))
   const next = await nextBars(load, series, from, now, signal)
   if (!next) return false
   const known = value?.learned ?? null

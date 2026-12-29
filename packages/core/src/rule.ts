@@ -96,12 +96,21 @@ export interface Rule {
   /**
    * Buys in turns: every so many seconds, counted back from the close, the rule
    * looks once and may buy again, also while it holds what it bought before.
-   * Then `maxEntries` counts the orders sent, filled or not, and there is no
-   * other pause. Left out, the rule makes one trade after the other. Such a rule
-   * trades on paper only (`permission` in `bot.ts`).
+   * Then `maxEntries` counts the orders sent, filled or not, and `cooldown` counts
+   * from the turn that sent one: turns within it are left out (`turnPause`). Left
+   * out, the rule makes one trade after the other. Such a rule trades on paper only
+   * (`permission` in `bot.ts`).
    */
   every?: number
 }
+
+/**
+ * How many seconds after a turn that bought a rule that buys in turns may buy
+ * again: at the first turn that is no earlier than the pause. A pause that is no
+ * longer than the time between two turns changes nothing.
+ */
+export const turnPause = (every: number, cooldown: number): number =>
+  Math.max(1, Math.ceil(cooldown / every)) * every
 
 /** How quickly orders reach the exchange. Every result states the reaction time it assumed. */
 export interface Reaction {

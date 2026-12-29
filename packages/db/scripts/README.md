@@ -17,7 +17,23 @@ customers has to take `ktrader_operator` too.
 
 ## The deploy step
 
-From the root of the repository, on the commit that is about to go live:
+**A merge to `main` runs it for you.** Every production build on Vercel first runs
+`migrate-live.ts` in this folder: `buildCommand` in `apps/web/vercel.json` starts it.
+It applies what is missing, and only then is the new version built and put live. When
+a migration fails, the build fails, its log says why, and the version before stays live.
+Correct the migration and merge again. If only the database did not answer, choose
+Redeploy in Vercel.
+
+A preview applies nothing. It has no database.
+
+The version that is live must still work with the new tables, because it runs on until
+the new one is built. So take something away in two steps: first the code that uses it,
+then the column, in a later pull request.
+
+Merging does not update the bot's server. Update it after the merge has gone live, so
+that it finds the tables it needs.
+
+To run the step by hand, from the root of the repository, on the commit you want:
 
 ```bash
 read -rs DATABASE_OWNER_URL && export DATABASE_OWNER_URL
@@ -29,10 +45,6 @@ unset DATABASE_OWNER_URL
 The first line waits for the connection string and does not show it: paste it and
 press Enter. `--check` only looks, and lists what is still to apply. The next line
 applies it. Running it twice does no harm.
-
-**Run it before you merge** a pull request with a migration, because Vercel puts
-`main` live at once. The version that is live must still work with the new tables,
-so take something away in two steps: first the code that uses it, then the column.
 
 It stops, and changes nothing, when the two lists do not agree. The message names
 the migration:
@@ -81,8 +93,10 @@ Do this in a quiet minute. Until step 5 nothing changes for the app.
    button may do much more. Keep both passwords in your password manager.
 
 4. The connection strings are today's one with another name and password in front of
-   the `@`. The one of `ktrader_migrator` goes in your password manager and is what
-   the deploy step asks for. It never goes into Vercel or onto the bot's server.
+   the `@`. The one of `ktrader_migrator` goes in your password manager. In Vercel,
+   add it as `DATABASE_OWNER_URL`, as a Secret and for production only, so that a merge
+   can go on applying migrations. The web app's functions can then read it too, but no
+   code of the app does. It never goes onto the bot's server.
 5. In Vercel, set `DATABASE_URL` to the string of `ktrader_runtime`. If Vercel does
    not let you change it because the Neon store set it, disconnect the store from
    the project and add `DATABASE_URL` yourself. That removes the settings with the

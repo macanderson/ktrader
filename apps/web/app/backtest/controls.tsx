@@ -49,6 +49,7 @@ import type {
   Outcome,
   Progress as RunProgress,
 } from "@/lib/backtest/store"
+import { noteWords } from "@/lib/backtest/store"
 
 import { RuleForm } from "./rule-form"
 
@@ -383,7 +384,8 @@ const NOTE_TITLES: Record<Note["kind"], string> = {
   stopped: "The run was stopped",
 }
 
-function RunNote({ note: { kind, text, lookUsed } }: { note: Note }) {
+function RunNote({ note }: { note: Note }) {
+  const { kind } = note
   return (
     <div
       role={kind === "stopped" ? "status" : "alert"}
@@ -395,11 +397,7 @@ function RunNote({ note: { kind, text, lookUsed } }: { note: Note }) {
       />
       <div className="min-w-0">
         <p className="font-medium">{NOTE_TITLES[kind]}</p>
-        <p className="text-muted-foreground">
-          {kind === "stopped" ? "It does not count as a try." : text}{" "}
-          {lookUsed &&
-            "This was the rule's one look at the locked weeks, and it is used up."}
-        </p>
+        <p className="text-muted-foreground">{noteWords(note)}</p>
       </div>
     </div>
   )

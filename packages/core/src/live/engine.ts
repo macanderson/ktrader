@@ -23,7 +23,7 @@ import type { ParentOrder } from "../flow"
 import { buildFeatures } from "../learning/features"
 import { combine, trustAt } from "../learning/trust"
 import type { Learned } from "../learning/trust"
-import { impliedOdds } from "../market"
+import { impliedOdds, isOlder, quoteAge } from "../market"
 import type { Book, IndexTick, MarketSpec, Quote, Side } from "../market"
 import type { CalendarEvent } from "../news"
 import { planOf } from "../plan"
@@ -187,7 +187,8 @@ export function createEngine(inputs: EngineInputs): Engine {
 
   function addQuote(quote: Quote): void {
     const { ticker, ts, bid, ask } = quote
-    if (!specs.has(ticker) || ts < (quotes.get(ticker)?.ts ?? 0)) return
+    const last = quotes.get(ticker)
+    if (!specs.has(ticker) || (last && isOlder(quote, last))) return
     newestTs = Math.max(newestTs, ts)
     kalshiTs = Math.max(kalshiTs, ts)
     quotes.set(ticker, quote)
@@ -288,7 +289,7 @@ export function createEngine(inputs: EngineInputs): Engine {
     function assess(spec: MarketSpec, atRisk: Micros = 0): Assessment {
       const { ticker, seriesTicker, kind, openTs, closeTs } = spec
       const last = quotes.get(ticker) ?? null
-      const quote = last && now - last.ts <= QUOTE_MS ? last : null
+      const quote = last && quoteAge(last, now) <= QUOTE_MS ? last : null
       const market = quote && impliedOdds(quote)
       const expected = forecast(closeTs)
       const fair = expected && fairValue(spec, expected)
@@ -520,7 +521,7 @@ export function createEngine(inputs: EngineInputs): Engine {
         ask: quote?.ask ?? null,
         bidQty: quote?.bidQty ?? 0,
         askQty: quote?.askQty ?? 0,
-        quoteAgeMs: quote ? now - quote.ts : Infinity,
+        quoteAgeMs: quote ? quoteAge(quote, now) : Infinity,
         model: isSound ? score.model : null,
         blended: isSound ? score.blended : null,
         lastWindowSd,

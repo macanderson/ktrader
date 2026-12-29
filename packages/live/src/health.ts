@@ -30,13 +30,14 @@ export interface PollStatus extends Reads {
 }
 
 export function liveHealth(feed: SocketStatus, now: number): FeedHealth {
-  const { isLive, lastTs, delayMs, problem } = feed
+  const { isLive, lastTs, delayMs, clockGapMs, problem } = feed
   return {
     id: "kalshi",
     label: "Kalshi",
     state: isLive ? "live" : "connecting",
     lastTs,
     delayMs,
+    ...(clockGapMs !== null && { clockGapMs }),
     note: maintenance(now) ?? (isLive ? null : problem),
   }
 }

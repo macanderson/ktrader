@@ -92,7 +92,8 @@ export function LockedWeeks({
             ` The oldest of them opens on ${dayWords(dayOf(dataset.opensTs))}, when a newer week takes its place.`}
         </p>
         <p className="mt-2 text-muted-foreground">
-          Before that, a committed rule may look at them once.
+          Before that, a committed rule may look at them once. The look is used
+          up as soon as its run starts, even when you stop the run.
         </p>
         {missingWords(missing).map((text) => (
           <p key={text} className="mt-2">
@@ -297,8 +298,9 @@ function OpenLook({
             <DialogDescription>
               The committed rule runs on the{" "}
               {counted(count, "locked day", "locked days")}, {days}. Whatever
-              comes out stands. The look cannot be repeated, and it is used up
-              even when the run is stopped or the page is closed.
+              comes out stands. The look cannot be repeated. It is used up as
+              soon as the run starts, even when you stop the run or close the
+              page.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

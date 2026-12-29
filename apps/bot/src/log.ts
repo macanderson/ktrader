@@ -41,6 +41,7 @@ export type LogEvent =
   | "history_saved"
   | "history_incomplete"
   | "prices"
+  | "clock"
   | "inputs_failed"
   | "inputs_read"
   | "settings"
@@ -92,5 +93,37 @@ export function priceNews(log: Log): (event: LiveEvent) => void {
     if (news === null || news === told) return
     told = news
     log(isLive ? "info" : "warn", news, { event: "prices" })
+  }
+}
+
+/** Clocks that differ by more than this clearly differ. A gap has to shrink to half of it before they agree again. */
+const CLOCK_GAP_MS = 1_000
+
+/** Says when this computer's clock and Kalshi's clearly differ, and when they agree again, each time once. */
+export function clockNews(log: Log): (event: LiveEvent) => void {
+  /** Which way the clock was wrong when we last said so. */
+  let told: "ahead of" | "behind" | null = null
+  return (event) => {
+    if (event.type !== "health") return
+    const gapMs = event.feeds.find(({ id }) => id === "kalshi")?.clockGapMs
+    if (gapMs === undefined) return
+    const size = Math.abs(gapMs)
+    if (size >= CLOCK_GAP_MS) {
+      const way = gapMs > 0 ? "behind" : "ahead of"
+      if (way === told) return
+      told = way
+      // Rounded down, because it is the least that the clocks differ.
+      const seconds = (Math.floor(size / 100) / 10).toFixed(1)
+      log(
+        "warn",
+        `This computer's clock is at least ${seconds} seconds ${way} Kalshi's, so set it right: the bot measures the time to a market's close with it.`,
+        { event: "clock" }
+      )
+    } else if (told !== null && size <= CLOCK_GAP_MS / 2) {
+      told = null
+      log("info", "This computer's clock and Kalshi's agree again.", {
+        event: "clock",
+      })
+    }
   }
 }

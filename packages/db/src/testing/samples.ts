@@ -247,6 +247,7 @@ export const run = (changes: Partial<BotRun> = {}): BotRun => ({
   mode: "paper",
   plan: { kind: "rule", rule: RULE, counted: false, checksum: null },
   limits: DEFAULT_LIMITS,
+  limitChanges: [],
   startedTs: NOW,
   updatedTs: NOW,
   endedTs: null,

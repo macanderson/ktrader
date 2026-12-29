@@ -28,9 +28,14 @@
  *   plan's checksum is the checksum of the rule as this code would trade it. When
  *   the code under a run changes, the run stays open: what it holds is managed
  *   to its end, and nothing new is opened.
+ * - **A run gets what it bought.** The account counts everything that is held,
+ *   whoever bought it, and the stops go by that. The profit of a run is made of the
+ *   fills of its own orders and their results, also when those arrive later.
  * - **The history gets every row once it can.** What the database has not
  *   confirmed stays in the state document, with the run it belongs to.
  */
+import { createHash } from "node:crypto"
+
 import type {
   ActivityLine,
   Book,
@@ -59,10 +64,13 @@ import type {
 } from "@ktrader/core"
 import {
   accountValue,
+  confirmedTs,
   asksNewAccount,
+  canonicalJson,
   checksumLike,
   CONTRACT,
   DOLLAR,
+  isOlder,
   moneyOf,
   moneySizer,
   permission,
@@ -148,11 +156,15 @@ import {
   positionMismatch,
   remainderFills,
   seenBook,
+  sharedMarkets,
+  shareFill,
+  shareResult,
   withCash,
 } from "./books"
+import type { RunGain } from "./books"
 import type { Level, Log, LogEvent } from "./log"
 import { reasonOf, sentence } from "./log"
-import { accountOf, booksOf, runIdOf, usefulRuns } from "./saved"
+import { booksOf, gainOfRun, runIdOf, usefulRuns } from "./saved"
 import type { Books, RunRow, TradedRun } from "./saved"
 import { newChain, oldSignalsFolder, putSignalsAside } from "./signal-chain"
 import { TurnTracer } from "./turn-trace"
@@ -195,7 +207,7 @@ export interface TraderTiming {
   retireMs: number
   /** Between two tries to reach the exchange. */
   venueRetryMs: number
-  /** How late a price may be written down and still count as the price of its moment. */
+  /** How late a price may be written down, and how old it may be, to count as the price of its moment. */
   quoteSlackMs: number
   /** Between two saves of the history while nothing happens. A fill, a result and the end of a run are saved at once. */
   historyMs: number
@@ -394,8 +406,19 @@ const plain = (order: Order & { mayHaveClosed?: number }): Order => {
 }
 
 /** What changes in a run's row of the history. */
-const wordsOf = ({ id, endedTs, stopReason, pnl, fees }: RunRow): string =>
-  [id, endedTs, stopReason, pnl, fees].join()
+const wordsOf = ({
+  id,
+  endedTs,
+  stopReason,
+  pnl,
+  fees,
+  limitChanges,
+}: RunRow): string =>
+  [id, endedTs, stopReason, pnl, fees, limitChanges.length].join()
+
+/** Names one version of the state, to know it again when the store shows it. */
+const nameOfSave = (saved: BotSaved): string =>
+  createHash("sha256").update(JSON.stringify(saved)).digest("hex")
 
 const pointId = ({ runId, ts }: { runId: string; ts: number }): string =>
   `${runId}:${ts}`
@@ -424,6 +447,8 @@ export class Trader {
   private etag: string | null = null
   private savedText = ""
   private savedAt = -Infinity
+  /** The saves since the last one that is known to have worked. The store gave no answer to them, so one of them may be there. */
+  private readonly unanswered = new Set<string>()
   private startedTs: number | null = null
 
   private venue: Venue | null = null
@@ -543,9 +568,10 @@ export class Trader {
         return
       case "quotes":
         for (const quote of event.quotes) {
-          if (quote.ts >= (this.quotes.get(quote.ticker)?.ts ?? 0))
+          const last = this.quotes.get(quote.ticker)
+          if (!last || !isOlder(quote, last))
             this.quotes.set(quote.ticker, quote)
-          this.lastPriceTs = Math.max(this.lastPriceTs ?? 0, quote.ts)
+          this.lastPriceTs = Math.max(this.lastPriceTs ?? 0, confirmedTs(quote))
         }
         return
       case "book":
@@ -765,6 +791,7 @@ export class Trader {
     this.etag = answer.etag
     this.savedText = textOf(books)
     this.savedAt = now
+    this.unanswered.clear()
     this.phase = "holding"
     this.session += 1
     this.inbox = []
@@ -1090,9 +1117,18 @@ export class Trader {
       look.mismatch ??= `A trade on ${ticker} was reported. The bot has no order on that market.`
       return
     }
-    const account = recordFill(draft.account, fill)
-    if (account === draft.account) return
+    const before = draft.account
+    const account = recordFill(before, fill)
+    if (account === before) return
     draft.account = account
+    const runId = this.runOf(draft, clientId)
+    if (runId === null) this.credit(look, before, [])
+    else {
+      const result = before.results[ticker]
+      const { shares, gain } = shareFill(draft.shares, runId, fill, result)
+      draft.shares = shares
+      this.credit(look, before, [gain])
+    }
     draft.ledger = noteFill(draft.ledger, fill)
     draft.fills = {
       ...draft.fills,
@@ -1109,7 +1145,6 @@ export class Trader {
     this.lastFillAt.set(ticker, now)
     look.hasNews = true
     const isSale = draft.ledger[clientId]?.order.reduceOnly ?? false
-    const runId = this.runOf(draft, clientId)
     this.trace(
       look,
       "order",
@@ -1118,14 +1153,13 @@ export class Trader {
       "info",
       runId
     )
-    const watched = draft.signals.watching.find(
-      (one) => one.clientId === clientId
-    )
-    if (watched)
+    // The order may be over and no longer followed. Its fill still gets a line.
+    const signal = draft.signalOf[clientId]
+    if (signal !== undefined)
       this.line(look, {
         kind: "fill",
         ts: now,
-        signal: watched.seq,
+        signal,
         clientId,
         price: fill.price,
         qty: fill.qty,
@@ -1140,6 +1174,40 @@ export class Trader {
       }
     const order = draft.ledger[clientId]?.order
     if (order) this.remember(look, order)
+  }
+
+  /**
+   * Shares out what the account has just booked. A run that has ended gets its part
+   * in its row. For the run on duty it is noted how much of it is not its own.
+   */
+  private credit(look: Look, before: Account, gains: readonly RunGain[]): void {
+    const { draft, now } = look
+    const { run, account } = draft
+    if (run && !isPast(draft, run)) {
+      const own = gains.find(({ runId }) => runId === run.id)
+      const pnl = totalPnl(account) - totalPnl(before) - (own?.pnl ?? 0)
+      const fees = account.fees - before.fees - (own?.fees ?? 0)
+      const { elsewhere = { pnl: 0, fees: 0 } } = run
+      if (pnl !== 0 || fees !== 0)
+        draft.run = {
+          ...run,
+          elsewhere: { pnl: elsewhere.pnl + pnl, fees: elsewhere.fees + fees },
+        }
+    }
+    for (const { runId, pnl, fees } of gains) {
+      const past = draft.pastRuns.find(({ row }) => row.id === runId)
+      if (!past || (pnl === 0 && fees === 0)) continue
+      const row: RunRow = {
+        ...past.row,
+        updatedTs: now,
+        pnl: past.row.pnl + pnl,
+        fees: past.row.fees + fees,
+      }
+      draft.pastRuns = draft.pastRuns.map((one) =>
+        one === past ? { row, isSaved: false } : one
+      )
+      this.addPoint(look, { runId, ts: now, pnl: row.pnl })
+    }
   }
 
   /** Takes in what the gateway found out about an order that an earlier process left open. Its fills are in the totals only. */
@@ -1296,7 +1364,11 @@ export class Trader {
     // A result is booked once every order of its market is over, so that no fill can come after it.
     for (const [ticker, { result, ts }] of Object.entries(draft.results)) {
       if (!canSettle(draft.ledger, ticker)) continue
-      draft.account = recordResult(draft.account, ticker, result, ts)
+      const before = draft.account
+      draft.account = recordResult(before, ticker, result, ts)
+      const { shares, gains } = shareResult(draft.shares, ticker, result)
+      draft.shares = shares
+      this.credit(look, before, gains)
       draft.results = without(draft.results, new Set([ticker]))
       look.hasNews = true
       const spec = draft.markets[ticker]
@@ -1309,12 +1381,33 @@ export class Trader {
             spec,
             result,
             draft.account.settled[ticker] ?? { qty: 0, cost: 0 }
-          )
+          ),
+          "info",
+          // One run alone bought there. Otherwise the run on duty tells it.
+          gains.length === 1 ? gains[0]?.runId : undefined
         )
     }
   }
 
   /* The run */
+
+  /** Writes a change of limits down, in the signal log and with the run. The first look that goes by the new ones does it. */
+  private noteLimits(look: Look, run: TradedRun): void {
+    const { draft, now, limits } = look
+    const { limitChanges = [] } = run
+    const known = limitChanges.at(-1)?.limits ?? run.limits
+    if (known && canonicalJson(known) === canonicalJson(limits)) return
+    // A run of an older bot did not note what it started with, so nobody can say that this is a change.
+    if (!known) {
+      draft.run = { ...run, limits }
+      return
+    }
+    draft.run = {
+      ...run,
+      limitChanges: [...limitChanges, { ts: now, limits }],
+    }
+    this.line(look, { kind: "limits", ts: now, runId: run.id, limits })
+  }
 
   private decide(look: Look): void {
     const { draft, now, limits } = look
@@ -1345,6 +1438,8 @@ export class Trader {
           "stopped_by_owner",
           `The bot was told to trade on ${MODE_WORDS[control.mode]}. Arm it again to start there.`
         )
+      // Before the stops: the new limits can be why the run ends.
+      this.noteLimits(look, run)
       // Settings are compared with settings. What the code makes of them is another question, asked below.
       if (
         ruleHash(plan.rule) !== ruleHash(run.rule) ||
@@ -1541,6 +1636,10 @@ export class Trader {
       this.blocked = `The bot still has positions or orders on ${MODE_WORDS[draft.mode]}. They have to end before it trades on ${MODE_WORDS[next]}.`
       return
     }
+    if (sharedMarkets(draft.shares).length > 0) {
+      this.blocked = `The bot still waits for a result on ${MODE_WORDS[draft.mode]}. It has to be in before it trades on ${MODE_WORDS[next]}.`
+      return
+    }
     this.closeRun(look)
     const { account } = draft
     const gone = new Set(Object.keys(account.positions))
@@ -1560,7 +1659,7 @@ export class Trader {
   /** Opens the new paper account that the owner asked for. What the old one still holds has to end first. */
   private openPaper(look: Look, { bankroll, openedTs }: BotMoney): void {
     const { draft } = look
-    if (!isClean(draft, look.held)) {
+    if (!isClean(draft, look.held) || sharedMarkets(draft.shares).length > 0) {
       this.blocked =
         "The new paper account opens once everything the old one holds has its result."
       return
@@ -1586,6 +1685,8 @@ export class Trader {
     draft.fills = {}
     draft.rules = {}
     draft.markets = {}
+    draft.shares = {}
+    draft.signalOf = {}
     draft.signals = { ...draft.signals, refused: {} }
     look.after.push(() => {
       this.dropVenue(now, null)
@@ -2037,6 +2138,7 @@ export class Trader {
       ...signals,
       refused: without(signals.refused, new Set([ticker])),
     }
+    look.draft.signalOf = { ...look.draft.signalOf, [clientId]: seq }
     this.watch(look, {
       seq,
       ts: look.now,
@@ -2107,9 +2209,11 @@ export class Trader {
             ? "The market had closed."
             : now - due > quoteSlackMs
               ? "The bot was not looking at that moment."
-              : quote
-                ? null
-                : "There was no price."
+              : !quote
+                ? "There was no price."
+                : due - quote.ts > quoteSlackMs
+                  ? "The newest price was too old."
+                  : null
         this.line(look, {
           kind: "quote",
           ts: now,
@@ -2119,7 +2223,7 @@ export class Trader {
           quote:
             why === null && quote
               ? {
-                  ts: quote.ts,
+                  ts: confirmedTs(quote),
                   bid: quote.bid,
                   bidQty: quote.bidQty,
                   ask: quote.ask,
@@ -2158,6 +2262,12 @@ export class Trader {
     this.alarm ??= signalBreak.why
     if (this.asideSince !== signalBreak.ts) return
     draft.signals = newChain(draft.signals)
+    // The signals in the old log are not followed any further. Those that begin the new one have a new number.
+    draft.signalOf = Object.fromEntries(
+      draft.signals.outbox.flatMap(({ seq, line }) =>
+        line.kind === "signal" && line.order ? [[line.order.clientId, seq]] : []
+      )
+    )
     draft.signalBreak = null
     look.after.push(() => {
       this.conflict = null
@@ -2214,9 +2324,11 @@ export class Trader {
     if (!this.isDue("retire", now, 60_000)) return
     const open = new Set(openOrders(draft.ledger).map(({ ticker }) => ticker))
     const gone = new Set<string>()
+    const shared = new Set(sharedMarkets(draft.shares))
     for (const [ticker, spec] of Object.entries(draft.markets)) {
       if (now < spec.closeTs + this.timing.retireMs) continue
       if ((draft.account.positions[ticker]?.qty ?? 0) !== 0) continue
+      if (shared.has(ticker)) continue
       if (draft.results[ticker] || open.has(ticker)) continue
       if (draft.signals.watching.some((one) => one.ticker === ticker)) continue
       const { orders, fills } = draft.unsaved
@@ -2240,6 +2352,10 @@ export class Trader {
     draft.booked = Object.fromEntries(
       Object.entries(draft.booked).filter(([id]) => draft.ledger[id])
     )
+    draft.signalOf = Object.fromEntries(
+      Object.entries(draft.signalOf).filter(([id]) => draft.ledger[id])
+    )
+    draft.shares = without(draft.shares, gone)
     draft.fills = without(draft.fills, gone)
     draft.rules = without(draft.rules, gone)
     draft.markets = without(draft.markets, gone)
@@ -2304,8 +2420,12 @@ export class Trader {
     }
     const { findResult } = this.options
     if (!findResult) return
-    for (const position of openPositions(draft.account)) {
-      const { ticker } = position
+    // Also where two runs hold opposite sides, so that the account holds nothing: each of them needs the result.
+    const waiting = new Set([
+      ...openPositions(draft.account).map(({ ticker }) => ticker),
+      ...sharedMarkets(draft.shares),
+    ])
+    for (const ticker of waiting) {
       const spec = draft.markets[ticker]
       // The stream shows a result for a few minutes. After that somebody has to go and look.
       if (!spec || now < spec.closeTs + 60_000) continue
@@ -2327,25 +2447,24 @@ export class Trader {
   /** Saves the copy of this look. False when it could not be saved as this process's: then nothing may be sent. */
   private async commit(look: Look, isReleased: boolean): Promise<boolean> {
     const { now, draft } = look
-    const { store, viewer } = this.options
     const text = textOf(draft)
     const isDue = now - this.savedAt >= this.timing.heartbeatMs
     if (text !== this.savedText || isDue || isReleased) {
       const leaseUntil = isReleased ? 0 : now + this.timing.leaseMs
       const next: Books = { ...draft, lease: { ...draft.lease, leaseUntil } }
-      let etag = await replaceBotState(store, viewer, next, this.etag)
-      if (etag === null) {
-        // Somebody wrote in between. After a lost answer that can be this very write.
-        const stored = await readBotState(store, viewer)
-        const isMine =
-          stored.saved !== null &&
-          JSON.stringify(stored.saved) === JSON.stringify(next)
-        if (!isMine) {
-          this.lose(now)
-          return false
-        }
-        etag = stored.etag
+      let etag: string | null
+      try {
+        etag = await this.save(next)
+      } catch (error) {
+        // It may have arrived all the same.
+        this.unanswered.add(nameOfSave(next))
+        throw error
       }
+      if (etag === null) {
+        this.lose(now)
+        return false
+      }
+      this.unanswered.clear()
       this.saved = next
       this.etag = etag
       this.savedText = text
@@ -2354,6 +2473,27 @@ export class Trader {
     this.inbox.splice(0, look.taken)
     this.held = look.held
     return true
+  }
+
+  /**
+   * Saves `next` over what this process saved last. Null when somebody else has
+   * written since.
+   *
+   * A version in the store that is not the expected one can still be ours: from this
+   * very write, whose answer got lost, or from an earlier one that timed out. Nothing
+   * was sent after that one, so `next` takes its place.
+   */
+  private async save(next: Books): Promise<string | null> {
+    const { store, viewer } = this.options
+    const etag = await replaceBotState(store, viewer, next, this.etag)
+    if (etag !== null) return etag
+    const stored = await readBotState(store, viewer)
+    if (stored.saved === null) return null
+    const name = nameOfSave(stored.saved)
+    if (name === nameOfSave(next)) return stored.etag
+    if (!this.unanswered.has(name)) return null
+    this.etag = stored.etag
+    return replaceBotState(store, viewer, next, stored.etag)
   }
 
   /* Status */
@@ -2491,19 +2631,18 @@ export class Trader {
 
   private historyRun(saved: BotSaved, run: TradedRun, now: number): RunRow {
     const { rule, counted, checksum } = run
-    const account = accountOf(saved, run)
     return {
       id: run.id,
       mode: run.mode,
       plan: { kind: "rule", rule, counted, checksum },
       // A run of an older bot did not note them.
       limits: run.limits ?? this.limitsNow(),
+      limitChanges: run.limitChanges ?? [],
       startedTs: run.startedTs,
       updatedTs: now,
       endedTs: run.endedTs,
       stopReason: run.stopReason,
-      pnl: totalPnl(account) - run.carried,
-      fees: account.fees,
+      ...gainOfRun(saved, run),
     }
   }
 
@@ -2515,9 +2654,13 @@ export class Trader {
     const isDue =
       run.endedTs === null && this.isDue("equity", now, this.timing.equityMs)
     if (!hasNews && !isDue) return
-    // The books of a run begin with what the day had brought before it. That is not the run's.
-    const pnl = totalPnl(accountOf(draft, run)) - run.carried
-    const point = { runId: run.id, ts: now, pnl }
+    const { pnl } = gainOfRun(draft, run)
+    this.addPoint(look, { runId: run.id, ts: now, pnl })
+  }
+
+  /** Puts a point on the list for the history, in place of one that the run has at that moment already. */
+  private addPoint(look: Look, point: Books["equity"][number]): void {
+    const { draft } = look
     draft.equity = this.newest(look, [
       ...draft.equity.filter((one) => pointId(one) !== pointId(point)),
       point,
@@ -2612,7 +2755,7 @@ export class Trader {
 /** The profit of the last run. Once its row is put aside, other books may have taken the place of its own. */
 const pnlOf = (saved: Books, run: TradedRun): Micros =>
   saved.pastRuns.find(({ row }) => row.id === run.id)?.row.pnl ??
-  totalPnl(accountOf(saved, run)) - run.carried
+  gainOfRun(saved, run).pnl
 
 /** Whether the row of this run is put aside already. */
 const isPast = ({ pastRuns }: Books, { id }: TradedRun): boolean =>

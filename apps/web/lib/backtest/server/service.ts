@@ -75,6 +75,7 @@ import {
   tries,
 } from "./record"
 import type { RunRecord } from "./record"
+import { logError } from "../../../server/log"
 
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
@@ -286,7 +287,8 @@ export async function readSetup(tools: BacktestTools): Promise<BacktestSetup> {
         )
       )
       setup.datasets = views.sort((a, b) => (a.info.id < b.info.id ? -1 : 1))
-    } catch {
+    } catch (error) {
+      logError("reading the data for backtests", error)
       setup.problems.push(
         "The data for backtests could not be read from file storage. Load the page again in a moment."
       )
@@ -295,7 +297,8 @@ export async function readSetup(tools: BacktestTools): Promise<BacktestSetup> {
     const db = await tools.database()
     if (!db) setup.missing.push("database")
     else setup.rules = (await listRules(db, viewer)).map(ruleView)
-  } catch {
+  } catch (error) {
+    logError("reading the saved rules", error)
     setup.problems.push(
       "The database did not answer, so saved rules are not shown. Load the page again in a moment."
     )
@@ -383,7 +386,8 @@ export async function startRun(
     let db: Db | null
     try {
       db = await tools.database()
-    } catch {
+    } catch (error) {
+      logError("connecting to the database", error)
       return UNREACHABLE
     }
     if (!db) return NO_DATABASE
@@ -610,7 +614,8 @@ export async function finishRun(
           stats,
           verdict,
         })
-    } catch {
+    } catch (error) {
+      logError("copying a result to the database", error)
       // The record in file storage has the result. The table is a second copy.
     }
   }
@@ -653,7 +658,8 @@ export async function commit(
   let db: Db | null
   try {
     db = await tools.database()
-  } catch {
+  } catch (error) {
+    logError("connecting to the database", error)
     return UNREACHABLE
   }
   if (!db) return NO_DATABASE

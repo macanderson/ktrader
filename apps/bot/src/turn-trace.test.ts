@@ -48,6 +48,19 @@ describe("the bot's live log of its turns", () => {
     ])
   })
 
+  it("says of a turn within the pause after an order that the rule pauses", async () => {
+    const { desk, pass, of } = told()
+    await desk.arm({ ...TURNS, cooldown: 120 })
+    await pass(220)
+    expect(of("minute").map((text) => text.slice(0, 40))).toEqual([
+      "14 min left. Wants to buy 1 UP at 50.0¢.",
+      "13 min left. No trade: the rule pauses a",
+      "12 min left. Wants to buy 1 UP at 50.0¢.",
+      "11 min left. No trade: the rule pauses a",
+    ])
+    expect(desk.sends).toHaveLength(2)
+  })
+
   it("tells of a turn that was missed, and why", async () => {
     const { desk, pass, of } = told()
     await desk.arm(TURNS)
@@ -103,7 +116,7 @@ describe("the bot's live log of its turns", () => {
     await desk.arm(TURNS)
     await pass(10)
     expect(of("order")).toContain(
-      "The run starts with 1 UP from the run before. Its result counts to this run."
+      "The run starts with 1 UP from an earlier run. Its result counts to the run that bought it."
     )
   })
 

@@ -24,8 +24,9 @@ import {
 import { isMoment, recordOf, shape } from "@ktrader/db/check"
 
 import type { BarsLoader, PastSeries } from "../bars"
-import { eventsIn, RESULT_WAIT_MS, startFor } from "../bars"
-import { KALSHI_LEASE, takeLease } from "./lease"
+import { beginningOf, eventsIn, RESULT_WAIT_MS, startFor } from "../bars"
+import { KALSHI_LEASE, waitForLease } from "./lease"
+import type { Lease } from "./lease"
 import { sentenceOf } from "./learn"
 import type { JobReport, JobTools } from "./report"
 import { abortAt, reportOf } from "./report"
@@ -36,7 +37,7 @@ const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 const WEEK = 7 * DAY
-/** A day of hourly contracts takes four and a half minutes to read at the pace the jobs keep. A second one only starts with this much time left. */
+/** A day of hourly contracts takes more than three minutes to read at the pace the jobs keep. A second one only starts with this much time left. */
 const LONGEST_STEP_MS = 400 * SECOND
 const END_MARGIN_MS = 15 * SECOND
 const LEASE_MARGIN_MS = 30 * SECOND
@@ -52,6 +53,12 @@ export interface DatasetPlan extends Pick<
   "id" | "title" | "kind" | "source"
 > {
   series: PastSeries
+  /**
+   * Whether a day in Kalshi's archive can be read in one run. There every contract
+   * costs a request of its own: four and a half minutes for the windows of a day,
+   * more than half an hour for its hourly contracts.
+   */
+  readsArchive: boolean
 }
 
 const SOURCE =
@@ -63,6 +70,7 @@ export const DATASETS: readonly DatasetPlan[] = [
     title: "Bitcoin, 15 minutes",
     kind: "updown",
     series: "KXBTC15M",
+    readsArchive: true,
     source: SOURCE,
   },
   {
@@ -70,6 +78,7 @@ export const DATASETS: readonly DatasetPlan[] = [
     title: "Bitcoin, hourly levels",
     kind: "above",
     series: "KXBTCD",
+    readsArchive: false,
     source: SOURCE,
   },
 ]
@@ -117,9 +126,18 @@ export const newestDay = ({ series }: DatasetPlan, now: number): number =>
 export const newestFullDay = (now: number): number =>
   dayStart(now - RESULT_WAIT_MS)
 
-/** The end of the day before the first one: nothing older is read, as for learning. */
-const beginning = ({ series }: DatasetPlan, now: number): number =>
-  dayStart(startFor(series, now)) + DAY
+/** The end of the day before the first whole one: nothing older is read, as for learning. */
+async function beginning(
+  { series, readsArchive }: DatasetPlan,
+  load: BarsLoader,
+  now: number,
+  signal: AbortSignal
+): Promise<number> {
+  const from = readsArchive
+    ? startFor(series, now)
+    : await beginningOf(load, series, now, signal)
+  return Math.ceil(from / DAY) * DAY
+}
 
 export interface HistoryRequest extends JobTools {
   /** Finished markets. Keep one: it remembers the charts it has read. */
@@ -169,11 +187,11 @@ export async function runHistory(
 
   const lockedFrom = lockedFromAt(startedTs)
   const { signal, cancel } = abortAt(clock, end, request.signal)
-  let lease: Awaited<ReturnType<typeof takeLease>> = null
+  let lease: Lease | null = null
   try {
-    const state = await readHistoryState(store)
-    const through = (plan: DatasetPlan): number =>
-      state.through[plan.id] ?? beginning(plan, startedTs)
+    let state = await readHistoryState(store)
+    // A dataset that has not begun is behind, wherever it begins.
+    const through = (plan: DatasetPlan): number => state.through[plan.id] ?? 0
     const isBehind = (plan: DatasetPlan): boolean =>
       through(plan) < newestDay(plan, clock.now())
     const isStale = (plan: DatasetPlan): boolean =>
@@ -181,18 +199,23 @@ export async function runHistory(
       state.lockedFrom[plan.id] !== lockedFrom
     if (!DATASETS.some((plan) => isBehind(plan) || isStale(plan))) return done()
 
-    lease = await takeLease(
+    lease = await waitForLease({
       store,
-      KALSHI_LEASE,
-      startedTs,
-      end + LEASE_MARGIN_MS
-    )
+      job: KALSHI_LEASE,
+      clock,
+      until: end + LEASE_MARGIN_MS,
+      signal,
+    })
     if (!lease) {
       did.state = "busy"
       return done(
         "Another job is reading Kalshi's past right now. The next run tries again."
       )
     }
+    // Whoever had the lease until now may have been another run of this job.
+    state = await readHistoryState(store)
+    for (const plan of DATASETS)
+      state.through[plan.id] ??= await beginning(plan, load, startedTs, signal)
 
     const remember = async (plan: DatasetPlan, dayEnd: number) => {
       await updateDocument(store, document, (saved) => {

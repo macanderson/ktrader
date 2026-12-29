@@ -14,11 +14,11 @@ const NOT_ALLOWED: Refusal = {
 }
 
 /** What there is to test on, the saved rules and the runs so far. */
-export async function GET(): Promise<Response> {
+export async function GET(request: Request): Promise<Response> {
   await connection()
   const stranger = await requireOwner()
   if (stranger) return stranger
-  return answer(async (tools) =>
+  return answer(request, async (tools) =>
     can(tools.viewer, "backtest")
       ? { ok: true, value: await readSetup(tools) }
       : { ok: false, status: 403, refusal: NOT_ALLOWED }

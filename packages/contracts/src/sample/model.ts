@@ -13,7 +13,7 @@ import type {
   MarketView,
   Quote,
 } from "@ktrader/core"
-import { impliedOdds } from "@ktrader/core"
+import { confirmedTs, impliedOdds, quoteAge } from "@ktrader/core"
 import { score } from "@ktrader/core/decide"
 import type { ScoreInputs } from "@ktrader/core/decide"
 import { isQuiet } from "@ktrader/core/live/calendar"
@@ -81,11 +81,14 @@ export function createSampleModel(
   }
 
   /** Null when it is too old, and when it is from after `now`: nothing may look ahead. */
-  const current = <T extends { ts: number }>(
+  function current<T extends { ts: number; provenTs?: number }>(
     value: T | null | undefined,
     now: number
-  ): T | null =>
-    value && value.ts <= now && now - value.ts <= MAX_AGE ? value : null
+  ): T | null {
+    if (!value) return null
+    const age = now - confirmedTs(value)
+    return age >= 0 && age <= MAX_AGE ? value : null
+  }
 
   function viewOf(spec: MarketSpec, now: number): ContractView {
     const quote = current(quotes.get(spec.ticker), now)
@@ -130,7 +133,7 @@ export function createSampleModel(
       ask: quote.ask,
       bidQty: quote.bidQty,
       askQty: quote.askQty,
-      quoteAgeMs: now - quote.ts,
+      quoteAgeMs: quoteAge(quote, now),
       model: fair.yes,
       blended,
       lastWindowSd: null,

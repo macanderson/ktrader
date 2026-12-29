@@ -172,7 +172,9 @@ test.describe("Bot", () => {
     ).toContainText("Sell NO at 45¢")
 
     // Every order of the run, each with its reason.
-    const orders = panel(main, "Orders").getByRole("listitem")
+    const orders = panel(main, "Orders")
+      .getByRole("group", { name: "Orders of the run" })
+      .getByRole("listitem")
     await expect(orders).toHaveCount(5)
     await expect(orders.first()).toContainText("Why: Target of 8¢")
     await expect(orders.last()).toContainText(
@@ -181,6 +183,12 @@ test.describe("Bot", () => {
     await expect(panel(main, "Orders")).toContainText(
       "Refused by the exchange. Nothing filled. The order would have traded at once, and it may only wait."
     )
+    // What the owner changed while it traded.
+    const changes = panel(main, "Orders").getByRole("region", {
+      name: "Limit changes of the run",
+    })
+    await expect(changes.getByRole("listitem")).toHaveCount(1)
+    await expect(changes).toContainText(/Waiting orders: 2, was \d+\./)
     // The run's profit over time, as the bot wrote it to the database.
     await expect(
       panel(main, "Profit").getByRole("slider", {
@@ -620,7 +628,10 @@ test.describe("Bot", () => {
         "The chain check passed"
       )
       await expect(
-        panel(main, "Orders").getByRole("listitem").first()
+        panel(main, "Orders")
+          .getByRole("group", { name: "Orders of the run" })
+          .getByRole("listitem")
+          .first()
       ).toContainText("Why:")
       await main.getByRole("button", { name: "Stop now" }).click()
       const stop = page.getByRole("dialog", { name: "Stop the bot now" })

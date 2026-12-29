@@ -1,0 +1,309 @@
+/**
+ * What the bot's process decides from its start to its end: whether it may run
+ * at all, what it reads and where it trades, and how it goes when it is told to.
+ * `main.ts` gives it the real environment and the real clients.
+ *
+ * Commands come from the control document only. The process ends cleanly on
+ * SIGTERM, on SIGINT, or when its shift is over: it stops placing orders,
+ * cancels what waits and gives the lease up before it goes.
+ */
+import { randomUUID } from "node:crypto"
+
+import type { LiveEvent, MarketSpec, Side } from "@ktrader/core"
+import { DOLLAR } from "@ktrader/core"
+import { createEngine } from "@ktrader/core/live/engine"
+import { environmentVault, getViewer, saveBotHistory } from "@ktrader/db"
+import type {
+  BotHistory,
+  Db,
+  DocumentStore,
+  KeyPurpose,
+  Viewer,
+} from "@ktrader/db"
+import { watchExchanges } from "@ktrader/feeds/exchanges/watch"
+import { DEMO_HOSTS } from "@ktrader/kalshi/hosts"
+import type { KalshiRest } from "@ktrader/kalshi/rest"
+import type { Clock } from "@ktrader/live/clock"
+import type { MinuteHistory } from "@ktrader/live/history"
+import type { Hub } from "@ktrader/live/hub"
+import { readNewsDocument } from "@ktrader/live/jobs/news"
+import { parseKey } from "@ktrader/live/open-hub"
+import type { OpenHubOptions, ReadKey } from "@ktrader/live/open-hub"
+import { readLearned } from "@ktrader/live/trust"
+
+import { ActivityLog } from "./activity"
+import { ConfigError, readConfig } from "./config"
+import type { Env } from "./config"
+import { inputNews, learnedNews } from "./inputs"
+import { jsonLog, priceNews, reasonOf, sentence } from "./log"
+import type { Log } from "./log"
+import { Trader } from "./trader"
+import type { TraceLine } from "./trader"
+import { venueOpener } from "./venues"
+
+const LOOK_EVERY_MS = 250
+const MINUTE = 60_000
+/** A look that takes longer than this is worth a line: the store or the exchange is slow. */
+const SLOW_LOOK_MS = 5_000
+const LAST_LINES_MS = 5_000
+
+/** How the process ends. 78 is "configuration error" to systemd, which then does not start it again and again. */
+export const EXIT = { done: 0, failed: 1, wrongSettings: 78 } as const
+
+/** Everything outside this process that the bot talks to. */
+export interface BotClients {
+  openDocuments(env: Env): DocumentStore
+  /** Asked only when the environment names a database. */
+  getDb(): Promise<Db | null>
+  openHub(options: OpenHubOptions): Hub
+  /** Public reads of the real exchange, for results that the stream no longer shows. */
+  rest: Pick<KalshiRest, "event">
+  /** Bitcoin's last hours. */
+  readMinutes(now: number): Promise<Pick<MinuteHistory, "closes">>
+  clock: Clock
+  /** Where the signals to stop arrive: the process itself. */
+  signals: Pick<NodeJS.EventEmitter, "on">
+  /** Takes one line of the log. Standard output unless told otherwise. */
+  write?: (line: string) => void
+}
+
+async function findKey(
+  env: Env,
+  viewer: Viewer,
+  purpose: KeyPurpose
+): Promise<ReadKey> {
+  const vault = environmentVault(env)
+  const handle = await vault.find(viewer, purpose)
+  return handle ? vault.open(handle, parseKey) : parseKey(null)
+}
+
+/** Runs the bot until it has handed over, or says why it cannot start. Never rejects: the answer is the exit code. */
+export async function runBot(env: Env, clients: BotClients): Promise<number> {
+  const { clock } = clients
+  /** Whose bot this is. Known once the process knows for whom it trades. */
+  let botId: string | null = null
+  const toOutput = jsonLog(
+    () => clock.now(),
+    () => botId,
+    clients.write
+  )
+  /** The same lines for the Bot page. Null until the process knows whose bot this is. */
+  let activity: ActivityLog | null = null
+
+  const log: Log = (level, message, about) => {
+    toOutput(level, message, about)
+    activity?.add({
+      ts: clock.now(),
+      level,
+      kind: "bot",
+      ticker: null,
+      text: message,
+    })
+  }
+
+  const trace = (line: TraceLine, runId: string | null): void => {
+    const about = line.ticker === null ? "" : `${line.ticker}: `
+    const event = line.kind === "minute" ? "rule_turn" : "order_news"
+    toOutput(line.level, about + line.text, { event, runId })
+    activity?.add({ ...line, ts: clock.now() })
+  }
+
+  /** The last lines say why the process ended, so they are waited for, but not for long. */
+  const saveLastLines = (): Promise<unknown> =>
+    Promise.race([
+      activity?.close(),
+      new Promise<void>((done) => clock.after(LAST_LINES_MS, done)),
+    ])
+
+  const run = async (): Promise<number> => {
+    const config = readConfig(env)
+    const { switches } = config
+    const store = clients.openDocuments(env)
+    if (store.kind === "memory")
+      throw new ConfigError(
+        "The bot has nowhere to keep its books and to read its commands from. Set BLOB_READ_WRITE_TOKEN to the token of the web app's Blob store."
+      )
+    const viewer = await getViewer()
+    botId = viewer.userId
+    const startedTs = clock.now()
+    const holder = `${startedTs.toString(36)}-${randomUUID().slice(0, 8)}`
+    activity = new ActivityLog({ store, viewer, holder })
+
+    // Prices come from the exchange that is traded on: the demo exchange has books of its own.
+    const key = await findKey(env, viewer, switches.allowDemo ? "demo" : "read")
+    // On a server nobody reads a warning. A bot without a key would run for weeks and hardly trade.
+    if (!key.credentials && env.NODE_ENV === "production")
+      throw new ConfigError(
+        `On a server the bot does not start without live prices. ${key.whyPolling ?? ""} Set ${switches.allowDemo ? "KALSHI_DEMO_API_KEY_ID and KALSHI_DEMO_PRIVATE_KEY to a key of the demo exchange" : "KALSHI_API_KEY_ID and KALSHI_PRIVATE_KEY to a read-only key"}.`
+      )
+    if (key.whyPolling) log("warn", key.whyPolling, { event: "prices" })
+    if (!key.credentials)
+      log(
+        "warn",
+        "Without a key, prices are read once a second. When Kalshi answers slowly they are too old for the limits, and orders are refused.",
+        { event: "prices" }
+      )
+    const hub = clients.openHub({
+      ...key,
+      watchExchanges,
+      ...(switches.allowDemo && { hosts: DEMO_HOSTS }),
+    })
+
+    const engine = createEngine({
+      closes: [],
+      learned: {},
+      events: [],
+      // The engine sizes hand trades with these. The bot's sizes come from its rule and its limits.
+      settings: { bankroll: config.paperCash, risk: "standard" },
+    })
+    const learnedProblem = learnedNews()
+    const tellOfInputs = {
+      closes: inputNews(log, "Bitcoin's last hours"),
+      learned: inputNews(log, "What the app has learned"),
+      news: inputNews(log, "The news calendar"),
+    }
+    const refresh = async (): Promise<void> => {
+      const now = clock.now()
+      const read = async (
+        tell: (problem: string | null, now: number) => void,
+        part: Promise<string | null>
+      ): Promise<void> => {
+        tell(
+          await part.catch((error: unknown) => sentence(reasonOf(error))),
+          now
+        )
+      }
+      await Promise.all([
+        read(
+          tellOfInputs.closes,
+          clients.readMinutes(now).then(({ closes }) => {
+            if (closes.length > 0) engine.update({ closes })
+            return null
+          })
+        ),
+        read(
+          tellOfInputs.learned,
+          readLearned(store).then((learned) => {
+            engine.update({ learned })
+            return learnedProblem(learned)
+          })
+        ),
+        read(
+          tellOfInputs.news,
+          readNewsDocument(store).then((news) => {
+            engine.update({ events: news?.events ?? [] })
+            return null
+          })
+        ),
+      ])
+    }
+
+    const findResult = async (spec: MarketSpec): Promise<Side | null> => {
+      const event = await clients.rest.event(spec.eventTicker)
+      const found = event.markets.find((row) => row.spec.ticker === spec.ticker)
+      return found?.spec.result ?? null
+    }
+    const saveHistory = async (history: BotHistory): Promise<void> => {
+      const db = await clients.getDb()
+      if (db) await saveBotHistory(db, viewer, history)
+    }
+
+    const trader = new Trader({
+      store,
+      viewer,
+      holder,
+      switches,
+      ceilings: config.ceilings,
+      paperCash: config.paperCash,
+      shiftEndsTs: config.shiftMs === null ? null : startedTs + config.shiftMs,
+      engine,
+      open: venueOpener({
+        switches,
+        holder,
+        demoKey: switches.allowDemo ? key.credentials : null,
+      }),
+      // The demo exchange settles its own markets. The public read above asks the real one.
+      findResult: switches.allowDemo ? undefined : findResult,
+      saveHistory: env.DATABASE_URL ? saveHistory : undefined,
+      log,
+      trace,
+    })
+
+    log(
+      "info",
+      `The bot ${holder} starts. It may trade on paper${switches.allowDemo ? " and on the demo exchange" : ""}. Paper money: $${config.paperCash / DOLLAR}.${config.shiftMs === null ? "" : ` Its shift lasts ${config.shiftMs / MINUTE} minutes.`}`,
+      { event: "bot_started" }
+    )
+    if (switches.allowLive)
+      log(
+        "warn",
+        "BOT_ALLOW_LIVE is set, but this version of the bot does not trade with real money.",
+        { event: "settings" }
+      )
+
+    // Before the first read: a stop that comes while the bot still starts must not get lost.
+    for (const signal of ["SIGTERM", "SIGINT"] as const)
+      clients.signals.on(signal, () => {
+        log("info", `Told to stop with ${signal}. Handing over.`, {
+          event: "bot_told_to_stop",
+        })
+        trader.leave()
+      })
+    clients.signals.on("unhandledRejection", (error) => {
+      log(
+        "error",
+        `Something failed that nobody handled: ${sentence(reasonOf(error))}`,
+        { event: "unhandled" }
+      )
+    })
+
+    const tellOfPrices = priceNews(log)
+    const hear = (event: LiveEvent): void => {
+      tellOfPrices(event)
+      trader.hear(event, clock.now())
+    }
+    hub.snapshot().forEach(hear)
+    const leave = hub.on(hear)
+    hub.start()
+    await refresh()
+    const stopRefreshing = clock.every(MINUTE, () => void refresh())
+
+    // One look after the other. A look never throws: what goes wrong is in the status.
+    while (!trader.isGone) {
+      const started = clock.now()
+      await trader.look(started)
+      // Not waited for: the page's log must never hold up a trade.
+      void activity.flush(started)
+      const took = clock.now() - started
+      if (took > SLOW_LOOK_MS)
+        log("warn", `One look took ${Math.round(took / 1_000)} seconds.`, {
+          event: "look_slow",
+          runId: trader.state?.run?.id,
+        })
+      await new Promise<void>((done) =>
+        clock.after(Math.max(0, LOOK_EVERY_MS - took), done)
+      )
+    }
+    stopRefreshing()
+    leave()
+    hub.stop()
+    return EXIT.done
+  }
+
+  let code: number
+  try {
+    code = await run()
+  } catch (error) {
+    const isSettings = error instanceof ConfigError
+    log(
+      "error",
+      isSettings
+        ? error.message
+        : `The bot could not start: ${sentence(reasonOf(error))}`,
+      { event: "bot_not_started" }
+    )
+    code = isSettings ? EXIT.wrongSettings : EXIT.failed
+  }
+  await saveLastLines()
+  return code
+}

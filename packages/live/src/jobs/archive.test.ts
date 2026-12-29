@@ -4,7 +4,7 @@ import { memoryStore } from "@ktrader/db"
 import type { Candle } from "@ktrader/kalshi/normalize"
 import type { MarketFilter, MarketRow } from "@ktrader/kalshi/rest"
 import { windowSpec } from "@ktrader/kalshi/testing/markets"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { Clock } from "../clock"
 import { systemClock } from "../clock"
@@ -135,6 +135,8 @@ function fakeArchive(cutoffTs: number, onRead: () => void = () => undefined) {
     },
   }
 }
+
+afterEach(() => void vi.useRealTimers())
 
 const run = (
   store: DocumentStore,
@@ -312,8 +314,11 @@ describe("runArchive", () => {
   it("leaves the work to a run that is already at it", async () => {
     const store = blobLike()
     const { rest, asked } = fakeArchive(NOW - 2 * DAY - 12 * HOUR)
-    await takeLease(store, KALSHI_LEASE, NOW, NOW + 5 * MINUTE)
-    const report = await run(store, rest, clockAt(NOW))
+    vi.useFakeTimers({ now: NOW })
+    await takeLease(store, KALSHI_LEASE, NOW, NOW + 6 * MINUTE)
+    const running = run(store, rest, systemClock)
+    await vi.advanceTimersByTimeAsync(6 * MINUTE)
+    const report = await running
     expect(report.did.state).toBe("busy")
     expect(report.left).toBe(
       "Another job is reading Kalshi's past right now. The next run tries again."

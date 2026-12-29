@@ -62,8 +62,18 @@ export interface MarketSpec {
 /** Best prices. Buying NO costs `10,000 - bid`. */
 export interface Quote {
   ticker: string
-  /** When these prices were last known to be right. A price that stays the same is not old. */
+  /**
+   * When these prices were last known to be right, by Kalshi's clock where it
+   * says the time. A price that stays the same is not old. Compare this with
+   * other times of Kalshi. For the age of a price use `quoteAge`.
+   */
   ts: number
+  /**
+   * The same moment by the clock of the computer that received them, and never
+   * later than what is proven. 0 while nothing is proven. Left out where `ts`
+   * already is by the clock that ages are measured with.
+   */
+  provenTs?: number
   /** The most anyone will pay for YES. Null when nobody is bidding. */
   bid: Price | null
   bidQty: Qty
@@ -128,6 +138,30 @@ export const isSamePrice = (a: Quote, b: Quote): boolean =>
   a.ask === b.ask &&
   a.askQty === b.askQty &&
   a.last === b.last
+
+/** When a price was last known to be right, by the clock that ages are measured with. */
+export const confirmedTs = ({
+  ts,
+  provenTs = ts,
+}: Pick<Quote, "ts" | "provenTs">): number => provenTs
+
+/** How old a price is at most. Infinity while nothing proves that it was ever right. */
+export function quoteAge(
+  quote: Pick<Quote, "ts" | "provenTs">,
+  now: number
+): number {
+  return quote.provenTs === 0 ? Infinity : now - confirmedTs(quote)
+}
+
+/**
+ * Whether `quote` is from before `last`, a price of the same market. When only
+ * one of them carries Kalshi's time, our own clock decides, or a difference
+ * between the two clocks would pass for a difference in age.
+ */
+export const isOlder = (quote: Quote, last: Quote): boolean =>
+  (quote.provenTs === undefined) === (last.provenTs === undefined)
+    ? quote.ts < last.ts
+    : confirmedTs(quote) < confirmedTs(last)
 
 /** Best prices further apart than this, 10¢, belong to an almost empty book. Their middle is not a price. */
 const WIDEST_SPREAD: Price = 1_000

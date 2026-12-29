@@ -3,10 +3,11 @@
  * each series, and which rule each playbook would pick. Both read finished
  * markets from Kalshi, a day at a time at most, and save after every step.
  */
+import type { MarketBars } from "@ktrader/core"
 import type { DocumentStore } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db/viewer"
 
-import type { BarsLoader } from "../bars"
+import type { BarsLoader, BarsRequest } from "../bars"
 import { PAST_SERIES } from "../bars"
 import type { Clock } from "../clock"
 import { advancePlaybook } from "../playbook"
@@ -18,10 +19,11 @@ import { abortAt } from "./report"
 
 const SECOND = 1_000
 /**
- * The longest step is six hours of hourly contracts, about 1,500 of Kalshi's
- * tokens: 75 seconds at the pace the jobs keep, and more when Kalshi is slow. A
- * step that is cut off has to be read all over again, so a second one only starts
- * when there is this much time for it.
+ * The longest step is six hours of hourly contracts, about 1,600 of Kalshi's
+ * tokens: 80 seconds at the pace the jobs keep, and more when Kalshi is slow. In
+ * Kalshi's archive it would be nine minutes, which is why nothing begins there
+ * (`beginningOf`). A step that is cut off has to be read all over again, so a second
+ * one only starts when there is this much time for it.
  */
 const LONGEST_STEP_MS = 200 * SECOND
 /** How long after its end a run that never came back still blocks the next one. */
@@ -39,13 +41,13 @@ export interface LearnRequest {
 }
 
 export interface LearnReport {
-  /** Steps that were added: a day of 15-minute windows or six hours of hourly contracts each. */
+  /** Steps after which there was more: a day of 15-minute windows or six hours of hourly contracts each. */
   steps: number
   state:
     | "up_to_date"
     /** There is more to read than fits into one run. The next run carries on. */
     | "behind"
-    /** Another job is reading Kalshi's past right now: a run of this one, the datasets or the archive. */
+    /** Another job is reading Kalshi's past right now, or waits for its turn: a run of this one, the datasets or the archive. */
     | "busy"
     /** Without the Blob store there is nowhere to keep what was learned. */
     | "no_file_storage"
@@ -54,6 +56,29 @@ export interface LearnReport {
 }
 
 class Busy extends Error {}
+
+/**
+ * Remembers the last answer for each series. The playbook reads what the trust has
+ * just read, and for hourly contracts that is a minute or more at Kalshi each time.
+ */
+function rememberLast(load: BarsLoader): BarsLoader {
+  const last = new Map<
+    BarsRequest["series"],
+    { from: number; to: number; bars: MarketBars[]; waiting: number[] }
+  >()
+  return async (request, signal, onWaiting) => {
+    const { series, from, to } = request
+    let known = last.get(series)
+    if (known?.from !== from || known.to !== to) {
+      const waiting: number[] = []
+      const bars = await load(request, signal, (ts) => waiting.push(ts))
+      known = { from, to, bars, waiting }
+      last.set(series, known)
+    }
+    for (const closeTs of known.waiting) onWaiting?.(closeTs)
+    return known.bars
+  }
+}
 
 export async function learn(request: LearnRequest): Promise<LearnReport> {
   const { store, viewer, playbooks, clock, until } = request
@@ -66,7 +91,7 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
     lease: null,
     hasBegun: false,
   }
-  const load: BarsLoader = async (bars, signal, onWaiting) => {
+  const takeTurn = async (): Promise<void> => {
     reading.hasBegun = true
     reading.lease ??= await takeLease(
       store,
@@ -75,20 +100,39 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
       until + LEASE_MARGIN_MS
     )
     if (!reading.lease) throw new Busy()
-    return request.load(bars, signal, onWaiting)
   }
+  const { archiveEnd } = request.load
+  const load: BarsLoader = Object.assign(
+    rememberLast(async (bars, signal, onWaiting) => {
+      await takeTurn()
+      return request.load(bars, signal, onWaiting)
+    }),
+    archiveEnd && {
+      archiveEnd: async (signal?: AbortSignal) => {
+        await takeTurn()
+        return archiveEnd(signal)
+      },
+    }
+  )
 
   const { signal, cancel } = abortAt(clock, until, request.signal)
   const now = (): number => clock.now()
-  const advances = [
-    ...PAST_SERIES.map(
-      (series) => () => advanceTrust(store, series, load, now(), signal)
-    ),
-    ...playbooks.map(
-      (playbook) => () =>
-        advancePlaybook(store, viewer, playbook, load, now(), signal)
-    ),
-  ]
+  // The playbook comes right after the trust in its series, while that has its markets at hand.
+  const advances = PAST_SERIES.map((series) => async (): Promise<boolean> => {
+    let isBehind = await advanceTrust(store, series, load, now(), signal)
+    for (const playbook of playbooks)
+      if (playbook.series === series)
+        isBehind =
+          (await advancePlaybook(
+            store,
+            viewer,
+            playbook,
+            load,
+            now(),
+            signal
+          )) || isBehind
+    return isBehind
+  })
   const report: LearnReport = { steps: 0, state: "up_to_date", problem: null }
   try {
     for (let moved = true; moved;) {

@@ -10,6 +10,8 @@ import type { ConnectionReport } from "@ktrader/kalshi/check"
 import { CredentialError, credentialsFrom } from "@ktrader/kalshi/sign"
 import type { KalshiCredentials } from "@ktrader/kalshi/sign"
 
+import { logError } from "../../../../server/log"
+
 export interface CheckParts {
   viewer(): Promise<Viewer>
   vault: CredentialVault
@@ -59,6 +61,7 @@ export function createCheck({
       })
       return report ? answer({ ...where, entry, ...report }) : missing()
     } catch (error) {
+      logError("checking the Kalshi key", error)
       // Anything but our own error could carry details that do not belong in an answer.
       const problem =
         error instanceof CredentialError ? error.message : NOT_COMPLETED

@@ -8,7 +8,7 @@ import {
   readShard,
   unpackBars,
 } from "@ktrader/db"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { BarsLoader, BarsRequest } from "../bars"
 import type { Clock } from "../clock"
@@ -70,6 +70,8 @@ const run = (
   seconds = 800
 ) =>
   runHistory({ store, load, clock, deadline: clock.now() + seconds * SECOND })
+
+afterEach(() => void vi.useRealTimers())
 
 describe("runHistory", () => {
   it("saves one shard for every finished day and locks the newest four weeks", async () => {
@@ -338,23 +340,52 @@ describe("runHistory", () => {
   it("leaves the work to a run that is already at it", async () => {
     const store = blobLike()
     const { load, asked } = past()
-    await takeLease(store, KALSHI_LEASE, NOW, NOW + 5 * MINUTE)
-    const report = await run(store, load, clockAt(NOW))
+    vi.useFakeTimers({ now: NOW })
+    await takeLease(store, KALSHI_LEASE, NOW, NOW + 6 * MINUTE)
+    const running = run(store, load, systemClock)
+    await vi.advanceTimersByTimeAsync(6 * MINUTE)
+    const report = await running
     expect(report.did.state).toBe("busy")
     expect(report.left).toBe(
       "Another job is reading Kalshi's past right now. The next run tries again."
     )
     expect(asked).toEqual([])
 
-    const both = await Promise.all([
-      run(store, load, clockAt(NOW + 5 * MINUTE)),
-      run(store, load, clockAt(NOW + 5 * MINUTE)),
+    // Of two at once the second one waits, and then finds the work done.
+    const both = Promise.all([
+      run(store, load, systemClock),
+      run(store, load, systemClock),
     ])
-    expect(both.map(({ did }) => did.state).sort()).toEqual([
-      "busy",
-      "up_to_date",
-    ])
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    const days = (await both).map(({ did }) => did.days["btc-15m"] ?? 0)
+    expect(days.sort()).toEqual([0, 44])
+    expect(asked).toHaveLength(2 * 44)
     expect((await loadDataset(store, "btc-15m"))?.shards).toHaveLength(44)
+  })
+
+  it("takes its turn after learning, and leaves hourly contracts in Kalshi's archive out", async () => {
+    const store = blobLike()
+    const { load, asked } = past()
+    vi.useFakeTimers({ now: NOW })
+    const learning = await takeLease(store, KALSHI_LEASE, NOW, NOW + 5 * MINUTE)
+    const running = run(
+      store,
+      Object.assign(load, {
+        archiveEnd: () => Promise.resolve(utc(10, 13)),
+      }),
+      systemClock
+    )
+    await vi.advanceTimersByTimeAsync(90 * SECOND)
+    await learning?.release()
+    await vi.advanceTimersByTimeAsync(5 * SECOND)
+    // The windows of a day in the archive fit into a run, its hourly contracts do not.
+    expect((await running).did).toMatchObject({
+      state: "up_to_date",
+      days: { "btc-15m": 44, "btc-hourly": 37 },
+    })
+    expect(asked.find(({ series }) => series === "KXBTCD")?.from).toBe(
+      utc(10, 14) + MINUTE
+    )
   })
 
   it("does a day again after a crash, without keeping it twice", async () => {

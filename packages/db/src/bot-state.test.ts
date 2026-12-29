@@ -275,6 +275,18 @@ describe("the bot's saved state", () => {
     })
   })
 
+  it("comes back without the kept fills when an older bot saved it, and is refused when they are damaged", async () => {
+    const good: BotSaved = { ...busy(), lease }
+    const { trades, ...older } = good.account
+    expect(Object.keys(trades ?? {})).not.toEqual([])
+    await write({ ...good, account: older })
+    expect((await readBotState(store, owner)).saved?.account).toEqual(older)
+    await write({ ...good, account: { ...older, trades: { "TEST-1": 7 } } })
+    const { saved, problem } = await readBotState(store, owner)
+    expect(saved).toBeNull()
+    expect(problem).not.toBeNull()
+  })
+
   it("is refused without the parts the limits need, and says which", async () => {
     const good: BotSaved = { ...busy(), lease }
     const { settled: _s, ...noSettled } = good.account
