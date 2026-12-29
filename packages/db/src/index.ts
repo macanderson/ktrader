@@ -5,6 +5,11 @@
  * Server only. A browser may load one part of it, `@ktrader/db/bars`, to unpack
  * the backtest data.
  *
+ * What belongs to customers is not listed here. Open a scope with `withAccount` or
+ * `withOperator` and hand it to the functions of `@ktrader/db/accounts`, `audit`,
+ * `access`, `catalog`, `connections`, `customer-bots`, `gates`, `profit` and
+ * `signals`.
+ *
  * In Next.js, a page or GET handler that uses any of this has to `await
  * connection()` (from `next/server`) first. Otherwise the build can run it once,
  * without a database, and visitors keep getting that answer.
@@ -129,6 +134,17 @@ export {
   saveSetting,
 } from "./personal"
 export {
+  type AccountScope,
+  type Operator,
+  type OperatorScope,
+  type Scope,
+  withAccount,
+  type Within,
+  within,
+  withOperator,
+} from "./tenancy"
+export {
+  type AccountViewer,
   type ApiKey,
   can,
   type CredentialVault,

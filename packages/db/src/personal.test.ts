@@ -118,6 +118,8 @@ describe("every function", () => {
     .map((table) => getTableConfig(table))
     .filter(({ columns }) => columns.some(({ name }) => name === "user_id"))
     .map(({ name }) => name)
+    // Who belongs to an account and agreed to what: see platform.test.ts.
+    .filter((name) => !["members", "consents"].includes(name))
   type Rows = { user_id: string }[]
   /** Every row somebody owns, table by table. */
   const everything = async (): Promise<Rows[]> =>

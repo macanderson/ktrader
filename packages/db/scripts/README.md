@@ -10,6 +10,11 @@ code is live and with a login of its own.
 | `ktrader_migrator` | Only the deploy step                     | Owns the tables: makes and changes them |
 | `ktrader_runtime`  | The web app and the bot (`DATABASE_URL`) | Reads and writes rows, nothing else     |
 
+Neither sees the rows of a customer by itself. For that, both can take one of two roles
+for the length of a transaction: `ktrader_app` sees one account, `ktrader_operator` all
+of them. `src/tenancy.ts` is the only way to take one. A migration that changes rows of
+customers has to take `ktrader_operator` too.
+
 ## The deploy step
 
 From the root of the repository, on the commit that is about to go live:

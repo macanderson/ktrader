@@ -471,4 +471,734 @@ ALTER TABLE "ktrader"."predictions" VALIDATE CONSTRAINT "predictions_pick_sell_f
 ALTER TABLE "ktrader"."predictions" VALIDATE CONSTRAINT "predictions_pick_whole";
 `,
   },
+  {
+    tag: "0005_platform_roles",
+    when: 1798517805133,
+    sql: `-- The two roles that customers' rows are read with. Nobody can sign in as one: the
+-- app signs in with a login of its own and takes a role for one transaction
+-- (src/tenancy.ts). Neither of them can get around a policy.
+--
+-- Roles belong to the whole server, so they may be there already. The two logins of
+-- scripts/logins.sql are made here if that file has not run yet, as it makes them:
+-- the next migrations name them. They cannot sign in until they get a password.
+DO $$
+DECLARE
+	name text;
+BEGIN
+	FOREACH name IN ARRAY ARRAY['ktrader_app', 'ktrader_operator', 'ktrader_runtime', 'ktrader_migrator'] LOOP
+		IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = name) THEN
+			EXECUTE format('CREATE ROLE %I NOLOGIN', name)
+				|| CASE name WHEN 'ktrader_migrator' THEN ' CREATEROLE' ELSE '' END;
+		END IF;
+	END LOOP;
+END $$;
+--> statement-breakpoint
+-- A login gets what the two may do only while it has taken one. Otherwise the policy
+-- for operators would hold for it at all times. Saying so takes Postgres 16: an older
+-- one stops here and changes nothing.
+GRANT "ktrader_app", "ktrader_operator" TO CURRENT_USER WITH INHERIT FALSE, SET TRUE;
+--> statement-breakpoint
+GRANT "ktrader_app", "ktrader_operator" TO "ktrader_runtime", "ktrader_migrator" WITH INHERIT FALSE, SET TRUE;
+--> statement-breakpoint
+GRANT USAGE ON SCHEMA "ktrader" TO "ktrader_app", "ktrader_operator", "ktrader_runtime";
+`,
+  },
+  {
+    tag: "0006_platform_tables",
+    when: 1798517805923,
+    sql: `CREATE TABLE "ktrader"."accounts" (
+	"id" text PRIMARY KEY NOT NULL,
+	"name" text NOT NULL,
+	"state" text NOT NULL,
+	"created_ts" timestamp with time zone NOT NULL,
+	CONSTRAINT "accounts_id" CHECK ("ktrader"."accounts"."id" <> ''),
+	CONSTRAINT "accounts_state" CHECK ("ktrader"."accounts"."state" in ('active', 'suspended', 'closed'))
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."accounts" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."access_grants" (
+	"account_id" text NOT NULL,
+	"id" text NOT NULL,
+	"feature" text NOT NULL,
+	"contract_type_id" text NOT NULL,
+	"strategy_id" text,
+	"from_ts" timestamp with time zone NOT NULL,
+	"until_ts" timestamp with time zone,
+	"source" text NOT NULL,
+	CONSTRAINT "access_grants_account_id_id_pk" PRIMARY KEY("account_id","id"),
+	CONSTRAINT "access_grants_feature" CHECK ("ktrader"."access_grants"."feature" in ('signals', 'bot', 'strategy')),
+	CONSTRAINT "access_grants_source" CHECK ("ktrader"."access_grants"."source" in ('subscription', 'operator')),
+	CONSTRAINT "access_grants_strategy" CHECK (("ktrader"."access_grants"."feature" = 'strategy') = ("ktrader"."access_grants"."strategy_id" is not null))
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."access_grants" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."audit_log" (
+	"id" text PRIMARY KEY DEFAULT gen_random_uuid()::text NOT NULL,
+	"account_id" text,
+	"actor" text NOT NULL,
+	"action" text NOT NULL,
+	"target" text,
+	"ts" timestamp with time zone DEFAULT date_trunc('milliseconds', clock_timestamp()) NOT NULL,
+	"detail" jsonb NOT NULL
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."audit_log" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."billing_events" (
+	"id" text PRIMARY KEY NOT NULL,
+	"received_ts" timestamp with time zone NOT NULL,
+	"handled_ts" timestamp with time zone
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."billing_events" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."bot_control" (
+	"account_id" text NOT NULL,
+	"bot_id" text NOT NULL,
+	"version" bigint NOT NULL,
+	"updated_ts" timestamp with time zone NOT NULL,
+	"body" jsonb NOT NULL,
+	CONSTRAINT "bot_control_account_id_bot_id_pk" PRIMARY KEY("account_id","bot_id")
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_control" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."bot_signal_log" (
+	"account_id" text NOT NULL,
+	"bot_id" text NOT NULL,
+	"seq" integer NOT NULL,
+	"prev" text NOT NULL,
+	"hash" text NOT NULL,
+	"line" jsonb NOT NULL,
+	CONSTRAINT "bot_signal_log_account_id_bot_id_seq_pk" PRIMARY KEY("account_id","bot_id","seq")
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_signal_log" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."bot_state" (
+	"account_id" text NOT NULL,
+	"bot_id" text NOT NULL,
+	"version" bigint NOT NULL,
+	"holder" text,
+	"lease_until" timestamp with time zone NOT NULL,
+	"body" jsonb NOT NULL,
+	CONSTRAINT "bot_state_account_id_bot_id_pk" PRIMARY KEY("account_id","bot_id")
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_state" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."bot_status" (
+	"account_id" text NOT NULL,
+	"bot_id" text NOT NULL,
+	"ts" timestamp with time zone NOT NULL,
+	"body" jsonb NOT NULL,
+	CONSTRAINT "bot_status_account_id_bot_id_pk" PRIMARY KEY("account_id","bot_id")
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_status" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."bots" (
+	"account_id" text NOT NULL,
+	"id" text NOT NULL,
+	"contract_type_id" text NOT NULL,
+	"connection_id" text,
+	"mode" text NOT NULL,
+	"limits" jsonb NOT NULL,
+	"plan" jsonb,
+	"state" text NOT NULL,
+	CONSTRAINT "bots_account_id_id_pk" PRIMARY KEY("account_id","id"),
+	CONSTRAINT "bots_mode" CHECK ("ktrader"."bots"."mode" in ('paper', 'demo', 'live')),
+	CONSTRAINT "bots_state" CHECK ("ktrader"."bots"."state" in ('active', 'archived')),
+	CONSTRAINT "bots_connection" CHECK ("ktrader"."bots"."mode" = 'paper' or "ktrader"."bots"."connection_id" is not null)
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."bots" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."consents" (
+	"account_id" text NOT NULL,
+	"user_id" text NOT NULL,
+	"document" text NOT NULL,
+	"version" text NOT NULL,
+	"accepted_ts" timestamp with time zone NOT NULL,
+	CONSTRAINT "consents_account_id_user_id_document_version_pk" PRIMARY KEY("account_id","user_id","document","version")
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."consents" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."contract_type_state" (
+	"contract_type_id" text PRIMARY KEY NOT NULL,
+	"on_sale" boolean NOT NULL,
+	"places" integer,
+	"changed_ts" timestamp with time zone NOT NULL
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."contract_type_state" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."launch_gates" (
+	"gate" text PRIMARY KEY NOT NULL,
+	"open" boolean NOT NULL,
+	"evidence" text,
+	"changed_by" text NOT NULL,
+	"changed_ts" timestamp with time zone NOT NULL,
+	CONSTRAINT "launch_gates_gate" CHECK ("ktrader"."launch_gates"."gate" in ('signals', 'bots', 'profit_share')),
+	CONSTRAINT "launch_gates_evidence" CHECK (not "ktrader"."launch_gates"."open" or coalesce("ktrader"."launch_gates"."evidence", '') <> '')
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."launch_gates" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."members" (
+	"account_id" text NOT NULL,
+	"user_id" text NOT NULL,
+	"role" text NOT NULL,
+	CONSTRAINT "members_account_id_user_id_pk" PRIMARY KEY("account_id","user_id"),
+	CONSTRAINT "members_role" CHECK ("ktrader"."members"."role" in ('owner', 'member'))
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."members" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."prices" (
+	"id" text PRIMARY KEY NOT NULL,
+	"product_id" text NOT NULL,
+	"kind" text NOT NULL,
+	"interval" text NOT NULL,
+	"amount_cents" integer,
+	"share_bps" integer,
+	"provider_price_id" text,
+	"published_ts" timestamp with time zone,
+	"retired_ts" timestamp with time zone,
+	CONSTRAINT "prices_provider_price_id_unique" UNIQUE("provider_price_id"),
+	CONSTRAINT "prices_kind" CHECK ("ktrader"."prices"."kind" in ('flat', 'profit_share', 'flat_and_profit_share')),
+	CONSTRAINT "prices_interval" CHECK ("ktrader"."prices"."interval" in ('month', 'year')),
+	CONSTRAINT "prices_amount" CHECK (case when "ktrader"."prices"."kind" = 'profit_share' then "ktrader"."prices"."amount_cents" is null else "ktrader"."prices"."amount_cents" is not null and "ktrader"."prices"."amount_cents" >= 0 end),
+	CONSTRAINT "prices_share" CHECK (case when "ktrader"."prices"."kind" = 'flat' then coalesce("ktrader"."prices"."share_bps", 0) = 0 else "ktrader"."prices"."share_bps" is not null and "ktrader"."prices"."share_bps" between 1 and 10000 end)
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."prices" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."product_grants" (
+	"product_id" text NOT NULL,
+	"feature" text NOT NULL,
+	"contract_type_id" text NOT NULL,
+	"strategy_id" text,
+	CONSTRAINT "product_grants_feature" CHECK ("ktrader"."product_grants"."feature" in ('signals', 'bot', 'strategy')),
+	CONSTRAINT "product_grants_strategy" CHECK (("ktrader"."product_grants"."feature" = 'strategy') = ("ktrader"."product_grants"."strategy_id" is not null))
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."product_grants" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."products" (
+	"id" text PRIMARY KEY NOT NULL,
+	"name" text NOT NULL,
+	"state" text NOT NULL,
+	CONSTRAINT "products_state" CHECK ("ktrader"."products"."state" in ('draft', 'on_sale', 'retired'))
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."products" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."profit_groups" (
+	"account_id" text NOT NULL,
+	"contract_type_id" text NOT NULL,
+	"high_water" bigint NOT NULL,
+	"total" bigint NOT NULL,
+	CONSTRAINT "profit_groups_account_id_contract_type_id_pk" PRIMARY KEY("account_id","contract_type_id"),
+	CONSTRAINT "profit_groups_high_water" CHECK ("ktrader"."profit_groups"."high_water" >= 0 and "ktrader"."profit_groups"."high_water" >= "ktrader"."profit_groups"."total")
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."profit_groups" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."profit_statements" (
+	"account_id" text NOT NULL,
+	"id" text NOT NULL,
+	"contract_type_id" text NOT NULL,
+	"month" text NOT NULL,
+	"net_profit" bigint NOT NULL,
+	"billable" bigint NOT NULL,
+	"fee_cents" bigint NOT NULL,
+	"state" text NOT NULL,
+	"provider_invoice_id" text,
+	CONSTRAINT "profit_statements_account_id_id_pk" PRIMARY KEY("account_id","id"),
+	CONSTRAINT "profit_statements_month" UNIQUE("account_id","contract_type_id","month"),
+	CONSTRAINT "profit_statements_state" CHECK ("ktrader"."profit_statements"."state" in ('draft', 'in_review', 'final', 'charged')),
+	CONSTRAINT "profit_statements_month_word" CHECK ("ktrader"."profit_statements"."month" ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
+	CONSTRAINT "profit_statements_amounts" CHECK ("ktrader"."profit_statements"."billable" >= 0 and "ktrader"."profit_statements"."fee_cents" >= 0)
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."profit_statements" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."signal_results" (
+	"signal_id" text PRIMARY KEY NOT NULL,
+	"result" text NOT NULL,
+	"profit" bigint NOT NULL,
+	"settled_ts" timestamp with time zone NOT NULL
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."signal_results" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."signals" (
+	"id" text PRIMARY KEY NOT NULL,
+	"contract_type_id" text NOT NULL,
+	"strategy_id" text NOT NULL,
+	"strategy_version" integer NOT NULL,
+	"strategy_checksum" text NOT NULL,
+	"ticker" text NOT NULL,
+	"event_ticker" text NOT NULL,
+	"ts" timestamp with time zone NOT NULL,
+	"expires_ts" timestamp with time zone NOT NULL,
+	"side" text NOT NULL,
+	"odds" double precision NOT NULL,
+	"price" integer NOT NULL,
+	"max_price" integer NOT NULL,
+	"edge" double precision NOT NULL,
+	"capacity" bigint NOT NULL,
+	"model_version" text NOT NULL
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."signals" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."source_rights" (
+	"source" text NOT NULL,
+	"use" text NOT NULL,
+	"until_ts" timestamp with time zone,
+	"evidence" text NOT NULL,
+	CONSTRAINT "source_rights_source_use_pk" PRIMARY KEY("source","use"),
+	CONSTRAINT "source_rights_use" CHECK ("ktrader"."source_rights"."use" in ('internal', 'derived', 'display')),
+	CONSTRAINT "source_rights_evidence" CHECK ("ktrader"."source_rights"."evidence" <> '')
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."source_rights" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."statement_adjustments" (
+	"account_id" text NOT NULL,
+	"id" text NOT NULL,
+	"statement_id" text NOT NULL,
+	"price_id" text NOT NULL,
+	"amount" bigint NOT NULL,
+	"reason" text NOT NULL,
+	CONSTRAINT "statement_adjustments_account_id_id_pk" PRIMARY KEY("account_id","id")
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."statement_adjustments" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."statement_parts" (
+	"account_id" text NOT NULL,
+	"statement_id" text NOT NULL,
+	"price_id" text NOT NULL,
+	"net_profit" bigint NOT NULL,
+	"share_bps" integer NOT NULL,
+	CONSTRAINT "statement_parts_account_id_statement_id_price_id_pk" PRIMARY KEY("account_id","statement_id","price_id"),
+	CONSTRAINT "statement_parts_share" CHECK ("ktrader"."statement_parts"."share_bps" between 0 and 10000)
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."statement_parts" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."statement_trades" (
+	"account_id" text NOT NULL,
+	"id" text NOT NULL,
+	"statement_id" text NOT NULL,
+	"bot_id" text NOT NULL,
+	"price_id" text NOT NULL,
+	"ticker" text NOT NULL,
+	"closed_ts" timestamp with time zone NOT NULL,
+	"profit" bigint NOT NULL,
+	"fees" bigint NOT NULL,
+	CONSTRAINT "statement_trades_account_id_id_pk" PRIMARY KEY("account_id","id")
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."statement_trades" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."subscription_items" (
+	"account_id" text NOT NULL,
+	"subscription_id" text NOT NULL,
+	"price_id" text NOT NULL,
+	"provider_item_id" text,
+	CONSTRAINT "subscription_items_account_id_subscription_id_price_id_pk" PRIMARY KEY("account_id","subscription_id","price_id")
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."subscription_items" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."subscriptions" (
+	"account_id" text NOT NULL,
+	"id" text NOT NULL,
+	"state" text NOT NULL,
+	"provider_customer_id" text,
+	"provider_subscription_id" text,
+	"period_end_ts" timestamp with time zone,
+	"created_ts" timestamp with time zone NOT NULL,
+	"updated_ts" timestamp with time zone NOT NULL,
+	CONSTRAINT "subscriptions_account_id_id_pk" PRIMARY KEY("account_id","id"),
+	CONSTRAINT "subscriptions_provider_subscription_id_unique" UNIQUE("provider_subscription_id"),
+	CONSTRAINT "subscriptions_state" CHECK ("ktrader"."subscriptions"."state" in ('trialing', 'active', 'past_due', 'paused', 'ended'))
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."subscriptions" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."trading_connections" (
+	"account_id" text NOT NULL,
+	"id" text NOT NULL,
+	"exchange" text NOT NULL,
+	"subaccount" integer,
+	"encrypted_key" text,
+	"key_name" text NOT NULL,
+	"scopes" text[] NOT NULL,
+	"checked_ts" timestamp with time zone,
+	"state" text NOT NULL,
+	CONSTRAINT "trading_connections_account_id_id_pk" PRIMARY KEY("account_id","id"),
+	CONSTRAINT "trading_connections_exchange" CHECK ("ktrader"."trading_connections"."exchange" in ('kalshi', 'kalshi_demo')),
+	CONSTRAINT "trading_connections_state" CHECK ("ktrader"."trading_connections"."state" in ('active', 'failing', 'revoked')),
+	CONSTRAINT "trading_connections_key" CHECK (("ktrader"."trading_connections"."state" = 'revoked') = ("ktrader"."trading_connections"."encrypted_key" is null))
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."trading_connections" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "ktrader"."alerts" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "ktrader"."api_credentials" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_equity" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_fills" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_orders" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_runs" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "ktrader"."saved_rules" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "ktrader"."settings" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "ktrader"."trials" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "ktrader"."users" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "ktrader"."alerts" ADD COLUMN "account_id" text DEFAULT 'owner' NOT NULL;--> statement-breakpoint
+ALTER TABLE "ktrader"."api_credentials" ADD COLUMN "account_id" text DEFAULT 'owner' NOT NULL;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_equity" ADD COLUMN "account_id" text DEFAULT 'owner' NOT NULL;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_equity" ADD COLUMN "bot_id" text;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_fills" ADD COLUMN "account_id" text DEFAULT 'owner' NOT NULL;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_fills" ADD COLUMN "bot_id" text;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_orders" ADD COLUMN "account_id" text DEFAULT 'owner' NOT NULL;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_orders" ADD COLUMN "bot_id" text;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_runs" ADD COLUMN "account_id" text DEFAULT 'owner' NOT NULL;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_runs" ADD COLUMN "bot_id" text;--> statement-breakpoint
+ALTER TABLE "ktrader"."saved_rules" ADD COLUMN "account_id" text DEFAULT 'owner' NOT NULL;--> statement-breakpoint
+ALTER TABLE "ktrader"."settings" ADD COLUMN "account_id" text DEFAULT 'owner' NOT NULL;--> statement-breakpoint
+ALTER TABLE "ktrader"."trials" ADD COLUMN "account_id" text DEFAULT 'owner' NOT NULL;--> statement-breakpoint
+-- Written by hand: the one customer there is. Every row from before belongs to this account.
+INSERT INTO "ktrader"."accounts" ("id", "name", "state", "created_ts") VALUES ('owner', 'Owner', 'active', now());--> statement-breakpoint
+INSERT INTO "ktrader"."users" ("id", "role") VALUES ('owner', 'owner') ON CONFLICT DO NOTHING;--> statement-breakpoint
+INSERT INTO "ktrader"."members" ("account_id", "user_id", "role") VALUES ('owner', 'owner', 'owner');--> statement-breakpoint
+-- From here on it is as drizzle-kit wrote it again.
+ALTER TABLE "ktrader"."access_grants" ADD CONSTRAINT "access_grants_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."audit_log" ADD CONSTRAINT "audit_log_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_control" ADD CONSTRAINT "bot_control_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_control" ADD CONSTRAINT "bot_control_account_id_bot_id_bots_account_id_id_fk" FOREIGN KEY ("account_id","bot_id") REFERENCES "ktrader"."bots"("account_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_signal_log" ADD CONSTRAINT "bot_signal_log_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_signal_log" ADD CONSTRAINT "bot_signal_log_account_id_bot_id_bots_account_id_id_fk" FOREIGN KEY ("account_id","bot_id") REFERENCES "ktrader"."bots"("account_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_state" ADD CONSTRAINT "bot_state_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_state" ADD CONSTRAINT "bot_state_account_id_bot_id_bots_account_id_id_fk" FOREIGN KEY ("account_id","bot_id") REFERENCES "ktrader"."bots"("account_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_status" ADD CONSTRAINT "bot_status_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_status" ADD CONSTRAINT "bot_status_account_id_bot_id_bots_account_id_id_fk" FOREIGN KEY ("account_id","bot_id") REFERENCES "ktrader"."bots"("account_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."bots" ADD CONSTRAINT "bots_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."bots" ADD CONSTRAINT "bots_account_id_connection_id_trading_connections_account_id_id_fk" FOREIGN KEY ("account_id","connection_id") REFERENCES "ktrader"."trading_connections"("account_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."consents" ADD CONSTRAINT "consents_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."consents" ADD CONSTRAINT "consents_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "ktrader"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."members" ADD CONSTRAINT "members_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."members" ADD CONSTRAINT "members_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "ktrader"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."prices" ADD CONSTRAINT "prices_product_id_products_id_fk" FOREIGN KEY ("product_id") REFERENCES "ktrader"."products"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."product_grants" ADD CONSTRAINT "product_grants_product_id_products_id_fk" FOREIGN KEY ("product_id") REFERENCES "ktrader"."products"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."profit_groups" ADD CONSTRAINT "profit_groups_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."profit_statements" ADD CONSTRAINT "profit_statements_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."profit_statements" ADD CONSTRAINT "profit_statements_account_id_contract_type_id_profit_groups_account_id_contract_type_id_fk" FOREIGN KEY ("account_id","contract_type_id") REFERENCES "ktrader"."profit_groups"("account_id","contract_type_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."signal_results" ADD CONSTRAINT "signal_results_signal_id_signals_id_fk" FOREIGN KEY ("signal_id") REFERENCES "ktrader"."signals"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."statement_adjustments" ADD CONSTRAINT "statement_adjustments_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."statement_adjustments" ADD CONSTRAINT "statement_adjustments_price_id_prices_id_fk" FOREIGN KEY ("price_id") REFERENCES "ktrader"."prices"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."statement_adjustments" ADD CONSTRAINT "statement_adjustments_account_id_statement_id_profit_statements_account_id_id_fk" FOREIGN KEY ("account_id","statement_id") REFERENCES "ktrader"."profit_statements"("account_id","id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."statement_parts" ADD CONSTRAINT "statement_parts_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."statement_parts" ADD CONSTRAINT "statement_parts_price_id_prices_id_fk" FOREIGN KEY ("price_id") REFERENCES "ktrader"."prices"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."statement_parts" ADD CONSTRAINT "statement_parts_account_id_statement_id_profit_statements_account_id_id_fk" FOREIGN KEY ("account_id","statement_id") REFERENCES "ktrader"."profit_statements"("account_id","id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."statement_trades" ADD CONSTRAINT "statement_trades_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."statement_trades" ADD CONSTRAINT "statement_trades_price_id_prices_id_fk" FOREIGN KEY ("price_id") REFERENCES "ktrader"."prices"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."statement_trades" ADD CONSTRAINT "statement_trades_account_id_statement_id_profit_statements_account_id_id_fk" FOREIGN KEY ("account_id","statement_id") REFERENCES "ktrader"."profit_statements"("account_id","id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."statement_trades" ADD CONSTRAINT "statement_trades_account_id_bot_id_bots_account_id_id_fk" FOREIGN KEY ("account_id","bot_id") REFERENCES "ktrader"."bots"("account_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."subscription_items" ADD CONSTRAINT "subscription_items_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."subscription_items" ADD CONSTRAINT "subscription_items_price_id_prices_id_fk" FOREIGN KEY ("price_id") REFERENCES "ktrader"."prices"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."subscription_items" ADD CONSTRAINT "subscription_items_account_id_subscription_id_subscriptions_account_id_id_fk" FOREIGN KEY ("account_id","subscription_id") REFERENCES "ktrader"."subscriptions"("account_id","id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."subscriptions" ADD CONSTRAINT "subscriptions_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."trading_connections" ADD CONSTRAINT "trading_connections_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "audit_log_account" ON "ktrader"."audit_log" USING btree ("account_id","ts");--> statement-breakpoint
+CREATE INDEX "audit_log_ts" ON "ktrader"."audit_log" USING btree ("ts");--> statement-breakpoint
+CREATE INDEX "members_user" ON "ktrader"."members" USING btree ("user_id");--> statement-breakpoint
+CREATE INDEX "prices_product" ON "ktrader"."prices" USING btree ("product_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "product_grants_once" ON "ktrader"."product_grants" USING btree ("product_id","feature","contract_type_id",coalesce(strategy_id, ''));--> statement-breakpoint
+CREATE INDEX "signals_contract_type" ON "ktrader"."signals" USING btree ("contract_type_id","ts");--> statement-breakpoint
+CREATE INDEX "signals_strategy" ON "ktrader"."signals" USING btree ("strategy_id","ts");--> statement-breakpoint
+CREATE INDEX "statement_adjustments_statement" ON "ktrader"."statement_adjustments" USING btree ("account_id","statement_id");--> statement-breakpoint
+CREATE INDEX "statement_trades_statement" ON "ktrader"."statement_trades" USING btree ("account_id","statement_id");--> statement-breakpoint
+ALTER TABLE "ktrader"."alerts" ADD CONSTRAINT "alerts_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."api_credentials" ADD CONSTRAINT "api_credentials_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_equity" ADD CONSTRAINT "bot_equity_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_equity" ADD CONSTRAINT "bot_equity_account_id_bot_id_bots_account_id_id_fk" FOREIGN KEY ("account_id","bot_id") REFERENCES "ktrader"."bots"("account_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_fills" ADD CONSTRAINT "bot_fills_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_fills" ADD CONSTRAINT "bot_fills_account_id_bot_id_bots_account_id_id_fk" FOREIGN KEY ("account_id","bot_id") REFERENCES "ktrader"."bots"("account_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_orders" ADD CONSTRAINT "bot_orders_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_orders" ADD CONSTRAINT "bot_orders_account_id_bot_id_bots_account_id_id_fk" FOREIGN KEY ("account_id","bot_id") REFERENCES "ktrader"."bots"("account_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_runs" ADD CONSTRAINT "bot_runs_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."bot_runs" ADD CONSTRAINT "bot_runs_account_id_bot_id_bots_account_id_id_fk" FOREIGN KEY ("account_id","bot_id") REFERENCES "ktrader"."bots"("account_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."saved_rules" ADD CONSTRAINT "saved_rules_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."settings" ADD CONSTRAINT "settings_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."trials" ADD CONSTRAINT "trials_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."alerts" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."alerts"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."alerts"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."alerts" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."api_credentials" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."api_credentials"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."api_credentials"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."api_credentials" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."bot_equity" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."bot_equity"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."bot_equity"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."bot_equity" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."bot_fills" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."bot_fills"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."bot_fills"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."bot_fills" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."bot_orders" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."bot_orders"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."bot_orders"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."bot_orders" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."bot_runs" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."bot_runs"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."bot_runs"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."bot_runs" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."saved_rules" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."saved_rules"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."saved_rules"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."saved_rules" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."settings" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."settings"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."settings"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."settings" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."trials" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."trials"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."trials"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."trials" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."users" AS PERMISSIVE FOR SELECT TO "ktrader_app" USING (exists (select 1 from ktrader.members m where m.user_id = "ktrader"."users"."id" and m.account_id = (select nullif(current_setting('app.account_id', true), ''))));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."users" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."accounts" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."accounts"."id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."accounts"."id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."accounts" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."access_grants" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."access_grants"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."access_grants"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."access_grants" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."audit_log" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."audit_log"."account_id" = (select nullif(current_setting('app.account_id', true), '')) and "ktrader"."audit_log"."actor" like 'user:%') WITH CHECK ("ktrader"."audit_log"."account_id" = (select nullif(current_setting('app.account_id', true), '')) and "ktrader"."audit_log"."actor" like 'user:%');--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."audit_log" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."billing_events" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."bot_control" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."bot_control"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."bot_control"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."bot_control" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."bot_signal_log" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."bot_signal_log"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."bot_signal_log"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."bot_signal_log" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."bot_state" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."bot_state"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."bot_state"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."bot_state" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."bot_status" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."bot_status"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."bot_status"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."bot_status" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."bots" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."bots"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."bots"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."bots" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."consents" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."consents"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."consents"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."consents" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."contract_type_state" AS PERMISSIVE FOR SELECT TO "ktrader_app" USING (true);--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."contract_type_state" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."launch_gates" AS PERMISSIVE FOR SELECT TO "ktrader_app" USING (true);--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."launch_gates" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."members" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."members"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."members"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."members" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."prices" AS PERMISSIVE FOR SELECT TO "ktrader_app" USING ("ktrader"."prices"."published_ts" is not null);--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."prices" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."product_grants" AS PERMISSIVE FOR SELECT TO "ktrader_app" USING (exists (select 1 from ktrader.products p where p.id = "ktrader"."product_grants"."product_id"));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."product_grants" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."products" AS PERMISSIVE FOR SELECT TO "ktrader_app" USING ("ktrader"."products"."state" <> 'draft');--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."products" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."profit_groups" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."profit_groups"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."profit_groups"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."profit_groups" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."profit_statements" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."profit_statements"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."profit_statements"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."profit_statements" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."signal_results" AS PERMISSIVE FOR SELECT TO "ktrader_app" USING (exists (select 1 from ktrader.signals s where s.id = "ktrader"."signal_results"."signal_id"));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."signal_results" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."signals" AS PERMISSIVE FOR SELECT TO "ktrader_app" USING (exists (select 1 from ktrader.access_grants g where g.account_id = (select nullif(current_setting('app.account_id', true), '')) and g.contract_type_id = "ktrader"."signals"."contract_type_id" and g.feature = 'signals' and g.from_ts <= now() and (g.until_ts is null or g.until_ts > now())) and exists (select 1 from ktrader.access_grants g where g.account_id = (select nullif(current_setting('app.account_id', true), '')) and g.contract_type_id = "ktrader"."signals"."contract_type_id" and g.strategy_id = "ktrader"."signals"."strategy_id" and g.from_ts <= now() and (g.until_ts is null or g.until_ts > now())));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."signals" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."source_rights" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."statement_adjustments" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."statement_adjustments"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."statement_adjustments"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."statement_adjustments" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."statement_parts" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."statement_parts"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."statement_parts"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."statement_parts" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."statement_trades" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."statement_trades"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."statement_trades"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."statement_trades" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."subscription_items" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."subscription_items"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."subscription_items"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."subscription_items" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."subscriptions" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."subscriptions"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."subscriptions"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."subscriptions" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."trading_connections" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."trading_connections"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."trading_connections"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."trading_connections" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);`,
+  },
+  {
+    tag: "0007_platform_guards",
+    when: 1798517806699,
+    sql: `-- What may never change, and what each role may do.
+
+-- Rows that are only ever added to.
+CREATE FUNCTION "ktrader"."refuse_change"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+	RAISE EXCEPTION 'ktrader.% is only ever added to', TG_TABLE_NAME USING ERRCODE = 'restrict_violation';
+END $$;
+--> statement-breakpoint
+CREATE TRIGGER "only_added_to" BEFORE UPDATE OR DELETE ON "ktrader"."signals" FOR EACH ROW EXECUTE FUNCTION "ktrader"."refuse_change"();
+--> statement-breakpoint
+CREATE TRIGGER "never_emptied" BEFORE TRUNCATE ON "ktrader"."signals" FOR EACH STATEMENT EXECUTE FUNCTION "ktrader"."refuse_change"();
+--> statement-breakpoint
+CREATE TRIGGER "only_added_to" BEFORE UPDATE OR DELETE ON "ktrader"."consents" FOR EACH ROW EXECUTE FUNCTION "ktrader"."refuse_change"();
+--> statement-breakpoint
+CREATE TRIGGER "never_emptied" BEFORE TRUNCATE ON "ktrader"."consents" FOR EACH STATEMENT EXECUTE FUNCTION "ktrader"."refuse_change"();
+--> statement-breakpoint
+CREATE TRIGGER "only_added_to" BEFORE UPDATE OR DELETE ON "ktrader"."audit_log" FOR EACH ROW EXECUTE FUNCTION "ktrader"."refuse_change"();
+--> statement-breakpoint
+CREATE TRIGGER "never_emptied" BEFORE TRUNCATE ON "ktrader"."audit_log" FOR EACH STATEMENT EXECUTE FUNCTION "ktrader"."refuse_change"();
+--> statement-breakpoint
+CREATE TRIGGER "only_added_to" BEFORE UPDATE OR DELETE ON "ktrader"."bot_signal_log" FOR EACH ROW EXECUTE FUNCTION "ktrader"."refuse_change"();
+--> statement-breakpoint
+CREATE TRIGGER "never_emptied" BEFORE TRUNCATE ON "ktrader"."bot_signal_log" FOR EACH STATEMENT EXECUTE FUNCTION "ktrader"."refuse_change"();
+--> statement-breakpoint
+
+-- A published price can be taken off sale, once. Nothing else about it changes.
+CREATE FUNCTION "ktrader"."guard_price"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+	IF OLD.published_ts IS NOT NULL THEN
+		IF TG_OP = 'DELETE'
+			OR to_jsonb(NEW) - 'retired_ts' IS DISTINCT FROM to_jsonb(OLD) - 'retired_ts'
+			OR (OLD.retired_ts IS NOT NULL AND NEW.retired_ts IS DISTINCT FROM OLD.retired_ts)
+		THEN
+			RAISE EXCEPTION 'price % is published and cannot change', OLD.id USING ERRCODE = 'restrict_violation';
+		END IF;
+	END IF;
+	IF TG_OP = 'DELETE' THEN
+		RETURN OLD;
+	END IF;
+	RETURN NEW;
+END $$;
+--> statement-breakpoint
+CREATE TRIGGER "published_is_final" BEFORE UPDATE OR DELETE ON "ktrader"."prices" FOR EACH ROW EXECUTE FUNCTION "ktrader"."guard_price"();
+--> statement-breakpoint
+
+-- A final statement gets its invoice and is then charged. Nothing else about it changes.
+CREATE FUNCTION "ktrader"."guard_statement"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+	IF OLD.state IN ('final', 'charged') THEN
+		IF TG_OP = 'DELETE'
+			OR to_jsonb(NEW) - 'state' - 'provider_invoice_id' IS DISTINCT FROM to_jsonb(OLD) - 'state' - 'provider_invoice_id'
+			OR (NEW.state <> OLD.state AND NOT (OLD.state = 'final' AND NEW.state = 'charged'))
+			OR (OLD.provider_invoice_id IS NOT NULL AND NEW.provider_invoice_id IS DISTINCT FROM OLD.provider_invoice_id)
+		THEN
+			RAISE EXCEPTION 'statement % is final and cannot change', OLD.id USING ERRCODE = 'restrict_violation';
+		END IF;
+	END IF;
+	IF TG_OP = 'DELETE' THEN
+		RETURN OLD;
+	END IF;
+	RETURN NEW;
+END $$;
+--> statement-breakpoint
+CREATE TRIGGER "final_is_final" BEFORE UPDATE OR DELETE ON "ktrader"."profit_statements" FOR EACH ROW EXECUTE FUNCTION "ktrader"."guard_statement"();
+--> statement-breakpoint
+
+-- The same for what a final statement is made of. The lock on the statement
+-- makes a row that is being added wait for one that is being made final.
+CREATE FUNCTION "ktrader"."guard_statement_row"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+	statement_state text;
+BEGIN
+	IF TG_OP <> 'INSERT' THEN
+		SELECT s.state INTO statement_state FROM ktrader.profit_statements s
+		WHERE s.account_id = OLD.account_id AND s.id = OLD.statement_id FOR SHARE;
+		IF statement_state IN ('final', 'charged') THEN
+			RAISE EXCEPTION 'statement % is final and cannot change', OLD.statement_id USING ERRCODE = 'restrict_violation';
+		END IF;
+	END IF;
+	IF TG_OP = 'DELETE' THEN
+		RETURN OLD;
+	END IF;
+	SELECT s.state INTO statement_state FROM ktrader.profit_statements s
+	WHERE s.account_id = NEW.account_id AND s.id = NEW.statement_id FOR SHARE;
+	IF statement_state IN ('final', 'charged') THEN
+		RAISE EXCEPTION 'statement % is final and cannot change', NEW.statement_id USING ERRCODE = 'restrict_violation';
+	END IF;
+	RETURN NEW;
+END $$;
+--> statement-breakpoint
+CREATE TRIGGER "final_is_final" BEFORE INSERT OR UPDATE OR DELETE ON "ktrader"."statement_parts" FOR EACH ROW EXECUTE FUNCTION "ktrader"."guard_statement_row"();
+--> statement-breakpoint
+CREATE TRIGGER "final_is_final" BEFORE INSERT OR UPDATE OR DELETE ON "ktrader"."statement_trades" FOR EACH ROW EXECUTE FUNCTION "ktrader"."guard_statement_row"();
+--> statement-breakpoint
+CREATE TRIGGER "final_is_final" BEFORE INSERT OR UPDATE OR DELETE ON "ktrader"."statement_adjustments" FOR EACH ROW EXECUTE FUNCTION "ktrader"."guard_statement_row"();
+--> statement-breakpoint
+
+-- What a customer's work may do. The policies say with which rows.
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+	"ktrader"."settings", "ktrader"."saved_rules"
+TO "ktrader_app";
+--> statement-breakpoint
+GRANT SELECT, INSERT, UPDATE ON
+	"ktrader"."bot_runs", "ktrader"."bot_orders", "ktrader"."api_credentials",
+	"ktrader"."bots", "ktrader"."bot_state", "ktrader"."bot_status", "ktrader"."bot_control"
+TO "ktrader_app";
+--> statement-breakpoint
+GRANT SELECT, INSERT ON
+	"ktrader"."trials", "ktrader"."bot_fills", "ktrader"."bot_equity", "ktrader"."alerts",
+	"ktrader"."consents", "ktrader"."audit_log", "ktrader"."bot_signal_log"
+TO "ktrader_app";
+--> statement-breakpoint
+GRANT SELECT ON
+	"ktrader"."accounts", "ktrader"."members", "ktrader"."users",
+	"ktrader"."products", "ktrader"."product_grants", "ktrader"."prices",
+	"ktrader"."subscriptions", "ktrader"."subscription_items", "ktrader"."access_grants",
+	"ktrader"."contract_type_state",
+	"ktrader"."signals", "ktrader"."signal_results",
+	"ktrader"."profit_groups", "ktrader"."profit_statements", "ktrader"."statement_parts",
+	"ktrader"."statement_trades", "ktrader"."statement_adjustments"
+TO "ktrader_app";
+--> statement-breakpoint
+GRANT UPDATE ("name") ON "ktrader"."accounts" TO "ktrader_app";
+--> statement-breakpoint
+-- Not who opened it, nor which document says so.
+GRANT SELECT ("gate", "open") ON "ktrader"."launch_gates" TO "ktrader_app";
+--> statement-breakpoint
+-- An encrypted key goes in and does not come out again.
+GRANT INSERT, UPDATE ON "ktrader"."trading_connections" TO "ktrader_app";
+--> statement-breakpoint
+GRANT SELECT ("account_id", "id", "exchange", "subaccount", "key_name", "scopes", "checked_ts", "state") ON "ktrader"."trading_connections" TO "ktrader_app";
+--> statement-breakpoint
+
+-- What an operator may do.
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+	"ktrader"."settings", "ktrader"."saved_rules", "ktrader"."trials", "ktrader"."alerts", "ktrader"."api_credentials",
+	"ktrader"."bot_runs",
+	"ktrader"."accounts", "ktrader"."users", "ktrader"."members",
+	"ktrader"."products", "ktrader"."product_grants", "ktrader"."prices",
+	"ktrader"."subscriptions", "ktrader"."subscription_items", "ktrader"."access_grants", "ktrader"."billing_events",
+	"ktrader"."source_rights", "ktrader"."launch_gates", "ktrader"."contract_type_state",
+	"ktrader"."trading_connections", "ktrader"."bots", "ktrader"."bot_state", "ktrader"."bot_status", "ktrader"."bot_control",
+	"ktrader"."profit_groups", "ktrader"."profit_statements", "ktrader"."statement_parts",
+	"ktrader"."statement_trades", "ktrader"."statement_adjustments"
+TO "ktrader_operator";
+--> statement-breakpoint
+-- What was traded stays, and so does its run: a run that has any of these cannot go.
+GRANT SELECT, INSERT, UPDATE ON
+	"ktrader"."bot_orders", "ktrader"."bot_fills", "ktrader"."bot_equity"
+TO "ktrader_operator";
+--> statement-breakpoint
+GRANT SELECT, INSERT ON
+	"ktrader"."consents", "ktrader"."audit_log", "ktrader"."bot_signal_log",
+	"ktrader"."signals", "ktrader"."signal_results"
+TO "ktrader_operator";
+--> statement-breakpoint
+
+-- The owner of a table is not bound by its policies unless they are forced.
+-- (A superuser and a login with BYPASSRLS never are.)
+DO $$
+DECLARE
+	name text;
+BEGIN
+	FOR name IN
+		SELECT c.table_name
+		FROM information_schema.columns c
+		JOIN information_schema.tables t USING (table_schema, table_name)
+		WHERE c.table_schema = 'ktrader' AND t.table_type = 'BASE TABLE'
+			AND (c.column_name = 'account_id' OR (c.table_name IN ('accounts', 'users') AND c.column_name = 'id'))
+	LOOP
+		EXECUTE format('ALTER TABLE ktrader.%I FORCE ROW LEVEL SECURITY', name);
+	END LOOP;
+END $$;
+--> statement-breakpoint
+
+-- What a login may do without taking a role. The app signs in as the owner of the
+-- tables or as ktrader_runtime. The owner is whoever runs this, and ktrader_migrator
+-- once scripts/logins.sql has run. So all of them are named. Never PUBLIC: that would
+-- be the role for customers too.
+--
+-- The version from before there were accounts knows one account, named owner, and one
+-- person of the same name. That is what is left to it in the tables it has, until the
+-- app takes a role for this work too.
+DO $$
+DECLARE
+	name text;
+	logins text := (
+		SELECT string_agg(DISTINCT quote_ident(login), ', ')
+		FROM unnest(ARRAY[current_user::text, 'ktrader_migrator', 'ktrader_runtime']) AS login
+	);
+BEGIN
+	FOREACH name IN ARRAY ARRAY[
+		'settings', 'saved_rules', 'trials', 'alerts', 'api_credentials',
+		'bot_runs', 'bot_orders', 'bot_fills', 'bot_equity'
+	] LOOP
+		EXECUTE format('CREATE POLICY "before_accounts" ON ktrader.%I TO %s USING (account_id = ''owner'') WITH CHECK (account_id = ''owner'')', name, logins);
+	END LOOP;
+	EXECUTE format('CREATE POLICY "before_accounts" ON ktrader.users TO %s USING (id = ''owner'') WITH CHECK (id = ''owner'')', logins);
+END $$;
+--> statement-breakpoint
+-- Signals belong to nobody. The engine writes them down like the journal.
+CREATE POLICY "engine" ON "ktrader"."signals" TO "ktrader_runtime" USING (true) WITH CHECK (true);
+--> statement-breakpoint
+CREATE POLICY "engine" ON "ktrader"."signal_results" TO "ktrader_runtime" USING (true) WITH CHECK (true);
+--> statement-breakpoint
+-- The same as scripts/logins.sql gives it, for when that file has not run yet.
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+	"ktrader"."settings", "ktrader"."saved_rules", "ktrader"."trials", "ktrader"."alerts", "ktrader"."api_credentials",
+	"ktrader"."bot_runs", "ktrader"."bot_orders", "ktrader"."bot_fills", "ktrader"."bot_equity", "ktrader"."users",
+	"ktrader"."signals", "ktrader"."signal_results"
+TO "ktrader_runtime";
+`,
+  },
 ]

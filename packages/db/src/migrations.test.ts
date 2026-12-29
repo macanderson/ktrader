@@ -154,6 +154,94 @@ const ROWS = {
 type Table = keyof typeof ROWS
 const TABLES = Object.keys(ROWS) as Table[]
 
+/** One row for each table that came with accounts and has a rule. */
+const PLATFORM_ROWS = {
+  accounts: { id: "'b'", name: "'B'", state: "'active'", created_ts: TS },
+  members: { account_id: "'owner'", user_id: "'a'", role: "'member'" },
+  access_grants: {
+    account_id: "'owner'",
+    id: "'grant'",
+    feature: "'signals'",
+    contract_type_id: "'t'",
+    strategy_id: "null",
+    from_ts: TS,
+    source: "'operator'",
+  },
+  bots: {
+    account_id: "'owner'",
+    id: "'bot'",
+    contract_type_id: "'t'",
+    connection_id: "null",
+    mode: "'paper'",
+    limits: "'{}'",
+    state: "'active'",
+  },
+  launch_gates: {
+    gate: "'signals'",
+    open: "true",
+    evidence: "'letter'",
+    changed_by: "'x'",
+    changed_ts: TS,
+  },
+  products: { id: "'product'", name: "'P'", state: "'draft'" },
+  product_grants: {
+    product_id: "'product'",
+    feature: "'strategy'",
+    contract_type_id: "'t'",
+    strategy_id: "'s'",
+  },
+  prices: {
+    id: "'price'",
+    product_id: "'product'",
+    kind: "'flat_and_profit_share'",
+    interval: "'month'",
+    amount_cents: "0",
+    share_bps: "10000",
+  },
+  profit_groups: {
+    account_id: "'owner'",
+    contract_type_id: "'t'",
+    high_water: "0",
+    total: "-5",
+  },
+  profit_statements: {
+    account_id: "'owner'",
+    id: "'statement'",
+    contract_type_id: "'t'",
+    month: "'2026-12'",
+    net_profit: "-5",
+    billable: "0",
+    fee_cents: "0",
+    state: "'draft'",
+  },
+  statement_parts: {
+    account_id: "'owner'",
+    statement_id: "'statement'",
+    price_id: "'price'",
+    net_profit: "-5",
+    share_bps: "10000",
+  },
+  source_rights: { source: "'s'", use: "'internal'", evidence: "'letter'" },
+  subscriptions: {
+    account_id: "'owner'",
+    id: "'subscription'",
+    state: "'active'",
+    created_ts: TS,
+    updated_ts: TS,
+  },
+  trading_connections: {
+    account_id: "'owner'",
+    id: "'connection'",
+    exchange: "'kalshi_demo'",
+    encrypted_key: "'x'",
+    key_name: "'k'",
+    scopes: "'{read}'",
+    state: "'active'",
+  },
+} satisfies Record<string, Row>
+type PlatformTable = keyof typeof PLATFORM_ROWS
+const PLATFORM_TABLES = Object.keys(PLATFORM_ROWS) as PlatformTable[]
+
 /** A whole pick. A rule about one part of it is only met alone when the rest is right. */
 const PICK: Row = {
   pick_finish: "'yes'",
@@ -164,7 +252,7 @@ const PICK: Row = {
 }
 
 /** One change for every rule that breaks it and nothing else. */
-const REFUSED: Record<string, [table: Table, change: Row]> = {
+const REFUSED: Record<string, [table: Table | PlatformTable, change: Row]> = {
   users_role: ["users", { role: "'admin'" }],
   bot_runs_mode: ["bot_runs", { mode: "'Live'" }],
   bot_runs_stop_reason: ["bot_runs", { stop_reason: "'tired'" }],
@@ -216,6 +304,41 @@ const REFUSED: Record<string, [table: Table, change: Row]> = {
   whale_orders_qty: ["whale_orders", { qty: "-1" }],
   news_items_impact: ["news_items", { impact: "0" }],
   news_items_topics: ["news_items", { topics: "'{rates,sports}'" }],
+  accounts_id: ["accounts", { id: "''" }],
+  accounts_state: ["accounts", { state: "'gone'" }],
+  members_role: ["members", { role: "'admin'" }],
+  access_grants_feature: ["access_grants", { feature: "'all'" }],
+  access_grants_source: ["access_grants", { source: "'friend'" }],
+  access_grants_strategy: ["access_grants", { strategy_id: "'s'" }],
+  bots_mode: ["bots", { mode: "'Live'", connection_id: "'c'" }],
+  bots_state: ["bots", { state: "'gone'" }],
+  bots_connection: ["bots", { mode: "'live'" }],
+  launch_gates_gate: ["launch_gates", { gate: "'all'" }],
+  launch_gates_evidence: ["launch_gates", { evidence: "''" }],
+  products_state: ["products", { state: "'free'" }],
+  product_grants_feature: [
+    "product_grants",
+    { feature: "'all'", strategy_id: "null" },
+  ],
+  product_grants_strategy: ["product_grants", { strategy_id: "null" }],
+  prices_kind: ["prices", { kind: "'free'" }],
+  prices_interval: ["prices", { interval: "'day'" }],
+  prices_amount: ["prices", { amount_cents: "null" }],
+  prices_share: ["prices", { share_bps: "10001" }],
+  profit_groups_high_water: ["profit_groups", { total: "1" }],
+  profit_statements_state: ["profit_statements", { state: "'done'" }],
+  profit_statements_month_word: ["profit_statements", { month: "'2026-13'" }],
+  profit_statements_amounts: ["profit_statements", { billable: "-1" }],
+  statement_parts_share: ["statement_parts", { share_bps: "10001" }],
+  source_rights_use: ["source_rights", { use: "'any'" }],
+  source_rights_evidence: ["source_rights", { evidence: "''" }],
+  subscriptions_state: ["subscriptions", { state: "'free'" }],
+  trading_connections_exchange: [
+    "trading_connections",
+    { exchange: "'other'" },
+  ],
+  trading_connections_state: ["trading_connections", { state: "'gone'" }],
+  trading_connections_key: ["trading_connections", { encrypted_key: "null" }],
 }
 
 let test: TestDatabase
@@ -228,8 +351,8 @@ beforeEach(() =>
   test.postgres.exec("drop schema if exists ktrader, drizzle cascade")
 )
 
-const put = (table: Table, change: Row = {}) => {
-  const row: Row = { ...ROWS[table], ...change }
+const put = (table: Table | PlatformTable, change: Row = {}) => {
+  const row: Row = { ...{ ...ROWS, ...PLATFORM_ROWS }[table], ...change }
   return test.postgres.exec(
     `insert into ktrader.${table} (${Object.keys(row).join(", ")}) values (${Object.values(row).join(", ")})`
   )
@@ -238,7 +361,12 @@ const all = async () => {
   const found: unknown[] = []
   for (const table of TABLES)
     found.push(
-      (await test.postgres.query(`select * from ktrader.${table}`)).rows
+      (
+        await test.postgres.query(
+          // The migrations for accounts add one person, the owner.
+          `select * from ktrader.${table}${table === "users" ? " where id <> 'owner'" : ""}`
+        )
+      ).rows
     )
   return found
 }
@@ -285,6 +413,8 @@ describe("the tables", () => {
     expect(await rules("contype = 'c'")).toEqual(Object.keys(REFUSED).sort())
     await put("users")
     await put("bot_runs")
+    // Without the change that breaks a rule, every row is a good one.
+    for (const table of PLATFORM_TABLES) await put(table)
     for (const [name, [table, change]] of Object.entries(REFUSED))
       await expect(put(table, change), name).rejects.toThrow(`"${name}"`)
   })

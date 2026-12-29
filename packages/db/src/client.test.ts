@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 
-import { sql } from "drizzle-orm"
+import { ne, sql } from "drizzle-orm"
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core"
 import { generateDrizzleJson, generateMigration } from "drizzle-kit/api"
 import {
@@ -94,7 +94,7 @@ describe("ensureSchema", () => {
     (await test.postgres.query<{ name: string }>(query)).rows.map((r) => r.name)
   const tableNames = () =>
     names(
-      "select table_name as name from information_schema.tables where table_schema = 'ktrader' order by 1"
+      "select table_name as name from information_schema.tables where table_schema = 'ktrader' and table_type = 'BASE TABLE' order by 1"
     )
   const applied = async () =>
     (
@@ -173,7 +173,7 @@ describe("ensureSchema", () => {
     expect(rows).toEqual([{ older: null }])
   })
 
-  it("starts the key of every personal table with its owner", async () => {
+  it("starts the key of every table that belongs to somebody with its owner", async () => {
     const keys = await test.postgres.query<{ table: string; first: string }>(`
       select c.relname as table, a.attname as first
       from pg_index i
@@ -191,11 +191,25 @@ describe("ensureSchema", () => {
       "bot_fills",
       "bot_orders",
       "bot_runs",
+      "consents",
+      "members",
       "saved_rules",
       "settings",
       "trials",
     ])
-    for (const { name } of personal) expect(first.get(name)).toBe("user_id")
+    const accounts = tables.filter(({ name, columns }) => {
+      // The log has lines about no account.
+      if (name === "audit_log") return false
+      return columns.some((column) => column.name === "account_id")
+    })
+    // Tables from before there were accounts still begin with the person.
+    const before = personal.filter(
+      ({ name }) => !["consents", "members"].includes(name)
+    )
+    for (const { name } of before) expect(first.get(name)).toBe("user_id")
+    for (const { name } of accounts)
+      if (!before.some((table) => table.name === name))
+        expect([name, first.get(name)]).toEqual([name, "account_id"])
   })
 
   it("keeps money and prices as whole numbers and times with a time zone", () => {
@@ -228,7 +242,11 @@ describe("ensureSchema", () => {
     )
     for (const zone of ["UTC", "America/New_York", "Asia/Kolkata"]) {
       await test.postgres.exec(`set time zone '${zone}'`)
-      const rows = await test.db.select().from(schema.users)
+      const rows = await test.db
+        .select()
+        .from(schema.users)
+        // The first migration for accounts makes this one.
+        .where(ne(schema.users.id, "owner"))
       expect(rows.map((r) => r.createdTs).sort((a, b) => a - b)).toEqual(
         moments
       )
