@@ -47,7 +47,12 @@ describe("the saved state", () => {
       { ...order("rabcx-TEST-1-1"), runId: "rabcx" },
     ])
     expect(lost).toBe(1)
-    expect(books).toMatchObject({ pastRuns: [], equity: [], signalBreak: null })
+    expect(books).toMatchObject({
+      pastRuns: [],
+      equity: [],
+      signalBreak: null,
+      groups: [],
+    })
   })
 
   it("gives what is held to the last run when nobody noted who bought it, or the note does not fit", () => {

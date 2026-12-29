@@ -147,6 +147,19 @@ export async function setUp(side: "demo" | "real" = "demo") {
       )
       tell([{ type: "markets", markets: specs }])
     },
+    /** Opens the stand-in exchange for a process, for a test that puts something in between. */
+    openFor: (holder: string): TraderOptions["open"] =>
+      venueOpener({
+        switches: { allowDemo: !isReal },
+        holder,
+        demoKey: exchange.credentials,
+        tradeKey: isReal ? { credentials: exchange.credentials } : NO_TRADE_KEY,
+        gateway: {
+          hosts: exchange.hosts,
+          timing: GATEWAY_TIMING,
+          now: clock.now,
+        },
+      }),
     /** A process with a trader in it. Its gateway talks to the stand-in exchange only. */
     trader(holder: string, options: Partial<TraderOptions> = {}): Trader {
       const switches = { allowDemo: !isReal }
@@ -159,19 +172,7 @@ export async function setUp(side: "demo" | "real" = "demo") {
         paperCash: 1_000 * DOLLAR,
         shiftEndsTs: null,
         timing: TIMING,
-        open: venueOpener({
-          switches,
-          holder,
-          demoKey: exchange.credentials,
-          tradeKey: isReal
-            ? { credentials: exchange.credentials }
-            : NO_TRADE_KEY,
-          gateway: {
-            hosts: exchange.hosts,
-            timing: GATEWAY_TIMING,
-            now: clock.now,
-          },
-        }),
+        open: setting.openFor(holder),
         ...options,
       })
       traders.push(trader)

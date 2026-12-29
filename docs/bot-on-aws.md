@@ -98,7 +98,8 @@ aws cloudformation create-stack --profile ktrader --region us-east-2 \
 AWS sends a link to that address. Open it, or no alarm ever arrives.
 
 The server installs itself in some minutes and starts the bot. The bot trades
-nothing until you start it on the Bot page.
+nothing until you start it on the Bot page. Until the first start with real money it
+only reads your Kalshi account.
 
 ### 3. The first look
 

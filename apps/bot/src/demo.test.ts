@@ -574,8 +574,8 @@ describe("a restart on the demo exchange", () => {
     })
     desk.kill(old)
     const doomed = desk.trader("a2", {
-      open(mode, account, now) {
-        const venue = open(mode, account, now)
+      open(...asked) {
+        const venue = open(...asked)
         venue.gateway.place = () => {
           died = true
           return new Promise(() => undefined)

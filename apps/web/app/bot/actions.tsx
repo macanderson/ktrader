@@ -35,6 +35,7 @@ import {
   canStart,
   canStop,
   mustStartWait,
+  noBotForReal,
   SIDE_WORDS,
   START_WAITS,
   startStrategyName,
@@ -245,7 +246,9 @@ export function BotActions({
           <DialogFooter>
             <NotNow />
             <Button
-              disabled={isSending || startWaits}
+              disabled={
+                isSending || startWaits || noBotForReal(reading, now) !== null
+              }
               onClick={() =>
                 void send(
                   isStrategy

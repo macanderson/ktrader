@@ -310,6 +310,7 @@ export type RefusalReason =
   | "bad_limits"
   | "bad_money"
   | "old_bot"
+  | "no_bot"
   | "not_paper"
   | "paper_run"
   | "no_such_order"

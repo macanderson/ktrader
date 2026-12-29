@@ -65,6 +65,8 @@ export interface Books extends Omit<BotSaved, "run" | "unsaved"> {
   shares: Shares
   /** By our own order id: the line of its signal in the log. Kept as long as the order, because a fill can come late. */
   signalOf: Record<string, number>
+  /** The ids of the order groups that this bot made at the exchange. It never touches another one. */
+  groups: string[]
 }
 
 /** Which of these runs an order id belongs to. An order that sells what a stopped run held has an x after the run's id. */
@@ -82,7 +84,8 @@ type Unread = Record<
   | "signalBreak"
   | "paperOpenedTs"
   | "shares"
-  | "signalOf",
+  | "signalOf"
+  | "groups",
   unknown
 >
 
@@ -106,6 +109,8 @@ const isSignalBreak = (value: unknown): value is SignalBreak =>
   isRecord(value) &&
   typeof value.ts === "number" &&
   typeof value.why === "string"
+
+const isText = (value: unknown): value is string => typeof value === "string"
 
 const isLimitChange = (value: unknown): value is LimitChange =>
   isRecord(value) && typeof value.ts === "number" && isRecord(value.limits)
@@ -200,6 +205,7 @@ export function booksOf(saved: BotSaved): { books: Books; lost: number } {
         typeof more.paperOpenedTs === "number" ? more.paperOpenedTs : 0,
       shares: sharesOf(saved, more.shares),
       signalOf: signalLinesOf(saved, more.signalOf),
+      groups: listOf(more.groups, isText),
     },
     lost:
       orders.length +
