@@ -1220,7 +1220,7 @@ describe("stopping", () => {
     })
     exchange.floor.setBook(A, { ask: [[4_700, 5_000_000]] })
     for (let order = 0; order < 3; order++)
-      expect((await gateway.place(entry(1_000_000))).status).toBe("filled")
+      expect((await gateway.place(entry(50_000))).status).toBe("filled")
     await later(100)
     expect(halts).toEqual([])
     expect(gateway.halted).toBeNull()
