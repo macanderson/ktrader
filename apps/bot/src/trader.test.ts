@@ -1061,6 +1061,8 @@ describe("a run that counts", () => {
     await desk.control({
       plan: frozen(ruleWith({ order: WAIT.order, cooldown: 9 })),
     })
+    await desk.run(6_000)
+    desk.quote(TICKER, 48, 52)
     await desk.run(8_000)
     // The new one trades in a run of its own, without a new arm.
     expect(await desk.status()).toMatchObject({

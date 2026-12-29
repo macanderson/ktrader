@@ -168,6 +168,24 @@ describe("the bot with real money", () => {
     expect(await desk.status()).toMatchObject({ pnlTotal: 0, pnlToday: 0 })
   })
 
+  it("says that Kalshi refused the key, and says it once", async () => {
+    const desk = await setUp("real")
+    desk.exchange.trouble(
+      "POST /portfolio/order_groups/create",
+      { kind: "refused", status: 403, code: "insufficient_permissions" },
+      1_000
+    )
+    const said: string[] = []
+    desk.trader("a", { log: (_level, words) => said.push(words) })
+    await desk.until(async () => {
+      expect((await desk.status())?.problem).toContain(
+        "Kalshi refused the key. It needs one that may trade."
+      )
+    })
+    await desk.pass(400)
+    expect(said.filter((words) => words.includes("refused"))).toHaveLength(1)
+  })
+
   it("says what to set when there is no key that may trade", async () => {
     const desk = await setUp("real")
     desk.show(A, 45, 47)

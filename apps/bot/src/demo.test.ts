@@ -22,10 +22,8 @@ import {
   CREATE,
   first,
   GATEWAY_TIMING,
-  later,
   LIMITS,
   positionOf,
-  second,
   setUp,
   stopAll,
   TAKE,
@@ -344,14 +342,14 @@ describe("the trader on the demo exchange", () => {
         state: "halted",
         // The run is not over. It waits for the next day.
         stopReason: null,
-        problem: expect.stringContaining(
-          "The loss of the day reached your limit."
-        ),
         openOrders: [],
         positions: [],
       })
       expect(desk.exchange.floor.resting()).toEqual([])
     })
+    expect((await desk.status())?.problem).toContain(
+      "The loss of the day reached your limit."
+    )
     expect(trader.state?.account.cash).toBe(desk.exchange.floor.account(0).cash)
     desk.exchange.floor.trade(B, "no", 2_000, 5 * CONTRACT)
     await desk.pass(300)

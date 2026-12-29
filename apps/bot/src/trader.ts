@@ -155,6 +155,7 @@ import {
   takeBotLease,
   writeBotStatus,
 } from "@ktrader/db"
+import { KalshiError } from "@ktrader/kalshi/rest"
 
 import {
   flattenRequest,
@@ -465,6 +466,17 @@ class UnreadableBooks extends Error {
   override readonly name = "UnreadableBooks"
 }
 
+/** Why the place to trade did not open, in words that say what to do. */
+function whyNotStarted(error: unknown): string {
+  const words = sentence(reasonOf(error))
+  const isKey =
+    error instanceof KalshiError &&
+    (error.status === 401 || error.status === 403)
+  return isKey
+    ? `Kalshi refused the key. It needs one that may trade. Kalshi says: ${words}`
+    : words
+}
+
 export class Trader {
   private readonly timing: TraderTiming
   private phase: Phase = "waiting"
@@ -540,6 +552,8 @@ export class Trader {
   private conflict: string | null = null
   /** True after a look that could not write what the signal log is owed. */
   private isLogDown = false
+  /** Why the place to trade did not open, as it was last said. */
+  private toldProblem: string | null = null
   /** The end of the signal log as this process wrote it, so that it is not read again before every line. */
   private readonly logTail: LogTail = { last: null }
   /** The break after which the files of the old signal log are put aside. */
@@ -893,7 +907,7 @@ export class Trader {
         tell({ kind: "started", answers, positions, cash })
       })
       .catch((error: unknown) => {
-        tell({ kind: "start failed", why: sentence(reasonOf(error)) })
+        tell({ kind: "start failed", why: whyNotStarted(error) })
       })
   }
 
@@ -1002,6 +1016,7 @@ export class Trader {
           for (const answer of news.answers) this.adopt(look, answer)
           look.shown = { positions: news.positions, cash: news.cash }
           if (news.positions !== null) this.checkedPositions(now)
+          this.toldProblem = null
           this.say(
             "info",
             "venue_ready",
@@ -1010,11 +1025,14 @@ export class Trader {
           break
         case "start failed":
           this.dropVenue(now, news.why)
-          this.say(
-            "warn",
-            "venue_failed",
-            `The exchange could not be reached. ${news.why}`
-          )
+          // It is tried again and again. Said each time, it would push everything else out of the live log.
+          if (news.why !== this.toldProblem)
+            this.say(
+              "warn",
+              "venue_failed",
+              `The bot cannot trade on ${MODE_WORDS[draft.mode]} right now. ${news.why}`
+            )
+          this.toldProblem = news.why
           break
         case "positions missed":
           if (news.ask === this.positionAsk && this.isAskingPositions) {

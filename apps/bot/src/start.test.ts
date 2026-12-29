@@ -5,7 +5,7 @@ import { EventEmitter } from "node:events"
 import type { BotControl, LiveEvent } from "@ktrader/core"
 import { CONTRACT, DOLLAR } from "@ktrader/core"
 import { openOrders } from "@ktrader/core/risk/order-machine"
-import type { DocumentStore } from "@ktrader/db"
+import type { BotOwner, DocumentStore } from "@ktrader/db"
 import {
   activityOf,
   changeBotControl,
@@ -19,7 +19,7 @@ import type { OpenHubOptions } from "@ktrader/live/open-hub"
 import { describe, expect, it } from "vitest"
 
 import type { Env } from "./config"
-import { EXIT, runBot } from "./start"
+import { EXIT, findTradeKey, runBot } from "./start"
 import type { BotClients } from "./start"
 import { LIMITS, market, OPEN, OWNER, ruleWith } from "./testing/bench"
 
@@ -217,6 +217,57 @@ describe("the start", () => {
     })
     // No database is named, so none is asked for.
     expect(bot.seen.databases).toBe(0)
+  })
+
+  it("keeps a bot for real money ready next to the paper one", async () => {
+    const bot = await trading({})
+    const real = { ...OWNER, side: "real" } as const
+    // It waits for its own start, and says that it has no key.
+    expect(await readBotStatus(bot.store, real)).toMatchObject({
+      state: "off",
+      mode: "live",
+      problem:
+        "Real money needs a Kalshi key that may trade. Set KALSHI_API_KEY_ID and KALSHI_PRIVATE_KEY in the bot's environment.",
+    })
+    expect((await readBotStatus(bot.store, OWNER))?.problem).toBeNull()
+    const texts = async (owner: BotOwner): Promise<string[]> => {
+      const { value } = await activityOf(owner).load(bot.store)
+      return value?.lines.map(({ text }) => text) ?? []
+    }
+    await bot.run(16_000)
+    expect((await texts(OWNER)).join()).not.toContain("Real money needs")
+    expect((await texts(real)).join()).toContain("Real money needs")
+    // Both hand over when the process is told to stop.
+    bot.signals.emit("SIGTERM")
+    await bot.run(5_000)
+    await expectCleanEnd(bot)
+    const { saved } = await readBotState(bot.store, real)
+    expect(saved?.lease.leaseUntil).toBeLessThanOrEqual(bot.now())
+  })
+
+  it("has no bot for real money on the demo exchange", async () => {
+    const bot = processWith({ BOT_ALLOW_DEMO: "true" })
+    await bot.run(3_000)
+    const real = { ...OWNER, side: "real" } as const
+    expect(await readBotStatus(bot.store, real)).toBeNull()
+  })
+
+  it("trades real money with the key that reads the prices, unless there is one of its own", async () => {
+    const read = { KALSHI_API_KEY_ID: "one", KALSHI_PRIVATE_KEY: privateKey }
+    const own = {
+      KALSHI_TRADE_API_KEY_ID: "two",
+      KALSHI_TRADE_PRIVATE_KEY: privateKey,
+    }
+    expect(await findTradeKey(read, OWNER)).toMatchObject({
+      credentials: { keyId: "one" },
+    })
+    expect(await findTradeKey({ ...read, ...own }, OWNER)).toMatchObject({
+      credentials: { keyId: "two" },
+    })
+    const broken = { ...read, KALSHI_TRADE_API_KEY_ID: "two" }
+    const answer = await findTradeKey(broken, OWNER)
+    expect(answer).toMatchObject({ credentials: null })
+    expect(JSON.stringify(answer)).toContain("KALSHI_TRADE_PRIVATE_KEY")
   })
 
   it("reads Bitcoin's last hours at the start and every minute", async () => {

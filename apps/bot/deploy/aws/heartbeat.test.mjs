@@ -30,7 +30,6 @@ async function botSeenAt(heartbeatTs) {
     state: "off",
     stopReason: null,
     note: "",
-    liveAllowed: false,
     limits: DEFAULT_LIMITS,
     cash: 0,
     atRisk: 0,
