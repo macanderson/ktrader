@@ -1,6 +1,6 @@
 /** The server of the Bot page, as the page reaches it. Nothing here rejects. */
 import { PATHS } from "./api"
-import type { BotActivity, Refusal } from "./api"
+import type { Accounts, BotActivity, Refusal } from "./api"
 import { type BotSide, withSide } from "./side"
 import type { DeskApi, Reply } from "./store"
 
@@ -35,6 +35,10 @@ async function askServer<T>(
         },
   }
 }
+
+/** What both accounts are worth. */
+export const readAccounts = (send: typeof fetch): Promise<Reply<Accounts>> =>
+  askServer(send, PATHS.accounts, {})
 
 /** The live log of one of the two bots. */
 export const readActivity = (

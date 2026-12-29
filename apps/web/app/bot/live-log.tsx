@@ -11,9 +11,10 @@ import * as React from "react"
 
 import { RowsSkeleton } from "@/components/views/now"
 import { ownerFetch } from "@/lib/owner/leave"
+import { createPoll, pageSeen } from "@/lib/poll"
 import { tickerName } from "@/lib/records"
 
-import { createFeed, linesFor, type Shown } from "./activity-feed"
+import { FEED_EVERY_MS, linesFor, type Shown } from "./activity-feed"
 import type { BotActivity } from "./api"
 import { readActivity } from "./client"
 import type { BotSide } from "./side"
@@ -52,16 +53,13 @@ export function LiveLog({ side }: { side: BotSide }) {
 
 function Feed({ side }: { side: BotSide }) {
   const [feed] = React.useState(() =>
-    createFeed({
+    createPoll({
       ask: () => readActivity(ownerFetch, side),
-      isSeen: () => document.visibilityState === "visible",
-      onSeen(listener) {
-        document.addEventListener("visibilitychange", listener)
-        return () => document.removeEventListener("visibilitychange", listener)
-      },
+      everyMs: FEED_EVERY_MS,
+      ...pageSeen,
     })
   )
-  const { activity, problem } = React.useSyncExternalStore(
+  const { value: activity, problem } = React.useSyncExternalStore(
     feed.subscribe,
     feed.get,
     feed.get

@@ -65,6 +65,7 @@ import {
 import { isId } from "@ktrader/db/check"
 
 import type {
+  Accounts,
   BotActivity,
   BotCommand,
   BotHistory,
@@ -81,6 +82,7 @@ import type {
   RefusalReason,
   TradeRecord,
 } from "../../bot/api"
+import { accountsOf } from "../../bot/accounts"
 import { limitsProblem } from "../../bot/limits"
 import { moneyProblem } from "../../bot/money"
 import {
@@ -196,6 +198,16 @@ export async function readBot(tools: BotTools): Promise<Answer<BotReading>> {
       statusUnreachable,
     })
   )
+}
+
+/** What both accounts are worth, and which rule to follow by hand. */
+export async function readAccounts(
+  real: BotTools,
+  paper: BotTools
+): Promise<Answer<Accounts>> {
+  const [first, second] = await Promise.all([readBot(real), readBot(paper)])
+  if (!first.ok) return first
+  return second.ok ? yes(accountsOf(first.value, second.value)) : second
 }
 
 export interface HistoryRequest {

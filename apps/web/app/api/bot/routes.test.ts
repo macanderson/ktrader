@@ -1,4 +1,5 @@
 import { DEFAULT_LIMITS, type BotStatus } from "@ktrader/core"
+import { findVersion, versionName } from "@ktrader/core/strategy/catalog"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import type * as Db from "@ktrader/db"
 import {
@@ -10,6 +11,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type {
+  Accounts,
   BotActivity,
   BotCommand,
   BotHistory,
@@ -20,6 +22,7 @@ import type {
 import { PATHS } from "../../bot/api"
 import { MOST_BYTES } from "../../../server/http"
 import { loggedLines } from "../../../server/testing"
+import { GET as getAccounts } from "./accounts/route"
 import { GET as getActivity } from "./activity/route"
 import { POST as postCommand } from "./commands/route"
 import { GET as getHistory } from "./history/route"
@@ -168,6 +171,102 @@ describe("GET /api/bot", () => {
     const text = await response.text()
     expect(text).not.toContain("secret")
     expect((JSON.parse(text) as Refusal).reason).toBe("unreachable")
+  })
+})
+
+describe("GET /api/bot/accounts", () => {
+  const REAL = { ...owner, side: "real" as const }
+  const now = Date.UTC(2026, 11, 28, 19, 0, 20)
+  const held = {
+    ticker: "KXBTC15M-26DEC281430-30",
+    qty: 1_000_000,
+    cost: 6_400_000,
+    realized: 0,
+    fees: 0,
+  }
+  const read = async (): Promise<Accounts> =>
+    (await (await getAccounts()).json()) as Accounts
+
+  beforeEach(() => {
+    vi.spyOn(Date, "now").mockReturnValue(now)
+  })
+
+  it("counts what is open at what it cost, for each account on its own", async () => {
+    await writeBotStatus(store, owner, { ...STATUS, positions: [held] })
+    await writeBotStatus(store, REAL, {
+      ...STATUS,
+      mode: "live",
+      cash: 212_400_000,
+    })
+    const response = await getAccounts()
+    expect(response.headers.get("Cache-Control")).toBe("no-store")
+    expect(await response.json()).toMatchObject({
+      real: { total: 212_400_000, ts: STATUS.heartbeatTs, isOld: false },
+      paper: { total: 1_006_400_000, ts: STATUS.heartbeatTs, isOld: false },
+    })
+  })
+
+  it("shows no total that nobody has said", async () => {
+    // A bot without a key has never asked Kalshi. Its zero is not what the account holds.
+    await writeBotStatus(store, REAL, { ...STATUS, mode: "live", cash: 0 })
+    const { real, paper } = await read()
+    expect(real.total).toBeNull()
+    expect(paper).toEqual({ total: null, ts: null, isOld: false })
+  })
+
+  it("shows a real account that is empty", async () => {
+    const checked = { ...STATUS, positionsCheckedTs: now - 1_000 }
+    await writeBotStatus(store, REAL, { ...checked, mode: "live", cash: 0 })
+    expect((await read()).real.total).toBe(0)
+  })
+
+  it("says which total is old", async () => {
+    await writeBotStatus(store, owner, {
+      ...STATUS,
+      heartbeatTs: now - 61_000,
+    })
+    expect((await read()).paper).toMatchObject({ isOld: true })
+    store = {
+      ...store,
+      read: () => Promise.reject(new Error("secret://storage is down")),
+    }
+    expect(await read()).toMatchObject({
+      real: { total: null, isOld: true },
+      paper: { total: null, isOld: true },
+    })
+  })
+
+  it("follows the bot with real money while it is started, and else the one on paper", async () => {
+    const picky = findVersion("learned-odds@3")
+    if (!picky) throw new Error("The catalog has no such version.")
+    expect((await read()).signal).toMatchObject({
+      side: "paper",
+      rule: { every: 60, entry: { minEdge: 1 } },
+    })
+    const command = async (body: BotCommand): Promise<void> => {
+      const response = await postCommand(
+        new Request(`${ORIGIN}${PATHS.commands}?side=real`, {
+          method: "POST",
+          body: JSON.stringify(body),
+        })
+      )
+      expect(response.status).toBe(200)
+    }
+    getDb.mockResolvedValue(null)
+    await command({ kind: "assign", strategy: "version:learned-odds@3" })
+    // Assigned is not started.
+    expect((await read()).signal.side).toBe("paper")
+    await command({ kind: "arm", forMs: null })
+    expect((await read()).signal).toEqual({
+      side: "real",
+      rule: picky.rule,
+      name: versionName(picky),
+    })
+  })
+
+  it("refuses somebody who may not use the bot", async () => {
+    getViewer.mockResolvedValue(member)
+    expect((await getAccounts()).status).toBe(403)
   })
 })
 

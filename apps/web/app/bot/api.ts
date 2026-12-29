@@ -14,9 +14,11 @@ import type {
   BotStatusDetails,
   EquityPoint,
   LimitChange,
+  Micros,
   Order,
   Permission,
   RiskLimits,
+  Rule,
   RunMode,
   SignalCost,
   SignalEntry,
@@ -38,7 +40,27 @@ export const PATHS = {
   history: "/api/bot/history",
   activity: "/api/bot/activity",
   commands: "/api/bot/commands",
+  /** Both bots in one answer. It takes no `side`. */
+  accounts: "/api/bot/accounts",
 } as const
+
+/** What one of the two accounts is worth, for the bar at the top of every page. */
+export interface AccountTotal {
+  /** Cash, and what is open at what it cost. Null while the bot has not said it yet. */
+  total: Micros | null
+  /** When the bot said so. Null while it never has. */
+  ts: number | null
+  /** The bot has gone quiet, or its status could not be read just now. The total may be out of date. */
+  isOld: boolean
+}
+
+/** Both accounts, and the rule that the bar gives its buy signal by. */
+export interface Accounts {
+  real: AccountTotal
+  paper: AccountTotal
+  /** What the bot with real money trades while it is started, and else what the one on paper trades. */
+  signal: { side: BotSide; rule: Rule; name: string }
+}
 
 /** The size of the trades and, on paper, the account. The server adds when an account was opened. */
 export type MoneySettings = Omit<BotMoney, "openedTs">
