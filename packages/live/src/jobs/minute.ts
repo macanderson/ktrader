@@ -17,6 +17,7 @@ import type { Engine, EngineSettings } from "@ktrader/core/live/engine"
 import { buildPrediction } from "@ktrader/core/records/prediction"
 import type { Db, FlushReport, Minute } from "@ktrader/db"
 import { flushJournal, recordMinute } from "@ktrader/db"
+import { isNearlyFull, spaceInWords } from "@ktrader/db/journal"
 import type { Viewer } from "@ktrader/db/viewer"
 
 import type { BarsLoader } from "../bars"
@@ -79,6 +80,7 @@ export interface MinuteDid {
   learning: LearnReport
   /** Whether contracts, prices, trades and Bitcoin were all in when the odds were read. */
   desk: "whole" | "partial" | "failed"
+  /** Predictions that are in the journal now. */
   predictions: number
   results: ResultsReport
   /** Rows the journal refused, by key. */
@@ -133,7 +135,9 @@ export async function runMinute(
 
   // The odds of this minute cannot be made again. A result can still be looked up later.
   const odds = predictions?.rows ?? []
-  if (await record({ predictions: odds }))
+  const isSaved = await record({ predictions: odds })
+  const written = isSaved ? odds.length - rejected.length : 0
+  if (isSaved)
     await attempt(followPredictions(store, odds, clock.now()), undefined)
 
   const results = await attempt(
@@ -152,11 +156,16 @@ export async function runMinute(
     await attempt(results.commit(), undefined)
 
   let journal: FlushReport | null = null
-  if (end - clock.now() >= FLUSH_NEEDS_MS)
+  let copyFailed = false
+  if (end - clock.now() >= FLUSH_NEEDS_MS) {
     journal = await attempt(
       flushJournal(store, clock.now(), request.openDb),
       null
     )
+    copyFailed = journal === null
+  }
+  const space = journal?.space ?? null
+  if (space && isNearlyFull(space)) problems.push(spaceInWords(space))
   if (journal?.status === "no_database" || request.hasDatabase === false)
     missing.push("database")
 
@@ -175,16 +184,27 @@ export async function runMinute(
       : null,
   ].filter((line) => line !== null)
 
+  // Everything else a minute does can be made up for later, or is said in `problems`.
+  const failed = [
+    written > 0 ? null : "No odds were written down for this minute.",
+    copyFailed ? "The journal could not be copied into the database." : null,
+    journal?.status === "database_full"
+      ? "The database has reached the journal's limit, so nothing more is copied into it."
+      : null,
+  ].filter((line) => line !== null)
+
   return reportOf("minute", request, startedTs, {
     missing,
+    failed: failed.length > 0 ? failed.join(" ") : null,
     did: {
       learning: learned,
       desk: predictions?.desk ?? "failed",
-      predictions: odds.length,
+      predictions: written,
       results: results?.report ?? {
         outcomes: 0,
         tapes: 0,
         waiting: 0,
+        gaveUp: 0,
         problem: null,
       },
       rejected,

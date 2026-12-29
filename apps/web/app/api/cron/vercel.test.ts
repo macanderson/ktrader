@@ -2,7 +2,9 @@ import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 
 import { BULK_PACE } from "@ktrader/live/jobs/kalshi"
+import { LATE_AFTER_MS } from "@ktrader/live/jobs/health"
 import { STARTS_EVERY } from "@ktrader/live/jobs/record/plan"
+import { JOBS } from "@ktrader/live/jobs/runs"
 import { LATEST_END, PACK_AFTER } from "recorder/shift"
 import { describe, expect, it, vi } from "vitest"
 
@@ -30,11 +32,11 @@ const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
   "app/api/stream/route.ts": () => import("../stream/route"),
   "app/api/cron/minute/route.ts": () => import("./minute/route"),
   "app/api/cron/news/route.ts": () => import("./news/route"),
-  "app/api/cron/scan/route.ts": () => import("./scan/route"),
   "app/api/cron/history/route.ts": () => import("./history/route"),
   "app/api/cron/archive/route.ts": () => import("./archive/route"),
   "app/api/cron/record/route.ts": () => import("./record/route"),
   "app/api/cron/pack/route.ts": () => import("./pack/route"),
+  "app/api/cron/repair/route.ts": () => import("./repair/route"),
 }
 
 describe("vercel.json", () => {
@@ -49,6 +51,21 @@ describe("vercel.json", () => {
     )
     for (const { path } of settings.crons)
       expect(existsSync(inRoot(`app${path}/route.ts`))).toBe(true)
+  })
+
+  it("starts exactly the jobs whose health is watched, under the names they give", () => {
+    expect([...JOBS].sort()).toEqual(jobs)
+    expect(Object.keys(LATE_AFTER_MS).sort()).toEqual(jobs)
+    for (const job of jobs)
+      expect(
+        readFileSync(inRoot(`app/api/cron/${job}/route.ts`), "utf8")
+      ).toContain(`cronJob("${job}", maxDuration,`)
+  })
+
+  it("looks for missing results a minute after the journal is copied", () => {
+    // The database is awake then, and is not woken once more.
+    const repair = settings.crons.find(({ path }) => path.endsWith("/repair"))
+    expect(repair?.schedule).toBe("16 * * * *")
   })
 
   it("has schedules of five fields, the two fast jobs every minute", () => {

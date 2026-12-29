@@ -1,7 +1,7 @@
 import type { FeedState, LiveEvent } from "@ktrader/core"
 import { describe, expect, it } from "vitest"
 
-import { priceNews } from "./log"
+import { jsonLog, priceNews } from "./log"
 
 const health = (state: FeedState, note: string | null): LiveEvent => ({
   type: "health",
@@ -37,6 +37,42 @@ describe("what the log says about prices", () => {
       "info Prices arrive live from Kalshi.",
       `warn ${refused}`,
       "info Prices arrive live from Kalshi.",
+    ])
+  })
+})
+
+describe("a line of the log", () => {
+  it("is one JSON object that names the bot, the run and what happened", () => {
+    const lines: string[] = []
+    let botId: string | null = null
+    const log = jsonLog(
+      () => Date.UTC(2026, 11, 28, 15),
+      () => botId,
+      (line) => {
+        lines.push(line)
+      }
+    )
+    log("error", 'It broke:\n"twice".', { event: "bot_not_started" })
+    botId = "owner"
+    log("warn", "It ended.", { event: "run_ended", runId: "r1" })
+    expect(lines.join("").split("\n").length).toBe(3)
+    expect(lines.map((line): unknown => JSON.parse(line))).toEqual([
+      {
+        ts: "2026-12-28T15:00:00.000Z",
+        level: "error",
+        event: "bot_not_started",
+        botId: null,
+        runId: null,
+        message: 'It broke:\n"twice".',
+      },
+      {
+        ts: "2026-12-28T15:00:00.000Z",
+        level: "warn",
+        event: "run_ended",
+        botId: "owner",
+        runId: "r1",
+        message: "It ended.",
+      },
     ])
   })
 })

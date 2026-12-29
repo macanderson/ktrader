@@ -7,6 +7,7 @@
  * reads every few seconds. Three things are decided here and nowhere else:
  *
  * - **Who may.** Every read and every command takes a viewer and asks `can()`.
+ *   Arming the bot for real money asks for that permission as well.
  * - **What is written down.** A command goes into the list of commands before
  *   it is carried out. A command that can add risk (arm, new limits, clearing an
  *   order) is not carried out when it cannot be written down. One that only takes risk away
@@ -34,6 +35,7 @@ import {
   listEquity,
   listOrders,
   listRuns,
+  readBotActivity,
   readBotControl,
   readBotStatus,
   readSignals,
@@ -43,6 +45,7 @@ import {
 import { isId } from "@ktrader/db/check"
 
 import type {
+  BotActivity,
   BotCommand,
   BotHistory,
   BotReading,
@@ -282,6 +285,22 @@ export async function readHistory(
   return yes({ now, ...log, orders, commands })
 }
 
+/** The bot's live log, newest line first. */
+export async function readActivity(
+  tools: BotTools
+): Promise<Answer<BotActivity>> {
+  const { viewer, store } = tools
+  if (!can(viewer, "practice_bot")) return NOT_ALLOWED
+  if (store.kind === "memory") return NO_FILE_STORAGE
+  try {
+    const found = await readBotActivity(store, viewer)
+    const lines = found.state === "ready" ? [...found.lines].reverse() : []
+    return yes({ now: tools.now(), state: found.state, lines })
+  } catch {
+    return UNREACHABLE
+  }
+}
+
 /** The shortest permission that can be asked for. */
 const SHORTEST_ARM_MS = MINUTE
 
@@ -327,6 +346,12 @@ const TAKES_RISK_AWAY: Record<BotCommand["kind"], boolean> = {
   stop: true,
 }
 
+/** Whether what the page sent as `kind` is a command that only takes risk away. */
+export const takesRiskAway = (kind: unknown): boolean =>
+  typeof kind === "string" &&
+  Object.hasOwn(TAKES_RISK_AWAY, kind) &&
+  TAKES_RISK_AWAY[kind as BotCommand["kind"]]
+
 class Refused extends Error {
   constructor(
     readonly reason: RefusalReason,
@@ -357,6 +382,11 @@ async function carryOut(
     case "arm": {
       // Nobody but this page changes the mode or the plan, so they are still the same a moment later.
       const { mode, plan } = await controlNow(store, viewer)
+      if (mode === "live" && !can(viewer, "real_money"))
+        throw new Refused(
+          "not_allowed",
+          "This account may not trade with real money."
+        )
       if (mode === "live")
         throw new Refused(
           "real_money_off",
@@ -449,7 +479,11 @@ export async function sendCommand(
   } catch (error) {
     if (error instanceof Refused) {
       outcome = { kind: "refused", ts: tools.now(), problem: error.problem }
-      refusal = no(409, error.reason, error.problem)
+      refusal = no(
+        error.reason === "not_allowed" ? 403 : 409,
+        error.reason,
+        error.problem
+      )
     } else {
       outcome = { kind: "failed", ts: tools.now() }
       refusal = no(

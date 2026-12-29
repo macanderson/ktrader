@@ -60,7 +60,7 @@ const ORDERS: { [K in OrderStyle["kind"]]: Extract<OrderStyle, { kind: K }> } =
 const SIZES: { [K in Sizing["kind"]]: Extract<Sizing, { kind: K }> } = {
   contracts: { kind: "contracts", contracts: 5 },
   dollars: { kind: "dollars", dollars: 5 },
-  kelly: { kind: "kelly", fraction: 0.25, maxDollars: 5 },
+  kelly: { kind: "kelly", fraction: 0.25, bankroll: 100, cap: 5 },
 }
 
 /** Another kind of signal, with what the old one had in common with it. */

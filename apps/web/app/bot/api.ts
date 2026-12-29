@@ -6,6 +6,7 @@
  * bot wrote into file storage, and it writes commands there for the bot to read.
  */
 import type {
+  ActivityLine,
   BotControl,
   BotPlan,
   BotStatus,
@@ -24,6 +25,7 @@ import type {
 export const PATHS = {
   reading: "/api/bot",
   history: "/api/bot/history",
+  activity: "/api/bot/activity",
   commands: "/api/bot/commands",
 } as const
 
@@ -161,6 +163,15 @@ export interface BotHistory {
     | { state: "unreachable" }
   orders: OrderHistory
   commands: CommandList
+}
+
+/** The bot's live log, as far as it is kept. */
+export interface BotActivity {
+  now: number
+  /** `missing`: the bot has never written one. */
+  state: "ready" | "missing" | "damaged"
+  /** Newest first. Empty unless `ready`. */
+  lines: ActivityLine[]
 }
 
 export type RefusalReason =

@@ -34,6 +34,14 @@ export {
   writeBotStatus,
 } from "./bot"
 export {
+  activityOf,
+  type ActivityReading,
+  mergeActivity,
+  MOST_ACTIVITY,
+  readBotActivity,
+  type SavedActivity,
+} from "./bot-activity"
+export {
   appendSignals,
   chainSignal,
   checkSignalLog,

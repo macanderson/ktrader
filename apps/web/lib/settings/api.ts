@@ -6,6 +6,8 @@ export const SETTINGS_API = "/api/settings"
 
 /** What the account holds. */
 export interface AccountReading {
+  /** Whose settings these are. */
+  account: string
   /** `none` when no database is connected: every choice then stays in the browser. */
   storage: "account" | "none"
   /** What was saved. A setting that was never saved is missing. */
@@ -16,6 +18,8 @@ export interface AccountReading {
 
 /** What a change looks like: only what changes, by name. */
 export interface SaveRequest {
+  /** Whose settings the page shows. A page that was loaded for somebody else is refused. */
+  account?: string
   values: Partial<Settings>
 }
 
@@ -25,6 +29,7 @@ export interface SettingsRefusal {
     | "bad_request"
     | "not_allowed"
     | "other_site"
+    | "other_account"
     | "no_database"
     | "unreachable"
   /** A whole sentence for the page. */

@@ -32,16 +32,15 @@ lock"). Without that setting in Vercel the app shows "ktrader is locked" to ever
    template are ready, and nothing exists in AWS yet. Then the demo exchange, which needs a demo key and was only ever tried against the stand-in.
    It trades the learned odds in every minute that qualifies (`docs/bot.md`, "Buying in turns"), on paper
    only. On the demo exchange it needs another rule. Freeze the rule before the first day that counts.
-2. **Move the recorder to AWS**, with the second copy in S3: `docs/recorder-on-aws.md` has the steps.
-   The code and the template are ready, and nothing exists in AWS yet. Until the switch the shifts on
-   Vercel record: work through "Check on first deployment" in `docs/recorder-on-vercel.md`.
+2. **Move the recorder to AWS**, with the recordings in S3 only: `docs/recorder-on-aws.md` has the steps.
+   The server runs its trial since 28 December 2026. Until the switch the shifts on Vercel record too:
+   work through "Check on first deployment" in `docs/recorder-on-vercel.md`.
 3. **The strategy tests** in `ktrader-data/notes/specs`. Each has a plan written before its data was
    opened, and every try goes into `LEDGER.md`. Two tests wait for dates: the coin test and the sealed
    weeks.
 4. **17 January 2027.** Run the sealed-weeks test from `ktrader-data/notes/specs/SEALED-WEEKS-PLAN.md`,
    with the rule as it was frozen. The owner opened these weeks in the app on 28 December 2026, so it is
    no longer a blind test. Say so in its report.
-5. `/api/kalshi/check` should ask `can()` and use the vault instead of reading the key itself.
 
 ## Not proven
 
@@ -52,8 +51,8 @@ lock"). Without that setting in Vercel the app shows "ktrader is locked" to ever
 - The recorder on Vercel has never run on a deployment. Its cost is not measured: by design about
   114,000 Blob writes and 53 function-hours a day. Whether Vercel keeps a socket open for 11 minutes,
   call after call, is not known.
-- The template, the script and the S3 store for AWS never ran against real AWS. CI builds the image and
-  tests the store against a stand-in.
+- The recorder's switch on AWS from trial to live was never made. The template, the script and the S3 store
+  work there: the trial uses them.
 - The same goes for the bot's template and script. CI builds its image and checks that it refuses to start
   without its keys. The handover during an update is tested with made-up time, not with two containers.
 - That a ping keeps prices young in a quiet market is tested against stand-ins, not against the real Kalshi.
@@ -81,8 +80,8 @@ lock"). Without that setting in Vercel the app shows "ktrader is locked" to ever
   note about held-back weeks is in UTC while Flow's is in New York time.
 - The Markets tables redraw every second, and their quotes can be up to 15 seconds old.
 - On a server, `Contracts.lose` writes no second gap while a whole gap is open. Shifts on Vercel do.
-- Do not run the server recorder and the shifts into the same Blob store, except for the switch in
-  `docs/recorder-on-aws.md`, which starts at the first hour of a day.
+- Do not run the server recorder and the shifts into the same store. In `docs/recorder-on-aws.md` the
+  server writes to S3, and only its health report goes to the Blob store.
 - The owner lock has no rate limit: a wrong key costs half a second and nothing more. The key is at
   least 32 characters, so guessing is not practical. One session cannot be ended alone; a new key ends all.
 - A Vercel variable in a local env file (`vercel env pull` may write `VERCEL` or `VERCEL_ENV`) shuts
@@ -124,8 +123,6 @@ where they stopped. Run them with `uv run --with httpx --with pandas --with pyar
 
 ## Waiting for the owner
 
-- An AWS account of its own for the recorder, and three parameters in it: `docs/recorder-on-aws.md`.
-  Until the switch there is one copy of each recording, in the first Blob store.
 - Four parameters in that account for the bot, and its stack: `docs/bot-on-aws.md`.
 - One look at the cron logs in Vercel: `/api/cron/minute` should answer 200 every minute.
 - A key for Kalshi's demo exchange, for the paper bot.

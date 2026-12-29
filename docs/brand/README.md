@@ -18,6 +18,7 @@ browser. The voice guide is in [voice.md](voice.md).
 | `social/`     | X, LinkedIn, TikTok and YouTube images, a link preview, posts and profile photos   |
 | `templates/`  | PowerPoint and Word                                                                |
 | `artifact/`   | Styles, a starting page and a reskin script for Claude artifacts                   |
+| `readme/`     | The banner and maps in the repository's README, for dark and light pages           |
 | `source/`     | The scripts that make these files                                                  |
 
 ## Four rules
@@ -63,6 +64,7 @@ there, then run:
 cd docs/brand/source
 python3 tokens.py && python3 icons.py && python3 images.py
 python3 powerpoint.py && python3 word.py && python3 guide.py
+python3 readme.py
 cd ../../.. && pnpm format
 ```
 

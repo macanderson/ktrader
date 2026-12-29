@@ -67,6 +67,24 @@ interface Market extends Followed {
   checkedTs: number | null
   /** Kalshi announced the result. No new book will come. */
   ended: boolean
+  /** How many changes have arrived since we follow it. */
+  changes: number
+  /** What `changes` was when Kalshi last sent the whole book. */
+  changesAtCheck: number
+  /** What it was when we asked for a book to compare. Null when none is on the way. */
+  changesAtAsk: number | null
+  /** Kalshi's number on the last change. */
+  changeSeq: number | null
+}
+
+/** A book that differed from Kalshi's. Its counts are logged once the changes right after it are in. */
+interface Mismatch {
+  market: Market
+  /** What `market.changes` was when the fresh book came. */
+  changes: number
+  untilTs: number
+  /** The first part of the log line. */
+  found: string
 }
 
 /** A missing book is asked for again this often. */
@@ -74,6 +92,8 @@ const ASK_EVERY = 5 * SECOND
 /** Books that stay missing this long mean the connection is of no use. */
 const GIVE_UP = 30 * SECOND
 const RESTART_AT_MOST_EVERY = 60 * SECOND
+/** After a book that differs, changes are counted this long. */
+const COUNT_AFTER = SECOND
 
 const BOOK_TYPES = ["orderbook_snapshot", "orderbook_delta"]
 
@@ -85,6 +105,7 @@ export class ContractRecorder {
   private readonly gaps = new Map<string, Gaps>()
   /** Families whose list of markets was read since the news about them last broke off. */
   private readonly listedFamilies = new Set<string>()
+  private mismatches: Mismatch[] = []
   private paused = false
   private askedTs = -Infinity
   private missingSince: number | null = null
@@ -135,6 +156,10 @@ export class ContractRecorder {
         book: null,
         checkedTs: null,
         ended: false,
+        changes: 0,
+        changesAtCheck: 0,
+        changesAtAsk: null,
+        changeSeq: null,
       })
       const stamp = { ts: null, seenTs: now }
       this.options.write(family, {
@@ -167,7 +192,12 @@ export class ContractRecorder {
   get held(): number {
     let gaps = 0
     for (const family of this.gaps.values()) gaps += family.size
-    return this.markets.size + gaps + this.listedFamilies.size
+    return (
+      this.markets.size +
+      gaps +
+      this.listedFamilies.size +
+      this.mismatches.length
+    )
   }
 
   /** Whether any family is missing data right now. */
@@ -214,11 +244,19 @@ export class ContractRecorder {
       !sameBook(market.book, fresh)
     if (isWrong || fresh === null)
       gaps?.begin(ticker, "book mismatch", market.checkedTs, seenTs)
-    if (isWrong)
+    if (isWrong) {
       this.options.log(
         "warn",
         `The order book of ${ticker} had drifted from Kalshi's. It was read again and the time in doubt is marked as a gap.`
       )
+      if (market.book && fresh)
+        this.mismatches.push({
+          market,
+          changes: market.changes,
+          untilTs: seenTs + COUNT_AFTER,
+          found: describeMismatch(market, market.book, fresh, frame.seq),
+        })
+    }
     this.options.write(family, {
       t: "snapshot",
       ts: frame.sentTs,
@@ -229,6 +267,8 @@ export class ContractRecorder {
       src: "kalshi",
     })
     market.book = fresh
+    market.changesAtCheck = market.changes
+    market.changesAtAsk = null
     if (fresh === null) return
     market.checkedTs = seenTs
     gaps?.end(ticker, seenTs)
@@ -250,6 +290,8 @@ export class ContractRecorder {
       seq: frame.seq,
       msg,
     })
+    market.changes += 1
+    market.changeSeq = frame.seq
     // Without a book, its snapshot is on the way and includes this change.
     if (!market.book) return
     let fits = false
@@ -361,6 +403,7 @@ export class ContractRecorder {
   tick(): void {
     const { link, verifyMs, log } = this.options
     const now = this.options.now()
+    this.reportMismatches(now)
     for (const family of this.gaps.keys()) this.settle(family, now)
     if (!link.isOpen() || this.paused) {
       this.missingSince = null
@@ -371,10 +414,11 @@ export class ContractRecorder {
       this.missingSince = null
       if (verifyMs > 0 && now - this.verifiedTs >= verifyMs && !this.hasGap) {
         this.verifiedTs = now
-        const exact = [...this.markets.values()]
-          .filter((market) => market.book && this.matters(market, now))
-          .map(({ ticker }) => ticker)
-        if (exact.length > 0) link.refresh(exact)
+        const exact = [...this.markets.values()].filter(
+          (market) => market.book && this.matters(market, now)
+        )
+        for (const market of exact) market.changesAtAsk = market.changes
+        if (exact.length > 0) link.refresh(exact.map(({ ticker }) => ticker))
       }
       return
     }
@@ -420,6 +464,22 @@ export class ContractRecorder {
         src: "checkpoint",
       })
     }
+  }
+
+  /** Logs the counts of each book that differed, once the changes right after it are in. */
+  private reportMismatches(now: number): void {
+    if (this.mismatches.length === 0) return
+    const waiting: Mismatch[] = []
+    for (const mismatch of this.mismatches) {
+      const { market, changes, untilTs, found } = mismatch
+      if (now < untilTs) waiting.push(mismatch)
+      else
+        this.options.log(
+          "info",
+          `${found} Changes in the ${COUNT_AFTER / SECOND} s after it: ${market.changes - changes}.`
+        )
+    }
+    this.mismatches = waiting
   }
 
   /** A market that no longer trades cannot hold a gap open: its book will not come again. */
@@ -473,4 +533,45 @@ function sameBook(ours: LiveBook, theirs: LiveBook | null): boolean {
       return level.price === other?.price && level.qty === other.qty
     })
   return same("bids") && same("asks")
+}
+
+/**
+ * What a book that differed looked like, in counts only. They tell a lost
+ * change from two books that were taken at different moments.
+ */
+function describeMismatch(
+  market: Market,
+  ours: LiveBook,
+  theirs: LiveBook,
+  bookSeq: number | null
+): string {
+  const { ticker, changes, changesAtAsk, changesAtCheck, changeSeq } = market
+  const { onlyOurs, onlyTheirs, otherSize } = compareLevels(ours, theirs)
+  const waited = changesAtAsk === null ? "not asked" : changes - changesAtAsk
+  return [
+    `Counts for the order book of ${ticker}.`,
+    `Levels only in ours: ${onlyOurs}, only in Kalshi's: ${onlyTheirs}, with another size: ${otherSize}.`,
+    `Changes since the last whole book: ${changes - changesAtCheck}, while waiting for this one: ${waited}.`,
+    `Kalshi's number on the last change: ${changeSeq ?? "none"}, on this book: ${bookSeq ?? "none"}.`,
+  ].join(" ")
+}
+
+/** How many price levels differ between two books, and in which way. */
+function compareLevels(
+  ours: LiveBook,
+  theirs: LiveBook
+): { onlyOurs: number; onlyTheirs: number; otherSize: number } {
+  const [a, b] = [ours.read(), theirs.read()]
+  const count = { onlyOurs: 0, onlyTheirs: 0, otherSize: 0 }
+  for (const side of ["bids", "asks"] as const) {
+    const left = new Map(b[side].map(({ price, qty }) => [price, qty]))
+    for (const { price, qty } of a[side]) {
+      const other = left.get(price)
+      if (other === undefined) count.onlyOurs += 1
+      else if (other !== qty) count.otherSize += 1
+      left.delete(price)
+    }
+    count.onlyTheirs += left.size
+  }
+  return count
 }

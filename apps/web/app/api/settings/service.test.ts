@@ -33,10 +33,13 @@ const save = (values: unknown, over?: Partial<SettingsTools>) =>
 it("holds nothing at first, and afterwards what was saved", async () => {
   expect(await readAccount(tools())).toEqual({
     ok: true,
-    value: { storage: "account", values: {}, locked: [] },
+    value: { account: "owner", storage: "account", values: {}, locked: [] },
   })
   const values = { bankroll: 2_500 * DOLLAR, risk: "careful" }
-  const answer = { ok: true, value: { storage: "account", values, locked: [] } }
+  const answer = {
+    ok: true,
+    value: { account: "owner", storage: "account", values, locked: [] },
+  }
   expect(await save(values)).toEqual(answer)
   expect(await readAccount(tools())).toEqual(answer)
 })
@@ -98,7 +101,7 @@ it("leaves out what is saved but no longer valid, or belongs to something else",
   await saveSetting(test.db, owner, "something", 1, NOW)
   expect(await readAccount(tools())).toEqual({
     ok: true,
-    value: { storage: "account", values: {}, locked: [] },
+    value: { account: "owner", storage: "account", values: {}, locked: [] },
   })
 })
 
@@ -106,11 +109,26 @@ it("says when there is no database, and takes no change", async () => {
   const openDb = () => Promise.resolve(null)
   expect(await readAccount(tools({ openDb }))).toEqual({
     ok: true,
-    value: { storage: "none", values: {}, locked: [] },
+    value: { account: "owner", storage: "none", values: {}, locked: [] },
   })
   expect(await save({ risk: "careful" }, { openDb })).toMatchObject({
     ok: false,
     status: 503,
     refusal: { reason: "no_database" },
   })
+})
+
+it("refuses a change from a page that was loaded for somebody else", async () => {
+  const values = { risk: "careful" }
+  expect(
+    await saveAccount(tools(), { account: "member", values })
+  ).toMatchObject({
+    ok: false,
+    status: 409,
+    refusal: { reason: "other_account" },
+  })
+  expect(await readSettings(test.db, owner)).toEqual({})
+  expect(
+    await saveAccount(tools(), { account: "owner", values })
+  ).toMatchObject({ ok: true, value: { account: "owner", values } })
 })

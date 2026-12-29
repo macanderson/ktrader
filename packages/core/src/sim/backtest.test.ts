@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest"
 
-import type { BacktestStats, BacktestTrade, MarketBars } from "../backtest"
+import type {
+  BacktestStats,
+  BacktestTrade,
+  CalendarDay,
+  MarketBars,
+} from "../backtest"
+import type { CalendarEvent } from "../news"
 import { BOT_REACTION, HAND_REACTION } from "../rule"
 import type { Reaction, Rule } from "../rule"
 import { PRESETS } from "../rules/presets"
 import { createRandom } from "../testing/random"
 import { WHOLE_CENTS } from "../ticks"
-import { newYorkDay } from "../time"
 import { backtestProblem, runBacktest } from "./backtest"
 import type { BacktestInput } from "./backtest"
 import { barsFrom, fairMarkets, OPEN, ruleWith } from "./testing"
@@ -178,12 +183,66 @@ describe("runBacktest", () => {
     expect(often.verdict).toBe("could_be_luck")
   })
 
-  it("keeps away from news when it is told when that is", () => {
-    const rule = ruleWith({ filters: { skipNews: true } })
-    const isQuiet = (ts: number): boolean => newYorkDay(ts) === "2026-12-28"
-    expect(test(rule, daily, { isQuiet }).all.trades).toBe(59)
-    expect(test(ruleWith(), daily, { isQuiet }).all.trades).toBe(60)
-    expect(test(rule, daily).all.trades).toBe(60)
+  /** An event that keeps a rule out from `quietFrom` to `quietTo`. */
+  const eventAt = (quietFrom: number, quietTo: number): CalendarEvent => ({
+    id: `test-${quietFrom}`,
+    ts: quietFrom + 60_000,
+    title: "A made-up number",
+    source: "Test",
+    url: null,
+    impact: 3,
+    topic: "inflation",
+    quietFrom,
+    quietTo,
+    exact: true,
+  })
+  /** One calendar day for each market, with nothing in it but what is given. */
+  const calendarOf = (
+    events: Record<number, CalendarEvent[]> = {}
+  ): CalendarDay[] =>
+    daily.map(({ openTs, closeTs }, day) => ({
+      from: openTs,
+      to: closeTs,
+      events: events[day] ?? [],
+    }))
+  const careful = ruleWith({ filters: { skipNews: true } })
+
+  it("stays out around the news of a day, and trades the same day without it", () => {
+    const calendar = calendarOf({ 3: [eventAt(OPEN + 3 * DAY, NEVER)] })
+    const quiet = calendarOf({
+      3: [eventAt(OPEN + 3 * DAY, OPEN + 4 * DAY - 1)],
+    })
+    const free = test(careful, daily, { calendar: calendarOf() })
+    expect(free.all.trades).toBe(60)
+    const busy = test(careful, daily, { calendar: quiet })
+    expect(busy.all.trades).toBe(59)
+    expect(busy.trades.some(({ ticker }) => ticker === "TEST-3")).toBe(false)
+    expect(busy.all.pnl).not.toBe(free.all.pnl)
+    // Quiet for good from the fourth day on.
+    expect(test(careful, daily, { calendar }).all.trades).toBe(3)
+    // A rule that does not mind the news is left alone.
+    expect(test(ruleWith(), daily, { calendar: quiet }).all.trades).toBe(60)
+    for (const { ignored } of [free, busy]) expect(ignored).toEqual([])
+  })
+
+  it("comes back in when the quiet time is over", () => {
+    // Quiet until five minutes after the open, by an event of the day before.
+    const until = OPEN + DAY + 5 * 60_000
+    const calendar = calendarOf({ 0: [eventAt(OPEN + DAY - 60_000, until)] })
+    const { trades } = test(careful, daily, { calendar })
+    const [, second, third] = trades
+    expect(second?.entryTs).toBeGreaterThanOrEqual(until)
+    expect((third?.entryTs ?? 0) - OPEN - 2 * DAY).toBeLessThan(5 * 60_000)
+  })
+
+  it("says that it did not know the news, when a rule asks for it", () => {
+    const blind = test(careful, daily)
+    expect(blind.ignored).toEqual(["skipNews"])
+    expect(blind.all).toEqual(test(ruleWith(), daily).all)
+    expect(test(ruleWith(), daily).ignored).toEqual([])
+    // One day that nobody can speak for is enough.
+    const calendar = calendarOf().slice(1)
+    expect(test(careful, daily, { calendar }).ignored).toEqual(["skipNews"])
   })
 
   it("charges what the series charges", () => {

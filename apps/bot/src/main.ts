@@ -29,17 +29,43 @@ import { openHub, parseKey } from "@ktrader/live/open-hub"
 import type { ReadKey } from "@ktrader/live/open-hub"
 import { readLearned } from "@ktrader/live/trust"
 
+import { ActivityLog } from "./activity"
 import { ConfigError, readConfig } from "./config"
-import { consoleLog, priceNews, reasonOf, sentence } from "./log"
+import { jsonLog, priceNews, reasonOf, sentence } from "./log"
+import type { Log } from "./log"
 import { Trader } from "./trader"
+import type { TraceLine } from "./trader"
 import { venueOpener } from "./venues"
 
 const LOOK_EVERY_MS = 250
 const MINUTE = 60_000
 /** A look that takes longer than this is worth a line: the store or the exchange is slow. */
 const SLOW_LOOK_MS = 5_000
+const LAST_LINES_MS = 5_000
 
-const log = consoleLog(Date.now)
+/** Whose bot this is. Known once the process knows for whom it trades. */
+let botId: string | null = null
+const toOutput = jsonLog(Date.now, () => botId)
+/** The same lines for the Bot page. Null until the process knows whose bot this is. */
+let activity: ActivityLog | null = null
+
+const log: Log = (level, message, about) => {
+  toOutput(level, message, about)
+  activity?.add({
+    ts: Date.now(),
+    level,
+    kind: "bot",
+    ticker: null,
+    text: message,
+  })
+}
+
+const trace = (line: TraceLine, runId: string | null): void => {
+  const about = line.ticker === null ? "" : `${line.ticker}: `
+  const event = line.kind === "minute" ? "rule_turn" : "order_news"
+  toOutput(line.level, about + line.text, { event, runId })
+  activity?.add({ ...line, ts: Date.now() })
+}
 
 async function findKey(viewer: Viewer, purpose: KeyPurpose): Promise<ReadKey> {
   const vault = environmentVault()
@@ -56,8 +82,10 @@ async function main(): Promise<number> {
       "The bot has nowhere to keep its books and to read its commands from. Set BLOB_READ_WRITE_TOKEN to the token of the web app's Blob store."
     )
   const viewer = await getViewer()
+  botId = viewer.userId
   const startedTs = Date.now()
   const holder = `${startedTs.toString(36)}-${randomUUID().slice(0, 8)}`
+  activity = new ActivityLog({ store, viewer, holder })
 
   // Prices come from the exchange that is traded on: the demo exchange has books of its own.
   const key = await findKey(viewer, switches.allowDemo ? "demo" : "read")
@@ -66,11 +94,12 @@ async function main(): Promise<number> {
     throw new ConfigError(
       `On a server the bot does not start without live prices. ${key.whyPolling ?? ""} Set ${switches.allowDemo ? "KALSHI_DEMO_API_KEY_ID and KALSHI_DEMO_PRIVATE_KEY to a key of the demo exchange" : "KALSHI_API_KEY_ID and KALSHI_PRIVATE_KEY to a read-only key"}.`
     )
-  if (key.whyPolling) log("warn", key.whyPolling)
+  if (key.whyPolling) log("warn", key.whyPolling, { event: "prices" })
   if (!key.credentials)
     log(
       "warn",
-      "Without a key, prices are read once a second. When Kalshi answers slowly they are too old for the limits, and orders are refused."
+      "Without a key, prices are read once a second. When Kalshi answers slowly they are too old for the limits, and orders are refused.",
+      { event: "prices" }
     )
   const hub = openHub({
     ...key,
@@ -105,7 +134,8 @@ async function main(): Promise<number> {
       if (part.status === "rejected")
         log(
           "warn",
-          `Something the odds rest on could not be read: ${sentence(reasonOf(part.reason))}`
+          `Something the odds rest on could not be read: ${sentence(reasonOf(part.reason))}`,
+          { event: "inputs_failed" }
         )
   }
 
@@ -137,16 +167,19 @@ async function main(): Promise<number> {
     findResult: switches.allowDemo ? undefined : findResult,
     saveHistory: process.env.DATABASE_URL ? saveHistory : undefined,
     log,
+    trace,
   })
 
   log(
     "info",
-    `The bot ${holder} starts. It may trade on paper${switches.allowDemo ? " and on the demo exchange" : ""}. Paper money: $${config.paperCash / DOLLAR}.${config.shiftMs === null ? "" : ` Its shift lasts ${config.shiftMs / MINUTE} minutes.`}`
+    `The bot ${holder} starts. It may trade on paper${switches.allowDemo ? " and on the demo exchange" : ""}. Paper money: $${config.paperCash / DOLLAR}.${config.shiftMs === null ? "" : ` Its shift lasts ${config.shiftMs / MINUTE} minutes.`}`,
+    { event: "bot_started" }
   )
   if (switches.allowLive)
     log(
       "warn",
-      "BOT_ALLOW_LIVE is set, but this version of the bot does not trade with real money."
+      "BOT_ALLOW_LIVE is set, but this version of the bot does not trade with real money.",
+      { event: "settings" }
     )
 
   const tellOfPrices = priceNews(log)
@@ -162,13 +195,16 @@ async function main(): Promise<number> {
 
   for (const signal of ["SIGTERM", "SIGINT"] as const)
     process.on(signal, () => {
-      log("info", `Told to stop with ${signal}. Handing over.`)
+      log("info", `Told to stop with ${signal}. Handing over.`, {
+        event: "bot_told_to_stop",
+      })
       trader.leave()
     })
   process.on("unhandledRejection", (error) => {
     log(
       "error",
-      `Something failed that nobody handled: ${sentence(reasonOf(error))}`
+      `Something failed that nobody handled: ${sentence(reasonOf(error))}`,
+      { event: "unhandled" }
     )
   })
 
@@ -176,9 +212,14 @@ async function main(): Promise<number> {
   while (!trader.isGone) {
     const started = Date.now()
     await trader.look(started)
+    // Not waited for: the page's log must never hold up a trade.
+    void activity.flush(started)
     const took = Date.now() - started
     if (took > SLOW_LOOK_MS)
-      log("warn", `One look took ${Math.round(took / 1_000)} seconds.`)
+      log("warn", `One look took ${Math.round(took / 1_000)} seconds.`, {
+        event: "look_slow",
+        runId: trader.state?.run?.id,
+      })
     await new Promise((done) =>
       setTimeout(done, Math.max(0, LOOK_EVERY_MS - took))
     )
@@ -189,13 +230,27 @@ async function main(): Promise<number> {
   return 0
 }
 
+/** The last lines say why the process ended, so they are waited for, but not for long. */
+const saveLastLines = (): Promise<unknown> =>
+  Promise.race([
+    activity?.close(),
+    new Promise((done) => setTimeout(done, LAST_LINES_MS)),
+  ])
+
 main().then(
-  (code) => {
+  async (code) => {
+    await saveLastLines()
     process.exit(code)
   },
-  (error: unknown) => {
-    if (error instanceof ConfigError) log("error", error.message)
-    else log("error", `The bot could not start: ${sentence(reasonOf(error))}`)
+  async (error: unknown) => {
+    log(
+      "error",
+      error instanceof ConfigError
+        ? error.message
+        : `The bot could not start: ${sentence(reasonOf(error))}`,
+      { event: "bot_not_started" }
+    )
+    await saveLastLines()
     // 78 is "configuration error" to systemd, which then does not start it again and again.
     process.exit(error instanceof ConfigError ? 78 : 1)
   }

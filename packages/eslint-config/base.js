@@ -3,6 +3,8 @@ import eslintConfigPrettier from "eslint-config-prettier"
 import turboPlugin from "eslint-plugin-turbo"
 import tseslint from "typescript-eslint"
 
+import { boundaries } from "./boundaries.js"
+
 /**
  * Shared ESLint configuration for every workspace.
  *
@@ -10,7 +12,8 @@ import tseslint from "typescript-eslint"
  * awaits, an async function passed where a void callback is expected, a switch
  * that forgets a case) need type information, so the TypeScript project service
  * is on for all TypeScript files. ESLint runs with the package as its working
- * directory (`turbo run lint`), which is what `tsconfigRootDir` relies on.
+ * directory (`turbo run lint`), which is what `tsconfigRootDir` relies on. The
+ * import rules of `boundaries.js` find the package's row the same way.
  *
  * @type {import("eslint").Linter.Config[]}
  */
@@ -56,5 +59,6 @@ export const config = tseslint.config(
     files: ["**/*.{js,mjs,cjs}"],
     ...tseslint.configs.disableTypeChecked,
   },
+  ...boundaries(),
   eslintConfigPrettier
 )

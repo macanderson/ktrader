@@ -4,6 +4,7 @@
  */
 import { z } from "zod"
 import type { Entry, Rule, RuleMarket } from "../rule"
+import { hashOf } from "./hash"
 
 /** Seconds from open to close. */
 const LIFE: Record<RuleMarket, number> = {
@@ -66,6 +67,19 @@ const entry = z.discriminatedUnion("kind", [
   }),
 ])
 
+const contractsSize = z.strictObject({
+  kind: z.literal("contracts"),
+  contracts: whole(1, 10_000),
+})
+const dollarsSize = z.strictObject({
+  kind: z.literal("dollars"),
+  dollars: between(1, 10_000),
+})
+const kellyShare = {
+  kind: z.literal("kelly"),
+  fraction: between(0.01, 1),
+}
+
 const fields = z.strictObject({
   version: z.literal(1),
   market: z.enum(["updown", "above", "range"]),
@@ -95,20 +109,27 @@ const fields = z.strictObject({
     targetStyle: z.enum(["wait", "take"]),
   }),
   size: z.discriminatedUnion("kind", [
+    contractsSize,
+    dollarsSize,
     z.strictObject({
-      kind: z.literal("contracts"),
-      contracts: whole(1, 10_000),
-    }),
-    z.strictObject({ kind: z.literal("dollars"), dollars: between(1, 10_000) }),
-    z.strictObject({
-      kind: z.literal("kelly"),
-      fraction: between(0.01, 1),
-      maxDollars: between(1, 10_000),
+      ...kellyShare,
+      bankroll: between(1, 10_000),
+      cap: between(1, 10_000).nullable(),
     }),
   ]),
   maxEntries: whole(1, 100),
   cooldown: whole(0, 3_600),
   every: whole(30, 900).optional(),
+}) satisfies z.ZodType<Rule>
+
+/** A rule that was saved before a Kelly size had a bankroll and a cap. */
+const oldFields = z.strictObject({
+  ...fields.shape,
+  size: z.discriminatedUnion("kind", [
+    contractsSize,
+    dollarsSize,
+    z.strictObject({ ...kellyShare, maxDollars: between(1, 10_000) }),
+  ]),
 }) satisfies z.ZodType<Rule>
 
 /** Signals that say the same thing from the first second of a contract to the last. */
@@ -197,10 +218,21 @@ function* contradictions({
     ]
 }
 
-const ruleSchema = fields.superRefine((rule, context) => {
+function makesSense(rule: Rule, context: z.RefinementCtx): void {
   for (const [field, message] of contradictions(rule))
     context.addIssue({ code: "custom", path: field.split("."), message })
-})
+}
+const ruleSchema = fields.superRefine(makesSense)
+const oldRuleSchema = oldFields.superRefine(makesSense)
+
+const has = <K extends string>(
+  value: unknown,
+  key: K
+): value is Record<K, unknown> =>
+  typeof value === "object" && value !== null && key in value
+
+const hasOldSize = (input: unknown): boolean =>
+  has(input, "size") && has(input.size, "maxDollars")
 
 export interface RuleProblem {
   /** Where it is, for example "exit.stop". */
@@ -211,8 +243,10 @@ export interface RuleProblem {
 export type ParsedRule =
   { ok: true; rule: Rule } | { ok: false; problems: RuleProblem[] }
 
+/** A valid rule comes back as it is, also one with a size from before: `ruleChecksum` names its exact settings. */
 export function parseRule(input: unknown): ParsedRule {
-  const parsed = ruleSchema.safeParse(input)
+  const schema = hasOldSize(input) ? oldRuleSchema : ruleSchema
+  const parsed = schema.safeParse(input)
   if (parsed.success) return { ok: true, rule: parsed.data }
   return {
     ok: false,
@@ -224,34 +258,8 @@ export function parseRule(input: unknown): ParsedRule {
 }
 
 /**
- * A short name for exactly this rule, to count how many different ones were
- * tried. The order of the keys makes no difference, everything else does.
+ * A short name for exactly these settings. The order of the keys makes no
+ * difference, everything else does. Whether two rules trade alike is a question
+ * for `tradeHash`.
  */
-export function ruleHash(rule: Rule): string {
-  const text = JSON.stringify(rule, (_key, value: unknown) =>
-    value !== null && typeof value === "object"
-      ? Object.fromEntries(
-          Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))
-        )
-      : value
-  )
-  return hash(text)
-}
-
-/** cyrb53: small, quick and 53 bits long, so two rules do not end up with the same one by chance. */
-function hash(text: string): string {
-  let a = 0xdeadbeef
-  let b = 0x41c6ce57
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i)
-    a = Math.imul(a ^ code, 2_654_435_761)
-    b = Math.imul(b ^ code, 1_597_334_677)
-  }
-  const mixed = (x: number, y: number): number =>
-    Math.imul(x ^ (x >>> 16), 2_246_822_507) ^
-    Math.imul(y ^ (y >>> 13), 3_266_489_909)
-  a = mixed(a, b)
-  b = mixed(b, a)
-  const number = 4_294_967_296 * (2_097_151 & b) + (a >>> 0)
-  return number.toString(16).padStart(14, "0")
-}
+export const ruleHash = (rule: Rule): string => hashOf(rule)

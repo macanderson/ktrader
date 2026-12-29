@@ -14,8 +14,9 @@
  * Every function answers with a value or a refusal in plain words. None throws
  * for missing storage.
  */
-import type { RuleMarket } from "@ktrader/core"
+import type { Rule, RuleMarket } from "@ktrader/core"
 import { parseRule, ruleHash } from "@ktrader/core/rules/schema"
+import { tradeHash } from "@ktrader/core/rules/trade-hash"
 import type {
   DatasetManifest,
   DatasetShard,
@@ -27,9 +28,9 @@ import type {
 import {
   can,
   commitRule,
-  findLockedTrial,
   isLocked,
   listRules,
+  listTrials,
   loadDataset,
   readShard,
   recordTrial,
@@ -60,6 +61,7 @@ import type {
   RunView,
   SavedRuleView,
 } from "../api"
+import { missingIn } from "../calendar"
 import {
   isReaction,
   isStats,
@@ -174,6 +176,34 @@ export function opensAt(lockedFrom: number): number {
   return lockedFrom
 }
 
+/** One name for all rules that make the same trades on these days. A rule's one look goes by it. */
+const namesOn = (days: readonly DayView[]): ((rule: Rule) => string) => {
+  const missing = missingIn(days)
+  return (rule) => tradeHash(rule, missing)
+}
+
+/** Whether the database knows of a look at the locked weeks by a rule with this name. */
+async function hasLooked(
+  db: Db,
+  viewer: Viewer,
+  datasetId: string,
+  name: string,
+  nameOf: (rule: Rule) => string
+): Promise<boolean> {
+  let cursor: string | null = null
+  do {
+    const page: Awaited<ReturnType<typeof listTrials>> = await listTrials(
+      db,
+      viewer,
+      { cursor, datasetId, limit: 500 }
+    )
+    if (page.rows.some(({ locked, rule }) => locked && nameOf(rule) === name))
+      return true
+    cursor = page.next
+  } while (cursor !== null)
+  return false
+}
+
 function datasetView(
   { manifest, through }: DatasetReading,
   record: RunRecord | "damaged"
@@ -181,6 +211,7 @@ function datasetView(
   const days = manifest.shards.map(dayOf(manifest))
   const runs = record === "damaged" ? [] : record.runs
   const counted = tries(runs)
+  const nameOf = namesOn(days)
   return {
     info: manifest.info,
     days,
@@ -194,7 +225,7 @@ function datasetView(
       ...new Set(
         runs
           .filter(({ locked, end }) => !locked && end?.kind === "result")
-          .map((run) => run.ruleHash)
+          .map(({ rule }) => nameOf(rule))
       ),
     ],
     looks: runs.filter(({ locked }) => locked).reverse(),
@@ -328,6 +359,7 @@ export async function startRun(
   const { info } = manifest
   const days = manifest.shards.map(dayOf(manifest))
   const open = days.filter(({ locked }) => !locked)
+  const nameOf = namesOn(days)
 
   let run: RunView
   let load: DayView[]
@@ -363,13 +395,13 @@ export async function startRun(
         "nothing_locked",
         "This data has no locked weeks yet. They come with the newest days."
       )
-    const hash = ruleHash(saved.rule)
-    if (await findLockedTrial(db, viewer, info.id, hash)) return ALREADY_LOOKED
+    if (await hasLooked(db, viewer, info.id, nameOf(saved.rule), nameOf))
+      return ALREADY_LOOKED
     run = {
       id: tools.newId(),
       ts: tools.now(),
       datasetVersion: info.version,
-      ruleHash: hash,
+      ruleHash: ruleHash(saved.rule),
       rule: saved.rule,
       reaction: request.reaction,
       locked: true,
@@ -412,7 +444,7 @@ export async function startRun(
     }
   }
 
-  const started = await recordStart(store, viewer, info.id, run)
+  const started = await recordStart(store, viewer, info.id, run, nameOf)
   if (started === "damaged") return damagedRecord(viewer, info.id)
   if (started === "already_looked") return ALREADY_LOOKED
   if (started === "not_tried")
