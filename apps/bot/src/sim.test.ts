@@ -19,7 +19,8 @@
  *    of such an order is in it once.
  * 8. Once a loss has reached its limit the run ends for that reason. What waits
  *    is canceled, nothing that opens a position leaves any more, and a process
- *    that starts later leaves it at that.
+ *    that starts later leaves it at that. The loss of the day ends nothing: the
+ *    run opens no position while that loss stands at its limit.
  *
  * A limit on losses is hard to reach: an order is refused when its worst case
  * would go past one. So promise 8 has days of its own, on which the owner narrows
@@ -67,12 +68,12 @@ import {
 } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
-import { OWNER, plainEngine } from "./testing/bench"
+import { fedWith, OWNER, plainEngine } from "./testing/bench"
 import { dayOf, limitsOf, ruleOf, TICK_MS } from "./testing/day"
 import { flakyGateway } from "./testing/flaky-gateway"
 import type { FlakyGateway } from "./testing/flaky-gateway"
-import { Trader } from "./trader"
-import type { TraderTiming } from "./trader"
+import { closes } from "./trader"
+import type { Trader, TraderTiming } from "./trader"
 
 const SEEDS = Number(process.env.SIM_SEEDS ?? 40)
 if (!Number.isInteger(SEEDS) || SEEDS < 1)
@@ -142,7 +143,7 @@ function must(ok: boolean, what: string): asserts ok {
 
 type LossStop = Extract<StopReason, "daily_loss" | "total_loss" | "drawdown">
 
-/** The limits that end a run once a loss has reached them. */
+/** The limits on losses. Two end the run once they are reached. The one of the day only holds it back. */
 const LOSS_LIMITS = [
   ["daily_loss", "maxDailyLoss"],
   ["total_loss", "maxTotalLoss"],
@@ -173,6 +174,8 @@ const newTally = () => ({
   deaths: 0,
   handovers: 0,
   storeFailures: 0,
+  /** Times that the loss of the day reached its limit. */
+  heldBack: 0,
   signals: 0,
   refusedSignals: 0,
   remainders: 0,
@@ -252,6 +255,14 @@ async function run(
         request.reduceOnly || inStore.stopped === null,
         `${request.clientId} left after a loss had ended the run`
       )
+      const position = inStore.state?.account.positions[request.ticker]
+      const isExit =
+        request.reduceOnly ||
+        (position !== undefined && closes(request, position))
+      hold(
+        isExit || !isHeldBack(),
+        `${request.clientId} left on a day whose loss was at its limit`
+      )
       exchange.place(request, ts)
     },
     renew(clientId: string, expiresTs: number, ts: number): void {
@@ -263,10 +274,15 @@ async function run(
       exchange.cancel(clientId, ts)
     },
   }
+  /** Whether the loss of the day has stood at its limit for so long that nothing may open any more. */
+  const isHeldBack = (): boolean =>
+    loss?.[0] === "daily_loss" &&
+    lostSince !== null &&
+    now - lostSince > STOP_WITHIN_MS
   /** Every order that somebody tried to cancel. */
   const canceled = new Set<string>()
 
-  const limits: RiskLimits = limitsOf(pick)
+  const limits = limitsOf(pick)
   const mode = seed % 2 === 0 ? "paper" : "demo"
   const start = (feed[0]?.now ?? 0) - TICK_MS
   let now = start
@@ -390,15 +406,13 @@ async function run(
     const life = { isDead: false }
     const gateways: FlakyGateway[] = []
     const { engine } = plainEngine()
-    const trader = new Trader({
+    const trader = fedWith(engine, {
       store: storeOf(life),
       viewer: OWNER,
       holder,
-      switches: { allowLive: false, allowDemo: true },
-      ceilings: limits,
+      switches: { allowDemo: true },
       paperCash: CASH,
       shiftEndsTs: null,
-      engine,
       timing: TIMING,
       open(_mode, _account, at) {
         const gateway = flakyGateway(line, mode, at)
@@ -562,6 +576,31 @@ async function run(
   function judgeStop(alive: readonly Process[]): void {
     const { state, stopped } = inStore
     if (!loss || narrowed === null || !state?.run) return
+    if (loss[0] === "daily_loss") {
+      const isLost = lossOf(state.account, loss[0], now) >= narrowed
+      if (isLost && lostSince === null) tally.heldBack++
+      lostSince = isLost ? (lostSince ?? now) : null
+      must(
+        state.run.stopReason !== "daily_loss",
+        "the loss of the day ended the run"
+      )
+      if (lostSince !== null && now - lostSince > GONE_WITHIN_MS)
+        for (const {
+          clientId,
+          reduceOnly,
+          ticker,
+          book,
+          qty,
+        } of paper.openOrders()) {
+          const position = state.account.positions[ticker]
+          must(
+            reduceOnly ||
+              (position !== undefined && closes({ book, qty }, position)),
+            `${clientId} still waits on a day whose loss was at its limit`
+          )
+        }
+      return
+    }
     if (stopped === null) {
       const isLost = lossOf(state.account, loss[0], now) >= narrowed
       lostSince =
@@ -857,7 +896,7 @@ describe("the trader behind a bad line", () => {
   )
 
   it(
-    "ends the run when a loss reaches its limit, and a restart leaves it ended",
+    "ends the run when a loss reaches its limit, or holds it back for the day, and a restart changes neither",
     { timeout: 60_000 + SEEDS * 3_000 },
     async () => {
       const total = newTally()
@@ -878,8 +917,9 @@ describe("the trader behind a bad line", () => {
       expect(failed).toEqual([])
       if (SEEDS >= 40) {
         // The promise had something to hold: losses of each kind, orders that waited, and starts afterwards.
-        for (const [stop] of LOSS_LIMITS)
+        for (const stop of ["total_loss", "drawdown"] as const)
           expect(total.stops[stop] ?? 0, stop).toBeGreaterThan(0)
+        expect(total.heldBack).toBeGreaterThan(0)
         expect(total.narrowed).toBeGreaterThan(SEEDS / 4)
         expect(total.waitingAtStop).toBeGreaterThan(0)
         expect(total.startsAfterStop).toBeGreaterThan(SEEDS / 4)
@@ -896,6 +936,8 @@ describe("the trader behind a bad line", () => {
         deaths: 0,
         handovers: 0,
         storeFailures: 0,
+        /** Times that the loss of the day reached its limit. */
+        heldBack: 0,
         remainders: 0,
       })
       expect(tally.stops.unknown_order ?? 0).toBe(0)

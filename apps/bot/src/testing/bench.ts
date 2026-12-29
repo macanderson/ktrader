@@ -33,6 +33,7 @@ import { createPaperGateway } from "../paper-gateway"
 import type { PaperGateway } from "../paper-gateway"
 import { Trader } from "../trader"
 import type { TraderOptions, Venue } from "../trader"
+import type { TradeKey } from "../venues"
 
 export { market, OPEN, ruleWith }
 
@@ -114,6 +115,26 @@ export function plainEngine() {
       odds.set(ticker, { model, blended })
     },
   }
+}
+
+/** What `venueOpener` gets where nobody has a key for real money. */
+export const NO_TRADE_KEY: TradeKey = {
+  credentials: null,
+  why: "There is no key for real money.",
+}
+
+/** A trader whose engine hears every event right before it does. In the bot's process `start.ts` sees to that. */
+export function fedWith(
+  engine: Pick<Engine, "push" | "view">,
+  options: Omit<TraderOptions, "engine">
+): Trader {
+  const trader = new Trader({ engine, ...options })
+  const hear = trader.hear.bind(trader)
+  trader.hear = (event, now) => {
+    engine.push(event)
+    hear(event, now)
+  }
+  return trader
 }
 
 export interface Bench {
@@ -246,19 +267,13 @@ export function bench(start = OPEN + 60_000): Bench {
     sends,
     setOdds,
     trader(holder, options = {}) {
-      const trader = new Trader({
+      const trader = fedWith(engine, {
         store,
         viewer: OWNER,
         holder,
-        switches: { allowLive: false, allowDemo: false },
-        ceilings: {
-          ...DEFAULT_LIMITS,
-          maxQuoteAgeMs: 60_000,
-          minSecondsToClose: 0,
-        },
+        switches: { allowDemo: false },
         paperCash: CASH,
         shiftEndsTs: null,
-        engine,
         open(mode: RunMode, account, at) {
           if (mode !== "paper")
             throw new Error(`This bench trades on paper only, not on ${mode}.`)

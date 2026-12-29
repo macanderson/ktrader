@@ -341,6 +341,12 @@ export class MemoryExchange {
     }
   }
 
+  /** The owner pays money in, or takes some out when it is below zero. */
+  deposit(amount: Micros): void {
+    this.cash += amount
+    this.remember()
+  }
+
   /** The account as it was `lagMs` ago. Kalshi's reads can trail behind its own answers. */
   account(lagMs: number): AccountView {
     this.expire()

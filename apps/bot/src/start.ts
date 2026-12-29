@@ -86,7 +86,10 @@ async function findKey(
 }
 
 /** The key for real money: one of its own when there is one, and otherwise the key that reads the prices. */
-async function findTradeKey(env: Env, viewer: Viewer): Promise<TradeKey> {
+export async function findTradeKey(
+  env: Env,
+  viewer: Viewer
+): Promise<TradeKey> {
   const vault = environmentVault(env)
   const own = await vault.find(viewer, "trade")
   const handle = own ?? (await vault.find(viewer, "read"))
@@ -254,30 +257,30 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
       if (db) await saveBotHistory(db, viewer, history)
     }
 
-    const traders = desks.map(
-      ({ owner, page, prefix }) =>
-        new Trader({
-          store,
-          viewer: owner,
-          holder,
+    const bots = desks.map(({ owner, page, prefix }) => ({
+      page,
+      trader: new Trader({
+        store,
+        viewer: owner,
+        holder,
+        switches,
+        paperCash: config.paperCash,
+        shiftEndsTs:
+          config.shiftMs === null ? null : startedTs + config.shiftMs,
+        engine,
+        open: venueOpener({
           switches,
-          paperCash: config.paperCash,
-          shiftEndsTs:
-            config.shiftMs === null ? null : startedTs + config.shiftMs,
-          engine,
-          open: venueOpener({
-            switches,
-            holder,
-            demoKey: switches.allowDemo ? key.credentials : null,
-            tradeKey: owner.side === "real" ? tradeKey : PAPER_BOT,
-          }),
-          // The demo exchange settles its own markets. The public read above asks the real one.
-          findResult: switches.allowDemo ? undefined : findResult,
-          saveHistory: env.DATABASE_URL ? saveHistory : undefined,
-          log: logTo([page], prefix),
-          trace: traceTo(page, prefix),
-        })
-    )
+          holder,
+          demoKey: switches.allowDemo ? key.credentials : null,
+          tradeKey: owner.side === "real" ? tradeKey : PAPER_BOT,
+        }),
+        // The demo exchange settles its own markets. The public read above asks the real one.
+        findResult: switches.allowDemo ? undefined : findResult,
+        saveHistory: env.DATABASE_URL ? saveHistory : undefined,
+        log: logTo([page], prefix),
+        trace: traceTo(page, prefix),
+      }),
+    }))
 
     log(
       "info",
@@ -291,7 +294,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
         log("info", `Told to stop with ${signal}. Handing over.`, {
           event: "bot_told_to_stop",
         })
-        for (const trader of traders) trader.leave()
+        for (const { trader } of bots) trader.leave()
       })
     clients.signals.on("unhandledRejection", (error) => {
       log(
@@ -307,7 +310,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
       tellOfPrices(event)
       tellOfClock(event)
       engine.push(event)
-      for (const trader of traders) trader.hear(event, clock.now())
+      for (const { trader } of bots) trader.hear(event, clock.now())
     }
     hub.snapshot().forEach(hear)
     const leave = hub.on(hear)
@@ -334,12 +337,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
         )
       }
     }
-    await Promise.all(
-      desks.map(({ page }, at) => {
-        const trader = traders[at]
-        return trader && trade(trader, page)
-      })
-    )
+    await Promise.all(bots.map(({ trader, page }) => trade(trader, page)))
     stopRefreshing()
     leave()
     hub.stop()

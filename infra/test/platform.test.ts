@@ -135,12 +135,6 @@ describe("the app", () => {
       expect(content).not.toMatch(/(?<![0-9a-z])\d{12}(?![0-9a-z])/i)
     }
   })
-
-  it("never switches real money on", () => {
-    for (const template of templates()) {
-      expect(text(template)).not.toContain("BOT_ALLOW_LIVE")
-    }
-  })
 })
 
 describe.each(
