@@ -64,27 +64,30 @@ textarea:focus-visible,
   box-shadow: none;
 }
 @media screen and (min-width: 1080px) {
+  /* Room for the whole k: 44px above it, 240px of k, 44px below. */
   .hero {
     position: relative;
+    align-content: start;
+    min-height: 328px;
   }
   .hero::before,
   .hero::after {
     content: "";
     position: absolute;
-    top: 0;
+    top: 44px;
     right: 0;
-    width: 330px;
-    height: 266px;
+    width: 196px;
+    height: 240px;
     pointer-events: none;
   }
   .hero::before {
     background: var(--text);
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 30 72 58'%3E%3Cpath d='M0 0L18 0L18 88L0 88Z'/%3E%3Cpath d='M41.4 71.4L52 58.1L72 88L51.4 88Z'/%3E%3C/svg%3E")
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 72 88'%3E%3Cpath d='M0 0L18 0L18 88L0 88Z'/%3E%3Cpath d='M41.4 71.4L52 58.1L72 88L51.4 88Z'/%3E%3C/svg%3E")
       center / contain no-repeat;
   }
   .hero::after {
     background: var(--arm);
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 30 72 58'%3E%3Cpath d='M26 54L50.4 23.5L72 23.5L39.17 64.54Z'/%3E%3C/svg%3E")
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 72 88'%3E%3Cpath d='M26 54L50.4 23.5L72 23.5L39.17 64.54Z'/%3E%3C/svg%3E")
       center / contain no-repeat;
   }
   .hero > :is(h1, .lede, .facts, .stats) {

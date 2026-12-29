@@ -31,7 +31,7 @@ secrets() {
   # An environment file has one line for each setting, and a PEM file has many.
   [[ $key == -----BEGIN* ]] && key=$(base64 -w0 <<<"$key")
   token=""
-  if grep -q '^RECORDER_PRIMARY=blob$' "$MODE"; then
+  if grep -q '=blob$' "$MODE"; then
     token=$(parameter BLOB_READ_WRITE_TOKEN)
   fi
   umask 077
@@ -75,7 +75,7 @@ install)
 trial)
   # shellcheck source=/dev/null
   . /etc/ktrader/aws.conf
-  if [[ -f $MODE ]] && grep -q '^RECORDER_PRIMARY=blob$' "$MODE"; then
+  if [[ -f $MODE ]] && grep -qx "RECORDER_DATA_DIR=$DATA/live" "$MODE"; then
     fail "this server is live. A trial now would stop the recording."
   fi
   cat >"$MODE" <<EOF
@@ -99,11 +99,14 @@ live)
     fail "$from is over or less than ten minutes away. Take the next day, so that the first hour is whole."
   parameter BLOB_READ_WRITE_TOKEN >/dev/null ||
     fail "$PARAMETERS/BLOB_READ_WRITE_TOKEN is not in Parameter Store."
+  # The recordings go to the bucket and nowhere else. The Blob store gets one
+  # small health report a minute, because the web app reads it there.
   cat >"$MODE" <<EOF
 AWS_REGION=$REGION
 RECORDER_DATA_DIR=$DATA/live
-RECORDER_PRIMARY=blob
-RECORDER_SECOND_COPY=s3:$BUCKET
+RECORDER_PRIMARY=s3:$BUCKET
+RECORDER_SECOND_COPY=none
+RECORDER_HEALTH_STORE=blob
 RECORDER_COPY_FROM=$from
 EOF
   run_mode

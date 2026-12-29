@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   The ktrader recorder: one small server that only reads from Kalshi, and a
-  private bucket for the second copy. See docs/recorder-on-aws.md.
+  private bucket for the recordings. See docs/recorder-on-aws.md.
 
 Parameters:
   Commit:
@@ -96,6 +96,14 @@ Resources:
               - Effect: Allow
                 Action: ssm:GetParameter
                 Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/ktrader/recorder/*"
+              # Whatever another policy allows, this server reads its own keys and no other parameter.
+              - Effect: Deny
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParameters
+                  - ssm:GetParametersByPath
+                  - ssm:GetParameterHistory
+                NotResource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/ktrader/recorder/*"
 
   Profile:
     Type: AWS::IAM::InstanceProfile

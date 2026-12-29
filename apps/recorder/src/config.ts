@@ -29,8 +29,8 @@ export interface Config {
    * hour. Null to keep every hour.
    */
   copyFrom: string | null
-  /** Whether the health report also goes to the primary store once a minute, where the web app reads it. */
-  publishHealth: boolean
+  /** Where the health report also goes once a minute. The web app reads it from the Blob store. Null for nowhere. */
+  healthStore: FileStore | null
   /** Families the nightly check saves minute prices and results of without recording them live. */
   extraFamilies: string[]
   coins: readonly Coin[]
@@ -144,6 +144,13 @@ export function readConfig(env: Env): Config {
       "RECORDER_PRIMARY and RECORDER_SECOND_COPY name the same place, which would be one copy. Give the second copy a place of its own."
     )
 
+  const healthStore = attempt(() => {
+    if (env.RECORDER_HEALTH_STORE?.trim())
+      return openStore(env.RECORDER_HEALTH_STORE, "RECORDER_HEALTH_STORE", env)
+    // Somebody who can read a folder can read the health file next to it.
+    return primary?.kind === "folder" ? null : primary
+  }, null)
+
   const indexIds = attempt(() => {
     const text = env.RECORDER_INDEX_IDS?.trim() ?? ""
     if (text === "") return { ...INDEX_IDS }
@@ -191,8 +198,7 @@ export function readConfig(env: Env): Config {
       (family) => !families.includes(family)
     ),
     copyFrom,
-    // Somebody who can read a folder can read the health file next to it.
-    publishHealth: primary !== null && primary.kind !== "folder",
+    healthStore,
     coins: COINS,
     indexIds,
     flushMs: number("RECORDER_FLUSH_MS", 200, 10, 5_000),
