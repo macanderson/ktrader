@@ -858,7 +858,7 @@ test.describe("Bot", () => {
         await expect(panel(before, "Live log")).toContainText("Filled: bought")
         await expect(panel(before, "Holding")).toContainText("TEST-1")
         await expect(panel(before, "Bot status")).toContainText(
-          "The next arm trades the rule"
+          "The next arm trades r1-"
         )
         await before.getByRole("button", { name: "Stop now" }).click()
         const stop = page.getByRole("dialog", { name: "Stop the bot now" })
