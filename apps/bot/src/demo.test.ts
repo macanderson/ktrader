@@ -570,14 +570,32 @@ describe("the trader on the demo exchange", () => {
 
 describe("a rule that buys every minute on the demo exchange", () => {
   type Desk = Awaited<ReturnType<typeof setUp>>
-  /** Moves on to just after the turn with this many minutes left, and shows the prices of that minute. */
-  const turn = (
+  /**
+   * Moves on to just after the turn with this many minutes left, and shows the prices of that minute.
+   *
+   * An answer that is on its way during a jump of a minute looks a minute old, and the gateway rightly
+   * trusts nothing older than five seconds. So the long jump ends three seconds before the turn. The
+   * short one waits until the gateway has read the exchange's records again.
+   */
+  const turn = async (
     desk: Desk,
     minutesLeft: number,
     ...prices: [bid: number, ask: number, contracts?: number]
-  ): void => {
-    const { clock } = desk
-    clock.jump(first.closeTs - minutesLeft * 60_000 + 200 - clock.now())
+  ): Promise<void> => {
+    const { clock, exchange } = desk
+    const jumpTo = (ts: number) => clock.jump(ts - clock.now())
+    const turnTs = first.closeTs - minutesLeft * 60_000
+    const readings = () =>
+      exchange.requests.filter(
+        ({ call }) => call === "GET /exchange/user_data_timestamp"
+      ).length
+    jumpTo(turnTs - 3_000)
+    const before = readings()
+    // One begins when the last has ended. So with the second one the first is through.
+    await desk.until(() => {
+      expect(readings()).toBeGreaterThanOrEqual(before + 2)
+    })
+    jumpTo(turnTs + 200)
     desk.show(A, ...prices)
   }
   /** Waits until the books and the exchange both hold `contracts` of YES, or of NO when it is negative. */
@@ -598,18 +616,18 @@ describe("a rule that buys every minute on the demo exchange", () => {
     await desk.until(async () => {
       expect((await desk.status())?.state).toBe("running")
     })
-    turn(desk, 13, 60, 62)
+    await turn(desk, 13, 60, 62)
     await holds(desk, trader, 2)
     // Only one contract is on offer. The bot takes the other one back at once.
-    turn(desk, 12, 64, 66, 1)
+    await turn(desk, 12, 64, 66, 1)
     await holds(desk, trader, 3)
     // Now NO leads. Kalshi sets what is bought off against what is held.
-    turn(desk, 11, 30, 32)
+    await turn(desk, 11, 30, 32)
     await holds(desk, trader, 1)
     // This order closes the last YES contract and opens a NO contract.
-    turn(desk, 10, 28, 30)
+    await turn(desk, 10, 28, 30)
     await holds(desk, trader, -1)
-    turn(desk, 9, 25, 27)
+    await turn(desk, 9, 25, 27)
     await holds(desk, trader, -3)
     // Two looks in one minute buy once.
     await desk.pass(300)
@@ -655,16 +673,16 @@ describe("a rule that buys every minute on the demo exchange", () => {
     await desk.until(async () => {
       expect((await desk.status())?.state).toBe("running")
     })
-    turn(desk, 13, 60, 62)
+    await turn(desk, 13, 60, 62)
     await holds(desk, trader, 2)
-    turn(desk, 12, 60, 62)
+    await turn(desk, 12, 60, 62)
     await holds(desk, trader, 4)
     const refusals = async () =>
       (await desk.signals()).flatMap((line) =>
         line.kind === "signal" && line.refused !== null ? [line.refused] : []
       )
     for (const minutesLeft of [11, 10]) {
-      turn(desk, minutesLeft, 60, 62)
+      await turn(desk, minutesLeft, 60, 62)
       await desk.until(async () => {
         expect(await refusals()).toHaveLength(12 - minutesLeft)
       })
