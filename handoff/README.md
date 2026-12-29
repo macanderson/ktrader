@@ -33,7 +33,8 @@ only what someone who works in this repository should know first.
    paper against live Kalshi prices. The checks after its first days are open:
    [data #21](https://github.com/macanderson/ktrader-data/issues/21). So is the comparison of its first trades in every place that records
    them: [data #85](https://github.com/macanderson/ktrader-data/issues/85).
-2. **Freeze the rule** before the first paper day that counts: [data #22](https://github.com/macanderson/ktrader-data/issues/22).
+2. **Start the 90-day paper run** on the Bot page, once the bot's server runs a
+   version that knows it. The rule it trades is frozen in the code: [data #22](https://github.com/macanderson/ktrader-data/issues/22).
 3. **Move the recorder to AWS**: [`recorder.md`](recorder.md), [data #20](https://github.com/macanderson/ktrader-data/issues/20).
 4. **17 January 2027.** Run the sealed-weeks test from
    `ktrader-data/notes/specs/SEALED-WEEKS-PLAN.md`, with the rule as it was
@@ -49,7 +50,7 @@ only what someone who works in this repository should know first.
 
 - A yes to the update of the bot's server: [#102](https://github.com/macanderson/ktrader/issues/102). Then a yes to the update of
   the recorder's stack, which brings the bot's alarm: [data #83](https://github.com/macanderson/ktrader-data/issues/83).
-- The first paper day that counts: [data #22](https://github.com/macanderson/ktrader-data/issues/22).
+- The start of the 90-day paper run: [data #22](https://github.com/macanderson/ktrader-data/issues/22).
 - A key for Kalshi's demo exchange: [data #72](https://github.com/macanderson/ktrader-data/issues/72).
 - Where a message goes when a scheduled job fails: [data #111](https://github.com/macanderson/ktrader-data/issues/111).
 - The sign-in on a preview deployment: [data #58](https://github.com/macanderson/ktrader-data/issues/58).
@@ -92,5 +93,5 @@ only what someone who works in this repository should know first.
   commands: [#82](https://github.com/macanderson/ktrader/issues/82).
 - Nobody has opened each kind of contract link once to check where it leads: [#82](https://github.com/macanderson/ktrader/issues/82).
 - The Bot page says which rule and mode the next arm uses, and cannot choose
-  them. It arms the plan the control document holds, and the default plan when
+  them, apart from the 90-day paper run. It arms the plan the control document holds, and the default plan when
   there is none: [#99](https://github.com/macanderson/ktrader/issues/99).
