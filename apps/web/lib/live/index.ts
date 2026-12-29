@@ -23,7 +23,7 @@ import {
 } from "./notify"
 import { createSettingsStore, DEFAULT_SETTINGS } from "./settings"
 import type { Settings } from "./settings"
-import { createLiveStore, createReader } from "./store"
+import { createHeld, createLiveStore, createReader } from "./store"
 import type { Problem } from "./store"
 
 export { fixedSource } from "./live"
@@ -135,6 +135,16 @@ export function useDesk<T>(select: (desk: Desk) => T): T | null {
     [get, getServer, select]
   )
   return React.useSyncExternalStore(subscribe, read, readServer)
+}
+
+/** The whole desk, as it was at most `everyMs` ago. Null while there is no desk. */
+export function useHeldDesk(everyMs: number): Desk | null {
+  const { subscribe, get, getServer } = React.useContext(LiveSourceContext)
+  const read = React.useMemo(
+    () => createHeld(() => deskOf(get()), everyMs),
+    [get, everyMs]
+  )
+  return React.useSyncExternalStore(subscribe, read, () => deskOf(getServer()))
 }
 
 /** What happened lately, newest first. At most 200. */

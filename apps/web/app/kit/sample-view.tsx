@@ -11,6 +11,7 @@ import {
   practiceFeed,
   quietBacktest,
   SAMPLE_NOW,
+  sampleAccounts,
   sampleAlerts,
   sampleBacktest,
   sampleBins,
@@ -165,7 +166,7 @@ export function SampleView({ name }: { name: SampleName }) {
   return (
     <LiveProvider live={live(name)} frozenAt={DESKS[name]?.ts ?? SAMPLE_NOW}>
       <div className="-mx-4 mb-4 md:-mx-6">
-        <StatusBar />
+        <StatusBar accounts={sampleAccounts} />
       </div>
       {VIEWS[name]}
     </LiveProvider>

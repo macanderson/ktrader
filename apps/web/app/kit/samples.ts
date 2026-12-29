@@ -44,6 +44,7 @@ import type {
 import {
   BOT_REACTION,
   DEFAULT_LIMITS,
+  defaultPlan,
   feePerContract,
   normCdf,
   opposite,
@@ -54,6 +55,7 @@ import { planOf } from "@ktrader/core/plan"
 import { createRandom } from "@ktrader/core/testing/random"
 import { formatEvent, formatMarket } from "@ktrader/kalshi/tickers"
 
+import type { Accounts } from "@/app/bot/api"
 import type { TierRecord } from "@/lib/records"
 
 export const SAMPLE_NOW = Date.UTC(2026, 11, 9, 19, 23, 18)
@@ -1324,4 +1326,15 @@ export const stoppedBot: BotStatus = {
   pnlTotal: dollars(-31.4),
   openOrders: [],
   positions: [],
+}
+
+/** What the accounts of a made-up owner are worth. */
+export const sampleAccounts: Accounts = {
+  real: { total: 212_400_000, ts: SAMPLE_NOW, isOld: false },
+  paper: { total: 1_036_720_000, ts: SAMPLE_NOW, isOld: false },
+  signal: {
+    side: "paper",
+    rule: defaultPlan().rule,
+    name: "Learned odds 2: every minute",
+  },
 }
