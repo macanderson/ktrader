@@ -41,10 +41,17 @@ Public prices for us-east-2. Check them on the day you start.
 | Server, `t4g.small` | About $12.26. AWS has a free trial of this size with an end date |
 | Public IPv4 address | About $3.65                                                      |
 | Disk, 30 GB `gp3`   | About $2.40                                                      |
-| Bucket              | About $0.023 for each GB stored                                  |
+| Bucket, first month | About $0.023 for each GB stored                                  |
+| Bucket, after that  | About $0.004 for each GB stored                                  |
+
+After 30 days an hour's file moves to the class Glacier Instant Retrieval. It
+opens as fast as before, but reading it costs about $0.03 for each GB, and AWS
+bills at least 90 days in that class. Download old files once and read them from there,
+instead of from the bucket again and again. Files under 1 MB and the trial do not
+move.
 
 The first three hours took 144, 157 and 178 MB. At that rate a month adds about
-115 GB, so the bucket costs about $2.65 more each month than the month before.
+115 GB. That is about $2.65 for its first month and $0.46 for each month after.
 Read the real size from the first full day.
 
 The health report is about 43,000 small writes to the Blob store a month. At
@@ -153,6 +160,12 @@ switch or at the start of a day. While `recordings/server/health.json` lies in
 the Blob store, the health page keeps talking about the server: delete it.
 
 ## Later
+
+A change to the bucket in `apps/recorder/deploy/aws/stack.yaml` reaches AWS only
+when the stack is updated. Make a change set first and read it. Keep `Commit` and
+`ImageId` as they are ("Use existing value"). It may list `Recordings` with
+`Replacement: False` and nothing else. If it lists `Server`, stop: the recorder
+is running there.
 
 A new version of the code, a commit that is on `main`:
 

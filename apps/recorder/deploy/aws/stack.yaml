@@ -47,6 +47,16 @@ Resources:
             Status: Enabled
             Prefix: trial/
             ExpirationInDays: 90
+          # Old hours are rarely read. This class costs about a sixth to keep and
+          # is still read at once. AWS bills each file for at least 90 days in it.
+          # Files under 1 MB stay, because moving them would save next to nothing.
+          - Id: old-recordings
+            Status: Enabled
+            Prefix: recordings/
+            ObjectSizeGreaterThan: "1048576"
+            Transitions:
+              - StorageClass: GLACIER_IR
+                TransitionInDays: 30
 
   RecordingsPolicy:
     Type: AWS::S3::BucketPolicy
