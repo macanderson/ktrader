@@ -112,6 +112,22 @@ export const isBehind = ({
   control.revision > 0
 
 /**
+ * Whether an arm has to wait until the bot has read the last command. When it
+ * reads a changed plan and a new arm at once, the plan ends the run, and the arm
+ * is then older than that end and starts nothing. A bot without a run, or one
+ * that is not running, takes the arm whenever it reads it.
+ */
+export const mustArmWait = (reading: BotReading, now: number): boolean =>
+  (reading.status?.state === "running" ||
+    reading.status?.state === "starting") &&
+  isBehind(reading) &&
+  !isSilent(reading, now)
+
+/** Why the arm button is off. */
+export const ARM_WAITS =
+  "The bot has not read your last command yet. You can arm it once it has, in a few seconds."
+
+/**
  * What was asked for when the bot goes by something stricter, and what its own
  * server allows. Null when both are the same.
  */

@@ -540,7 +540,15 @@ test.describe("Bot", () => {
     await expect(size).toContainText(
       "Every buy is now for 5 contracts. Arm the bot again to trade with this size."
     )
-    await expect(panel(main, "Bot status")).toContainText("Not armed")
+    const status = panel(main, "Bot status")
+    await expect(status).toContainText("Not armed")
+    // The bot of this scene reads no commands. An arm that it read together with the new size would start nothing.
+    await expect(
+      status.getByRole("button", { name: "Arm the bot" })
+    ).toBeDisabled()
+    await expect(status).toContainText(
+      "You can arm it once it has, in a few seconds."
+    )
     await expect(
       panel(main, "Commands").getByRole("listitem").first()
     ).toContainText("Change the order size to 5 contracts")

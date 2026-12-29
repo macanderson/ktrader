@@ -30,7 +30,14 @@ import {
 } from "./limits"
 import { lostOrders } from "./reading"
 import type { Sent } from "./store"
-import { actionWords, askedWords, NO_REAL_MONEY, sizeProblem } from "./words"
+import {
+  actionWords,
+  ARM_WAITS,
+  askedWords,
+  mustArmWait,
+  NO_REAL_MONEY,
+  sizeProblem,
+} from "./words"
 
 /** Gives a command to the server and says how it went. Never rejects. */
 export type SendCommand = (command: BotCommand) => Promise<Sent>
@@ -120,6 +127,7 @@ export function BotActions({
   const { control, status, controlProblem } = reading
   const isLive = control.mode === "live"
   const isArmed = control.enabled && control.armedUntil > now
+  const armWaits = !isLive && mustArmWait(reading, now)
   // Anything that might be on can be told to stop, also when the commands cannot be read.
   const canStop =
     control.enabled ||
@@ -139,7 +147,11 @@ export function BotActions({
     <div className="grid gap-3">
       <div className="flex flex-wrap gap-2.5">
         {!isLive && (
-          <Button onClick={() => show("arm")} className="touch-target">
+          <Button
+            disabled={armWaits}
+            onClick={() => show("arm")}
+            className="touch-target"
+          >
             {isArmed ? "Arm for longer" : "Arm the bot"}
           </Button>
         )}
@@ -166,6 +178,11 @@ export function BotActions({
         {NO_REAL_MONEY}
         {isLive && " So there is nothing to arm here."}
       </p>
+      {armWaits && (
+        <p className="max-w-[62ch] text-ui text-muted-foreground">
+          {ARM_WAITS}
+        </p>
+      )}
       <p
         aria-live="polite"
         className={cn("text-ui font-medium", done === null && "sr-only")}
@@ -190,7 +207,7 @@ export function BotActions({
           <DialogFooter>
             <NotNow />
             <Button
-              disabled={isSending}
+              disabled={isSending || armWaits}
               onClick={() => void send({ kind: "arm", forMs: picked.ms })}
               className="touch-target"
             >

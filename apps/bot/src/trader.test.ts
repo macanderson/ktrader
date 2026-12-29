@@ -131,6 +131,29 @@ describe("the paper bot", () => {
     expect(desk.sends).toHaveLength(2)
   })
 
+  it("starts nothing on an arm that it reads together with a new order size", async () => {
+    // Why the Bot page keeps the arm button off until the new size has been read.
+    const desk = bench(OPEN + 30_000)
+    desk.trader("a")
+    desk.list(market())
+    await desk.arm(TURNS)
+    await trade(desk, 40)
+    expect(await setBotOrderSize(desk.store, OWNER, desk.now, 3)).toBeNull()
+    await armBot(desk.store, OWNER, desk.now, 3_600_000)
+    await trade(desk, 70)
+    expect(await desk.status()).toMatchObject({
+      state: "off",
+      note: "The plan was changed. Arm the bot again to trade the new one.",
+    })
+    expect(desk.sends).toHaveLength(1)
+    // An arm that comes after the end of the run trades the new size.
+    await armBot(desk.store, OWNER, desk.now, 3_600_000)
+    await trade(desk, 60)
+    expect((await desk.status())?.positions).toMatchObject([
+      { qty: 4 * CONTRACT },
+    ])
+  })
+
   it("puts the rule on duty into the plan when it is armed without a rule chosen", async () => {
     const desk = bench()
     const trader = desk.trader("a")

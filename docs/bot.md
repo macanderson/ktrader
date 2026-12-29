@@ -132,8 +132,11 @@ limits only cap it: an order above one of them is not sent, and not made smaller
 "Order size" on the Bot page changes it on paper, for a rule with a fixed number
 of contracts that does not count as proof. The page refuses a size that the limit
 on one order in force would turn down. The chosen size stays through later arms.
+A bot that reads the new size and a new arm at once ends the run and does not start
+another, because an arm has to be newer than the end of the last run. So while a run
+is on, the page arms the bot only after it has read the last command.
 
-**Buying in turns. A rule with `every: 60` looks once a minute, counted back from
+**Buying in turns.** A rule with `every: 60` looks once a minute, counted back from
 the close, and may buy again while it holds what it bought before. With 14 to 2
 minutes left there are 13 turns, one contract each. The first look within five
 seconds of a turn that shows a price and the odds decides it. After that the turn is
