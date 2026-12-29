@@ -166,8 +166,9 @@ aws cloudformation describe-change-set --profile ktrader --region us-east-2 \
   --query 'Changes[].ResourceChange.[Action,LogicalResourceId,Replacement]' --output text
 ```
 
-It may add `Alarms` and `NoHeartbeat` and change `Role` and `Recordings`, both
-with `False`. If it lists `Server`, stop: the recorder and the bot run there.
+It may add `Alarms` and `NoHeartbeat` and change `Role`, `Recordings` and
+`RecordingsPolicy`, each with `False`. If it lists `Server`, stop: the recorder
+and the bot run there.
 
 To try the alarm without stopping the bot, stop only the sign of life. The
 message comes after about five minutes, and another one after the second command:
