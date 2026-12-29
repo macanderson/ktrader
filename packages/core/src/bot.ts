@@ -901,6 +901,13 @@ export type BotEvent =
   | { type: "refused"; ts: number; ticker: string; reason: string }
   | { type: "settled"; ts: number; ticker: string; pnl: Micros }
 
+/** The limits that a run went on with after the owner had changed them. */
+export interface LimitChange {
+  /** When the bot began to go by them. */
+  ts: number
+  limits: RiskLimits
+}
+
 export interface EquityPoint {
   ts: number
   pnl: Micros
@@ -959,6 +966,8 @@ export type SignalLine =
       rule: BotRule
       limits: RiskLimits
     }
+  /** The limits changed while the run was on. From this line on these are in force. */
+  | { kind: "limits"; ts: number; runId: string; limits: RiskLimits }
   /** The rule wants to buy. Written before the order leaves and before the window's result is known. */
   | {
       kind: "signal"
@@ -1003,7 +1012,7 @@ export type SignalLine =
       /** When the exchange says it traded. */
       fillTs: number
     }
-  /** A signal's order is over. Its fills are all written down before this line. */
+  /** A signal's order is over. The fills in `filledQty` are written down before this line. One that turns up later all the same gets a line of its own after it. */
   | {
       kind: "order"
       ts: number

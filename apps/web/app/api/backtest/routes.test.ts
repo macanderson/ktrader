@@ -18,7 +18,8 @@ import {
   sampleDays,
   sampleStore,
 } from "../../../lib/backtest/testing"
-import { GET as getSetup } from "./route"
+import { loggedLines } from "../../../server/testing"
+import { GET } from "./route"
 import { POST as postRule } from "./rules/route"
 import { POST as postResult } from "./runs/[run]/result/route"
 import { POST as postRun } from "./runs/route"
@@ -58,6 +59,7 @@ beforeEach(async () => {
 })
 afterEach(() => {
   vi.useRealTimers()
+  vi.restoreAllMocks()
 })
 
 const post = (
@@ -70,6 +72,8 @@ const post = (
     headers,
     body: typeof body === "string" ? body : JSON.stringify(body),
   })
+
+const getSetup = (): Promise<Response> => GET(new Request(ORIGIN + PATHS.setup))
 
 const start = (): Promise<Response> =>
   postRun(
@@ -269,5 +273,39 @@ describe("the routes of the Backtest page", () => {
     ])
     for (const response of responses)
       expect(((await response.json()) as Refusal).reason).toBe("not_allowed")
+  })
+
+  it("leave a line in the log when storage breaks, and answer as before", async () => {
+    const lines = loggedLines()
+    getDb.mockRejectedValue(
+      Object.assign(new Error("password authentication failed"), {
+        code: "28P01",
+      })
+    )
+    const setup = (await (await getSetup()).json()) as BacktestSetup
+    expect(setup.problems).toHaveLength(1)
+    getDocuments.mockImplementation(() => {
+      throw new Error("no store")
+    })
+    const broken = await start()
+    expect(broken.status).toBe(503)
+    expect(await broken.json()).toEqual({
+      reason: "unreachable",
+      error: "The storage did not answer. Try again in a moment.",
+    })
+    expect(lines()).toMatchObject([
+      {
+        route: PATHS.setup,
+        method: "GET",
+        doing: "reading the saved rules",
+        causes: [{ code: "28P01" }],
+      },
+      {
+        route: PATHS.runs,
+        method: "POST",
+        doing: "answering",
+        causes: [{ message: "no store" }],
+      },
+    ])
   })
 })

@@ -1,5 +1,5 @@
 /** What must hold when something around the bot changes or breaks: its code, the signal log, the database, the exchange's answers. */
-import type { BotStatus, EquityPoint } from "@ktrader/core"
+import type { BotStatus, EquityPoint, Fill } from "@ktrader/core"
 import { behaviourChecksum, CONTRACT, ruleChecksum } from "@ktrader/core"
 import { openAccount } from "@ktrader/core/risk/account"
 import type { BotHistory } from "@ktrader/db"
@@ -144,7 +144,7 @@ async function forgetNews({ store }: Bench): Promise<void> {
     string,
     unknown
   > & { run: Record<string, unknown> }
-  for (const key of ["pastRuns", "equity", "signalBreak"])
+  for (const key of ["pastRuns", "equity", "signalBreak", "shares", "signalOf"])
     Reflect.deleteProperty(state, key)
   for (const key of ["limits", "behaviour"])
     Reflect.deleteProperty(state.run, key)
@@ -302,6 +302,231 @@ describe("a profit target that cannot be written down", () => {
   })
 })
 
+describe("a result that comes after the run that bought", () => {
+  /** One run buys at 50 cents and is stopped, and the next one is on. */
+  async function twoRuns(changes = {}) {
+    const desk = bench()
+    const db = database()
+    const trader = desk.trader("a", { saveHistory: db.save })
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(TAKE)
+    await desk.run(8_000)
+    const first = trader.state?.run?.id ?? ""
+    await desk.control({ enabled: false })
+    await desk.run(8_000)
+    await desk.arm(TAKE, changes)
+    await desk.run(8_000)
+    const second = trader.state?.run?.id ?? ""
+    expect(second).not.toBe(first)
+    expect(desk.sends).toHaveLength(1)
+    return { desk, db, trader, first, second }
+  }
+
+  it("counts to that run, and the stops still go by all of it", async () => {
+    const { desk, db, trader, first, second } = await twoRuns()
+    desk.list(market({ status: "determined", result: "no" }))
+    await desk.run(4_000)
+    expect(db.row(first)).toMatchObject({ pnl: -517_500, fees: 17_500 })
+    expect(db.curve(first).at(-1)?.pnl).toBe(-517_500)
+    // An ended run stays ended as it was.
+    expect(db.row(first)).toMatchObject({ stopReason: "stopped_by_owner" })
+    expect(db.row(second)).toMatchObject({ pnl: 0, fees: 0 })
+    expect(db.curve(second).map(({ pnl }) => pnl)).not.toContain(-500_000)
+    expect(trader.status).toMatchObject({ pnlRun: 0, pnlTotal: -517_500 })
+  })
+
+  it("counts to that run after a restart", async () => {
+    const { desk, db, trader, first, second } = await twoRuns()
+    trader.leave()
+    await desk.run(2_000)
+    const next = desk.trader("b", { saveHistory: db.save })
+    desk.list(market({ status: "determined", result: "yes" }))
+    await desk.run(4_000)
+    expect(next.isHolding).toBe(true)
+    expect(db.row(first)).toMatchObject({ pnl: 482_500 })
+    expect(db.row(second)).toMatchObject({ pnl: 0 })
+  })
+
+  it("is shared out when the later run sold what the earlier one had bought", async () => {
+    const { desk, db, trader, first, second } = await twoRuns({
+      flattenOnStop: true,
+    })
+    desk.quote(TICKER, 47, 49)
+    await desk.control({ enabled: false })
+    await desk.run(8_000)
+    expect((await desk.status())?.positions).toEqual([])
+    desk.list(market({ status: "determined", result: "yes" }))
+    await desk.run(4_000)
+    // Bought at 50 and paid 1 dollar. Sold at 47 what paid 1 dollar. A fee each way.
+    expect(db.row(first)?.pnl).toBe(500_000 - 17_500)
+    expect(db.row(second)?.pnl).toBe(470_000 - 1_000_000 - 17_500)
+    // Together that is what the account made.
+    expect(trader.status?.pnlTotal).toBe(-30_000 - 35_000)
+    expect(trader.state?.shares).toEqual({})
+  })
+})
+
+describe("a change of the limits during a run", () => {
+  it("is written down once with its time, in the log and with the run", async () => {
+    const desk = bench()
+    const db = database()
+    const trader = desk.trader("a", { saveHistory: db.save })
+    desk.list(market())
+    await desk.arm(TAKE)
+    await desk.run(4_000)
+    const tight = { ...LIMITS, maxOpenOrders: 2 }
+    const from = desk.now
+    await desk.control({ limits: tight })
+    await desk.run(8_000)
+    // The same limits again are no change.
+    await desk.control({ limits: { ...tight } })
+    await desk.run(8_000)
+    await desk.control({ limits: LIMITS })
+    await desk.run(8_000)
+
+    const run = trader.state?.run
+    const lines = (await desk.signals()).flatMap(({ line }) =>
+      line.kind === "limits" ? [line] : []
+    )
+    expect(lines).toMatchObject([
+      { runId: run?.id, limits: tight },
+      { runId: run?.id, limits: LIMITS },
+    ])
+    const [first] = lines
+    expect(first?.ts).toBeGreaterThan(from)
+    expect(first?.ts).toBeLessThan(from + 8_000)
+    const changes = lines.map(({ ts, limits }) => ({ ts, limits }))
+    expect(db.row(run?.id ?? "")).toMatchObject({
+      limits: LIMITS,
+      limitChanges: changes,
+    })
+    expect(await desk.checkLog(trader)).toMatchObject({ ok: true })
+  })
+
+  it("is written down before the stop that it causes", async () => {
+    const desk = bench()
+    const trader = desk.trader("a")
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(TAKE)
+    await desk.run(8_000)
+    desk.quote(TICKER, 20, 22)
+    await desk.run(1_000)
+    await desk.control({ limits: { ...LIMITS, maxTotalLoss: 10_000 } })
+    await desk.run(8_000)
+    expect(trader.state?.run?.stopReason).toBe("total_loss")
+    const kinds = (await desk.signals()).map(({ line }) => line.kind)
+    expect(kinds.slice(-2)).toEqual(["limits", "stop"])
+  })
+})
+
+describe("a save of the books that got no answer", () => {
+  /** The next `count` saves of the state arrive, and the answer does not. */
+  function loseAnswers({ store }: Bench) {
+    const line = { lost: 0 }
+    const swap = store.compareAndSwap.bind(store)
+    store.compareAndSwap = async (name, body, expected) => {
+      const etag = await swap(name, body, expected)
+      if (line.lost > 0 && name.endsWith("/state.json")) {
+        line.lost -= 1
+        throw new Error("The store did not answer in time.")
+      }
+      return etag
+    }
+    return line
+  }
+
+  it.each([1, 3])(
+    "is known again when %i in a row had arrived all the same",
+    async (count) => {
+      const desk = bench()
+      const line = loseAnswers(desk)
+      const trader = desk.trader("a")
+      desk.list(market())
+      desk.quote(TICKER, 48, 50)
+      await desk.arm(TAKE)
+      await desk.run(2_000)
+      line.lost = count
+      // Long enough to renew the lease. Its new end is another one at every try, so what is there is never what comes next.
+      await desk.run(2 * MINUTE)
+      expect(line.lost).toBe(0)
+      expect(trader.isHolding).toBe(true)
+      expect(desk.gateways).toHaveLength(1)
+      expect(desk.sends).toHaveLength(1)
+      expect((await desk.status())?.positions).toHaveLength(1)
+      expect(await desk.checkLog(trader)).toMatchObject({ ok: true })
+    }
+  )
+})
+
+describe("a trade that is told after its order was over", () => {
+  it("gets a line of its own in the log", async () => {
+    const desk = bench()
+    const listeners: ((fill: Fill) => void)[] = []
+    const trader = desk.trader("a", {
+      open(_mode, account, at): Venue {
+        const gateway = createPaperGateway({ account, id: "late", now: at })
+        gateway.place = (request) =>
+          Promise.resolve({
+            ...request,
+            orderId: "x1",
+            status: "canceled",
+            filledQty: 0,
+            avgPrice: null,
+            fees: 0,
+            createdTs: desk.now,
+            updatedTs: desk.now,
+            error: null,
+          })
+        gateway.onFill = (listener) => {
+          listeners.push(listener)
+          return () => undefined
+        }
+        return {
+          gateway,
+          quietSinceTs: () => gateway.quietSinceTs,
+          hear: () => undefined,
+          advance: () => undefined,
+        }
+      },
+    })
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(TAKE)
+    await desk.run(8_000)
+    const entries = await desk.signals()
+    expect(entries.slice(0, 3).map(({ line }) => line.kind)).toEqual([
+      "run",
+      "signal",
+      "order",
+    ])
+    // Long after the last price that was written down for the signal.
+    await desk.run(6 * MINUTE)
+    const [sent] = Object.values(trader.state?.ledger ?? {})
+    if (!sent) throw new Error("No order was sent.")
+    const { clientId, ticker, book } = sent.order
+    const late: Fill = {
+      id: "late-1",
+      orderId: "x1",
+      clientId,
+      ticker,
+      book,
+      price: 5_000,
+      qty: CONTRACT,
+      maker: false,
+      fee: 17_500,
+      ts: desk.now - 1_000,
+    }
+    for (const tell of listeners) tell(late)
+    await desk.run(2_000)
+    expect(trader.state?.account.positions[TICKER]?.qty).toBe(CONTRACT)
+    const last = (await desk.signals()).at(-1)
+    expect(last?.line).toMatchObject({ kind: "fill", signal: 2, clientId })
+    expect(await desk.checkLog(trader)).toMatchObject({ ok: true })
+  })
+})
+
 describe("the history", () => {
   it("gets every order and trade once when the database was down across two runs and a restart", async () => {
     const desk = bench()
@@ -358,6 +583,7 @@ describe("the history", () => {
     expect(db.row(first ?? "")).toMatchObject({
       stopReason: "stopped_by_owner",
       limits,
+      limitChanges: [{ limits: { ...LIMITS, maxOrderContracts: 3 } }],
       plan: { counted: false, checksum: ruleChecksum(TAKE) },
     })
     expect(db.row(first ?? "")?.endedTs).not.toBe(null)

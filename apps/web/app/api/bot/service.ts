@@ -77,6 +77,7 @@ import { limitsProblem } from "../../bot/limits"
 import { moneyProblem } from "../../bot/money"
 import { lostOrders, readingOf } from "../../bot/reading"
 import { OLD_BOT } from "../../bot/words"
+import { logError } from "../../../server/log"
 import {
   commandsName,
   readCommands,
@@ -138,8 +139,6 @@ export const MOST_TRADES = 5_000
 export const TRADES_LISTED = 50
 /** Commands on the page. */
 export const NEWEST_COMMANDS = 20
-/** A run writes its profit down about twice a minute. */
-const MOST_EQUITY = 5_000
 
 const MODE_WORDS: Record<RunMode, string> = {
   paper: "paper money",
@@ -152,12 +151,15 @@ export async function readBot(tools: BotTools): Promise<Answer<BotReading>> {
   const { viewer, store, sample } = tools
   if (!can(viewer, "practice_bot")) return NOT_ALLOWED
   const now = tools.now()
-  const { control, problem } = await readBotControl(store, viewer)
+  const { control, problem } = await readBotControl(store, viewer, (error) =>
+    logError("reading the bot's commands", error)
+  )
   let status: BotReading["status"] = null
   let statusUnreachable = false
   try {
     status = await readBotStatus(store, viewer)
-  } catch {
+  } catch (error) {
+    logError("reading the bot's status", error)
     statusUnreachable = true
   }
   return yes(
@@ -217,7 +219,8 @@ async function readLog(
         costs: signalCosts(entries),
       },
     }
-  } catch {
+  } catch (error) {
+    logError("reading the signal log", error)
     return { check: null, log: { state: "unreachable" } }
   }
 }
@@ -231,10 +234,23 @@ async function readOrders(
     if (!db) return { state: "no_database" }
     const { rows } = await listRuns(db, viewer, { limit: NEWEST_RUNS })
     const runs = rows.map(
-      ({ id, mode, plan, startedTs, endedTs, stopReason, pnl, fees }) => ({
+      ({
         id,
         mode,
         plan,
+        limits,
+        limitChanges,
+        startedTs,
+        endedTs,
+        stopReason,
+        pnl,
+        fees,
+      }) => ({
+        id,
+        mode,
+        plan,
+        limits,
+        limitChanges,
         startedTs,
         endedTs,
         stopReason,
@@ -264,19 +280,17 @@ async function readOrders(
       limit: ORDERS_AT_ONCE,
     })
     // The curve belongs to the run, not to a page of its orders.
-    const equity =
-      before === null
-        ? (await listEquity(db, viewer, runId, { limit: MOST_EQUITY })).rows
-        : []
+    const equity = before === null ? await listEquity(db, viewer, runId) : []
     return {
       state: "ready",
       runs,
       runId,
       orders: orders.rows,
       older: orders.next,
-      equity: [...equity].reverse(),
+      equity,
     }
-  } catch {
+  } catch (error) {
+    logError("reading the bot's orders", error)
     return { state: "unreachable" }
   }
 }
@@ -320,7 +334,8 @@ async function readRecord({
       run: newest ? viewOf((runId) => runId === newest.id) : null,
       isCut: tallies.length === MOST_TRADES,
     }
-  } catch {
+  } catch (error) {
+    logError("reading the bot's record", error)
     return { state: "unreachable" }
   }
 }
@@ -331,7 +346,8 @@ const listCommands = async ({
 }: BotTools): Promise<CommandList> => {
   try {
     return await readCommands(store, viewer, NEWEST_COMMANDS)
-  } catch {
+  } catch (error) {
+    logError("reading the list of commands", error)
     return { state: "unreachable" }
   }
 }
@@ -364,7 +380,8 @@ export async function readActivity(
     const found = await readBotActivity(store, viewer)
     const lines = found.state === "ready" ? [...found.lines].reverse() : []
     return yes({ now: tools.now(), state: found.state, lines })
-  } catch {
+  } catch (error) {
+    logError("reading the bot's live log", error)
     return UNREACHABLE
   }
 }
@@ -447,9 +464,12 @@ async function controlNow(
   store: DocumentStore,
   viewer: Viewer
 ): Promise<BotControl> {
-  const { control, problem } = await readBotControl(store, viewer)
+  let cause: unknown
+  const { control, problem } = await readBotControl(store, viewer, (error) => {
+    cause = error
+  })
   if (problem === "unreachable")
-    throw new Error("The commands could not be read.")
+    throw new Error("The commands could not be read.", { cause })
   return control
 }
 
@@ -554,7 +574,10 @@ export async function sendCommand(
   }
 
   const written = await recordCommand(store, viewer, entry).catch(
-    () => "unreachable" as const
+    (error: unknown) => {
+      logError("writing a command down", error)
+      return "unreachable" as const
+    }
   )
   const logged = written === "saved"
   if (!logged && !TAKES_RISK_AWAY[command.kind])
@@ -580,6 +603,7 @@ export async function sendCommand(
         error.problem
       )
     } else {
+      logError(`carrying out the command "${command.kind}"`, error)
       outcome = { kind: "failed", ts: tools.now() }
       refusal = no(
         503,
@@ -590,7 +614,9 @@ export async function sendCommand(
   }
   // Without this line the list still has the command, as one whose outcome is not known.
   if (logged)
-    await recordOutcome(store, viewer, entry, outcome).catch(() => undefined)
+    await recordOutcome(store, viewer, entry, outcome).catch((error: unknown) =>
+      logError("writing down what came of a command", error)
+    )
   if (refusal) return refusal
 
   const [reading, commands] = await Promise.all([

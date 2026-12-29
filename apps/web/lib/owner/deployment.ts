@@ -1,7 +1,10 @@
 /**
  * The lock of the server this code runs in. The one place that reads the
- * settings for it. Server only: the key never leaves this side.
+ * settings for it. Server only: the key never leaves this side. The first import
+ * makes the build fail when something for the browser loads this file.
  */
+import "server-only"
+
 import { ACCESS_KEY_NAME, lockOf } from "./lock"
 import type { Lock } from "./lock"
 

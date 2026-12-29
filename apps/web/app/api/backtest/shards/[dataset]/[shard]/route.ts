@@ -20,6 +20,7 @@ export async function GET(
   const { dataset, shard } = await context.params
   const run = new URL(request.url).searchParams.get("run")
   return answer(
+    request,
     (tools) => readDay(tools, dataset, shard, run),
     ({ body, locked }) =>
       new Response(new Uint8Array(body), {

@@ -106,6 +106,12 @@ const others: SignalLine[] = [
     reason: "drawdown",
     note: "The run fell too far from its best point.",
   },
+  {
+    kind: "limits",
+    ts: NOW,
+    runId: "run-1",
+    limits: { ...DEFAULT_LIMITS, maxOpenOrders: 2 },
+  },
 ]
 
 /** A chain of every kind of line, then signals up to `count` lines. */

@@ -1,0 +1,1 @@
+ALTER TABLE "ktrader"."bot_runs" ADD COLUMN "limit_changes" jsonb DEFAULT '[]'::jsonb NOT NULL;

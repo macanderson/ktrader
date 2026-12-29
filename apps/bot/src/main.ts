@@ -3,25 +3,11 @@
  * to the trader. It trades on paper unless its own environment allows the demo
  * exchange. Real money is not connected: see `venues.ts`.
  *
- * Commands come from the control document only. The process ends cleanly on
- * SIGTERM, on SIGINT, or when its shift is over: it stops placing orders,
- * cancels what waits and gives the lease up before it goes.
+ * This file only names the real clients. What the process does with them is in
+ * `start.ts`, where a test can run it.
  */
-import { randomUUID } from "node:crypto"
-
-import type { LiveEvent, MarketSpec, Side } from "@ktrader/core"
-import { DOLLAR } from "@ktrader/core"
-import { createEngine } from "@ktrader/core/live/engine"
-import {
-  environmentVault,
-  getDb,
-  getViewer,
-  openDocuments,
-  saveBotHistory,
-} from "@ktrader/db"
-import type { BotHistory, KeyPurpose, Viewer } from "@ktrader/db"
-import { watchExchanges } from "@ktrader/feeds/exchanges/watch"
-import { DEMO_HOSTS } from "@ktrader/kalshi/hosts"
+import { getDb, openDocuments } from "@ktrader/db"
+import { systemClock } from "@ktrader/live/clock"
 import { createMinuteHistory } from "@ktrader/live/history"
 import { quickRest } from "@ktrader/live/jobs/kalshi"
 import { readNewsDocument } from "@ktrader/live/jobs/news"
@@ -68,44 +54,19 @@ const trace = (line: TraceLine, runId: string | null): void => {
   activity?.add({ ...line, ts: Date.now() })
 }
 
-async function findKey(viewer: Viewer, purpose: KeyPurpose): Promise<ReadKey> {
-  const vault = environmentVault()
-  const handle = await vault.find(viewer, purpose)
-  return handle ? vault.open(handle, parseKey) : parseKey(null)
-}
+import { runBot } from "./start"
 
-async function main(): Promise<number> {
-  const config = readConfig(process.env)
-  const { switches } = config
-  const store = openDocuments(process.env)
-  if (store.kind === "memory")
-    throw new ConfigError(
-      "The bot has nowhere to keep its books and to read its commands from. Set BLOB_READ_WRITE_TOKEN to the token of the web app's Blob store."
-    )
-  const viewer = await getViewer()
-  botId = viewer.userId
-  const startedTs = Date.now()
-  const holder = `${startedTs.toString(36)}-${randomUUID().slice(0, 8)}`
-  activity = new ActivityLog({ store, viewer, holder })
+const rest = quickRest()
 
-  // Prices come from the exchange that is traded on: the demo exchange has books of its own.
-  const key = await findKey(viewer, switches.allowDemo ? "demo" : "read")
-  // On a server nobody reads a warning. A bot without a key would run for weeks and hardly trade.
-  if (!key.credentials && process.env.NODE_ENV === "production")
-    throw new ConfigError(
-      `On a server the bot does not start without live prices. ${key.whyPolling ?? ""} Set ${switches.allowDemo ? "KALSHI_DEMO_API_KEY_ID and KALSHI_DEMO_PRIVATE_KEY to a key of the demo exchange" : "KALSHI_API_KEY_ID and KALSHI_PRIVATE_KEY to a read-only key"}.`
-    )
-  if (key.whyPolling) log("warn", key.whyPolling, { event: "prices" })
-  if (!key.credentials)
-    log(
-      "warn",
-      "Without a key, prices are read once a second. When Kalshi answers slowly they are too old for the limits, and orders are refused.",
-      { event: "prices" }
-    )
-  const hub = openHub({
-    ...key,
-    watchExchanges,
-    ...(switches.allowDemo && { hosts: DEMO_HOSTS }),
+process.exit(
+  await runBot(process.env, {
+    openDocuments,
+    getDb,
+    openHub,
+    rest,
+    readMinutes: createMinuteHistory(rest),
+    clock: systemClock,
+    signals: process,
   })
 
   const engine = createEngine({

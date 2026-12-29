@@ -102,6 +102,10 @@ export function undecidedWords(
   return "The bot was not looking at that moment."
 }
 
+/** A turn that is left out because the rule bought a short while ago. */
+export const pausedWords = (spec: MarketSpec, turn: number): string =>
+  `${minutesLeft(spec, turn)}. No trade: the rule pauses after its last order.`
+
 /** A turn that went by without a decision. */
 export const missedWords = (
   spec: MarketSpec,
@@ -156,9 +160,9 @@ export function settledWords(
   return `${settled} Held ${heldName(spec, qty)}, ${change} before fees.`
 }
 
-/** "The run starts with 1 DOWN from the run before. Its result counts to this run." */
+/** "The run starts with 1 DOWN from an earlier run. Its result counts to the run that bought it." */
 export const heldOverWords = (spec: Kind, qty: number): string =>
-  `The run starts with ${heldName(spec, qty)} from the run before. Its result counts to this run.`
+  `The run starts with ${heldName(spec, qty)} from an earlier run. Its result counts to the run that bought it.`
 
 /** "Filled: bought 10 UP at 54.0¢, fee $0.18." */
 export const fillWords = (

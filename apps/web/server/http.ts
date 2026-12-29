@@ -22,6 +22,7 @@ import { senderOf } from "../lib/owner/sender"
 
 import { networkAddressOf } from "./limits"
 import type { Limiter } from "./limits"
+import { inRequest, logError, whereOf } from "./log"
 
 const HEADERS = { "Cache-Control": "no-store" }
 
@@ -166,15 +167,20 @@ async function bodyOf<B>(
   return { body: sent as B }
 }
 
-async function send(work: () => Promise<Reply> | Reply): Promise<Response> {
+async function send(
+  request: Request,
+  work: () => Promise<Reply> | Reply
+): Promise<Response> {
+  const where = whereOf(request)
   try {
-    const reply = await work()
+    const reply = await inRequest(where, work)
     if (reply instanceof Response) return reply
     return reply.ok
       ? Response.json(reply.value, { headers: HEADERS })
       : refuse(reply.status, reply.refusal)
-  } catch {
-    // What a store said stays here, because it can name what is secret.
+  } catch (error) {
+    // What a store said goes into the log only, because it can name what is secret.
+    logError("answering", error, where)
     return refuse(503, NO_ANSWER)
   }
 }
@@ -199,7 +205,7 @@ export function route<B = unknown>(
     if (stranger) return stranger
     if (checks.changes && senderOf(request.headers) === "other_site")
       return refuse(403, OTHER_SITE)
-    return send(async () => {
+    return send(request, async () => {
       const viewer = await viewerWith(checks.feature)
       if (!viewer) return refuse(403, NOT_ALLOWED)
       const read = await bodyOf(request, checks)
@@ -237,7 +243,7 @@ export function openRoute(
   return async (request = new Request(NO_REQUEST), context) => {
     if (senderOf(request.headers) === "other_site")
       return refuse(403, OTHER_SITE)
-    return send(async () => {
+    return send(request, async () => {
       const read = await bodyOf<unknown>(request, { changes: true })
       if (read instanceof Response) return read
       return handler({

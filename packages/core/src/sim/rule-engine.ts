@@ -16,6 +16,7 @@ import type { ExitReason } from "../backtest"
 import type { Intent, MarketView } from "../engine"
 import type { Side } from "../market"
 import type { Order, OrderRequest } from "../orders"
+import { turnPause } from "../rule"
 import type { Entry, Filters, Rule } from "../rule"
 import {
   edgeAt,
@@ -312,8 +313,13 @@ function takeTurn(
   const pass: RuleStep = { state: decided, intents: [] }
   const { request } = judgeTurn(rule, view, turn, sizeOf)
   if (request === null) return pass
-  const entries = state.entries + 1
-  return place({ state: { ...decided, entries }, intents: [] }, request)
+  const bought: RuleState = {
+    ...decided,
+    entries: state.entries + 1,
+    // Counted from the turn, so that a look that came late does not cost the next one.
+    pausedUntil: turn + turnPause(everyMs / 1_000, rule.cooldown) * 1_000,
+  }
+  return place({ state: bought, intents: [] }, request)
 }
 
 function entryOrder(

@@ -335,6 +335,13 @@ function botSample({
           id: RUN,
           mode: status.mode,
           plan: RULE_PLAN,
+          limits: DEFAULT_LIMITS,
+          limitChanges: [
+            {
+              ts: SAMPLE_NOW - 10 * MINUTE,
+              limits: { ...DEFAULT_LIMITS, maxOpenOrders: 2 },
+            },
+          ],
           startedTs: RUN_START,
           endedTs: status.stopReason ? SAMPLE_NOW - 40 * SECOND : null,
           stopReason: status.stopReason,

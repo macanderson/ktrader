@@ -1201,4 +1201,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
 TO "ktrader_runtime";
 `,
   },
+  {
+    tag: "0008_limit_changes",
+    when: 1798527749089,
+    sql: `ALTER TABLE "ktrader"."bot_runs" ADD COLUMN "limit_changes" jsonb DEFAULT '[]'::jsonb NOT NULL;`,
+  },
 ]

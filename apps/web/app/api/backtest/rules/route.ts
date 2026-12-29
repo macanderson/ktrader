@@ -11,5 +11,5 @@ export async function POST(request: Request): Promise<Response> {
   const otherSite = refuseOtherSite(request)
   if (otherSite) return otherSite
   const body = await bodyOf(request)
-  return answer((tools) => commit(tools, body))
+  return answer(request, (tools) => commit(tools, body))
 }

@@ -14,6 +14,7 @@ import type {
   Rule,
   Sizing,
 } from "../rule"
+import { turnPause } from "../rule"
 import { priceFromCents, priceToCents } from "../units"
 import { hashOf } from "./hash"
 import { kellyMoney } from "./size"
@@ -57,9 +58,16 @@ export function plainRule(
     exit,
     size: plainSize(rule.size),
     maxEntries,
-    // There is no pause after the only trade, and a rule that buys in turns goes by its turns.
-    cooldown: maxEntries === 1 || rule.every !== undefined ? 0 : rule.cooldown,
+    // There is no pause after the only trade.
+    cooldown: maxEntries === 1 ? 0 : plainPause({ ...rule, ...turns }),
   }
+}
+
+/** A rule that buys in turns pauses for whole turns, and a pause that leaves none out is none. */
+function plainPause({ every, cooldown }: Rule): number {
+  if (every === undefined) return cooldown
+  const pause = turnPause(every, cooldown)
+  return pause === every ? 0 : pause
 }
 
 /**
@@ -94,7 +102,7 @@ function mostEntries({
   if (every !== undefined)
     return Math.min(
       maxEntries,
-      Math.max(1, Math.floor((max - min) / every) + 1)
+      Math.max(1, Math.floor((max - min) / turnPause(every, cooldown)) + 1)
     )
   // Two quotes can end a trade without any plan to get out, and start the next one.
   if (entry.kind === "always" && entry.side === "both") return maxEntries

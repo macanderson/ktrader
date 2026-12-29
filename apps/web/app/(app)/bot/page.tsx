@@ -1,6 +1,7 @@
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { LockIcon } from "lucide-react"
 import type { Metadata } from "next"
+import { headers } from "next/headers"
 import { connection } from "next/server"
 import { Suspense } from "react"
 
@@ -10,6 +11,7 @@ import { Desk } from "@/app/bot/desk"
 import { SampleNote } from "@/app/journal/sample-note"
 import { SetupStatus } from "@/components/setup"
 import { BotHeader, BotSkeleton, BotView } from "@/components/views/bot"
+import { inRequest, requestIdOf } from "@/server/log"
 
 export const metadata: Metadata = { title: "Bot" }
 
@@ -27,7 +29,12 @@ export default function BotPage() {
 /** Read when the page is asked for. The page then keeps itself up to date. */
 async function Bot() {
   await connection()
-  const read = await readBot(await botTools())
+  const tools = await botTools()
+  const requestId = requestIdOf(await headers())
+  const read = await inRequest(
+    { route: "/bot", method: "GET", requestId },
+    () => readBot(tools)
+  )
   if (!read.ok)
     return (
       <EmptyState
