@@ -80,7 +80,7 @@ development reads too. That folder is git-ignored.
 
 ## The documents
 
-All five live under `bot/<user id>/` in the private store. Shapes are in
+All six live under `bot/<user id>/` in the private store. Shapes are in
 `packages/core/src/bot.ts` and `packages/db/src/bot*.ts`.
 
 | Document                       | Written by   | Holds                                                         |
@@ -89,6 +89,7 @@ All five live under `bot/<user id>/` in the private store. Shapes are in
 | `status.json`                  | the bot      | `BotStatus`: what it is doing, its numbers, why it is stopped |
 | `state.json`                   | the bot      | `BotSaved`: the lease, the books, every order, the log's end  |
 | `signals/<first seq>.jsonl`    | the bot      | The signal log, 200 lines to a file                           |
+| `activity.json`                | the bot      | The live log: its newest 500 lines                            |
 | `commands/<year>-<month>.json` | the Bot page | The list of commands: who told the bot what, and the outcome  |
 
 The list of commands is the page's audit log (`apps/web/app/api/bot/audit.ts`).
@@ -318,6 +319,29 @@ that out, keep the head (`seq` and `hash`) somewhere else from time to time: on
 paper, in a message, in the journal. A later check then has to arrive at that
 head on the way.
 
+## The live log
+
+The panel **Live log** on the Bot page shows what the bot is thinking, newest
+line first. It asks again every ten seconds while the page is on screen, and
+not at all while it is hidden with its button.
+
+| Kind      | Lines                                                                                                                        |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Decisions | One for every minute of a rule that buys in turns: the odds, both prices, both edges, and why it bought, passed or missed it |
+| Orders    | Every order that was sent, refused, filled or ended, and the result of its market                                            |
+| Problems  | Every warning and error, of any kind                                                                                         |
+
+The sentence about a decision comes from `judgeTurn`, the same function the
+rule buys by, so it cannot say anything else than what was decided. The words
+are in `packages/core/src/sim/turn-words.ts`. The same lines go to the
+process's output, on a server to `journalctl -u ktrader-bot@a`.
+
+The bot keeps the newest 500 lines in `activity.json`, about eight hours, and
+saves them at most every 15 seconds. That is up to about $1 a month in storage
+operations. A save that fails costs lines on the page and nothing else.
+Logins, tokens and keys are cut out of a line before it is saved. Nothing is
+proven with this log: that is what the signal log is for.
+
 ## Gate 4: the price 3 minutes later against the price paid
 
 The question of gate 4 is whether a signal is worth more than it costs. The log
@@ -427,6 +451,8 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `trader.test.ts`                  | The paper bot: arming, limits, save then log then send, stops, results, the quotes after a signal, counted runs   |
 | `guards.test.ts`                  | Real money refused, restart, handover, a lost lease, an order nobody can find, the log and its checker, bad books |
+| `turn-trace.test.ts`              | The live log: every turn told once, missed turns, refusals                                                        |
+| `activity.test.ts`                | Saving the live log: how often, two processes, a store that fails, nothing secret in a line                       |
 | `demo.test.ts`                    | The trader through `KalshiGateway` against the mock exchange: lost and late answers, refusals, part fills, drops  |
 | `sim.test.ts`                     | Seeded days behind a bad line, a failing store, deaths and handovers, against the unreliable exchange             |
 | `paper-gateway.test.ts`           | Paper fills are never better than the price on offer                                                              |

@@ -32,6 +32,7 @@
  *   confirmed stays in the state document, with the run it belongs to.
  */
 import type {
+  ActivityLine,
   Book,
   BotControl,
   BotState,
@@ -57,6 +58,7 @@ import type {
 } from "@ktrader/core"
 import {
   checksumLike,
+  CONTRACT,
   permission,
   planProblem,
   QUOTE_AFTER_MS,
@@ -93,6 +95,12 @@ import {
 } from "@ktrader/core/risk/order-machine"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { NEW_RULE_STATE, stepRule } from "@ktrader/core/sim/rule-engine"
+import {
+  fillWords,
+  refusedWords,
+  sentWords,
+  sideName,
+} from "@ktrader/core/sim/turn-words"
 import type {
   BotHistory,
   BotSaved,
@@ -131,6 +139,7 @@ import { reasonOf, sentence } from "./log"
 import { accountOf, booksOf, runIdOf, usefulRuns } from "./saved"
 import type { Books, RunRow, TradedRun } from "./saved"
 import { newChain, oldSignalsFolder, putSignalsAside } from "./signal-chain"
+import { TurnTracer } from "./turn-trace"
 
 /** Somewhere to trade, as the trader needs it. */
 export interface Venue {
@@ -207,6 +216,9 @@ const NO_LOG = "The signal log cannot be written right now."
 /** After this many position checks in a row without an answer, nothing new is opened. */
 const MOST_MISSED_CHECKS = 3
 
+/** A line for the live log, without its time and its number. */
+export type TraceLine = Pick<ActivityLine, "level" | "kind" | "ticker" | "text">
+
 export interface TraderOptions {
   store: DocumentStore
   viewer: Viewer
@@ -231,6 +243,8 @@ export interface TraderOptions {
   /** Writes the history to Postgres. Left out, there is none. */
   saveHistory?: (history: BotHistory) => Promise<void>
   log?: Log
+  /** Hears what the rule decides in every turn, and what becomes of every order. */
+  trace?: (line: TraceLine, runId: string | null) => void
   timing?: Partial<TraderTiming>
 }
 
@@ -408,6 +422,7 @@ export class Trader {
   private historyRetryAt = -Infinity
   /** The row of the run on duty as the history has it. */
   private savedRow: string | null = null
+  private readonly turns = new TurnTracer()
   private hadMismatch = false
   /** Counts the questions for the positions. A question that has no answer when the next one is due was missed. */
   private positionAsk = 0
@@ -550,6 +565,20 @@ export class Trader {
     runId = this.saved?.run?.id ?? null
   ): void {
     this.options.log?.(level, message, { event, runId })
+  }
+
+  /** Told once the look is saved: before that, nothing it decided has happened. */
+  private trace(
+    look: Look,
+    kind: ActivityLine["kind"],
+    ticker: string,
+    text: string,
+    level: ActivityLine["level"] = "info",
+    runId = look.draft.run?.id ?? null
+  ): void {
+    look.after.push(() => {
+      this.options.trace?.({ level, kind, ticker, text }, runId)
+    })
   }
 
   /** True when `what` was not asked for within the last `everyMs`. Asking counts. */
@@ -995,7 +1024,8 @@ export class Trader {
   private book(look: Look, fill: Fill): void {
     const { draft, now } = look
     const { ticker, clientId } = fill
-    if (!draft.markets[ticker]) {
+    const spec = draft.markets[ticker]
+    if (!spec) {
       look.mismatch ??= `A trade on ${ticker} was reported. The bot has no order on that market.`
       return
     }
@@ -1017,6 +1047,16 @@ export class Trader {
     }
     this.lastFillAt.set(ticker, now)
     look.hasNews = true
+    const isSale = draft.ledger[clientId]?.order.reduceOnly ?? false
+    const runId = this.runOf(draft, clientId)
+    this.trace(
+      look,
+      "order",
+      ticker,
+      fillWords(spec, fill, isSale),
+      "info",
+      runId
+    )
     const watched = draft.signals.watching.find(
       (one) => one.clientId === clientId
     )
@@ -1032,7 +1072,6 @@ export class Trader {
         maker: fill.maker,
         fillTs: fill.ts,
       })
-    const runId = this.runOf(draft, clientId)
     if (this.options.saveHistory && runId !== null)
       draft.unsaved = {
         ...draft.unsaved,
@@ -1087,6 +1126,15 @@ export class Trader {
     if (!after || JSON.stringify(before) === JSON.stringify(after)) return
     this.remember(look, after)
     if (!isOver(after) || (before && isOver(before))) return
+    if (after.filledQty < after.qty)
+      this.trace(
+        look,
+        "order",
+        after.ticker,
+        `Order over: ${after.status}, ${after.filledQty / CONTRACT} of ${after.qty / CONTRACT} filled.${after.error === null ? "" : ` ${sentence(after.error)}`}`,
+        after.status === "rejected" ? "warn" : "info",
+        this.runOf(draft, after.clientId)
+      )
     const { watching } = draft.signals
     const watched = watching.find((one) => one.clientId === after.clientId)
     if (!watched || watched.isOver) return
@@ -1178,6 +1226,9 @@ export class Trader {
       draft.account = recordResult(draft.account, ticker, result, ts)
       draft.results = without(draft.results, new Set([ticker]))
       look.hasNews = true
+      const spec = draft.markets[ticker]
+      if (spec)
+        this.trace(look, "order", ticker, `Settled: ${sideName(spec, result)}.`)
     }
   }
 
@@ -1290,6 +1341,7 @@ export class Trader {
     draft.account = newRunAccount(draft.account, now)
     // The rule starts over, and with the new run id so do the ids of its orders.
     draft.rules = {}
+    this.turns.clear()
     this.alarm = null
     this.hadMismatch = false
     look.started = true
@@ -1472,6 +1524,12 @@ export class Trader {
       }
       const before = draft.rules[ticker] ?? NEW_RULE_STATE
       const step = stepRule(run.rule, before, view)
+      // A run that may only close buys in no turn, so there is no decision to tell.
+      const told =
+        this.closingOnly === null
+          ? this.turns.look(run.rule, before, step.state, view)
+          : null
+      if (told !== null) this.trace(look, "minute", ticker, told)
       if (step.state !== before)
         draft.rules = { ...draft.rules, [ticker]: step.state }
       for (const command of commandsOf(run.id, step, now)) {
@@ -1506,6 +1564,7 @@ export class Trader {
         const order = ledger[request.clientId]?.order
         if (order) this.remember(look, order)
         look.sends.push(request)
+        this.trace(look, "order", ticker, sentWords(spec, request))
       }
     }
   }
@@ -1573,6 +1632,7 @@ export class Trader {
       const order = ledger[request.clientId]?.order
       if (order) this.remember(look, order)
       look.sends.push(request)
+      this.trace(look, "order", ticker, sentWords(spec, request))
     }
   }
 
@@ -1757,6 +1817,13 @@ export class Trader {
     const key = `${side}: ${reason.replaceAll(/\$?\d[\d.,]*/g, "#")}`
     const known = look.draft.signals.refused[ticker] ?? []
     if (known.includes(key)) return
+    this.trace(
+      look,
+      "order",
+      ticker,
+      refusedWords(view.spec, request, sentence(reason)),
+      "warn"
+    )
     const seq = this.line(look, {
       ...this.signalLine(look, view, request),
       refused: reason,

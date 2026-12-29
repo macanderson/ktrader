@@ -10,7 +10,7 @@ import type { AddressInfo } from "node:net"
 
 import type { ArchiveStatus } from "./archive"
 
-/** The report as it lies in the primary store, under `SERVER_HEALTH`. */
+/** The report as it lies in the store for health reports, under `SERVER_HEALTH`. */
 export interface PublishedHealth extends Health {
   /** Whether a second store is set. */
   secondCopy: boolean

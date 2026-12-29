@@ -140,17 +140,16 @@ describe("the recorder's health", () => {
     ])
   })
 
-  it("says so when the server and the shifts record at the same time, and when the server keeps one copy", () => {
+  it("says so when the server and the shifts record at the same time, and takes one copy on the server as a choice", () => {
     const server = { ...SERVER, secondCopy: false }
     const health = recorderHealth(input({ facts: { ...FACTS, server } }))
     expect(health.problems).toEqual([
       expect.stringContaining(
-        "Shifts on Vercel are recording into the same store"
+        "Shifts on Vercel are recording as well as the server"
       ),
     ])
-    expect(health.missing).toEqual([
-      "The recorder on the server keeps one copy only. Set RECORDER_SECOND_COPY there.",
-    ])
+    expect(health.secondCopy).toBe(false)
+    expect(health.missing).toEqual([])
   })
 
   it("lists what is not set up: the store, the key, the secret and the second copy", () => {

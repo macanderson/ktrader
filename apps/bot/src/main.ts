@@ -29,19 +29,43 @@ import { openHub, parseKey } from "@ktrader/live/open-hub"
 import type { ReadKey } from "@ktrader/live/open-hub"
 import { readLearned } from "@ktrader/live/trust"
 
+import { ActivityLog } from "./activity"
 import { ConfigError, readConfig } from "./config"
 import { jsonLog, priceNews, reasonOf, sentence } from "./log"
+import type { Log } from "./log"
 import { Trader } from "./trader"
+import type { TraceLine } from "./trader"
 import { venueOpener } from "./venues"
 
 const LOOK_EVERY_MS = 250
 const MINUTE = 60_000
 /** A look that takes longer than this is worth a line: the store or the exchange is slow. */
 const SLOW_LOOK_MS = 5_000
+const LAST_LINES_MS = 5_000
 
 /** Whose bot this is. Known once the process knows for whom it trades. */
 let botId: string | null = null
-const log = jsonLog(Date.now, () => botId)
+const toOutput = jsonLog(Date.now, () => botId)
+/** The same lines for the Bot page. Null until the process knows whose bot this is. */
+let activity: ActivityLog | null = null
+
+const log: Log = (level, message, about) => {
+  toOutput(level, message, about)
+  activity?.add({
+    ts: Date.now(),
+    level,
+    kind: "bot",
+    ticker: null,
+    text: message,
+  })
+}
+
+const trace = (line: TraceLine, runId: string | null): void => {
+  const about = line.ticker === null ? "" : `${line.ticker}: `
+  const event = line.kind === "minute" ? "rule_turn" : "order_news"
+  toOutput(line.level, about + line.text, { event, runId })
+  activity?.add({ ...line, ts: Date.now() })
+}
 
 async function findKey(viewer: Viewer, purpose: KeyPurpose): Promise<ReadKey> {
   const vault = environmentVault()
@@ -61,6 +85,7 @@ async function main(): Promise<number> {
   botId = viewer.userId
   const startedTs = Date.now()
   const holder = `${startedTs.toString(36)}-${randomUUID().slice(0, 8)}`
+  activity = new ActivityLog({ store, viewer, holder })
 
   // Prices come from the exchange that is traded on: the demo exchange has books of its own.
   const key = await findKey(viewer, switches.allowDemo ? "demo" : "read")
@@ -142,6 +167,7 @@ async function main(): Promise<number> {
     findResult: switches.allowDemo ? undefined : findResult,
     saveHistory: process.env.DATABASE_URL ? saveHistory : undefined,
     log,
+    trace,
   })
 
   log(
@@ -186,6 +212,8 @@ async function main(): Promise<number> {
   while (!trader.isGone) {
     const started = Date.now()
     await trader.look(started)
+    // Not waited for: the page's log must never hold up a trade.
+    void activity.flush(started)
     const took = Date.now() - started
     if (took > SLOW_LOOK_MS)
       log("warn", `One look took ${Math.round(took / 1_000)} seconds.`, {
@@ -202,11 +230,19 @@ async function main(): Promise<number> {
   return 0
 }
 
+/** The last lines say why the process ended, so they are waited for, but not for long. */
+const saveLastLines = (): Promise<unknown> =>
+  Promise.race([
+    activity?.close(),
+    new Promise((done) => setTimeout(done, LAST_LINES_MS)),
+  ])
+
 main().then(
-  (code) => {
+  async (code) => {
+    await saveLastLines()
     process.exit(code)
   },
-  (error: unknown) => {
+  async (error: unknown) => {
     log(
       "error",
       error instanceof ConfigError
@@ -214,6 +250,7 @@ main().then(
         : `The bot could not start: ${sentence(reasonOf(error))}`,
       { event: "bot_not_started" }
     )
+    await saveLastLines()
     // 78 is "configuration error" to systemd, which then does not start it again and again.
     process.exit(error instanceof ConfigError ? 78 : 1)
   }

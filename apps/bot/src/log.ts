@@ -27,6 +27,8 @@ export type LogEvent =
   | "stop_unconfirmed"
   | "switch_off_failed"
   | "order_cleared"
+  | "order_news"
+  | "rule_turn"
   | "look_failed"
   | "look_slow"
   | "signal_log_failed"

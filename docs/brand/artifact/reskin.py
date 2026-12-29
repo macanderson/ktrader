@@ -23,7 +23,7 @@ SANS = '"Mona Sans", system-ui, -apple-system, "Segoe UI", Arial, sans-serif'
 MONO = '"JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace'
 
 # A name that ends in -ink is the light theme's value. Mint is not here on
-# purpose: it means money, so only the logo and the cropped k carry it.
+# purpose: it means money, so only the logo and the big k carry it.
 TOKENS = {
     "gold": "light-dark(#05080b, #f1f7f7)",
     "gold-bright": "#d0dbe0",
