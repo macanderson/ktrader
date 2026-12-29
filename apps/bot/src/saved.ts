@@ -5,8 +5,18 @@
  * file adds is optional there: a reader that does not know it leaves it alone,
  * and a document without it, written by an older bot, still loads.
  */
-import type { EquityPoint, Fill, Order, RiskLimits } from "@ktrader/core"
+import type {
+  EquityPoint,
+  Fill,
+  LimitChange,
+  Micros,
+  Order,
+  RiskLimits,
+} from "@ktrader/core"
+import { openPositions, totalPnl } from "@ktrader/core/risk/account"
 import type { BotHistory, BotSaved, SavedRun } from "@ktrader/db"
+
+import type { Shares } from "./books"
 
 export type RunRow = BotHistory["run"]
 
@@ -14,6 +24,10 @@ export type RunRow = BotHistory["run"]
 export interface TradedRun extends SavedRun {
   /** The limits it started with. Changes that the owner makes later do not change them. */
   limits?: RiskLimits
+  /** Those changes, oldest first. */
+  limitChanges?: LimitChange[]
+  /** What the account has booked since the run started for orders of other runs: profit after fees, and fees. It is not this run's. */
+  elsewhere?: { pnl: Micros; fees: Micros }
   /** `behaviourChecksum` of the rule at the start. It notices more than `checksum` does. */
   behaviour?: string
 }
@@ -45,6 +59,10 @@ export interface Books extends Omit<BotSaved, "run" | "unsaved"> {
   signalBreak: SignalBreak | null
   /** `openedTs` of the money settings that the paper account was opened with. 0 for the account there was before the owner could ask for one. */
   paperOpenedTs: number
+  /** What each run has traded on the markets that have no result yet. */
+  shares: Shares
+  /** By our own order id: the line of its signal in the log. Kept as long as the order, because a fill can come late. */
+  signalOf: Record<string, number>
 }
 
 /** Which of these runs an order id belongs to. An order that sells what a stopped run held has an x after the run's id. */
@@ -57,7 +75,12 @@ export const runIdOf = (
   ) ?? null
 
 type Unread = Record<
-  "pastRuns" | "equity" | "signalBreak" | "paperOpenedTs",
+  | "pastRuns"
+  | "equity"
+  | "signalBreak"
+  | "paperOpenedTs"
+  | "shares"
+  | "signalOf",
   unknown
 >
 
@@ -82,8 +105,55 @@ const isSignalBreak = (value: unknown): value is SignalBreak =>
   typeof value.ts === "number" &&
   typeof value.why === "string"
 
+const isLimitChange = (value: unknown): value is LimitChange =>
+  isRecord(value) && typeof value.ts === "number" && isRecord(value.limits)
+
 const listOf = <T>(value: unknown, is: (one: unknown) => one is T): T[] =>
   Array.isArray(value) ? value.filter(is) : []
+
+const isPosition = (value: unknown): boolean =>
+  isRecord(value) &&
+  ["qty", "cost", "realized", "fees"].every((key) =>
+    Number.isSafeInteger(value[key])
+  )
+
+/**
+ * The shares as they were saved, as far as they fit the account. An older bot
+ * does not keep them, and one that ran in between leaves them behind. What is held
+ * on a market without a fitting share counts to the last run, as it did then.
+ */
+function sharesOf({ account, run }: BotSaved, value: unknown): Shares {
+  const saved = isRecord(value) ? (value as Shares) : {}
+  const heldOn = (ticker: string): number =>
+    account.positions[ticker]?.qty ?? 0
+  const fitting = Object.entries(saved).filter(
+    ([ticker, runs]) =>
+      !account.results[ticker] &&
+      isRecord(runs) &&
+      Object.values(runs).every(isPosition) &&
+      Object.values(runs).reduce((sum, { qty }) => sum + qty, 0) ===
+        heldOn(ticker)
+  )
+  const shares = Object.fromEntries(fitting)
+  if (run)
+    for (const position of openPositions(account))
+      shares[position.ticker] ??= { [run.id]: position }
+  return shares
+}
+
+/** The signal lines of the orders. An older bot knows only those that it still follows. */
+function signalLinesOf(
+  { signals }: BotSaved,
+  value: unknown
+): Record<string, number> {
+  const watched = signals.watching.flatMap(({ clientId, seq }) =>
+    clientId === null ? [] : [[clientId, seq] as const]
+  )
+  const saved = Object.entries(isRecord(value) ? value : {}).filter(
+    (one): one is [string, number] => Number.isSafeInteger(one[1])
+  )
+  return Object.fromEntries([...saved, ...watched])
+}
 
 /**
  * A state document as it was read, with everything the trader needs. A row that
@@ -92,7 +162,14 @@ const listOf = <T>(value: unknown, is: (one: unknown) => one is T): T[] =>
  */
 export function booksOf(saved: BotSaved): { books: Books; lost: number } {
   const more = saved as BotSaved & Partial<Unread>
-  const pastRuns = listOf(more.pastRuns, isPastRun)
+  const pastRuns = listOf(more.pastRuns, isPastRun).map((past) => ({
+    ...past,
+    // An older bot did not note them.
+    row: {
+      ...past.row,
+      limitChanges: listOf(past.row.limitChanges, isLimitChange),
+    },
+  }))
   const runIds = pastRuns.map(({ row }) => row.id)
   if (saved.run) runIds.unshift(saved.run.id)
   const known = <T extends { clientId: string; runId?: unknown }>(
@@ -118,12 +195,28 @@ export function booksOf(saved: BotSaved): { books: Books; lost: number } {
       signalBreak: isSignalBreak(more.signalBreak) ? more.signalBreak : null,
       paperOpenedTs:
         typeof more.paperOpenedTs === "number" ? more.paperOpenedTs : 0,
+      shares: sharesOf(saved, more.shares),
+      signalOf: signalLinesOf(saved, more.signalOf),
     },
     lost:
       orders.length +
       fills.length -
       unsaved.orders.length -
       unsaved.fills.length,
+  }
+}
+
+/** What a run brought by itself, and its fees. Only while no later run has started: then its row is put aside. */
+export function gainOfRun(
+  saved: Pick<BotSaved, "mode" | "account" | "shelved">,
+  run: TradedRun
+): { pnl: Micros; fees: Micros } {
+  const account = accountOf(saved, run)
+  const { elsewhere = { pnl: 0, fees: 0 } } = run
+  // The books of a run begin with what the day had brought before it.
+  return {
+    pnl: totalPnl(account) - run.carried - elsewhere.pnl,
+    fees: account.fees - elsewhere.fees,
   }
 }
 

@@ -57,6 +57,13 @@
       "when": 1798517806699,
       "tag": "0007_platform_guards",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798527749089,
+      "tag": "0008_limit_changes",
+      "breakpoints": true
     }
   ]
 }

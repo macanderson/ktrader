@@ -12,6 +12,7 @@ import type {
   BookSide,
   BotPlan,
   EquityPoint,
+  LimitChange,
   Fill,
   Micros,
   Order,
@@ -301,7 +302,10 @@ export interface BotRun {
   id: string
   mode: RunMode
   plan: BotPlan
+  /** The limits it started with. */
   limits: RiskLimits
+  /** What the owner made of them while it was on, oldest first. */
+  limitChanges: LimitChange[]
   startedTs: number
   updatedTs: number
   /** Null while it is running. */

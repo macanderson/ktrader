@@ -125,6 +125,7 @@ export const isSignalLine = byKind<SignalLine>({
     rule: shape<BotRule>({ checksum: isChecksum, counted: isBoolean }),
     limits: isLimits,
   },
+  limits: { ts: isMoment, runId: isId, limits: isLimits },
   signal: {
     ts: isMoment,
     runId: isId,
