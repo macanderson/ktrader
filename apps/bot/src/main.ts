@@ -31,6 +31,7 @@ import { readLearned } from "@ktrader/live/trust"
 
 import { ActivityLog } from "./activity"
 import { ConfigError, readConfig } from "./config"
+import { inputNews, learnedMemory } from "./inputs"
 import { jsonLog, priceNews, reasonOf, sentence } from "./log"
 import type { Log } from "./log"
 import { Trader } from "./trader"
@@ -129,10 +130,7 @@ async function main(): Promise<number> {
       tell: (problem: string | null, now: number) => void,
       part: Promise<string | null>
     ): Promise<void> => {
-      tell(
-        await part.catch((error: unknown) => sentence(reasonOf(error))),
-        now
-      )
+      tell(await part.catch((error: unknown) => sentence(reasonOf(error))), now)
     }
     await Promise.all([
       read(

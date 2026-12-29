@@ -15,6 +15,7 @@ import {
   probeAnswers,
   ruleChecksum,
   ruleProbes,
+  runPnl,
   SIGNAL_GENESIS,
   type SignalEntry,
   type SignalLine,
@@ -653,5 +654,13 @@ describe("the distance to each stop", () => {
         .map((distance) => distance.stop)
       expect(reached).toEqual(stop === null ? [] : [stop])
     }
+  })
+})
+
+describe("the profit of the run alone", () => {
+  it("is what the bot says it is, and the total when an older bot says nothing", () => {
+    expect(runPnl({ pnlTotal: -35_000, pnlRun: 482_500 })).toBe(482_500)
+    expect(runPnl({ pnlTotal: -35_000, pnlRun: 0 })).toBe(0)
+    expect(runPnl({ pnlTotal: -35_000 })).toBe(-35_000)
   })
 })

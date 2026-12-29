@@ -1423,8 +1423,7 @@ export class Trader {
     })
     for (const { ticker, qty } of openPositions(draft.account)) {
       const spec = draft.markets[ticker]
-      if (spec)
-        this.trace(look, "order", ticker, heldOverWords(spec, qty))
+      if (spec) this.trace(look, "order", ticker, heldOverWords(spec, qty))
     }
     look.after.push(() => {
       this.say(

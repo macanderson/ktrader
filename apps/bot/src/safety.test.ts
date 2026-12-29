@@ -544,6 +544,33 @@ describe("the history", () => {
     expect(db.curve(losing).at(-1)?.pnl).toBe(-517_500)
     expect(db.curve(winning).at(0)?.pnl).toBe(0)
     expect(db.curve(winning).at(-1)?.pnl).toBe(482_500)
+    // The page shows the run alone. The stops go by what the day brought before it as well.
+    expect(trader.status).toMatchObject({
+      pnlRun: 482_500,
+      pnlTotal: 482_500 - 517_500,
+    })
+  })
+
+  it("says once that it cannot be saved, and that it can again", async () => {
+    const desk = bench()
+    const db = database()
+    db.isDown = true
+    const events: string[] = []
+    desk.trader("a", {
+      saveHistory: db.save,
+      log: (_level, _message, { event }) => {
+        if (event.startsWith("history")) events.push(event)
+      },
+    })
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(TAKE)
+    await desk.run(2 * MINUTE)
+    expect(db.tries).toBeGreaterThan(3)
+    expect(events).toEqual(["history_failed"])
+    db.isDown = false
+    await desk.run(MINUTE)
+    expect(events).toEqual(["history_failed", "history_saved"])
   })
 
   it("is left alone for a quarter of an hour while nothing happens, and for good after the end", async () => {

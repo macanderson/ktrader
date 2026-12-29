@@ -104,6 +104,8 @@ describe("the paper bot", () => {
     const refused = (await desk.signals()).flatMap(({ line }) =>
       line.kind === "signal" && line.refused !== null ? [line.refused] : []
     )
+    // Each of the two turns after that says so.
+    expect(refused).toHaveLength(2)
     expect(refused[0]).toContain("on this market")
   })
 
@@ -628,6 +630,80 @@ describe("the paper bot", () => {
         price: 4_200,
       },
     ])
+  })
+})
+
+describe("what is held and cannot be sold", () => {
+  it("is said once and stays in the status until the sale goes out", async () => {
+    const desk = bench()
+    const lines: string[] = []
+    const trader = desk.trader("a", {
+      trace: ({ level, text }) => {
+        if (level === "warn") lines.push(text)
+      },
+    })
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(TAKE, { flattenOnStop: true })
+    // No new price arrives, so the one there is gets too old for the limits.
+    await desk.run(12_000)
+    expect(trader.state?.account.positions[TICKER]?.qty).toBe(CONTRACT)
+    await desk.control({ enabled: false })
+    await desk.run(16_000)
+    expect(trader.state?.account.positions[TICKER]?.qty).toBe(CONTRACT)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatch(/^Not sent: sell 1 UP at /)
+    expect((await desk.status())?.problem).toContain("cannot be sold")
+
+    desk.quote(TICKER, 47, 49)
+    await desk.run(4_000)
+    expect(await desk.status()).toMatchObject({ positions: [], problem: null })
+    expect(lines).toHaveLength(1)
+  })
+
+  it("tells of a cancel that is not confirmed", async () => {
+    const desk = bench()
+    const events: string[] = []
+    desk.trader("a", {
+      log: (_level, _message, { event }) => {
+        events.push(event)
+      },
+    })
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(WAIT)
+    await desk.run(8_000)
+    const [gateway] = desk.gateways
+    if (!gateway) throw new Error("No gateway was opened.")
+    gateway.cancel = () => Promise.reject(new Error("No answer."))
+    await desk.control({ enabled: false })
+    await desk.run(8_000)
+    expect(events.filter((one) => one === "cancel_unconfirmed")).toHaveLength(1)
+  })
+})
+
+describe("the bot's memory", () => {
+  it("lets go of a market it never ordered on", async () => {
+    const desk = bench(OPEN + 30_000)
+    const trader = desk.trader("a", { timing: { retireMs: 1_000 } })
+    const dear = ruleWith({
+      every: 60,
+      maxEntries: 13,
+      filters: {
+        secondsLeft: { min: 120, max: 840 },
+        price: { min: 1, max: 2 },
+      },
+    })
+    desk.list(market())
+    await desk.arm(dear)
+    for (let n = 0; n < 10; n++) {
+      desk.quote(TICKER, 48, 50)
+      await desk.run(5_000)
+    }
+    expect(Object.keys(trader.state?.rules ?? {})).toEqual([TICKER])
+    desk.list(market({ ticker: "TEST-2" }))
+    await desk.run(180_000)
+    expect(Object.keys(trader.state?.rules ?? {})).not.toContain(TICKER)
   })
 })
 
