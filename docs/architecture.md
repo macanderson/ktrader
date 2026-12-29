@@ -430,6 +430,32 @@ locked state only shows in the gallery (`/kit`). There are no plans yet.
 
 The limits of the bot are not settings of this kind. They stay on the Bot page.
 
+## Errors in the log
+
+An error on the server that a person only sees as "Try again in a moment" leaves
+one line of JSON in the log, so that a wrong password, a schema that does not fit
+and a store that is down can be told apart. The answer to the browser never says why.
+
+- **Where to read them.** In Vercel, open the project and choose Logs. Search for
+  `request_error`. `vercel logs` shows the same lines in a terminal. Vercel keeps
+  them for a limited time that depends on the plan. On your own machine they are in
+  the terminal that runs the app.
+- **What a line holds.** `route` and `method`, `requestId` (Vercel's own
+  `x-vercel-id`, null elsewhere), `doing` (what the server was doing) and `causes`:
+  the error and what caused it, outermost first, with a `code` where there is one.
+  Postgres says `28P01` for a wrong password and `42P01` for a missing table.
+- **What it never holds.** `withoutSecrets` in `apps/web/server/secrets.ts` hides the
+  value of every secret setting. The part of the address behind the question mark,
+  the body and the values of a query are left out. A new secret setting has to be
+  added to the list of names there.
+- **Who writes them.** `logError` in `apps/web/server/log.ts`. `server/http.ts` calls
+  it for every route made with its helper, and the Bot, Backtest and Kalshi check
+  code calls it where a caught error becomes an answer. What nobody catches, in a
+  page or a route, goes through `apps/web/instrumentation.ts`. That line also has
+  `file`, `kind` and `digest`, the number that the error page gets.
+
+A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
+
 ## Environment variables
 
 | Variable                                              | Where    | Needed for                                         |

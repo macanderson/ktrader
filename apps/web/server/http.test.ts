@@ -8,6 +8,7 @@ import { MADE_UP_KEY } from "../lib/owner/testing"
 import { isObject, MOST_BYTES, openRoute, route } from "./http"
 import type { AskedBy, RouteHandler } from "./http"
 import { memoryLimiter } from "./limits"
+import { loggedLines } from "./testing"
 
 const { getViewer, cookies } = vi.hoisted(() => ({
   getViewer: vi.fn<typeof Db.getViewer>(),
@@ -174,19 +175,40 @@ describe("route", () => {
     expect((await limited(post('{"kind":"stop"}'))).status).toBe(200)
   })
 
-  it("passes a refusal on, and says nothing about why a store broke", async () => {
+  it("passes a refusal on, and says why a store broke only in the log", async () => {
+    // Made up for this test. It opens nothing.
+    vi.stubEnv("DATABASE_URL", "secret://database")
+    const lines = loggedLines()
     const no = route({ feature: "live" }, () => ({
       ok: false,
       status: 409,
       refusal: { reason: "taken", error: "Somebody was first." },
     }))
     await expectRefused(await no(), 409, "taken")
+    expect(lines()).toEqual([])
     const broken = route({ feature: "live" }, () =>
       Promise.reject(new Error("secret://database is down"))
     )
-    const answer = await broken()
-    expect(await answer.clone().text()).not.toContain("secret")
-    await expectRefused(answer, 503, "unreachable")
+    const answer = await broken(
+      new Request(`${SITE}/api/thing?run=7`, {
+        headers: { "x-vercel-id": "cle1::made-up" },
+      })
+    )
+    expect(answer.status).toBe(503)
+    expect(await answer.json()).toEqual({
+      reason: "unreachable",
+      error: "The storage did not answer. Try again in a moment.",
+    })
+    expect(lines()).toEqual([
+      {
+        event: "request_error",
+        route: "/api/thing",
+        method: "GET",
+        requestId: "cle1::made-up",
+        doing: "answering",
+        causes: [{ name: "Error", message: "[hidden] is down" }],
+      },
+    ])
   })
 })
 

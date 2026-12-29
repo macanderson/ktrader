@@ -1,5 +1,6 @@
 import { can } from "@ktrader/db"
 import type { Metadata } from "next"
+import { headers } from "next/headers"
 import { connection } from "next/server"
 import { Suspense } from "react"
 
@@ -12,6 +13,7 @@ import {
   BacktestView,
 } from "@/components/views/backtest"
 import { readSetup } from "@/lib/backtest/server/service"
+import { inRequest, requestIdOf } from "@/server/log"
 
 export const metadata: Metadata = { title: "Backtest" }
 
@@ -42,5 +44,10 @@ async function BacktestBody() {
         }}
       />
     )
-  return <Bench setup={await readSetup(tools)} notice={notice} />
+  const requestId = requestIdOf(await headers())
+  const setup = await inRequest(
+    { route: "/backtest", method: "GET", requestId },
+    () => readSetup(tools)
+  )
+  return <Bench setup={setup} notice={notice} />
 }

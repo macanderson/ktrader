@@ -1,0 +1,154 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { onRequestError } from "../instrumentation"
+import { inRequest, logError, whereOf } from "./log"
+import { loggedLines } from "./testing"
+
+// Made up for these tests. They open nothing.
+const PASSWORD = "made-up p@ssword"
+const DATABASE_URL = `postgres://web:${encodeURIComponent(PASSWORD)}@db.test/ktrader`
+
+const request = new Request("https://ktrader.test/api/thing?before=private", {
+  method: "POST",
+  headers: { "x-vercel-id": "cle1::made-up-1" },
+})
+
+const coded = (message: string, code: string, cause?: unknown): Error =>
+  Object.assign(new Error(message, { cause }), { code })
+
+beforeEach(() => {
+  vi.stubEnv("DATABASE_URL", DATABASE_URL)
+})
+afterEach(() => {
+  vi.unstubAllEnvs()
+  vi.restoreAllMocks()
+})
+
+describe("logError", () => {
+  it("writes one line with the route, the request and every cause", () => {
+    const lines = loggedLines()
+    const cause = coded("password authentication failed", "28P01")
+    inRequest(whereOf(request), () =>
+      logError("reading", new Error("The query failed.", { cause }))
+    )
+    expect(lines()).toEqual([
+      {
+        event: "request_error",
+        route: "/api/thing",
+        method: "POST",
+        requestId: "cle1::made-up-1",
+        doing: "reading",
+        causes: [
+          { name: "Error", message: "The query failed." },
+          {
+            name: "Error",
+            message: "password authentication failed",
+            code: "28P01",
+          },
+        ],
+      },
+    ])
+  })
+
+  it("hides an address with a password, and the password on its own", () => {
+    const lines = loggedLines()
+    logError(
+      "reading",
+      new Error(`No answer from ${DATABASE_URL}`, {
+        cause: new Error(
+          `Tried ${PASSWORD} and ${encodeURIComponent(PASSWORD)}`
+        ),
+      })
+    )
+    expect(lines()).toMatchObject([
+      {
+        causes: [
+          { message: "No answer from [hidden]" },
+          { message: "Tried [hidden] and [hidden]" },
+        ],
+      },
+    ])
+  })
+
+  it("leaves no part of a secret where a long message is cut", () => {
+    const lines = loggedLines()
+    logError("reading", new Error("x".repeat(990) + DATABASE_URL))
+    expect(JSON.stringify(lines())).not.toContain("postgres")
+  })
+
+  it("leaves out the values of a query", () => {
+    const lines = loggedLines()
+    logError(
+      "reading",
+      new Error("Failed query: select $1\nparams: somebody@example.test")
+    )
+    expect(lines()).toMatchObject([
+      { causes: [{ message: "Failed query: select $1" }] },
+    ])
+  })
+
+  it("takes whatever is thrown, also outside a request", () => {
+    const lines = loggedLines()
+    const circle = new Error("round")
+    circle.cause = circle
+    for (const thrown of ["words", undefined, Object.create(null), circle])
+      logError("reading", thrown)
+    expect(lines()).toHaveLength(4)
+    expect(lines()[0]).toMatchObject({
+      route: null,
+      requestId: null,
+      causes: [{ name: "string", message: "words" }],
+    })
+  })
+
+  it("keeps requests that run at the same time apart", async () => {
+    const lines = loggedLines()
+    await Promise.all(
+      ["/a", "/b"].map((path) =>
+        inRequest(
+          whereOf(new Request(`https://ktrader.test${path}`)),
+          async () => {
+            await Promise.resolve()
+            logError(path, new Error("down"))
+          }
+        )
+      )
+    )
+    for (const line of lines()) expect(line.route).toBe(line.doing)
+  })
+})
+
+describe("onRequestError", () => {
+  it("writes the same kind of line for an error that nothing caught", async () => {
+    const lines = loggedLines()
+    await onRequestError(
+      Object.assign(new Error(`No answer from ${DATABASE_URL}`), {
+        digest: "123",
+      }),
+      {
+        path: "/journal?before=private",
+        method: "GET",
+        headers: { "x-vercel-id": "cle1::made-up-2", cookie: "private" },
+      },
+      {
+        routerKind: "App Router",
+        routePath: "/(app)/journal/page",
+        routeType: "render",
+        revalidateReason: undefined,
+      }
+    )
+    expect(lines()).toEqual([
+      {
+        event: "request_error",
+        route: "/journal",
+        method: "GET",
+        requestId: "cle1::made-up-2",
+        doing: "answering, and nothing caught it",
+        causes: [{ name: "Error", message: "No answer from [hidden]" }],
+        file: "/(app)/journal/page",
+        kind: "render",
+        digest: "123",
+      },
+    ])
+  })
+})

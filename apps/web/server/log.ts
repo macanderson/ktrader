@@ -1,0 +1,109 @@
+/**
+ * The log of the server: one line of JSON for every error that a person only
+ * sees as "try again in a moment". Without it a wrong password, a schema that
+ * does not fit and a store that is down all look the same afterwards.
+ *
+ * A line holds no setting's value, nothing of what was sent and no address
+ * behind its question mark. `docs/architecture.md` says where to read the lines.
+ */
+import { AsyncLocalStorage } from "node:async_hooks"
+
+import { toJson, withoutSecrets } from "./secrets"
+
+/** The request that a line belongs to. */
+export interface Where {
+  /** The path of the address, such as "/api/bot". Never what follows the question mark. */
+  route: string
+  method: string
+  /** Vercel's name for the request. Null outside Vercel. */
+  requestId: string | null
+}
+
+const REQUEST_ID = "x-vercel-id"
+/** Longer messages are cut. Nobody reads a whole query in a log. */
+const LONGEST_MESSAGE = 1_000
+/** An error can name another as its cause, and that one the next. */
+const MOST_CAUSES = 5
+
+const current = new AsyncLocalStorage<Where>()
+
+/** Every error that `work` logs, however deep, names this request. */
+export const inRequest = <T>(where: Where, work: () => T): T =>
+  current.run(where, work)
+
+export const pathOf = (address: string): string =>
+  address.split(/[?#]/, 1)[0] ?? ""
+
+export const requestIdOf = (headers: Pick<Headers, "get">): string | null =>
+  headers.get(REQUEST_ID)
+
+export const whereOf = (request: Request): Where => ({
+  route: new URL(request.url).pathname,
+  method: request.method,
+  requestId: requestIdOf(request.headers),
+})
+
+interface Cause {
+  name: string
+  message: string
+  /** What Postgres, Node or a store calls it, such as "28P01" for a wrong password. */
+  code?: string | number
+}
+
+function messageOf({ message }: Error): string {
+  // Drizzle adds the values of a query to its message. They can be somebody's data.
+  const own = message.startsWith("Failed query:")
+    ? (message.split("\nparams:", 1)[0] ?? "")
+    : message
+  // Hidden first: a secret that is cut in half would no longer be found.
+  return withoutSecrets(own).slice(0, LONGEST_MESSAGE)
+}
+
+/** The error and what caused it, outermost first. */
+function causesOf(error: unknown): Cause[] {
+  const causes: Cause[] = []
+  let next = error
+  while (next instanceof Error && causes.length < MOST_CAUSES) {
+    const { code } = next as { code?: unknown }
+    causes.push({
+      name: next.name,
+      message: messageOf(next),
+      ...((typeof code === "string" || typeof code === "number") && { code }),
+    })
+    next = next.cause
+  }
+  if (causes.length === 0)
+    causes.push({
+      name: typeof error,
+      message:
+        typeof error === "string"
+          ? withoutSecrets(error).slice(0, LONGEST_MESSAGE)
+          : "Something that is not an error was thrown.",
+    })
+  return causes
+}
+
+/**
+ * Writes one line about an error.
+ *
+ * @param doing What the server was doing, in a few plain words.
+ * @param where The request. Left out inside `inRequest`, which knows it.
+ */
+export function logError(
+  doing: string,
+  error: unknown,
+  where: Where | undefined = current.getStore(),
+  more: Readonly<Record<string, string | undefined>> = {}
+): void {
+  console.error(
+    toJson({
+      event: "request_error",
+      route: where?.route ?? null,
+      method: where?.method ?? null,
+      requestId: where?.requestId ?? null,
+      doing,
+      causes: causesOf(error),
+      ...more,
+    })
+  )
+}

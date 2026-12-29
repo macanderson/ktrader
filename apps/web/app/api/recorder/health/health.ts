@@ -7,7 +7,7 @@ import { keyProblemOf } from "@ktrader/live/jobs/record/settings"
 import type { ReadKey } from "@ktrader/live/open-hub"
 import { INDEX_STREAM, readShiftSettings, SPOT_STREAM } from "recorder/shift"
 
-import { withoutSecrets } from "../../cron/cron"
+import { withoutSecrets } from "../../../../server/secrets"
 
 const HEADERS = {
   "Cache-Control": "no-store",

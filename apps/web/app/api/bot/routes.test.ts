@@ -7,7 +7,7 @@ import {
   NO_SIGNALS,
   writeBotStatus,
 } from "@ktrader/db"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type {
   BotActivity,
@@ -19,6 +19,7 @@ import type {
 } from "../../bot/api"
 import { PATHS } from "../../bot/api"
 import { MOST_BYTES } from "../../../server/http"
+import { loggedLines } from "../../../server/testing"
 import { GET as getActivity } from "./activity/route"
 import { POST as postCommand } from "./commands/route"
 import { GET as getHistory } from "./history/route"
@@ -101,6 +102,11 @@ beforeEach(() => {
   getViewer.mockReset().mockResolvedValue(owner)
   getDocuments.mockReset().mockImplementation(() => store)
   getDb.mockReset().mockResolvedValue(null)
+})
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+  vi.restoreAllMocks()
 })
 
 const post = (body: unknown, headers: Record<string, string> = {}): Request =>
@@ -294,5 +300,66 @@ describe("POST /api/bot/commands", () => {
     const response = await postCommand(post({ kind: "arm", forMs: HOUR }))
     expect(response.status).toBe(503)
     expect(((await response.json()) as Refusal).reason).toBe("no_file_storage")
+  })
+})
+
+describe("the log, when file storage breaks", () => {
+  // Made up for these tests. It opens nothing.
+  const TOKEN = "made-up-blob-token"
+  const ID = { "x-vercel-id": "cle1::made-up" }
+
+  beforeEach(() => {
+    vi.stubEnv("BLOB_READ_WRITE_TOKEN", TOKEN)
+    const down = () => Promise.reject(new Error(`403 for ${TOKEN}`))
+    store = { ...store, read: down, write: down, compareAndSwap: down }
+  })
+
+  it("gets one line with the route, the request and the cause", async () => {
+    const lines = loggedLines()
+    const response = await getActivity(
+      new Request(ORIGIN + PATHS.activity, { headers: ID })
+    )
+    expect(response.status).toBe(503)
+    expect(await response.json()).toEqual({
+      reason: "unreachable",
+      error: "File storage did not answer. Try again in a moment.",
+    })
+    expect(lines()).toEqual([
+      {
+        event: "request_error",
+        route: PATHS.activity,
+        method: "GET",
+        requestId: "cle1::made-up",
+        doing: "reading the bot's live log",
+        causes: [{ name: "Error", message: "403 for [hidden]" }],
+      },
+    ])
+  })
+
+  it("gets a line for each document that the page does without", async () => {
+    const lines = loggedLines()
+    const response = await getReading(new Request(ORIGIN + PATHS.bot))
+    expect(await response.json()).toMatchObject({
+      controlProblem: "unreachable",
+      statusUnreachable: true,
+    })
+    expect(lines().map(({ doing }) => doing)).toEqual([
+      "reading the bot's commands",
+      "reading the bot's status",
+    ])
+  })
+
+  it("gets the cause of a command that was not carried out", async () => {
+    const lines = loggedLines()
+    const response = await postCommand(post({ kind: "stop" }, ID))
+    expect(response.status).toBe(503)
+    const failed = lines().find(
+      ({ doing }) => doing === 'carrying out the command "stop"'
+    )
+    expect(failed).toMatchObject({
+      route: PATHS.commands,
+      requestId: "cle1::made-up",
+    })
+    expect(JSON.stringify(lines())).not.toContain(TOKEN)
   })
 })
