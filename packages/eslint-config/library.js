@@ -1,6 +1,7 @@
 import tseslint from "typescript-eslint"
 
 import { config as baseConfig } from "./base.js"
+import { importsLater } from "./boundaries.js"
 
 /**
  * ESLint configuration for the isomorphic TypeScript packages (no React, no DOM).
@@ -56,6 +57,7 @@ export const deterministic = [
       ],
       "no-restricted-syntax": [
         "error",
+        ...importsLater(),
         {
           selector: "NewExpression[callee.name='Date'][arguments.length=0]",
           message:

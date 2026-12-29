@@ -100,6 +100,24 @@ test.describe("Bot", () => {
     await looksRight(page, "bot-new")
   })
 
+  test("shows the live log, filters it and hides it", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "running")
+    const log = panel(await open(page), "Live log")
+    const lines = log.getByRole("listitem")
+    await expect(lines).toHaveCount(3)
+    await expect(lines.first()).toContainText("Sent: buy 1 UP")
+    await log.getByRole("button", { name: "Decisions" }).click()
+    await expect(lines).toHaveCount(1)
+    await expect(lines).toContainText("neither side is cheap enough")
+    await log.getByRole("button", { name: "Problems" }).click()
+    await expect(lines).toContainText("Warning")
+    await log.getByRole("button", { name: "Hide" }).click()
+    await expect(lines).toHaveCount(0)
+  })
+
   test("shows the status, the rule, what is open, the history and the checked log", async ({
     page,
     context,

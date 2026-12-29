@@ -25,6 +25,7 @@
  *   plan's checksum is the checksum of the rule as this code would trade it.
  */
 import type {
+  ActivityLine,
   Book,
   BotControl,
   BotState,
@@ -49,6 +50,7 @@ import type {
   StopReason,
 } from "@ktrader/core"
 import {
+  CONTRACT,
   permission,
   planProblem,
   QUOTE_AFTER_MS,
@@ -85,6 +87,12 @@ import {
   startOrder,
 } from "@ktrader/core/risk/order-machine"
 import { NEW_RULE_STATE, stepRule } from "@ktrader/core/sim/rule-engine"
+import {
+  fillWords,
+  refusedWords,
+  sentWords,
+  sideName,
+} from "@ktrader/core/sim/turn-words"
 import type {
   BotHistory,
   BotSaved,
@@ -120,6 +128,7 @@ import {
 } from "./books"
 import type { Log } from "./log"
 import { reasonOf, sentence } from "./log"
+import { TurnTracer } from "./turn-trace"
 
 /** Somewhere to trade, as the trader needs it. */
 export interface Venue {
@@ -181,6 +190,9 @@ export const TIMING: TraderTiming = {
   historyMs: 15_000,
 }
 
+/** A line for the live log, without its time and its number. */
+export type TraceLine = Pick<ActivityLine, "level" | "kind" | "ticker" | "text">
+
 export interface TraderOptions {
   store: DocumentStore
   viewer: Viewer
@@ -203,6 +215,8 @@ export interface TraderOptions {
   /** Writes the history to Postgres. Left out, there is none. */
   saveHistory?: (history: BotHistory) => Promise<void>
   log?: Log
+  /** Hears what the rule decides in every turn, and what becomes of every order. */
+  trace?: (line: TraceLine) => void
   timing?: Partial<TraderTiming>
 }
 
@@ -348,6 +362,7 @@ export class Trader {
   private readonly pastRuns = new Map<string, BotHistory["run"]>()
   private equity: EquityPoint[] = []
   private isSavingHistory = false
+  private readonly turns = new TurnTracer()
   private hadMismatch = false
   private isBusy = false
   /** Counts the times the lease was taken. News from before the last time is dropped. */
@@ -472,6 +487,19 @@ export class Trader {
 
   private say(level: Parameters<Log>[0], message: string): void {
     this.options.log?.(level, message)
+  }
+
+  /** Told once the look is saved: before that, nothing it decided has happened. */
+  private trace(
+    look: Look,
+    kind: ActivityLine["kind"],
+    ticker: string,
+    text: string,
+    level: ActivityLine["level"] = "info"
+  ): void {
+    look.after.push(() => {
+      this.options.trace?.({ level, kind, ticker, text })
+    })
   }
 
   /** True when `what` was not asked for within the last `everyMs`. Asking counts. */
@@ -807,7 +835,8 @@ export class Trader {
   private book(look: Look, fill: Fill): void {
     const { draft, now } = look
     const { ticker, clientId } = fill
-    if (!draft.markets[ticker]) {
+    const spec = draft.markets[ticker]
+    if (!spec) {
       look.mismatch ??= `A trade on ${ticker} was reported. The bot has no order on that market.`
       return
     }
@@ -828,6 +857,8 @@ export class Trader {
       },
     }
     this.lastFillAt.set(ticker, now)
+    const isSale = draft.ledger[clientId]?.order.reduceOnly ?? false
+    this.trace(look, "order", ticker, fillWords(spec, fill, isSale))
     const watched = draft.signals.watching.find(
       (one) => one.clientId === clientId
     )
@@ -887,6 +918,14 @@ export class Trader {
     if (!after || JSON.stringify(before) === JSON.stringify(after)) return
     this.remember(look, after)
     if (!isOver(after) || (before && isOver(before))) return
+    if (after.filledQty < after.qty)
+      this.trace(
+        look,
+        "order",
+        after.ticker,
+        `Order over: ${after.status}, ${after.filledQty / CONTRACT} of ${after.qty / CONTRACT} filled.${after.error === null ? "" : ` ${sentence(after.error)}`}`,
+        after.status === "rejected" ? "warn" : "info"
+      )
     const { watching } = draft.signals
     const watched = watching.find((one) => one.clientId === after.clientId)
     if (!watched || watched.isOver) return
@@ -976,6 +1015,9 @@ export class Trader {
       if (!canSettle(draft.ledger, ticker)) continue
       draft.account = recordResult(draft.account, ticker, result, ts)
       draft.results = without(draft.results, new Set([ticker]))
+      const spec = draft.markets[ticker]
+      if (spec)
+        this.trace(look, "order", ticker, `Settled: ${sideName(spec, result)}.`)
       this.equity.push({ ts: now, pnl: totalPnl(draft.account) })
     }
   }
@@ -1074,6 +1116,7 @@ export class Trader {
     draft.account = newRunAccount(draft.account, now)
     // The rule starts over, and with the new run id so do the ids of its orders.
     draft.rules = {}
+    this.turns.clear()
     this.alarm = null
     this.hadMismatch = false
     look.started = true
@@ -1228,6 +1271,8 @@ export class Trader {
       const { ticker } = spec
       const before = draft.rules[ticker] ?? NEW_RULE_STATE
       const step = stepRule(run.rule, before, view)
+      const told = this.turns.look(run.rule, before, step.state, view)
+      if (told !== null) this.trace(look, "minute", ticker, told)
       if (step.state !== before)
         draft.rules = { ...draft.rules, [ticker]: step.state }
       for (const command of commandsOf(run.id, step, now)) {
@@ -1257,6 +1302,7 @@ export class Trader {
         const order = ledger[request.clientId]?.order
         if (order) this.remember(look, order)
         look.sends.push(request)
+        this.trace(look, "order", ticker, sentWords(spec, request))
       }
     }
   }
@@ -1313,6 +1359,7 @@ export class Trader {
       const order = ledger[request.clientId]?.order
       if (order) this.remember(look, order)
       look.sends.push(request)
+      this.trace(look, "order", ticker, sentWords(spec, request))
     }
   }
 
@@ -1464,6 +1511,13 @@ export class Trader {
     const key = `${side}: ${reason.replaceAll(/\$?\d[\d.,]*/g, "#")}`
     const known = look.draft.signals.refused[ticker] ?? []
     if (known.includes(key)) return
+    this.trace(
+      look,
+      "order",
+      ticker,
+      refusedWords(view.spec, request, sentence(reason)),
+      "warn"
+    )
     const seq = this.line(look, {
       ...this.signalLine(look, view, request),
       refused: reason,
