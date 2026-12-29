@@ -148,7 +148,7 @@ export class KalshiGateway implements OrderGateway {
   private groupId: string | null = null
   /** Tripped groups that we know of. Any other one is news of a stop. */
   private readonly tripped = new Set<string>()
-  /** Those that we tripped ourselves. */
+  /** Our own ones that we tripped: the groups we traded in and the ones we made to tell of a stop. */
   private readonly trippedHere = new Set<string>()
   /** Goes up with every `stop`, so that a start that was broken off notices and leaves the next one alone. */
   private run = 0
@@ -486,21 +486,25 @@ export class KalshiGateway implements OrderGateway {
     let before: ReadonlySet<string> | null = null
     // At once, without waiting for the list below. If it fails, the sweep does it again.
     if (groupId !== null) this.trip(groupId).catch(() => undefined)
+    /** Whether a group of our own tells of this stop. Someone else's alone is not enough: its own gateway may be tripping it too, and would take our stop for its own. */
+    let hasMark = groupId !== null
     let problem = "It still shows waiting orders."
     const deadline = this.now() + this.timing.stopMs
     for (let looks = 1; looks <= 2 || this.now() < deadline; looks++) {
       try {
         const groups = await this.groups()
-        // Someone else's group alone is not enough: its own gateway may be tripping it too, and would take our stop for its own.
-        const wantsMark = before === null && groupId === null
+        const leaveMark = async (): Promise<void> => {
+          await this.mark(groups)
+          hasMark = true
+        }
         before ??= new Set(
           groups
             .filter(({ id, isTripped }) => isTripped && id !== open)
             .map(({ id }) => id)
         )
-        const isStopped = await this.sweep(groups, before, wantsMark)
+        const isStopped = await this.sweep(groups, before, hasMark, leaveMark)
         // Without a group of our own this is meant for a gateway elsewhere, and that one may be just about to get one.
-        if (isStopped && (looks > 1 || groupId !== null)) return
+        if (isStopped && hasMark && (looks > 1 || groupId !== null)) return
       } catch (error) {
         problem = error instanceof Error ? error.message : String(error)
       }
@@ -513,18 +517,19 @@ export class KalshiGateway implements OrderGateway {
   private async sweep(
     groups: readonly OrderGroup[],
     before: ReadonlySet<string>,
-    wantsMark: boolean
+    hasMark: boolean,
+    leaveMark: () => Promise<void>
   ): Promise<boolean> {
     const running = groups.filter(({ isTripped }) => !isTripped)
     const isMarked = groups.some(
       ({ id, isTripped }) => isTripped && !before.has(id)
     )
-    const needsMark = wantsMark || (running.length === 0 && !isMarked)
+    const needsMark = !hasMark || (running.length === 0 && !isMarked)
     // Side by side, because either one alone gets rid of the waiting orders.
     const [canceled] = await Promise.all([
       this.cancelWaiting(),
       ...running.map(({ id }) => this.trip(id)),
-      ...(needsMark ? [this.mark(groups)] : []),
+      ...(needsMark ? [leaveMark()] : []),
     ])
     return running.length === 0 && isMarked && canceled === 0
   }
@@ -536,18 +541,19 @@ export class KalshiGateway implements OrderGateway {
    */
   private async mark(groups: readonly OrderGroup[]): Promise<void> {
     const { portfolio } = this
-    // If the answer gets lost, the next look finds the group and trips it.
+    // If the answer gets lost, the next look finds the group, trips it and makes another.
     const made = await portfolio.createGroup(this.groupLimit, true)
-    await this.trip(made)
+    await this.trip(made, true)
     // They go last, because until then a start has to know about the stop before.
     for (const { id, isTripped } of groups)
       if (isTripped) await portfolio.deleteGroup(id)
   }
 
-  private async trip(id: string): Promise<void> {
+  /** A group that is not ours can tell of someone else's stop, which a `resume` that is waiting must not lift. */
+  private async trip(id: string, isOurs = id === this.groupId): Promise<void> {
     await this.portfolio.tripGroup(id)
     this.tripped.add(id)
-    this.trippedHere.add(id)
+    if (isOurs) this.trippedHere.add(id)
   }
 
   /** Kalshi's list. Remembers which ones are tripped. */

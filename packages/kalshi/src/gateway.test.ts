@@ -1125,8 +1125,24 @@ describe("stopping", () => {
     const setting = await openExchange()
     setting.exchange.trouble(CREATE_GROUP, { kind: "answer lost" })
     await connect(setting).gateway.halt()
+    // Nobody can tell that the first one is ours, so there is a second.
     const groups = [...setting.exchange.floor.groups.values()]
-    expect(groups.map(({ tripped }) => tripped)).toEqual([true])
+    expect(groups.map(({ tripped }) => tripped)).toEqual([true, true])
+  })
+
+  it("leaves a group that tells of it although the first try to make one failed", async () => {
+    const setting = await setUp()
+    const { groups } = setting.exchange.floor
+    const [running = ""] = groups.keys()
+    setting.exchange.trouble(CREATE_GROUP, {
+      kind: "refused",
+      status: 503,
+      code: "service_unavailable",
+    })
+    await connect(setting).gateway.halt()
+    // The running gateway may take the stop of its own group for its own. This one it cannot.
+    const others = [...groups].filter(([id]) => id !== running)
+    expect(others.map(([, { tripped }]) => tripped)).toEqual([true])
   })
 
   it("is not confirmed when Kalshi has no group and makes none", async () => {
@@ -1421,6 +1437,30 @@ describe("going on after a stop", () => {
     await connect(setting).gateway.halt()
     release()
     await Promise.all([stopping, resuming])
+    expect(gateway.halted).toBe(STOPPED)
+    expect(untripped(exchange)).toEqual([])
+  })
+
+  it("loses against a stop from another process whose group it trips itself", async () => {
+    const timing = { ...TIMING, routineMs: 1e9 }
+    const setting = await setUp({}, { timing })
+    const { gateway, exchange } = setting
+    const list = exchange.hold(LIST_GROUPS, "request")
+    const stopping = gateway.halt()
+    await list.arrived
+    await eventually(() => {
+      expect(untripped(exchange)).toEqual([])
+    })
+    const resuming = expect(gateway.resume()).rejects.toThrow("stopped again")
+    // The other process has made its group, and our own stop finds it still open.
+    const trip = exchange.hold(TRIP_GROUP, "request")
+    const other = connect(setting).gateway.halt()
+    await trip.arrived
+    expect(untripped(exchange)).toHaveLength(1)
+    list.release()
+    await Promise.all([stopping, resuming])
+    trip.release()
+    await other
     expect(gateway.halted).toBe(STOPPED)
     expect(untripped(exchange)).toEqual([])
   })
