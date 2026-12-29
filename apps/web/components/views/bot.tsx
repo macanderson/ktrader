@@ -256,18 +256,20 @@ function Status({
             No bot yet
           </p>
           <div className="mt-5 grid max-w-[62ch] gap-2 text-soft">
-            <p>
-              {reading.statusUnreachable
-                ? "File storage did not answer, so the bot's status could not be read."
-                : "No bot has written a status to file storage yet. The bot is a separate program."}
-            </p>
-            <p>
-              <code className="font-mono text-ui">docs/bot-on-aws.md</code> puts
-              it on a server. On your own computer, start it with{" "}
-              <code className="font-mono text-ui">pnpm --filter bot start</code>
-              . It needs the same file storage as this app. Then it shows up
-              here within half a minute.
-            </p>
+            <p>{noStatusWords(reading)}</p>
+            {reading.side === "real" ? (
+              <RealMoneySteps commit={reading.commit} />
+            ) : (
+              <p>
+                <code className="font-mono text-ui">docs/bot-on-aws.md</code>{" "}
+                puts it on a server. On your own computer, start it with{" "}
+                <code className="font-mono text-ui">
+                  pnpm --filter bot start
+                </code>
+                . It needs the same file storage as this app. Then it shows up
+                here within half a minute.
+              </p>
+            )}
             {!reading.permission.ok && control.revision > 0 && (
               <p>{reading.permission.reason}</p>
             )}
@@ -358,6 +360,35 @@ function Status({
         />
       </StatRow>
     </section>
+  )
+}
+
+/** Why there is no status to show. */
+function noStatusWords({ side, statusUnreachable }: BotReading): string {
+  if (statusUnreachable)
+    return "File storage did not answer, so the bot's status could not be read."
+  return side === "real"
+    ? "No bot has reported for real money yet. One that shows up on the paper side only is an older version."
+    : "No bot has written a status to file storage yet. The bot is a separate program."
+}
+
+/** What the owner does once, on Kalshi and on the bot's server, before the bot can trade real money. */
+function RealMoneySteps({ commit }: { commit: string | null }) {
+  return (
+    <ol className="grid list-decimal gap-2 pl-5">
+      <li>
+        Make a key on Kalshi that may trade, and store it for the bot&apos;s
+        server. <code className="font-mono text-ui">docs/bot-on-aws.md</code>{" "}
+        says how.
+      </li>
+      <li>
+        Bring the bot up to date on its server:{" "}
+        <code className="font-mono text-ui wrap-anywhere select-all">
+          {updateCommand(commit)}
+        </code>
+      </li>
+      <li>Come back here. The bot shows up within half a minute.</li>
+    </ol>
   )
 }
 
