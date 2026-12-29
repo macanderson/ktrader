@@ -110,7 +110,7 @@ export function PickTable({
         Buy at that price or less. Sell at that price or more, or hold to the
         result. A filled price is worth buying now.
         {isUnproven &&
-          " * ktrader's own odds, which results have not backed yet."}
+          " *\u00a0ktrader's own odds, which results have not backed yet."}
       </p>
     </div>
   )
@@ -131,6 +131,7 @@ function Pick({
   const price = plan && priceOf(plan.side, quote)
   // Nearly certain or without a price: there to complete the picture, not to act on.
   const settled = call === null && (!plan || plan.finishOdds > 0.97)
+  const isBacked = !settled && plan?.proven === true
   const finish = plan?.finish === "yes" ? "up" : "down"
   return (
     <tr
@@ -164,10 +165,10 @@ function Pick({
           <span className="inline-flex min-w-22 items-center gap-1.5">
             <DirectionMark
               direction={finish}
-              className={cn("size-2", !settled && DIRECTION_TEXT[finish])}
+              className={cn("size-2", isBacked && DIRECTION_TEXT[finish])}
             />
             <span
-              className={cn("font-medium", !settled && DIRECTION_TEXT[finish])}
+              className={cn("font-medium", isBacked && DIRECTION_TEXT[finish])}
             >
               {callWord(kind, plan.finish)}
             </span>

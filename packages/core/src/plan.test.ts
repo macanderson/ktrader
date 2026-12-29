@@ -175,7 +175,7 @@ describe("a plan", () => {
         weight: 0,
         low: null,
         high: null,
-        confidence: "unproven",
+        confidence: "unknown",
       },
     })
   })

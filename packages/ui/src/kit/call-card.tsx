@@ -104,11 +104,12 @@ function Figure({
 
 /** What the big word stands for while the card waits. */
 function leadOf(plan: Plan | null): string {
+  const isUnproven = plan?.basis.confidence === "unproven"
   if (plan && plan.side !== plan.finish)
-    return plan.proven
-      ? "Wait, but the cheap side is"
-      : "Wait, not proven. The cheap side is"
-  return plan?.proven ? "Wait, but leaning" : "Wait, not proven. Leaning"
+    return isUnproven
+      ? "Wait, not proven. The cheap side is"
+      : "Wait, but the cheap side is"
+  return isUnproven ? "Wait, not proven. Leaning" : "Wait, but leaning"
 }
 
 export interface CallCardProps {

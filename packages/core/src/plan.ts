@@ -74,8 +74,11 @@ function basisOf(
     weight: modelWeight,
   }
   const nothing = { low: null, high: null }
+  // Without Kalshi's price nothing was weighed, so a weight of 0 says nothing about past results.
+  if (known.kalshi === null)
+    return { ...known, ...nothing, confidence: "unknown" }
   if (!proven) return { ...known, ...nothing, confidence: "unproven" }
-  if (oddsError === null || !(oddsError >= 0) || known.kalshi === null)
+  if (oddsError === null || !(oddsError >= 0))
     return { ...known, ...nothing, confidence: "unknown" }
 
   const margin = THRESHOLDS.minErrors * oddsError

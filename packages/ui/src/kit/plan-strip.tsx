@@ -87,7 +87,8 @@ export function PlanStrip({
               <span
                 className={cn(
                   "flex items-center gap-1.5 capitalize",
-                  DIRECTION_TEXT[directionOfSide(plan.finish)]
+                  // No colour until results back it, as on the card above.
+                  plan.proven && DIRECTION_TEXT[directionOfSide(plan.finish)]
                 )}
               >
                 <DirectionMark direction={directionOfSide(plan.finish)} />
@@ -151,7 +152,11 @@ function Sureness({ kind, plan }: { kind: MarketKind; plan: Plan | null }) {
         <Step label="Kalshi says" value={says(basis?.kalshi)} detail={finish} />
         <Step
           label="Our weight"
-          value={basis ? percent(Math.max(0, basis.weight)) : null}
+          value={
+            basis && basis.kalshi !== null
+              ? percent(Math.max(0, basis.weight))
+              : null
+          }
           detail="from results"
         />
       </dl>

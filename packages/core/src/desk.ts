@@ -27,7 +27,7 @@ export interface IndexView {
  * How far a plan's odds can be relied on.
  *
  * - `unproven`: past results give ktrader's own odds no weight.
- * - `unknown`: they do, but the odds or the price are too old to say how much.
+ * - `unknown`: Kalshi has no price to compare with, or the odds are too old to say.
  * - `margin`: Kalshi's odds are inside the margin of error, so the difference may be luck.
  * - `backed`: ktrader differs from Kalshi by more than the margin of error.
  */

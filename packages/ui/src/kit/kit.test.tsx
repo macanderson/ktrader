@@ -263,6 +263,21 @@ describe("CallCard", () => {
       expect(text).toContain("the difference may be luck")
     })
 
+    it("blames no past results when Kalshi has no price", () => {
+      const unproven = notProven(planUp)
+      const plan: Plan = {
+        ...unproven,
+        buyUpTo: null,
+        sellFrom: null,
+        basis: { ...unproven.basis, kalshi: null, confidence: "unknown" },
+      }
+      const text = words(card(waiting, { plan }))
+      expect(text).toContain("Confidence Not known right now")
+      expect(text).toContain("Our weight – not available")
+      expect(text).not.toContain("not proven")
+      expect(text).not.toContain("no weight")
+    })
+
     it("does not call the cheap side the likely one", () => {
       const cheap: Plan = { ...planUp, side: "no", odds: 0.37 }
       expect(words(card(waiting, { plan: cheap }))).toContain(
