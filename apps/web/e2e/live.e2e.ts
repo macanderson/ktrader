@@ -5,6 +5,7 @@ import {
   bitcoin,
   expectLive,
   openPractice,
+  openPracticeAt,
   PAGES,
   SCHEMES,
   seen,
@@ -97,6 +98,38 @@ function stability({
   })
 }
 
+/**
+ * Runs in the page. How far the chart and what follows it stand below the call,
+ * in every frame for `time` milliseconds. The call itself may grow with its news.
+ */
+function placesBelowCall(time: number): Promise<string[]> {
+  const main = document.querySelector("main")
+  const call = main?.querySelector("article")
+  const below = [
+    main?.querySelector("figure"),
+    [...(main?.querySelectorAll("a") ?? [])].find((link) =>
+      link.textContent?.startsWith("Next")
+    ),
+  ]
+  const seen = new Set<string>()
+  const end = performance.now() + time
+  return new Promise((resolve) => {
+    const look = () => {
+      const from = call?.getBoundingClientRect().bottom ?? NaN
+      seen.add(
+        below
+          .map((each) =>
+            Math.round((each?.getBoundingClientRect().top ?? NaN) - from)
+          )
+          .join(" and ")
+      )
+      if (performance.now() < end) requestAnimationFrame(look)
+      else resolve([...seen])
+    }
+    look()
+  })
+}
+
 for (const { name, path, loading } of PAGES) {
   test.describe(name, () => {
     test("arrives with its layout in place, then shows live numbers that change", async ({
@@ -145,6 +178,41 @@ for (const { name, path, loading } of PAGES) {
     })
   })
 }
+
+/** The last minute of the window from 10:00 to 10:15 in New York, on a Monday. */
+const LAST_MINUTE = Date.UTC(2026, 11, 28, 15, 14)
+
+test("nothing jumps when the last minute of a window starts", async ({
+  page,
+  isMobile,
+}, { project }) => {
+  // The narrowest phone in wide use, where the texts take the most lines.
+  if (isMobile) await page.setViewportSize({ width: 375, height: 812 })
+  await openPracticeAt(page, "/", LAST_MINUTE - 15_000)
+  const main = seen(page.getByRole("main"))
+  await expect(main.locator("figure canvas").first()).toBeVisible()
+  const picture = (when: string) =>
+    page.screenshot({
+      path: `${SCREENS}/${project.name}/last-minute-${when}.png`,
+      fullPage: true,
+    })
+  await picture("before")
+
+  const left = LAST_MINUTE - (await page.evaluate(() => Date.now()))
+  expect(left, "milliseconds before the last minute").toBeGreaterThan(1_000)
+  const time = left + 5_000
+  const [places, { total, moved }] = await Promise.all([
+    page.evaluate(placesBelowCall, time),
+    page.evaluate(stability, { comesAndGoes: "Contradicting prices", time }),
+  ])
+  await picture("during")
+  await expect(main.getByRole("region", { name: "Final minute" })).toContainText(
+    /\b\d+ of 60 readings in/
+  )
+  expect(places).toHaveLength(1)
+  expect(places[0]).toMatch(/^\d+ and \d+$/)
+  expect(total, moved.join("\n")).toBeLessThan(0.01)
+})
 
 test("moving between pages keeps the made-up market", async ({
   page,

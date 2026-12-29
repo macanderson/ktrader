@@ -65,6 +65,50 @@ export async function openPractice(page: Page, path: string): Promise<void> {
   await expectLive(page)
 }
 
+const CLOCKS_ARE_SET = "clocks-are-set"
+
+/** Runs in the page and in its worker. From now on the time is `ts`, and it goes on from there. */
+function setClock(ts: number): void {
+  const began = performance.now()
+  Date.now = () => Math.round(ts + performance.now() - began)
+}
+
+/**
+ * Opens a page on the made-up market as if it were `ts` now. The market follows
+ * from the time, so the same `ts` brings the same prices in every run.
+ *
+ * The market is made in a worker, which has a clock of its own that `page.clock`
+ * does not reach. What the page says to the worker waits until both clocks are
+ * set, so the worker never sees the real time.
+ */
+export async function openPracticeAt(
+  page: Page,
+  path: string,
+  ts: number
+): Promise<void> {
+  await page.addInitScript((clocksAreSet) => {
+    const isSet = new Promise((resolve) =>
+      window.addEventListener(clocksAreSet, resolve, { once: true })
+    )
+    window.Worker = class extends Worker {
+      override postMessage(message: unknown): void {
+        void isSet.then(() => super.postMessage(message))
+      }
+    }
+  }, CLOCKS_ARE_SET)
+  const [worker] = await Promise.all([
+    page.waitForEvent("worker"),
+    page.goto(`${path}?practice`),
+  ])
+  await worker.evaluate(setClock, ts)
+  await page.evaluate(setClock, ts)
+  await page.evaluate(
+    (clocksAreSet) => window.dispatchEvent(new Event(clocksAreSet)),
+    CLOCKS_ARE_SET
+  )
+  await expectLive(page)
+}
+
 /** The page has left the connecting state and says that its prices are made up. */
 export async function expectLive(page: Page): Promise<void> {
   await expect(statusBar(page).getByText("Practice mode.")).toBeVisible()
