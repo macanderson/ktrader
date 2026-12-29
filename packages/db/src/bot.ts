@@ -251,16 +251,21 @@ export interface ControlReading {
   problem: "missing" | "damaged" | "unreachable" | null
 }
 
-/** Never throws: whatever goes wrong, the answer is "off". */
+/**
+ * Never throws: whatever goes wrong, the answer is "off". `onError` gets what the
+ * store said when it could not be reached.
+ */
 export async function readBotControl(
   store: DocumentStore,
-  viewer: Viewer
+  viewer: Viewer,
+  onError?: (error: unknown) => void
 ): Promise<ControlReading> {
   try {
     const { value, etag } = await controlOf(viewer).load(store)
     if (value) return { control: value, problem: null }
     return { control: off(), problem: etag === null ? "missing" : "damaged" }
-  } catch {
+  } catch (error) {
+    onError?.(error)
     return { control: off(), problem: "unreachable" }
   }
 }

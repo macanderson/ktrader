@@ -19,7 +19,13 @@ import { boundaries } from "./boundaries.js"
  */
 export const config = tseslint.config(
   {
-    ignores: ["dist/**", ".next/**", "out/**", "coverage/**", "next-env.d.ts"],
+    ignores: [
+      "dist/**",
+      "**/.next/**",
+      "out/**",
+      "coverage/**",
+      "next-env.d.ts",
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

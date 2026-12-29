@@ -1,0 +1,31 @@
+/**
+ * Next.js calls this for every error on the server that no code of ours caught:
+ * in a page, a route, an action or the proxy. The caught ones are logged where
+ * they become an answer. Both leave the same kind of line, see `server/log.ts`.
+ */
+import type { Instrumentation } from "next"
+
+import { logError, pathOf, requestIdOf } from "./server/log"
+
+/** A page's reader sees this number in place of the error. */
+const digestOf = (error: unknown): string | undefined =>
+  typeof error === "object" && error !== null && "digest" in error
+    ? String(error.digest)
+    : undefined
+
+export const onRequestError: Instrumentation.onRequestError = (
+  error,
+  { path, method, headers },
+  { routePath, routeType }
+) => {
+  const get = (name: string): string | null => {
+    const value = headers[name]
+    return (Array.isArray(value) ? value[0] : value) ?? null
+  }
+  logError(
+    "answering, and nothing caught it",
+    error,
+    { route: pathOf(path), method, requestId: requestIdOf({ get }) },
+    { file: routePath, kind: routeType, digest: digestOf(error) }
+  )
+}

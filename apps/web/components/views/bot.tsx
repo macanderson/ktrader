@@ -58,6 +58,7 @@ import {
   checkWords,
   commandWords,
   headline,
+  limitChangeWords,
   logWords,
   MODE_WORDS,
   momentWords,
@@ -634,6 +635,19 @@ function Orders({
         <p className="mb-3 text-ui text-muted-foreground">
           The run that started {runWords(run)}.
         </p>
+      )}
+      {run && run.limitChanges.length > 0 && (
+        <section aria-label="Limit changes of the run" className="mb-4">
+          <h3 className="mb-2 text-ui font-medium">Limit changes</h3>
+          <ol className={LIST}>
+            {limitChangeWords(run).map(({ ts, words }) => (
+              <li key={ts} className={LINE}>
+                <When ts={ts} now={now} />
+                <p className="min-w-0">{words}</p>
+              </li>
+            ))}
+          </ol>
+        </section>
       )}
       <div
         role="group"

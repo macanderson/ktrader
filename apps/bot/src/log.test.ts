@@ -1,7 +1,7 @@
 import type { FeedState, LiveEvent } from "@ktrader/core"
 import { describe, expect, it } from "vitest"
 
-import { jsonLog, priceNews } from "./log"
+import { clockNews, jsonLog, priceNews } from "./log"
 
 const health = (state: FeedState, note: string | null): LiveEvent => ({
   type: "health",
@@ -37,6 +37,46 @@ describe("what the log says about prices", () => {
       "info Prices arrive live from Kalshi.",
       `warn ${refused}`,
       "info Prices arrive live from Kalshi.",
+    ])
+  })
+})
+
+describe("what the log says about the clock", () => {
+  it("tells once when it clearly differs from Kalshi's, and once when it is right again", () => {
+    const lines: string[] = []
+    const hear = clockNews((level, message, { event }) => {
+      lines.push(`${level} ${event} ${message}`)
+    })
+    const say = (clockGapMs?: number): void => {
+      hear({
+        type: "health",
+        feeds: [
+          {
+            id: "kalshi",
+            label: "Kalshi",
+            state: "live",
+            lastTs: null,
+            delayMs: null,
+            clockGapMs,
+            note: null,
+          },
+        ],
+      })
+    }
+    say(0)
+    say(-900)
+    say(-4_960)
+    say(-4_990)
+    // Nobody can tell after a new connection, which is no news.
+    say()
+    say(-700)
+    say(-200)
+    say(0)
+    say(5_010)
+    expect(lines).toEqual([
+      "warn clock This computer's clock is at least 4.9 seconds ahead of Kalshi's, so set it right: the bot measures the time to a market's close with it.",
+      "info clock This computer's clock and Kalshi's agree again.",
+      "warn clock This computer's clock is at least 5.0 seconds behind Kalshi's, so set it right: the bot measures the time to a market's close with it.",
     ])
   })
 })

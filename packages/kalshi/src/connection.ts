@@ -143,6 +143,8 @@ interface Command {
   tickers: string[]
   /** The subscription it is about. Null for a subscribe, which has none yet. */
   sid: number | null
+  /** When it left, by our clock. */
+  sentTs: number
   deadline: number
 }
 
@@ -205,8 +207,20 @@ const TOO_FAST = 27
 
 /** Enough to see past one late message, few enough to notice quickly when all of them are. */
 const DELAYS_KEPT = 20
+/** How much two clocks may drift apart, as a share of the time that passes. Real ones do half of that at most. */
+const DRIFT = 0.001
+/** The clock is looked at with every tick, so when it moves on by more than this it was set. */
+const LEAP_MS = 1_000
+/** With more doubt than this about the difference between the clocks, nobody can say that they agree. */
+const DOUBT_MS = 500
 /** The line is given up after three commands without an answer, so there are never more to remember. */
 const UNANSWERED_KEPT = 3
+
+/** A limit on how far Kalshi's clock is ahead of ours, and when it was found. */
+interface Limit {
+  ms: number
+  ts: number
+}
 
 export class Connection {
   isOpen = false
@@ -232,15 +246,42 @@ export class Connection {
   private refusals = 0
   /** Our ping that has no answer yet, and when it left. */
   private asked: { text: string; ts: number } | null = null
-  /** The latest moment that an answered ping vouches for. */
-  private provenTs: number | null = null
+  /** The latest moment that an answered ping vouches for, by Kalshi's clock where it says the time. */
+  private pongTs: number | null = null
+  /** The latest time that our own clock has shown. */
+  private lastNow = -Infinity
+  /** When the last question left that Kalshi has answered: a ping, a command, or the call that opened this line. By our clock. */
+  private answeredTs: number | null = null
+  /** The least that Kalshi's clock is ahead of ours: no message arrives before it was sent. */
+  private leastAhead: Limit | null = null
+  /** The most that it can be ahead: no answer leaves before the question was asked. */
+  private mostAhead: Limit | null = null
+  /**
+   * Up to when everything Kalshi sent has arrived, by our own clock, and never
+   * later than what is proven. This is what the age of a price is counted from.
+   *
+   * One message cannot tell a wrong clock from a long way here. A question can:
+   * whatever arrives after its answer left Kalshi after the question left us.
+   * So the difference between the clocks is at most the time on that message
+   * minus the time of the question, and with that every later message gets a
+   * date by our clock that is never too late. Null while nothing is proven.
+   */
+  provenTs: number | null = null
   /** Between Kalshi's clock when it sent a message and ours when it came, for the latest ones. Below zero when our clock is behind. */
   private delays: number[] = []
   private stopTicking: (() => void) | undefined
   private stopRetrying: (() => void) | undefined
 
   constructor(private readonly options: ConnectionOptions) {
-    this.now = options.now ?? Date.now
+    const read = options.now ?? Date.now
+    this.now = () => {
+      const now = read()
+      if (now < this.lastNow) this.clockSetBack()
+      // It was set forward, or this computer slept. Proven times from before then seem older than they are, never younger.
+      else if (this.isOpen && now - this.lastNow > LEAP_MS) this.forgetGap()
+      this.lastNow = now
+      return now
+    }
     this.random = options.random ?? (() => Math.random())
     this.dial = options.dial ?? ((events) => this.dialKalshi(events))
     this.timers = options.timers ?? REAL_TIMERS
@@ -278,11 +319,32 @@ export class Connection {
     return this.refusals > 1
   }
 
-  /** How long the latest messages were on their way. */
+  /** How long the latest messages were on their way. What is surely the clocks' doing does not count. */
   get delayMs(): number | null {
     const sorted = [...this.delays].sort((a, b) => a - b)
     const middle = sorted[Math.floor(sorted.length / 2)]
-    return middle === undefined ? null : Math.max(0, middle)
+    if (middle === undefined) return null
+    return Math.max(0, middle + (this.gap()?.ms ?? 0))
+  }
+
+  /**
+   * How far Kalshi's clock is ahead of ours, at least. Below zero when it is
+   * behind, 0 when the two may agree. Null while nobody can tell.
+   */
+  get clockGapMs(): number | null {
+    const gap = this.gap()
+    if (!gap) return null
+    return gap.doubt > DOUBT_MS && Math.abs(gap.ms) < 2 * DOUBT_MS
+      ? null
+      : gap.ms
+  }
+
+  /** The smallest difference between the clocks that explains what was heard, and how much larger it may be. */
+  private gap(): { ms: number; doubt: number } | null {
+    if (!this.leastAhead || !this.mostAhead) return null
+    const least = this.leastAhead.ms
+    const most = Math.max(this.mostAhead.ms, least)
+    return { ms: Math.max(least, Math.min(most, 0)), doubt: most - least }
   }
 
   /**
@@ -291,9 +353,9 @@ export class Connection {
    * Null before the first connection.
    */
   get asOfTs(): number | null {
-    const { sentTs, heardTs, provenTs } = this
+    const { sentTs, heardTs, pongTs } = this
     const saidTs = sentTs ?? heardTs
-    return saidTs === null ? null : Math.max(saidTs, provenTs ?? -Infinity)
+    return saidTs === null ? null : Math.max(saidTs, pongTs ?? -Infinity)
   }
 
   /**
@@ -351,14 +413,18 @@ export class Connection {
   }
 
   private connect(): void {
+    const dialedTs = this.now()
     const line = this.dial({
       onOpen: () => {
         this.isOpen = true
         this.refusals = 0
         this.problem = null
-        this.sentTs = this.provenTs = this.asked = null
-        this.delays = []
+        this.sentTs = this.pongTs = this.asked = null
+        this.forgetGap()
         this.openedTs = this.heardTs = this.now()
+        // Nothing can come over a line before it was dialed, unless the clock was set back since.
+        this.provenTs = this.answeredTs =
+          dialedTs <= this.openedTs ? dialedTs : null
         this.stopTicking = this.timers.every(this.timing.tickMs, () => {
           this.tick()
         })
@@ -557,13 +623,9 @@ export class Connection {
                 ...markets,
               },
             }
-    subscription.command = {
-      id,
-      action,
-      tickers,
-      sid,
-      deadline: this.now() + this.timing.answerMs,
-    }
+    const sentTs = this.now()
+    const deadline = sentTs + this.timing.answerMs
+    subscription.command = { id, action, tickers, sid, sentTs, deadline }
     this.line?.send(JSON.stringify(message))
   }
 
@@ -576,12 +638,63 @@ export class Connection {
    * line by itself, and when it stops doing so something is wrong.
    */
   private answered(text: string): void {
-    const { asked, delays, provenTs } = this
+    // The clock may have been set back since the question left.
+    this.now()
+    const { asked, delays, pongTs } = this
     if (asked?.text !== text) return
     this.asked = null
     const ts = asked.ts - (delays.length > 0 ? Math.min(...delays) : 0)
-    this.provenTs = Math.max(ts, provenTs ?? -Infinity)
+    this.pongTs = Math.max(ts, pongTs ?? -Infinity)
+    this.vouch(asked.ts)
     this.options.onPong?.()
+  }
+
+  /** Everything that Kalshi sent before `ts` has arrived, and whatever comes from now on left it later. By our clock. */
+  private vouch(ts: number): void {
+    this.answeredTs = Math.max(ts, this.answeredTs ?? -Infinity)
+    this.provenTs = Math.max(ts, this.provenTs ?? -Infinity)
+  }
+
+  /** Dates a message by our clock. `sentTs` is Kalshi's word on when it left, `heardTs` when it came. */
+  private compareClocks(sentTs: number, heardTs: number): void {
+    const { answeredTs } = this
+    /** How far a limit may have moved since it was found. */
+    const drift = ({ ts }: Limit): number => DRIFT * (heardTs - ts)
+    const least = sentTs - heardTs
+    // It would have arrived before it left, so one of the clocks was changed.
+    if (this.mostAhead && least > this.mostAhead.ms + drift(this.mostAhead))
+      this.forgetGap()
+    if (
+      !this.leastAhead ||
+      least >= this.leastAhead.ms - drift(this.leastAhead)
+    )
+      this.leastAhead = { ms: least, ts: heardTs }
+    this.delays.push(-least)
+    if (this.delays.length > DELAYS_KEPT) this.delays.shift()
+
+    if (answeredTs !== null) {
+      const most = sentTs - answeredTs
+      // Below the least there can be: this message was overtaken on its way, and its time proves nothing.
+      const isPossible = most >= this.leastAhead.ms - drift(this.leastAhead)
+      const isCloser =
+        !this.mostAhead || most <= this.mostAhead.ms + drift(this.mostAhead)
+      if (isPossible && isCloser) this.mostAhead = { ms: most, ts: heardTs }
+    }
+    if (!this.mostAhead) return
+    const ts = sentTs - this.mostAhead.ms - drift(this.mostAhead)
+    this.provenTs = Math.max(ts, this.provenTs ?? -Infinity)
+  }
+
+  /** What was known about the difference between the clocks no longer holds. */
+  private forgetGap(): void {
+    this.leastAhead = this.mostAhead = null
+    this.delays = []
+  }
+
+  /** Our clock was set back, so no earlier time of ours means anything any more. The next answer starts afresh. */
+  private clockSetBack(): void {
+    this.provenTs = this.answeredTs = this.asked = null
+    this.forgetGap()
   }
 
   private receive(text: string): void {
@@ -593,12 +706,16 @@ export class Connection {
       // Not counted, so the next message of its channel shows the hole.
       return
     }
+    const { id } = frame
+    const answered = [...this.subscriptions.values()].find(
+      ({ command }) => command !== null && command.id === id
+    )?.command
+    if (answered) this.vouch(answered.sentTs)
     if (frame.sentTs !== null) {
       // Until now the only clock was ours, and what it said does not compare.
-      if (this.sentTs === null) this.provenTs = null
+      if (this.sentTs === null) this.pongTs = null
       this.sentTs = frame.sentTs
-      this.delays.push(this.heardTs - frame.sentTs)
-      if (this.delays.length > DELAYS_KEPT) this.delays.shift()
+      this.compareClocks(frame.sentTs, this.heardTs)
     }
     const owner = [...this.subscriptions.values()].find(
       ({ sid, command, strays }) =>

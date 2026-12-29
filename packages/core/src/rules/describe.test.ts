@@ -284,6 +284,10 @@ describe("the parts of a rule", () => {
     expect(say("How often", { maxEntries: 13, every: 60 })).toBe(
       "Every 1 min while it holds, up to 13 orders per contract"
     )
+    // The pause ends at a turn.
+    expect(say("How often", { maxEntries: 5, every: 60, cooldown: 90 })).toBe(
+      "Every 1 min while it holds, up to 5 orders per contract, 2 min apart at least"
+    )
   })
 
   it("leave no gap in any ready-made rule", () => {

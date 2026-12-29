@@ -26,6 +26,7 @@ import type {
   BotPlan,
   Confidence,
   Impact,
+  LimitChange,
   MarketKind,
   NewsTopic,
   NoTradeReason,
@@ -389,6 +390,10 @@ export const botRuns = ktrader.table(
     mode: text("mode").$type<RunMode>().notNull(),
     plan: jsonb("plan").$type<BotPlan>().notNull(),
     limits: jsonb("limits").$type<RiskLimits>().notNull(),
+    limitChanges: jsonb("limit_changes")
+      .$type<LimitChange[]>()
+      .notNull()
+      .default([]),
     startedTs: moment("started_ts").notNull(),
     updatedTs: moment("updated_ts").notNull(),
     endedTs: moment("ended_ts"),

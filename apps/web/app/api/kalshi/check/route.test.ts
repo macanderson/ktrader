@@ -6,7 +6,12 @@ import type { ConnectionReport } from "@ktrader/kalshi/check"
 import type * as Check from "@ktrader/kalshi/check"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { loggedLines } from "../../../../server/testing"
+
 import { GET } from "./route"
+
+const ask = (): Promise<Response> =>
+  GET(new Request("https://ktrader.test/api/kalshi/check"))
 
 const { getViewer, checkConnection } = vi.hoisted(() => ({
   getViewer: vi.fn<typeof Db.getViewer>(),
@@ -49,6 +54,7 @@ beforeEach(() => {
   vi.stubEnv("VERCEL_ENV", undefined)
 })
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllEnvs()
 })
 
@@ -57,12 +63,12 @@ describe("GET /api/kalshi/check", () => {
     vi.stubEnv("KALSHI_API_KEY_ID", "key-id")
     vi.stubEnv("KALSHI_PRIVATE_KEY", privateKey)
     getViewer.mockResolvedValue(member)
-    expect((await GET()).status).toBe(403)
+    expect((await ask()).status).toBe(403)
     expect(checkConnection).not.toHaveBeenCalled()
   })
 
   it("says where it runs and that no key is saved", async () => {
-    const response = await GET()
+    const response = await ask()
     expect(response.status).toBe(503)
     expect(await response.json()).toMatchObject({
       region: "cle1",
@@ -78,7 +84,7 @@ describe("GET /api/kalshi/check", () => {
     // A key that may spend money is there too, and must be left alone.
     vi.stubEnv("KALSHI_TRADE_API_KEY_ID", "trade-key-id")
     vi.stubEnv("KALSHI_TRADE_PRIVATE_KEY", privateKey)
-    const response = await GET()
+    const response = await ask()
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({
       region: "cle1",
@@ -89,5 +95,24 @@ describe("GET /api/kalshi/check", () => {
     })
     expect(checkConnection).toHaveBeenCalledTimes(1)
     expect(checkConnection.mock.calls[0]?.[0].keyId).toBe("key-id")
+  })
+
+  it("leaves the cause of a failed check in the log, without the key", async () => {
+    const lines = loggedLines()
+    vi.stubEnv("KALSHI_API_KEY_ID", "made-up-key-id")
+    vi.stubEnv("KALSHI_PRIVATE_KEY", privateKey)
+    checkConnection.mockRejectedValue(new Error("hung up on made-up-key-id"))
+    const response = await ask()
+    expect(response.status).toBe(500)
+    expect(await response.json()).toMatchObject({
+      problem: "The check could not be completed. Try again in a minute.",
+    })
+    expect(lines()).toMatchObject([
+      {
+        route: "/api/kalshi/check",
+        doing: "checking the Kalshi key",
+        causes: [{ message: "hung up on [hidden]" }],
+      },
+    ])
   })
 })

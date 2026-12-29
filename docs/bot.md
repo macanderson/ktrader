@@ -193,7 +193,9 @@ is on, the page arms the bot only after it has read the last command.
 the close, and may buy again while it holds what it bought before. With 14 to 2
 minutes left there are 13 turns. The first look within five
 seconds of a turn that shows a price and the odds decides it. After that the turn is
-over, also when the order did not fill or the limits refused it. When the other side
+over, also when the order did not fill or the limits refused it. A `cooldown` counts
+from the turn that sent an order: the turns before its end are left out, and the live
+log says so. One no longer than `every` changes nothing. When the other side
 is bought, the exchange sets it off against what is held. The contracts of one window
 mostly win or lose together, so the limit for the loss on one market is what caps
 them. `permission` allows such a rule on paper only.
@@ -301,9 +303,20 @@ same day starts that far below its best point, so arming again does not buy a
 second daily limit. `pnlTotal` in the status counts that way too. `pnlRun` is the
 profit of the run alone, and the page shows that one as "This run".
 
-What an ended run still holds goes to the next run when the bot is armed before
-the result is in. The result then counts to the new run, and the live log says
-so when the run starts.
+**What counts to which run.** What an ended run still holds stays in the account when
+the bot is armed again before the result is in. The live log says so when the new run
+starts. The profit and the fees of a run come from its own orders alone: a result
+counts to the run that bought, also when that run is over by then. Its row and its
+curve in the history get it. When a later run sells what an earlier one bought, the
+later one gets the price of its sale and the earlier one the result, so the two add up
+to what the account made. `state.json` keeps what each run has traded in `shares`
+until the result is in. The stops do not look at this: `pnlTotal`, the loss of the day
+and the fall from the best point count everything the account books.
+
+**A change of limits during a run.** The run goes on with the new limits. The bot
+writes a `limits` line into the signal log and adds the change, with its time, to
+the run's row (`limit_changes`). `limits` in the row stays what the run started with.
+The Bot page lists the changes above the orders of the run.
 
 With `flattenOnStop` the bot also sells what it holds when a run ends: orders
 that can only close, that fill at once or not at all, up to five cents worse
@@ -364,6 +377,9 @@ with every save, at least every 30 seconds. It lasts 90 seconds.
 - Every save is a compare-and-swap. A process whose save fails because somebody
   else wrote in between has lost the lease. It drops its gateway and sends
   nothing more.
+- A save that gets no answer may have arrived all the same. The process
+  remembers the hash of every such save. When the next one meets a version that
+  is one of these, it is the process's own, and the save is made again on top.
 
 A run goes on across shifts: the same run id, the same books, the same log.
 
@@ -388,10 +404,18 @@ every line after it.
 | -------- | --------------------------------------------------- | ------------------------------------------------------------------------- |
 | `run`    | when a run starts                                   | run id, mode, the rule's checksum, whether the run counts, the limits     |
 | `signal` | when the rule wants to buy, before the order leaves | market, side, the rule's reason, the quote, the book, the odds, the order |
+| `limits` | when the limits change during a run                 | run id, the limits from here on                                           |
 | `fill`   | for every fill of a signal's order                  | price, size, fee, maker or taker, the exchange's time                     |
 | `order`  | when a signal's order is over                       | how it ended and how much filled                                          |
 | `quote`  | 1, 3 and 5 minutes after a signal                   | the quote at that moment, or why there was none                           |
 | `stop`   | when a run ends                                     | the reason and a sentence                                                 |
+
+A `fill` line can come after the `order` line of its order, when the exchange tells
+of a trade late. A quote more than five seconds older than its moment is not written
+down: the line then says that the newest price was too old.
+
+A program that does not know a kind of line takes the line for a damaged one. So when
+a new kind is added, the web app is updated before the bot.
 
 **Before the result.** A `signal` line is dated before its market closes, and
 it is in the store before its order is sent. The checker refuses a signal dated
@@ -466,7 +490,8 @@ of 425 means 4.25 cents per contract.
 
 `gain3m` is null when nothing filled, or when there was no price to see three
 minutes later. The `quote` line then says why: the market had closed, the bot
-was not looking at that moment (a restart), or there was no bid or no ask.
+was not looking at that moment (a restart), the newest price was too old, or
+there was no bid or no ask.
 Count the nulls. Many of them mean that the answer rests on few signals.
 
 `paid - quoted` is what the order lost against the price it saw: slippage on an
@@ -539,6 +564,7 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | `trader.test.ts`                  | The paper bot: arming, limits, save then log then send, stops, results, the quotes after a signal, counted runs   |
 | `guards.test.ts`                  | Real money refused, restart, handover, a lost lease, an order nobody can find, the log and its checker, bad books |
 | `turn-trace.test.ts`              | The live log: every turn told once, missed turns, refusals                                                        |
+| `safety.test.ts`                  | New code, a broken log or database, results and trades that come late, changed limits, saves without an answer    |
 | `activity.test.ts`                | Saving the live log: how often, two processes, a store that fails, nothing secret in a line                       |
 | `demo.test.ts`                    | The trader through `KalshiGateway` against the mock exchange: lost and late answers, refusals, part fills, drops  |
 | `sim.test.ts`                     | Seeded days behind a bad line, a failing store, deaths and handovers, against the unreliable exchange             |
@@ -556,8 +582,16 @@ only.
   feed pings Kalshi about once a second, and the answer moves that time on. When
   Kalshi does not answer, or has been silent about order books for 13 seconds,
   prices grow old, and above `maxQuoteAgeMs` (2 seconds by default) the order is
-  refused. The refusal is in the log. The age is measured by Kalshi's clock where
-  it says the time, so a wrong clock on the bot's computer makes it wrong too.
+  refused. The refusal is in the log.
+- **A wrong clock on the bot's computer** does not change the age of a quote. The
+  bot dates Kalshi's messages by its own clock: what comes after the answer to a
+  question left Kalshi after the question left the bot. The age is never younger
+  than that proves, and it can come out older by about the time a ping takes there
+  and back. When somebody sets the clock back, no price counts until Kalshi answers
+  again, about a second later. When the two clocks differ by a second or more, the
+  log says so once, and so does the live log on the Bot page. Set the clock right
+  then. The time to a market's close is still measured with it, and so is the age
+  of the official Bitcoin index.
 - **Without a Kalshi key** the hub reads prices once a second. When Kalshi
   answers slowly they are too old for the limits, and the order is refused.
 - **Operations on the store.** A running bot saves about twice a minute when

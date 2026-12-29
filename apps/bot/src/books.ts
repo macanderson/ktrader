@@ -12,13 +12,17 @@ import type {
   Quote,
   SeenBook,
   SeenQuote,
+  Side,
 } from "@ktrader/core"
 import { CENT } from "@ktrader/core"
 import type { Account } from "@ktrader/core/risk/account"
 import {
+  applyFill,
+  flatPosition,
   openAccount,
   openPositions,
   pnlOnDay,
+  settlePosition,
 } from "@ktrader/core/risk/account"
 import { newClientId } from "@ktrader/core/risk/order-machine"
 import { bestBid, onGrid, onYesScale } from "@ktrader/core/rules/side"
@@ -78,6 +82,74 @@ export function remainderFills(
     ? [part(1, low, qty, fee)]
     : [part(1, low + 1, more, fee), part(2, low, qty - more, 0)]
 }
+
+/**
+ * What each run has traded on each market, by market and then by run: a position
+ * made of the fills of its own orders alone. Together the runs of a market hold
+ * what the account holds. A market is taken out once its result is counted.
+ *
+ * So a run gets the result of what it bought, whichever run is on by then. When a
+ * later run sells what an earlier one bought, the later one gets the price of its
+ * sale and the earlier one the result, as in the trade record: of a contract and
+ * its opposite exactly one pays, so the two add up to what the account made.
+ */
+export type Shares = Readonly<
+  Record<string, Readonly<Record<string, Position>>>
+>
+
+/** What a fill or a result brought one run, after fees, and the fees in it. */
+export interface RunGain {
+  runId: string
+  pnl: number
+  fees: number
+}
+
+const gainOf = (runId: string, before: Position, after: Position): RunGain => {
+  const fees = after.fees - before.fees
+  return { runId, pnl: after.realized - before.realized - fees, fees }
+}
+
+/** Counts a fill to the run that sent its order. `result` is the market's, when that is booked already. */
+export function shareFill(
+  shares: Shares,
+  runId: string,
+  fill: Fill,
+  result: Side | undefined
+): { shares: Shares; gain: RunGain } {
+  const runs = shares[fill.ticker]
+  const before = runs?.[runId] ?? flatPosition(fill.ticker)
+  const traded = applyFill(before, fill)
+  if (result !== undefined)
+    return {
+      shares,
+      gain: gainOf(runId, before, settlePosition(traded, result)),
+    }
+  return {
+    shares: { ...shares, [fill.ticker]: { ...runs, [runId]: traded } },
+    gain: gainOf(runId, before, traded),
+  }
+}
+
+/** Counts the result of a market to every run that traded there. */
+export function shareResult(
+  shares: Shares,
+  ticker: string,
+  result: Side
+): { shares: Shares; gains: RunGain[] } {
+  const { [ticker]: runs = {}, ...rest } = shares
+  return {
+    shares: rest,
+    gains: Object.entries(runs).map(([runId, position]) =>
+      gainOf(runId, position, settlePosition(position, result))
+    ),
+  }
+}
+
+/** The markets on which some run still waits for a result, also when the runs together hold nothing. */
+export const sharedMarkets = (shares: Shares): string[] =>
+  Object.entries(shares).flatMap(([ticker, runs]) =>
+    Object.values(runs).some(({ qty }) => qty !== 0) ? [ticker] : []
+  )
 
 /**
  * The books of a new run. What is held stays, and so does what today has

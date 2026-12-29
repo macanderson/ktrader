@@ -9,7 +9,7 @@ import {
   SIGNAL_GENESIS,
 } from "@ktrader/core"
 import { LEARNED_ODDS } from "@ktrader/core/rules/every-minute"
-import { beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { type DocumentStore, memoryStore } from "./blob"
 import {
@@ -221,10 +221,12 @@ describe("the bot's control document", () => {
 
   it("means off when the store cannot be reached", async () => {
     store.read = () => Promise.reject(new Error("no connection"))
-    expect(await readBotControl(store, owner)).toEqual({
+    const onError = vi.fn()
+    expect(await readBotControl(store, owner, onError)).toEqual({
       control: off,
       problem: "unreachable",
     })
+    expect(onError.mock.calls).toEqual([[new Error("no connection")]])
   })
 
   it("cannot be switched on by changing an answer", async () => {

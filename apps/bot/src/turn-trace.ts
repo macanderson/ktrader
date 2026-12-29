@@ -1,10 +1,12 @@
 /** Tells of every turn of a rule once: what was decided and why, or that the turn was missed. */
 import type { MarketView, Rule } from "@ktrader/core"
+import { turnPause } from "@ktrader/core/rule"
 import type { EntrySizer } from "@ktrader/core/rules/signal"
 import { judgeTurn, sinceTurn, TURN_MS } from "@ktrader/core/sim/rule-engine"
 import type { RuleState } from "@ktrader/core/sim/rule-engine"
 import {
   missedWords,
+  pausedWords,
   turnWords,
   undecidedWords,
 } from "@ktrader/core/sim/turn-words"
@@ -53,6 +55,12 @@ export class TurnTracer {
     }
     const last = this.seen.get(spec.ticker)
     if (last?.turn === turn && last.isTold) return null
+    const pause = turnPause(rule.every, rule.cooldown) * 1_000
+    // The turn that bought is `pause` before the end of it. Those after it are left out.
+    if (after.pausedUntil > ts && turn > after.pausedUntil - pause) {
+      note(true)
+      return pausedWords(spec, turn)
+    }
     // Decided by an earlier process, or under way when this one came.
     if (ts < after.pausedUntil || (!last && late > TURN_MS)) {
       note(true)

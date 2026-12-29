@@ -29,6 +29,7 @@ export interface MarketName {
 export interface Quote {
   ticker: string
   ts: number
+  provenTs?: number
   bid: Price | null
   bidQty: Qty
   ask: Price | null
@@ -194,5 +195,6 @@ export interface FeedHealth {
   state: FeedState
   lastTs: number | null
   delayMs: number | null
+  clockGapMs?: number
   note: string | null
 }

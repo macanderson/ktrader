@@ -874,6 +874,161 @@ describe("Connection, message by message", () => {
     })
   })
 
+  describe("the moment up to which everything has arrived, by our own clock", () => {
+    /** Kalshi's clock minus ours. */
+    const GAPS = [-5_000, 0, 5_000]
+
+    function opened() {
+      const test = script([])
+      test.connection.start()
+      test.line.open()
+      return test
+    }
+
+    it.each(GAPS)("is right when Kalshi's clock differs by %i ms", (gapMs) => {
+      const { clock, line, connection, wait, say } = opened()
+      connection.ping()
+      const askedTs = clock.now()
+      wait(80)
+      line.pong()
+      // Nobody knows more than that the question had been asked by then.
+      expect(connection.provenTs).toBe(askedTs)
+      wait(20)
+      say(40, gapMs)
+      expect(connection.provenTs).toBe(askedTs)
+      wait(1_000)
+      say(40, gapMs)
+      // It left 40 ms ago. The rest is what the way there and back leaves open.
+      const age = clock.now() - (connection.provenTs ?? 0)
+      expect(age).toBeGreaterThanOrEqual(40)
+      expect(age).toBeLessThanOrEqual(102)
+      expect(connection.delayMs).toBeLessThanOrEqual(100)
+    })
+
+    it.each(GAPS)(
+      "is never too late on a line with delays of any length, at %i ms between the clocks",
+      (gapMs) => {
+        for (let seed = 1; seed <= 100; seed++) {
+          let state = seed
+          const below = (limit: number): number => {
+            state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0
+            return Math.floor((state / 4_294_967_296) * limit)
+          }
+          const { clock, line, connection, wait } = opened()
+          let [there, back] = [0, 0]
+          /** When the last thing that has arrived left Kalshi. By our clock, which only the test can know. */
+          let trulyTs = clock.now()
+          let worst = 0
+          let asked = 0
+          /** Things arrive in the order in which they left, each after a way of its own. */
+          const arrive = (deliver: () => void): void => {
+            const leftTs = clock.now()
+            back = Math.max(back, leftTs + 5 + below(below(4) ? 60 : 900))
+            clock.at(back, () => {
+              trulyTs = leftTs
+              deliver()
+            })
+          }
+          for (let step = 0; step < 400; step++) {
+            wait(50)
+            if (step % 20 === 0) connection.ping()
+            const text = line.pings[asked]
+            if (text !== undefined) {
+              asked++
+              there = Math.max(there, clock.now() + 5 + below(60))
+              clock.at(there, () => {
+                arrive(() => {
+                  line.pong(text)
+                })
+              })
+            }
+            if (below(6) === 0) {
+              const sending_ts_ms = clock.now() + gapMs
+              arrive(() => {
+                line.hear({ type: "hello", msg: {}, sending_ts_ms })
+              })
+            }
+            const provenTs = connection.provenTs ?? 0
+            expect(provenTs, `seed ${seed}`).toBeLessThanOrEqual(trulyTs)
+            // Once a question was answered, not much is given away either.
+            if (step > 60) worst = Math.max(worst, trulyTs - provenTs)
+          }
+          expect(worst, `seed ${seed}`).toBeLessThan(1_000)
+        }
+      }
+    )
+
+    it("says how far the clocks differ at least, once that is clear", () => {
+      for (const gapMs of GAPS) {
+        const { line, connection, wait, say } = opened()
+        // It took a while to ask anything, so this could also be a long way.
+        wait(9_000)
+        expect(connection.clockGapMs).toBeNull()
+        connection.ping()
+        line.pong()
+        wait(60)
+        say(40, gapMs)
+        const least = connection.clockGapMs ?? NaN
+        expect(Math.abs(least)).toBeLessThanOrEqual(Math.abs(gapMs))
+        expect(Math.abs(least - gapMs)).toBeLessThanOrEqual(60)
+      }
+    })
+
+    it("does not say that the clocks agree when nobody can tell", () => {
+      const { connection, wait, say } = opened()
+      wait(9_000)
+      // A long way here, or a clock that is behind.
+      say(4_000)
+      expect(connection.clockGapMs).toBeNull()
+    })
+
+    it("is not known from when our clock is set back until the next answer", () => {
+      let setBackMs = 0
+      const clock = new StepClock(NOON)
+      const line = new ScriptLine()
+      const connection = new Connection({
+        url: "wss://script.test",
+        credentials: { keyId: "script", privateKey: KEY },
+        channels: [],
+        now: () => clock.now() - setBackMs,
+        dial: line.dial,
+        timers: clock.timers,
+        timing: { ...QUICK, ...TIMING },
+      })
+      const say = (): void => {
+        line.hear({ type: "hello", msg: {}, sending_ts_ms: clock.now() })
+      }
+      connection.start()
+      line.open()
+      say()
+      expect(connection.provenTs).toBe(NOON)
+      connection.ping()
+      setBackMs = 3_000
+      clock.runUntil(NOON + 100)
+      expect(connection.provenTs).toBeNull()
+      // This question left by the old time.
+      line.pong()
+      say()
+      expect(connection.provenTs).toBeNull()
+      connection.ping()
+      line.pong()
+      expect(connection.provenTs).toBe(NOON + 100 - 3_000)
+      say()
+      expect(connection.clockGapMs).toBe(3_000)
+
+      // Set forward again: too old for a moment, never too young.
+      setBackMs = 0
+      clock.runUntil(NOON + 200)
+      say()
+      expect(connection.provenTs).toBeLessThanOrEqual(NOON + 200)
+      connection.ping()
+      line.pong()
+      say()
+      expect(connection.provenTs).toBe(NOON + 200)
+      expect(connection.clockGapMs).toBe(0)
+    })
+  })
+
   /** Notes which market each message was about. */
   function listenToMarkets() {
     const book = listenTo(BOOKS)
