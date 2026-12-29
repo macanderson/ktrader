@@ -37,6 +37,12 @@ export interface ReadingParts {
   statusUnreachable: boolean
 }
 
+/** Whether the owner's permission to trade holds at this moment. One without an end holds until it is taken back. */
+export const isArmed = (
+  { enabled, armedUntil }: Pick<BotControl, "enabled" | "armedUntil">,
+  now: number
+): boolean => enabled && (armedUntil === null || armedUntil > now)
+
 /** The orders that nobody can find any more and that the owner has not cleared yet. */
 export const lostOrders = (
   { status, control }: Pick<BotReading, "status" | "control">,

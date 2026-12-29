@@ -9,6 +9,7 @@
 import type {
   BotState,
   OrderStatus,
+  RiskLimits,
   RunMode,
   SignalCost,
   SignalEntry,
@@ -54,6 +55,7 @@ import type {
   RunView,
 } from "./api"
 import { LIMIT_FIELDS, type LimitField, limitWords } from "./limits"
+import type { BotSide } from "./side"
 import { settingsNow } from "./money"
 import { type PaperRunReading, paperRunOf } from "./reading"
 
@@ -91,9 +93,12 @@ export const ORDER_WORDS: Record<OrderStatus, string> = {
   unknown: "No answer",
 }
 
-/** The one sentence the page owes about real money in this version. */
-export const NO_REAL_MONEY =
-  "Real money is not connected in this version of the bot. It trades on paper and on Kalshi's demo exchange."
+/** Whose money each of the two bots trades, in a sentence below its buttons. */
+export const SIDE_WORDS: Record<BotSide, string> = {
+  real: "This bot buys and sells on your Kalshi account. What it loses is your money.",
+  paper:
+    "No real money is involved here. The switch at the top of the page shows the bot that trades with it.",
+}
 
 /** "10 contracts", "1 contract", "2.5 contracts". */
 export const contractWords = (qty: number): string =>
@@ -111,6 +116,12 @@ export function spanWords(ms: number): string {
 /** "Dec 28, 2:30 PM". */
 export const momentWords = (ts: number): string =>
   `${dayOfYear(ts)}, ${timeOfDay(ts)}`
+
+/** "until Dec 29, 1:04 PM", "until you stop it": how long a permission to trade lasts. */
+export const untilWords = ({
+  armedUntil,
+}: Pick<BotReading["control"], "armedUntil">): string =>
+  `until ${armedUntil === null ? "you stop it" : momentWords(armedUntil)}`
 
 /** A reading whose bot has reported. */
 export type Reported = BotReading & {
@@ -303,11 +314,9 @@ function silenceWords({ mode, state }: Reported["status"]): string {
 /** The bot's state in a word and a few sentences, by the clock of whoever looks. */
 export function headline(reading: Reported, now: number): Headline {
   const { status, permission } = reading
-  const { state, mode, note, problem } = status
+  const { state, note, problem } = status
   const silent = isSilent(reading, now)
   const behind = isBehind(reading)
-  // This version never gets past "starting" with real money. "Starting" would promise that it does.
-  const waitsForever = mode === "live" && state === "starting"
   const { word, dot } = STATE_WORDS[state]
   const lines: string[] = []
   const say = (line: string | null): void => {
@@ -352,8 +361,8 @@ export function headline(reading: Reported, now: number): Headline {
       "Your last command has not reached the bot yet. It reads its commands every five seconds."
     )
   return {
-    word: waitsForever ? "Not trading" : word,
-    dot: waitsForever ? "delayed" : dot,
+    word,
+    dot,
     trouble: state === "halted",
     silent,
     stop,
@@ -361,18 +370,11 @@ export function headline(reading: Reported, now: number): Headline {
   }
 }
 
-/** "Armed until Dec 29, 1:04 PM", or that it is not. Null for real money, which is never armed here. */
-export function armedWords({ control, permission }: BotReading): string | null {
-  if (control.mode === "live") return null
-  return permission.ok
-    ? `May trade until ${momentWords(control.armedUntil)}`
-    : "Not armed"
-}
+/** "May trade until Dec 29, 1:04 PM", or that it is not armed. */
+export const armedWords = ({ control, permission }: BotReading): string =>
+  permission.ok ? `May trade ${untilWords(control)}` : "Not armed"
 
-/**
- * The rule and the money that the next arm uses. Null for real money, which is
- * never armed here, and while the bot's commands cannot be read.
- */
+/** The rule and the money that the next arm uses. Null while the bot's commands cannot be read. */
 export function nextArmWords(
   reading: Pick<
     BotReading,
@@ -381,7 +383,7 @@ export function nextArmWords(
 ): string | null {
   const { control, controlProblem, checksum, now } = reading
   const { mode } = control
-  if (mode === "live" || controlProblem === "unreachable") return null
+  if (controlProblem === "unreachable") return null
   const paperRun = paperRunOf(reading, now)
   if (paperRun !== null)
     return paperRun.state === "running"
@@ -450,6 +452,19 @@ function armMoneyWords({
   ]
 }
 
+/** What real money may lose before the bot stops itself, said before it is armed. */
+function lossWords({ maxDailyLoss, maxOrderContracts }: RiskLimits): string {
+  const order =
+    maxOrderContracts === null
+      ? "An order has no largest size."
+      : `An order is for ${contractWords(maxOrderContracts * CONTRACT)} at most.`
+  const day =
+    maxDailyLoss === null
+      ? "There is no limit on what it may lose in a day."
+      : `It stops for the day after losing ${dollars(maxDailyLoss)}.`
+  return `${order} ${day}`
+}
+
 /** What each action will do, said before it is done. A paragraph each. */
 export function actionWords(
   action: BotCommand["kind"],
@@ -462,7 +477,8 @@ export function actionWords(
     switch (action) {
       case "arm":
         return [
-          `Arming lets the bot open positions with ${MODE_MONEY[control.mode]} for the time you choose, inside the limits on this page. No real money is involved.`,
+          `Arming lets the bot open positions with ${MODE_MONEY[control.mode]} for the time you choose, inside the limits on this page. ${control.mode === "live" ? "It then buys and sells on your Kalshi account by itself, and you can lose what it pays." : "No real money is involved."}`,
+          control.mode === "live" ? lossWords(control.limits) : null,
           control.plan === null
             ? `No rule is chosen yet, so it trades the rule ${EVERY_MINUTE.name}, in a run that does not count as proof.`
             : takesDefaultPlan(control)
@@ -492,9 +508,11 @@ export function actionWords(
       case "limits":
         return [
           "New limits apply from the bot's next look, also to a run that is under way.",
-          control.mode === "paper" && knowsMoney(reading.status)
-            ? "On paper the bot goes by these limits alone."
-            : "The bot goes by the stricter of these and the ceilings in its own environment, value by value.",
+          control.mode === "live"
+            ? "The bot goes by these limits alone. Leave a field empty for no limit."
+            : control.mode === "paper" && knowsMoney(reading.status)
+              ? "On paper the bot goes by these limits alone."
+              : "The bot goes by the stricter of these and the ceilings in its own environment, value by value.",
           nobody,
         ]
       case "money":
@@ -681,7 +699,9 @@ export function commandWords({ command, outcome }: CommandEntry): LogWords {
   const title = ((): string => {
     switch (command.kind) {
       case "arm":
-        return `Arm for ${spanWords(command.forMs)}`
+        return command.forMs === null
+          ? "Arm until you stop it"
+          : `Arm for ${spanWords(command.forMs)}`
       case "disarm":
         return "Disarm"
       case "stop":

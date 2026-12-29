@@ -53,7 +53,7 @@ import type {
 import { LIMIT_FIELDS, limitWords } from "@/app/bot/limits"
 import { settingsNow, sizingWords } from "@/app/bot/money"
 import { ChangePaperRun } from "@/app/bot/paper-run"
-import { keepsPaperRun, paperRunOf } from "@/app/bot/reading"
+import { isArmed, keepsPaperRun, paperRunOf } from "@/app/bot/reading"
 import { ChangeSettings } from "@/app/bot/settings"
 import {
   armedWords,
@@ -304,11 +304,9 @@ function Status({
           <span className="text-ui text-muted-foreground tabular-nums">
             Last heard {ago(Math.max(0, now - status.heartbeatTs))}
           </span>
-          {armed !== null && (
-            <span className="text-ui text-muted-foreground tabular-nums">
-              {armed}
-            </span>
-          )}
+          <span className="text-ui text-muted-foreground tabular-nums">
+            {armed}
+          </span>
           {prices !== null && (
             <span className="text-ui text-muted-foreground tabular-nums">
               {prices}
@@ -332,7 +330,11 @@ function Status({
           label="Today"
           value={signedDollars(status.pnlToday)}
           direction={directionOf(status.pnlToday)}
-          note={`Stops for the day after losing ${dollars(limits.maxDailyLoss)}`}
+          note={
+            limits.maxDailyLoss === null
+              ? "No limit on a day's loss"
+              : `Stops for the day after losing ${dollars(limits.maxDailyLoss)}`
+          }
         />
         <StatTile
           label="This run"
@@ -343,12 +345,16 @@ function Status({
         <StatTile
           label="At risk"
           value={dollars(status.atRisk)}
-          note={`Of ${dollars(limits.maxOpenLoss)} allowed`}
+          note={
+            limits.maxOpenLoss === null
+              ? "No limit"
+              : `Of ${dollars(limits.maxOpenLoss)} allowed`
+          }
         />
         <StatTile
           label="Account value"
           value={dollars(accountValue(status.cash, status.positions))}
-          note={`Cash ${dollars(status.cash)}`}
+          note={`${reading.side === "real" ? "Cash at Kalshi" : "Cash"} ${dollars(status.cash)}`}
         />
       </StatRow>
     </section>
@@ -869,14 +875,15 @@ const ROWS = "divide-y rounded-xl border bg-card px-4 text-ui"
 
 function Stops({ reading, now }: { reading: BotReading; now: number }) {
   const { stops, control, permission } = reading
-  const until =
-    control.mode === "live"
-      ? "Real money is never armed here"
-      : permission.ok
-        ? `Ends ${momentWords(control.armedUntil)}`
-        : control.armedUntil > 0 && control.armedUntil <= now
-          ? `Ran out ${momentWords(control.armedUntil)}`
-          : "None"
+  const { armedUntil } = control
+  const until = ((): string => {
+    if (armedUntil === null)
+      return isArmed(control, now) ? "Until you stop it" : "None"
+    if (permission.ok) return `Ends ${momentWords(armedUntil)}`
+    return armedUntil > 0 && armedUntil <= now
+      ? `Ran out ${momentWords(armedUntil)}`
+      : "None"
+  })()
   return (
     <Panel
       title="Distance to each stop"
@@ -1092,8 +1099,9 @@ function Limits({
   const { status, control } = reading
   const inForce = status?.limits ?? control.limits
   // An older bot has ceilings of its own on paper as well.
-  const isPaper =
-    (status?.mode ?? control.mode) === "paper" && knowsMoney(status)
+  const isAlone =
+    reading.side === "real" ||
+    ((status?.mode ?? control.mode) === "paper" && knowsMoney(status))
   const isFixed = paperRunOf(reading, now) !== null
   return (
     <Panel
@@ -1101,8 +1109,8 @@ function Limits({
       description={
         isFixed
           ? "Fixed for the 90-day run"
-          : isPaper
-            ? "What the bot goes by on paper: your limits and no others"
+          : isAlone
+            ? "What the bot goes by: your limits and no others"
             : status
               ? "What the bot goes by: the stricter of yours and its own ceilings"
               : "What you asked for. A bot goes by the stricter of these and its own ceilings"
@@ -1284,11 +1292,17 @@ function Commands({
   )
 }
 
-export function BotHeader() {
+export function BotHeader({
+  action,
+}: {
+  /** The switch between the two bots. */
+  action?: React.ReactNode
+}) {
   return (
     <PageHeader
       title="Bot"
       description="Trades by itself, with the money and the limits you set."
+      action={action}
     />
   )
 }

@@ -85,7 +85,7 @@ import type {
 } from "../../bot/api"
 import { limitsProblem } from "../../bot/limits"
 import { moneyProblem } from "../../bot/money"
-import { type BotOwner, MODES_OF, sideOf } from "../../bot/side"
+import { type BotOwner, type BotSide, MODES_OF, sideOf } from "../../bot/side"
 import {
   choosesSale,
   keepsPaperRun,
@@ -430,8 +430,12 @@ export async function readActivity(
 /** The shortest permission that can be asked for. */
 const SHORTEST_ARM_MS = MINUTE
 
-/** What the page sent as a command, or the answer that says why it is none. */
-function parseCommand(body: unknown): BotCommand | Answer<never> {
+/** What the page sent as a command for this bot, or the answer that says why it is none. */
+function parseCommand(
+  body: unknown,
+  side: BotSide
+): BotCommand | Answer<never> {
+  const mayBeOff = side === "real"
   if (typeof body !== "object" || body === null) return BAD_REQUEST
   const sent = body as Readonly<Record<string, unknown>>
   switch (sent.kind) {
@@ -452,14 +456,14 @@ function parseCommand(body: unknown): BotCommand | Answer<never> {
         ? { kind: "stop", sells: sent.sells }
         : { kind: "stop" }
     case "limits": {
-      const problem = limitsProblem(sent.limits)
+      const problem = limitsProblem(sent.limits, mayBeOff)
       return problem === null
         ? { kind: "limits", limits: sent.limits as BotControl["limits"] }
         : no(400, "bad_limits", problem)
     }
     case "money": {
       const { money, limits, newAccount } = sent
-      const problem = moneyProblem(money) ?? limitsProblem(limits)
+      const problem = moneyProblem(money) ?? limitsProblem(limits, mayBeOff)
       if (problem !== null) return no(400, "bad_money", problem)
       if (typeof newAccount !== "boolean") return BAD_REQUEST
       return {
@@ -689,7 +693,7 @@ export async function sendCommand(
 ): Promise<Answer<CommandAnswer>> {
   const { viewer, store } = tools
   if (!can(viewer, "practice_bot")) return NOT_ALLOWED
-  const command = parseCommand(body)
+  const command = parseCommand(body, sideOf(viewer))
   if ("ok" in command) return command
   if (store.kind === "memory") return NO_FILE_STORAGE
   const now = tools.now()
