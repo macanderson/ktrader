@@ -1,0 +1,37 @@
+{
+  "name": "engine",
+  "version": "0.1.0",
+  "description": "The signal engine: reads the markets once, runs every contract type and publishes boards and signals",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests --testTimeout 60000"
+  },
+  "dependencies": {
+    "@ktrader/contracts": "workspace:*",
+    "@ktrader/core": "workspace:*",
+    "@ktrader/db": "workspace:*",
+    "@ktrader/feeds": "workspace:*",
+    "@ktrader/kalshi": "workspace:*",
+    "@ktrader/live": "workspace:*",
+    "@opentelemetry/api": "catalog:",
+    "@opentelemetry/sdk-node": "catalog:",
+    "@valkey/valkey-glide": "catalog:",
+    "tsx": "^4.23.16"
+  },
+  "devDependencies": {
+    "@ktrader/eslint-config": "workspace:*",
+    "@ktrader/typescript-config": "workspace:*",
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "engines": {
+    "node": "22.x"
+  }
+}

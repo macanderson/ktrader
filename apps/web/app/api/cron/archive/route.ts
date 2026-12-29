@@ -9,6 +9,6 @@ export const maxDuration = 800
 const rest = bulkRest()
 
 /** Every hour: saves finished days of every crypto market before Kalshi forgets their minutes. */
-export const GET = cronJob(maxDuration, (tools) =>
+export const GET = cronJob("archive", maxDuration, (tools) =>
   runArchive({ ...tools, rest })
 )

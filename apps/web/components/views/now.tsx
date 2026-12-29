@@ -1,17 +1,18 @@
 "use client"
 
-import type { Desk, IndexView, WindowView } from "@ktrader/core"
+import type { Desk, HourView, IndexView, WindowView } from "@ktrader/core"
 import { contractUrl, seriesUrl } from "@ktrader/kalshi/links"
 import { currentWindow, nextWindow } from "@ktrader/kalshi/tickers"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
 import { CallCard } from "@ktrader/ui/kit/call-card"
 import { Countdown } from "@ktrader/ui/kit/countdown"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
-import { LadderTable } from "@ktrader/ui/kit/ladder-table"
 import { LampCard } from "@ktrader/ui/kit/lamp-card"
 import { LandingChart } from "@ktrader/ui/kit/landing-chart"
 import { OddsCompare } from "@ktrader/ui/kit/odds-compare"
 import { Panel } from "@ktrader/ui/kit/panel"
+import { PickTable } from "@ktrader/ui/kit/pick-table"
+import { Segmented } from "@ktrader/ui/kit/segmented"
 import { SettlingStrip } from "@ktrader/ui/kit/settling-strip"
 import { SizeSplit } from "@ktrader/ui/kit/size-split"
 import { ContractButton } from "@ktrader/ui/kit/trade-button"
@@ -24,6 +25,7 @@ import {
 } from "@ktrader/ui/lib/format"
 import { KIND_WORDS } from "@ktrader/ui/lib/words"
 import { ArrowUpRightIcon } from "lucide-react"
+import * as React from "react"
 
 import { AlertFeed } from "@/components/alert-feed"
 import { EventStrip } from "@/components/event-strip"
@@ -39,12 +41,12 @@ const LATEST_ALERTS = 8
  * column, 5.125rem in a wide one, as `AlertFeed` draws them.
  */
 const SIGNALS_ROOM = "lg:min-h-[34rem] lg:@min-[22rem]/panel:min-h-[41rem]"
-/** The levels in play. The rest is one click away. */
+/** The hourly contracts in play. The rest is one click away. */
 const LEVELS_SHOWN = 13
 
 /**
  * The page to keep open. The call comes first in the document and on a phone; on
- * a wide screen it stands in the middle, between the hour's levels and the feed.
+ * a wide screen it stands in the middle, between the hour's contracts and the feed.
  */
 export function NowView({ setup }: { setup?: React.ReactNode }) {
   const live = useLive()
@@ -78,6 +80,23 @@ export function NowView({ setup }: { setup?: React.ReactNode }) {
             {setup}
           </>
         }
+        levels={
+          <>
+            <HourlyPicks
+              hours={desk?.hours ?? []}
+              price={desk?.index?.value ?? null}
+              now={now}
+            />
+            {hour && hour.buckets.length > 0 && (
+              <Panel title={`Where ${hourOfDay(hour.closeTs)} lands`}>
+                <LandingChart
+                  buckets={hour.buckets}
+                  price={desk?.index?.value ?? null}
+                />
+              </Panel>
+            )}
+          </>
+        }
         signals={
           <Panel title="Signals" description="Newest first">
             {/* Beside the call, the list has room for all its lines from the start: a new signal moves nothing under it. */}
@@ -93,50 +112,6 @@ export function NowView({ setup }: { setup?: React.ReactNode }) {
               )}
             </div>
           </Panel>
-        }
-        levels={
-          <>
-            <Panel
-              title={
-                hour ? `${hourOfDay(hour.closeTs)} levels` : "Hourly levels"
-              }
-              description={
-                hour && (
-                  <>
-                    Closes in{" "}
-                    <Countdown
-                      until={hour.closeTs}
-                      now={now}
-                      className="font-medium text-foreground"
-                    />
-                  </>
-                )
-              }
-              action={hour && <MoreLink href="/levels">All levels</MoreLink>}
-            >
-              {hour && hour.above.length > 0 ? (
-                <LadderTable
-                  rows={hour.above}
-                  most={LEVELS_SHOWN}
-                  price={desk?.index?.value ?? null}
-                  linkTo={(ticker) => contractUrl({ ticker })}
-                />
-              ) : (
-                <EmptyState
-                  title="No levels yet"
-                  description="Kalshi's hourly contracts, each with ktrader's odds and the edge after fees."
-                />
-              )}
-            </Panel>
-            {hour && hour.buckets.length > 0 && (
-              <Panel title={`Where ${hourOfDay(hour.closeTs)} lands`}>
-                <LandingChart
-                  buckets={hour.buckets}
-                  price={desk?.index?.value ?? null}
-                />
-              </Panel>
-            )}
-          </>
         }
         flow={
           <>
@@ -179,23 +154,26 @@ export function NowView({ setup }: { setup?: React.ReactNode }) {
   )
 }
 
-/** Rows that share the leftover height let each column flow on its own, without gaps. */
+/**
+ * Rows that share the leftover height let each column flow on its own, without gaps.
+ * On a phone the hour's contracts come right after the call.
+ */
 function Columns({
   main,
-  signals,
   levels,
+  signals,
   flow,
-}: Record<"main" | "signals" | "levels" | "flow", React.ReactNode>) {
+}: Record<"main" | "levels" | "signals" | "flow", React.ReactNode>) {
   return (
     <div className="mt-4 grid gap-x-6 gap-y-10 *:grid *:min-w-0 *:content-start lg:grid-cols-[minmax(0,1fr)_19rem] lg:grid-rows-[auto_1fr_auto] desk:grid-cols-[27rem_minmax(0,1fr)_19rem] desk:grid-rows-[auto_1fr] 2xl:grid-cols-[32rem_minmax(0,1fr)_22rem]">
-      <div className="gap-7 lg:row-span-2 desk:col-start-2 desk:row-start-1 desk:border-x desk:px-6">
+      <div className="gap-7 lg:col-start-1 lg:row-span-2 lg:row-start-1 desk:col-start-2 desk:row-start-1 desk:border-x desk:px-6">
         {main}
-      </div>
-      <div className="lg:col-start-2 lg:row-start-1 desk:col-start-3">
-        {signals}
       </div>
       <div className="gap-9 lg:col-start-1 lg:row-start-3 desk:row-span-2 desk:row-start-1">
         {levels}
+      </div>
+      <div className="lg:col-start-2 lg:row-start-1 desk:col-start-3">
+        {signals}
       </div>
       <div className="gap-9 lg:col-start-2 lg:row-span-2 lg:row-start-2 desk:col-start-3 desk:row-span-1">
         {flow}
@@ -213,16 +191,20 @@ function CurrentWindow({
   index: IndexView | null
   now: number | null
 }) {
-  const { spec, quote, score, fair, path, settling } = window
+  const { spec, quote, score, plan, fair, path, settling } = window
   return (
     <>
       <CallCard
         market={spec}
         quote={quote}
         score={score}
+        plan={plan}
         now={now}
         href={contractUrl(spec)}
       />
+      <p className="-mt-3 text-right">
+        <MoreLink href="/journal">How often the odds came true</MoreLink>
+      </p>
       {settling && spec.floorStrike !== null && (
         <SettlingStrip settling={settling} target={spec.floorStrike} />
       )}
@@ -242,6 +224,88 @@ function CurrentWindow({
         />
       )}
     </>
+  )
+}
+
+type Family = "above" | "ranges"
+
+/** The hourly contracts with the side to buy, the price to get in and the price to get out. */
+function HourlyPicks({
+  hours,
+  price,
+  now,
+}: {
+  hours: readonly HourView[]
+  price: number | null
+  now: number | null
+}) {
+  const [family, setFamily] = React.useState<Family>("above")
+  const [closeTs, setCloseTs] = React.useState<number | null>(null)
+  // The chosen hour ends while the page is open. Then the next one takes its place.
+  const hour = hours.find((each) => each.closeTs === closeTs) ?? hours[0]
+  if (!hour)
+    return (
+      <Panel title="Hourly contracts">
+        <EmptyState
+          title="No hourly contracts yet"
+          description="Each one with ktrader's pick, the price to buy at and the price to sell at."
+        />
+      </Panel>
+    )
+  const rows = hour[family]
+  const end = hourOfDay(hour.closeTs)
+  return (
+    <Panel
+      title={`${end} contracts`}
+      description={
+        <>
+          Closes in{" "}
+          <Countdown
+            until={hour.closeTs}
+            now={now}
+            className="font-medium text-foreground"
+          />
+        </>
+      }
+      action={<MoreLink href="/levels">All levels</MoreLink>}
+    >
+      <div className="mb-4 flex flex-wrap gap-3">
+        <Segmented
+          label="Kind of contract"
+          value={family}
+          onChange={setFamily}
+          segments={[
+            { value: "above", label: "Above" },
+            { value: "ranges", label: "Range" },
+          ]}
+        />
+        {hours.length > 1 && (
+          <Segmented
+            label="Hour"
+            value={String(hour.closeTs)}
+            onChange={(value) => setCloseTs(Number(value))}
+            segments={hours.map((each) => ({
+              value: String(each.closeTs),
+              label: hourOfDay(each.closeTs),
+            }))}
+          />
+        )}
+      </div>
+      {rows.length > 0 ? (
+        <PickTable
+          caption={`ktrader's picks for ${end}`}
+          rows={rows}
+          most={LEVELS_SHOWN}
+          price={price}
+          linkTo={(ticker) => contractUrl({ ticker })}
+        />
+      ) : (
+        <EmptyState
+          title="None for this hour"
+          description={`Kalshi lists no ${family === "above" ? "levels" : "ranges"} that end at ${end}.`}
+        />
+      )}
+    </Panel>
   )
 }
 
@@ -366,8 +430,8 @@ function NowSkeleton() {
             <Skeleton className="h-80 rounded-xl" />
           </>
         }
-        signals={<RowsSkeleton rows={6} />}
         levels={<RowsSkeleton rows={14} />}
+        signals={<RowsSkeleton rows={6} />}
         flow={<RowsSkeleton rows={4} />}
       />
     </div>

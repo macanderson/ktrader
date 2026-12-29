@@ -21,7 +21,7 @@ export const maxDuration = 800
 /** For the nightly check, which reads in bulk and waits for its turn like the other jobs that do. */
 const rest = bulkRest()
 
-/** No job logs anything. What went wrong is in the report. */
+/** `cronJob` logs one line per run with the report, and what went wrong is in that. */
 const quiet = (): void => undefined
 
 /**
@@ -30,7 +30,7 @@ const quiet = (): void => undefined
  * right. From 06:10 UTC it also runs the recorder's nightly check for the day
  * before. See `docs/recorder-on-vercel.md`.
  */
-export const GET = cronJob(maxDuration, (tools) => {
+export const GET = cronJob("pack", maxDuration, (tools) => {
   const settings = readShiftSettings(process.env)
   const copy = readSecondCopy(process.env)
   const now = (): number => tools.clock.now()

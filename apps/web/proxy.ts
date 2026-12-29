@@ -6,18 +6,38 @@
  *
  * In Next.js 16 this file is what `middleware.ts` used to be. It runs on Node.
  */
+import { getViewer } from "@ktrader/db/viewer"
 import { NextResponse } from "next/server"
 import type { NextRequest } from "next/server"
 
-import { decide } from "./lib/owner/gate"
+import { decide, routeClassOf } from "./lib/owner/gate"
 import { deploymentLock } from "./lib/owner/deployment"
 import {
   carriesJobSecret,
+  needsSecureCookie,
   SESSION_COOKIE,
   verifySession,
 } from "./lib/owner/session"
+import { ACCOUNT_COOKIE, accountCookie } from "./lib/settings/who"
 
 const HEADERS = { "Cache-Control": "no-store" }
+
+/**
+ * Lets a request through. With a page the browser also learns whose settings
+ * to show, see `lib/settings/who.ts`. Only somebody who may see a page gets here
+ * with one.
+ */
+async function pass(request: NextRequest): Promise<NextResponse> {
+  const response = NextResponse.next()
+  if (routeClassOf(request.nextUrl.pathname) !== "page") return response
+  const { userId } = await getViewer()
+  if (request.cookies.get(ACCOUNT_COOKIE)?.value !== userId)
+    response.headers.append(
+      "Set-Cookie",
+      accountCookie(userId, needsSecureCookie(request))
+    )
+  return response
+}
 
 export async function proxy(request: NextRequest): Promise<NextResponse> {
   // Read when the request arrives, not when the app was built.
@@ -42,7 +62,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
         process.env
       )),
   })
-  if (decision.do === "pass") return NextResponse.next()
+  if (decision.do === "pass") return pass(request)
   if (decision.do === "go")
     return NextResponse.redirect(new URL(decision.to, request.url), {
       headers: HEADERS,

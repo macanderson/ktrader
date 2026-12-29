@@ -100,6 +100,24 @@ test.describe("Bot", () => {
     await looksRight(page, "bot-new")
   })
 
+  test("shows the live log, filters it and hides it", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "running")
+    const log = panel(await open(page), "Live log")
+    const lines = log.getByRole("listitem")
+    await expect(lines).toHaveCount(3)
+    await expect(lines.first()).toContainText("Sent: buy 1 UP")
+    await log.getByRole("button", { name: "Decisions" }).click()
+    await expect(lines).toHaveCount(1)
+    await expect(lines).toContainText("neither side is cheap enough")
+    await log.getByRole("button", { name: "Problems" }).click()
+    await expect(lines).toContainText("Warning")
+    await log.getByRole("button", { name: "Hide" }).click()
+    await expect(lines).toHaveCount(0)
+  })
+
   test("shows the status, the rule, what is open, the history and the checked log", async ({
     page,
     context,
@@ -338,6 +356,7 @@ test.describe("Bot", () => {
   test("says so when file storage does not answer", async ({
     page,
     context,
+    problems,
   }) => {
     await ask(context, "failed")
     const main = await open(page)
@@ -353,7 +372,26 @@ test.describe("Bot", () => {
     await expect(panel(main, "Commands")).toContainText(
       "The list could not be read"
     )
+    const log = panel(main, "Live log")
+    await expect(log).toContainText("The live log could not be read")
     await looksRight(page, "bot-failed")
+
+    // The page asks for the live log again every few seconds, until it is hidden.
+    await log.getByRole("button", { name: "Hide" }).click()
+    // The only trouble in the browser is the answer that the storage is away.
+    expect(problems).toContainEqual(
+      expect.stringMatching(/^503: .*\/api\/bot\/activity$/)
+    )
+    await expect
+      .poll(() =>
+        problems.every((problem) =>
+          /^503: .*\/api\/bot\/activity$|^console: Failed to load resource: .* 503 /.test(
+            problem
+          )
+        )
+      )
+      .toBe(true)
+    problems.length = 0
   })
 
   test("arms, changes limits, disarms and stops, each after saying what it will do", async ({

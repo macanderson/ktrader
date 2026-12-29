@@ -88,7 +88,7 @@ async function desk(changes: Partial<BacktestTools> = {}): Promise<Desk> {
 }
 
 const RULE = ruleWith()
-const OTHER_RULE = ruleWith({ cooldown: 5 })
+const OTHER_RULE = ruleWith({ entry: { kind: "always", side: "no" } })
 
 const openStart = (changes: Partial<StartRequest> = {}): unknown => ({
   datasetId: SAMPLE_DATASET,
@@ -620,6 +620,64 @@ describe("the lock", () => {
       datasetId: SAMPLE_DATASET,
       datasetVersion: "before",
       rule: RULE,
+      reaction: BOT_REACTION,
+      locked: true,
+      stats: STATS,
+      verdict: "too_few",
+    })
+    expect(reasonOf(await startRun(tools, lockedStart(ruleId)))).toBe(
+      "already_looked"
+    )
+  })
+
+  it("gives no second look for a change that moves no trade", async () => {
+    // A trade held to the result is the only one, whatever else is allowed, and
+    // this data does not know the news.
+    const twins = [
+      ruleWith({ cooldown: 300 }),
+      ruleWith({ maxEntries: 2 }),
+      ruleWith({ maxEntries: 100, cooldown: 60 }),
+      ruleWith({ filters: { skipNews: true } }),
+      ruleWith({ filters: { price: { min: 10, max: 90.001 } } }),
+    ]
+    const tools = await desk()
+    const first = await committed(tools)
+    expect(reasonOf(await startRun(tools, lockedStart(first)))).toBe("ok")
+    for (const rule of twins) {
+      expect(ruleHash(rule)).not.toBe(ruleHash(RULE))
+      const id = await committed(tools, rule)
+      expect(reasonOf(await startRun(tools, lockedStart(id)))).toBe(
+        "already_looked"
+      )
+    }
+    // The page is told so too: they all count as one rule that was tried.
+    const setup = await readSetup(tools)
+    expect(setup.datasets[0]?.tested).toHaveLength(1)
+  })
+
+  it("keeps a look spent that was written down under another hash", async () => {
+    const tools = await desk()
+    const first = await committed(tools)
+    expect(reasonOf(await startRun(tools, lockedStart(first)))).toBe("ok")
+    const name = recordName(owner, SAMPLE_DATASET)
+    const record = await readRecord(tools.store, owner, SAMPLE_DATASET)
+    if (record === "damaged") throw new Error("The record is damaged.")
+    const runs = record.runs.map((run) => ({ ...run, ruleHash: "from-before" }))
+    await tools.store.write(name, JSON.stringify({ runs }))
+    expect(reasonOf(await startRun(tools, lockedStart(first)))).toBe(
+      "already_looked"
+    )
+  })
+
+  it("remembers a twin's look that only the database knows of", async () => {
+    const tools = await desk()
+    const ruleId = await committed(tools)
+    await recordTrial(db, owner, {
+      id: "earlier",
+      ts: NOW - DAY,
+      datasetId: SAMPLE_DATASET,
+      datasetVersion: "before",
+      rule: ruleWith({ cooldown: 60 }),
       reaction: BOT_REACTION,
       locked: true,
       stats: STATS,

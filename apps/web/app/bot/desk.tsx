@@ -8,6 +8,7 @@ import { ownerFetch } from "@/lib/owner/leave"
 
 import type { BotReading } from "./api"
 import { createApi } from "./client"
+import { LiveLog } from "./live-log"
 import { createDesk } from "./store"
 import { readingProblems } from "./words"
 
@@ -54,6 +55,7 @@ export function Desk({ initial }: { initial: BotReading }) {
       now={now}
       busy={state.busy}
       problems={problems}
+      liveLog={<LiveLog />}
       handlers={{
         onCommand: desk.send,
         onCheck: () => void desk.checkLog(),

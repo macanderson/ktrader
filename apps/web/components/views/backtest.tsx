@@ -6,7 +6,7 @@ import type {
   Rule,
   TrialRecord,
 } from "@ktrader/core"
-import { describeRule } from "@ktrader/core/rules/describe"
+import { describeRule, ruleInWords } from "@ktrader/core/rules/describe"
 import type { TriesBar } from "@ktrader/core/tries"
 import { Badge } from "@ktrader/ui/components/badge"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
@@ -42,8 +42,8 @@ import { HistoryIcon } from "lucide-react"
 import { type Column, DataTable } from "@/components/data-table"
 import { PageHeader } from "@/components/page-header"
 import { RowsSkeleton } from "@/components/views/now"
+import { ignoredWords } from "@/lib/backtest/calendar"
 import { tickerName } from "@/lib/records"
-import { ruleWords } from "@/lib/rule-words"
 
 export interface BacktestData {
   dataset: Pick<DatasetInfo, "title" | "from" | "to"> & {
@@ -323,6 +323,11 @@ function Verdict({ result, bar }: { result: BacktestResult; bar?: TriesBar }) {
               ? "This was the one look at the locked weeks."
               : "The newest weeks are locked and not part of this."}
           </p>
+          {ignoredWords(result.ignored).map((text) => (
+            <p key={text} className="mt-2 max-w-[60ch] text-ui">
+              {text}
+            </p>
+          ))}
         </div>
         <StatRow>
           <StatTile
@@ -543,7 +548,7 @@ function Trades({ result: { trades, all } }: { result: BacktestResult }) {
 export function RuleSummary({ rule }: { rule: BacktestResult["rule"] }) {
   return (
     <dl className="divide-y rounded-xl border bg-card px-4 text-ui">
-      {ruleWords(rule).map(({ label, text }) => (
+      {ruleInWords(rule).parts.map(({ label, text }) => (
         <div key={label} className="grid grid-cols-[6rem_1fr] gap-3 py-2.5">
           <dt className="text-muted-foreground">{label}</dt>
           <dd>{text}</dd>

@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest"
 
 import { createSettingsStore } from "../live/settings"
 
-import { createAccountSettings } from "./account"
+import { createAccountSettings, OTHER_ACCOUNT } from "./account"
+import { fakeStorage } from "./testing"
 import { DEFAULT_SETTINGS } from "./values"
 import type { Settings } from "./values"
 
@@ -14,15 +15,21 @@ function start({
   kept = new Map<string, string>(),
   account = {} as Partial<Settings>,
   practice = false,
+  who = "owner",
+  session = who,
+  here = () => who,
 }: {
   kept?: Map<string, string>
   account?: Partial<Settings>
   practice?: boolean
+  /** Whom the page was served for. */
+  who?: string
+  /** Whose session its requests carry. */
+  session?: string
+  /** Who is signed in when the browser is asked. */
+  here?: () => string
 } = {}) {
-  const storage = {
-    getItem: (key: string) => kept.get(key) ?? null,
-    setItem: (key: string, value: string) => void kept.set(key, value),
-  }
+  const storage = fakeStorage(kept)
   const world = {
     now: 0,
     held: account,
@@ -35,14 +42,29 @@ function start({
     world.asked.push(body ? `${method} ${body}` : method)
     if (world.answer) return Promise.resolve(method).then(world.answer)
     if (body) {
-      const { values } = JSON.parse(body) as { values: Partial<Settings> }
+      const { account: whose, values } = JSON.parse(body) as {
+        account?: string
+        values: Partial<Settings>
+      }
+      if (whose !== session)
+        return Promise.resolve(
+          Response.json(
+            { reason: "other_account", error: OTHER_ACCOUNT },
+            { status: 409 }
+          )
+        )
       world.held = { ...world.held, ...values }
     }
     return Promise.resolve(
-      Response.json({ storage: "account", values: world.held, locked: [] })
+      Response.json({
+        account: session,
+        storage: "account",
+        values: world.held,
+        locked: [],
+      })
     )
   }
-  const settings = createSettingsStore(storage)
+  const settings = createSettingsStore(storage, null, here)
   const synced = createAccountSettings({
     settings,
     storage,
@@ -55,7 +77,10 @@ function start({
 
 const saved = (part: Partial<Settings>) =>
   new Map([
-    ["ktrader.settings", JSON.stringify({ ...DEFAULT_SETTINGS, ...part })],
+    [
+      "ktrader.account.owner.settings",
+      JSON.stringify({ ...DEFAULT_SETTINGS, ...part }),
+    ],
   ])
 
 const offline = () => {
@@ -274,16 +299,16 @@ describe("without an account to save to", () => {
   it("sends a change once when the browser no longer takes anything new", async () => {
     // An earlier visit left a change behind. Since then the storage is full.
     const kept = saved({ risk: "careful" })
-    kept.set("ktrader.settings.unsaved", JSON.stringify(["risk"]))
+    kept.set("ktrader.account.owner.unsaved", JSON.stringify(["risk"]))
     const storage = {
-      getItem: (key: string) => kept.get(key) ?? null,
+      ...fakeStorage(kept),
       setItem: () => {
         throw new Error("full")
       },
     }
     const sent: string[] = []
     const synced = createAccountSettings({
-      settings: createSettingsStore(storage),
+      settings: createSettingsStore(storage, null, () => "owner"),
       storage,
       send: (_input, init) => {
         sent.push(init?.method ?? "GET")
@@ -320,5 +345,88 @@ describe("without an account to save to", () => {
     await settle()
     expect(world.sent).toBe(2)
     expect(synced.get()).toEqual({ kind: "saved" })
+  })
+})
+
+describe("two people in one browser", () => {
+  const A = "account-a"
+  const B = "account-b"
+
+  it("shows the second nothing of the first, and sends none of it", async () => {
+    const kept = new Map<string, string>()
+    const first = start({ kept, who: A })
+    await first.synced.refresh()
+    first.synced.change({ bankroll: 50_000 * DOLLAR, sound: true })
+    await settle()
+    // This one never reached the first account.
+    first.world.answer = offline
+    first.synced.change({ risk: "careful" })
+    await settle()
+    expect([...kept.keys()].every((key) => key.includes(A))).toBe(true)
+
+    const second = start({ kept, who: B })
+    expect(second.settings.get()).toEqual(DEFAULT_SETTINGS)
+    await second.synced.refresh()
+    expect(second.settings.get()).toEqual(DEFAULT_SETTINGS)
+    expect(second.world.asked).toEqual(["GET"])
+    expect(second.world.held).toEqual({})
+    expect([...kept.keys()].filter((key) => key.includes(A))).toEqual([])
+  })
+
+  it("does not put an unsaved change of the first over what the second has", async () => {
+    const kept = new Map<string, string>()
+    const first = start({ kept, who: A })
+    first.world.answer = offline
+    first.synced.change({ bankroll: 80 * DOLLAR })
+    await settle()
+    const second = start({
+      kept,
+      who: B,
+      account: { bankroll: 5_000 * DOLLAR },
+    })
+    await second.synced.refresh()
+    expect(second.settings.get().bankroll).toBe(5_000 * DOLLAR)
+    expect(second.world.asked).toEqual(["GET"])
+  })
+
+  it("takes nothing over in a page of the first once the second has signed in", async () => {
+    const { settings, synced, world } = start({
+      who: A,
+      session: B,
+      account: { bankroll: 5_000 * DOLLAR },
+    })
+    await synced.refresh()
+    expect(settings.get()).toEqual(DEFAULT_SETTINGS)
+    expect(synced.get()).toEqual({
+      kind: "failed",
+      isWaiting: false,
+      problem: OTHER_ACCOUNT,
+    })
+    synced.change({ bankroll: 80 * DOLLAR })
+    await settle()
+    expect(world.asked).toEqual(["GET", "GET"])
+    expect(world.held).toEqual({ bankroll: 5_000 * DOLLAR })
+  })
+
+  it("keeps nothing for the first from a tab that is still open", async () => {
+    const kept = new Map<string, string>()
+    let here = A
+    const first = start({ kept, who: A, here: () => here })
+    here = B
+    start({ kept, who: B })
+    first.world.answer = offline
+    first.synced.change({ bankroll: 50_000 * DOLLAR })
+    await settle()
+    expect([...kept.keys()].filter((key) => key.includes(A))).toEqual([])
+  })
+
+  it("names its account with every change, so that the server can refuse it", async () => {
+    const { synced, world } = start({ who: A })
+    await synced.refresh()
+    synced.change({ risk: "careful" })
+    await settle()
+    expect(world.asked[1]).toBe(
+      `POST ${JSON.stringify({ account: A, values: { risk: "careful" } })}`
+    )
   })
 })

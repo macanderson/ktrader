@@ -1,6 +1,7 @@
 import { BOT_REACTION, HAND_REACTION } from "@ktrader/core"
 import { PRESETS } from "@ktrader/core/rules/presets"
 import { ruleHash } from "@ktrader/core/rules/schema"
+import { tradeHash } from "@ktrader/core/rules/trade-hash"
 import { describe, expect, it } from "vitest"
 
 import type { DatasetView, RunView, SavedRuleView } from "./api"
@@ -155,6 +156,31 @@ describe("the form", () => {
   })
 })
 
+describe("a Kelly size from before the cap", () => {
+  const old = {
+    ...snapBack.rule,
+    size: { kind: "kelly", fraction: 0.25, maxDollars: 20 },
+  } as const
+  const rules = [saved("a", old, 5)]
+
+  it("opens in the form with its amount as the bankroll, and is still the picked rule", () => {
+    const settings = settingsFor(dataset(), rules)
+    if (!settings) throw new Error("no settings")
+    expect(settings.draft.size).toEqual({
+      kind: "kelly",
+      fraction: 0.25,
+      bankroll: 20,
+      cap: null,
+    })
+    expect(sourceOf(settings, ruleChoices(dataset(), rules))).toBe("saved:a")
+    const made = openRequest(settings, dataset())
+    if (!made.ok || made.request.locked) throw new Error("no open run")
+    expect(lockSteps(dataset(), rules, made.request.rule).committed?.id).toBe(
+      "a"
+    )
+  })
+})
+
 describe("the request for a run", () => {
   const settings = settingsFor(dataset(), [])
   if (!settings) throw new Error("no settings")
@@ -223,12 +249,13 @@ describe("the request for a run", () => {
 })
 
 describe("the way to the locked weeks", () => {
-  const hash = ruleHash(snapBack.rule)
+  /** As the server names it on data without news. */
+  const name = tradeHash(snapBack.rule, ["skipNews"])
   const look: RunView = {
     id: "look",
     ts: 9,
     datasetVersion: "v1",
-    ruleHash: hash,
+    ruleHash: ruleHash(snapBack.rule),
     rule: snapBack.rule,
     reaction: BOT_REACTION,
     locked: true,
@@ -255,7 +282,7 @@ describe("the way to the locked weeks", () => {
   it("goes by this very rule: tested, committed, looked", () => {
     const committed = saved("a", snapBack.rule, 5)
     const steps = lockSteps(
-      dataset("updown", { tested: [hash], looks: [look] }),
+      dataset("updown", { tested: [name], looks: [look] }),
       [saved("draft", snapBack.rule), committed],
       snapBack.rule
     )
@@ -264,7 +291,7 @@ describe("the way to the locked weeks", () => {
     // Another rule has done none of it, and a saved rule that is not committed does not count.
     expect(
       lockSteps(
-        dataset("updown", { tested: [hash], looks: [look] }),
+        dataset("updown", { tested: [name], looks: [look] }),
         [committed],
         favorite.rule
       )
@@ -273,6 +300,30 @@ describe("the way to the locked weeks", () => {
       lockSteps(dataset(), [saved("draft", snapBack.rule)], snapBack.rule)
         .committed
     ).toBeNull()
+  })
+
+  it("takes a rule that trades alike for the same rule", () => {
+    const committed = saved("a", { ...snapBack.rule, maxEntries: 1 }, 5)
+    const twin = { ...committed.rule, cooldown: 600 }
+    const data = dataset("updown", {
+      tested: [tradeHash(committed.rule, ["skipNews"])],
+      looks: [{ ...look, rule: committed.rule, ruleHash: "from-before" }],
+    })
+    expect(lockSteps(data, [committed], twin)).toMatchObject({
+      tested: true,
+      committed: { id: "a" },
+      look: { id: "look" },
+    })
+    // The data has no news, so the look counts for both. The bot does know it, so the commitment does not.
+    const filters = {
+      ...twin.filters,
+      skipNews: !twin.filters.skipNews,
+    }
+    expect(lockSteps(data, [committed], { ...twin, filters })).toMatchObject({
+      tested: true,
+      committed: null,
+      look: { id: "look" },
+    })
   })
 
   it("counts no locked days when the data ends before the lock", () => {

@@ -94,12 +94,12 @@ describe("real money", () => {
       "The permission to trade has run out. Arm the bot again.",
     ],
     [
-      "that was given for longer than twelve hours",
+      "that was given for longer than a week",
       (desk) => ({
         armedTs: desk.now - HOUR,
-        armedUntil: desk.now + 12 * HOUR,
+        armedUntil: desk.now + 7 * 24 * HOUR,
       }),
-      "A permission for real money lasts 12 hours at most. Arm the bot again.",
+      "A permission for real money lasts 7 days at most. Arm the bot again.",
     ],
     [
       "that is dated in the future",
@@ -736,8 +736,9 @@ describe("the signal log", () => {
     expect(check.ok).toBe(false)
   })
 
-  it("stops the run when the log was changed under the bot", async () => {
-    const { desk, trader } = await tradedDay()
+  it("stops the run when the log was changed under the bot, sells, and begins a new log", async () => {
+    const { desk, trader, entries } = await tradedDay()
+    await desk.control({ flattenOnStop: true })
     await rewrite(desk.store, (lines) => lines.slice(0, -1))
     // A minute after the signal the bot adds the price of that moment. The line does not follow what is there.
     desk.quote(TICKER, 49, 51)
@@ -747,11 +748,44 @@ describe("the signal log", () => {
       "The signal log already has another line"
     )
     expect((await desk.status())?.state).toBe("halted")
+    desk.quote(TICKER, 49, 51)
+    await desk.run(8_000)
+    // What was held is sold, whatever became of the log.
+    expect((await desk.status())?.positions).toEqual([])
+    expect(desk.sends.at(-1)?.reduceOnly).toBe(true)
     // The same arm does not start another run.
     await desk.run(20_000)
-    expect(
-      (await desk.signals()).filter(({ line }) => line.kind === "run")
-    ).toHaveLength(1)
+    expect(desk.sends).toHaveLength(2)
+
+    // The old lines are kept as they were found, and the new log says where the old one ended.
+    const { documents } = await desk.store.list("bot/owner/", null)
+    const kept = documents.filter(({ name }) => /\/signals-\d+\//.test(name))
+    expect(kept).toHaveLength(1)
+    const old = await desk.store.read(kept[0]?.name ?? "")
+    expect(new TextDecoder().decode(old?.body).trim().split("\n")).toEqual(
+      entries.slice(0, -1).map((entry) => JSON.stringify(entry))
+    )
+    const lines = await desk.signals()
+    const last = entries.at(-1)
+    expect(lines.map(({ line }) => line.kind)).toEqual(["quote", "stop"])
+    expect(lines[0]?.line).toMatchObject({
+      signal: 0,
+      oldSignal: 2,
+      previous: { seq: last?.seq, hash: last?.hash },
+    })
+    expect(await desk.checkLog(trader)).toMatchObject({ ok: true })
+
+    // And the owner can arm it again.
+    await desk.arm(TAKE)
+    desk.list(market(), market({ ticker: "TEST-2" }))
+    // The commands are read every five seconds, and a price that old is too old.
+    await desk.run(6_000)
+    desk.quote("TEST-2", 48, 50)
+    await desk.run(4_000)
+    expect((await desk.status())?.state).toBe("running")
+    expect(desk.sends).toHaveLength(3)
+    expect(desk.sends.at(-1)?.logged).toBe(true)
+    expect(await desk.checkLog(trader)).toMatchObject({ ok: true })
   })
 
   it("has each signal before the result of its market is known", async () => {

@@ -64,6 +64,7 @@ sealed weeks, which follows its own plan.
   No status, dates of progress, to-do lists, first-run results or test counts. Those go to `handoff/`, which the owner may
   delete at any time. So nothing outside it may link to it or need it, and a rule or a warning never lives only there.
   Delete an item from `handoff/` in the pull request that finishes it. Finished plans are deleted, not kept.
+  An agent's own handoff note is something else: see "Saved work".
 - **Secrets.** Never commit keys, `.env` files or anything under `data/`. The
   repository is public. ktrader's own API keys are read from server-side
   environment variables only. A customer's Kalshi key is kept encrypted through
@@ -74,6 +75,16 @@ sealed weeks, which follows its own plan.
   this repository, a pull request or a CI log. Permissions, legal questions and
   customer matters go to `macanderson/ktrader-data`. ktrader's paid models and
   strategies go to `macanderson/ktrader-contracts`.
+- **Saved work.** An agent can stop at any minute, and an agent on another account
+  has to finish the work. Commit after each step, and at least every 10 minutes
+  while files change. A message that begins with "WIP:" is fine. Read the diff, then
+  push. Keep one handoff note. Write it before the first edit, after each step,
+  before each long wait and at the end. The note says what is done, what comes next
+  and what the code does not show. It ends with a prompt that another agent can start
+  from. Notes go to the branch `handoff` of `macanderson/ktrader-data`, never into
+  this repository. `HOW.md` on that branch shows the form. On the owner's machine the
+  branch is the folder `~/Projects/ktrader-handoff`. Copy this rule into the prompt of
+  every agent you start.
 - **Public APIs.** Use documented public APIs only. Do not scrape kalshi.com and do
   not work around rate limits, geo-blocks or bot protection.
 - **Source rights.** Data from Kalshi or a price source, and any number worked out

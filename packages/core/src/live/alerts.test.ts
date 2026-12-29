@@ -57,6 +57,7 @@ function contract(ticker: string, verdict: Verdict): ContractView {
       edgeNo: -500,
       verdict,
     },
+    plan: null,
   }
 }
 

@@ -32,12 +32,17 @@ flowchart LR
 | `packages/live`   | The hub: one `LiveEvent` stream from Kalshi and the exchanges. Finished markets       | core, kalshi, feeds, db       |
 | `packages/db`     | Storage: Neon tables, the private Blob store, who is looking                          | core                          |
 | `packages/ui`     | Theme, shadcn/ui primitives, the ktrader component kit                                | core (types and formatting)   |
-| `apps/web`        | Pages, route handlers, the worker, scheduled jobs                                     | everything above              |
+| `apps/web`        | Pages, route handlers, the worker, scheduled jobs                                     | everything above, recorder    |
 | `apps/bot`        | The trading process                                                                   | core, kalshi, feeds, live, db |
+| `apps/recorder`   | Order books, trades and the index, written down as they happen                        | core, kalshi, feeds, live, db |
 
 `packages/kalshi`, `packages/live` and `packages/db` have server-only modules.
-They import `server-only` or `node:` modules, so a client bundle that reaches
-them fails to build.
+`packages/kalshi` closes its own to a browser in `package.json`, where their entry under
+`exports` is `null` for the `browser` condition, and a test keeps that list complete
+(`packages/kalshi/README.md`). In the other two it is a rule to follow: from `packages/live`
+and `packages/db` a client component or a worker imports types and `@ktrader/db/bars`, and
+nothing else. No module imports the `server-only` package. The bot and the recorder load the
+three packages outside React, where it throws.
 
 ## Conventions
 
@@ -95,8 +100,8 @@ for an index, a fair value, a derived work or a trading algorithm without consen
 happen, with the trades and the index of the same second. It only reads. It runs in one of two ways and
 writes the same hourly files either way. On a server it is one process (`apps/recorder/README.md`, and `docs/recorder-on-aws.md` for AWS). On
 Vercel a scheduled job starts a shift every five minutes, each shift records eleven minutes so that two
-always overlap, and an hourly job joins their parts (`docs/recorder-on-vercel.md`). Every hour goes to
-two private stores, and a reader refuses the newest 28 days unless a reason is logged.
+always overlap, and an hourly job joins their parts (`docs/recorder-on-vercel.md`). The server on AWS keeps
+every hour in a private S3 bucket and the shifts keep theirs in the Blob store. A reader refuses the newest 28 days unless a reason is logged.
 
 ## From price to verdict
 
@@ -110,6 +115,26 @@ two private stores, and a reader refuses the newest 28 days unless a reason is l
    with the reason.
 
 "Wait" is the normal answer. The interface treats it as a result, not an error.
+
+`plan.ts` answers the rest for every contract with odds, call or no call: how it is
+likely to end, which side to buy, the most to pay and the price to sell at.
+
+- **Side.** The one worth at least 1¢ more than it costs after the fee, or else the more
+  likely one. The engine remembers the last side: a cheap one stays until its edge is under
+  0.5¢, a likely one until its odds are down to 49%. So a pick does not flicker.
+- **Buy-in price.** The highest price that still leaves the edge a call needs. For a call
+  it is the verdict's `maxPrice`.
+- **Exit price.** The lowest price that, after the fee, brings in more than the contract is
+  worth. When no price does, holding to the result is better.
+- **Not proven.** Where results do not support our odds, the blend is Kalshi's own price.
+  The plan then uses ktrader's own odds and says so. Its buy-in price must also be good by
+  Kalshi's odds, so it is always below the price on offer. It is never a call. Where results
+  speak against our odds (a weight below 0), the plan names no price at all.
+- **Basis.** ktrader's odds, Kalshi's odds, the weight past results give to ktrader and the
+  margin of error, two standard errors. `confidence` sums them up. The margin holds the doubt
+  about that weight only: how often such odds came true is in the Journal's calibration.
+
+A plan is for reading. The rules, the backtests and the bot do not use it.
 
 ## Rules, backtests and the bot
 
@@ -300,9 +325,10 @@ parts are in `apps/web/lib/owner/session.ts` and take the time as an argument.
 `apps/web/lib/public-files.ts` (icons, manifest, start screens, link preview,
 offline page and service worker), and `/api/cron/*`. The jobs keep their own check: Vercel calls them with
 `CRON_SECRET` and without a cookie. `/api/recorder/health` needs a session or
-`CRON_SECRET`, so that a monitor can ask. The sample gallery under `/kit` needs
-a session like any page: it shows made-up data, but it sits in the app's frame,
-which opens the live stream.
+`CRON_SECRET`, so that a monitor can ask. The sample gallery under `/kit` does
+not exist on the production site: it answers `404` there, with a session too.
+Everywhere else it needs a session like any page. It shows made-up data, but it
+sits in the app's frame, which opens the live stream.
 
 **Commands.** A request that changes something is refused when a browser says
 it comes from another site (`senderOf` in `apps/web/lib/owner/sender.ts`). A
@@ -358,7 +384,7 @@ types, the defaults, what is read from storage and what the server accepts.
 | `lib/settings/registry.ts`       | The list, and the `Settings` type worked out from it                          |
 | `lib/settings/fields.ts`         | The kinds of field and what each accepts: money, choice, switch, info, custom |
 | `lib/settings/values.ts`         | Defaults, and what is let in from storage or a request                        |
-| `lib/settings/access.ts`         | What somebody's plan includes. Server only                                    |
+| `lib/settings/access.ts`         | What somebody's plan includes. Asked on the server                            |
 | `lib/settings/account.ts`        | Keeps the browser and the account in step                                     |
 | `components/settings/fields.tsx` | One renderer for each kind of field                                           |
 | `app/api/settings/`              | Reads and saves what belongs to the account                                   |

@@ -8,6 +8,8 @@ import type {
   MarketKind,
   MarketName,
   NoTradeReason,
+  Plan,
+  Score,
   Side,
   SizeTier,
   StopReason,
@@ -64,6 +66,31 @@ export const NO_TRADE_WORDS: Record<NoTradeReason, Words> = {
       "Your limits leave less than one contract. Everything that closes at the same time shares one limit.",
   },
 }
+
+/**
+ * What stands in the way of any trade, in the space of a price. Null where nothing
+ * does: the price is then what a trade is waiting for.
+ */
+const BLOCKED_WORDS: Record<NoTradeReason, string | null> = {
+  fair_price: null,
+  unproven: null,
+  no_quote: "No price",
+  wide_spread: "Wide spread",
+  stale_data: "Old price",
+  just_opened: "Just opened",
+  closing: "Too late",
+  news_window: "Near event",
+  no_room: "No room",
+}
+
+/** Why nobody should buy at the plan's price right now. Null when it stands, or when there is none. */
+export const blockOf = (
+  { verdict }: Pick<Score, "verdict">,
+  plan: Pick<Plan, "buyUpTo"> | null
+): string | null =>
+  verdict.kind === "wait" && plan && plan.buyUpTo !== null
+    ? BLOCKED_WORDS[verdict.reason]
+    : null
 
 export const STOP_WORDS: Record<StopReason, Words> = {
   stopped_by_owner: {
@@ -160,6 +187,10 @@ export function callWord(
   if (kind !== "updown") return sideWord(side)
   return side === "yes" ? "UP" : "DOWN"
 }
+
+/** A side in running text: "up" and "down" for the 15-minute contract, "YES" and "NO" for the others. */
+export const sideName = (kind: MarketKind, side: Side): string =>
+  kind === "updown" ? callWord(kind, side).toLowerCase() : sideWord(side)
 
 /** The price region a contract is about: "$50,300" for a level, "$50,100–50,200" for a range. */
 export function levelName(market: MarketName): string {

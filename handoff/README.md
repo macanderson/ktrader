@@ -42,6 +42,8 @@ work that is still open. So:
 
 - The parameters and the stack for the bot: `docs/bot-on-aws.md`.
 - The switch of the recorder to AWS: `docs/recorder-on-aws.md`.
+- One look at the cron logs in Vercel: `/api/cron/minute` should answer 200 every
+  minute.
 - A key for Kalshi's demo exchange, for the paper bot.
 - One click on each kind of contract link, and a license for the repository.
 

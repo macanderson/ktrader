@@ -1,32 +1,35 @@
-import { connection } from "next/server"
+import { getDocuments } from "@ktrader/db"
 
 import { deploymentLock } from "../../../lib/owner/deployment"
-import { lockState, requireOwner } from "../../owner"
+import { openRoute, route } from "../../../server/http"
+import { sharedLimiter } from "../../../server/limits"
+import { lockState } from "../../owner"
 
-import { createSignIn } from "./session"
+import { createSignIn, WRONG_KEYS_A_MINUTE } from "./session"
+
+const now = () => Date.now()
 
 const signIn = createSignIn({
   lock: deploymentLock,
-  now: () => Date.now(),
+  now,
   wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  attempts: sharedLimiter({
+    name: "sign-in",
+    most: WRONG_KEYS_A_MINUTE,
+    withinMs: 60_000,
+    now,
+    store: getDocuments,
+  }),
 })
 
 /**
  * Whether the session still stands. A page asks when its live prices stop, to
  * tell a session that ended from a server that is down.
  */
-export async function GET(): Promise<Response> {
-  await connection()
-  return (
-    (await requireOwner()) ??
-    Response.json(
-      { lock: lockState() },
-      { headers: { "Cache-Control": "no-store" } }
-    )
-  )
-}
+export const GET = route({ feature: "signed_in" }, () => ({
+  ok: true,
+  value: { lock: lockState() },
+}))
 
 /** Signs in: the access key for a session cookie. */
-export async function POST(request: Request): Promise<Response> {
-  return signIn(request)
-}
+export const POST = openRoute(signIn)

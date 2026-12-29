@@ -1,0 +1,131 @@
+import { describe, expect, it } from "vitest"
+
+import type { MarketView } from "../engine"
+import type { Rule } from "../rule"
+import { judgeTurn, NEW_RULE_STATE, stepRule } from "./rule-engine"
+import { market, OPEN, orderWith, ruleWith, viewWith } from "./testing"
+import {
+  fillWords,
+  missedWords,
+  refusedWords,
+  sentWords,
+  sideName,
+  turnWords,
+  undecidedWords,
+} from "./turn-words"
+
+/** With 14 minutes left. */
+const TURN = OPEN + 60_000
+
+const EDGE: Rule = ruleWith({
+  every: 60,
+  maxEntries: 13,
+  entry: { kind: "edge", minEdge: 1, odds: "model" },
+  filters: { secondsLeft: { min: 120, max: 840 } },
+})
+
+const told = (
+  rule: Rule,
+  changes: Partial<MarketView> = {},
+  turn = TURN
+): string => {
+  const view = viewWith({ ts: turn, ask: 5_100, ...changes })
+  return turnWords(rule, view, turn, judgeTurn(rule, view, turn))
+}
+
+describe("what the live log says about a turn", () => {
+  it("names the order with the odds, the prices and the edge behind it", () => {
+    expect(told(EDGE, { model: 0.9 })).toBe(
+      "14 min left. Wants to buy 1 UP at 51.0¢. Odds of UP 90.0%. UP costs 51.0¢, edge 37.3¢. DOWN costs 52.0¢, edge -43.7¢. The rule needs 1.0¢."
+    )
+  })
+
+  it("says that neither side is cheap enough, and by how much", () => {
+    expect(told(EDGE, { model: 0.52 })).toBe(
+      "14 min left. No trade: neither side is cheap enough. Odds of UP 52.0%. UP costs 51.0¢, edge -0.7¢. DOWN costs 52.0¢, edge -5.7¢. The rule needs 1.0¢."
+    )
+  })
+
+  it("names the filter that kept the rule out", () => {
+    const model = 0.9
+    const early = OPEN
+    const late = OPEN + 14 * 60_000
+    expect(told(EDGE, { model }, early)).toContain("too early in the window")
+    expect(told(EDGE, { model }, late)).toContain("too late in the window")
+    expect(told(EDGE, { model, bid: 3_000 })).toContain("too wide")
+    const news = { ...EDGE, filters: { ...EDGE.filters, skipNews: true } }
+    expect(told(news, { model, newsWindow: true })).toContain("news is due")
+    const dear = { ...EDGE.filters, price: { min: 10, max: 40 } }
+    expect(told({ ...EDGE, filters: dear }, { model })).toContain(
+      "the price is outside the rule's range"
+    )
+  })
+
+  it("tells the same as the rule does", () => {
+    for (const model of [null, 0.05, 0.3, 0.5, 0.52, 0.6, 0.9])
+      for (const bid of [null, 1_000, 4_000, 4_800])
+        for (const ask of [null, 5_100, 9_500]) {
+          const view = viewWith({ ts: TURN, model, bid, ask })
+          const { intents } = stepRule(EDGE, NEW_RULE_STATE, view)
+          // Without a price or odds the rule decides nothing yet.
+          if (model === null || (bid === null && ask === null)) {
+            expect(intents).toEqual([])
+            continue
+          }
+          const { request } = judgeTurn(EDGE, view, TURN)
+          expect(intents).toEqual(
+            request === null ? [] : [{ kind: "place", request }]
+          )
+        }
+  })
+})
+
+describe("a turn without a decision", () => {
+  it("says what was missing", () => {
+    const why = (changes: Partial<MarketView>, entries = 0) =>
+      undecidedWords(
+        EDGE,
+        { ...NEW_RULE_STATE, entries },
+        viewWith({ model: 0.5, ...changes })
+      )
+    expect(why({ orders: [orderWith()] })).toContain("still open")
+    expect(why({}, 13)).toContain("as often as it may")
+    expect(why({ bid: null, ask: null })).toBe("There was no price.")
+    expect(why({ model: null })).toBe("There were no odds.")
+    expect(why({})).toContain("not looking")
+    expect(missedWords(market(), TURN, "There was no price.")).toBe(
+      "14 min left. Turn missed. There was no price."
+    )
+  })
+})
+
+describe("what the live log says about an order", () => {
+  const BUY_YES = { ...orderWith(), book: "bid", price: 5_400 } as const
+  const BUY_NO = { ...orderWith(), book: "ask", price: 5_400 } as const
+
+  it("names the side that is bought or sold, at its own price", () => {
+    const spec = market()
+    expect(sentWords(spec, BUY_YES)).toBe(
+      "Sent: buy 1 UP at 54.0¢ or better. A test."
+    )
+    expect(sentWords(spec, BUY_NO)).toContain("buy 1 DOWN at 46.0¢")
+    expect(sentWords(spec, { ...BUY_NO, reduceOnly: true })).toContain(
+      "sell 1 UP at 54.0¢"
+    )
+    expect(sentWords(spec, { ...BUY_YES, reduceOnly: true })).toContain(
+      "sell 1 DOWN at 46.0¢"
+    )
+    expect(refusedWords(spec, BUY_YES, "The price is too old.")).toBe(
+      "Not sent: buy 1 UP at 54.0¢. The price is too old."
+    )
+    const fill = { book: "ask", price: 5_400, qty: 200, fee: 40_000 } as const
+    expect(fillWords(spec, fill, false)).toBe(
+      "Filled: bought 2 DOWN at 46.0¢, fee $0.04."
+    )
+  })
+
+  it("speaks of YES and NO where the contract is not about up or down", () => {
+    expect(sideName({ kind: "above" }, "yes")).toBe("YES")
+    expect(sideName({ kind: "range" }, "no")).toBe("NO")
+  })
+})

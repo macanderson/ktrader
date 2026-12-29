@@ -240,6 +240,23 @@ describe("the price and the size of an entry", () => {
     expect(buy(kelly)).toBe(0)
   })
 
+  it("takes a Kelly stake from the bankroll and stops it at the cap", () => {
+    const buy = (size: Rule["size"]) =>
+      entrySize(ruleWith({ size }), "yes", 5_000, viewWith({ blended: 0.6 })) /
+      100
+    const kelly = { kind: "kelly", fraction: 0.5 } as const
+    // Half of 8.25 / 48.25 of $100 is $8.55: 16 contracts at 51.75¢. $5 buys 9.
+    expect(buy({ ...kelly, bankroll: 100, cap: null })).toBe(16)
+    expect(buy({ ...kelly, bankroll: 100, cap: 20 })).toBe(16)
+    expect(buy({ ...kelly, bankroll: 100, cap: 5 })).toBe(9)
+    // What a rule from before calls its most was its bankroll, and still is.
+    for (const maxDollars of [5, 20, 100, 777])
+      expect(buy({ ...kelly, maxDollars })).toBe(
+        buy({ ...kelly, bankroll: maxDollars, cap: null })
+      )
+    expect(buy({ ...kelly, maxDollars: 100 })).toBe(16)
+  })
+
   it("sizes an order by the same odds that gave the signal", () => {
     const size = { kind: "kelly", fraction: 0.5, maxDollars: 100 } as const
     const contracts = (odds: "model" | "blended"): number => {

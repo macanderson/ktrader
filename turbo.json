@@ -3,6 +3,16 @@
   "ui": "tui",
   "globalEnv": ["NODE_ENV"],
   "globalPassThroughEnv": [
+    "AUTH_*",
+    "AWS_*",
+    "BETTER_AUTH_*",
+    "CONTRACT_PACKAGES",
+    "ENGINE_*",
+    "OTEL_*",
+    "STREAM_*",
+    "STRIPE_*",
+    "VALKEY_*",
+    "VAULT_*",
     "KALSHI_*",
     "DATABASE_URL",
     "BLOB_*",
@@ -12,6 +22,7 @@
     "BOT_*",
     "E2E_*",
     "RECORDER_*",
+    "SOURCE_CONTACT",
     "VERCEL",
     "VERCEL_*",
     "E2E_PORT"
@@ -20,6 +31,7 @@
     "build": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
+      "env": ["VERCEL_ENV"],
       "outputs": [".next/**", "!.next/cache/**", "!.next/dev/**"]
     },
     "transit": {
@@ -34,6 +46,18 @@
     "test": {
       "dependsOn": ["transit"],
       "env": ["SIM_SEEDS"]
+    },
+    "@ktrader/eslint-config#test": {
+      "dependsOn": ["transit"],
+      "cache": false
+    },
+    "@ktrader/platform-tests#lint": {
+      "dependsOn": ["transit"],
+      "cache": false
+    },
+    "@ktrader/platform-tests#test": {
+      "dependsOn": ["transit"],
+      "cache": false
     },
     "dev": {
       "cache": false,

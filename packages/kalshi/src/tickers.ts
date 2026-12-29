@@ -243,9 +243,3 @@ export function nextEvents(
   }
   return events
 }
-
-/** Every event of an hourly series trading at this moment, soonest to close first. */
-export function openEvents(series: HourlySeries, now: number): HourlyEvent[] {
-  // The longest events trade for a week and an hour, so the ones closing within eight days are all there can be.
-  return nextEvents(series, now, 8 * 24).filter((event) => event.openTs <= now)
-}

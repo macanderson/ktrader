@@ -21,8 +21,9 @@ it("the kit's copies of the contract types equal core's", () => {
   expectTypeOf<kit.Verdict>().toEqualTypeOf<core.Verdict>()
   expectTypeOf<kit.Score>().toEqualTypeOf<core.Score>()
   expectTypeOf<Omit<kit.ContractRow, "spec">>().toEqualTypeOf<
-    Pick<core.ContractView, "quote" | "score">
+    Pick<core.ContractView, "quote" | "score" | "plan">
   >()
+  expectTypeOf<kit.Plan>().toEqualTypeOf<core.Plan>()
   expectTypeOf<kit.Settling>().toEqualTypeOf<core.Settling>()
   expectTypeOf<kit.Bucket>().toEqualTypeOf<core.Bucket>()
   expectTypeOf<kit.StopReason>().toEqualTypeOf<core.StopReason>()

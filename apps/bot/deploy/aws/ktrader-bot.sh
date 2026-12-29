@@ -60,8 +60,29 @@ build() {
 
 setup() {
   install -m 755 "$HERE/ktrader-bot.sh" /usr/local/bin/ktrader-bot
-  install -m 644 "$HERE/ktrader-bot@.service" /etc/systemd/system/
+  install -m 644 "$HERE/ktrader-bot@.service" "$HERE/ktrader-bot-heartbeat.service" \
+    "$HERE/ktrader-bot-heartbeat.timer" /etc/systemd/system/
   systemctl daemon-reload
+  systemctl enable --now ktrader-bot-heartbeat.timer
+}
+
+# Called by systemd once a minute. It tells AWS that the bot is alive, and stays
+# silent when it is not: an alarm waits for that silence. See stack.yaml.
+heartbeat() {
+  local now
+  now=$(place)
+  # The same version as the bot, in a container of its own, so that it takes nothing
+  # from the bot's memory. It ends with an error when the bot shows no sign of life.
+  # --mount and not --volume: that one would make a folder in the place of a missing file.
+  docker run --rm --name ktrader-bot-heartbeat \
+    --read-only --tmpfs /tmp \
+    --cap-drop ALL --security-opt no-new-privileges \
+    --memory 256m --log-driver none \
+    --mount "type=bind,source=/run/ktrader/bot-$now.env,target=/run/ktrader/bot.env,readonly" \
+    "ktrader-bot:$now" \
+    node --env-file=/run/ktrader/bot.env --import tsx deploy/aws/heartbeat.mjs
+  aws cloudwatch put-metric-data --region "$REGION" \
+    --namespace ktrader/bot --metric-name Heartbeat --value 1
 }
 
 pid_of() { systemctl show --property MainPID --value "ktrader-bot@$1"; }
@@ -138,6 +159,11 @@ secrets)
   . /etc/ktrader/aws.conf
   secrets "$2"
   ;;
+heartbeat)
+  # shellcheck source=/dev/null
+  . /etc/ktrader/aws.conf
+  heartbeat
+  ;;
 status)
   now=$(place)
   say "commit $(docker image inspect --format '{{index .Config.Labels "commit"}}' "ktrader-bot:$now")"
@@ -147,11 +173,13 @@ status)
 *)
   cat <<HELP
 ktrader-bot status             which version runs, and its last lines
-ktrader-bot stop               end it cleanly until "start" or until the server starts again
+ktrader-bot stop               end it cleanly until "start" or until the server starts again.
+                               After five minutes AWS sends the message that it is silent
 ktrader-bot start              start it again
 ktrader-bot restart            end it cleanly and start it with changed keys
 ktrader-bot update <commit>    run another commit of main. The old version trades until the new one is ready
 journalctl -fu 'ktrader-bot@*'  what it says
+journalctl -u ktrader-bot-heartbeat -n 5  when it last showed a sign of life
 HELP
   ;;
 esac

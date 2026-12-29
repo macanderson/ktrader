@@ -188,11 +188,10 @@ describe("loadCalendar", () => {
     expect(last).toBeGreaterThan(NOW + 13 * DAY)
   })
 
-  it("asks each office once and can say how to reach its owner", async () => {
-    expect((await load()).agents).toEqual(Array(4).fill("feedreader/1.0"))
-    const userAgent = "example-reader (+https://example.com/about)"
-    expect((await load({}, { userAgent })).agents).toEqual(
-      Array(4).fill(userAgent)
-    )
+  it("asks each office once and tells only BLS how to reach its owner", async () => {
+    const others = Array<string>(3).fill("feedreader/1.0")
+    expect((await load()).agents).toEqual(["feedreader/1.0", ...others])
+    const { agents } = await load({}, { contact: "owner@example.com" })
+    expect(agents).toEqual(["feedreader/1.0 (owner@example.com)", ...others])
   })
 })

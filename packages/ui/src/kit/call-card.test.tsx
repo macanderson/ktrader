@@ -67,6 +67,7 @@ function buttons(
       market={market}
       quote={quote}
       score={scoreOf(verdict)}
+      plan={null}
       now={READ}
       href="https://kalshi.com/markets/sample"
     />

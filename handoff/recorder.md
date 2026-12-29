@@ -7,11 +7,13 @@ How it works is in `docs/recorder-on-vercel.md` (shifts) and
 
 1. Work through what is open under "First deployment on Vercel" below. The
    shifts are what records until the switch, so do not turn them off early.
-2. The trial on the server, then the switch: steps 3 and 4 in
-   `docs/recorder-on-aws.md`. Until the switch there is one copy of each
-   recording, in the first Blob store.
+2. The server on AWS has run its trial since 28 December 2026. Check the trial,
+   then make the switch, which was never tried: steps 3 and 4 in
+   `docs/recorder-on-aws.md`.
 3. During the trial, go through "Check on first run" in `apps/recorder/README.md`,
-   and read from the first full day how many GB the recordings take.
+   and read from the first full day how many GB the recordings take. The estimate
+   in `docs/recorder-on-aws.md` comes from the first three hours, which took 144,
+   157 and 178 MB.
 
 One doubt: on a server, `Contracts.lose` writes no second gap while a whole gap
 is open. Shifts on Vercel do.
@@ -52,8 +54,6 @@ its process with it. It works on compressed parts now.
   hour of the first day is packed. Health shows it under `nightly`. No webhook is
   set. Note how long that pack job took.
 - **The costs.** After 24 hours, fill in the table under "What the shifts cost".
-- **The second store.** None is set up on Vercel. The second copy comes with the
-  move to AWS.
 - **A packed hour reads.** Run the two commands under "How to read an hour" in
   `docs/recorder-on-vercel.md`. This opens sealed data, so wait until 17 January
   2027 and until the hour's own four weeks are over. `list` works at any time.

@@ -14,4 +14,5 @@ Also open:
 
 - Today's models and strategies are still in this public repository. A later lane
   moves them to `macanderson/ktrader-contracts`.
+- Nothing uses `packages/core/src/strategy` (`docs/strategies.md`) yet.
 - As of 28 December 2026 no source has given `derived` or `display` rights.
