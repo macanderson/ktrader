@@ -651,13 +651,45 @@ describe("PickTable", () => {
 })
 
 describe("the final minute", () => {
+  const { closeTs } = updown
   const strip = (readings: number, average: number, needed: number | null) =>
     words(
       <SettlingStrip
         settling={{ readings, average, needed }}
         target={50_075.22}
+        closeTs={closeTs}
+        now={closeTs - (60 - readings) * 1_000}
       />
     )
+  const early = (now: number | null, target: number | null = 50_075.22) =>
+    words(
+      <SettlingStrip
+        settling={null}
+        target={target}
+        closeTs={closeTs}
+        now={now}
+      />
+    )
+
+  it("says beforehand when it starts and what will count", () => {
+    const text = early(closeTs - 5 * MINUTE)
+    expect(text).toContain("Starts in 04:00")
+    expect(text).toContain(
+      "The average of 60 readings, one a second, is the result. Up wins at the target of $50,075.22 or above."
+    )
+    expect(text).not.toContain("so far")
+    expect(early(null)).toContain("Starts in --:--")
+  })
+
+  it("names no target while there is none", () => {
+    expect(early(closeTs - 5 * MINUTE, null)).not.toContain("target")
+  })
+
+  it("does not count down to a minute that has started", () => {
+    const text = early(closeTs - MINUTE)
+    expect(text).toContain("Waiting for readings")
+    expect(text).not.toContain("Starts in")
+  })
 
   it("says what could still change the result", () => {
     expect(strip(28, 50_104.31, 50_049.77)).toContain(
