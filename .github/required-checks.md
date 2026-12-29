@@ -29,6 +29,11 @@ not run blocks the merge for ever.
 
 A check can only be chosen after it has run once, so merge the pull request that adds it first.
 
+No check here looks at the live database, and none can: CI has no login for it. A pull
+request with a migration can be green while the database still lacks it. The production
+build on Vercel guards that order. It fails while a migration is missing, and the version
+before stays live. `packages/db/scripts/README.md` says what to do then.
+
 ## 2. Turn on the dependency graph
 
 Settings, Advanced Security, Dependency graph. Until then `New dependencies` passes with

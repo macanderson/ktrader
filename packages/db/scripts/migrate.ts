@@ -74,10 +74,13 @@ async function main(
 }
 
 /** Drizzle's own message is the whole statement. What Postgres said is underneath. */
-function reason(error: unknown): string {
+export function reason(error: unknown): string {
   let deepest = error
   while (deepest instanceof Error && deepest.cause instanceof Error)
     deepest = deepest.cause
+  // A server with several addresses: one error for each, and no message of its own.
+  if (deepest instanceof AggregateError && !deepest.message)
+    return reason(deepest.errors[0])
   return deepest instanceof Error ? deepest.message : String(deepest)
 }
 

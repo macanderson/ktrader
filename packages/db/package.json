@@ -12,7 +12,8 @@
   "scripts": {
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests --testTimeout 60000"
+    "test": "vitest run --passWithNoTests --testTimeout 60000",
+    "check-live": "tsx scripts/check-live.ts"
   },
   "dependencies": {
     "@ktrader/core": "workspace:*",
@@ -29,6 +30,7 @@
     "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.11",
     "eslint": "catalog:",
+    "tsx": "^4.23.16",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }
