@@ -1,0 +1,125 @@
+import { describe, expect, it } from "vitest"
+
+import { EVERY_MINUTE } from "../rules/every-minute"
+import { PRESETS } from "../rules/presets"
+import { ruleWith } from "../sim/testing"
+import { parseBody, SCHEMA_VERSION, toBody } from "./body"
+import { contentHash } from "./canonical"
+import { FROZEN } from "./frozen"
+import { readBody, upgradeBody, UPGRADES } from "./upgrade"
+import type { OldBody, Upgrade } from "./upgrade"
+
+/** Writing to it throws, so a step that is not pure cannot hide. */
+function frozen<T>(value: T): T {
+  if (typeof value === "object" && value !== null) {
+    Object.values(value).forEach(frozen)
+    Object.freeze(value)
+  }
+  return value
+}
+
+describe("readBody", () => {
+  it.each(FROZEN)(
+    "reads version $schemaVersion and leaves what is stored alone",
+    ({ stored, hash }) => {
+      const body = frozen(JSON.parse(stored) as OldBody)
+      const read = readBody(body)
+      expect(read).toMatchObject({
+        ok: true,
+        body: { schemaVersion: SCHEMA_VERSION },
+      })
+      expect(JSON.stringify(body)).toBe(stored)
+      expect(contentHash(body)).toBe(hash)
+    }
+  )
+
+  it.each([...PRESETS, EVERY_MINUTE])(
+    "reads $name as it was saved",
+    ({ rule }) => {
+      const body = toBody(rule, "btc-15m")
+      expect(readBody(JSON.parse(JSON.stringify(body)))).toEqual({
+        ok: true,
+        body,
+      })
+    }
+  )
+
+  it("has a step from every older version", () => {
+    for (let version = 1; version < SCHEMA_VERSION; version++)
+      expect(UPGRADES[version]).toBeTypeOf("function")
+  })
+
+  const body = toBody(ruleWith(), "btc-15m")
+
+  it("still reads a body that today's bounds would refuse", () => {
+    const old = { ...body, cooldown: 1_000_000 }
+    expect(parseBody(old).ok).toBe(false)
+    expect(readBody(old)).toEqual({ ok: true, body: old })
+  })
+
+  it("keeps a field that it does not know", () => {
+    const newer = { ...body, later: 1 }
+    expect(readBody(newer)).toEqual({ ok: true, body: newer })
+  })
+
+  const { filters: _filters, ...withoutFilters } = body
+  it.each<[string, unknown, string]>([
+    ["nothing", null, ""],
+    ["a list", [], ""],
+    [
+      "a body without a version",
+      { ...body, schemaVersion: undefined },
+      "schemaVersion",
+    ],
+    ["version 0", { ...body, schemaVersion: 0 }, "schemaVersion"],
+    ["half a version", { ...body, schemaVersion: 1.5 }, "schemaVersion"],
+    ["a body from the future", { ...body, schemaVersion: 99 }, "schemaVersion"],
+    ["a missing field", withoutFilters, "filters"],
+    ["a word for a number", { ...body, cooldown: "30" }, "cooldown"],
+  ])("refuses %s", (_name, stored, field) => {
+    const read = readBody(stored)
+    expect(read.ok ? null : read.problems[0]?.field).toBe(field)
+  })
+})
+
+describe("a version 2 that does not exist yet", () => {
+  /** A made-up change: seconds become milliseconds, and there is a new field. */
+  const toSecond: Upgrade = ({ cooldown, ...rest }) => ({
+    ...rest,
+    cooldownMs: Number(cooldown) * 1_000,
+    fresh: false,
+  })
+  const toThird: Upgrade = (body) => ({ ...body, fresh: null })
+  const upgrades = { 1: toSecond, 2: toThird }
+  const stored = (): OldBody => {
+    const [first] = FROZEN
+    if (!first) throw new Error("There is no frozen example.")
+    return frozen(JSON.parse(first.stored) as OldBody)
+  }
+
+  it("does not change the hash of a body written at version 1", () => {
+    const body = stored()
+    const upgraded = upgradeBody(body, 2, upgrades)
+    expect(upgraded).toMatchObject({
+      schemaVersion: 2,
+      cooldownMs: 30_000,
+      fresh: false,
+      market: "updown",
+    })
+    expect(upgraded).not.toHaveProperty("cooldown")
+    expect(body.schemaVersion).toBe(1)
+    expect(contentHash(body)).toBe(FROZEN[0]?.hash)
+  })
+
+  it("is passed on the way to version 3", () => {
+    expect(upgradeBody(stored(), 3, upgrades)).toMatchObject({
+      schemaVersion: 3,
+      cooldownMs: 30_000,
+      fresh: null,
+    })
+  })
+
+  it("cannot be skipped", () => {
+    expect(() => upgradeBody(stored(), 3, { 1: toSecond })).toThrow(/version 2/)
+  })
+})

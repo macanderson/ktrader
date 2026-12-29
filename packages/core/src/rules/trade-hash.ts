@@ -1,0 +1,192 @@
+/**
+ * A name for what a rule trades, rather than for how it was typed.
+ *
+ * A rule gets one look at the locked weeks. A change that moves no trade must not
+ * buy a second one, so numbers are rounded to the unit the engine uses, and a
+ * setting without effect gets a fixed value, before the name is made.
+ */
+import type { IgnoredInput } from "../backtest"
+import type {
+  Entry,
+  ExitPlan,
+  Filters,
+  OrderStyle,
+  Rule,
+  Sizing,
+} from "../rule"
+import { priceFromCents, priceToCents } from "../units"
+import { hashOf } from "./hash"
+import { kellyMoney } from "./size"
+
+/** To the engine's unit of a price: 1/100 of a cent. */
+const cents = (value: number): number => priceToCents(priceFromCents(value))
+/** For dollars, standard deviations and hundredths of a percent. The engine has no unit for them, and nobody means less than this. */
+const hundredths = (value: number): number => Math.round(value * 100) / 100
+const share = (value: number): number => Math.round(value * 10_000) / 10_000
+/** Only takes away what multiplying adds behind the last digit. */
+const micros = (value: number): number =>
+  Math.round(value * 1_000_000) / 1_000_000
+
+/**
+ * Rules with the same name trade alike. `ignored` names what the data cannot
+ * answer for: rules that differ in nothing else are the same rule there.
+ */
+export const tradeHash = (
+  rule: Rule,
+  ignored: readonly IgnoredInput[] = []
+): string => hashOf(plainRule(rule, ignored))
+
+/** The rule with everything taken out that moves no trade. Exported for its test. */
+export function plainRule(
+  rule: Rule,
+  ignored: readonly IgnoredInput[] = []
+): Rule {
+  const filters = plainFilters(rule.filters)
+  const exit = plainExit(rule.exit, filters)
+  const turns = plainTurns(rule, filters)
+  const maxEntries = mostEntries({ ...rule, ...turns, exit })
+  return {
+    ...rule,
+    ...turns,
+    entry: plainEntry(rule.entry),
+    filters: {
+      ...turns.filters,
+      skipNews: filters.skipNews && !ignored.includes("skipNews"),
+    },
+    order: plainOrder(rule.order, filters),
+    exit,
+    size: plainSize(rule.size),
+    maxEntries,
+    // There is no pause after the only trade, and a rule that buys in turns goes by its turns.
+    cooldown: maxEntries === 1 || rule.every !== undefined ? 0 : rule.cooldown,
+  }
+}
+
+/**
+ * A rule that buys in turns does nothing between them, so its times count from the
+ * first turn to the last. With one turn left, the time between two says nothing.
+ */
+function plainTurns(
+  { every }: Rule,
+  filters: Filters
+): Pick<Rule, "filters" | "every"> {
+  if (every === undefined) return { filters }
+  const { min, max } = filters.secondsLeft
+  const first = Math.floor(max / every) * every
+  // There is no turn at the close itself.
+  const last = Math.max(1, Math.ceil(min / every)) * every
+  return {
+    filters: { ...filters, secondsLeft: { min: last, max: first } },
+    every: first === last ? first : every,
+  }
+}
+
+/** How many entries there can be, however many the rule allows. */
+function mostEntries({
+  entry,
+  filters,
+  exit,
+  maxEntries,
+  cooldown,
+  every,
+}: Rule): number {
+  const { min, max } = filters.secondsLeft
+  if (every !== undefined)
+    return Math.min(
+      maxEntries,
+      Math.max(1, Math.floor((max - min) / every) + 1)
+    )
+  // Two quotes can end a trade without any plan to get out, and start the next one.
+  if (entry.kind === "always" && entry.side === "both") return maxEntries
+  const pause = shortestTrade(exit) + cooldown
+  if (pause === 0) return maxEntries
+  // A trade never ends at the look that began it, so the next one starts later than a pause after it.
+  return Math.min(maxEntries, Math.max(1, Math.ceil((max - min) / pause)))
+}
+
+/**
+ * How many seconds a trade lasts at least, if the rule could still buy after it.
+ * The time to sell before the close does not count: a valid rule has stopped
+ * buying by then, so no trade follows one that ends there.
+ */
+function shortestTrade({ target, stop, after, onReversal }: ExitPlan): number {
+  if (target !== null || stop !== null || onReversal) return 0
+  return after ?? Infinity
+}
+
+function plainEntry(entry: Entry): Entry {
+  switch (entry.kind) {
+    case "edge":
+      return { ...entry, minEdge: cents(entry.minEdge) }
+    case "price_move":
+      return { ...entry, move: cents(entry.move) }
+    case "bitcoin_move":
+      return { ...entry, bps: hundredths(entry.bps) }
+    case "last_window":
+      return { ...entry, sd: hundredths(entry.sd) }
+    case "big_orders":
+      return { ...entry, dollars: hundredths(entry.dollars) }
+    case "leader":
+    case "always":
+      return entry
+  }
+}
+
+const plainFilters = (filters: Filters): Filters => ({
+  ...filters,
+  price: { min: cents(filters.price.min), max: cents(filters.price.max) },
+  maxSpread: cents(filters.maxSpread),
+})
+
+function plainOrder(
+  order: OrderStyle,
+  { price, secondsLeft }: Filters
+): OrderStyle {
+  if (order.kind === "take")
+    return {
+      ...order,
+      // It never pays more than the highest price, however far it may go.
+      maxSlippage: Math.min(
+        cents(order.maxSlippage),
+        cents(price.max - price.min)
+      ),
+    }
+  const { offset, cancelAfter, cancelOnMove } = order
+  return {
+    ...order,
+    offset: cents(offset),
+    // It never waits past the last moment to get in, however long it may wait.
+    cancelAfter: Math.min(cancelAfter, secondsLeft.max - secondsLeft.min),
+    cancelOnMove: cancelOnMove === null ? null : hundredths(cancelOnMove),
+  }
+}
+
+const plainExit = (exit: ExitPlan, { secondsLeft }: Filters): ExitPlan => ({
+  ...exit,
+  // By then even the earliest trade has ended, at the close or shortly before it.
+  after:
+    exit.after !== null &&
+    exit.after >= secondsLeft.max - (exit.beforeClose ?? 0)
+      ? null
+      : exit.after,
+  target: exit.target === null ? null : cents(exit.target),
+  stop: exit.stop === null ? null : cents(exit.stop),
+  targetStyle: exit.target === null ? "wait" : exit.targetStyle,
+})
+
+function plainSize(size: Sizing): Sizing {
+  if (size.kind === "contracts") return size
+  if (size.kind === "dollars")
+    return { ...size, dollars: hundredths(size.dollars) }
+  const money = kellyMoney(size)
+  // The stake is a share of the two multiplied, so 0.25 of $100 is 0.5 of $50.
+  const most = micros(share(size.fraction) * hundredths(money.bankroll))
+  const cap = money.cap === null ? null : hundredths(money.cap)
+  return {
+    kind: "kelly",
+    fraction: 1,
+    bankroll: most,
+    // The stake is never more than that, so a higher cap stops nothing.
+    cap: cap !== null && cap >= most ? null : cap,
+  }
+}

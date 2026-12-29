@@ -3,7 +3,21 @@
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>
 
 /** Says what we are and nothing about who runs this. For the server: a browser sends its own. */
-export const USER_AGENT = "feedreader/1.0"
+const USER_AGENT = "feedreader/1.0"
+
+/** Sites that refuse a reader that does not say how to reach its owner. Nobody else is told. */
+const ASK_FOR_CONTACT: ReadonlySet<string> = new Set(["www.bls.gov"])
+
+/** An address and nothing else: it goes into a header. */
+const CONTACT = /^[\w.+-]+@[\w-]+(\.[\w-]+)+$/
+
+/** What we call ourselves at this address. `contact` is the owner's email address, if there is one. */
+export function userAgentFor(url: string, contact?: string): string {
+  const address = contact?.trim() ?? ""
+  return ASK_FOR_CONTACT.has(new URL(url).host) && CONTACT.test(address)
+    ? `${USER_AGENT} (${address})`
+    : USER_AGENT
+}
 
 /** A failure with a message for the page. */
 export class SourceError extends Error {

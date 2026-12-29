@@ -5,7 +5,13 @@ import {
   type SourceStatus,
 } from "@ktrader/core"
 
-import { explain, getText, SourceError, USER_AGENT, type Fetch } from "../http"
+import {
+  explain,
+  getText,
+  SourceError,
+  userAgentFor,
+  type Fetch,
+} from "../http"
 import { get, parseJson, time } from "../json"
 import { toEvent, type Plan } from "./event"
 import { FED_URL, KNOWN_FED_PLANS, readFedMeetings } from "./fed"
@@ -23,8 +29,8 @@ export interface CalendarOptions {
   now: number
   /** How far to look ahead. */
   days?: number
-  /** Some offices (BLS) may refuse a reader that does not say how to reach its owner. */
-  userAgent?: string
+  /** The owner's email address. Only the offices that ask for one are told (`userAgentFor`). */
+  contact?: string
   fetch?: Fetch
 }
 
@@ -82,11 +88,11 @@ const SCHEDULES: readonly Schedule[] = [
 export async function loadCalendar({
   now,
   days = 14,
-  userAgent = USER_AGENT,
+  contact,
   fetch,
 }: CalendarOptions): Promise<Calendar> {
   const answers = await Promise.all(
-    SCHEDULES.map((schedule) => readSchedule(schedule, now, userAgent, fetch))
+    SCHEDULES.map((schedule) => readSchedule(schedule, now, contact, fetch))
   )
   const live = answers.flatMap(({ plans }) => plans)
   const listed = new Set(live.map(kindAndMonth))
@@ -109,11 +115,11 @@ export async function loadCalendar({
 async function readSchedule(
   { id, label, url, isRegular, fallback, read }: Schedule,
   now: number,
-  userAgent: string,
+  contact: string | undefined,
   fetch: Fetch | undefined
 ): Promise<{ plans: Plan[]; status: SourceStatus }> {
   try {
-    const headers = { "User-Agent": userAgent }
+    const headers = { "User-Agent": userAgentFor(url, contact) }
     const { body } = await getText(url, { fetch, headers })
     const plans = read(body)
     const isStale = isRegular && !plans.some(({ ts }) => ts > now)

@@ -34,15 +34,25 @@ export {
   readBotControl,
   readBotStatus,
   setBotLimits,
+  setBotOrderSize,
   setBotPlan,
   stopBot,
   writeBotStatus,
 } from "./bot"
 export {
+  activityOf,
+  type ActivityReading,
+  mergeActivity,
+  MOST_ACTIVITY,
+  readBotActivity,
+  type SavedActivity,
+} from "./bot-activity"
+export {
   appendSignals,
   chainSignal,
   checkSignalLog,
   checkSignals,
+  type LogTail,
   NO_SIGNALS,
   readSignalLines,
   readSignals,
@@ -85,6 +95,7 @@ export {
   type JournalEntry,
   listNews,
   listPredictions,
+  listSettledPicks,
   listTierDays,
   listWhaleOrders,
   type PredictionQuery,

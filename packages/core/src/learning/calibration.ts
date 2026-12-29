@@ -2,28 +2,9 @@
 import type { CalibrationBin, OddsSource } from "../journal"
 import { oddsOf } from "../records/prediction"
 import type { Resolved } from "../records/prediction"
-import { averageByDay, errorsFor95, tradingDay } from "./margins"
+import { shareInterval, tradingDay } from "./margins"
 
 const BINS = 10
-
-/**
- * Wilson's 95% interval for how often YES wins. The predictions of one day hang
- * together, so they are worth fewer independent ones: at least one per day.
- */
-function interval(rows: readonly { day: string; value: number }[]) {
-  const { average, days, error } = averageByDay(rows)
-  if (days < 2) return { low: 0, high: 1 }
-  const worth = (average * (1 - average)) / error ** 2
-  // When every prediction ended the same way the error is 0 and says nothing: fall back to the days.
-  const n = Math.min(rows.length, Math.max(days, worth || days))
-  const t2n = errorsFor95(days) ** 2 / n
-  const middle = (average + t2n / 2) / (1 + t2n)
-  const half = Math.sqrt(t2n * (average * (1 - average) + t2n / 4)) / (1 + t2n)
-  return {
-    low: Math.max(0, middle - half),
-    high: Math.min(1, middle + half),
-  }
-}
 
 /**
  * Sorts the predictions of one source into ten steps of odds and compares each
@@ -55,7 +36,7 @@ export function calibrationBins(
             n: rows.length,
             predicted: odds / rows.length,
             actual: rows.reduce((sum, row) => sum + row.value, 0) / rows.length,
-            ...interval(rows),
+            ...shareInterval(rows),
           },
         ]
   )

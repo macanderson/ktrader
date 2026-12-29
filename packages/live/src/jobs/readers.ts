@@ -10,7 +10,7 @@
  * In Next.js, `await connection()` comes first. See `@ktrader/db`.
  *
  * The sealed weeks (`seal.ts`) stay shut here, so that no page has to think of
- * them: until they are opened, `loadRecentJournal`, `loadScores`,
+ * them: until they are opened, `loadRecentJournal`, `loadScores`, `loadPicks`,
  * `loadJournal`, `loadFlowHistory`, `loadWeights` and `loadPlaybook` give out
  * no score, total, order or history that rests on a sealed market, and no
  * result of one. `loadArchiveDay` gives out no sealed day. Each goes by the
@@ -21,11 +21,13 @@ import type {
   Choice,
   MarketKind,
   ParentOrder,
+  PickRecord,
   ScoreLine,
   TierResult,
 } from "@ktrader/core"
 import { newYorkDay, newYorkDayStart } from "@ktrader/core"
 import { calibrationBins } from "@ktrader/core/learning/calibration"
+import { scorePicks } from "@ktrader/core/learning/picks"
 import { scoreboard } from "@ktrader/core/learning/scoreboard"
 import type { Night } from "@ktrader/core/learning/trust"
 import { joinOutcomes } from "@ktrader/core/records/prediction"
@@ -40,6 +42,7 @@ import type {
 } from "@ktrader/db"
 import {
   listPredictions,
+  listSettledPicks,
   listTierDays,
   listWhaleOrders,
   readMinutes,
@@ -57,8 +60,6 @@ import { readDatasets, readHistoryState } from "./history"
 import type { DatasetReading } from "./history"
 import { readNewsDocument } from "./news"
 import type { NewsPage } from "./news"
-import { readScan } from "./scan"
-import type { ScanDocument } from "./scan"
 import { heldBack, isSealedMarket, sealedFrom, sealedSeries } from "./seal"
 import type { HeldBack } from "./seal"
 
@@ -218,6 +219,29 @@ export async function loadScores(
   }
 }
 
+/**
+ * How the picks on the card turned out, from Postgres. For the Journal page.
+ *
+ * Only the 15-minute contracts, one pick of each: the one made with five to six
+ * minutes left, like the predictions that are scored. The levels and ranges of an
+ * hour are left out, because most of them are far from the price and right
+ * without any skill. Null until a pick has a result. Sealed contracts are not read.
+ */
+export async function loadPicks(
+  db: Db,
+  now: number,
+  { days = 30 }: Pick<ScoresQuery, "days"> = {}
+): Promise<PickRecord | null> {
+  return scorePicks(
+    await listSettledPicks(db, {
+      from: now - days * DAY,
+      kind: "updown",
+      secondsLeft: SCORED_SECONDS_LEFT,
+      leftOut: sealedSeries(now),
+    })
+  )
+}
+
 export interface JournalQuery extends ScoresQuery {
   /** Which predictions to list. The newest 200 without what they rested on, unless said otherwise. */
   entries?: PredictionQuery
@@ -229,6 +253,8 @@ export interface JournalPage extends Pick<Scores, "score" | "bins"> {
   entries: JournalLine[]
   /** For the next page of entries. Null on the last one. */
   next: string | null
+  /** How the picks turned out, over the same days as the score. Null until one has a result. */
+  picks: PickRecord | null
   /** Largest size first, over the same days as the score. Sealed contracts are not counted. */
   tiers: TierTotal[]
   /** When the newest prediction in Postgres was made: a quarter of an hour old at most while the jobs run. */
@@ -246,8 +272,9 @@ export async function loadJournal(
   { entries, ...query }: JournalQuery = {}
 ): Promise<JournalPage> {
   const { days = 30, kind } = query
-  const [scores, listed, tiers, newest] = await Promise.all([
+  const [scores, picks, listed, tiers, newest] = await Promise.all([
     loadScores(db, now, query),
+    loadPicks(db, now, { days }),
     listPredictions(db, { limit: 200, features: false, kind, ...entries }),
     sumTiers(db, { from: now - days * DAY, kind, leftOut: sealedSeries(now) }),
     listPredictions(db, { limit: 1, features: false }),
@@ -255,6 +282,7 @@ export async function loadJournal(
   return {
     score: scores.score,
     bins: scores.bins,
+    picks,
     entries: listed.rows.map(withoutSealed(now)),
     next: listed.next,
     tiers,
@@ -319,14 +347,6 @@ export async function loadFlowHistory(
 export const loadDatasets = (store: DocumentStore): Promise<DatasetReading[]> =>
   readDatasets(store)
 
-/**
- * What the last scan found: twins, locks, the other coins' markets and a log of
- * earlier finds. Null before the first scan. One read from file storage, five
- * minutes old at most.
- */
-export const loadScan = (store: DocumentStore): Promise<ScanDocument | null> =>
-  readScan(store)
-
 /** How far the archive has come, series by series. One read from file storage. */
 export const loadArchive = (store: DocumentStore): Promise<ArchiveState> =>
   readArchiveState(store)
@@ -346,8 +366,6 @@ export const loadArchiveDay = (
 export interface Freshness {
   /** When the news job last had something new. */
   news: number | null
-  /** When the scan last read prices. */
-  scan: number | null
   /** By series: what closed by then has been learned from. */
   learned: Record<string, number | null>
   /** By dataset: every day that ended by then is in. */
@@ -356,18 +374,16 @@ export interface Freshness {
   archive: Record<string, number>
 }
 
-/** One look at how far every job has come, for a status line. Six small reads from file storage. */
+/** One look at how far every job has come, for `/api/jobs/health`. Five small reads from file storage. */
 export async function loadFreshness(store: DocumentStore): Promise<Freshness> {
-  const [news, scan, history, archive, ...trust] = await Promise.all([
+  const [news, history, archive, ...trust] = await Promise.all([
     readNewsDocument(store),
-    readScan(store),
     readHistoryState(store),
     readArchiveState(store),
     ...PAST_SERIES.map((series) => readTrust(store, series)),
   ])
   return {
     news: news?.ts ?? null,
-    scan: scan?.ts ?? null,
     learned: Object.fromEntries(
       PAST_SERIES.map((series, i) => [series, trust[i]?.through ?? null])
     ),

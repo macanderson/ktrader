@@ -1,5 +1,7 @@
 import type { NextConfig } from "next"
 
+import { SECURITY_HEADERS } from "./server/headers"
+
 const nextConfig: NextConfig = {
   // Static shell first, live islands streamed in (Partial Prerendering).
   cacheComponents: true,
@@ -11,8 +13,10 @@ const nextConfig: NextConfig = {
     turbopackRustReactCompiler: true,
   },
   typedRoutes: true,
-  // A browser must always ask for the newest service worker, never a kept copy.
   headers: async () => [
+    // Every page, every address under /api and every file.
+    { source: "/:path*", headers: [...SECURITY_HEADERS] },
+    // A browser must always ask for the newest service worker, never a kept copy.
     {
       source: "/sw.js",
       headers: [

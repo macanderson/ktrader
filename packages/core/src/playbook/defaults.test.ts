@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { PRESETS } from "../rules/presets"
 import { ruleWith } from "../sim/testing"
 import {
   HOURLY_PLAYBOOK_RULES,
@@ -15,6 +16,15 @@ describe("what a playbook can judge", () => {
       "after-a-big-window",
       "learned-odds",
     ])
+  })
+
+  it("leaves out the rules that are for the Backtest page only", () => {
+    const played = PLAYBOOK_RULES.map(({ id }) => id)
+    for (const id of ["early-dip", "early-drop"]) {
+      const preset = PRESETS.find((one) => one.id === id)
+      expect(preset && playbookProblem(preset.rule), id).toBeNull()
+      expect(played).not.toContain(id)
+    }
   })
 
   it("has rules of its own for the hourly price levels", () => {

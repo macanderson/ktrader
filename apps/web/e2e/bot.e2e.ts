@@ -100,6 +100,24 @@ test.describe("Bot", () => {
     await looksRight(page, "bot-new")
   })
 
+  test("shows the live log, filters it and hides it", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "running")
+    const log = panel(await open(page), "Live log")
+    const lines = log.getByRole("listitem")
+    await expect(lines).toHaveCount(3)
+    await expect(lines.first()).toContainText("Sent: buy 1 UP")
+    await log.getByRole("button", { name: "Decisions" }).click()
+    await expect(lines).toHaveCount(1)
+    await expect(lines).toContainText("neither side is cheap enough")
+    await log.getByRole("button", { name: "Problems" }).click()
+    await expect(lines).toContainText("Warning")
+    await log.getByRole("button", { name: "Hide" }).click()
+    await expect(lines).toHaveCount(0)
+  })
+
   test("shows the status, the rule, what is open, the history and the checked log", async ({
     page,
     context,
@@ -338,6 +356,7 @@ test.describe("Bot", () => {
   test("says so when file storage does not answer", async ({
     page,
     context,
+    problems,
   }) => {
     await ask(context, "failed")
     const main = await open(page)
@@ -353,7 +372,26 @@ test.describe("Bot", () => {
     await expect(panel(main, "Commands")).toContainText(
       "The list could not be read"
     )
+    const log = panel(main, "Live log")
+    await expect(log).toContainText("The live log could not be read")
     await looksRight(page, "bot-failed")
+
+    // The page asks for the live log again every few seconds, until it is hidden.
+    await log.getByRole("button", { name: "Hide" }).click()
+    // The only trouble in the browser is the answer that the storage is away.
+    expect(problems).toContainEqual(
+      expect.stringMatching(/^503: .*\/api\/bot\/activity$/)
+    )
+    await expect
+      .poll(() =>
+        problems.every((problem) =>
+          /^503: .*\/api\/bot\/activity$|^console: Failed to load resource: .* 503 /.test(
+            problem
+          )
+        )
+      )
+      .toBe(true)
+    problems.length = 0
   })
 
   test("arms, changes limits, disarms and stops, each after saying what it will do", async ({
@@ -470,6 +508,51 @@ test.describe("Bot", () => {
     await expect(panel(again, "Commands").getByRole("listitem")).toHaveCount(4)
     await expect(panel(again, "Limits")).toContainText("You asked for $10.00")
     await looksRight(page, "bot-after-commands")
+  })
+
+  test("changes the order size, and says that the bot has to be armed again", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "running", true)
+    const main = await open(page)
+    const size = panel(main, "Order size")
+    await expect(size).toContainText("Contracts in every buy1")
+    await size.getByRole("button", { name: "Change order size" }).click()
+    const form = page.getByRole("dialog", { name: "Change order size" })
+    await expect(form).toContainText(
+      "Arm the bot again to trade with the new size."
+    )
+    const field = form.getByLabel("Contracts in every buy")
+    await expect(field).toHaveValue("1")
+    await field.fill("100")
+    await form.getByRole("button", { name: "Save the order size" }).click()
+    await expect(form).toContainText("so no buy of 100 would be sent.")
+    await expect(field).toHaveAttribute("aria-invalid", "true")
+    expect(await accessibilityProblems(page)).toEqual([])
+    await page.screenshot({
+      path: `${SCREENS}/${test.info().project.name}/bot-size.png`,
+    })
+    await field.fill("5")
+    await form.getByRole("button", { name: "Save the order size" }).click()
+    await expect(form).toHaveCount(0)
+    await expect(size).toContainText("Contracts in every buy5")
+    await expect(size).toContainText(
+      "Every buy is now for 5 contracts. Arm the bot again to trade with this size."
+    )
+    const status = panel(main, "Bot status")
+    await expect(status).toContainText("Not armed")
+    // The bot of this scene reads no commands. An arm that it read together with the new size would start nothing.
+    await expect(
+      status.getByRole("button", { name: "Arm the bot" })
+    ).toBeDisabled()
+    await expect(status).toContainText(
+      "You can arm it once it has, in a few seconds."
+    )
+    await expect(
+      panel(main, "Commands").getByRole("listitem").first()
+    ).toContainText("Change the order size to 5 contracts")
+    await looksRight(page, "bot-size-changed")
   })
 
   for (const [name, word] of [

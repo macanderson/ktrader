@@ -17,6 +17,7 @@ import type { Engine, EngineSettings } from "@ktrader/core/live/engine"
 import { buildPrediction } from "@ktrader/core/records/prediction"
 import type { Db, FlushReport, Minute } from "@ktrader/db"
 import { flushJournal, recordMinute } from "@ktrader/db"
+import { isNearlyFull, spaceInWords } from "@ktrader/db/journal"
 import type { Viewer } from "@ktrader/db/viewer"
 
 import type { BarsLoader } from "../bars"
@@ -79,6 +80,7 @@ export interface MinuteDid {
   learning: LearnReport
   /** Whether contracts, prices, trades and Bitcoin were all in when the odds were read. */
   desk: "whole" | "partial" | "failed"
+  /** Predictions that are in the journal now. */
   predictions: number
   results: ResultsReport
   /** Rows the journal refused, by key. */
@@ -133,7 +135,9 @@ export async function runMinute(
 
   // The odds of this minute cannot be made again. A result can still be looked up later.
   const odds = predictions?.rows ?? []
-  if (await record({ predictions: odds }))
+  const isSaved = await record({ predictions: odds })
+  const written = isSaved ? odds.length - rejected.length : 0
+  if (isSaved)
     await attempt(followPredictions(store, odds, clock.now()), undefined)
 
   const results = await attempt(
@@ -152,11 +156,16 @@ export async function runMinute(
     await attempt(results.commit(), undefined)
 
   let journal: FlushReport | null = null
-  if (end - clock.now() >= FLUSH_NEEDS_MS)
+  let copyFailed = false
+  if (end - clock.now() >= FLUSH_NEEDS_MS) {
     journal = await attempt(
       flushJournal(store, clock.now(), request.openDb),
       null
     )
+    copyFailed = journal === null
+  }
+  const space = journal?.space ?? null
+  if (space && isNearlyFull(space)) problems.push(spaceInWords(space))
   if (journal?.status === "no_database" || request.hasDatabase === false)
     missing.push("database")
 
@@ -175,16 +184,27 @@ export async function runMinute(
       : null,
   ].filter((line) => line !== null)
 
+  // Everything else a minute does can be made up for later, or is said in `problems`.
+  const failed = [
+    written > 0 ? null : "No odds were written down for this minute.",
+    copyFailed ? "The journal could not be copied into the database." : null,
+    journal?.status === "database_full"
+      ? "The database has reached the journal's limit, so nothing more is copied into it."
+      : null,
+  ].filter((line) => line !== null)
+
   return reportOf("minute", request, startedTs, {
     missing,
+    failed: failed.length > 0 ? failed.join(" ") : null,
     did: {
       learning: learned,
       desk: predictions?.desk ?? "failed",
-      predictions: odds.length,
+      predictions: written,
       results: results?.report ?? {
         outcomes: 0,
         tapes: 0,
         waiting: 0,
+        gaveUp: 0,
         problem: null,
       },
       rejected,
@@ -264,6 +284,13 @@ const contractsOn = ({ current, next, hours }: Desk): ContractView[] => [
  * to act on: with odds of our own, and a Bitcoin price that is fresh and comes
  * from more than one exchange. Anything else would be scored as ktrader's
  * opinion without being one.
+ *
+ * The pick is saved as the card shows it to somebody who opens the page in this
+ * minute. A page that stays open keeps the side it showed last until the odds or
+ * the price have clearly moved. The job does not: every run starts an engine of
+ * its own, so a saved pick can be worked out again from its own row and never
+ * depends on whether the job ran the minute before. Only `side` could differ, and
+ * only near the edge. The likely finish never rests on what came before.
  */
 export function predictionsOf(
   desk: Desk,
@@ -272,13 +299,14 @@ export function predictionsOf(
 ): Prediction[] {
   const { index } = desk
   if (!index) return []
-  return contractsOn(desk).flatMap(({ spec, score, quote }) => {
+  return contractsOn(desk).flatMap(({ spec, score, quote, plan }) => {
     const features = engine.features(spec.ticker, now)
     if (!features || engine.view(spec.ticker, now)?.model == null) return []
     const prediction = buildPrediction({
       spec,
       score,
       quote,
+      plan,
       index,
       features,
       featureVersion: FEATURE_VERSION,

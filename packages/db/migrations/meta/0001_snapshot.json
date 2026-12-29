@@ -1,5 +1,5 @@
 {
-  "id": "6805bf92-4f99-4107-ad4d-800a82eba1b5",
+  "id": "c9e5c83c-d7af-48d7-aa6b-b647d89aff85",
   "prevId": "850083af-a913-4855-8e99-04a3b74c8513",
   "version": "7",
   "dialect": "postgresql",
@@ -51,21 +51,21 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {
         "alerts_user_id_users_id_fk": {
           "name": "alerts_user_id_users_id_fk",
           "tableFrom": "alerts",
-          "columnsFrom": ["user_id"],
           "tableTo": "users",
           "schemaTo": "ktrader",
+          "columnsFrom": ["user_id"],
           "columnsTo": ["id"],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -125,12 +125,12 @@
         "api_credentials_user_id_users_id_fk": {
           "name": "api_credentials_user_id_users_id_fk",
           "tableFrom": "api_credentials",
-          "columnsFrom": ["user_id"],
           "tableTo": "users",
           "schemaTo": "ktrader",
+          "columnsFrom": ["user_id"],
           "columnsTo": ["id"],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -141,7 +141,16 @@
       },
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "api_credentials_exchange": {
+          "name": "api_credentials_exchange",
+          "value": "\"ktrader\".\"api_credentials\".\"exchange\" in ('kalshi', 'kalshi_demo')"
+        },
+        "api_credentials_permission": {
+          "name": "api_credentials_permission",
+          "value": "\"ktrader\".\"api_credentials\".\"permission\" in ('read', 'trade')"
+        }
+      },
       "isRLSEnabled": false
     },
     "ktrader.bot_equity": {
@@ -178,12 +187,12 @@
         "bot_equity_user_id_run_id_bot_runs_user_id_id_fk": {
           "name": "bot_equity_user_id_run_id_bot_runs_user_id_id_fk",
           "tableFrom": "bot_equity",
-          "columnsFrom": ["user_id", "run_id"],
           "tableTo": "bot_runs",
           "schemaTo": "ktrader",
+          "columnsFrom": ["user_id", "run_id"],
           "columnsTo": ["user_id", "id"],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -279,12 +288,12 @@
         "bot_fills_user_id_run_id_bot_runs_user_id_id_fk": {
           "name": "bot_fills_user_id_run_id_bot_runs_user_id_id_fk",
           "tableFrom": "bot_fills",
-          "columnsFrom": ["user_id", "run_id"],
           "tableTo": "bot_runs",
           "schemaTo": "ktrader",
+          "columnsFrom": ["user_id", "run_id"],
           "columnsTo": ["user_id", "id"],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -295,7 +304,20 @@
       },
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "bot_fills_book": {
+          "name": "bot_fills_book",
+          "value": "\"ktrader\".\"bot_fills\".\"book\" in ('bid', 'ask')"
+        },
+        "bot_fills_price": {
+          "name": "bot_fills_price",
+          "value": "\"ktrader\".\"bot_fills\".\"price\" between 0 and 10000"
+        },
+        "bot_fills_qty": {
+          "name": "bot_fills_qty",
+          "value": "\"ktrader\".\"bot_fills\".\"qty\" >= 0"
+        }
+      },
       "isRLSEnabled": false
     },
     "ktrader.bot_orders": {
@@ -428,12 +450,12 @@
         "bot_orders_user_id_run_id_bot_runs_user_id_id_fk": {
           "name": "bot_orders_user_id_run_id_bot_runs_user_id_id_fk",
           "tableFrom": "bot_orders",
-          "columnsFrom": ["user_id", "run_id"],
           "tableTo": "bot_runs",
           "schemaTo": "ktrader",
+          "columnsFrom": ["user_id", "run_id"],
           "columnsTo": ["user_id", "id"],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -444,7 +466,32 @@
       },
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "bot_orders_book": {
+          "name": "bot_orders_book",
+          "value": "\"ktrader\".\"bot_orders\".\"book\" in ('bid', 'ask')"
+        },
+        "bot_orders_tif": {
+          "name": "bot_orders_tif",
+          "value": "\"ktrader\".\"bot_orders\".\"tif\" in ('ioc', 'gtc')"
+        },
+        "bot_orders_status": {
+          "name": "bot_orders_status",
+          "value": "\"ktrader\".\"bot_orders\".\"status\" in ('pending', 'resting', 'filled', 'canceled', 'rejected', 'unknown')"
+        },
+        "bot_orders_price": {
+          "name": "bot_orders_price",
+          "value": "\"ktrader\".\"bot_orders\".\"price\" between 0 and 10000"
+        },
+        "bot_orders_avg_price": {
+          "name": "bot_orders_avg_price",
+          "value": "\"ktrader\".\"bot_orders\".\"avg_price\" between 0 and 10000"
+        },
+        "bot_orders_filled_qty": {
+          "name": "bot_orders_filled_qty",
+          "value": "\"ktrader\".\"bot_orders\".\"filled_qty\" >= 0 and \"ktrader\".\"bot_orders\".\"filled_qty\" <= \"ktrader\".\"bot_orders\".\"qty\""
+        }
+      },
       "isRLSEnabled": false
     },
     "ktrader.bot_runs": {
@@ -523,12 +570,12 @@
         "bot_runs_user_id_users_id_fk": {
           "name": "bot_runs_user_id_users_id_fk",
           "tableFrom": "bot_runs",
-          "columnsFrom": ["user_id"],
           "tableTo": "users",
           "schemaTo": "ktrader",
+          "columnsFrom": ["user_id"],
           "columnsTo": ["id"],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "restrict",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -539,7 +586,16 @@
       },
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "bot_runs_mode": {
+          "name": "bot_runs_mode",
+          "value": "\"ktrader\".\"bot_runs\".\"mode\" in ('paper', 'demo', 'live')"
+        },
+        "bot_runs_stop_reason": {
+          "name": "bot_runs_stop_reason",
+          "value": "\"ktrader\".\"bot_runs\".\"stop_reason\" in ('stopped_by_owner', 'daily_loss', 'total_loss', 'drawdown', 'stale_data', 'too_many_errors', 'unknown_order', 'position_mismatch', 'expired', 'shutdown')"
+        }
+      },
       "isRLSEnabled": false
     },
     "ktrader.news_items": {
@@ -607,16 +663,25 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "news_items_impact": {
+          "name": "news_items_impact",
+          "value": "\"ktrader\".\"news_items\".\"impact\" in (1, 2, 3)"
+        },
+        "news_items_topics": {
+          "name": "news_items_topics",
+          "value": "\"ktrader\".\"news_items\".\"topics\" <@ array['rates', 'inflation', 'jobs', 'regulation', 'exchange', 'network', 'options', 'politics', 'market']::text[]"
+        }
+      },
       "isRLSEnabled": false
     },
     "ktrader.outcomes": {
@@ -707,7 +772,20 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "outcomes_kind": {
+          "name": "outcomes_kind",
+          "value": "\"ktrader\".\"outcomes\".\"kind\" in ('updown', 'above', 'range', 'other')"
+        },
+        "outcomes_result": {
+          "name": "outcomes_result",
+          "value": "\"ktrader\".\"outcomes\".\"result\" in ('yes', 'no')"
+        },
+        "outcomes_volume": {
+          "name": "outcomes_volume",
+          "value": "\"ktrader\".\"outcomes\".\"volume\" >= 0"
+        }
+      },
       "isRLSEnabled": false
     },
     "ktrader.predictions": {
@@ -877,9 +955,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "predictions_trades": {
           "name": "predictions_trades",
@@ -892,10 +970,10 @@
             }
           ],
           "isUnique": false,
-          "with": {},
-          "method": "btree",
           "where": "\"ktrader\".\"predictions\".\"verdict\" = 'trade'",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -907,7 +985,44 @@
       },
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "predictions_verdict": {
+          "name": "predictions_verdict",
+          "value": "\"ktrader\".\"predictions\".\"verdict\" in ('trade', 'fair_price', 'unproven', 'no_quote', 'wide_spread', 'stale_data', 'just_opened', 'closing', 'news_window', 'no_room')"
+        },
+        "predictions_side": {
+          "name": "predictions_side",
+          "value": "\"ktrader\".\"predictions\".\"side\" in ('yes', 'no')"
+        },
+        "predictions_kind": {
+          "name": "predictions_kind",
+          "value": "\"ktrader\".\"predictions\".\"kind\" in ('updown', 'above', 'range', 'other')"
+        },
+        "predictions_index_source": {
+          "name": "predictions_index_source",
+          "value": "\"ktrader\".\"predictions\".\"index_source\" in ('official', 'estimate')"
+        },
+        "predictions_price": {
+          "name": "predictions_price",
+          "value": "\"ktrader\".\"predictions\".\"price\" between 0 and 10000"
+        },
+        "predictions_max_price": {
+          "name": "predictions_max_price",
+          "value": "\"ktrader\".\"predictions\".\"max_price\" between 0 and 10000"
+        },
+        "predictions_bid": {
+          "name": "predictions_bid",
+          "value": "\"ktrader\".\"predictions\".\"bid\" between 0 and 10000"
+        },
+        "predictions_ask": {
+          "name": "predictions_ask",
+          "value": "\"ktrader\".\"predictions\".\"ask\" between 0 and 10000"
+        },
+        "predictions_contracts": {
+          "name": "predictions_contracts",
+          "value": "\"ktrader\".\"predictions\".\"contracts\" >= 0"
+        }
+      },
       "isRLSEnabled": false
     },
     "ktrader.saved_rules": {
@@ -968,12 +1083,12 @@
         "saved_rules_user_id_users_id_fk": {
           "name": "saved_rules_user_id_users_id_fk",
           "tableFrom": "saved_rules",
-          "columnsFrom": ["user_id"],
           "tableTo": "users",
           "schemaTo": "ktrader",
+          "columnsFrom": ["user_id"],
           "columnsTo": ["id"],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -1021,12 +1136,12 @@
         "settings_user_id_users_id_fk": {
           "name": "settings_user_id_users_id_fk",
           "tableFrom": "settings",
-          "columnsFrom": ["user_id"],
           "tableTo": "users",
           "schemaTo": "ktrader",
+          "columnsFrom": ["user_id"],
           "columnsTo": ["id"],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -1111,9 +1226,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -1125,7 +1240,12 @@
       },
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "tier_results_tier": {
+          "name": "tier_results_tier",
+          "value": "\"ktrader\".\"tier_results\".\"tier\" in ('retail', 'mid', 'whale', 'mega')"
+        }
+      },
       "isRLSEnabled": false
     },
     "ktrader.trials": {
@@ -1223,9 +1343,9 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "trials_one_locked_look": {
           "name": "trials_one_locked_look",
@@ -1250,22 +1370,22 @@
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "\"ktrader\".\"trials\".\"locked\"",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "trials_user_id_users_id_fk": {
           "name": "trials_user_id_users_id_fk",
           "tableFrom": "trials",
-          "columnsFrom": ["user_id"],
           "tableTo": "users",
           "schemaTo": "ktrader",
+          "columnsFrom": ["user_id"],
           "columnsTo": ["id"],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -1276,7 +1396,12 @@
       },
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "trials_verdict": {
+          "name": "trials_verdict",
+          "value": "\"ktrader\".\"trials\".\"verdict\" in ('loses', 'too_few', 'could_be_luck', 'promising')"
+        }
+      },
       "isRLSEnabled": false
     },
     "ktrader.users": {
@@ -1308,7 +1433,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "users_role": {
+          "name": "users_role",
+          "value": "\"ktrader\".\"users\".\"role\" in ('owner', 'member')"
+        }
+      },
       "isRLSEnabled": false
     },
     "ktrader.whale_orders": {
@@ -1424,16 +1554,41 @@
             }
           ],
           "isUnique": false,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         }
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "whale_orders_taker": {
+          "name": "whale_orders_taker",
+          "value": "\"ktrader\".\"whale_orders\".\"taker\" in ('yes', 'no')"
+        },
+        "whale_orders_tier": {
+          "name": "whale_orders_tier",
+          "value": "\"ktrader\".\"whale_orders\".\"tier\" in ('retail', 'mid', 'whale', 'mega')"
+        },
+        "whale_orders_direction": {
+          "name": "whale_orders_direction",
+          "value": "\"ktrader\".\"whale_orders\".\"direction\" in (-1, 0, 1)"
+        },
+        "whale_orders_avg_price": {
+          "name": "whale_orders_avg_price",
+          "value": "\"ktrader\".\"whale_orders\".\"avg_price\" between 0 and 10000"
+        },
+        "whale_orders_worst_price": {
+          "name": "whale_orders_worst_price",
+          "value": "\"ktrader\".\"whale_orders\".\"worst_price\" between 0 and 10000"
+        },
+        "whale_orders_qty": {
+          "name": "whale_orders_qty",
+          "value": "\"ktrader\".\"whale_orders\".\"qty\" >= 0"
+        }
+      },
       "isRLSEnabled": false
     }
   },
@@ -1441,10 +1596,10 @@
   "schemas": {
     "ktrader": "ktrader"
   },
-  "views": {},
   "sequences": {},
   "roles": {},
   "policies": {},
+  "views": {},
   "_meta": {
     "columns": {},
     "schemas": {},

@@ -1,6 +1,6 @@
 import { FEATURES } from "@ktrader/core/learning/features"
 import { memoryStore, readMinutes } from "@ktrader/db"
-import type { DocumentStore } from "@ktrader/db"
+import type { Db, DocumentStore } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db/viewer"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -15,6 +15,7 @@ import type { FakeMarket } from "./testing/market"
 
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
+const HOUR = 60 * MINUTE
 /** A Monday in winter, five minutes after noon in New York. */
 const START = Date.UTC(2026, 11, 28, 17, 5)
 const CLOSE = Date.UTC(2026, 11, 28, 17, 15)
@@ -87,6 +88,7 @@ describe("runMinute", { timeout: 60_000 }, () => {
       bid: 4_900,
       ask: 5_100,
       market: 0.5,
+      pick: { finish: "yes" },
       featureVersion: 1,
       modelVersion: MODEL_VERSION,
     })
@@ -131,6 +133,7 @@ describe("runMinute", { timeout: 60_000 }, () => {
       outcomes: 1,
       tapes: 1,
       waiting: 0,
+      gaveUp: 0,
       problem: null,
     })
     const minute = await readMinutes(store, CLOSE, CLOSE)
@@ -185,6 +188,7 @@ describe("runMinute", { timeout: 60_000 }, () => {
       outcomes: 1,
       tapes: 0,
       waiting: 1,
+      gaveUp: 0,
       problem: null,
     })
     // The result was saved all the same.
@@ -212,6 +216,9 @@ describe("runMinute", { timeout: 60_000 }, () => {
     const { predictions } = await readMinutes(store, START, START)
     const window = predictions.find(({ ticker }) => ticker === WINDOW)
     expect(window?.blended).toBeGreaterThan(window?.market ?? 1)
+    // The pick says so too, and names a price of its own side.
+    expect(["margin", "backed"]).toContain(window?.pick?.confidence)
+    expect(window?.pick?.buyUpTo).toBeGreaterThan(0)
 
     const again = await run(store, market, START + MINUTE)
     expect(again.did.learning).toEqual({
@@ -282,6 +289,85 @@ describe("runMinute", { timeout: 60_000 }, () => {
       tapes: 1,
       waiting: 0,
     })
+  })
+
+  it("gets every result of seven hours in which it did not run", async () => {
+    const store = blobLike()
+    const market = fakeMarket()
+    await run(store, market, START)
+    const back = START + 7 * HOUR
+    const closed = (await readResultsState(store)).events.filter(
+      ({ closeTs }) => closeTs <= back
+    )
+    // The window that was open, and the hour.
+    expect(closed.length).toBeGreaterThanOrEqual(2)
+    const expected = closed.flatMap(({ open }) => open).sort()
+    expect(expected).toContain(WINDOW)
+
+    const found: string[] = []
+    for (let at = back; at < back + 3 * MINUTE; at += MINUTE) {
+      const report = await run(store, market, at)
+      expect(report.did.results).toMatchObject({ gaveUp: 0, problem: null })
+      const { outcomes } = await readMinutes(store, at, at)
+      found.push(...outcomes.map(({ ticker }) => ticker))
+    }
+    expect(found.sort()).toEqual(expected)
+    const waiting = (await readResultsState(store)).events
+    expect(waiting.filter(({ closeTs }) => closeTs <= back)).toEqual([])
+  })
+
+  it("has failed when no odds were written down, and says why", async () => {
+    const good = await run(blobLike(), fakeMarket(), START)
+    expect(good.failed).toBeUndefined()
+
+    const market = fakeMarket()
+    market.kalshi.failure = new Error("Kalshi is away.")
+    const away = await run(blobLike(), market, START)
+    expect(away.failed).toBe("No odds were written down for this minute.")
+  })
+
+  it("has failed when the odds could not be saved", async () => {
+    const store: DocumentStore = {
+      ...blobLike(),
+      compareAndSwap: () => Promise.reject(new Error("The store is full.")),
+    }
+    const report = await run(store, fakeMarket(), START)
+    expect(report.did.predictions).toBe(0)
+    expect(report.failed).toContain("No odds were written down")
+    expect(report.did.problems).toContain("The store is full.")
+  })
+
+  it("has failed when the database cannot be reached, with the odds safe in the journal", async () => {
+    const store = blobLike()
+    const report = await run(store, fakeMarket(), START, {
+      openDb: () => Promise.reject(new Error("No connection.")),
+    })
+    expect(report.failed).toBe(
+      "The journal could not be copied into the database."
+    )
+    expect(report.did.problems).toEqual(["No connection."])
+    expect(report.did.predictions).toBeGreaterThan(0)
+    // It is not tried again in the same quarter of an hour, so the next minute is a good one.
+    const next = await run(store, fakeMarket(), START + MINUTE)
+    expect(next.failed).toBeUndefined()
+  })
+
+  it("has failed when the database is full, with the odds safe in the journal", async () => {
+    const store = blobLike()
+    // The job asks for the size first, and for nothing else once it is too big.
+    const sizes = [{ bytes: 900_000_001 }]
+    const full = { select: () => ({ from: () => Promise.resolve(sizes) }) }
+    const report = await run(store, fakeMarket(), START, {
+      openDb: () => Promise.resolve(full as unknown as Db),
+    })
+    expect(report.did.journal).toMatchObject({
+      status: "database_full",
+      copied: 0,
+    })
+    expect(report.failed).toBe(
+      "The database has reached the journal's limit, so nothing more is copied into it."
+    )
+    expect(report.did.predictions).toBeGreaterThan(0)
   })
 
   it("does not wait for a Bitcoin history that never comes", async () => {

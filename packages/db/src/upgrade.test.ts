@@ -1,7 +1,7 @@
 /**
  * The version of the app from before there were accounts goes on writing for a
  * while after the tables have changed: a deployment replaces it, but functions
- * that already run finish their work. What it knows is in the first snapshot.
+ * that already run finish their work. What it knows is in its last snapshot.
  */
 import { readFileSync } from "node:fs"
 
@@ -9,13 +9,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { listMemberships } from "./accounts"
 import { ensureSchema } from "./client"
-import { MIGRATIONS } from "./migrations"
 import { withOperator } from "./tenancy"
 import { OPERATOR } from "./testing/accounts"
 import {
-  LOGINS,
+  BEFORE_ACCOUNTS,
+  deployAndSignIn,
   openTestDatabase,
-  signInAsApp,
+  SETUP_NAMES,
   signInAsOwner,
   type TestDatabase,
 } from "./testing/database"
@@ -28,7 +28,10 @@ interface OldTable {
 
 const { tables } = JSON.parse(
   readFileSync(
-    new URL("../migrations/meta/0000_snapshot.json", import.meta.url),
+    new URL(
+      `../migrations/meta/${BEFORE_ACCOUNTS.at(-1)?.tag.slice(0, 4)}_snapshot.json`,
+      import.meta.url
+    ),
     "utf8"
   )
 ) as { tables: Record<string, OldTable> }
@@ -67,6 +70,9 @@ const WORDS: Record<string, string> = {
   taker: "'yes'",
   index_source: "'official'",
   tier: "'retail'",
+  pick_finish: "'yes'",
+  pick_side: "'no'",
+  pick_confidence: "'unproven'",
   "predictions.verdict": "'trade'",
   "trials.verdict": "'promising'",
 }
@@ -105,11 +111,10 @@ beforeEach(async () => {
 })
 afterEach(() => test.close())
 
-describe.each(LOGINS)("signed in as %s", (login) => {
+describe.each(SETUP_NAMES)("signed in as %s", (setup) => {
   it("lets the version before accounts write and read as before", async () => {
     expect(old).toHaveLength(15)
-    await ensureSchema(test.db)
-    await signInAsApp(test, login)
+    await deployAndSignIn(test, setup)
     for (const table of old) {
       await test.postgres.exec(save(table))
       await test.postgres.exec(save(table))
@@ -119,7 +124,7 @@ describe.each(LOGINS)("signed in as %s", (login) => {
   })
 
   it("gives every row from before to the owner's account, and changes nothing else", async () => {
-    await ensureSchema(test.db, MIGRATIONS.slice(0, 1))
+    await ensureSchema(test.db, BEFORE_ACCOUNTS)
     for (const table of old) await test.postgres.exec(save(table))
     const all = async () => {
       const found = []
@@ -129,8 +134,7 @@ describe.each(LOGINS)("signed in as %s", (login) => {
     }
     const before = await all()
 
-    await ensureSchema(test.db)
-    await signInAsApp(test, login)
+    await deployAndSignIn(test, setup)
     expect(await all()).toEqual(before)
     const personal = old.filter(({ columns }) => "user_id" in columns)
     expect(personal).toHaveLength(9)

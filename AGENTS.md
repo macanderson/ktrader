@@ -5,7 +5,7 @@ markets and the hourly price-level ladders. It shows signals, links to the
 contract, backtests rules and can run one through a separate, guarded bot.
 Today it serves its owner. It is becoming a paid product for many customers.
 
-New here? Start with `docs/handoff.md`: what is finished, what is not, and what comes next.
+New here? If there is a `handoff/` folder, start with `handoff/README.md`: what is unfinished and what comes next.
 Read `docs/architecture.md` before changing how parts talk to each other: it
 describes what runs today. Read `docs/platform.md` before any work for customers:
 accounts, access, prices, contract types, strategies, the engine, the stream or
@@ -31,6 +31,7 @@ customers' bots.
 | `packages/ui`                   | `src/components`: shadcn/ui primitives written by the CLI. `src/kit`: components built for this project                                                                          |
 | `packages/platform-tests`       | Tests that need several parts of the platform at once                                                                                                                            |
 | `infra`                         | The AWS setup as code (AWS CDK). A project of its own, outside the pnpm workspace                                                                                                |
+| `handoff/`                      | Open work only. May be missing: see "Docs and handoff" below                                                                                                                     |
 | `research/`                     | Python: data download, studies, model fitting. `data/` is git-ignored                                                                                                            |
 | `macanderson/ktrader-contracts` | A private repository: ktrader's own contract types, models and strategies, published as a private package                                                                        |
 | `macanderson/ktrader-data`      | A private repository: research data and results, permissions, legal questions, customer matters                                                                                  |
@@ -59,6 +60,11 @@ sealed weeks, which follows its own plan.
 
 ## Rules
 
+- **Docs and handoff.** `docs/` holds what stays true: how things work, how to run them, the design and the brand.
+  No status, dates of progress, to-do lists, first-run results or test counts. Those go to `handoff/`, which the owner may
+  delete at any time. So nothing outside it may link to it or need it, and a rule or a warning never lives only there.
+  Delete an item from `handoff/` in the pull request that finishes it. Finished plans are deleted, not kept.
+  An agent's own handoff note is something else: see "Saved work".
 - **Secrets.** Never commit keys, `.env` files or anything under `data/`. The
   repository is public. ktrader's own API keys are read from server-side
   environment variables only. A customer's Kalshi key is kept encrypted through
@@ -69,6 +75,16 @@ sealed weeks, which follows its own plan.
   this repository, a pull request or a CI log. Permissions, legal questions and
   customer matters go to `macanderson/ktrader-data`. ktrader's paid models and
   strategies go to `macanderson/ktrader-contracts`.
+- **Saved work.** An agent can stop at any minute, and an agent on another account
+  has to finish the work. Commit after each step, and at least every 10 minutes
+  while files change. A message that begins with "WIP:" is fine. Read the diff, then
+  push. Keep one handoff note. Write it before the first edit, after each step,
+  before each long wait and at the end. The note says what is done, what comes next
+  and what the code does not show. It ends with a prompt that another agent can start
+  from. Notes go to the branch `handoff` of `macanderson/ktrader-data`, never into
+  this repository. `HOW.md` on that branch shows the form. On the owner's machine the
+  branch is the folder `~/Projects/ktrader-handoff`. Copy this rule into the prompt of
+  every agent you start.
 - **Public APIs.** Use documented public APIs only. Do not scrape kalshi.com and do
   not work around rate limits, geo-blocks or bot protection.
 - **Source rights.** Data from Kalshi or a price source, and any number worked out
@@ -112,6 +128,15 @@ sealed weeks, which follows its own plan.
   from before the platform still does, until it has moved there.
 - **Performance numbers.** A backtest or paper result shown to a customer or in
   public carries the notice of CFTC Rule 4.41 right beside it.
+- **Tests.** Every behaviour gets one. Never weaken, skip or delete a test to get
+  green. Use the stand-ins the packages have (`src/testing`, `?practice` in the web
+  app, `memoryStore()`). Do not measure wall-clock time: count processor time, or
+  wait for the event itself.
+- **Frozen research files.** Some files under `research/` may not change until two
+  tests have run. `research/README.md` lists them.
+- **Words for people.** Pages, errors, comments, docs and commit messages: plain
+  words, short sentences, sentence case, verbs on buttons, one name per thing, no
+  exclamation marks. An error says what went wrong and what to do now.
 - **UI primitives.** Add them with `pnpm dlx shadcn@latest add <name> -c apps/web`.
   Do not hand-edit `packages/ui/src/components`; extend in `src/kit` with `cva`.
 - **Accessibility.** Up and down are never colour alone: add a sign, an icon or

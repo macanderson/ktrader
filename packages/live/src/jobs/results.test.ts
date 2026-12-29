@@ -7,10 +7,12 @@ import type { DocumentStore } from "@ktrader/db"
 import { KalshiError } from "@ktrader/kalshi/rest"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { RESULT_WAIT_MS } from "../bars"
 import { systemClock } from "../clock"
 import {
   advance,
   collectResults,
+  followAgain,
   followPredictions,
   readResultsState,
   type ResultsRest,
@@ -89,6 +91,21 @@ function slowTrades(market: FakeMarket): {
   }
 }
 
+/** Kalshi without a result for anything. */
+const withoutResults = (market: FakeMarket): ResultsRest => ({
+  ...market.rest,
+  async event(ticker, signal) {
+    const answer = await market.rest.event(ticker, signal)
+    return {
+      ...answer,
+      markets: answer.markets.map((row) => ({
+        ...row,
+        spec: { ...row.spec, result: null, settledAt: null },
+      })),
+    }
+  },
+})
+
 /** What is kept of unfinished lists of trades. */
 const partsIn = async (store: DocumentStore): Promise<string[]> =>
   (await store.list("jobs/tapes/")).documents.map(({ name }) => name)
@@ -109,6 +126,7 @@ describe("collectResults", () => {
       outcomes: 0,
       tapes: 0,
       waiting: 0,
+      gaveUp: 0,
       problem: null,
     })
     expect(market.kalshi.requests).toEqual([])
@@ -172,6 +190,7 @@ describe("collectResults", () => {
       outcomes: 1,
       tapes: 1,
       waiting: 0,
+      gaveUp: 0,
       problem: null,
     })
 
@@ -325,6 +344,7 @@ describe("collectResults", () => {
       outcomes: 1,
       tapes: 0,
       waiting: 1,
+      gaveUp: 0,
       problem: null,
     })
     expect(await partsIn(store)).toHaveLength(1)
@@ -395,7 +415,7 @@ describe("collectResults", () => {
     await finish(look(store, rest, [], Date.now() + 12 * SECOND))
     expect(await partsIn(store)).toHaveLength(1)
 
-    vi.setSystemTime(CLOSE + 6 * HOUR + MINUTE)
+    vi.setSystemTime(CLOSE + 3 * HOUR + MINUTE)
     await finish(look(store, rest, [], Date.now() + 12 * SECOND))
     expect((await readResultsState(store)).events).toEqual([])
     expect(await partsIn(store)).toEqual([])
@@ -413,6 +433,7 @@ describe("collectResults", () => {
       outcomes: 0,
       tapes: 0,
       waiting: 1,
+      gaveUp: 0,
       problem: "Kalshi answered 503",
     })
 
@@ -421,37 +442,113 @@ describe("collectResults", () => {
     expect((await look(store, market.rest)).rows.outcomes).toHaveLength(1)
   })
 
-  it("asks less and less often, and gives up after six hours", async () => {
+  it("asks less and less often, and gives up after three hours", async () => {
     const store = memoryStore()
     const market = fakeMarket()
     await look(store, market.rest, [predicted()])
     // Kalshi never says how this one ended.
-    const silent: ResultsRest = {
-      ...market.rest,
-      async event(ticker, signal) {
-        const answer = await market.rest.event(ticker, signal)
-        return {
-          ...answer,
-          markets: answer.markets.map((row) => ({
-            ...row,
-            spec: { ...row.spec, result: null, settledAt: null },
-          })),
-        }
-      },
-    }
+    const silent = withoutResults(market)
     const asked: number[] = []
+    let gaveUp = 0
     for (let ts = CLOSE; ts <= CLOSE + 7 * HOUR; ts += MINUTE) {
       vi.setSystemTime(ts)
       const before = market.kalshi.requests.length
-      await look(store, silent)
+      gaveUp += (await look(store, silent)).report.gaveUp
       if (market.kalshi.requests.length > before) asked.push(ts - CLOSE)
     }
     expect(asked.slice(0, 5).map((ms) => ms / MINUTE)).toEqual([0, 1, 2, 3, 4])
     const pauses = asked.slice(1).map((ms, i) => ms - (asked[i] ?? 0))
     expect(Math.max(...pauses)).toBe(15 * MINUTE)
-    expect(asked.at(-1)).toBeLessThanOrEqual(6 * HOUR)
+    // One more question after the wait is over, and then it is dropped and counted.
+    expect(asked.at(-1)).toBeGreaterThan(RESULT_WAIT_MS)
+    expect(asked.at(-1)).toBeLessThanOrEqual(RESULT_WAIT_MS + 15 * MINUTE)
     expect(asked.length).toBeLessThan(40)
+    expect(gaveUp).toBe(1)
     expect((await readResultsState(store)).events).toEqual([])
+  })
+
+  it("finds the result of a contract that closed while nobody was asking", async () => {
+    const store = memoryStore()
+    const market = fakeMarket()
+    await look(store, market.rest, [predicted()])
+    vi.setSystemTime(CLOSE + 30 * HOUR)
+    // Another prediction comes first, as in the minute job. It drops nothing.
+    await followPredictions(store, [], Date.now())
+    const { rows, report } = await look(store, market.rest)
+    expect(rows.outcomes).toMatchObject([{ ticker: WINDOW, result: "yes" }])
+    expect(report).toMatchObject({ outcomes: 1, waiting: 0, gaveUp: 0 })
+  })
+
+  it("does not count the time Kalshi was away as waiting for a result", async () => {
+    const store = memoryStore()
+    const market = fakeMarket()
+    await look(store, market.rest, [predicted()])
+    market.kalshi.failure = new KalshiError("Kalshi answered 503", 503, "down")
+    for (let ts = CLOSE; ts <= CLOSE + 8 * HOUR; ts += 30 * MINUTE) {
+      vi.setSystemTime(ts)
+      expect((await look(store, market.rest)).report).toMatchObject({
+        waiting: 1,
+        gaveUp: 0,
+      })
+    }
+    market.kalshi.failure = null
+    expect((await look(store, market.rest)).rows.outcomes).toHaveLength(1)
+  })
+
+  it("gives up on an event that Kalshi does not know", async () => {
+    const store = memoryStore()
+    const market = fakeMarket()
+    await look(store, market.rest, [predicted()])
+    market.kalshi.unlisted.add(EVENT)
+    vi.setSystemTime(CLOSE)
+    expect((await look(store, market.rest)).report.waiting).toBe(1)
+    vi.setSystemTime(CLOSE + RESULT_WAIT_MS + MINUTE)
+    expect((await look(store, market.rest)).report).toMatchObject({
+      waiting: 0,
+      gaveUp: 1,
+    })
+  })
+
+  it("reads a list from before the first missed answer was kept", async () => {
+    const store = memoryStore()
+    const event = {
+      eventTicker: EVENT,
+      closeTs: CLOSE,
+      open: [WINDOW],
+      average: [],
+      tapes: [],
+      nextTs: CLOSE,
+    }
+    await store.write(
+      "jobs/minute.json",
+      JSON.stringify({ events: [event], sizes: {} })
+    )
+    expect((await readResultsState(store)).events).toEqual([event])
+    vi.setSystemTime(CLOSE + 10 * HOUR)
+    const { rows } = await look(store, fakeMarket().rest)
+    expect(rows.outcomes).toHaveLength(1)
+  })
+})
+
+describe("followAgain", () => {
+  const lost = { eventTicker: EVENT, closeTs: CLOSE, tickers: [WINDOW] }
+
+  it("has a finished contract looked up once more", async () => {
+    const store = memoryStore()
+    vi.setSystemTime(CLOSE + 26 * HOUR)
+    await followAgain(store, [lost], Date.now())
+    const { rows, report } = await look(store, fakeMarket().rest)
+    expect(rows.outcomes).toMatchObject([{ ticker: WINDOW, result: "yes" }])
+    expect(rows.tierResults).toHaveLength(4)
+    expect(report).toMatchObject({ outcomes: 1, tapes: 1, waiting: 0 })
+  })
+
+  it("adds nothing that is on the list already", async () => {
+    const store = memoryStore()
+    await followPredictions(store, [predicted()], Date.now())
+    const version = (await store.read("jobs/minute.json"))?.etag
+    await followAgain(store, [lost], Date.now())
+    expect((await store.read("jobs/minute.json"))?.etag).toBe(version)
   })
 })
 
@@ -482,7 +579,7 @@ describe("advance", () => {
     expect(advance(empty, new Map(), [predicted()], CLOSE)).toEqual(empty)
   })
 
-  it("stops waiting for an average after half an hour", () => {
+  it("stops waiting for an average half an hour after the first answer without one", () => {
     const waiting = {
       events: [
         {
@@ -492,12 +589,22 @@ describe("advance", () => {
           average: [WINDOW],
           tapes: [],
           nextTs: CLOSE,
+          missedTs: CLOSE,
         },
       ],
       sizes: { KXBTC15M: newSizeHistory() },
     }
-    const at = (ms: number) => advance(waiting, new Map(), [], CLOSE + ms)
-    expect(at(30 * MINUTE)).toEqual(waiting)
-    expect(at(30 * MINUTE + 1).events).toEqual([])
+    const answered = {
+      resolved: new Map(),
+      averaged: new Set<string>(),
+      counted: new Map(),
+      wasRead: true,
+    }
+    const at = (ms: number, found = new Map([[EVENT, answered]])) =>
+      advance(waiting, found, [], CLOSE + ms).events
+    expect(at(30 * MINUTE)).toMatchObject([{ average: [WINDOW] }])
+    expect(at(30 * MINUTE + 1)).toEqual([])
+    // Never without having asked.
+    expect(at(HOUR, new Map())).toEqual(waiting.events)
   })
 })

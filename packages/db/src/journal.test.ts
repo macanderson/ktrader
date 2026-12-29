@@ -1,4 +1,4 @@
-import type { Prediction } from "@ktrader/core"
+import type { Prediction, SavedPick } from "@ktrader/core"
 import {
   afterAll,
   beforeAll,
@@ -11,7 +11,18 @@ import {
 
 import { type DocumentStore, memoryStore } from "./blob"
 import { type Db, ensureSchema } from "./client"
-import { flushJournal, type Minute, readMinutes, recordMinute } from "./journal"
+import {
+  flushJournal,
+  isNearlyFull,
+  journalLimit,
+  listUnresolved,
+  type Minute,
+  oldestUncopied,
+  readJournalState,
+  readMinutes,
+  recordMinute,
+  spaceInWords,
+} from "./journal"
 import {
   type Around,
   openTestDatabase,
@@ -30,10 +41,28 @@ const MINUTE = 60_000
 const QUARTER = 15 * MINUTE
 const HOUR = 60 * MINUTE
 
+const anyNumber = expect.any(Number) as unknown
+
 let store: DocumentStore
 beforeEach(() => {
   store = memoryStore()
 })
+
+const EMPTY: Minute = {
+  predictions: [],
+  outcomes: [],
+  tierResults: [],
+  whaleOrders: [],
+  news: [],
+}
+
+const PICK: SavedPick = {
+  finish: "yes",
+  side: "no",
+  buyUpTo: 4_000,
+  sellFrom: 4_700,
+  confidence: "margin",
+}
 
 const names = async (prefix = "") =>
   (await store.list(prefix)).documents.map((document) => document.name)
@@ -117,6 +146,8 @@ describe("recordMinute", () => {
       { featureVersion: 2 ** 31 },
       { verdict: { kind: "wait", reason: "bored" as "closing" } },
       { id: "TEST-A@1" },
+      { pick: { ...PICK, buyUpTo: 10_001 } },
+      { pick: { ...PICK, confidence: "sure" as "backed" } },
     ]
     const rows = broken.map((row, i) =>
       prediction({ ticker: `BAD-${i}`, ...row })
@@ -150,6 +181,22 @@ describe("recordMinute", () => {
     expect(await names()).toEqual([])
   })
 
+  it("reads a minute from before picks were saved as one without picks", async () => {
+    const { pick: _pick, ...old } = prediction()
+    const saved = { ...EMPTY, predictions: [old] }
+    await store.write("journal/2026-12-28/13-15.json", JSON.stringify(saved))
+    const { predictions } = await readMinutes(store, NOW, NOW)
+    expect(predictions).toEqual([prediction({ pick: null })])
+
+    // Adding to it does not lose it either.
+    const later = prediction({ ticker: "TEST-B", pick: PICK })
+    await recordMinute(store, NOW, { predictions: [later] })
+    expect((await readMinutes(store, NOW, NOW)).predictions).toEqual([
+      prediction({ pick: null }),
+      later,
+    ])
+  })
+
   it("goes on after a damaged document", async () => {
     await store.write("journal/2026-12-28/13-15.json", '{"predictions":[{}]}')
     await recordMinute(store, NOW, minute)
@@ -172,15 +219,29 @@ describe("readMinutes", () => {
   })
 
   it("finds nothing in an empty store or a span that ends before it starts", async () => {
-    const nothing = {
-      predictions: [],
-      outcomes: [],
-      tierResults: [],
-      whaleOrders: [],
-      news: [],
-    }
-    expect(await readMinutes(store, NOW, NOW + HOUR)).toEqual(nothing)
-    expect(await readMinutes(store, NOW + HOUR, NOW)).toEqual(nothing)
+    expect(await readMinutes(store, NOW, NOW + HOUR)).toEqual(EMPTY)
+    expect(await readMinutes(store, NOW + HOUR, NOW)).toEqual(EMPTY)
+  })
+})
+
+describe("the journal's limit", () => {
+  it("is a setting, and 900 MB without a usable one", () => {
+    expect(journalLimit({ JOURNAL_LIMIT_MB: "8000" })).toBe(8_000_000_000)
+    for (const JOURNAL_LIMIT_MB of [undefined, "", " ", "0", "-5", "lots"])
+      expect(journalLimit({ JOURNAL_LIMIT_MB })).toBe(900_000_000)
+  })
+
+  it("is worth a word from 70% on", () => {
+    const at = (usedBytes: number) => ({
+      usedBytes,
+      limitBytes: 1_000_000_000,
+      ts: NOW,
+    })
+    expect(isNearlyFull(at(699_999_999))).toBe(false)
+    expect(isNearlyFull(at(700_000_000))).toBe(true)
+    expect(spaceInWords(at(700_000_000))).toBe(
+      "The database holds 700 MB of the 1000 MB the journal may fill (70%). At 100% nothing more is copied into it."
+    )
   })
 })
 
@@ -265,6 +326,7 @@ describe("flushJournal", () => {
       copied: 0,
       waiting: 0,
       damaged: [],
+      space: null,
     })
     expect(openDb).toHaveBeenCalledTimes(1)
   })
@@ -331,6 +393,7 @@ describe("flushJournal", () => {
       copied: 0,
       waiting: 40,
       damaged: [],
+      space: null,
     })
     expect(await names("journal/")).toHaveLength(40)
 
@@ -432,6 +495,7 @@ describe("flushJournal", () => {
         "journal/2026-12-28/13-17.json",
         "journal/notes.txt",
       ],
+      space: { usedBytes: anyNumber, limitBytes: 900_000_000, ts: anyNumber },
     })
     expect(await count("predictions")).toBe(2)
     expect(await count("outcomes")).toBe(0)
@@ -442,29 +506,149 @@ describe("flushJournal", () => {
     ])
   })
 
-  it("stops writing before the free plan is full", async () => {
-    await recordMinute(store, NOW, { predictions: [prediction()] })
+  /** Runs `work` with a database that says it is this big. */
+  async function pretending(bytes: number, work: () => Promise<void>) {
     await test.postgres.exec(`
       create schema pretend;
       create function pretend.pg_database_size(name) returns bigint
-        language sql as 'select 900000001::bigint';
+        language sql as 'select ${bytes}::bigint';
       set search_path = pretend, pg_catalog, public`)
     try {
-      expect(await flushJournal(store, NOW, open)).toEqual({
-        status: "database_full",
-        copied: 0,
-        waiting: 1,
-        damaged: [],
-      })
+      await work()
     } finally {
       await test.postgres.exec(
         "set search_path = public; drop schema pretend cascade"
       )
     }
+  }
+
+  it("stops writing before the free plan is full", async () => {
+    await recordMinute(store, NOW, { predictions: [prediction()] })
+    const space = { usedBytes: 900_000_001, limitBytes: 900_000_000, ts: NOW }
+    await pretending(space.usedBytes, async () => {
+      expect(await flushJournal(store, NOW, open)).toEqual({
+        status: "database_full",
+        copied: 0,
+        waiting: 1,
+        damaged: [],
+        space,
+      })
+    })
+    expect(await readJournalState(store)).toEqual({ space, copiedTs: null })
     expect(await count("predictions")).toBe(0)
     expect(await flushJournal(store, NOW + QUARTER, open)).toMatchObject({
       status: "done",
       copied: 1,
+    })
+    expect((await readJournalState(store)).copiedTs).toBe(NOW + QUARTER)
+  })
+
+  it("goes by the limit it is given, and remembers how full it was", async () => {
+    await recordMinute(store, NOW, { predictions: [prediction()] })
+    await pretending(900_000_001, async () => {
+      expect(await flushJournal(store, NOW, open, 5_000_000_000)).toMatchObject(
+        { status: "done", copied: 1, waiting: 0 }
+      )
+    })
+    expect(await readJournalState(store)).toEqual({
+      space: { usedBytes: 900_000_001, limitBytes: 5_000_000_000, ts: NOW },
+      copiedTs: NOW,
+    })
+  })
+
+  it("goes on from progress that was saved without the size", async () => {
+    await recordMinute(store, NOW, { predictions: [prediction()] })
+    await flushJournal(store, NOW, open)
+    const [saved] = (await store.list("journal/")).documents
+    await store.write(
+      "journal-progress.json",
+      JSON.stringify({ window: 0, done: { [saved!.name]: saved!.etag } })
+    )
+    expect(await readJournalState(store)).toEqual({
+      space: null,
+      copiedTs: null,
+    })
+    // What was marked as copied still is.
+    expect(await flushJournal(store, NOW + QUARTER, open)).toMatchObject({
+      copied: 0,
+      waiting: 0,
+    })
+  })
+
+  describe("oldestUncopied", () => {
+    it("is the first minute that is not in the database", async () => {
+      expect(await oldestUncopied(store)).toBeNull()
+      await recordMinute(store, NOW, { predictions: [prediction()] })
+      expect(await oldestUncopied(store)).toBe(NOW)
+      await flushJournal(store, NOW, open)
+      expect(await oldestUncopied(store)).toBeNull()
+      const later = NOW + 3 * MINUTE
+      await recordMinute(store, later, {
+        predictions: [prediction({ ts: later })],
+      })
+      expect(await oldestUncopied(store)).toBe(later)
+    })
+  })
+
+  describe("listUnresolved", () => {
+    const closing = (ticker: string, closeTs: number): Prediction =>
+      prediction({ ticker, eventTicker: `${ticker}-E`, closeTs })
+
+    it("names every contract with a prediction and no result, once", async () => {
+      await recordMinute(store, NOW, {
+        predictions: [
+          closing("A", NOW + 10 * MINUTE),
+          closing("B", NOW + 20 * MINUTE),
+          closing("C", NOW + 30 * MINUTE),
+          closing("D", NOW + 40 * MINUTE),
+        ],
+        outcomes: [outcome({ ticker: "B" })],
+      })
+      await recordMinute(store, NOW + MINUTE, {
+        predictions: [
+          prediction({
+            ticker: "C",
+            eventTicker: "C-E",
+            closeTs: NOW + 30 * MINUTE,
+            ts: NOW + MINUTE,
+          }),
+        ],
+      })
+      await flushJournal(store, NOW + 2 * MINUTE, open)
+      // After the first moment, and up to and including the last.
+      const to = NOW + 30 * MINUTE
+      expect(await listUnresolved(test.db, NOW, to)).toEqual({
+        events: [
+          { eventTicker: "A-E", closeTs: NOW + 10 * MINUTE, tickers: ["A"] },
+          { eventTicker: "C-E", closeTs: to, tickers: ["C"] },
+        ],
+        through: to,
+      })
+      expect(
+        (await listUnresolved(test.db, NOW + 10 * MINUTE, to)).events
+      ).toMatchObject([{ eventTicker: "C-E" }])
+    })
+
+    it("ends a page that is too full between two closes", async () => {
+      const many = (name: string, count: number, closeTs: number) =>
+        Array.from({ length: count }, (_, i) =>
+          prediction({ ticker: `${name}-${i}`, eventTicker: name, closeTs })
+        )
+      await recordMinute(store, NOW, {
+        predictions: [
+          ...many("A", 600, NOW + 10 * MINUTE),
+          ...many("B", 600, NOW + 20 * MINUTE),
+        ],
+      })
+      await flushJournal(store, NOW, open)
+      const to = NOW + HOUR
+      const first = await listUnresolved(test.db, NOW, to)
+      expect(first.through).toBe(NOW + 10 * MINUTE)
+      expect(first.events).toMatchObject([{ eventTicker: "A" }])
+      expect(first.events[0]?.tickers).toHaveLength(600)
+      const second = await listUnresolved(test.db, first.through, to)
+      expect(second.through).toBe(to)
+      expect(second.events[0]?.tickers).toHaveLength(600)
     })
   })
 

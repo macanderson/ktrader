@@ -1,0 +1,62 @@
+import { createHash } from "node:crypto"
+
+import type * as Pg from "pg"
+import { expect, it, vi } from "vitest"
+
+import { getDb, SchemaError } from "./client"
+import { MIGRATIONS } from "./migrations"
+
+const { asked, log } = vi.hoisted(() => ({
+  asked: [] as string[],
+  log: [] as [hash: string, when: number][],
+}))
+
+// The app's own pool, but its questions end here instead of at a server.
+vi.mock("pg", async (importOriginal) => {
+  const original = await importOriginal<typeof Pg>()
+  class Pool extends original.Pool {
+    constructor(config?: Pg.PoolConfig) {
+      super(config)
+      Object.assign(this, {
+        query: ({ text }: { text: string }) => {
+          asked.push(text)
+          return Promise.resolve({ rows: log })
+        },
+        connect: () => Promise.reject(new Error("no transaction here")),
+      })
+    }
+  }
+  return { ...original, Pool }
+})
+
+it("only looks at which migrations there are, and refuses a database without them", async () => {
+  vi.stubEnv("DATABASE_URL", "postgres://nobody@127.0.0.1:1/nothing")
+  await expect(getDb()).rejects.toThrow(SchemaError)
+  await expect(getDb()).rejects.toThrow("0000_init")
+
+  // The version from before picks were saved. The app writes them, so it waits for their columns.
+  const apply = (upTo: string) => {
+    const end = MIGRATIONS.findIndex(({ tag }) => tag === upTo)
+    if (end < 0) throw new Error(`There is no migration ${upTo}.`)
+    log.splice(
+      0,
+      log.length,
+      ...MIGRATIONS.slice(0, end + 1).map(({ sql, when }): [string, number] => [
+        createHash("sha256").update(sql).digest("hex"),
+        when,
+      ])
+    )
+  }
+  apply("0002_validate_allowed_values")
+  await expect(getDb()).rejects.toThrow("0003_saved_pick")
+
+  // The app does not wait for the one after it, which only checks older rows.
+  apply("0003_saved_pick")
+  expect(await getDb()).not.toBe(null)
+
+  expect(asked).toHaveLength(4)
+  for (const question of asked)
+    expect(question).toMatch(
+      /^select "hash", "created_at" from "drizzle"\."ktrader_migrations"$/
+    )
+})

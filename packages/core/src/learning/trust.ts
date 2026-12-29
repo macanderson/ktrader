@@ -129,6 +129,21 @@ function addEvent(
   }
 }
 
+/**
+ * What is `known`, as if the days of `earlier` had been watched as well. Evidence only
+ * adds up and fades, so this is the same as learning from all of them in a row. Days
+ * that are already in it never count twice.
+ */
+export function withEarlier(known: Learned, earlier: Learned): Learned {
+  if (earlier.day >= known.first) return known
+  const old = fade(earlier, known.day).before
+  return {
+    ...known,
+    first: earlier.first,
+    before: known.before.map((part, i) => add(part, old[i])),
+  }
+}
+
 /** What was trusted at `ts`. Nothing before the first of the nights. */
 export const trustOn = (nights: readonly Night[], ts: number): Trust =>
   nights.findLast((night) => night.ts <= ts)?.trust ?? []

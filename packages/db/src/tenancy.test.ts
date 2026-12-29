@@ -16,9 +16,10 @@ import {
   signal,
 } from "./testing/accounts"
 import {
-  LOGINS,
+  deployAndSignIn,
   openTestDatabase,
-  signInAsApp,
+  SETUP_NAMES,
+  SETUPS,
   signInAsOwner,
   type TestDatabase,
 } from "./testing/database"
@@ -348,13 +349,12 @@ describe("the two roles", () => {
   })
 })
 
-describe.each(LOGINS)("the app, signed in as %s", (login) => {
+describe.each(SETUP_NAMES)("the app, signed in as %s", (setup) => {
   let signedIn: TestDatabase
   beforeAll(async () => {
     signedIn = await openTestDatabase()
     await signInAsOwner(signedIn)
-    await ensureSchema(signedIn.db)
-    await signInAsApp(signedIn, login)
+    await deployAndSignIn(signedIn, setup)
     await fillCatalog(signedIn.db)
     await fillAccount(signedIn.db, 1)
     await fillAccount(signedIn.db, 2)
@@ -390,6 +390,50 @@ describe.each(LOGINS)("the app, signed in as %s", (login) => {
     )
     expect(rows).toEqual([{ ...signal(), result }])
   })
+
+  it.runIf(SETUPS[setup].app === "ktrader_runtime")(
+    "opens no gate, gives no right and sells nothing without taking a role",
+    async () => {
+      const { db: plain } = signedIn
+      for (const attempt of [
+        plain.insert(schema.launchGates).values({
+          gate: "bots",
+          open: true,
+          evidence: "none",
+          changedBy: "nobody",
+          changedTs: NOW,
+        }),
+        plain
+          .insert(schema.sourceRights)
+          .values({ source: "a", use: "display", evidence: "none" }),
+        plain
+          .insert(schema.contractTypeState)
+          .values({ contractTypeId: "a", onSale: true, changedTs: NOW }),
+        plain.insert(schema.billingEvents).values({ id: "a", receivedTs: NOW }),
+        plain
+          .insert(schema.products)
+          .values({ id: "a", name: "A", state: "on_sale" }),
+      ])
+        expect(await codeOf(attempt)).toBe("42501")
+    }
+  )
+
+  it.runIf(SETUPS[setup].logins !== "never")(
+    "lets a later deploy step reach every customer",
+    async () => {
+      await signedIn.postgres.exec("set session authorization ktrader_migrator")
+      const found = await withOperator(
+        OPERATOR,
+        "test",
+        (scope) => accountsIn(scope.db, "accounts"),
+        signedIn.db
+      )
+      await signedIn.postgres.exec(
+        `set session authorization ${SETUPS[setup].app}`
+      )
+      expect(found).toEqual(["account-1", "account-2", "owner"])
+    }
+  )
 
   it("knows no person but the owner", async () => {
     const people = await signedIn.db.select().from(schema.users)

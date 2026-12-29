@@ -22,11 +22,13 @@ import {
   defaultPlan,
   type Fill,
   type Order,
+  orderSize,
   type OrderStatus,
   type Position,
   type RiskLimits,
   type RunMode,
   type SignalHead,
+  sizedPlan,
   type StopReason,
   takesDefaultPlan,
 } from "@ktrader/core"
@@ -309,6 +311,28 @@ export const setBotLimits = (
   now: number,
   limits: RiskLimits
 ): Promise<void> => changeBotControl(store, viewer, now, () => ({ limits }))
+
+/**
+ * Another number of contracts in every buy, on paper. That is another rule, so
+ * a run that is under way ends, and the permission is taken back: the new size
+ * trades only after a new arm. The size the plan has already changes nothing.
+ * Answers with the reason when this plan keeps its size, and null when it is done.
+ */
+export async function setBotOrderSize(
+  store: DocumentStore,
+  viewer: Viewer,
+  now: number,
+  contracts: number
+): Promise<string | null> {
+  let problem: string | null = null
+  await changeBotControl(store, viewer, now, (current) => {
+    const sized = sizedPlan(current, contracts)
+    problem = sized.ok ? null : sized.reason
+    if (!sized.ok || orderSize(current) === contracts) return null
+    return { plan: sized.plan, armedUntil: 0 }
+  })
+  return problem
+}
 
 /**
  * What to trade, where, and what to do with positions at a stop. A run that is

@@ -25,6 +25,9 @@ import type {
   Outcome,
   ParentOrder,
   PathPoint,
+  PickLine,
+  PickRecord,
+  Plan,
   Prediction,
   Print,
   Quote,
@@ -47,6 +50,7 @@ import {
   PRICE_ONE,
 } from "@ktrader/core"
 import { createFlowTracker } from "@ktrader/core/flow/stats"
+import { planOf } from "@ktrader/core/plan"
 import { PRESETS } from "@ktrader/core/rules/presets"
 import { createRandom } from "@ktrader/core/testing/random"
 import { formatEvent, formatMarket } from "@ktrader/kalshi/tickers"
@@ -146,6 +150,35 @@ const scoreOf = (
   ...edgesOf(odds.blended, quote),
   verdict,
 })
+
+/** The sample's doubt about its odds. Small, so that every sample call clears it. */
+const ODDS_ERROR = 0.005
+
+/** ktrader's plan for a sample, by the engine's own rules. */
+export const samplePlan = (
+  spec: MarketSpec,
+  quote: Quote,
+  { ts, model, blended, modelWeight }: Score
+): Plan | null =>
+  planOf({
+    now: ts,
+    spec,
+    quote,
+    fair:
+      model === null
+        ? null
+        : {
+            ticker: spec.ticker,
+            ts,
+            yes: model,
+            expected: PRICE,
+            sd: 96,
+            z: 0,
+          },
+    blended,
+    modelWeight,
+    oddsError: blended === null ? null : ODDS_ERROR,
+  })
 
 export const windowQuote = quoteOf(windowSpec.ticker, 53, 55)
 export const upScore = scoreOf(
@@ -327,6 +360,13 @@ const contract = (
   const side = (edgeNo ?? -Infinity) > (edgeYes ?? -Infinity) ? "no" : "yes"
   const edge = (side === "yes" ? edgeYes : edgeNo) ?? 0
   const price = side === "yes" ? (ask ?? 0) : 100 - (bid ?? 0)
+  const score = scoreOf(
+    quote,
+    { model: odds, blended, modelWeight: 1 },
+    edge >= LEAST_EDGE
+      ? tradeAt(side, price, edge / 100)
+      : { kind: "wait", reason: blended === null ? "no_quote" : "fair_price" }
+  )
   return {
     spec,
     quote,
@@ -338,13 +378,8 @@ const contract = (
       sd: 260,
       z: 0,
     },
-    score: scoreOf(
-      quote,
-      { model: odds, blended, modelWeight: 1 },
-      edge >= LEAST_EDGE
-        ? tradeAt(side, price, edge / 100)
-        : { kind: "wait", reason: blended === null ? "no_quote" : "fair_price" }
-    ),
+    score,
+    plan: samplePlan(spec, quote, score),
   }
 }
 
@@ -564,6 +599,7 @@ const currentWindow: WindowView = {
     z: 0.4,
   },
   score: upScore,
+  plan: samplePlan(windowSpec, windowQuote, upScore),
   path: samplePath,
   settling: null,
   book: null,
@@ -596,6 +632,7 @@ export const sampleDesk: Desk = {
       { model: null, blended: null, modelWeight: 0.6 },
       { kind: "wait", reason: "no_quote" }
     ),
+    plan: null,
     path: [],
     flow: null,
     flowState: "not_open",
@@ -609,6 +646,11 @@ export const sampleDesk: Desk = {
 /** Half a minute before the close, with almost half of the result counted. */
 const LAST_SECONDS = CLOSE - 32 * SECOND
 const lastQuote = quoteOf(windowSpec.ticker, 91, 92)
+const lastScore = scoreOf(
+  lastQuote,
+  { model: 0.94, blended: 0.93, modelWeight: 0.6 },
+  { kind: "wait", reason: "news_window" }
+)
 const waitForNews = (view: ContractView): ContractView => ({
   ...view,
   score: { ...view.score, verdict: { kind: "wait", reason: "news_window" } },
@@ -634,11 +676,8 @@ export const closingDesk: Desk = {
       sd: 21,
       z: 1.56,
     },
-    score: scoreOf(
-      lastQuote,
-      { model: 0.94, blended: 0.93, modelWeight: 0.6 },
-      { kind: "wait", reason: "news_window" }
-    ),
+    score: lastScore,
+    plan: samplePlan(windowSpec, lastQuote, lastScore),
     path: pathUntil(LAST_SECONDS),
     settling: { readings: 28, average: 50_104.31, needed: 50_049.77 },
     flowFrom: OPEN + 97 * SECOND,
@@ -794,6 +833,52 @@ export const sampleBins: CalibrationBin[] = [
     high: Math.min(1, actual + margin),
   }
 })
+
+/** Enough picks in all, too few that results have backed. */
+const pickLine = (
+  confidence: PickLine["confidence"],
+  contracts: number,
+  days: number,
+  [low, right, high, expected]: [number, number, number, number],
+  [bought, made, margin]: [number, number, number]
+): PickLine => ({
+  confidence,
+  contracts,
+  days,
+  right,
+  low,
+  high,
+  expected,
+  hasEnough: contracts >= 100 && days >= 20,
+  buying: {
+    priced: Math.round(contracts * 0.9),
+    bought,
+    days,
+    made: made * 100,
+    margin: margin * 100,
+    hasEnough: bought >= 100 && days >= 20,
+  },
+})
+export const samplePicks: PickRecord = {
+  all: pickLine(
+    null,
+    1_980,
+    21,
+    [0.762, 0.784, 0.804, 0.791],
+    [604, -1.3, 2.9]
+  ),
+  lines: [
+    pickLine("backed", 38, 9, [0.63, 0.82, 0.92, 0.79], [17, 4.1, 21.6]),
+    pickLine("margin", 412, 21, [0.74, 0.79, 0.83, 0.78], [131, -0.4, 6.8]),
+    pickLine(
+      "unproven",
+      1_530,
+      21,
+      [0.757, 0.782, 0.805, 0.794],
+      [456, -1.8, 3.4]
+    ),
+  ],
+}
 
 /** A random walk from nothing to `total` dollars, with a trade every three hours or every `gap`. */
 export const equityOf = (
@@ -1107,6 +1192,7 @@ export const samplePredictions: {
       verdict: call
         ? tradeAt(call, call === "yes" ? market + 1 : 101 - market, 5.2)
         : { kind: "wait", reason: i % 3 === 0 ? "unproven" : "fair_price" },
+      pick: null,
       features: [],
       featureVersion: 1,
       modelVersion: "sample",

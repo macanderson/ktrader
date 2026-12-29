@@ -31,6 +31,14 @@ export const micros = (name: string) => bigint(name, { mode: "number" })
 /** Hundredths of a contract. */
 export const qty = (name: string) => bigint(name, { mode: "number" })
 
+/** The words of a list as SQL, with commas between them. */
+export const listed = (allowed: Record<string, true>) =>
+  sql.raw(
+    Object.keys(allowed)
+      .map((word) => `'${word}'`)
+      .join(", ")
+  )
+
 /**
  * Lets the database refuse a word that is not in the list: a rule about "final"
  * must not miss a "Final". Name the type, and the compiler keeps the list complete.
@@ -39,15 +47,7 @@ export const words = <T extends string>(
   name: string,
   column: SQLWrapper,
   allowed: Record<T, true>
-) =>
-  check(
-    name,
-    sql`${column} in (${sql.raw(
-      Object.keys(allowed)
-        .map((word) => `'${word}'`)
-        .join(", ")
-    )})`
-  )
+) => check(name, sql`${column} in (${listed(allowed)})`)
 
 /* Who may see a row */
 
@@ -79,6 +79,9 @@ export const ownedBy = (account: AnyPgColumn) => [
   }),
   seenByOperators(),
 ]
+
+/** For a table that is nothing to customers. */
+export const operatorsOnly = () => [seenByOperators()]
 
 /** For a table that customers may read a part of. Every part of it is written by operators and jobs. */
 export const shownWhen = (condition: SQL) => [
@@ -122,10 +125,15 @@ export const users = ktrader.table(
       .notNull()
       .default(sql`now()`),
   },
-  (t) =>
-    shownWhen(
+  (t) => [
+    words<"owner" | "member">("users_role", t.role, {
+      owner: true,
+      member: true,
+    }),
+    ...shownWhen(
       sql`exists (select 1 from ktrader.members m where m.user_id = ${t.id} and m.account_id = ${currentAccount})`
-    )
+    ),
+  ]
 )
 
 /** Which account a row belongs to. Accounts are closed, never deleted, so nothing cascades from here. */

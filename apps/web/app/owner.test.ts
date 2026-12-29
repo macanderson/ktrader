@@ -1,3 +1,4 @@
+import type * as Db from "@ktrader/db"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { noKey, SIGNED_OUT, VERCEL_SIGNS } from "../lib/owner/lock"
@@ -302,5 +303,37 @@ describe("how and where the app runs", () => {
     expect(owner.lockState()).toBe("locked")
     carry(null)
     expect((await owner.requireOwner())?.status).toBe(401)
+  })
+})
+
+describe("what an account includes", () => {
+  it("is asked with the feature that a page names", async () => {
+    const owner = await startedWith({})
+    expect(await owner.requireViewerPage("journal")).toMatchObject({
+      userId: "owner",
+    })
+    expect(await owner.viewerWith("real_money")).not.toBeNull()
+  })
+
+  it("leaves out what the account does not have, and tells that from a stranger", async () => {
+    vi.doMock("@ktrader/db", async (original) => ({
+      ...(await original<typeof Db>()),
+      getViewer: () => Promise.resolve({ userId: "someone", role: "member" }),
+    }))
+    const owner = await startedWith({})
+    for (const feature of ["live", "journal", "real_money"] as const)
+      expect(await owner.requireViewerPage(feature), feature).toBeNull()
+    expect(await owner.requireViewerPage("signed_in")).toMatchObject({
+      userId: "someone",
+    })
+    vi.doUnmock("@ktrader/db")
+  })
+
+  it("is not looked at for a stranger, who goes to the sign-in page", async () => {
+    const owner = await startedWith({ OWNER_ACCESS_KEY: MADE_UP_KEY })
+    carry(null)
+    await expect(owner.requireViewerPage("live")).rejects.toThrow(
+      "redirect to /sign-in"
+    )
   })
 })

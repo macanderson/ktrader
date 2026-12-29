@@ -1,0 +1,66 @@
+/**
+ * When each scheduled job last ran, and when it last did what it is there for.
+ * `/api/jobs/health` reads it. One small document per job, so that two jobs that
+ * end together do not get in each other's way.
+ */
+import type { DocumentStore } from "@ktrader/db"
+import { jsonDocument, updateDocument } from "@ktrader/db"
+import type { JsonDocument } from "@ktrader/db"
+import { isMoment, isText, orNull, shape } from "@ktrader/db/check"
+
+/** Every address under /api/cron. */
+export const JOBS = [
+  "archive",
+  "history",
+  "minute",
+  "news",
+  "pack",
+  "record",
+  "repair",
+] as const
+export type JobName = (typeof JOBS)[number]
+
+export interface JobRun {
+  /** When the last run ended, however it went. */
+  lastTs: number
+  /** When a run last ended well. Null when none has. */
+  goodTs: number | null
+  /** Why the last run failed, in plain words. Null when it went well. */
+  failed: string | null
+}
+
+const isRun = shape<JobRun>({
+  lastTs: isMoment,
+  goodTs: orNull(isMoment),
+  failed: orNull(isText),
+})
+
+/** "jobs/runs/minute.json" */
+const documentOf = (job: JobName): JsonDocument<JobRun> =>
+  jsonDocument(`jobs/runs/${job}.json`, (saved) =>
+    isRun(saved) ? saved : null
+  )
+
+/** Writes down how a run ended. The last good time stays when it failed. */
+export const saveRun = (
+  store: DocumentStore,
+  job: JobName,
+  { ts, failed }: { ts: number; failed: string | null }
+): Promise<void> =>
+  updateDocument(store, documentOf(job), (saved) => ({
+    lastTs: ts,
+    goodTs: failed === null ? ts : (saved?.goodTs ?? null),
+    failed,
+  }))
+
+/** How every job last did. Null for one that has not ended a run yet. */
+export async function readRuns(
+  store: DocumentStore
+): Promise<Record<JobName, JobRun | null>> {
+  const found = await Promise.all(
+    JOBS.map(
+      async (job) => [job, (await documentOf(job).load(store)).value] as const
+    )
+  )
+  return Object.fromEntries(found) as Record<JobName, JobRun | null>
+}

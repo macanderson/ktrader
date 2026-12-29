@@ -8,6 +8,7 @@ import { FeedBadge } from "@ktrader/ui/kit/feed-badge"
 import { LadderTable } from "@ktrader/ui/kit/ladder-table"
 import { LandingChart } from "@ktrader/ui/kit/landing-chart"
 import { OddsCompare } from "@ktrader/ui/kit/odds-compare"
+import { PickTable } from "@ktrader/ui/kit/pick-table"
 import { ReasonText } from "@ktrader/ui/kit/reason-text"
 import { SettlingStrip } from "@ktrader/ui/kit/settling-strip"
 import { SetupNotice } from "@ktrader/ui/kit/setup-notice"
@@ -18,7 +19,9 @@ import type {
   ContractRow,
   FeedState,
   MarketName,
+  NoTradeReason,
   ParentOrder,
+  Plan,
   Score,
   Verdict,
 } from "@ktrader/ui/lib/contract"
@@ -74,34 +77,71 @@ const buy: Verdict = {
   contracts: 160,
 }
 
+/** Up is worth 63¢. */
+const planUp: Plan = {
+  finish: "yes",
+  finishOdds: 0.63,
+  side: "yes",
+  odds: 0.63,
+  edge: 627,
+  buyUpTo: 5800,
+  sellFrom: 6500,
+  proven: true,
+  basis: {
+    ktrader: 0.67,
+    kalshi: 0.54,
+    weight: 0.6,
+    low: 0.59,
+    high: 0.67,
+    confidence: "backed",
+  },
+}
+/** The same without results behind it. */
+const notProven = (plan: Plan): Plan => ({
+  ...plan,
+  proven: false,
+  basis: {
+    ...plan.basis,
+    weight: 0,
+    low: null,
+    high: null,
+    confidence: "unproven",
+  },
+})
+
 describe("CallCard", () => {
   const card = (
     score: Score,
     {
       now = OPEN + 8 * MINUTE,
       quote = { bid: 5300, ask: 5500 },
+      plan = null,
     }: {
       now?: number | null
       quote?: { bid: number | null; ask: number | null }
+      plan?: Plan | null
     } = {}
   ) => (
     <CallCard
       market={updown}
       quote={{ ...quote, ts: score.ts }}
       score={score}
+      plan={plan}
       now={now}
       href={HREF}
     />
   )
 
   it("says up in a word, with the odds, the price, the edge and what to buy", () => {
-    const text = words(card(scoreOf(buy)))
+    const text = words(card(scoreOf(buy), { plan: planUp }))
     for (const part of [
-      "UP",
+      "Buy now UP",
       "Odds up 63%",
       "Kalshi price 55¢",
       "+6.3¢",
-      "Pay up to 58¢",
+      "Likely finish up 63% likely",
+      "Buy YES at 58¢ or less",
+      "Sell YES at 65¢ or more",
       "Contracts 160",
       "Costs $88.00 + fee",
       "Expected +$10.03",
@@ -156,15 +196,177 @@ describe("CallCard", () => {
     const text = words(element)
     expect(text).toContain("WAIT The price is fair")
     expect(text).toContain("−1.7¢")
-    expect(text).not.toContain("Pay up to")
     expect(renderToStaticMarkup(element)).toContain('data-tone="wait"')
+  })
+
+  describe("while waiting", () => {
+    const waiting = scoreOf({ kind: "wait", reason: "unproven" })
+    const down: Plan = {
+      finish: "no",
+      finishOdds: 0.7,
+      side: "no",
+      odds: 0.7,
+      edge: 120,
+      buyUpTo: 6700,
+      sellFrom: 7200,
+      proven: true,
+      basis: { ...planUp.basis, ktrader: 0.75, kalshi: 0.54 },
+    }
+
+    it("names the side ktrader leans to and its prices, and still makes no call", () => {
+      const element = card(waiting, { plan: down })
+      const text = words(element)
+      for (const part of [
+        "Wait, but leaning DOWN The edge is not proven",
+        "Odds down 70%",
+        "Kalshi price 47¢",
+        "+1.2¢",
+        "Likely finish down 70% likely",
+        "Buy NO at 67¢ or less",
+        "Sell NO at 72¢ or more",
+        "The call is wait.",
+      ])
+        expect(text).toContain(part)
+      const markup = renderToStaticMarkup(element)
+      expect(markup).toContain('data-tone="wait"')
+      expect(markup).not.toMatch(/bg-(up|down)-solid text/)
+    })
+
+    it("says when the prices rest on odds that results have not backed", () => {
+      const element = card(waiting, { plan: notProven(down) })
+      const text = words(element)
+      expect(text).toContain("so this is not a call")
+      expect(text).toContain("Wait, not proven. Leaning DOWN")
+      expect(text).toContain("Confidence Not proven")
+      expect(text).toContain("Our weight 0%")
+      expect(text).toContain("How often a pick like this is right is not known")
+      // Without results behind them the odds make no promise about being wrong.
+      expect(text).not.toContain("in 100")
+    })
+
+    it("says what the odds are made of and how sure they are", () => {
+      const text = words(card(waiting, { plan: planUp }))
+      for (const part of [
+        "Confidence Backed by results",
+        "ktrader says 67% for up",
+        "Kalshi says 54% for up",
+        "Our weight 60%",
+        "Likely 59–67%",
+        "about 37 in 100 picks are wrong",
+      ])
+        expect(text).toContain(part)
+    })
+
+    it("owns up when the difference from Kalshi may be luck", () => {
+      const basis = { ...planUp.basis, low: 0.5, confidence: "margin" } as const
+      const text = words(card(waiting, { plan: { ...planUp, basis } }))
+      expect(text).toContain("Confidence Within the margin of error")
+      expect(text).toContain("the difference may be luck")
+    })
+
+    it("blames no past results when Kalshi has no price", () => {
+      const unproven = notProven(planUp)
+      const plan: Plan = {
+        ...unproven,
+        buyUpTo: null,
+        sellFrom: null,
+        basis: { ...unproven.basis, kalshi: null, confidence: "unknown" },
+      }
+      const noPrice = scoreOf({ kind: "wait", reason: "no_quote" })
+      const text = words(card(noPrice, { plan }))
+      expect(text).toContain("Confidence Not known right now")
+      expect(text).toContain("Our weight – not available")
+      expect(text).not.toContain("not proven")
+      expect(text).not.toContain("no weight")
+    })
+
+    it("names no price to buy at while no trade is allowed", () => {
+      const blocked: [NoTradeReason, string][] = [
+        ["news_window", "Near event"],
+        ["just_opened", "Just opened"],
+        ["closing", "Too late"],
+        ["wide_spread", "Wide spread"],
+      ]
+      for (const [reason, word] of blocked) {
+        const score = scoreOf({ kind: "wait", reason })
+        const text = words(card(score, { plan: planUp }))
+        expect(text).toContain(`Buy YES at ${word} not now`)
+        expect(text).not.toContain("58¢")
+        // Whoever holds the contract can still sell it.
+        expect(text).toContain("Sell YES at 65¢ or more")
+        expect(text).toContain("no moment to buy")
+      }
+    })
+
+    it("says so when past results speak against its odds", () => {
+      const unproven = notProven(planUp)
+      const plan: Plan = {
+        ...unproven,
+        buyUpTo: null,
+        sellFrom: null,
+        basis: { ...unproven.basis, weight: -0.2, confidence: "against" },
+      }
+      const text = words(card(waiting, { plan }))
+      for (const part of [
+        "Wait, not proven. Leaning UP",
+        "Confidence Results speak against it",
+        "Our weight −20%",
+        "have done worse than Kalshi's price",
+        "Buy YES at – not available",
+      ])
+        expect(text).toContain(part)
+      expect(text).not.toContain("no weight")
+    })
+
+    it("does not call a side cheap that only holds on near 50%", () => {
+      const plan: Plan = {
+        ...planUp,
+        finish: "no",
+        finishOdds: 0.505,
+        odds: 0.495,
+        edge: -220,
+      }
+      const text = words(card(waiting, { plan }))
+      expect(text).toContain("Wait, close to even. Leaning UP")
+      expect(text).toContain("Too close to even to call")
+      expect(text).not.toContain("cheap")
+    })
+
+    it("does not call the cheap side the likely one", () => {
+      const cheap: Plan = { ...planUp, side: "no", odds: 0.37 }
+      expect(words(card(waiting, { plan: cheap }))).toContain(
+        "Wait, but the cheap side is DOWN"
+      )
+      const unlikely: Plan = { ...planUp, finish: "no", finishOdds: 0.6 }
+      expect(words(card(scoreOf(buy), { plan: unlikely }))).toContain(
+        "Buy now, the less likely side UP"
+      )
+    })
+
+    it("says when the cheap side is not the likely one", () => {
+      const plan: Plan = { ...planUp, side: "no", odds: 0.37 }
+      expect(words(card(waiting, { plan }))).toContain(
+        "A result of up is more likely, but down costs less"
+      )
+    })
+
+    it("tells to hold when no price beats the result, and shows no price it cannot rely on", () => {
+      const held = { ...down, sellFrom: null }
+      expect(words(card(waiting, { plan: held }))).toContain(
+        "Sell NO at Hold to the result"
+      )
+      const none = { ...held, buyUpTo: null }
+      const text = words(card(waiting, { plan: none }))
+      expect(text).toContain("Buy NO at – not available")
+      expect(text).toContain("Sell NO at – not available")
+    })
   })
 
   it("makes no call on a contract that has ended", () => {
     const text = words(card(scoreOf(buy), { now: updown.closeTs }))
     expect(text).toContain("CLOSED The contract has ended")
     expect(text).toContain("See the result on Kalshi")
-    expect(text).not.toMatch(/Buy YES|Buy NO|Pay up to|\+6\.3/)
+    expect(text).not.toMatch(/Buy YES|Buy NO|Likely finish|\+6\.3/)
   })
 
   it("puts no price on the buttons when the prices are out of date", () => {
@@ -212,6 +414,7 @@ describe("LadderTable", () => {
       last: null,
     },
     score: scoreOf(verdict, { blended: 0.31, edgeYes: 780, edgeNo: -1210 }),
+    plan: null,
   })
   const levels = [row(50_300), row(50_200), row(50_100)]
   const table = (rows: ContractRow[], price: number | null) => (
@@ -331,14 +534,176 @@ describe("LadderTable", () => {
   })
 })
 
+describe("PickTable", () => {
+  const likelyNo: Plan = {
+    finish: "no",
+    finishOdds: 0.69,
+    side: "yes",
+    odds: 0.31,
+    edge: 780,
+    buyUpTo: 2700,
+    sellFrom: 3300,
+    proven: true,
+    basis: planUp.basis,
+  }
+  const row = (
+    plan: Plan | null,
+    verdict: Verdict = { kind: "wait", reason: "fair_price" },
+    spec: Partial<MarketName> = {}
+  ): ContractRow => ({
+    spec: { ...updown, kind: "above", floorStrike: 50_300, ...spec },
+    quote: {
+      ticker: "SAMPLE",
+      ts: OPEN,
+      bid: 2000,
+      bidQty: 100,
+      ask: 2200,
+      askQty: 100,
+      last: null,
+    },
+    score: scoreOf(verdict),
+    plan,
+  })
+  const table = (rows: ContractRow[], price: number | null = null) => (
+    <PickTable
+      caption="Picks"
+      rows={rows}
+      price={price}
+      linkTo={(ticker) => `${HREF}/${ticker}`}
+    />
+  )
+
+  it("shows the likely finish, the side to buy and both prices", () => {
+    const text = words(table([row(likelyNo)]))
+    expect(text).toContain("$50,300 (opens Kalshi in a new tab) NO 69%")
+    expect(text).toContain("22¢ YES 27¢ 33¢ +7.8")
+    expect(renderToStaticMarkup(table([row(likelyNo)]))).toContain(
+      `href="${HREF}/SAMPLE"`
+    )
+  })
+
+  it("fills in only a call, and says so in a word", () => {
+    const filled = (verdict?: Verdict) =>
+      renderToStaticMarkup(table([row(likelyNo, verdict)])).includes(
+        "bg-up-solid"
+      )
+    expect(filled(buy)).toBe(true)
+    expect(filled()).toBe(false)
+    expect(words(table([row(likelyNo, buy)]))).toContain("Buy YES 27¢")
+  })
+
+  it("says up for a 15-minute contract, and which side to buy on Kalshi", () => {
+    const text = words(table([row(planUp, undefined, { kind: "updown" })]))
+    expect(text).toContain("UP 63%")
+    expect(text).toContain("YES 58¢ 65¢")
+  })
+
+  it("marks prices that rest on odds without results behind them", () => {
+    const text = words(table([row(notProven(likelyNo))]))
+    expect(text).toContain("NO 69%*")
+    expect(text).toContain("which results do not back")
+    expect(words(table([row(likelyNo)]))).not.toContain("do not back")
+  })
+
+  it("keeps room for every sentence under the table, whatever the rows say", () => {
+    const room = (plan: Plan, verdict?: Verdict) =>
+      plainText(
+        /data-text="([^"]+)"/.exec(
+          renderToStaticMarkup(table([row(plan, verdict)]))
+        )?.[1] ?? ""
+      )
+    const all = room(likelyNo)
+    expect(all).toContain("says why to wait")
+    expect(all).toContain("which results do not back")
+    expect(room(notProven(likelyNo))).toBe(all)
+    expect(room(likelyNo, { kind: "wait", reason: "closing" })).toBe(all)
+  })
+
+  it("gives the reason instead of a price to buy at while no trade is allowed", () => {
+    const blocked: [NoTradeReason, string][] = [
+      ["news_window", "Near event"],
+      ["just_opened", "Just opened"],
+      ["closing", "Too late"],
+      ["wide_spread", "Wide spread"],
+      ["no_quote", "No price"],
+      ["stale_data", "Old price"],
+      ["no_room", "No room"],
+    ]
+    for (const [reason, word] of blocked) {
+      const text = words(table([row(likelyNo, { kind: "wait", reason })]))
+      expect(text).toContain(`${word} 33¢`)
+      expect(text).not.toContain("27¢")
+      expect(text).toContain("says why to wait")
+    }
+    // These two are about the price itself, so the price to wait for stays.
+    for (const reason of ["fair_price", "unproven"] as const) {
+      const text = words(table([row(likelyNo, { kind: "wait", reason })]))
+      expect(text).toContain("YES 27¢")
+      expect(text).not.toContain("says why to wait")
+    }
+  })
+
+  it("invents nothing for a contract without odds", () => {
+    const text = words(table([row(null)]))
+    expect(text).not.toMatch(/\d%|\d¢/)
+  })
+
+  it("tells to hold when no price beats the result", () => {
+    const text = words(table([row({ ...likelyNo, sellFrom: null })]))
+    expect(text).toContain("YES 27¢ Hold")
+  })
+
+  it("marks where Bitcoin is", () => {
+    const text = words(
+      table(
+        [row(likelyNo), row(likelyNo, undefined, { floorStrike: 50_100 })],
+        50_200
+      )
+    )
+    expect(text).toMatch(/\$50,300 .*Bitcoin \$50,200\.00.*\$50,100 /)
+  })
+})
+
 describe("the final minute", () => {
+  const { closeTs } = updown
   const strip = (readings: number, average: number, needed: number | null) =>
     words(
       <SettlingStrip
         settling={{ readings, average, needed }}
         target={50_075.22}
+        closeTs={closeTs}
+        now={closeTs - (60 - readings) * 1_000}
       />
     )
+  const early = (now: number | null, target: number | null = 50_075.22) =>
+    words(
+      <SettlingStrip
+        settling={null}
+        target={target}
+        closeTs={closeTs}
+        now={now}
+      />
+    )
+
+  it("says beforehand when it starts and what will count", () => {
+    const text = early(closeTs - 5 * MINUTE)
+    expect(text).toContain("Starts in 04:00")
+    expect(text).toContain(
+      "The average of 60 readings, one a second, is the result. Up wins at the target of $50,075.22 or above."
+    )
+    expect(text).not.toContain("so far")
+    expect(early(null)).toContain("Starts in --:--")
+  })
+
+  it("names no target while there is none", () => {
+    expect(early(closeTs - 5 * MINUTE, null)).not.toContain("target")
+  })
+
+  it("does not count down to a minute that has started", () => {
+    const text = early(closeTs - MINUTE)
+    expect(text).toContain("Waiting for readings")
+    expect(text).not.toContain("Starts in")
+  })
 
   it("says what could still change the result", () => {
     expect(strip(28, 50_104.31, 50_049.77)).toContain(

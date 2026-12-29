@@ -54,6 +54,7 @@ import {
   micros,
   moment,
   operator,
+  operatorsOnly,
   ownedBy,
   qty,
   shownWhen,
@@ -322,12 +323,16 @@ export const accessGrants = ktrader.table(
 )
 
 /** What the payment provider sent. Its own id is the key, so an event that arrives twice counts once. */
-export const billingEvents = ktrader.table("billing_events", {
-  id: text("id").primaryKey(),
-  receivedTs: moment("received_ts").notNull(),
-  /** Null until everything it asked for is done. */
-  handledTs: moment("handled_ts"),
-})
+export const billingEvents = ktrader.table(
+  "billing_events",
+  {
+    id: text("id").primaryKey(),
+    receivedTs: moment("received_ts").notNull(),
+    /** Null until everything it asked for is done. */
+    handledTs: moment("handled_ts"),
+  },
+  operatorsOnly
+)
 
 /* What may be sold */
 
@@ -349,6 +354,7 @@ export const sourceRights = ktrader.table(
       display: true,
     }),
     check("source_rights_evidence", sql`${t.evidence} <> ''`),
+    ...operatorsOnly(),
   ]
 )
 
@@ -372,16 +378,21 @@ export const launchGates = ktrader.table(
       "launch_gates_evidence",
       sql`not ${t.open} or coalesce(${t.evidence}, '') <> ''`
     ),
+    ...shownWhen(sql`true`),
   ]
 )
 
-export const contractTypeState = ktrader.table("contract_type_state", {
-  contractTypeId: text("contract_type_id").primaryKey(),
-  onSale: boolean("on_sale").notNull(),
-  /** How many bots there is room for. Null for no limit. */
-  places: integer("places"),
-  changedTs: moment("changed_ts").notNull(),
-})
+export const contractTypeState = ktrader.table(
+  "contract_type_state",
+  {
+    contractTypeId: text("contract_type_id").primaryKey(),
+    onSale: boolean("on_sale").notNull(),
+    /** How many bots there is room for. Null for no limit. */
+    places: integer("places"),
+    changedTs: moment("changed_ts").notNull(),
+  },
+  () => shownWhen(sql`true`)
+)
 
 /* Market work: the same for everybody */
 

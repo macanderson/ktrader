@@ -9,6 +9,7 @@ import type { Rule, Stance } from "../rule"
 import { CONTRACT, DOLLAR, PRICE_ONE, priceFromCents } from "../units"
 import type { Price, Qty } from "../units"
 import { bestBid, bestOffer, onGrid } from "./side"
+import { kellyMoney } from "./size"
 
 type Odds = "blended" | "model"
 
@@ -134,7 +135,9 @@ export function entrySize(
     const which = entry.kind === "edge" ? entry.odds : "blended"
     const odds = oddsOf(side, view, which) ?? 0
     const share = (odds * PRICE_ONE - each) / (PRICE_ONE - each)
-    dollars = Math.max(0, share) * size.fraction * size.maxDollars
+    const { bankroll, cap } = kellyMoney(size)
+    const stake = Math.max(0, share) * size.fraction * bankroll
+    dollars = cap === null ? stake : Math.min(stake, cap)
   }
   const contracts = Math.floor((dollars * DOLLAR) / (each * CONTRACT) + 1e-9)
   return contracts * CONTRACT

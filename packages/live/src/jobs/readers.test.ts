@@ -30,11 +30,9 @@ import {
   loadNews,
   loadPlaybook,
   loadRecentJournal,
-  loadScan,
   loadScores,
   loadWeights,
 } from "./readers"
-import { runScan } from "./scan"
 import { SEALED_UNTIL } from "./seal"
 import { blobLike, fakeMarket, finish } from "./testing/market"
 
@@ -104,13 +102,6 @@ beforeAll(async () => {
         loadCalendar: (options) => loadCalendar({ ...options, fetch: offline }),
       })
     )
-    await finish(
-      runScan({
-        ...tools,
-        openHub: market.openHub,
-        rest: { markets: () => Promise.resolve([]) },
-      })
-    )
     await finish(runHistory({ ...tools, load: past.load }))
   } finally {
     vi.useRealTimers()
@@ -141,6 +132,7 @@ describe("the readers, after the jobs have run", () => {
     expect(window).toHaveLength(10)
     for (const { prediction, outcome: result, held } of window) {
       expect(prediction.ts).toBeLessThan(CLOSE)
+      expect(prediction.pick).not.toBeNull()
       expect(result).toMatchObject({ result: "yes", settledAt: 50_010 })
       expect(held).toBe(false)
     }
@@ -171,6 +163,15 @@ describe("the readers, after the jobs have run", () => {
     // One finished window, scored on the prediction made with five minutes left.
     expect(page.score).toMatchObject({ source: "blended", n: 1, days: 1 })
     expect(page.bins.reduce((sum, { n }) => sum + n, 0)).toBe(1)
+    // Its pick was right. One contract says nothing about the next one.
+    expect(page.picks?.all).toMatchObject({
+      contracts: 1,
+      days: 1,
+      right: 1,
+      low: 0,
+      high: 1,
+      hasEnough: false,
+    })
     expect(page.tiers.map(({ tier, orders }) => [tier, orders])).toEqual([
       ["mega", 0],
       ["whale", 0],
@@ -201,6 +202,7 @@ describe("the readers, after the jobs have run", () => {
         expect(held).toBe(prediction.seriesTicker === "KXBTC15M")
       expect(page.score).toBeNull()
       expect(page.bins).toEqual([])
+      expect(page.picks).toBeNull()
       expect(page.tiers).toEqual([])
 
       // Asking for the finished window by name does not open it either.
@@ -215,6 +217,7 @@ describe("the readers, after the jobs have run", () => {
     // The same rows, one millisecond later.
     const open = await loadJournal(db, OPENED)
     expect(open.score?.n).toBe(1)
+    expect(open.picks?.all.contracts).toBe(1)
     expect(open.tiers).toHaveLength(4)
     expect(open.entries.some((entry) => entry.outcome !== null)).toBe(true)
     expect(open.entries.some((entry) => entry.held)).toBe(false)
@@ -391,7 +394,7 @@ describe("the readers, after the jobs have run", () => {
     expect(await loadNews(blobLike())).toBeNull()
   })
 
-  it("loadDatasets, loadScan and loadArchive read what their jobs left", async () => {
+  it("loadDatasets and loadArchive read what their jobs left", async () => {
     const datasets = await loadDatasets(store)
     expect(datasets.map(({ manifest }) => manifest.info.id)).toEqual([
       "btc-15m",
@@ -399,11 +402,6 @@ describe("the readers, after the jobs have run", () => {
     ])
     // Nothing is held back: up to the last full day.
     expect(datasets[0]?.through).toBe(Date.UTC(2026, 11, 28))
-
-    const scan = await loadScan(store)
-    expect(scan?.ts).toBeGreaterThanOrEqual(END)
-    expect(scan?.others).toEqual([])
-    expect(await loadScan(blobLike())).toBeNull()
 
     expect(await loadArchive(store)).toEqual({
       through: {},
@@ -418,7 +416,6 @@ describe("the readers, after the jobs have run", () => {
   it("loadFreshness says how far every job has come", async () => {
     const fresh = await loadFreshness(store)
     expect(fresh.news).toBe(END)
-    expect(fresh.scan).toBeGreaterThanOrEqual(END)
     expect(Object.keys(fresh.learned)).toEqual(["KXBTC15M", "KXBTCD"])
     for (const through of Object.values(fresh.learned)) {
       expect(through).toBeGreaterThan(START - 2 * 60 * MINUTE)
@@ -432,7 +429,6 @@ describe("the readers, after the jobs have run", () => {
 
     expect(await loadFreshness(blobLike())).toEqual({
       news: null,
-      scan: null,
       learned: { KXBTC15M: null, KXBTCD: null },
       datasets: {},
       archive: {},
@@ -448,6 +444,7 @@ describe("loadJournal, on rows of its own", () => {
       expect(await loadJournal(empty.db, END)).toEqual({
         score: null,
         bins: [],
+        picks: null,
         entries: [],
         next: null,
         tiers: [],

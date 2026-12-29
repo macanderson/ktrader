@@ -54,8 +54,17 @@ interface Group {
 
 export type BarsLoader = (
   request: BarsRequest,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  /** Hears the close time of every event that was left out because Kalshi has no result for it yet. */
+  onWaiting?: (closeTs: number) => void
 ) => Promise<MarketBars[]>
+
+/**
+ * How long a result is waited for, wherever one is: by the minute job, by
+ * learning, and by the days that are saved for backtests and the archive. Kalshi's
+ * weekly maintenance takes two hours, and results come in after it.
+ */
+export const RESULT_WAIT_MS = 3 * HOUR
 
 /**
  * Loads the markets that closed in a period, first to close first. Those without a
@@ -67,9 +76,11 @@ export function createBarsLoader(rest: BarsRest): BarsLoader {
   async function readGroup(
     { filter, openTs, closeTs }: Group,
     archive: boolean,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    onWaiting?: (closeTs: number) => void
   ): Promise<{ spec: Finished; candles: Candle[] }[]> {
     const rows = await rest.markets({ ...filter, archive }, signal)
+    for (const { spec } of rows) if (!spec.result) onWaiting?.(spec.closeTs)
     // All price levels of an hour or none: half of them would be another hour.
     const open = new Set(
       rows.flatMap(({ spec }) => (spec.result ? [] : [spec.eventTicker]))
@@ -90,7 +101,7 @@ export function createBarsLoader(rest: BarsRest): BarsLoader {
     }))
   }
 
-  return async (request, signal) => {
+  return async (request, signal, onWaiting) => {
     const groups = groupsIn(request)
     const [first, last] = [groups[0], groups.at(-1)]
     if (!first || !last) return []
@@ -100,7 +111,7 @@ export function createBarsLoader(rest: BarsRest): BarsLoader {
       readIndex(last.closeTs, hours),
       Promise.all(
         groups.map((group) =>
-          readGroup(group, group.openTs < marketsTs, signal)
+          readGroup(group, group.openTs < marketsTs, signal, onWaiting)
         )
       ),
     ])
@@ -119,8 +130,12 @@ export function createBarsLoader(rest: BarsRest): BarsLoader {
 
 /** How far back to begin, in days. Prices from before that cost Kalshi and us many times as much work. */
 const DAYS = 45
-/** A market that still has no result after this long will never have one. */
-const RESULT_MS = HOUR
+/**
+ * An event that is missing although nobody said that its result is still to come:
+ * Kalshi does not list it, or it had no prices to learn from. Nothing is gained by
+ * waiting for it as long as for a result.
+ */
+const UNEXPLAINED_WAIT_MS = HOUR
 /**
  * What `nextBars` reads at once. A day of hourly contracts takes four and a half
  * minutes at the pace the jobs keep (`BULK_PACE`), which is nearly all the time a
@@ -162,12 +177,20 @@ export async function nextBars(
   const newest = lastClose(series, now)
   const to = Math.min(newest, through + AT_ONCE[series])
   if (to <= through) return null
-  const bars = await load({ series, from: through + step, to }, signal)
+  const waiting = new Set<number>()
+  const bars = await load(
+    { series, from: through + step, to },
+    signal,
+    (closeTs) => waiting.add(closeTs)
+  )
   // The newest results can still be on their way. Older ones that are missing will not come.
   const closes = new Set(bars.map(({ closeTs }) => closeTs))
-  const old = lastClose(series, now - RESULT_MS)
-  let counted = Math.max(through, Math.min(to, old))
-  while (closes.has(counted + step)) counted += step
+  const isIn = (closeTs: number): boolean =>
+    closes.has(closeTs) ||
+    now - closeTs >=
+      (waiting.has(closeTs) ? RESULT_WAIT_MS : UNEXPLAINED_WAIT_MS)
+  let counted = through
+  while (counted + step <= to && isIn(counted + step)) counted += step
   return counted === through
     ? null
     : {

@@ -17,7 +17,7 @@ const rest = quickRest()
 const history = createMinuteHistory(rest)
 
 /** Every minute: learns from what has finished, writes the odds down and looks up results. */
-export const GET = cronJob(maxDuration, async (tools) => {
+export const GET = cronJob("minute", maxDuration, async (tools) => {
   const [key, viewer] = await Promise.all([readKey(), getViewer()])
   return runMinute({
     ...tools,

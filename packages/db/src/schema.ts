@@ -11,8 +11,12 @@
  * Primary keys are natural keys: writing the same thing twice finds the row that
  * is already there. Prices, quantities and cash are the integers of `units.ts`.
  *
+ * The database refuses a word, a price or a quantity that cannot be. The lists of
+ * words are complete, or this file does not compile: a new word needs a migration.
+ *
  * After a change here, from this package: `npx drizzle-kit generate`, then
  * `node scripts/embed-migrations.mjs`. A test fails until both have been run.
+ * `scripts/README.md` says how a migration gets to the database.
  */
 import type {
   Alert,
@@ -20,6 +24,7 @@ import type {
   BacktestVerdict,
   BookSide,
   BotPlan,
+  Confidence,
   Impact,
   MarketKind,
   NewsTopic,
@@ -35,10 +40,11 @@ import type {
   SizeTier,
   StopReason,
 } from "@ktrader/core"
-import { sql } from "drizzle-orm"
+import { sql, type SQLWrapper } from "drizzle-orm"
 import {
   bigint,
   boolean,
+  check,
   doublePrecision,
   foreignKey,
   index,
@@ -53,16 +59,51 @@ import {
 import {
   accountIdOrOwner,
   ktrader,
+  listed,
   micros,
   moment,
   ownedBy,
   qty,
   users,
+  words,
 } from "./schema-base"
 import { bots } from "./schema-platform"
 
 export * from "./schema-base"
 export * from "./schema-platform"
+
+/** From nothing to a whole dollar, in units of a hundredth of a cent. */
+const isPrice = (name: string, column: SQLWrapper) =>
+  check(name, sql`${column} between 0 and 10000`)
+
+const notNegative = (name: string, column: SQLWrapper) =>
+  check(name, sql`${column} >= 0`)
+
+const SIDES: Record<Side, true> = { yes: true, no: true }
+const BOOKS: Record<BookSide, true> = { bid: true, ask: true }
+const KINDS: Record<MarketKind, true> = {
+  updown: true,
+  above: true,
+  range: true,
+  other: true,
+}
+const TIERS: Record<SizeTier, true> = {
+  retail: true,
+  mid: true,
+  whale: true,
+  mega: true,
+}
+const TOPICS: Record<NewsTopic, true> = {
+  rates: true,
+  inflation: true,
+  jobs: true,
+  regulation: true,
+  exchange: true,
+  network: true,
+  options: true,
+  politics: true,
+  market: true,
+}
 
 const owner = () =>
   text("user_id")
@@ -120,6 +161,12 @@ export const predictions = ktrader.table(
       .notNull(),
     modelVersion: text("model_version").notNull(),
     features: doublePrecision("features").array().notNull(),
+    // What the card said, for rows from after 0003. Prices are those of `pick_side`.
+    pickBuyUpTo: integer("pick_buy_up_to"),
+    pickSellFrom: integer("pick_sell_from"),
+    pickFinish: text("pick_finish").$type<Side>(),
+    pickSide: text("pick_side").$type<Side>(),
+    pickConfidence: text("pick_confidence").$type<Confidence>(),
   },
   (t) => [
     primaryKey({ columns: [t.ticker, t.minute] }),
@@ -128,25 +175,76 @@ export const predictions = ktrader.table(
     index("predictions_trades")
       .on(t.ts)
       .where(sql`${t.verdict} = 'trade'`),
+    words<"trade" | NoTradeReason>("predictions_verdict", t.verdict, {
+      trade: true,
+      fair_price: true,
+      unproven: true,
+      no_quote: true,
+      wide_spread: true,
+      stale_data: true,
+      just_opened: true,
+      closing: true,
+      news_window: true,
+      no_room: true,
+    }),
+    words("predictions_side", t.side, SIDES),
+    words("predictions_kind", t.kind, KINDS),
+    words<Prediction["indexSource"]>(
+      "predictions_index_source",
+      t.indexSource,
+      {
+        official: true,
+        estimate: true,
+      }
+    ),
+    isPrice("predictions_price", t.price),
+    isPrice("predictions_max_price", t.maxPrice),
+    isPrice("predictions_bid", t.bid),
+    isPrice("predictions_ask", t.ask),
+    notNegative("predictions_contracts", t.contracts),
+    words("predictions_pick_finish", t.pickFinish, SIDES),
+    words("predictions_pick_side", t.pickSide, SIDES),
+    words<Confidence>("predictions_pick_confidence", t.pickConfidence, {
+      against: true,
+      unproven: true,
+      unknown: true,
+      margin: true,
+      backed: true,
+    }),
+    isPrice("predictions_pick_buy_up_to", t.pickBuyUpTo),
+    isPrice("predictions_pick_sell_from", t.pickSellFrom),
+    // A pick is there as a whole or not at all. Only its prices may be missing.
+    check(
+      "predictions_pick_whole",
+      sql`num_nulls(${t.pickFinish}, ${t.pickSide}, ${t.pickConfidence}) = 0 or num_nonnulls(${t.pickFinish}, ${t.pickSide}, ${t.pickConfidence}, ${t.pickBuyUpTo}, ${t.pickSellFrom}) = 0`
+    ),
   ]
 )
 
-export const outcomes = ktrader.table("outcomes", {
-  ticker: text("ticker").primaryKey(),
-  eventTicker: text("event_ticker").notNull(),
-  seriesTicker: text("series_ticker").notNull(),
-  kind: text("kind").$type<MarketKind>().notNull(),
-  openTs: moment("open_ts").notNull(),
-  closeTs: moment("close_ts").notNull(),
-  floorStrike: doublePrecision("floor_strike"),
-  capStrike: doublePrecision("cap_strike"),
-  settledAt: doublePrecision("settled_at"),
-  result: text("result").$type<Side>().notNull(),
-  volume: doublePrecision("volume").notNull(),
-  settledTs: moment("settled_ts").notNull(),
-  /** The journal minute that brought this version. A later minute replaces an earlier one, never the reverse. */
-  recordedTs: moment("recorded_ts").notNull(),
-})
+export const outcomes = ktrader.table(
+  "outcomes",
+  {
+    ticker: text("ticker").primaryKey(),
+    eventTicker: text("event_ticker").notNull(),
+    seriesTicker: text("series_ticker").notNull(),
+    kind: text("kind").$type<MarketKind>().notNull(),
+    openTs: moment("open_ts").notNull(),
+    closeTs: moment("close_ts").notNull(),
+    floorStrike: doublePrecision("floor_strike"),
+    capStrike: doublePrecision("cap_strike"),
+    settledAt: doublePrecision("settled_at"),
+    result: text("result").$type<Side>().notNull(),
+    volume: doublePrecision("volume").notNull(),
+    settledTs: moment("settled_ts").notNull(),
+    /** The journal minute that brought this version. A later minute replaces an earlier one, never the reverse. */
+    recordedTs: moment("recorded_ts").notNull(),
+  },
+  (t) => [
+    words("outcomes_kind", t.kind, KINDS),
+    words("outcomes_result", t.result, SIDES),
+    notNegative("outcomes_volume", t.volume),
+  ]
+)
 
 export const tierResults = ktrader.table(
   "tier_results",
@@ -165,6 +263,7 @@ export const tierResults = ktrader.table(
   (t) => [
     primaryKey({ columns: [t.ticker, t.tier] }),
     index("tier_results_close_ts").on(t.closeTs),
+    words("tier_results_tier", t.tier, TIERS),
   ]
 )
 
@@ -188,7 +287,15 @@ export const whaleOrders = ktrader.table(
     direction: smallint("direction").$type<1 | -1 | 0>().notNull(),
     msToClose: bigint("ms_to_close", { mode: "number" }).notNull(),
   },
-  (t) => [index("whale_orders_ts").on(t.ts)]
+  (t) => [
+    index("whale_orders_ts").on(t.ts),
+    words("whale_orders_taker", t.taker, SIDES),
+    words("whale_orders_tier", t.tier, TIERS),
+    check("whale_orders_direction", sql`${t.direction} in (-1, 0, 1)`),
+    isPrice("whale_orders_avg_price", t.avgPrice),
+    isPrice("whale_orders_worst_price", t.worstPrice),
+    notNegative("whale_orders_qty", t.qty),
+  ]
 )
 
 export const newsItems = ktrader.table(
@@ -203,7 +310,14 @@ export const newsItems = ktrader.table(
     impact: smallint("impact").$type<Impact>().notNull(),
     topics: text("topics").array().$type<NewsTopic[]>().notNull(),
   },
-  (t) => [index("news_items_ts").on(t.ts)]
+  (t) => [
+    index("news_items_ts").on(t.ts),
+    check("news_items_impact", sql`${t.impact} in (1, 2, 3)`),
+    check(
+      "news_items_topics",
+      sql`${t.topics} <@ array[${listed(TOPICS)}]::text[]`
+    ),
+  ]
 )
 
 export const savedRules = ktrader.table(
@@ -247,9 +361,18 @@ export const trials = ktrader.table(
     uniqueIndex("trials_one_locked_look")
       .on(t.userId, t.datasetId, t.ruleHash)
       .where(sql`${t.locked}`),
+    words<BacktestVerdict>("trials_verdict", t.verdict, {
+      loses: true,
+      too_few: true,
+      could_be_luck: true,
+      promising: true,
+    }),
     ...ownedBy(t.accountId),
   ]
 )
+
+// What was traded is needed for a dispute, a refund or tax. The database refuses to
+// delete a person or a run that has any of it: accounts are closed, not deleted.
 
 /** Which of an account's bots it was. Null for the owner's bot from before accounts could have several. */
 const botId = () => text("bot_id")
@@ -257,7 +380,9 @@ const botId = () => text("bot_id")
 export const botRuns = ktrader.table(
   "bot_runs",
   {
-    userId: owner(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
     accountId: accountIdOrOwner(),
     botId: botId(),
     id: text("id").notNull(),
@@ -273,6 +398,23 @@ export const botRuns = ktrader.table(
   },
   (t) => [
     primaryKey({ columns: [t.userId, t.id] }),
+    words<RunMode>("bot_runs_mode", t.mode, {
+      paper: true,
+      demo: true,
+      live: true,
+    }),
+    words<StopReason>("bot_runs_stop_reason", t.stopReason, {
+      stopped_by_owner: true,
+      daily_loss: true,
+      total_loss: true,
+      drawdown: true,
+      stale_data: true,
+      too_many_errors: true,
+      unknown_order: true,
+      position_mismatch: true,
+      expired: true,
+      shutdown: true,
+    }),
     foreignKey({
       columns: [t.accountId, t.botId],
       foreignColumns: [bots.accountId, bots.id],
@@ -315,7 +457,27 @@ export const botOrders = ktrader.table(
     foreignKey({
       columns: [t.userId, t.runId],
       foreignColumns: [botRuns.userId, botRuns.id],
-    }).onDelete("cascade"),
+    }).onDelete("restrict"),
+    words("bot_orders_book", t.book, BOOKS),
+    words<OrderRequest["tif"]>("bot_orders_tif", t.tif, {
+      ioc: true,
+      gtc: true,
+    }),
+    words<OrderStatus>("bot_orders_status", t.status, {
+      pending: true,
+      resting: true,
+      filled: true,
+      canceled: true,
+      rejected: true,
+      unknown: true,
+    }),
+    isPrice("bot_orders_price", t.price),
+    isPrice("bot_orders_avg_price", t.avgPrice),
+    // Which also keeps `qty` from being negative.
+    check(
+      "bot_orders_filled_qty",
+      sql`${t.filledQty} >= 0 and ${t.filledQty} <= ${t.qty}`
+    ),
     foreignKey({
       columns: [t.accountId, t.botId],
       foreignColumns: [bots.accountId, bots.id],
@@ -347,7 +509,10 @@ export const botFills = ktrader.table(
     foreignKey({
       columns: [t.userId, t.runId],
       foreignColumns: [botRuns.userId, botRuns.id],
-    }).onDelete("cascade"),
+    }).onDelete("restrict"),
+    words("bot_fills_book", t.book, BOOKS),
+    isPrice("bot_fills_price", t.price),
+    notNegative("bot_fills_qty", t.qty),
     foreignKey({
       columns: [t.accountId, t.botId],
       foreignColumns: [bots.accountId, bots.id],
@@ -371,7 +536,7 @@ export const botEquity = ktrader.table(
     foreignKey({
       columns: [t.userId, t.runId],
       foreignColumns: [botRuns.userId, botRuns.id],
-    }).onDelete("cascade"),
+    }).onDelete("restrict"),
     foreignKey({
       columns: [t.accountId, t.botId],
       foreignColumns: [bots.accountId, bots.id],
@@ -412,6 +577,14 @@ export const apiCredentials = ktrader.table(
   },
   (t) => [
     primaryKey({ columns: [t.userId, t.vaultEntry] }),
+    words<"kalshi" | "kalshi_demo">("api_credentials_exchange", t.exchange, {
+      kalshi: true,
+      kalshi_demo: true,
+    }),
+    words<"read" | "trade">("api_credentials_permission", t.permission, {
+      read: true,
+      trade: true,
+    }),
     ...ownedBy(t.accountId),
   ]
 )

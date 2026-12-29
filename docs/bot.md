@@ -6,7 +6,7 @@ Kalshi's demo exchange when its own environment allows that. Real money is not
 connected in this version.
 
 This page says how it works, what it writes down, how to read gate 4 from its
-log, what the tests prove and what nobody has proven yet.
+log and what the tests prove.
 
 ## What it does
 
@@ -80,7 +80,7 @@ development reads too. That folder is git-ignored.
 
 ## The documents
 
-All five live under `bot/<user id>/` in the private store. Shapes are in
+All six live under `bot/<user id>/` in the private store. Shapes are in
 `packages/core/src/bot.ts` and `packages/db/src/bot*.ts`.
 
 | Document                       | Written by   | Holds                                                         |
@@ -89,14 +89,15 @@ All five live under `bot/<user id>/` in the private store. Shapes are in
 | `status.json`                  | the bot      | `BotStatus`: what it is doing, its numbers, why it is stopped |
 | `state.json`                   | the bot      | `BotSaved`: the lease, the books, every order, the log's end  |
 | `signals/<first seq>.jsonl`    | the bot      | The signal log, 200 lines to a file                           |
+| `activity.json`                | the bot      | The live log: its newest 500 lines                            |
 | `commands/<year>-<month>.json` | the Bot page | The list of commands: who told the bot what, and the outcome  |
 
 The list of commands is the page's audit log (`apps/web/app/api/bot/audit.ts`).
 The bot never reads it. A command is written there before `control.json` is
 changed, and what came of it is added afterwards: done, refused or failed. A
 line without an outcome means the answer got lost, so the command may or may
-not have arrived. Arm, new limits and clearing an order are not carried out when they cannot be
-written down. Disarm and stop are carried out all the same, and the page says
+not have arrived. Arm, new limits, a new order size and clearing an order are not
+carried out when they cannot be written down. Disarm and stop are carried out all the same, and the page says
 that they are missing from the list.
 
 ### Commands
@@ -111,6 +112,7 @@ The Bot page calls these functions of `@ktrader/db`. Each one changes
 | `stopBot(store, viewer, now)`                                 | Switches the bot off (`enabled: false`). The run ends as `stopped_by_owner`, and what waits is canceled                  |
 | `clearBotOrder(store, viewer, now, clientId)`                 | Gives an order without an answer up for lost. See "Orders"                                                               |
 | `setBotLimits(store, viewer, now, limits)`                    | New limits. They apply at the next look, also to a run that is under way                                                 |
+| `setBotOrderSize(store, viewer, now, contracts)`              | Contracts in every buy, on paper only. Ends the run and takes the permission back, so the new size needs a new arm       |
 | `setBotPlan(store, viewer, now, {mode, plan, flattenOnStop})` | The rule, where to trade it, and whether a stop also sells. A new rule or mode ends the run                              |
 | `readBotControl(store, viewer)`                               | The commands as the bot reads them. A missing or damaged document reads as off                                           |
 | `readBotStatus(store, viewer)`                                | The bot's last status. Null when it never wrote one                                                                      |
@@ -124,6 +126,15 @@ After a disarm or a stop the bot holds its positions to the result, unless
 the plan when the owner has chosen nothing. It also replaces the rule that was on
 duty before, `learned-odds` once a window, when that is the plan of a paper run
 that does not count. Any other plan that was chosen is never replaced.
+
+**The order size** is part of the rule, and starts at 1 contract in every buy. The
+limits only cap it: an order above one of them is not sent, and not made smaller.
+"Order size" on the Bot page changes it on paper, for a rule with a fixed number
+of contracts that does not count as proof. The page refuses a size that the limit
+on one order in force would turn down. The chosen size stays through later arms.
+A bot that reads the new size and a new arm at once ends the run and does not start
+another, because an arm has to be newer than the end of the last run. So while a run
+is on, the page arms the bot only after it has read the last command.
 
 **Buying in turns.** A rule with `every: 60` looks once a minute, counted back from
 the close, and may buy again while it holds what it bought before. With 14 to 2
@@ -171,8 +182,8 @@ future, and the permission is newer than the end of the last run. A run that
 ended, for whatever reason, is never taken up again by the permission it ended
 under. The owner arms again.
 
-A permission lasts 31 days at most on paper and on the demo exchange, and 12
-hours at most for real money.
+A permission lasts 31 days at most on paper and on the demo exchange, and 7
+days at most for real money.
 
 **A run that counts.** A plan with `counted: true` carries the checksum of the
 rule that was frozen (`ruleChecksum(rule)`, for example
@@ -198,7 +209,13 @@ are open and were sent in the last minute. It counts orders that wait and
 orders whose fate is unknown at their full size.
 
 A refused order is not sent. The signal is still written to the log, once per
-market, side and reason, with `order: null` and the reason in `refused`.
+market, side and reason, with `order: null` and the reason in `refused`. A rule
+that buys in turns decides anew in each turn, so there it is once per turn.
+
+A sale of what is held that is refused, or that nobody bids for, has no line in
+the signal log, because it is no signal. The live log says it once for each
+reason, and `unsold` in the status says it until a sale goes out. It is not in
+`problem`, because the bot may go on buying.
 
 At every look the bot also asks `lossStop`: the loss of the day, the loss of
 the run and the fall from the best point. When one of them is reached the run
@@ -207,7 +224,12 @@ itself off. The status says `halted` and which limit it was.
 
 The loss of a day counts across runs. A run that starts after a loss on the
 same day starts that far below its best point, so arming again does not buy a
-second daily limit.
+second daily limit. `pnlTotal` in the status counts that way too. `pnlRun` is the
+profit of the run alone, and the page shows that one as "This run".
+
+What an ended run still holds goes to the next run when the bot is armed before
+the result is in. The result then counts to the new run, and the live log says
+so when the run starts.
 
 With `flattenOnStop` the bot also sells what it holds when a run ends: orders
 that can only close, that fill at once or not at all, up to five cents worse
@@ -318,6 +340,29 @@ that out, keep the head (`seq` and `hash`) somewhere else from time to time: on
 paper, in a message, in the journal. A later check then has to arrive at that
 head on the way.
 
+## The live log
+
+The panel **Live log** on the Bot page shows what the bot is thinking, newest
+line first. It asks again every ten seconds while the page is on screen, and
+not at all while it is hidden with its button.
+
+| Kind      | Lines                                                                                                                        |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Decisions | One for every minute of a rule that buys in turns: the odds, both prices, both edges, and why it bought, passed or missed it |
+| Orders    | Every order that was sent, refused, filled or ended, and the result of its market                                            |
+| Problems  | Every warning and error, of any kind                                                                                         |
+
+The sentence about a decision comes from `judgeTurn`, the same function the
+rule buys by, so it cannot say anything else than what was decided. The words
+are in `packages/core/src/sim/turn-words.ts`. The same lines go to the
+process's output, on a server to `journalctl -u ktrader-bot@a`.
+
+The bot keeps the newest 500 lines in `activity.json`, about eight hours, and
+saves them at most every 15 seconds. That is up to about $1 a month in storage
+operations. A save that fails costs lines on the page and nothing else.
+Logins, tokens and keys are cut out of a line before it is saved. Nothing is
+proven with this log: that is what the signal log is for.
+
 ## Gate 4: the price 3 minutes later against the price paid
 
 The question of gate 4 is whether a signal is worth more than it costs. The log
@@ -388,17 +433,9 @@ address outside this computer.
 `packages/kalshi/src/testing`, through the real gateway, the real signing and
 real sockets on this computer.
 
-**What is not proven**, because nobody has a demo key yet:
-
-- That Kalshi's demo exchange behaves like the stand-in: its answers, its
-  timing, its order groups, its rate limits.
-- That the demo exchange lists the Bitcoin markets this bot trades, with the
-  same tickers and an index feed. The engine's odds need Bitcoin prices, which
-  come from Kraken, Bitstamp and the real Kalshi's public data, not from the
-  demo exchange.
-- Results on the demo exchange. The bot takes them from the stream only there.
-
-The first demo run should be watched, with small limits.
+The engine's odds need Bitcoin prices. They come from Kraken, Bitstamp and the
+real Kalshi's public data, not from the demo exchange. Results on the demo
+exchange come from the stream only.
 
 ## Real money
 
@@ -410,7 +447,7 @@ The rules for the day it is connected are already in force and tested:
 
 - The process must be started with `BOT_ALLOW_LIVE=true`.
 - The plan must count and carry its checksum.
-- The owner must have armed it freshly: a permission of 12 hours at most, not
+- The owner must have armed it freshly: a permission of 7 days at most, not
   run out, not dated in the future, and newer than the end of the last run.
 
 With all three, the bot of today answers: `This version of the bot does not
@@ -427,6 +464,8 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `trader.test.ts`                  | The paper bot: arming, limits, save then log then send, stops, results, the quotes after a signal, counted runs   |
 | `guards.test.ts`                  | Real money refused, restart, handover, a lost lease, an order nobody can find, the log and its checker, bad books |
+| `turn-trace.test.ts`              | The live log: every turn told once, missed turns, refusals                                                        |
+| `activity.test.ts`                | Saving the live log: how often, two processes, a store that fails, nothing secret in a line                       |
 | `demo.test.ts`                    | The trader through `KalshiGateway` against the mock exchange: lost and late answers, refusals, part fills, drops  |
 | `sim.test.ts`                     | Seeded days behind a bad line, a failing store, deaths and handovers, against the unreliable exchange             |
 | `paper-gateway.test.ts`           | Paper fills are never better than the price on offer                                                              |
@@ -445,7 +484,6 @@ only.
   prices grow old, and above `maxQuoteAgeMs` (2 seconds by default) the order is
   refused. The refusal is in the log. The age is measured by Kalshi's clock where
   it says the time, so a wrong clock on the bot's computer makes it wrong too.
-  This is tested against stand-ins, not yet against the real Kalshi.
 - **Without a Kalshi key** the hub reads prices once a second. When Kalshi
   answers slowly they are too old for the limits, and the order is refused.
 - **Operations on the store.** A running bot saves about twice a minute when
@@ -455,9 +493,8 @@ only.
   halted, a run that is under way stays `running` with `problem` set, and no
   new position is opened until the owner arms again.
 - **One rule.** Playbook plans are refused.
-- **On a server** it is one process (`docs/bot-on-aws.md`), and that was never
-  tried on real AWS. A broken machine stops the bot until AWS or the owner
-  starts it again. Shifts work too, in a function that runs for a set time, but
-  no such project is set up. The bot is never part of the web app.
+- **On a server** it is one process (`docs/bot-on-aws.md`). A broken machine
+  stops the bot until AWS or the owner starts it again. Shifts work too, in a
+  function that runs for a set time. The bot is never part of the web app.
 - **A cleared order on the demo exchange.** The gateway keeps the market of a
   lost order closed for new orders until it has forgotten that order.

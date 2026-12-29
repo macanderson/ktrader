@@ -12,22 +12,50 @@
     {
       "idx": 1,
       "version": "7",
-      "when": 1798492484436,
-      "tag": "0001_platform_roles",
+      "when": 1798491640247,
+      "tag": "0001_allowed_values",
       "breakpoints": true
     },
     {
       "idx": 2,
       "version": "7",
-      "when": 1798492486033,
-      "tag": "0002_platform_tables",
+      "when": 1798491651205,
+      "tag": "0002_validate_allowed_values",
       "breakpoints": true
     },
     {
       "idx": 3,
       "version": "7",
-      "when": 1798492487906,
-      "tag": "0003_platform_guards",
+      "when": 1798505640951,
+      "tag": "0003_saved_pick",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798505641178,
+      "tag": "0004_validate_saved_pick",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798517805133,
+      "tag": "0005_platform_roles",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798517805923,
+      "tag": "0006_platform_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798517806699,
+      "tag": "0007_platform_guards",
       "breakpoints": true
     }
   ]

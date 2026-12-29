@@ -25,6 +25,7 @@ import { POST as postRule } from "./backtest/rules/route"
 import { POST as postResult } from "./backtest/runs/[run]/result/route"
 import { POST as postRun } from "./backtest/runs/route"
 import { GET as getShard } from "./backtest/shards/[dataset]/[shard]/route"
+import { GET as getBotActivity } from "./bot/activity/route"
 import { POST as postCommand } from "./bot/commands/route"
 import { GET as getBotHistory } from "./bot/history/route"
 import { GET as getBot } from "./bot/route"
@@ -97,6 +98,7 @@ const STOP = { kind: "stop" }
 /** Every address that serves the owner, asked the way its page asks it. */
 const ROUTES: [string, () => Response | Promise<Response>][] = [
   ["GET /api/bot", () => getBot()],
+  ["GET /api/bot/activity", () => getBotActivity()],
   ["GET /api/bot/history", () => getBotHistory(get("/api/bot/history"))],
   [
     "POST /api/bot/commands",

@@ -2,12 +2,15 @@
  * A real Postgres inside the test process, reached through the same driver as in
  * production, so numbers, arrays and times are read back the way they will be.
  */
+import { readFileSync } from "node:fs"
+
 import { PGlite } from "@electric-sql/pglite"
 import { createPgConfig } from "@electric-sql/pglite/node-postgres"
 import { Client, Pool } from "pg"
 import { vi } from "vitest"
 
-import { type Db, onPool } from "../client"
+import { type Db, ensureSchema, onPool } from "../client"
+import { type Migration, MIGRATIONS } from "../migrations"
 
 // It has to share the processor, so on a busy machine everything it does takes long.
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
@@ -23,31 +26,64 @@ export interface TestDatabase {
   close(): Promise<void>
 }
 
-/** The two ways in which the app may be signed in. Neither is a superuser or can get around a policy. */
-export type Login = "table_owner" | "ktrader_runtime"
-export const LOGINS: readonly Login[] = ["table_owner", "ktrader_runtime"]
+/**
+ * How the tables came to be and who the app signs in as. The file with the two
+ * logins may run before the migrations for accounts or after them. No login here
+ * is a superuser or can get around a policy.
+ */
+export const SETUPS = {
+  "the owner of the tables": { logins: "never", app: "table_owner" },
+  "ktrader_runtime, made before accounts": {
+    logins: "before",
+    app: "ktrader_runtime",
+  },
+  "ktrader_runtime, made after accounts": {
+    logins: "after",
+    app: "ktrader_runtime",
+  },
+  "the old owner, once there are logins": {
+    logins: "before",
+    app: "table_owner",
+  },
+} as const
+export type Setup = keyof typeof SETUPS
+export const SETUP_NAMES = Object.keys(SETUPS) as Setup[]
 
-/** From here on the test is signed in as somebody who makes the tables and owns them. */
+const LOGINS = readFileSync(
+  new URL("../../scripts/logins.sql", import.meta.url),
+  "utf8"
+)
+
+/** The migrations from before there were accounts. */
+export const BEFORE_ACCOUNTS: readonly Migration[] = MIGRATIONS.slice(
+  0,
+  MIGRATIONS.findIndex(({ tag }) => tag.endsWith("_platform_roles"))
+)
+
+/** From here on the test is signed in as somebody who makes the tables and owns them, as on Neon. */
 export const signInAsOwner = ({ postgres }: TestDatabase): Promise<unknown> =>
   postgres.exec(`
     create role table_owner login createrole;
     do $$ begin
-      execute format('grant create on database %I to table_owner', current_database());
+      execute format('alter database %I owner to table_owner', current_database());
     end $$;
     set session authorization table_owner;`)
 
-/**
- * From here on the test is signed in with the login that the app has. Call it as
- * the owner, once the tables are there. `ktrader_runtime` may read and write the
- * rows of every table and owns none.
- */
-export const signInAsApp = (
-  { postgres }: TestDatabase,
-  login: Login
-): Promise<unknown> =>
-  postgres.exec(`
-    grant select, insert, update, delete on all tables in schema ktrader to ktrader_runtime;
-    set session authorization ${login};`)
+/** Brings the tables up to date the way the owner of ktrader would, and signs in as the app. Call it as the owner. */
+export async function deployAndSignIn(
+  { db, postgres }: TestDatabase,
+  setup: Setup
+): Promise<void> {
+  const { logins, app } = SETUPS[setup]
+  await ensureSchema(db, BEFORE_ACCOUNTS)
+  if (logins === "before") {
+    await postgres.exec(LOGINS)
+    await postgres.exec("set session authorization ktrader_migrator")
+  }
+  await ensureSchema(db)
+  if (logins === "after") await postgres.exec(LOGINS)
+  await postgres.exec(`set session authorization ${app}`)
+}
 
 /**
  * Empties every table, but for the one account that the migrations make. Much

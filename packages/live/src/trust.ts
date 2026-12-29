@@ -2,7 +2,9 @@
  * Keeps up to date how far our own odds can be trusted, one document per series.
  *
  * All of it follows from finished markets. If the document is lost or damaged, the
- * last month and a half is read again.
+ * last month and a half is read again. What the months before that taught comes from
+ * a second document that never changes. Without it the trust starts near zero, and
+ * hardly any contract looks cheap for months.
  */
 import {
   type Learned,
@@ -10,6 +12,7 @@ import {
   type Night,
   type PartTrust,
   PARTS,
+  withEarlier,
 } from "@ktrader/core/learning/trust"
 import {
   type DocumentStore,
@@ -60,16 +63,15 @@ const isEvidence = everyPart(
     luck: isAmount,
   })
 )
+const isLearned = shape<Learned>({
+  first: isCount,
+  day: isCount,
+  before: isEvidence,
+  today: isEvidence,
+})
 const isState = shape<TrustState>({
   through: isMoment,
-  learned: orNull(
-    shape<Learned>({
-      first: isCount,
-      day: isCount,
-      before: isEvidence,
-      today: isEvidence,
-    })
-  ),
+  learned: orNull(isLearned),
   nights: listOf(
     shape<Night>({
       ts: isMoment,
@@ -81,6 +83,12 @@ const isState = shape<TrustState>({
 const documentOf = (series: PastSeries): JsonDocument<TrustState> =>
   jsonDocument(`trust/${series}.json`, (saved) =>
     isState(saved) ? saved : null
+  )
+
+/** What was learned from the time before the app began to watch. Worked out once, from stored history. */
+const earlierOf = (series: PastSeries): JsonDocument<Learned> =>
+  jsonDocument(`trust/earlier/${series}.json`, (saved) =>
+    isLearned(saved) ? saved : null
   )
 
 /** Null when there is no usable document. */
@@ -122,7 +130,12 @@ export async function advanceTrust(
   const from = value?.through ?? startFor(series, now)
   const next = await nextBars(load, series, from, now, signal)
   if (!next) return false
-  const { learned, nights } = learnFrom(value?.learned ?? null, next.bars)
+  const known = value?.learned ?? null
+  const { value: earlier } = await earlierOf(series).load(store)
+  const { learned, nights } = learnFrom(
+    known && earlier ? withEarlier(known, earlier) : (known ?? earlier),
+    next.bars
+  )
   const saved = await document.replace(
     store,
     {

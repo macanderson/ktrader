@@ -14,6 +14,7 @@ import { LadderTable } from "@ktrader/ui/kit/ladder-table"
 import { LandingChart } from "@ktrader/ui/kit/landing-chart"
 import { OddsCompare } from "@ktrader/ui/kit/odds-compare"
 import { Panel } from "@ktrader/ui/kit/panel"
+import { PickTable } from "@ktrader/ui/kit/pick-table"
 import { ReasonText } from "@ktrader/ui/kit/reason-text"
 import { Segmented } from "@ktrader/ui/kit/segmented"
 import { SettlingStrip } from "@ktrader/ui/kit/settling-strip"
@@ -48,6 +49,7 @@ import {
   sampleHour,
   sampleOrders,
   samplePath,
+  samplePlan,
   SAMPLE_NOW,
   smallStakes,
   upScore,
@@ -103,6 +105,7 @@ export function Gallery() {
             market={windowSpec}
             quote={windowQuote}
             score={upScore}
+            plan={samplePlan(windowSpec, windowQuote, upScore)}
             now={SAMPLE_NOW}
             href={HREF}
           />
@@ -112,6 +115,7 @@ export function Gallery() {
             market={windowSpec}
             quote={downQuote}
             score={downScore}
+            plan={samplePlan(windowSpec, downQuote, downScore)}
             now={SAMPLE_NOW}
             href={HREF}
           />
@@ -122,6 +126,11 @@ export function Gallery() {
               market={windowSpec}
               quote={reason === "no_quote" ? emptyQuote : windowQuote}
               score={waitScore(reason)}
+              plan={samplePlan(
+                windowSpec,
+                reason === "no_quote" ? emptyQuote : windowQuote,
+                waitScore(reason)
+              )}
               now={SAMPLE_NOW}
               href={HREF}
             />
@@ -133,6 +142,7 @@ export function Gallery() {
               market={HOURLY_ROW.spec}
               quote={HOURLY_ROW.quote}
               score={HOURLY_ROW.score}
+              plan={HOURLY_ROW.plan}
               now={SAMPLE_NOW}
               href={linkTo(HOURLY_ROW.spec.ticker)}
             />
@@ -143,6 +153,7 @@ export function Gallery() {
             market={windowSpec}
             quote={decidedQuote}
             score={decidedScore}
+            plan={samplePlan(windowSpec, decidedQuote, decidedScore)}
             now={closeTs - 100_000}
             href={HREF}
           />
@@ -152,6 +163,7 @@ export function Gallery() {
             market={windowSpec}
             quote={windowQuote}
             score={upScore}
+            plan={samplePlan(windowSpec, windowQuote, upScore)}
             now={closeTs - 32_000}
             href={HREF}
           />
@@ -161,6 +173,7 @@ export function Gallery() {
             market={windowSpec}
             quote={null}
             score={upScore}
+            plan={samplePlan(windowSpec, windowQuote, upScore)}
             now={closeTs + 4000}
             href={HREF}
           />
@@ -170,6 +183,7 @@ export function Gallery() {
             market={windowSpec}
             quote={windowQuote}
             score={upScore}
+            plan={samplePlan(windowSpec, windowQuote, upScore)}
             now={null}
             href={HREF}
           />
@@ -199,19 +213,33 @@ export function Gallery() {
         <State name="Ten updates a second">
           <BusyChart />
         </State>
+        <State name="Final minute, still to come">
+          <SettlingStrip
+            settling={null}
+            target={floorStrike}
+            closeTs={closeTs}
+            now={SAMPLE_NOW}
+          />
+        </State>
         <State name="Final minute, average so far">
           <div className="grid gap-4">
             <SettlingStrip
               settling={{ readings: 28, average: 50_104.31, needed: 50_049.77 }}
               target={50_075.22}
+              closeTs={closeTs}
+              now={closeTs - 32_000}
             />
             <SettlingStrip
               settling={{ readings: 51, average: 50_061.4, needed: 50_153.54 }}
               target={50_075.22}
+              closeTs={closeTs}
+              now={closeTs - 9_000}
             />
             <SettlingStrip
               settling={{ readings: 60, average: 50_104.31, needed: null }}
               target={50_075.22}
+              closeTs={closeTs}
+              now={closeTs}
             />
           </div>
         </State>
@@ -275,6 +303,14 @@ export function Gallery() {
             ]}
           />
           <LadderTable
+            rows={sampleHour[family]}
+            price={PRICE}
+            linkTo={linkTo}
+          />
+        </State>
+        <State name="The picks, with the prices to buy and sell at">
+          <PickTable
+            caption="Sample picks"
             rows={sampleHour[family]}
             price={PRICE}
             linkTo={linkTo}

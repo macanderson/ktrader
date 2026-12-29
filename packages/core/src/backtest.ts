@@ -1,5 +1,6 @@
 /** Historical data, runs and results. */
 import type { MarketKind, Side } from "./market"
+import type { CalendarEvent } from "./news"
 import type { Reaction, Rule } from "./rule"
 import type { Micros, Price, Qty } from "./units"
 
@@ -57,6 +58,20 @@ export interface DatasetInfo {
   /** How bids and asks were obtained, in plain words. */
   source: string
 }
+
+/**
+ * The scheduled events of one stretch of time, usually a day. An empty list says
+ * that nothing was due. Where there is no `CalendarDay`, nobody knows.
+ */
+export interface CalendarDay {
+  /** Epoch ms: from the first open to the last close it speaks for. */
+  from: number
+  to: number
+  events: readonly CalendarEvent[]
+}
+
+/** What a rule asks for and a dataset cannot answer. The rule was tested as if it had not asked. */
+export type IgnoredInput = "skipNews"
 
 export type ExitReason =
   "target" | "stop" | "time" | "before_close" | "reversal" | "result"
@@ -127,6 +142,8 @@ export interface BacktestResult {
   /** Rules tried on this dataset so far, this one included, and the t-value that many tries demand. */
   tried: number
   neededT: number
+  /** What the rule asks for and this run left out, because the data does not have it. The bot does not leave it out. */
+  ignored?: readonly IgnoredInput[]
 }
 
 /** One line of the trial log. Every run counts, including the bad ones. */
