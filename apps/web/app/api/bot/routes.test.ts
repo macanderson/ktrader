@@ -144,6 +144,25 @@ describe("GET /api/bot", () => {
     expect(reading.status).toBeNull()
   })
 
+  it("is about real money only when the address names it", async () => {
+    const real = { ...owner, side: "real" as const }
+    await writeBotStatus(store, real, { ...STATUS, mode: "live" })
+    const read = async (query: string): Promise<BotReading> =>
+      (await (
+        await getReading(new Request(ORIGIN + PATHS.reading + query))
+      ).json()) as BotReading
+    expect(await read("?side=real")).toMatchObject({
+      side: "real",
+      status: { mode: "live" },
+    })
+    // A page from before there were two bots names none.
+    for (const query of ["", "?side=paper", "?side=Real"])
+      expect(await read(query), query).toMatchObject({
+        side: "paper",
+        status: null,
+      })
+  })
+
   it("says so without leaking why when the viewer cannot be told", async () => {
     getViewer.mockRejectedValue(new Error("secret://database is down"))
     const response = await getReading()
@@ -245,6 +264,23 @@ describe("POST /api/bot/commands", () => {
       expect((await store.list("", null)).documents).toEqual([])
     }
   )
+
+  it("gives a command to the bot that the address names, and to no other", async () => {
+    const arm = (query: string) =>
+      postCommand(
+        new Request(ORIGIN + PATHS.commands + query, {
+          method: "POST",
+          body: JSON.stringify({ kind: "arm", forMs: HOUR }),
+        })
+      )
+    const listed = async (query: string): Promise<BotHistory["commands"]> =>
+      ((await (await history(query)).json()) as BotHistory).commands
+    expect((await arm("?side=real")).status).toBe(200)
+    expect(await listed("?side=real")).toMatchObject({
+      entries: [{ command: { kind: "arm" } }],
+    })
+    expect(await listed("")).toMatchObject({ entries: [] })
+  })
 
   it("refuses what is no JSON", async () => {
     const response = await postCommand(post("{ arm"))

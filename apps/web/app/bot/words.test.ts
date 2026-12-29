@@ -33,12 +33,12 @@ import {
   logWords,
   mustArmWait,
   nextArmWords,
-  NO_REAL_MONEY,
   PAPER_RUN_OVER,
   PAPER_RUN_TERMS,
   paperRunWords,
   readingProblems,
   type Reported,
+  SIDE_WORDS,
   spanWords,
   priceWords,
   updateCommand,
@@ -220,18 +220,11 @@ describe("the headline", () => {
     ])
   })
 
-  it("does not call a bot that will never trade real money starting", () => {
-    const note =
-      "This version of the bot does not trade with real money. It trades on paper and on the demo exchange."
-    const live = said(
-      { mode: "live", state: "starting", liveAllowed: true, note },
-      {
-        mode: "live",
-        plan: { ...defaultPlan(), rule: LEARNED_ODDS, counted: true },
-      }
-    )
-    expect(live).toMatchObject({ word: "Not trading", dot: "delayed" })
-    expect(live.lines).toEqual([note])
+  it("calls a bot with real money what it calls one on paper", () => {
+    const word = (state: BotStatus["state"]) =>
+      said({ mode: "live", state }, { mode: "live" }).word
+    expect(word("starting")).toBe(said({ state: "starting" }).word)
+    expect(word("running")).toBe("Running")
   })
 
   it("says what keeps the bot from trading", () => {
@@ -250,8 +243,12 @@ describe("the permission in a line", () => {
     expect(armedWords(reading({}, { armedUntil: 0 }))).toBe("Not armed")
   })
 
-  it("says nothing about arming real money", () => {
-    expect(armedWords(reading({}, { mode: "live" }))).toBeNull()
+  it("says that a permission without an end lasts until the owner stops it", () => {
+    const words = armedWords({
+      control: { ...CONTROL, mode: "live", armedUntil: null },
+      permission: { ok: true },
+    })
+    expect(words).toBe("May trade until you stop it")
   })
 })
 
@@ -281,8 +278,13 @@ describe("the rule and the mode of the next arm", () => {
     )
   })
 
-  it("says nothing for real money, or when the commands cannot be read", () => {
-    expect(nextArmWords(reading({}, { mode: "live", plan }))).toBeNull()
+  it("names real money", () => {
+    expect(nextArmWords(reading({}, { mode: "live", plan }))).toBe(
+      "The next arm trades the rule Learned odds, with real money."
+    )
+  })
+
+  it("says nothing when the commands cannot be read", () => {
     expect(
       nextArmWords({ ...reading(), controlProblem: "unreachable" })
     ).toBeNull()
@@ -502,10 +504,28 @@ describe("what an action will do", () => {
     )
   })
 
-  it("has one plain sentence about real money", () => {
-    expect(NO_REAL_MONEY).toBe(
-      "Real money is not connected in this version of the bot. It trades on paper and on Kalshi's demo exchange."
+  it("says before an arm with real money what can be lost", () => {
+    const arm = (limits: BotControl["limits"]) =>
+      actionWords("arm", reading({ mode: "live" }, { mode: "live", limits }), NOW)
+    const set = {
+      ...DEFAULT_LIMITS,
+      maxOrderContracts: 10,
+      maxDailyLoss: 60_000_000,
+    }
+    expect(arm(set)[0]).toContain("with real money")
+    expect(arm(set)[0]).toContain("you can lose what it pays")
+    expect(arm(set)[1]).toBe(
+      "An order is for 10 contracts at most. It stops for the day after losing $60.00."
     )
+    const off = { ...set, maxOrderContracts: null, maxDailyLoss: null }
+    expect(arm(off)[1]).toBe(
+      "An order has no largest size. There is no limit on what it may lose in a day."
+    )
+  })
+
+  it("says whose money each of the two bots trades", () => {
+    expect(SIDE_WORDS.real).toContain("your money")
+    expect(SIDE_WORDS.paper).toContain("No real money")
   })
 })
 
