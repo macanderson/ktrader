@@ -1,18 +1,17 @@
 import { describe, expect, it } from "vitest"
 import type { MarketBars } from "../backtest"
 import { PARTS } from "../learning/trust"
-import type { PlaybookRule } from "../playbook"
+import { HOURLY_PLAYBOOK_RULES } from "../playbook/defaults"
+import { netOf } from "../playbook/memory"
 import { BOT_REACTION } from "../rule"
 import type { Rule } from "../rule"
 import { barsFrom, OPEN, ruleWith } from "../sim/testing"
 import { CENT } from "../units"
-import { HOURLY_PLAYBOOK_RULES } from "./defaults"
-import { netOf } from "./memory"
-import { playEvent, playWindow } from "./window"
+import { type NamedRule, playEvent, playWindow } from "./window"
 
 const MINUTE = 60_000
 
-const named = (id: string, rule: Rule): PlaybookRule => ({ id, name: id, rule })
+const named = (id: string, rule: Rule): NamedRule => ({ id, rule })
 
 /** Fifteen minutes in which nothing changes. YES costs `ask` cents and wins. */
 const quiet = (ask: number, changes: Partial<MarketBars> = {}): MarketBars =>

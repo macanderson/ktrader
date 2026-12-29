@@ -5,7 +5,7 @@ import { newYorkDay } from "../time"
 import type { Belief } from "./belief"
 import type { PlaybookSettings } from "./choose"
 import { catchUp, follow, newMemory } from "./memory"
-import type { PastWindow } from "./memory"
+import type { PastWindow } from "../strategy/window"
 
 export interface PlaybookReplay {
   /** What the picked rules did, every trade at the rule's full size. */

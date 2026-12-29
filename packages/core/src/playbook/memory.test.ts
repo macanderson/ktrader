@@ -3,7 +3,7 @@ import type { BacktestTrade } from "../backtest"
 import { CONTRACT } from "../units"
 import type { PlaybookSettings } from "./choose"
 import { catchUp, follow, isWild, KNOWN_AFTER_MS, newMemory } from "./memory"
-import type { PastWindow } from "./memory"
+import type { PastWindow } from "../strategy/window"
 
 const OPEN = Date.UTC(2026, 8, 1, 4)
 const CLOSE = OPEN + 15 * 60_000

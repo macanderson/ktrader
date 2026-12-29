@@ -4,7 +4,7 @@ import { createRandom } from "../testing/random"
 import { CONTRACT } from "../units"
 import type { PlaybookSettings } from "./choose"
 import { follow, newMemory, pickFor } from "./memory"
-import type { PastWindow } from "./memory"
+import type { PastWindow } from "../strategy/window"
 import { replayPlaybook } from "./replay"
 
 const MINUTE = 60_000

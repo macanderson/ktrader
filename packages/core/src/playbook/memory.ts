@@ -4,6 +4,7 @@
  * and both arrive at the same picks.
  */
 import type { BacktestTrade } from "../backtest"
+import type { PastWindow } from "../strategy/window"
 import type { Choice } from "../playbook"
 import { learn, newBelief } from "./belief"
 import type { Belief, RuleResult } from "./belief"
@@ -12,16 +13,6 @@ import type { PlaybookSettings } from "./choose"
 
 /** Kalshi needs a few seconds after the close to publish a result. So the window before the next one is never known in time. */
 export const KNOWN_AFTER_MS = 10_000
-
-/** Everything that opened and closed together. */
-export interface PastWindow {
-  openTs: number
-  closeTs: number
-  /** How far Bitcoin was expected to move in it, as seen at the open: one standard deviation, as a share of the price. */
-  expectedMove: number | null
-  /** What each rule did, by its id. Rules that did not trade are left out. */
-  trades: ReadonlyMap<string, readonly BacktestTrade[]>
-}
 
 export interface Memory {
   /** What is known about each rule, by its id. */
