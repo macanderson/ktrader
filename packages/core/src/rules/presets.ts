@@ -5,7 +5,7 @@
  * against it. Whether one makes money is for the backtest to say. All of them are
  * small enough for the default limits.
  */
-import type { Filters, Rule } from "../rule"
+import type { Entry, Filters, Rule } from "../rule"
 
 export interface Preset {
   id: string
@@ -19,6 +19,30 @@ const FILTERS: Pick<Filters, "maxSpread" | "hours" | "skipNews"> = {
   hours: null,
   skipNews: true,
 }
+
+/** Buys a side that is nearly given up on while ten minutes are left, and sells a small bounce. */
+const earlyDip = (entry: Entry): Rule => ({
+  version: 1,
+  market: "updown",
+  entry,
+  filters: {
+    ...FILTERS,
+    secondsLeft: { min: 600, max: 840 },
+    price: { min: 3, max: 10 },
+  },
+  order: { kind: "take", maxSlippage: 1 },
+  exit: {
+    target: 6,
+    stop: null,
+    after: null,
+    beforeClose: null,
+    onReversal: false,
+    targetStyle: "wait",
+  },
+  size: { kind: "contracts", contracts: 5 },
+  maxEntries: 1,
+  cooldown: 0,
+})
 
 export const PRESETS: readonly Preset[] = [
   {
@@ -241,6 +265,23 @@ export const PRESETS: readonly Preset[] = [
       maxEntries: 1,
       cooldown: 60,
     },
+  },
+  {
+    id: "early-dip",
+    name: "Early dip under 10¢",
+    note: "Buys a side at 10¢ or less in the first five minutes and sells it 6¢ higher. At a fair price that works six times in ten, which does not pay the fee.",
+    rule: earlyDip({ kind: "leader", pick: "trailer" }),
+  },
+  {
+    id: "early-drop",
+    name: "Early dip after a fast drop",
+    note: "The early dip, but only when the side fell by 15¢ or more within a minute. It bets that the fall went too far, and a fast fall often has a reason.",
+    rule: earlyDip({
+      kind: "price_move",
+      move: 15,
+      seconds: 60,
+      stance: "fade",
+    }),
   },
   {
     id: "long-shot",

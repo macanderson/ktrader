@@ -862,3 +862,63 @@ describe("a rule that buys in every minute", () => {
     expect(turned).toBeGreaterThan(5)
   })
 })
+
+describe("the ready-made rules for an early dip under 10 cents", () => {
+  const presetOf = (id: string): Rule => {
+    const preset = PRESETS.find((one) => one.id === id)
+    if (!preset) throw new Error(`The rule ${id} is gone from the presets.`)
+    return preset.rule
+  }
+  const DIP = presetOf("early-dip")
+  const DROP = presetOf("early-drop")
+  const LOW: Row = [8, 9, 8, 9]
+  const BOUNCE: Row = [16, 17, 9, 20]
+
+  /** Falls under 10 cents in this minute, bounces in the next one and then stays at 1 or 2 cents. */
+  const dipIn = (minute: number, before: Row): MarketBars =>
+    barsFrom(
+      Array.from({ length: 15 }, (_, bar): Row => {
+        if (bar < minute - 1) return CALM
+        if (bar === minute - 1) return before
+        if (bar === minute) return LOW
+        return bar === minute + 1 ? BOUNCE : [1, 2, 1, 2]
+      }),
+      { result: "no" }
+    )
+  const SLOWLY: Row = [18, 20, 18, 20]
+
+  it("buy the side that fell and sell it 6 cents higher", () => {
+    for (const rule of [DIP, DROP]) {
+      const { trades } = replay(dipIn(3, CALM), rule)
+      expect(trades).toHaveLength(1)
+      const [trade] = trades
+      if (!trade) throw new Error("no trade")
+      expect(trade.side).toBe("yes")
+      expect(trade.entryPrice).toBeGreaterThanOrEqual(300)
+      expect(trade.entryPrice).toBeLessThanOrEqual(1_000)
+      expect(trade.exit).toBe("target")
+      expect(trade.exitPrice - trade.entryPrice).toBe(600)
+      expect(trade.pnl).toBeGreaterThan(0)
+    }
+  })
+
+  it("differ in how fast the side has to fall", () => {
+    expect(replay(dipIn(3, SLOWLY), DIP).trades).toHaveLength(1)
+    expect(replay(dipIn(3, SLOWLY), DROP).trades).toHaveLength(0)
+  })
+
+  it("leave a dip after the fifth minute alone", () => {
+    for (const rule of [DIP, DROP])
+      expect(replay(dipIn(7, CALM), rule).trades).toHaveLength(0)
+  })
+
+  it("lose the whole price when the bounce does not come", () => {
+    const flat = barsFrom(
+      Array.from({ length: 15 }, (_, bar): Row => (bar < 3 ? CALM : LOW)),
+      { result: "no" }
+    )
+    const [trade] = replay(flat, DIP).trades
+    expect(trade).toMatchObject({ side: "yes", exitPrice: 0 })
+    expect(trade?.pnl).toBeLessThan(0)
+  })
+})
