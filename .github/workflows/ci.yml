@@ -210,7 +210,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: shellcheck apps/bot/deploy/aws/ktrader-bot.sh .github/checks/bot-heartbeat.sh
+      - run: shellcheck apps/bot/deploy/aws/*.sh .github/checks/bot-*.sh
+      - name: An update only with a whole commit, and only on the bot's server
+        run: bash .github/checks/bot-update.sh
       - name: A sign of life only from a bot that shows one
         run: |
           sudo mkdir -p /etc/ktrader
