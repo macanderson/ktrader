@@ -22,7 +22,7 @@ import {
 import type { Price } from "@ktrader/core/units"
 import { currentWindow, parseMarket } from "@ktrader/kalshi/tickers"
 
-import { kindOf, tradeWords } from "@/lib/records"
+import { kindOf, tradeWords } from "../../lib/records"
 
 import type { BotHistory, BotReading } from "./api"
 import { isSilent } from "./words"

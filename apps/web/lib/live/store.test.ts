@@ -355,6 +355,7 @@ describe("what the pages see", () => {
       desk: store.get().desk,
       alerts: [opened("a", 1)],
       orders: [],
+      call: null,
     })
     // Asked again, it is the very same object: nothing has to be drawn again.
     expect(source.get()).toBe(live)

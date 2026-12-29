@@ -13,8 +13,8 @@ import {
   timeOfDay,
 } from "@ktrader/ui/lib/format"
 import { callWord } from "@ktrader/ui/lib/words"
-import type { BuyNews } from "@/lib/live"
-import { tickerName } from "@/lib/records"
+import type { BuyNews } from "../../lib/live"
+import { tickerName } from "../../lib/records"
 
 import type { Cell, Holding, LiveView } from "./live"
 
