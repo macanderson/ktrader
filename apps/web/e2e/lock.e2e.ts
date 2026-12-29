@@ -310,6 +310,11 @@ test.describe("locked with a key", () => {
     page,
     context,
   }) => {
+    // Signed in without a page: the sign-in page asks for prices too, and is refused.
+    const signedIn = await page.request.post("/api/session", {
+      data: { key: MADE_UP_KEY },
+    })
+    expect(signedIn.ok()).toBe(true)
     // The test holds the stream of prices, so that it can break the stream and nothing else.
     let breakStream = (): void => undefined
     const isBroken = new Promise<void>((resolve) => {
@@ -319,7 +324,6 @@ test.describe("locked with a key", () => {
       await isBroken
       await route.abort("connectionreset")
     })
-    await page.goto("/levels")
     // Whatever else the page asks for first is answered while the session lasts.
     const firstAnswers = Promise.all(
       ["start", "settings", "playbook/hourly"].map((name) =>
@@ -327,8 +331,7 @@ test.describe("locked with a key", () => {
       )
     )
     const stream = page.waitForRequest("**/api/stream")
-    await signIn(page)
-    await page.waitForURL("**/levels")
+    await page.goto("/levels")
     await expect(userMenu(page)).toBeVisible()
     for (const answer of await firstAnswers)
       expect(answer.status(), answer.url()).not.toBe(401)
