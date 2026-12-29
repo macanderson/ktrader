@@ -16,6 +16,7 @@ import {
   type Rule,
 } from "@ktrader/core"
 import { parseRule } from "@ktrader/core/rules/schema"
+import { readRule, ruleToStore } from "@ktrader/core/strategy/upgrade"
 
 import { packBars } from "./bars"
 import type { DocumentStore } from "./blob"
@@ -122,6 +123,25 @@ export async function updateDocument<T>(
 
 /** Core decides what a valid rule is. It also refuses one with parts it does not know. */
 export const isRule: Check<Rule> = (value): value is Rule => parseRule(value).ok
+
+/**
+ * Part of a stored document, with its rule in the shape of today. A rule that cannot be
+ * read becomes null, which `isRule` refuses. Use it before the check of the document.
+ */
+export function withRuleOfToday(part: unknown): unknown {
+  if (typeof part !== "object" || part === null || !("rule" in part))
+    return part
+  const read = readRule(part.rule)
+  return { ...part, rule: read.ok ? read.rule : null }
+}
+
+/** The way back: a rule that was read from storage is written as it was there. */
+export const withStoredRule = <T extends { rule: Rule }>(
+  part: T
+): Omit<T, "rule"> & { rule: unknown } => ({
+  ...part,
+  rule: ruleToStore(part.rule),
+})
 
 /** Part of a dataset, small enough to send to a browser in one answer. */
 export interface DatasetShard {

@@ -12,7 +12,8 @@ import { roundBody } from "./canonical"
 /**
  * The shape in which bodies are written today. It goes up by one when a field is
  * renamed, removed, required or read in a new way, together with a step in
- * `upgrade.ts`, a rounding in `canonical.ts` and an example in `frozen.ts`.
+ * `upgrade.ts`, a rounding in `canonical.ts` and an example in `frozen.ts`. Saved rules
+ * go by the same number: `readRule` in `upgrade.ts`.
  */
 export const SCHEMA_VERSION = 1
 
