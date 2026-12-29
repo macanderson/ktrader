@@ -526,9 +526,9 @@ const MOST_POINTS = 400
  * curve is cut into steps of the same length in time. Its first and last point
  * stay, and so do the lowest and highest of each step, so that no dip is lost.
  *
- * Runs from before the bot took it off still begin with what their day had
- * brought before them. They are shown as they were written: no row says how much
- * that was, and one run can hold points of both kinds.
+ * The curves of the oldest runs include the profit their day had brought before
+ * the run. They are shown as they were written: no row says how much that was,
+ * and one run can hold points with it and without it.
  */
 export async function listEquity(
   db: Db,
