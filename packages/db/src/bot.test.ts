@@ -1,6 +1,7 @@
 import {
   type BotControl,
   type BotStatus,
+  type BotTurn,
   DEFAULT_LIMITS,
   DEFAULT_MONEY,
   defaultPlan,
@@ -14,6 +15,8 @@ import {
   paperRunStart,
 } from "@ktrader/core/go-live/paper-run"
 import { LEARNED_ODDS } from "@ktrader/core/rules/every-minute"
+import { market } from "@ktrader/core/sim/testing"
+import { emptyTurn } from "@ktrader/core/sim/turn-reading"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { type DocumentStore, memoryStore } from "./blob"
@@ -367,6 +370,33 @@ describe("the bot's status", () => {
     ]) {
       await store.write("bot/owner/status.json", broken)
       expect(await readBotStatus(store, owner)).toBe(null)
+    }
+  })
+
+  it("keeps the bot's newest turns, and does without them when one is damaged", async () => {
+    const turn: BotTurn = {
+      ...emptyTurn(
+        { ...market(), ticker: "KXBTC15M-26DEC281430-30" },
+        NOW,
+        NOW + 200,
+        "missed"
+      ),
+      sides: [
+        { side: "yes", odds: 0.6, price: 5_400, edge: 426.1, meets: true },
+      ],
+      refused: null,
+    }
+    await writeBotStatus(store, owner, { ...status, turns: [turn] })
+    expect(await readBotStatus(store, owner)).toEqual({
+      ...status,
+      turns: [turn],
+    })
+    for (const turns of [[{ ...turn, side: "up" }], [turn, {}], "none"]) {
+      await store.write(
+        "bot/owner/status.json",
+        JSON.stringify({ ...status, turns })
+      )
+      expect(await readBotStatus(store, owner)).toEqual(status)
     }
   })
 

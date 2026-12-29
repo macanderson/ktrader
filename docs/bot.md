@@ -83,17 +83,18 @@ development reads too. That folder is git-ignored.
 
 ## The documents
 
-All six live under `bot/<user id>/` in the private store. Shapes are in
+All seven live under `bot/<user id>/` in the private store. Shapes are in
 `packages/core/src/bot.ts` and `packages/db/src/bot*.ts`.
 
-| Document                       | Written by   | Holds                                                              |
-| ------------------------------ | ------------ | ------------------------------------------------------------------ |
-| `control.json`                 | the owner    | `BotControl`: on or off, mode, plan, limits, money, the permission |
-| `status.json`                  | the bot      | `BotStatus`: what it is doing, its numbers, why it is stopped      |
-| `state.json`                   | the bot      | `BotSaved`: the lease, the books, every order, the log's end       |
-| `signals/<first seq>.jsonl`    | the bot      | The signal log, 200 lines to a file                                |
-| `activity.json`                | the bot      | The live log: its newest 500 lines                                 |
-| `commands/<year>-<month>.json` | the Bot page | The list of commands: who told the bot what, and the outcome       |
+| Document                       | Written by   | Holds                                                                |
+| ------------------------------ | ------------ | -------------------------------------------------------------------- |
+| `control.json`                 | the owner    | `BotControl`: on or off, mode, plan, limits, money, the permission   |
+| `status.json`                  | the bot      | `BotStatus`: what it is doing, its numbers, why it is stopped        |
+| `state.json`                   | the bot      | `BotSaved`: the lease, the books, every order, the log's end         |
+| `signals/<first seq>.jsonl`    | the bot      | The signal log, 200 lines to a file                                  |
+| `activity.json`                | the bot      | The live log: its newest 500 lines                                   |
+| `commands/<year>-<month>.json` | the Bot page | The list of commands: who told the bot what, and the outcome         |
+| `own-trades.json`              | the Bot page | What the owner paid when they bought by hand. The bot never reads it |
 
 The list of commands is the page's audit log (`apps/web/app/api/bot/audit.ts`).
 The bot never reads it. A command is written there before `control.json` is
@@ -227,6 +228,7 @@ The fields the page needs most:
 | `stopReason`                                                      | Why the last run ended. Null while it runs                                                             |
 | `problem`                                                         | Why no new position would be opened right now, although the bot may trade. Null when fine              |
 | `revision`                                                        | The revision of the commands it has read. Behind the page's: the command has not arrived               |
+| `turns`                                                           | Its newest decisions as numbers, bought or not. Missing from an older bot                              |
 | `mode`, `liveAllowed`                                             | Where it trades, and whether the process was started with `BOT_ALLOW_LIVE=true`                        |
 | `limits`                                                          | The limits in force. See "Limits and stops"                                                            |
 | `cash`, `atRisk`, `pnlToday`, `pnlTotal`, `feesTotal`, `drawdown` | Micro-dollars. With `limits` they give the distance to every stop                                      |
@@ -305,6 +307,42 @@ that judges the run (`judgePaperRun`).
 - **An older bot** would trade the plan in the account there is. So the page starts the
   run only with a bot that names its account in `paperOpenedTs`, and shows the
   command that updates it.
+
+## The Bot page
+
+The status and its numbers stay at the top. Below it one of three tabs is open,
+and the address keeps which one (`?tab=history`).
+
+| Tab     | Holds                                                                                                           |
+| ------- | --------------------------------------------------------------------------------------------------------------- |
+| Live    | The contract that trades now: the call, what is held, what waits, every decision so far                         |
+| History | What is over: the trade record, profit, orders, the signal log, the live log, commands                          |
+| Setup   | What the owner decides: the 90-day run, the trading settings, the rule and the limits, and how far each stop is |
+
+**Two answers stand side by side on the Live tab.** The big words follow the
+bot's rule on the prices that this browser reads, a few times a second
+(`readingNow` in `packages/core/src/sim/turn-reading.ts`). They say "Buy" only
+while the rule buys and the price is no older than two seconds. The sentence below
+them is what the bot itself decided. The two can differ: the bot decides once a
+minute, on its own prices and inside its limits.
+
+**The bot's decisions** come from two places, joined by `decisionsOf` in
+`packages/core/src/records/decisions.ts`. `status.turns` has each of the last
+turns as numbers, with the reason where nothing was bought. The signal log has
+the buys and what was filled. A bot from before `status.turns` tells only what it
+buys, and the page then shows the command that updates it.
+
+**Prices of another contract are never mixed in.** Practice prices carry another
+ticker, so on `?practice` the Live tab says that it has no live prices.
+
+**The alert** is a choice of this device (`botAlerts` in the settings). It plays a
+sound at every new buy of the bot, and shows a notification while the owner looks
+elsewhere. The page has to stay open. `apps/web/worker/beat.worker.ts` keeps it asking
+while it is hidden, because a browser slows down the timers of a hidden page.
+
+**The owner's own price** is a note beside the bot's trade. The form is on the Live
+tab once the bot has bought, and the list of newest trades compares the two. Nothing
+is sent to an exchange.
 
 ## The trade record
 

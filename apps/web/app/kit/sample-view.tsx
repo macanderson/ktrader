@@ -3,7 +3,7 @@
 import type { BacktestResult, Desk } from "@ktrader/core"
 import * as React from "react"
 
-import { BOT_SAMPLES } from "@/app/kit/bot-samples"
+import { BOT_SAMPLES, sampleCall } from "@/app/kit/bot-samples"
 import { sampleFlowHistory, unknownFlowDesk } from "@/app/kit/flow-samples"
 import {
   closedDesk,
@@ -158,6 +158,7 @@ const live = (name: SampleName): Live =>
         alerts: name === "now-closed" ? [] : sampleAlerts,
         // What was listed before Kalshi went quiet is not the whole list any more.
         orders: name === "flow-unknown" ? [] : sampleOrders,
+        call: name in BOT_SAMPLES ? sampleCall : null,
       }
 
 /** A whole page with sample data, for comparing it with the design. */

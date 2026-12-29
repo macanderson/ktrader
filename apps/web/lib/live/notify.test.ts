@@ -4,12 +4,14 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { alertLine } from "../alert-line"
 import {
   browserBanner,
+  createBuyAlert,
   createChime,
   createNotifier,
   isUrgent,
   notificationAccess,
+  showBuy,
 } from "./notify"
-import type { Tune } from "./notify"
+import type { BuyNews, Tune } from "./notify"
 import { createSettingsStore } from "./settings"
 import type { Settings } from "./settings"
 
@@ -130,6 +132,60 @@ describe("respecting the settings", () => {
     await settle()
     expect(happened).toEqual([])
     expect(settings.get().notifications).toBe(true)
+  })
+})
+
+describe("telling of a buy of the bot", () => {
+  const buy: BuyNews = {
+    ticker: spec.ticker,
+    side: "no",
+    title: "The bot called DOWN",
+    detail: "Buy 100 at 37¢ or better.",
+  }
+
+  function buySetup(chosen: Partial<Settings>, isWatched: boolean) {
+    const settings = createSettingsStore(null)
+    settings.change(chosen)
+    const happened: string[] = []
+    const tellOf = createBuyAlert({
+      settings,
+      chime: {
+        wake: () => Promise.resolve(),
+        play: (tune) => void happened.push(`play ${tune}`),
+      },
+      tell: ({ title }) => void happened.push(title),
+      isWatched: () => isWatched,
+    })
+    return { tellOf, happened }
+  }
+
+  it("goes by a switch of its own", () => {
+    const { tellOf, happened } = buySetup(
+      { sound: true, notifications: true },
+      false
+    )
+    tellOf(buy)
+    expect(happened).toEqual([])
+  })
+
+  it("plays the tune of the side, and shows it to somebody who looks elsewhere", () => {
+    const here = buySetup({ botAlerts: true }, true)
+    here.tellOf(buy)
+    here.tellOf({ ...buy, side: "yes" })
+    expect(here.happened).toEqual(["play down", "play up"])
+    const away = buySetup({ botAlerts: true }, false)
+    away.tellOf(buy)
+    expect(away.happened).toEqual(["play down", buy.title])
+  })
+
+  it("keeps the sound when the browser says no to notifications", async () => {
+    const { settings, happened, answer } = setup()
+    answer.isAllowed = false
+    settings.change({ botAlerts: true })
+    expect(happened).toEqual(["wake", "ask"])
+    await settle()
+    expect(happened).toEqual(["wake", "ask", "play notice"])
+    expect(settings.get().botAlerts).toBe(true)
   })
 })
 
@@ -257,6 +313,26 @@ describe("browserBanner", () => {
     click(2)
     expect(opened).toHaveLength(1)
     expect(focus).toHaveBeenCalledOnce()
+  })
+
+  it("shows a buy of the bot, which opens the contract", async () => {
+    const { shown, opened, click } = browser("granted")
+    const buy: BuyNews = {
+      ticker: spec.ticker,
+      side: "yes",
+      title: "The bot called UP",
+      detail: "Buy 100 at 55¢ or better.",
+    }
+    showBuy(buy)
+    expect(shown).toEqual([])
+    await browserBanner.ask()
+    showBuy(buy)
+    expect(shown[1]).toMatchObject({
+      title: buy.title,
+      options: { body: buy.detail, tag: `bot ${spec.ticker}` },
+    })
+    click(1)
+    expect(opened).toEqual([expect.stringContaining(spec.ticker)])
   })
 
   it("takes no for an answer", async () => {

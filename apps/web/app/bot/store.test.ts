@@ -1,4 +1,12 @@
-import { DEFAULT_LIMITS, type Order } from "@ktrader/core"
+import {
+  type BotStatus,
+  type BotStatusDetails,
+  type BotTurn,
+  DEFAULT_LIMITS,
+  defaultPlan,
+  type Order,
+} from "@ktrader/core"
+import { tradeOf, tradeStats } from "@ktrader/core/records/bot-trades"
 import { describe, expect, it } from "vitest"
 
 import type {
@@ -6,18 +14,21 @@ import type {
   BotReading,
   CommandAnswer,
   OrderHistory,
+  OwnTradeList,
   Refusal,
 } from "./api"
 import { PATHS } from "./api"
 import { createApi } from "./client"
 import { readingOf } from "./reading"
 import {
+  ASK_AT_TURN_MS,
   ASK_EVERY_MS,
   createDesk,
   type DeskApi,
   HISTORY_EVERY_MS,
   type HistoryAsk,
   type Reply,
+  RESULT_EVERY_MS,
 } from "./store"
 
 const NOW = Date.UTC(2026, 11, 28, 19, 22, 30)
@@ -127,6 +138,7 @@ const history = (
   orders,
   record: null,
   commands: { state: "ready", entries: [] },
+  own: { state: "ready", trades: [] },
 })
 
 const REFUSED: Refusal = { reason: "unreachable", error: "No answer just now." }
@@ -139,10 +151,12 @@ function bench(initial = reading()) {
     reading: () => Reply<BotReading>
     history: (ask: HistoryAsk) => Reply<BotHistory>
     command: () => Reply<CommandAnswer>
+    ownPrice: () => Reply<OwnTradeList>
   } = {
     reading: () => ({ ok: true, value: initial }),
     history: (ask) => ({ ok: true, value: history(ask) }),
     command: () => ({ ok: false, refusal: REFUSED }),
+    ownPrice: () => ({ ok: false, refusal: REFUSED }),
   }
   const api: DeskApi = {
     reading() {
@@ -154,13 +168,17 @@ function bench(initial = reading()) {
       return Promise.resolve(answers.history(ask))
     },
     command: () => Promise.resolve(answers.command()),
+    ownPrice: () => Promise.resolve(answers.ownPrice()),
   }
   const clock = { now: 5_000 }
-  const timer: { work: (() => void) | null; ms: number; ended: boolean } = {
-    work: null,
-    ms: 0,
-    ended: false,
+  interface Timer {
+    work: (() => void) | null
+    ms: number
+    ended: boolean
   }
+  /** The steady one, and the one for the moment the bot decides. */
+  const timer: Timer = { work: null, ms: 0, ended: false }
+  const turnTimer: Timer = { work: null, ms: 0, ended: false }
   const page = { seen: true, shown: null as (() => void) | null }
   const desk = createDesk({
     initial,
@@ -174,12 +192,13 @@ function bench(initial = reading()) {
       }
     },
     setInterval(work, ms) {
-      timer.work = work
-      timer.ms = ms
-      return timer
+      const started = ms === ASK_AT_TURN_MS ? turnTimer : timer
+      started.work = work
+      started.ms = ms
+      return started
     },
     clearInterval(given) {
-      if (given === timer) timer.ended = true
+      for (const one of [timer, turnTimer]) if (given === one) one.ended = true
     },
   })
   /** Lets everything that was started come to its end. */
@@ -191,8 +210,59 @@ function bench(initial = reading()) {
     timer.work?.()
     await settle()
   }
-  return { desk, asked, calls, answers, clock, timer, page, settle, tick }
+  /** The same for the timer that watches for a decision. */
+  const watch = async (): Promise<void> => {
+    clock.now += ASK_AT_TURN_MS
+    turnTimer.work?.()
+    await settle()
+  }
+  return {
+    desk,
+    asked,
+    calls,
+    answers,
+    clock,
+    timer,
+    turnTimer,
+    page,
+    settle,
+    tick,
+    watch,
+  }
 }
+
+/** A reading of a bot that trades the rule on duty, taken so long after 2:22 PM. */
+function running(
+  secondsPast: number,
+  changes: Partial<BotStatus & BotStatusDetails> = {}
+): BotReading {
+  const from = reading()
+  return {
+    ...from,
+    now: NOW - 30_000 + secondsPast * 1_000,
+    control: { ...from.control, enabled: true, plan: defaultPlan() },
+    status: from.status && { ...from.status, state: "running", ...changes },
+  }
+}
+
+/** What the bot made of its turn at 2:22 PM. */
+const decided = (changes: Partial<BotTurn> = {}): BotTurn => ({
+  ticker: "KXBTC15M-26DEC281430-30",
+  openTs: Date.UTC(2026, 11, 28, 19, 15),
+  closeTs: Date.UTC(2026, 11, 28, 19, 30),
+  turn: NOW - 30_000,
+  ts: NOW - 29_800,
+  ageMs: 100,
+  side: null,
+  why: "no signal",
+  qty: null,
+  limit: null,
+  highest: null,
+  needed: 100,
+  sides: [],
+  refused: null,
+  ...changes,
+})
 
 describe("the page's side of the bot", () => {
   it("starts from what the server read and counts time from when it took over", async () => {
@@ -253,6 +323,124 @@ describe("the page's side of the bot", () => {
     await tick(HISTORY_EVERY_MS)
     // Nothing new in the log: nothing to read.
     expect(asked).toHaveLength(2)
+  })
+
+  it("asks every two seconds while the bot decides, until it has said what came of it", async () => {
+    const { desk, calls, answers, settle, watch } = bench(running(1))
+    desk.start()
+    await settle()
+    answers.reading = () => ({ ok: true, value: running(3) })
+    await watch()
+    expect(calls.reading).toBe(1)
+    answers.reading = () => ({
+      ok: true,
+      value: running(5, { turns: [decided()] }),
+    })
+    await watch()
+    expect(calls.reading).toBe(2)
+    await watch()
+    expect(calls.reading).toBe(2)
+  })
+
+  it("goes on asking after a decision to buy, because the fill follows", async () => {
+    const buy = running(3, { turns: [decided({ side: "yes", why: null })] })
+    const { desk, calls, answers, settle, watch } = bench(buy)
+    desk.start()
+    await settle()
+    answers.reading = () => ({ ok: true, value: buy })
+    await watch()
+    expect(calls.reading).toBe(1)
+    answers.reading = () => ({ ok: true, value: running(20) })
+    await watch()
+    expect(calls.reading).toBe(2)
+    // Twenty seconds past the minute the turn is long over.
+    await watch()
+    expect(calls.reading).toBe(2)
+  })
+
+  it("does not watch for a decision of a bot that is off, or while nobody looks", async () => {
+    for (const [first, isSeen] of [
+      [running(1, { state: "off" }), true],
+      [running(1), false],
+    ] as const) {
+      const { desk, calls, page, settle, watch } = bench(first)
+      page.seen = isSeen
+      desk.start()
+      await settle()
+      await watch()
+      expect(calls.reading).toBe(0)
+    }
+  })
+
+  it("reads the history again when a result changed the books and not the log", async () => {
+    const { desk, asked, answers, tick, settle } = bench()
+    desk.start()
+    await settle()
+    const settled = reading()
+    answers.reading = () => ({
+      ok: true,
+      value: {
+        ...settled,
+        status: settled.status && { ...settled.status, pnlTotal: 2_210_000 },
+      },
+    })
+    await tick(HISTORY_EVERY_MS)
+    expect(asked).toHaveLength(2)
+    await tick(HISTORY_EVERY_MS)
+    expect(asked).toHaveLength(2)
+  })
+
+  it("asks for the result of a closed market once a minute until it is there", async () => {
+    const { desk, asked, answers, tick, settle } = bench()
+    const withResult = (ask: HistoryAsk, result: "yes" | null): BotHistory => {
+      const trade = tradeOf({
+        // Closed at 2:15 PM.
+        ticker: "KXBTC15M-26DEC281415-15",
+        ts: NOW - 12 * 60_000,
+        result,
+        yesQty: 500,
+        yesValue: 500 * 5_400,
+        noQty: 0,
+        noValue: 0,
+        fees: 90_000,
+      })
+      const view = {
+        trades: tradeStats([trade]),
+        orders: {
+          sent: 1,
+          filled: 1,
+          partly: 0,
+          unfilled: 0,
+          open: 0,
+          qty: 500,
+          filledQty: 500,
+          fillRate: 1,
+        },
+        recent: [trade],
+      }
+      return {
+        ...history(ask),
+        record: {
+          state: "ready",
+          mode: "paper",
+          all: view,
+          run: null,
+          isCut: false,
+        },
+      }
+    }
+    answers.history = (ask) => ({ ok: true, value: withResult(ask, null) })
+    desk.start()
+    await settle()
+    await tick(HISTORY_EVERY_MS)
+    expect(asked).toHaveLength(1)
+    await tick(RESULT_EVERY_MS)
+    expect(asked).toHaveLength(2)
+    answers.history = (ask) => ({ ok: true, value: withResult(ask, "yes") })
+    await tick(RESULT_EVERY_MS)
+    expect(asked).toHaveLength(3)
+    await tick(RESULT_EVERY_MS)
+    expect(asked).toHaveLength(3)
   })
 
   it("keeps what it has and says so when the status cannot be read", async () => {
@@ -461,12 +649,57 @@ describe("the page's side of the bot", () => {
     expect(asked.at(-1)).toEqual({ check: true, run: "run-1", before: null })
   })
 
+  it("asks for a decision when it is woken, also while nobody looks, and not in between", async () => {
+    const { desk, calls, page, settle } = bench(running(1))
+    desk.start()
+    await settle()
+    page.seen = false
+    const before = calls.reading
+    desk.watch()
+    await settle()
+    expect(calls.reading).toBe(before + 1)
+    const quiet = bench(running(30))
+    quiet.desk.start()
+    await quiet.settle()
+    const asked = quiet.calls.reading
+    quiet.desk.watch()
+    await quiet.settle()
+    expect(quiet.calls.reading).toBe(asked)
+  })
+
+  it("shows the price that the owner paid as soon as it is saved", async () => {
+    const { desk, answers, settle } = bench()
+    desk.start()
+    await settle()
+    const price = {
+      ticker: "KXBTC15M-26DEC281430-30",
+      side: "yes" as const,
+      price: 5_400,
+    }
+    expect(await desk.ownPrice(price)).toEqual({
+      ok: false,
+      text: REFUSED.error,
+    })
+    expect(desk.get().history?.own).toEqual({ state: "ready", trades: [] })
+    const own: OwnTradeList = {
+      state: "ready",
+      trades: [{ ...price, ts: NOW }],
+    }
+    answers.ownPrice = () => ({ ok: true, value: own })
+    expect(await desk.ownPrice(price)).toEqual({
+      ok: true,
+      text: "Your price is saved.",
+    })
+    expect(desk.get().history?.own).toEqual(own)
+  })
+
   it("stops asking when the page is left", async () => {
-    const { desk, calls, timer, page, tick, settle } = bench()
+    const { desk, calls, timer, turnTimer, page, tick, settle } = bench()
     const stop = desk.start()
     await settle()
     stop()
     expect(timer.ended).toBe(true)
+    expect(turnTimer.ended).toBe(true)
     expect(page.shown).toBeNull()
     await tick()
     expect(calls.reading).toBe(0)

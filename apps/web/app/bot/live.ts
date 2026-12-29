@@ -1,0 +1,316 @@
+/**
+ * What the Live tab says about the 15-minute contract that trades right now: the
+ * call, the bot's own decisions, what it holds and what waits. It joins three
+ * sources that know nothing of each other: the bot's status, its signal log, and
+ * the prices that this browser reads by itself.
+ */
+import type { MarketKind, Order, Position, Rule, Side } from "@ktrader/core"
+import { rulePlanOf, takesDefaultPlan } from "@ktrader/core/bot"
+import type { WindowView } from "@ktrader/core/desk"
+import { quoteAge } from "@ktrader/core/market"
+import { type Decision, decisionsOf } from "@ktrader/core/records/decisions"
+import { ownTradeOf } from "@ktrader/core/records/own-trades"
+import type { OwnTrade } from "@ktrader/core/records/own-trades"
+import { STANDARD_FEES } from "@ktrader/core/risk/account"
+import { type HeldWorth, heldWorth } from "@ktrader/core/risk/worth"
+import {
+  buys,
+  nextTurn,
+  type TurnReading,
+  turnsOf,
+} from "@ktrader/core/sim/turn-reading"
+import type { Price } from "@ktrader/core/units"
+import { currentWindow, parseMarket } from "@ktrader/kalshi/tickers"
+
+import { kindOf, tradeWords } from "../../lib/records"
+
+import type { BotHistory, BotReading } from "./api"
+import { isSilent } from "./words"
+
+/** The bot goes by no older price either: its limit is the same two seconds. */
+export const FRESH_MS = 2_000
+/** When this browser's own prices have not moved on for so long, they have stopped. */
+const STOPPED_MS = 5_000
+/** What a position would sell for is an estimate, so it may be a little older. */
+const WORTH_MS = 10_000
+/** The bot's decision is in its status a few seconds after its turn. */
+const DECIDING_MS = 12_000
+
+/** The part of the desk that counts here. */
+type Current = Pick<WindowView, "spec" | "quote">
+
+/** What the page can say in one glance. `buy`: the rule buys at the price of this moment. `called`: the bot has bought. */
+export type Call =
+  | { kind: "buy"; side: Side; price: Price }
+  | { kind: "called"; side: Side; decision: Decision }
+  | { kind: "none"; isOver: boolean }
+
+export interface Cell {
+  turn: number
+  minutesLeft: number
+  /** `deciding`: its moment has just come. `unknown`: its moment is over and nobody wrote down what was decided. */
+  state: Decision["outcome"] | "deciding" | "unknown" | "ahead"
+  decision: Decision | null
+}
+
+export interface Holding {
+  ticker: string
+  kind: MarketKind
+  position: Position
+  worth: HeldWorth
+  closeTs: number | null
+  /** The contract has closed and waits for its result. */
+  isOver: boolean
+  /** The price that Bitcoin has to reach for UP. Null where this page does not know it. */
+  target: number | null
+}
+
+export interface Waiting {
+  order: Order
+  kind: MarketKind
+  verb: "Buy" | "Sell"
+  side: Side
+  price: Price
+}
+
+export interface LiveView {
+  /** Null during Kalshi's weekly maintenance. */
+  window: { ticker: string; openTs: number; closeTs: number } | null
+  /** The rule that the live call goes by. Null for the playbook, which picks its rule before each window. */
+  rule: Rule | null
+  call: Call
+  /** What the rule makes of the prices right now. Null without prices of this contract. */
+  live: TurnReading | null
+  /** The prices are too old to act on. */
+  isOld: boolean
+  /** Whether a bot is at work that will decide on this contract. */
+  isDeciding: boolean
+  /** The newest decision on this contract. */
+  last: Decision | null
+  /** The newest one that bought. */
+  bought: Decision | null
+  /** When the bot decides next. Null when it does not any more. */
+  nextTs: number | null
+  cells: Cell[]
+  /** An older bot tells only what it buys. */
+  tellsTurns: boolean
+  /** The run under way goes by another rule than the live call, so the two can differ. */
+  isOtherRule: boolean
+  holdings: Holding[]
+  waiting: Waiting[]
+  /** What the owner paid for the side that the bot bought last. */
+  own: OwnTrade | null
+  target: number | null
+}
+
+function holdingOf(
+  position: Position,
+  current: Current | null,
+  now: number,
+  clock: number | null
+): Holding | null {
+  const { ticker } = position
+  const here = current?.spec.ticker === ticker ? current : null
+  const quote = here?.quote ?? null
+  const isPriced =
+    here !== null &&
+    quote !== null &&
+    quoteAge(quote, clock ?? quote.ts) <= WORTH_MS
+  const worth = heldWorth(
+    position,
+    isPriced ? quote : { bid: null, ask: null },
+    here?.spec.fees ?? STANDARD_FEES
+  )
+  if (worth === null) return null
+  const closeTs = parseMarket(ticker)?.closeTs ?? null
+  return {
+    ticker,
+    kind: kindOf(ticker),
+    position,
+    worth,
+    closeTs,
+    isOver: closeTs !== null && closeTs <= now,
+    target: here?.spec.floorStrike ?? null,
+  }
+}
+
+/** An order that may only close does. Otherwise an offer of YES closes when YES is held, a bid for it when NO is held. */
+function waitingOf(order: Order, positions: readonly Position[]): Waiting {
+  const { ticker, book, price, reduceOnly } = order
+  const held = positions.find((each) => each.ticker === ticker)?.qty ?? 0
+  const closes = reduceOnly || (book === "ask" ? held > 0 : held < 0)
+  return { order, kind: kindOf(ticker), ...tradeWords(book, price, closes) }
+}
+
+/** The contract that is still open comes first, then the one that closed last. */
+const byClose = (now: number) => (a: Holding, b: Holding) =>
+  Number(a.isOver) - Number(b.isOver) ||
+  Math.abs((a.closeTs ?? now) - now) - Math.abs((b.closeTs ?? now) - now)
+
+const everyMsOf = (rule: Rule | null): number | null =>
+  rule?.every === undefined ? null : rule.every * 1_000
+
+function cellsOf(
+  rule: Rule,
+  { openTs, closeTs }: { openTs: number; closeTs: number },
+  decisions: readonly Decision[],
+  isDeciding: boolean,
+  now: number
+): Cell[] {
+  const made = new Map(decisions.map((each) => [each.turn, each]))
+  return turnsOf(rule, { openTs, closeTs }).map((turn) => {
+    const decision = made.get(turn) ?? null
+    const state = ((): Cell["state"] => {
+      if (decision !== null) return decision.outcome
+      if (turn > now) return "ahead"
+      return isDeciding && now - turn < DECIDING_MS ? "deciding" : "unknown"
+    })()
+    return {
+      turn,
+      minutesLeft: Math.round((closeTs - turn) / 60_000),
+      state,
+      decision,
+    }
+  })
+}
+
+/** The bot's decisions on the market `ticker`, oldest first. */
+export const decisionsOn = (
+  ticker: string,
+  { control, status }: Pick<BotReading, "control" | "status">,
+  history: Pick<BotHistory, "log"> | null
+): Decision[] =>
+  decisionsOf(ticker, {
+    turns: status?.turns ?? [],
+    log: history?.log.state === "ready" ? history.log.entries : [],
+    everyMs: everyMsOf(rulePlanOf(control)?.rule ?? null),
+  })
+
+/** Every buy on the contract that trades now, for the alert. */
+export function buysNow(
+  reading: BotReading,
+  history: BotHistory | null,
+  now: number
+): Decision[] {
+  const window = currentWindow(now)
+  return window === null
+    ? []
+    : decisionsOn(window.ticker, reading, history).filter(
+        ({ outcome }) => outcome === "bought"
+      )
+}
+
+export function liveView({
+  reading,
+  history,
+  current,
+  call: heard,
+  now,
+  clock,
+}: {
+  reading: BotReading
+  history: BotHistory | null
+  /** The 15-minute contract that this browser reads prices of. */
+  current: Current | null
+  /** What the rule makes of those prices. */
+  call: TurnReading | null
+  /** By the clock of the server that read the status. */
+  now: number
+  /** By the clock that the prices in this browser go by. Null until it runs. */
+  clock: number | null
+}): LiveView {
+  const { control, status } = reading
+  const rule = rulePlanOf(control)?.rule ?? null
+  const listed = currentWindow(now)
+  const window = listed && {
+    ticker: listed.ticker,
+    openTs: listed.openTs,
+    closeTs: listed.closeTs,
+  }
+  // Practice prices, and those of the contract before, belong to another ticker.
+  const here = window && current?.spec.ticker === window.ticker ? current : null
+  const live = window && heard?.ticker === window.ticker ? heard : null
+  const isOld =
+    live !== null &&
+    (live.ageMs === null ||
+      live.ageMs > FRESH_MS ||
+      (clock !== null && clock - live.ts > STOPPED_MS))
+  const decisions = window ? decisionsOn(window.ticker, reading, history) : []
+  const bought = decisions.findLast(({ outcome }) => outcome === "bought")
+  const isDeciding =
+    rule !== null && status?.state === "running" && !isSilent(reading, now)
+  const nextTs =
+    rule && window && isDeciding ? nextTurn(rule, window, now) : null
+  const price = live?.sides.find(({ side }) => side === live.side)?.price
+  const call = ((): Call => {
+    if (live && !isOld && buys(live) && live.side !== null && price != null)
+      return { kind: "buy", side: live.side, price }
+    if (bought?.side)
+      return { kind: "called", side: bought.side, decision: bought }
+    // The rule does not buy in the last minutes of a contract.
+    const lastTs = rule && window ? turnsOf(rule, window).at(-1) : undefined
+    return { kind: "none", isOver: lastTs !== undefined && now > lastTs }
+  })()
+  const positions = status?.positions ?? []
+  return {
+    window,
+    rule,
+    call,
+    live,
+    isOld,
+    isDeciding,
+    last: decisions.at(-1) ?? null,
+    bought: bought ?? null,
+    nextTs,
+    cells:
+      rule && window ? cellsOf(rule, window, decisions, isDeciding, now) : [],
+    tellsTurns: status === null || status.turns !== undefined,
+    isOtherRule:
+      !takesDefaultPlan(control) &&
+      reading.checksum !== null &&
+      status?.rule != null &&
+      status.rule.checksum !== reading.checksum,
+    holdings: positions
+      .map((position) => holdingOf(position, here, now, clock))
+      .filter((holding) => holding !== null)
+      .sort(byClose(now)),
+    waiting: (status?.openOrders ?? []).map((order) =>
+      waitingOf(order, positions)
+    ),
+    own:
+      bought?.side && history?.own?.state === "ready"
+        ? ownTradeOf(history.own.trades, {
+            ticker: bought.ticker,
+            side: bought.side,
+          })
+        : null,
+    target: here?.spec.floorStrike ?? null,
+  }
+}
+
+/** The name of one decision, so that nobody is told twice. */
+const nameOf = ({ ticker, turn }: Decision): string => `${ticker} ${turn}`
+
+/** A buy that is older than this is no news. */
+const NEWS_MS = 60_000
+
+/**
+ * Remembers which buys are known. The first look only learns what there already
+ * is: nobody is alerted to what stood on the page when it opened.
+ */
+export function createBuyWatch(): (
+  decisions: readonly Decision[],
+  now: number
+) => Decision[] {
+  const known = new Set<string>()
+  let isFirst = true
+  return (decisions, now) => {
+    const fresh = decisions.filter((each) => !known.has(nameOf(each)))
+    for (const each of fresh) known.add(nameOf(each))
+    if (isFirst) {
+      isFirst = false
+      return []
+    }
+    return fresh.filter(({ turn }) => now - turn <= NEWS_MS)
+  }
+}

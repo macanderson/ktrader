@@ -137,6 +137,15 @@ const LISTED = [
                 scope: "device",
                 needs: "live",
               },
+              {
+                type: "switch",
+                key: "botAlerts",
+                label: "Bot buys",
+                help: "A sound when the bot buys, also while the Bot page is out of sight, and a notification while you look elsewhere. The Bot page has to stay open.",
+                default: false,
+                scope: "device",
+                needs: "live",
+              },
             ],
           },
           {

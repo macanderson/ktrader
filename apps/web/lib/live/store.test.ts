@@ -1,6 +1,8 @@
 import type { Alert, Desk, ParentOrder } from "@ktrader/core"
 import { market } from "@ktrader/core/flow/testing"
 import { createEngine } from "@ktrader/core/live/engine"
+import { EVERY_MINUTE } from "@ktrader/core/rules/every-minute"
+import { emptyTurn } from "@ktrader/core/sim/turn-reading"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ToWorker, Update } from "./messages"
 import { createSettingsStore, DEFAULT_SETTINGS } from "./settings"
@@ -197,6 +199,49 @@ describe("the worker", () => {
   })
 })
 
+describe("the rule that is followed", () => {
+  const { rule } = EVERY_MINUTE
+  const { openTs } = market()
+  const call = emptyTurn(market(), openTs, openTs, "missed")
+
+  it("reaches the worker that runs, and one that replaces it", () => {
+    const { store, worker } = setup()
+    store.follow(rule)
+    store.subscribe(nobody)
+    expect(worker().told.slice(1)).toEqual([{ type: "follow", rule }])
+    worker().crash()
+    vi.advanceTimersByTime(5 * SECOND)
+    expect(worker().told.slice(1)).toEqual([{ type: "follow", rule }])
+    store.follow(null)
+    expect(worker().told.at(-1)).toEqual({ type: "follow", rule: null })
+  })
+
+  it("has its newest answer kept until nobody asks any more or the prices are gone", () => {
+    const { store, worker } = setup()
+    const source = sourceOf(store)
+    store.subscribe(nobody)
+    // Nobody asked yet.
+    worker().post({ desk: deskAt(1), call })
+    expect(store.get().call).toBeNull()
+    store.follow(rule)
+    worker().post({ desk: deskAt(2), call })
+    expect(source.get()).toMatchObject({ state: "ready", call })
+    // An update without prices says nothing about the call.
+    worker().post({ alerts: [] })
+    expect(store.get().call).toEqual(call)
+    worker().post({ desk: deskAt(3), call: null })
+    expect(source.get()).toMatchObject({ state: "ready", call: null })
+
+    worker().post({ desk: deskAt(4), call })
+    store.follow(null)
+    expect(store.get().call).toBeNull()
+    store.follow(rule)
+    worker().post({ desk: deskAt(5), call })
+    worker().crash()
+    expect(store.get().call).toBeNull()
+  })
+})
+
 describe("when prices cannot come", () => {
   it("says that this browser cannot start a worker, and does not ask again", () => {
     const { store, asked } = setup("", { hasWorkers: false })
@@ -310,6 +355,7 @@ describe("what the pages see", () => {
       desk: store.get().desk,
       alerts: [opened("a", 1)],
       orders: [],
+      call: null,
     })
     // Asked again, it is the very same object: nothing has to be drawn again.
     expect(source.get()).toBe(live)

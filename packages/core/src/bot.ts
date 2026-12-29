@@ -31,6 +31,7 @@ import { EVERY_MINUTE, LEARNED_ODDS } from "./rules/every-minute"
 import { onYesScale } from "./rules/side"
 import { NEW_RULE_STATE, sinceTurn, stepRule } from "./sim/rule-engine"
 import type { RuleState } from "./sim/rule-engine"
+import type { TurnReading } from "./sim/turn-reading"
 import { FINE_TAILS } from "./ticks"
 import { CENT, CONTRACT, DOLLAR, PRICE_ONE } from "./units"
 import type { Micros, Price, Qty } from "./units"
@@ -80,7 +81,7 @@ export const takesDefaultPlan = ({
     canonicalJson(plan.rule) === canonicalJson(LEARNED_ODDS))
 
 /** The rule plan that the next arm trades, or null when it is no rule. */
-const rulePlanOf = (
+export const rulePlanOf = (
   control: Pick<BotControl, "mode" | "plan">
 ): Extract<BotPlan, { kind: "rule" }> | null => {
   if (takesDefaultPlan(control)) return defaultPlan()
@@ -814,7 +815,30 @@ export interface BotStatusDetails {
   prices?: BotPrices
   /** Why something that is held and still trades could not be sold. Null when nothing waits for that. The bot may go on buying all the same, so it is no `problem`. */
   unsold?: string | null
+  /** The newest turns that it decided, oldest first and at most `TURNS_TOLD`. A new process starts with none. A bot that leaves this out does not report them. */
+  turns?: BotTurn[]
 }
+
+/** One decision of the bot: what it saw at its turn, and what it made of it. */
+export interface BotTurn extends TurnReading {
+  /** Why the order that the rule wanted was not sent. Null when it was sent, or when the rule wanted none. */
+  refused: string | null
+}
+
+/** Turns in the status: those of one window, and a few of the one before. */
+export const TURNS_TOLD = 20
+
+/** The list with one more turn. A turn that was decided again replaces what was there. */
+export const withTurn = (
+  turns: readonly BotTurn[],
+  added: BotTurn
+): BotTurn[] =>
+  [
+    ...turns.filter(
+      ({ ticker, turn }) => ticker !== added.ticker || turn !== added.turn
+    ),
+    added,
+  ].slice(-TURNS_TOLD)
 
 export interface BotPrices {
   /** The real exchange, or Kalshi's demo exchange with its made-up market. */

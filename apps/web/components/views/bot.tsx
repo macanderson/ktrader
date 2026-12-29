@@ -1,10 +1,9 @@
 "use client"
 
-import type { BotStatus, Order, StopDistance } from "@ktrader/core"
+import type { Order, StopDistance } from "@ktrader/core"
 import { knowsMoney, moneyOf, runPnl, usesMoney } from "@ktrader/core/bot"
 import { PAPER_RUN } from "@ktrader/core/go-live/paper-run"
 import { accountValue } from "@ktrader/core/money"
-import type { Qty } from "@ktrader/core/units"
 import { Badge } from "@ktrader/ui/components/badge"
 import { Button } from "@ktrader/ui/components/button"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
@@ -16,6 +15,7 @@ import { FeedDot } from "@ktrader/ui/kit/feed-badge"
 import { SelectField } from "@ktrader/ui/kit/field"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { ReasonText } from "@ktrader/ui/kit/reason-text"
+import { Segmented } from "@ktrader/ui/kit/segmented"
 import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
 import {
   ago,
@@ -28,7 +28,7 @@ import {
   timeWithSeconds,
 } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
-import { sideWord, STOP_WORDS } from "@ktrader/ui/lib/words"
+import { STOP_WORDS } from "@ktrader/ui/lib/words"
 import {
   BotIcon,
   CircleAlertIcon,
@@ -55,6 +55,7 @@ import { settingsNow, sizingWords } from "@/app/bot/money"
 import { ChangePaperRun } from "@/app/bot/paper-run"
 import { keepsPaperRun, paperRunOf } from "@/app/bot/reading"
 import { ChangeSettings } from "@/app/bot/settings"
+import { type Tab, TABS } from "@/app/bot/tabs"
 import {
   armedWords,
   askedWords,
@@ -75,15 +76,20 @@ import {
   type Reported,
   updateCommand,
 } from "@/app/bot/words"
-import { DataTable } from "@/components/data-table"
 import { Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
 import { PageHeader } from "@/components/page-header"
 import { Playbook, type PlaybookData } from "@/components/playbook"
 import { RuleSummary } from "@/components/views/backtest"
+import {
+  ContractTiles,
+  LiveTab,
+  LiveViewProvider,
+  type SaveOwnPrice,
+} from "@/components/views/bot-live"
 import { BotRecord } from "@/components/views/bot-record"
 import { RowsSkeleton } from "@/components/views/now"
-import { tickerName, tradeWords } from "@/lib/records"
+import { sideOn, tickerName, tradeWords } from "@/lib/records"
 
 export interface BotData {
   /** The bot's commands and its last status. */
@@ -107,6 +113,8 @@ export interface BotHandlers {
   onRun: (runId: string) => void
   /** Adds older orders of the run. */
   onOlder: () => void
+  /** Writes down what the owner paid when they bought by hand. */
+  onOwnPrice: SaveOwnPrice
 }
 
 export interface BotBusy {
@@ -118,16 +126,11 @@ export interface BotBusy {
 const COLUMNS =
   "grid gap-x-10 gap-y-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]"
 
-/** A part of the side column. */
-const SIDE = "grid min-w-0 content-start gap-10 xl:col-start-2"
-
 /**
  * Room that a list keeps from the start on a wide screen, so that a new line
  * moves nothing below it. A long list scrolls inside.
  */
 const LIST_ROOM = "max-h-[36rem] overflow-y-auto lg:h-[30rem] lg:max-h-none"
-/** Room for the heading row and three rows of a table. */
-const TABLE_ROOM = "lg:min-h-[10.5rem]"
 /** Room for the chart. */
 const CHART_ROOM = "lg:min-h-64"
 
@@ -137,6 +140,8 @@ const NOT_BUSY: BotBusy = { check: false, older: false, run: false }
 export function BotView({
   data,
   now,
+  tab = "live",
+  onTab,
   handlers,
   busy = NOT_BUSY,
   problems = [],
@@ -147,6 +152,9 @@ export function BotView({
   data: BotData | null
   /** The moment the page is looked at, by the clock of the server that read the status. */
   now: number
+  /** The part of the page that is open. */
+  tab?: Tab
+  onTab?: (tab: Tab) => void
   handlers?: BotHandlers
   busy?: BotBusy
   /** What could not be read just now. */
@@ -157,7 +165,7 @@ export function BotView({
   /** The bot's live log. It reads itself again while it is open. */
   liveLog?: React.ReactNode
 }) {
-  if (!data || !handlers)
+  if (!data || !handlers || !onTab)
     return (
       <div className={COLUMNS}>
         <EmptyState
@@ -173,34 +181,92 @@ export function BotView({
         {setup}
       </div>
     )
-  const { reading, history, check, playbook } = data
-  const { status } = reading
-  const orders = history?.orders ?? null
+  const { reading, history, playbook } = data
   const failed = history === null ? data.historyProblem : null
+  const { onCommand } = handlers
+  const told = { reading, now, onCommand }
+  return (
+    <LiveViewProvider reading={reading} history={history} now={now}>
+      <div className="grid gap-8">
+        <Problems problems={problems} />
+        <Status {...told} />
+        <Segmented
+          label="Show"
+          segments={[...TABS]}
+          value={tab}
+          onChange={onTab}
+          className="w-full sm:w-fit sm:min-w-80"
+        />
+        {/* Only the open part is on the page, so nobody scrolls past the others. */}
+        {tab === "live" && (
+          <LiveTab
+            now={now}
+            hasReport={reading.status !== null}
+            commit={reading.commit}
+            record={history?.record ?? null}
+            failed={failed}
+            clearOrders={<ClearOrders {...told} />}
+            onOwnPrice={handlers.onOwnPrice}
+            onHistory={() => onTab("history")}
+          />
+        )}
+        {tab === "history" && (
+          <HistoryTab
+            data={data}
+            failed={failed}
+            now={now}
+            busy={busy}
+            handlers={handlers}
+            liveLog={liveLog}
+          />
+        )}
+        {tab === "setup" && (
+          <div className="grid gap-10">
+            <PaperRun {...told} />
+            <Settings {...told} />
+            <div className={COLUMNS}>
+              <div className="grid min-w-0 content-start gap-10">
+                <Plan reading={reading} playbook={playbook} />
+              </div>
+              <div className="grid min-w-0 content-start gap-10">
+                <Stops reading={reading} now={now} />
+                <Limits {...told} />
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </LiveViewProvider>
+  )
+}
+
+/** Everything that is over: results, orders and what was written down. */
+function HistoryTab({
+  data: { reading, history, check },
+  failed,
+  now,
+  busy,
+  handlers,
+  liveLog,
+}: {
+  data: BotData
+  failed: string | null
+  now: number
+  busy: BotBusy
+  handlers: BotHandlers
+  liveLog: React.ReactNode
+}) {
+  const orders = history?.orders ?? null
   return (
     <div className="grid gap-10">
-      <Problems problems={problems} />
-      <Status reading={reading} now={now} onCommand={handlers.onCommand} />
-      <PaperRun reading={reading} now={now} onCommand={handlers.onCommand} />
-      <Settings reading={reading} now={now} onCommand={handlers.onCommand} />
-      <BotRecord record={history?.record ?? null} failed={failed} />
-      <div className={cn(COLUMNS, "xl:grid-rows-[auto_1fr]")}>
-        {/* First in the document, so that a phone shows it right below the status. On a wide screen it heads the side column. */}
-        <div className={cn(SIDE, "xl:row-start-1")}>
-          <Stops reading={reading} now={now} />
-        </div>
-        <div className="grid min-w-0 content-start gap-10 xl:col-start-1 xl:row-span-2 xl:row-start-1">
-          <Profit orders={orders} failed={failed} />
-          {status && (
-            <Open status={status}>
-              <ClearOrders
-                reading={reading}
-                now={now}
-                onCommand={handlers.onCommand}
-              />
-            </Open>
-          )}
-          {liveLog}
+      <BotRecord
+        record={history?.record ?? null}
+        own={history?.own ?? null}
+        failed={failed}
+      />
+      <Profit orders={orders} failed={failed} />
+      <div className={COLUMNS}>
+        <div className="grid min-w-0 content-start gap-10">
           <Orders
             orders={orders}
             failed={failed}
@@ -213,14 +279,13 @@ export function BotView({
             history={history}
             failed={failed}
             check={check}
-            written={status?.signals.seq ?? null}
+            written={reading.status?.signals.seq ?? null}
             isChecking={busy.check}
             onCheck={handlers.onCheck}
           />
         </div>
-        <div className={cn(SIDE, "xl:row-start-2")}>
-          <Limits reading={reading} now={now} onCommand={handlers.onCommand} />
-          <Plan reading={reading} playbook={playbook} />
+        <div className="grid min-w-0 content-start gap-10">
+          {liveLog}
           <Commands commands={history?.commands ?? null} failed={failed} />
         </div>
       </div>
@@ -278,56 +343,58 @@ function Status({
     )
   const reported: Reported = { ...reading, status }
   const { word, dot, trouble, stop, lines } = headline(reported, now)
-  const armed = armedWords(reading)
-  const prices = priceWords(status, now)
   const { limits } = status
+  const run = paperRunOf(reading, now)
+  const facts = [
+    `Last heard ${ago(Math.max(0, now - status.heartbeatTs))}`,
+    armedWords(reading),
+    priceWords(status, now),
+    run?.state === "running" ? `90-day run: ${run.daysLeft} days left` : null,
+  ].filter((fact) => fact !== null)
   return (
     <section
       aria-label="Bot status"
       className={cn(
-        "relative isolate grid gap-7 overflow-hidden rounded-xl border bg-card p-5 md:p-7",
+        "relative isolate grid gap-6 overflow-hidden rounded-xl border bg-card p-5 md:p-6",
         trouble && "border-down-mark/50"
       )}
     >
       <CroppedMark className="-top-[42%] -right-[8%] h-[180%] text-muted" />
-      <div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <Badge
-            variant="outline"
-            className={cn(
-              "h-6 px-2.5",
-              status.mode === "live" && "border-warn bg-warn-wash text-warn"
-            )}
-          >
-            {MODE_WORDS[status.mode]}
-          </Badge>
-          <span className="text-ui text-muted-foreground tabular-nums">
-            Last heard {ago(Math.max(0, now - status.heartbeatTs))}
-          </span>
-          {armed !== null && (
-            <span className="text-ui text-muted-foreground tabular-nums">
-              {armed}
-            </span>
-          )}
-          {prices !== null && (
-            <span className="text-ui text-muted-foreground tabular-nums">
-              {prices}
-            </span>
-          )}
+      <div className="grid gap-x-10 gap-y-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]">
+        <div className="grid min-w-0 content-start gap-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <p className="flex items-center gap-3 text-3xl headline leading-none">
+              <FeedDot state={dot} className="size-3.5 border-[3px]" />
+              {word}
+            </p>
+            <Badge
+              variant="outline"
+              className={cn(
+                "h-6 px-2.5",
+                status.mode === "live" && "border-warn bg-warn-wash text-warn"
+              )}
+            >
+              {MODE_WORDS[status.mode]}
+            </Badge>
+          </div>
+          <ul className="flex flex-wrap gap-x-4 gap-y-1 text-ui text-muted-foreground tabular-nums">
+            {facts.map((fact) => (
+              <li key={fact}>{fact}</li>
+            ))}
+          </ul>
+          <div className="grid max-w-[62ch] gap-2 text-soft">
+            {stop !== null && <ReasonText about="stop" reason={stop} />}
+            {lines.map((line) => (
+              <p key={line}>{line}</p>
+            ))}
+          </div>
         </div>
-        <p className="mt-5 flex items-center gap-4 text-[clamp(2.25rem,8vw,3.5rem)] headline leading-none">
-          <FeedDot state={dot} className="size-4 border-[3px]" />
-          {word}
-        </p>
-        <div className="mt-5 grid max-w-[62ch] gap-2 text-soft">
-          {stop !== null && <ReasonText about="stop" reason={stop} />}
-          {lines.map((line) => (
-            <p key={line}>{line}</p>
-          ))}
-        </div>
+        <BotActions reading={reading} now={now} onCommand={onCommand} />
       </div>
-      <BotActions reading={reading} now={now} onCommand={onCommand} />
-      <StatRow className="border-t pt-6">
+      <div className="border-t pt-5">
+        <ContractTiles now={now} />
+      </div>
+      <StatRow className="border-t pt-5">
         <StatTile
           label="Today"
           value={signedDollars(status.pnlToday)}
@@ -353,135 +420,6 @@ function Status({
       </StatRow>
     </section>
   )
-}
-
-/* What is open */
-
-function Open({
-  status: { positions, openOrders },
-  children,
-}: {
-  status: BotStatus
-  /** What can be done about the waiting orders. */
-  children: React.ReactNode
-}) {
-  const held = new Map(positions.map(({ ticker, qty }) => [ticker, qty]))
-  return (
-    <>
-      <Panel title="Holding">
-        <div className={TABLE_ROOM}>
-          {positions.length === 0 ? (
-            <EmptyState
-              size="small"
-              title="Nothing"
-              description="No contract is open."
-            />
-          ) : (
-            <DataTable
-              caption="Open positions"
-              rows={positions}
-              keyOf={({ ticker }) => ticker}
-              columns={[
-                {
-                  head: "Contract",
-                  cell: ({ ticker }) => (
-                    <span className="whitespace-nowrap">
-                      {tickerName(ticker)}
-                    </span>
-                  ),
-                },
-                {
-                  head: "Holds",
-                  cell: ({ qty }) => (
-                    <span className="font-medium whitespace-nowrap">
-                      {contracts(Math.abs(qty))}{" "}
-                      {sideWord(qty > 0 ? "yes" : "no")}
-                    </span>
-                  ),
-                },
-                {
-                  head: "Paid",
-                  numeric: true,
-                  cell: ({ cost }) => dollars(cost),
-                },
-                {
-                  head: "Fees",
-                  numeric: true,
-                  wideOnly: true,
-                  cell: ({ fees }) => dollars(fees),
-                },
-              ]}
-            />
-          )}
-        </div>
-      </Panel>
-      <Panel
-        title="Waiting orders"
-        description="Each expires within seconds unless the bot renews it"
-      >
-        <div className={TABLE_ROOM}>
-          {openOrders.length === 0 ? (
-            <EmptyState
-              size="small"
-              title="None"
-              description="Nothing is waiting in the book."
-            />
-          ) : (
-            <DataTable
-              caption="Waiting orders"
-              rows={openOrders}
-              keyOf={({ clientId }) => clientId}
-              columns={[
-                {
-                  head: "Contract",
-                  cell: ({ ticker }) => (
-                    <span className="whitespace-nowrap">
-                      {tickerName(ticker)}
-                    </span>
-                  ),
-                },
-                {
-                  head: "Order",
-                  cell: (order) => (
-                    <span className="whitespace-nowrap">
-                      {orderLine(order, held.get(order.ticker) ?? 0)}
-                    </span>
-                  ),
-                },
-                {
-                  head: "Filled",
-                  numeric: true,
-                  cell: ({ filledQty, qty }) =>
-                    `${contracts(filledQty)} of ${contracts(qty)}`,
-                },
-                {
-                  head: "Why",
-                  wideOnly: true,
-                  cell: ({ reason }) => reason,
-                },
-              ]}
-            />
-          )}
-        </div>
-        {children}
-      </Panel>
-    </>
-  )
-}
-
-/** An order that may only close does. Otherwise an offer of YES closes when YES is held, a bid for it when NO is held. */
-const closes = (
-  { book, reduceOnly }: Pick<Order, "book" | "reduceOnly">,
-  held: Qty
-): boolean => reduceOnly || (book === "ask" ? held > 0 : held < 0)
-
-function orderLine(order: Order, held: Qty): string {
-  const { verb, side, price } = tradeWords(
-    order.book,
-    order.price,
-    closes(order, held)
-  )
-  return `${verb} ${sideWord(side)} at ${cents(price)}`
 }
 
 /* History */
@@ -578,7 +516,7 @@ function orderWords(order: Order): { title: string; detail: string } {
       ? "Nothing filled."
       : `${contracts(order.filledQty)} of ${contracts(order.qty)} filled${order.avgPrice === null ? "" : ` at a YES price of ${cents(order.avgPrice, 1)}`}, fee ${dollars(order.fees)}.`
   return {
-    title: `${verb} ${contracts(order.qty)} ${sideWord(side)} at ${cents(price)}, ${tickerName(order.ticker)}`,
+    title: `${verb} ${contracts(order.qty)} ${sideOn(order.ticker, side)} at ${cents(price)}, ${tickerName(order.ticker)}`,
     detail: `${ORDER_WORDS[order.status]}. ${filled}${order.error ? ` ${order.error}` : ""}`,
   }
 }

@@ -148,6 +148,54 @@ describe("the bot's live log of its turns", () => {
     expect(later.filter(({ kind }) => kind === "minute")).toEqual([])
   })
 
+  it("puts every turn into the status as numbers, as soon as it is decided", async () => {
+    const { desk, pass } = told()
+    await desk.arm(TURNS)
+    await pass(35)
+    expect((await desk.status())?.turns).toMatchObject([
+      {
+        ticker: TICKER,
+        turn: OPEN + 60_000,
+        closeTs: market().closeTs,
+        side: "yes",
+        why: null,
+        limit: 5_000,
+        refused: null,
+        sides: [
+          { side: "yes", price: 5_000, meets: true },
+          { side: "no", price: 5_200, meets: false },
+        ],
+      },
+    ])
+    await pass(60)
+    expect(
+      (await desk.status())?.turns?.map(({ turn }) => turn - OPEN)
+    ).toEqual([60_000, 120_000])
+  })
+
+  it("says in the status why the order of a turn was not sent", async () => {
+    const { desk, pass } = told()
+    await desk.arm(TURNS, { limits: { ...LIMITS, maxMarketLoss: 1_200_000 } })
+    await pass(220)
+    const turns = (await desk.status())?.turns ?? []
+    expect(turns).toHaveLength(4)
+    expect(turns.map(({ refused }) => refused !== null)).toEqual([
+      false,
+      false,
+      true,
+      true,
+    ])
+  })
+
+  it("puts a turn that was missed into the status too", async () => {
+    const { desk, pass } = told()
+    await desk.arm(TURNS)
+    await pass(60, false)
+    expect((await desk.status())?.turns).toMatchObject([
+      { turn: OPEN + 60_000, why: "missed", side: null, sides: [] },
+    ])
+  })
+
   it("says nothing while no run is on", async () => {
     const { lines, pass } = told()
     await pass(100)

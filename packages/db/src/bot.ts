@@ -20,6 +20,7 @@ import {
   type BotState,
   type BotStatus,
   type BotStatusDetails,
+  type BotTurn,
   DEFAULT_LIMITS,
   DEFAULT_MONEY,
   defaultPlan,
@@ -33,6 +34,7 @@ import {
   type Position,
   type RiskLimits,
   type RunMode,
+  type Side,
   type SignalHead,
   type StopReason,
   takesDefaultPlan,
@@ -56,6 +58,7 @@ import {
   isInteger,
   isMoment,
   isNumber,
+  isOdds,
   isPrice,
   isText,
   listOf,
@@ -252,11 +255,6 @@ const writeControl = ({ money, ...rest }: BotControl): unknown => {
     rest.plan?.kind === "rule" ? withStoredRule(rest.plan) : rest.plan
   return { ...rest, plan, ...(money !== null && { money }) }
 }
-
-const parseWith =
-  <T>(check: Check<T>) =>
-  (saved: unknown): T | null =>
-    check(saved) ? saved : null
 
 const controlOf = ({ userId }: Viewer): JsonDocument<BotControl> =>
   jsonDocument(`bot/${userId}/control.json`, parseControl, writeControl)
@@ -543,10 +541,62 @@ const isReport: Check<BotStatus & BotStatusDetails> = (
   value
 ): value is BotStatus & BotStatusDetails => isStatus(value)
 
+const isSide = oneOf<Side>({ yes: true, no: true })
+
+const isTurn = shape<BotTurn>({
+  ticker: isId,
+  openTs: isMoment,
+  closeTs: isMoment,
+  turn: isMoment,
+  ts: isMoment,
+  ageMs: orNull(isNumber),
+  side: orNull(isSide),
+  why: orNull(
+    oneOf<Exclude<BotTurn["why"], null>>({
+      early: true,
+      late: true,
+      news: true,
+      spread: true,
+      hours: true,
+      "no signal": true,
+      price: true,
+      size: true,
+      paused: true,
+      missed: true,
+    })
+  ),
+  qty: orNull(isInteger),
+  limit: orNull(isPrice),
+  highest: orNull(isPrice),
+  needed: orNull(isPrice),
+  sides: listOf(
+    shape<BotTurn["sides"][number]>({
+      side: isSide,
+      odds: orNull(isOdds),
+      price: orNull(isPrice),
+      edge: orNull(isNumber),
+      meets: isBoolean,
+    })
+  ),
+  refused: orNull(isText),
+})
+
+/**
+ * The page draws the turns as they are, so ones that it cannot read are left out.
+ * That is no reason to do without the rest of the status.
+ */
+function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
+  if (!isReport(saved)) return null
+  const { turns, ...rest } = saved
+  return turns !== undefined && listOf(isTurn)(turns)
+    ? { ...rest, turns }
+    : rest
+}
+
 const statusOf = ({
   userId,
 }: Viewer): JsonDocument<BotStatus & BotStatusDetails> =>
-  jsonDocument(`bot/${userId}/status.json`, parseWith(isReport))
+  jsonDocument(`bot/${userId}/status.json`, parseReport)
 
 /** Only the bot calls this. */
 export const writeBotStatus = (

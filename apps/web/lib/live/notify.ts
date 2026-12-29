@@ -1,5 +1,5 @@
 /** Sounds and browser notifications for the few alerts that are worth an interruption. */
-import type { Alert } from "@ktrader/core"
+import type { Alert, Side } from "@ktrader/core"
 import { contractUrl } from "@ktrader/kalshi/links"
 import { alertLine } from "../alert-line"
 import type { AlertLine } from "../alert-line"
@@ -24,6 +24,14 @@ export interface Banner {
    */
   ask(): Promise<boolean>
   show(alert: Alert): void
+}
+
+/** One buy of the bot, in words. */
+export interface BuyNews {
+  ticker: string
+  side: Side
+  title: string
+  detail: string
 }
 
 /** Everything else can be read in the feed when there is time. */
@@ -75,6 +83,11 @@ export function createNotifier({
       void banner.ask().then((isAllowed) => {
         if (!isAllowed) settings.change({ notifications: false })
       })
+    if (now.botAlerts && !old.botAlerts) {
+      void chime.wake().then(() => chime.play("notice"))
+      // Without permission the sound is all there is, and that is worth keeping.
+      void banner.ask()
+    }
   })
   return (alerts) => {
     const { sound, notifications } = settings.get()
@@ -82,6 +95,25 @@ export function createNotifier({
     const [first] = urgent
     if (first && sound) chime.play(tuneFor(first))
     if (notifications && !isWatched()) urgent.forEach(banner.show)
+  }
+}
+
+/**
+ * Returns what to call when the bot has bought. It has a switch of its own: the
+ * others are about ktrader's calls, which the bot does not follow.
+ */
+export function createBuyAlert({
+  settings,
+  chime,
+  tell,
+  isWatched,
+}: Omit<NotifierOptions, "banner"> & {
+  tell: (buy: BuyNews) => void
+}): (buy: BuyNews) => void {
+  return (buy) => {
+    if (!settings.get().botAlerts) return
+    chime.play(buy.side === "yes" ? "up" : "down")
+    if (!isWatched()) tell(buy)
   }
 }
 
@@ -143,6 +175,13 @@ export const browserBanner: Banner = {
     const tag = "spec" in alert ? alert.spec.ticker : alert.id
     void display(title, { body: detail, tag }, addressOf(link))
   },
+}
+
+/** A notification about a buy of the bot. A click on it opens the contract. */
+export function showBuy({ ticker, title, detail }: BuyNews): void {
+  if (notificationAccess() !== "granted") return
+  const text = { body: detail, tag: `bot ${ticker}` }
+  void display(title, text, contractUrl({ ticker }))
 }
 
 /** Where a click on it leads. */

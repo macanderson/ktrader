@@ -19,8 +19,10 @@ import {
   paperRunStart,
 } from "@ktrader/core/go-live/paper-run"
 import { isHopeless } from "@ktrader/core/risk/order-machine"
+import { sinceTurn } from "@ktrader/core/sim/rule-engine"
+import { parseMarket } from "@ktrader/kalshi/tickers"
 
-import type { BotReading } from "./api"
+import type { BotHistory, BotReading } from "./api"
 
 export interface ReadingParts {
   sample: string | null
@@ -99,6 +101,46 @@ export function paperRunOf(
 export const keepsPaperRun = ({
   status,
 }: Pick<BotReading, "status">): boolean => status?.paperOpenedTs !== undefined
+
+const QUARTER_HOUR = 15 * 60_000
+/** The bot decides within five seconds of its turn. Its order needs a moment more. */
+const TURN_NEWS_MS = 12_000
+
+/**
+ * Whether the bot is deciding right about now and its status does not say yet what
+ * came of it. A decision to buy is not the end of it: the order and the fill follow.
+ */
+export function expectsTurn(
+  { control: { plan }, status }: Pick<BotReading, "control" | "status">,
+  now: number
+): boolean {
+  if (status?.state !== "running" || plan?.kind !== "rule") return false
+  const { every } = plan.rule
+  if (every === undefined) return false
+  // The turns are counted back from the close, and every contract closes on a quarter of an hour.
+  const closeTs = Math.ceil(now / QUARTER_HOUR) * QUARTER_HOUR
+  const since = sinceTurn(every * 1_000, closeTs, now)
+  if (since > TURN_NEWS_MS) return false
+  const told = status.turns?.findLast(({ turn }) => turn >= now - since)
+  return told === undefined || (told.why === null && told.refused === null)
+}
+
+/** A result that has not come after this long is not waited for. */
+const LONGEST_WAIT_MS = 2 * 60 * 60_000
+
+/** Whether a trade of a market that has closed has no result yet. */
+export function waitsForResult(
+  history: Pick<BotHistory, "record"> | null,
+  now: number
+): boolean {
+  const record = history?.record
+  if (record?.state !== "ready") return false
+  return record.all.recent.some(({ ticker, pnl }) => {
+    if (pnl !== null) return false
+    const age = now - (parseMarket(ticker)?.closeTs ?? Infinity)
+    return age >= 0 && age <= LONGEST_WAIT_MS
+  })
+}
 
 export function readingOf(parts: ReadingParts): BotReading {
   const { control, status, now } = parts

@@ -1,5 +1,6 @@
 import type { LiveEvent, MarketSpec, Print } from "@ktrader/core"
 import { market, OPEN, print } from "@ktrader/core/flow/testing"
+import { EVERY_MINUTE } from "@ktrader/core/rules/every-minute"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Update } from "../lib/live/messages"
 import { DEFAULT_SETTINGS } from "../lib/live/settings"
@@ -98,6 +99,47 @@ describe("posting", () => {
     expect(orders.map(({ tier }) => tier).sort()).toEqual(["mega", "retail"])
     const alerts = updates.flatMap((update) => update.alerts ?? [])
     expect(alerts.map(({ kind }) => kind)).toEqual(["big_order", "settled"])
+  })
+})
+
+describe("the rule that is followed", () => {
+  const { rule } = EVERY_MINUTE
+  const follow = (followed: typeof rule | null) =>
+    ({ type: "follow", rule: followed }) as const
+
+  it("is judged on the current contract with every desk, and with none while nobody asks", () => {
+    const { updates, push, running } = start()
+    push(markets(window))
+    vi.advanceTimersByTime(SECOND)
+    expect(updates.some((update) => "call" in update)).toBe(false)
+
+    running.receive(follow(rule))
+    // Without a price or a Bitcoin index there is nothing to buy, and the answer says so.
+    expect(updates.at(-1)?.call).toMatchObject({
+      ticker: window.ticker,
+      closeTs: window.closeTs,
+      ts: Date.now(),
+      side: null,
+      qty: null,
+    })
+    expect(updates.at(-1)?.call?.why).not.toBeNull()
+    expect(updates.at(-1)?.call?.sides).toHaveLength(2)
+
+    running.receive(follow(null))
+    updates.length = 0
+    vi.advanceTimersByTime(2 * SECOND)
+    expect(updates.length).toBeGreaterThan(0)
+    expect(updates.some((update) => "call" in update)).toBe(false)
+  })
+
+  it("says nothing without a contract, and nothing about one of another kind", () => {
+    const { updates, push, running } = start()
+    running.receive(follow(rule))
+    expect(updates.at(-1)?.call).toBeNull()
+    push(markets(window))
+    running.receive(follow({ ...rule, market: "above" }))
+    expect(updates.at(-1)?.desk?.current?.spec.ticker).toBe(window.ticker)
+    expect(updates.at(-1)?.call).toBeNull()
   })
 })
 
