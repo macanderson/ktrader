@@ -189,14 +189,14 @@ describe("the paper bot", () => {
     it("opens a new account with the money that was asked for, once the old one holds nothing", async () => {
       const { desk, trader } = await afterOneTurn(settings())
       const money = settings({ bankroll: 5_000 * DOLLAR, openedTs: desk.now })
-      await desk.control({ money, armedUntil: 0 })
-      await trade(desk, 10)
-      expect((await desk.status())?.state).toBe("off")
-      const again = { armedTs: desk.now, armedUntil: desk.now + 3_600_000 }
-      await desk.control(again)
+      const before = (await desk.status())!
+      expect(before.state).toBe("running")
+      // Nobody has to start it again.
+      await desk.control({ money })
       await trade(desk, 10)
       expect(await desk.status()).toMatchObject({
-        state: "halted",
+        state: "starting",
+        stopReason: "stopped_by_owner",
         note: "The new paper account opens once everything the old one holds has its result.",
       })
       desk.list(market({ status: "settled", result: "yes" }))
@@ -218,18 +218,16 @@ describe("the paper bot", () => {
       })
     })
 
-    it("ends the run when a new account and an arm are read together", async () => {
+    it("opens no new account while the bot is off", async () => {
       const { desk, trader } = await afterOneTurn(settings())
       const before = trader.state?.paperOpenedTs
       await desk.control({
+        enabled: false,
         money: settings({ openedTs: desk.now }),
-        armedTs: desk.now,
-        armedUntil: desk.now + 3_600_000,
       })
-      await trade(desk, 10)
-      const status = await desk.status()
-      expect(status?.state).not.toBe("running")
-      expect(status?.stopReason).toBe("stopped_by_owner")
+      desk.list(market({ status: "settled", result: "yes" }))
+      await desk.run(10_000)
+      expect((await desk.status())?.state).toBe("off")
       expect(trader.state?.paperOpenedTs).toBe(before)
     })
 
@@ -553,7 +551,7 @@ describe("the paper bot", () => {
     expect(await desk.status()).toMatchObject({
       state: "off",
       stopReason: "expired",
-      note: "The permission to trade has run out. Arm the bot again.",
+      note: "The permission to trade has run out. Start the bot again.",
       openOrders: [],
     })
   })
@@ -1095,7 +1093,7 @@ describe("the 90-day paper run", () => {
     desk.list(...specs)
     // Our odds beat any price below 98 cents.
     for (const ticker of tickers) desk.setOdds(ticker, 0.999)
-    await startPaperRun(desk.store, OWNER, desk.now - daysAgo * DAY)
+    await startPaperRun(desk.store, OWNER, desk.now - daysAgo * DAY, true)
     await arm(desk, HOUR)
     /** Lets time pass with new prices every five seconds. */
     const trade = async (seconds: number, bid: number, ask: number) => {
@@ -1115,7 +1113,7 @@ describe("the 90-day paper run", () => {
     return { desk, trader, trade, settle }
   }
   const arm = (desk: ReturnType<typeof bench>, forMs: number) =>
-    armBot(desk.store, OWNER, desk.now, forMs)
+    startPaperRun(desk.store, OWNER, desk.now, false, forMs)
 
   it("opens its own account and buys 100 contracts in every minute", async () => {
     const { desk, trade } = await begin()

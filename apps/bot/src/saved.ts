@@ -30,7 +30,7 @@ export interface TradedRun extends SavedRun {
   elsewhere?: { pnl: Micros; fees: Micros }
   /** `behaviourChecksum` of the rule at the start. It notices more than `checksum` does. */
   behaviour?: string
-  /** True when it only ended because the owner chose something else to trade. Then the next run needs no new arm. */
+  /** True when it only ended because the owner chose something else to trade. Then the next run needs no new start. */
   isReplaced?: boolean
 }
 

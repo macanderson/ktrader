@@ -324,18 +324,20 @@ export async function changeBotControl(
 /* The commands. Each is one change of the control document, safe to send twice. */
 
 /**
- * Gives the bot permission to trade and switches it on: for `forMs` from now, or
- * until the owner stops it when that is null. It trades the rule that was chosen, and
- * `defaultPlan` when none was.
+ * Starts the bot: gives it permission to trade and switches it on, for `forMs` from
+ * now, or until the owner stops it when that is null. It trades the rule that was
+ * chosen, and `defaultPlan` when none was. A 90-day paper run ends with it, over or
+ * not: then the bot trades `defaultPlan` with the money and the limits of a first
+ * start, in a new paper account.
  *
- * On paper the first arm also sets the money: `DEFAULT_MONEY`, and `PAPER_LIMITS`
+ * On paper the first start also sets the money: `DEFAULT_MONEY`, and `PAPER_LIMITS`
  * in place of limits that nobody chose. Limits that the owner chose stay.
  *
- * On paper, whether a stop also sells is chosen at each stop, so an arm goes back to holding.
+ * On paper, whether a stop also sells is chosen at each stop, so a start goes back to holding.
  * Otherwise a loss limit or the end of the permission would sell much later, too.
  *
  * @param withMoney False for a bot that cannot read money settings (`knowsMoney`).
- * Settings that are there go, or that bot could not read the arm either.
+ * Settings that are there go, or that bot could not read the start either.
  */
 export const armBot = (
   store: DocumentStore,
@@ -350,6 +352,11 @@ export const armBot = (
     armedUntil: forMs === null ? null : now + forMs,
     ...(current.mode === "paper" && { flattenOnStop: false }),
     ...(current.plan === null && { plan: defaultPlan() }),
+    ...(paperRunStart(current) !== null && {
+      plan: defaultPlan(),
+      limits: PAPER_LIMITS,
+      money: { ...DEFAULT_MONEY, openedTs: now },
+    }),
     ...(!withMoney && { money: null }),
     ...(withMoney &&
       current.money === null &&
@@ -359,16 +366,6 @@ export const armBot = (
         ...(hasDefaultLimits(current.limits) && { limits: PAPER_LIMITS }),
       }),
   }))
-
-/** Takes the permission back. The bot cancels what waits and opens nothing new. */
-export const disarmBot = (
-  store: DocumentStore,
-  owner: BotOwner,
-  now: number
-): Promise<void> =>
-  changeBotControl(store, owner, now, ({ armedUntil }) =>
-    armedUntil === 0 ? null : { armedUntil: 0 }
-  )
 
 /**
  * Stop now: the bot cancels every order and, if `flattenOnStop` is set, sells what it holds.
@@ -425,8 +422,7 @@ export type MoneySettings = Omit<BotMoney, "openedTs">
 /**
  * The paper account, the size of its trades and the limits, as one change. Sizes
  * and limits apply at the bot's next look. A new amount of money, or
- * `newAccount`, opens a new account: that ends the run and takes the permission
- * back, so the new account trades only after a new arm.
+ * `newAccount`, opens a new account. A bot that is on goes on with that one by itself.
  *
  * For real money the account is the one at Kalshi. There is none to open, and the
  * amount in the settings is left out.
@@ -447,53 +443,40 @@ export const setBotMoney = (
     return {
       limits,
       money: { ...settings, openedTs: opens ? now : openedTs },
-      ...(opens && { armedUntil: 0 }),
     }
   })
 
 /**
- * Begins the 90-day paper run: its frozen plan, its limits and a new paper account,
- * as one change. That ends the run under way and takes the permission back, so
- * the first trade needs a new arm. The 90 days count from now.
+ * Starts the bot on the 90-day paper run. A run that is under way goes on as it is.
+ * `isNew` begins one: its frozen plan, its limits and a new paper account, as one
+ * change. The 90 days count from then, and the bot itself ends the run after them.
+ *
+ * @param forMs How long the permission lasts, for a bot that knows none without an end.
  */
 export const startPaperRun = (
   store: DocumentStore,
   owner: BotOwner,
-  now: number
+  now: number,
+  isNew: boolean,
+  forMs: number | null = null
 ): Promise<void> =>
-  changeBotControl(store, owner, now, () => ({
-    mode: "paper",
-    plan: PAPER_RUN_PLAN,
-    limits: PAPER_RUN_LIMITS,
-    money: paperRunMoney(now),
-    armedUntil: 0,
+  changeBotControl(store, owner, now, (current) => ({
+    enabled: true,
+    armedTs: now,
+    armedUntil: forMs === null ? null : now + forMs,
+    flattenOnStop: false,
+    ...((isNew || paperRunStart(current) === null) && {
+      mode: "paper",
+      plan: PAPER_RUN_PLAN,
+      limits: PAPER_RUN_LIMITS,
+      money: paperRunMoney(now),
+    }),
   }))
-
-/**
- * Ends the 90-day paper run, over or not. The bot goes back to the rule on duty with
- * the money and the limits of a first arm, in a new paper account. Leaves any other
- * plan alone.
- */
-export const endPaperRun = (
-  store: DocumentStore,
-  owner: BotOwner,
-  now: number
-): Promise<void> =>
-  changeBotControl(store, owner, now, (current) =>
-    paperRunStart(current) === null
-      ? null
-      : {
-          plan: defaultPlan(),
-          limits: PAPER_LIMITS,
-          money: { ...DEFAULT_MONEY, openedTs: now },
-          armedUntil: 0,
-        }
-  )
 
 /**
  * Puts a strategy version, or a rule of the owner's own, on duty. A bot that may trade
  * goes on with it by itself: it ends the run of the old rule and starts one for the new
- * rule at its next look. A bot that is off trades it from the next arm on.
+ * rule at its next look. A bot that is off trades it from the next start on.
  */
 export const assignRule = (
   store: DocumentStore,

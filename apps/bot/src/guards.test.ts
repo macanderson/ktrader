@@ -82,17 +82,17 @@ describe("real money", () => {
     [
       "has run out",
       (desk) => ({ armedTs: desk.now - 2 * HOUR, armedUntil: desk.now - HOUR }),
-      "The permission to trade has run out. Arm the bot again.",
+      "The permission to trade has run out. Start the bot again.",
     ],
     [
       "is dated in the future",
       (desk) => ({ armedTs: desk.now + HOUR, armedUntil: desk.now + 2 * HOUR }),
-      "The permission is dated in the future. Arm the bot again.",
+      "The permission is dated in the future. Start the bot again.",
     ],
     [
       "was never given",
       () => ({ armedTs: 0, armedUntil: 0 }),
-      "The permission to trade has run out. Arm the bot again.",
+      "The permission to trade has run out. Start the bot again.",
     ],
   ])("waits for its owner when the arm %s", async (_name, arm, note) => {
     const desk = bench()

@@ -70,6 +70,7 @@ import {
   canonicalJson,
   checksumLike,
   CONTRACT,
+  DAY_PAUSE,
   DOLLAR,
   isOlder,
   moneyOf,
@@ -367,9 +368,9 @@ const PAPER_RUN_NOTES = {
   drawdown: `The ${PAPER_RUN.days}-day run fell to its stop line: not one more order fits above it.`,
 }
 
-/** The limit of the day is no end: the run waits for the next day. */
-const DAY_NOTE =
-  "The loss of the day reached your limit. The bot opens nothing new until midnight in New York, or until a win brings the loss below the limit. Then it goes on by itself. What it holds is still managed."
+/** Not a stop either: the bot starts by itself after that. */
+const ACCOUNT_WAITS =
+  "The new paper account opens once everything the old one holds has its result."
 
 const STOP_NOTES: Record<"total_loss" | "drawdown", string> = {
   total_loss: "The loss of the run reached its limit.",
@@ -991,7 +992,7 @@ export class Trader {
       if (frozen === undefined) continue
       const mine = this.checksumOf(rule, frozen)
       if (mine !== frozen)
-        return `The bot's code has changed: this run froze its rule as ${frozen}, and this code would trade it as ${mine}. What the run holds is still managed, and nothing new is opened. Stop the bot and arm it again to trade with the new code.`
+        return `The bot's code has changed: this run froze its rule as ${frozen}, and this code would trade it as ${mine}. What the run holds is still managed, and nothing new is opened. Stop the bot and start it again to trade with the new code.`
     }
     return null
   }
@@ -1494,12 +1495,10 @@ export class Trader {
           look,
           "Another strategy was chosen. The bot goes on with that one."
         )
-      // An arm that is read together with the new account must not go on with the old one.
       if (asksNewAccount(accountAsked(control), draft.paperOpenedTs))
-        return this.endRun(
+        return this.replaceRun(
           look,
-          "stopped_by_owner",
-          "A new paper account was asked for. Arm the bot again to open it."
+          "A new paper account was asked for. The bot goes on with that one."
         )
       if (look.mismatch !== null)
         return this.endRun(look, "position_mismatch", look.mismatch)
@@ -1534,7 +1533,7 @@ export class Trader {
         )
       // The code under a run can change between two shifts. Then the run gets out of what it holds, and that is all.
       const change = this.codeChange(run)
-      this.closingOnly = change ?? (loss === null ? null : DAY_NOTE)
+      this.closingOnly = change ?? (loss === null ? null : DAY_PAUSE)
       if (this.closingOnly === wasClosingOnly) return
       if (this.closingOnly === null)
         this.say("info", "run_goes_on", "The bot opens new trades again.")
@@ -1576,7 +1575,7 @@ export class Trader {
     this.closeRun(look)
     const behaviour = this.checksumOf(rule, "r2-")
     const { account, run: last } = draft
-    // The 90-day run goes on after a pause, with its profit, its fees and its best point. A new arm is no fresh start.
+    // The 90-day run goes on after a pause, with its profit, its fees and its best point. A new permission is no fresh start.
     const goesOn =
       paperRunStart(this.control) !== null &&
       last?.mode === "paper" &&
@@ -1741,8 +1740,7 @@ export class Trader {
   private openPaper(look: Look, { bankroll, openedTs }: BotMoney): void {
     const { draft } = look
     if (!isClean(draft, look.held) || sharedMarkets(draft.shares).length > 0) {
-      this.blocked =
-        "The new paper account opens once everything the old one holds has its result."
+      this.blocked = ACCOUNT_WAITS
       return
     }
     this.closeRun(look)
@@ -2609,7 +2607,10 @@ export class Trader {
     const wants =
       permission(this.control, switches, lastEndOf(run), now).ok &&
       planProblem(this.control.plan) === null
-    if (wants) return this.blocked === null ? "starting" : "halted"
+    if (wants)
+      return this.blocked === null || this.blocked === ACCOUNT_WAITS
+        ? "starting"
+        : "halted"
     const byBot =
       run?.stopReason != null && !OWNER_STOPS.includes(run.stopReason)
     return byBot ? "halted" : "off"
@@ -2619,7 +2620,11 @@ export class Trader {
     const { run } = saved
     switch (state) {
       case "starting":
-        return this.venueProblem ?? "Reading open orders and positions back."
+        return (
+          this.blocked ??
+          this.venueProblem ??
+          "Reading open orders and positions back."
+        )
       case "running":
         return this.phase === "leaving"
           ? "The shift is over. Handing over to the next one."

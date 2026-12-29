@@ -164,16 +164,16 @@ export function permission(
   // Asked this way round, a time that is no number is a no as well.
   if (armedUntil !== null && !(armedUntil > now))
     return no(
-      "The permission to trade has run out. Arm the bot again.",
+      "The permission to trade has run out. Start the bot again.",
       "expired"
     )
   if (!(armedTs <= now + 60_000))
     return no(
-      "The permission is dated in the future. Arm the bot again.",
+      "The permission is dated in the future. Start the bot again.",
       "expired"
     )
   if (!(armedTs > lastEndTs))
-    return no("The last run has ended. Arm the bot again to start a new one.")
+    return no("The last run has ended. Start the bot again for a new one.")
   return { ok: true }
 }
 
@@ -676,8 +676,12 @@ export type BotState =
   | "running"
   /** Told to stop: canceling orders and, if asked, selling positions. */
   | "stopping"
-  /** Stopped itself. Needs the owner to look and arm it again. */
+  /** Stopped itself. Needs the owner to look and start it again, unless its problem is `DAY_PAUSE`. */
   | "halted"
+
+/** The problem of a bot that lost its limit for the day. That is no end: the run waits for the next day. */
+export const DAY_PAUSE =
+  "The loss of the day reached your limit. The bot opens nothing new until midnight in New York, or until a win brings the loss below the limit. Then it goes on by itself. What it holds is still managed."
 
 /** The process that holds the lease. Exactly one trades at a time. */
 export interface BotShift {

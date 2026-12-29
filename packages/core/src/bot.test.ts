@@ -150,7 +150,7 @@ describe("the permission to trade", () => {
     expect(permission(armed, DEMO, ended, NOW)).toEqual({
       ok: false,
       stop: null,
-      reason: "The last run has ended. Arm the bot again to start a new one.",
+      reason: "The last run has ended. Start the bot again for a new one.",
     })
     // Ended at the very moment of the arm: still not newer.
     expect(permission(armed, DEMO, armed.armedTs, NOW).ok).toBe(false)

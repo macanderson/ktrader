@@ -307,7 +307,7 @@ async function readSegment(
 export class SignalConflict extends Error {
   constructor(seq: number) {
     super(
-      `The signal log already has another line ${seq}. Another process wrote to it, or it was changed. The bot stops: check the log before arming it again.`
+      `The signal log already has another line ${seq}. Another process wrote to it, or it was changed. The bot stops: check the log before you start it again.`
     )
     this.name = "SignalConflict"
   }

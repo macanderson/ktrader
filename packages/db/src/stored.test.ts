@@ -3,7 +3,7 @@ import { ruleHash } from "@ktrader/core/rules/schema"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { memoryStore } from "./blob"
-import { disarmBot, readBotControl } from "./bot"
+import { stopBot, readBotControl } from "./bot"
 import { readBotState, replaceBotState } from "./bot-state"
 import { ensureSchema } from "./client"
 import { listRules, listTrials } from "./personal"
@@ -25,7 +25,7 @@ describe("a document from storage", () => {
       control: JSON.parse(STORED_CONTROL) as unknown,
       problem: null,
     })
-    await disarmBot(store, owner, NOW)
+    await stopBot(store, owner, NOW)
     const after = await store.read(CONTROL)
     const planOf = (text: string): string =>
       JSON.stringify((JSON.parse(text) as { plan: unknown }).plan)

@@ -32,8 +32,6 @@ export {
   changeBotControl,
   clearBotOrder,
   type ControlReading,
-  disarmBot,
-  endPaperRun,
   type MoneySettings,
   readBotControl,
   readBotStatus,
