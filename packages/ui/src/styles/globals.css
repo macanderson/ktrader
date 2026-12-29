@@ -296,7 +296,7 @@
   }
 
   /* Below this width the status bar has two lines. */
-  @media (width < 64rem) {
+  @media (width < 80rem) {
     html {
       scroll-padding-block-start: calc(6rem + env(safe-area-inset-top));
     }

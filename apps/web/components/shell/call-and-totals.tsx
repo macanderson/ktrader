@@ -1,6 +1,6 @@
 "use client"
 
-import { type BotSide, defaultPlan } from "@ktrader/core"
+import { type BotSide, defaultPlan, type Micros } from "@ktrader/core"
 import { callNow, ruleNow, type WaitNow } from "@ktrader/core/call-now"
 import { contractUrl } from "@ktrader/kalshi/links"
 import { DIRECTION_TEXT, DirectionMark } from "@ktrader/ui/kit/direction"
@@ -90,7 +90,7 @@ export function CallAndTotalsRow({
       <CallInBar signal={accounts?.signal ?? null} />
       <ul
         aria-label="Accounts"
-        className="ml-auto flex items-center gap-3 sm:gap-4 lg:ml-0"
+        className="ml-auto flex items-center gap-2.5 sm:gap-4 xl:ml-0"
       >
         {TOTALS.map(({ side, label, name }) => (
           <li key={side}>
@@ -117,7 +117,7 @@ const Row = ({
 }) => (
   <div
     className={cn(
-      "flex items-center gap-x-3 whitespace-nowrap sm:gap-x-4 lg:gap-x-6",
+      "flex items-center gap-x-2.5 whitespace-nowrap sm:gap-x-4 xl:gap-x-5",
       className
     )}
   >
@@ -148,7 +148,7 @@ function Total({
   return (
     <Link
       href={sidePath(side)}
-      className="flex items-baseline gap-1 touch-target hover:underline"
+      className="flex items-center gap-1 touch-target hover:underline"
     >
       <span aria-hidden="true" className="text-muted-foreground">
         {label}
@@ -168,7 +168,7 @@ function Total({
             heardTs !== null && "font-normal text-muted-foreground"
           )}
         >
-          {dollars(total)}
+          <Dollars amount={total} />
         </span>
       )}
       {total !== null && heardTs !== null && (
@@ -177,6 +177,17 @@ function Total({
         </span>
       )}
     </Link>
+  )
+}
+
+/** The narrowest phones have no room for the cents. They are still read out. */
+function Dollars({ amount }: { amount: Micros }) {
+  const [whole, rest] = dollars(amount).split(".")
+  return (
+    <>
+      {whole}
+      <span className="max-[25rem]:sr-only">.{rest}</span>
+    </>
   )
 }
 
@@ -197,7 +208,11 @@ const WAIT_WORDS: Record<WaitNow, string> = {
 function CallInBar({ signal }: { signal: Accounts["signal"] | null }) {
   const desk = useHeldDesk(CALL_EVERY_MS)
   if (!desk?.current)
-    return <p className="text-muted-foreground">No contract open</p>
+    return (
+      <p className="whitespace-nowrap text-muted-foreground">
+        No contract open
+      </p>
+    )
   const { current } = desk
   const call = callNow(current)
   const buy = ruleNow(signal?.rule ?? defaultPlan().rule, desk, current)
@@ -205,11 +220,11 @@ function CallInBar({ signal }: { signal: Accounts["signal"] | null }) {
   return (
     <>
       {call === null ? (
-        <p className="text-muted-foreground">No odds yet</p>
+        <p className="whitespace-nowrap text-muted-foreground">No odds yet</p>
       ) : (
         <p
           className={cn(
-            "flex items-baseline gap-1.5 font-semibold tabular-nums",
+            "flex items-baseline gap-1.5 font-semibold whitespace-nowrap tabular-nums",
             DIRECTION_TEXT[direction]
           )}
         >
@@ -250,7 +265,7 @@ function CallInBar({ signal }: { signal: Accounts["signal"] | null }) {
         </a>
       )}
       {buy?.kind === "wait" && (
-        <p className="text-muted-foreground">
+        <p className="whitespace-nowrap text-muted-foreground">
           No buy
           <span className="max-sm:sr-only">: {WAIT_WORDS[buy.why]}</span>
         </p>

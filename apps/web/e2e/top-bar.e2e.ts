@@ -93,7 +93,7 @@ test("both accounts are there on every page and lead to their bot", async ({
   context,
 }) => {
   await ask(context, "ready")
-  await page.goto("/journal")
+  await page.goto("/flow")
   await expect(account(page, "Real-money")).toContainText("$412.38")
   // No bot on paper has reported yet.
   await expect(account(page, "Paper")).toContainText("not known yet")
@@ -109,7 +109,7 @@ test("a bot that has gone quiet leaves its last total with the time of it", asyn
   context,
 }) => {
   await ask(context, "silent")
-  await page.goto("/lab")
+  await page.goto("/flow")
   await expect(account(page, "Paper")).toContainText(
     /\$[\d,]+\.\d{2}\s*at \d{1,2}:\d{2} [AP]M/
   )
@@ -117,7 +117,7 @@ test("a bot that has gone quiet leaves its last total with the time of it", asyn
 
 test("a bot without a key has no total to show", async ({ page, context }) => {
   await ask(context, "nokey")
-  await page.goto("/lab")
+  await page.goto("/flow")
   await expect(account(page, "Real-money")).toContainText("not known yet")
 })
 
@@ -130,7 +130,8 @@ test("the bar holds everything without cutting any of it off", async ({
   await expect(bar).toContainText("$1,036.72")
   await expect(bar).toContainText(/Buy (YES|NO) \d+¢/)
   const { project } = test.info()
-  const widths = project.name === "phone" ? [360, 412] : [768, 1024, 1280, 1920]
+  const widths =
+    project.name === "phone" ? [360, 412] : [768, 1024, 1280, 1440, 1536, 1920]
   for (const width of widths) {
     await page.setViewportSize({ width, height: 800 })
     const over = await bar.evaluate((header) => {
@@ -141,6 +142,28 @@ test("the bar holds everything without cutting any of it off", async ({
         .map((one) => one.textContent)
     })
     expect(over, `${width} pixels wide`).toEqual([])
+    // Nor does one part lie over another.
+    const parts = await bar
+      .locator("p, a, li")
+      .filter({ visible: true })
+      .evaluateAll((all) =>
+        all
+          .filter((one) => !one.querySelector("p, a, li"))
+          .map((one) => one.getBoundingClientRect())
+          .filter(({ width }) => width > 1)
+          .map(({ left, right, top, bottom }) => ({
+            left,
+            right,
+            middle: (top + bottom) / 2,
+          }))
+      )
+    for (const one of parts)
+      for (const other of parts)
+        if (one !== other && Math.abs(one.middle - other.middle) < 12)
+          expect(
+            one.right <= other.left + 1 || other.right <= one.left + 1,
+            `${width} pixels wide: parts do not overlap`
+          ).toBe(true)
     await bar.screenshot({
       path: `test-results/screens/${project.name}/top-bar-${width}.png`,
     })
