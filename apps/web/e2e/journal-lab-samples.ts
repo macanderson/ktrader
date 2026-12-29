@@ -1,6 +1,6 @@
 /**
- * Stored records for the browser tests of the Journal, the Lab and the playbook
- * card. Every number is made up from a seed: none of it is market data.
+ * Stored records for the browser tests of the Journal and the Lab.
+ * Every number is made up from a seed: none of it is market data.
  *
  * The records are written by the same code that writes the real ones, into
  * stand-ins that live in this process: `memoryStore()` for file storage and a
@@ -32,7 +32,6 @@ import { ensureSchema, onPool } from "@ktrader/db/client"
 import type { Minute } from "@ktrader/db/journal"
 import { outcome, prediction, tierResult } from "@ktrader/db/testing/samples"
 import { formatEvent, formatMarket } from "@ktrader/kalshi/tickers"
-import { advancePlaybook, PLAYBOOKS } from "@ktrader/live/playbook"
 import { fakePast } from "@ktrader/live/testing/fake-past"
 import { advanceTrust } from "@ktrader/live/trust"
 
@@ -271,26 +270,13 @@ async function writeJournal(
     if (ts > from) await recordMinute(store, ts, rows)
 }
 
-/** Follows the nightly learner and the playbook up to `now`, on made-up windows. */
-async function learn(
-  store: DocumentStore,
-  viewer: Viewer,
-  now: number
-): Promise<void> {
+/** Follows the nightly learner up to `now`, on made-up windows. */
+async function learn(store: DocumentStore, now: number): Promise<void> {
   while (
     await advanceTrust(store, "KXBTC15M", fakePast({ ours: 0.7 }).load, now)
   );
   while (
     await advanceTrust(store, "KXBTCD", fakePast({ ours: 0.75 }).load, now)
-  );
-  while (
-    await advancePlaybook(
-      store,
-      viewer,
-      PLAYBOOKS.KXBTC15M,
-      fakePast({ ours: 0.7 }).load,
-      now
-    )
   );
 }
 
@@ -365,7 +351,7 @@ async function writeRecords(now: number): Promise<Records> {
     ({ waiting } = await flushJournal(store, at, () => Promise.resolve(db)))
   if (waiting > 0) throw new Error("The journal was not copied in full.")
   await writeJournal(store, copiedAt, now, now)
-  await learn(store, viewer, now)
+  await learn(store, now)
   return { viewer, db, store }
 }
 

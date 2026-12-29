@@ -25,13 +25,13 @@ export {
   type StoredDocument,
 } from "./blob"
 export { packBars, unpackBars } from "./bars"
+export { type BotOwner, botFolder } from "./bot-owner"
 export {
   armBot,
+  assignRule,
   changeBotControl,
   clearBotOrder,
   type ControlReading,
-  disarmBot,
-  endPaperRun,
   type MoneySettings,
   readBotControl,
   readBotStatus,
@@ -119,6 +119,7 @@ export {
   countTried,
   deleteRule,
   findLockedTrial,
+  getRun,
   listAlerts,
   listCredentials,
   listEquity,

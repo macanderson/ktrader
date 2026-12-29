@@ -1,10 +1,10 @@
 /** Arming the bot for real money asks for a permission of its own. */
-import { defaultPlan, ruleChecksum } from "@ktrader/core"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import type * as Db from "@ktrader/db"
-import { memoryStore, readBotControl, setBotPlan } from "@ktrader/db"
+import { memoryStore, readBotControl } from "@ktrader/db"
 import { beforeEach, expect, it, vi } from "vitest"
 
+import type { BotSide } from "../../bot/side"
 import { sendCommand } from "./service"
 
 const { can } = vi.hoisted(() => ({ can: vi.fn<typeof Db.can>() }))
@@ -19,30 +19,21 @@ const viewer: Viewer = { userId: "owner", role: "owner" }
 
 let store: DocumentStore
 
-const arm = () =>
+const send = (side: BotSide, body: unknown) =>
   sendCommand(
     {
       sample: null,
-      viewer,
+      viewer: { ...viewer, side },
       store,
       openDb: () => Promise.resolve(null),
       commit: null,
       now: () => NOW,
       newId: () => "command-1",
     },
-    { kind: "arm", forMs: HOUR }
+    body
   )
 
-const plan = (mode: "live" | "paper") =>
-  setBotPlan(store, viewer, NOW - HOUR, {
-    mode,
-    plan: {
-      ...defaultPlan(),
-      counted: true,
-      checksum: ruleChecksum(defaultPlan().rule),
-    },
-    flattenOnStop: false,
-  })
+const arm = { kind: "arm", forMs: HOUR }
 
 beforeEach(() => {
   store = { ...memoryStore(), kind: "blob" }
@@ -50,29 +41,32 @@ beforeEach(() => {
 })
 
 it("refuses an account that may only practise", async () => {
-  await plan("live")
-  expect(await arm()).toMatchObject({
+  expect(await send("real", arm)).toMatchObject({
     ok: false,
     status: 403,
     refusal: { reason: "not_allowed" },
   })
-  expect(can).toHaveBeenCalledWith(viewer, "real_money")
-  const { control } = await readBotControl(store, viewer)
+  expect(can).toHaveBeenCalledWith(
+    expect.objectContaining(viewer),
+    "real_money"
+  )
+  const { control } = await readBotControl(store, { ...viewer, side: "real" })
   expect(control).toMatchObject({ enabled: false, armedUntil: 0 })
 })
 
-it("does not open real money to an account that has the permission", async () => {
+it("still lets that account stop the bot", async () => {
+  expect(await send("real", { kind: "stop" })).toMatchObject({ ok: true })
+})
+
+it("arms real money for an account that has the permission", async () => {
   can.mockReturnValue(true)
-  await plan("live")
-  expect(await arm()).toMatchObject({
-    ok: false,
-    status: 409,
-    refusal: { reason: "real_money_off" },
+  expect(await send("real", arm)).toMatchObject({
+    ok: true,
+    value: { reading: { control: { enabled: true, mode: "live" } } },
   })
 })
 
 it("does not ask for it on paper", async () => {
-  await plan("paper")
-  expect(await arm()).toMatchObject({ ok: true })
-  expect(can).not.toHaveBeenCalledWith(viewer, "real_money")
+  expect(await send("paper", arm)).toMatchObject({ ok: true })
+  expect(can).not.toHaveBeenCalledWith(expect.anything(), "real_money")
 })

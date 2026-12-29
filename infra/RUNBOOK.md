@@ -193,7 +193,7 @@ is there already. Use the hashes that you tried on staging. Production has its o
 password, database, certificate and address.
 
 This does not open anything to customers. That is up to the launch gates, which are
-off, and real money needs settings that this setup does not contain.
+off.
 
 # Later
 

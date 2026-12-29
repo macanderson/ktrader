@@ -12,6 +12,7 @@ import { normCdf, normInv } from "../math/normal"
 import { studentInv } from "../math/student"
 import { newYorkDay } from "../time"
 import { PRICE_ONE } from "../units"
+import type { Micros, Price, Qty } from "../units"
 
 /** Fewer than this say nothing yet, whatever the average. */
 export const MIN_TRADES = 100
@@ -20,65 +21,143 @@ const MIN_DAYS_PER_HALF = 5
 /** With fewer losing trades than this, nobody knows how bad a loss can get. */
 const MIN_LOSSES = 10
 
-/** Expects the trades in the order they ended. */
-export function summarize(trades: readonly BacktestTrade[]): BacktestStats {
-  const days = new Map<string, { pnl: number; qty: number }>()
-  let qty = 0
-  let squares = 0
-  let pnl = 0
-  let fees = 0
-  let paid = 0
-  let wins = 0
-  let losses = 0
-  let worstLoss = 0
-  let peak = 0
-  let maxDrawdown = 0
-  for (const trade of trades) {
-    qty += trade.qty
-    squares += trade.qty ** 2
-    pnl += trade.pnl
-    fees += trade.fees
-    paid += trade.entryPrice * trade.qty
-    if (trade.pnl > 0) wins++
-    if (trade.pnl < 0) losses++
-    worstLoss = Math.max(worstLoss, -trade.pnl / trade.qty)
-    peak = Math.max(peak, pnl)
-    maxDrawdown = Math.max(maxDrawdown, peak - pnl)
-    const key = newYorkDay(trade.entryTs)
-    const day = days.get(key) ?? { pnl: 0, qty: 0 }
-    days.set(key, { pnl: day.pnl + trade.pnl, qty: day.qty + trade.qty })
-  }
-  const perDay = Array.from(days.values())
-  const count = perDay.length
-  const net = qty > 0 ? pnl / qty : 0
-  const avgPaid = qty > 0 ? paid / qty : 0
+/** The trades of one New York day, added up so that they can be kept and joined with other days. */
+export interface DayTally {
+  /** As "2026-12-29". */
+  day: string
+  trades: number
+  markets: number
+  wins: number
+  losses: number
+  qty: Qty
+  /** The sum of each trade's size squared, and what one contract lost at worst. Both go into the margin. */
+  squares: number
+  worstLoss: Price
+  /** What was paid for the contracts, before fees. */
+  paid: Micros
+  fees: Micros
+  pnl: Micros
+}
 
-  const spread = perDay.reduce((sum, d) => sum + (d.pnl - net * d.qty) ** 2, 0)
+/** Adds the trades up by the New York day they began on, the first day first. */
+export function tallyDays(trades: readonly BacktestTrade[]): DayTally[] {
+  const days = new Map<string, DayTally & { tickers: Set<string> }>()
+  for (const trade of trades) {
+    const day = newYorkDay(trade.entryTs)
+    const one = days.get(day) ?? {
+      ...{ day, trades: 0, markets: 0, wins: 0, losses: 0, qty: 0 },
+      ...{ squares: 0, worstLoss: 0, paid: 0, fees: 0, pnl: 0 },
+      tickers: new Set<string>(),
+    }
+    one.trades++
+    one.tickers.add(trade.ticker)
+    if (trade.pnl > 0) one.wins++
+    if (trade.pnl < 0) one.losses++
+    one.qty += trade.qty
+    one.squares += trade.qty ** 2
+    one.worstLoss = Math.max(one.worstLoss, -trade.pnl / trade.qty)
+    one.paid += trade.entryPrice * trade.qty
+    one.fees += trade.fees
+    one.pnl += trade.pnl
+    days.set(day, one)
+  }
+  return Array.from(days.values(), ({ tickers, ...day }) => ({
+    ...day,
+    markets: tickers.size,
+  })).sort((a, b) => (a.day < b.day ? -1 : 1))
+}
+
+/** Two tallies of the same days or of others, the first day first. */
+export function joinDays(
+  a: readonly DayTally[],
+  b: readonly DayTally[]
+): DayTally[] {
+  const days = new Map(a.map((one) => [one.day, one]))
+  for (const more of b) {
+    const one = days.get(more.day)
+    days.set(
+      more.day,
+      one
+        ? {
+            day: one.day,
+            trades: one.trades + more.trades,
+            markets: one.markets + more.markets,
+            wins: one.wins + more.wins,
+            losses: one.losses + more.losses,
+            qty: one.qty + more.qty,
+            squares: one.squares + more.squares,
+            worstLoss: Math.max(one.worstLoss, more.worstLoss),
+            paid: one.paid + more.paid,
+            fees: one.fees + more.fees,
+            pnl: one.pnl + more.pnl,
+          }
+        : more
+    )
+  }
+  return Array.from(days.values()).sort((x, y) => (x.day < y.day ? -1 : 1))
+}
+
+/** The worst fall of a running total from its highest point so far. */
+function deepestFall(steps: readonly { pnl: Micros }[]): Micros {
+  let total = 0
+  let peak = 0
+  let deepest = 0
+  for (const { pnl } of steps) {
+    total += pnl
+    peak = Math.max(peak, total)
+    deepest = Math.max(deepest, peak - total)
+  }
+  return deepest
+}
+
+/** Expects the trades in the order they ended. */
+export const summarize = (trades: readonly BacktestTrade[]): BacktestStats => ({
+  ...summarizeDays(tallyDays(trades)),
+  // A market that is traded on both sides of midnight is one market.
+  markets: new Set(trades.map((trade) => trade.ticker)).size,
+  maxDrawdown: deepestFall(trades),
+})
+
+/** The same from the days alone, the first day first. A fall within a day does not show. */
+export function summarizeDays(days: readonly DayTally[]): BacktestStats {
+  const sum = (of: (day: DayTally) => number): number =>
+    days.reduce((total, day) => total + of(day), 0)
+  const qty = sum((day) => day.qty)
+  const pnl = sum((day) => day.pnl)
+  const trades = sum((day) => day.trades)
+  const count = days.length
+  const net = qty > 0 ? pnl / qty : 0
+  const avgPaid = qty > 0 ? sum((day) => day.paid) / qty : 0
+
+  const spread = sum((day) => (day.pnl - net * day.qty) ** 2)
   // Buying at 97¢ wins 30 times in a row and shows nothing: the one loss that eats it all has not come
   // yet. So the losses that would even out the profit are counted as if they were still ahead, each as
   // bad as a loss can get. For trades held to the result this gives just what a fair price would.
-  const loss = losses < MIN_LOSSES ? avgPaid : worstLoss
-  const ahead = Math.max(0, pnl) * loss * (squares / qty)
+  const loss =
+    sum((day) => day.losses) < MIN_LOSSES
+      ? avgPaid
+      : Math.max(...days.map((day) => day.worstLoss))
+  const ahead = Math.max(0, pnl) * loss * (sum((day) => day.squares) / qty)
   const error =
     count < 2
       ? Number.POSITIVE_INFINITY
       : Math.sqrt((spread * count) / (count - 1) + ahead) / qty
   return {
-    trades: trades.length,
-    markets: new Set(trades.map((trade) => trade.ticker)).size,
+    trades,
+    markets: sum((day) => day.markets),
     days: count,
     net,
     // Nobody can be off by more than a whole contract.
     margin:
       count < 2 ? PRICE_ONE : Math.min(PRICE_ONE, errorsFor95(count) * error),
     t: error > 0 ? net / error : 0,
-    winRate: trades.length > 0 ? wins / trades.length : 0,
+    winRate: trades > 0 ? sum((day) => day.wins) / trades : 0,
     avgPaid,
     pnl,
-    fees,
-    maxDrawdown,
-    worstDay: count > 0 ? Math.min(...perDay.map((day) => day.pnl)) : 0,
-    bestDay: count > 0 ? Math.max(...perDay.map((day) => day.pnl)) : 0,
+    fees: sum((day) => day.fees),
+    maxDrawdown: deepestFall(days),
+    worstDay: count > 0 ? Math.min(...days.map((day) => day.pnl)) : 0,
+    bestDay: count > 0 ? Math.max(...days.map((day) => day.pnl)) : 0,
   }
 }
 

@@ -256,7 +256,7 @@ function waysToBreak({
       [
         ...[...NO_NUMBER, -1, peak + 0.5, total - 1],
         // So far below its best point that nothing new may be opened.
-        ...(opens ? [total + limits.maxDrawdown] : []),
+        ...(opens ? [total + DEFAULT_LIMITS.maxDrawdown] : []),
       ],
     ],
     [["positions"], NO_RECORD],
@@ -378,7 +378,7 @@ function waysToBreak({
           {},
         ],
         ...[-1_001, -60_000],
-        ...(opens ? [limits.maxQuoteAgeMs + 1] : []),
+        ...(opens ? [DEFAULT_LIMITS.maxQuoteAgeMs + 1] : []),
       ],
     ],
     [["orders"], NO_LIST],
@@ -394,7 +394,8 @@ function waysToBreak({
     [["limits"], [...NO_RECORD, {}]],
     ...Object.keys(limits).map((name): [Path, readonly unknown[]] => [
       ["limits", name],
-      [...NO_NUMBER, -1],
+      // Null is no broken limit: the owner has not set it.
+      [...NO_NUMBER.filter((value) => value !== null), -1],
     ]),
     ...inSpec.map(([path, values]): [Path, readonly unknown[]] => [
       ["spec", ...path],

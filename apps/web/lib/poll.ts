@@ -1,0 +1,86 @@
+/** Asks the server for the same thing again every few seconds, while somebody looks at the page. */
+import type { Reply } from "../app/bot/store"
+
+export interface PollState<T> {
+  /** Null until it has been read for the first time. */
+  value: T | null
+  /** Why it could not be read again. What is shown may be out of date then. */
+  problem: string | null
+}
+
+export interface Poll<T> {
+  get(): PollState<T>
+  subscribe(listener: () => void): () => void
+  /** Begins to ask. Returns what ends it. */
+  start(): () => void
+}
+
+export function createPoll<T>({
+  ask,
+  everyMs,
+  isSeen,
+  onSeen,
+}: {
+  /** Never rejects. */
+  ask: () => Promise<Reply<T>>
+  everyMs: number
+  /** Whether somebody is looking at the page. */
+  isSeen: () => boolean
+  /** Calls back whenever the page is shown again. Returns what ends it. */
+  onSeen: (listener: () => void) => () => void
+}): Poll<T> {
+  let state: PollState<T> = { value: null, problem: null }
+  let isAsking = false
+  let isStopped = true
+  const listeners = new Set<() => void>()
+
+  async function read(): Promise<void> {
+    if (isAsking || isStopped || !isSeen()) return
+    isAsking = true
+    const reply = await ask()
+    isAsking = false
+    // It may have been stopped while the answer was on its way.
+    if (listeners.size === 0) return
+    state = reply.ok
+      ? { value: reply.value, problem: null }
+      : {
+          ...state,
+          problem:
+            reply.refusal === "offline"
+              ? "The server did not answer. Check your connection."
+              : reply.refusal.error,
+        }
+    for (const listener of listeners) listener()
+  }
+
+  return {
+    get: () => state,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    start() {
+      isStopped = false
+      const again = (): void => void read()
+      again()
+      const timer = setInterval(again, everyMs)
+      const forget = onSeen(again)
+      return () => {
+        isStopped = true
+        clearInterval(timer)
+        forget()
+      }
+    },
+  }
+}
+
+/** What `createPoll` has to know about the page, from the browser. */
+export const pageSeen = {
+  isSeen: (): boolean => document.visibilityState === "visible",
+  onSeen(listener: () => void): () => void {
+    document.addEventListener("visibilitychange", listener)
+    return () => document.removeEventListener("visibilitychange", listener)
+  },
+}

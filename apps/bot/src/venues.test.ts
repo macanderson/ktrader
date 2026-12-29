@@ -1,46 +1,35 @@
-import type { LiveCheck } from "@ktrader/core/go-live/checks"
 import { openAccount } from "@ktrader/core/risk/account"
 import { describe, expect, it } from "vitest"
 
-import { openLive, venueOpener } from "./venues"
+import { NO_TRADE_KEY } from "./testing/bench"
+import { venueOpener } from "./venues"
 
-const NOT_CONNECTED =
-  "This version of the bot does not trade with real money. It trades on paper and on the demo exchange."
+const account = openAccount(0)
 
-const check = (ok: boolean, reason: string): LiveCheck => ({
-  id: "allowed",
-  ok,
-  reason,
-})
-
-describe("real money", () => {
-  it("is refused unless every go-live check has passed", () => {
-    expect(() =>
-      openLive([check(true, "Fine."), check(false, "The books differ.")])
-    ).toThrow("Real money needs every go-live check to pass. The books differ.")
-    expect(() => openLive([])).toThrow("None was made.")
-  })
-
-  it("is refused in this version with every check passed", () => {
-    expect(() => openLive([check(true, "Fine.")])).toThrow(NOT_CONNECTED)
-  })
-
-  it("cannot be opened around the checks", () => {
-    const options = {
-      switches: { allowLive: true, allowDemo: false },
+describe("the places to trade", () => {
+  it("say what is missing for real money", () => {
+    const open = venueOpener({
+      switches: { allowDemo: false },
       holder: "a",
       demoKey: null,
-    }
-    const account = openAccount(0)
-    expect(() => venueOpener(options)("live", account, 0)).toThrow(
-      NOT_CONNECTED
-    )
-    const failing = venueOpener({
-      ...options,
-      liveChecks: () => [check(false, "The rehearsal is missing.")],
+      tradeKey: NO_TRADE_KEY,
     })
-    expect(() => failing("live", account, 0)).toThrow(
-      "The rehearsal is missing."
+    expect(() => open("live", account, 0)).toThrow(
+      "There is no key for real money."
     )
+    expect(() => open("demo", account, 0)).toThrow("BOT_ALLOW_DEMO=true")
+    expect(open("paper", account, 0).gateway.mode).toBe("paper")
+  })
+
+  it("trade on the demo exchange alone with the demo's prices", () => {
+    const open = venueOpener({
+      switches: { allowDemo: true },
+      holder: "a",
+      demoKey: null,
+      tradeKey: NO_TRADE_KEY,
+    })
+    expect(() => open("live", account, 0)).toThrow("needs the real prices")
+    expect(() => open("paper", account, 0)).toThrow("needs the real prices")
+    expect(() => open("demo", account, 0)).toThrow("KALSHI_DEMO_API_KEY_ID")
   })
 })

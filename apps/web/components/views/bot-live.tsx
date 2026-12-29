@@ -1,7 +1,7 @@
 "use client"
 
 import type { Desk } from "@ktrader/core"
-import { rulePlanOf } from "@ktrader/core/bot"
+import { ruleOf } from "@ktrader/core/bot"
 import type { Decision } from "@ktrader/core/records/decisions"
 import type { OwnTrade } from "@ktrader/core/records/own-trades"
 import { betterSide } from "@ktrader/core/sim/turn-reading"
@@ -122,7 +122,7 @@ export function LiveViewProvider({
   now: number
   children: React.ReactNode
 }) {
-  const call = useCall(rulePlanOf(reading.control)?.rule ?? null)
+  const call = useCall(ruleOf(reading.control))
   const current = useDesk(currentOf)
   const clock = useClock()
   const view = liveView({ reading, history, current, call, now, clock })
@@ -324,7 +324,7 @@ function BotCall({
           {isOtherRule && (
             <p className="max-w-[62ch] text-soft">
               The run under way trades another rule than the one chosen for the
-              next arm, so its decisions can differ from the live prices here.
+              next start, so its decisions can differ from the live prices here.
             </p>
           )}
         </div>

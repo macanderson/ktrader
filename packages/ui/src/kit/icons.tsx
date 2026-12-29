@@ -98,6 +98,19 @@ export function NewsIcon(props: React.SVGProps<SVGSVGElement>) {
   )
 }
 
+export function StrategiesIcon(props: React.SVGProps<SVGSVGElement>) {
+  return (
+    <Frame {...props}>
+      <path d="M4 19h16M4 12h16M4 5h16" />
+      <path
+        fill="currentColor"
+        stroke="none"
+        d="M7 2.5h4v5H7zM13 9.5h4v5h-4zM8 16.5h4v5H8z"
+      />
+    </Frame>
+  )
+}
+
 export function JournalIcon(props: React.SVGProps<SVGSVGElement>) {
   return (
     <Frame {...props}>

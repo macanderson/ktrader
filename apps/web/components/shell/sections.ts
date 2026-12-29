@@ -9,6 +9,7 @@ import {
   MarketsIcon,
   NewsIcon,
   NowIcon,
+  StrategiesIcon,
 } from "@ktrader/ui/kit/icons"
 import type { Route } from "next"
 
@@ -24,6 +25,7 @@ export const SECTIONS: Section[] = [
   { href: "/levels", label: "Levels", icon: LevelsIcon },
   { href: "/flow", label: "Flow", icon: FlowIcon },
   { href: "/markets", label: "Markets", icon: MarketsIcon },
+  { href: "/strategies", label: "Strategies", icon: StrategiesIcon },
   { href: "/backtest", label: "Backtest", icon: BacktestIcon },
   { href: "/bot", label: "Bot", icon: BotIcon },
   { href: "/news", label: "News", icon: NewsIcon },

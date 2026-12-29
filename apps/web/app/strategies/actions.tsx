@@ -1,0 +1,232 @@
+"use client"
+
+import { DEFAULT_MONEY } from "@ktrader/core/money"
+import { Badge } from "@ktrader/ui/components/badge"
+import { Button } from "@ktrader/ui/components/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@ktrader/ui/components/dialog"
+import { dollars } from "@ktrader/ui/lib/format"
+import { cn } from "@ktrader/ui/lib/utils"
+import { CheckIcon } from "lucide-react"
+import { useRouter } from "next/navigation"
+import * as React from "react"
+
+import { NotNow, Problem } from "@/app/bot/actions"
+import type { BotCommand } from "@/app/bot/api"
+import { createApi } from "@/app/bot/client"
+import type { BotSide } from "@/app/bot/side"
+import { doneWords } from "@/app/bot/store"
+
+import type { StrategyRef } from "./names"
+
+const OFFLINE =
+  "The server did not answer. Check the connection, then try again."
+
+const BOT_NAMES: Record<BotSide, string> = {
+  paper: "paper bot",
+  real: "real-money bot",
+}
+
+/** How a request ended, in words for the person. */
+interface Ended {
+  ok: boolean
+  text: string
+}
+
+async function assign(side: BotSide, strategy: StrategyRef): Promise<Ended> {
+  const command: BotCommand = { kind: "assign", strategy }
+  const reply = await createApi((...asked) => fetch(...asked), side).command(
+    command
+  )
+  if (reply.ok) return { ok: true, text: doneWords(command, reply.value) }
+  return {
+    ok: false,
+    text: reply.refusal === "offline" ? OFFLINE : reply.refusal.error,
+  }
+}
+
+async function deleteSaved(id: string): Promise<Ended> {
+  try {
+    const response = await fetch("/api/strategies/delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    })
+    if (response.ok) return { ok: true, text: "" }
+    const { error } = (await response.json()) as { error?: string }
+    return { ok: false, text: error ?? OFFLINE }
+  } catch {
+    return { ok: false, text: OFFLINE }
+  }
+}
+
+/** Runs one request at a time and reads the page again after one that worked. */
+function useRequest() {
+  const router = useRouter()
+  const [busy, setBusy] = React.useState<string | null>(null)
+  const [ended, setEnded] = React.useState<Ended | null>(null)
+  const [isReading, startReading] = React.useTransition()
+  async function run(name: string, work: () => Promise<Ended>): Promise<Ended> {
+    setBusy(name)
+    setEnded(null)
+    const answer = await work()
+    setBusy(null)
+    setEnded(answer)
+    if (answer.ok) startReading(() => router.refresh())
+    return answer
+  }
+  return { busy, ended, isReading, run, forget: () => setEnded(null) }
+}
+
+/**
+ * A button for each bot that puts this strategy on duty there, or a word that it is.
+ * The paper bot asks once more while it is on the 90-day run, because that ends with it.
+ */
+export function AssignButtons({
+  strategy,
+  label,
+  assigned,
+  isPaperRun,
+}: {
+  strategy: StrategyRef
+  /** What the strategy is called, for a screen reader that hears only the button. */
+  label: string
+  assigned: readonly BotSide[]
+  isPaperRun: boolean
+}) {
+  const { busy, ended, isReading, run, forget } = useRequest()
+  const [isAsking, setAsking] = React.useState(false)
+  const send = (side: BotSide): Promise<Ended> =>
+    run(side, () => assign(side, strategy))
+  return (
+    <div className="grid gap-2">
+      <div className="flex flex-wrap items-center gap-2.5">
+        {(["real", "paper"] as const).map((side) =>
+          assigned.includes(side) ? (
+            <Badge key={side} variant="outline" className="h-8 gap-1.5 px-3">
+              <CheckIcon aria-hidden="true" className="size-3.5" />
+              Assigned to the {BOT_NAMES[side]}
+            </Badge>
+          ) : (
+            <Button
+              key={side}
+              variant="outline"
+              disabled={busy !== null || isReading}
+              aria-label={`Assign to the ${BOT_NAMES[side]}: ${label}`}
+              onClick={() => {
+                forget()
+                if (side === "paper" && isPaperRun) setAsking(true)
+                else void send(side)
+              }}
+              className="touch-target"
+            >
+              {busy === side ? "Assigning" : `Assign to the ${BOT_NAMES[side]}`}
+            </Button>
+          )
+        )}
+      </div>
+      <p
+        aria-live="polite"
+        className={cn(
+          "text-ui font-medium",
+          ended === null && "sr-only",
+          ended?.ok === false && "text-destructive"
+        )}
+      >
+        {ended?.text}
+      </p>
+      <Dialog
+        open={isAsking}
+        onOpenChange={(isOpen) => {
+          if (!isOpen && busy === null) setAsking(false)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>End the 90-day run?</DialogTitle>
+            <DialogDescription>
+              The paper bot is on the 90-day run, which trades one frozen rule.
+              Another strategy ends that run, which cannot be taken up again,
+              and opens a new paper account with{" "}
+              {dollars(DEFAULT_MONEY.bankroll, 0)}. The trade record stays.
+            </DialogDescription>
+          </DialogHeader>
+          <Problem problem={ended?.ok === false ? ended.text : null} />
+          <DialogFooter>
+            <NotNow />
+            <Button
+              disabled={busy !== null}
+              onClick={() =>
+                void send("paper").then(({ ok }) => {
+                  if (ok) setAsking(false)
+                })
+              }
+              className="touch-target"
+            >
+              {busy === "paper" ? "Assigning" : "End the run and assign"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+
+/** Deletes a saved rule after asking once. */
+export function DeleteSaved({ id, name }: { id: string; name: string }) {
+  const { busy, ended, run, forget } = useRequest()
+  const [isOpen, setOpen] = React.useState(false)
+  return (
+    <>
+      <Button
+        variant="ghost"
+        aria-label={`Delete ${name}`}
+        onClick={() => {
+          forget()
+          setOpen(true)
+        }}
+        className="touch-target"
+      >
+        Delete
+      </Button>
+      <Dialog
+        open={isOpen}
+        onOpenChange={(next) => {
+          if (next || busy === null) setOpen(next)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete this strategy?</DialogTitle>
+            <DialogDescription>
+              {name} is removed from your saved rules. A bot that trades it goes
+              on with it, and its backtests stay counted.
+            </DialogDescription>
+          </DialogHeader>
+          <Problem problem={ended?.ok === false ? ended.text : null} />
+          <DialogFooter>
+            <NotNow />
+            <Button
+              variant="destructive"
+              disabled={busy !== null}
+              onClick={() =>
+                void run("delete", () => deleteSaved(id)).then(({ ok }) => {
+                  if (ok) setOpen(false)
+                })
+              }
+              className="touch-target"
+            >
+              {busy === null ? "Delete the strategy" : "Deleting"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}

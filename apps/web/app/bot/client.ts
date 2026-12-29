@@ -1,6 +1,7 @@
 /** The server of the Bot page, as the page reaches it. Nothing here rejects. */
 import { PATHS } from "./api"
-import type { BotActivity, OwnTradeList, Refusal } from "./api"
+import type { Accounts, BotActivity, OwnTradeList, Refusal } from "./api"
+import { type BotSide, withSide } from "./side"
 import type { DeskApi, Reply } from "./store"
 
 const isRefusal = (answer: unknown): answer is Refusal =>
@@ -35,14 +36,21 @@ async function askServer<T>(
   }
 }
 
-/** The bot's live log. */
-export const readActivity = (send: typeof fetch): Promise<Reply<BotActivity>> =>
-  askServer(send, PATHS.activity, {})
+/** What both accounts are worth. */
+export const readAccounts = (send: typeof fetch): Promise<Reply<Accounts>> =>
+  askServer(send, PATHS.accounts, {})
 
-/** `send` is the browser's `fetch`, or a stand-in for it in a test. */
-export function createApi(send: typeof fetch): DeskApi {
+/** The live log of one of the two bots. */
+export const readActivity = (
+  send: typeof fetch,
+  side: BotSide
+): Promise<Reply<BotActivity>> =>
+  askServer(send, withSide(PATHS.activity, side), {})
+
+/** Everything it asks is about the bot of `side`. `send` is the browser's `fetch`, or a stand-in for it in a test. */
+export function createApi(send: typeof fetch, side: BotSide): DeskApi {
   const ask = <T>(path: string, init: RequestInit): Promise<Reply<T>> =>
-    askServer(send, path, init)
+    askServer(send, withSide(path, side), init)
   const post = <T>(path: string, body: unknown): Promise<Reply<T>> =>
     ask(path, {
       method: "POST",

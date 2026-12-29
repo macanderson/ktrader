@@ -66,7 +66,7 @@ import {
   shape,
 } from "./check"
 import { fromJson, isRule, withRuleOfToday, withStoredRule } from "./documents"
-import type { Viewer } from "./viewer"
+import { type BotOwner, botFolder } from "./bot-owner"
 
 /** One period of trading, from an arm to a stop. Its orders carry its id. */
 export interface SavedRun {
@@ -337,7 +337,7 @@ function problemWith(saved: unknown): string | null {
   return `The bot's saved state is damaged. ${advice}`
 }
 
-const nameOf = ({ userId }: Viewer): string => `bot/${userId}/state.json`
+const nameOf = (owner: BotOwner): string => `${botFolder(owner)}state.json`
 
 export interface StateReading {
   /** Null when there is none yet, or when it cannot be used. */
@@ -350,9 +350,9 @@ export interface StateReading {
 
 export async function readBotState(
   store: DocumentStore,
-  viewer: Viewer
+  owner: BotOwner
 ): Promise<StateReading> {
-  const found = await store.read(nameOf(viewer))
+  const found = await store.read(nameOf(owner))
   if (!found) return { saved: null, etag: null, problem: null }
   const stored = fromJson(found.body)
   const saved = inShapeOfToday(stored)
@@ -371,7 +371,7 @@ export async function readBotState(
  */
 export async function replaceBotState(
   store: DocumentStore,
-  viewer: Viewer,
+  owner: BotOwner,
   saved: BotSaved,
   etag: string | null
 ): Promise<string | null> {
@@ -382,7 +382,7 @@ export async function replaceBotState(
   // A number that is not finite becomes null in JSON. Better to fail now than to find the books damaged later.
   const problem = problemWith(inShapeOfToday(JSON.parse(text)))
   if (problem !== null) throw new Error(`Refused to save: ${problem}`)
-  return store.compareAndSwap(nameOf(viewer), text, etag)
+  return store.compareAndSwap(nameOf(owner), text, etag)
 }
 
 export type LeaseAnswer =
@@ -399,22 +399,22 @@ export type LeaseAnswer =
  */
 export async function takeBotLease(
   store: DocumentStore,
-  viewer: Viewer,
+  owner: BotOwner,
   me: Pick<BotShift, "holder" | "startedTs" | "endsTs">,
   now: number,
   leaseMs: number,
   fresh: () => Omit<BotSaved, "lease">
 ): Promise<LeaseAnswer> {
-  const { saved, etag, problem } = await readBotState(store, viewer)
+  const { saved, etag, problem } = await readBotState(store, owner)
   if (problem !== null) return { kind: "unreadable", problem }
   if (saved && saved.lease.holder !== me.holder && saved.lease.leaseUntil > now)
     return { kind: "held", lease: saved.lease }
   const lease: BotShift = { ...me, leaseUntil: now + leaseMs }
   const mine: BotSaved = { ...(saved ?? fresh()), lease }
-  const version = await replaceBotState(store, viewer, mine, etag)
+  const version = await replaceBotState(store, owner, mine, etag)
   if (version !== null) return { kind: "taken", saved: mine, etag: version }
   // Somebody was quicker. Whoever it was holds it now.
-  const after = await readBotState(store, viewer)
+  const after = await readBotState(store, owner)
   return after.saved
     ? { kind: "held", lease: after.saved.lease }
     : { kind: "unreadable", problem: after.problem ?? "The state vanished." }

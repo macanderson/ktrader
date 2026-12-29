@@ -15,10 +15,11 @@ import type {
   StopReason,
 } from "@ktrader/core"
 import {
+  DAY_PAUSE,
   defaultPlan,
   knowsMoney,
-  ruleChecksum,
-  takesDefaultPlan,
+  knowsOpenEnds,
+  ruleOf,
   usesMoney,
 } from "@ktrader/core"
 import { hasDefaultLimits } from "@ktrader/core/bot"
@@ -28,8 +29,13 @@ import {
   paperRunStart,
 } from "@ktrader/core/go-live/paper-run"
 import { DEFAULT_MONEY, moneyWarnings } from "@ktrader/core/money"
-import { EVERY_MINUTE } from "@ktrader/core/rules/every-minute"
-import { PRESETS } from "@ktrader/core/rules/presets"
+import {
+  bodyHash,
+  type CatalogVersion,
+  findVersion,
+  STRATEGY_VERSIONS,
+  versionName,
+} from "@ktrader/core/strategy/catalog"
 import { CONTRACT, DOLLAR, opposite } from "@ktrader/core/units"
 import type { FeedState } from "@ktrader/ui/lib/contract"
 import {
@@ -54,8 +60,9 @@ import type {
   RunView,
 } from "./api"
 import { LIMIT_FIELDS, type LimitField, limitWords } from "./limits"
-import { settingsNow } from "./money"
-import { type PaperRunReading, paperRunOf } from "./reading"
+import { settingsNow, sizingSentence } from "./money"
+import { isArmed, type PaperRunReading, paperRunOf } from "./reading"
+import type { BotSide } from "./side"
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -82,6 +89,9 @@ export const STATE_WORDS: Record<BotState, { word: string; dot: FeedState }> = {
   halted: { word: "Stopped itself", dot: "down" },
 }
 
+/** A bot that reached the limit of the day. It goes on by itself. */
+const PAUSED = { word: "Paused for today", dot: "delayed" } as const
+
 export const ORDER_WORDS: Record<OrderStatus, string> = {
   pending: "Sending",
   resting: "Waiting",
@@ -91,9 +101,12 @@ export const ORDER_WORDS: Record<OrderStatus, string> = {
   unknown: "No answer",
 }
 
-/** The one sentence the page owes about real money in this version. */
-export const NO_REAL_MONEY =
-  "Real money is not connected in this version of the bot. It trades on paper and on Kalshi's demo exchange."
+/** Whose money each of the two bots trades, in a sentence below its buttons. */
+export const SIDE_WORDS: Record<BotSide, string> = {
+  real: "This bot buys and sells on your Kalshi account. What it loses is your money.",
+  paper:
+    "This bot has one paper account. No real money is involved here. The switch at the top of the page shows the bot that trades with it.",
+}
 
 /** "10 contracts", "1 contract", "2.5 contracts". */
 export const contractWords = (qty: number): string =>
@@ -111,6 +124,12 @@ export function spanWords(ms: number): string {
 /** "Dec 28, 2:30 PM". */
 export const momentWords = (ts: number): string =>
   `${dayOfYear(ts)}, ${timeOfDay(ts)}`
+
+/** "until Dec 29, 1:04 PM", "until you stop it": how long a permission to trade lasts. */
+export const untilWords = ({
+  armedUntil,
+}: Pick<BotReading["control"], "armedUntil">): string =>
+  `until ${armedUntil === null ? "you stop it" : momentWords(armedUntil)}`
 
 /** A reading whose bot has reported. */
 export type Reported = BotReading & {
@@ -134,20 +153,41 @@ export const isBehind = ({
   control.revision > 0
 
 /**
- * Whether an arm has to wait until the bot has read the last command. When it
- * reads a changed plan and a new arm at once, the plan ends the run, and the arm
- * is then older than that end and starts nothing. A bot without a run, or one
- * that is not running, takes the arm whenever it reads it.
+ * Whether a start has to wait until the bot has read the last command. When an
+ * older bot reads a changed plan and a new start at once, the plan ends the run,
+ * and the start is then older than that end and starts nothing. A newer one goes
+ * on by itself. So does a bot without a run, whenever it reads the start.
  */
-export const mustArmWait = (reading: BotReading, now: number): boolean =>
+export const mustStartWait = (reading: BotReading, now: number): boolean =>
+  !knowsOpenEnds(reading.status) &&
   (reading.status?.state === "running" ||
     reading.status?.state === "starting") &&
   isBehind(reading) &&
   !isSilent(reading, now)
 
-/** Why the arm button is off. */
-export const ARM_WAITS =
-  "The bot has not read your last command yet. You can arm it once it has, in a few seconds."
+/**
+ * Whether a start would change anything. Not while the bot may trade, unless its run
+ * has ended all the same: an older bot ends one for a new paper account.
+ */
+export const canStart = (reading: BotReading, now: number): boolean =>
+  !isArmed(reading.control, now) ||
+  (reading.status?.state === "off" &&
+    !isBehind(reading) &&
+    !isSilent(reading, now))
+
+/** Whether there is anything to stop. What cannot be read might be on. */
+export const canStop = (
+  { control, controlProblem, status }: BotReading,
+  now: number
+): boolean =>
+  isArmed(control, now) ||
+  controlProblem === "damaged" ||
+  controlProblem === "unreachable" ||
+  (status !== null && status.state !== "off" && status.state !== "halted")
+
+/** Why the start button is off. */
+export const START_WAITS =
+  "The bot has not read your last command yet. You can start it once it has, in a few seconds."
 
 /**
  * What was asked for when the bot goes by something stricter, and what its own
@@ -159,7 +199,8 @@ export function askedWords(
 ): string | null {
   const { control, status } = reading
   const asked = control.limits[field.key]
-  const inForce = status?.limits[field.key] ?? asked
+  // No limit is null, so a missing status is not the same as a limit that is off.
+  const inForce = status ? status.limits[field.key] : asked
   if (asked === inForce) return null
   const words = `You asked for ${limitWords(field, asked)}`
   // Until the bot has read the newest limits, the old ones say nothing about its server.
@@ -172,13 +213,16 @@ export function askedWords(
 export const OLD_BOT =
   "The bot on your server is an older version. It ignores trading settings and buys 1 contract each time. Run the command under Trading settings on the bot's server, then set them here."
 
+/** The longest permission that a bot takes which knows no permission without an end. */
+export const OLD_LONGEST_ARM_MS = 31 * 24 * 3_600_000
+
+/** The same for a limit that is not set and a permission without an end. */
+export const OLD_FOR_OPEN_ENDS =
+  "The bot on your server is an older version. It needs every limit and an end to its permission, 31 days ahead at most. Update the bot on its server, then try again."
+
 /** The same for the 90-day run. */
 export const OLD_FOR_PAPER_RUN =
-  "The bot on your server is an older version that cannot keep a 90-day run. Run the command under 90-day paper run on the bot's server, then start the run here."
-
-/** Why the bot cannot be armed after the run. */
-export const PAPER_RUN_OVER =
-  "The 90-day run is over. End it before you arm the bot again."
+  "The bot on your server is an older version that cannot keep a 90-day run. Update the bot on its server, then start the run here."
 
 export const PAPER_RUN_STATES: Record<PaperRunState, string> = {
   running: "Running",
@@ -211,8 +255,8 @@ export function paperRunWords(
               ]
           : [
               isOpen
-                ? "The bot is not armed. The days go on without a trade until you arm it again."
-                : "Its paper account opens when you arm the bot. The days count already.",
+                ? "The bot is stopped. The days go on without a trade until you start it again."
+                : "Its paper account opens when you start the bot. The days count already.",
             ]),
         ...(isOpen && toStop < PAPER_RUN.contracts * DOLLAR
           ? [
@@ -222,17 +266,17 @@ export function paperRunWords(
       ]
     case "passed":
       return [
-        `It ended ${momentWords(endsTs)} with the profit it needed. End it to trade on paper as before.`,
+        `It ended ${momentWords(endsTs)} with the profit it needed. Start the bot again to trade a strategy on paper, or for another 90 days.`,
         ...stillOpen,
       ]
     case "missed":
       return [
-        `It ended ${momentWords(endsTs)} without the profit it needed. End it to trade on paper as before.`,
+        `It ended ${momentWords(endsTs)} without the profit it needed. Start the bot again to trade a strategy on paper, or for another 90 days.`,
         ...stillOpen,
       ]
     case "stopped":
       return [
-        "It fell to its stop line, so the bot switched itself off. End it to trade on paper as before.",
+        "It fell to its stop line, so the bot switched itself off. Start the bot again to trade a strategy on paper, or for another 90 days.",
       ]
   }
 }
@@ -269,7 +313,7 @@ export function readingProblems({
   const problems: string[] = []
   if (controlProblem === "damaged")
     problems.push(
-      "The bot's commands in file storage are damaged. They read as off, so the bot opens nothing. Arm the bot to write them anew."
+      "The bot's commands in file storage are damaged. They read as off, so the bot opens nothing. Start the bot to write them anew."
     )
   if (controlProblem === "unreachable" || statusUnreachable)
     problems.push(
@@ -303,12 +347,12 @@ function silenceWords({ mode, state }: Reported["status"]): string {
 /** The bot's state in a word and a few sentences, by the clock of whoever looks. */
 export function headline(reading: Reported, now: number): Headline {
   const { status, permission } = reading
-  const { state, mode, note, problem } = status
+  const { state, note, problem } = status
   const silent = isSilent(reading, now)
   const behind = isBehind(reading)
-  // This version never gets past "starting" with real money. "Starting" would promise that it does.
-  const waitsForever = mode === "live" && state === "starting"
-  const { word, dot } = STATE_WORDS[state]
+  // What a stop says in its reason is no pause, whatever else is wrong.
+  const isPaused = state === "halted" && problem === DAY_PAUSE
+  const { word, dot } = isPaused ? PAUSED : STATE_WORDS[state]
   const lines: string[] = []
   const say = (line: string | null): void => {
     if (line && !lines.includes(line)) lines.push(line)
@@ -335,13 +379,19 @@ export function headline(reading: Reported, now: number): Headline {
   }
 
   const stop = status.stopReason
-  if (stop === null || note !== STOP_WORDS[stop].detail) say(note)
-  if (state === "halted")
+  say(runningWords(reading, now))
+  // The bot says only which rule it trades, and the line before this says that better.
+  if (
+    !note.startsWith("Trading the rule ") &&
+    (stop === null || note !== STOP_WORDS[stop].detail)
+  )
+    say(note)
+  if (state === "halted" && !isPaused)
     say(
       problem === null
-        ? "It trades again only after you have looked into this and armed it again."
+        ? "It trades again only after you have looked into this and started it again."
         : // It stopped over something it could not read or match, so it could not bring its numbers up to date either.
-          "It trades again only after you have looked into this and armed it again. The numbers below are the last ones it knew."
+          "It trades again only after you have looked into this and started it again. The numbers below are the last ones it knew."
     )
   if (problem !== null && problem !== note)
     say(`It opens nothing new right now. ${problem}`)
@@ -352,51 +402,108 @@ export function headline(reading: Reported, now: number): Headline {
       "Your last command has not reached the bot yet. It reads its commands every five seconds."
     )
   return {
-    word: waitsForever ? "Not trading" : word,
-    dot: waitsForever ? "delayed" : dot,
-    trouble: state === "halted",
+    word,
+    dot,
+    trouble: state === "halted" && !isPaused,
     silent,
     stop,
     lines,
   }
 }
 
-/** "Armed until Dec 29, 1:04 PM", or that it is not. Null for real money, which is never armed here. */
-export function armedWords({ control, permission }: BotReading): string | null {
-  if (control.mode === "live") return null
-  return permission.ok
-    ? `May trade until ${momentWords(control.armedUntil)}`
-    : "Not armed"
+/** The strategy version that a bot is told to trade. */
+export interface AssignedStrategy {
+  name: string
+  /** What sets it apart. Null for a rule of the owner's own. */
+  note: string | null
+  /** False while nothing is chosen. The first start then takes this one. */
+  isChosen: boolean
+  /** What the run under way still trades when that is another one. */
+  running: string | null
 }
 
+const versionWith = (hash: string): CatalogVersion | undefined =>
+  STRATEGY_VERSIONS.find((version) => version.hash === hash)
+
+const strategyName = (hash: string): string => {
+  const version = versionWith(hash)
+  return version ? versionName(version) : OWN_RULE
+}
+
+const OWN_RULE = "A rule of your own"
+
+/** What a strategy is called that a command names. */
+function refName(strategy: string): string {
+  const version = findVersion(strategy.replace(/^version:/, ""))
+  return version ? versionName(version) : OWN_RULE
+}
+
+/** The name of a strategy in the middle of a sentence. */
+const named = (name: string): string =>
+  name === OWN_RULE ? "a rule of your own" : name
+
+export function strategyNow({
+  control: { plan },
+  status,
+}: Pick<BotReading, "control" | "status">): AssignedStrategy {
+  const wanted = bodyHash(ruleOf({ plan }))
+  // An older bot does not say which strategy its run trades.
+  const running = status?.state === "running" ? status.strategy : null
+  return {
+    name: strategyName(wanted),
+    note: versionWith(wanted)?.note ?? null,
+    isChosen: plan !== null,
+    running:
+      running == null || running === wanted ? null : strategyName(running),
+  }
+}
+
+/** "Learned odds 2: every minute": what a start trades when it is not the 90-day run. */
+export const startStrategyName = ({
+  control,
+}: Pick<BotReading, "control">): string =>
+  strategyName(
+    bodyHash(
+      // The plan of the 90-day run ends with it. What was assigned before is not kept.
+      (paperRunStart(control) === null ? control.plan : null)?.rule ??
+        defaultPlan().rule
+    )
+  )
+
 /**
- * The rule and the money that the next arm uses. Null for real money, which is
- * never armed here, and while the bot's commands cannot be read.
+ * The one line that says what the bot is doing: what it trades, with whose money and
+ * until when. Or what a start would do. Null while its commands cannot be read.
  */
-export function nextArmWords(
+export function runningWords(
   reading: Pick<
     BotReading,
-    "control" | "controlProblem" | "checksum" | "status" | "now"
-  >
+    "control" | "controlProblem" | "permission" | "status"
+  >,
+  now: number
 ): string | null {
-  const { control, controlProblem, checksum, now } = reading
-  const { mode } = control
-  if (mode === "live" || controlProblem === "unreachable") return null
-  const paperRun = paperRunOf(reading, now)
-  if (paperRun !== null)
-    return paperRun.state === "running"
-      ? `The next arm goes on with the 90-day run, with ${MODE_MONEY[mode]}.`
-      : PAPER_RUN_OVER
-  const plan = takesDefaultPlan(control) ? defaultPlan() : control.plan
-  const what = ((): string => {
-    if (plan?.kind !== "rule") return "uses the playbook"
-    const rule = ruleChecksum(plan.rule)
-    const known = [EVERY_MINUTE, ...PRESETS].find(
-      (one) => ruleChecksum(one.rule) === rule
-    )
-    return `trades the rule ${known?.name ?? checksum ?? "you chose"}`
-  })()
-  return `The next arm ${what}, with ${MODE_MONEY[mode]}.`
+  const { control, controlProblem, permission, status } = reading
+  if (controlProblem !== null && controlProblem !== "missing") return null
+  const money = MODE_MONEY[control.mode]
+  const run = paperRunOf(reading, now)
+  const isPaused = status?.state === "halted" && status.problem === DAY_PAUSE
+  // It cannot trade. Its problem says why, and a start alone would not help.
+  if (status?.state === "halted" && status.problem !== null && !isPaused)
+    return null
+  const isOn =
+    permission.ok &&
+    (isPaused || status?.state === "running" || status?.state === "starting")
+  if (run !== null) {
+    const left = `${run.daysLeft} of ${PAPER_RUN.days} days are left`
+    if (run.state !== "running")
+      return `The 90-day run is over: ${PAPER_RUN_STATES[run.state].toLowerCase()}.`
+    return isOn
+      ? `On the 90-day run, with ${money}. ${left}.`
+      : `The 90-day run is waiting. ${left}, and they go on without a trade until you start the bot.`
+  }
+  const { name, running } = strategyNow(reading)
+  return isOn
+    ? `Trades ${named(running ?? name)} with ${money}, ${untilWords(control)}.`
+    : `Nothing trades now. A start trades ${named(name)} with ${money}.`
 }
 
 /** What happens to open positions when a run ends. */
@@ -412,6 +519,14 @@ const nobodyThere = (reading: BotReading, now: number): string | null =>
       ? "The bot is not running, so nobody carries this out now. It waits in file storage until a bot starts and reads it. Orders that still wait at the exchange expire within seconds by themselves."
       : null
 
+/** What becomes of a start that no bot is there to read. */
+const waitsForBot = (reading: BotReading, now: number): string | null =>
+  reading.status === null
+    ? "No bot has reported yet. The start waits in file storage, and a bot that reads it while it lasts begins to trade."
+    : isSilent(reading, now)
+      ? "The bot's program is not running. The start waits in file storage, and a bot that reads it while it lasts begins to trade."
+      : null
+
 /** Where to look before an order is given up for lost. */
 const LOOK_FIRST: Record<RunMode, string> = {
   paper: "It was an order on paper, so no real money is in it.",
@@ -419,8 +534,8 @@ const LOOK_FIRST: Record<RunMode, string> = {
   live: "Look at your account on Kalshi first: the order should neither wait nor have traded there.",
 }
 
-/** What an arm does to the trading settings, and what is wrong with them. Nothing where the size in the rule trades. */
-function armMoneyWords({
+/** What a start does to the trading settings, and what is wrong with them. Nothing where the size in the rule trades. */
+function startMoneyWords({
   control,
   status,
 }: Pick<BotReading, "control" | "status">): string[] {
@@ -428,7 +543,7 @@ function armMoneyWords({
     return control.money === null
       ? []
       : [
-          "This version of the bot cannot read the trading settings, so this arm removes them. Each trade then has the size in the rule.",
+          "This version of the bot cannot read the trading settings, so this start removes them. Each trade then has the size in the rule.",
         ]
   if (!usesMoney(control)) return []
   const { money, limits } = settingsNow({ control })
@@ -437,22 +552,42 @@ function armMoneyWords({
     maxTrade === null
       ? `at least ${dollars(minTrade)} a trade`
       : `${dollars(minTrade)} to ${dollars(maxTrade)} a trade`
-  const first = `There are no trading settings yet, so this arm sets them: ${size}.`
+  const first = `There are no trading settings yet, so this start sets them: ${size}.`
   return [
     ...(control.money !== null
       ? []
       : hasDefaultLimits(control.limits)
         ? [
-            `${first} The limits change with them, to a loss of ${dollars(limits.maxMarketLoss)} on one market, ${dollars(limits.maxOpenLoss)} on everything open and ${dollars(limits.maxDailyLoss)} in a day.`,
+            `${first} The limits change with them, to a loss of ${upTo(limits.maxMarketLoss)} on one market, ${upTo(limits.maxOpenLoss)} on everything open and ${upTo(limits.maxDailyLoss)} in a day.`,
           ]
         : [`${first} The limits stay as they are.`]),
     ...moneyWarnings(money, limits),
   ]
 }
 
+const upTo = (limit: number | null): string =>
+  limit === null ? "any amount" : dollars(limit)
+
+/** What each trade puts at stake, and what may be lost before the bot stops itself. Said before a start with real money. */
+function stakeWords(control: BotReading["control"]): string {
+  const { money, limits } = settingsNow({ control })
+  const { maxDailyLoss, maxOrderContracts } = limits
+  const size = usesMoney(control) ? `${sizingSentence(money.sizing)} ` : ""
+  const order =
+    maxOrderContracts === null
+      ? "An order has no largest size."
+      : `An order is for ${contractWords(maxOrderContracts * CONTRACT)} at most.`
+  const day =
+    maxDailyLoss === null
+      ? "There is no limit on what it may lose in a day."
+      : `It stops for the day after losing ${dollars(maxDailyLoss)}.`
+  return `${size}${order} ${day}`
+}
+
 /** What each action will do, said before it is done. A paragraph each. */
 export function actionWords(
-  action: BotCommand["kind"],
+  /** The Strategies page says itself what an assigned strategy does. */
+  action: Exclude<BotCommand["kind"], "assign">,
   reading: BotReading,
   now: number
 ): string[] {
@@ -462,66 +597,70 @@ export function actionWords(
     switch (action) {
       case "arm":
         return [
-          `Arming lets the bot open positions with ${MODE_MONEY[control.mode]} for the time you choose, inside the limits on this page. No real money is involved.`,
-          control.plan === null
-            ? `No rule is chosen yet, so it trades the rule ${EVERY_MINUTE.name}, in a run that does not count as proof.`
-            : takesDefaultPlan(control)
-              ? `The rule on duty has changed: from this arm on it trades the rule ${EVERY_MINUTE.name}, in a run that does not count as proof.`
-              : null,
-          ...armMoneyWords(reading),
-          reading.status === null
-            ? "No bot has reported yet. The permission waits in file storage, and a bot that starts while it lasts begins to trade."
-            : isSilent(reading, now)
-              ? "The bot is not running. The permission waits in file storage, and a bot that starts while it lasts begins to trade."
-              : null,
+          control.mode === "live"
+            ? `The bot buys and sells on your Kalshi account by itself, with real money. It trades ${named(startStrategyName(reading))}, and you can lose what it pays.`
+            : `The bot trades ${named(startStrategyName(reading))} with ${MODE_MONEY[control.mode]}. No real money is involved.`,
+          control.mode === "live" ? stakeWords(control) : null,
+          paperRunStart(control) === null
+            ? null
+            : `This ends the 90-day run, which cannot be taken up again, and opens a new paper account with ${dollars(DEFAULT_MONEY.bankroll, 0)}. The trade record stays.`,
+          ...startMoneyWords(reading),
+          waitsForBot(reading, now),
         ]
-      case "disarm":
+      case "paper_run": {
+        const run = paperRunOf(reading, now)
         return [
-          "Disarming takes back the permission to trade. The run ends and every waiting order is canceled.",
-          positionWords(control.flattenOnStop),
-          "The bot stays switched on and trades again when you arm it again.",
-          nobody,
+          ...(run?.state === "running"
+            ? [
+                `The bot goes on with the 90-day run in the same paper account. ${run.daysLeft} of ${PAPER_RUN.days} days are left.`,
+              ]
+            : [
+                `This opens a new paper account with ${dollars(PAPER_RUN.bankroll, 0)} in place of the one on this page. The profit and your trading settings go with the old account. The trade record stays.`,
+                PAPER_RUN_TERMS,
+                "The rule, the trade size and the limits are fixed for the 90 days. They begin now, and days when the bot is stopped count too. No real money is involved.",
+              ]),
+          knowsOpenEnds(reading.status)
+            ? null
+            : "This version of the bot trades for 31 days at a time. Start it again after that.",
+          waitsForBot(reading, now),
         ]
+      }
       case "stop":
         return [
-          "Stop now switches the bot off. The run ends and every waiting order is canceled.",
+          "The bot opens nothing new, and every waiting order is canceled.",
           positionWords(control.flattenOnStop),
-          "It trades again only after you arm it again.",
+          paperRunOf(reading, now)?.state === "running"
+            ? "The days of the 90-day run go on. The next start can go on with it."
+            : null,
           nobody,
         ]
       case "limits":
         return [
           "New limits apply from the bot's next look, also to a run that is under way.",
-          control.mode === "paper" && knowsMoney(reading.status)
-            ? "On paper the bot goes by these limits alone."
-            : "The bot goes by the stricter of these and the ceilings in its own environment, value by value.",
+          knowsOpenEnds(reading.status)
+            ? "The bot goes by these limits alone. Leave a field empty for no limit."
+            : control.mode === "paper" && knowsMoney(reading.status)
+              ? "On paper the bot goes by these limits alone."
+              : "The bot goes by the stricter of these and the ceilings in its own environment, value by value.",
           nobody,
         ]
       case "money":
         return [
-          "The strategy decides what to buy and when. You decide everything about the money. On paper the bot goes by these settings alone.",
+          "The strategy decides what to buy and when. You decide everything about the money, and the bot goes by these settings alone.",
+          control.mode === "live"
+            ? "The account is the one at Kalshi. New settings apply from the bot's next look, also to a run that is under way."
+            : null,
+          knowsOpenEnds(reading.status)
+            ? "Leave a limit empty for no limit."
+            : null,
           nobody,
         ]
-      case "paper_run":
-        return paperRunStart(control) === null
-          ? [
-              `This opens a new paper account with ${dollars(PAPER_RUN.bankroll, 0)} and ends the run under way now. The profit on this page and your trading settings go with the old account. The trade record stays.`,
-              PAPER_RUN_TERMS,
-              "The rule and the limits are fixed until you end it. No real money is involved.",
-              "The 90 days begin now. Arm the bot right after, and arm it again before each permission runs out: 31 days is the longest. Days without a permission count too.",
-              nobody,
-            ]
-          : [
-              `This opens a new paper account with ${dollars(DEFAULT_MONEY.bankroll, 0)} and ends the 90-day run. It cannot be taken up again.`,
-              `The bot goes back to the rule ${EVERY_MINUTE.name}, with the trading settings and limits of a first arm. The trade record stays.`,
-              nobody,
-            ]
       case "clear":
         return [
           "Clearing tells the bot to count this order as over, with nothing more traded. Nothing is sent to the exchange.",
           // The order was sent where the bot trades, whatever was chosen since.
           LOOK_FIRST[reading.status?.mode ?? control.mode],
-          "If a trade turns up later all the same, the bot still books it. It trades again only after you arm it again.",
+          "If a trade turns up later all the same, the bot still books it. It trades again only after you start it again.",
           nobody,
         ]
     }
@@ -655,7 +794,7 @@ export function checkWords(
         check.at === null
           ? "The signal log is broken: lines are missing at the end"
           : `The signal log is broken at line ${check.at}`,
-      detail: `${check.problem ?? "The chain does not add up."} Checked ${when}. From there on the log cannot be trusted. Find out what changed it before you arm the bot again.`,
+      detail: `${check.problem ?? "The chain does not add up."} Checked ${when}. From there on the log cannot be trusted. Find out what changed it before you start the bot again.`,
     }
   const lines = check.count.toLocaleString("en-US")
   const since =
@@ -681,13 +820,17 @@ export function commandWords({ command, outcome }: CommandEntry): LogWords {
   const title = ((): string => {
     switch (command.kind) {
       case "arm":
-        return `Arm for ${spanWords(command.forMs)}`
+        return command.forMs === null
+          ? "Start until you stop it"
+          : `Start for ${spanWords(command.forMs)}`
       case "disarm":
-        return "Disarm"
+        return "Take the permission to trade back"
+      case "assign":
+        return `Assign ${named(refName(command.strategy))}`
       case "stop":
         return command.sells === true
-          ? "Stop now, asked to sell what it holds"
-          : "Stop now"
+          ? "Stop, asked to sell what it holds"
+          : "Stop"
       case "limits":
         return "Change limits"
       case "money":

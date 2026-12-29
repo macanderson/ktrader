@@ -14,9 +14,11 @@ import type {
   BotStatusDetails,
   EquityPoint,
   LimitChange,
+  Micros,
   Order,
   Permission,
   RiskLimits,
+  Rule,
   RunMode,
   Side,
   SignalCost,
@@ -32,34 +34,69 @@ import type {
 } from "@ktrader/core/records/bot-trades"
 import type { OwnTrade } from "@ktrader/core/records/own-trades"
 
+import type { BotSide } from "./side"
+
+/** Each takes `side=real` for the bot with real money. Without it the bot on paper is meant. */
 export const PATHS = {
   reading: "/api/bot",
   history: "/api/bot/history",
   activity: "/api/bot/activity",
   commands: "/api/bot/commands",
+  /** Both bots in one answer. It takes no `side`. */
+  accounts: "/api/bot/accounts",
   ownTrades: "/api/bot/own-trades",
 } as const
 
-/** The paper account and the size of its trades. The server adds when an account was opened. */
+/** What one of the two accounts is worth, for the bar at the top of every page. */
+export interface AccountTotal {
+  /** Cash, and what is open at what it cost. Null while the bot has not said it yet. */
+  total: Micros | null
+  /** When the bot said so. Null while it never has. */
+  ts: number | null
+  /** The bot has gone quiet, or its status could not be read just now. The total may be out of date. */
+  isOld: boolean
+}
+
+/** Both accounts, and the rule that the bar gives its buy signal by. */
+export interface Accounts {
+  real: AccountTotal
+  paper: AccountTotal
+  /** What the bot with real money trades while it is started, and else what the one on paper trades. */
+  signal: { side: BotSide; rule: Rule; name: string }
+}
+
+/** The size of the trades and, on paper, the account. The server adds when an account was opened. */
 export type MoneySettings = Omit<BotMoney, "openedTs">
 
 /** What the owner can tell the bot from the page. */
 export type BotCommand =
-  /** Lets the bot open positions for `forMs` from now, and switches it on. */
-  | { kind: "arm"; forMs: number }
-  /** Takes the permission back. */
-  | { kind: "disarm" }
+  /**
+   * Starts the bot on the strategy that is assigned to it, for `forMs` from now. Null
+   * lasts until it is stopped. A 90-day run ends with it.
+   */
+  | { kind: "arm"; forMs: number | null }
+  /**
+   * Starts the bot on the 90-day paper run. One that is under way goes on, any other
+   * start begins one, in a new paper account.
+   */
+  | { kind: "paper_run"; starts: true }
+  /**
+   * Puts a strategy on duty: `strategy` names it (`app/strategies/names.ts`). A bot that
+   * is on changes over by itself, and one that is off trades it from the next start on. A
+   * 90-day run ends with it.
+   */
+  | { kind: "assign"; strategy: string }
   /**
    * Switches the bot off. `sells` says whether it then sells what it holds. That
    * can be chosen on paper only. Without it the bot does what was set before.
    */
   | { kind: "stop"; sells?: boolean }
-  /** The limits alone, for a bot that does not trade on paper. */
+  /** The limits alone, for a plan whose rule names the size of its trades. */
   | { kind: "limits"; limits: RiskLimits }
   /**
-   * The paper account, the size of its trades and the limits, all at once. A new
-   * account ends the run and takes the permission back. Anything else applies
-   * at the bot's next look.
+   * The size of the trades, the limits and the paper account, all at once. They
+   * apply at the bot's next look, and a bot that is on goes on with a new account. With real money the account is the one at Kalshi, so
+   * there the account value is 0 and nothing starts over.
    */
   | {
       kind: "money"
@@ -68,18 +105,20 @@ export type BotCommand =
       /** Starts over with the account value, also when it is the same as before. */
       newAccount: boolean
     }
-  /**
-   * Starts the 90-day paper run, or ends it. Both open a new paper account, end the
-   * run under way and take the permission back.
-   */
-  | { kind: "paper_run"; starts: boolean }
   /** Gives an order up for lost that nobody can find. `clientId` is our own id for it. */
   | { kind: "clear"; clientId: string }
 
 export type CommandKind = BotCommand["kind"]
 
-/** A command in the list. An older list also has one that is no longer given: the contracts in every buy. */
-export type PastCommand = BotCommand | { kind: "size"; contracts: number }
+/**
+ * A command in the list. An older list also has some that are no longer given: the
+ * contracts in every buy, the permission taken back, and the end of the 90-day run.
+ */
+export type PastCommand =
+  | BotCommand
+  | { kind: "size"; contracts: number }
+  | { kind: "disarm" }
+  | { kind: "paper_run"; starts: false }
 
 /** How a command ended. */
 export type CommandOutcome =
@@ -107,6 +146,8 @@ export type Storage = "blob" | "folder" | "memory"
 
 /** The bot as it stands: its commands and its last status. Read again every few seconds. */
 export interface BotReading {
+  /** Which of the two bots this is. */
+  side: BotSide
   /** The stand-in that was read, by name. Null for the deployment's own storage. */
   sample: string | null
   /** The server's clock when this was read. Every age on the page is counted from it. */
@@ -265,15 +306,14 @@ export type RefusalReason =
   | "no_file_storage"
   | "unreachable"
   | "not_written_down"
-  | "real_money_off"
   | "bad_plan"
-  | "too_long"
   | "bad_limits"
   | "bad_money"
   | "old_bot"
   | "not_paper"
   | "paper_run"
   | "no_such_order"
+  | "no_such_strategy"
   | "bad_price"
   | "not_lost"
 

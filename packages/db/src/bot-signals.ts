@@ -56,7 +56,7 @@ import {
   orNull,
   shape,
 } from "./check"
-import type { Viewer } from "./viewer"
+import { type BotOwner, botFolder } from "./bot-owner"
 
 /** Lines in one file. */
 export const SEGMENT = 200
@@ -262,13 +262,13 @@ export function checkSignals(
 
 /* Reading and writing */
 
-const folderOf = ({ userId }: Viewer): string => `bot/${userId}/signals/`
+const signalsOf = (owner: BotOwner): string => `${botFolder(owner)}signals/`
 
 const firstOf = (seq: number): number =>
   Math.floor((seq - 1) / SEGMENT) * SEGMENT + 1
 
-const nameOf = (viewer: Viewer, first: number): string =>
-  `${folderOf(viewer)}${String(first).padStart(10, "0")}.jsonl`
+const nameOf = (owner: BotOwner, first: number): string =>
+  `${signalsOf(owner)}${String(first).padStart(10, "0")}.jsonl`
 
 /** The lines of one file as they are, damaged ones included. */
 function linesOf(body: Uint8Array): unknown[] {
@@ -307,7 +307,7 @@ async function readSegment(
 export class SignalConflict extends Error {
   constructor(seq: number) {
     super(
-      `The signal log already has another line ${seq}. Another process wrote to it, or it was changed. The bot stops: check the log before arming it again.`
+      `The signal log already has another line ${seq}. Another process wrote to it, or it was changed. The bot stops: check the log before you start it again.`
     )
     this.name = "SignalConflict"
   }
@@ -329,14 +329,14 @@ export interface LogTail {
  */
 export async function appendSignals(
   store: DocumentStore,
-  viewer: Viewer,
+  owner: BotOwner,
   entries: readonly SignalEntry[],
   tail: LogTail = { last: null }
 ): Promise<void> {
   const firsts = [...new Set(entries.map(({ seq }) => firstOf(seq)))]
   for (const first of firsts) {
     const mine = entries.filter(({ seq }) => firstOf(seq) === first)
-    const name = nameOf(viewer, first)
+    const name = nameOf(owner, first)
     for (let attempt = 1; ; attempt++) {
       const known = tail.last?.name === name ? tail.last : null
       // Whatever goes wrong from here on, the next try reads the file.
@@ -375,21 +375,21 @@ export async function appendSignals(
  */
 export async function readSignalLines(
   store: DocumentStore,
-  viewer: Viewer,
+  owner: BotOwner,
   from = 1,
   to = Number.MAX_SAFE_INTEGER
 ): Promise<unknown[]> {
   const names: string[] = []
   let next: string | null = null
   do {
-    const page = await store.list(folderOf(viewer), next)
+    const page = await store.list(signalsOf(owner), next)
     names.push(...page.documents.map(({ name }) => name))
     next = page.next
   } while (next !== null)
   names.sort()
   const lines: unknown[] = []
   for (const name of names) {
-    const first = Number(name.slice(folderOf(viewer).length, -".jsonl".length))
+    const first = Number(name.slice(signalsOf(owner).length, -".jsonl".length))
     if (!Number.isInteger(first)) continue
     if (first > to || first + SEGMENT - 1 < from) continue
     const found = await store.read(name)
@@ -406,11 +406,11 @@ export async function readSignalLines(
 /** The lines that are sound, for showing them. Use `checkSignalLog` to know whether they are all there. */
 export async function readSignals(
   store: DocumentStore,
-  viewer: Viewer,
+  owner: BotOwner,
   from = 1,
   to = Number.MAX_SAFE_INTEGER
 ): Promise<SignalEntry[]> {
-  const lines = await readSignalLines(store, viewer, from, to)
+  const lines = await readSignalLines(store, owner, from, to)
   return lines.filter(isSignalEntry)
 }
 
@@ -420,8 +420,8 @@ export async function readSignals(
  */
 export async function checkSignalLog(
   store: DocumentStore,
-  viewer: Viewer,
+  owner: BotOwner,
   expected: SignalHead | null = null
 ): Promise<SignalCheck> {
-  return checkSignals(await readSignalLines(store, viewer), expected)
+  return checkSignals(await readSignalLines(store, owner), expected)
 }

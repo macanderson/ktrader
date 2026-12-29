@@ -28,7 +28,7 @@ import { describe, expect, it } from "vitest"
 
 import type { MarketView } from "../engine"
 import type { Book, BookLevel, MarketSpec, Print, Side } from "../market"
-import type { Fill, Order, OrderRequest, RiskLimits } from "../orders"
+import type { Fill, Order, OrderRequest, FullLimits } from "../orders"
 import {
   drawdown,
   feeOnFill,
@@ -292,7 +292,7 @@ function ruleOf(pick: (limit: number) => number): Rule {
 }
 
 /** Limits tight enough to be in the way, each in its turn. */
-const limitsOf = (pick: (limit: number) => number): RiskLimits => ({
+const limitsOf = (pick: (limit: number) => number): FullLimits => ({
   maxOrderContracts: 3 + pick(8),
   maxMarketLoss: (2 + pick(6)) * DOLLAR,
   maxOpenLoss: (3 + pick(8)) * DOLLAR,

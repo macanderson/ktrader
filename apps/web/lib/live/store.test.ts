@@ -1,14 +1,14 @@
 import type { Alert, Desk, ParentOrder } from "@ktrader/core"
 import { market } from "@ktrader/core/flow/testing"
 import { createEngine } from "@ktrader/core/live/engine"
-import { EVERY_MINUTE } from "@ktrader/core/rules/every-minute"
+import { EVERY_MINUTE as rule } from "@ktrader/core/rules/learned-odds"
 import { emptyTurn } from "@ktrader/core/sim/turn-reading"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ToWorker, Update } from "./messages"
 import { createSettingsStore, DEFAULT_SETTINGS } from "./settings"
 import { fixedSource, sourceOf } from "./live"
 import type { Live } from "./live"
-import { createLiveStore, createReader } from "./store"
+import { createHeld, createLiveStore, createReader } from "./store"
 import type { WorkerLike } from "./store"
 
 const SECOND = 1_000
@@ -200,7 +200,6 @@ describe("the worker", () => {
 })
 
 describe("the rule that is followed", () => {
-  const { rule } = EVERY_MINUTE
   const { openTs } = market()
   const call = emptyTurn(market(), openTs, openTs, "missed")
 
@@ -599,5 +598,50 @@ describe("a session that has ended", () => {
     workers[0]?.post({ alerts: [] })
     expect(onSignedOut).not.toHaveBeenCalled()
     expect(workers[0]?.isRunning).toBe(true)
+  })
+})
+
+describe("a desk that is held", () => {
+  const window = (ticker: string) =>
+    ({ spec: { ticker } }) as unknown as Desk["current"]
+  const deskWith = (ts: number, current: Desk["current"] = window("A")) =>
+    ({ ts, current }) as Desk
+
+  function bench() {
+    let desk: Desk | null = null
+    const read = createHeld(() => desk, 3 * SECOND)
+    return {
+      show(next: Desk | null) {
+        desk = next
+        return read()
+      },
+      read,
+    }
+  }
+
+  it("changes every three seconds, however often a new one arrives", () => {
+    const { show, read } = bench()
+    expect(read()).toBeNull()
+    // Nobody waits for the first one.
+    expect(show(deskWith(0))?.ts).toBe(0)
+    const shown: (number | undefined)[] = []
+    for (let quarter = 1; quarter <= 28; quarter++) {
+      vi.advanceTimersByTime(250)
+      shown.push(show(deskWith(quarter))?.ts)
+    }
+    expect([...new Set(shown)]).toEqual([0, 12, 24])
+    // Asked again without anything new, it is the very same object.
+    expect(read()).toBe(read())
+  })
+
+  it("does not wait with another contract, or with the end of one", () => {
+    const { show } = bench()
+    show(deskWith(0))
+    vi.advanceTimersByTime(250)
+    expect(show(deskWith(1, window("B")))?.ts).toBe(1)
+    vi.advanceTimersByTime(250)
+    expect(show(deskWith(2, null))?.ts).toBe(2)
+    vi.advanceTimersByTime(250)
+    expect(show(null)).toBeNull()
   })
 })

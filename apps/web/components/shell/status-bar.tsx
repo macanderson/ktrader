@@ -21,31 +21,56 @@ import { FEED_WORDS } from "@ktrader/ui/lib/words"
 import { TimerIcon } from "lucide-react"
 import Link from "next/link"
 
+import type { Accounts } from "@/app/bot/api"
 import { useClock } from "@/components/live-provider"
+import {
+  CallAndTotals,
+  CallAndTotalsRow,
+} from "@/components/shell/call-and-totals"
 import { isPractice, worstFeed } from "@/lib/feeds"
 import { type Problem, useDesk, useLiveState, useProblem } from "@/lib/live"
 
 /**
- * The three things to know on every page: is the data alive, where is Bitcoin,
- * how long is left. Each part reads only what it shows, so a new price does not
- * draw the clock again.
+ * What to know on every page: is the data alive, where is Bitcoin, how the open
+ * contract looks, what both accounts are worth and how long is left. Each part
+ * reads only what it shows, so a new price does not draw the clock again.
+ *
+ * On a phone, a tablet and a small laptop the contract and the accounts have a line of their own.
  */
-export function StatusBar({ account }: { account?: React.ReactNode }) {
+export function StatusBar({
+  account,
+  accounts,
+}: {
+  account?: React.ReactNode
+  /** Fixed totals, for a sample. Left out, the bar asks the server for them. */
+  accounts?: Accounts
+}) {
+  const line =
+    "max-xl:order-last max-xl:h-10 max-xl:basis-full max-xl:border-t max-xl:border-border/60"
   return (
     <header className="sticky top-0 z-30 border-b bg-background pt-[env(safe-area-inset-top)]">
-      <div className="flex h-12 items-center gap-x-2.5 pr-[max(1rem,env(safe-area-inset-right))] pl-4 text-xs sm:gap-x-6 md:px-6">
-        <Link
-          href="/"
-          aria-label="ktrader, back to Now"
-          className="-ml-2 grid size-11 shrink-0 place-items-center md:hidden"
-        >
-          <BrandMark className="h-6" />
-        </Link>
-        <FeedStatus />
-        <BitcoinPrice />
-        <TimeLeftInWindow />
-        <TimeOfDay />
-        {account}
+      <div className="flex flex-wrap items-center gap-x-2.5 pr-[max(1rem,env(safe-area-inset-right))] pl-4 text-xs sm:gap-x-6 md:px-6 xl:flex-nowrap">
+        <div className="flex h-12 min-w-0 flex-1 basis-0 items-center gap-x-2.5 sm:gap-x-6 xl:flex-none xl:basis-auto">
+          <Link
+            href="/"
+            aria-label="ktrader, back to Now"
+            className="-ml-2 grid size-11 shrink-0 place-items-center md:hidden"
+          >
+            <BrandMark className="h-6" />
+          </Link>
+          <FeedStatus />
+          <BitcoinPrice />
+        </div>
+        {accounts ? (
+          <CallAndTotalsRow accounts={accounts} className={line} />
+        ) : (
+          <CallAndTotals className={line} />
+        )}
+        <div className="flex h-12 shrink-0 items-center gap-x-2.5 sm:gap-x-6 xl:ml-auto">
+          <TimeLeftInWindow />
+          <TimeOfDay />
+          {account}
+        </div>
       </div>
       <Notice />
     </header>
@@ -63,7 +88,7 @@ function TimeLeftInWindow() {
   const until = closeTs ?? (now === null ? null : nextWindow(now).openTs)
   if (until === null) return null
   return (
-    <p className="ml-auto flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
+    <p className="flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
       {hasPrice && (
         <TimerIcon aria-hidden="true" className="size-3.5 sm:hidden" />
       )}
@@ -82,7 +107,7 @@ function TimeLeftInWindow() {
 function TimeOfDay() {
   const now = useClock()
   return (
-    <p className="hidden figure whitespace-nowrap text-muted-foreground lg:block">
+    <p className="hidden figure whitespace-nowrap text-muted-foreground lg:block xl:hidden 2xl:block">
       {now === null ? "" : `${timeWithSeconds(now)} ET`}
     </p>
   )
@@ -135,7 +160,7 @@ function FeedStatus() {
     )
   return (
     <>
-      <p className="flex min-w-0 items-center gap-2 whitespace-nowrap xl:hidden">
+      <p className="flex min-w-0 items-center gap-2 whitespace-nowrap min-[120rem]:hidden">
         <FeedDot state={worst.state} className="shrink-0" />
         <span className="truncate font-medium">
           {feedWord(feeds, mode, worst)}
@@ -146,7 +171,7 @@ function FeedStatus() {
           </span>
         )}
       </p>
-      <ul className="hidden items-center gap-6 xl:flex">
+      <ul className="hidden items-center gap-6 min-[120rem]:flex">
         {feeds.map((feed) => (
           <li key={feed.id}>
             <FeedBadge feed={feed} />

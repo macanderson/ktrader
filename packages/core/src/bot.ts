@@ -27,7 +27,7 @@ import type {
   StopReason,
 } from "./orders"
 import type { Rule } from "./rule"
-import { EVERY_MINUTE, LEARNED_ODDS } from "./rules/every-minute"
+import { EVERY_MINUTE } from "./rules/learned-odds"
 import { onYesScale } from "./rules/side"
 import { NEW_RULE_STATE, sinceTurn, stepRule } from "./sim/rule-engine"
 import type { RuleState } from "./sim/rule-engine"
@@ -39,63 +39,50 @@ import type { Micros, Price, Qty } from "./units"
 /* The plan */
 
 /**
- * One rule all the time, or before every window the one that the playbook picks.
- * The bot of today trades a plan of the kind `rule` only.
+ * Somebody has two bots that trade next to each other: one with paper money and one
+ * with real money. Each has its own commands, settings, strategy, books and log.
  */
-export type BotPlan =
-  | {
-      kind: "rule"
-      rule: Rule
-      /**
-       * True for a run whose results are meant to count as proof. The bot then
-       * refuses to start unless `checksum` names the rule exactly as its own code
-       * would trade it, and stops when that changes during the run.
-       */
-      counted: boolean
-      /** `ruleChecksum` of the rule that was frozen. Null for a run that does not count. */
-      checksum: string | null
-    }
-  | { kind: "playbook" }
+export type BotSide = "paper" | "real"
 
-/** The rule on duty unless the owner chooses another: the learned odds, bought in every minute that qualifies. */
-export const defaultPlan = (): Extract<BotPlan, { kind: "rule" }> => ({
+/** The rule that a bot trades. `versionOf` in `strategy/catalog` finds the strategy version it belongs to. */
+export interface BotPlan {
+  kind: "rule"
+  rule: Rule
+  /**
+   * True for a run whose results are meant to count as proof. The bot then
+   * refuses to start unless `checksum` names the rule exactly as its own code
+   * would trade it, and stops when that changes during the run.
+   */
+  counted: boolean
+  /** `ruleChecksum` of the rule that was frozen. Null for a run that does not count. */
+  checksum: string | null
+}
+
+/** A plan that trades this rule, in a run that does not count as proof. */
+export const planFor = (rule: Rule): BotPlan => ({
   kind: "rule",
-  rule: EVERY_MINUTE.rule,
+  rule,
   counted: false,
   checksum: null,
 })
 
-/**
- * Whether the next arm puts the rule on duty into the plan: when nothing was
- * chosen, and when the plan is the one an earlier version put there by itself,
- * the learned odds once a window, on paper, in a run that does not count.
- */
-export const takesDefaultPlan = ({
-  mode,
-  plan,
-}: Pick<BotControl, "mode" | "plan">): boolean =>
-  plan === null ||
-  (mode === "paper" &&
-    plan.kind === "rule" &&
-    !plan.counted &&
-    canonicalJson(plan.rule) === canonicalJson(LEARNED_ODDS))
+/** What a bot trades while its owner has not chosen anything: the learned odds, bought in every minute that qualifies. */
+export const defaultPlan = (): BotPlan => planFor(EVERY_MINUTE)
 
-/** The rule plan that the next arm trades, or null when it is no rule. */
-export const rulePlanOf = (
-  control: Pick<BotControl, "mode" | "plan">
-): Extract<BotPlan, { kind: "rule" }> | null => {
-  if (takesDefaultPlan(control)) return defaultPlan()
-  return control.plan?.kind === "rule" ? control.plan : null
-}
+/** The rule that a bot with these commands trades. */
+export const ruleOf = ({ plan }: Pick<BotControl, "plan">): Rule =>
+  (plan ?? defaultPlan()).rule
 
 /**
  * Whether the owner's money settings size the trades of this control document.
- * On paper only, and never for a plan that counts: its checksum names the size
- * as well, so that size has to be the one that trades.
+ * Never on the demo exchange, and never for a plan that counts: its checksum names
+ * the size as well, so that size has to be the one that trades.
  */
-export const usesMoney = (
-  control: Pick<BotControl, "mode" | "plan">
-): boolean => control.mode === "paper" && rulePlanOf(control)?.counted === false
+export const usesMoney = ({
+  mode,
+  plan,
+}: Pick<BotControl, "mode" | "plan">): boolean =>
+  mode !== "demo" && !(plan ?? defaultPlan()).counted
 
 /** The settings that size the trades. Null when the size in the rule does. */
 export const moneyOf = (
@@ -114,18 +101,18 @@ export interface BotControl {
   updatedTs: number
   /** False stops the bot: cancel every order, open nothing. This is also what a missing document means. */
   enabled: boolean
-  /** Where orders go. The bot's own environment has to allow `demo` and `live`. */
+  /** Where orders go. Always `live` on the real-money side, and never there on the paper side. */
   mode: RunMode
-  /** Null trades nothing. */
+  /** Null while nothing was chosen. The first arm then takes `defaultPlan`. */
   plan: BotPlan | null
-  /** On paper these are the only limits. Anywhere else the bot applies the stricter of these and the ceilings in its own environment. */
+  /** The only limits there are. */
   limits: RiskLimits
-  /** The paper account and the size of its trades. Null when the owner never set them: then the size in the rule counts. */
+  /** The size of the trades and, on paper, the account. Null when the owner never set them: then the size in the rule counts. */
   money: BotMoney | null
   /** When the permission to trade was given. A run that has ended needs one that is newer than its end. */
   armedTs: number
-  /** The permission runs out at this time and has to be given again. */
-  armedUntil: number
+  /** The permission runs out at this time and has to be given again. Null for one that lasts until the owner stops the bot, 0 for none. */
+  armedUntil: number | null
   /** Also sell open positions when stopping, instead of holding them to the result. */
   flattenOnStop: boolean
   /**
@@ -135,20 +122,9 @@ export interface BotControl {
   clearedOrders: string[]
 }
 
-const DAY_MS = 24 * 3_600_000
-
-/** How long one permission may last. Real money has to be armed again every week. */
-export const LONGEST_ARM_MS: Record<RunMode, number> = {
-  paper: 31 * DAY_MS,
-  demo: 31 * DAY_MS,
-  live: 7 * DAY_MS,
-}
-
-/** What the bot's own environment allows, whatever the page asks for. */
+/** Which exchange the bot's process is connected to. */
 export interface BotSwitches {
-  /** `BOT_ALLOW_LIVE=true`: real money. */
-  allowLive: boolean
-  /** `BOT_ALLOW_DEMO=true`: Kalshi's demo exchange. */
+  /** `BOT_ALLOW_DEMO=true`: Kalshi's demo exchange, with its own prices and its own key. */
   allowDemo: boolean
 }
 
@@ -171,8 +147,9 @@ const no = (
  * Whether the bot may open positions now. Asked before a run starts and again at
  * every look, by the bot. The page can ask it too, to say what an arm would need.
  *
- * @param lastEndTs When the last run ended, 0 if none has. A run that the bot
- *   ended itself is not taken up again by an old permission.
+ * @param lastEndTs When the last run ended by itself, for example at a loss limit. 0 when
+ *   there was none, or when the owner's own change ended it, such as another strategy.
+ *   A run that ended by itself is not taken up again by an old permission.
  */
 export function permission(
   control: BotControl,
@@ -183,52 +160,26 @@ export function permission(
   const { mode, plan, armedTs, armedUntil } = control
   if (!control.enabled)
     return no("The bot is switched off.", "stopped_by_owner")
-  if (plan === null) return no("No rule is chosen.", "stopped_by_owner")
-  if (plan.kind === "playbook")
-    return no(
-      "This bot trades one rule. Choose a rule instead of the playbook.",
-      "stopped_by_owner"
-    )
+  if (plan === null) return no("No strategy is chosen.", "stopped_by_owner")
   if (mode === "demo" && !switches.allowDemo)
     return no(
       "The demo exchange is not allowed here. Set BOT_ALLOW_DEMO=true in the bot's environment.",
       "stopped_by_owner"
     )
-  if (mode === "live" && !switches.allowLive)
-    return no(
-      "Real money is not allowed here. Set BOT_ALLOW_LIVE=true in the bot's environment.",
-      "stopped_by_owner"
-    )
-  if (mode === "live" && !plan.counted)
-    return no(
-      "Real money needs a frozen rule: a plan that counts, with its checksum.",
-      "stopped_by_owner"
-    )
   // Asked this way round, a time that is no number is a no as well.
-  if (!(armedUntil > now))
+  if (armedUntil !== null && !(armedUntil > now))
     return no(
-      "The permission to trade has run out. Arm the bot again.",
+      "The permission to trade has run out. Start the bot again.",
       "expired"
     )
   if (!(armedTs <= now + 60_000))
     return no(
-      "The permission is dated in the future. Arm the bot again.",
+      "The permission is dated in the future. Start the bot again.",
       "expired"
     )
   if (!(armedTs > lastEndTs))
-    return no("The last run has ended. Arm the bot again to start a new one.")
-  if (!(armedUntil - armedTs <= LONGEST_ARM_MS[mode]))
-    return no(
-      `A permission for ${MODE_WORDS[mode]} lasts ${LONGEST_ARM_MS[mode] / DAY_MS} days at most. Arm the bot again.`,
-      "expired"
-    )
+    return no("The last run has ended. Start the bot again for a new one.")
   return { ok: true }
-}
-
-const MODE_WORDS: Record<RunMode, string> = {
-  paper: "paper money",
-  demo: "the demo exchange",
-  live: "real money",
 }
 
 /* The frozen rule */
@@ -294,9 +245,7 @@ export function probeAnswers(rule: Rule): unknown[][] {
 
 /** Why a plan cannot be traded as it is. Null when it can. */
 export function planProblem(plan: BotPlan | null): string | null {
-  if (plan === null) return "No rule is chosen."
-  if (plan.kind !== "rule")
-    return "This bot trades one rule. Choose a rule instead of the playbook."
+  if (plan === null) return "No strategy is chosen."
   if (!plan.counted) return null
   const checksum = checksumLike(plan.checksum ?? "", plan.rule)
   return plan.checksum === checksum
@@ -732,8 +681,12 @@ export type BotState =
   | "running"
   /** Told to stop: canceling orders and, if asked, selling positions. */
   | "stopping"
-  /** Stopped itself. Needs the owner to look and arm it again. */
+  /** Stopped itself. Needs the owner to look and start it again, unless its problem is `DAY_PAUSE`. */
   | "halted"
+
+/** The problem of a bot that lost its limit for the day. That is no end: the run waits for the next day. */
+export const DAY_PAUSE =
+  "The loss of the day reached your limit. The bot opens nothing new until midnight in New York, or until a win brings the loss below the limit. Then it goes on by itself. What it holds is still managed."
 
 /** The process that holds the lease. Exactly one trades at a time. */
 export interface BotShift {
@@ -772,10 +725,9 @@ export interface BotStatus {
   stopReason: StopReason | null
   /** One plain sentence about what it is doing or why it stopped. */
   note: string
-  /** True only when the process itself was started with real-money trading allowed. */
-  liveAllowed: boolean
-  /** The limits in force after the bot's own ceilings are applied. */
+  /** The limits in force. */
   limits: RiskLimits
+  /** The money that is not in a trade. For real money it is what Kalshi says. */
   cash: Micros
   /** Most that open positions and orders could still lose. */
   atRisk: Micros
@@ -786,8 +738,8 @@ export interface BotStatus {
   drawdown: Micros
   openOrders: Order[]
   positions: Position[]
-  /** The permission that the bot goes by, as it read it. 0 when there is none. */
-  armedUntil: number
+  /** The permission that the bot goes by, as it read it. 0 when there is none, null when it lasts until the owner stops the bot. */
+  armedUntil: number | null
   /** Null while no run has started. */
   rule: BotRule | null
   shift: BotShift
@@ -815,6 +767,10 @@ export interface BotStatusDetails {
   prices?: BotPrices
   /** Why something that is held and still trades could not be sold. Null when nothing waits for that. The bot may go on buying all the same, so it is no `problem`. */
   unsold?: string | null
+  /** What the run trades, as `bodyHash` names it. Null while no run has started. */
+  strategy?: string | null
+  /** True for a bot that can read a limit that is not set and a permission without an end. An older one takes such commands for damaged and stays off. */
+  openEnds?: boolean
   /** The newest turns that it decided, oldest first and at most `TURNS_TOLD`. A new process starts with none. A bot that leaves this out does not report them. */
   turns?: BotTurn[]
 }
@@ -852,6 +808,11 @@ export const knowsMoney = (
   status: Pick<BotStatusDetails, "money"> | null
 ): boolean => status === null || status.money !== undefined
 
+/** Whether a bot can read limits that are not set and a permission without an end. */
+export const knowsOpenEnds = (
+  status: Pick<BotStatusDetails, "openEnds"> | null
+): boolean => status === null || status.openEnds === true
+
 /** The profit of the run alone. An older bot does not say it, and then the total is all there is. */
 export const runPnl = ({
   pnlRun,
@@ -884,7 +845,8 @@ export interface StopDistance {
 /**
  * The distance to each stop, from the numbers of a status: the loss of the
  * day, the loss of the run, and the fall from the best point. They are the
- * three that `lossStop` asks about, in the same order as on the page.
+ * three that `lossStop` asks about, in the same order as on the page. A limit
+ * that is not set is no stop and is left out.
  */
 export function stopDistances({
   limits,
@@ -895,23 +857,14 @@ export function stopDistances({
   BotStatus,
   "limits" | "pnlToday" | "pnlTotal" | "drawdown"
 >): StopDistance[] {
-  return [
-    {
-      stop: "daily_loss",
-      limit: limits.maxDailyLoss,
-      left: limits.maxDailyLoss + pnlToday,
-    },
-    {
-      stop: "total_loss",
-      limit: limits.maxTotalLoss,
-      left: limits.maxTotalLoss + pnlTotal,
-    },
-    {
-      stop: "drawdown",
-      limit: limits.maxDrawdown,
-      left: limits.maxDrawdown - drawdown,
-    },
+  const stops: [stop: LossStop, limit: Micros | null, lost: Micros][] = [
+    ["daily_loss", limits.maxDailyLoss, -pnlToday],
+    ["total_loss", limits.maxTotalLoss, -pnlTotal],
+    ["drawdown", limits.maxDrawdown, drawdown],
   ]
+  return stops.flatMap(([stop, limit, lost]) =>
+    limit === null ? [] : [{ stop, limit, left: limit - lost }]
+  )
 }
 
 export type BotEvent =
@@ -934,8 +887,8 @@ export interface EquityPoint {
   pnl: Micros
 }
 
-/** Deliberately small. The bot's environment sets its own ceilings on top. */
-export const DEFAULT_LIMITS: RiskLimits = {
+/** What a document has that nobody has set limits in. The first arm on paper puts `PAPER_LIMITS` in their place. */
+export const DEFAULT_LIMITS = {
   maxOrderContracts: 10,
   maxMarketLoss: 10_000_000,
   maxOpenLoss: 25_000_000,
@@ -947,7 +900,7 @@ export const DEFAULT_LIMITS: RiskLimits = {
   maxOpenOrders: 10,
   maxQuoteAgeMs: 2_000,
   minSecondsToClose: 20,
-}
+} satisfies RiskLimits
 
 /* The signal log */
 

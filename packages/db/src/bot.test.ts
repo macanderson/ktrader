@@ -6,6 +6,9 @@ import {
   DEFAULT_MONEY,
   defaultPlan,
   PAPER_LIMITS,
+  planFor,
+  REAL_LIMITS,
+  REAL_MONEY,
   ruleChecksum,
   SIGNAL_GENESIS,
 } from "@ktrader/core"
@@ -14,7 +17,7 @@ import {
   PAPER_RUN_PLAN,
   paperRunStart,
 } from "@ktrader/core/go-live/paper-run"
-import { LEARNED_ODDS } from "@ktrader/core/rules/every-minute"
+import { LEARNED_ODDS } from "@ktrader/core/rules/learned-odds"
 import { market } from "@ktrader/core/sim/testing"
 import { emptyTurn } from "@ktrader/core/sim/turn-reading"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -22,10 +25,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { type DocumentStore, memoryStore } from "./blob"
 import {
   armBot,
+  assignRule,
   changeBotControl,
   clearBotOrder,
-  disarmBot,
-  endPaperRun,
   readBotControl,
   readBotStatus,
   setBotLimits,
@@ -35,6 +37,7 @@ import {
   stopBot,
   writeBotStatus,
 } from "./bot"
+import type { BotOwner } from "./bot-owner"
 import { NOW, order, RULE } from "./testing/samples"
 import type { Viewer } from "./viewer"
 
@@ -88,11 +91,24 @@ describe("the bot's control document", () => {
     })
   })
 
-  it("can leave the choice of a rule to the playbook", async () => {
-    const picked: BotControl = { ...armed, plan: { kind: "playbook" } }
+  it("reads a plan that picked among several rules as no plan", async () => {
+    const picked = { ...armed, plan: { kind: "playbook" } }
     await store.write(FILE, JSON.stringify(picked))
     expect(await readBotControl(store, owner)).toEqual({
-      control: picked,
+      control: { ...armed, plan: null },
+      problem: null,
+    })
+  })
+
+  it("can have limits that are not set and a permission without an end", async () => {
+    const open: BotControl = {
+      ...armed,
+      armedUntil: null,
+      limits: { ...DEFAULT_LIMITS, maxDrawdown: null, maxOpenOrders: null },
+    }
+    await store.write(FILE, JSON.stringify(open))
+    expect(await readBotControl(store, owner)).toEqual({
+      control: open,
       problem: null,
     })
   })
@@ -152,7 +168,9 @@ describe("the bot's control document", () => {
   })
 
   const isNullable = (path: string[]): boolean =>
+    path[0] === "limits" ||
     [
+      "armedUntil",
       "money",
       "money.maxTrade",
       "plan",
@@ -309,6 +327,11 @@ describe("the bot's control document", () => {
     await expect(
       changeBotControl(store, owner, NOW, () => ({ armedUntil: Infinity }))
     ).rejects.toThrow("refused")
+    // JSON would turn it into null, and that means "no limit".
+    for (const maxDailyLoss of [NaN, Infinity])
+      await expect(
+        setBotLimits(store, owner, NOW, { ...DEFAULT_LIMITS, maxDailyLoss })
+      ).rejects.toThrow("refused")
     expect(await store.read(FILE)).toBe(null)
   })
 })
@@ -322,7 +345,6 @@ describe("the bot's status", () => {
     state: "running",
     stopReason: null,
     note: "Waiting for a better price.",
-    liveAllowed: false,
     limits: DEFAULT_LIMITS,
     cash: 100_000_000,
     atRisk: 5_600_000,
@@ -430,54 +452,31 @@ describe("the commands", () => {
     })
   })
 
-  it("arm the bot with the rule on duty in place of the one before it", async () => {
-    const plan = { ...defaultPlan(), rule: LEARNED_ODDS }
-    await setBotPlan(store, owner, NOW, {
-      mode: "paper",
-      plan,
-      flattenOnStop: false,
-    })
-    expect((await read()).plan).toEqual(plan)
-    await armBot(store, owner, NOW + 1, 3_600_000)
-    expect((await read()).plan).toEqual(defaultPlan())
+  it("arm the bot until its owner stops it", async () => {
+    await armBot(store, owner, NOW, null)
+    expect(await read()).toMatchObject({ armedTs: NOW, armedUntil: null })
+    await stopBot(store, owner, NOW + 1)
+    expect((await read()).enabled).toBe(false)
   })
 
   it("arm the bot with the rule that was chosen, and never with another", async () => {
-    const plan = {
-      kind: "rule" as const,
-      rule: RULE,
-      counted: false,
-      checksum: null,
+    for (const rule of [RULE, LEARNED_ODDS]) {
+      await assignRule(store, owner, NOW, rule)
+      await armBot(store, owner, NOW + 1, 3_600_000)
+      expect((await read()).plan).toEqual(planFor(rule))
     }
-    await setBotPlan(store, owner, NOW, {
-      mode: "paper",
-      plan,
-      flattenOnStop: false,
-    })
-    await armBot(store, owner, NOW + 1, 3_600_000)
-    expect((await read()).plan).toEqual(plan)
-    expect((await read()).plan).not.toEqual(defaultPlan())
-    // A plan that this bot does not trade stays what it is: the bot says so, and nothing is put in its place.
-    await setBotPlan(store, owner, NOW + 2, {
-      mode: "paper",
-      plan: { kind: "playbook" },
-      flattenOnStop: false,
-    })
-    await armBot(store, owner, NOW + 3, 3_600_000)
-    expect((await read()).plan).toEqual({ kind: "playbook" })
   })
 
-  it("take the permission back without switching the bot off", async () => {
-    await armBot(store, owner, NOW, 3_600_000)
-    await disarmBot(store, owner, NOW + 1)
-    expect(await read()).toMatchObject({
-      enabled: true,
-      armedTs: NOW,
-      armedUntil: 0,
+  it("put another rule on duty and leave everything else as it is", async () => {
+    await armBot(store, owner, NOW, null)
+    const before = await read()
+    await assignRule(store, owner, NOW + 1, RULE)
+    expect(await read()).toEqual({
+      ...before,
+      plan: planFor(RULE),
+      revision: before.revision + 1,
+      updatedTs: NOW + 1,
     })
-    const before = await store.read("bot/owner/control.json")
-    await disarmBot(store, owner, NOW + 2)
-    expect(await store.read("bot/owner/control.json")).toEqual(before)
   })
 
   it("stop the bot, and leave it stopped when sent twice", async () => {
@@ -588,15 +587,14 @@ describe("the commands", () => {
           plan: defaultPlan(),
           flattenOnStop: true,
         }),
-      () => disarmBot(store, owner, NOW + 4),
-      () => stopBot(store, owner, NOW + 5),
+      () => stopBot(store, owner, NOW + 4),
     ]
     for (const command of commands) {
       await command()
       expect(await savedKeys()).toContain("limits")
       expect(await savedKeys()).not.toContain("money")
     }
-    expect((await read()).revision).toBe(NOW + 5)
+    expect((await read()).revision).toBe(NOW + 4)
   })
 
   it("take the money settings out again when an older bot is armed", async () => {
@@ -634,12 +632,12 @@ describe("the commands", () => {
     })
   })
 
-  it("open a new paper account for other money or when asked, and take the permission back", async () => {
+  it("open a new paper account for other money or when asked, and leave the bot on", async () => {
     await armBot(store, owner, NOW, 3_600_000)
     const richer = { ...USUAL, bankroll: 5_000_000_000 }
     await setBotMoney(store, owner, NOW + 1, richer, PAPER_LIMITS, false)
     expect(await read()).toMatchObject({
-      armedUntil: 0,
+      armedUntil: NOW + 3_600_000,
       money: { ...richer, openedTs: NOW + 1 },
     })
     await armBot(store, owner, NOW + 2, 3_600_000)
@@ -650,52 +648,82 @@ describe("the commands", () => {
     })
     await setBotMoney(store, owner, NOW + 4, richer, PAPER_LIMITS, true)
     expect(await read()).toMatchObject({
-      armedUntil: 0,
+      armedUntil: NOW + 3_600_002,
       money: { openedTs: NOW + 4 },
     })
   })
 
-  it("begin the 90-day run with a new account and no permission, and an arm keeps it as it is", async () => {
+  it("start the 90-day run with a new account, and go on with it as it is", async () => {
     await armBot(store, owner, NOW, 3_600_000)
-    await startPaperRun(store, owner, NOW + 1)
+    await startPaperRun(store, owner, NOW + 1, true)
     const begun = await read()
     expect(begun).toMatchObject({
+      enabled: true,
+      armedTs: NOW + 1,
+      armedUntil: null,
       mode: "paper",
       plan: PAPER_RUN_PLAN,
       limits: PAPER_RUN_LIMITS,
       money: { bankroll: 10_000_000_000, openedTs: NOW + 1 },
-      armedUntil: 0,
     })
-    for (const ts of [NOW + 2, NOW + 3]) {
-      await armBot(store, owner, ts, 31 * 24 * 3_600_000)
-      const { plan, limits, money, armedTs } = await read()
-      expect({ plan, limits, money }).toEqual({
-        plan: begun.plan,
-        limits: begun.limits,
-        money: begun.money,
-      })
-      expect(armedTs).toBe(ts)
-    }
+    await stopBot(store, owner, NOW + 2, true)
+    // A bot that knows no permission without an end gets one that ends.
+    await startPaperRun(store, owner, NOW + 3, false, 3_600_000)
+    expect(await read()).toEqual({
+      ...begun,
+      armedTs: NOW + 3,
+      armedUntil: NOW + 3_600_003,
+      revision: NOW + 3,
+      updatedTs: NOW + 3,
+    })
     expect(paperRunStart(await read())).toBe(NOW + 1)
+    await startPaperRun(store, owner, NOW + 4, true)
+    expect(paperRunStart(await read())).toBe(NOW + 4)
   })
 
-  it("end the 90-day run with the settings of a first arm, in a new account", async () => {
-    // Nothing to end.
-    await armBot(store, owner, NOW, 3_600_000)
-    const before = await read()
-    await endPaperRun(store, owner, NOW + 1)
-    expect(await read()).toEqual(before)
+  it("begin the 90-day run where there is none to go on with", async () => {
+    await startPaperRun(store, owner, NOW, false)
+    expect(paperRunStart(await read())).toBe(NOW)
+  })
 
-    await startPaperRun(store, owner, NOW + 2)
-    await endPaperRun(store, owner, NOW + 3)
+  it("end the 90-day run with a start of its own, in a new account", async () => {
+    await startPaperRun(store, owner, NOW, true)
+    await armBot(store, owner, NOW + 1, null)
     const ended = await read()
     expect(paperRunStart(ended)).toBe(null)
     expect(ended).toMatchObject({
+      enabled: true,
+      armedTs: NOW + 1,
+      armedUntil: null,
       mode: "paper",
       plan: defaultPlan(),
       limits: PAPER_LIMITS,
-      money: { ...DEFAULT_MONEY, openedTs: NOW + 3 },
-      armedUntil: 0,
+      money: { ...DEFAULT_MONEY, openedTs: NOW + 1 },
+    })
+    // The next start leaves that account alone.
+    await armBot(store, owner, NOW + 2, null)
+    expect((await read()).money).toEqual(ended.money)
+  })
+
+  it("end the 90-day run when another strategy is assigned, in a new account", async () => {
+    await startPaperRun(store, owner, NOW, true)
+    await assignRule(store, owner, NOW + 1, RULE)
+    const ended = await read()
+    expect(paperRunStart(ended)).toBe(null)
+    expect(ended).toMatchObject({
+      // The bot goes on, now with the new strategy.
+      enabled: true,
+      armedTs: NOW,
+      mode: "paper",
+      plan: planFor(RULE),
+      limits: PAPER_LIMITS,
+      money: { ...DEFAULT_MONEY, openedTs: NOW + 1 },
+    })
+    // The next one finds no such run, and leaves the account alone.
+    await assignRule(store, owner, NOW + 2, LEARNED_ODDS)
+    expect(await read()).toMatchObject({
+      plan: planFor(LEARNED_ODDS),
+      money: ended.money,
     })
   })
 
@@ -763,5 +791,60 @@ describe("the commands", () => {
   it("belong to one person", async () => {
     await armBot(store, owner, NOW, 3_600_000)
     expect((await readBotControl(store, other)).problem).toBe("missing")
+  })
+})
+
+describe("the bot for real money", () => {
+  const real: BotOwner = { ...owner, side: "real" }
+  const read = async (one: BotOwner): Promise<BotControl> =>
+    (await readBotControl(store, one)).control
+
+  it("starts out off, with real money, its own limits and ten contracts a trade", async () => {
+    expect(await readBotControl(store, real)).toMatchObject({
+      control: {
+        enabled: false,
+        mode: "live",
+        plan: null,
+        limits: REAL_LIMITS,
+        money: REAL_MONEY,
+        armedUntil: 0,
+      },
+      problem: "missing",
+    })
+  })
+
+  it("keeps its commands apart from those of the paper bot", async () => {
+    await assignRule(store, real, NOW, LEARNED_ODDS)
+    await armBot(store, real, NOW, null)
+    expect((await readBotControl(store, owner)).problem).toBe("missing")
+    await armBot(store, owner, NOW, 3_600_000)
+    await stopBot(store, owner, NOW + 1)
+    expect(await read(real)).toMatchObject({
+      enabled: true,
+      mode: "live",
+      plan: planFor(LEARNED_ODDS),
+      limits: REAL_LIMITS,
+      money: REAL_MONEY,
+      armedUntil: null,
+    })
+    expect((await read(owner)).enabled).toBe(false)
+    expect((await store.list("bot/owner/real/", null)).documents).toHaveLength(
+      1
+    )
+  })
+
+  it("never opens an account: that one is at Kalshi", async () => {
+    await armBot(store, real, NOW, null)
+    const settings = {
+      bankroll: 500_000_000,
+      sizing: { kind: "percent", percent: 5 },
+      minTrade: 0,
+      maxTrade: null,
+    } as const
+    await setBotMoney(store, real, NOW + 1, settings, REAL_LIMITS, true)
+    expect(await read(real)).toMatchObject({
+      armedUntil: null,
+      money: { ...settings, bankroll: 0, openedTs: 0 },
+    })
   })
 })

@@ -1,7 +1,13 @@
 "use client"
 
 import type { Order, StopDistance } from "@ktrader/core"
-import { knowsMoney, moneyOf, runPnl, usesMoney } from "@ktrader/core/bot"
+import {
+  knowsMoney,
+  knowsOpenEnds,
+  moneyOf,
+  runPnl,
+  usesMoney,
+} from "@ktrader/core/bot"
 import { PAPER_RUN } from "@ktrader/core/go-live/paper-run"
 import { accountValue } from "@ktrader/core/money"
 import { Badge } from "@ktrader/ui/components/badge"
@@ -50,14 +56,12 @@ import type {
   OrderHistory,
   RunView,
 } from "@/app/bot/api"
-import { LIMIT_FIELDS, limitWords } from "@/app/bot/limits"
+import { LIMIT_FIELDS, limitWords, NO_LIMIT } from "@/app/bot/limits"
 import { settingsNow, sizingWords } from "@/app/bot/money"
-import { ChangePaperRun } from "@/app/bot/paper-run"
-import { keepsPaperRun, paperRunOf } from "@/app/bot/reading"
+import { isArmed, paperRunOf } from "@/app/bot/reading"
 import { ChangeSettings } from "@/app/bot/settings"
 import { type Tab, TABS } from "@/app/bot/tabs"
 import {
-  armedWords,
   askedWords,
   checkWords,
   commandWords,
@@ -67,19 +71,17 @@ import {
   MODE_WORDS,
   momentWords,
   OLD_BOT,
-  OLD_FOR_PAPER_RUN,
   ORDER_WORDS,
   PAPER_RUN_STATES,
-  PAPER_RUN_TERMS,
   paperRunWords,
   priceWords,
   type Reported,
+  strategyNow,
   updateCommand,
 } from "@/app/bot/words"
 import { Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
 import { PageHeader } from "@/components/page-header"
-import { Playbook, type PlaybookData } from "@/components/playbook"
 import { RuleSummary } from "@/components/views/backtest"
 import {
   ContractTiles,
@@ -100,8 +102,6 @@ export interface BotData {
   historyProblem: string | null
   /** The last chain check of the signal log. Null until one has been made. */
   check: LogCheck | null
-  /** Only while the plan is the playbook, and null until the first pick. */
-  playbook: PlaybookData | null
 }
 
 /** What the page can be asked to do. The view itself changes nothing. */
@@ -181,7 +181,7 @@ export function BotView({
         {setup}
       </div>
     )
-  const { reading, history, playbook } = data
+  const { reading, history } = data
   const failed = history === null ? data.historyProblem : null
   const { onCommand } = handlers
   const told = { reading, now, onCommand }
@@ -222,11 +222,13 @@ export function BotView({
         )}
         {tab === "setup" && (
           <div className="grid gap-10">
-            <PaperRun {...told} />
+            {reading.side === "paper" && (
+              <PaperRun reading={reading} now={now} />
+            )}
             <Settings {...told} />
             <div className={COLUMNS}>
               <div className="grid min-w-0 content-start gap-10">
-                <Plan reading={reading} playbook={playbook} />
+                <Strategy reading={reading} />
               </div>
               <div className="grid min-w-0 content-start gap-10">
                 <Stops reading={reading} now={now} />
@@ -321,18 +323,20 @@ function Status({
             No bot yet
           </p>
           <div className="mt-5 grid max-w-[62ch] gap-2 text-soft">
-            <p>
-              {reading.statusUnreachable
-                ? "File storage did not answer, so the bot's status could not be read."
-                : "No bot has written a status to file storage yet. The bot is a separate program."}
-            </p>
-            <p>
-              <code className="font-mono text-ui">docs/bot-on-aws.md</code> puts
-              it on a server. On your own computer, start it with{" "}
-              <code className="font-mono text-ui">pnpm --filter bot start</code>
-              . It needs the same file storage as this app. Then it shows up
-              here within half a minute.
-            </p>
+            <p>{noStatusWords(reading)}</p>
+            {reading.side === "real" ? (
+              <RealMoneySteps commit={reading.commit} />
+            ) : (
+              <p>
+                <code className="font-mono text-ui">docs/bot-on-aws.md</code>{" "}
+                puts it on a server. On your own computer, start it with{" "}
+                <code className="font-mono text-ui">
+                  pnpm --filter bot start
+                </code>
+                . It needs the same file storage as this app. Then it shows up
+                here within half a minute.
+              </p>
+            )}
             {!reading.permission.ok && control.revision > 0 && (
               <p>{reading.permission.reason}</p>
             )}
@@ -347,7 +351,6 @@ function Status({
   const run = paperRunOf(reading, now)
   const facts = [
     `Last heard ${ago(Math.max(0, now - status.heartbeatTs))}`,
-    armedWords(reading),
     priceWords(status, now),
     run?.state === "running" ? `90-day run: ${run.daysLeft} days left` : null,
   ].filter((fact) => fact !== null)
@@ -399,7 +402,11 @@ function Status({
           label="Today"
           value={signedDollars(status.pnlToday)}
           direction={directionOf(status.pnlToday)}
-          note={`Stops for the day after losing ${dollars(limits.maxDailyLoss)}`}
+          note={
+            limits.maxDailyLoss === null
+              ? "No limit on a day's loss"
+              : `Stops for the day after losing ${dollars(limits.maxDailyLoss)}`
+          }
         />
         <StatTile
           label="This run"
@@ -410,15 +417,49 @@ function Status({
         <StatTile
           label="At risk"
           value={dollars(status.atRisk)}
-          note={`Of ${dollars(limits.maxOpenLoss)} allowed`}
+          note={
+            limits.maxOpenLoss === null
+              ? "No limit"
+              : `Of ${dollars(limits.maxOpenLoss)} allowed`
+          }
         />
         <StatTile
           label="Account value"
           value={dollars(accountValue(status.cash, status.positions))}
-          note={`Cash ${dollars(status.cash)}`}
+          note={`${reading.side === "real" ? "Cash at Kalshi" : "Cash"} ${dollars(status.cash)}`}
         />
       </StatRow>
     </section>
+  )
+}
+
+/** Why there is no status to show. */
+function noStatusWords({ side, statusUnreachable }: BotReading): string {
+  if (statusUnreachable)
+    return "File storage did not answer, so the bot's status could not be read."
+  return side === "real"
+    ? "No bot has reported for real money yet. One that shows up on the paper side only is an older version."
+    : "No bot has written a status to file storage yet. The bot is a separate program."
+}
+
+/** What the owner does once, on Kalshi and on the bot's server, before the bot can trade real money. */
+function RealMoneySteps({ commit }: { commit: string | null }) {
+  return (
+    <ol className="grid list-decimal gap-2 pl-5">
+      <li>
+        The bot trades with the Kalshi key that is stored on its server. If
+        there is none yet,{" "}
+        <code className="font-mono text-ui">docs/bot-on-aws.md</code> says how
+        to store it.
+      </li>
+      <li>
+        Bring the bot up to date on its server:{" "}
+        <code className="font-mono text-ui wrap-anywhere select-all">
+          {updateCommand(commit)}
+        </code>
+      </li>
+      <li>Come back here. The bot shows up within half a minute.</li>
+    </ol>
   )
 }
 
@@ -807,14 +848,15 @@ const ROWS = "divide-y rounded-xl border bg-card px-4 text-ui"
 
 function Stops({ reading, now }: { reading: BotReading; now: number }) {
   const { stops, control, permission } = reading
-  const until =
-    control.mode === "live"
-      ? "Real money is never armed here"
-      : permission.ok
-        ? `Ends ${momentWords(control.armedUntil)}`
-        : control.armedUntil > 0 && control.armedUntil <= now
-          ? `Ran out ${momentWords(control.armedUntil)}`
-          : "None"
+  const { armedUntil } = control
+  const until = ((): string => {
+    if (armedUntil === null)
+      return isArmed(control, now) ? "Until you stop it" : "None"
+    if (permission.ok) return `Ends ${momentWords(armedUntil)}`
+    return armedUntil > 0 && armedUntil <= now
+      ? `Ran out ${momentWords(armedUntil)}`
+      : "None"
+  })()
   return (
     <Panel
       title="Distance to each stop"
@@ -880,92 +922,55 @@ function OldBot({
 }
 
 /**
- * The 90-day paper run: how it stands against its two lines, or how to start it.
- * Nothing where it cannot be started: on an exchange, without a bot, and with
- * one so old that the trading settings ask for the update already.
+ * The 90-day paper run while the bot's commands hold one: how it stands against its
+ * two lines. The start of the bot is what begins it, goes on with it and ends it.
  */
-function PaperRun({
-  reading,
-  now,
-  onCommand,
-}: {
-  reading: BotReading
-  now: number
-  onCommand: SendCommand
-}) {
-  const { control, controlProblem, status } = reading
+function PaperRun({ reading, now }: { reading: BotReading; now: number }) {
   const run = paperRunOf(reading, now)
-  const canStart =
-    control.mode === "paper" &&
-    controlProblem !== "unreachable" &&
-    status !== null &&
-    knowsMoney(status)
-  if (run === null && !canStart) return null
-  const change = (
-    <ChangePaperRun
-      reading={reading}
-      now={now}
-      isOn={run !== null}
-      onCommand={onCommand}
-    />
-  )
-  const card = "grid gap-6 rounded-xl border bg-card p-5 md:p-7"
-  const words = "grid max-w-[62ch] gap-2 text-ui text-muted-foreground"
+  if (run === null) return null
   return (
     <Panel
       title="90-day paper run"
       description="One frozen rule, one paper account, and two lines that do not move"
     >
-      {run !== null ? (
-        <div className={card}>
-          <StatRow>
-            <StatTile
-              label="90-day run"
-              value={PAPER_RUN_STATES[run.state]}
-              note={
-                run.state === "running"
-                  ? `${run.daysLeft} of ${PAPER_RUN.days} days left`
-                  : null
-              }
-            />
-            <StatTile
-              label="Profit"
-              value={run.isOpen ? signedDollars(run.profit) : null}
-              direction={directionOf(run.profit)}
-              note={
-                run.toPass > 0
-                  ? `${dollars(run.toPass)} short of the ${dollars(PAPER_RUN.passProfit, 0)} it needs at the end`
-                  : `Above the ${dollars(PAPER_RUN.passProfit, 0)} it needs at the end`
-              }
-            />
-            <StatTile
-              label="Below its best point"
-              value={run.isOpen ? dollars(run.fall) : null}
-              note={`${dollars(run.toStop)} left before it stops at ${dollars(PAPER_RUN.stopFall, 0)}`}
-            />
-          </StatRow>
-          <div className={words}>
-            {paperRunWords(run, reading).map((line) => (
-              <p key={line}>{line}</p>
-            ))}
-          </div>
-          {change}
+      <div className="grid gap-6 rounded-xl border bg-card p-5 md:p-7">
+        <StatRow>
+          <StatTile
+            label="90-day run"
+            value={PAPER_RUN_STATES[run.state]}
+            note={
+              run.state === "running"
+                ? `${run.daysLeft} of ${PAPER_RUN.days} days left`
+                : null
+            }
+          />
+          <StatTile
+            label="Profit"
+            value={run.isOpen ? signedDollars(run.profit) : null}
+            direction={directionOf(run.profit)}
+            note={
+              run.toPass > 0
+                ? `${dollars(run.toPass)} short of the ${dollars(PAPER_RUN.passProfit, 0)} it needs at the end`
+                : `Above the ${dollars(PAPER_RUN.passProfit, 0)} it needs at the end`
+            }
+          />
+          <StatTile
+            label="Below its best point"
+            value={run.isOpen ? dollars(run.fall) : null}
+            note={`${dollars(run.toStop)} left before it stops at ${dollars(PAPER_RUN.stopFall, 0)}`}
+          />
+        </StatRow>
+        <div className="grid max-w-[62ch] gap-2 text-ui text-muted-foreground">
+          {paperRunWords(run, reading).map((line) => (
+            <p key={line}>{line}</p>
+          ))}
         </div>
-      ) : keepsPaperRun(reading) ? (
-        <div className={card}>
-          <div className={words}>
-            <p>{PAPER_RUN_TERMS}</p>
-          </div>
-          {change}
-        </div>
-      ) : (
-        <OldBot problem={OLD_FOR_PAPER_RUN} commit={reading.commit} />
-      )}
+      </div>
     </Panel>
   )
 }
 
-/** The paper account and how the bot sizes its trades. Nothing for a plan whose rule names the size itself. */
+/** How the bot sizes its trades and, on paper, its account. Nothing for a plan whose rule names the size itself. */
 function Settings({
   reading,
   now,
@@ -992,12 +997,18 @@ function Settings({
       {isKnown ? (
         <div className="grid gap-4 rounded-xl border bg-card p-5 md:p-7">
           <StatRow>
-            <StatTile
-              label="Account started with"
-              value={dollars(money.bankroll)}
-            />
+            {/* With real money the account is the one at Kalshi. */}
+            {reading.side === "paper" && (
+              <StatTile
+                label="Account started with"
+                value={dollars(money.bankroll)}
+              />
+            )}
             <StatTile label="Trade size" value={size.value} note={size.note} />
-            <StatTile label="Smallest trade" value={dollars(money.minTrade)} />
+            <StatTile
+              label="Smallest trade"
+              value={money.minTrade === 0 ? "None" : dollars(money.minTrade)}
+            />
             <StatTile
               label="Largest trade"
               value={
@@ -1007,7 +1018,7 @@ function Settings({
           </StatRow>
           {reading.control.money === null && (
             <p className="text-xs text-muted-foreground">
-              These apply from the next time you arm the bot.
+              These apply from the next start.
             </p>
           )}
         </div>
@@ -1029,9 +1040,10 @@ function Limits({
 }) {
   const { status, control } = reading
   const inForce = status?.limits ?? control.limits
-  // An older bot has ceilings of its own on paper as well.
-  const isPaper =
-    (status?.mode ?? control.mode) === "paper" && knowsMoney(status)
+  // An older bot has ceilings of its own.
+  const isAlone =
+    knowsOpenEnds(status) ||
+    ((status?.mode ?? control.mode) === "paper" && knowsMoney(status))
   const isFixed = paperRunOf(reading, now) !== null
   return (
     <Panel
@@ -1039,14 +1051,12 @@ function Limits({
       description={
         isFixed
           ? "Fixed for the 90-day run"
-          : isPaper
-            ? "What the bot goes by on paper: your limits and no others"
-            : status
-              ? "What the bot goes by: the stricter of yours and its own ceilings"
-              : "What you asked for. A bot goes by the stricter of these and its own ceilings"
+          : isAlone
+            ? "What the bot goes by: your limits and no others"
+            : "What the bot goes by: the stricter of yours and its own ceilings"
       }
       action={
-        // On paper the limits are part of the trading settings.
+        // Where the trading settings count, the limits are part of them.
         isFixed || (usesMoney(control) && knowsMoney(status)) ? undefined : (
           <ChangeLimits reading={reading} now={now} onCommand={onCommand} />
         )
@@ -1064,7 +1074,7 @@ function Limits({
               <dt className="text-muted-foreground">{field.label}</dt>
               <dd className="text-right">
                 <span className="figure font-medium">
-                  {limitWords(field, value)}
+                  {value === null ? NO_LIMIT : limitWords(field, value)}
                 </span>
                 {asked !== null && (
                   <span className="block text-xs text-muted-foreground tabular-nums">
@@ -1080,47 +1090,41 @@ function Limits({
   )
 }
 
-function Plan({
-  reading,
-  playbook,
-}: {
-  reading: BotReading
-  playbook: PlaybookData | null
-}) {
+/** The strategy version that this bot trades. */
+function Strategy({ reading }: { reading: BotReading }) {
   const { control, status, checksum, planProblem } = reading
   const { plan } = control
-  if (plan?.kind === "playbook")
-    return (
-      <Panel
-        title="The playbook"
-        description="Before each window at most one rule may trade: the one with the best outlook, once it is very likely to make money. Trust is that chance."
-      >
-        {playbook ? (
-          <Playbook playbook={playbook} />
-        ) : (
-          <EmptyState
-            size="small"
-            title="No pick yet"
-            description="The first one is made before the next window opens."
-          />
-        )}
-      </Panel>
-    )
+  const { name, note, isChosen, running: other } = strategyNow(reading)
+  const about = (
+    <div className="grid gap-1 rounded-xl border bg-card p-4">
+      <p className="font-medium">{name}</p>
+      {note !== null && <p className="text-ui text-muted-foreground">{note}</p>}
+      {!isChosen && (
+        <p className="text-ui text-muted-foreground">
+          Nothing is assigned yet, so the first start takes this one.
+        </p>
+      )}
+      {other !== null && (
+        <p className="text-ui font-medium text-warn">
+          The run under way still trades another one: {other}. The bot changes
+          over at its next look.
+        </p>
+      )}
+    </div>
+  )
+  const all = <MoreLink href="/strategies">All strategies</MoreLink>
   if (!plan)
     return (
-      <Panel title="The rule it trades">
-        <EmptyState
-          size="small"
-          title="No rule chosen"
-          description="When you arm the bot it trades the rule Learned odds, in a run that does not count as proof."
-        />
+      <Panel title="Strategy" action={all}>
+        {about}
       </Panel>
     )
   const running = status?.rule ?? null
   return (
-    <Panel title="The rule it trades">
+    <Panel title="Strategy" action={all}>
       <div className="grid gap-3">
         {planProblem !== null && <Problems problems={[planProblem]} />}
+        {about}
         <RuleSummary rule={plan.rule} />
         {moneyOf(control) !== null && knowsMoney(status) && (
           <p className="text-ui text-muted-foreground">
@@ -1185,13 +1189,13 @@ function Commands({
         <EmptyState
           size="small"
           title="The list cannot be read"
-          description={`"${commands.name}" in file storage is damaged. Until it is repaired or moved away, the bot cannot be armed and its limits cannot be changed. Disarm and stop still work.`}
+          description={`"${commands.name}" in file storage is damaged. Until it is repaired or moved away, the bot cannot be started and its settings cannot be changed. A stop still works.`}
         />
       ) : commands.entries.length === 0 ? (
         <EmptyState
           size="small"
           title="None yet"
-          description="Arm, disarm, stop and new limits are written down here before they are carried out."
+          description="Every start, stop and change is written down here before it is carried out."
         />
       ) : (
         <ol className={LIST}>
@@ -1222,11 +1226,17 @@ function Commands({
   )
 }
 
-export function BotHeader() {
+export function BotHeader({
+  action,
+}: {
+  /** The switch between the two bots. */
+  action?: React.ReactNode
+}) {
   return (
     <PageHeader
       title="Bot"
       description="Trades by itself, with the money and the limits you set."
+      action={action}
     />
   )
 }

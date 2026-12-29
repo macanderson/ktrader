@@ -11,7 +11,7 @@ import type { ActivityKind, ActivityLine } from "@ktrader/core"
 import type { DocumentStore } from "./blob"
 import { isId, isMoment, isText, listOf, oneOf, orNull, shape } from "./check"
 import { type JsonDocument, jsonDocument } from "./documents"
-import type { Viewer } from "./viewer"
+import { type BotOwner, botFolder } from "./bot-owner"
 
 /** Lines that are kept: about eight hours of a bot that looks once a minute. */
 export const MOST_ACTIVITY = 500
@@ -31,8 +31,8 @@ const isLine = shape<ActivityLine>({
 })
 const isActivity = shape<SavedActivity>({ lines: listOf(isLine) })
 
-export const activityOf = ({ userId }: Viewer): JsonDocument<SavedActivity> =>
-  jsonDocument(`bot/${userId}/activity.json`, (saved) =>
+export const activityOf = (owner: BotOwner): JsonDocument<SavedActivity> =>
+  jsonDocument(`${botFolder(owner)}activity.json`, (saved) =>
     isActivity(saved) ? saved : null
   )
 
@@ -56,9 +56,9 @@ export type ActivityReading =
 /** Rejects when the store does not answer. */
 export async function readBotActivity(
   store: DocumentStore,
-  viewer: Viewer
+  owner: BotOwner
 ): Promise<ActivityReading> {
-  const { value, etag } = await activityOf(viewer).load(store)
+  const { value, etag } = await activityOf(owner).load(store)
   if (value) return { state: "ready", lines: value.lines }
   return { state: etag === null ? "missing" : "damaged" }
 }

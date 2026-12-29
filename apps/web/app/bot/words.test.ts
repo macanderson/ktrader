@@ -2,10 +2,12 @@ import {
   type BotControl,
   type BotStatus,
   type BotStatusDetails,
+  DAY_PAUSE,
   DEFAULT_LIMITS,
   DEFAULT_MONEY,
   defaultPlan,
   PAPER_LIMITS,
+  planFor,
   type SignalCost,
   type SignalEntry,
   type SignalLine,
@@ -15,7 +17,8 @@ import {
   PAPER_RUN_PLAN,
   paperRunMoney,
 } from "@ktrader/core/go-live/paper-run"
-import { LEARNED_ODDS } from "@ktrader/core/rules/every-minute"
+import { LEARNED_ODDS } from "@ktrader/core/rules/learned-odds"
+import { bodyHash, versionOf } from "@ktrader/core/strategy/catalog"
 import { describe, expect, it } from "vitest"
 
 import type { BotReading, CommandEntry, LogCheck } from "./api"
@@ -23,23 +26,25 @@ import { LIMIT_FIELDS } from "./limits"
 import { choosesSale, keepsPaperRun, paperRunOf, readingOf } from "./reading"
 import {
   actionWords,
-  armedWords,
   askedWords,
+  canStart,
+  canStop,
   checkWords,
   commandWords,
   headline,
   isBehind,
   limitChangeWords,
   logWords,
-  mustArmWait,
-  nextArmWords,
-  NO_REAL_MONEY,
-  PAPER_RUN_OVER,
+  mustStartWait,
   PAPER_RUN_TERMS,
   paperRunWords,
   readingProblems,
   type Reported,
+  runningWords,
+  SIDE_WORDS,
   spanWords,
+  startStrategyName,
+  strategyNow,
   priceWords,
   updateCommand,
 } from "./words"
@@ -74,7 +79,6 @@ const STATUS: BotStatus = {
   state: "running",
   stopReason: null,
   note: "Trading on paper money.",
-  liveAllowed: false,
   limits: DEFAULT_LIMITS,
   cash: 992_050_000,
   atRisk: 3_870_000,
@@ -128,20 +132,22 @@ describe("the command that updates an older bot", () => {
   })
 })
 
-describe("an arm right after another command", () => {
+describe("a start right after another command", () => {
   const behind = { revision: NOW - SECOND }
 
   it("waits while a bot with a run has not read that command", () => {
-    expect(mustArmWait(reading({ state: "running" }, behind), NOW)).toBe(true)
-    expect(mustArmWait(reading({ state: "starting" }, behind), NOW)).toBe(true)
+    expect(mustStartWait(reading({ state: "running" }, behind), NOW)).toBe(true)
+    expect(mustStartWait(reading({ state: "starting" }, behind), NOW)).toBe(
+      true
+    )
   })
 
   it("does not wait once it is read, without a run, or for a bot that is not running", () => {
-    expect(mustArmWait(reading(), NOW)).toBe(false)
-    expect(mustArmWait(reading({ state: "off" }, behind), NOW)).toBe(false)
-    expect(mustArmWait(reading({ state: "halted" }, behind), NOW)).toBe(false)
-    expect(mustArmWait(reading(null, behind), NOW)).toBe(false)
-    expect(mustArmWait(reading({}, behind), NOW + 2 * MINUTE)).toBe(false)
+    expect(mustStartWait(reading(), NOW)).toBe(false)
+    expect(mustStartWait(reading({ state: "off" }, behind), NOW)).toBe(false)
+    expect(mustStartWait(reading({ state: "halted" }, behind), NOW)).toBe(false)
+    expect(mustStartWait(reading(null, behind), NOW)).toBe(false)
+    expect(mustStartWait(reading({}, behind), NOW + 2 * MINUTE)).toBe(false)
   })
 })
 
@@ -153,14 +159,20 @@ describe("the headline", () => {
       trouble: false,
       silent: false,
       stop: null,
-      lines: ["Trading on paper money."],
+      lines: [
+        "Trades Learned odds 2: every minute with paper money, until Dec 28, 5:22 PM.",
+        "Trading on paper money.",
+      ],
     })
   })
 
   it("says that something held cannot be sold, and not that the bot stopped buying", () => {
     const unsold =
       "What is held on TEST-1 cannot be sold. Nobody bids for it right now."
-    expect(said({ unsold }).lines).toEqual(["Trading on paper money.", unsold])
+    expect(said({ unsold }).lines.slice(1)).toEqual([
+      "Trading on paper money.",
+      unsold,
+    ])
     const halted = said({ state: "halted", unsold }).lines
     expect(halted).toContain(unsold)
     expect(halted.join(" ")).not.toContain("the last ones it knew")
@@ -216,76 +228,186 @@ describe("the headline", () => {
       stop: "daily_loss",
     })
     expect(stopped.lines).toEqual([
-      "It trades again only after you have looked into this and armed it again.",
+      "Nothing trades now. A start trades Learned odds 2: every minute with paper money.",
+      "It trades again only after you have looked into this and started it again.",
     ])
   })
 
-  it("does not call a bot that will never trade real money starting", () => {
-    const note =
-      "This version of the bot does not trade with real money. It trades on paper and on the demo exchange."
-    const live = said(
-      { mode: "live", state: "starting", liveAllowed: true, note },
-      {
-        mode: "live",
-        plan: { ...defaultPlan(), rule: LEARNED_ODDS, counted: true },
-      }
-    )
-    expect(live).toMatchObject({ word: "Not trading", dot: "delayed" })
-    expect(live.lines).toEqual([note])
+  it("calls a bot that waits for the next day paused, and not stopped", () => {
+    const paused = said({
+      state: "halted",
+      stopReason: null,
+      note: DAY_PAUSE,
+      problem: DAY_PAUSE,
+    })
+    expect(paused).toMatchObject({ word: "Paused for today", trouble: false })
+    expect(paused.lines).toEqual([
+      "Trades Learned odds 2: every minute with paper money, until Dec 28, 5:22 PM.",
+      DAY_PAUSE,
+    ])
+  })
+
+  it("does not repeat the checksum that the bot says it trades", () => {
+    expect(
+      said({ note: "Trading the rule r1-abc on paper money." }).lines
+    ).toEqual([
+      "Trades Learned odds 2: every minute with paper money, until Dec 28, 5:22 PM.",
+    ])
+  })
+
+  it("calls a bot with real money what it calls one on paper", () => {
+    const word = (state: BotStatus["state"]) =>
+      said({ mode: "live", state }, { mode: "live" }).word
+    expect(word("starting")).toBe(said({ state: "starting" }).word)
+    expect(word("running")).toBe("Running")
   })
 
   it("says what keeps the bot from trading", () => {
     expect(
       said({ state: "off" }, { armedUntil: NOW - MINUTE }).lines
-    ).toContain("The permission to trade has run out. Arm the bot again.")
+    ).toContain("The permission to trade has run out. Start the bot again.")
   })
 })
 
-describe("the permission in a line", () => {
-  it("says until when the bot may trade", () => {
-    expect(armedWords(reading())).toBe("May trade until Dec 28, 5:22 PM")
-  })
-
-  it("says that it is not armed", () => {
-    expect(armedWords(reading({}, { armedUntil: 0 }))).toBe("Not armed")
-  })
-
-  it("says nothing about arming real money", () => {
-    expect(armedWords(reading({}, { mode: "live" }))).toBeNull()
-  })
-})
-
-describe("the rule and the mode of the next arm", () => {
+describe("the line that says what the bot is doing", () => {
   const plan = { ...defaultPlan(), rule: LEARNED_ODDS, counted: true }
+  const line = (...parts: Parameters<typeof reading>) =>
+    runningWords(reading(...parts), NOW)
 
-  it("names both, also when the arm itself puts the rule there", () => {
-    const words =
-      "The next arm trades the rule Learned odds every minute, with paper money."
-    expect(nextArmWords(reading())).toBe(words)
-    expect(nextArmWords(reading({}, { plan: null }))).toBe(words)
-    const before = { ...defaultPlan(), rule: LEARNED_ODDS }
-    expect(nextArmWords(reading({}, { plan: before }))).toBe(words)
-  })
-
-  it("names the rule and the mode that were chosen", () => {
-    expect(nextArmWords(reading({}, { mode: "demo", plan }))).toBe(
-      "The next arm trades the rule Learned odds, with play money on Kalshi's demo exchange."
+  it("names the strategy, the money and the end", () => {
+    expect(line()).toBe(
+      "Trades Learned odds 2: every minute with paper money, until Dec 28, 5:22 PM."
+    )
+    expect(
+      line({ mode: "live" }, { mode: "live", plan, armedUntil: null })
+    ).toBe(
+      "Trades Learned odds 1: once a window with real money, until you stop it."
+    )
+    expect(line({}, { mode: "demo", plan })).toContain(
+      "Learned odds 1: once a window with play money on Kalshi's demo exchange"
     )
     const own = { ...plan, rule: { ...LEARNED_ODDS, cooldown: 77 } }
-    const mine = reading({}, { plan: own })
-    expect(nextArmWords(mine)).toBe(
-      `The next arm trades the rule ${mine.checksum}, with paper money.`
-    )
-    expect(nextArmWords(reading({}, { plan: { kind: "playbook" } }))).toBe(
-      "The next arm uses the playbook, with paper money."
+    expect(line({}, { plan: own })).toContain("Trades a rule of your own with")
+  })
+
+  it("says what a start would trade while nothing trades", () => {
+    const words =
+      "Nothing trades now. A start trades Learned odds 2: every minute with paper money."
+    expect(line({ state: "off" }, { enabled: false })).toBe(words)
+    expect(line({ state: "off" }, { enabled: false, plan: null })).toBe(words)
+    expect(line({ state: "stopping" }, { armedUntil: NOW })).toBe(words)
+    // Its run ended although it may trade.
+    expect(line({ state: "off" })).toBe(words)
+  })
+
+  it("names what a run under way still trades", () => {
+    expect(line({ strategy: bodyHash(LEARNED_ODDS) })).toContain(
+      "Trades Learned odds 1: once a window"
     )
   })
 
-  it("says nothing for real money, or when the commands cannot be read", () => {
-    expect(nextArmWords(reading({}, { mode: "live", plan }))).toBeNull()
+  it("says nothing when it is not known, or when a start would not help", () => {
+    for (const controlProblem of ["damaged", "unreachable"] as const)
+      expect(runningWords({ ...reading(), controlProblem }, NOW)).toBeNull()
     expect(
-      nextArmWords({ ...reading(), controlProblem: "unreachable" })
+      line({ state: "halted", problem: "The books do not match." })
     ).toBeNull()
+  })
+})
+
+describe("the two buttons", () => {
+  const buttons = (now: BotReading, at = NOW) => ({
+    start: canStart(now, at),
+    stop: canStop(now, at),
+  })
+
+  it("offer a stop while the bot may trade, and a start while it may not", () => {
+    expect(buttons(reading())).toEqual({ start: false, stop: true })
+    expect(buttons(reading({}, { armedUntil: null }))).toEqual({
+      start: false,
+      stop: true,
+    })
+    const off = { enabled: false }
+    for (const state of ["off", "halted"] as const)
+      expect(buttons(reading({ state }, off))).toEqual({
+        start: true,
+        stop: false,
+      })
+    expect(buttons(reading(null, off))).toEqual({ start: true, stop: false })
+    // Its permission has run out, and it still cancels orders.
+    expect(
+      buttons(reading({ state: "stopping" }, { armedUntil: NOW }))
+    ).toEqual({
+      start: true,
+      stop: true,
+    })
+  })
+
+  it("offer a start again when the run of a bot that may trade has ended", () => {
+    expect(buttons(reading({ state: "off" }))).toEqual({
+      start: true,
+      stop: true,
+    })
+    // Not before the bot has read the last start.
+    expect(buttons(reading({ state: "off" }, { revision: NOW })).start).toBe(
+      false
+    )
+  })
+
+  it("offer a stop when nobody can tell what the bot is told", () => {
+    for (const controlProblem of ["damaged", "unreachable"] as const)
+      expect(
+        buttons({
+          ...reading({ state: "off" }, { enabled: false }),
+          controlProblem,
+        }).stop
+      ).toBe(true)
+  })
+})
+
+describe("the strategy that a bot is assigned", () => {
+  const once = planFor(LEARNED_ODDS)
+
+  it("has its name and its note, also while nothing is chosen", () => {
+    const every = {
+      name: "Learned odds 2: every minute",
+      note: versionOf(defaultPlan().rule)?.note,
+      isChosen: true,
+      running: null,
+    }
+    expect(strategyNow(reading())).toEqual(every)
+    expect(strategyNow(reading({}, { plan: null }))).toEqual({
+      ...every,
+      isChosen: false,
+    })
+    expect(strategyNow(reading({}, { plan: once })).name).toBe(
+      "Learned odds 1: once a window"
+    )
+  })
+
+  it("is the same one whatever its size, and a rule of the owner's own has no name", () => {
+    const size = { kind: "contracts", contracts: 25 } as const
+    const sized = planFor({ ...LEARNED_ODDS, size })
+    expect(strategyNow(reading({}, { plan: sized })).name).toBe(
+      "Learned odds 1: once a window"
+    )
+    const own = planFor({ ...LEARNED_ODDS, cooldown: 77 })
+    expect(strategyNow(reading({}, { plan: own }))).toMatchObject({
+      name: "A rule of your own",
+      note: null,
+    })
+  })
+
+  it("says what a run under way still trades until the bot has changed over", () => {
+    const strategy = bodyHash(LEARNED_ODDS)
+    const running = (status: Partial<BotStatus & BotStatusDetails>) =>
+      strategyNow(reading(status)).running
+    expect(running({ strategy })).toBe("Learned odds 1: once a window")
+    expect(running({ strategy: "another" })).toBe("A rule of your own")
+    expect(running({ strategy: bodyHash(defaultPlan().rule) })).toBeNull()
+    // The last run is no run under way, and an older bot does not say.
+    expect(running({ strategy, state: "off" })).toBeNull()
+    expect(running({})).toBeNull()
   })
 })
 
@@ -341,11 +463,11 @@ describe("the 90-day paper run", () => {
   it("says what it needs from the owner while it runs", () => {
     expect(words(NOW - DAY)).toEqual([PAPER_RUN_TERMS])
     expect(words(NOW - DAY, {}, { armedUntil: 0 })[1]).toBe(
-      "The bot is not armed. The days go on without a trade until you arm it again."
+      "The bot is stopped. The days go on without a trade until you start it again."
     )
     const before = { paperOpenedTs: 0 }
     expect(words(NOW - DAY, before, { armedUntil: 0 })[1]).toBe(
-      "Its paper account opens when you arm the bot. The days count already."
+      "Its paper account opens when you start the bot. The days count already."
     )
     expect(words(NOW - DAY, before)[1]).toBe(
       "Its paper account opens once everything the old one holds has its result."
@@ -370,25 +492,45 @@ describe("the 90-day paper run", () => {
     expect(words(NOW - DAY, fallen)[0]).toContain("It fell to its stop line")
   })
 
-  it("is what the next arm goes on with, until it is over", () => {
-    expect(nextArmWords(begun(NOW - DAY).now)).toBe(
-      "The next arm goes on with the 90-day run, with paper money."
+  it("is what the bot is on, or what waits for a start, until it is over", () => {
+    const line = (...parts: Parameters<typeof begun>) =>
+      runningWords(begun(...parts).now, NOW)
+    expect(line(NOW - DAY)).toBe(
+      "On the 90-day run, with paper money. 89 of 90 days are left."
     )
-    expect(nextArmWords(begun(NOW - 90 * DAY).now)).toBe(PAPER_RUN_OVER)
+    expect(line(NOW - DAY, { state: "off" }, { enabled: false })).toBe(
+      "The 90-day run is waiting. 89 of 90 days are left, and they go on without a trade until you start the bot."
+    )
+    expect(line(NOW - 90 * DAY)).toBe("The 90-day run is over: missed.")
   })
 
-  it("says before the start and before the end what goes with the old account", () => {
-    const start = actionWords("paper_run", reading(), NOW)
+  it("says before a start what goes with the old account, and what goes on", () => {
+    const start = actionWords("paper_run", reading({ openEnds: true }), NOW)
     expect(start[0]).toContain(
-      "This opens a new paper account with $10,000 and ends the run under way now."
+      "This opens a new paper account with $10,000 in place of the one on this page."
     )
     expect(start[1]).toBe(PAPER_RUN_TERMS)
-    expect(start).toContain(
-      "The rule and the limits are fixed until you end it. No real money is involved."
+    expect(start).toHaveLength(3)
+    const goesOn = begun(NOW - DAY, { openEnds: true }).now
+    expect(actionWords("paper_run", goesOn, NOW)).toEqual([
+      "The bot goes on with the 90-day run in the same paper account. 89 of 90 days are left.",
+    ])
+    expect(actionWords("paper_run", begun(NOW - 90 * DAY).now, NOW)[0]).toBe(
+      start[0]
     )
-    const end = actionWords("paper_run", begun(NOW - DAY).now, NOW)
-    expect(end[0]).toBe(
-      "This opens a new paper account with $1,000 and ends the 90-day run. It cannot be taken up again."
+    expect(actionWords("paper_run", begun(NOW - DAY).now, NOW)[1]).toBe(
+      "This version of the bot trades for 31 days at a time. Start it again after that."
+    )
+  })
+
+  it("ends with a start on the assigned strategy, which says so", () => {
+    const { now } = begun(NOW - DAY)
+    expect(startStrategyName(now)).toBe("Learned odds 2: every minute")
+    expect(actionWords("arm", now, NOW)[1]).toBe(
+      "This ends the 90-day run, which cannot be taken up again, and opens a new paper account with $1,000. The trade record stays."
+    )
+    expect(actionWords("stop", now, NOW)).toContain(
+      "The days of the 90-day run go on. The next start can go on with it."
     )
   })
 })
@@ -412,18 +554,14 @@ describe("whether a stop can be told to sell", () => {
 describe("what an action will do", () => {
   it("says that stop now ends the run and holds what is held", () => {
     expect(actionWords("stop", reading(), NOW)).toEqual([
-      "Stop now switches the bot off. The run ends and every waiting order is canceled.",
+      "The bot opens nothing new, and every waiting order is canceled.",
       "What it holds stays open until the result.",
-      "It trades again only after you arm it again.",
     ])
   })
 
   it("says that stop now sells what is held when that is switched on", () => {
     expect(
       actionWords("stop", reading({}, { flattenOnStop: true }), NOW)[1]
-    ).toBe("It then sells what it holds, for up to 5¢ less than the best bid.")
-    expect(
-      actionWords("disarm", reading({}, { flattenOnStop: true }), NOW)[1]
     ).toBe("It then sells what it holds, for up to 5¢ less than the best bid.")
   })
 
@@ -436,34 +574,33 @@ describe("what an action will do", () => {
     )
   })
 
-  it("says whose money arming puts at stake, and which rule trades without a choice", () => {
-    expect(actionWords("arm", reading(), NOW)).toEqual([
-      "Arming lets the bot open positions with paper money for the time you choose, inside the limits on this page. No real money is involved.",
-    ])
+  it("says what a start trades and with whose money, also without a choice", () => {
+    const first =
+      "The bot trades Learned odds 2: every minute with paper money. No real money is involved."
+    expect(actionWords("arm", reading(), NOW)).toEqual([first])
     expect(actionWords("arm", reading(null, { plan: null }), NOW)).toEqual([
-      "Arming lets the bot open positions with paper money for the time you choose, inside the limits on this page. No real money is involved.",
-      "No rule is chosen yet, so it trades the rule Learned odds every minute, in a run that does not count as proof.",
-      "There are no trading settings yet, so this arm sets them: $10.00 to $250.00 a trade. The limits change with them, to a loss of $250.00 on one market, $500.00 on everything open and $500.00 in a day.",
-      "No bot has reported yet. The permission waits in file storage, and a bot that starts while it lasts begins to trade.",
+      first,
+      "There are no trading settings yet, so this start sets them: $10.00 to $250.00 a trade. The limits change with them, to a loss of $250.00 on one market, $500.00 on everything open and $500.00 in a day.",
+      "No bot has reported yet. The start waits in file storage, and a bot that reads it while it lasts begins to trade.",
     ])
-    // The rule that was on duty before makes room for the new one.
-    const before = { ...defaultPlan(), rule: LEARNED_ODDS }
-    expect(actionWords("arm", reading({}, { plan: before }), NOW)[1]).toBe(
-      "The rule on duty has changed: from this arm on it trades the rule Learned odds every minute, in a run that does not count as proof."
-    )
+    // Whatever was assigned stays: a start never puts another rule on duty.
+    const chosen = { ...defaultPlan(), rule: LEARNED_ODDS }
+    expect(actionWords("arm", reading({}, { plan: chosen }), NOW)).toEqual([
+      "The bot trades Learned odds 1: once a window with paper money. No real money is involved.",
+    ])
     expect(actionWords("arm", reading({}, { mode: "demo" }), NOW)[0]).toContain(
       "play money on Kalshi's demo exchange"
     )
   })
 
-  it("says what the first arm sets, once, and only to a bot that reads it", () => {
+  it("says what the first start sets, once, and only to a bot that reads it", () => {
     const line = (control: Partial<BotControl>, status = { money: null }) =>
       actionWords("arm", reading(status, control), NOW).slice(1)
     expect(line({})).toHaveLength(1)
     expect(line({})[0]).toContain("$10.00 to $250.00 a trade")
     const chosen = { ...DEFAULT_LIMITS, maxOrderContracts: 100 }
     expect(line({ limits: chosen })).toEqual([
-      "There are no trading settings yet, so this arm sets them: $10.00 to $250.00 a trade. The limits stay as they are.",
+      "There are no trading settings yet, so this start sets them: $10.00 to $250.00 a trade. The limits stay as they are.",
     ])
     expect(line({ money: DEFAULT_MONEY, limits: PAPER_LIMITS })).toEqual([])
     expect(line({ mode: "demo" })).toEqual([])
@@ -472,11 +609,11 @@ describe("what an action will do", () => {
     expect(
       actionWords("arm", reading({}, { money: DEFAULT_MONEY }), NOW).slice(1)
     ).toEqual([
-      "This version of the bot cannot read the trading settings, so this arm removes them. Each trade then has the size in the rule.",
+      "This version of the bot cannot read the trading settings, so this start removes them. Each trade then has the size in the rule.",
     ])
   })
 
-  it("warns before an arm when a limit is smaller than one trade", () => {
+  it("warns before a start when a limit is smaller than one trade", () => {
     const limits = { ...PAPER_LIMITS, maxOrderContracts: 10 }
     expect(
       actionWords(
@@ -491,7 +628,7 @@ describe("what an action will do", () => {
     expect(actionWords("clear", reading(), NOW)).toEqual([
       "Clearing tells the bot to count this order as over, with nothing more traded. Nothing is sent to the exchange.",
       "It was an order on paper, so no real money is in it.",
-      "If a trade turns up later all the same, the bot still books it. It trades again only after you arm it again.",
+      "If a trade turns up later all the same, the bot still books it. It trades again only after you start it again.",
     ])
     // The order went where the bot trades, not where the next run will.
     expect(
@@ -502,10 +639,44 @@ describe("what an action will do", () => {
     )
   })
 
-  it("has one plain sentence about real money", () => {
-    expect(NO_REAL_MONEY).toBe(
-      "Real money is not connected in this version of the bot. It trades on paper and on Kalshi's demo exchange."
+  it("says before a start with real money what can be lost", () => {
+    const arm = (limits: BotControl["limits"]) => {
+      const armed = reading({ mode: "live" }, { mode: "live", limits })
+      return actionWords("arm", armed, NOW)
+    }
+    const set = {
+      ...DEFAULT_LIMITS,
+      maxOrderContracts: 10,
+      maxDailyLoss: 60_000_000,
+    }
+    expect(arm(set)[0]).toContain("with real money")
+    expect(arm(set)[0]).toContain("you can lose what it pays")
+    expect(arm(set)[1]).toBe(
+      "Each trade is for 10 contracts. An order is for 10 contracts at most. It stops for the day after losing $60.00."
     )
+    const off = { ...set, maxOrderContracts: null, maxDailyLoss: null }
+    expect(arm(off)[1]).toBe(
+      "Each trade is for 10 contracts. An order has no largest size. There is no limit on what it may lose in a day."
+    )
+  })
+
+  it("says what the trading settings change, and where the account is", () => {
+    const today = { money: null, openEnds: true }
+    const settings = (side: Partial<BotStatus & BotStatusDetails>) =>
+      actionWords("money", reading(side, { mode: side.mode ?? "paper" }), NOW)
+    expect(settings({ ...today, mode: "live" })).toEqual([
+      "The strategy decides what to buy and when. You decide everything about the money, and the bot goes by these settings alone.",
+      "The account is the one at Kalshi. New settings apply from the bot's next look, also to a run that is under way.",
+      "Leave a limit empty for no limit.",
+    ])
+    expect(settings(today)).toHaveLength(2)
+    // An older bot cannot read an empty limit.
+    expect(settings({ money: null })).toHaveLength(1)
+  })
+
+  it("says whose money each of the two bots trades", () => {
+    expect(SIDE_WORDS.real).toContain("your money")
+    expect(SIDE_WORDS.paper).toContain("No real money")
   })
 })
 
@@ -518,7 +689,7 @@ describe("what could not be read", () => {
     expect(
       readingProblems({ controlProblem: "damaged", statusUnreachable: false })
     ).toEqual([
-      "The bot's commands in file storage are damaged. They read as off, so the bot opens nothing. Arm the bot to write them anew.",
+      "The bot's commands in file storage are damaged. They read as off, so the bot opens nothing. Start the bot to write them anew.",
     ])
   })
 
@@ -814,7 +985,7 @@ describe("the result of the chain check", () => {
       ok: false,
       title: "The signal log is broken at line 9",
       detail:
-        "Line 9 was changed after it was written. Checked at 2:22:30 PM. From there on the log cannot be trusted. Find out what changed it before you arm the bot again.",
+        "Line 9 was changed after it was written. Checked at 2:22:30 PM. From there on the log cannot be trusted. Find out what changed it before you start the bot again.",
     })
   })
 
@@ -847,6 +1018,26 @@ describe("what was asked for and what the bot goes by", () => {
     )
     expect(askedWords(asked(100, NOW), most)).toBe("You asked for 100")
     expect(askedWords({ ...asked(100), status: null }, most)).toBeNull()
+  })
+
+  it("knows a limit that is off from one that is not known", () => {
+    const daily = LIMIT_FIELDS.find(({ key }) => key === "maxDailyLoss")
+    if (!daily) throw new Error("The field is not there.")
+    const limited = (maxDailyLoss: number | null) => ({
+      ...DEFAULT_LIMITS,
+      maxDailyLoss,
+    })
+    const both = (inForce: number | null, wanted: number | null) =>
+      askedWords(
+        reading(
+          { mode: "live", limits: limited(inForce) },
+          { mode: "live", limits: limited(wanted), revision: NOW }
+        ),
+        daily
+      )
+    expect(both(60_000_000, null)).toBe("You asked for no limit")
+    expect(both(null, 60_000_000)).toBe("You asked for $60.00")
+    expect(both(null, null)).toBeNull()
   })
 })
 
@@ -889,7 +1080,7 @@ describe("a line of the list of commands", () => {
         )
       )
     ).toEqual({
-      title: "Arm for 4 hours",
+      title: "Start for 4 hours",
       detail: "Written to the bot's commands.",
     })
     expect(
@@ -911,6 +1102,12 @@ describe("a line of the list of commands", () => {
         )
       ).title
     ).toBe("Clear a lost order")
+    const assigned = (strategy: string) =>
+      commandWords(entry({ kind: "assign", strategy }, null)).title
+    expect(assigned("version:learned-odds@2")).toBe(
+      "Assign Learned odds 2: every minute"
+    )
+    expect(assigned("saved:mine")).toBe("Assign a rule of your own")
     const { openedTs: _, ...money } = DEFAULT_MONEY
     const set = { kind: "money", money, limits: DEFAULT_LIMITS } as const
     expect(commandWords(entry({ ...set, newAccount: false }, null)).title).toBe(
@@ -920,11 +1117,11 @@ describe("a line of the list of commands", () => {
       "Open a new paper account with $1,000.00"
     )
     expect(commandWords(entry({ kind: "stop", sells: true }, null)).title).toBe(
-      "Stop now, asked to sell what it holds"
+      "Stop, asked to sell what it holds"
     )
     expect(
       commandWords(entry({ kind: "stop", sells: false }, null)).title
-    ).toBe("Stop now")
+    ).toBe("Stop")
     expect(
       [true, false].map(
         (starts) =>
@@ -936,7 +1133,7 @@ describe("a line of the list of commands", () => {
       commandWords(entry({ kind: "size", contracts: 5 }, null)).title
     ).toBe("Change the order size to 5 contracts")
     expect(commandWords(entry({ kind: "disarm" }, null))).toEqual({
-      title: "Disarm",
+      title: "Take the permission to trade back",
       detail:
         "What came of it was not written down. It may or may not have reached the bot's commands.",
     })

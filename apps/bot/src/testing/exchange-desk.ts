@@ -1,0 +1,244 @@
+/**
+ * A trader against the stand-in exchange on this computer, through the real
+ * gateway. Nothing here reaches Kalshi: the gateway refuses every address that is
+ * neither Kalshi's nor this computer's, and it always gets this computer's.
+ */
+import type { BotControl, LiveEvent, MarketSpec, Rule } from "@ktrader/core"
+import { CONTRACT, DEFAULT_LIMITS, DOLLAR } from "@ktrader/core"
+import { ruleWith } from "@ktrader/core/sim/testing"
+import type { BotOwner, DocumentStore } from "@ktrader/db"
+import {
+  changeBotControl,
+  memoryStore,
+  readBotStatus,
+  readSignals,
+} from "@ktrader/db"
+import { NOON, testClock, windowSpec } from "@ktrader/kalshi/testing/markets"
+import { MockExchange } from "@ktrader/kalshi/testing/mock-exchange"
+import type { Trouble } from "@ktrader/kalshi/testing/mock-exchange"
+
+import type { Trader, TraderOptions } from "../trader"
+import { venueOpener } from "../venues"
+import { fedWith, NO_TRADE_KEY, OWNER, plainEngine } from "./bench"
+
+export const first = windowSpec(NOON)
+/** A second contract that trades at the same time and closes a minute earlier. */
+export const second = windowSpec(NOON, {
+  ticker: "KXBTC15M-27JAN051214-14",
+  closeTs: NOON + 14 * 60_000,
+})
+export const A = first.ticker
+export const B = second.ticker
+export const CREATE = "POST /portfolio/events/orders"
+
+/** Quick enough for tests. They move the clock ahead, which must not look like silence. */
+export const GATEWAY_TIMING = {
+  silenceMs: 1e9,
+  retryMs: 10,
+  longestRetryMs: 40,
+  spacingMs: 5,
+  tickMs: 5,
+  answerMs: 1_500,
+  graceMs: 150,
+  unclearMs: 20,
+  routineMs: 200,
+  stopMs: 2_000,
+}
+const TIMING: TraderOptions["timing"] = {
+  controlMs: 20,
+  heartbeatMs: 300,
+  leaseMs: 1_200,
+  leaseRetryMs: 30,
+  answerMs: 2_500,
+  fillWaitMs: 4_000,
+  // Longer than any jump of the clock below: the gateway gets its chance to find out first.
+  doubtMs: 120_000,
+  positionsMs: 200,
+  recheckMs: 100,
+  leaveMs: 1_500,
+  venueRetryMs: 50,
+}
+export const LIMITS = {
+  ...DEFAULT_LIMITS,
+  maxQuoteAgeMs: 60_000,
+  minSecondsToClose: 5,
+}
+
+/** Buys two YES contracts at the price on offer. */
+export const TAKE = ruleWith({ size: { kind: "contracts", contracts: 2 } })
+/** Bids for two contracts one cent above the best bid, and waits. */
+export const WAIT = ruleWith({
+  size: { kind: "contracts", contracts: 2 },
+  order: { kind: "wait", offset: 1, cancelAfter: 600, cancelOnMove: null },
+  filters: { maxSpread: 20 },
+})
+
+const running: { stop: () => unknown }[] = []
+/** Ends every stand-in exchange that a test started. For `afterEach`. */
+export async function stopAll(): Promise<void> {
+  for (const item of running.splice(0).reverse()) await item.stop()
+}
+
+export const later = (ms: number) =>
+  new Promise((resolve) => setTimeout(resolve, ms))
+
+/** A trader of the demo exchange, or with `side: "real"` one that trades real money. Both reach the stand-in only. */
+export async function setUp(side: "demo" | "real" = "demo") {
+  const isReal = side === "real"
+  const owner: BotOwner = isReal ? { ...OWNER, side } : OWNER
+  const clock = testClock(NOON + 60_000)
+  const exchange = await MockExchange.start({ now: clock.now })
+  running.push(exchange)
+  const store: DocumentStore = memoryStore()
+  const traders: Trader[] = []
+  let specs: MarketSpec[] = [first, second]
+  const shown = new Map<string, [bid: number, ask: number, qty: number]>()
+  for (const spec of specs) exchange.floor.addMarket(spec)
+
+  const eventsOf = (ticker: string): LiveEvent[] => {
+    const [bid, ask, qty] = shown.get(ticker) ?? [0, 0, 0]
+    const ts = clock.now()
+    return [
+      {
+        type: "quotes",
+        quotes: [
+          { ticker, ts, bid, bidQty: qty, ask, askQty: qty, last: null },
+        ],
+      },
+      {
+        type: "book",
+        book: {
+          ticker,
+          ts,
+          bids: [{ price: bid, qty }],
+          asks: [{ price: ask, qty }],
+        },
+      },
+    ]
+  }
+  const tell = (events: LiveEvent[]): void => {
+    for (const trader of traders)
+      for (const event of events) trader.hear(event, clock.now())
+  }
+
+  const setting = {
+    clock,
+    exchange,
+    owner,
+    store,
+    traders,
+    /** Sets the prices of everyone else on the exchange, in cents, and tells the traders. */
+    show(ticker: string, bid: number, ask: number, contracts = 5): void {
+      const qty = contracts * CONTRACT
+      exchange.floor.setBook(ticker, {
+        bid: [[bid * 100, qty]],
+        ask: [[ask * 100, qty]],
+      })
+      shown.set(ticker, [bid * 100, ask * 100, qty])
+      tell(eventsOf(ticker))
+    },
+    /** The exchange decides a market, and the stream says so. */
+    settle(ticker: string, result: "yes" | "no"): void {
+      exchange.settle(ticker, result)
+      specs = specs.map((spec) =>
+        spec.ticker === ticker
+          ? { ...spec, status: "determined", result }
+          : spec
+      )
+      tell([{ type: "markets", markets: specs }])
+    },
+    /** A process with a trader in it. Its gateway talks to the stand-in exchange only. */
+    trader(holder: string, options: Partial<TraderOptions> = {}): Trader {
+      const switches = { allowDemo: !isReal }
+      const { engine } = plainEngine()
+      const trader = fedWith(engine, {
+        store,
+        viewer: owner,
+        holder,
+        switches,
+        paperCash: 1_000 * DOLLAR,
+        shiftEndsTs: null,
+        timing: TIMING,
+        open: venueOpener({
+          switches,
+          holder,
+          demoKey: exchange.credentials,
+          tradeKey: isReal
+            ? { credentials: exchange.credentials }
+            : NO_TRADE_KEY,
+          gateway: {
+            hosts: exchange.hosts,
+            timing: GATEWAY_TIMING,
+            now: clock.now,
+          },
+        }),
+        ...options,
+      })
+      traders.push(trader)
+      running.push({ stop: () => trader.state && undefined })
+      trader.hear({ type: "markets", markets: specs }, clock.now())
+      for (const ticker of shown.keys())
+        for (const event of eventsOf(ticker)) trader.hear(event, clock.now())
+      return trader
+    },
+    /** The process dies: nobody looks any more, and its connection is gone. */
+    kill(trader: Trader): void {
+      traders.splice(traders.indexOf(trader), 1)
+      exchange.disconnect()
+    },
+    arm: (rule: Rule, changes: Partial<BotControl> = {}) =>
+      changeBotControl(store, owner, clock.now(), () => ({
+        enabled: true,
+        mode: isReal ? "live" : "demo",
+        plan: { kind: "rule", rule, counted: false, checksum: null },
+        limits: LIMITS,
+        armedTs: clock.now(),
+        armedUntil: clock.now() + 3_600_000,
+        flattenOnStop: false,
+        ...changes,
+      })),
+    control: (change: Partial<BotControl>) =>
+      changeBotControl(store, owner, clock.now(), () => change),
+    /** Every trader looks, again and again, until `check` holds. */
+    async until(check: () => unknown, timeoutMs = 8_000): Promise<void> {
+      const end = performance.now() + timeoutMs
+      for (;;) {
+        for (const trader of [...traders]) await trader.look(clock.now())
+        try {
+          await check()
+          return
+        } catch (error) {
+          if (performance.now() > end) throw error
+        }
+        await later(10)
+      }
+    },
+    /** Lets `ms` pass with every trader looking. */
+    async pass(ms: number): Promise<void> {
+      const end = performance.now() + ms
+      while (performance.now() < end) {
+        for (const trader of [...traders]) await trader.look(clock.now())
+        await later(10)
+      }
+    },
+    status: () => readBotStatus(store, owner),
+    signals: async () =>
+      (await readSignals(store, owner)).map(({ line }) => line),
+    /** Orders that reached the exchange, by our own id. */
+    created(): string[] {
+      return exchange.floor.account(0).orders.map(({ clientId }) => clientId)
+    },
+    /** What the exchange says we hold. */
+    held(ticker: string): number {
+      const { positions } = exchange.floor.account(0)
+      return positions.find((one) => one.ticker === ticker)?.qty ?? 0
+    },
+    trouble(trouble: Trouble, times = 1): void {
+      exchange.trouble(CREATE, trouble, times)
+    },
+  }
+  return setting
+}
+
+export const positionOf = (trader: Trader, ticker: string): number =>
+  trader.state?.account.positions[ticker]?.qty ?? 0

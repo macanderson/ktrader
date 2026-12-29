@@ -4,10 +4,10 @@
  */
 import type { Reaction, Rule } from "@ktrader/core"
 import { BOT_REACTION, HAND_REACTION } from "@ktrader/core"
-import { PRESETS } from "@ktrader/core/rules/presets"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { withBankroll } from "@ktrader/core/rules/size"
 import { tradeHash } from "@ktrader/core/rules/trade-hash"
+import { STRATEGY_VERSIONS, versionName } from "@ktrader/core/strategy/catalog"
 
 import type { DatasetView, RunView, SavedRuleView, StartRequest } from "./api"
 import { missingIn } from "./calendar"
@@ -16,7 +16,7 @@ import type { Draft } from "./draft"
 
 export interface Settings {
   datasetId: string
-  /** Where the rule in the form came from: `preset:<id>` or `saved:<id>`. */
+  /** Where the rule in the form came from: `version:<id>` or `saved:<id>`. */
   source: string
   draft: Draft
   /** The first and the last day of the run, as "2026-10-05". */
@@ -42,7 +42,7 @@ export interface RuleChoice {
   note: string | null
 }
 
-/** The rules to start from for this data: the owner's own first, then the ready-made ones. */
+/** The rules to start from for this data: the owner's own first, then ktrader's strategies. */
 export function ruleChoices(
   dataset: DatasetView,
   rules: readonly SavedRuleView[]
@@ -62,15 +62,13 @@ export function ruleChoices(
             ? null
             : "Committed. It cannot be changed: a change makes it another rule.",
       })),
-    ...PRESETS.filter(({ rule }) => fits(rule)).map(
-      ({ id, name, note, rule }) => ({
-        value: `preset:${id}`,
-        label: name,
-        group: "Ready-made",
-        rule,
-        note,
-      })
-    ),
+    ...STRATEGY_VERSIONS.filter(({ rule }) => fits(rule)).map((version) => ({
+      value: `version:${version.id}`,
+      label: versionName(version),
+      group: "Strategies",
+      rule: version.rule,
+      note: version.note,
+    })),
   ]
 }
 

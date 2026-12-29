@@ -44,6 +44,7 @@ import type {
 import {
   BOT_REACTION,
   DEFAULT_LIMITS,
+  defaultPlan,
   feePerContract,
   normCdf,
   opposite,
@@ -51,11 +52,10 @@ import {
 } from "@ktrader/core"
 import { createFlowTracker } from "@ktrader/core/flow/stats"
 import { planOf } from "@ktrader/core/plan"
-import { PRESETS } from "@ktrader/core/rules/presets"
 import { createRandom } from "@ktrader/core/testing/random"
 import { formatEvent, formatMarket } from "@ktrader/kalshi/tickers"
 
-import type { PlaybookData } from "@/components/playbook"
+import type { Accounts } from "@/app/bot/api"
 import type { TierRecord } from "@/lib/records"
 
 export const SAMPLE_NOW = Date.UTC(2026, 11, 9, 19, 23, 18)
@@ -1286,7 +1286,6 @@ export const sampleBot: BotStatus = {
   state: "running",
   stopReason: null,
   note: "Watching the 2:15 to 2:30 window. The rule has no signal right now.",
-  liveAllowed: false,
   limits: DEFAULT_LIMITS,
   cash: dollars(1000),
   atRisk: dollars(5.5),
@@ -1329,31 +1328,13 @@ export const stoppedBot: BotStatus = {
   positions: [],
 }
 
-/** A real-money bot that fell silent with a position open. */
-export const silentBot: BotStatus = {
-  ...sampleBot,
-  mode: "live",
-  liveAllowed: true,
-  heartbeatTs: SAMPLE_NOW - 4 * MINUTE,
-  pnlTotal: dollars(12.6),
-}
-
-export const samplePlaybook: PlaybookData = {
-  rules: PRESETS,
-  choice: {
-    ruleId: "late-favorite",
-    share: 0.78,
-    standings: [
-      { ruleId: "late-favorite", results: 412, edge: 0.71, doubt: 0.38 },
-      { ruleId: "follow-bitcoin", results: 268, edge: 0.22, doubt: 0.61 },
-      { ruleId: "both-sides", results: 951, edge: -0.18, doubt: 0.4 },
-      { ruleId: "snap-back", results: 377, edge: -0.62, doubt: 0.58 },
-      { ruleId: "big-orders", results: 190, edge: -1.05, doubt: 0.77 },
-    ].map(({ edge, doubt, ...standing }) => ({
-      ...standing,
-      edge: cents(edge),
-      doubt: cents(doubt),
-      chance: normCdf(edge / doubt),
-    })),
+/** What the accounts of a made-up owner are worth. */
+export const sampleAccounts: Accounts = {
+  real: { total: 212_400_000, ts: SAMPLE_NOW, isOld: false },
+  paper: { total: 1_036_720_000, ts: SAMPLE_NOW, isOld: false },
+  signal: {
+    side: "paper",
+    rule: defaultPlan().rule,
+    name: "Learned odds 2: every minute",
   },
 }

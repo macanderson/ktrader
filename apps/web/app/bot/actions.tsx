@@ -1,5 +1,6 @@
 "use client"
 
+import { knowsOpenEnds } from "@ktrader/core"
 import { Button } from "@ktrader/ui/components/button"
 import {
   Dialog,
@@ -23,17 +24,20 @@ import {
   type LimitKey,
   limitTexts,
   type LimitTexts,
+  NO_LIMIT,
   parseLimits,
 } from "./limits"
-import { choosesSale, lostOrders, paperRunOf } from "./reading"
+import { choosesSale, keepsPaperRun, lostOrders, paperRunOf } from "./reading"
 import type { Sent } from "./store"
 import {
   actionWords,
-  ARM_WAITS,
   askedWords,
-  mustArmWait,
-  nextArmWords,
-  NO_REAL_MONEY,
+  canStart,
+  canStop,
+  mustStartWait,
+  SIDE_WORDS,
+  START_WAITS,
+  startStrategyName,
 } from "./words"
 
 /** Gives a command to the server and says how it went. Never rejects. */
@@ -41,16 +45,33 @@ export type SendCommand = (command: BotCommand) => Promise<Sent>
 
 const HOUR = 3_600_000
 
-/** How long a permission can be asked for. All of them fit paper money and the demo exchange. */
-const SPANS = [
+interface Span {
+  value: string
+  label: string
+  /** Null lasts until the owner takes it back. */
+  ms: number | null
+}
+
+const FOUR_HOURS: Span = { value: "4h", label: "4 hours", ms: 4 * HOUR }
+const UNTIL_STOPPED: Span = { value: "on", label: "Until I stop it", ms: null }
+
+/** How long a permission can be asked for, next to one without an end. */
+const SPANS: readonly Span[] = [
   { value: "1h", label: "1 hour", ms: HOUR },
-  { value: "4h", label: "4 hours", ms: 4 * HOUR },
+  FOUR_HOURS,
   { value: "12h", label: "12 hours", ms: 12 * HOUR },
   { value: "1d", label: "1 day", ms: 24 * HOUR },
   { value: "7d", label: "1 week", ms: 7 * 24 * HOUR },
   { value: "31d", label: "31 days", ms: 31 * 24 * HOUR },
-] as const
-type SpanName = (typeof SPANS)[number]["value"]
+]
+
+/** How long a bot can be started for, and what the dialog opens on. An older bot knows no permission without an end. */
+const spansFor = (
+  status: BotReading["status"]
+): { spans: readonly Span[]; first: Span } =>
+  knowsOpenEnds(status)
+    ? { spans: [UNTIL_STOPPED, ...SPANS], first: UNTIL_STOPPED }
+    : { spans: SPANS, first: FOUR_HOURS }
 
 /** What a dialog needs to send one command and to say how it went. */
 export function useSend(onCommand: SendCommand, onDone: (sent: Sent) => void) {
@@ -99,13 +120,14 @@ export function NotNow() {
   )
 }
 
-type Action = "arm" | "disarm" | "stop"
+/** What a start trades: the strategy that is assigned, or the 90-day paper run. */
+type Runs = "strategy" | "paper_run"
 
 /**
- * Arm, disarm and stop now. Each opens a dialog that says what it will do, and
- * only its button there gives the command. Real money has no button: this
- * version of the bot does not trade it. Whether a stop also sells is chosen in
- * its dialog, on paper only.
+ * One start and one stop. Each opens a dialog that says what it will do, and only
+ * its button there gives the command. A start on paper chooses between the assigned
+ * strategy and the 90-day run. Whether a stop also sells is chosen in its dialog, on
+ * paper only.
  */
 export function BotActions({
   reading,
@@ -116,80 +138,62 @@ export function BotActions({
   now: number
   onCommand: SendCommand
 }) {
-  const [open, setOpen] = React.useState<Action | null>(null)
+  const [open, setOpen] = React.useState<"start" | "stop" | null>(null)
   const [done, setDone] = React.useState<string | null>(null)
-  const [span, setSpan] = React.useState<SpanName>("4h")
+  const { spans, first } = spansFor(reading.status)
+  const [span, setSpan] = React.useState(first.value)
+  const [runs, setRuns] = React.useState<Runs>("strategy")
   const [sells, setSells] = React.useState(false)
   const { isSending, problem, send, forget } = useSend(onCommand, (sent) => {
     setOpen(null)
     setDone(sent.text)
   })
-  const { control, status, controlProblem } = reading
-  const isLive = control.mode === "live"
-  const isArmed = control.enabled && control.armedUntil > now
+  const { control } = reading
   const canSell = choosesSale(reading)
-  const nextArm = nextArmWords(reading)
-  const armWaits = !isLive && mustArmWait(reading, now)
-  // After the 90-day run there is nothing to arm for until it is ended.
-  const paperRun = paperRunOf(reading, now)
-  const isRunOver = paperRun !== null && paperRun.state !== "running"
-  // Anything that might be on can be told to stop, also when the commands cannot be read.
-  const canStop =
-    control.enabled ||
-    controlProblem === "damaged" ||
-    controlProblem === "unreachable" ||
-    (status !== null && status.state !== "off")
-  const show = (action: Action): void => {
+  const startWaits = mustStartWait(reading, now)
+  const isStrategy = runs === "strategy"
+  const show = (action: "start" | "stop"): void => {
     forget()
     setDone(null)
     setSells(control.flattenOnStop)
+    // A 90-day run that is under way goes on, unless something else is chosen.
+    setRuns(
+      paperRunOf(reading, now)?.state === "running" ? "paper_run" : "strategy"
+    )
     setOpen(action)
   }
   const close = (isOpen: boolean): void => {
     if (!isOpen && !isSending) setOpen(null)
   }
-  const picked = SPANS.find(({ value }) => value === span) ?? SPANS[1]
+  const picked = spans.find(({ value }) => value === span) ?? first
   return (
     <div className="grid gap-3">
       <div className="flex flex-wrap gap-2.5">
-        {!isLive && (
+        {canStart(reading, now) && (
           <Button
-            disabled={armWaits || isRunOver}
-            onClick={() => show("arm")}
+            disabled={startWaits}
+            onClick={() => show("start")}
             className="touch-target"
           >
-            {isArmed ? "Arm for longer" : "Arm the bot"}
+            Start the bot
           </Button>
         )}
-        {isArmed && (
-          <Button
-            variant="outline"
-            onClick={() => show("disarm")}
-            className="touch-target"
-          >
-            Disarm
-          </Button>
-        )}
-        {canStop && (
+        {canStop(reading, now) && (
           <Button
             variant="destructive"
             onClick={() => show("stop")}
             className="touch-target"
           >
-            Stop now
+            Stop the bot
           </Button>
         )}
       </div>
       <p className="max-w-[62ch] text-ui text-muted-foreground">
-        {NO_REAL_MONEY}
-        {isLive && " So there is nothing to arm here."}
+        {SIDE_WORDS[reading.side]}
       </p>
-      {nextArm !== null && (
-        <p className="max-w-[62ch] text-ui text-muted-foreground">{nextArm}</p>
-      )}
-      {armWaits && (
+      {startWaits && (
         <p className="max-w-[62ch] text-ui text-muted-foreground">
-          {ARM_WAITS}
+          {START_WAITS}
         </p>
       )}
       <p
@@ -199,48 +203,63 @@ export function BotActions({
         {done}
       </p>
 
-      <Dialog open={open === "arm"} onOpenChange={close}>
+      <Dialog open={open === "start"} onOpenChange={close}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Arm the bot</DialogTitle>
-            <Words lines={actionWords("arm", reading, now)} />
+            <DialogTitle>Start the bot</DialogTitle>
+            <Words
+              lines={actionWords(
+                isStrategy ? "arm" : "paper_run",
+                reading,
+                now
+              )}
+            />
           </DialogHeader>
-          <SelectField
-            label="How long it may trade"
-            hint="When the time is over it opens nothing new. Arm it again to go on."
-            value={span}
-            onChange={setSpan}
-            choices={SPANS}
-          />
+          {control.mode === "paper" && keepsPaperRun(reading) && (
+            <SelectField
+              label="What it trades"
+              value={runs}
+              onChange={(value) =>
+                setRuns(value === "paper_run" ? "paper_run" : "strategy")
+              }
+              choices={[
+                { value: "strategy", label: startStrategyName(reading) },
+                { value: "paper_run", label: "The 90-day run" },
+              ]}
+            />
+          )}
+          {isStrategy && (
+            <SelectField
+              label="How long it may trade"
+              hint={
+                picked.ms === null
+                  ? "It trades until you stop it, or until a limit stops it."
+                  : "When the time is over it opens nothing new. Start it again to go on."
+              }
+              value={span}
+              onChange={setSpan}
+              choices={spans}
+            />
+          )}
           <Problem problem={problem} />
           <DialogFooter>
             <NotNow />
             <Button
-              disabled={isSending || armWaits}
-              onClick={() => void send({ kind: "arm", forMs: picked.ms })}
+              disabled={isSending || startWaits}
+              onClick={() =>
+                void send(
+                  isStrategy
+                    ? { kind: "arm", forMs: picked.ms }
+                    : { kind: "paper_run", starts: true }
+                )
+              }
               className="touch-target"
             >
-              {isSending ? "Arming" : `Arm for ${picked.label}`}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={open === "disarm"} onOpenChange={close}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Disarm the bot</DialogTitle>
-            <Words lines={actionWords("disarm", reading, now)} />
-          </DialogHeader>
-          <Problem problem={problem} />
-          <DialogFooter>
-            <NotNow />
-            <Button
-              disabled={isSending}
-              onClick={() => void send({ kind: "disarm" })}
-              className="touch-target"
-            >
-              {isSending ? "Disarming" : "Disarm the bot"}
+              {isSending
+                ? "Starting"
+                : control.mode === "live"
+                  ? "Start with real money"
+                  : "Start the bot"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -249,7 +268,7 @@ export function BotActions({
       <Dialog open={open === "stop"} onOpenChange={close}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Stop the bot now</DialogTitle>
+            <DialogTitle>Stop the bot</DialogTitle>
             <Words
               lines={actionWords(
                 "stop",
@@ -286,7 +305,7 @@ export function BotActions({
                 ? "Stopping"
                 : canSell && sells
                   ? "Stop and sell"
-                  : "Stop the bot now"}
+                  : "Stop the bot"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -404,7 +423,8 @@ export function ChangeLimits({
   })
   // The form starts from what was asked for, not from what the bot made of it.
   const typed = texts ?? limitTexts(reading.control.limits)
-  const parsed = parseLimits(typed)
+  const mayBeOff = knowsOpenEnds(reading.status)
+  const parsed = parseLimits(typed, mayBeOff)
   const problems: Partial<Record<LimitKey, string>> =
     isChecked && !parsed.ok ? parsed.problems : {}
   return (
@@ -469,6 +489,7 @@ export function ChangeLimits({
                 error={problems[field.key] ?? null}
                 value={typed[field.key]}
                 maxLength={16}
+                placeholder={mayBeOff ? NO_LIMIT : undefined}
                 onChange={(value) => setTexts({ ...typed, [field.key]: value })}
               />
             ))}

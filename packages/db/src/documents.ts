@@ -64,9 +64,15 @@ export function jsonDocument<T>(
   parse: (saved: unknown) => T | null,
   write: (value: T) => unknown = (value) => value
 ): JsonDocument<T> {
+  // JSON would write null for a number that is not finite, and null can mean "no limit".
+  const finite = (_key: string, part: unknown): unknown => {
+    if (typeof part === "number" && !Number.isFinite(part))
+      throw new Error(`refused to save a broken ${name}`)
+    return part
+  }
   const toJson = (value: T): Uint8Array => {
-    const body = new TextEncoder().encode(JSON.stringify(write(value)))
-    // A number that is not finite becomes null in JSON. Better to fail now than to find the document damaged later.
+    const body = new TextEncoder().encode(JSON.stringify(write(value), finite))
+    // Better to fail now than to find the document damaged later.
     if (parse(fromJson(body)) === null)
       throw new Error(`refused to save a broken ${name}`)
     return body

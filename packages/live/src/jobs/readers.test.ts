@@ -15,7 +15,6 @@ import { pollNews } from "@ktrader/feeds/news/poll"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { systemClock } from "../clock"
-import { PLAYBOOKS } from "../playbook"
 import { fakePast } from "../testing/fake-past"
 import { runHistory } from "./history"
 import { runMinute } from "./minute"
@@ -28,7 +27,6 @@ import {
   loadFreshness,
   loadJournal,
   loadNews,
-  loadPlaybook,
   loadRecentJournal,
   loadScores,
   loadWeights,
@@ -49,10 +47,6 @@ const WINDOW = "KXBTC15M-26DEC281215-15"
  * before `OPENED`, nothing that came of that window may be shown.
  */
 const OPENED = SEALED_UNTIL
-const HELD = {
-  until: OPENED,
-  from: { KXBTC15M: Date.UTC(2026, 11, 6) },
-}
 const viewer: Viewer = { userId: "owner", role: "owner" }
 const offline = (): Promise<Response> =>
   Promise.reject(new Error("This machine has no network."))
@@ -285,63 +279,6 @@ describe("the readers, after the jobs have run", () => {
       )
     }
     expect(await loadWeights(blobLike(), END)).toEqual([])
-  })
-
-  it("loadPlaybook says who is on duty, and how the rules did on paper", async () => {
-    const playbook = PLAYBOOKS.KXBTC15M
-    const reading = await loadPlaybook(store, viewer, playbook, END)
-    expect(reading).toMatchObject({
-      openTs: CLOSE,
-      // In the made-up past our own odds are right, so the rule that follows them earned its place.
-      duty: {
-        calm: { ruleId: "learned-odds" },
-        wild: { ruleId: "learned-odds" },
-      },
-      choice: { ruleId: "learned-odds" },
-      held: null,
-    })
-    expect(reading?.choice?.standings).toHaveLength(playbook.rules.length)
-    expect(reading?.duty?.calm.share).toBeGreaterThan(0.5)
-    expect(reading?.duty?.calm.share).toBeLessThanOrEqual(1)
-    // It has been picked window after window for days, up to the one that is open.
-    expect(reading?.since).toBeLessThan(CLOSE - DAY)
-    expect((reading?.since ?? 1) % (15 * MINUTE)).toBe(0)
-    expect(reading?.through).toBeGreaterThan(START - 60 * MINUTE)
-
-    // Before the weeks were opened, how the rules did rested on sealed windows.
-    const shut = await loadPlaybook(store, viewer, playbook, OPENED - 1)
-    expect(shut).toMatchObject({ choice: null, held: HELD })
-    expect(JSON.stringify(shut)).not.toContain("standings")
-
-    // A day on, without a run in between, the record is behind. While it is
-    // behind nobody trades.
-    const late = await loadPlaybook(store, viewer, playbook, END + DAY)
-    expect(late).toMatchObject({ duty: null, since: null, held: null })
-    expect(late?.choice).toBeNull()
-
-    expect(await loadPlaybook(blobLike(), viewer, playbook, END)).toBeNull()
-    // A record that was made with other rules is no record of these.
-    expect(
-      await loadPlaybook(
-        store,
-        viewer,
-        { ...playbook, rules: playbook.rules.slice(1) },
-        END
-      )
-    ).toBeNull()
-  })
-
-  it("loadPlaybook shows how the hourly rules did, because no hour is held back", async () => {
-    const reading = await loadPlaybook(store, viewer, PLAYBOOKS.KXBTCD, END)
-    expect(reading).toMatchObject({
-      openTs: Date.UTC(2026, 11, 28, 17),
-      // The made-up past has no price levels, so no rule could earn anything.
-      duty: { calm: { ruleId: null }, wild: { ruleId: null } },
-      held: null,
-    })
-    expect(
-      reading?.choice?.standings.map(({ ruleId }) => ruleId).sort()
-    ).toEqual(["hourly-learned-odds", "long-shot", "patient-favorite"])
   })
 
   it("loadFlowHistory gives the Flow page the size classes day by day", async () => {

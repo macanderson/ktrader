@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { behaviourChecksum, planProblem, ruleChecksum } from "../bot"
 import { DEFAULT_MONEY } from "../money"
-import { EVERY_MINUTE, LEARNED_ODDS } from "../rules/every-minute"
+import { EVERY_MINUTE, LEARNED_ODDS } from "../rules/learned-odds"
 import { DOLLAR } from "../units"
 import {
   judgePaperRun,
@@ -32,7 +32,7 @@ const judge = (
 describe("the plan of the 90-day run", () => {
   it("is the rule on duty with 100 contracts in every order, frozen", () => {
     expect(PAPER_RUN_PLAN.rule).toEqual({
-      ...EVERY_MINUTE.rule,
+      ...EVERY_MINUTE,
       size: { kind: "contracts", contracts: 100 },
     })
     expect(PAPER_RUN_PLAN.counted).toBe(true)
@@ -42,12 +42,10 @@ describe("the plan of the 90-day run", () => {
   })
 
   it("leaves the names of the rules it comes from as they were", () => {
-    expect(ruleChecksum(EVERY_MINUTE.rule)).toBe(
-      "r1-0847eec978deb71d3b1611a67156"
-    )
+    expect(ruleChecksum(EVERY_MINUTE)).toBe("r1-0847eec978deb71d3b1611a67156")
     expect(ruleChecksum(LEARNED_ODDS)).toBe("r1-1b6d588ca912fe0f84f8644cd82d")
     expect(behaviourChecksum(PAPER_RUN_PLAN.rule)).not.toBe(
-      behaviourChecksum(EVERY_MINUTE.rule)
+      behaviourChecksum(EVERY_MINUTE)
     )
   })
 
@@ -82,11 +80,10 @@ describe("the 90-day run in the bot's commands", () => {
   })
 
   it("is not there with another plan, place or account", () => {
-    const { rule } = EVERY_MINUTE
+    const rule = EVERY_MINUTE
     const other = { ...plan, rule, checksum: ruleChecksum(rule) }
     for (const changes of [
       { plan: null },
-      { plan: { kind: "playbook" } as const },
       { plan: other },
       { plan: { ...plan, counted: false } },
       { mode: "demo" } as const,

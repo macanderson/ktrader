@@ -31,6 +31,9 @@ export interface LimitField extends AmountField {
   key: LimitKey
 }
 
+/** What the page calls a limit that is not set. */
+export const NO_LIMIT = "No limit"
+
 const MOST_DOLLARS = 1_000_000 * DOLLAR
 
 const money = (key: LimitKey, label: string, hint: string): LimitField => ({
@@ -139,8 +142,9 @@ export function limitText({ kind }: AmountField, value: number): string {
   return rest === "" ? String(whole) : `${whole}.${rest}`
 }
 
-/** A limit as the page lists it: "$25.00", "10", "2.0 s". */
-export function limitWords(field: AmountField, value: number): string {
+/** A limit within a sentence: "$25.00", "10", "2.0 s", "no limit". */
+export function limitWords(field: AmountField, value: number | null): string {
+  if (value === null) return NO_LIMIT.toLowerCase()
   switch (field.kind) {
     case "dollars":
       return dollars(value)
@@ -201,24 +205,34 @@ export function parseLimit(
 
 export type LimitTexts = Record<LimitKey, string>
 
-/** The limits as the form shows them first. */
+/** The limits as the form shows them first. One that is not set is an empty field. */
 export const limitTexts = (limits: RiskLimits): LimitTexts =>
   Object.fromEntries(
-    LIMIT_FIELDS.map((field) => [
-      field.key,
-      limitText(field, limits[field.key]),
-    ])
+    LIMIT_FIELDS.map((field) => {
+      const value = limits[field.key]
+      return [field.key, value === null ? "" : limitText(field, value)]
+    })
   ) as LimitTexts
 
-/** The form as limits, or what is wrong with each field that is wrong. */
+/**
+ * The form as limits, or what is wrong with each field that is wrong.
+ *
+ * @param mayBeOff Whether an empty field means no limit. For an older bot, which
+ *   could not read that, it is a mistake.
+ */
 export function parseLimits(
-  texts: LimitTexts
+  texts: LimitTexts,
+  mayBeOff = true
 ):
   | { ok: true; limits: RiskLimits }
   | { ok: false; problems: Partial<Record<LimitKey, string>> } {
   const problems: Partial<Record<LimitKey, string>> = {}
   const limits: Partial<RiskLimits> = {}
   for (const field of LIMIT_FIELDS) {
+    if (mayBeOff && texts[field.key].trim() === "") {
+      limits[field.key] = null
+      continue
+    }
     const parsed = parseLimit(field, texts[field.key])
     if ("problem" in parsed) problems[field.key] = parsed.problem
     else limits[field.key] = parsed.value
@@ -231,7 +245,8 @@ export function parseLimits(
 /**
  * Whether something that arrived over the network is a set of limits the bot
  * can be given: every limit and nothing else, each a whole number within its
- * bounds. Answers with the first thing that is wrong.
+ * bounds, or null where there is no limit. Answers with the first thing that is
+ * wrong.
  */
 export function limitsProblem(value: unknown): string | null {
   if (typeof value !== "object" || value === null || Array.isArray(value))
@@ -241,7 +256,9 @@ export function limitsProblem(value: unknown): string | null {
   const extra = Object.keys(given).find((key) => !known.has(key))
   if (extra !== undefined) return `"${extra}" is not a limit.`
   for (const field of LIMIT_FIELDS) {
-    const problem = limitProblem(field, given[field.key])
+    const limit = given[field.key]
+    if (limit === null) continue
+    const problem = limitProblem(field, limit)
     if (problem !== null) return `${field.label}: ${problem}`
   }
   return null

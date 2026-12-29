@@ -2,7 +2,10 @@ import {
   type BotStatus,
   DEFAULT_LIMITS,
   defaultPlan,
+  planFor,
   type Order,
+  REAL_LIMITS,
+  REAL_MONEY,
   ruleChecksum,
   type SignalEntry,
   type SignalLine,
@@ -11,7 +14,8 @@ import {
   PAPER_RUN_LIMITS,
   PAPER_RUN_PLAN,
 } from "@ktrader/core/go-live/paper-run"
-import { LEARNED_ODDS } from "@ktrader/core/rules/every-minute"
+import { LEARNED_ODDS } from "@ktrader/core/rules/learned-odds"
+import { findVersion } from "@ktrader/core/strategy/catalog"
 import {
   appendSignals,
   chainSignal,
@@ -21,6 +25,7 @@ import {
   NO_SIGNALS,
   readBotControl,
   saveBotHistory,
+  saveRule,
   setBotPlan,
   type Viewer,
   writeBotStatus,
@@ -32,14 +37,8 @@ import { describe, expect, it } from "vitest"
 import type { BotCommand, BotReading } from "../../bot/api"
 import { LIMIT_FIELDS } from "../../bot/limits"
 import { lostOrders } from "../../bot/reading"
-import {
-  checkWords,
-  headline,
-  isSilent,
-  NO_REAL_MONEY,
-  PAPER_RUN_OVER,
-  type Reported,
-} from "../../bot/words"
+import type { BotOwner } from "../../bot/side"
+import { checkWords, headline, isSilent, type Reported } from "../../bot/words"
 import { commandsName, readCommands } from "./audit"
 import {
   type BotTools,
@@ -57,6 +56,8 @@ const NOW = Date.UTC(2026, 11, 28, 19, 22, 30)
 
 const owner: Viewer = { userId: "owner", role: "owner" }
 const member: Viewer = { userId: "someone", role: "member" }
+/** The same owner, about the bot with real money. */
+const REAL: BotOwner = { ...owner, side: "real" }
 
 /** File storage in this process that the page takes for a Blob store. */
 const blobStore = (): DocumentStore => ({ ...memoryStore(), kind: "blob" })
@@ -84,7 +85,7 @@ interface Bench extends BotTools {
 }
 
 function bench(
-  viewer: Viewer = owner,
+  viewer: BotOwner = owner,
   store: DocumentStore = blobStore(),
   db: Db | null = null
 ): Bench {
@@ -110,7 +111,6 @@ const STATUS: BotStatus = {
   state: "running",
   stopReason: null,
   note: "Trading on paper money.",
-  liveAllowed: false,
   limits: DEFAULT_LIMITS,
   cash: 992_050_000,
   atRisk: 3_870_000,
@@ -138,11 +138,9 @@ const REPORT = { ...STATUS, money: null }
 /** A bot that says which paper account it trades with, as the 90-day run needs. */
 const TODAY = { ...REPORT, paperOpenedTs: 0 }
 const START: BotCommand = { kind: "paper_run", starts: true }
-const END: BotCommand = { kind: "paper_run", starts: false }
 
 const COMMANDS: BotCommand[] = [
   { kind: "arm", forMs: 4 * HOUR },
-  { kind: "disarm" },
   { kind: "stop" },
   { kind: "limits", limits: { ...DEFAULT_LIMITS, maxDailyLoss: 10_000_000 } },
   {
@@ -177,6 +175,12 @@ const LOST: Order = {
   createdTs: NOW - 5 * MINUTE - 3 * SECOND,
   updatedTs: NOW - 5 * MINUTE,
   error: null,
+}
+/** Not the one that a bot trades by itself. */
+const FAVORITES = findVersion("learned-odds@4")?.rule ?? LEARNED_ODDS
+const ASSIGN: BotCommand = {
+  kind: "assign",
+  strategy: "version:learned-odds@4",
 }
 const CLEAR: BotCommand = { kind: "clear", clientId: LOST.clientId }
 
@@ -272,69 +276,19 @@ describe("reading the bot", () => {
     )
   })
 
-  it("shows a bot that was told to trade real money as not trading, with its own note", async () => {
-    const tools = bench()
-    const note =
-      "This version of the bot does not trade with real money. It trades on paper and on the demo exchange."
-    await setBotPlan(tools.store, owner, NOW - MINUTE, {
-      mode: "live",
-      plan: {
-        ...defaultPlan(),
-        rule: LEARNED_ODDS,
-        counted: true,
-        checksum: ruleChecksum(LEARNED_ODDS),
-      },
-      flattenOnStop: false,
+  it("shows the bot with real money and the one on paper apart", async () => {
+    const paper = bench()
+    const real = { ...paper, viewer: REAL }
+    await writeBotStatus(paper.store, owner, STATUS)
+    const live: BotStatus = { ...STATUS, mode: "live", runId: "l-1", cash: 1 }
+    await writeBotStatus(real.store, REAL, live)
+    expect(valueOf(await readBot(paper))).toMatchObject({
+      side: "paper",
+      status: STATUS,
     })
-    await writeBotStatus(tools.store, owner, {
-      ...STATUS,
-      runId: null,
-      revision: NOW - MINUTE,
-      mode: "live",
-      state: "starting",
-      liveAllowed: true,
-      note,
-    })
-    const reading = valueOf(await readBot(tools))
-    expect(reading.control.mode).toBe("live")
-    const said = headline(reported(reading), NOW)
-    expect(said.word).toBe("Not trading")
-    expect(said.lines).toContain(note)
-    expect(said.trouble).toBe(false)
-  })
-
-  it("says what real money is missing when the bot's own switch is off", async () => {
-    const tools = bench()
-    await setBotPlan(tools.store, owner, NOW - MINUTE, {
-      mode: "live",
-      plan: defaultPlan(),
-      flattenOnStop: false,
-    })
-    // Switched on by hand: the page has no command that arms real money.
-    const { control } = await readBotControl(tools.store, owner)
-    await tools.store.write(
-      "bot/owner/control.json",
-      JSON.stringify({
-        ...control,
-        enabled: true,
-        armedTs: NOW - MINUTE,
-        armedUntil: NOW + HOUR,
-      })
-    )
-    await writeBotStatus(tools.store, owner, {
-      ...STATUS,
-      state: "off",
-      revision: NOW,
-    })
-    const reading = valueOf(await readBot(tools))
-    expect(reading.permission).toMatchObject({
-      ok: false,
-      reason:
-        "Real money is not allowed here. Set BOT_ALLOW_LIVE=true in the bot's environment.",
-    })
-    expect(headline(reported(reading), NOW).lines).toContain(
-      "Real money is not allowed here. Set BOT_ALLOW_LIVE=true in the bot's environment."
-    )
+    const reading = valueOf(await readBot(real))
+    expect(reading).toMatchObject({ side: "real", status: live })
+    expect(headline(reported(reading), NOW).word).toBe("Running")
   })
 
   it("shows a bot whose saved books cannot be read as stopped, with the last numbers it knew", async () => {
@@ -352,7 +306,7 @@ describe("reading the bot", () => {
     expect(said).toMatchObject({ word: "Stopped itself", trouble: true })
     expect(said.lines).toEqual([
       problem,
-      "It trades again only after you have looked into this and armed it again. The numbers below are the last ones it knew.",
+      "It trades again only after you have looked into this and started it again. The numbers below are the last ones it knew.",
       "The bot is switched off.",
     ])
     expect(reading.status?.pnlToday).toBe(STATUS.pnlToday)
@@ -374,7 +328,7 @@ describe("reading the bot", () => {
 })
 
 describe("a command", () => {
-  it.each([...COMMANDS, CLEAR, START, END])(
+  it.each([...COMMANDS, ASSIGN, CLEAR, START])(
     "$kind is refused without permission, and nothing is written",
     async (command) => {
       const tools = bench(member)
@@ -413,18 +367,6 @@ describe("a command", () => {
       command: { kind: "arm", forMs: 4 * HOUR },
       outcome: { kind: "done", ts: NOW, revision: control.revision },
     })
-  })
-
-  it("disarm takes the permission back and leaves the bot switched on", async () => {
-    const tools = bench()
-    valueOf(await sendCommand(tools, { kind: "arm", forMs: HOUR }))
-    tools.clock.now += MINUTE
-    const answer = valueOf(await sendCommand(tools, { kind: "disarm" }))
-    expect(answer.reading.control).toMatchObject({
-      enabled: true,
-      armedUntil: 0,
-    })
-    expect(answer.reading.permission.ok).toBe(false)
   })
 
   it("stop now switches the bot off", async () => {
@@ -631,25 +573,56 @@ describe("a command", () => {
     expect((await tools.store.list("", null)).documents).toEqual([])
   })
 
-  it("saves the money settings with the limits, and a new account takes the permission back", async () => {
+  it("saves the money settings with the limits, and the bot goes on with a new account", async () => {
     const tools = bench()
     await writeBotStatus(tools.store, owner, REPORT)
     valueOf(await sendCommand(tools, { kind: "arm", forMs: HOUR }))
     tools.clock.now += MINUTE
     const opened = valueOf(await sendCommand(tools, setMoney()))
-    expect(opened.reading.permission.ok).toBe(false)
+    expect(opened.reading.permission.ok).toBe(true)
     expect(opened.reading.control).toMatchObject({
       money: { ...SETTINGS, openedTs: tools.clock.now },
       limits: { maxMarketLoss: 500_000_000 },
+      armedUntil: NOW + HOUR,
     })
     tools.clock.now += MINUTE
-    valueOf(await sendCommand(tools, { kind: "arm", forMs: HOUR }))
     // Another size alone goes to the run that is under way.
     const sized = valueOf(
       await sendCommand(tools, setMoney({ minTrade: 50_000_000 }))
     )
     expect(sized.reading.permission.ok).toBe(true)
     expect(sized.reading.control.money).toMatchObject({ minTrade: 50_000_000 })
+  })
+
+  it("sets the size of a real trade and its limits, and opens no account there", async () => {
+    const real = bench(REAL)
+    const before = valueOf(await readBot(real)).control
+    expect(before.money).toEqual(REAL_MONEY)
+    valueOf(await sendCommand(real, { kind: "arm", forMs: null }))
+    const sizing = { kind: "contracts", contracts: 25 }
+    const limits = { ...REAL_LIMITS, maxOrderContracts: 25, maxDailyLoss: null }
+    const { reading } = valueOf(
+      await sendCommand(real, setMoney({ bankroll: 0, sizing }, { limits }))
+    )
+    expect(reading.control).toMatchObject({
+      money: { ...SETTINGS, sizing, bankroll: 0, openedTs: 0 },
+      limits,
+      armedUntil: null,
+    })
+    // The run goes on with them.
+    expect(reading.permission.ok).toBe(true)
+    for (const [changes, more] of [
+      [{}, {}],
+      [{ bankroll: 0 }, { newAccount: true }],
+    ])
+      expect(await sendCommand(real, setMoney(changes, more))).toMatchObject({
+        ok: false,
+        status: 400,
+      })
+    expect((await readBotControl(real.store, REAL)).control).toEqual(
+      reading.control
+    )
+    expect((await readBotControl(real.store, owner)).problem).toBe("missing")
   })
 
   it("never writes money settings for a bot that cannot read them", async () => {
@@ -684,42 +657,43 @@ describe("a command", () => {
     expect((await readBotControl(tools.store, owner)).control.money).toBeNull()
   })
 
-  it("starts the 90-day run without a permission, and the arm goes on with it", async () => {
+  it("starts the 90-day run at once, and goes on with it after a stop", async () => {
     const tools = bench()
     await writeBotStatus(tools.store, owner, TODAY)
     valueOf(await sendCommand(tools, { kind: "arm", forMs: HOUR }))
     tools.clock.now += MINUTE
     const startedTs = tools.clock.now
-    const begun = valueOf(await sendCommand(tools, START))
-    expect(begun.reading.permission.ok).toBe(false)
-    expect(begun.reading.control).toMatchObject({
+    const run = {
+      enabled: true,
       mode: "paper",
       plan: PAPER_RUN_PLAN,
       limits: PAPER_RUN_LIMITS,
       money: { openedTs: startedTs },
+    }
+    const begun = valueOf(await sendCommand(tools, START))
+    expect(begun.reading.permission.ok).toBe(true)
+    // This bot knows no permission without an end.
+    expect(begun.reading.control).toMatchObject({
+      ...run,
+      armedUntil: startedTs + 31 * 24 * HOUR,
     })
     tools.clock.now += MINUTE
-    const armed = valueOf(
-      await sendCommand(tools, { kind: "arm", forMs: 31 * 24 * HOUR })
-    )
-    expect(armed.reading.permission.ok).toBe(true)
-    expect(armed.reading.control).toMatchObject({
-      plan: PAPER_RUN_PLAN,
-      limits: PAPER_RUN_LIMITS,
-      money: { openedTs: startedTs },
-    })
+    valueOf(await sendCommand(tools, { kind: "stop" }))
+    tools.clock.now += MINUTE
+    await writeBotStatus(tools.store, owner, { ...TODAY, openEnds: true })
+    const again = valueOf(await sendCommand(tools, START))
+    expect(again.reading.control).toMatchObject({ ...run, armedUntil: null })
     expect((await entriesOf(tools)).map(({ command }) => command.kind)).toEqual(
-      ["arm", "paper_run", "arm"]
+      ["paper_run", "stop", "paper_run", "arm"]
     )
   })
 
-  it("changes nothing about the 90-day run until it is ended", async () => {
+  it("changes nothing about the 90-day run until the bot starts on its strategy", async () => {
     const tools = bench()
     await writeBotStatus(tools.store, owner, TODAY)
     valueOf(await sendCommand(tools, START))
     const { control } = await readBotControl(tools.store, owner)
     for (const [command, reason] of [
-      [START, "paper_run"],
       [{ kind: "limits", limits: DEFAULT_LIMITS }, "paper_run"],
       [setMoney(), "not_paper"],
     ] as const)
@@ -731,42 +705,147 @@ describe("a command", () => {
     expect((await readBotControl(tools.store, owner)).control).toEqual(control)
 
     tools.clock.now += MINUTE
-    const ended = valueOf(await sendCommand(tools, END))
-    expect(ended.reading.control).toMatchObject({
+    const other = valueOf(
+      await sendCommand(tools, { kind: "arm", forMs: HOUR })
+    )
+    expect(other.reading.control).toMatchObject({
+      enabled: true,
       plan: defaultPlan(),
       money: { bankroll: 1_000_000_000, openedTs: tools.clock.now },
-      armedUntil: 0,
-    })
-    expect(await sendCommand(tools, END)).toMatchObject({
-      ok: false,
-      refusal: { reason: "paper_run" },
+      armedUntil: tools.clock.now + HOUR,
     })
   })
 
-  it("arms no 90-day run that is over", async () => {
+  it("assigns a strategy version, which a bot that is on trades without a new start", async () => {
+    const tools = bench()
+    valueOf(await sendCommand(tools, { kind: "arm", forMs: HOUR }))
+    const { control: before } = await readBotControl(tools.store, owner)
+    tools.clock.now += MINUTE
+    const { reading, entry } = valueOf(await sendCommand(tools, ASSIGN))
+    expect(reading.control).toEqual({
+      ...before,
+      plan: planFor(FAVORITES),
+      revision: reading.control.revision,
+      updatedTs: tools.clock.now,
+    })
+    expect(entry).toMatchObject({ command: ASSIGN, outcome: { kind: "done" } })
+    expect((await entriesOf(tools))[0]).toEqual(entry)
+  })
+
+  it("assigns to the bot with real money alone, and starts nothing", async () => {
+    const tools = bench(REAL)
+    const { reading } = valueOf(await sendCommand(tools, ASSIGN))
+    expect(reading.control).toMatchObject({
+      enabled: false,
+      mode: "live",
+      plan: planFor(FAVORITES),
+    })
+    expect((await readBotControl(tools.store, owner)).control.plan).toBeNull()
+  })
+
+  it("ends the 90-day run when a strategy is assigned", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, TODAY)
+    valueOf(await sendCommand(tools, START))
+    tools.clock.now += MINUTE
+    const { reading } = valueOf(await sendCommand(tools, ASSIGN))
+    expect(reading.control).toMatchObject({
+      enabled: true,
+      plan: planFor(FAVORITES),
+      money: { bankroll: 1_000_000_000, openedTs: tools.clock.now },
+    })
+  })
+
+  it("assigns a saved rule, and the rule of an old run", async () => {
+    const test = await openTestDatabase()
+    try {
+      await ensureSchema(test.db)
+      const saved = { ...LEARNED_ODDS, cooldown: 180 }
+      const traded = { ...LEARNED_ODDS, cooldown: 120 }
+      await saveRule(
+        test.db,
+        owner,
+        { id: "mine", name: "Mine", rule: saved },
+        NOW
+      )
+      await saveBotHistory(test.db, owner, {
+        run: {
+          id: "run-9",
+          mode: "paper",
+          plan: planFor(traded),
+          limits: DEFAULT_LIMITS,
+          limitChanges: [],
+          startedTs: NOW,
+          updatedTs: NOW,
+          endedTs: null,
+          stopReason: null,
+          pnl: 0,
+          fees: 0,
+        },
+        orders: [],
+        fills: [],
+        equity: [],
+      })
+      const tools = bench(owner, blobStore(), test.db)
+      for (const [strategy, rule] of [
+        ["saved:mine", saved],
+        ["run:run-9", traded],
+      ] as const) {
+        const answer = await sendCommand(tools, { kind: "assign", strategy })
+        expect(valueOf(answer).reading.control.plan).toEqual(planFor(rule))
+      }
+      // Nobody else's.
+      const other = { ...tools, viewer: { ...owner, userId: "other" } }
+      expect(
+        await sendCommand(other, { kind: "assign", strategy: "saved:mine" })
+      ).toMatchObject({ ok: false, status: 409 })
+    } finally {
+      await test.close()
+    }
+  })
+
+  it("assigns nothing that is not there", async () => {
+    const tools = bench()
+    for (const strategy of [
+      "version:learned-odds@99",
+      "saved:gone",
+      "run:gone",
+    ])
+      expect(
+        await sendCommand(tools, { kind: "assign", strategy })
+      ).toMatchObject({
+        ok: false,
+        status: 409,
+        refusal: { reason: "no_such_strategy" },
+      })
+    for (const strategy of [undefined, 7, "", "learned-odds@2", "rule:a b"])
+      expect(
+        await sendCommand(tools, { kind: "assign", strategy })
+      ).toMatchObject({ ok: false, status: 400 })
+    expect((await readBotControl(tools.store, owner)).control.plan).toBeNull()
+  })
+
+  it("begins another 90-day run when the last one is over", async () => {
     const tools = bench()
     await writeBotStatus(tools.store, owner, TODAY)
     const openedTs = tools.clock.now
-    valueOf(await sendCommand(tools, START))
-    const arm: BotCommand = { kind: "arm", forMs: HOUR }
-    const refused = {
-      ok: false,
-      status: 409,
-      refusal: { reason: "paper_run", error: PAPER_RUN_OVER },
-    }
+    const startOf = async () =>
+      valueOf(await sendCommand(tools, START)).reading.control.money?.openedTs
+    expect(await startOf()).toBe(openedTs)
     // At the stop line, by the books of its own account.
     const fallen = { pnlTotal: -3_608_000_000, drawdown: 3_608_000_000 }
+    tools.clock.now += MINUTE
+    // The books of the account before it say nothing.
+    await writeBotStatus(tools.store, owner, { ...TODAY, ...fallen })
+    expect(await startOf()).toBe(openedTs)
     await writeBotStatus(tools.store, owner, {
       ...TODAY,
       ...fallen,
       paperOpenedTs: openedTs,
     })
-    expect(await sendCommand(tools, arm)).toMatchObject(refused)
-    // The books of the account before it say nothing.
-    await writeBotStatus(tools.store, owner, { ...TODAY, ...fallen })
-    expect(await sendCommand(tools, arm)).toMatchObject({ ok: true })
+    expect(await startOf()).toBe(tools.clock.now)
     tools.clock.now += 90 * 24 * HOUR
-    expect(await sendCommand(tools, arm)).toMatchObject(refused)
+    expect(await startOf()).toBe(tools.clock.now)
   })
 
   it("starts no 90-day run with a bot that cannot keep one, or away from paper", async () => {
@@ -792,15 +871,18 @@ describe("a command", () => {
       status: 409,
       refusal: { reason: "not_paper" },
     })
-    expect(
-      await sendCommand(tools, { kind: "paper_run", starts: "yes" })
-    ).toMatchObject({ ok: false, status: 400 })
+    for (const starts of ["yes", false])
+      expect(
+        await sendCommand(tools, { kind: "paper_run", starts })
+      ).toMatchObject({ ok: false, status: 400 })
   })
 
-  it("no longer takes a bare number of contracts", async () => {
-    expect(
-      await sendCommand(bench(), { kind: "size", contracts: 5 })
-    ).toMatchObject({ ok: false, status: 400 })
+  it("no longer takes a bare number of contracts, nor a disarm", async () => {
+    for (const old of [{ kind: "size", contracts: 5 }, { kind: "disarm" }])
+      expect(await sendCommand(bench(), old)).toMatchObject({
+        ok: false,
+        status: 400,
+      })
   })
 
   it("has a field for every limit the bot knows", () => {
@@ -818,16 +900,78 @@ describe("a command", () => {
     })
   })
 
-  it("never arms real money, and writes down that it was asked", async () => {
+  it("arms real money until the owner stops it, and leaves the bot on paper alone", async () => {
+    const paper = bench()
+    const real = { ...paper, viewer: REAL }
+    const arm: BotCommand = { kind: "arm", forMs: null }
+    const { reading } = valueOf(await sendCommand(real, arm))
+    expect(reading).toMatchObject({
+      side: "real",
+      permission: { ok: true },
+      control: { enabled: true, mode: "live", armedTs: NOW, armedUntil: null },
+    })
+    expect(await entriesOf(real)).toMatchObject([
+      { command: arm, outcome: { kind: "done" } },
+    ])
+    // Neither armed nor told anything.
+    expect((await readBotControl(paper.store, owner)).problem).toBe("missing")
+    expect(await entriesOf(paper)).toEqual([])
+
+    paper.clock.now += MINUTE
+    const stopped = valueOf(await sendCommand(real, { kind: "stop" }))
+    expect(stopped.reading.permission.ok).toBe(false)
+    expect(stopped.reading.control.enabled).toBe(false)
+  })
+
+  it("starts real money at 10 contracts an order and 60 dollars a day", async () => {
+    const real = bench(REAL)
+    const before = valueOf(await readBot(real)).control.limits
+    expect(before).toMatchObject({
+      maxOrderContracts: 10,
+      maxDailyLoss: 60_000_000,
+      maxTotalLoss: null,
+      maxDrawdown: null,
+    })
+    const armed = valueOf(await sendCommand(real, { kind: "arm", forMs: HOUR }))
+    expect(armed.reading.control.limits).toEqual(before)
+  })
+
+  it.each([
+    ["real money", REAL],
+    ["paper", owner],
+  ])("takes a limit away when the owner says so: %s", async (_, viewer) => {
+    const tools = bench(viewer)
+    const limits = {
+      ...DEFAULT_LIMITS,
+      maxOrderContracts: null,
+      maxDailyLoss: null,
+    }
+    const command = { kind: "limits", limits }
+    const { reading } = valueOf(await sendCommand(tools, command))
+    expect(reading.control.limits).toEqual(limits)
+  })
+
+  it("does not take a limit away from an older bot, which would not understand it", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, REPORT)
+    const limits = { ...DEFAULT_LIMITS, maxDailyLoss: null }
+    for (const command of [
+      { kind: "limits", limits },
+      { ...(COMMANDS.find(({ kind }) => kind === "money") ?? {}), limits },
+    ])
+      expect(await sendCommand(tools, command)).toMatchObject({
+        ok: false,
+        status: 409,
+        refusal: { reason: "old_bot" },
+      })
+    expect((await readBotControl(tools.store, owner)).problem).toBe("missing")
+  })
+
+  it("never arms the bot on paper for real money, and writes down that it was asked", async () => {
     const tools = bench()
     await setBotPlan(tools.store, owner, NOW - MINUTE, {
       mode: "live",
-      plan: {
-        ...defaultPlan(),
-        rule: LEARNED_ODDS,
-        counted: true,
-        checksum: ruleChecksum(LEARNED_ODDS),
-      },
+      plan: defaultPlan(),
       flattenOnStop: false,
     })
     const before = await readBotControl(tools.store, owner)
@@ -835,47 +979,61 @@ describe("a command", () => {
     expect(answer).toMatchObject({
       ok: false,
       status: 409,
-      refusal: { reason: "real_money_off" },
+      refusal: { reason: "not_paper" },
     })
     expect(await readBotControl(tools.store, owner)).toEqual(before)
     expect(before.control).toMatchObject({ enabled: false, armedUntil: 0 })
     expect(await entriesOf(tools)).toMatchObject([
-      {
-        command: { kind: "arm", forMs: HOUR },
-        outcome: {
-          kind: "refused",
-          problem:
-            "This version of the bot does not trade with real money, so it cannot be armed for it. It trades on paper and on the demo exchange.",
-        },
-      },
+      { command: { kind: "arm", forMs: HOUR }, outcome: { kind: "refused" } },
     ])
-    expect(NO_REAL_MONEY).toContain("Real money is not connected")
   })
 
-  it("does not arm for longer than a permission may last", async () => {
-    const tools = bench()
-    const answer = await sendCommand(tools, {
-      kind: "arm",
-      forMs: 32 * 24 * HOUR,
-    })
-    expect(answer).toMatchObject({
-      ok: false,
-      status: 409,
-      refusal: {
-        reason: "too_long",
-        error:
-          "A permission for paper money lasts 31 days at most. Choose a shorter time.",
-      },
-    })
-    expect((await readBotControl(tools.store, owner)).problem).toBe("missing")
-    expect((await entriesOf(tools))[0]?.outcome?.kind).toBe("refused")
+  it.each([
+    ["32 days", 32 * 24 * HOUR],
+    ["no end", null],
+  ])("arms for as long as the owner says: %s", async (_, forMs) => {
+    for (const viewer of [owner, REAL]) {
+      const tools = bench(viewer)
+      const sent = await sendCommand(tools, { kind: "arm", forMs })
+      expect(valueOf(sent).reading.control).toMatchObject({
+        enabled: true,
+        armedUntil: forMs === null ? null : NOW + forMs,
+      })
+    }
   })
+
+  it.each([
+    ["32 days", 32 * 24 * HOUR],
+    ["no end", null],
+  ])(
+    "does not arm an older bot for longer than it knows: %s",
+    async (_, forMs) => {
+      const tools = bench()
+      await writeBotStatus(tools.store, owner, REPORT)
+      const answer = await sendCommand(tools, { kind: "arm", forMs })
+      expect(answer).toMatchObject({
+        ok: false,
+        status: 409,
+        refusal: {
+          reason: "old_bot",
+          error:
+            "The bot on your server is an older version. It needs every limit and an end to its permission, 31 days ahead at most. Update the bot on its server, then try again.",
+        },
+      })
+      expect((await readBotControl(tools.store, owner)).problem).toBe("missing")
+      expect((await entriesOf(tools))[0]?.outcome?.kind).toBe("refused")
+    }
+  )
 
   it("does not arm on a plan that cannot be traded", async () => {
     const tools = bench()
     await setBotPlan(tools.store, owner, NOW - MINUTE, {
       mode: "paper",
-      plan: { kind: "playbook" },
+      plan: {
+        ...planFor(LEARNED_ODDS),
+        counted: true,
+        checksum: ruleChecksum(defaultPlan().rule),
+      },
       flattenOnStop: false,
     })
     const answer = await sendCommand(tools, { kind: "arm", forMs: HOUR })
@@ -965,7 +1123,7 @@ describe("a command", () => {
   describe("that cannot be written down", () => {
     const month = commandsName(owner, NOW)
 
-    it.each([COMMANDS[0], COMMANDS[3], COMMANDS[4]] as BotCommand[])(
+    it.each(COMMANDS.filter(({ kind }) => kind !== "stop"))(
       "$kind is not carried out while the list is damaged",
       async (command) => {
         const tools = bench()
@@ -983,7 +1141,7 @@ describe("a command", () => {
       }
     )
 
-    it.each([COMMANDS[0], COMMANDS[3], COMMANDS[4]] as BotCommand[])(
+    it.each(COMMANDS.filter(({ kind }) => kind !== "stop"))(
       "$kind is not carried out while the list does not answer",
       async (command) => {
         const store = blobStore()
@@ -1000,27 +1158,22 @@ describe("a command", () => {
       }
     )
 
-    it.each([COMMANDS[1], COMMANDS[2]] as BotCommand[])(
-      "$kind is carried out all the same, and the answer says so",
-      async (command) => {
-        const store = blobStore()
-        valueOf(
-          await sendCommand(bench(owner, store), { kind: "arm", forMs: HOUR })
-        )
-        const tools = bench(
-          owner,
-          breaking(store, (name) => name.includes("/commands/"))
-        )
-        tools.clock.now += MINUTE
-        const answer = valueOf(await sendCommand(tools, command))
-        expect(answer.logged).toBe(false)
-        expect(answer.commands).toEqual({ state: "unreachable" })
-        const { control } = await readBotControl(store, owner)
-        expect(
-          command.kind === "stop" ? control.enabled : control.armedUntil > 0
-        ).toBe(false)
-      }
-    )
+    it("a stop is carried out all the same, and the answer says so", async () => {
+      const store = blobStore()
+      valueOf(
+        await sendCommand(bench(owner, store), { kind: "arm", forMs: HOUR })
+      )
+      const tools = bench(
+        owner,
+        breaking(store, (name) => name.includes("/commands/"))
+      )
+      tools.clock.now += MINUTE
+      const answer = valueOf(await sendCommand(tools, { kind: "stop" }))
+      expect(answer.logged).toBe(false)
+      expect(answer.commands).toEqual({ state: "unreachable" })
+      const { control } = await readBotControl(store, owner)
+      expect(control.enabled).toBe(false)
+    })
   })
 
   it("that file storage does not take is written down as failed", async () => {
@@ -1131,6 +1284,16 @@ describe("the owner's own price", () => {
     expect(valueOf(await readHistory(tools, ask)).own).toEqual({
       state: "ready",
       trades: [],
+    })
+  })
+
+  it("is one list for both bots, because it is about the contract", async () => {
+    const store = blobStore()
+    const on = (side: "paper" | "real") => bench({ ...owner, side }, store)
+    await saveOwnPrice(on("real"), PRICE)
+    expect(valueOf(await readHistory(on("paper"), ask)).own).toEqual({
+      state: "ready",
+      trades: [{ ...PRICE, ts: NOW }],
     })
   })
 
@@ -1400,6 +1563,27 @@ describe("the history", () => {
         await readHistory(tools, { ...ask, check: false, run: "run-9" })
       ).orders
       expect(unknown).toMatchObject({ state: "ready", runId: "run-1" })
+
+      // Real money has runs and a record of its own.
+      const live = { ...run, id: "l-1", mode: "live" as const }
+      await saveBotHistory(database.db, owner, {
+        run: live,
+        orders: [order(1)],
+      })
+      const real = valueOf(await readHistory({ ...tools, viewer: REAL }, ask))
+      expect(real.orders).toMatchObject({
+        runId: "l-1",
+        runs: [{ id: "l-1", mode: "live" }],
+      })
+      expect(real.record).toMatchObject({
+        mode: "live",
+        all: { orders: { sent: 1 } },
+      })
+      const paper = valueOf(await readHistory(tools, ask))
+      expect(paper.orders).toMatchObject({
+        runs: [{ id: "run-1" }, { id: "run-0" }],
+      })
+      expect(paper.record).toMatchObject({ all: { orders: { sent: 131 } } })
     } finally {
       await database.close()
     }

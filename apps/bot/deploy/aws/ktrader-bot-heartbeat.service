@@ -2,7 +2,7 @@
 # in stack.yaml goes off when this has said nothing for five minutes.
 
 [Unit]
-Description=ktrader paper bot, sign of life
+Description=ktrader bot, sign of life
 After=network-online.target docker.service
 Wants=network-online.target
 Requires=docker.service

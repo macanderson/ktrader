@@ -43,8 +43,6 @@ const NOT_MOVED: Record<string, string> = {
   "recorder/health/route.ts":
     "A monitor asks it with the jobs' secret. It moves with jobs/health.",
   "kalshi/check/route.ts": "In no lane yet. It asks can() itself.",
-  "playbook/route.ts": "In no lane yet. It asks can() itself.",
-  "playbook/hourly/route.ts": "In no lane yet. It asks can() itself.",
   "start/route.ts": "In no lane yet. It asks can() itself.",
   "stream/route.ts": "In no lane yet. It asks can() itself.",
 }
@@ -322,8 +320,7 @@ describe("every file that reads the owner's data on the server", () => {
     "app/api/jobs/health/route.ts":
       "A monitor asks it with the jobs' secret. Lane 1C adds it.",
     "app/flow/kept.ts": "app/(app)/flow/page.tsx names the feature first.",
-    "app/journal/sources.ts":
-      "The Journal and the Lab ask can(), and so does the playbook.",
+    "app/journal/sources.ts": "The Journal and the Lab ask can().",
     "app/settings/[page]/page.tsx": "It asks for each setting on its own.",
     "components/shell/account.tsx": "Everybody has a name and a way out.",
   }

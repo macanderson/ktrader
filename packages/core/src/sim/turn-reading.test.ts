@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { MarketView } from "../engine"
-import { EVERY_MINUTE } from "../rules/every-minute"
+import { EVERY_MINUTE } from "../rules/learned-odds"
 import { edgeAt } from "../rules/signal"
 import { CONTRACT } from "../units"
 import { judgeTurn, NEW_RULE_STATE, stepRule } from "./rule-engine"
@@ -168,7 +168,7 @@ describe("what the rule would do right now", () => {
 
 describe("the turns of a window", () => {
   it("are the thirteen minutes from 14 to 2 before the close", () => {
-    const turns = turnsOf(EVERY_MINUTE.rule, market())
+    const turns = turnsOf(EVERY_MINUTE, market())
     expect(turns).toHaveLength(13)
     expect(turns[0]).toBe(CLOSE - 14 * MINUTE)
     expect(turns.at(-1)).toBe(CLOSE - 2 * MINUTE)

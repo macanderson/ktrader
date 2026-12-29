@@ -5,7 +5,7 @@
  * the prices that this browser reads by itself.
  */
 import type { MarketKind, Order, Position, Rule, Side } from "@ktrader/core"
-import { rulePlanOf, takesDefaultPlan } from "@ktrader/core/bot"
+import { ruleOf } from "@ktrader/core/bot"
 import type { WindowView } from "@ktrader/core/desk"
 import { quoteAge } from "@ktrader/core/market"
 import { type Decision, decisionsOf } from "@ktrader/core/records/decisions"
@@ -25,7 +25,7 @@ import { currentWindow, parseMarket } from "@ktrader/kalshi/tickers"
 import { kindOf, tradeWords } from "../../lib/records"
 
 import type { BotHistory, BotReading } from "./api"
-import { isSilent } from "./words"
+import { isSilent, strategyNow } from "./words"
 
 /** The bot goes by no older price either: its limit is the same two seconds. */
 export const FRESH_MS = 2_000
@@ -76,8 +76,8 @@ export interface Waiting {
 export interface LiveView {
   /** Null during Kalshi's weekly maintenance. */
   window: { ticker: string; openTs: number; closeTs: number } | null
-  /** The rule that the live call goes by. Null for the playbook, which picks its rule before each window. */
-  rule: Rule | null
+  /** The rule that the live call goes by. */
+  rule: Rule
   call: Call
   /** What the rule makes of the prices right now. Null without prices of this contract. */
   live: TurnReading | null
@@ -147,8 +147,8 @@ const byClose = (now: number) => (a: Holding, b: Holding) =>
   Number(a.isOver) - Number(b.isOver) ||
   Math.abs((a.closeTs ?? now) - now) - Math.abs((b.closeTs ?? now) - now)
 
-const everyMsOf = (rule: Rule | null): number | null =>
-  rule?.every === undefined ? null : rule.every * 1_000
+const everyMsOf = ({ every }: Rule): number | null =>
+  every === undefined ? null : every * 1_000
 
 function cellsOf(
   rule: Rule,
@@ -183,7 +183,7 @@ export const decisionsOn = (
   decisionsOf(ticker, {
     turns: status?.turns ?? [],
     log: history?.log.state === "ready" ? history.log.entries : [],
-    everyMs: everyMsOf(rulePlanOf(control)?.rule ?? null),
+    everyMs: everyMsOf(ruleOf(control)),
   })
 
 /** Every buy on the contract that trades now, for the alert. */
@@ -220,7 +220,7 @@ export function liveView({
   clock: number | null
 }): LiveView {
   const { control, status } = reading
-  const rule = rulePlanOf(control)?.rule ?? null
+  const rule = ruleOf(control)
   const listed = currentWindow(now)
   const window = listed && {
     ticker: listed.ticker,
@@ -237,10 +237,8 @@ export function liveView({
       (clock !== null && clock - live.ts > STOPPED_MS))
   const decisions = window ? decisionsOn(window.ticker, reading, history) : []
   const bought = decisions.findLast(({ outcome }) => outcome === "bought")
-  const isDeciding =
-    rule !== null && status?.state === "running" && !isSilent(reading, now)
-  const nextTs =
-    rule && window && isDeciding ? nextTurn(rule, window, now) : null
+  const isDeciding = status?.state === "running" && !isSilent(reading, now)
+  const nextTs = window && isDeciding ? nextTurn(rule, window, now) : null
   const price = live?.sides.find(({ side }) => side === live.side)?.price
   const call = ((): Call => {
     if (live && !isOld && buys(live) && live.side !== null && price != null)
@@ -248,7 +246,7 @@ export function liveView({
     if (bought?.side)
       return { kind: "called", side: bought.side, decision: bought }
     // The rule does not buy in the last minutes of a contract.
-    const lastTs = rule && window ? turnsOf(rule, window).at(-1) : undefined
+    const lastTs = window ? turnsOf(rule, window).at(-1) : undefined
     return { kind: "none", isOver: lastTs !== undefined && now > lastTs }
   })()
   const positions = status?.positions ?? []
@@ -262,14 +260,9 @@ export function liveView({
     last: decisions.at(-1) ?? null,
     bought: bought ?? null,
     nextTs,
-    cells:
-      rule && window ? cellsOf(rule, window, decisions, isDeciding, now) : [],
+    cells: window ? cellsOf(rule, window, decisions, isDeciding, now) : [],
     tellsTurns: status === null || status.turns !== undefined,
-    isOtherRule:
-      !takesDefaultPlan(control) &&
-      reading.checksum !== null &&
-      status?.rule != null &&
-      status.rule.checksum !== reading.checksum,
+    isOtherRule: strategyNow(reading).running !== null,
     holdings: positions
       .map((position) => holdingOf(position, here, now, clock))
       .filter((holding) => holding !== null)

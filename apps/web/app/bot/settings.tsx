@@ -1,5 +1,6 @@
 "use client"
 
+import { knowsOpenEnds } from "@ktrader/core/bot"
 import { moneyWarnings, opensAccount } from "@ktrader/core/money"
 import { Button } from "@ktrader/ui/components/button"
 import {
@@ -15,7 +16,7 @@ import * as React from "react"
 
 import { NotNow, Problem, type SendCommand, useSend, Words } from "./actions"
 import type { BotReading } from "./api"
-import { type AmountField, LIMIT_FIELDS } from "./limits"
+import { type AmountField, LIMIT_FIELDS, NO_LIMIT } from "./limits"
 import {
   BANKROLL_FIELD,
   MAX_TRADE_FIELD,
@@ -38,7 +39,11 @@ const labelOf = ({ label, unit }: AmountField): string =>
 
 const NO_PROBLEMS: MoneyProblems = { limits: {} }
 
-/** The button that opens the trading settings, and the form behind it: the account, the size of the trades and every limit. */
+/**
+ * The button that opens the trading settings, and the form behind it: the size of
+ * the trades and every limit. On paper the account as well. With real money that
+ * is the one at Kalshi, and there is nothing to open.
+ */
 export function ChangeSettings({
   reading,
   now,
@@ -49,6 +54,8 @@ export function ChangeSettings({
   onCommand: SendCommand
 }) {
   const current = settingsNow(reading)
+  const hasAccount = reading.side === "paper"
+  const mayBeOff = knowsOpenEnds(reading.status)
   const [isOpen, setOpen] = React.useState(false)
   const [typed, setTyped] = React.useState<MoneyTexts | null>(null)
   const [startsOver, setStartsOver] = React.useState(false)
@@ -61,10 +68,12 @@ export function ChangeSettings({
   const texts = typed ?? moneyTexts(current.money, current.limits)
   const change = (changes: Partial<MoneyTexts>): void =>
     setTyped({ ...texts, ...changes })
-  const parsed = parseMoney(texts)
+  const parsed = parseMoney(texts, { hasAccount, mayBeOff })
   const problems = isChecked && !parsed.ok ? parsed.problems : NO_PROBLEMS
   const isNew =
-    parsed.ok && opensAccount(reading.control.money, parsed.money, startsOver)
+    hasAccount &&
+    parsed.ok &&
+    opensAccount(reading.control.money, parsed.money, startsOver)
   const warnings = parsed.ok
     ? moneyWarnings({ ...parsed.money, openedTs: 0 }, parsed.limits)
     : []
@@ -117,53 +126,60 @@ export function ChangeSettings({
             }}
             className="grid gap-6"
           >
-            <fieldset className="grid gap-4">
-              <legend className="mb-3 font-medium">Paper account</legend>
-              <TextField
-                label={labelOf(BANKROLL_FIELD)}
-                hint={BANKROLL_FIELD.hint}
-                error={problems.bankroll ?? null}
-                value={texts.bankroll}
-                maxLength={16}
-                onChange={(bankroll) => change({ bankroll })}
-              />
-              <SwitchField
-                label="Start over with a new account"
-                hint="Your trade record stays."
-                checked={startsOver}
-                onChange={setStartsOver}
-              />
-              <div className="grid gap-2">
-                <p id="bot-presets" className="text-ui text-soft">
-                  Fill in sizes and loss limits for this account
-                </p>
-                <div
-                  role="group"
-                  aria-labelledby="bot-presets"
-                  className="flex flex-wrap gap-2"
-                >
-                  {PRESET_NAMES.map(({ name, label }) => (
-                    <Button
-                      key={name}
-                      type="button"
-                      variant="outline"
-                      onClick={() => {
-                        const filled = presetTexts(name, texts, current.limits)
-                        if (filled) setTyped(filled)
-                        else setChecked(true)
-                      }}
-                      className="touch-target"
-                    >
-                      {label}
-                    </Button>
-                  ))}
+            {hasAccount && (
+              <fieldset className="grid gap-4">
+                <legend className="mb-3 font-medium">Paper account</legend>
+                <TextField
+                  label={labelOf(BANKROLL_FIELD)}
+                  hint={BANKROLL_FIELD.hint}
+                  error={problems.bankroll ?? null}
+                  value={texts.bankroll}
+                  maxLength={16}
+                  onChange={(bankroll) => change({ bankroll })}
+                />
+                <SwitchField
+                  label="Start over with a new account"
+                  hint="Your trade record stays."
+                  checked={startsOver}
+                  onChange={setStartsOver}
+                />
+                <div className="grid gap-2">
+                  <p id="bot-presets" className="text-ui text-soft">
+                    Fill in sizes and loss limits for this account
+                  </p>
+                  <div
+                    role="group"
+                    aria-labelledby="bot-presets"
+                    className="flex flex-wrap gap-2"
+                  >
+                    {PRESET_NAMES.map(({ name, label }) => (
+                      <Button
+                        key={name}
+                        type="button"
+                        variant="outline"
+                        onClick={() => {
+                          const filled = presetTexts(
+                            name,
+                            texts,
+                            current.limits
+                          )
+                          if (filled) setTyped(filled)
+                          else setChecked(true)
+                        }}
+                        className="touch-target"
+                      >
+                        {label}
+                      </Button>
+                    ))}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Steady risks up to 10% of the account on one trade. Bold
+                    risks up to 25%. All in can lose the whole account on one
+                    trade.
+                  </p>
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  Steady risks up to 10% of the account on one trade. Bold risks
-                  up to 25%. All in can lose the whole account on one trade.
-                </p>
-              </div>
-            </fieldset>
+              </fieldset>
+            )}
             <fieldset className="grid gap-4 sm:grid-cols-2">
               <legend className="mb-3 font-medium">Trade size</legend>
               <SelectField
@@ -214,6 +230,7 @@ export function ChangeSettings({
                   error={problems.limits[field.key] ?? null}
                   value={texts.limits[field.key]}
                   maxLength={16}
+                  placeholder={mayBeOff ? NO_LIMIT : undefined}
                   onChange={(value) =>
                     change({ limits: { ...texts.limits, [field.key]: value } })
                   }
@@ -230,8 +247,10 @@ export function ChangeSettings({
             {isNew && (
               <p>
                 This opens a new account with ${texts.bankroll.replace("$", "")}
-                . The run ends, and what it holds stays open until the result.
-                Then arm the bot again.
+                . What the old one holds stays open until the result.{" "}
+                {mayBeOff
+                  ? "A bot that is on then goes on with the new account."
+                  : "The run ends. Start the bot again after that."}
               </p>
             )}
             {isChecked && !parsed.ok && (

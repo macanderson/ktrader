@@ -1,6 +1,6 @@
 import type { LiveEvent, MarketSpec, Print } from "@ktrader/core"
 import { market, OPEN, print } from "@ktrader/core/flow/testing"
-import { EVERY_MINUTE } from "@ktrader/core/rules/every-minute"
+import { EVERY_MINUTE as rule } from "@ktrader/core/rules/learned-odds"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Update } from "../lib/live/messages"
 import { DEFAULT_SETTINGS } from "../lib/live/settings"
@@ -103,7 +103,6 @@ describe("posting", () => {
 })
 
 describe("the rule that is followed", () => {
-  const { rule } = EVERY_MINUTE
   const follow = (followed: typeof rule | null) =>
     ({ type: "follow", rule: followed }) as const
 

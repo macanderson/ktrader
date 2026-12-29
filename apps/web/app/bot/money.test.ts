@@ -3,6 +3,8 @@ import {
   DEFAULT_MONEY,
   type MoneySizing,
   PAPER_LIMITS,
+  REAL_LIMITS,
+  REAL_MONEY,
 } from "@ktrader/core/money"
 import { DOLLAR } from "@ktrader/core/units"
 import { describe, expect, it } from "vitest"
@@ -14,6 +16,8 @@ import {
   moneyTexts,
   parseMoney,
   presetTexts,
+  settingsNow,
+  sizingSentence,
   sizingWords,
 } from "./money"
 
@@ -49,7 +53,7 @@ describe("the trading settings as they are typed", () => {
         amounts: { ...form().amounts, kelly: "101" },
         minTrade: "20",
         maxTrade: "10",
-        limits: { ...form().limits, maxDailyLoss: "" },
+        limits: { ...form().limits, maxDailyLoss: "some" },
       })
     )
     expect(parsed).toEqual({
@@ -58,7 +62,7 @@ describe("the trading settings as they are typed", () => {
         bankroll: "Enter a number, such as 25 or 2.5.",
         amount: "Enter at most 100%.",
         maxTrade: "The largest trade is below the smallest one.",
-        limits: { maxDailyLoss: "Enter a number." },
+        limits: { maxDailyLoss: "Enter a number, such as 25 or 2.5." },
       },
     })
     expect(parseMoney(form({ minTrade: "0", maxTrade: "" })).ok).toBe(true)
@@ -93,5 +97,58 @@ describe("the trading settings as they are typed", () => {
       { value: "$75.50", note: "The same each time" },
       { value: "250", note: "Contracts each time" },
     ])
+    expect(SIZINGS.map(sizingSentence)).toEqual([
+      "The edge picks the size of each trade, at 29% of the Kelly stake.",
+      "Each trade is for 12.34% of the account.",
+      "Each trade is for $75.50.",
+      "Each trade is for 250 contracts.",
+    ])
+    expect(sizingSentence({ kind: "contracts", contracts: 1 })).toBe(
+      "Each trade is for 1 contract."
+    )
+  })
+
+  it("have no account value for real money, whatever its field says", () => {
+    const { openedTs: _opened, ...real } = REAL_MONEY
+    const texts = moneyTexts(real, REAL_LIMITS)
+    expect(texts.amounts.contracts).toBe("10")
+    for (const bankroll of [texts.bankroll, "5000", ""]) {
+      const parsed = parseMoney({ ...texts, bankroll }, { hasAccount: false })
+      expect(parsed).toEqual({ ok: true, money: real, limits: REAL_LIMITS })
+    }
+    expect(moneyProblem(real, false)).toBeNull()
+    const filled = { ...real, bankroll: 5_000 * DOLLAR }
+    expect(moneyProblem(filled, false)).toContain("Account value")
+    // On paper there is no account without money.
+    expect(moneyProblem(real)).toContain("Account value")
+  })
+
+  it("need every limit for a bot that is too old to read an empty one", () => {
+    const texts = form({ limits: { ...form().limits, maxDailyLoss: "" } })
+    expect(parseMoney(texts)).toMatchObject({
+      ok: true,
+      limits: { maxDailyLoss: null },
+    })
+    expect(parseMoney(texts, { mayBeOff: false })).toMatchObject({
+      ok: false,
+      problems: { limits: { maxDailyLoss: "Enter a number." } },
+    })
+  })
+
+  it("start real money out with its own sizes, and paper with what an arm sets", () => {
+    const live = { mode: "live", money: null, limits: REAL_LIMITS } as const
+    expect(settingsNow({ control: live })).toEqual({
+      money: REAL_MONEY,
+      limits: REAL_LIMITS,
+    })
+    const paper = {
+      mode: "paper",
+      money: null,
+      limits: DEFAULT_LIMITS,
+    } as const
+    expect(settingsNow({ control: paper })).toEqual({
+      money: DEFAULT_MONEY,
+      limits: PAPER_LIMITS,
+    })
   })
 })

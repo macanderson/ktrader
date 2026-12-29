@@ -7,7 +7,8 @@
  * written to the old one.
  */
 import type { SignalHead, SignalLine } from "@ktrader/core"
-import type { BotSaved, DocumentStore, Viewer } from "@ktrader/db"
+import { botFolder } from "@ktrader/db"
+import type { BotOwner, BotSaved, DocumentStore } from "@ktrader/db"
 import { chainSignal, NO_SIGNALS } from "@ktrader/db"
 
 /** What a line can say on top when it began a new log or speaks of a signal in the old one. */
@@ -18,8 +19,8 @@ export type MovedLine = SignalLine & {
   oldSignal?: number
 }
 
-export const oldSignalsFolder = ({ userId }: Viewer, ts: number): string =>
-  `bot/${userId}/signals-${ts}/`
+export const oldSignalsFolder = (owner: BotOwner, ts: number): string =>
+  `${botFolder(owner)}signals-${ts}/`
 
 /**
  * Puts the files of the signal log aside. Safe to repeat until it has worked: a
@@ -27,11 +28,11 @@ export const oldSignalsFolder = ({ userId }: Viewer, ts: number): string =>
  */
 export async function putSignalsAside(
   store: DocumentStore,
-  viewer: Viewer,
+  owner: BotOwner,
   ts: number
 ): Promise<void> {
-  const from = `bot/${viewer.userId}/signals/`
-  const to = oldSignalsFolder(viewer, ts)
+  const from = `${botFolder(owner)}signals/`
+  const to = oldSignalsFolder(owner, ts)
   const names: string[] = []
   let next: string | null = null
   do {

@@ -4,7 +4,7 @@
  * the page and nothing else, and `flush` never rejects.
  */
 import type { ActivityLine } from "@ktrader/core"
-import type { DocumentStore, Viewer } from "@ktrader/db"
+import type { BotOwner, DocumentStore } from "@ktrader/db"
 import { activityOf, mergeActivity, MOST_ACTIVITY } from "@ktrader/db"
 
 /** Between two saves. Every save is an operation that costs money. */
@@ -35,7 +35,7 @@ export class ActivityLog {
   constructor(
     private readonly options: {
       store: DocumentStore
-      viewer: Viewer
+      viewer: BotOwner
       /** Names this process. It makes the ids of its lines its own. */
       holder: string
     }

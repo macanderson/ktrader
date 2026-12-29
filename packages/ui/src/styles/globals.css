@@ -295,6 +295,13 @@
       calc(4.5rem + env(safe-area-inset-bottom));
   }
 
+  /* Below this width the status bar has two lines. */
+  @media (width < 80rem) {
+    html {
+      scroll-padding-block-start: calc(6rem + env(safe-area-inset-top));
+    }
+  }
+
   body {
     @apply bg-background font-sans text-sm text-foreground antialiased;
     text-size-adjust: 100%;

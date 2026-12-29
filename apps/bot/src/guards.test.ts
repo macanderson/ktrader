@@ -5,8 +5,7 @@
  * be read.
  */
 import type { BotControl, RunMode } from "@ktrader/core"
-import { CONTRACT, LONGEST_ARM_MS, SIGNAL_GENESIS } from "@ktrader/core"
-import { openAccount } from "@ktrader/core/risk/account"
+import { CONTRACT, SIGNAL_GENESIS } from "@ktrader/core"
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import type { DocumentStore } from "@ktrader/db"
 import {
@@ -17,7 +16,14 @@ import {
 } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
-import { bench, frozen, market, OPEN, OWNER, ruleWith } from "./testing/bench"
+import {
+  bench,
+  market,
+  NO_TRADE_KEY,
+  OPEN,
+  OWNER,
+  ruleWith,
+} from "./testing/bench"
 import type { Bench } from "./testing/bench"
 import type { TraderOptions } from "./trader"
 import { venueOpener } from "./venues"
@@ -37,11 +43,16 @@ const placed = (desk: Bench): string[] =>
     .map((step) => step.slice(6))
 
 /** A bot as `main.ts` builds it, with the real way to open a place to trade. `asked` lists what it asked for, `opened` what it got. */
-function realBot(desk: Bench, allowLive: boolean) {
-  const switches = { allowLive, allowDemo: false }
+function realBot(desk: Bench) {
+  const switches = { allowDemo: false }
   const asked: RunMode[] = []
   const opened: RunMode[] = []
-  const open = venueOpener({ switches, holder: "a", demoKey: null })
+  const open = venueOpener({
+    switches,
+    holder: "a",
+    demoKey: null,
+    tradeKey: NO_TRADE_KEY,
+  })
   const options: Partial<TraderOptions> = {
     switches,
     open(mode, account, now) {
@@ -59,61 +70,33 @@ function realBot(desk: Bench, allowLive: boolean) {
   return { trader: desk.trader("a", options), asked, opened }
 }
 
-/** An arm for real money that is as the rules want it: a frozen rule, and a permission of one hour given now. */
+/** An arm for real money, for one hour from now. */
 const liveArm = (desk: Bench): Partial<BotControl> => ({
   mode: "live",
-  plan: frozen(TAKE),
   armedTs: desk.now,
   armedUntil: desk.now + HOUR,
 })
 
 describe("real money", () => {
-  it("is refused without BOT_ALLOW_LIVE in the bot's own environment", async () => {
-    const desk = bench()
-    const { trader, asked } = realBot(desk, false)
-    desk.list(market())
-    desk.quote(TICKER, 48, 50)
-    await desk.arm(TAKE, liveArm(desk))
-    await desk.run(20_000)
-    expect(asked).not.toContain("live")
-    expect(placed(desk)).toEqual([])
-    expect(trader.state?.run).toBe(null)
-    expect(trader.state?.ledger).toEqual({})
-    expect(await desk.status()).toMatchObject({
-      state: "off",
-      runId: null,
-      liveAllowed: false,
-      note: "Real money is not allowed here. Set BOT_ALLOW_LIVE=true in the bot's environment.",
-    })
-  })
-
   it.each<[string, (desk: Bench) => Partial<BotControl>, string]>([
     [
-      "that has run out",
+      "has run out",
       (desk) => ({ armedTs: desk.now - 2 * HOUR, armedUntil: desk.now - HOUR }),
-      "The permission to trade has run out. Arm the bot again.",
+      "The permission to trade has run out. Start the bot again.",
     ],
     [
-      "that was given for longer than a week",
-      (desk) => ({
-        armedTs: desk.now - HOUR,
-        armedUntil: desk.now + 7 * 24 * HOUR,
-      }),
-      "A permission for real money lasts 7 days at most. Arm the bot again.",
-    ],
-    [
-      "that is dated in the future",
+      "is dated in the future",
       (desk) => ({ armedTs: desk.now + HOUR, armedUntil: desk.now + 2 * HOUR }),
-      "The permission is dated in the future. Arm the bot again.",
+      "The permission is dated in the future. Start the bot again.",
     ],
     [
-      "that was never given",
+      "was never given",
       () => ({ armedTs: 0, armedUntil: 0 }),
-      "The permission to trade has run out. Arm the bot again.",
+      "The permission to trade has run out. Start the bot again.",
     ],
-  ])("is refused with the switch but an arm %s", async (_name, arm, note) => {
+  ])("waits for its owner when the arm %s", async (_name, arm, note) => {
     const desk = bench()
-    const { trader, asked } = realBot(desk, true)
+    const { trader, asked } = realBot(desk)
     desk.list(market())
     desk.quote(TICKER, 48, 50)
     await desk.arm(TAKE, { ...liveArm(desk), ...arm(desk) })
@@ -124,98 +107,31 @@ describe("real money", () => {
     expect(await desk.status()).toMatchObject({ state: "off", note })
   })
 
-  it("is refused with the switch and a fresh arm when the rule is not frozen", async () => {
+  it("is not traded without a key, and the status says so", async () => {
     const desk = bench()
-    const { trader, asked } = realBot(desk, true)
-    desk.list(market())
-    desk.quote(TICKER, 48, 50)
-    await desk.arm(TAKE, {
-      ...liveArm(desk),
-      plan: { kind: "rule", rule: TAKE, counted: false, checksum: null },
-    })
-    await desk.run(20_000)
-    expect(asked).not.toContain("live")
-    expect(trader.state?.run).toBe(null)
-    expect(await desk.status()).toMatchObject({
-      state: "off",
-      note: "Real money needs a frozen rule: a plan that counts, with its checksum.",
-    })
-  })
-
-  it("is refused with an arm that is older than the end of the last run", async () => {
-    const desk = bench()
-    const { trader, asked } = realBot(desk, true)
-    desk.list(market())
-    desk.quote(TICKER, 48, 50)
-    // A paper run, armed for a month, is stopped by the owner.
-    await desk.arm(TAKE, { armedUntil: desk.now + LONGEST_ARM_MS.paper })
-    await desk.run(8_000)
-    expect(trader.state?.run?.endedTs).toBe(null)
-    await desk.control({ enabled: false })
-    await desk.run(8_000)
-    expect(trader.state?.run?.endedTs).not.toBe(null)
-    // Switched to real money and on again, with the permission of before.
-    await desk.control({ enabled: true, mode: "live", plan: frozen(TAKE) })
-    await desk.run(20_000)
-    expect(asked).toEqual(["paper"])
-    expect(placed(desk)).toHaveLength(1)
-    expect(trader.state?.mode).toBe("paper")
-    expect((await desk.status())?.state).toBe("off")
-  })
-
-  it("is not connected in this version, even with the switch, a frozen rule and a fresh arm", async () => {
-    const desk = bench()
-    const { trader, asked, opened } = realBot(desk, true)
+    const { trader, asked, opened } = realBot(desk)
     desk.list(market())
     desk.quote(TICKER, 48, 50)
     await desk.arm(TAKE, liveArm(desk))
     await desk.run(60_000)
-    // The bot asked for a place to trade with real money, and there is none.
     expect(asked).toContain("live")
     expect(opened).not.toContain("live")
     expect(placed(desk)).toEqual([])
     expect(trader.state?.run).toBe(null)
-    expect(trader.state?.ledger).toEqual({})
-    const note =
-      "This version of the bot does not trade with real money. It trades on paper and on the demo exchange."
+    const note = "There is no key for real money."
     expect(await desk.status()).toMatchObject({
       state: "starting",
       runId: null,
       note,
       problem: note,
-      openOrders: [],
-      positions: [],
     })
-  })
-
-  it("never comes from the demo switch", () => {
-    const desk = bench()
-    const switches = { allowLive: false, allowDemo: true }
-    const open = venueOpener({ switches, holder: "a", demoKey: null })
-    expect(() => open("live", openAccount(0), desk.now)).toThrow(
-      "does not trade with real money"
-    )
-    expect(() => open("demo", openAccount(0), desk.now)).toThrow(
-      "KALSHI_DEMO_API_KEY_ID"
-    )
-    const closed = venueOpener({
-      switches: { allowLive: true, allowDemo: false },
-      holder: "a",
-      demoKey: null,
-    })
-    expect(() => closed("demo", openAccount(0), desk.now)).toThrow(
-      "BOT_ALLOW_DEMO=true"
-    )
-    expect(() => closed("live", openAccount(0), desk.now)).toThrow(
-      "does not trade with real money"
-    )
   })
 })
 
 describe("the demo exchange", () => {
   it("is refused without BOT_ALLOW_DEMO in the bot's own environment", async () => {
     const desk = bench()
-    const { trader, asked } = realBot(desk, false)
+    const { trader, asked } = realBot(desk)
     desk.list(market())
     desk.quote(TICKER, 48, 50)
     await desk.arm(TAKE, { mode: "demo" })
@@ -301,9 +217,10 @@ describe("an order that nobody can find", () => {
   it("counts as open, holds the rule still, and ends the run after two minutes", async () => {
     const desk = bench()
     const open = venueOpener({
-      switches: { allowLive: false, allowDemo: false },
+      switches: { allowDemo: false },
       holder: "a",
       demoKey: null,
+      tradeKey: NO_TRADE_KEY,
     })
     const asked: string[] = []
     // The order leaves, and no answer and no news ever comes back.
@@ -370,9 +287,10 @@ describe("clearing an order that nobody can find", () => {
   /** A bot whose orders get lost on the way while `line.isDown`. */
   function lossy() {
     const open = venueOpener({
-      switches: { allowLive: false, allowDemo: false },
+      switches: { allowDemo: false },
       holder: "a",
       demoKey: null,
+      tradeKey: NO_TRADE_KEY,
     })
     const line = { isDown: true }
     const asked: string[] = []

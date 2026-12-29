@@ -21,7 +21,7 @@ import {
 } from "vitest"
 
 import { memoryStore } from "./blob"
-import { disarmBot, readBotControl, setBotPlan } from "./bot"
+import { stopBot, readBotControl, setBotPlan } from "./bot"
 import { readBotState, replaceBotState } from "./bot-state"
 import { ensureSchema } from "./client"
 import {
@@ -84,9 +84,9 @@ describe("the bot's control document", () => {
       plan: { ...plan, rule: { ...plan.rule, patience: 0 } },
     })
 
-    await disarmBot(store, owner, NOW)
+    await stopBot(store, owner, NOW)
     const after = json(textOf(await store.read(CONTROL)))
-    expect(after.armedUntil).toBe(0)
+    expect(after.enabled).toBe(false)
     expect(JSON.stringify(after.plan)).toBe(JSON.stringify(plan))
   })
 

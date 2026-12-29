@@ -44,6 +44,7 @@ import type {
   BotState,
   BotStatus,
   BotStatusDetails,
+  BotSide,
   BotSwitches,
   BotTurn,
   Fill,
@@ -70,6 +71,7 @@ import {
   canonicalJson,
   checksumLike,
   CONTRACT,
+  DAY_PAUSE,
   DOLLAR,
   isOlder,
   moneyOf,
@@ -100,7 +102,7 @@ import {
 } from "@ktrader/core/risk/account"
 import { fitOrder } from "@ktrader/core/risk/fit"
 import type { OrderContext } from "@ktrader/core/risk/limits"
-import { checkOrder, combineLimits, lossStop } from "@ktrader/core/risk/limits"
+import { checkOrder, lossStop } from "@ktrader/core/risk/limits"
 import {
   canSettle,
   commandsOf,
@@ -131,14 +133,15 @@ import {
   sentWords,
   settledWords,
 } from "@ktrader/core/sim/turn-words"
+import { bodyHash } from "@ktrader/core/strategy/catalog"
 import type {
   BotHistory,
+  BotOwner,
   BotSaved,
   ControlReading,
   DocumentStore,
   LogTail,
   SavedRun,
-  Viewer,
   WatchedSignal,
 } from "@ktrader/db"
 import {
@@ -155,6 +158,7 @@ import {
   takeBotLease,
   writeBotStatus,
 } from "@ktrader/db"
+import { KalshiError } from "@ktrader/kalshi/rest"
 
 import {
   flattenRequest,
@@ -259,19 +263,18 @@ export type TraceLine = Pick<ActivityLine, "level" | "kind" | "ticker" | "text">
 
 export interface TraderOptions {
   store: DocumentStore
-  viewer: Viewer
+  /** Whose bot, and which of the two: the one for paper money or the one for real money. */
+  viewer: BotOwner
   /** Names this process. A new one for every start. */
   holder: string
-  /** What this process's own environment allows. */
+  /** Which exchange this process is connected to. */
   switches: BotSwitches
-  /** The ceilings of this process's own environment. Anywhere but on paper the stricter of these and the owner's limits applies. */
-  ceilings: RiskLimits
   /** Paper money to start with, when there are no paper books yet. */
   paperCash: Micros
   /** When this shift hands over. Null for a process that runs until it is told to leave. */
   shiftEndsTs: number | null
-  /** The engine that turns the stream into what a rule sees. The trader feeds it. */
-  engine: Pick<Engine, "push" | "view">
+  /** The engine that turns the stream into what a rule sees. Whoever starts the traders feeds it, once for all of them. */
+  engine: Pick<Engine, "view">
   /** Opens the place to trade for a mode. Throws one plain sentence when that is not possible here. */
   open(mode: RunMode, account: Account, now: number): Venue
   /** Looks up the result of a market that the stream no longer lists. Null when there is none yet. */
@@ -306,7 +309,13 @@ type News =
       cash: Micros | null
     }
   | { kind: "start failed"; why: string }
-  | { kind: "positions"; positions: Position[]; askedAt: number }
+  | {
+      kind: "positions"
+      positions: Position[]
+      /** The cash at the exchange. Null when it did not say. */
+      cash: Micros | null
+      askedAt: number
+    }
   | { kind: "positions missed"; ask: number; why: string }
   | {
       kind: "saved history"
@@ -346,6 +355,8 @@ interface Look {
 const MOST_UNSAVED = 2_000
 const AGAIN_MS = 2_000
 const HOUR_MS = 3_600_000
+/** How long the exchange may take to pay a result out. Until then it shows less cash than the books. */
+const PAYOUT_MS = 5 * 60_000
 const OWNER_STOPS: readonly StopReason[] = ["stopped_by_owner", "expired"]
 const MODE_WORDS: Record<RunMode, string> = {
   paper: "paper",
@@ -359,8 +370,11 @@ const PAPER_RUN_NOTES = {
   drawdown: `The ${PAPER_RUN.days}-day run fell to its stop line: not one more order fits above it.`,
 }
 
-const STOP_NOTES: Record<"daily_loss" | "total_loss" | "drawdown", string> = {
-  daily_loss: "The loss of the day reached its limit.",
+/** Not a stop either: the bot starts by itself after that. */
+const ACCOUNT_WAITS =
+  "The new paper account opens once everything the old one holds has its result."
+
+const STOP_NOTES: Record<"total_loss" | "drawdown", string> = {
   total_loss: "The loss of the run reached its limit.",
   drawdown: "The run fell as far from its best point as the limit allows.",
 }
@@ -368,13 +382,15 @@ const STOP_NOTES: Record<"daily_loss" | "total_loss" | "drawdown", string> = {
 /** The state of a bot that has never run. */
 export const freshState = (
   paperCash: Micros,
-  head: SignalHead = NO_SIGNALS
+  head: SignalHead = NO_SIGNALS,
+  side: BotSide = "paper"
 ): Omit<BotSaved, "lease"> => ({
   version: 1,
-  mode: "paper",
+  mode: side === "real" ? "live" : "paper",
   shelved: {},
   run: null,
-  account: openAccount(paperCash),
+  // Real money is at the exchange. The gateway reads how much it is.
+  account: openAccount(side === "real" ? 0 : paperCash),
   ledger: {},
   booked: {},
   fills: {},
@@ -457,7 +473,7 @@ const withoutRun = <T extends { runId: string }>(row: T): Omit<T, "runId"> => {
 }
 
 /** Whether an order can only make a position smaller. */
-const closes = (
+export const closes = (
   { book, qty }: Pick<OrderRequest, "book" | "qty">,
   { qty: held }: Pick<Position, "qty">
 ): boolean => (book === "ask" ? qty <= held : qty <= -held)
@@ -465,6 +481,17 @@ const closes = (
 /** The saved books cannot be used. The message says what is missing. */
 class UnreadableBooks extends Error {
   override readonly name = "UnreadableBooks"
+}
+
+/** Why the place to trade did not open, in words that say what to do. */
+function whyNotStarted(error: unknown): string {
+  const words = sentence(reasonOf(error))
+  const isKey =
+    error instanceof KalshiError &&
+    (error.status === 401 || error.status === 403)
+  return isKey
+    ? `Kalshi refused the key. It needs one that may trade. Kalshi says: ${words}`
+    : words
 }
 
 export class Trader {
@@ -506,6 +533,8 @@ export class Trader {
   /** When something was last asked for, so that it is not asked for at every look. */
   private readonly asked = new Map<string, number>()
   private readonly lastFillAt = new Map<string, number>()
+  /** When a trade or a result was last booked. */
+  private bookedAt = -Infinity
   /** By market: why the last sale of what is held did not go out. `key` is the reason without its numbers. */
   private readonly unsold = new Map<string, { key: string; words: string }>()
   private readonly checksums = new Map<string, string>()
@@ -542,6 +571,8 @@ export class Trader {
   private conflict: string | null = null
   /** True after a look that could not write what the signal log is owed. */
   private isLogDown = false
+  /** Why the place to trade did not open, as it was last said. */
+  private toldProblem: string | null = null
   /** The end of the signal log as this process wrote it, so that it is not read again before every line. */
   private readonly logTail: LogTail = { last: null }
   /** The break after which the files of the old signal log are put aside. */
@@ -583,7 +614,6 @@ export class Trader {
 
   /** Takes in one event of the live stream at the moment it arrived. */
   hear(event: LiveEvent, now: number): void {
-    this.options.engine.push(event)
     this.venue?.hear?.(event, now)
     switch (event.type) {
       case "hello":
@@ -725,7 +755,7 @@ export class Trader {
       draft: { ...this.saved },
       taken: this.inbox.length,
       held: [...this.held],
-      limits: this.limitsNow(),
+      limits: this.control.limits,
       sends: [],
       cancels: [],
       renews: [],
@@ -801,7 +831,7 @@ export class Trader {
       me,
       now,
       this.timing.leaseMs,
-      () => freshState(paperCash, head)
+      () => freshState(paperCash, head, viewer.side)
     )
     if (answer.kind === "unreadable") throw new UnreadableBooks(answer.problem)
     if (answer.kind === "held") {
@@ -896,7 +926,7 @@ export class Trader {
         tell({ kind: "started", answers, positions, cash })
       })
       .catch((error: unknown) => {
-        tell({ kind: "start failed", why: sentence(reasonOf(error)) })
+        tell({ kind: "start failed", why: whyNotStarted(error) })
       })
   }
 
@@ -964,23 +994,6 @@ export class Trader {
     return this.reading.control
   }
 
-  /**
-   * On paper the owner's limits are the only ones: nothing real can be lost, and
-   * a ceiling that nobody sees would only overrule the owner. The ceilings hold
-   * as soon as the bot trades, or is told to trade, anywhere else.
-   */
-  private limitsNow(): RiskLimits {
-    const { limits, mode } = this.control
-    return mode === "paper" && (this.saved?.mode ?? mode) === "paper"
-      ? limits
-      : combineLimits(limits, this.options.ceilings)
-  }
-
-  /** The owner's settings for the size of the trades. Null when the size in the rule counts. */
-  private moneyFor(run: SavedRun | null): BotMoney | null {
-    return run?.mode === "paper" && !run.counted ? moneyOf(this.control) : null
-  }
-
   /** What this code calls a rule, in the way of the frozen name. */
   private checksumOf(rule: SavedRun["rule"], frozen: string): string {
     const key = `${frozen.slice(0, 3)}${JSON.stringify(rule)}`
@@ -997,7 +1010,7 @@ export class Trader {
       if (frozen === undefined) continue
       const mine = this.checksumOf(rule, frozen)
       if (mine !== frozen)
-        return `The bot's code has changed: this run froze its rule as ${frozen}, and this code would trade it as ${mine}. What the run holds is still managed, and nothing new is opened. Stop the bot and arm it again to trade with the new code.`
+        return `The bot's code has changed: this run froze its rule as ${frozen}, and this code would trade it as ${mine}. What the run holds is still managed, and nothing new is opened. Stop the bot and start it again to trade with the new code.`
     }
     return null
   }
@@ -1022,6 +1035,7 @@ export class Trader {
           for (const answer of news.answers) this.adopt(look, answer)
           look.shown = { positions: news.positions, cash: news.cash }
           if (news.positions !== null) this.checkedPositions(now)
+          this.toldProblem = null
           this.say(
             "info",
             "venue_ready",
@@ -1030,11 +1044,14 @@ export class Trader {
           break
         case "start failed":
           this.dropVenue(now, news.why)
-          this.say(
-            "warn",
-            "venue_failed",
-            `The exchange could not be reached. ${news.why}`
-          )
+          // It is tried again and again. Said each time, it would push everything else out of the live log.
+          if (news.why !== this.toldProblem)
+            this.say(
+              "warn",
+              "venue_failed",
+              `The bot cannot trade on ${MODE_WORDS[draft.mode]} right now. ${news.why}`
+            )
+          this.toldProblem = news.why
           break
         case "positions missed":
           if (news.ask === this.positionAsk && this.isAskingPositions) {
@@ -1044,6 +1061,7 @@ export class Trader {
           break
         case "positions": {
           this.checkedPositions(now)
+          this.takeCash(look, news.cash, news.askedAt)
           const tickers = this.comparable(look, news.positions, news.askedAt)
           const problem = positionMismatch(
             draft.account,
@@ -1114,6 +1132,22 @@ export class Trader {
       : "The bot could not compare its positions with the exchange's several times in a row. It opens nothing until it can."
   }
 
+  /**
+   * Money that the owner paid in or took out. The cash at the exchange can only be
+   * compared while nothing is open. Less than the books say can also be a result
+   * that is not paid out yet, so that has to stay for a while.
+   */
+  private takeCash(
+    { draft, now, held }: Look,
+    cash: Micros | null,
+    askedAt: number
+  ): void {
+    if (cash === null || cash === draft.account.cash) return
+    if (!isClean(draft, held) || this.bookedAt > askedAt) return
+    if (cash < draft.account.cash && now - this.bookedAt < PAYOUT_MS) return
+    draft.account = withCash(draft.account, cash)
+  }
+
   /** The markets on which the books and the exchange can be compared right now: open, and with nothing on its way. */
   private comparable(
     { draft, now }: Look,
@@ -1172,6 +1206,7 @@ export class Trader {
       },
     }
     this.lastFillAt.set(ticker, now)
+    this.bookedAt = now
     look.hasNews = true
     const isSale = draft.ledger[clientId]?.order.reduceOnly ?? false
     this.trace(
@@ -1395,6 +1430,7 @@ export class Trader {
       if (!canSettle(draft.ledger, ticker)) continue
       const before = draft.account
       draft.account = recordResult(before, ticker, result, ts)
+      this.bookedAt = now
       const { shares, gains } = shareResult(draft.shares, ticker, result)
       draft.shares = shares
       this.credit(look, before, gains)
@@ -1444,7 +1480,7 @@ export class Trader {
     const { control } = this
     const { run } = draft
     this.blocked = null
-    const wasClosingOnly = this.closingOnly !== null
+    const wasClosingOnly = this.closingOnly
     this.closingOnly = null
 
     if (run?.endedTs === null) {
@@ -1462,10 +1498,9 @@ export class Trader {
         )
       if (plan?.kind !== "rule") return
       if (control.mode !== run.mode)
-        return this.endRun(
+        return this.replaceRun(
           look,
-          "stopped_by_owner",
-          `The bot was told to trade on ${MODE_WORDS[control.mode]}. Arm it again to start there.`
+          `The bot was told to trade on ${MODE_WORDS[control.mode]}.`
         )
       // Before the stops: the new limits can be why the run ends.
       this.noteLimits(look, run)
@@ -1474,17 +1509,14 @@ export class Trader {
         ruleHash(plan.rule) !== ruleHash(run.rule) ||
         plan.counted !== run.counted
       )
-        return this.endRun(
+        return this.replaceRun(
           look,
-          "stopped_by_owner",
-          "The plan was changed. Arm the bot again to trade the new one."
+          "Another strategy was chosen. The bot goes on with that one."
         )
-      // An arm that is read together with the new account must not go on with the old one.
       if (asksNewAccount(accountAsked(control), draft.paperOpenedTs))
-        return this.endRun(
+        return this.replaceRun(
           look,
-          "stopped_by_owner",
-          "A new paper account was asked for. Arm the bot again to open it."
+          "A new paper account was asked for. The bot goes on with that one."
         )
       if (look.mismatch !== null)
         return this.endRun(look, "position_mismatch", look.mismatch)
@@ -1496,7 +1528,8 @@ export class Trader {
           "too_many_errors",
           `The gateway stopped trading. ${look.halt}`
         )
-      if (loss !== null) return this.endRun(look, loss, STOP_NOTES[loss])
+      if (loss !== null && loss !== "daily_loss")
+        return this.endRun(look, loss, STOP_NOTES[loss])
       const startedTs = paperRunStart(control)
       if (startedTs !== null) {
         const { state } = judgePaperRun({
@@ -1517,16 +1550,23 @@ export class Trader {
           `It cannot be found out what became of an order on ${doubt.ticker}.`
         )
       // The code under a run can change between two shifts. Then the run gets out of what it holds, and that is all.
-      this.closingOnly = this.codeChange(run)
-      if (this.closingOnly !== null && !wasClosingOnly)
-        this.say("warn", "run_code_changed", this.closingOnly)
+      const change = this.codeChange(run)
+      this.closingOnly = change ?? (loss === null ? null : DAY_PAUSE)
+      if (this.closingOnly === wasClosingOnly) return
+      if (this.closingOnly === null)
+        this.say("info", "run_goes_on", "The bot opens new trades again.")
+      else
+        this.say(
+          "warn",
+          change === null ? "run_paused" : "run_code_changed",
+          this.closingOnly
+        )
       return
     }
 
     if (look.mismatch !== null) this.alarm = look.mismatch
     if (this.phase !== "holding") return
-    const lastEndTs = run?.endedTs ?? 0
-    if (!permission(control, switches, lastEndTs, now).ok) return
+    if (!permission(control, switches, lastEndOf(run), now).ok) return
     const { plan } = control
     if (plan?.kind !== "rule" || planProblem(plan) !== null) return
     // Before the place to trade is ready: it may be the old one that cannot be opened here.
@@ -1553,14 +1593,15 @@ export class Trader {
     this.closeRun(look)
     const behaviour = this.checksumOf(rule, "r2-")
     const { account, run: last } = draft
-    // The 90-day run goes on after a pause, with its profit, its fees and its best point. A new arm is no fresh start.
+    // The 90-day run goes on after a pause, with its profit, its fees and its best point. A new permission is no fresh start.
     const goesOn =
       paperRunStart(this.control) !== null &&
       last?.mode === "paper" &&
       last.counted &&
       last.checksum === checksum
     const run: TradedRun = {
-      id: `r${now.toString(36)}`,
+      // The two bots can start in the same moment, and the history keeps the runs of both.
+      id: `${this.options.viewer.side === "real" ? "m" : "r"}${now.toString(36)}`,
       mode: draft.mode,
       startedTs: now,
       endedTs: null,
@@ -1634,6 +1675,13 @@ export class Trader {
     const row = this.historyRun(draft, run, now)
     const isSaved = wordsOf(row) === this.savedRow
     draft.pastRuns = [...draft.pastRuns, { row, isSaved }]
+  }
+
+  /** The owner wants something else traded. That needs no new arm: the next run starts at the next look. */
+  private replaceRun(look: Look, note: string): void {
+    this.endRun(look, "stopped_by_owner", note)
+    const { run } = look.draft
+    if (run) look.draft.run = { ...run, isReplaced: true }
   }
 
   private endRun(look: Look, reason: StopReason, note: string): void {
@@ -1710,8 +1758,7 @@ export class Trader {
   private openPaper(look: Look, { bankroll, openedTs }: BotMoney): void {
     const { draft } = look
     if (!isClean(draft, look.held) || sharedMarkets(draft.shares).length > 0) {
-      this.blocked =
-        "The new paper account opens once everything the old one holds has its result."
+      this.blocked = ACCOUNT_WAITS
       return
     }
     this.closeRun(look)
@@ -1792,7 +1839,7 @@ export class Trader {
     const { draft, now } = look
     const { run } = draft
     if (!run) return
-    const money = this.moneyFor(run)
+    const money = moneyOf(this.control)
     for (const spec of this.specs.values()) {
       if (spec.kind !== run.rule.market || spec.status !== "open") continue
       if (now >= spec.closeTs) continue
@@ -1984,7 +2031,9 @@ export class Trader {
       !this.control.flattenOnStop ||
       !isBooksSound ||
       this.phase !== "holding" ||
-      this.venueState !== "ready"
+      this.venueState !== "ready" ||
+      // It goes on with another strategy. That is no stop, so what it holds stays.
+      permission(this.control, this.options.switches, lastEndOf(run), now).ok
     )
       return
     for (const position of openPositions(draft.account)) {
@@ -2466,10 +2515,21 @@ export class Trader {
         this.missedPositions("The last question has no answer yet.")
       const ask = ++this.positionAsk
       this.isAskingPositions = true
-      venue.gateway.positions().then(
-        (positions) => {
+      const { gateway } = venue
+      // On paper the gateway's books are these books, so there is no other cash to ask for.
+      const cash =
+        draft.mode === "paper"
+          ? Promise.resolve(null)
+          : gateway.balance().catch(() => null)
+      Promise.all([gateway.positions(), cash]).then(
+        ([positions, cash]) => {
           if (this.venue === venue)
-            this.inbox.push({ kind: "positions", positions, askedAt: now })
+            this.inbox.push({
+              kind: "positions",
+              positions,
+              cash,
+              askedAt: now,
+            })
         },
         (error: unknown) => {
           // Asked again at the next turn.
@@ -2574,9 +2634,12 @@ export class Trader {
     // Armed, and only the place to trade is missing.
     const { switches } = this.options
     const wants =
-      permission(this.control, switches, run?.endedTs ?? 0, now).ok &&
+      permission(this.control, switches, lastEndOf(run), now).ok &&
       planProblem(this.control.plan) === null
-    if (wants) return this.blocked === null ? "starting" : "halted"
+    if (wants)
+      return this.blocked === null || this.blocked === ACCOUNT_WAITS
+        ? "starting"
+        : "halted"
     const byBot =
       run?.stopReason != null && !OWNER_STOPS.includes(run.stopReason)
     return byBot ? "halted" : "off"
@@ -2586,7 +2649,11 @@ export class Trader {
     const { run } = saved
     switch (state) {
       case "starting":
-        return this.venueProblem ?? "Reading open orders and positions back."
+        return (
+          this.blocked ??
+          this.venueProblem ??
+          "Reading open orders and positions back."
+        )
       case "running":
         return this.phase === "leaving"
           ? "The shift is over. Handing over to the next one."
@@ -2596,9 +2663,8 @@ export class Trader {
       case "halted":
         return this.blocked ?? this.closingOnly ?? run?.note ?? ""
       case "off": {
-        const ended = run?.endedTs ?? 0
         const { switches } = this.options
-        const allowed = permission(this.control, switches, ended, now)
+        const allowed = permission(this.control, switches, lastEndOf(run), now)
         if (allowed.ok) return planProblem(this.control.plan) ?? "Starting."
         // An arm that is older than the end of the last run: why that run ended says more.
         return (allowed.stop === null && run?.note) || allowed.reason
@@ -2646,8 +2712,8 @@ export class Trader {
       state,
       stopReason: isActive ? null : (run?.stopReason ?? null),
       note: this.noteOf(saved, state, now),
-      liveAllowed: this.options.switches.allowLive,
-      limits: this.limitsNow(),
+      openEnds: true,
+      limits: this.control.limits,
       cash: account.cash,
       atRisk: totalRisk(openPositions(account), orders),
       pnlToday: pnlOnDay(account, now),
@@ -2659,6 +2725,7 @@ export class Trader {
       positions: openPositions(account),
       armedUntil: this.control.armedUntil,
       rule: run ? { checksum: run.checksum, counted: run.counted } : null,
+      strategy: run ? bodyHash(run.rule) : null,
       shift: saved.lease,
       // Only what has reached the log: a check of the log has to arrive here.
       signals: first ? { seq: first.seq - 1, hash: first.prev } : signals.head,
@@ -2699,7 +2766,7 @@ export class Trader {
       mode: run.mode,
       plan: { kind: "rule", rule, counted, checksum },
       // A run of an older bot did not note them.
-      limits: run.limits ?? this.limitsNow(),
+      limits: run.limits ?? this.control.limits,
       limitChanges: run.limitChanges ?? [],
       startedTs: run.startedTs,
       updatedTs: now,
@@ -2821,6 +2888,13 @@ const accountAsked = ({
   money,
 }: Pick<BotControl, "mode" | "money">): BotMoney | null =>
   mode === "paper" ? money : null
+
+/**
+ * When the last run ended, for `permission`: an arm from before that starts no new
+ * one. 0 when the run only made room for another strategy: that one may start at once.
+ */
+const lastEndOf = (run: TradedRun | null): number =>
+  run === null || run.isReplaced ? 0 : (run.endedTs ?? 0)
 
 /** The profit of the last run. Once its row is put aside, other books may have taken the place of its own. */
 const pnlOf = (saved: Books, run: TradedRun): Micros =>

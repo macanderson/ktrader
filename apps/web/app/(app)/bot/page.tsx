@@ -1,3 +1,4 @@
+import { Skeleton } from "@ktrader/ui/components/skeleton"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { LockIcon } from "lucide-react"
 import type { Metadata } from "next"
@@ -8,6 +9,8 @@ import { Suspense } from "react"
 import { readBot } from "@/app/api/bot/service"
 import { botTools } from "@/app/api/bot/tools"
 import { Desk } from "@/app/bot/desk"
+import { shownSide } from "@/app/bot/side"
+import { SideSwitch } from "@/app/bot/side-switch"
 import { SampleNote } from "@/app/journal/sample-note"
 import { SetupStatus } from "@/components/setup"
 import { BotHeader, BotSkeleton, BotView } from "@/components/views/bot"
@@ -15,21 +18,35 @@ import { inRequest, requestIdOf } from "@/server/log"
 
 export const metadata: Metadata = { title: "Bot" }
 
-export default function BotPage() {
+type Asked = Pick<PageProps<"/bot">, "searchParams">
+
+/** The bot with real money, or with `side=paper` in the address the one on paper. */
+export default function BotPage({ searchParams }: PageProps<"/bot">) {
   return (
     <>
-      <BotHeader />
+      <BotHeader
+        action={
+          <Suspense fallback={<Skeleton className="h-8 w-44 rounded-lg" />}>
+            <WhichBot searchParams={searchParams} />
+          </Suspense>
+        }
+      />
       <Suspense fallback={<BotSkeleton />}>
-        <Bot />
+        <Bot searchParams={searchParams} />
       </Suspense>
     </>
   )
 }
 
+async function WhichBot({ searchParams }: Asked) {
+  return <SideSwitch side={shownSide((await searchParams).side)} />
+}
+
 /** Read when the page is asked for. The page then keeps itself up to date. */
-async function Bot() {
+async function Bot({ searchParams }: Asked) {
   await connection()
-  const tools = await botTools()
+  const side = shownSide((await searchParams).side)
+  const tools = await botTools(side)
   const requestId = requestIdOf(await headers())
   const read = await inRequest(
     { route: "/bot", method: "GET", requestId },
@@ -61,7 +78,8 @@ async function Bot() {
   return (
     <>
       <SampleNote sample={reading.sample} />
-      <Desk initial={reading} />
+      {/* Each bot has a desk of its own, so nothing of one is ever shown or sent for the other. */}
+      <Desk key={side} initial={reading} />
     </>
   )
 }

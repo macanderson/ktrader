@@ -1,5 +1,5 @@
 /**
- * Where the Journal, the Lab and the playbook card read from: the deployment's
+ * Where the Journal and the Lab read from: the deployment's
  * own stores, or a named stand-in for the browser tests.
  *
  * A stand-in is only ever read when the server was started with

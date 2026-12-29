@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
-import { EVERY_MINUTE } from "../rules/every-minute"
-import { PRESETS } from "../rules/presets"
+import { EVERY_MINUTE } from "../rules/learned-odds"
+import { SAMPLE_RULES } from "../testing/sample-rules"
 import { ruleWith } from "../sim/testing"
 import { parseBody, SCHEMA_VERSION, toBody } from "./body"
 import { contentHash } from "./canonical"
@@ -33,8 +33,8 @@ describe("readBody", () => {
     }
   )
 
-  it.each([...PRESETS, EVERY_MINUTE])(
-    "reads $name as it was saved",
+  it.each([...SAMPLE_RULES, { id: "every-minute", rule: EVERY_MINUTE }])(
+    "reads $id as it was saved",
     ({ rule }) => {
       const body = toBody(rule, "btc-15m")
       expect(readBody(JSON.parse(JSON.stringify(body)))).toEqual({

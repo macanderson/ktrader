@@ -2,19 +2,23 @@
  * The server's side of the Bot page: what the bot last said, what the owner
  * wants from it, and the commands that change the latter.
  *
+ * There are two bots, one with real money and one on paper, and each has its
+ * own documents, its own list of commands and its own runs in the database.
+ * Which one is meant is part of the viewer that every function takes
+ * (`side.ts`), so nothing here reads or changes the other one.
+ *
  * The web app never places an order and never talks to the bot. A command is
  * one change of the bot's control document in file storage, which the bot
  * reads every few seconds. Three things are decided here and nowhere else:
  *
  * - **Who may.** Every read and every command takes a viewer and asks `can()`.
- *   Arming the bot for real money asks for that permission as well.
+ *   Starting the bot with real money asks for that permission as well.
  * - **What is written down.** A command goes into the list of commands before
- *   it is carried out. A command that can add risk (arm, new limits, new
- *   trading settings, the 90-day run, clearing an order) is not carried out when it cannot be written
- *   down. One that only takes risk away (disarm, stop) is carried out all the
- *   same, and the answer says so.
- * - **Real money stays off.** This version of the bot does not trade it, so no
- *   command arms it.
+ *   it is carried out. A command that can add risk (start, new limits, new
+ *   trading settings, clearing an order) is not carried out when it cannot be
+ *   written down. A stop is carried out all the same, and the answer says so.
+ * - **Whose money.** Real money trades only through the bot that is for it,
+ *   and the bot on paper never starts with real money.
  *
  * Every function answers with a value or a refusal in plain words.
  */
@@ -23,7 +27,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 import {
   type BotControl,
   knowsMoney,
-  LONGEST_ARM_MS,
+  knowsOpenEnds,
   planProblem,
   type RunMode,
   signalCosts,
@@ -38,14 +42,13 @@ import {
   tradeStats,
 } from "@ktrader/core/records/bot-trades"
 import { PRICE_ONE } from "@ktrader/core/units"
-import type { Db, DocumentStore, Viewer } from "@ktrader/db"
+import type { Db, DocumentStore } from "@ktrader/db"
 import {
   armBot,
+  assignRule,
   can,
   checkSignalLog,
   clearBotOrder,
-  disarmBot,
-  endPaperRun,
   listEquity,
   listOrders,
   listOrderTallies,
@@ -66,6 +69,7 @@ import { isId, isPrice } from "@ktrader/db/check"
 import { parseMarket } from "@ktrader/kalshi/tickers"
 
 import type {
+  Accounts,
   BotActivity,
   BotCommand,
   BotHistory,
@@ -83,6 +87,7 @@ import type {
   RefusalReason,
   TradeRecord,
 } from "../../bot/api"
+import { accountsOf } from "../../bot/accounts"
 import { limitsProblem } from "../../bot/limits"
 import { moneyProblem } from "../../bot/money"
 import {
@@ -92,7 +97,14 @@ import {
   paperRunOf,
   readingOf,
 } from "../../bot/reading"
-import { OLD_BOT, OLD_FOR_PAPER_RUN, PAPER_RUN_OVER } from "../../bot/words"
+import { type BotOwner, type BotSide, MODES_OF, sideOf } from "../../bot/side"
+import {
+  OLD_BOT,
+  OLD_FOR_OPEN_ENDS,
+  OLD_FOR_PAPER_RUN,
+  OLD_LONGEST_ARM_MS,
+} from "../../bot/words"
+import { isStrategyRef, ruleOf } from "../../strategies/names"
 import { logError } from "../../../server/log"
 import {
   commandsName,
@@ -104,7 +116,8 @@ import {
 export interface BotTools {
   /** The stand-in that is read, by name. Null for the deployment's own storage. */
   sample: string | null
-  viewer: Viewer
+  /** Who asks, and which of their two bots is meant. */
+  viewer: BotOwner
   store: DocumentStore
   /** The database, or null when none is connected. Rejects when it cannot be reached. */
   openDb: () => Promise<Db | null>
@@ -156,10 +169,9 @@ export const TRADES_LISTED = 50
 /** Commands on the page. */
 export const NEWEST_COMMANDS = 20
 
-const MODE_WORDS: Record<RunMode, string> = {
+const MODE_WORDS: Record<Exclude<RunMode, "live">, string> = {
   paper: "paper money",
   demo: "the demo exchange",
-  live: "real money",
 }
 
 /** The bot as it stands. Missing storage and a bot that never ran are answers, not failures. */
@@ -180,6 +192,7 @@ export async function readBot(tools: BotTools): Promise<Answer<BotReading>> {
   }
   return yes(
     readingOf({
+      side: sideOf(viewer),
       sample,
       now,
       storage: store.kind,
@@ -190,6 +203,16 @@ export async function readBot(tools: BotTools): Promise<Answer<BotReading>> {
       statusUnreachable,
     })
   )
+}
+
+/** What both accounts are worth, and which rule to follow by hand. */
+export async function readAccounts(
+  real: BotTools,
+  paper: BotTools
+): Promise<Answer<Accounts>> {
+  const [first, second] = await Promise.all([readBot(real), readBot(paper)])
+  if (!first.ok) return first
+  return second.ok ? yes(accountsOf(first.value, second.value)) : second
 }
 
 export interface HistoryRequest {
@@ -256,7 +279,10 @@ async function readOrders(
   try {
     const db = await openDb()
     if (!db) return { state: "no_database" }
-    const { rows } = await listRuns(db, viewer, { limit: NEWEST_RUNS })
+    const { rows } = await listRuns(db, viewer, {
+      limit: NEWEST_RUNS,
+      modes: MODES_OF[sideOf(viewer)],
+    })
     const runs = rows.map(
       ({
         id,
@@ -319,6 +345,20 @@ async function readOrders(
   }
 }
 
+/** Whose money the record is about: where the bot last traded, or else where it is told to. */
+async function modeOf({
+  store,
+  viewer,
+}: Pick<BotTools, "store" | "viewer">): Promise<RunMode> {
+  if (sideOf(viewer) === "real") return "live"
+  const status = await readBotStatus(store, viewer).catch(
+    unread("reading the bot's status")
+  )
+  if (status) return status.mode
+  const onError = unread("reading the bot's commands")
+  return (await readBotControl(store, viewer, onError)).control.mode
+}
+
 /**
  * Wins, losses and orders of every run in the mode that the bot trades in. The
  * record is counted from the fills and the results in the database, so it
@@ -332,15 +372,9 @@ async function readRecord({
   try {
     const db = await openDb()
     if (!db) return { state: "no_database" }
-    const status = await readBotStatus(store, viewer).catch(
-      unread("reading the bot's status")
-    )
-    const onError = unread("reading the bot's commands")
-    const mode =
-      status?.mode ??
-      (await readBotControl(store, viewer, onError)).control.mode
+    const mode = await modeOf({ store, viewer })
     const [runs, tallies, orders] = await Promise.all([
-      listRuns(db, viewer, { limit: NEWEST_RUNS }),
+      listRuns(db, viewer, { limit: 1, modes: [mode] }),
       listTradeTallies(db, viewer, mode, MOST_TRADES),
       listOrderTallies(db, viewer, mode),
     ])
@@ -354,7 +388,7 @@ async function readRecord({
         recent: trades.sort((a, b) => b.ts - a.ts).slice(0, TRADES_LISTED),
       }
     }
-    const newest = runs.rows.find((run) => run.mode === mode)
+    const [newest] = runs.rows
     return {
       state: "ready",
       mode,
@@ -468,21 +502,23 @@ export async function saveOwnPrice(
 /** The shortest permission that can be asked for. */
 const SHORTEST_ARM_MS = MINUTE
 
-/** What the page sent as a command, or the answer that says why it is none. */
-function parseCommand(body: unknown): BotCommand | Answer<never> {
+/** What the page sent as a command for this bot, or the answer that says why it is none. */
+function parseCommand(
+  body: unknown,
+  side: BotSide
+): BotCommand | Answer<never> {
   if (typeof body !== "object" || body === null) return BAD_REQUEST
   const sent = body as Readonly<Record<string, unknown>>
   switch (sent.kind) {
     case "arm": {
       const { forMs } = sent
+      if (forMs === null) return { kind: "arm", forMs }
       const isSpan =
         typeof forMs === "number" &&
         Number.isSafeInteger(forMs) &&
         forMs >= SHORTEST_ARM_MS
       return isSpan ? { kind: "arm", forMs } : BAD_REQUEST
     }
-    case "disarm":
-      return { kind: "disarm" }
     case "stop":
       // Whatever else was sent with it: a stop is never turned away.
       return typeof sent.sells === "boolean"
@@ -496,9 +532,12 @@ function parseCommand(body: unknown): BotCommand | Answer<never> {
     }
     case "money": {
       const { money, limits, newAccount } = sent
-      const problem = moneyProblem(money) ?? limitsProblem(limits)
+      // With real money there is no account to open: it is the one at Kalshi.
+      const hasAccount = side === "paper"
+      const problem = moneyProblem(money, hasAccount) ?? limitsProblem(limits)
       if (problem !== null) return no(400, "bad_money", problem)
-      if (typeof newAccount !== "boolean") return BAD_REQUEST
+      if (typeof newAccount !== "boolean" || (newAccount && !hasAccount))
+        return BAD_REQUEST
       return {
         kind: "money",
         money: money as MoneySettings,
@@ -507,9 +546,15 @@ function parseCommand(body: unknown): BotCommand | Answer<never> {
       }
     }
     case "paper_run":
-      return typeof sent.starts === "boolean"
-        ? { kind: "paper_run", starts: sent.starts }
+      return sent.starts === true
+        ? { kind: "paper_run", starts: true }
         : BAD_REQUEST
+    case "assign": {
+      const { strategy } = sent
+      return isStrategyRef(strategy)
+        ? { kind: "assign", strategy }
+        : BAD_REQUEST
+    }
     case "clear": {
       const { clientId } = sent
       return isId(clientId) ? { kind: "clear", clientId } : BAD_REQUEST
@@ -522,12 +567,12 @@ function parseCommand(body: unknown): BotCommand | Answer<never> {
 /** Commands that only take risk away. They are carried out even when they cannot be written down. */
 const TAKES_RISK_AWAY: Record<BotCommand["kind"], boolean> = {
   arm: false,
+  assign: false,
   limits: false,
   money: false,
   paper_run: false,
-  // Without the order in its books the bot can be armed again.
+  // Without the order in its books the bot can be started again.
   clear: false,
-  disarm: true,
   stop: true,
 }
 
@@ -549,7 +594,7 @@ class Refused extends Error {
 /** The commands as they stand. Throws when they cannot be read: nobody should act on a guess. */
 async function controlNow(
   store: DocumentStore,
-  viewer: Viewer
+  viewer: BotOwner
 ): Promise<BotControl> {
   let cause: unknown
   const { control, problem } = await readBotControl(store, viewer, (error) => {
@@ -586,6 +631,18 @@ async function saleOf(
   }
 }
 
+/** An older bot takes commands with a limit that is not set for damaged ones, and stops. */
+async function mustKnowOpenLimits(
+  { store, viewer }: Pick<BotTools, "store" | "viewer">,
+  limits: BotControl["limits"]
+): Promise<void> {
+  if (
+    Object.values(limits).includes(null) &&
+    !knowsOpenEnds(await readBotStatus(store, viewer))
+  )
+    throw new Refused("old_bot", OLD_FOR_OPEN_ENDS)
+}
+
 /** Changes the control document, or throws `Refused` with the reason. Returns the revision the commands then have. */
 async function carryOut(
   tools: BotTools,
@@ -598,34 +655,30 @@ async function carryOut(
       // Nobody but this page changes the mode or the plan, so they are still the same a moment later.
       const control = await controlNow(store, viewer)
       const { mode, plan } = control
-      if (mode === "live" && !can(viewer, "real_money"))
+      if (sideOf(viewer) === "real") {
+        if (!can(viewer, "real_money"))
+          throw new Refused(
+            "not_allowed",
+            "This account may not trade with real money."
+          )
+      } else if (mode === "live")
         throw new Refused(
-          "not_allowed",
-          "This account may not trade with real money."
-        )
-      if (mode === "live")
-        throw new Refused(
-          "real_money_off",
-          "This version of the bot does not trade with real money, so it cannot be armed for it. It trades on paper and on the demo exchange."
+          "not_paper",
+          "This is the bot on paper, and its commands name real money. Start real money on its own side of the Bot page."
         )
       const problem = plan === null ? null : planProblem(plan)
       if (problem !== null) throw new Refused("bad_plan", problem)
-      if (command.forMs > LONGEST_ARM_MS[mode])
-        throw new Refused(
-          "too_long",
-          `A permission for ${MODE_WORDS[mode]} lasts ${LONGEST_ARM_MS[mode] / (24 * 60 * MINUTE)} days at most. Choose a shorter time.`
-        )
       const status = await readBotStatus(store, viewer)
-      const paperRun = paperRunOf({ control, status }, now)
-      if (paperRun !== null && paperRun.state !== "running")
-        throw new Refused("paper_run", PAPER_RUN_OVER)
+      const { forMs } = command
+      if (
+        !knowsOpenEnds(status) &&
+        (forMs === null || forMs > OLD_LONGEST_ARM_MS)
+      )
+        throw new Refused("old_bot", OLD_FOR_OPEN_ENDS)
       // An older bot takes commands with money settings for damaged ones.
       await armBot(store, viewer, now, command.forMs, knowsMoney(status))
       break
     }
-    case "disarm":
-      await disarmBot(store, viewer, now)
-      break
     case "stop": {
       const sells = await Promise.race([
         saleOf(tools, command.sells),
@@ -643,8 +696,9 @@ async function carryOut(
       )
         throw new Refused(
           "paper_run",
-          "The limits of the 90-day run are fixed. End the run to change them."
+          "The limits of the 90-day run are fixed. They can be changed again once the bot is started on a strategy."
         )
+      await mustKnowOpenLimits(tools, command.limits)
       await setBotLimits(store, viewer, now, command.limits)
       break
     case "money": {
@@ -652,10 +706,11 @@ async function carryOut(
       if (!usesMoney(await controlNow(store, viewer)))
         throw new Refused(
           "not_paper",
-          "These settings are for paper money, and for a rule that is not frozen as proof."
+          "These settings are not used on the demo exchange, nor for a rule that is frozen as proof."
         )
       if (!knowsMoney(await readBotStatus(store, viewer)))
         throw new Refused("old_bot", OLD_BOT)
+      await mustKnowOpenLimits(tools, limits)
       await setBotMoney(store, viewer, now, money, limits, newAccount)
       break
     }
@@ -663,27 +718,33 @@ async function carryOut(
       const control = await controlNow(store, viewer)
       const status = await readBotStatus(store, viewer)
       const paperRun = paperRunOf({ control, status }, now)
-      if (!command.starts) {
-        if (paperRun === null)
-          throw new Refused("paper_run", "There is no 90-day run to end.")
-        await endPaperRun(store, viewer, now)
-        break
-      }
       if (control.mode !== "paper")
         throw new Refused(
           "not_paper",
-          `The 90-day run is for paper money, and the bot is set to trade with ${MODE_WORDS[control.mode]}.`
-        )
-      if (paperRun !== null)
-        throw new Refused(
-          "paper_run",
-          "The 90-day run has begun already. End it before you start a new one."
+          `The 90-day run is for paper money, and this bot is set to trade with ${control.mode === "live" ? "real money" : MODE_WORDS[control.mode]}.`
         )
       const problem = planProblem(PAPER_RUN_PLAN)
       if (problem !== null) throw new Refused("bad_plan", problem)
       if (!keepsPaperRun({ status }))
         throw new Refused("old_bot", OLD_FOR_PAPER_RUN)
-      await startPaperRun(store, viewer, now)
+      await startPaperRun(
+        store,
+        viewer,
+        now,
+        paperRun?.state !== "running",
+        knowsOpenEnds(status) ? null : OLD_LONGEST_ARM_MS
+      )
+      break
+    }
+    case "assign": {
+      const rule = await ruleOf(command.strategy, tools)
+      if (rule === null)
+        throw new Refused(
+          "no_such_strategy",
+          "This strategy is not there any more. Load the page again and choose another one."
+        )
+      await controlNow(store, viewer)
+      await assignRule(store, viewer, now, rule)
       break
     }
     case "clear": {
@@ -721,7 +782,7 @@ export async function sendCommand(
 ): Promise<Answer<CommandAnswer>> {
   const { viewer, store } = tools
   if (!can(viewer, "practice_bot")) return NOT_ALLOWED
-  const command = parseCommand(body)
+  const command = parseCommand(body, sideOf(viewer))
   if ("ok" in command) return command
   if (store.kind === "memory") return NO_FILE_STORAGE
   const now = tools.now()

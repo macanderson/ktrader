@@ -11,6 +11,7 @@ import {
   permission,
   planProblem,
   ruleChecksum,
+  ruleOf,
   stopDistances,
 } from "@ktrader/core"
 import {
@@ -23,8 +24,11 @@ import { sinceTurn } from "@ktrader/core/sim/rule-engine"
 import { parseMarket } from "@ktrader/kalshi/tickers"
 
 import type { BotHistory, BotReading } from "./api"
+import type { BotSide } from "./side"
 
 export interface ReadingParts {
+  /** The bot on paper when it is left out. */
+  side?: BotSide
   sample: string | null
   /** The clock of whoever read the documents. */
   now: number
@@ -35,6 +39,12 @@ export interface ReadingParts {
   status: (BotStatus & BotStatusDetails) | null
   statusUnreachable: boolean
 }
+
+/** Whether the owner's permission to trade holds at this moment. One without an end holds until it is taken back. */
+export const isArmed = (
+  { enabled, armedUntil }: Pick<BotControl, "enabled" | "armedUntil">,
+  now: number
+): boolean => enabled && (armedUntil === null || armedUntil > now)
 
 /** The orders that nobody can find any more and that the owner has not cleared yet. */
 export const lostOrders = (
@@ -111,11 +121,11 @@ const TURN_NEWS_MS = 12_000
  * came of it. A decision to buy is not the end of it: the order and the fill follow.
  */
 export function expectsTurn(
-  { control: { plan }, status }: Pick<BotReading, "control" | "status">,
+  { control, status }: Pick<BotReading, "control" | "status">,
   now: number
 ): boolean {
-  if (status?.state !== "running" || plan?.kind !== "rule") return false
-  const { every } = plan.rule
+  if (status?.state !== "running") return false
+  const { every } = ruleOf(control)
   if (every === undefined) return false
   // The turns are counted back from the close, and every contract closes on a quarter of an hour.
   const closeTs = Math.ceil(now / QUARTER_HOUR) * QUARTER_HOUR
@@ -147,15 +157,11 @@ export function readingOf(parts: ReadingParts): BotReading {
   const { plan } = control
   return {
     ...parts,
+    side: parts.side ?? "paper",
     silentAfter: status ? status.heartbeatTs + BOT_SILENT_MS : null,
     // Whether the demo exchange is allowed is not in the status. The bot's own note says so when it is not.
     // Nor is the end of the last run: an arm that is older than it reads as given here, and the note says more.
-    permission: permission(
-      control,
-      { allowLive: status?.liveAllowed ?? false, allowDemo: true },
-      0,
-      now
-    ),
+    permission: permission(control, { allowDemo: true }, 0, now),
     planProblem: planProblem(plan),
     checksum: plan?.kind === "rule" ? ruleChecksum(plan.rule) : null,
     stops: status ? stopDistances(status) : null,

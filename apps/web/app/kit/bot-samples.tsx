@@ -38,13 +38,10 @@ import {
   equityOf,
   SAMPLE_NOW,
   sampleBot,
-  samplePlaybook,
-  silentBot,
   stoppedBot,
   windowQuote,
   windowSpec,
 } from "@/app/kit/samples"
-import type { PlaybookData } from "@/components/playbook"
 import {
   type BotData,
   BotHeader,
@@ -367,7 +364,6 @@ function botSample({
   equity,
   lines,
   control = {},
-  playbook = null,
   turns = [],
   own = [],
 }: {
@@ -375,7 +371,6 @@ function botSample({
   equity: EquityPoint[]
   lines: SignalLine[]
   control?: Partial<BotControl>
-  playbook?: PlaybookData | null
   turns?: BotTurn[]
   own?: OwnTrade[]
 }) {
@@ -383,6 +378,7 @@ function botSample({
   const last = entries.at(-1)
   const head = { seq: last?.seq ?? 0, hash: last?.hash ?? SIGNAL_GENESIS }
   const reading = readingOf({
+    side: status.mode === "live" ? "real" : "paper",
     sample: null,
     now: SAMPLE_NOW,
     storage: "blob",
@@ -478,7 +474,6 @@ function botSample({
             at: null,
             problem: null,
           },
-          playbook,
         }}
       />
     </>
@@ -497,12 +492,5 @@ export const BOT_SAMPLES = {
     status: stoppedBot,
     equity: equityOf(6, -31.4),
     lines: STOPPED_LINES,
-  }),
-  "bot-playbook": botSample({
-    status: silentBot,
-    equity: equityOf(9, 12.6),
-    lines: RUNNING_LINES,
-    control: { plan: { kind: "playbook" }, armedUntil: 0 },
-    playbook: samplePlaybook,
   }),
 }

@@ -106,7 +106,7 @@ The schedules and limits are in `apps/web/vercel.json`. A test
 `runMinute` in `jobs/minute.ts`. In this order:
 
 1. **Learn**, alongside everything else (`jobs/learn.ts`). It calls `advanceTrust`
-   for a series and `advancePlaybook` for its playbook, which uses the prices that
+   for a series and `advanceStrategies` for its strategies, which use the prices that
    were just read. It does so for `KXBTC15M` and `KXBTCD`, round after round until
    nothing is new or time is short. Most minutes there is nothing new, and then
    it reads nothing from Kalshi and writes nothing.
@@ -326,8 +326,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `jobs/tapes/<ticker>/<to>-<from>.json` | minute       | Trades of a contract that is not counted yet. Removed once it is       |
 | `trust/<series>.json`                  | minute       | `TrustState`: what was learned. Changes when a market finishes         |
 | `trust/earlier/<series>.json`          | by hand      | `Learned` of the days before learning began. Added once                |
-| `playbook/<userId>.json`               | minute       | The record of the 15-minute playbook. Read it with `readPlaybook`      |
-| `playbook/KXBTCD/<userId>.json`        | minute       | The same for the hourly price levels                                   |
+| `strategies/<userId>/<series>.json`    | minute       | What every strategy version made. Read it with `readStrategies`        |
 | `news/latest.json`                     | news         | `NewsDocument`: `{ ts, events, items, sources }`. A minute old at most |
 | `jobs/news.json`                       | news         | What the poller remembers between runs                                 |
 | `datasets/manifests/<id>.json`         | history      | `DatasetManifest`: `{ info, shards, emptyDays, retired }`              |
@@ -381,7 +380,6 @@ quarter of an hour, the data does not change faster.
 | `loadScores(db, now, query?)`             | Lab, Journal  | Neon  | `{ scores, score, bins, scored }`. `scores` fits `LabView`              |
 | `loadFlowHistory(db, now, query?)`        | Flow          | Neon  | `{ from, totals, days, whales }`, without the sealed weeks              |
 | `loadWeights(store, now)`                 | Lab           | Blob  | `{ series, nights, held }[]`: the learner's trust, night by night       |
-| `loadPlaybook(store, viewer, pb, now)`    | Now, Levels   | Blob  | `PlaybookReading`: who is on duty, since when, how each rule did        |
 | `loadDatasets(store)`                     | Backtest      | Blob  | `{ manifest, through }[]`                                               |
 | `loadArchive(store)`                      | no page yet   | Blob  | `ArchiveState`                                                          |
 | `loadArchiveDay(store, series, day, now)` | no page yet   | Blob  | `ArchiveDay`. Null when missing or sealed                               |
@@ -393,7 +391,7 @@ Readers that existed before and that the jobs keep fresh:
 | -------------------------------------------------------------------------------------------- | ------------------- | ---------------------------------------- |
 | `readLearned(store)` in `@ktrader/live/trust`                                                | Now, Lab            | What the engine needs, by series         |
 | `readTrust(store, series)`                                                                   | Lab                 | `TrustState` with the last 100 nights    |
-| `readPlaybook(store, viewer, playbook)`                                                      | Bot, playbook       | `PlaybookState` with the last picks      |
+| `readStrategies(store, viewer, series)`                                                      | Strategies          | `StrategiesRecord`: each version's days  |
 | `loadDataset`, `readShard`, `isLocked` (`@ktrader/db`)                                       | Backtest            | A dataset, a shard, whether it is locked |
 | `listPredictions`, `listTierDays`, `listWhaleOrders`, `listNews`, `sumTiers` (`@ktrader/db`) | Journal, Flow, News | Pages of rows from Neon                  |
 
@@ -411,12 +409,11 @@ Notes for whoever wires a page:
 - **The sealed weeks.** This is what the readers do with weeks that `jobs/seal.ts`
   seals. When it seals none, everything shows in full.
   `loadJournal`, `loadScores`, `loadRecentJournal`,
-  `loadFlowHistory`, `loadWeights` and `loadPlaybook` leave them out by `now`, on
+  `loadFlowHistory` and `loadWeights` leave them out by `now`, on
   the server: contracts that closed after the dates in `jobs/seal.ts` are in no
   score, total, day, chart or list of orders, a prediction about one is listed
-  without its result (`held: true`), nights that learned from them are not handed
-  out, and the playbook's paper results are withheld (`held`) while its record
-  reaches into them. An order counts by the moment its market closed, not by when
+  without its result (`held: true`), and nights that learned from them are not handed
+  out. An order counts by the moment its market closed, not by when
   it was placed: in `loadFlowHistory` and in the `whaleOrders` of
   `loadRecentJournal` alike. `heldBack(now)` says what is held back and until
   when, for the page to say it. A page that keeps an answer must keep it by the

@@ -18,6 +18,20 @@ export interface SampleDays {
   /** 15-minute markets on each day, 96 at most. */
   perDay: number
   seed?: number
+  /** With odds of our own that are better than the prices. Without any when it is left out. */
+  withOdds?: boolean
+}
+
+/**
+ * Made-up odds of ours that already know a little of the result. So a rule that learns
+ * how far to trust them has something to learn and to trade.
+ */
+const knowingOdds = ({ bid, ask, result }: MarketBars): Uint16Array => {
+  const target = result === "yes" ? 9_900 : 100
+  return bid.map((price, bar) => {
+    const middle = (price + (ask[bar] ?? price)) / 2
+    return Math.round(middle + 0.2 * (target - middle))
+  })
 }
 
 /**
@@ -30,6 +44,7 @@ export function sampleDays({
   days,
   perDay,
   seed = 7,
+  withOdds = false,
 }: SampleDays): MarketBars[][] {
   const markets = fairMarkets({
     seed,
@@ -40,7 +55,12 @@ export function sampleDays({
   return Array.from({ length: days }, (_, day) =>
     markets.slice(day * perDay, (day + 1) * perDay).map((market, slot) => {
       const closeTs = firstDay + (day + 1) * DAY - (perDay - 1 - slot) * LIFE
-      return { ...market, openTs: closeTs - LIFE, closeTs }
+      return {
+        ...market,
+        openTs: closeTs - LIFE,
+        closeTs,
+        ...(withOdds && { odds: knowingOdds(market) }),
+      }
     })
   )
 }

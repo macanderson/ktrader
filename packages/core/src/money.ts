@@ -3,7 +3,7 @@
  *
  * The strategy decides what to buy, and at what price. This is the owner's side
  * of it: the money in the paper account, the way a trade is sized, and the
- * smallest and the largest trade. Changing it makes no other strategy, so the
+ * smallest and the largest trade. For real money the account is the one at Kalshi. Changing it makes no other strategy, so the
  * frozen rule and its checksum stay as they are.
  */
 import { tradeFee } from "./fees"
@@ -25,7 +25,7 @@ export type MoneySizing =
   | { kind: "contracts"; contracts: number }
 
 export interface BotMoney {
-  /** What a new paper account starts with. */
+  /** What a new paper account starts with. 0 for real money: there it is the money at Kalshi. */
   bankroll: Micros
   /** When the owner last asked for a new account. 0 keeps the account there is. */
   openedTs: number
@@ -54,9 +54,11 @@ export const DEFAULT_MONEY: BotMoney = {
   maxTrade: 250 * DOLLAR,
 }
 
+const MOST_CONTRACTS = 10_000
+
 /** The limits that go with `DEFAULT_MONEY`: wide enough for its largest trade, and for the loss of the whole account. */
-export const PAPER_LIMITS: RiskLimits = {
-  maxOrderContracts: 10_000,
+export const PAPER_LIMITS = {
+  maxOrderContracts: MOST_CONTRACTS,
   maxMarketLoss: 250 * DOLLAR,
   maxOpenLoss: 500 * DOLLAR,
   maxDailyLoss: 500 * DOLLAR,
@@ -64,6 +66,29 @@ export const PAPER_LIMITS: RiskLimits = {
   maxDrawdown: 1_000 * DOLLAR,
   maxOrdersPerMinute: 60,
   maxOpenOrders: 20,
+  maxQuoteAgeMs: 5_000,
+  minSecondsToClose: 5,
+} satisfies RiskLimits
+
+/** What the real-money bot starts out with. Ten contracts a trade, whatever they cost. */
+export const REAL_MONEY: BotMoney = {
+  bankroll: 0,
+  openedTs: 0,
+  sizing: { kind: "contracts", contracts: 10 },
+  minTrade: 0,
+  maxTrade: null,
+}
+
+/** The limits that go with `REAL_MONEY`. The owner can change each of them or take it away. */
+export const REAL_LIMITS: RiskLimits = {
+  maxOrderContracts: 10,
+  maxMarketLoss: null,
+  maxOpenLoss: null,
+  maxDailyLoss: 60 * DOLLAR,
+  maxTotalLoss: null,
+  maxDrawdown: null,
+  maxOrdersPerMinute: null,
+  maxOpenOrders: null,
   maxQuoteAgeMs: 5_000,
   minSecondsToClose: 5,
 }
@@ -89,7 +114,7 @@ export const asksNewAccount = (
 export type MoneyPreset = "steady" | "bold" | "all_in"
 
 /** Shares of the starting money, except `fraction`, which is the share of the Kelly stake. */
-const PRESETS: Record<
+const SAMPLE_RULES: Record<
   MoneyPreset,
   Record<
     "fraction" | "min" | "max" | "market" | "open" | "day" | "total",
@@ -132,7 +157,7 @@ export function moneyPreset(
   bankroll: Micros,
   limits: RiskLimits
 ): { money: Omit<BotMoney, "openedTs">; limits: RiskLimits } {
-  const shares = PRESETS[name]
+  const shares = SAMPLE_RULES[name]
   // In whole cents, and never nothing.
   const of = (share: number): Micros =>
     Math.max(1, Math.round((bankroll * share) / (DOLLAR / 100))) *
@@ -146,12 +171,14 @@ export function moneyPreset(
     },
     limits: {
       ...limits,
-      maxOrderContracts: Math.max(
-        limits.maxOrderContracts,
-        PAPER_LIMITS.maxOrderContracts,
-        // Enough for the smallest trade, also at ten cents a contract.
-        Math.ceil((10 * of(shares.min)) / DOLLAR)
-      ),
+      maxOrderContracts:
+        limits.maxOrderContracts &&
+        Math.max(
+          limits.maxOrderContracts,
+          MOST_CONTRACTS,
+          // Enough for the smallest trade, also at ten cents a contract.
+          Math.ceil((10 * of(shares.min)) / DOLLAR)
+        ),
       maxMarketLoss: of(shares.market),
       maxOpenLoss: of(shares.open),
       maxDailyLoss: of(shares.day),
@@ -219,7 +246,8 @@ export function moneyWarnings(money: BotMoney, limits: RiskLimits): string[] {
     minTrade,
     sizing.kind === "dollars" ? sizing.dollars : 0
   )
-  const caps: [limit: Micros, name: string][] = [
+  const { maxOrderContracts } = limits
+  const caps: [limit: Micros | null, name: string][] = [
     [limits.maxMarketLoss, "loss on one market"],
     [limits.maxOpenLoss, "loss on everything open"],
     [limits.maxDailyLoss, "loss in a day"],
@@ -227,20 +255,22 @@ export function moneyWarnings(money: BotMoney, limits: RiskLimits): string[] {
     [limits.maxDrawdown, "fall from the best point"],
   ]
   return [
-    ...(largest > bankroll
+    // For real money nobody says here how much there is.
+    ...(bankroll > 0 && largest > bankroll
       ? ["One trade is larger than the whole account."]
       : []),
     ...(maxTrade !== null && largest > maxTrade
       ? ["The largest trade is smaller than the size you chose."]
       : []),
     ...caps.flatMap(([limit, name]) =>
-      limit < largest
+      limit !== null && limit < largest
         ? [`The limit for the ${name} is smaller than one trade.`]
         : []
     ),
     // A contract costs less than a dollar, with its fee as well.
-    ...(limits.maxOrderContracts * DOLLAR <= largest ||
-    (sizing.kind === "contracts" && sizing.contracts > limits.maxOrderContracts)
+    ...(maxOrderContracts !== null &&
+    (maxOrderContracts * DOLLAR <= largest ||
+      (sizing.kind === "contracts" && sizing.contracts > maxOrderContracts))
       ? ["The limit for contracts per order is smaller than one trade."]
       : []),
   ]

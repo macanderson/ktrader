@@ -110,6 +110,25 @@ offer. `dueUpgrade` answers with the version to move to only when all of this is
 
 A position is always closed by the version that opened it.
 
+## The catalog
+
+`packages/core/src/strategy/catalog.ts` is the list of strategies that ktrader offers. A
+strategy has versions, counted from 1, and a version has a name, a sentence about it and a
+rule. `learned-odds@2` names a version everywhere: in the commands, on the pages and in the
+tests.
+
+- **A new idea is a new version**, added at the end. Never change the rule of a version that
+  exists: its results would then belong to something else.
+- **What is in it** earned something in at least one of its tests, or could not be tested
+  yet and says so. A version that only ever lost is taken out. The numbers of removed
+  versions are not used again.
+- **Any rule can be traded**, also one that is not in the catalog. Commit it on the Backtest
+  page, and the Strategies page lists it under "Your own".
+
+`versionOf(rule)` finds the version that a rule belongs to, whatever its size.
+`runsByStrategy` in `results.ts` sorts a bot's runs by it, and `advanceStrategies` in
+`packages/live` follows every version on Kalshi's prices. `docs/architecture.md` says how.
+
 ## Size and limits
 
 `sizeOrder` works out what the bot's size asks for, in the same way as the engine. When

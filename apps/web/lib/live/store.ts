@@ -243,6 +243,33 @@ export function createReader<T>(
   }
 }
 
+/**
+ * Hands out a new desk only every `everyMs`, for numbers that would be hard to
+ * read if they changed several times a second. The first desk counts at once, and
+ * so does one with another 15-minute contract on it or none at all.
+ */
+export function createHeld(
+  latest: () => Desk | null,
+  everyMs: number
+): () => Desk | null {
+  let held: Desk | null = null
+  let since = 0
+  return () => {
+    const desk = latest()
+    if (desk === held) return held
+    const now = performance.now()
+    const isOther =
+      desk?.current?.spec.ticker !== held?.current?.spec.ticker ||
+      desk === null ||
+      held === null
+    if (isOther || now - since >= everyMs) {
+      held = desk
+      since = now
+    }
+    return held
+  }
+}
+
 const newestFirst = <T extends { ts: number }>(rows: T[]): T[] =>
   rows.sort((a, b) => b.ts - a.ts)
 

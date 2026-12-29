@@ -96,7 +96,7 @@ describe("the form of limits", () => {
       maxDailyLoss: "",
       maxOpenOrders: "many",
     }
-    expect(parseLimits(texts)).toEqual({
+    expect(parseLimits(texts, false)).toEqual({
       ok: false,
       problems: {
         maxDailyLoss: "Enter a number.",
@@ -104,11 +104,40 @@ describe("the form of limits", () => {
       },
     })
   })
+
+  it("takes an empty field for no limit, unless the bot is too old to know that", () => {
+    const limits = {
+      ...DEFAULT_LIMITS,
+      maxDailyLoss: null,
+      maxOrderContracts: null,
+    }
+    const texts = limitTexts(limits)
+    expect(texts).toMatchObject({ maxDailyLoss: "", maxOrderContracts: "" })
+    expect(parseLimits(texts)).toEqual({ ok: true, limits })
+    expect(parseLimits(texts, false)).toEqual({
+      ok: false,
+      problems: {
+        maxDailyLoss: "Enter a number.",
+        maxOrderContracts: "Enter a number.",
+      },
+    })
+    // A zero is a mistake and never means "no limit".
+    expect(parseLimits({ ...texts, maxDailyLoss: "0" }).ok).toBe(false)
+  })
 })
 
 describe("limits that arrive over the network", () => {
   it("accepts the bot's own defaults", () => {
     expect(limitsProblem(DEFAULT_LIMITS)).toBeNull()
+  })
+
+  it("accepts null for no limit only where a limit may be off", () => {
+    const limits = { ...DEFAULT_LIMITS, maxDailyLoss: null }
+    expect(limitsProblem(limits)).toBeNull()
+    // One that is missing is not one that was taken away.
+    const { maxDailyLoss, ...others } = DEFAULT_LIMITS
+    expect(maxDailyLoss).toBeGreaterThan(0)
+    expect(limitsProblem(others)).toContain("Loss in a day")
   })
 
   it.each([

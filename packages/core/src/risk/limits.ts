@@ -10,7 +10,8 @@
  * There is one exception. While another order to close is in the book, that one would
  * open a new position as soon as this one has closed the old. Then both have to fit.
  *
- * Whatever is missing or makes no sense counts as a no.
+ * The owner sets the limits, and one that is null does not apply. Whatever is missing or
+ * makes no sense counts as a no.
  */
 import type { FeeSchedule, MarketSpec, PriceBand, Side } from "../market"
 import type {
@@ -68,22 +69,6 @@ const LIMIT_NAMES: Record<keyof RiskLimits, string> = {
   maxOpenOrders: "open orders",
   maxQuoteAgeMs: "age of a price",
   minSecondsToClose: "time to the close",
-}
-
-/** Two sets of limits as one: the stricter of each pair. That is the lower number, except for the time to stay away from the close. */
-export function combineLimits(a: RiskLimits, b: RiskLimits): RiskLimits {
-  return {
-    maxOrderContracts: Math.min(a.maxOrderContracts, b.maxOrderContracts),
-    maxMarketLoss: Math.min(a.maxMarketLoss, b.maxMarketLoss),
-    maxOpenLoss: Math.min(a.maxOpenLoss, b.maxOpenLoss),
-    maxDailyLoss: Math.min(a.maxDailyLoss, b.maxDailyLoss),
-    maxTotalLoss: Math.min(a.maxTotalLoss, b.maxTotalLoss),
-    maxDrawdown: Math.min(a.maxDrawdown, b.maxDrawdown),
-    maxOrdersPerMinute: Math.min(a.maxOrdersPerMinute, b.maxOrdersPerMinute),
-    maxOpenOrders: Math.min(a.maxOpenOrders, b.maxOpenOrders),
-    maxQuoteAgeMs: Math.min(a.maxQuoteAgeMs, b.maxQuoteAgeMs),
-    minSecondsToClose: Math.max(a.minSecondsToClose, b.minSecondsToClose),
-  }
 }
 
 export function checkOrder(
@@ -159,8 +144,8 @@ function reasonToStop(
   now: number
 ): ReturnType<typeof lossStop> {
   // Asked this way round, a number that is missing or broken ends the run as well.
-  const isBelow = (loss: number, limit: number): boolean =>
-    isWhole(loss) && isAmount(limit) && loss < limit
+  const isBelow = (loss: number, limit: number | null): boolean =>
+    isWhole(loss) && (limit === null || (isAmount(limit) && loss < limit))
   const total = Object.values(account.days).every(isWhole)
     ? totalPnl(account)
     : NaN
@@ -218,7 +203,8 @@ const isFeeKind = isOneOf<FeeSchedule["kind"]>({
 
 function limitsProblem(limits: RiskLimits): string | null {
   for (const [key, name] of Object.entries(LIMIT_NAMES)) {
-    if (!isAmount(limits[key as keyof RiskLimits]))
+    const limit = limits[key as keyof RiskLimits]
+    if (limit !== null && !isAmount(limit))
       return `The limit for ${name} is missing or not a number.`
   }
   return null
@@ -457,19 +443,28 @@ function paceProblem(
   { now, spec, quoteAgeMs, orders, sentTimes }: OrderContext,
   limits: RiskLimits
 ): string | null {
-  if (request.qty > limits.maxOrderContracts * CONTRACT)
-    return `The order is for ${request.qty / CONTRACT} contracts. The limit is ${limits.maxOrderContracts}.`
-  if (quoteAgeMs !== null && quoteAgeMs > limits.maxQuoteAgeMs)
-    return `The last price is ${(quoteAgeMs / 1_000).toFixed(1)} seconds old. The limit is ${limits.maxQuoteAgeMs / 1_000}.`
+  const { maxOrderContracts, maxQuoteAgeMs, maxOpenOrders } = limits
+  const { maxOrdersPerMinute, minSecondsToClose } = limits
+  if (maxOrderContracts !== null && request.qty > maxOrderContracts * CONTRACT)
+    return `The order is for ${request.qty / CONTRACT} contracts. The limit is ${maxOrderContracts}.`
+  if (
+    quoteAgeMs !== null &&
+    maxQuoteAgeMs !== null &&
+    quoteAgeMs > maxQuoteAgeMs
+  )
+    return `The last price is ${(quoteAgeMs / 1_000).toFixed(1)} seconds old. The limit is ${maxQuoteAgeMs / 1_000}.`
   // It can fill until it expires, so its last moment has to keep the distance too.
   const lastFill = request.expiresTs ?? now
-  if (lastFill > spec.closeTs - limits.minSecondsToClose * 1_000)
-    return `It could fill with less than ${limits.minSecondsToClose} seconds left.`
-  if (orders.length >= limits.maxOpenOrders)
-    return `There are already ${orders.length} open orders. The limit is ${limits.maxOpenOrders}.`
+  if (
+    minSecondsToClose !== null &&
+    lastFill > spec.closeTs - minSecondsToClose * 1_000
+  )
+    return `It could fill with less than ${minSecondsToClose} seconds left.`
+  if (maxOpenOrders !== null && orders.length >= maxOpenOrders)
+    return `There are already ${orders.length} open orders. The limit is ${maxOpenOrders}.`
   const recent = sentTimes.filter((ts) => !(ts <= now - 60_000)).length
-  return recent >= limits.maxOrdersPerMinute
-    ? `${recent} orders went out in the last minute. The limit is ${limits.maxOrdersPerMinute}.`
+  return maxOrdersPerMinute !== null && recent >= maxOrdersPerMinute
+    ? `${recent} orders went out in the last minute. The limit is ${maxOrdersPerMinute}.`
     : null
 }
 
@@ -493,7 +488,7 @@ function lossProblem(
   const everything = totalRisk(open, orders) - before + after
   // Profit made earlier today does not count: this may settle after midnight, when that profit belongs to yesterday.
   const today = everything + Math.max(0, -pnlOnDay(account, now))
-  const worst: [loss: Micros, limit: Micros, where: string][] = [
+  const worst: [loss: Micros, limit: Micros | null, where: string][] = [
     [
       after + position.fees - position.realized,
       limits.maxMarketLoss,
@@ -509,7 +504,7 @@ function lossProblem(
     ],
   ]
   for (const [loss, limit, where] of worst)
-    if (!(loss <= limit))
+    if (limit !== null && !(loss <= limit))
       return `This could bring the loss ${where} to ${dollars(loss)}. The limit is ${dollars(limit)}.`
 
   // Whatever can be lost has to be there: as cash, or already paid for what is held.

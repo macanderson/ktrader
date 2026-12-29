@@ -15,8 +15,10 @@ import { accessibilityProblems, seen, test } from "./support"
  */
 const SCREENS = "test-results/screens"
 const MADE_UP = "These records are made up for a test."
-const NO_REAL_MONEY =
-  "Real money is not connected in this version of the bot. It trades on paper and on Kalshi's demo exchange."
+const ON_PAPER =
+  "No real money is involved here. The switch at the top of the page shows the bot that trades with it."
+const WITH_REAL_MONEY =
+  "This bot buys and sells on your Kalshi account. What it loses is your money."
 
 /** Asks for a scene. With `own`, for documents that no other test reads or changes. */
 async function ask(
@@ -36,9 +38,18 @@ async function ask(
   return name
 }
 
-/** Opens the page and waits until what was read is there in place of the placeholders. */
-async function open(page: Page): Promise<Locator> {
-  await page.goto("/bot")
+/** The paper bot's page. */
+const open = (page: Page): Promise<Locator> => openAt(page, "/bot?side=paper")
+/** What the page opens on. */
+const openReal = (page: Page): Promise<Locator> => openAt(page, "/bot")
+
+/** Opens a page of the bot and waits until what was read is there in place of the placeholders. */
+async function openAt(page: Page, path: string): Promise<Locator> {
+  await page.goto(path)
+  return settled(page)
+}
+
+async function settled(page: Page): Promise<Locator> {
   const main = seen(page.getByRole("main"))
   await expect(
     main.getByRole("heading", { name: "Bot", exact: true })
@@ -58,6 +69,12 @@ async function looksRight(page: Page, name: string): Promise<void> {
 
 const panel = (main: Locator, name: string): Locator =>
   main.getByRole("region", { name, exact: true })
+
+/** The switch between the two bots, and which one it says is shown. */
+const sideButton = (main: Locator, name: string): Locator =>
+  main
+    .getByRole("group", { name: "Which bot to show" })
+    .getByRole("button", { name, exact: true })
 
 /** Opens a part of the page and waits until what was read is there. */
 async function show(
@@ -84,7 +101,8 @@ test.describe("Bot", () => {
     )
     // What to set, by name.
     await expect(main).toContainText("BLOB_STORE_ID")
-    await expect(main.getByRole("button")).toHaveCount(0)
+    // Nothing to tell a bot. Only the switch between the two is there.
+    await expect(main.getByRole("button")).toHaveText(["Real money", "Paper"])
     await expect(main).not.toContainText(MADE_UP)
     await looksRight(page, "bot-no-storage")
   })
@@ -103,7 +121,7 @@ test.describe("Bot", () => {
     )
     await expect(status).toContainText("docs/bot-on-aws.md")
     await expect(status).toContainText("pnpm --filter bot start")
-    await expect(status).toContainText(NO_REAL_MONEY)
+    await expect(status).toContainText(ON_PAPER)
     // Nobody has said what is held, so the page does not say "nothing" either.
     await expect(panel(main, "Holding")).toHaveCount(0)
     await expect(panel(main, "Bot's call")).toContainText(
@@ -153,7 +171,7 @@ test.describe("Bot", () => {
   }) => {
     await ask(context, "running")
     // What the server sends first is the page with placeholders.
-    expect(await (await request.get("/bot")).text()).toContain(
+    expect(await (await request.get("/bot?side=paper")).text()).toContain(
       'aria-label="Loading the bot"'
     )
     const main = await open(page)
@@ -163,8 +181,10 @@ test.describe("Bot", () => {
     await expect(status).toContainText("Paper money")
     await expect(status).toContainText("Running")
     await expect(status).toContainText(/Last heard (just now|\d+ s ago)/)
-    await expect(status).toContainText("May trade until Dec 29, 1:04 PM")
-    await expect(status).toContainText(NO_REAL_MONEY)
+    await expect(status).toContainText(
+      "Trades Learned odds 2: every minute with paper money, until Dec 29, 1:04 PM."
+    )
+    await expect(status).toContainText(ON_PAPER)
     // Today's result carries its sign and a mark, not a colour alone.
     const today = status.locator("div", { hasText: /^Today/ }).last()
     await expect(today).toContainText("−$4.25")
@@ -199,7 +219,8 @@ test.describe("Bot", () => {
     )
     await expect(stops).toContainText("Ends Dec 29, 1:04 PM")
 
-    const rule = panel(main, "The rule it trades")
+    const rule = panel(main, "Strategy")
+    await expect(rule).toContainText("Learned odds 2: every minute")
     await expect(rule).toContainText(ruleChecksum(defaultPlan().rule))
     await expect(rule).toContainText("Counts as proofNo")
     await expect(rule).toContainText("The size in this rule is not used.")
@@ -245,7 +266,7 @@ test.describe("Bot", () => {
 
     const commands = panel(main, "Commands")
     await expect(commands.getByRole("listitem")).toHaveCount(1)
-    await expect(commands).toContainText("Arm for 1 day")
+    await expect(commands).toContainText("Start for 1 day")
     await expect(commands).toContainText("Written to the bot's commands.")
     await looksRight(page, "bot-running-history")
   })
@@ -296,12 +317,12 @@ test.describe("Bot", () => {
     await ask(context, "running")
     const main = await open(page)
     await show(main, "Setup")
-    await expect(page).toHaveURL(/\/bot\?tab=setup$/)
+    await expect(page).toHaveURL(/\/bot\?side=paper&tab=setup$/)
     await page.reload()
-    await expect(panel(main, "The rule it trades")).toBeVisible()
+    await expect(panel(main, "Strategy")).toBeVisible()
     await expect(panel(main, "Bot's call")).toHaveCount(0)
     await show(main, "Live")
-    await expect(page).toHaveURL(/\/bot$/)
+    await expect(page).toHaveURL(/\/bot\?side=paper$/)
   })
 
   test("keeps the price that the owner paid by hand and compares it with the bot's", async ({
@@ -421,33 +442,169 @@ test.describe("Bot", () => {
     await looksRight(page, "bot-silent")
   })
 
-  test("shows a bot that was told to trade real money as not trading, and offers no way to arm it", async ({
+  test("opens on real money, and a switch changes the page over to paper", async ({
     page,
     context,
   }) => {
     await ask(context, "live")
-    const main = await open(page)
+    const main = await openReal(page)
+    await expect(sideButton(main, "Real money")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    )
     const status = panel(main, "Bot status")
     await expect(status).toContainText("Real money")
-    await expect(status).toContainText("Not trading")
-    await expect(status).toContainText(
-      "This version of the bot does not trade with real money. It trades on paper and on the demo exchange."
-    )
-    await expect(status).toContainText(
-      `${NO_REAL_MONEY} So there is nothing to arm here.`
-    )
-    await expect(status).not.toContainText("May trade until")
-    await expect(main.getByRole("button", { name: /^Arm/ })).toHaveCount(0)
-    await expect(main.getByRole("button", { name: "Disarm" })).toBeVisible()
-    await expect(main.getByRole("button", { name: "Stop now" })).toBeVisible()
+    await expect(status).toContainText("Running")
+    await expect(status).toContainText("with real money, until you stop it.")
+    await expect(status).toContainText(WITH_REAL_MONEY)
+    await expect(status).toContainText("Cash at Kalshi $412.38")
+    await looksRight(page, "bot-real-running")
     await show(main, "Setup")
     await expect(panel(main, "Distance to each stop")).toContainText(
-      "Real money is never armed here"
+      "Until you stop it"
     )
-    await expect(panel(main, "The rule it trades")).toContainText(
-      "Counts as proofYes, the rule is frozen"
+    // What is only on paper is not on this side.
+    await expect(panel(main, "90-day paper run")).toHaveCount(0)
+    await show(main, "History")
+    await expect(panel(main, "Commands")).toContainText(
+      "Start until you stop it"
     )
-    await looksRight(page, "bot-live")
+
+    // The same part of the page stays open.
+    await sideButton(main, "Paper").click()
+    await page.waitForURL("**/bot?side=paper&tab=history")
+    const paper = await settled(page)
+    await expect(sideButton(paper, "Paper")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    )
+    // Nothing of the one is on the page of the other.
+    await expect(panel(paper, "Bot status")).toContainText("No bot yet")
+    await expect(panel(paper, "Bot status")).toContainText(ON_PAPER)
+    await expect(paper).not.toContainText("$412.38")
+    await expect(panel(paper, "Commands")).toContainText("None yet")
+
+    await show(paper, "Live")
+    await sideButton(paper, "Real money").click()
+    await page.waitForURL("**/bot")
+    await expect(panel(await settled(page), "Bot status")).toContainText(
+      "Running"
+    )
+  })
+
+  test("says what real money needs before the first start", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "new")
+    const main = await openReal(page)
+    const status = panel(main, "Bot status")
+    await expect(status).toContainText("No bot yet")
+    await expect(status).toContainText(
+      "The bot trades with the Kalshi key that is stored on its server."
+    )
+    await expect(status).toContainText(
+      `sudo ktrader-bot update ${SAMPLE_COMMIT}`
+    )
+    await expect(status).toContainText(WITH_REAL_MONEY)
+    await looksRight(page, "bot-real-new")
+  })
+
+  test("says plainly that the bot has no key that may trade", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "nokey")
+    const main = await openReal(page)
+    await expect(panel(main, "Bot status")).toContainText(
+      "The bot has no Kalshi key that may trade."
+    )
+    await looksRight(page, "bot-real-no-key")
+  })
+
+  test("sets the size of a real trade, takes a limit away, and starts until it is stopped", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "ready", true)
+    const main = await openReal(page)
+    const status = panel(main, "Bot status")
+    const limits = panel(main, "Limits")
+    const commands = panel(main, "Commands").getByRole("listitem")
+    await expect(status).toContainText("Nothing trades now.")
+    await show(main, "Setup")
+    await expect(limits).toContainText("Most contracts in one order10")
+    await expect(limits).toContainText("Loss in a day$60.00")
+    await expect(limits).toContainText("Loss in the whole runNo limit")
+
+    // The account is the one at Kalshi, so its value is no setting.
+    const settings = panel(main, "Trading settings")
+    await expect(settings).toContainText("Trade size10Contracts each time")
+    await expect(settings).not.toContainText("Account started with")
+    await settings.getByRole("button", { name: "Change settings" }).click()
+    const form = page.getByRole("dialog", { name: "Change trading settings" })
+    await expect(form).toContainText("The account is the one at Kalshi.")
+    await expect(form.getByLabel("Account value")).toHaveCount(0)
+    const size = form.getByLabel("Contracts in each trade")
+    await expect(size).toHaveValue("10")
+    await size.fill("20")
+    await expect(form).toContainText(
+      "The limit for contracts per order is smaller than one trade."
+    )
+    await form.getByLabel("Most contracts in one order").fill("20")
+
+    // An empty field is no limit.
+    await expect(form).toContainText("Leave a limit empty for no limit.")
+    const daily = form.getByLabel("Loss in a day, in dollars")
+    await expect(daily).toHaveValue("60")
+    await expect(form.getByLabel("Loss in the whole run")).toHaveValue("")
+    await daily.fill("")
+    expect(await accessibilityProblems(page)).toEqual([])
+    await page.screenshot({
+      path: `${SCREENS}/${test.info().project.name}/bot-real-settings.png`,
+    })
+    await form.getByRole("button", { name: "Save settings" }).click()
+    await expect(form).toHaveCount(0)
+    await expect(settings).toContainText("Trade size20Contracts each time")
+    await expect(limits).toContainText("You asked for 20")
+    await expect(limits).toContainText("You asked for no limit")
+
+    await main.getByRole("button", { name: "Start the bot" }).click()
+    const start = page.getByRole("dialog", { name: "Start the bot" })
+    await expect(start).toContainText(
+      "The bot buys and sells on your Kalshi account by itself, with real money."
+    )
+    await expect(start).toContainText("you can lose what it pays.")
+    await expect(start).toContainText(
+      "Each trade is for 20 contracts. An order is for 20 contracts at most. There is no limit on what it may lose in a day."
+    )
+    // The 90-day run is on paper only.
+    await expect(start.getByLabel("What it trades")).toHaveCount(0)
+    expect(await accessibilityProblems(page)).toEqual([])
+    await page.screenshot({
+      path: `${SCREENS}/${test.info().project.name}/bot-real-start.png`,
+    })
+    // Looking is not doing.
+    await start.getByRole("button", { name: "Not now" }).click()
+    await expect(start).toHaveCount(0)
+    await show(main, "History")
+    await expect(commands).toHaveCount(1)
+    await main.getByRole("button", { name: "Start the bot" }).click()
+    await start.getByRole("button", { name: "Start with real money" }).click()
+    await expect(start).toHaveCount(0)
+    await expect(status).toContainText(
+      "The bot is started. It may trade until you stop it."
+    )
+    await expect(commands.first()).toContainText("Start until you stop it")
+    // One button at a time: what is started can only be stopped.
+    await expect(
+      main.getByRole("button", { name: "Start the bot" })
+    ).toHaveCount(0)
+    await main.getByRole("button", { name: "Stop the bot" }).click()
+    const stop = page.getByRole("dialog", { name: "Stop the bot" })
+    await stop.getByRole("button", { name: "Stop the bot" }).click()
+    await expect(stop).toHaveCount(0)
+    await expect(status).toContainText("Nothing trades now.")
   })
 
   test("shows a bot whose saved books cannot be read as stopped, with the last numbers it knew", async ({
@@ -462,7 +619,7 @@ test.describe("Bot", () => {
       'The saved books have no "peak". The bot does not trade on books it cannot read.'
     )
     await expect(status).toContainText(
-      "It trades again only after you have looked into this and armed it again. The numbers below are the last ones it knew."
+      "It trades again only after you have looked into this and started it again. The numbers below are the last ones it knew."
     )
     await expect(status).toContainText("−$4.25")
     await expect(status).toContainText("$992.05")
@@ -520,7 +677,7 @@ test.describe("Bot", () => {
     const log = panel(main, "Signal log")
     await expect(log).toContainText("The signal log is broken at line 9")
     await expect(log).toContainText(
-      "From there on the log cannot be trusted. Find out what changed it before you arm the bot again."
+      "From there on the log cannot be trusted. Find out what changed it before you start the bot again."
     )
     await expect(log).not.toContainText("The chain check passed")
     // Checking again reads the log again and comes to the same end.
@@ -560,12 +717,12 @@ test.describe("Bot", () => {
     await log.getByRole("button", { name: "Hide" }).click()
     // The only trouble in the browser is the answer that the storage is away.
     expect(problems).toContainEqual(
-      expect.stringMatching(/^503: .*\/api\/bot\/activity$/)
+      expect.stringMatching(/^503: .*\/api\/bot\/activity\?side=paper$/)
     )
     await expect
       .poll(() =>
         problems.every((problem) =>
-          /^503: .*\/api\/bot\/activity$|^console: Failed to load resource: .* 503 /.test(
+          /^503: .*\/api\/bot\/activity\?side=paper$|^console: Failed to load resource: .* 503 /.test(
             problem
           )
         )
@@ -574,7 +731,7 @@ test.describe("Bot", () => {
     problems.length = 0
   })
 
-  test("arms, changes limits, disarms and stops, each after saying what it will do", async ({
+  test("starts, changes limits and stops, each after saying what it will do", async ({
     page,
     context,
   }) => {
@@ -583,37 +740,36 @@ test.describe("Bot", () => {
     const status = panel(main, "Bot status")
     const commands = panel(main, "Commands").getByRole("listitem")
     await expect(status).toContainText("Off")
-    await expect(status).toContainText("Not armed")
+    await expect(status).toContainText(
+      "Nothing trades now. A start trades Learned odds 2: every minute with paper money."
+    )
     await show(main, "History")
     await expect(commands).toHaveCount(0)
-    // Nothing is on, so there is nothing to disarm or to stop.
-    await expect(main.getByRole("button", { name: "Disarm" })).toHaveCount(0)
-    await expect(main.getByRole("button", { name: "Stop now" })).toHaveCount(0)
+    // Nothing is on, so there is nothing to stop.
+    await expect(
+      main.getByRole("button", { name: "Stop the bot" })
+    ).toHaveCount(0)
 
-    // Arm
-    await main.getByRole("button", { name: "Arm the bot" }).click()
-    const arm = page.getByRole("dialog", { name: "Arm the bot" })
-    await expect(arm).toContainText(
-      "Arming lets the bot open positions with paper money for the time you choose, inside the limits on this page. No real money is involved."
-    )
-    await expect(arm).toContainText(
-      "No rule is chosen yet, so it trades the rule Learned odds every minute, in a run that does not count as proof."
+    // Start
+    await main.getByRole("button", { name: "Start the bot" }).click()
+    const start = page.getByRole("dialog", { name: "Start the bot" })
+    await expect(start).toContainText(
+      "The bot trades Learned odds 2: every minute with paper money. No real money is involved."
     )
     expect(await accessibilityProblems(page)).toEqual([])
-    await arm.getByLabel("How long it may trade").selectOption("12 hours")
-    await arm.getByRole("button", { name: "Arm for 12 hours" }).click()
-    await expect(arm).toHaveCount(0)
+    await start.getByLabel("How long it may trade").selectOption("12 hours")
+    await start.getByRole("button", { name: "Start the bot" }).click()
+    await expect(start).toHaveCount(0)
     await expect(status).toContainText(
-      "The bot may trade until Dec 29, 2:22 AM."
+      "The bot is started. It may trade until Dec 29, 2:22 AM."
     )
-    await expect(status).toContainText("May trade until Dec 29, 2:22 AM")
     await expect(status).toContainText(
       "Your last command has not reached the bot yet. It reads its commands every five seconds."
     )
     await expect(commands).toHaveCount(1)
-    await expect(commands.first()).toContainText("Arm for 12 hours")
+    await expect(commands.first()).toContainText("Start for 12 hours")
     await show(main, "Setup")
-    await expect(panel(main, "The rule it trades")).toContainText(
+    await expect(panel(main, "Strategy")).toContainText(
       ruleChecksum(defaultPlan().rule)
     )
 
@@ -646,42 +802,29 @@ test.describe("Bot", () => {
     await expect(commands).toHaveCount(2)
     await expect(commands.first()).toContainText("Change limits")
 
-    // Disarm
-    await main.getByRole("button", { name: "Disarm" }).click()
-    const disarm = page.getByRole("dialog", { name: "Disarm the bot" })
-    await expect(disarm).toContainText(
-      "Disarming takes back the permission to trade. The run ends and every waiting order is canceled."
-    )
-    await disarm.getByRole("button", { name: "Disarm the bot" }).click()
-    await expect(disarm).toHaveCount(0)
-    await expect(status).toContainText("The permission to trade is taken back.")
-    await expect(status).toContainText("Not armed")
-    await expect(main.getByRole("button", { name: "Disarm" })).toHaveCount(0)
-    await expect(commands.first()).toContainText("Disarm")
-
-    // Stop now
-    await main.getByRole("button", { name: "Stop now" }).click()
-    const stop = page.getByRole("dialog", { name: "Stop the bot now" })
+    // Stop
+    await main.getByRole("button", { name: "Stop the bot" }).click()
+    const stop = page.getByRole("dialog", { name: "Stop the bot" })
     await expect(stop).toContainText(
-      "Stop now switches the bot off. The run ends and every waiting order is canceled."
+      "The bot opens nothing new, and every waiting order is canceled."
     )
     await expect(stop).toContainText(
       "What it holds stays open until the result."
     )
-    await expect(stop).toContainText(
-      "It trades again only after you arm it again."
-    )
     // Looking is not doing: closing the dialog gives no command.
     await stop.getByRole("button", { name: "Not now" }).click()
     await expect(stop).toHaveCount(0)
-    await expect(commands).toHaveCount(3)
-    await main.getByRole("button", { name: "Stop now" }).click()
-    await stop.getByRole("button", { name: "Stop the bot now" }).click()
+    await expect(commands).toHaveCount(2)
+    await main.getByRole("button", { name: "Stop the bot" }).click()
+    await stop.getByRole("button", { name: "Stop the bot" }).click()
     await expect(stop).toHaveCount(0)
     await expect(status).toContainText("The bot is told to stop.")
-    await expect(main.getByRole("button", { name: "Stop now" })).toHaveCount(0)
-    await expect(commands).toHaveCount(4)
-    await expect(commands.first()).toContainText("Stop now")
+    await expect(status).toContainText("Nothing trades now.")
+    await expect(
+      main.getByRole("button", { name: "Stop the bot" })
+    ).toHaveCount(0)
+    await expect(commands).toHaveCount(3)
+    await expect(commands.first()).toContainText("Stop")
     await expect(commands.first()).toContainText(
       "Written to the bot's commands."
     )
@@ -689,7 +832,7 @@ test.describe("Bot", () => {
     // What was done is still there after the page is loaded again.
     const again = await open(page)
     await show(again, "History")
-    await expect(panel(again, "Commands").getByRole("listitem")).toHaveCount(4)
+    await expect(panel(again, "Commands").getByRole("listitem")).toHaveCount(3)
     await show(again, "Setup")
     await expect(panel(again, "Limits")).toContainText("You asked for $10.00")
     await looksRight(page, "bot-after-commands")
@@ -738,13 +881,10 @@ test.describe("Bot", () => {
     await expect(form).toHaveCount(0)
     await expect(settings).toContainText("Account started with$5,000.00")
     await expect(settings).toContainText("Trade size$250.00The same each time")
-    await expect(settings).toContainText("Arm the bot to trade with them.")
-    const status = panel(main, "Bot status")
-    await expect(status).toContainText("Not armed")
-    // The bot of this scene reads no commands. An arm that it read together with the new account would start nothing.
-    await expect(
-      status.getByRole("button", { name: "Arm the bot" })
-    ).toBeDisabled()
+    // A bot that is started goes on with the new account by itself.
+    await expect(settings).toContainText(
+      "The trading settings are saved. The bot uses them within seconds."
+    )
     await looksRight(page, "bot-settings-changed")
     await show(main, "History")
     await expect(
@@ -773,33 +913,45 @@ test.describe("Bot", () => {
     await expect(record).toContainText("Sent5")
   })
 
-  test("starts the 90-day run after saying what that does", async ({
+  test("starts the 90-day run from the same button, after saying what that does", async ({
     page,
     context,
   }) => {
     await ask(context, "running", true)
     const main = await open(page)
     await show(main, "Setup")
-    const run = panel(main, "90-day paper run")
-    await expect(run).toContainText("a profit of $2,554 or more after 90 days")
-    await expect(run).toContainText("falls $3,609 from its best point")
-    await run.getByRole("button", { name: "Start the 90-day run" }).click()
-    const form = page.getByRole("dialog", { name: "Start the 90-day run" })
-    await expect(form).toContainText(
-      "This opens a new paper account with $10,000 and ends the run under way now."
+    // Without a run there is no panel for it, so nothing looks like a second account.
+    await expect(panel(main, "90-day paper run")).toHaveCount(0)
+    await main.getByRole("button", { name: "Stop the bot" }).click()
+    const stop = page.getByRole("dialog", { name: "Stop the bot" })
+    await stop.getByRole("button", { name: "Stop the bot" }).click()
+    await expect(stop).toHaveCount(0)
+    await main.getByRole("button", { name: "Start the bot" }).click()
+    const start = page.getByRole("dialog", { name: "Start the bot" })
+    const choice = start.getByLabel("What it trades")
+    // It trades the assigned strategy unless the owner picks the run.
+    await expect(choice).toHaveValue("strategy")
+    await choice.selectOption({ label: "The 90-day run" })
+    await expect(start).toContainText(
+      "This opens a new paper account with $10,000 in place of the one on this page."
     )
+    await expect(start).toContainText(
+      "a profit of $2,554 or more after 90 days"
+    )
+    // The run has an end of its own.
+    await expect(start.getByLabel("How long it may trade")).toHaveCount(0)
     expect(await accessibilityProblems(page)).toEqual([])
     await page.screenshot({
       path: `${SCREENS}/${test.info().project.name}/bot-start-90-days.png`,
     })
-    await form.getByRole("button", { name: "Start the 90-day run" }).click()
-    await expect(form).toHaveCount(0)
-    await expect(run).toContainText("Running")
-    await expect(run).toContainText("90 of 90 days left")
-    await expect(run).toContainText(
-      "Its paper account opens when you arm the bot."
+    await start.getByRole("button", { name: "Start the bot" }).click()
+    await expect(start).toHaveCount(0)
+    await expect(panel(main, "Bot status")).toContainText(
+      "On the 90-day run, with paper money. 90 of 90 days are left."
     )
-    await expect(panel(main, "Bot status")).toContainText("Not armed")
+    await show(main, "Setup")
+    const run = panel(main, "90-day paper run")
+    await expect(run).toContainText("90 of 90 days left")
     // Its limits and its size are fixed.
     await expect(panel(main, "Limits")).toBeVisible()
     await expect(
@@ -808,36 +960,43 @@ test.describe("Bot", () => {
     await expect(
       main.getByRole("button", { name: "Change settings" })
     ).toHaveCount(0)
+    await looksRight(page, "bot-90-days-begun")
     await show(main, "History")
     await expect(
       panel(main, "Commands").getByRole("listitem").first()
     ).toContainText("Start the 90-day run")
   })
 
-  test("shows how the 90-day run stands, and ends it when asked", async ({
+  test("shows how the 90-day run stands, and goes on with it after a stop", async ({
     page,
     context,
   }) => {
     await ask(context, "proof", true)
     const main = await open(page)
     await show(main, "Setup")
+    const status = panel(main, "Bot status")
     const run = panel(main, "90-day paper run")
+    await expect(status).toContainText(
+      "On the 90-day run, with paper money. 78 of 90 days are left."
+    )
     await expect(run).toContainText("78 of 90 days left")
     await expect(run).toContainText("+$310.00")
     await expect(run).toContainText("$2,244.00 short of the $2,554 it needs")
     await expect(run).toContainText("$3,489.00 left before it stops at $3,609")
+    // The page has one place to start and to stop.
+    await expect(run.getByRole("button")).toHaveCount(0)
     await looksRight(page, "bot-90-days")
     await run.screenshot({
       path: `${SCREENS}/${test.info().project.name}/bot-90-days-panel.png`,
     })
-    await run.getByRole("button", { name: "End the 90-day run" }).click()
-    const form = page.getByRole("dialog", { name: "End the 90-day run" })
-    await expect(form).toContainText("It cannot be taken up again.")
-    await form.getByRole("button", { name: "End the 90-day run" }).click()
-    await expect(form).toHaveCount(0)
-    await expect(
-      run.getByRole("button", { name: "Start the 90-day run" })
-    ).toBeVisible()
+    await main.getByRole("button", { name: "Stop the bot" }).click()
+    const stop = page.getByRole("dialog", { name: "Stop the bot" })
+    await expect(stop).toContainText(
+      "The days of the 90-day run go on. The next start can go on with it."
+    )
+    await stop.getByRole("button", { name: "Stop the bot" }).click()
+    await expect(stop).toHaveCount(0)
+    await expect(status).toContainText("The 90-day run is waiting")
   })
 
   test("tells the owner to update a bot that ignores the settings", async ({
@@ -856,10 +1015,9 @@ test.describe("Bot", () => {
     ).toHaveCount(0)
   })
 
-  for (const [name, word] of [
-    ["bot", "Running"],
-    ["bot-stopped", "Stopped itself"],
-    ["bot-playbook", "Not running"],
+  for (const [name, word, says] of [
+    ["bot", "Running", ON_PAPER],
+    ["bot-stopped", "Stopped itself", ON_PAPER],
   ] as const)
     test(`the gallery's sample ${name} shows the same page and sends nothing`, async ({
       page,
@@ -868,7 +1026,7 @@ test.describe("Bot", () => {
       const main = seen(page.getByRole("main"))
       const status = panel(main, "Bot status")
       await expect(status).toContainText(word)
-      await expect(status).toContainText(NO_REAL_MONEY)
+      await expect(status).toContainText(says)
       await looksRight(page, `kit-${name}`)
       await show(main, "History")
       await expect(panel(main, "Signal log")).toContainText(
@@ -880,9 +1038,9 @@ test.describe("Bot", () => {
           .getByRole("listitem")
           .first()
       ).toContainText("Why:")
-      await main.getByRole("button", { name: "Stop now" }).click()
-      const stop = page.getByRole("dialog", { name: "Stop the bot now" })
-      await stop.getByRole("button", { name: "Stop the bot now" }).click()
+      await main.getByRole("button", { name: "Stop the bot" }).click()
+      const stop = page.getByRole("dialog", { name: "Stop the bot" })
+      await stop.getByRole("button", { name: "Stop the bot" }).click()
       await expect(stop.getByRole("alert")).toContainText(
         "This is a sample page. Nothing was sent."
       )
@@ -905,10 +1063,10 @@ test.describe("Bot", () => {
         await show(before, "History")
         await expect(panel(before, "Live log")).toContainText("Filled: bought")
         await expect(panel(before, "Bot status")).toContainText(
-          "The next arm trades the rule"
+          "Trades a rule of your own with paper money"
         )
-        await before.getByRole("button", { name: "Stop now" }).click()
-        const stop = page.getByRole("dialog", { name: "Stop the bot now" })
+        await before.getByRole("button", { name: "Stop the bot" }).click()
+        const stop = page.getByRole("dialog", { name: "Stop the bot" })
         const choice = stop.getByRole("switch", {
           name: "Also sell what it holds",
         })
@@ -926,15 +1084,13 @@ test.describe("Bot", () => {
         }
         await stop
           .getByRole("button", {
-            name: sells ? "Stop and sell" : "Stop the bot now",
+            name: sells ? "Stop and sell" : "Stop the bot",
           })
           .click()
         await expect(stop).toHaveCount(0)
         await expect(
           panel(before, "Commands").getByRole("listitem").first()
-        ).toContainText(
-          sells ? "Stop now, asked to sell what it holds" : "Stop now"
-        )
+        ).toContainText(sells ? "Stop, asked to sell what it holds" : "Stop")
 
         await desk.goOn()
         const after = await open(page)
@@ -955,28 +1111,27 @@ test.describe("Bot", () => {
     context,
   }) => {
     await ask(context, "live", true)
-    const main = await open(page)
-    await expect(main).not.toContainText("The next arm")
-    await main.getByRole("button", { name: "Stop now" }).click()
-    const stop = page.getByRole("dialog", { name: "Stop the bot now" })
+    const main = await openReal(page)
+    await main.getByRole("button", { name: "Stop the bot" }).click()
+    const stop = page.getByRole("dialog", { name: "Stop the bot" })
     await expect(
-      stop.getByRole("button", { name: "Stop the bot now" })
+      stop.getByRole("button", { name: "Stop the bot" })
     ).toBeVisible()
     await expect(stop.getByRole("switch")).toHaveCount(0)
   })
 
-  test("says that stop now sells nothing by itself while a position is open", async ({
+  test("says that a stop sells nothing by itself while a position is open", async ({
     page,
     context,
   }) => {
     await ask(context, "running", true)
     const main = await open(page)
-    await main.getByRole("button", { name: "Stop now" }).click()
-    const stop = page.getByRole("dialog", { name: "Stop the bot now" })
+    await main.getByRole("button", { name: "Stop the bot" }).click()
+    const stop = page.getByRole("dialog", { name: "Stop the bot" })
     await expect(stop).toContainText(
       "What it holds stays open until the result."
     )
-    await stop.getByRole("button", { name: "Stop the bot now" }).click()
+    await stop.getByRole("button", { name: "Stop the bot" }).click()
     await expect(stop).toHaveCount(0)
     const status = panel(main, "Bot status")
     await expect(status).toContainText("The bot is told to stop.")
@@ -987,6 +1142,6 @@ test.describe("Bot", () => {
     await show(main, "History")
     await expect(
       panel(main, "Commands").getByRole("listitem").first()
-    ).toContainText("Stop now")
+    ).toContainText("Stop")
   })
 })

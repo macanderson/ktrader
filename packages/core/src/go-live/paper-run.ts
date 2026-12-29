@@ -11,7 +11,7 @@ import { DEFAULT_MONEY, PAPER_LIMITS } from "../money"
 import type { BotMoney } from "../money"
 import type { RiskLimits } from "../orders"
 import type { Rule } from "../rule"
-import { EVERY_MINUTE } from "../rules/every-minute"
+import { EVERY_MINUTE } from "../rules/learned-odds"
 import { CONTRACT, cost, DOLLAR, priceFromCents } from "../units"
 import type { Micros } from "../units"
 
@@ -30,7 +30,7 @@ export const PAPER_RUN = {
 } as const
 
 const rule: Rule = {
-  ...EVERY_MINUTE.rule,
+  ...EVERY_MINUTE,
   size: { kind: "contracts", contracts: PAPER_RUN.contracts },
 }
 
@@ -46,7 +46,7 @@ export const PAPER_RUN_PLAN: Extract<BotPlan, { kind: "rule" }> = {
 }
 
 /** The fall from the best point is the only loss that ends the run. */
-export const PAPER_RUN_LIMITS: RiskLimits = {
+export const PAPER_RUN_LIMITS = {
   ...PAPER_LIMITS,
   maxOrderContracts: PAPER_RUN.contracts,
   // Every turn of one window. No contract costs more than a dollar with its fee.
@@ -55,7 +55,7 @@ export const PAPER_RUN_LIMITS: RiskLimits = {
   maxDailyLoss: PAPER_RUN.bankroll,
   maxTotalLoss: PAPER_RUN.bankroll,
   maxDrawdown: PAPER_RUN.stopFall,
-}
+} satisfies RiskLimits
 
 /** The money settings that open its account. The size of the trades is the rule's. */
 export const paperRunMoney = (openedTs: number): BotMoney => ({

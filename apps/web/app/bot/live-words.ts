@@ -67,14 +67,13 @@ export function decisionWords(decision: Decision): string {
 
 /** What the bot has done about this contract so far, and why there is nothing if there is nothing. */
 export function botWords(view: LiveView): string {
-  const { last, bought, isDeciding, rule, window } = view
+  const { last, bought, isDeciding, window } = view
   if (window === null) return "Kalshi is closed for its weekly maintenance."
   // A buy stays the news of the contract, whatever the bot passed on since.
   const told = bought ?? last
   if (told !== null) return decisionWords(told)
-  if (isDeciding) return "The bot has not decided on this contract yet."
-  return rule === null
-    ? "The playbook picks its rule before each window, so there is no call to follow here."
+  return isDeciding
+    ? "The bot has not decided on this contract yet."
     : "The bot is not running, so it makes no call on this contract."
 }
 
@@ -82,11 +81,9 @@ export function botWords(view: LiveView): string {
 export function liveWords({
   live,
   isOld,
-  rule,
   call,
   isDeciding,
 }: LiveView): string | null {
-  if (rule === null) return null
   if (live === null)
     return "There are no live prices of this contract here yet."
   if (isOld) return "The newest price is too old to act on."

@@ -24,6 +24,7 @@ import {
   ASK_AT_TURN_MS,
   ASK_EVERY_MS,
   createDesk,
+  doneWords,
   type DeskApi,
   HISTORY_EVERY_MS,
   type HistoryAsk,
@@ -65,7 +66,6 @@ const reading = (
       state: "off",
       stopReason: null,
       note: "The bot is switched off.",
-      liveAllowed: false,
       limits: DEFAULT_LIMITS,
       cash: 1_000_000_000,
       atRisk: 0,
@@ -508,7 +508,7 @@ describe("the page's side of the bot", () => {
     clock.now += 700
     expect(await desk.send(entry.command)).toEqual({
       ok: true,
-      text: "The bot may trade until Dec 28, 3:22 PM.",
+      text: "The bot is started. It may trade until Dec 28, 3:22 PM.",
     })
     expect(desk.get().reading).toBe(armed)
     expect(desk.get().heardAt).toBe(clock.now)
@@ -573,12 +573,12 @@ describe("the page's side of the bot", () => {
   it("passes on why a command was refused, and changes nothing", async () => {
     const { desk, answers } = bench()
     const before = desk.get().reading
-    expect(await desk.send({ kind: "disarm" })).toEqual({
+    expect(await desk.send({ kind: "stop" })).toEqual({
       ok: false,
       text: "No answer just now.",
     })
     answers.command = () => ({ ok: false, refusal: "offline" })
-    expect(await desk.send({ kind: "disarm" })).toEqual({
+    expect(await desk.send({ kind: "stop" })).toEqual({
       ok: false,
       text: "The server did not answer. Check your connection.",
     })
@@ -712,7 +712,7 @@ describe("the page's way to the server", () => {
     createApi((input, init) => {
       sent.push({ url: String(input), init })
       return respond()
-    })
+    }, "real")
 
   it("asks for the status, the history and a command where the server has them", async () => {
     sent.length = 0
@@ -722,10 +722,10 @@ describe("the page's way to the server", () => {
     await server.history({ check: true, run: "run 1", before: "abc" })
     await server.command({ kind: "stop" })
     expect(sent.map(({ url }) => url)).toEqual([
-      PATHS.reading,
-      PATHS.history,
-      `${PATHS.history}?check=1&run=run+1&before=abc`,
-      PATHS.commands,
+      `${PATHS.reading}?side=real`,
+      `${PATHS.history}?side=real`,
+      `${PATHS.history}?check=1&run=run+1&before=abc&side=real`,
+      `${PATHS.commands}?side=real`,
     ])
     expect(sent[3]?.init).toMatchObject({
       method: "POST",
@@ -761,4 +761,37 @@ describe("the page's way to the server", () => {
       refusal: "offline",
     })
   })
+})
+
+it("says when an assigned strategy is traded", () => {
+  const words = (changes: Partial<BotReading>) =>
+    doneWords(
+      { kind: "assign", strategy: "version:learned-odds@2" },
+      {
+        reading: { ...reading(), ...changes },
+        entry: {
+          id: "1",
+          ts: NOW,
+          userId: "owner",
+          command: { kind: "assign", strategy: "version:learned-odds@2" },
+          outcome: { kind: "done", ts: NOW, revision: 1 },
+        },
+        logged: true,
+        commands: { state: "ready", entries: [] },
+      }
+    )
+  const { status } = reading()
+  const permission = { ok: true } as const
+  expect(words({})).toBe(
+    "Learned odds 2: every minute is assigned. The next start trades it."
+  )
+  expect(
+    words({ permission, status: status && { ...status, openEnds: true } })
+  ).toBe(
+    "Learned odds 2: every minute is assigned. The bot changes over within seconds."
+  )
+  // A bot from before strategies could change ends its run instead.
+  expect(words({ permission })).toBe(
+    "Learned odds 2: every minute is assigned. The bot ends its run, and trades it once you start it again."
+  )
 })

@@ -1214,10 +1214,23 @@ describe("stopping", () => {
     expect(exchange.floor.resting()).toEqual([])
   })
 
-  it("happens by itself when too much fills at once", async () => {
-    const { gateway, exchange, entry, request, halts, latest } = await setUp({
+  it("has no size of its own unless one is asked for", async () => {
+    const { gateway, exchange, entry, halts } = await setUp({
       groupWindowMs: 15_000,
     })
+    exchange.floor.setBook(A, { ask: [[4_700, 5_000_000]] })
+    for (let order = 0; order < 3; order++)
+      expect((await gateway.place(entry(50_000))).status).toBe("filled")
+    await later(100)
+    expect(halts).toEqual([])
+    expect(gateway.halted).toBeNull()
+  })
+
+  it("happens by itself when more fills at once than was asked for", async () => {
+    const { gateway, exchange, entry, request, halts, latest } = await setUp(
+      { groupWindowMs: 15_000 },
+      { groupLimit: 30 }
+    )
     const waiting = await gateway.place(request({ ticker: B }))
     exchange.floor.setBook(A, { ask: [[4_700, 10_000]] })
     // The limit is 30 contracts.

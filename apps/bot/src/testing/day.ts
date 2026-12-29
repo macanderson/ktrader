@@ -179,7 +179,9 @@ export function ruleOf(pick: (limit: number) => number): Rule {
 }
 
 /** Limits tight enough to be in the way, each in its turn. */
-export const limitsOf = (pick: (limit: number) => number): RiskLimits => ({
+export const limitsOf = (
+  pick: (limit: number) => number
+): { [K in keyof RiskLimits]: number } => ({
   maxOrderContracts: 3 + pick(8),
   maxMarketLoss: (2 + pick(6)) * DOLLAR,
   maxOpenLoss: (3 + pick(8)) * DOLLAR,

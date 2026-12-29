@@ -6,11 +6,13 @@ import {
   DEFAULT_LIMITS,
   defaultPlan,
   type Order,
+  planFor,
   type Quote,
   type SignalLine,
 } from "@ktrader/core"
 import { market } from "@ktrader/core/flow/testing"
 import { readingNow } from "@ktrader/core/sim/turn-reading"
+import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { currentWindow } from "@ktrader/kalshi/tickers"
 import { describe, expect, it } from "vitest"
 
@@ -108,7 +110,6 @@ function readingWith(
       state: "running",
       stopReason: null,
       note: "",
-      liveAllowed: false,
       limits: DEFAULT_LIMITS,
       cash: 1_000_000_000,
       atRisk: 0,
@@ -277,7 +278,7 @@ describe("the call on the contract that trades now", () => {
     )
   })
 
-  it("does not promise a decision of a bot that is off, silent or on the playbook", () => {
+  it("does not promise a decision of a bot that is off or silent", () => {
     for (const reading of [
       readingWith({ state: "off" }),
       readingWith({ heartbeatTs: NOW - 10 * MINUTE }),
@@ -290,12 +291,16 @@ describe("the call on the contract that trades now", () => {
         "The bot is not running, so it makes no call on this contract."
       )
     }
-    const playbook = viewWith({
-      reading: readingWith({}, { plan: { kind: "playbook" } }),
-    })
-    expect(playbook.rule).toBeNull()
-    expect(playbook.cells).toEqual([])
-    expect(liveWords(playbook)).toBeNull()
+  })
+
+  it("says when the run under way trades another strategy than the one assigned", () => {
+    const [first, second] = STRATEGY_VERSIONS
+    if (!first || !second) throw new Error("There are two versions or more.")
+    const plan = planFor(first.rule)
+    const isOther = (strategy: string) =>
+      viewWith({ reading: readingWith({ strategy }, { plan }) }).isOtherRule
+    expect(isOther(first.hash)).toBe(false)
+    expect(isOther(second.hash)).toBe(true)
   })
 })
 
