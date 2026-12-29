@@ -103,6 +103,7 @@ const reads: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
     personal.findLockedTrial(db, who, "windows", hashOf(n)),
   listTrials: (who) => personal.listTrials(db, who),
   listRuns: (who) => personal.listRuns(db, who),
+  getRun: (who) => personal.getRun(db, who, "run-1"),
   listOrders: (who) => personal.listOrders(db, who, "run-1"),
   listTradeTallies: (who) => personal.listTradeTallies(db, who, "paper"),
   listOrderTallies: (who) => personal.listOrderTallies(db, who, "paper"),

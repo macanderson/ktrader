@@ -37,7 +37,7 @@ import { type BarsLoader, goOnFrom, nextBars, type PastSeries } from "./bars"
 import { readTrust } from "./trust"
 
 /** Raise this when the same prices would lead to other results than before. */
-const CALCULATION = 1
+export const CALCULATION = 1
 
 /** The contracts that a rule for this kind of market trades. Nobody loads the past of ranges. */
 const SERIES: Partial<Record<RuleMarket, PastSeries>> = {
@@ -62,7 +62,7 @@ export interface StrategiesRecord {
   versions: VersionRecord[]
 }
 
-interface Saved extends StrategiesRecord {
+export interface Saved extends StrategiesRecord {
   calculation: number
 }
 
@@ -92,7 +92,8 @@ const isSaved = shape<Saved>({
   ),
 })
 
-const documentOf = (
+/** Where the results of one series are kept. */
+export const documentOf = (
   { userId }: Viewer,
   series: PastSeries
 ): JsonDocument<Saved> =>

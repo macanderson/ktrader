@@ -15,6 +15,7 @@ import {
   PAPER_RUN_PLAN,
 } from "@ktrader/core/go-live/paper-run"
 import { LEARNED_ODDS } from "@ktrader/core/rules/learned-odds"
+import { findVersion } from "@ktrader/core/strategy/catalog"
 import {
   appendSignals,
   chainSignal,
@@ -24,6 +25,7 @@ import {
   NO_SIGNALS,
   readBotControl,
   saveBotHistory,
+  saveRule,
   setBotPlan,
   type Viewer,
   writeBotStatus,
@@ -173,6 +175,12 @@ const LOST: Order = {
   updatedTs: NOW - 5 * MINUTE,
   error: null,
 }
+/** Not the one that a bot trades by itself. */
+const FAVORITES = findVersion("learned-odds@4")?.rule ?? LEARNED_ODDS
+const ASSIGN: BotCommand = {
+  kind: "assign",
+  strategy: "version:learned-odds@4",
+}
 const CLEAR: BotCommand = { kind: "clear", clientId: LOST.clientId }
 
 /** A bot that stopped over an order that nobody can find. */
@@ -319,7 +327,7 @@ describe("reading the bot", () => {
 })
 
 describe("a command", () => {
-  it.each([...COMMANDS, CLEAR, START])(
+  it.each([...COMMANDS, ASSIGN, CLEAR, START])(
     "$kind is refused without permission, and nothing is written",
     async (command) => {
       const tools = bench(member)
@@ -705,6 +713,115 @@ describe("a command", () => {
       money: { bankroll: 1_000_000_000, openedTs: tools.clock.now },
       armedUntil: tools.clock.now + HOUR,
     })
+  })
+
+  it("assigns a strategy version, which a bot that is on trades without a new start", async () => {
+    const tools = bench()
+    valueOf(await sendCommand(tools, { kind: "arm", forMs: HOUR }))
+    const { control: before } = await readBotControl(tools.store, owner)
+    tools.clock.now += MINUTE
+    const { reading, entry } = valueOf(await sendCommand(tools, ASSIGN))
+    expect(reading.control).toEqual({
+      ...before,
+      plan: planFor(FAVORITES),
+      revision: reading.control.revision,
+      updatedTs: tools.clock.now,
+    })
+    expect(entry).toMatchObject({ command: ASSIGN, outcome: { kind: "done" } })
+    expect((await entriesOf(tools))[0]).toEqual(entry)
+  })
+
+  it("assigns to the bot with real money alone, and starts nothing", async () => {
+    const tools = bench(REAL)
+    const { reading } = valueOf(await sendCommand(tools, ASSIGN))
+    expect(reading.control).toMatchObject({
+      enabled: false,
+      mode: "live",
+      plan: planFor(FAVORITES),
+    })
+    expect((await readBotControl(tools.store, owner)).control.plan).toBeNull()
+  })
+
+  it("ends the 90-day run when a strategy is assigned", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, TODAY)
+    valueOf(await sendCommand(tools, START))
+    tools.clock.now += MINUTE
+    const { reading } = valueOf(await sendCommand(tools, ASSIGN))
+    expect(reading.control).toMatchObject({
+      enabled: true,
+      plan: planFor(FAVORITES),
+      money: { bankroll: 1_000_000_000, openedTs: tools.clock.now },
+    })
+  })
+
+  it("assigns a saved rule, and the rule of an old run", async () => {
+    const test = await openTestDatabase()
+    try {
+      await ensureSchema(test.db)
+      const saved = { ...LEARNED_ODDS, cooldown: 180 }
+      const traded = { ...LEARNED_ODDS, cooldown: 120 }
+      await saveRule(
+        test.db,
+        owner,
+        { id: "mine", name: "Mine", rule: saved },
+        NOW
+      )
+      await saveBotHistory(test.db, owner, {
+        run: {
+          id: "run-9",
+          mode: "paper",
+          plan: planFor(traded),
+          limits: DEFAULT_LIMITS,
+          limitChanges: [],
+          startedTs: NOW,
+          updatedTs: NOW,
+          endedTs: null,
+          stopReason: null,
+          pnl: 0,
+          fees: 0,
+        },
+        orders: [],
+        fills: [],
+        equity: [],
+      })
+      const tools = bench(owner, blobStore(), test.db)
+      for (const [strategy, rule] of [
+        ["saved:mine", saved],
+        ["run:run-9", traded],
+      ] as const) {
+        const answer = await sendCommand(tools, { kind: "assign", strategy })
+        expect(valueOf(answer).reading.control.plan).toEqual(planFor(rule))
+      }
+      // Nobody else's.
+      const other = { ...tools, viewer: { ...owner, userId: "other" } }
+      expect(
+        await sendCommand(other, { kind: "assign", strategy: "saved:mine" })
+      ).toMatchObject({ ok: false, status: 409 })
+    } finally {
+      await test.close()
+    }
+  })
+
+  it("assigns nothing that is not there", async () => {
+    const tools = bench()
+    for (const strategy of [
+      "version:learned-odds@99",
+      "saved:gone",
+      "run:gone",
+    ])
+      expect(
+        await sendCommand(tools, { kind: "assign", strategy })
+      ).toMatchObject({
+        ok: false,
+        status: 409,
+        refusal: { reason: "no_such_strategy" },
+      })
+    for (const strategy of [undefined, 7, "", "learned-odds@2", "rule:a b"])
+      expect(
+        await sendCommand(tools, { kind: "assign", strategy })
+      ).toMatchObject({ ok: false, status: 400 })
+    expect((await readBotControl(tools.store, owner)).control.plan).toBeNull()
   })
 
   it("begins another 90-day run when the last one is over", async () => {

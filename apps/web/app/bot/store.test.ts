@@ -14,6 +14,7 @@ import { readingOf } from "./reading"
 import {
   ASK_EVERY_MS,
   createDesk,
+  doneWords,
   type DeskApi,
   HISTORY_EVERY_MS,
   type HistoryAsk,
@@ -527,4 +528,37 @@ describe("the page's way to the server", () => {
       refusal: "offline",
     })
   })
+})
+
+it("says when an assigned strategy is traded", () => {
+  const words = (changes: Partial<BotReading>) =>
+    doneWords(
+      { kind: "assign", strategy: "version:learned-odds@2" },
+      {
+        reading: { ...reading(), ...changes },
+        entry: {
+          id: "1",
+          ts: NOW,
+          userId: "owner",
+          command: { kind: "assign", strategy: "version:learned-odds@2" },
+          outcome: { kind: "done", ts: NOW, revision: 1 },
+        },
+        logged: true,
+        commands: { state: "ready", entries: [] },
+      }
+    )
+  const { status } = reading()
+  const permission = { ok: true } as const
+  expect(words({})).toBe(
+    "Learned odds 2: every minute is assigned. The next start trades it."
+  )
+  expect(
+    words({ permission, status: status && { ...status, openEnds: true } })
+  ).toBe(
+    "Learned odds 2: every minute is assigned. The bot changes over within seconds."
+  )
+  // A bot from before strategies could change ends its run instead.
+  expect(words({ permission })).toBe(
+    "Learned odds 2: every minute is assigned. The bot ends its run, and trades it once you start it again."
+  )
 })

@@ -25,6 +25,7 @@ import {
   type Fill,
   type Order,
   PAPER_LIMITS,
+  planFor,
   REAL_LIMITS,
   REAL_MONEY,
   ruleChecksum,
@@ -36,7 +37,11 @@ import {
   PAPER_RUN_LIMITS,
   PAPER_RUN_PLAN,
 } from "@ktrader/core/go-live/paper-run"
-import { bodyHash } from "@ktrader/core/strategy/catalog"
+import {
+  bodyHash,
+  findVersion,
+  STRATEGY_VERSIONS,
+} from "@ktrader/core/strategy/catalog"
 import {
   activityOf,
   appendSignals,
@@ -47,12 +52,15 @@ import {
   getViewer,
   memoryStore,
   NO_SIGNALS,
+  recordTrial,
   saveBotHistory,
+  saveRule,
   type Viewer,
   writeBotStatus,
 } from "@ktrader/db"
 import { outcomes } from "@ktrader/db/schema"
 import { formatMarket } from "@ktrader/kalshi/tickers"
+import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
 
 import { sendCommand } from "../app/api/bot/service"
 import type { BotTools } from "../app/api/bot/service"
@@ -93,6 +101,8 @@ export const BOT_SCENES = [
   "nokey",
   /** Real money: started until the owner stops it, and holding a contract. No database. */
   "live",
+  /** For the Strategies page: results of the strategies, a saved rule, backtests and runs of both bots. */
+  "strategies",
 ] as const
 export type BotScene = (typeof BOT_SCENES)[number]
 
@@ -619,6 +629,10 @@ async function writeScene(
 ): Promise<void> {
   const { store, viewer } = tools
   if (scene === "new" || scene === "failed" || scene === "desk") return
+  if (scene === "strategies") {
+    await writeResults(store, viewer)
+    return writeBotStatus(store, viewer, OFF)
+  }
   if (scene === "off") return writeBotStatus(store, viewer, OFF)
   if (scene === "ready") return writeBotStatus(store, viewer, REAL_OFF)
   if (scene === "nokey") {
@@ -734,6 +748,89 @@ async function writeScene(
   }
 }
 
+/** What every strategy version would have made. One of them is new, and nothing is known about it yet. */
+async function writeResults(
+  store: DocumentStore,
+  viewer: Viewer
+): Promise<void> {
+  const through = BOT_SAMPLE_NOW - HOUR
+  const known = STRATEGY_VERSIONS.filter(
+    ({ rule, id }) => rule.market === "updown" && id !== "learned-odds@3"
+  )
+  await saveStrategies(store, viewer, "KXBTC15M", {
+    through,
+    versions: known.map(({ hash }, n) => ({
+      hash,
+      from: through - 45 * 24 * HOUR,
+      days: sampleDays(
+        BOT_SAMPLE_NOW,
+        45,
+        20 + 10 * n,
+        6_000,
+        (day) => 12 + 6 * n + (day % 4)
+      ),
+    })),
+  })
+}
+
+/** A saved rule with two backtests, and a run of each bot: one on a strategy version, one on a rule without a name. */
+async function writeStrategyRecords(viewer: Viewer): Promise<Db> {
+  const { db } = await openPostgres()
+  const every = defaultPlan().rule
+  const own = { ...every, cooldown: 120 }
+  await saveRule(
+    db,
+    viewer,
+    { id: "sample-rule", name: "My patient one", rule: own },
+    BOT_SAMPLE_NOW - 5 * HOUR
+  )
+  for (const [id, net] of [
+    ["trial-1", -90],
+    ["trial-2", 140],
+  ] as const)
+    await recordTrial(db, viewer, {
+      id,
+      ts: BOT_SAMPLE_NOW - 5 * HOUR + net * MINUTE,
+      datasetId: "sample",
+      datasetVersion: "1",
+      rule: own,
+      reaction: { kind: "bot", delayMs: 250 },
+      locked: false,
+      stats: {
+        ...{ trades: 400, markets: 380, days: 30, net, margin: 110, t: 2.4 },
+        ...{ winRate: 0.62, avgPaid: 5_900, pnl: net * 40_000 },
+        ...{ fees: 4 * DOLLAR, maxDrawdown: 9 * DOLLAR },
+        ...{ worstDay: -5 * DOLLAR, bestDay: 6 * DOLLAR },
+      },
+      verdict: net > 0 ? "could_be_luck" : "loses",
+    })
+  const unnamed = findVersion("learned-odds@4")
+  for (const [id, mode, rule] of [
+    [SAMPLE_RUN, "paper", every],
+    [`m${SAMPLE_RUN}`, "live", { ...(unnamed?.rule ?? every), cooldown: 300 }],
+  ] as const)
+    await saveBotHistory(db, viewer, {
+      run: {
+        id,
+        mode,
+        plan: planFor(rule),
+        limits: DEFAULT_LIMITS,
+        limitChanges: [],
+        startedTs: RUN_START,
+        updatedTs: BOT_SAMPLE_NOW,
+        endedTs: null,
+        stopReason: null,
+        pnl: -4_250_000,
+        fees: 610_000,
+      },
+      orders: mode === "paper" ? SAMPLE_ORDERS : [],
+      fills: mode === "paper" ? SAMPLE_FILLS : [],
+      equity: [],
+    })
+  await writeFirstResult(db)
+  return db
+}
+
 /** One Postgres for every scene with a history: the page only ever reads it. */
 async function writeHistory(viewer: Viewer): Promise<Db> {
   const { db } = await openPostgres()
@@ -760,7 +857,12 @@ async function writeHistory(viewer: Viewer): Promise<Db> {
     fills: SAMPLE_FILLS,
     equity: SAMPLE_EQUITY,
   })
-  // The journal has the result of the first window. The other one is still open.
+  await writeFirstResult(db)
+  return db
+}
+
+/** The journal has the result of the first window. The other one is still open. */
+async function writeFirstResult(db: Db): Promise<void> {
   await db
     .insert(outcomes)
     .values({
@@ -779,12 +881,13 @@ async function writeHistory(viewer: Viewer): Promise<Db> {
       recordedTs: FIRST + MINUTE,
     })
     .onConflictDoNothing()
-  return db
 }
 
 interface Kept {
   /** One Postgres for every scene with a history. */
   history?: Promise<Db>
+  /** One for each name of the Strategies page's scene, for both bots: its test deletes a rule. */
+  records?: Map<string, Promise<Db>>
   tools: Map<string, Promise<BotTools>>
 }
 
@@ -799,6 +902,13 @@ const WITH_HISTORY: readonly BotScene[] = ["running", "silent", "broken"]
 /** As many sets of documents as are kept at once. The oldest go first. */
 const MOST_KEPT = 200
 
+function recordsOf(name: string, viewer: Viewer): Promise<Db> {
+  const known = (keptSamples().records ??= new Map())
+  const found = known.get(name) ?? writeStrategyRecords(viewer)
+  known.set(name, found)
+  return found
+}
+
 async function build(
   name: string,
   scene: BotScene,
@@ -812,9 +922,11 @@ async function build(
       ...toolsOn(name, viewer, brokenStore, null, clock),
       openDb: noAnswer,
     }
-  const db = WITH_HISTORY.includes(scene)
-    ? await (samples.history ??= writeHistory(viewer))
-    : null
+  const db = name.startsWith("bot-strategies")
+    ? await recordsOf(name, viewer)
+    : WITH_HISTORY.includes(scene)
+      ? await (samples.history ??= writeHistory(viewer))
+      : null
   const store: DocumentStore =
     scene === "desk"
       ? { ...folderStore(deskFolder(name)), kind: "blob" }

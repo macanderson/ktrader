@@ -1167,10 +1167,16 @@ function Strategy({ reading }: { reading: BotReading }) {
       )}
     </div>
   )
-  if (!plan) return <Panel title="Strategy">{about}</Panel>
+  const all = <MoreLink href="/strategies">All strategies</MoreLink>
+  if (!plan)
+    return (
+      <Panel title="Strategy" action={all}>
+        {about}
+      </Panel>
+    )
   const running = status?.rule ?? null
   return (
-    <Panel title="Strategy">
+    <Panel title="Strategy" action={all}>
       <div className="grid gap-3">
         {planProblem !== null && <Problems problems={[planProblem]} />}
         {about}

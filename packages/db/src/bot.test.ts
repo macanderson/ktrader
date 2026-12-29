@@ -675,6 +675,28 @@ describe("the commands", () => {
     expect((await read()).money).toEqual(ended.money)
   })
 
+  it("end the 90-day run when another strategy is assigned, in a new account", async () => {
+    await startPaperRun(store, owner, NOW, true)
+    await assignRule(store, owner, NOW + 1, RULE)
+    const ended = await read()
+    expect(paperRunStart(ended)).toBe(null)
+    expect(ended).toMatchObject({
+      // The bot goes on, now with the new strategy.
+      enabled: true,
+      armedTs: NOW,
+      mode: "paper",
+      plan: planFor(RULE),
+      limits: PAPER_LIMITS,
+      money: { ...DEFAULT_MONEY, openedTs: NOW + 1 },
+    })
+    // The next one finds no such run, and leaves the account alone.
+    await assignRule(store, owner, NOW + 2, LEARNED_ODDS)
+    expect(await read()).toMatchObject({
+      plan: planFor(LEARNED_ODDS),
+      money: ended.money,
+    })
+  })
+
   it("read a document from before there were money settings, and refuse broken ones", async () => {
     const FILE = "bot/owner/control.json"
     await armBot(store, owner, NOW, 3_600_000)

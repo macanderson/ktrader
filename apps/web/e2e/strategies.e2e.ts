@@ -1,0 +1,148 @@
+import { expect } from "@playwright/test"
+import type { BrowserContext, Locator, Page } from "@playwright/test"
+
+import { accessibilityProblems, seen, test } from "./support"
+
+/**
+ * The Strategies page on made-up results: see `bot-samples.ts`. Every test that
+ * assigns or deletes something has documents of its own. No bot runs here.
+ */
+const SCREENS = "test-results/screens"
+
+async function open(
+  page: Page,
+  context: BrowserContext,
+  scene = "strategies"
+): Promise<Locator> {
+  const info = test.info()
+  const { baseURL } = info.project.use
+  if (!baseURL) throw new Error("The tests need a base URL.")
+  await context.addCookies([
+    {
+      name: "ktrader-sample",
+      value: `bot-${scene}.${info.project.name}-${info.testId}`,
+      url: baseURL,
+    },
+  ])
+  await page.goto("/strategies")
+  return settled(page)
+}
+
+async function settled(page: Page): Promise<Locator> {
+  const main = seen(page.getByRole("main"))
+  await expect(main.getByRole("heading", { name: "Strategies" })).toBeVisible()
+  await expect(main.getByRole("status")).toHaveCount(0)
+  return main
+}
+
+async function looksRight(page: Page, name: string): Promise<void> {
+  expect(await accessibilityProblems(page)).toEqual([])
+  await page.screenshot({
+    path: `${SCREENS}/${test.info().project.name}/${name}.png`,
+    fullPage: true,
+  })
+}
+
+const card = (main: Locator, title: string): Locator =>
+  main
+    .getByRole("listitem")
+    .filter({ has: main.page().getByRole("heading", { name: title }) })
+
+test.describe("Strategies", () => {
+  test("shows what every strategy made, and which bot trades it", async ({
+    page,
+    context,
+  }) => {
+    const main = await open(page, context)
+    const every = card(main, "2. Every minute")
+    await expect(every).toContainText("Profit a contract")
+    await expect(every).toContainText("Trades a day")
+    await expect(every).toContainText("Assigned to the paper bot")
+    await expect(every).toContainText("in 1 trade")
+    // New in the list: nothing is known about it yet, and it can be assigned all the same.
+    const fresh = card(main, "3.")
+    await expect(fresh).toContainText("Not followed yet.")
+    await expect(
+      fresh.getByRole("button", { name: /to the real-money bot$/ })
+    ).toBeEnabled()
+    await every.getByRole("button", { name: "The rule" }).click()
+    await expect(
+      every.getByRole("term").filter({ hasText: "Buys" })
+    ).toHaveCount(1)
+    const own = card(main, "My patient one")
+    await expect(own).toContainText("2, the newest on")
+    await expect(card(main, "A rule that a bot traded")).toHaveCount(1)
+    await looksRight(page, "strategies")
+  })
+
+  test("assigns a version to the bot with real money, which the Bot page then names", async ({
+    page,
+    context,
+  }) => {
+    const main = await open(page, context)
+    const favorites = card(main, "4.")
+    await favorites
+      .getByRole("button", {
+        name: "Assign Learned odds 4 to the real-money bot",
+      })
+      .click()
+    await expect(favorites).toContainText(
+      "is assigned. The next start trades it."
+    )
+    await expect(favorites).toContainText("Assigned to the real-money bot")
+    // The paper bot keeps its own.
+    await expect(card(main, "2. Every minute")).toContainText(
+      "Assigned to the paper bot"
+    )
+    await page.goto("/bot")
+    const strategy = seen(page.getByRole("main")).getByRole("region", {
+      name: "Strategy",
+      exact: true,
+    })
+    await expect(strategy).toContainText("Learned odds 4")
+    await strategy.getByRole("link", { name: "All strategies" }).click()
+    await expect(page).toHaveURL(/\/strategies$/)
+  })
+
+  test("asks before another strategy ends the 90-day run", async ({
+    page,
+    context,
+  }) => {
+    const main = await open(page, context, "proof")
+    const button = card(main, "4.").getByRole("button", {
+      name: "Assign Learned odds 4 to the paper bot",
+    })
+    await button.click()
+    const dialog = page.getByRole("dialog")
+    await expect(dialog).toContainText("End the 90-day run?")
+    await dialog.getByRole("button", { name: "Not now" }).click()
+    await expect(dialog).toBeHidden()
+    await button.click()
+    await dialog.getByRole("button", { name: "End the run and assign" }).click()
+    await expect(dialog).toBeHidden()
+    await expect(card(main, "4.")).toContainText("Assigned to the paper bot")
+  })
+
+  test("deletes a saved rule after asking", async ({ page, context }) => {
+    const main = await open(page, context)
+    await card(main, "My patient one")
+      .getByRole("button", { name: "Delete My patient one" })
+      .click()
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Delete the strategy" })
+      .click()
+    await expect(card(main, "My patient one")).toHaveCount(0)
+    await page.reload()
+    await expect(card(await settled(page), "My patient one")).toHaveCount(0)
+  })
+
+  test("still lists the strategies when nothing answers", async ({
+    page,
+    context,
+  }) => {
+    const main = await open(page, context, "failed")
+    await expect(main.getByRole("alert")).toContainText("did not answer")
+    await expect(card(main, "2. Every minute")).toHaveCount(1)
+  })
+})
