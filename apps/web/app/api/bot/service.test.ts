@@ -7,6 +7,10 @@ import {
   type SignalEntry,
   type SignalLine,
 } from "@ktrader/core"
+import {
+  PAPER_RUN_LIMITS,
+  PAPER_RUN_PLAN,
+} from "@ktrader/core/go-live/paper-run"
 import { LEARNED_ODDS } from "@ktrader/core/rules/every-minute"
 import {
   appendSignals,
@@ -33,6 +37,7 @@ import {
   headline,
   isSilent,
   NO_REAL_MONEY,
+  PAPER_RUN_OVER,
   type Reported,
 } from "../../bot/words"
 import { commandsName, readCommands } from "./audit"
@@ -128,6 +133,11 @@ const STATUS: BotStatus = {
 
 /** A bot that knows money settings. */
 const REPORT = { ...STATUS, money: null }
+
+/** A bot that says which paper account it trades with, as the 90-day run needs. */
+const TODAY = { ...REPORT, paperOpenedTs: 0 }
+const START: BotCommand = { kind: "paper_run", starts: true }
+const END: BotCommand = { kind: "paper_run", starts: false }
 
 const COMMANDS: BotCommand[] = [
   { kind: "arm", forMs: 4 * HOUR },
@@ -363,7 +373,7 @@ describe("reading the bot", () => {
 })
 
 describe("a command", () => {
-  it.each([...COMMANDS, CLEAR])(
+  it.each([...COMMANDS, CLEAR, START, END])(
     "$kind is refused without permission, and nothing is written",
     async (command) => {
       const tools = bench(member)
@@ -671,6 +681,119 @@ describe("a command", () => {
       refusal: { reason: "not_paper" },
     })
     expect((await readBotControl(tools.store, owner)).control.money).toBeNull()
+  })
+
+  it("starts the 90-day run without a permission, and the arm goes on with it", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, TODAY)
+    valueOf(await sendCommand(tools, { kind: "arm", forMs: HOUR }))
+    tools.clock.now += MINUTE
+    const startedTs = tools.clock.now
+    const begun = valueOf(await sendCommand(tools, START))
+    expect(begun.reading.permission.ok).toBe(false)
+    expect(begun.reading.control).toMatchObject({
+      mode: "paper",
+      plan: PAPER_RUN_PLAN,
+      limits: PAPER_RUN_LIMITS,
+      money: { openedTs: startedTs },
+    })
+    tools.clock.now += MINUTE
+    const armed = valueOf(
+      await sendCommand(tools, { kind: "arm", forMs: 31 * 24 * HOUR })
+    )
+    expect(armed.reading.permission.ok).toBe(true)
+    expect(armed.reading.control).toMatchObject({
+      plan: PAPER_RUN_PLAN,
+      limits: PAPER_RUN_LIMITS,
+      money: { openedTs: startedTs },
+    })
+    expect((await entriesOf(tools)).map(({ command }) => command.kind)).toEqual(
+      ["arm", "paper_run", "arm"]
+    )
+  })
+
+  it("changes nothing about the 90-day run until it is ended", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, TODAY)
+    valueOf(await sendCommand(tools, START))
+    const { control } = await readBotControl(tools.store, owner)
+    for (const [command, reason] of [
+      [START, "paper_run"],
+      [{ kind: "limits", limits: DEFAULT_LIMITS }, "paper_run"],
+      [setMoney(), "not_paper"],
+    ] as const)
+      expect(await sendCommand(tools, command)).toMatchObject({
+        ok: false,
+        status: 409,
+        refusal: { reason },
+      })
+    expect((await readBotControl(tools.store, owner)).control).toEqual(control)
+
+    tools.clock.now += MINUTE
+    const ended = valueOf(await sendCommand(tools, END))
+    expect(ended.reading.control).toMatchObject({
+      plan: defaultPlan(),
+      money: { bankroll: 1_000_000_000, openedTs: tools.clock.now },
+      armedUntil: 0,
+    })
+    expect(await sendCommand(tools, END)).toMatchObject({
+      ok: false,
+      refusal: { reason: "paper_run" },
+    })
+  })
+
+  it("arms no 90-day run that is over", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, TODAY)
+    const openedTs = tools.clock.now
+    valueOf(await sendCommand(tools, START))
+    const arm: BotCommand = { kind: "arm", forMs: HOUR }
+    const refused = {
+      ok: false,
+      status: 409,
+      refusal: { reason: "paper_run", error: PAPER_RUN_OVER },
+    }
+    // At the stop line, by the books of its own account.
+    const fallen = { pnlTotal: -3_608_000_000, drawdown: 3_608_000_000 }
+    await writeBotStatus(tools.store, owner, {
+      ...TODAY,
+      ...fallen,
+      paperOpenedTs: openedTs,
+    })
+    expect(await sendCommand(tools, arm)).toMatchObject(refused)
+    // The books of the account before it say nothing.
+    await writeBotStatus(tools.store, owner, { ...TODAY, ...fallen })
+    expect(await sendCommand(tools, arm)).toMatchObject({ ok: true })
+    tools.clock.now += 90 * 24 * HOUR
+    expect(await sendCommand(tools, arm)).toMatchObject(refused)
+  })
+
+  it("starts no 90-day run with a bot that cannot keep one, or away from paper", async () => {
+    const tools = bench()
+    expect(await sendCommand(tools, START)).toMatchObject({
+      ok: false,
+      status: 409,
+      refusal: { reason: "old_bot" },
+    })
+    await writeBotStatus(tools.store, owner, REPORT)
+    expect(await sendCommand(tools, START)).toMatchObject({
+      ok: false,
+      refusal: { reason: "old_bot" },
+    })
+    await writeBotStatus(tools.store, owner, TODAY)
+    await setBotPlan(tools.store, owner, NOW, {
+      mode: "demo",
+      plan: defaultPlan(),
+      flattenOnStop: false,
+    })
+    expect(await sendCommand(tools, START)).toMatchObject({
+      ok: false,
+      status: 409,
+      refusal: { reason: "not_paper" },
+    })
+    expect(
+      await sendCommand(tools, { kind: "paper_run", starts: "yes" })
+    ).toMatchObject({ ok: false, status: 400 })
   })
 
   it("no longer takes a bare number of contracts", async () => {

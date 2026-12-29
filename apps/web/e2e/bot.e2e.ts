@@ -598,6 +598,69 @@ test.describe("Bot", () => {
     await expect(record).toContainText("Sent5")
   })
 
+  test("starts the 90-day run after saying what that does", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "running", true)
+    const main = await open(page)
+    const run = panel(main, "90-day paper run")
+    await expect(run).toContainText("a profit of $2,554 or more after 90 days")
+    await expect(run).toContainText("falls $3,609 from its best point")
+    await run.getByRole("button", { name: "Start the 90-day run" }).click()
+    const form = page.getByRole("dialog", { name: "Start the 90-day run" })
+    await expect(form).toContainText(
+      "This opens a new paper account with $10,000 and ends the run under way now."
+    )
+    expect(await accessibilityProblems(page)).toEqual([])
+    await page.screenshot({
+      path: `${SCREENS}/${test.info().project.name}/bot-start-90-days.png`,
+    })
+    await form.getByRole("button", { name: "Start the 90-day run" }).click()
+    await expect(form).toHaveCount(0)
+    await expect(run).toContainText("Running")
+    await expect(run).toContainText("90 of 90 days left")
+    await expect(run).toContainText(
+      "Its paper account opens when you arm the bot."
+    )
+    await expect(panel(main, "Bot status")).toContainText("Not armed")
+    await expect(
+      panel(main, "Commands").getByRole("listitem").first()
+    ).toContainText("Start the 90-day run")
+    // Its limits and its size are fixed.
+    await expect(
+      main.getByRole("button", { name: "Change limits" })
+    ).toHaveCount(0)
+    await expect(
+      main.getByRole("button", { name: "Change settings" })
+    ).toHaveCount(0)
+  })
+
+  test("shows how the 90-day run stands, and ends it when asked", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "proof", true)
+    const main = await open(page)
+    const run = panel(main, "90-day paper run")
+    await expect(run).toContainText("78 of 90 days left")
+    await expect(run).toContainText("+$310.00")
+    await expect(run).toContainText("$2,244.00 short of the $2,554 it needs")
+    await expect(run).toContainText("$3,489.00 left before it stops at $3,609")
+    await looksRight(page, "bot-90-days")
+    await run.screenshot({
+      path: `${SCREENS}/${test.info().project.name}/bot-90-days-panel.png`,
+    })
+    await run.getByRole("button", { name: "End the 90-day run" }).click()
+    const form = page.getByRole("dialog", { name: "End the 90-day run" })
+    await expect(form).toContainText("It cannot be taken up again.")
+    await form.getByRole("button", { name: "End the 90-day run" }).click()
+    await expect(form).toHaveCount(0)
+    await expect(
+      run.getByRole("button", { name: "Start the 90-day run" })
+    ).toBeVisible()
+  })
+
   test("tells the owner to update a bot that ignores the settings", async ({
     page,
     context,

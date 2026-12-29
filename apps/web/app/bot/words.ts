@@ -193,8 +193,12 @@ export const PAPER_RUN_TERMS = `The bot buys ${PAPER_RUN.contracts} contracts in
 /** How the 90-day run stands, and what it needs from the owner. A paragraph each. */
 export function paperRunWords(
   { isOpen, state, endsTs, toStop }: PaperRunReading,
-  { permission }: Pick<BotReading, "permission">
+  { permission, status }: Pick<BotReading, "permission" | "status">
 ): string[] {
+  const stillOpen =
+    isOpen && status !== null && status.positions.length > 0
+      ? ["The trades that are still open can change this."]
+      : []
   switch (state) {
     case "running":
       return [
@@ -219,10 +223,12 @@ export function paperRunWords(
     case "passed":
       return [
         `It ended ${momentWords(endsTs)} with the profit it needed. End it to trade on paper as before.`,
+        ...stillOpen,
       ]
     case "missed":
       return [
         `It ended ${momentWords(endsTs)} without the profit it needed. End it to trade on paper as before.`,
+        ...stillOpen,
       ]
     case "stopped":
       return [

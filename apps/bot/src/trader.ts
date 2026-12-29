@@ -351,23 +351,10 @@ const MODE_WORDS: Record<RunMode, string> = {
   live: "real money",
 }
 
-/** Why the 90-day paper run is over. */
-const PAPER_RUN_NOTES: Record<
-  "passed" | "missed" | "stopped",
-  [reason: StopReason, note: string]
-> = {
-  passed: [
-    "expired",
-    `The ${PAPER_RUN.days}-day run is over, with the profit it needed.`,
-  ],
-  missed: [
-    "expired",
-    `The ${PAPER_RUN.days}-day run is over, without the profit it needed.`,
-  ],
-  stopped: [
-    "drawdown",
-    `The ${PAPER_RUN.days}-day run fell to its stop line: not one more order fits above it.`,
-  ],
+/** Why the 90-day paper run ends. Whether it passed is known once everything it holds has its result, so the note does not say. */
+const PAPER_RUN_NOTES = {
+  expired: `The ${PAPER_RUN.days} days of the run are over.`,
+  drawdown: `The ${PAPER_RUN.days}-day run fell to its stop line: not one more order fits above it.`,
 }
 
 const STOP_NOTES: Record<"daily_loss" | "total_loss" | "drawdown", string> = {
@@ -1500,8 +1487,10 @@ export class Trader {
           profit: totalPnl(draft.account),
           fall: drawdown(draft.account),
         })
-        if (state !== "running")
-          return this.endRun(look, ...PAPER_RUN_NOTES[state])
+        if (state !== "running") {
+          const reason = state === "stopped" ? "drawdown" : "expired"
+          return this.endRun(look, reason, PAPER_RUN_NOTES[reason])
+        }
       }
       if (doubt)
         return this.endRun(

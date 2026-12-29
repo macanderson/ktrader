@@ -1224,7 +1224,7 @@ describe("the 90-day paper run", () => {
     expect(await desk.status()).toMatchObject({
       state: "off",
       stopReason: "expired",
-      note: "The 90-day run is over, without the profit it needed.",
+      note: "The 90 days of the run are over.",
       positions: [{ qty: 100 * CONTRACT }],
     })
   })

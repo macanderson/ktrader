@@ -28,6 +28,11 @@ import {
   type SignalEntry,
   type SignalLine,
 } from "@ktrader/core"
+import {
+  PAPER_RUN,
+  PAPER_RUN_LIMITS,
+  PAPER_RUN_PLAN,
+} from "@ktrader/core/go-live/paper-run"
 import { LEARNED_ODDS } from "@ktrader/core/rules/every-minute"
 import {
   activityOf,
@@ -77,6 +82,8 @@ export const BOT_SCENES = [
   "new",
   /** File storage that does not answer. */
   "failed",
+  /** Twelve days into the 90-day paper run. No database. */
+  "proof",
   /** A paper bot that a test runs next to the browser: see `bot-desk.ts`. No database. */
   "desk",
 ] as const
@@ -469,11 +476,12 @@ const RUNNING: BotStatus & BotStatusDetails = {
   signals: NO_SIGNALS,
   problem: null,
   money: DEFAULT_MONEY,
+  paperOpenedTs: 0,
   prices: { source: "kalshi", lastTs: BOT_SAMPLE_NOW - 4 * SECOND },
 }
 
 /** An older bot: it says nothing about money settings, because it does not know them. */
-const { money: _, ...OLDER } = RUNNING
+const { money: _, paperOpenedTs: __, ...OLDER } = RUNNING
 const OFF: BotStatus = {
   ...OLDER,
   limits: DEFAULT_LIMITS,
@@ -584,6 +592,43 @@ async function writeScene(
   if (scene === "off") {
     await writeBotStatus(store, viewer, OFF)
     return
+  }
+  if (scene === "proof") {
+    await writeBotStatus(store, viewer, RUNNING)
+    const begun = BOT_SAMPLE_NOW - 12 * 24 * HOUR
+    clock.now = begun
+    const started = await sendCommand(tools, {
+      kind: "paper_run",
+      starts: true,
+    })
+    if (!started.ok) throw new Error(started.refusal.error)
+    clock.now = begun + MINUTE
+    const armed = await sendCommand(tools, {
+      kind: "arm",
+      forMs: 31 * 24 * HOUR,
+    })
+    if (!armed.ok) throw new Error(armed.refusal.error)
+    clock.now = BOT_SAMPLE_NOW
+    const { control } = armed.value.reading
+    const checksum = ruleChecksum(PAPER_RUN_PLAN.rule)
+    return writeBotStatus(store, viewer, {
+      ...RUNNING,
+      revision: control.revision,
+      armedUntil: control.armedUntil,
+      note: `Trading the rule ${checksum} on paper money.`,
+      rule: { checksum, counted: true },
+      limits: PAPER_RUN_LIMITS,
+      money: null,
+      paperOpenedTs: begun,
+      cash: PAPER_RUN.bankroll + 310 * DOLLAR,
+      atRisk: 0,
+      pnlToday: 45 * DOLLAR,
+      pnlTotal: 310 * DOLLAR,
+      feesTotal: 95 * DOLLAR,
+      drawdown: 120 * DOLLAR,
+      openOrders: [],
+      positions: [],
+    })
   }
   // The owner armed the bot for a day just before the run started, with the page's own command.
   clock.now = RUN_START - 20 * SECOND
