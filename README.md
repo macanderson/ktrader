@@ -217,7 +217,6 @@ up most:
 
 | Document                             | What it covers                                      |
 | ------------------------------------ | --------------------------------------------------- |
-| [Handoff](docs/handoff.md)           | What is finished, what isn't and what comes next    |
 | [Architecture](docs/architecture.md) | How the parts work together today                   |
 | [Platform](docs/platform.md)         | The design for many customers                       |
 | [Bot](docs/bot.md)                   | Settings, limits, commands and what the tests prove |

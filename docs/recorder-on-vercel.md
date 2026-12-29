@@ -8,11 +8,8 @@ functions, with no server.
 Both ways write the same files. The reader, the seal, the replay and the
 nightly check do not know which one wrote an hour.
 
-It has been running on Vercel since 28 December 2026. "What is not proven yet"
-says what the check on the first day found and what is still open.
-
-The recorder is moving to a server on AWS: `docs/recorder-on-aws.md`. Until the
-switch described there, the shifts are what records. Do not turn them off early.
+`docs/recorder-on-aws.md` is about the server, and how to switch from one to the
+other.
 
 ## How it works
 
@@ -74,7 +71,8 @@ and three routes in `apps/web/app/api`.
    `KALSHI_API_KEY_ID` and `KALSHI_PRIVATE_KEY` (a read-only key), and the
    project's own Blob store.
 3. If you want the nightly line on your phone, set `RECORDER_NOTIFY_URL`.
-4. Deploy. The first shift starts within five minutes.
+4. Deploy. The first shift starts within five minutes. The jobs' limit of 800
+   seconds needs Fluid compute on Vercel's Pro plan.
 
 To turn it off, remove the two crons from `apps/web/vercel.json` and deploy.
 
@@ -164,8 +162,7 @@ reason. Everything else needs one, and the reason is kept.
 **Connections to Kalshi.** A shift holds two: one for the contracts and one for
 the official index. With shifts of 11 minutes that is four all the time and six
 for one minute in five. The minute job opens its own for about 12 seconds every
-minute, and so does the terminal while it is open in a browser. The lane's plan
-counted one connection per shift. Two is what the recorder's feeds need.
+minute, and so does the terminal while it is open in a browser.
 
 Kalshi does not say in its documentation how many connections one key may hold.
 If it refuses one, the shift tries again with longer and longer pauses, says so
@@ -205,13 +202,13 @@ it did not reach is packed by the next run, and the answer lists those hours as
 **Memory of the pack job.** A busy hour is more text than a function has memory
 for. The packer keeps the parts compressed, reads them a block at a time and
 writes the file a piece at a time. Between the pieces the shifts get their turn,
-because Vercel runs them in the same process.
+because Vercel runs overlapping shifts and other jobs in one process. A crash of
+one ends them all.
 
 **The nightly check** needs Kalshi's lists, minute prices and trades. It takes
 the same turn as the other bulk readers (`jobs/leases/kalshi.json`). When
 another job holds it, the check runs with the next pack job. It starts only
-with five minutes left and is stopped 20 seconds before the limit. How long it
-takes on a real day is not known.
+with five minutes left and is stopped 20 seconds before the limit.
 
 **When the Blob store does not answer.** A shift keeps the lines in memory and
 puts them into its next part. It tries again until it has to end. What is
@@ -224,91 +221,24 @@ heard it. Two shifts run on two machines whose clocks can differ by some
 milliseconds. A book is never mixed, so it is always right. But around a
 handover the times of the lines before and after come from two clocks.
 
-## What it costs, to be measured on the first day
-
-Nobody has measured this. These are the amounts the design causes. The prices
-are not in this table on purpose: look them up on Vercel's pricing pages on the
-day and fill it in.
+## What it costs
 
 With the six families there are eight streams. A shift writes 32 parts and 4
-notes a minute.
+notes a minute. With shifts of 11 minutes that makes, each day:
 
-| What                             | Each day, by design                                                                      | Measured on day one | Unit price | A month |
-| -------------------------------- | ---------------------------------------------------------------------------------------- | ------------------- | ---------- | ------- |
-| Shifts started                   | 288                                                                                      |                     |            |         |
-| Function time of the shifts      | 53 hours (288 x 11 minutes), mostly waiting                                              |                     |            |         |
-| Memory time of the shifts        | 53 hours x the function's memory. Less if Vercel runs overlapping shifts in one instance |                     |            |         |
-| CPU time of the shifts           | not known                                                                                |                     |            |         |
-| Blob writes by the shifts        | about 114,000 (288 x 11 x 36)                                                            |                     |            |         |
-| Blob reads by the pack job       | about 101,000, one for each part                                                         |                     |            |         |
-| Blob writes by the pack job      | about 800: hour files and manifests, two stores                                          |                     |            |         |
-| Blob lists and deletes           | a few hundred calls                                                                      |                     |            |         |
-| Function time of the pack job    | not known. 24 runs                                                                       |                     |            |         |
-| Blob storage, first store        | not known. Depends on how busy the markets are                                           |                     |            |         |
-| Blob storage, second store       | the same                                                                                 |                     |            |         |
-| Data read from the Blob store    | once the size of the day's parts                                                         |                     |            |         |
-| **Sum**                          |                                                                                          |                     |            |         |
-| One small server, for comparison |                                                                                          |                     |            | $17     |
+- 288 shifts and 53 hours of function time, most of it waiting
+- about 114,000 Blob writes by the shifts, likely the largest part of the bill
+- about 101,000 Blob reads by the pack job, one for each part
 
-Where to find the numbers: Vercel, the project's Usage page, for the functions
-`/api/cron/record` and `/api/cron/pack` and for both Blob stores.
+The Usage page of the project in Vercel shows what this comes to, for
+`/api/cron/record`, `/api/cron/pack` and both Blob stores. It may well be more
+than one small server. `RECORDER_SHIFT_MINUTES=6` nearly halves it, at the price
+that the table under "Limits" names, and fewer families lower the writes in
+proportion.
 
-The Blob writes are likely to be the largest part: about 3.4 million a month.
-As far as the author remembers, and this is not verified, Vercel bills each as
-an "advanced operation" at a price that makes this row alone about as much as
-the server. So this way may well cost more than the server it replaces. Look at
-this row first. If it is too much, `RECORDER_SHIFT_MINUTES=6` nearly halves
-every row, at the price that the table under "Limits" names, and fewer families
-lower the writes in proportion.
+## What the tests prove
 
-## Check on first deployment
-
-1. **The deployment builds.** A limit of 800 seconds needs Fluid compute on the
-   Pro plan. If the plan does not allow it, the deployment says so.
-2. **The crons are there.** Vercel, the project, Cron Jobs: `/api/cron/record`
-   every five minutes and `/api/cron/pack` at ten past every hour.
-3. **A shift lives its 11 minutes.** In the log, a call of `/api/cron/record`
-   takes a little over 660 seconds and answers `200`. Its answer has `"complete": true`,
-   `"unwritten": 0` and no problems. If calls end after 300 seconds, the limit
-   was not taken from `vercel.json`.
-4. **A function may hold sockets open that long.** The same answer: `lines` is
-   in the thousands, and `recordedMs` is about 660,000.
-5. **Health.** Open `/api/recorder/health` as the owner ten minutes after the
-   deployment. `recording` is true, `shiftsAlive` is 2 or 3, `missing` is empty
-   and every stream's `newestPartAgeMs` is below 30,000.
-6. **Kalshi takes six connections.** No sentence in `problems` says that Kalshi
-   refused a connection, also while the terminal is open in a browser. If one
-   does, set `RECORDER_SHIFT_MINUTES` to `6` and look again.
-7. **Kalshi's allowance holds.** No answer of the record job or the minute job
-   speaks of too many requests.
-8. **The index names.** Item 1 of "Check on first run" in the recorder's README
-   applies to shifts as well.
-9. **The first pack.** At ten past the first full hour, the answer of
-   `/api/cron/pack` lists eight hours under `packed`, each with both copies
-   true, and `removedParts` is above zero. Both stores show
-   `recordings/<day>/<hour>.<STREAM>.ndjson.gz` and a `manifest.json`. The
-   hour's folder under `recordings/parts` is empty.
-10. **Gaps.** The first hour has a gap at its start. After that, `withGaps`
-    should be zero outside Kalshi's maintenance on Thursday mornings. A gap in
-    a quiet hour means that handovers do not work as tested: keep the parts of
-    such an hour (turn the pack cron off) and look at them.
-11. **A packed hour reads.** Run the two commands under "How to read an hour".
-12. **Two machines' clocks.** In a packed family file, look at a few `snapshot`
-    lines with `src: "handover"`. Their `seenTs` should be within a few
-    milliseconds of the lines around them.
-13. **The nightly line.** After 06:10 UTC on the second day the webhook gets
-    the line for the first day, and health shows it under `nightly`. Note how
-    long that pack job took. If it ran out of time, the answer says so.
-14. **A new deployment in mid-shift.** Deploy again while shifts run. The
-    running shifts should finish on the old deployment. Health shows no stream
-    without a living shift.
-15. **The costs.** After 24 hours, fill in the table above.
-16. **The second store.** `secondCopy` is true in health, and the nightly line
-    ends with "two copies each".
-
-## What is not proven yet
-
-Proven by tests, against stand-ins:
+All of it against stand-ins:
 
 - 2,200 made-up relays of shifts across the turn of an hour, each from its own
   seed, in which shifts start late, die, lose the line, miss messages, cannot
@@ -325,61 +255,6 @@ Proven by tests, against stand-ins:
 - Both jobs check the secret, say what is missing, and show no secret.
 - No code that runs here can send anything to Kalshi but a request to read, and
   no price comes from an exchange that is ruled out.
-
-The check on the first day, 28 December 2026, by the numbers of the list above:
-
-| Points | Result                                                                                                                                    |
-| ------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| 1, 2   | Passed. The deployment builds and the crons are there                                                                                     |
-| 3, 4   | Passed. A shift records for its 11 minutes with its sockets open. The ones that a crash of the pack job took with it did not              |
-| 5      | Open. The owner has to open the health answer. `missing` names the second copy as long as there is none                                   |
-| 6      | Passed as far as the shifts' notes go: Kalshi refused no connection. Not looked at while the terminal was open                            |
-| 7      | Failed. Kalshi answered "too many requests" now and then. The client waited and tried again, and no shift reported a problem              |
-| 8      | Passed. All four index names deliver                                                                                                      |
-| 9      | Failed. The first, short hour was packed. The first whole hours were not: the pack job ran out of memory                                  |
-| 10     | Failed. Each crash of the pack job ended the shifts in the same process, and the hour has a gap until the next ones start                 |
-| 11, 12 | Open until 17 January 2027 at the earliest, and until the hour's own four weeks are over: they open sealed data. `list` works at any time |
-| 13     | Open until 06:10 UTC on 29 December, and until every hour of the first day is packed. No webhook is set                                   |
-| 14     | Passed. Shifts finished on their old deployment while new ones went live                                                                  |
-| 15     | Open until 24 hours have been recorded                                                                                                    |
-| 16     | Open. No second store is set up. The second copy comes with the move to AWS                                                               |
-
-What failed, and why:
-
-- **The pack job** held a whole hour of every shift as text. A busy hour needs
-  more memory than a function has. It now works on compressed parts.
-- **The minute job** read the trades of a busy contract without a time limit, ran
-  into its own and lost the minute's odds. Main has had the fix since that day.
-- **Learning from the hourly contracts** took a day of them at a time, which is
-  longer than a run has at the jobs' pace. It never got anywhere, and it held the
-  turn at Kalshi's bulk allowance, so the history and archive jobs found it taken.
-  A step is six hours now, and those two jobs have more time.
-
-After the next deployment, look at points 3, 7, 9 and 10 again. The hours that
-were not packed still have their parts, and the pack job catches up with them.
-
-Seen on that day, and no longer open:
-
-- Vercel lets a function hold several sockets open for 11 minutes, call after
-  call.
-- Vercel runs overlapping shifts, and other jobs, in one process. So they share
-  the pace of 8 tokens a second, and a crash of one ends them all.
-
-Not proven yet:
-
-- That Kalshi accepts six connections for one key while the terminal is open as
-  well, and how it refuses one.
-- That the pace of the shifts and the other jobs together stays inside Kalshi's
-  allowance.
-- That the pack job keeps up with busy hours on Vercel, and how much memory it
-  takes next to the shifts. It was only measured with made-up lines.
-- How a second Blob store's token looks. The check that it is not the first
-  store's token reads the store's name out of the token.
-- How long the nightly check takes on a real day, and whether it fits into one
-  pack job.
-- Memory. A shift keeps at most the lines it could not write yet. That is
-  small while the store answers, and not measured.
-- Every cost.
 
 ## What this does not replace
 

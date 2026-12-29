@@ -2,7 +2,7 @@
 
 How ktrader names a strategy, changes it and lets many bots trade it. The code is in
 `packages/core/src/strategy`. It is pure: nothing in it reads a clock, a random source or
-the network. Nothing uses it yet. Other parts of ktrader build on these types.
+the network. Other parts of ktrader build on these types.
 
 ## The parts
 

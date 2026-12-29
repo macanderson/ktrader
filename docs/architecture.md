@@ -195,7 +195,7 @@ locked to it is stronger, and the setup guide recommends it for real money.
 **Where it runs.** Only one copy may trade. The bot holds a lease in its own state document, taken by
 compare-and-swap, and a copy that loses the lease closes its gateway. That lets it run in two ways. As
 one always-on process, on a small server in AWS Ohio, where Kalshi's own addresses are: that is how the
-paper bot runs (`docs/bot-on-aws.md`), and an update starts the new version next to the old one. Or as shifts
+paper bot is meant to run (`docs/bot-on-aws.md`), and an update starts the new version next to the old one. Or as shifts
 (`BOT_SHIFT_MINUTES`), each handing over to the next, in a Vercel project of its own and never inside the
 web app. The paper bot may run either way. Real money is not connected in this version; when it is, it
 should be the one always-on process. `docs/bot.md` has the settings, the documents and the commands.
@@ -284,7 +284,9 @@ and `VERCEL_DEPLOYMENT_ID`. `OWNER_LOCK=off` is for a production build on your
 own machine and for the browser tests' server. It is ignored with any sign of
 Vercel, it never overrides a key, and no other value of it does anything. So
 `pnpm dev` is open, and a production build on your own machine needs a key or
-`OWNER_LOCK=off`.
+`OWNER_LOCK=off`. A Vercel variable in a local env file (`vercel env pull` may
+write `VERCEL` or `VERCEL_ENV`) shuts `pnpm dev` until a key is set or the lines
+are removed.
 
 In the state where nobody can sign in, every page shows one notice that names
 the setting and says what to do: on Vercel, add it and deploy again; elsewhere,
@@ -301,7 +303,8 @@ on `localhost`), `SameSite=Lax`, `Path=/`, 30 days. Its value is
 `v1.<expiry in ms>.<HMAC-SHA256 of "v1.<expiry>">`. The signing key is itself an
 HMAC of a fixed label under the access key, so a new access key signs everybody
 out. Nothing is stored on the server. `POST /api/session/sign-out` ends the
-cookie. `GET /api/session` says whether the session still stands. The pure
+cookie. One session cannot be ended alone from elsewhere: only a new key does that, and it ends all of them.
+`GET /api/session` says whether the session still stands. The pure
 parts are in `apps/web/lib/owner/session.ts` and take the time as an argument.
 
 **Two lines of defence.**
@@ -448,3 +451,7 @@ without it. For the rest, the page shows what is missing and what it would add.
 Vercel sets `DATABASE_URL` and `BLOB_STORE_ID` itself when a store is connected, and
 the Blob library then signs in with the deployment's own identity. The storage code
 must accept either Blob setting.
+
+On Vercel the database (`ktrader-journal`), the private Blob store (`ktrader-state`) and `CRON_SECRET` are connected
+for production only, so a preview can never write the bot's commands. A new `OWNER_ACCESS_KEY` can come from
+`openssl rand -base64 36`. It counts after the next deployment.
