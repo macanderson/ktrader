@@ -92,6 +92,8 @@ export interface GatewayOptions {
    * The ids of the order groups that this bot made. The gateway adds and removes
    * them as it makes and deletes groups. Save them before an order goes out, and
    * pass them to the next gateway: a group that is not in here is never touched.
+   * One that somebody else deletes stays in here, because a list can trail and a
+   * new group that is missing in it must not be forgotten.
    */
   ownGroups?: Set<string>
   /** Share it with other readers behind the same key. */
@@ -284,6 +286,8 @@ export class KalshiGateway implements OrderGateway {
       return result
     }
     try {
+      if (this.ownGroups.size === 0 && unsettled.length > 0)
+        await step(this.recognize(unsettled))
       const made = await step(this.makeGroup())
       this.groupId = made
       // Read after that, so that a stop pressed elsewhere right now either shows up here or trips the new group.
@@ -469,10 +473,11 @@ export class KalshiGateway implements OrderGateway {
   }
 
   /**
-   * Works without `start` and from another process that knows the same groups,
-   * because it trips every one that this bot made. It also makes one and trips
-   * that, unless it could trip its own. So a gateway elsewhere notices the stop
-   * although it is still starting or resuming.
+   * Works without `start`, because it trips every group in `ownGroups`. It also
+   * makes one and trips that, unless it could trip its own. So a gateway that
+   * shares the set notices the stop although it is still starting or resuming. A
+   * gateway with a copy, as in another process, notices only that a group it uses
+   * was tripped.
    * Resolves once Kalshi shows a group that was tripped since the call, none that is
    * still open and no order that is waiting in one. Otherwise it throws. New orders
    * are blocked here either way, and what is waiting expires by itself.
@@ -558,6 +563,22 @@ export class KalshiGateway implements OrderGateway {
     // They go last, because until then a start has to know about the stop before.
     for (const { id, isTripped } of groups)
       if (isTripped) await this.removeGroup(id)
+  }
+
+  /**
+   * An older bot did not save which groups it made. Our own ids of its orders
+   * prove which ones they are in.
+   */
+  private async recognize(unsettled: readonly Order[]): Promise<void> {
+    const ours = new Set(unsettled.map(({ clientId }) => clientId))
+    const made = unsettled.map(({ createdTs }) => createdTs)
+    const fromTs = Math.min(...made) - MINUTE
+    for (const row of await this.portfolio.orders({ fromTs })) {
+      const clientId = optional(readText, row, "client_order_id")
+      const groupId = optional(readText, row, "order_group_id")
+      if (clientId !== null && groupId !== null && ours.has(clientId))
+        this.ownGroups.add(groupId)
+    }
   }
 
   /** Noted at once, also when the start that asked for it was broken off. */

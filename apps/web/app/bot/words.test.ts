@@ -654,6 +654,15 @@ describe("what an action will do", () => {
     expect(noBotForReal(real({}), NOW)).toBeNull()
     expect(noBotForReal(real({}), NOW + 2 * MINUTE)).toBe(gone)
     expect(actionWords("arm", real({}), NOW + 2 * MINUTE).at(-1)).toBe(gone)
+    expect(
+      noBotForReal({ ...real(null), statusUnreachable: true }, NOW)
+    ).toContain("File storage does not answer")
+    // A problem can be what ended the last run. The next start clears it.
+    const problem = "Too many orders failed."
+    expect(noBotForReal(real({ runId: "run-1", problem }), NOW)).toBeNull()
+    expect(actionWords("arm", real({ runId: null }), NOW).at(-1)).toContain(
+      "Whether the key at Kalshi may trade"
+    )
     expect(noBotForReal(reading(null), NOW)).toBeNull()
     expect(actionWords("arm", reading({}), NOW + 2 * MINUTE).at(-1)).toContain(
       "The start waits in file storage"

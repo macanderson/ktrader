@@ -1,8 +1,13 @@
 /** Arming the bot for real money asks for a permission of its own. */
-import { type BotStatus, DEFAULT_LIMITS, NO_SIGNALS } from "@ktrader/core"
+import { type BotStatus, DEFAULT_LIMITS } from "@ktrader/core"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import type * as Db from "@ktrader/db"
-import { memoryStore, readBotControl, writeBotStatus } from "@ktrader/db"
+import {
+  memoryStore,
+  NO_SIGNALS,
+  readBotControl,
+  writeBotStatus,
+} from "@ktrader/db"
 import { beforeEach, expect, it, vi } from "vitest"
 
 import type { BotSide } from "../../bot/side"
@@ -38,7 +43,7 @@ const WAITING: BotStatus = {
   positions: [],
   armedUntil: 0,
   rule: null,
-  shift: { holder: "a", startedTs: NOW, endsTs: null, leaseUntil: NOW },
+  shift: { holder: "a", startedTs: NOW, endsTs: null, leaseUntil: NOW + HOUR },
   signals: NO_SIGNALS,
   problem: null,
 }

@@ -33,15 +33,15 @@ export interface VenueOptions {
 export function venueOpener(options: VenueOptions): TraderOptions["open"] {
   const { switches, holder, demoKey, tradeKey } = options
   let opened = 0
-  /** A place to trade that remembers which order groups at the exchange are this bot's. */
   const atKalshi = (
-    ownGroups: Set<string>,
-    exchange: Pick<GatewayOptions, "mode" | "allowLive" | "credentials">
+    exchange: Pick<
+      GatewayOptions,
+      "mode" | "allowLive" | "credentials" | "ownGroups"
+    >
   ): Venue => ({
-    gateway: new KalshiGateway({ ...options.gateway, ...exchange, ownGroups }),
-    groups: () => [...ownGroups],
+    gateway: new KalshiGateway({ ...options.gateway, ...exchange }),
   })
-  return (mode, account, now, groups) => {
+  return (mode, account, now, ownGroups) => {
     switch (mode) {
       case "paper": {
         if (switches.allowDemo)
@@ -74,7 +74,7 @@ export function venueOpener(options: VenueOptions): TraderOptions["open"] {
           throw new Error(
             "The demo exchange needs a key of its own. Set KALSHI_DEMO_API_KEY_ID and KALSHI_DEMO_PRIVATE_KEY in the bot's environment."
           )
-        return atKalshi(new Set(groups), { mode, credentials: demoKey })
+        return atKalshi({ mode, credentials: demoKey, ownGroups })
       }
       case "live": {
         if (switches.allowDemo)
@@ -83,7 +83,7 @@ export function venueOpener(options: VenueOptions): TraderOptions["open"] {
           )
         if (tradeKey.credentials === null) throw new Error(tradeKey.why)
         const { credentials } = tradeKey
-        return atKalshi(new Set(groups), { mode, allowLive: true, credentials })
+        return atKalshi({ mode, allowLive: true, credentials, ownGroups })
       }
     }
   }

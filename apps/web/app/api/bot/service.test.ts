@@ -962,6 +962,30 @@ describe("a command", () => {
     await refused(
       "The bot's program is not running, so real money cannot be started. Start the program first."
     )
+    // It reports, but nobody holds the lease: after a clean end, and on books that cannot be read.
+    await writeBotStatus(real.store, REAL, {
+      ...REAL_BOT,
+      shift: { ...REAL_BOT.shift, leaseUntil: 0 },
+    })
+    await refused(
+      "No bot can trade with real money right now, so it cannot be started. Wait until the bot's program is back."
+    )
+    await writeBotStatus(real.store, REAL, {
+      ...REAL_BOT,
+      state: "halted",
+      problem: "The saved books cannot be read.",
+      shift: { ...REAL_BOT.shift, leaseUntil: REAL_BOT.heartbeatTs },
+    })
+    await refused(
+      "No bot can trade with real money right now, so it cannot be started. The saved books cannot be read."
+    )
+    await writeBotStatus(real.store, REAL, {
+      ...REAL_BOT,
+      problem: "There is no key for real money.",
+    })
+    await refused(
+      "The bot cannot trade with real money yet, so it cannot be started. There is no key for real money."
+    )
     await writeBotStatus(real.store, REAL, {
       ...REAL_BOT,
       heartbeatTs: NOW - MINUTE,

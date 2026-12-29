@@ -10,7 +10,7 @@ import {
 } from "@ktrader/core"
 import { PAPER_RUN_PLAN } from "@ktrader/core/go-live/paper-run"
 import { openOrders } from "@ktrader/core/risk/order-machine"
-import { armBot, readBotControl, startPaperRun } from "@ktrader/db"
+import { armBot, readBotControl, startPaperRun, stopBot } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
 import { gainOfRun } from "./saved"
@@ -390,6 +390,32 @@ describe("the paper bot", () => {
     expect(desk.sends[0]).toMatchObject({ saved: true, logged: true })
     const saves = desk.trail.slice(0, sent).filter((step) => step === "save")
     expect(saves.length).toBeGreaterThan(1)
+  })
+
+  it("never sends an order whose run ended while it waited for the signal log", async () => {
+    const desk = bench()
+    const trader = desk.trader("a")
+    const swap = desk.store.compareAndSwap.bind(desk.store)
+    let isDown = true
+    desk.store.compareAndSwap = (name, body, expected) =>
+      isDown && name.includes("/signals/")
+        ? Promise.reject(new Error("The store did not answer."))
+        : swap(name, body, expected)
+    const orders = () => Object.values(trader.state?.ledger ?? {})
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(TAKE)
+    for (let tries = 0; tries < 80 && orders().length === 0; tries++)
+      await desk.run(100)
+    expect(orders()).toHaveLength(1)
+    await stopBot(desk.store, OWNER, desk.now)
+    isDown = false
+    await desk.run(4_000)
+    expect(desk.sends).toEqual([])
+    expect(orders()[0]?.order).toMatchObject({
+      status: "rejected",
+      error: "It was never sent: its run had ended.",
+    })
   })
 
   it("sends nothing while the signal log cannot be written", async () => {

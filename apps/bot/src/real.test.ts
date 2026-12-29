@@ -110,6 +110,79 @@ describe("the bot with real money", () => {
     expect([...floor.groups.keys()]).toEqual([theirs.id])
   })
 
+  it("reads the account again after a failure, and a late failure does not break off the first start", async () => {
+    const desk = await setUp("real")
+    const { exchange } = desk
+    const balance = "GET /portfolio/balance"
+    const refused = { kind: "refused", status: 403, code: "no" } as const
+    exchange.trouble(balance, refused)
+    desk.trader("a")
+    await desk.until(async () => {
+      expect((await desk.status())?.problem).toEqual(expect.any(String))
+    })
+    await desk.until(async () => {
+      expect(await desk.status()).toMatchObject({
+        problem: null,
+        cash: exchange.floor.account(0).cash,
+      })
+    })
+
+    const other = await setUp("real")
+    let fail = (): void => undefined
+    let opened = 0
+    const open = other.openFor("b")
+    other.trader("b", {
+      open(...asked) {
+        opened += 1
+        const venue = open(...asked)
+        const read = venue.gateway.balance.bind(venue.gateway)
+        let isFirst = true
+        venue.gateway.balance = () => {
+          if (!isFirst) return read()
+          isFirst = false
+          return new Promise((_, reject) => {
+            fail = () => {
+              reject(new Error("Too late."))
+            }
+          })
+        }
+        return venue
+      },
+    })
+    await other.pass(50)
+    await other.arm(TAKE)
+    await other.until(() => {
+      expect(other.exchange.floor.groups.size).toBe(1)
+    })
+    fail()
+    await other.until(async () => {
+      expect((await other.status())?.state).toBe("running")
+    })
+    expect(opened).toBe(1)
+  })
+
+  it("changes nothing at Kalshi when it leaves or loses its lease before the first start", async () => {
+    const desk = await setUp("real")
+    const { requests } = desk.exchange
+    const first = desk.trader("a")
+    await desk.until(() => {
+      expect(first.isHolding).toBe(true)
+    })
+    // Another process takes over, because this one was silent for too long.
+    desk.clock.jump(2_500)
+    const second = desk.trader("b")
+    await second.look(desk.clock.now())
+    expect(second.isHolding).toBe(true)
+    await desk.until(() => {
+      expect(first.isHolding).toBe(false)
+    })
+    second.leave()
+    await desk.until(() => {
+      expect(first.isHolding).toBe(true)
+    })
+    expect(requests.filter(({ call }) => !call.startsWith("GET "))).toEqual([])
+  })
+
   it("clears away its own order group after a restart, and never another one", async () => {
     const desk = await setUp("real")
     const { floor } = desk.exchange
@@ -117,17 +190,27 @@ describe("the bot with real money", () => {
     const theirs = floor.createGroup(3_000)
     const own = (): string[] =>
       [...floor.groups.keys()].filter((id) => id !== theirs.id)
-    const old = desk.trader("a")
+    /** What was saved when the first order went out, so that the next process knows its group. */
+    const savedAt: unknown[] = []
+    const open = desk.openFor("a")
+    const old = desk.trader("a", {
+      open(...asked) {
+        const venue = open(...asked)
+        const place = venue.gateway.place.bind(venue.gateway)
+        venue.gateway.place = async (request) => {
+          savedAt.push((await readBotState(desk.store, desk.owner)).saved)
+          return place(request)
+        }
+        return venue
+      },
+    })
     await desk.arm(WAIT)
     await desk.until(() => {
       expect(floor.resting()).toHaveLength(1)
     })
     const before = own()
     expect(before).toHaveLength(1)
-    // Saved before the order went out, so that the next process knows it.
-    expect((await readBotState(desk.store, desk.owner)).saved).toMatchObject({
-      groups: before,
-    })
+    expect(savedAt[0]).toMatchObject({ groups: before })
     desk.kill(old)
     desk.clock.jump(2_500)
     desk.show(A, 45, 47)

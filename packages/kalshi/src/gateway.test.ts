@@ -349,6 +349,30 @@ describe("starting", () => {
     expect(floor.groups.size).toBe(1)
   })
 
+  it("recognizes the group of a bot that did not save it by the orders in it, also after a stop", async () => {
+    const setting = await setUp()
+    const { gateway, exchange, request } = setting
+    const { floor } = exchange
+    const [old = ""] = floor.groups.keys()
+    const theirs = floor.createGroup(3_000)
+    const order = await gateway.place(request())
+    gateway.stop()
+    const next = connect(setting, { ownGroups: new Set() }).gateway
+    await next.start([order])
+    expect(next.halted).toBeNull()
+    expect(floor.resting()).toEqual([])
+    expect(floor.groups.has(old)).toBe(false)
+    expect(floor.groups.get(theirs.id)?.tripped).toBe(false)
+
+    const waiting = await next.place(request())
+    await next.halt()
+    next.stop()
+    const last = connect(setting, { ownGroups: new Set() }).gateway
+    await last.start([waiting])
+    expect(last.halted).toBe(STOPPED)
+    expect(floor.groups.get(theirs.id)?.tripped).toBe(false)
+  })
+
   it("leaves the order groups of Kalshi's other exchanges alone", async () => {
     const setting = await openExchange()
     const { floor } = setting.exchange
@@ -1156,7 +1180,9 @@ describe("stopping", () => {
     const setting = await setUp()
     const { gateway, exchange, request, latest, halts } = setting
     const order = await gateway.place(request())
-    const button = connect(setting)
+    // Another process has the ids from the saved state, and not the same set.
+    const ownGroups = new Set(setting.ownGroups)
+    const button = connect(setting, { ownGroups })
     await button.gateway.halt()
     expect(exchange.floor.resting()).toEqual([])
     await eventually(() => {

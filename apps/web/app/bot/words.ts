@@ -521,21 +521,34 @@ const nobodyThere = (reading: BotReading, now: number): string | null =>
       : null
 
 /**
- * Why the bot with real money cannot be started: no bot is there to read it. A
- * start that waits would trade real money later, at a moment nobody chose. Null
- * when one is there, and on paper, where a start may wait.
+ * Why the bot with real money cannot be started: none is there that would trade
+ * now. A start that waits would trade real money later, at a moment nobody chose.
+ * Null when one is there, and on paper, where a start may wait.
  */
-export const noBotForReal = (
-  { side, status }: Pick<BotReading, "side" | "status">,
+export function noBotForReal(
+  {
+    side,
+    status,
+    statusUnreachable,
+  }: Pick<BotReading, "side" | "status" | "statusUnreachable">,
   now: number
-): string | null =>
-  side !== "real"
-    ? null
-    : status === null
-      ? "No bot for real money has reported yet, so it cannot be started. Start or update the bot's program first."
-      : isBotSilent(status.heartbeatTs, now)
-        ? "The bot's program is not running, so real money cannot be started. Start the program first."
-        : null
+): string | null {
+  if (side !== "real") return null
+  if (statusUnreachable)
+    return "File storage does not answer, so nobody can tell whether the bot is running. Real money cannot be started until it does."
+  if (status === null)
+    return "No bot for real money has reported yet, so it cannot be started. Start or update the bot's program first."
+  const { heartbeatTs, shift, runId, problem } = status
+  if (isBotSilent(heartbeatTs, now))
+    return "The bot's program is not running, so real money cannot be started. Start the program first."
+  // It reports, but does not hold the lease: it has just ended, or it cannot read its books.
+  if (shift.leaseUntil <= heartbeatTs)
+    return `No bot can trade with real money right now, so it cannot be started. ${problem ?? "Wait until the bot's program is back."}`
+  // Later on a problem can be what ended the last run, and a start is what clears it.
+  if (runId === null && problem !== null)
+    return `The bot cannot trade with real money yet, so it cannot be started. ${problem}`
+  return null
+}
 
 /** What becomes of a start that no bot is there to read. */
 const waitsForBot = (reading: BotReading, now: number): string | null =>
@@ -624,6 +637,9 @@ export function actionWords(
             ? null
             : `This ends the 90-day run, which cannot be taken up again, and opens a new paper account with ${dollars(DEFAULT_MONEY.bankroll, 0)}. The trade record stays.`,
           ...startMoneyWords(reading),
+          reading.side === "real" && reading.status?.runId === null
+            ? "Whether the key at Kalshi may trade shows only once the bot starts. If it may not, press Stop before you change the key."
+            : null,
           waitsForBot(reading, now),
         ]
       case "paper_run": {

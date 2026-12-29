@@ -382,7 +382,12 @@ describe("POST /api/bot/commands", () => {
     await writeBotStatus(
       store,
       { ...owner, side: "real" },
-      { ...STATUS, mode: "live", heartbeatTs: Date.now() }
+      {
+        ...STATUS,
+        mode: "live",
+        heartbeatTs: Date.now(),
+        shift: { ...STATUS.shift, leaseUntil: Date.now() + HOUR },
+      }
     )
     expect((await arm("?side=real")).status).toBe(200)
     expect(await listed("?side=real")).toMatchObject({

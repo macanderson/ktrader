@@ -670,7 +670,10 @@ async function carryOut(
       const problem = plan === null ? null : planProblem(plan)
       if (problem !== null) throw new Refused("bad_plan", problem)
       const status = await readBotStatus(store, viewer)
-      const missing = noBotForReal({ side: sideOf(viewer), status }, now)
+      const missing = noBotForReal(
+        { side: sideOf(viewer), status, statusUnreachable: false },
+        now
+      )
       if (missing !== null) throw new Refused("no_bot", missing)
       const { forMs } = command
       if (

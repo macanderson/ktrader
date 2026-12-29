@@ -189,8 +189,6 @@ export interface Venue {
   advance?(now: number): void
   /** For a gateway that goes by the live stream: since when it shows no prices. Null while it does. */
   quietSinceTs?(): number | null
-  /** For an exchange with order groups: the ids of those that this bot made there. */
-  groups?(): string[]
 }
 
 export interface TraderTiming {
@@ -277,12 +275,12 @@ export interface TraderOptions {
   shiftEndsTs: number | null
   /** The engine that turns the stream into what a rule sees. Whoever starts the traders feeds it, once for all of them. */
   engine: Pick<Engine, "view">
-  /** Opens the place to trade for a mode. `groups` are the order groups that this bot has made. Throws one plain sentence when that is not possible here. */
+  /** Opens the place to trade for a mode. The gateway notes in `ownGroups` which order groups this bot makes. Throws one plain sentence when that is not possible here. */
   open(
     mode: RunMode,
     account: Account,
     now: number,
-    groups: readonly string[]
+    ownGroups: Set<string>
   ): Venue
   /** Looks up the result of a market that the stream no longer lists. Null when there is none yet. */
   findResult?: (spec: MarketSpec) => Promise<Side | null>
@@ -308,6 +306,7 @@ type Phase =
 type News =
   /** What the account at the exchange holds, read before the first start. */
   | { kind: "seen"; positions: Position[]; cash: Micros }
+  | { kind: "not seen"; why: string }
   | { kind: "fill"; fill: Fill }
   | { kind: "order"; order: Order }
   | { kind: "halt"; why: string }
@@ -520,6 +519,8 @@ export class Trader {
   private venueRetryAt = -Infinity
   private venueProblem: string | null = null
   private isResuming = false
+  /** The order groups that this bot made at the exchange. One set for every gateway, so that a late answer to one that is gone counts as well. */
+  private readonly ownGroups = new Set<string>()
 
   private inbox: News[] = []
   private held: Look["held"] = []
@@ -765,7 +766,7 @@ export class Trader {
       // A new order group is saved before any order goes into it: orders leave after the save, and only once the group is there.
       draft: {
         ...this.saved,
-        groups: this.venue?.groups?.() ?? this.saved.groups,
+        groups: [...this.ownGroups],
       },
       taken: this.inbox.length,
       held: [...this.held],
@@ -861,6 +862,7 @@ export class Trader {
     // What had no answer when the last process ended may have been sent or not.
     const { books, lost } = booksOf(answer.saved)
     this.saved = { ...books, ledger: recoverLedger(books.ledger) }
+    for (const id of books.groups) this.ownGroups.add(id)
     this.etag = answer.etag
     this.savedText = textOf(books)
     this.savedAt = now
@@ -897,7 +899,7 @@ export class Trader {
     if (!saved) return
     let venue: Venue
     try {
-      venue = this.options.open(saved.mode, saved.account, now, saved.groups)
+      venue = this.options.open(saved.mode, saved.account, now, this.ownGroups)
     } catch (error) {
       const problem = sentence(reasonOf(error))
       if (problem !== this.venueProblem)
@@ -938,13 +940,10 @@ export class Trader {
     this.asked.set("positions", now)
     Promise.all([gateway.positions(), gateway.balance()]).then(
       ([positions, cash]) => {
-        // After a start in the meantime the gateway's own answer counts, which is newer.
-        if (this.venueState === "watching")
-          tell({ kind: "seen", positions, cash })
+        tell({ kind: "seen", positions, cash })
       },
       (error: unknown) => {
-        if (this.venueState === "watching")
-          tell({ kind: "start failed", why: whyNotStarted(error) })
+        tell({ kind: "not seen", why: whyNotStarted(error) })
       }
     )
   }
@@ -1072,6 +1071,8 @@ export class Trader {
           look.halt = news.why
           break
         case "seen":
+          // After a start in the meantime the gateway's own answer counts, which is newer.
+          if (this.venueState !== "watching") break
           look.shown = { positions: news.positions, cash: news.cash }
           this.checkedPositions(now)
           break
@@ -1087,7 +1088,10 @@ export class Trader {
             `Trading on ${MODE_WORDS[draft.mode]} is ready.`
           )
           break
+        case "not seen":
         case "start failed":
+          // A start in the meantime finds out for itself.
+          if (news.kind === "not seen" && this.venueState !== "watching") break
           this.dropVenue(now, news.why)
           // It is tried again and again. Said each time, it would push everything else out of the live log.
           if (news.why !== this.toldProblem)
@@ -2132,22 +2136,48 @@ export class Trader {
     this.unsent = this.unsent.filter(({ request, since }) => {
       const last = request.expiresTs ?? since + answerMs
       if (now < last - 1_000 && !held.has(request.ticker)) return true
-      this.inbox.push({
-        kind: "order",
-        order: {
-          ...request,
-          orderId: null,
-          status: "rejected",
-          filledQty: 0,
-          avgPrice: null,
-          fees: 0,
-          createdTs: since,
-          updatedTs: now,
-          error: request.reduceOnly
-            ? "It was never sent: the exchange could not be reached in time."
-            : "It was never sent: the signal log could not be written in time.",
-        },
-      })
+      this.giveUp(
+        request,
+        since,
+        now,
+        request.reduceOnly
+          ? "It was never sent: the exchange could not be reached in time."
+          : "It was never sent: the signal log could not be written in time."
+      )
+      return false
+    })
+  }
+
+  private giveUp(
+    request: OrderRequest,
+    since: number,
+    now: number,
+    error: string
+  ): void {
+    this.inbox.push({
+      kind: "order",
+      order: {
+        ...request,
+        orderId: null,
+        status: "rejected",
+        filledQty: 0,
+        avgPrice: null,
+        fees: 0,
+        createdTs: since,
+        updatedTs: now,
+        error,
+      },
+    })
+  }
+
+  /** An order that waited while its run ended is not sent for the next one. */
+  private giveUpOutlived(saved: Books, now: number): void {
+    const { run } = saved
+    const active = run?.endedTs === null ? run.id : null
+    this.unsent = this.unsent.filter(({ request, since }) => {
+      if (request.reduceOnly) return true
+      if (this.runOf(saved, request.clientId) === active) return true
+      this.giveUp(request, since, now, "It was never sent: its run had ended.")
       return false
     })
   }
@@ -2218,8 +2248,12 @@ export class Trader {
 
   /** Sends everything else. It leaves once its signal is in the log, so that nobody can say later that it was made up. */
   private sendOpening(look: Look): void {
+    const { saved } = this
     const gateway = this.venue?.gateway
-    if (!gateway || this.venueState !== "ready") return
+    if (!gateway || !saved || this.venueState !== "ready") return
+    this.giveUpOutlived(saved, look.now)
+    // A group made while this look was saved is not saved yet. No order goes into it before the next look.
+    if ([...this.ownGroups].some((id) => !saved.groups.includes(id))) return
     this.place(gateway, () => true)
     const tell = this.teller()
     for (const { order, expiresTs } of look.renews)
