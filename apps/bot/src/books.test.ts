@@ -153,6 +153,31 @@ describe("the books of a new run", () => {
     expect(recordResult(next, TICKER, "no", OPEN + 62_000)).toEqual(next)
   })
 
+  it("keep the fills of what is held, so that one heard late still counts in its place", () => {
+    const at = (
+      id: string,
+      book: "bid" | "ask",
+      price: number,
+      ts: number
+    ) => ({
+      ...fill,
+      id,
+      book,
+      price,
+      fee: 0,
+      ts: OPEN + ts,
+    })
+    const first = { ...at("a", "bid", 5_000, 1_000), qty: 2 * CONTRACT }
+    const sold = at("b", "ask", 6_000, 2_000)
+    const more = at("c", "bid", 4_000, 3_000)
+    const next = newRunAccount(
+      [first, more].reduce(recordFill, openAccount(1_000 * DOLLAR)),
+      OPEN + 61_000
+    )
+    // Sold at 60¢ when only contracts at 50¢ were held.
+    expect(pnlOnDay(recordFill(next, sold), OPEN)).toBe(100_000)
+  })
+
   it("keep what is held", () => {
     const holding = recordFill(openAccount(1_000 * DOLLAR), fill)
     const next = newRunAccount(holding, OPEN + 61_000)

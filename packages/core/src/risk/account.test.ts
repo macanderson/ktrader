@@ -265,6 +265,93 @@ describe("the books", () => {
     expect(moved).toBeGreaterThan(500)
   })
 
+  it("puts profit on the same day in whatever order the fills are booked", () => {
+    const midnight = Date.UTC(2026, 11, 28, 5)
+    const free = { fee: 0 }
+    // Bought at 50¢ and sold at 60¢ in the evening. Bought at 40¢ and sold at 70¢ after midnight.
+    const fills = [
+      trade("bid", 50, 2, { ...free, ts: midnight - 3_000 }),
+      trade("ask", 60, 1, { ...free, ts: midnight - 2_000 }),
+      trade("bid", 40, 1, { ...free, ts: midnight + 1_000 }),
+      trade("ask", 70, 1, { ...free, ts: midnight + 2_000 }),
+    ] as const
+    const [bought, sold, more, last] = fills
+    const inTime = booked(fills)
+    // 60 less 50. Then one at 50¢ and one at 40¢ are held, so 70 less 45.
+    expect(pnlOnDay(inTime, midnight - 1)).toBe(100_000)
+    expect(pnlOnDay(inTime, midnight)).toBe(250_000)
+    // The evening's sale is heard of after the purchase of the next day.
+    const late = booked([bought, more, last, sold])
+    expect(late.days).toEqual(inTime.days)
+    expect(late.positions).toEqual(inTime.positions)
+    expect(late.cash).toBe(inTime.cash)
+    expectToAddUp(late)
+  })
+
+  it("ends up with the same days after any order of fills and with the result anywhere among them", () => {
+    const random = createRandom(17)
+    const pick = (limit: number): number => Math.floor(random.uniform() * limit)
+    const midnight = Date.UTC(2026, 11, 28, 5)
+    const end = midnight + 3_600_000
+    for (let run = 0; run < 300; run++) {
+      const fills = Array.from({ length: 2 + pick(8) }, () =>
+        trade(pick(2) ? "bid" : "ask", 1 + pick(99), (1 + pick(500)) / 100, {
+          // Often two at the same moment.
+          ts: midnight + (pick(8) - 4) * 60_000,
+        })
+      )
+      const result = pick(2) ? "yes" : "no"
+      const play = (order: readonly Fill[], resultAt: number): Account => {
+        let account = openAccount(1_000 * DOLLAR)
+        order.forEach((fill, at) => {
+          if (at === resultAt)
+            account = recordResult(account, "TEST-1", result, end)
+          account = recordFill(account, fill)
+          expectToAddUp(account)
+        })
+        return recordResult(account, "TEST-1", result, end)
+      }
+      const inTime = play(fills, fills.length)
+      const mixed = fills
+        .map((fill) => ({ fill, at: random.uniform() }))
+        .sort((a, b) => a.at - b.at)
+        .map(({ fill }) => fill)
+      const other = play(mixed, pick(fills.length + 1))
+      // The best point and the list of ids remember the way there. Nothing else does.
+      const { peak: _p, fillIds: _i, ...books } = inTime
+      expect(other).toMatchObject(books)
+      expect(Object.keys(other.days).sort()).toEqual(
+        Object.keys(inTime.days).sort()
+      )
+    }
+  })
+
+  it("goes on with books that were saved before the fills were kept", () => {
+    const [bought, sold] = [trade("bid", 50, 2), trade("ask", 60, 1)]
+    const holding = booked([bought])
+    const { trades: _t, ...older } = holding
+    expect(recordFill(older, sold)).toMatchObject({
+      cash: recordFill(holding, sold).cash,
+      days: recordFill(holding, sold).days,
+      positions: recordFill(holding, sold).positions,
+    })
+    // An older bot moved the position on and left the kept fills as they were.
+    const next = recordFill(holding, sold)
+    const stale = { ...next, trades: holding.trades }
+    const last = trade("ask", 70, 1)
+    expect(recordFill(stale, last).positions).toEqual(
+      recordFill(next, last).positions
+    )
+    expect(recordFill(stale, last).days).toEqual(recordFill(next, last).days)
+    // The same with a result that the older bot had booked.
+    const over = recordResult(next, "TEST-1", "yes", OPEN)
+    const { trades: _u, ...olderOver } = over
+    const late = recordFill(olderOver, last)
+    expect(late.days).toEqual(recordFill(over, last).days)
+    expect(late.settled).toEqual(recordFill(over, last).settled)
+    expectToAddUp(late)
+  })
+
   it("starts a new day at midnight in New York", () => {
     const midnight = Date.UTC(2026, 11, 28, 5)
     const account = booked([

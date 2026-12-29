@@ -102,6 +102,20 @@ export interface SettledMarket {
   readonly cost: Micros
 }
 
+/** A fill as the books keep it: what is needed to play it again in its place. */
+export type KeptFill = Pick<
+  Fill,
+  "id" | "ts" | "book" | "price" | "qty" | "fee"
+>
+
+/** What one market went through before its result. */
+export interface MarketTrades {
+  /** What was held before the first of these fills. */
+  readonly base: Position
+  /** In the order they traded, which is not always the order they were reported. */
+  readonly fills: readonly KeptFill[]
+}
+
 /** Plain data, so it can be saved as it is and picked up after a restart. */
 export interface Account {
   /** Cash at the start, with open positions counted at cost. */
@@ -112,6 +126,8 @@ export interface Account {
   readonly results: Readonly<Record<string, Side>>
   /** What each market held when its result was booked, and when that was. A fill that is reported later starts from there. */
   readonly settled: Readonly<Record<string, SettledMarket>>
+  /** By market: the fills that made its position. Books that were saved before these were kept do not have them. */
+  readonly trades?: Readonly<Record<string, MarketTrades>>
   readonly fees: Micros
   /** Profit after fees booked on each New York day. */
   readonly days: Readonly<Record<string, Micros>>

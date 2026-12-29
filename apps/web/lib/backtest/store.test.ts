@@ -349,6 +349,7 @@ describe("the bench", () => {
       kind: "refused",
       text: "The server did not answer. Check the connection and try again.",
       lookUsed: false,
+      isTry: null,
     })
     expect(workers).toHaveLength(0)
     expect(reported).toHaveLength(0)
@@ -411,6 +412,66 @@ describe("the bench", () => {
     expect(reported).toHaveLength(2)
   })
 
+  it("says that a stopped run is no try only once the server has written that down", async () => {
+    const { bench, begin, finishes } = setup()
+    await begin()
+    bench.stop()
+    expect(bench.get().note?.isTry).toBeNull()
+    finishes.answer({ ok: true, value: { dataset: dataset(0) } })
+    await settle()
+    expect(bench.get().note?.isTry).toBe(false)
+    expect(bench.get().setup.datasets[0]?.tries).toBe(0)
+  })
+
+  it("says that a stopped run counts when the server did not hear of the stop", async () => {
+    const { bench, begin, finishes } = setup()
+    await begin()
+    bench.stop()
+    finishes.answer({ ok: false, refusal: "offline" })
+    await settle()
+    // The server wrote the run down when it started, and that stands.
+    expect(bench.get().note).toMatchObject({ kind: "stopped", isTry: true })
+    expect(bench.get().setup.datasets[0]?.tries).toBe(1)
+  })
+
+  it("does not put the answer about an earlier run on the note of a later one", async () => {
+    const { bench, begin, finishes } = setup()
+    await begin()
+    bench.stop()
+    await begin(OPEN, "run-2")
+    bench.stop()
+    finishes.answer({ ok: false, refusal: "offline" })
+    await settle()
+    expect(bench.get().note?.isTry).toBeNull()
+    finishes.answer({ ok: true, value: { dataset: dataset(1) } })
+    await settle()
+    expect(bench.get().note?.isTry).toBe(false)
+  })
+
+  it("knows whether a run counts that was stopped while the server was being asked", async () => {
+    const { bench, starts, finishes } = setup()
+    void bench.start(OPEN)
+    bench.stop()
+    expect(bench.get().note?.isTry).toBeNull()
+    starts.answer({ ok: true, value: ticket("run-1") })
+    await settle()
+    finishes.answer({ ok: false, refusal: "offline" })
+    await settle()
+    expect(bench.get().note?.isTry).toBe(true)
+    // The server said no, so there was no run to count.
+    void bench.start(OPEN)
+    bench.stop()
+    starts.answer({ ok: false, refusal: REFUSED })
+    await settle()
+    expect(bench.get().note).toMatchObject({ kind: "stopped", isTry: false })
+    // No answer at all: the server may have written the run down.
+    void bench.start(OPEN)
+    bench.stop()
+    starts.answer({ ok: false, refusal: "offline" })
+    await settle()
+    expect(bench.get().note).toMatchObject({ kind: "stopped", isTry: null })
+  })
+
   it("says that a stopped look at the locked weeks is used up", async () => {
     const { bench, begin } = setup()
     await begin(LOOK)
@@ -419,6 +480,7 @@ describe("the bench", () => {
       kind: "stopped",
       text: STOPPED,
       lookUsed: true,
+      isTry: null,
     })
   })
 
@@ -449,6 +511,7 @@ describe("the bench", () => {
       kind: "stopped",
       text: STOPPED,
       lookUsed: true,
+      isTry: null,
     })
     void bench.start(LOOK)
     bench.stop()
@@ -487,6 +550,7 @@ describe("the bench", () => {
       kind: "failed",
       text: "The run broke off inside the browser. Start it again.",
       lookUsed: true,
+      isTry: null,
     })
     expect(second.isRunning).toBe(false)
     expect(broken.reported).toHaveLength(1)

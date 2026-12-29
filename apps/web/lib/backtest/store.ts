@@ -68,6 +68,8 @@ export interface Note {
   text: string
   /** It was a look at the locked weeks, and that look is used up. */
   lookUsed: boolean
+  /** Whether the run counts as a try. Null while nobody knows: the server has not said that it wrote down the end. */
+  isTry: boolean | null
 }
 
 export interface BenchState {
@@ -167,7 +169,7 @@ export function createBench({
     endWorker()
     set({
       progress: { phase: "idle" },
-      note: { kind, text, lookUsed: ticket.run.locked },
+      note: { kind, text, lookUsed: ticket.run.locked, isTry: null },
     })
     void report(ticket, { kind: "problem", problem: text })
   }
@@ -246,6 +248,7 @@ export function createBench({
               kind: "refused",
               text: wordsOf(reply.refusal),
               lookUsed: false,
+              isTry: null,
             },
           })
         return
@@ -255,7 +258,12 @@ export function createBench({
       if (isStopped) {
         if (ticket.run.locked)
           set({
-            note: { kind: "stopped", text: STOPPED, lookUsed: true },
+            note: {
+              kind: "stopped",
+              text: STOPPED,
+              lookUsed: true,
+              isTry: null,
+            },
           })
         void report(ticket, { kind: "problem", problem: STOPPED })
         return
@@ -297,7 +305,7 @@ export function createBench({
           progress: { phase: "idle" },
           note: progress.locked
             ? null
-            : { kind: "stopped", text: STOPPED, lookUsed: false },
+            : { kind: "stopped", text: STOPPED, lookUsed: false, isTry: null },
         })
       }
       giveUp(progress.ticket, "stopped", STOPPED)

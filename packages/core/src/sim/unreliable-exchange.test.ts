@@ -569,9 +569,6 @@ function run(
   }
   /** News about orders that has to wait until its fills are in the account. */
   let held: Order[] = []
-  /** The newest fill of each market that is in the account. This is the test's own note, not the bot's. */
-  const lastBooked = new Map<string, [ts: number, id: number]>()
-  let hasOutOfOrderDays = false
   /** Lists in a row, read after its last chance, that did not show an order in doubt. */
   const unseen = new Map<string, number>()
   let nextLists = 0
@@ -626,13 +623,6 @@ function run(
       !saved.account.results[ticker],
       "a fill after the result of its market"
     )
-    // Fills of one market that come in another order than they happened can move profit
-    // from one day to the next. The paper exchange numbers them: "paper-7".
-    const at: [ts: number, id: number] = [fill.ts, Number(fill.id.slice(6))]
-    const last = lastBooked.get(ticker)
-    if (last && (at[0] - last[0] || at[1] - last[1]) < 0)
-      hasOutOfOrderDays = true
-    else lastBooked.set(ticker, at)
     saved.account = account
     saved.ledger = noteFill(saved.ledger, fill)
     return true
@@ -1003,13 +993,11 @@ function run(
       must(totalPnl(account) === truth.cash - CASH, "the profit differs")
       must(openPositions(account).length === 0, "something is still held")
       expect(account.positions).toEqual(truth.positions)
-      // What a market had cost when it was paid out, and the day a profit falls on, depend on the order of its fills.
-      if (account !== replica && hasOutOfOrderDays) continue
+      // Also when the fills were booked in another order than they traded.
       expect(account.settled).toEqual(truth.settled)
       expect(account.days).toEqual(truth.days)
     }
-    if (!hasOutOfOrderDays && Object.keys(truth.days).length > 1)
-      tally.exactMidnights++
+    if (Object.keys(truth.days).length > 1) tally.exactMidnights++
   }
 
   for (const { now, events } of feed) {
