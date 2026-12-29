@@ -25,6 +25,8 @@ export type LogEvent =
   | "run_started"
   | "run_ended"
   | "run_code_changed"
+  | "run_paused"
+  | "run_goes_on"
   | "stop_unconfirmed"
   | "cancel_unconfirmed"
   | "switch_off_failed"
