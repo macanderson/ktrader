@@ -6,6 +6,8 @@
  * the bot said: every reading carries the server's time, and the page counts
  * on from the moment the reading arrived.
  */
+import { knowsOpenEnds } from "@ktrader/core"
+
 import type {
   BotCommand,
   BotHistory,
@@ -15,7 +17,7 @@ import type {
   OrderHistory,
   Refusal,
 } from "./api"
-import { positionWords, untilWords } from "./words"
+import { positionWords, startStrategyName, untilWords } from "./words"
 
 /** The server's answer, or its no. `offline` when it did not answer at all. */
 export type Reply<T> =
@@ -84,7 +86,8 @@ const OFFLINE = "The server did not answer. Check your connection."
 const problemOf = (refusal: Refusal | "offline"): string =>
   refusal === "offline" ? OFFLINE : refusal.error
 
-const doneWords = (
+/** What a command did, for the page that gave it. */
+export const doneWords = (
   command: BotCommand,
   { reading, logged }: CommandAnswer
 ): string => {
@@ -94,6 +97,12 @@ const doneWords = (
         return `The bot is started. It may trade ${untilWords(reading.control)}.`
       case "paper_run":
         return "The bot is started on the 90-day run."
+      case "assign":
+        return !reading.permission.ok
+          ? `${startStrategyName(reading)} is assigned. The next start trades it.`
+          : knowsOpenEnds(reading.status)
+            ? `${startStrategyName(reading)} is assigned. The bot changes over within seconds.`
+            : `${startStrategyName(reading)} is assigned. The bot ends its run, and trades it once you start it again.`
       case "stop":
         // What the bot's commands say now, which is not always what was asked for.
         return command.sells === undefined

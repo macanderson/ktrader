@@ -477,6 +477,9 @@ export const startPaperRun = (
  * Puts a strategy version, or a rule of the owner's own, on duty. A bot that may trade
  * goes on with it by itself: it ends the run of the old rule and starts one for the new
  * rule at its next look. A bot that is off trades it from the next start on.
+ *
+ * A 90-day run trades its frozen rule and nothing else, so it ends with this, and a new
+ * paper account takes the place of the run's.
  */
 export const assignRule = (
   store: DocumentStore,
@@ -484,7 +487,13 @@ export const assignRule = (
   now: number,
   rule: Rule
 ): Promise<void> =>
-  changeBotControl(store, owner, now, () => ({ plan: planFor(rule) }))
+  changeBotControl(store, owner, now, (current) => ({
+    plan: planFor(rule),
+    ...(paperRunStart(current) !== null && {
+      limits: PAPER_LIMITS,
+      money: { ...DEFAULT_MONEY, openedTs: now },
+    }),
+  }))
 
 /**
  * What to trade, where, and what to do with positions at a stop. A run that is

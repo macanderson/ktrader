@@ -443,6 +443,19 @@ export async function listRuns(
   return toPage(runs, size, ({ startedTs, id }) => ({ ts: startedTs, id }))
 }
 
+/** One run with the rule it traded. Null when there is none with this id. */
+export async function getRun(
+  db: Db,
+  { userId }: Viewer,
+  id: string
+): Promise<BotRun | null> {
+  const [run] = await db
+    .select(omit(getTableColumns(botRuns), "userId", "accountId", "botId"))
+    .from(botRuns)
+    .where(and(eq(botRuns.userId, userId), eq(botRuns.id, id)))
+  return run ? { ...run, plan: planOfToday(run.plan) } : null
+}
+
 export async function listOrders(
   db: Db,
   { userId }: Viewer,

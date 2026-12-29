@@ -31,6 +31,7 @@ import { DEFAULT_MONEY, moneyWarnings } from "@ktrader/core/money"
 import {
   bodyHash,
   type CatalogVersion,
+  findVersion,
   STRATEGY_VERSIONS,
   versionName,
 } from "@ktrader/core/strategy/catalog"
@@ -430,6 +431,12 @@ const strategyName = (hash: string): string => {
 
 const OWN_RULE = "A rule of your own"
 
+/** What a strategy is called that a command names. */
+function refName(strategy: string): string {
+  const version = findVersion(strategy.replace(/^version:/, ""))
+  return version ? versionName(version) : OWN_RULE
+}
+
 /** The name of a strategy in the middle of a sentence. */
 const named = (name: string): string =>
   name === OWN_RULE ? "a rule of your own" : name
@@ -578,7 +585,8 @@ function stakeWords(control: BotReading["control"]): string {
 
 /** What each action will do, said before it is done. A paragraph each. */
 export function actionWords(
-  action: BotCommand["kind"],
+  /** The Strategies page says itself what an assigned strategy does. */
+  action: Exclude<BotCommand["kind"], "assign">,
   reading: BotReading,
   now: number
 ): string[] {
@@ -816,6 +824,8 @@ export function commandWords({ command, outcome }: CommandEntry): LogWords {
           : `Start for ${spanWords(command.forMs)}`
       case "disarm":
         return "Take the permission to trade back"
+      case "assign":
+        return `Assign ${named(refName(command.strategy))}`
       case "stop":
         return command.sells === true
           ? "Stop, asked to sell what it holds"

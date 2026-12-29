@@ -56,6 +56,12 @@ export type BotCommand =
    */
   | { kind: "paper_run"; starts: true }
   /**
+   * Puts a strategy on duty: `strategy` names it (`app/strategies/names.ts`). A bot that
+   * is on changes over by itself, and one that is off trades it from the next start on. A
+   * 90-day run ends with it.
+   */
+  | { kind: "assign"; strategy: string }
+  /**
    * Switches the bot off. `sells` says whether it then sells what it holds. That
    * can be chosen on paper only. Without it the bot does what was set before.
    */
@@ -268,6 +274,7 @@ export type RefusalReason =
   | "not_paper"
   | "paper_run"
   | "no_such_order"
+  | "no_such_strategy"
   | "not_lost"
 
 /** Why the server said no, in words for the person. */

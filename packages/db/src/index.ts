@@ -118,6 +118,7 @@ export {
   countTried,
   deleteRule,
   findLockedTrial,
+  getRun,
   listAlerts,
   listCredentials,
   listEquity,

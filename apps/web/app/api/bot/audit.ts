@@ -50,6 +50,8 @@ const isCommand: Check<PastCommand> = (value): value is PastCommand => {
       return command.forMs === null || isInteger(command.forMs)
     case "disarm":
       return true
+    case "assign":
+      return isText(command.strategy)
     case "stop":
       // An older line does not say whether the bot was told to sell.
       return command.sells === undefined || typeof command.sells === "boolean"

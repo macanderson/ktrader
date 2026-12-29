@@ -44,6 +44,7 @@ import {
 import type { Db, DocumentStore } from "@ktrader/db"
 import {
   armBot,
+  assignRule,
   can,
   checkSignalLog,
   clearBotOrder,
@@ -96,6 +97,7 @@ import {
   OLD_FOR_PAPER_RUN,
   OLD_LONGEST_ARM_MS,
 } from "../../bot/words"
+import { isStrategyRef, ruleOf } from "../../strategies/names"
 import { logError } from "../../../server/log"
 import {
   commandsName,
@@ -479,6 +481,12 @@ function parseCommand(
       return sent.starts === true
         ? { kind: "paper_run", starts: true }
         : BAD_REQUEST
+    case "assign": {
+      const { strategy } = sent
+      return isStrategyRef(strategy)
+        ? { kind: "assign", strategy }
+        : BAD_REQUEST
+    }
     case "clear": {
       const { clientId } = sent
       return isId(clientId) ? { kind: "clear", clientId } : BAD_REQUEST
@@ -491,6 +499,7 @@ function parseCommand(
 /** Commands that only take risk away. They are carried out even when they cannot be written down. */
 const TAKES_RISK_AWAY: Record<BotCommand["kind"], boolean> = {
   arm: false,
+  assign: false,
   limits: false,
   money: false,
   paper_run: false,
@@ -657,6 +666,17 @@ async function carryOut(
         paperRun?.state !== "running",
         knowsOpenEnds(status) ? null : OLD_LONGEST_ARM_MS
       )
+      break
+    }
+    case "assign": {
+      const rule = await ruleOf(command.strategy, tools)
+      if (rule === null)
+        throw new Refused(
+          "no_such_strategy",
+          "This strategy is not there any more. Load the page again and choose another one."
+        )
+      await controlNow(store, viewer)
+      await assignRule(store, viewer, now, rule)
       break
     }
     case "clear": {
