@@ -347,7 +347,7 @@ describe("the bench", () => {
     await settle()
     expect(bench.get().note).toEqual({
       kind: "refused",
-      text: "The server did not answer. Check the connection and try again.",
+      text: "The server did not answer. Check the connection and try again. The run may have been written down. If so, it counts as a try.",
       lookUsed: false,
       isTry: null,
     })
@@ -540,6 +540,14 @@ describe("the bench", () => {
     starts.answer({ ok: false, refusal: REFUSED })
     await settle()
     expect(bench.get().note).toBeNull()
+    // Without an answer nobody knows, and the owner has to hear that.
+    void bench.start(LOOK)
+    bench.stop()
+    starts.answer({ ok: false, refusal: "offline" })
+    await settle()
+    expect(bench.get().note?.text).toMatch(
+      /If so, it counts as a try and the look is used up\.$/
+    )
     expect(workers).toHaveLength(0)
   })
 

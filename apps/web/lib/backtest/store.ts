@@ -128,6 +128,20 @@ export function noteWords({ kind, text, lookUsed, isTry }: Note): string {
 const wordsOf = (refusal: Refusal | "offline"): string =>
   refusal === "offline" ? OFFLINE : refusal.error
 
+/** A server that said no wrote nothing down. One that gave no proper answer may have. */
+const isNo = (refusal: Refusal | "offline"): boolean =>
+  refusal !== "offline" && refusal.reason !== "unreachable"
+
+/** Why a run did not start, and what it may have cost all the same. */
+function startWords(refusal: Refusal | "offline", locked: boolean): string {
+  const words = wordsOf(refusal)
+  if (isNo(refusal)) return words
+  const cost = locked
+    ? "it counts as a try and the look is used up"
+    : "it counts as a try"
+  return `${words} The run may have been written down. If so, ${cost}.`
+}
+
 export function createBench({
   setup,
   api,
@@ -288,21 +302,17 @@ export function createBench({
       const isStopped = mine !== asked || phase() !== "starting"
       let note = early?.run === mine ? early.note : null
       if (!reply.ok) {
-        if (isStopped) {
-          // A server that said no wrote nothing down. One that gave no proper answer may have.
-          const { refusal } = reply
-          const isNo = refusal !== "offline" && refusal.reason !== "unreachable"
-          if (note && isNo) setIsTry(note, false)
-        } else
-          set({
-            progress: { phase: "idle" },
-            note: {
-              kind: "refused",
-              text: wordsOf(reply.refusal),
-              lookUsed: false,
-              isTry: null,
-            },
-          })
+        const { refusal } = reply
+        const refused: Note = {
+          kind: "refused",
+          text: startWords(refusal, request.locked),
+          lookUsed: false,
+          isTry: null,
+        }
+        if (!isStopped) set({ progress: { phase: "idle" }, note: refused })
+        else if (isNo(refusal)) {
+          if (note) setIsTry(note, false)
+        } else if (request.locked) set({ note: refused })
         return
       }
       const ticket = reply.value

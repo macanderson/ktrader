@@ -127,7 +127,12 @@ export function forgetMarkets(
     positions: without(account.positions),
     results: without(account.results),
     settled: without(account.settled),
-    trades: without(account.trades ?? {}),
+    // An older version leaves the fills of a market behind when it forgets the rest.
+    trades: Object.fromEntries(
+      Object.entries(without(account.trades ?? {})).filter(
+        ([ticker]) => account.positions[ticker]
+      )
+    ),
     fillIds: account.fillIds.filter((id) => !fillIds.has(id)),
   }
 }

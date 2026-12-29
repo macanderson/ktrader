@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   flattenRequest,
+  forgetMarkets,
   newRunAccount,
   positionMismatch,
   remainderFills,
@@ -183,6 +184,28 @@ describe("the books of a new run", () => {
     const next = newRunAccount(holding, OPEN + 61_000)
     expect(next.positions[TICKER]).toMatchObject({ qty: CONTRACT })
     expect(next.cash).toBe(holding.cash)
+  })
+})
+
+describe("the books without markets that are over", () => {
+  it("lose the fills of a market that an older version forgot only in part", () => {
+    const fill = {
+      id: "f1",
+      orderId: "x1",
+      clientId: "one",
+      ticker: TICKER,
+      book: "bid" as const,
+      price: 5_000,
+      qty: CONTRACT,
+      fee: 17_500,
+      maker: false,
+      ts: OPEN,
+    }
+    const held = recordFill(openAccount(100 * DOLLAR), fill)
+    const gone = { ...held, positions: {} }
+    const nothing = new Set<string>()
+    expect(forgetMarkets(gone, nothing, nothing).trades).toEqual({})
+    expect(forgetMarkets(held, nothing, nothing)).toEqual(held)
   })
 })
 
