@@ -767,7 +767,7 @@ export interface BotStatus {
   rule: BotRule | null
   shift: BotShift
   signals: SignalHead
-  /** Why no order that opens a position would go out right now, although the bot may trade. Null when nothing is in the way. */
+  /** Why no order that opens a position would go out right now, although the bot may trade, or why what is held cannot be sold. Null when nothing is in the way. */
   problem: string | null
 }
 
@@ -780,7 +780,16 @@ export interface BotStatusDetails {
   positionsCheckedTs?: number | null
   /** Since when no prices have arrived. Null while they do. The reader counts the seconds. */
   quietSinceTs?: number | null
+  /** The profit of the run alone. `pnlTotal` also has what the same day brought before the run, because the stops count that. */
+  pnlRun?: Micros
 }
+
+/** The profit of the run alone. An older bot does not say it, and then the total is all there is. */
+export const runPnl = ({
+  pnlRun,
+  pnlTotal,
+}: Pick<BotStatus, "pnlTotal"> & Pick<BotStatusDetails, "pnlRun">): Micros =>
+  Number.isSafeInteger(pnlRun) ? (pnlRun ?? pnlTotal) : pnlTotal
 
 /** The bot writes a sign of life at least every 30 seconds. After a minute without one it is taken to be gone. */
 export const BOT_SILENT_MS = 60_000

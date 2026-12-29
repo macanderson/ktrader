@@ -1,6 +1,7 @@
 "use client"
 
 import type { BotStatus, Order, StopDistance } from "@ktrader/core"
+import { runPnl } from "@ktrader/core/bot"
 import type { Qty } from "@ktrader/core/units"
 import { Badge } from "@ktrader/ui/components/badge"
 import { Button } from "@ktrader/ui/components/button"
@@ -310,8 +311,8 @@ function Status({
         />
         <StatTile
           label="This run"
-          value={signedDollars(status.pnlTotal)}
-          direction={directionOf(status.pnlTotal)}
+          value={signedDollars(runPnl(status))}
+          direction={directionOf(runPnl(status))}
           note={`Fees ${dollars(status.feesTotal)}`}
         />
         <StatTile

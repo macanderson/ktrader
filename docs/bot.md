@@ -199,7 +199,12 @@ are open and were sent in the last minute. It counts orders that wait and
 orders whose fate is unknown at their full size.
 
 A refused order is not sent. The signal is still written to the log, once per
-market, side and reason, with `order: null` and the reason in `refused`.
+market, side and reason, with `order: null` and the reason in `refused`. A rule
+that buys in turns decides anew in each turn, so there it is once per turn.
+
+A sale of what is held that is refused, or that nobody bids for, has no line in
+the signal log, because it is no signal. The live log says it once for each
+reason, and `problem` in the status says it until a sale goes out.
 
 At every look the bot also asks `lossStop`: the loss of the day, the loss of
 the run and the fall from the best point. When one of them is reached the run
@@ -208,7 +213,12 @@ itself off. The status says `halted` and which limit it was.
 
 The loss of a day counts across runs. A run that starts after a loss on the
 same day starts that far below its best point, so arming again does not buy a
-second daily limit.
+second daily limit. `pnlTotal` in the status counts that way too. `pnlRun` is the
+profit of the run alone, and the page shows that one as "This run".
+
+What an ended run still holds goes to the next run when the bot is armed before
+the result is in. The result then counts to the new run, and the live log says
+so when the run starts.
 
 With `flattenOnStop` the bot also sells what it holds when a run ends: orders
 that can only close, that fill at once or not at all, up to five cents worse
@@ -434,7 +444,7 @@ The rules for the day it is connected are already in force and tested:
 
 - The process must be started with `BOT_ALLOW_LIVE=true`.
 - The plan must count and carry its checksum.
-- The owner must have armed it freshly: a permission of 12 hours at most, not
+- The owner must have armed it freshly: a permission of 7 days at most, not
   run out, not dated in the future, and newer than the end of the last run.
 
 With all three, the bot of today answers: `This version of the bot does not
