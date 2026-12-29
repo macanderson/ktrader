@@ -1,6 +1,7 @@
 import {
   type BotControl,
   type BotStatus,
+  type BotStatusDetails,
   DEFAULT_LIMITS,
   defaultPlan,
   type SignalCost,
@@ -78,7 +79,7 @@ const STATUS: BotStatus = {
 }
 
 const reading = (
-  status: Partial<BotStatus> | null = {},
+  status: Partial<BotStatus & BotStatusDetails> | null = {},
   control: Partial<BotControl> = {}
 ): BotReading =>
   readingOf({
@@ -92,7 +93,7 @@ const reading = (
   })
 
 const said = (
-  status: Partial<BotStatus> = {},
+  status: Partial<BotStatus & BotStatusDetails> = {},
   control: Partial<BotControl> = {},
   now = NOW
 ) => headline(reading(status, control) as Reported, now)
@@ -107,6 +108,15 @@ describe("the headline", () => {
       stop: null,
       lines: ["Trading on paper money."],
     })
+  })
+
+  it("says that something held cannot be sold, and not that the bot stopped buying", () => {
+    const unsold =
+      "What is held on TEST-1 cannot be sold. Nobody bids for it right now."
+    expect(said({ unsold }).lines).toEqual(["Trading on paper money.", unsold])
+    const halted = said({ state: "halted", unsold }).lines
+    expect(halted).toContain(unsold)
+    expect(halted.join(" ")).not.toContain("the last ones it knew")
   })
 
   it("says plainly that a silent bot is not running, whatever it said last", () => {

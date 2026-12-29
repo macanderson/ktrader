@@ -31,7 +31,7 @@ import { readLearned } from "@ktrader/live/trust"
 
 import { ActivityLog } from "./activity"
 import { ConfigError, readConfig } from "./config"
-import { inputNews, learnedMemory } from "./inputs"
+import { inputNews, learnedNews } from "./inputs"
 import { jsonLog, priceNews, reasonOf, sentence } from "./log"
 import type { Log } from "./log"
 import { Trader } from "./trader"
@@ -118,7 +118,7 @@ async function main(): Promise<number> {
   // Public reads of the real exchange: Bitcoin's last hours, and results that the stream no longer shows.
   const rest = quickRest()
   const history = createMinuteHistory(rest)
-  const remember = learnedMemory()
+  const learnedProblem = learnedNews()
   const tellOfInputs = {
     closes: inputNews(log, "Bitcoin's last hours"),
     learned: inputNews(log, "What the app has learned"),
@@ -142,10 +142,9 @@ async function main(): Promise<number> {
       ),
       read(
         tellOfInputs.learned,
-        readLearned(store).then((found) => {
-          const { learned, problem } = remember(found)
+        readLearned(store).then((learned) => {
           engine.update({ learned })
-          return problem
+          return learnedProblem(learned)
         })
       ),
       read(

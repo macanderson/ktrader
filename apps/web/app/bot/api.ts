@@ -10,6 +10,7 @@ import type {
   BotControl,
   BotPlan,
   BotStatus,
+  BotStatusDetails,
   EquityPoint,
   Order,
   Permission,
@@ -78,7 +79,7 @@ export interface BotReading {
   control: BotControl
   controlProblem: "missing" | "damaged" | "unreachable" | null
   /** The bot's last status. Null when it never wrote one, or when it could not be read. */
-  status: BotStatus | null
+  status: (BotStatus & BotStatusDetails) | null
   /** True when file storage did not answer for the status. */
   statusUnreachable: boolean
   /** With no sign of life by this moment, the bot is not running. Null without a status. */

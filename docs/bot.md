@@ -172,8 +172,8 @@ future, and the permission is newer than the end of the last run. A run that
 ended, for whatever reason, is never taken up again by the permission it ended
 under. The owner arms again.
 
-A permission lasts 31 days at most on paper and on the demo exchange, and 12
-hours at most for real money.
+A permission lasts 31 days at most on paper and on the demo exchange, and 7
+days at most for real money.
 
 **A run that counts.** A plan with `counted: true` carries the checksum of the
 rule that was frozen (`ruleChecksum(rule)`, for example
@@ -204,7 +204,8 @@ that buys in turns decides anew in each turn, so there it is once per turn.
 
 A sale of what is held that is refused, or that nobody bids for, has no line in
 the signal log, because it is no signal. The live log says it once for each
-reason, and `problem` in the status says it until a sale goes out.
+reason, and `unsold` in the status says it until a sale goes out. It is not in
+`problem`, because the bot may go on buying.
 
 At every look the bot also asks `lossStop`: the loss of the day, the loss of
 the run and the fall from the best point. When one of them is reached the run
