@@ -4,7 +4,7 @@
  */
 import type { Route } from "next"
 
-/** Which predictions the list shows: one for each contract, the calls, or every minute. */
+/** Which predictions the list shows: one for each contract, the calls, or all that the database has. */
 export const SHOWS = ["scored", "calls", "all"] as const
 export type Show = (typeof SHOWS)[number]
 

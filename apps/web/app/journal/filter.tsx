@@ -11,7 +11,7 @@ const SEGMENTS: { value: Show; label: string }[] = [
   { value: "all", label: "All" },
 ]
 
-/** Which predictions the list shows: the one per contract that is scored, the calls, or every minute. */
+/** Which predictions the list shows: the one per contract that is scored, the calls, or all that the database has. */
 export function JournalFilter({ show }: { show: Show }) {
   const router = useRouter()
   return (

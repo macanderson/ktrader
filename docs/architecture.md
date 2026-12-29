@@ -249,8 +249,10 @@ followed, before the result is known. When a contract settles it writes the
 
 - **Private Blob store**: what was learned, the playbook's record and the last hours of
   the journal. Checked every minute.
-- **Neon Postgres**: the permanent journal and everything personal. Written in
-  batches every 15 minutes, so the database can sleep in between.
+- **Private Blob store, `journal-archive/`**: every prediction since the archive began, one
+  file an hour.
+- **Neon Postgres**: the predictions that pages read, all results and everything
+  personal. Written in batches every 15 minutes, so the database can sleep in between.
 
 `advanceTrust` in `packages/live/src/trust.ts` learns from finished contracts, for each
 series on its own. It needs no journal: like the playbook's record, everything it knows
