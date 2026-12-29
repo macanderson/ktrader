@@ -176,7 +176,11 @@ test.describe("Bot", () => {
     )
     await expect(stops).toContainText("Ends Dec 29, 1:04 PM")
 
-    const rule = panel(main, "The rule it trades")
+    const rule = panel(main, "Strategy")
+    await expect(rule).toContainText("Learned odds 2: every minute")
+    await expect(
+      rule.getByRole("link", { name: "All strategies" })
+    ).toHaveAttribute("href", "/strategies")
     await expect(rule).toContainText(ruleChecksum(defaultPlan().rule))
     await expect(rule).toContainText("Counts as proofNo")
     await expect(rule).toContainText("The size in this rule is not used.")
@@ -348,7 +352,7 @@ test.describe("Bot", () => {
     await looksRight(page, "bot-real-no-key")
   })
 
-  test("arms real money until it is stopped, with limits that can be taken away", async ({
+  test("sets the size of a real trade, takes a limit away, and arms until it is stopped", async ({
     page,
     context,
   }) => {
@@ -362,20 +366,36 @@ test.describe("Bot", () => {
     await expect(limits).toContainText("Loss in a day$60.00")
     await expect(limits).toContainText("Loss in the whole runNo limit")
 
+    // The account is the one at Kalshi, so its value is no setting.
+    const settings = panel(main, "Trading settings")
+    await expect(settings).toContainText("Trade size10Contracts each time")
+    await expect(settings).not.toContainText("Account started with")
+    await settings.getByRole("button", { name: "Change settings" }).click()
+    const form = page.getByRole("dialog", { name: "Change trading settings" })
+    await expect(form).toContainText("The account is the one at Kalshi.")
+    await expect(form.getByLabel("Account value")).toHaveCount(0)
+    const size = form.getByLabel("Contracts in each trade")
+    await expect(size).toHaveValue("10")
+    await size.fill("20")
+    await expect(form).toContainText(
+      "The limit for contracts per order is smaller than one trade."
+    )
+    await form.getByLabel("Most contracts in one order").fill("20")
+
     // An empty field is no limit.
-    await limits.getByRole("button", { name: "Change limits" }).click()
-    const form = page.getByRole("dialog", { name: "Change limits" })
-    await expect(form).toContainText("Leave a field empty for no limit.")
+    await expect(form).toContainText("Leave a limit empty for no limit.")
     const daily = form.getByLabel("Loss in a day, in dollars")
     await expect(daily).toHaveValue("60")
     await expect(form.getByLabel("Loss in the whole run")).toHaveValue("")
     await daily.fill("")
     expect(await accessibilityProblems(page)).toEqual([])
     await page.screenshot({
-      path: `${SCREENS}/${test.info().project.name}/bot-real-limits.png`,
+      path: `${SCREENS}/${test.info().project.name}/bot-real-settings.png`,
     })
-    await form.getByRole("button", { name: "Save the limits" }).click()
+    await form.getByRole("button", { name: "Save settings" }).click()
     await expect(form).toHaveCount(0)
+    await expect(settings).toContainText("Trade size20Contracts each time")
+    await expect(limits).toContainText("You asked for 20")
     await expect(limits).toContainText("You asked for no limit")
 
     await main.getByRole("button", { name: "Arm the bot" }).click()
@@ -384,7 +404,7 @@ test.describe("Bot", () => {
       "It then buys and sells on your Kalshi account by itself, and you can lose what it pays."
     )
     await expect(arm).toContainText(
-      "An order is for 10 contracts at most. There is no limit on what it may lose in a day."
+      "Each trade is for 20 contracts. An order is for 20 contracts at most. There is no limit on what it may lose in a day."
     )
     expect(await accessibilityProblems(page)).toEqual([])
     await page.screenshot({
@@ -565,7 +585,7 @@ test.describe("Bot", () => {
     )
     await expect(commands).toHaveCount(1)
     await expect(commands.first()).toContainText("Arm for 12 hours")
-    await expect(panel(main, "The rule it trades")).toContainText(
+    await expect(panel(main, "Strategy")).toContainText(
       ruleChecksum(defaultPlan().rule)
     )
 

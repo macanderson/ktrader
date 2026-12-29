@@ -8,7 +8,12 @@
 import type { BotControl, RiskLimits } from "@ktrader/core"
 import { hasDefaultLimits } from "@ktrader/core/bot"
 import type { BotMoney, MoneyPreset, MoneySizing } from "@ktrader/core/money"
-import { DEFAULT_MONEY, moneyPreset, PAPER_LIMITS } from "@ktrader/core/money"
+import {
+  DEFAULT_MONEY,
+  moneyPreset,
+  PAPER_LIMITS,
+  REAL_MONEY,
+} from "@ktrader/core/money"
 import { DOLLAR } from "@ktrader/core/units"
 import { dollars } from "@ktrader/ui/lib/format"
 
@@ -33,6 +38,8 @@ export const BANKROLL_FIELD: AmountField = {
   min: DOLLAR,
   max: MOST_DOLLARS,
 }
+/** The same with real money: the account is the one at Kalshi, and nothing is typed. */
+const NO_BANKROLL: AmountField = { ...BANKROLL_FIELD, min: 0, max: 0 }
 export const MIN_TRADE_FIELD: AmountField = {
   label: "Smallest trade",
   unit: "$",
@@ -150,12 +157,28 @@ export function sizingWords(sizing: MoneySizing): {
   }
 }
 
-/** The settings and limits there are. Before the first arm they are what that arm would set. */
+/** The size of a trade as a sentence, said before the bot is armed. */
+export function sizingSentence(sizing: MoneySizing): string {
+  const amount = limitText(SIZING_FIELDS[sizing.kind], amountOf(sizing))
+  switch (sizing.kind) {
+    case "kelly":
+      return `The edge picks the size of each trade, at ${amount}% of the Kelly stake.`
+    case "percent":
+      return `Each trade is for ${amount}% of the account.`
+    case "dollars":
+      return `Each trade is for ${dollars(sizing.dollars)}.`
+    case "contracts":
+      return `Each trade is for ${sizing.contracts.toLocaleString("en-US")} ${sizing.contracts === 1 ? "contract" : "contracts"}.`
+  }
+}
+
+/** The settings and limits there are. Before the first arm on paper they are what that arm would set. */
 export function settingsNow({
-  control: { money, limits },
+  control: { mode, money, limits },
 }: {
-  control: Pick<BotControl, "money" | "limits">
+  control: Pick<BotControl, "mode" | "money" | "limits">
 }): { money: BotMoney; limits: RiskLimits } {
+  if (mode === "live") return { money: money ?? REAL_MONEY, limits }
   return {
     money: money ?? DEFAULT_MONEY,
     limits: money === null && hasDefaultLimits(limits) ? PAPER_LIMITS : limits,
@@ -233,13 +256,24 @@ export interface MoneyProblems {
 
 const CROSSED = "The largest trade is below the smallest one."
 
+/** What a form of the trading settings may leave out. */
+export interface MoneyRules {
+  /** False for real money: its account is the one at Kalshi, so its value is no setting. */
+  hasAccount?: boolean
+  /** Whether an empty limit means no limit. A bot that is too old cannot read that. */
+  mayBeOff?: boolean
+}
+
 /** The form as settings, or what is wrong with each field that is wrong. */
 export function parseMoney(
-  texts: MoneyTexts
+  texts: MoneyTexts,
+  { hasAccount = true, mayBeOff = true }: MoneyRules = {}
 ):
   | { ok: true; money: MoneySettings; limits: RiskLimits }
   | { ok: false; problems: MoneyProblems } {
-  const bankroll = parseLimit(BANKROLL_FIELD, texts.bankroll)
+  const bankroll = hasAccount
+    ? parseLimit(BANKROLL_FIELD, texts.bankroll)
+    : { value: 0 }
   const amount = parseLimit(
     SIZING_FIELDS[texts.sizing],
     texts.amounts[texts.sizing]
@@ -249,7 +283,7 @@ export function parseMoney(
     texts.maxTrade.trim() === ""
       ? { value: null }
       : parseLimit(MAX_TRADE_FIELD, texts.maxTrade)
-  const limits = parseLimits(texts.limits)
+  const limits = parseLimits(texts.limits, mayBeOff)
   const isCrossed =
     "value" in minTrade &&
     "value" in maxTrade &&
@@ -304,8 +338,10 @@ const SIZING_KEYS: Record<SizingKind, string> = {
 /**
  * Why something that arrived over the network is no money settings: every
  * setting and nothing else, each within its bounds. Null when it is.
+ *
+ * @param hasAccount False for real money: there the account value has to be 0.
  */
-export function moneyProblem(value: unknown): string | null {
+export function moneyProblem(value: unknown, hasAccount = true): string | null {
   const broken = "The money settings are incomplete."
   if (
     !isRecord(value) ||
@@ -319,7 +355,7 @@ export function moneyProblem(value: unknown): string | null {
     return broken
   if (typeof sizing[SIZING_KEYS[kind]] !== "number") return broken
   const given: [AmountField, unknown][] = [
-    [BANKROLL_FIELD, bankroll],
+    [hasAccount ? BANKROLL_FIELD : NO_BANKROLL, bankroll],
     [SIZING_FIELDS[kind], amountOf(sizing as MoneySizing)],
     [MIN_TRADE_FIELD, minTrade],
     ...(maxTrade === null

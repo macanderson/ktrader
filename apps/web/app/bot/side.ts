@@ -3,14 +3,11 @@
  * opens on, and the one on paper. Each has its own commands, status, books,
  * signal log and history, so what is given to one never reaches the other.
  */
-import type { RunMode } from "@ktrader/core"
-import type { Viewer } from "@ktrader/db"
+import type { BotSide, RunMode } from "@ktrader/core"
+import type { BotOwner } from "@ktrader/db"
 import type { Route } from "next"
 
-export type BotSide = "real" | "paper"
-
-/** Somebody, and which of their two bots is meant. Without a side it is the one on paper. */
-export type BotOwner = Viewer & { readonly side?: BotSide }
+export type { BotOwner, BotSide }
 
 export const sideOf = ({ side }: Pick<BotOwner, "side">): BotSide =>
   side ?? "paper"

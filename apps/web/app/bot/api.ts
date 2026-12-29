@@ -40,12 +40,12 @@ export const PATHS = {
   commands: "/api/bot/commands",
 } as const
 
-/** The paper account and the size of its trades. The server adds when an account was opened. */
+/** The size of the trades and, on paper, the account. The server adds when an account was opened. */
 export type MoneySettings = Omit<BotMoney, "openedTs">
 
 /** What the owner can tell the bot from the page. */
 export type BotCommand =
-  /** Lets the bot open positions for `forMs` from now, and switches it on. Null lasts until it is taken back, with real money only. */
+  /** Lets the bot open positions for `forMs` from now, and switches it on. Null lasts until it is taken back. */
   | { kind: "arm"; forMs: number | null }
   /** Takes the permission back. */
   | { kind: "disarm" }
@@ -54,12 +54,13 @@ export type BotCommand =
    * can be chosen on paper only. Without it the bot does what was set before.
    */
   | { kind: "stop"; sells?: boolean }
-  /** The limits alone, for a bot that does not trade on paper. */
+  /** The limits alone, for a plan whose rule names the size of its trades. */
   | { kind: "limits"; limits: RiskLimits }
   /**
-   * The paper account, the size of its trades and the limits, all at once. A new
+   * The size of the trades, the limits and the paper account, all at once. A new
    * account ends the run and takes the permission back. Anything else applies
-   * at the bot's next look.
+   * at the bot's next look. With real money the account is the one at Kalshi, so
+   * there the account value is 0 and nothing starts over.
    */
   | {
       kind: "money"

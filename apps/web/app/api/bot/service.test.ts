@@ -4,6 +4,8 @@ import {
   defaultPlan,
   planFor,
   type Order,
+  REAL_LIMITS,
+  REAL_MONEY,
   ruleChecksum,
   type SignalEntry,
   type SignalLine,
@@ -601,6 +603,37 @@ describe("a command", () => {
     )
     expect(sized.reading.permission.ok).toBe(true)
     expect(sized.reading.control.money).toMatchObject({ minTrade: 50_000_000 })
+  })
+
+  it("sets the size of a real trade and its limits, and opens no account there", async () => {
+    const real = bench(REAL)
+    const before = valueOf(await readBot(real)).control
+    expect(before.money).toEqual(REAL_MONEY)
+    valueOf(await sendCommand(real, { kind: "arm", forMs: null }))
+    const sizing = { kind: "contracts", contracts: 25 }
+    const limits = { ...REAL_LIMITS, maxOrderContracts: 25, maxDailyLoss: null }
+    const { reading } = valueOf(
+      await sendCommand(real, setMoney({ bankroll: 0, sizing }, { limits }))
+    )
+    expect(reading.control).toMatchObject({
+      money: { ...SETTINGS, sizing, bankroll: 0, openedTs: 0 },
+      limits,
+      armedUntil: null,
+    })
+    // The run goes on with them.
+    expect(reading.permission.ok).toBe(true)
+    for (const [changes, more] of [
+      [{}, {}],
+      [{ bankroll: 0 }, { newAccount: true }],
+    ])
+      expect(await sendCommand(real, setMoney(changes, more))).toMatchObject({
+        ok: false,
+        status: 400,
+      })
+    expect((await readBotControl(real.store, REAL)).control).toEqual(
+      reading.control
+    )
+    expect((await readBotControl(real.store, owner)).problem).toBe("missing")
   })
 
   it("never writes money settings for a bot that cannot read them", async () => {

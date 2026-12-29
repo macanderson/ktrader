@@ -3,6 +3,8 @@ import {
   DEFAULT_MONEY,
   type MoneySizing,
   PAPER_LIMITS,
+  REAL_LIMITS,
+  REAL_MONEY,
 } from "@ktrader/core/money"
 import { DOLLAR } from "@ktrader/core/units"
 import { describe, expect, it } from "vitest"
@@ -14,6 +16,8 @@ import {
   moneyTexts,
   parseMoney,
   presetTexts,
+  settingsNow,
+  sizingSentence,
   sizingWords,
 } from "./money"
 
@@ -93,5 +97,54 @@ describe("the trading settings as they are typed", () => {
       { value: "$75.50", note: "The same each time" },
       { value: "250", note: "Contracts each time" },
     ])
+    expect(SIZINGS.map(sizingSentence)).toEqual([
+      "The edge picks the size of each trade, at 29% of the Kelly stake.",
+      "Each trade is for 12.34% of the account.",
+      "Each trade is for $75.50.",
+      "Each trade is for 250 contracts.",
+    ])
+    expect(sizingSentence({ kind: "contracts", contracts: 1 })).toBe(
+      "Each trade is for 1 contract."
+    )
+  })
+
+  it("have no account value for real money, whatever its field says", () => {
+    const { openedTs: _opened, ...real } = REAL_MONEY
+    const texts = moneyTexts(real, REAL_LIMITS)
+    expect(texts.amounts.contracts).toBe("10")
+    for (const bankroll of [texts.bankroll, "5000", ""])
+      expect(
+        parseMoney({ ...texts, bankroll }, { hasAccount: false })
+      ).toEqual({ ok: true, money: real, limits: REAL_LIMITS })
+    expect(moneyProblem(real, false)).toBeNull()
+    expect(moneyProblem({ ...real, bankroll: 5_000 * DOLLAR }, false)).toContain(
+      "Account value"
+    )
+    // On paper there is no account without money.
+    expect(moneyProblem(real)).toContain("Account value")
+  })
+
+  it("need every limit for a bot that is too old to read an empty one", () => {
+    const texts = form({ limits: { ...form().limits, maxDailyLoss: "" } })
+    expect(parseMoney(texts)).toMatchObject({
+      ok: true,
+      limits: { maxDailyLoss: null },
+    })
+    expect(parseMoney(texts, { mayBeOff: false })).toMatchObject({
+      ok: false,
+      problems: { limits: { maxDailyLoss: "Enter a number." } },
+    })
+  })
+
+  it("start real money out with its own sizes, and paper with what an arm sets", () => {
+    const limits = REAL_LIMITS
+    expect(
+      settingsNow({ control: { mode: "live", money: null, limits } })
+    ).toEqual({ money: REAL_MONEY, limits })
+    expect(
+      settingsNow({
+        control: { mode: "paper", money: null, limits: DEFAULT_LIMITS },
+      })
+    ).toEqual({ money: DEFAULT_MONEY, limits: PAPER_LIMITS })
   })
 })

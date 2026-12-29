@@ -6,6 +6,7 @@ import {
   DEFAULT_MONEY,
   defaultPlan,
   PAPER_LIMITS,
+  planFor,
   type SignalCost,
   type SignalEntry,
   type SignalLine,
@@ -16,6 +17,7 @@ import {
   paperRunMoney,
 } from "@ktrader/core/go-live/paper-run"
 import { LEARNED_ODDS } from "@ktrader/core/rules/every-minute"
+import { bodyHash, versionOf } from "@ktrader/core/strategy/catalog"
 import { describe, expect, it } from "vitest"
 
 import type { BotReading, CommandEntry, LogCheck } from "./api"
@@ -40,6 +42,7 @@ import {
   type Reported,
   SIDE_WORDS,
   spanWords,
+  strategyNow,
   priceWords,
   updateCommand,
 } from "./words"
@@ -285,6 +288,52 @@ describe("the rule and the mode of the next arm", () => {
   })
 })
 
+describe("the strategy that a bot is assigned", () => {
+  const once = planFor(LEARNED_ODDS)
+
+  it("has its name and its note, also while nothing is chosen", () => {
+    const every = {
+      name: "Learned odds 2: every minute",
+      note: versionOf(defaultPlan().rule)?.note,
+      isChosen: true,
+      running: null,
+    }
+    expect(strategyNow(reading())).toEqual(every)
+    expect(strategyNow(reading({}, { plan: null }))).toEqual({
+      ...every,
+      isChosen: false,
+    })
+    expect(strategyNow(reading({}, { plan: once })).name).toBe(
+      "Learned odds 1: once a window"
+    )
+  })
+
+  it("is the same one whatever its size, and a rule of the owner's own has no name", () => {
+    const size = { kind: "contracts", contracts: 25 } as const
+    const sized = planFor({ ...LEARNED_ODDS, size })
+    expect(strategyNow(reading({}, { plan: sized })).name).toBe(
+      "Learned odds 1: once a window"
+    )
+    const own = planFor({ ...LEARNED_ODDS, cooldown: 77 })
+    expect(strategyNow(reading({}, { plan: own }))).toMatchObject({
+      name: "A rule of your own",
+      note: null,
+    })
+  })
+
+  it("says what a run under way still trades until the bot has changed over", () => {
+    const strategy = bodyHash(LEARNED_ODDS)
+    const running = (status: Partial<BotStatus & BotStatusDetails>) =>
+      strategyNow(reading(status)).running
+    expect(running({ strategy })).toBe("Learned odds 1: once a window")
+    expect(running({ strategy: "another" })).toBe("A rule of your own")
+    expect(running({ strategy: bodyHash(defaultPlan().rule) })).toBeNull()
+    // The last run is no run under way, and an older bot does not say.
+    expect(running({ strategy, state: "off" })).toBeNull()
+    expect(running({})).toBeNull()
+  })
+})
+
 describe("the 90-day paper run", () => {
   const DAY = 24 * HOUR
   const DOLLAR = 1_000_000
@@ -511,12 +560,26 @@ describe("what an action will do", () => {
     expect(arm(set)[0]).toContain("with real money")
     expect(arm(set)[0]).toContain("you can lose what it pays")
     expect(arm(set)[1]).toBe(
-      "An order is for 10 contracts at most. It stops for the day after losing $60.00."
+      "Each trade is for 10 contracts. An order is for 10 contracts at most. It stops for the day after losing $60.00."
     )
     const off = { ...set, maxOrderContracts: null, maxDailyLoss: null }
     expect(arm(off)[1]).toBe(
-      "An order has no largest size. There is no limit on what it may lose in a day."
+      "Each trade is for 10 contracts. An order has no largest size. There is no limit on what it may lose in a day."
     )
+  })
+
+  it("says what the trading settings change, and where the account is", () => {
+    const today = { money: null, openEnds: true }
+    const settings = (side: Partial<BotStatus & BotStatusDetails>) =>
+      actionWords("money", reading(side, { mode: side.mode ?? "paper" }), NOW)
+    expect(settings({ ...today, mode: "live" })).toEqual([
+      "The strategy decides what to buy and when. You decide everything about the money, and the bot goes by these settings alone.",
+      "The account is the one at Kalshi. New settings apply from the bot's next look, also to a run that is under way.",
+      "Leave a limit empty for no limit.",
+    ])
+    expect(settings(today)).toHaveLength(2)
+    // An older bot cannot read an empty limit.
+    expect(settings({ money: null })).toHaveLength(1)
   })
 
   it("says whose money each of the two bots trades", () => {

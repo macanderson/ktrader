@@ -9,7 +9,6 @@
 import type {
   BotState,
   OrderStatus,
-  RiskLimits,
   RunMode,
   SignalCost,
   SignalEntry,
@@ -30,7 +29,13 @@ import {
 } from "@ktrader/core/go-live/paper-run"
 import { DEFAULT_MONEY, moneyWarnings } from "@ktrader/core/money"
 import { EVERY_MINUTE } from "@ktrader/core/rules/every-minute"
-import { versionName, versionOf } from "@ktrader/core/strategy/catalog"
+import {
+  bodyHash,
+  type CatalogVersion,
+  STRATEGY_VERSIONS,
+  versionName,
+  versionOf,
+} from "@ktrader/core/strategy/catalog"
 import { CONTRACT, DOLLAR, opposite } from "@ktrader/core/units"
 import type { FeedState } from "@ktrader/ui/lib/contract"
 import {
@@ -55,7 +60,7 @@ import type {
   RunView,
 } from "./api"
 import { LIMIT_FIELDS, type LimitField, limitWords } from "./limits"
-import { settingsNow } from "./money"
+import { settingsNow, sizingSentence } from "./money"
 import { type PaperRunReading, paperRunOf } from "./reading"
 import type { BotSide } from "./side"
 
@@ -406,6 +411,41 @@ export function nextArmWords(
   return `The next arm trades ${name}, with ${MODE_MONEY[mode]}.`
 }
 
+/** The strategy version that a bot is told to trade. */
+export interface AssignedStrategy {
+  name: string
+  /** What sets it apart. Null for a rule of the owner's own. */
+  note: string | null
+  /** False while nothing is chosen. The first arm then takes this one. */
+  isChosen: boolean
+  /** What the run under way still trades when that is another one. */
+  running: string | null
+}
+
+const versionWith = (hash: string): CatalogVersion | undefined =>
+  STRATEGY_VERSIONS.find((version) => version.hash === hash)
+
+const strategyName = (hash: string): string => {
+  const version = versionWith(hash)
+  return version ? versionName(version) : "A rule of your own"
+}
+
+export function strategyNow({
+  control: { plan },
+  status,
+}: Pick<BotReading, "control" | "status">): AssignedStrategy {
+  const wanted = bodyHash((plan ?? defaultPlan()).rule)
+  // An older bot does not say which strategy its run trades.
+  const running = status?.state === "running" ? status.strategy : null
+  return {
+    name: strategyName(wanted),
+    note: versionWith(wanted)?.note ?? null,
+    isChosen: plan !== null,
+    running:
+      running == null || running === wanted ? null : strategyName(running),
+  }
+}
+
 /** What happens to open positions when a run ends. */
 export const positionWords = (flattenOnStop: boolean): string =>
   flattenOnStop
@@ -460,8 +500,11 @@ function armMoneyWords({
 const upTo = (limit: number | null): string =>
   limit === null ? "any amount" : dollars(limit)
 
-/** What real money may lose before the bot stops itself, said before it is armed. */
-function lossWords({ maxDailyLoss, maxOrderContracts }: RiskLimits): string {
+/** What each trade puts at stake, and what may be lost before the bot stops itself. Said before real money is armed. */
+function stakeWords(control: BotReading["control"]): string {
+  const { money, limits } = settingsNow({ control })
+  const { maxDailyLoss, maxOrderContracts } = limits
+  const size = usesMoney(control) ? `${sizingSentence(money.sizing)} ` : ""
   const order =
     maxOrderContracts === null
       ? "An order has no largest size."
@@ -470,7 +513,7 @@ function lossWords({ maxDailyLoss, maxOrderContracts }: RiskLimits): string {
     maxDailyLoss === null
       ? "There is no limit on what it may lose in a day."
       : `It stops for the day after losing ${dollars(maxDailyLoss)}.`
-  return `${order} ${day}`
+  return `${size}${order} ${day}`
 }
 
 /** What each action will do, said before it is done. A paragraph each. */
@@ -486,7 +529,7 @@ export function actionWords(
       case "arm":
         return [
           `Arming lets the bot open positions with ${MODE_MONEY[control.mode]} for the time you choose, inside the limits on this page. ${control.mode === "live" ? "It then buys and sells on your Kalshi account by itself, and you can lose what it pays." : "No real money is involved."}`,
-          control.mode === "live" ? lossWords(control.limits) : null,
+          control.mode === "live" ? stakeWords(control) : null,
           control.plan === null
             ? `No strategy is chosen yet, so it trades the rule ${EVERY_MINUTE.name}, in a run that does not count as proof.`
             : null,
@@ -523,7 +566,13 @@ export function actionWords(
         ]
       case "money":
         return [
-          "The strategy decides what to buy and when. You decide everything about the money. On paper the bot goes by these settings alone.",
+          "The strategy decides what to buy and when. You decide everything about the money, and the bot goes by these settings alone.",
+          control.mode === "live"
+            ? "The account is the one at Kalshi. New settings apply from the bot's next look, also to a run that is under way."
+            : null,
+          knowsOpenEnds(reading.status)
+            ? "Leave a limit empty for no limit."
+            : null,
           nobody,
         ]
       case "paper_run":
@@ -532,7 +581,7 @@ export function actionWords(
               `This opens a new paper account with ${dollars(PAPER_RUN.bankroll, 0)} and ends the run under way now. The profit on this page and your trading settings go with the old account. The trade record stays.`,
               PAPER_RUN_TERMS,
               "The rule and the limits are fixed until you end it. No real money is involved.",
-              "The 90 days begin now. Arm the bot right after, and arm it again before each permission runs out: 31 days is the longest. Days without a permission count too.",
+              `The 90 days begin now. Arm the bot right after${knowsOpenEnds(reading.status) ? "" : ", and arm it again before each permission runs out: 31 days is the longest"}. Days without a permission count too.`,
               nobody,
             ]
           : [
