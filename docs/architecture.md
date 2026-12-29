@@ -37,12 +37,17 @@ flowchart LR
 | `apps/recorder`   | Order books, trades and the index, written down as they happen                        | core, kalshi, feeds, live, db |
 
 `packages/kalshi`, `packages/live` and `packages/db` have server-only modules.
-`packages/kalshi` closes its own to a browser in `package.json`, where their entry under
-`exports` is `null` for the `browser` condition, and a test keeps that list complete
-(`packages/kalshi/README.md`). In the other two it is a rule to follow: from `packages/live`
-and `packages/db` a client component or a worker imports types and `@ktrader/db/bars`, and
-nothing else. No module imports the `server-only` package. The bot and the recorder load the
-three packages outside React, where it throws.
+`packages/kalshi` and `packages/db` close theirs to a browser in `package.json`, where their entry
+under `exports` is `null` for the `browser` condition. A build that imports one in a client component
+or a worker then fails. In `packages/kalshi` a test keeps that list complete
+(`packages/kalshi/README.md`). In `packages/db` everything is closed but `@ktrader/db/bars`. An
+`import type` is always fine, because nothing of it is left in the build. In `packages/live` it is a
+rule to follow: a client component or a worker imports types from it, and nothing else.
+
+The packages do not import `server-only`, because the bot and the recorder load them outside React,
+where it throws. A file of `apps/web` that must stay on the server does import it, as
+`lib/owner/deployment.ts` does. `apps/web/server/browser-imports.test.ts` builds a small app that
+breaks these rules and expects Next.js to refuse it.
 
 ## Conventions
 
