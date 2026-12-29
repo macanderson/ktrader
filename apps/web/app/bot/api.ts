@@ -254,7 +254,6 @@ export type RefusalReason =
   | "unreachable"
   | "not_written_down"
   | "bad_plan"
-  | "too_long"
   | "bad_limits"
   | "bad_money"
   | "old_bot"

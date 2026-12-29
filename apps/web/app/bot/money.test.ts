@@ -49,7 +49,7 @@ describe("the trading settings as they are typed", () => {
         amounts: { ...form().amounts, kelly: "101" },
         minTrade: "20",
         maxTrade: "10",
-        limits: { ...form().limits, maxDailyLoss: "" },
+        limits: { ...form().limits, maxDailyLoss: "some" },
       })
     )
     expect(parsed).toEqual({
@@ -58,7 +58,7 @@ describe("the trading settings as they are typed", () => {
         bankroll: "Enter a number, such as 25 or 2.5.",
         amount: "Enter at most 100%.",
         maxTrade: "The largest trade is below the smallest one.",
-        limits: { maxDailyLoss: "Enter a number." },
+        limits: { maxDailyLoss: "Enter a number, such as 25 or 2.5." },
       },
     })
     expect(parseMoney(form({ minTrade: "0", maxTrade: "" })).ok).toBe(true)

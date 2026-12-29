@@ -12,5 +12,5 @@ export interface BotOwner extends Viewer {
 }
 
 /** The paper bot was there first, so its documents are where they always were. */
-export const folderOf = ({ userId, side }: BotOwner): string =>
+export const botFolder = ({ userId, side }: BotOwner): string =>
   side === "real" ? `bot/${userId}/real/` : `bot/${userId}/`

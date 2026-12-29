@@ -18,8 +18,8 @@ import type {
 import {
   defaultPlan,
   knowsMoney,
+  knowsOpenEnds,
   ruleChecksum,
-  takesDefaultPlan,
   usesMoney,
 } from "@ktrader/core"
 import { hasDefaultLimits } from "@ktrader/core/bot"
@@ -30,7 +30,7 @@ import {
 } from "@ktrader/core/go-live/paper-run"
 import { DEFAULT_MONEY, moneyWarnings } from "@ktrader/core/money"
 import { EVERY_MINUTE } from "@ktrader/core/rules/every-minute"
-import { PRESETS } from "@ktrader/core/rules/presets"
+import { versionName, versionOf } from "@ktrader/core/strategy/catalog"
 import { CONTRACT, DOLLAR, opposite } from "@ktrader/core/units"
 import type { FeedState } from "@ktrader/ui/lib/contract"
 import {
@@ -183,6 +183,13 @@ export function askedWords(
 /** What to do about a bot from before there were trading settings. */
 export const OLD_BOT =
   "The bot on your server is an older version. It ignores trading settings and buys 1 contract each time. Run the command under Trading settings on the bot's server, then set them here."
+
+/** The longest permission that a bot takes which knows no permission without an end. */
+export const OLD_LONGEST_ARM_MS = 31 * 24 * 3_600_000
+
+/** The same for a limit that is not set and a permission without an end. */
+export const OLD_FOR_OPEN_ENDS =
+  "The bot on your server is an older version. It needs every limit and an end to its permission, 31 days ahead at most. Update the bot on its server, then try again."
 
 /** The same for the 90-day run. */
 export const OLD_FOR_PAPER_RUN =
@@ -393,16 +400,10 @@ export function nextArmWords(
     return paperRun.state === "running"
       ? `The next arm goes on with the 90-day run, with ${MODE_MONEY[mode]}.`
       : PAPER_RUN_OVER
-  const plan = takesDefaultPlan(control) ? defaultPlan() : control.plan
-  const what = ((): string => {
-    if (plan?.kind !== "rule") return "uses the playbook"
-    const rule = ruleChecksum(plan.rule)
-    const known = [EVERY_MINUTE, ...PRESETS].find(
-      (one) => ruleChecksum(one.rule) === rule
-    )
-    return `trades the rule ${known?.name ?? checksum ?? "you chose"}`
-  })()
-  return `The next arm ${what}, with ${MODE_MONEY[mode]}.`
+  const { rule } = control.plan ?? defaultPlan()
+  const known = versionOf(rule)
+  const name = known ? versionName(known) : (checksum ?? ruleChecksum(rule))
+  return `The next arm trades ${name}, with ${MODE_MONEY[mode]}.`
 }
 
 /** What happens to open positions when a run ends. */
@@ -449,12 +450,15 @@ function armMoneyWords({
       ? []
       : hasDefaultLimits(control.limits)
         ? [
-            `${first} The limits change with them, to a loss of ${dollars(limits.maxMarketLoss)} on one market, ${dollars(limits.maxOpenLoss)} on everything open and ${dollars(limits.maxDailyLoss)} in a day.`,
+            `${first} The limits change with them, to a loss of ${upTo(limits.maxMarketLoss)} on one market, ${upTo(limits.maxOpenLoss)} on everything open and ${upTo(limits.maxDailyLoss)} in a day.`,
           ]
         : [`${first} The limits stay as they are.`]),
     ...moneyWarnings(money, limits),
   ]
 }
+
+const upTo = (limit: number | null): string =>
+  limit === null ? "any amount" : dollars(limit)
 
 /** What real money may lose before the bot stops itself, said before it is armed. */
 function lossWords({ maxDailyLoss, maxOrderContracts }: RiskLimits): string {
@@ -484,10 +488,8 @@ export function actionWords(
           `Arming lets the bot open positions with ${MODE_MONEY[control.mode]} for the time you choose, inside the limits on this page. ${control.mode === "live" ? "It then buys and sells on your Kalshi account by itself, and you can lose what it pays." : "No real money is involved."}`,
           control.mode === "live" ? lossWords(control.limits) : null,
           control.plan === null
-            ? `No rule is chosen yet, so it trades the rule ${EVERY_MINUTE.name}, in a run that does not count as proof.`
-            : takesDefaultPlan(control)
-              ? `The rule on duty has changed: from this arm on it trades the rule ${EVERY_MINUTE.name}, in a run that does not count as proof.`
-              : null,
+            ? `No strategy is chosen yet, so it trades the rule ${EVERY_MINUTE.name}, in a run that does not count as proof.`
+            : null,
           ...armMoneyWords(reading),
           reading.status === null
             ? "No bot has reported yet. The permission waits in file storage, and a bot that starts while it lasts begins to trade."
@@ -512,7 +514,7 @@ export function actionWords(
       case "limits":
         return [
           "New limits apply from the bot's next look, also to a run that is under way.",
-          control.mode === "live"
+          knowsOpenEnds(reading.status)
             ? "The bot goes by these limits alone. Leave a field empty for no limit."
             : control.mode === "paper" && knowsMoney(reading.status)
               ? "On paper the bot goes by these limits alone."

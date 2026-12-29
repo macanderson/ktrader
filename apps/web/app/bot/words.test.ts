@@ -74,7 +74,6 @@ const STATUS: BotStatus = {
   state: "running",
   stopReason: null,
   note: "Trading on paper money.",
-  liveAllowed: false,
   limits: DEFAULT_LIMITS,
   cash: 992_050_000,
   atRisk: 3_870_000,
@@ -257,30 +256,25 @@ describe("the rule and the mode of the next arm", () => {
 
   it("names both, also when the arm itself puts the rule there", () => {
     const words =
-      "The next arm trades the rule Learned odds every minute, with paper money."
+      "The next arm trades Learned odds 2: every minute, with paper money."
     expect(nextArmWords(reading())).toBe(words)
     expect(nextArmWords(reading({}, { plan: null }))).toBe(words)
-    const before = { ...defaultPlan(), rule: LEARNED_ODDS }
-    expect(nextArmWords(reading({}, { plan: before }))).toBe(words)
   })
 
   it("names the rule and the mode that were chosen", () => {
     expect(nextArmWords(reading({}, { mode: "demo", plan }))).toBe(
-      "The next arm trades the rule Learned odds, with play money on Kalshi's demo exchange."
+      "The next arm trades Learned odds 1: once a window, with play money on Kalshi's demo exchange."
     )
     const own = { ...plan, rule: { ...LEARNED_ODDS, cooldown: 77 } }
     const mine = reading({}, { plan: own })
     expect(nextArmWords(mine)).toBe(
-      `The next arm trades the rule ${mine.checksum}, with paper money.`
-    )
-    expect(nextArmWords(reading({}, { plan: { kind: "playbook" } }))).toBe(
-      "The next arm uses the playbook, with paper money."
+      `The next arm trades ${mine.checksum}, with paper money.`
     )
   })
 
   it("names real money", () => {
     expect(nextArmWords(reading({}, { mode: "live", plan }))).toBe(
-      "The next arm trades the rule Learned odds, with real money."
+      "The next arm trades Learned odds 1: once a window, with real money."
     )
   })
 
@@ -444,7 +438,7 @@ describe("what an action will do", () => {
     ])
     expect(actionWords("arm", reading(null, { plan: null }), NOW)).toEqual([
       "Arming lets the bot open positions with paper money for the time you choose, inside the limits on this page. No real money is involved.",
-      "No rule is chosen yet, so it trades the rule Learned odds every minute, in a run that does not count as proof.",
+      "No strategy is chosen yet, so it trades the rule Learned odds every minute, in a run that does not count as proof.",
       "There are no trading settings yet, so this arm sets them: $10.00 to $250.00 a trade. The limits change with them, to a loss of $250.00 on one market, $500.00 on everything open and $500.00 in a day.",
       "No bot has reported yet. The permission waits in file storage, and a bot that starts while it lasts begins to trade.",
     ])

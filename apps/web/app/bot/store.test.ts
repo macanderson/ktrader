@@ -54,7 +54,6 @@ const reading = (
       state: "off",
       stopReason: null,
       note: "The bot is switched off.",
-      liveAllowed: false,
       limits: DEFAULT_LIMITS,
       cash: 1_000_000_000,
       atRisk: 0,

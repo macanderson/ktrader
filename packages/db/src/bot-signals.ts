@@ -56,7 +56,7 @@ import {
   orNull,
   shape,
 } from "./check"
-import { type BotOwner, folderOf } from "./bot-owner"
+import { type BotOwner, botFolder } from "./bot-owner"
 
 /** Lines in one file. */
 export const SEGMENT = 200
@@ -262,7 +262,7 @@ export function checkSignals(
 
 /* Reading and writing */
 
-const signalsOf = (owner: BotOwner): string => `${folderOf(owner)}signals/`
+const signalsOf = (owner: BotOwner): string => `${botFolder(owner)}signals/`
 
 const firstOf = (seq: number): number =>
   Math.floor((seq - 1) / SEGMENT) * SEGMENT + 1

@@ -66,7 +66,7 @@ import {
   shape,
 } from "./check"
 import { fromJson, isRule, withRuleOfToday, withStoredRule } from "./documents"
-import { type BotOwner, folderOf } from "./bot-owner"
+import { type BotOwner, botFolder } from "./bot-owner"
 
 /** One period of trading, from an arm to a stop. Its orders carry its id. */
 export interface SavedRun {
@@ -337,7 +337,7 @@ function problemWith(saved: unknown): string | null {
   return `The bot's saved state is damaged. ${advice}`
 }
 
-const nameOf = (owner: BotOwner): string => `${folderOf(owner)}state.json`
+const nameOf = (owner: BotOwner): string => `${botFolder(owner)}state.json`
 
 export interface StateReading {
   /** Null when there is none yet, or when it cannot be used. */

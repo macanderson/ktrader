@@ -1,5 +1,6 @@
 "use client"
 
+import { knowsOpenEnds } from "@ktrader/core"
 import { Button } from "@ktrader/ui/components/button"
 import {
   Dialog,
@@ -27,7 +28,6 @@ import {
   parseLimits,
 } from "./limits"
 import { choosesSale, isArmed, lostOrders, paperRunOf } from "./reading"
-import type { BotSide } from "./side"
 import type { Sent } from "./store"
 import {
   actionWords,
@@ -53,7 +53,7 @@ interface Span {
 const FOUR_HOURS: Span = { value: "4h", label: "4 hours", ms: 4 * HOUR }
 const UNTIL_STOPPED: Span = { value: "on", label: "Until I stop it", ms: null }
 
-/** How long a permission can be asked for. All of them fit paper money and the demo exchange. */
+/** How long a permission can be asked for, next to one without an end. */
 const SPANS: readonly Span[] = [
   { value: "1h", label: "1 hour", ms: HOUR },
   FOUR_HOURS,
@@ -63,11 +63,13 @@ const SPANS: readonly Span[] = [
   { value: "31d", label: "31 days", ms: 31 * 24 * HOUR },
 ]
 
-/** What each of the two bots can be armed for, and what the dialog opens on. */
-const ARMS: Record<BotSide, { spans: readonly Span[]; first: Span }> = {
-  real: { spans: [UNTIL_STOPPED, ...SPANS], first: UNTIL_STOPPED },
-  paper: { spans: SPANS, first: FOUR_HOURS },
-}
+/** What a bot can be armed for, and what the dialog opens on. An older bot knows no permission without an end. */
+const spansFor = (
+  status: BotReading["status"]
+): { spans: readonly Span[]; first: Span } =>
+  knowsOpenEnds(status)
+    ? { spans: [UNTIL_STOPPED, ...SPANS], first: UNTIL_STOPPED }
+    : { spans: SPANS, first: FOUR_HOURS }
 
 /** What a dialog needs to send one command and to say how it went. */
 export function useSend(onCommand: SendCommand, onDone: (sent: Sent) => void) {
@@ -134,7 +136,7 @@ export function BotActions({
 }) {
   const [open, setOpen] = React.useState<Action | null>(null)
   const [done, setDone] = React.useState<string | null>(null)
-  const { spans, first } = ARMS[reading.side]
+  const { spans, first } = spansFor(reading.status)
   const [span, setSpan] = React.useState(first.value)
   const [sells, setSells] = React.useState(false)
   const { isSending, problem, send, forget } = useSend(onCommand, (sent) => {
@@ -428,7 +430,7 @@ export function ChangeLimits({
   })
   // The form starts from what was asked for, not from what the bot made of it.
   const typed = texts ?? limitTexts(reading.control.limits)
-  const mayBeOff = reading.side === "real"
+  const mayBeOff = knowsOpenEnds(reading.status)
   const parsed = parseLimits(typed, mayBeOff)
   const problems: Partial<Record<LimitKey, string>> =
     isChecked && !parsed.ok ? parsed.problems : {}

@@ -118,12 +118,7 @@ export function readingOf(parts: ReadingParts): BotReading {
     silentAfter: status ? status.heartbeatTs + BOT_SILENT_MS : null,
     // Whether the demo exchange is allowed is not in the status. The bot's own note says so when it is not.
     // Nor is the end of the last run: an arm that is older than it reads as given here, and the note says more.
-    permission: permission(
-      control,
-      { allowLive: status?.liveAllowed ?? false, allowDemo: true },
-      0,
-      now
-    ),
+    permission: permission(control, { allowDemo: true }, 0, now),
     planProblem: planProblem(plan),
     checksum: plan?.kind === "rule" ? ruleChecksum(plan.rule) : null,
     stops: status ? stopDistances(status) : null,

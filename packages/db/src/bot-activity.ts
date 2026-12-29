@@ -11,7 +11,7 @@ import type { ActivityKind, ActivityLine } from "@ktrader/core"
 import type { DocumentStore } from "./blob"
 import { isId, isMoment, isText, listOf, oneOf, orNull, shape } from "./check"
 import { type JsonDocument, jsonDocument } from "./documents"
-import { type BotOwner, folderOf } from "./bot-owner"
+import { type BotOwner, botFolder } from "./bot-owner"
 
 /** Lines that are kept: about eight hours of a bot that looks once a minute. */
 export const MOST_ACTIVITY = 500
@@ -32,7 +32,7 @@ const isLine = shape<ActivityLine>({
 const isActivity = shape<SavedActivity>({ lines: listOf(isLine) })
 
 export const activityOf = (owner: BotOwner): JsonDocument<SavedActivity> =>
-  jsonDocument(`${folderOf(owner)}activity.json`, (saved) =>
+  jsonDocument(`${botFolder(owner)}activity.json`, (saved) =>
     isActivity(saved) ? saved : null
   )
 

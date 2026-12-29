@@ -217,12 +217,12 @@ export const limitTexts = (limits: RiskLimits): LimitTexts =>
 /**
  * The form as limits, or what is wrong with each field that is wrong.
  *
- * @param mayBeOff Whether an empty field means no limit. With real money it
- *   does. On paper an older bot could not read that, so there it is a mistake.
+ * @param mayBeOff Whether an empty field means no limit. For an older bot, which
+ *   could not read that, it is a mistake.
  */
 export function parseLimits(
   texts: LimitTexts,
-  mayBeOff = false
+  mayBeOff = true
 ):
   | { ok: true; limits: RiskLimits }
   | { ok: false; problems: Partial<Record<LimitKey, string>> } {
@@ -245,10 +245,10 @@ export function parseLimits(
 /**
  * Whether something that arrived over the network is a set of limits the bot
  * can be given: every limit and nothing else, each a whole number within its
- * bounds, or null where a limit may be off. Answers with the first thing that is
+ * bounds, or null where there is no limit. Answers with the first thing that is
  * wrong.
  */
-export function limitsProblem(value: unknown, mayBeOff = false): string | null {
+export function limitsProblem(value: unknown): string | null {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     return "The limits are missing."
   const given = value as Readonly<Record<string, unknown>>
@@ -257,7 +257,7 @@ export function limitsProblem(value: unknown, mayBeOff = false): string | null {
   if (extra !== undefined) return `"${extra}" is not a limit.`
   for (const field of LIMIT_FIELDS) {
     const limit = given[field.key]
-    if (mayBeOff && limit === null) continue
+    if (limit === null) continue
     const problem = limitProblem(field, limit)
     if (problem !== null) return `${field.label}: ${problem}`
   }

@@ -96,7 +96,7 @@ describe("the form of limits", () => {
       maxDailyLoss: "",
       maxOpenOrders: "many",
     }
-    expect(parseLimits(texts)).toEqual({
+    expect(parseLimits(texts, false)).toEqual({
       ok: false,
       problems: {
         maxDailyLoss: "Enter a number.",
@@ -105,7 +105,7 @@ describe("the form of limits", () => {
     })
   })
 
-  it("takes an empty field for no limit only where a limit may be off", () => {
+  it("takes an empty field for no limit, unless the bot is too old to know that", () => {
     const limits = {
       ...DEFAULT_LIMITS,
       maxDailyLoss: null,
@@ -113,8 +113,8 @@ describe("the form of limits", () => {
     }
     const texts = limitTexts(limits)
     expect(texts).toMatchObject({ maxDailyLoss: "", maxOrderContracts: "" })
-    expect(parseLimits(texts, true)).toEqual({ ok: true, limits })
-    expect(parseLimits(texts)).toEqual({
+    expect(parseLimits(texts)).toEqual({ ok: true, limits })
+    expect(parseLimits(texts, false)).toEqual({
       ok: false,
       problems: {
         maxDailyLoss: "Enter a number.",
@@ -122,7 +122,7 @@ describe("the form of limits", () => {
       },
     })
     // A zero is a mistake and never means "no limit".
-    expect(parseLimits({ ...texts, maxDailyLoss: "0" }, true).ok).toBe(false)
+    expect(parseLimits({ ...texts, maxDailyLoss: "0" }).ok).toBe(false)
   })
 })
 
@@ -133,12 +133,11 @@ describe("limits that arrive over the network", () => {
 
   it("accepts null for no limit only where a limit may be off", () => {
     const limits = { ...DEFAULT_LIMITS, maxDailyLoss: null }
-    expect(limitsProblem(limits, true)).toBeNull()
-    expect(limitsProblem(limits)).toContain("Loss in a day")
+    expect(limitsProblem(limits)).toBeNull()
     // One that is missing is not one that was taken away.
     const { maxDailyLoss, ...others } = DEFAULT_LIMITS
     expect(maxDailyLoss).toBeGreaterThan(0)
-    expect(limitsProblem(others, true)).toContain("Loss in a day")
+    expect(limitsProblem(others)).toContain("Loss in a day")
   })
 
   it.each([

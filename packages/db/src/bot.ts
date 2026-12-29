@@ -1,6 +1,6 @@
 /**
  * The two documents the page and the bot talk through. The paper bot and the
- * real-money bot have a pair each, in the folders that `folderOf` names.
+ * real-money bot have a pair each, in the folders that `botFolder` names.
  *
  * - `bot/<owner>/control.json`: what the owner wants (`BotControl`). The page
  *   writes it with the commands below. The bot reads it every few seconds and
@@ -50,7 +50,7 @@ import {
 } from "@ktrader/core/go-live/paper-run"
 
 import type { DocumentStore } from "./blob"
-import { type BotOwner, folderOf } from "./bot-owner"
+import { type BotOwner, botFolder } from "./bot-owner"
 import {
   type Check,
   exactly,
@@ -267,7 +267,7 @@ const parseWith =
     check(saved) ? saved : null
 
 const controlOf = (owner: BotOwner): JsonDocument<BotControl> =>
-  jsonDocument(`${folderOf(owner)}control.json`, parseControl, writeControl)
+  jsonDocument(`${botFolder(owner)}control.json`, parseControl, writeControl)
 
 export interface ControlReading {
   /** Whenever there is a problem this says "off", without a plan. */
@@ -573,7 +573,7 @@ const isReport: Check<BotStatus & BotStatusDetails> = (
 const statusOf = (
   owner: BotOwner
 ): JsonDocument<BotStatus & BotStatusDetails> =>
-  jsonDocument(`${folderOf(owner)}status.json`, parseWith(isReport))
+  jsonDocument(`${botFolder(owner)}status.json`, parseWith(isReport))
 
 /** Only the bot calls this. */
 export const writeBotStatus = (

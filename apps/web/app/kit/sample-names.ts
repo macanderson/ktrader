@@ -12,7 +12,6 @@ export const SAMPLE_NAMES = [
   "backtest-no-trades",
   "bot",
   "bot-stopped",
-  "bot-playbook",
   "news",
   "news-quiet",
   "journal",

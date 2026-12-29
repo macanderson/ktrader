@@ -79,7 +79,6 @@ import { DataTable } from "@/components/data-table"
 import { Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
 import { PageHeader } from "@/components/page-header"
-import { Playbook, type PlaybookData } from "@/components/playbook"
 import { RuleSummary } from "@/components/views/backtest"
 import { BotRecord } from "@/components/views/bot-record"
 import { RowsSkeleton } from "@/components/views/now"
@@ -94,8 +93,6 @@ export interface BotData {
   historyProblem: string | null
   /** The last chain check of the signal log. Null until one has been made. */
   check: LogCheck | null
-  /** Only while the plan is the playbook, and null until the first pick. */
-  playbook: PlaybookData | null
 }
 
 /** What the page can be asked to do. The view itself changes nothing. */
@@ -173,7 +170,7 @@ export function BotView({
         {setup}
       </div>
     )
-  const { reading, history, check, playbook } = data
+  const { reading, history, check } = data
   const { status } = reading
   const orders = history?.orders ?? null
   const failed = history === null ? data.historyProblem : null
@@ -222,7 +219,7 @@ export function BotView({
         </div>
         <div className={cn(SIDE, "xl:row-start-2")}>
           <Limits reading={reading} now={now} onCommand={handlers.onCommand} />
-          <Plan reading={reading} playbook={playbook} />
+          <Plan reading={reading} />
           <Commands commands={history?.commands ?? null} failed={failed} />
         </div>
       </div>
@@ -1183,32 +1180,9 @@ function Limits({
   )
 }
 
-function Plan({
-  reading,
-  playbook,
-}: {
-  reading: BotReading
-  playbook: PlaybookData | null
-}) {
+function Plan({ reading }: { reading: BotReading }) {
   const { control, status, checksum, planProblem } = reading
   const { plan } = control
-  if (plan?.kind === "playbook")
-    return (
-      <Panel
-        title="The playbook"
-        description="Before each window at most one rule may trade: the one with the best outlook, once it is very likely to make money. Trust is that chance."
-      >
-        {playbook ? (
-          <Playbook playbook={playbook} />
-        ) : (
-          <EmptyState
-            size="small"
-            title="No pick yet"
-            description="The first one is made before the next window opens."
-          />
-        )}
-      </Panel>
-    )
   if (!plan)
     return (
       <Panel title="The rule it trades">

@@ -457,7 +457,6 @@ const RUNNING: BotStatus & BotStatusDetails = {
   state: "running",
   stopReason: null,
   note: `Trading the rule ${CHECKSUM} on paper money.`,
-  liveAllowed: false,
   limits: PAPER_LIMITS,
   cash: 992_050_000,
   atRisk: 3_870_000,

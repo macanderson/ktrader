@@ -1286,7 +1286,6 @@ export const sampleBot: BotStatus = {
   state: "running",
   stopReason: null,
   note: "Watching the 2:15 to 2:30 window. The rule has no signal right now.",
-  liveAllowed: false,
   limits: DEFAULT_LIMITS,
   cash: dollars(1000),
   atRisk: dollars(5.5),
@@ -1327,15 +1326,6 @@ export const stoppedBot: BotStatus = {
   pnlTotal: dollars(-31.4),
   openOrders: [],
   positions: [],
-}
-
-/** A real-money bot that fell silent with a position open. */
-export const silentBot: BotStatus = {
-  ...sampleBot,
-  mode: "live",
-  liveAllowed: true,
-  heartbeatTs: SAMPLE_NOW - 4 * MINUTE,
-  pnlTotal: dollars(12.6),
 }
 
 export const samplePlaybook: PlaybookData = {

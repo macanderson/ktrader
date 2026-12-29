@@ -2,6 +2,7 @@ import {
   type BotStatus,
   DEFAULT_LIMITS,
   defaultPlan,
+  planFor,
   type Order,
   ruleChecksum,
   type SignalEntry,
@@ -111,7 +112,6 @@ const STATUS: BotStatus = {
   state: "running",
   stopReason: null,
   note: "Trading on paper money.",
-  liveAllowed: false,
   limits: DEFAULT_LIMITS,
   cash: 992_050_000,
   atRisk: 3_870_000,
@@ -805,21 +805,35 @@ describe("a command", () => {
     expect(armed.reading.control.limits).toEqual(before)
   })
 
-  it("takes every limit away from real money when the owner says so, and none on paper", async () => {
-    const real = bench(REAL)
+  it.each([
+    ["real money", REAL],
+    ["paper", owner],
+  ])("takes a limit away when the owner says so: %s", async (_, viewer) => {
+    const tools = bench(viewer)
     const limits = {
       ...DEFAULT_LIMITS,
       maxOrderContracts: null,
       maxDailyLoss: null,
     }
     const command = { kind: "limits", limits }
-    const { reading } = valueOf(await sendCommand(real, command))
+    const { reading } = valueOf(await sendCommand(tools, command))
     expect(reading.control.limits).toEqual(limits)
-    expect(await sendCommand(bench(), command)).toMatchObject({
-      ok: false,
-      status: 400,
-      refusal: { reason: "bad_limits" },
-    })
+  })
+
+  it("does not take a limit away from an older bot, which would not understand it", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, REPORT)
+    const limits = { ...DEFAULT_LIMITS, maxDailyLoss: null }
+    for (const command of [
+      { kind: "limits", limits },
+      { ...(COMMANDS.find(({ kind }) => kind === "money") ?? {}), limits },
+    ])
+      expect(await sendCommand(tools, command)).toMatchObject({
+        ok: false,
+        status: 409,
+        refusal: { reason: "old_bot" },
+      })
+    expect((await readBotControl(tools.store, owner)).problem).toBe("missing")
   })
 
   it("never arms the bot on paper for real money, and writes down that it was asked", async () => {
@@ -846,27 +860,45 @@ describe("a command", () => {
   it.each([
     ["32 days", 32 * 24 * HOUR],
     ["no end", null],
-  ])("does not arm paper for longer than allowed: %s", async (_, forMs) => {
-    const tools = bench()
-    const answer = await sendCommand(tools, { kind: "arm", forMs })
-    expect(answer).toMatchObject({
-      ok: false,
-      status: 409,
-      refusal: {
-        reason: "too_long",
-        error:
-          "A permission for paper money lasts 31 days at most. Choose a shorter time.",
-      },
-    })
-    expect((await readBotControl(tools.store, owner)).problem).toBe("missing")
-    expect((await entriesOf(tools))[0]?.outcome?.kind).toBe("refused")
+  ])("arms for as long as the owner says: %s", async (_, forMs) => {
+    for (const viewer of [owner, REAL]) {
+      const tools = bench(viewer)
+      const sent = await sendCommand(tools, { kind: "arm", forMs })
+      expect(valueOf(sent).reading.control).toMatchObject({
+        enabled: true,
+        armedUntil: forMs === null ? null : NOW + forMs,
+      })
+    }
   })
+
+  it.each([
+    ["32 days", 32 * 24 * HOUR],
+    ["no end", null],
+  ])(
+    "does not arm an older bot for longer than it knows: %s",
+    async (_, forMs) => {
+      const tools = bench()
+      await writeBotStatus(tools.store, owner, REPORT)
+      const answer = await sendCommand(tools, { kind: "arm", forMs })
+      expect(answer).toMatchObject({
+        ok: false,
+        status: 409,
+        refusal: {
+          reason: "old_bot",
+          error:
+            "The bot on your server is an older version. It needs every limit and an end to its permission, 31 days ahead at most. Update the bot on its server, then try again.",
+        },
+      })
+      expect((await readBotControl(tools.store, owner)).problem).toBe("missing")
+      expect((await entriesOf(tools))[0]?.outcome?.kind).toBe("refused")
+    }
+  )
 
   it("does not arm on a plan that cannot be traded", async () => {
     const tools = bench()
     await setBotPlan(tools.store, owner, NOW - MINUTE, {
       mode: "paper",
-      plan: { kind: "playbook" },
+      plan: { ...planFor(LEARNED_ODDS), counted: true, checksum: ruleChecksum(defaultPlan().rule) },
       flattenOnStop: false,
     })
     const answer = await sendCommand(tools, { kind: "arm", forMs: HOUR })
@@ -1008,7 +1040,7 @@ describe("a command", () => {
         expect(answer.commands).toEqual({ state: "unreachable" })
         const { control } = await readBotControl(store, owner)
         expect(
-          command.kind === "stop" ? control.enabled : control.armedUntil > 0
+          command.kind === "stop" ? control.enabled : control.armedUntil !== 0
         ).toBe(false)
       }
     )

@@ -51,7 +51,6 @@ export function Desk({ initial }: { initial: BotReading }) {
         history: state.history,
         historyProblem: state.historyProblem,
         check: state.check,
-        playbook: null,
       }}
       now={now}
       busy={state.busy}

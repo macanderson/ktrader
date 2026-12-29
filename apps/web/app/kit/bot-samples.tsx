@@ -31,12 +31,9 @@ import {
   equityOf,
   SAMPLE_NOW,
   sampleBot,
-  samplePlaybook,
   sampleRule,
-  silentBot,
   stoppedBot,
 } from "@/app/kit/samples"
-import type { PlaybookData } from "@/components/playbook"
 import { BotHeader, type BotHandlers, BotView } from "@/components/views/bot"
 
 const SECOND = 1000
@@ -281,13 +278,11 @@ function botSample({
   equity,
   lines,
   control = {},
-  playbook = null,
 }: {
   status: BotStatus
   equity: EquityPoint[]
   lines: SignalLine[]
   control?: Partial<BotControl>
-  playbook?: PlaybookData | null
 }) {
   const entries = chained(lines)
   const last = entries.at(-1)
@@ -386,7 +381,6 @@ function botSample({
             at: null,
             problem: null,
           },
-          playbook,
         }}
         now={SAMPLE_NOW}
         handlers={HANDLERS}
@@ -405,12 +399,5 @@ export const BOT_SAMPLES = {
     status: stoppedBot,
     equity: equityOf(6, -31.4),
     lines: STOPPED_LINES,
-  }),
-  "bot-playbook": botSample({
-    status: silentBot,
-    equity: equityOf(9, 12.6),
-    lines: RUNNING_LINES,
-    control: { plan: { kind: "playbook" }, armedUntil: 0 },
-    playbook: samplePlaybook,
   }),
 }

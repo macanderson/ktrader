@@ -7,7 +7,7 @@
  * written to the old one.
  */
 import type { SignalHead, SignalLine } from "@ktrader/core"
-import { folderOf } from "@ktrader/db"
+import { botFolder } from "@ktrader/db"
 import type { BotOwner, BotSaved, DocumentStore } from "@ktrader/db"
 import { chainSignal, NO_SIGNALS } from "@ktrader/db"
 
@@ -20,7 +20,7 @@ export type MovedLine = SignalLine & {
 }
 
 export const oldSignalsFolder = (owner: BotOwner, ts: number): string =>
-  `${folderOf(owner)}signals-${ts}/`
+  `${botFolder(owner)}signals-${ts}/`
 
 /**
  * Puts the files of the signal log aside. Safe to repeat until it has worked: a
@@ -31,7 +31,7 @@ export async function putSignalsAside(
   owner: BotOwner,
   ts: number
 ): Promise<void> {
-  const from = `${folderOf(owner)}signals/`
+  const from = `${botFolder(owner)}signals/`
   const to = oldSignalsFolder(owner, ts)
   const names: string[] = []
   let next: string | null = null
