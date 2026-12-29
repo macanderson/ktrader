@@ -40,7 +40,9 @@ async function ask(
 async function open(page: Page): Promise<Locator> {
   await page.goto("/bot")
   const main = seen(page.getByRole("main"))
-  await expect(main.getByRole("heading", { name: "Bot" })).toBeVisible()
+  await expect(
+    main.getByRole("heading", { name: "Bot", exact: true })
+  ).toBeVisible()
   await expect(main.getByRole("status")).toHaveCount(0)
   return main
 }
