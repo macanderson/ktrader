@@ -1,0 +1,148 @@
+import type { BotMove, BotRelease } from "@ktrader/core/release"
+import { MOVE_ASK_MS, RELEASE_SILENT_MS } from "@ktrader/core/release"
+import { describe, expect, it } from "vitest"
+
+import {
+  lookProblem,
+  pickWords,
+  releaseNews,
+  strategiesToPick,
+  versionWords,
+} from "./release"
+
+const NOW = Date.UTC(2026, 11, 29, 19, 22)
+const MINUTE = 60_000
+const CURRENT = { commit: "b".repeat(40), ts: NOW - 300 * MINUTE }
+const NEW = { commit: "c".repeat(40), ts: NOW - 30 * MINUTE }
+const BEFORE = { commit: "a".repeat(40), ts: NOW - 600 * MINUTE }
+
+const release = (changes: Partial<BotRelease> = {}): BotRelease => ({
+  checkedTs: NOW,
+  current: CURRENT,
+  ready: { ...NEW, readyTs: NOW - 20 * MINUTE, changes: ["One"], count: 1 },
+  previous: BEFORE,
+  strategies: {
+    [CURRENT.commit]: ["learned-odds@2"],
+    [NEW.commit]: ["learned-odds@2", "learned-odds@4", "brand-new@1"],
+  },
+  move: null,
+  problem: null,
+  ...changes,
+})
+
+const move = (changes: Partial<BotMove> = {}): BotMove => ({
+  id: "m1",
+  commit: NEW.commit,
+  strategies: { paper: null, real: null },
+  askedTs: NOW,
+  state: "asked",
+  ts: NOW,
+  problem: null,
+  ...changes,
+})
+
+const said = (one: BotRelease | null, now = NOW) => {
+  const news = releaseNews(one, now)
+  return news && `${news.title}. ${news.lines.join(" ")}`
+}
+
+describe("the notice about a new version", () => {
+  it("is not there without a server that says so, or without anything new", () => {
+    expect(releaseNews(null, NOW)).toBeNull()
+    expect(releaseNews(release({ ready: null }), NOW)).toBeNull()
+  })
+
+  it("says what is ready, and that both bots trade on", () => {
+    expect(said(release())).toBe(
+      "A new version is ready. It has 1 change since the version that trades. Both bots trade on with the old one until you move them."
+    )
+    expect(releaseNews(release(), NOW)?.canMove).toBe(true)
+  })
+
+  it("follows a move, and offers no second one meanwhile", () => {
+    const asked = releaseNews(release({ move: move() }), NOW)
+    expect(asked).toMatchObject({
+      title: "Moving to the new version",
+      canMove: false,
+    })
+    expect(asked?.lines[0]).toContain("within a minute")
+    expect(said(release({ move: move({ state: "moving" }) }))).toContain(
+      "starts it next to the version that trades"
+    )
+    expect(said(release({ move: move({ commit: BEFORE.commit }) }))).toContain(
+      "Going back to the version before"
+    )
+  })
+
+  it("says that a move went well, for an hour", () => {
+    const done = release({
+      current: NEW,
+      ready: null,
+      move: move({ state: "done" }),
+    })
+    expect(said(done)).toContain("Moved to version ccccccc.")
+    expect(releaseNews(done, NOW)?.isProblem).toBe(false)
+    expect(releaseNews(done, NOW + 61 * MINUTE)).toBeNull()
+    const halfDone = {
+      ...done,
+      move: move({ state: "done", problem: "It could not be assigned." }),
+    }
+    expect(said(halfDone)).toContain("It could not be assigned.")
+    expect(releaseNews(halfDone, NOW)?.isProblem).toBe(true)
+  })
+
+  it("says why a move failed, and lets the owner try again", () => {
+    const failed = release({
+      move: move({ state: "failed", problem: "It did not come up." }),
+    })
+    expect(said(failed)).toBe("The bot was not moved. It did not come up.")
+    expect(releaseNews(failed, NOW)).toMatchObject({
+      isProblem: true,
+      canMove: true,
+    })
+    // Later it is only a new version again.
+    expect(said(failed, NOW + 61 * MINUTE)).toContain("A new version is ready")
+  })
+
+  it("says that nobody answers when the server does not see the click", () => {
+    const late = NOW + MOVE_ASK_MS + MINUTE
+    expect(said(release({ move: move() }), late)).toContain(
+      "The server has not answered. You asked for a move 10 minutes ago or more"
+    )
+  })
+})
+
+describe("what the window about a new version says", () => {
+  it("offers the strategies that come with it, also one this page does not know", () => {
+    const found = strategiesToPick(release())
+    expect(found.map(({ id }) => id)).toEqual(["learned-odds@4", "brand-new@1"])
+    expect(found[0]?.name).toContain("Learned odds 4")
+    expect(found[1]?.name).toBe("brand-new@1")
+    expect(strategiesToPick(release({ ready: null }))).toEqual([])
+  })
+
+  it("says what another strategy changes, and nothing when both keep theirs", () => {
+    expect(pickWords(null, null)).toBeNull()
+    expect(pickWords("learned-odds@4", null)).toContain("ends a 90-day run")
+    expect(pickWords(null, "learned-odds@4")).toContain("real money")
+  })
+
+  it("names a version by its commit and its time", () => {
+    expect(versionWords(NEW)).toMatch(/^ccccccc from Dec 29, /)
+  })
+})
+
+describe("the server that looks for new versions", () => {
+  it("is all right while it says so", () => {
+    expect(lookProblem(release(), NOW + RELEASE_SILENT_MS)).toBeNull()
+  })
+
+  it("is named when it is silent, or says what is in its way", () => {
+    expect(lookProblem(release(), NOW + RELEASE_SILENT_MS + 1)).toContain(
+      "has not looked for new versions since"
+    )
+    expect(lookProblem(release({ problem: "It cannot." }), NOW)).toBe(
+      "It cannot."
+    )
+  })
+})

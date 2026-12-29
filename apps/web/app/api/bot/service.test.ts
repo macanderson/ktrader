@@ -14,11 +14,13 @@ import {
   PAPER_RUN_LIMITS,
   PAPER_RUN_PLAN,
 } from "@ktrader/core/go-live/paper-run"
+import type { BotRelease } from "@ktrader/core/release"
 import { LEARNED_ODDS } from "@ktrader/core/rules/learned-odds"
 import { findVersion } from "@ktrader/core/strategy/catalog"
 import {
   appendSignals,
   chainSignal,
+  changeBotRelease,
   type Db,
   type DocumentStore,
   memoryStore,
@@ -503,6 +505,10 @@ describe("a command", () => {
     { kind: "clear", clientId: "" },
     { kind: "clear", clientId: 7 },
     { kind: "plan", mode: "live" },
+    { kind: "move" },
+    { kind: "move", commit: "main", strategies: { paper: null, real: null } },
+    { kind: "move", commit: "c".repeat(40) },
+    { kind: "move", commit: "c".repeat(40), strategies: { paper: 1 } },
   ])("%j is no command", async (body) => {
     const tools = bench()
     expect(await sendCommand(tools, body)).toMatchObject({
@@ -1045,6 +1051,75 @@ describe("a command", () => {
     expect((await readBotControl(tools.store, owner)).control.enabled).toBe(
       false
     )
+  })
+
+  describe("to move to another version", () => {
+    const COMMIT = "c".repeat(40)
+    const MOVE: BotCommand = {
+      kind: "move",
+      commit: COMMIT,
+      strategies: { paper: "learned-odds@4", real: null },
+    }
+    const RELEASE: BotRelease = {
+      checkedTs: NOW - MINUTE,
+      current: { commit: "b".repeat(40), ts: NOW - 5 * HOUR },
+      ready: {
+        commit: COMMIT,
+        ts: NOW - HOUR,
+        readyTs: NOW - 30 * MINUTE,
+        changes: ["A change"],
+        count: 1,
+      },
+      previous: null,
+      strategies: { [COMMIT]: ["learned-odds@4"] },
+      move: null,
+      problem: null,
+    }
+
+    it("asks the server, for both bots at once, and changes nothing about them", async () => {
+      const tools = bench()
+      await changeBotRelease(tools.store, owner, () => RELEASE)
+      const before = valueOf(await readBot(tools))
+      expect(before.release).toEqual(RELEASE)
+      const answer = valueOf(await sendCommand(tools, MOVE))
+      expect(answer.reading.release?.move).toMatchObject({
+        commit: COMMIT,
+        strategies: { paper: "learned-odds@4", real: null },
+        state: "asked",
+        askedTs: NOW,
+      })
+      expect(answer.entry.outcome?.kind).toBe("done")
+      expect(answer.reading.control).toEqual(before.control)
+      const real = valueOf(await readBot(bench(REAL, tools.store)))
+      expect(real.release).toEqual(answer.reading.release)
+      expect((await entriesOf(tools)).map(({ command }) => command)).toEqual([
+        MOVE,
+      ])
+    })
+
+    it("is refused while one is under way, and for a version that is not ready", async () => {
+      const tools = bench()
+      const refused = {
+        ok: false,
+        status: 409,
+        refusal: { reason: "not_ready" },
+      }
+      expect(await sendCommand(tools, MOVE)).toMatchObject(refused)
+      await changeBotRelease(tools.store, owner, () => RELEASE)
+      expect(
+        await sendCommand(tools, { ...MOVE, commit: "d".repeat(40) })
+      ).toMatchObject(refused)
+      valueOf(await sendCommand(tools, MOVE))
+      expect(await sendCommand(tools, MOVE)).toMatchObject(refused)
+    })
+
+    it("leaves the rest of the page readable when the versions cannot be read", async () => {
+      const tools = bench(
+        owner,
+        breaking(blobStore(), (name) => name.endsWith("release.json"))
+      )
+      expect(valueOf(await readBot(tools)).release).toBeNull()
+    })
   })
 
   describe("to clear an order", () => {

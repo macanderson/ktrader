@@ -55,9 +55,7 @@ export function NewVersion({ reading, now, onCommand }: Told) {
     <SelectField
       label={label}
       value={picks[side] ?? KEEP}
-      onChange={(id) =>
-        setPicks({ ...picks, [side]: id === KEEP ? null : id })
-      }
+      onChange={(id) => setPicks({ ...picks, [side]: id === KEEP ? null : id })}
       choices={[
         { value: KEEP, label: "Keep the one it has" },
         ...strategies.map(({ id, name }) => ({ value: id, label: name })),
