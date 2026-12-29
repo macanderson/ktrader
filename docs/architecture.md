@@ -452,8 +452,9 @@ and a store that is down can be told apart. The answer to the browser never says
   it for every route made with its helper, and the Bot, Backtest and Kalshi check
   code calls it where a caught error becomes an answer. What nobody catches, in a
   page or a route, goes through `apps/web/instrumentation.ts`. That line also has
-  `file`, `kind` and `digest`, the number that the error page gets.
+  `file`, `kind` and `digest`, the number that Next.js gives the error.
 
+Any other code that catches an error leaves no line, unless it calls `logError` itself.
 A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 
 ## Environment variables

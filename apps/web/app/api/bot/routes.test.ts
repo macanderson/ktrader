@@ -338,7 +338,7 @@ describe("the log, when file storage breaks", () => {
 
   it("gets a line for each document that the page does without", async () => {
     const lines = loggedLines()
-    const response = await getReading(new Request(ORIGIN + PATHS.bot))
+    const response = await getReading(new Request(ORIGIN + PATHS.reading))
     expect(await response.json()).toMatchObject({
       controlProblem: "unreachable",
       statusUnreachable: true,

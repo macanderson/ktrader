@@ -104,7 +104,7 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
     "POST /api/bot/commands",
     () => postCommand(post("/api/bot/commands", STOP, SAME_SITE)),
   ],
-  ["GET /api/backtest", () => getBacktest()],
+  ["GET /api/backtest", () => getBacktest(get("/api/backtest"))],
   [
     "POST /api/backtest/rules",
     () => postRule(post("/api/backtest/rules", {}, SAME_SITE)),
@@ -127,7 +127,7 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
         params: Promise.resolve({ dataset: "set", shard: "part" }),
       }),
   ],
-  ["GET /api/kalshi/check", () => getKalshiCheck()],
+  ["GET /api/kalshi/check", () => getKalshiCheck(get("/api/kalshi/check"))],
   ["GET /api/playbook", () => getPlaybook()],
   ["GET /api/playbook/hourly", () => getHourlyPlaybook()],
   ["GET /api/recorder/health", () => getHealth()],

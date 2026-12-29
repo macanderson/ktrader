@@ -73,6 +73,7 @@ import {
   tries,
 } from "./record"
 import type { RunRecord } from "./record"
+import { logError } from "../../../server/log"
 
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
