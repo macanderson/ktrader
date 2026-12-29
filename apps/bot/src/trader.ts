@@ -1354,6 +1354,14 @@ export class Trader {
           "stopped_by_owner",
           "The plan was changed. Arm the bot again to trade the new one."
         )
+      // An arm that is read together with the new account must not go on with the old one.
+      const money = moneyOf(control)
+      if (money !== null && money.openedTs !== draft.paperOpenedTs)
+        return this.endRun(
+          look,
+          "stopped_by_owner",
+          "A new paper account was asked for. Arm the bot again to open it."
+        )
       if (look.mismatch !== null)
         return this.endRun(look, "position_mismatch", look.mismatch)
       if (this.alarm !== null)

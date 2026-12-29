@@ -217,6 +217,21 @@ describe("the paper bot", () => {
       })
     })
 
+    it("ends the run when a new account and an arm are read together", async () => {
+      const { desk, trader } = await afterOneTurn(settings())
+      const before = trader.state?.paperOpenedTs
+      await desk.control({
+        money: settings({ openedTs: desk.now }),
+        armedTs: desk.now,
+        armedUntil: desk.now + 3_600_000,
+      })
+      await trade(desk, 10)
+      const status = await desk.status()
+      expect(status?.state).not.toBe("running")
+      expect(status?.stopReason).toBe("stopped_by_owner")
+      expect(trader.state?.paperOpenedTs).toBe(before)
+    })
+
     it("leaves a run that counts with the size in its rule", async () => {
       const desk = bench(OPEN + 30_000)
       desk.trader("a")

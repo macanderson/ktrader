@@ -168,8 +168,19 @@ rule trades. The rule's size also trades while `money` is null.
 
 The first `armBot` on paper writes the values in the table, and `PAPER_LIMITS` in
 place of limits that nobody changed. A bot from before there were money settings
-takes a document that has them for a damaged one. Such a bot leaves `money` out of
-its status, and then the page writes none and asks for an update of the bot.
+takes a document that has them for a damaged one, also when they are null, and goes
+off. Such a bot leaves `money` out of its status. Then the page writes none, an arm
+takes out those that are there, and the page asks for an update of the bot.
+
+**Going back to an older version.** An older bot stays off until the page arms it
+again. The money settings are lost with that arm, so the next version that knows
+them starts with the values in the table. An older web app also takes a document
+with money settings for a damaged one, and a month in the list of commands that has
+a `money` command as well. Put the bot back first and arm it from the current web
+app. Only then put the web app back.
+
+`maxTrade` counts the price at the moment of the order. A rule with `maxSlippage` may
+pay up to that much more for each contract. The limits count the highest price.
 
 A bot that reads a new account and a new arm at once ends the run and does not start
 another, because an arm has to be newer than the end of the last run. So while a run
@@ -201,7 +212,7 @@ The fields the page needs most:
 | `problem`                                                         | Why no new position would be opened right now, although the bot may trade. Null when fine     |
 | `revision`                                                        | The revision of the commands it has read. Behind the page's: the command has not arrived      |
 | `mode`, `liveAllowed`                                             | Where it trades, and whether the process was started with `BOT_ALLOW_LIVE=true`               |
-| `limits`                                                          | The limits in force. See \"Limits and stops\"                                                 |
+| `limits`                                                          | The limits in force. See "Limits and stops"                                                   |
 | `cash`, `atRisk`, `pnlToday`, `pnlTotal`, `feesTotal`, `drawdown` | Micro-dollars. With `limits` they give the distance to every stop                             |
 | `money`                                                           | The money settings in force. Null when the size in the rule trades. Missing from an older bot |
 | `prices`                                                          | Which exchange the prices come from, and when the newest one was quoted                       |

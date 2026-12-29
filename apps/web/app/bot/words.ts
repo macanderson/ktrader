@@ -14,7 +14,9 @@ import type {
   SignalEntry,
   StopReason,
 } from "@ktrader/core"
-import { knowsMoney, takesDefaultPlan } from "@ktrader/core"
+import { knowsMoney, takesDefaultPlan, usesMoney } from "@ktrader/core"
+import { hasDefaultLimits } from "@ktrader/core/bot"
+import { moneyWarnings } from "@ktrader/core/money"
 import { EVERY_MINUTE } from "@ktrader/core/rules/every-minute"
 import { CONTRACT, opposite } from "@ktrader/core/units"
 import type { FeedState } from "@ktrader/ui/lib/contract"
@@ -34,6 +36,7 @@ import { tickerName } from "../../lib/records"
 
 import type { BotCommand, BotReading, CommandEntry, LogCheck } from "./api"
 import { type LimitField, limitWords } from "./limits"
+import { settingsNow } from "./money"
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -294,6 +297,31 @@ const LOOK_FIRST: Record<RunMode, string> = {
   live: "Look at your account on Kalshi first: the order should neither wait nor have traded there.",
 }
 
+/** What an arm does to the trading settings, and what is wrong with them. Nothing where the size in the rule trades. */
+function armMoneyWords({
+  control,
+  status,
+}: Pick<BotReading, "control" | "status">): string[] {
+  if (!usesMoney(control) || !knowsMoney(status)) return []
+  const { money, limits } = settingsNow({ control })
+  const { bankroll, minTrade, maxTrade } = money
+  const size =
+    maxTrade === null
+      ? `at least ${dollars(minTrade)} a trade`
+      : `${dollars(minTrade)} to ${dollars(maxTrade)} a trade`
+  const first = `This arm also sets the trading settings for the first time: an account of ${dollars(bankroll)} and ${size}.`
+  return [
+    ...(control.money !== null
+      ? []
+      : hasDefaultLimits(control.limits)
+        ? [
+            `${first} The limits change with them, to a loss of ${dollars(limits.maxMarketLoss)} on one market, ${dollars(limits.maxOpenLoss)} on everything open and ${dollars(limits.maxDailyLoss)} in a day.`,
+          ]
+        : [`${first} The limits you chose stay.`]),
+    ...moneyWarnings(money, limits),
+  ]
+}
+
 /** What each action will do, said before it is done. A paragraph each. */
 export function actionWords(
   action: BotCommand["kind"],
@@ -312,6 +340,7 @@ export function actionWords(
             : takesDefaultPlan(control)
               ? `The rule on duty has changed: from this arm on it trades the rule ${EVERY_MINUTE.name}, in a run that does not count as proof.`
               : null,
+          ...armMoneyWords(reading),
           reading.status === null
             ? "No bot has reported yet. The permission waits in file storage, and a bot that starts while it lasts begins to trade."
             : isSilent(reading, now)

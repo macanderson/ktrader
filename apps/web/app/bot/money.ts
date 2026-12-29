@@ -5,9 +5,10 @@
  * Percentages are typed with up to two digits after the point and checked in
  * hundredths of a percent, so nothing is lost between the form and the bot.
  */
-import type { RiskLimits } from "@ktrader/core"
-import type { MoneyPreset, MoneySizing } from "@ktrader/core/money"
-import { moneyPreset } from "@ktrader/core/money"
+import type { BotControl, RiskLimits } from "@ktrader/core"
+import { hasDefaultLimits } from "@ktrader/core/bot"
+import type { BotMoney, MoneyPreset, MoneySizing } from "@ktrader/core/money"
+import { DEFAULT_MONEY, moneyPreset, PAPER_LIMITS } from "@ktrader/core/money"
 import { DOLLAR } from "@ktrader/core/units"
 import { dollars } from "@ktrader/ui/lib/format"
 
@@ -146,6 +147,18 @@ export function sizingWords(sizing: MoneySizing): {
         value: sizing.contracts.toLocaleString("en-US"),
         note: `${sizing.contracts === 1 ? "Contract" : "Contracts"} each time`,
       }
+  }
+}
+
+/** The settings and limits there are. Before the first arm they are what that arm would set. */
+export function settingsNow({
+  control: { money, limits },
+}: {
+  control: Pick<BotControl, "money" | "limits">
+}): { money: BotMoney; limits: RiskLimits } {
+  return {
+    money: money ?? DEFAULT_MONEY,
+    limits: money === null && hasDefaultLimits(limits) ? PAPER_LIMITS : limits,
   }
 }
 

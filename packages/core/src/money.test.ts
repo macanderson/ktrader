@@ -170,4 +170,19 @@ describe("settings that work against each other", () => {
       moneyWarnings(money({ minTrade: 20 * DOLLAR }), limits)
     ).toHaveLength(1)
   })
+
+  it("name a limit of contracts that no trade can keep to", () => {
+    const warning =
+      "The limit for contracts per order is smaller than one trade."
+    const upTo = (maxOrderContracts: number) => ({
+      ...PAPER_LIMITS,
+      maxOrderContracts,
+    })
+    // Ten contracts cost less than the smallest trade of $10 at any price.
+    expect(moneyWarnings(DEFAULT_MONEY, upTo(10))).toEqual([warning])
+    expect(moneyWarnings(DEFAULT_MONEY, upTo(11))).toEqual([])
+    const fixed = money({ sizing: { kind: "contracts", contracts: 40 } })
+    expect(moneyWarnings(fixed, upTo(39))).toEqual([warning])
+    expect(moneyWarnings(fixed, upTo(40))).toEqual([])
+  })
 })

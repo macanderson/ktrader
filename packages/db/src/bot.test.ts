@@ -486,6 +486,44 @@ describe("the commands", () => {
     expect(await read()).toMatchObject({ money: null, limits: DEFAULT_LIMITS })
   })
 
+  /** The names in the stored document. An older bot refuses one that it does not know, even when it says null. */
+  const savedKeys = async () => {
+    const saved = await store.read("bot/owner/control.json")
+    return Object.keys(
+      JSON.parse(new TextDecoder().decode(saved?.body)) as object
+    )
+  }
+
+  it("never name the money settings to a bot from before there were any", async () => {
+    const commands: (() => Promise<void>)[] = [
+      () => armBot(store, owner, NOW, 3_600_000, false),
+      () => setBotLimits(store, owner, NOW + 1, PAPER_LIMITS),
+      () => clearBotOrder(store, owner, NOW + 2, "run-1-A-1"),
+      () =>
+        setBotPlan(store, owner, NOW + 3, {
+          mode: "paper",
+          plan: defaultPlan(),
+          flattenOnStop: true,
+        }),
+      () => disarmBot(store, owner, NOW + 4),
+      () => stopBot(store, owner, NOW + 5),
+    ]
+    for (const command of commands) {
+      await command()
+      expect(await savedKeys()).toContain("limits")
+      expect(await savedKeys()).not.toContain("money")
+    }
+    expect((await read()).revision).toBe(NOW + 5)
+  })
+
+  it("take the money settings out again when an older bot is armed", async () => {
+    await armBot(store, owner, NOW, 3_600_000)
+    expect(await savedKeys()).toContain("money")
+    await armBot(store, owner, NOW + 1, 3_600_000, false)
+    expect(await savedKeys()).not.toContain("money")
+    expect(await read()).toMatchObject({ money: null, armedTs: NOW + 1 })
+  })
+
   it("write no money settings where the size in the rule counts", async () => {
     await setBotPlan(store, owner, NOW, {
       mode: "demo",

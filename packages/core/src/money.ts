@@ -226,5 +226,10 @@ export function moneyWarnings(money: BotMoney, limits: RiskLimits): string[] {
         ? [`The limit for the ${name} is smaller than one trade.`]
         : []
     ),
+    // A contract costs less than a dollar, with its fee as well.
+    ...(limits.maxOrderContracts * DOLLAR <= largest ||
+    (sizing.kind === "contracts" && sizing.contracts > limits.maxOrderContracts)
+      ? ["The limit for contracts per order is smaller than one trade."]
+      : []),
   ]
 }
