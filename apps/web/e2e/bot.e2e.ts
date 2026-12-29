@@ -628,7 +628,10 @@ test.describe("Bot", () => {
         "The chain check passed"
       )
       await expect(
-        panel(main, "Orders").getByRole("listitem").first()
+        panel(main, "Orders")
+          .getByRole("group", { name: "Orders of the run" })
+          .getByRole("listitem")
+          .first()
       ).toContainText("Why:")
       await main.getByRole("button", { name: "Stop now" }).click()
       const stop = page.getByRole("dialog", { name: "Stop the bot now" })
