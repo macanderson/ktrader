@@ -215,6 +215,7 @@ describe("the rules in the database", () => {
       mode: "paper" as const,
       plan,
       limits,
+      limitChanges: [],
       startedTs: NOW,
       updatedTs: NOW,
       endedTs: null,
