@@ -47,9 +47,13 @@ def own_parameters(app):
     return {"Sub": f"arn:${{AWS::Partition}}:ssm:${{AWS::Region}}:${{AWS::AccountId}}:parameter/ktrader/{app}/*"}
 
 
+# Whose keys each server may read. The paper bot can share the recorder's server.
+RUNS_ON = {"bot": ["bot"], "recorder": ["recorder", "bot"]}
+
+
 class OwnParametersOnly(unittest.TestCase):
-    def test_each_server_reads_its_own_parameters_and_no_other(self):
-        for app in ("bot", "recorder"):
+    def test_each_server_reads_the_parameters_of_what_runs_on_it_and_no_other(self):
+        for app, tenants in RUNS_ON.items():
             with self.subTest(app):
                 rules = [
                     one
@@ -58,9 +62,10 @@ class OwnParametersOnly(unittest.TestCase):
                 ]
                 allowed = [one for one in rules if one["Effect"] == "Allow"]
                 denied = [one for one in rules if one["Effect"] == "Deny"]
-                self.assertEqual([one["Resource"] for one in allowed], [own_parameters(app)])
+                own = [own_parameters(tenant) for tenant in tenants]
+                self.assertEqual([as_list(one["Resource"]) for one in allowed], [own])
                 # This holds against whatever another policy of the role allows.
-                self.assertEqual([one["NotResource"] for one in denied], [own_parameters(app)])
+                self.assertEqual([as_list(one["NotResource"]) for one in denied], [own])
                 self.assertEqual(set(as_list(denied[0]["Action"])), READS)
 
     def test_the_scripts_ask_for_the_same_path(self):
@@ -70,30 +75,42 @@ class OwnParametersOnly(unittest.TestCase):
 
 
 class HeartbeatAlarm(unittest.TestCase):
-    def setUp(self):
-        self.template = stack("bot")
-        self.alarm = self.template["Resources"]["NoHeartbeat"]["Properties"]
+    """The bot can run on either server, so both stacks can raise the alarm."""
+
+    def alarms(self):
+        templates = [stack(app) for app in RUNS_ON]
+        return [(one, one["Resources"]["NoHeartbeat"]["Properties"]) for one in templates]
 
     def test_silence_is_the_alarm(self):
-        self.assertEqual(self.alarm["TreatMissingData"], "breaching")
-        self.assertEqual(self.alarm["ComparisonOperator"], "LessThanThreshold")
-        self.assertEqual(self.alarm["Threshold"], 1)
+        for _, alarm in self.alarms():
+            self.assertEqual(alarm["TreatMissingData"], "breaching")
+            self.assertEqual(alarm["ComparisonOperator"], "LessThanThreshold")
+            self.assertEqual(alarm["Threshold"], 1)
 
     def test_the_message_goes_to_the_address_from_the_parameter(self):
-        self.assertNotIn("Default", self.template["Parameters"]["AlarmEmail"])
-        topic = self.alarm["AlarmActions"][0]["Ref"]
-        subscriptions = self.template["Resources"][topic]["Properties"]["Subscription"]
-        self.assertEqual(subscriptions, [{"Protocol": "email", "Endpoint": {"Ref": "AlarmEmail"}}])
+        for template, alarm in self.alarms():
+            topic = alarm["AlarmActions"][0]["Ref"]
+            subscriptions = template["Resources"][topic]["Properties"]["Subscription"]
+            self.assertEqual(subscriptions, [{"Protocol": "email", "Endpoint": {"Ref": "AlarmEmail"}}])
+
+    def test_no_address_is_written_in_a_template(self):
+        self.assertNotIn("Default", stack("bot")["Parameters"]["AlarmEmail"])
+        # The recorder's server may run without a bot. Then there is no address and no alarm.
+        recorder = stack("recorder")
+        self.assertEqual(recorder["Parameters"]["AlarmEmail"]["Default"], "")
+        for name in ("Alarms", "NoHeartbeat"):
+            self.assertEqual(recorder["Resources"][name]["Condition"], "HasAlarm")
 
     def test_the_server_sends_the_metric_that_the_alarm_watches(self):
         script = (ROOT / "apps/bot/deploy/aws/ktrader-bot.sh").read_text()
         sent = re.search(r"--namespace (\S+) --metric-name (\S+)", script)
-        self.assertEqual(sent.groups(), (self.alarm["Namespace"], self.alarm["MetricName"]))
-        (allowed,) = [one for one in statements(self.template) if one["Action"] == "cloudwatch:PutMetricData"]
-        self.assertEqual(
-            allowed["Condition"],
-            {"StringEquals": {"cloudwatch:namespace": self.alarm["Namespace"]}},
-        )
+        for template, alarm in self.alarms():
+            self.assertEqual(sent.groups(), (alarm["Namespace"], alarm["MetricName"]))
+            (allowed,) = [one for one in statements(template) if one["Action"] == "cloudwatch:PutMetricData"]
+            self.assertEqual(
+                allowed["Condition"],
+                {"StringEquals": {"cloudwatch:namespace": alarm["Namespace"]}},
+            )
 
 
 if __name__ == "__main__":
