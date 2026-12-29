@@ -266,7 +266,7 @@ describe("what an action will do", () => {
     expect(actionWords("arm", reading(null, { plan: null }), NOW)).toEqual([
       "Arming lets the bot open positions with paper money for the time you choose, inside the limits on this page. No real money is involved.",
       "No rule is chosen yet, so it trades the rule Learned odds every minute, in a run that does not count as proof.",
-      "This arm also sets the trading settings for the first time: an account of $1,000.00 and $10.00 to $250.00 a trade. The limits change with them, to a loss of $250.00 on one market, $500.00 on everything open and $500.00 in a day.",
+      "There are no trading settings yet, so this arm sets them: $10.00 to $250.00 a trade. The limits change with them, to a loss of $250.00 on one market, $500.00 on everything open and $500.00 in a day.",
       "No bot has reported yet. The permission waits in file storage, and a bot that starts while it lasts begins to trade.",
     ])
     // The rule that was on duty before makes room for the new one.
@@ -286,12 +286,17 @@ describe("what an action will do", () => {
     expect(line({})[0]).toContain("$10.00 to $250.00 a trade")
     const chosen = { ...DEFAULT_LIMITS, maxOrderContracts: 100 }
     expect(line({ limits: chosen })).toEqual([
-      "This arm also sets the trading settings for the first time: an account of $1,000.00 and $10.00 to $250.00 a trade. The limits you chose stay.",
+      "There are no trading settings yet, so this arm sets them: $10.00 to $250.00 a trade. The limits stay as they are.",
     ])
     expect(line({ money: DEFAULT_MONEY, limits: PAPER_LIMITS })).toEqual([])
     expect(line({ mode: "demo" })).toEqual([])
     // An older bot leaves the money settings out of its status.
     expect(actionWords("arm", reading(), NOW)).toHaveLength(1)
+    expect(
+      actionWords("arm", reading({}, { money: DEFAULT_MONEY }), NOW).slice(1)
+    ).toEqual([
+      "This version of the bot cannot read the trading settings, so this arm removes them. Each trade then has the size in the rule.",
+    ])
   })
 
   it("warns before an arm when a limit is smaller than one trade", () => {

@@ -76,6 +76,16 @@ export const opensAccount = (
 ): boolean =>
   newAccount || settings.bankroll !== (before ?? DEFAULT_MONEY).bankroll
 
+/**
+ * Whether the owner asked for another paper account than the one there is.
+ * Settings that never asked for one keep it, whenever it was opened.
+ */
+export const asksNewAccount = (
+  money: Pick<BotMoney, "openedTs"> | null,
+  paperOpenedTs: number
+): boolean =>
+  money !== null && money.openedTs !== 0 && money.openedTs !== paperOpenedTs
+
 export type MoneyPreset = "steady" | "bold" | "all_in"
 
 /** Shares of the starting money, except `fraction`, which is the share of the Kelly stake. */
@@ -138,7 +148,9 @@ export function moneyPreset(
       ...limits,
       maxOrderContracts: Math.max(
         limits.maxOrderContracts,
-        PAPER_LIMITS.maxOrderContracts
+        PAPER_LIMITS.maxOrderContracts,
+        // Enough for the smallest trade, also at ten cents a contract.
+        Math.ceil((10 * of(shares.min)) / DOLLAR)
       ),
       maxMarketLoss: of(shares.market),
       maxOpenLoss: of(shares.open),

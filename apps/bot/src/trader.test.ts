@@ -232,6 +232,17 @@ describe("the paper bot", () => {
       expect(trader.state?.paperOpenedTs).toBe(before)
     })
 
+    it("keeps the account and the run when settings that were lost are set again", async () => {
+      const opened = settings({ openedTs: OPEN })
+      const { desk, trader } = await afterOneTurn(opened)
+      expect(trader.state?.paperOpenedTs).toBe(OPEN)
+      const runId = (await desk.status())?.runId
+      await desk.control({ money: settings(), armedTs: desk.now })
+      await trade(desk, 10)
+      expect(await desk.status()).toMatchObject({ runId, state: "running" })
+      expect(trader.state?.paperOpenedTs).toBe(OPEN)
+    })
+
     it("leaves a run that counts with the size in its rule", async () => {
       const desk = bench(OPEN + 30_000)
       desk.trader("a")

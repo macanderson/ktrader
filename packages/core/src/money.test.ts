@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   accountValue,
+  asksNewAccount,
   type BotMoney,
   DEFAULT_MONEY,
   moneyPreset,
@@ -146,6 +147,16 @@ describe("what money is at stake", () => {
     expect(stakeOf({ book: "bid", price: 5_000, qty }, fees)).toBe(51_750_000)
     // Selling YES at 80 cents is buying NO at 20.
     expect(stakeOf({ book: "ask", price: 8_000, qty }, fees)).toBe(21_120_000)
+  })
+})
+
+describe("another paper account", () => {
+  it("is asked for by a time that is not the one of the account there is", () => {
+    expect(asksNewAccount(null, 7)).toBe(false)
+    expect(asksNewAccount({ openedTs: 7 }, 7)).toBe(false)
+    expect(asksNewAccount({ openedTs: 8 }, 7)).toBe(true)
+    // Settings that were lost and set again keep the account there is.
+    expect(asksNewAccount({ openedTs: 0 }, 7)).toBe(false)
   })
 })
 

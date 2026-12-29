@@ -174,10 +174,12 @@ takes out those that are there, and the page asks for an update of the bot.
 
 **Going back to an older version.** An older bot stays off until the page arms it
 again. The money settings are lost with that arm, so the next version that knows
-them starts with the values in the table. An older web app also takes a document
-with money settings for a damaged one, and a month in the list of commands that has
-a `money` command as well. Put the bot back first and arm it from the current web
-app. Only then put the web app back.
+them starts with the values in the table, and keeps the paper account there is. An
+older web app also takes a document with money settings for a damaged one. So put the
+bot back first and arm it from the current web app. Only then put the web app back.
+A month's list of commands that has a `money` command is damaged to an older web app
+as well: until the next month it then refuses to arm, to change limits and to clear
+an order. Disarming and stopping still work.
 
 `maxTrade` counts the price at the moment of the order. A rule with `maxSlippage` may
 pay up to that much more for each contract. The limits count the highest price.

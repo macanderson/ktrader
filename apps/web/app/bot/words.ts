@@ -302,14 +302,20 @@ function armMoneyWords({
   control,
   status,
 }: Pick<BotReading, "control" | "status">): string[] {
-  if (!usesMoney(control) || !knowsMoney(status)) return []
+  if (!knowsMoney(status))
+    return control.money === null
+      ? []
+      : [
+          "This version of the bot cannot read the trading settings, so this arm removes them. Each trade then has the size in the rule.",
+        ]
+  if (!usesMoney(control)) return []
   const { money, limits } = settingsNow({ control })
-  const { bankroll, minTrade, maxTrade } = money
+  const { minTrade, maxTrade } = money
   const size =
     maxTrade === null
       ? `at least ${dollars(minTrade)} a trade`
       : `${dollars(minTrade)} to ${dollars(maxTrade)} a trade`
-  const first = `This arm also sets the trading settings for the first time: an account of ${dollars(bankroll)} and ${size}.`
+  const first = `There are no trading settings yet, so this arm sets them: ${size}.`
   return [
     ...(control.money !== null
       ? []
@@ -317,7 +323,7 @@ function armMoneyWords({
         ? [
             `${first} The limits change with them, to a loss of ${dollars(limits.maxMarketLoss)} on one market, ${dollars(limits.maxOpenLoss)} on everything open and ${dollars(limits.maxDailyLoss)} in a day.`,
           ]
-        : [`${first} The limits you chose stay.`]),
+        : [`${first} The limits stay as they are.`]),
     ...moneyWarnings(money, limits),
   ]
 }
