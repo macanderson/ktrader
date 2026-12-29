@@ -1,7 +1,7 @@
 # Runs ktrader-bot-heartbeat.service every minute, whatever came of the last time.
 
 [Unit]
-Description=ktrader paper bot, sign of life every minute
+Description=ktrader bot, sign of life every minute
 
 [Timer]
 OnCalendar=minutely

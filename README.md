@@ -23,11 +23,12 @@ price and takes off the costs. What's left is the edge. When there isn't enough
 left, ktrader says wait.
 
 It also writes down every prediction next to its real result, tests trading
-rules on past prices, and can run one rule through a separate bot.
+rules on past prices, and trades the strategies you choose through a separate bot,
+with real money or on paper.
 
 > [!NOTE]
 > ktrader serves one owner today. The version for many customers is being built.
-> The bot trades with practice money only. Real money is not connected.
+> The bot trades nothing until you start it. Real money needs your own Kalshi key.
 
 ## How a call is made
 
@@ -84,7 +85,7 @@ Each setting switches on one more part. The app shows what is missing and what i
 would add. Put them in `apps/web/.env.local`, which Git ignores:
 
 ```ini
-# Prices the moment they change. A read-only Kalshi key is enough.
+# Prices the moment they change. For the bot also real orders: that takes a key that may trade.
 KALSHI_API_KEY_ID=
 KALSHI_PRIVATE_KEY=
 

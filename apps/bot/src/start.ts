@@ -182,7 +182,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
     // On a server nobody reads a warning. A bot without a key would run for weeks and hardly trade.
     if (!key.credentials && env.NODE_ENV === "production")
       throw new ConfigError(
-        `On a server the bot does not start without live prices. ${key.whyPolling ?? ""} Set ${switches.allowDemo ? "KALSHI_DEMO_API_KEY_ID and KALSHI_DEMO_PRIVATE_KEY to a key of the demo exchange" : "KALSHI_API_KEY_ID and KALSHI_PRIVATE_KEY to a read-only key"}.`
+        `On a server the bot does not start without live prices. ${key.whyPolling ?? ""} Set ${switches.allowDemo ? "KALSHI_DEMO_API_KEY_ID and KALSHI_DEMO_PRIVATE_KEY to a key of the demo exchange" : "KALSHI_API_KEY_ID and KALSHI_PRIVATE_KEY to your Kalshi key"}.`
       )
     if (key.whyPolling) log("warn", key.whyPolling, { event: "prices" })
     if (!key.credentials)

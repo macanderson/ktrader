@@ -1,8 +1,8 @@
-# The paper bot on AWS
+# The bot on AWS
 
-One small server that runs the paper bot (`docs/bot.md`) all day. It trades on
-paper against live Kalshi prices. The Bot page sees it, because both use the
-same Blob store and the same database.
+One small server that runs the bot (`docs/bot.md`) all day: the one with real money and
+the one on paper, side by side. The web app sees both, because it uses the same Blob
+store and the same database.
 
 | What                                       | Where                                   |
 | ------------------------------------------ | --------------------------------------- |
@@ -16,11 +16,9 @@ It can have a server of its own, apart from the recorder's, so that an update of
 one never touches the other. Or it shares the recorder's server, which costs
 nothing more: see "On the recorder's server".
 
-## What protects it
+## How it is set up
 
-- It cannot trade real money. Real money is not connected in this version, and
-  the server's script gives the bot four settings and no way to add one. A
-  read-only key cannot place an order.
+- Each of the two bots is off until it is started on the Bot page.
 - The lease in the Blob store decides who trades. A second copy, wherever it
   runs, waits.
 - Nothing can connect to the server. It has no open port and no SSH. A shell
@@ -65,16 +63,20 @@ aws sts get-caller-identity --profile ktrader --query Account --output text
 ### 1. The keys
 
 In the AWS console, region **us-east-2**: Systems Manager, Parameter Store,
-Create parameter. Type **SecureString**, the key `alias/aws/ssm`. Make four:
+Create parameter. Type **SecureString**, the key `alias/aws/ssm`. Make these:
 
 | Name                                 | Value                                                                              |
 | ------------------------------------ | ---------------------------------------------------------------------------------- |
-| `/ktrader/bot/KALSHI_API_KEY_ID`     | The ID of a **read-only** Kalshi key, best one of its own                          |
+| `/ktrader/bot/KALSHI_API_KEY_ID`     | The ID of the Kalshi key. Real money needs one that may trade                      |
 | `/ktrader/bot/KALSHI_PRIVATE_KEY`    | The whole content of that key's file                                               |
 | `/ktrader/bot/BLOB_READ_WRITE_TOKEN` | The read-write token of the web app's Blob store, `ktrader-state`                  |
 | `/ktrader/bot/DATABASE_URL`          | The connection string of the web app's database, `ktrader-journal`, without quotes |
 
 Use the console and not a command, so that no key ends up in a shell's history.
+
+To place real orders with another key than the one that reads the prices, make two more:
+`/ktrader/bot/KALSHI_TRADE_API_KEY_ID` and `/ktrader/bot/KALSHI_TRADE_PRIVATE_KEY`. The bot
+uses that pair for real orders when it is there.
 
 ### 2. The server
 
@@ -96,7 +98,7 @@ aws cloudformation create-stack --profile ktrader --region us-east-2 \
 AWS sends a link to that address. Open it, or no alarm ever arrives.
 
 The server installs itself in some minutes and starts the bot. The bot trades
-nothing until you arm it on the Bot page.
+nothing until you start it on the Bot page.
 
 ### 3. The first look
 
@@ -113,14 +115,14 @@ sudo ktrader-bot status
 - What the installation said is in `/var/log/cloud-init-output.log`.
 - Memory: `sudo docker stats --no-stream`. The container may use 768 MB.
 
-Then arm the bot on the Bot page. In a quiet hour, look at the signal log: only
+Then start the bot on the Bot page. In a quiet hour, look at the signal log: only
 a few signals should be refused because the price is too old.
 
 ## On the recorder's server
 
 The bot can run beside the recorder (`docs/recorder-on-aws.md`). The stack
 `ktrader-recorder` then holds everything: do not create the stack `ktrader-bot`.
-The keys are the same four parameters under `/ktrader/bot/`.
+The keys are the same parameters under `/ktrader/bot/`.
 
 Once, before the bot is installed:
 

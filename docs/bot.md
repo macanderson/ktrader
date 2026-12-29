@@ -1,9 +1,10 @@
 # The bot
 
 The bot is the only part of ktrader that may place an order. It is a process of
-its own (`apps/bot`). It trades one rule on paper. It can trade the same rule on
-Kalshi's demo exchange when its own environment allows that. Real money is not
-connected in this version.
+its own (`apps/bot`). It runs two bots for its owner side by side: one trades real
+money on Kalshi, the other trades on paper. Each trades the strategy its owner
+assigned to it, with sizes and limits of its own. The process can trade on Kalshi's
+demo exchange instead when its environment says so.
 
 This page says how it works, what it writes down, how to read gate 4 from its
 log and what the tests prove.
@@ -11,7 +12,8 @@ log and what the tests prove.
 ## What it does
 
 The process joins the live stream (`packages/live`), runs the engine, and looks
-at everything four times a second. One look does this, in this order:
+at everything four times a second, for each of the two bots. One look does this, in
+this order:
 
 1. Holds the lease, or waits for it. Exactly one process trades at a time.
 2. Reads the commands (`control.json`) every five seconds.
@@ -41,8 +43,8 @@ waits, saves, gives the lease up and exits.
 `docs/bot-on-aws.md` puts it on a server in AWS, which is where the paper bot
 is meant to run.
 
-The bot is off until the owner arms it. It never takes a command from the
-browser. The web app writes `control.json`, and the bot reads it.
+Each bot is off until its owner starts it on the Bot page. It never takes a command
+from the browser. The web app writes `control.json`, and the bot reads it.
 
 ### Settings
 
@@ -51,31 +53,25 @@ wrong stops the start with exit code 78 and a list of what to fix. With
 `NODE_ENV=production`, as in the image for the server, the bot also refuses to
 start without the Blob store or without a Kalshi key.
 
-| Setting                                             | Default | Meaning                                                             |
-| --------------------------------------------------- | ------- | ------------------------------------------------------------------- |
-| `BLOB_READ_WRITE_TOKEN`                             | none    | The web app's Blob store. Needed in production                      |
-| `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY`           | none    | Live prices through the socket. Without them prices are too old     |
-| `BOT_ALLOW_DEMO`                                    | off     | `true` lets this process trade on the demo exchange                 |
-| `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY` | none    | The key for the demo exchange                                       |
-| `BOT_ALLOW_LIVE`                                    | off     | `true` is one of the two things real money needs. See "Real money"  |
-| `BOT_PAPER_CASH`                                    | 1000    | Dollars that paper books start with before there are money settings |
-| `BOT_SHIFT_MINUTES`                                 | none    | 1 to 1440. The process hands over after this long                   |
-| `BOT_MAX_ORDER_CONTRACTS`                           | 10      | Ceiling: contracts in one order                                     |
-| `BOT_MAX_MARKET_LOSS`                               | 10      | Ceiling: dollars that one market may lose                           |
-| `BOT_MAX_OPEN_LOSS`                                 | 25      | Ceiling: dollars that all open positions and orders may lose        |
-| `BOT_MAX_DAILY_LOSS`                                | 25      | Ceiling: dollars lost in one day (New York time)                    |
-| `BOT_MAX_TOTAL_LOSS`                                | 100     | Ceiling: dollars lost in one run                                    |
-| `BOT_MAX_DRAWDOWN`                                  | 100     | Ceiling: dollars that a run may fall from its best point            |
-| `BOT_MAX_ORDERS_PER_MINUTE`, `BOT_MAX_OPEN_ORDERS`  | 30, 10  | Ceilings on how busy the bot may be                                 |
-| `DATABASE_URL`                                      | none    | With it, runs, orders, fills and the equity curve go to the journal |
+| Setting                                               | Default | Meaning                                                             |
+| ----------------------------------------------------- | ------- | ------------------------------------------------------------------- |
+| `BLOB_READ_WRITE_TOKEN`                               | none    | The web app's Blob store. Needed in production                      |
+| `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY`             | none    | Live prices through the socket, and real trades                     |
+| `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | none    | Another key for real trades. It is used in place of the one above   |
+| `BOT_ALLOW_DEMO`                                      | off     | `true` connects this process to the demo exchange, and to that only |
+| `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY`   | none    | The key for the demo exchange                                       |
+| `BOT_PAPER_CASH`                                      | 1000    | Dollars that paper books start with before there are money settings |
+| `BOT_SHIFT_MINUTES`                                   | none    | 1 to 1440. The process hands over after this long                   |
+| `DATABASE_URL`                                        | none    | With it, runs, orders, fills and the equity curve go to the journal |
 
-The ceilings count on the demo exchange and for real money. On paper the owner's
-limits are the only ones, so a smaller ceiling here never overrules the page.
+What a bot trades, how much and within which limits is not set here. The owner sets
+all of it on the Bot page and the Strategies page, and nothing in the code or the
+environment overrules that.
 
 A switch is on with exactly `true`. Any other value that is not empty or `false`
-is a mistake, and a mistake never switches something on. `BOT_ALLOW_LIVE` and
-`BOT_ALLOW_DEMO` cannot both be set: one process reads the prices of one
-exchange.
+is a mistake, and a mistake never switches something on. One process reads the prices
+of one exchange. With `BOT_ALLOW_DEMO=true` it therefore trades neither on paper nor
+with real money.
 
 Without `BLOB_READ_WRITE_TOKEN`, a process on a developer's computer keeps its
 documents in `data/documents/` of the repository, which the web app in
@@ -83,8 +79,10 @@ development reads too. That folder is git-ignored.
 
 ## The documents
 
-All six live under `bot/<user id>/` in the private store. Shapes are in
-`packages/core/src/bot.ts` and `packages/db/src/bot*.ts`.
+The paper bot's live under `bot/<user id>/` in the private store, and those of the bot
+with real money under `bot/<user id>/real/`. So the two never share a command, a book or
+a log. Shapes are in `packages/core/src/bot.ts` and `packages/db/src/bot*.ts`. In the
+database, runs with real money have the mode `live`.
 
 | Document                       | Written by   | Holds                                                              |
 | ------------------------------ | ------------ | ------------------------------------------------------------------ |
@@ -99,58 +97,74 @@ The list of commands is the page's audit log (`apps/web/app/api/bot/audit.ts`).
 The bot never reads it. A command is written there before `control.json` is
 changed, and what came of it is added afterwards: done, refused or failed. A
 line without an outcome means the answer got lost, so the command may or may
-not have arrived. Arm, new limits, new trading settings, the start and the end of the
-90-day run and clearing an order are not carried out when they cannot be written down. Disarm and stop are carried out all the same, and the page says
-that they are missing from the list.
+not have arrived. A stop is carried out even when it cannot be written down, and the
+page then says that it is missing from the list. Every other command is not carried out
+without its line.
 
 ### Commands
 
-The Bot page calls these functions of `@ktrader/db`. Each one changes
-`control.json` and raises its `revision`.
+The Bot page and the Strategies page call these functions of `@ktrader/db`. Each one
+changes `control.json` of the bot whose owner it gets (`BotOwner`, with `side: "real"` or
+`"paper"`) and raises its `revision`.
 
-| Function                                                        | What it does                                                                                                             |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `armBot(store, viewer, now, forMs, withMoney)`                  | Switches the bot on and gives the permission to trade until `now + forMs`. With no rule chosen, chooses the rule on duty |
-| `disarmBot(store, viewer, now)`                                 | Takes the permission back (`armedUntil: 0`). The run ends as `expired`, and what waits is canceled                       |
-| `stopBot(store, viewer, now, sells)`                            | Switches the bot off (`enabled: false`). The run ends as `stopped_by_owner`, and what waits is canceled                  |
-| `clearBotOrder(store, viewer, now, clientId)`                   | Gives an order without an answer up for lost. See "Orders"                                                               |
-| `setBotLimits(store, viewer, now, limits)`                      | New limits. They apply at the next look, also to a run that is under way                                                 |
-| `setBotMoney(store, viewer, now, settings, limits, newAccount)` | The paper account, the size of its trades and the limits, as one change. See "Money and trade size"                      |
-| `startPaperRun(store, viewer, now)`                             | The frozen plan, the limits and a new paper account of the 90-day run, as one change. See "The 90-day paper run"         |
-| `endPaperRun(store, viewer, now)`                               | Ends the 90-day run and goes back to the rule on duty, in a new paper account with the settings of a first arm           |
-| `setBotPlan(store, viewer, now, {mode, plan, flattenOnStop})`   | The rule, where to trade it, and whether a stop also sells. A new rule or mode ends the run                              |
-| `readBotControl(store, viewer)`                                 | The commands as the bot reads them. A missing or damaged document reads as off                                           |
-| `readBotStatus(store, viewer)`                                  | The bot's last status. Null when it never wrote one                                                                      |
+| Function                                                       | What it does                                                                                                                 |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `armBot(store, owner, now, forMs, withMoney)`                  | Starts the bot on the strategy it is assigned, until `now + forMs`, or until its owner stops it with null. Ends a 90-day run |
+| `stopBot(store, owner, now, sells)`                            | Switches the bot off (`enabled: false`). The run ends as `stopped_by_owner`, and what waits is canceled                      |
+| `assignRule(store, owner, now, rule)`                          | Another strategy. A bot that is on changes over at its next look. Ends a 90-day run                                          |
+| `setBotLimits(store, owner, now, limits)`                      | New limits. They apply at the next look, also to a run that is under way                                                     |
+| `setBotMoney(store, owner, now, settings, limits, newAccount)` | The size of the trades and the limits, and on paper the account, as one change. See "Money and trade size"                   |
+| `startPaperRun(store, owner, now, isNew, forMs)`               | Starts the paper bot on the 90-day run, or lets it go on. See "The 90-day paper run"                                         |
+| `clearBotOrder(store, owner, now, clientId)`                   | Gives an order without an answer up for lost. See "Orders"                                                                   |
+| `setBotPlan(store, owner, now, {mode, plan, flattenOnStop})`   | The rule, where to trade it, and whether a stop also sells. No page calls it. It is for the demo exchange                    |
+| `readBotControl(store, owner)`                                 | The commands as the bot reads them. A missing or damaged document reads as off                                               |
+| `readBotStatus(store, owner)`                                  | The bot's last status. Null when it never wrote one                                                                          |
 
-After a disarm or a stop the bot holds its positions to the result, unless
-`flattenOnStop` is set. It trades again only after a new `armBot`.
+After a stop the bot holds its positions to the result, unless `flattenOnStop` is set.
+It trades again only after a new start.
 
 Whether a stop also sells is chosen in the stop dialog of the Bot page. The
 choice goes into `control.json` in the same change as the stop. It belongs to
-that stop: on paper `armBot` sets `flattenOnStop` back to false, so a loss limit
-or the end of a permission does not sell later because of it. The choice is there on paper
-only. On the demo exchange and with real money the page does not show it, and
-`stopBot` leaves the setting as it is. The bot stops in every case.
+that stop: on paper `armBot` sets `flattenOnStop` back to false, so a loss limit does not
+sell later because of it. The choice is there on paper only. With real money and on the
+demo exchange the page does not show it, and what the bot holds goes to its result. The
+bot stops in every case.
 
-**The rule on duty** is `learned-odds` bought in every minute that qualifies
-(`EVERY_MINUTE` in `packages/core/src/rules/every-minute.ts`, `defaultPlan()` in
-`@ktrader/core`), on paper, in a run that does not count. `armBot` writes it into
-the plan when the owner has chosen nothing. It also replaces the rule that was on
-duty before, `learned-odds` once a window, when that is the plan of a paper run
-that does not count. Any other plan that was chosen is never replaced.
+### Which strategy a bot trades
+
+The page **Strategies** lists every strategy version of the catalog
+(`packages/core/src/strategy/catalog.ts`), the owner's saved rules, and any other rule
+that a bot has traded. Next to each it shows what it would have made on Kalshi's prices,
+how its backtests came out and what each bot made with it. A button assigns it to the
+real-money bot or to the paper bot. `docs/strategies.md` says how the results are worked
+out.
+
+- A bot that is on ends the run of the old strategy and starts one for the new strategy
+  at its next look, within seconds. What it holds stays in its account.
+- A bot that is off trades the new strategy from its next start on.
+- A bot that was assigned nothing takes `defaultPlan()` at its first start: learned odds
+  in every minute that qualifies (`EVERY_MINUTE` in
+  `packages/core/src/rules/learned-odds.ts`). `armBot` never replaces a strategy that was
+  assigned.
+
+The command names the strategy (`version:learned-odds@2`, `saved:<id>` or `run:<id>`),
+and the server looks its rule up. A page never sends a rule.
 
 ### Money and trade size
 
 The strategy decides what to buy, at what price and when. Everything about the
 money is the owner's, in "Trading settings" on the Bot page: `BotMoney` in
-`packages/core/src/money.ts`, next to the limits in `control.json`.
+`packages/core/src/money.ts`, next to the limits in `control.json`. Each bot has its own.
 
-| Setting    | Meaning                                                                              | At the first arm     |
-| ---------- | ------------------------------------------------------------------------------------ | -------------------- |
-| `bankroll` | What a new paper account starts with                                                 | $1,000               |
-| `sizing`   | By the edge (`kelly`), a share of the account, the same money, or the same contracts | half the Kelly stake |
-| `minTrade` | A smaller trade is raised to this                                                    | $10                  |
-| `maxTrade` | A larger trade is cut to this. Null for no cap                                       | $250                 |
+| Setting    | Meaning                                                                              | On paper at first    | With real money at first |
+| ---------- | ------------------------------------------------------------------------------------ | -------------------- | ------------------------ |
+| `bankroll` | What a new paper account starts with                                                 | $1,000               | The cash at Kalshi       |
+| `sizing`   | By the edge (`kelly`), a share of the account, the same money, or the same contracts | half the Kelly stake | 10 contracts             |
+| `minTrade` | A smaller trade is raised to this                                                    | $10                  | none                     |
+| `maxTrade` | A larger trade is cut to this. Null for no cap                                       | $250                 | none                     |
+
+The values in the table are what a first start writes (`DEFAULT_MONEY`, `REAL_MONEY`). The
+owner can change every one of them at any time.
 
 - **By the edge.** The Kelly stake is the share of the account that grows it
   fastest over time when the odds are right. It is larger the more the odds beat
@@ -166,38 +180,29 @@ money is the owner's, in "Trading settings" on the Bot page: `BotMoney` in
 - **New sizes and limits** apply at the bot's next look, also to a run that is
   under way. The page has three presets, Steady, Bold and All in, that fill in
   the form for the account value typed there.
-- **A new account** opens when the account value changes or when the owner asks to
-  start over. The run ends and the permission is taken back. The next arm opens the
-  account once everything the old one holds has its result. The trade record in
-  the database stays.
+- **A new paper account** opens when the account value changes or when the owner asks
+  to start over. The run ends, and a bot that is on goes on in the new account once
+  everything the old one holds has its result. The trade record in the database stays.
+- **With real money** there is no account to open. The bot reads the cash from Kalshi at
+  its start and again while it runs, so money that is paid in or taken out counts at once.
 
-The settings count on paper only, and the size only for a plan that does not count
-as proof. The checksum of a counted rule names its size, so there the size in the
-rule trades. The rule's size also trades while `money` is null. A new account that is
-asked for opens on paper for every plan, also for one that counts.
+The size does not count for a plan that counts as proof, nor on the demo exchange. The
+checksum of a counted rule names its size, so there the size in the rule trades. The
+rule's size also trades while `money` is null.
 
-The first `armBot` on paper writes the values in the table, and `PAPER_LIMITS` in
-place of limits that nobody changed. A bot from before there were money settings
-takes a document that has them for a damaged one, also when they are null, and goes
-off. Such a bot leaves `money` out of its status. Then the page writes none, an arm
-takes out those that are there, and the page shows the command that brings the bot to
-the commit the web app itself runs.
-
-**Going back to an older version.** An older bot stays off until the page arms it
-again. The money settings are lost with that arm, so the next version that knows
-them starts with the values in the table, and keeps the paper account there is. An
-older web app also takes a document with money settings for a damaged one. So put the
-bot back first and arm it from the current web app. Only then put the web app back.
-A month's list of commands that has a `money` or a `paper_run` command is damaged to a
-web app that does not know them: until the next month it then refuses to arm, to change limits and to clear
-an order. Disarming and stopping still work.
+**An older bot.** A bot from before there were money settings, or from before a limit
+could be switched off, takes a document that has them for a damaged one and goes off. A
+bot says in its status what it knows (`money`, `openEnds`). For an older one the page
+writes nothing it cannot read, and shows the command that brings the bot to the commit
+the web app itself runs. An older web app reads newer documents and a newer list of
+commands as damaged too. So going back, put the bot back first and the web app after it.
 
 `maxTrade` counts the price at the moment of the order. A rule with `maxSlippage` may
 pay up to that much more for each contract. The limits count the highest price.
 
-A bot that reads a new account and a new arm at once ends the run and does not start
-another, because an arm has to be newer than the end of the last run. So while a run
-is on, the page arms the bot only after it has read the last command.
+A bot that reads a new account and a new start at once ends the run and does not start
+another, because a start has to be newer than the end of the last run. So while a run
+is on, the page starts the bot only after it has read the last command.
 
 **Buying in turns.** A rule with `every: 60` looks once a minute, counted back from
 the close, and may buy again while it holds what it bought before. With 14 to 2
@@ -213,7 +218,7 @@ the same.
 
 `permission(control, switches, lastEndTs, now)` in `@ktrader/core` is the one
 function that decides whether the bot may open positions. The page can call it
-to say what an arm would still need. It answers with one sentence.
+to say what a start would still need. It answers with one sentence.
 
 ### Status
 
@@ -227,7 +232,7 @@ The fields the page needs most:
 | `stopReason`                                                      | Why the last run ended. Null while it runs                                                             |
 | `problem`                                                         | Why no new position would be opened right now, although the bot may trade. Null when fine              |
 | `revision`                                                        | The revision of the commands it has read. Behind the page's: the command has not arrived               |
-| `mode`, `liveAllowed`                                             | Where it trades, and whether the process was started with `BOT_ALLOW_LIVE=true`                        |
+| `mode`                                                            | Where it trades: `live` for real money, `paper` or `demo`                                              |
 | `limits`                                                          | The limits in force. See "Limits and stops"                                                            |
 | `cash`, `atRisk`, `pnlToday`, `pnlTotal`, `feesTotal`, `drawdown` | Micro-dollars. With `limits` they give the distance to every stop                                      |
 | `money`                                                           | The money settings in force. Null when the size in the rule trades. Missing from an older bot          |
@@ -235,27 +240,30 @@ The fields the page needs most:
 | `prices`                                                          | Which exchange the prices come from, and when the newest one was quoted                                |
 | `openOrders`, `positions`                                         | As the books have them                                                                                 |
 | `rule`                                                            | `{checksum, counted}` of the run. Null before the first run                                            |
+| `strategy`                                                        | `bodyHash` of the rule of the run, which names the strategy version. Missing from an older bot         |
+| `openEnds`                                                        | True for a bot that knows limits that are off and a permission without an end                          |
 | `shift`                                                           | `{holder, startedTs, endsTs, leaseUntil}` of the process that trades                                   |
 | `signals`                                                         | `{seq, hash}`: the end of the signal log as far as it is in the store                                  |
 
-`halted` means the bot stopped itself and wants the owner to look: a loss limit,
+`halted` means the bot stopped itself and wants the owner to look: a limit for the run,
 books that do not match the exchange, an order whose fate nobody can find out,
 a signal log that was changed, or saved books it cannot read.
 
 ## Permission, runs and the frozen rule
 
-A run starts when the bot is enabled, has a plan of the kind `rule`, and holds a
-permission that is in force: `armedUntil` is ahead, `armedTs` is not in the
-future, and the permission is newer than the end of the last run. A run that
-ended, for whatever reason, is never taken up again by the permission it ended
-under. The owner arms again.
+A run starts when the bot is enabled, has a strategy, and holds a permission that is in
+force: `armedUntil` is null or ahead, `armedTs` is not in the future, and the permission is
+newer than the end of the last run. The start on the Bot page gives it, and it lasts until
+the owner stops the bot. An older bot knows no permission without an end and gets 31 days.
 
-A permission lasts 31 days at most on paper and on the demo exchange, and 7
-days at most for real money.
+A run that ended by itself, at a loss limit for example, is never taken up again by the
+permission it ended under. The owner starts the bot again. When the owner's own change
+ended it, such as another strategy or a new paper account, the bot starts the next run by
+itself.
 
 **A run that counts.** A plan with `counted: true` carries the checksum of the
 rule that was frozen (`ruleChecksum(rule)`, for example
-`r1-0847eec978deb71d3b1611a67156` for the rule on duty and
+`r1-0847eec978deb71d3b1611a67156` for learned odds in every minute and
 `r1-1b6d588ca912fe0f84f8644cd82d` for `learned-odds` once a window). The checksum names what
 the rule decides as this version of the code trades it: the rule is run on 240
 made-up markets and its answers are hashed. The bot refuses to start a counted
@@ -263,8 +271,6 @@ run when the plan's checksum differs from the one its own code computes, and it
 ends a run when the plan's rule changes under it. So a result that counts was
 made by the rule that was frozen, and by nothing else. The checksum is in the
 `run` line of the signal log and in `status.rule`.
-
-A plan of the kind `playbook` is refused: this bot trades one rule.
 
 ### The 90-day paper run
 
@@ -275,7 +281,7 @@ that judges the run (`judgePaperRun`).
 
 |         |                                                                         |
 | ------- | ----------------------------------------------------------------------- |
-| Rule    | The rule on duty with 100 contracts in each order, as a run that counts |
+| Rule    | Learned odds in every minute, 100 contracts an order, a run that counts |
 | Account | A new paper account with $10,000                                        |
 | Passes  | With a profit of $2,554 or more after 90 days                           |
 | Stops   | At a fall of $3,609 from its best point                                 |
@@ -284,14 +290,13 @@ that judges the run (`judgePaperRun`).
   line and all that can be open at once, so the cash never runs out first. The limit
   for one market is $1,300, which fits 13 buys of 100 contracts at any price. The
   limits for the day, for everything open and for the whole run are the size of the account.
-- **Starting and ending.** Both open a new paper account, end the run under way and
-  take the permission back. The 90 days count from the start, not from the first arm.
-  Days without a permission count too.
-- **The permission lasts 31 days at most**, so the owner arms again at least twice more.
-  An arm that comes before the last one runs out changes nothing: the same run goes
-  on. When it comes later, the bot starts another run in its history, and the profit,
-  the fees and the best point of the account go on where they were. Any other run
-  starts its books anew with each arm.
+- **Starting and ending.** "Start the 90-day run" opens its paper account and starts the
+  bot in one step. The 90 days count from then, and days on which the bot is stopped count
+  too. A stop does not end the run: the same button lets it go on. The run ends when the
+  bot is started on its strategy, or when another strategy is assigned. Both open a normal
+  paper account, and the page asks first.
+- **Its books go on** over every stop and start. Any other run starts its profit and its
+  best point anew.
 - **It comes to rest just before the stop line.** An order that could take the fall past
   $3,609 is refused. A rule that counts keeps its size, so the order is not made
   smaller. With less than $100 left the bot buys only what is cheap enough to fit. When
@@ -299,8 +304,8 @@ that judges the run (`judgePaperRun`).
   the bot switches itself off.
 - **After 90 days** the bot ends the run by itself. What it still holds goes to the
   result, and that can still change whether the run passed.
-- **A run that is over is never armed again.** The page refuses it, and a bot that is
-  armed all the same ends the run at once. The owner ends it on the page first.
+- **A run that is over is never taken up again.** Its button then begins another one,
+  with a new account and 90 new days.
 - **While it is on**, the page changes neither the limits nor the trading settings.
 - **An older bot** would trade the plan in the account there is. So the page starts the
   run only with a bot that names its account in `paperOpenedTs`, and shows the
@@ -320,13 +325,21 @@ each market of a run.
 
 ## Limits and stops
 
-Every order passes `checkOrder` of `packages/core/src/risk` before it is saved.
-On paper the limits are `control.limits`. Anywhere else they are the stricter of
-those and the ceilings in the bot's environment, value by value. `checkOrder` looks at the size, the worst loss of
-the market, of everything open, of the day and of the run, the fall from the
-best point, the age of the quote, the time to the close, and how many orders
-are open and were sent in the last minute. It counts orders that wait and
-orders whose fate is unknown at their full size.
+Every order passes `checkOrder` of `packages/core/src/risk` before it is saved. The
+limits are `control.limits`, which the owner sets on the Bot page. There are no others: the
+code and the environment hold no ceiling of their own. Each limit can be switched off,
+which is null in the document.
+
+| Limit                                                    | On paper at first | With real money at first |
+| -------------------------------------------------------- | ----------------- | ------------------------ |
+| Contracts in one order                                   | 10,000            | 10                       |
+| Loss on one market, and on everything that is open       | $250 and $500     | off                      |
+| Loss in one day (New York time)                          | $500              | $60                      |
+| Loss of the run, and fall from the best point            | $1,000 each       | off                      |
+| Orders in a minute, and orders that are open at one time | 60 and 20         | off                      |
+| Age of the price, and time left before the close         | 5 seconds each    | 5 seconds each           |
+
+`checkOrder` counts orders that wait and orders whose fate is unknown at their full size.
 
 A refused order is not sent. The signal is still written to the log, once per
 market, side and reason, with `order: null` and the reason in `refused`. A rule
@@ -337,10 +350,14 @@ the signal log, because it is no signal. The live log says it once for each
 reason, and `unsold` in the status says it until a sale goes out. It is not in
 `problem`, because the bot may go on buying.
 
-At every look the bot also asks `lossStop`: the loss of the day, the loss of
-the run and the fall from the best point. When one of them is reached the run
-ends, waiting orders are canceled, the gateway is halted, and the bot switches
-itself off. The status says `halted` and which limit it was.
+At every look the bot also asks `lossStop`.
+
+- **The loss of the day** pauses the bot. It opens nothing new until midnight in New York,
+  or until a win brings the loss below the limit, and then goes on by itself. What it holds
+  is still managed. The status says `halted` with the problem `DAY_PAUSE`.
+- **The loss of the run** and **the fall from the best point** end the run. Waiting orders
+  are canceled and the status says `halted` and which limit it was. The owner starts the
+  bot again.
 
 A trade counts on the New York day it traded, a result on the day it was booked.
 Fills can be reported late and in another order than they traded, and what a sale
@@ -351,12 +368,12 @@ fills are forgotten together with their market. Books that an older bot saved co
 without them. For such a market the order counts from the next fill on.
 
 The loss of a day counts across runs. A run that starts after a loss on the
-same day starts that far below its best point, so arming again does not buy a
-second daily limit. `pnlTotal` in the status counts that way too. `pnlRun` is the
+same day starts that far below its best point, so a new start does not begin the
+day's limit anew. `pnlTotal` in the status counts that way too. `pnlRun` is the
 profit of the run alone, and the page shows that one as "This run".
 
 **What counts to which run.** What an ended run still holds stays in the account when
-the bot is armed again before the result is in. The live log says so when the new run
+the next run starts before the result is in. The live log says so when the new run
 starts. The profit and the fees of a run come from its own orders alone: a result
 counts to the run that bought, also when that run is over by then. Its row and its
 curve in the history get it. When a later run sells what an earlier one bought, the
@@ -389,14 +406,14 @@ than the best bid. Without it positions are held to the result.
 - An order without an answer for 15 seconds is `unknown`. If its fate is still
   unknown two minutes after its last chance to trade, the run ends
   (`unknown_order`) and the status says `halted`. The order stays in the books
-  as open. Arming again does not help while it is there: the new run ends at
+  as open. A new start does not help while it is there: the new run ends at
   once for the same reason. On paper, a restart of the process ends the order.
   On an exchange the gateway keeps asking, and writes the order off once the
   exchange's lists prove that it never arrived.
 - The owner can also clear such an order on the Bot page ("Clear this order",
   below the waiting orders). Look at the exchange first. The page writes the
   order's id into `clearedOrders` in `control.json`. The bot then counts the
-  order as over, with a line in the signal log, and can be armed again. It goes
+  order as over, with a line in the signal log, and can be started again. It goes
   by its own books: it clears only an order without an answer, two minutes after
   its last chance to trade, and only once the run has ended. It sends nothing to
   the exchange. The id stays used, and a trade that turns up later is still
@@ -567,8 +584,7 @@ doubt:
 
 So a paper fill is never better than the true price. It can still be better
 than a real fill would have been: a real order moves the market, and the paper
-order does not. That is what the demo exchange and, later, small real sizes are
-for.
+order does not. The trade record of the real-money bot is what shows the difference.
 
 ## The demo exchange
 
@@ -592,19 +608,22 @@ exchange come from the stream only.
 
 ## Real money
 
-Real money is not connected. `apps/bot/src/venues.ts` is the only place that
-makes a gateway, and for the mode `live` it throws. No code path in this
-version makes a `KalshiGateway` in live mode.
+The real-money bot is a trader of its own in the same process, with the live gateway
+(`apps/bot/src/venues.ts`). It trades when its owner has pressed Start on the real-money
+side of the Bot page, and until the owner presses Stop.
 
-The rules for the day it is connected are already in force and tested:
+- **The key.** It uses `KALSHI_TRADE_API_KEY_ID` and `KALSHI_TRADE_PRIVATE_KEY` when they are
+  set, and otherwise the key that reads the prices. The key needs the right to trade at
+  Kalshi. Without one, or when Kalshi refuses it, the Bot page says what to set, and the
+  paper bot goes on.
+- **The money.** The books start with the cash at Kalshi. The profit, the fees and the
+  limits count what the bot itself trades.
+- **The strategy, the size and the limits** are what the owner chose. See "Which strategy
+  a bot trades", "Money and trade size" and "Limits and stops".
+- **The books** are compared with Kalshi's positions every 30 seconds. See "Orders".
 
-- The process must be started with `BOT_ALLOW_LIVE=true`.
-- The plan must count and carry its checksum.
-- The owner must have armed it freshly: a permission of 7 days at most, not
-  run out, not dated in the future, and newer than the end of the last run.
-
-With all three, the bot of today answers: `This version of the bot does not
-trade with real money. It trades on paper and on the demo exchange.`
+No test, script or check places a real order. The tests run the same trader against a
+stand-in for the exchange on this computer.
 
 ## Tests
 
@@ -615,8 +634,9 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 
 | File                              | What it proves                                                                                                    |
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `trader.test.ts`                  | The paper bot: arming, limits, save then log then send, stops, results, the quotes after a signal, counted runs   |
-| `guards.test.ts`                  | Real money refused, restart, handover, a lost lease, an order nobody can find, the log and its checker, bad books |
+| `real.test.ts`                    | Real money on a stand-in exchange: starts, sizes, another strategy, cash that changes, a refused or missing key   |
+| `trader.test.ts`                  | The paper bot: starting, limits, save then log then send, stops, results, the quotes after a signal, counted runs |
+| `guards.test.ts`                  | Permission, restart, handover, a lost lease, an order nobody can find, the log and its checker, bad books         |
 | `turn-trace.test.ts`              | The live log: every turn told once, missed turns, refusals                                                        |
 | `safety.test.ts`                  | New code, a broken log or database, results and trades that come late, changed limits, saves without an answer    |
 | `activity.test.ts`                | Saving the live log: how often, two processes, a store that fails, nothing secret in a line                       |
@@ -659,8 +679,9 @@ only.
   commands every five seconds is about 17,000 reads a day.
 - **The status after a stop by the gateway.** If the gateway comes up already
   halted, a run that is under way stays `running` with `problem` set, and no
-  new position is opened until the owner arms again.
-- **One rule.** Playbook plans are refused.
+  new position is opened until the owner starts the bot again.
+- **Trades made by hand** on the same Kalshi account, in a market where the bot trades too,
+  make its books differ from the exchange's positions. The bot then ends its run.
 - **On a server** it is one process (`docs/bot-on-aws.md`). A broken machine
   stops the bot until AWS or the owner starts it again. Shifts work too, in a
   function that runs for a set time. The bot is never part of the web app.

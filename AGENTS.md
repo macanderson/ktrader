@@ -2,7 +2,8 @@
 
 Real-time signal terminal for Kalshi's Bitcoin contracts: the 15-minute up/down
 markets and the hourly price-level ladders. It shows signals, links to the
-contract, backtests rules and can run one through a separate, guarded bot.
+contract, backtests rules and trades the strategies its owner assigns through a
+separate bot, with real money or on paper.
 Today it serves its owner. It is becoming a paid product for many customers.
 
 New here? If there is a `handoff/` folder, start with `handoff/README.md`: what is unfinished and what comes next.
@@ -18,7 +19,7 @@ customers' bots.
 | `apps/web`                      | Next.js 16 App Router: UI, Route Handlers, scheduled jobs, the Web Worker that runs the engine. Sign-in, checkout and admin for customers                                        |
 | `apps/engine`                   | Market work on AWS: reads Kalshi and the price sources once, runs every model, saves and publishes signals                                                                       |
 | `apps/stream`                   | Sends each signed-in customer the signals they pay for, as server-sent events                                                                                                    |
-| `apps/bot`                      | The trading process. Paper by default. For customers: workers that each run many bots, one isolated trader per bot                                                               |
+| `apps/bot`                      | The trading process: one bot with real money and one on paper. For customers: workers that each run many bots, one isolated trader per bot                                       |
 | `apps/recorder`                 | The recorder. Writes down order books, trades and the index as they happen. Only reads                                                                                           |
 | `packages/core`                 | The engine's math. Pure and deterministic: odds, fees, signals, flow, learning, rules, simulator, limits. `src/platform`: shared types, access, prices, profit share, allocation |
 | `packages/contracts`            | The registry and loader of contract types, with one sample contract type and one sample strategy                                                                                 |
@@ -93,7 +94,8 @@ sealed weeks, which follows its own plan.
   owner alone, and customers get practice data. Code checks this with
   `rightsProblem`. Never commit Kalshi's data, and never republish it
   without that right.
-- **Launch gates.** Signals, bots and profit share for customers are off until an
+- **Launch gates.** They are about customers and never about the owner's own account.
+  Signals, bots and profit share for customers are off until an
   operator opens each gate with its evidence. The server checks the gate. Never
   open one in a migration, a default, a script or a test against real storage.
 - **Price sources.** Use Kraken, Bitstamp and the official index that Kalshi relays,
@@ -102,13 +104,16 @@ sealed weeks, which follows its own plan.
   rule out indexes, fair values, derived works or trading algorithms built on it.
   Deribit's public options data may be used for research only (the owner's decision
   of 28 December 2026). It is never an input to a trading rule or a page.
-- **Orders.** Only `apps/bot` may place one, and only through an `OrderGateway`
-  behind the limits in `packages/core/src/risk`. The web app never does. Real
-  money needs `BOT_ALLOW_LIVE=true` in the bot's environment and a fresh arm by
-  the person whose account it is. For a customer the bot trades only with that
-  customer's key, that customer's arm and an open bots gate. When the arm, the
-  access or the gate ends, it opens nothing new and may only close what the
-  customer holds. Never place a real order in a test, a script or a check.
+- **Orders.** Only `apps/bot` may place one, through an `OrderGateway`. The web app
+  never does. The owner's bot trades exactly what the owner's settings and the
+  assigned strategy say, with real money and on paper: the owner starts it, and no
+  limit, ceiling, switch or gate of the code's own stands in between (the owner's
+  decision of 29 December 2026). Do not add one, and do not add texts that argue
+  against real money. Say plainly what a strategy made in its tests and how sure
+  that is. For a customer the bot trades only with that customer's key, that
+  customer's start and an open bots gate. When the start, the access or the gate
+  ends, it opens nothing new and may only close what the customer holds. Never place
+  a real order in a test, a script or a check.
 - **Access.** `isAllowed` in `packages/core/src/platform/access.ts` is the only rule
   for what an account may use. Do not decide it anywhere else.
 - **Determinism.** `packages/core` never reads the clock, a random source, the

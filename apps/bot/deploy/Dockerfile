@@ -1,4 +1,4 @@
-# The ktrader paper bot as a container.
+# The ktrader bot as a container.
 #
 # Build it from the root of the repository, because the bot uses the packages
 # next to it:

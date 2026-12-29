@@ -63,7 +63,7 @@ test.describe("Strategies", () => {
     const fresh = card(main, "3.")
     await expect(fresh).toContainText("Not followed yet.")
     await expect(
-      fresh.getByRole("button", { name: /to the real-money bot$/ })
+      fresh.getByRole("button", { name: /^Assign to the real-money bot/ })
     ).toBeEnabled()
     await every.getByRole("button", { name: "The rule" }).click()
     await expect(
@@ -83,7 +83,7 @@ test.describe("Strategies", () => {
     const favorites = card(main, "4.")
     await favorites
       .getByRole("button", {
-        name: "Assign Learned odds 4 to the real-money bot",
+        name: "Assign to the real-money bot: Learned odds 4",
       })
       .click()
     await expect(favorites).toContainText(
@@ -110,7 +110,7 @@ test.describe("Strategies", () => {
   }) => {
     const main = await open(page, context, "proof")
     const button = card(main, "4.").getByRole("button", {
-      name: "Assign Learned odds 4 to the paper bot",
+      name: "Assign to the paper bot: Learned odds 4",
     })
     await button.click()
     const dialog = page.getByRole("dialog")

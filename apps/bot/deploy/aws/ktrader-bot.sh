@@ -1,11 +1,8 @@
 #!/bin/bash
-# Runs the paper bot on its server in AWS. `ktrader-bot help` says how.
+# Runs the bot on its server in AWS. `ktrader-bot help` says how.
 # docs/bot-on-aws.md has the steps in order. No secret is ever printed or
 # written to the disk: the keys come from Parameter Store at every start and
 # live in memory only.
-#
-# It trades on paper only. The four settings below are all the bot gets, and
-# there is no way here to give it another one.
 set -euo pipefail
 
 CODE=/opt/ktrader
@@ -23,21 +20,42 @@ parameter() {
     --name "$PARAMETERS/$1" --query Parameter.Value --output text
 }
 
+# The same for one that need not be there: empty when it is missing. Anything else
+# that goes wrong stops the start, so that the bot never trades with the other key
+# because AWS did not answer.
+optional_parameter() {
+  local why
+  parameter "$1" 2>/dev/null && return
+  why=$(parameter "$1" 2>&1 >/dev/null || true)
+  [[ $why == *ParameterNotFound* ]] ||
+    fail "$1 could not be read from Parameter Store."
+}
+
+# An environment file has one line for each setting, and a PEM file has many.
+one_line() {
+  if [[ $1 == -----BEGIN* ]]; then base64 -w0 <<<"$1"; else echo "$1"; fi
+}
+
 # Called by systemd before every start.
 secrets() {
-  local file=/run/ktrader/bot-$1.env id key token database
+  local file=/run/ktrader/bot-$1.env id key trade_id trade_key token database
   id=$(parameter KALSHI_API_KEY_ID)
   key=$(parameter KALSHI_PRIVATE_KEY)
   token=$(parameter BLOB_READ_WRITE_TOKEN)
   database=$(parameter DATABASE_URL)
-  # An environment file has one line for each setting, and a PEM file has many.
-  [[ $key == -----BEGIN* ]] && key=$(base64 -w0 <<<"$key")
+  key=$(one_line "$key")
+  # Another key for real orders, for whoever wants one.
+  trade_id=$(optional_parameter KALSHI_TRADE_API_KEY_ID)
+  trade_key=$(optional_parameter KALSHI_TRADE_PRIVATE_KEY)
+  trade_key=$(one_line "$trade_key")
   umask 077
   mkdir -p "$(dirname "$file")"
   rm -f "$file"
   {
     echo "KALSHI_API_KEY_ID=$id"
     echo "KALSHI_PRIVATE_KEY=$key"
+    echo "KALSHI_TRADE_API_KEY_ID=$trade_id"
+    echo "KALSHI_TRADE_PRIVATE_KEY=$trade_key"
     echo "BLOB_READ_WRITE_TOKEN=$token"
     # In quotes, because a "#" would start a comment.
     echo "DATABASE_URL='$database'"

@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  The ktrader paper bot: one small server that trades on paper against live
-  Kalshi prices. It cannot place a real order. See docs/bot-on-aws.md.
+  The ktrader bot: one small server that trades with real money and on paper, on
+  live Kalshi prices. See docs/bot-on-aws.md.
 
 Parameters:
   Commit:

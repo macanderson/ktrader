@@ -172,16 +172,17 @@ locked days can be loaded.
   finished markets would tell its owner nothing about the rule, and anything more would
   be a result.
 
-**The bot** is a separate process. The web app writes a `BotControl` document;
-the bot reads it every few seconds and writes `BotStatus`.
+**The bot** is a separate process that runs two bots for its owner: one with real money
+and one on paper. For each, the web app writes a `BotControl` document; the bot reads it
+every few seconds and writes `BotStatus`.
 
 | Layer       | What it does                                                                                        |
 | ----------- | --------------------------------------------------------------------------------------------------- |
-| Default     | Off, and on paper. A missing or unreadable control document means off                               |
-| Real money  | Needs `BOT_ALLOW_LIVE=true` in the bot's own environment, a live rule and a fresh arm from the page |
-| Ceilings    | Hard limits in the bot's environment. The lower of those and the page's limits applies              |
-| Arming      | Runs out by itself                                                                                  |
-| Every order | Checked against limits, quote age, time to close and existing positions before it is sent           |
+| Default     | Off. A missing or unreadable control document means off                                             |
+| Start       | The owner's, on the Bot page, for each of the two. It lasts until the owner stops the bot           |
+| Strategy    | The one the owner assigned on the Strategies page                                                   |
+| Limits      | The owner's, on the Bot page. Each can be switched off. The code and the environment hold no others |
+| Every order | Checked against those limits before it is sent                                                      |
 | Expiry      | Every waiting order expires about 10 seconds ahead and is renewed every 5 while the bot is healthy  |
 | Stop        | Trips the run's order group: it cancels everything and refuses new orders. Then clears `enabled`    |
 | Doubt       | An order whose answer got lost freezes its market until its fate is proven                          |
@@ -190,8 +191,7 @@ the bot reads it every few seconds and writes `BotStatus`.
 Kalshi has no automatic cancel on disconnect. So nothing may depend on the bot
 being alive: waiting orders expire within seconds, every order carries
 `cancel_order_on_pause`, the order group caps how much can fill in 15 seconds, and
-a position is never larger than its limits. When the bot's status is stale the page
-says so.
+what is held goes to its result. When the bot's status is stale the page says so.
 
 **A lost answer** is the dangerous moment: the order may exist or not, and sending it
 again can create a second one. Kalshi does not promise to refuse a repeated client id.
@@ -210,54 +210,42 @@ again can create a second one. Kalshi does not promise to refuse a repeated clie
 **Closing after a stop** happens outside the order group, because a tripped group
 refuses every new order. Only orders that can only reduce a position are allowed then.
 
-**The one loss limit Kalshi itself enforces** is money. An order sent through the API can
-only use what is already on the exchange shard of its market, so from the first day the
-owner keeps there only what the bot may lose. A numbered subaccount with a trading key
-locked to it is stronger, and the setup guide recommends it for real money.
+**The money at Kalshi.** An order sent through the API can only use what is already on the
+exchange shard of its market. A numbered subaccount with a trading key locked to it can
+keep the bot's money apart from the rest.
 
 **Where it runs.** Only one copy may trade. The bot holds a lease in its own state document, taken by
 compare-and-swap, and a copy that loses the lease closes its gateway. That lets it run in two ways. As
-one always-on process, on a small server in AWS Ohio, where Kalshi's own addresses are: that is how the
-paper bot is meant to run (`docs/bot-on-aws.md`), and an update starts the new version next to the old one. Or as shifts
+one always-on process, on a small server in AWS Ohio, where Kalshi's own addresses are: that is how it is
+meant to run (`docs/bot-on-aws.md`), and an update starts the new version next to the old one. Or as shifts
 (`BOT_SHIFT_MINUTES`), each handing over to the next, in a Vercel project of its own and never inside the
-web app. The paper bot may run either way. Real money is not connected in this version; when it is, it
-should be the one always-on process. `docs/bot.md` has the settings, the documents and the commands.
+web app. `docs/bot.md` has the settings, the documents and the commands.
 
-## The playbook
+## Strategies and their results
 
-Markets change, so one rule for all times is not enough, and switching rules by feel is
-how people fool themselves. The playbook does it by record:
+The strategies and their versions are a list in the code
+(`packages/core/src/strategy/catalog.ts`). A version that never earned anything in the tests
+is taken out of it. A result belongs to the rule that made it, whatever the size
+(`bodyHash`), so backtests and runs of any size count for the same version.
 
-- Every rule in it is followed on paper all the time. Each finished window is replayed with
-  the backtester's own code (`playWindow`), fifteen minutes after the bot could have traded it.
-- What is known about a rule is an estimate of what it makes per contract after fees, with
-  its doubt, separately for calm and wild markets (`playbook/belief.ts`). It starts as a
-  loser, because nearly every rule we tested was one, and old results fade.
-- Before a window opens at most one rule is picked: the one with the best outlook in the
-  market of that moment, and only when it is at least 95% likely to earn money. Its size
-  grows with the evidence. Otherwise nobody trades, which is the normal answer.
-- A rule keeps the window it was picked for and closes what it opened.
+`advanceStrategies` in `packages/live/src/strategies.ts` follows every version on Kalshi's
+real prices with the other jobs. Each finished event is replayed with the backtester's own
+code (`playEvent`), one contract a trade, whether or not a bot trades it. All of it can be
+worked out again from Kalshi's past prices, so losing the document costs a few minutes and
+nothing else. A version that is new in the list gets the last 45 days too.
 
-`advancePlaybook` in `packages/live/src/playbook.ts` keeps the record in the document store,
-once a minute with the other jobs. All of it can be worked out again from Kalshi's past
-prices, so losing the document costs a few minutes and nothing else. While the record is
-behind or belongs to other rules, nobody trades.
+All price levels of an hour settle on one number, so an hour counts as one result however
+many levels a rule traded. The hour that ends at 5 PM in New York is left out, because its
+levels trade for a day or a week.
 
-A result is known about ten seconds after a window closes, when the next one is already
-open. So the newest result a pick can use is from the window before the last.
+One price a minute cannot say where a waiting order stood in the queue. The replay counts it
+as last in line: it fills only when a trade goes through its price. It also looks once a
+minute, where the bot would bid again within seconds. So the results of a strategy whose
+orders wait have fewer fills than the bot would get, and the page says so.
 
-There are two playbooks, and each keeps a record of its own. One follows the rules for the
-15-minute windows, the other the rules for the hourly price levels (`PLAYBOOKS` in
-`packages/live/src/playbook.ts`). All price levels of an hour settle on one number, so an
-hour counts as one result however many levels a rule traded (`playEvent`). The hour that ends
-at 5 PM in New York is left out, because its levels trade for a day or a week.
-
-The hourly rules are followed on paper only. `Hourly patient favorite` waits in the order
-book, and one price a minute cannot say where it stood in the queue. The playbook counts it as
-last in line: it fills only when a trade goes through its price. The playbook also looks once a
-minute, so the rule has a bid out in only one minute of three, where the bot would bid again
-within seconds. Its paper record therefore has fewer fills than the bot would get. Recorded order books have to
-show what it would really have made before anyone trusts it with money.
+The Strategies page (`apps/web/app/strategies/load.ts`) puts these results next to the
+backtests and to what the two bots made, and assigns a version to a bot. `docs/bot.md` says
+what a bot then does.
 
 ## Records and learning
 
@@ -265,7 +253,7 @@ Every minute a scheduled job writes a `Prediction` for each contract being
 followed, before the result is known. When a contract settles it writes the
 `Outcome` and a `TierResult` for each order size. Predictions are never edited.
 
-- **Private Blob store**: what was learned, the playbook's record and the last hours of
+- **Private Blob store**: what was learned, the strategies' results and the last hours of
   the journal. Checked every minute.
 - **Private Blob store, `journal-archive/`**: every prediction since the archive began, one
   file an hour.
@@ -273,7 +261,7 @@ followed, before the result is known. When a contract settles it writes the
   personal. Written in batches every 15 minutes, so the database can sleep in between.
 
 `advanceTrust` in `packages/live/src/trust.ts` learns from finished contracts, for each
-series on its own. It needs no journal: like the playbook's record, everything it knows
+series on its own. It needs no journal: like the strategies' results, everything it knows
 can be worked out again from Kalshi's past prices. A backtest learns the same way as it
 goes along, so on every day it knows only what was known then.
 
@@ -488,16 +476,16 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 
 | Variable                                              | Where    | Needed for                                         |
 | ----------------------------------------------------- | -------- | -------------------------------------------------- |
-| `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY`             | web, bot | Live prices. A read-only key is enough for the web |
+| `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY`             | web, bot | Live prices. For the bot also real orders          |
 | `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY`   | bot      | Practice trading on Kalshi's demo exchange         |
-| `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | bot      | Real orders. Never needed by the web app           |
+| `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | bot      | Another key for real orders, in place of the first |
 | `DATABASE_URL`                                        | web, bot | Permanent journal, saved rules, bot history        |
 | `BLOB_STORE_ID`                                       | web      | What was learned, backtest data, bot control       |
 | `BLOB_READ_WRITE_TOKEN`                               | bot      | The same store, from outside Vercel                |
 | `CRON_SECRET`                                         | web      | Scheduled jobs                                     |
 | `OWNER_ACCESS_KEY`                                    | web      | Signing in. At least 32 characters                 |
 | `OWNER_LOCK`                                          | web      | `off` opens a production build on your own machine |
-| `BOT_ALLOW_LIVE`, `BOT_MAX_*`                         | bot      | Real-money permission and hard ceilings            |
+| `BOT_ALLOW_DEMO`                                      | bot      | Trading on Kalshi's demo exchange, and only there  |
 
 Every one is optional but `OWNER_ACCESS_KEY` on a production build: without it
 the app stays locked for everybody (see "The owner lock"). `pnpm dev` is open

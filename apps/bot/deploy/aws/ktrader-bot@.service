@@ -1,9 +1,9 @@
-# The paper bot on its server in AWS, in a container. See docs/bot-on-aws.md.
+# The bot on its server in AWS, in a container. See docs/bot-on-aws.md.
 # There are two places for it, "a" and "b". One is in use. An update starts the
 # new version in the other one, and the lease moves the trading over.
 
 [Unit]
-Description=ktrader paper bot, place %i
+Description=ktrader bot, place %i
 After=network-online.target docker.service
 Wants=network-online.target
 Requires=docker.service

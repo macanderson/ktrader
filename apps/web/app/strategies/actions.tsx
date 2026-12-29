@@ -118,7 +118,7 @@ export function AssignButtons({
               key={side}
               variant="outline"
               disabled={busy !== null || isReading}
-              aria-label={`Assign ${label} to the ${BOT_NAMES[side]}`}
+              aria-label={`Assign to the ${BOT_NAMES[side]}: ${label}`}
               onClick={() => {
                 forget()
                 if (side === "paper" && isPaperRun) setAsking(true)
