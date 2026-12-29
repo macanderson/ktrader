@@ -232,3 +232,31 @@ test("the gallery shows its own samples under a clock that stands still", async 
   await page.waitForTimeout(2_000)
   expect(await sample.innerText()).toBe(words)
 })
+
+test("the note under a table of picks takes the same room, whatever it says", async ({
+  page,
+}) => {
+  await openPractice(page, "/markets")
+  // A copy is changed and measured, so that the page itself stays as it is.
+  const heights = await seen(page.getByRole("main")).evaluate((main) =>
+    [...main.querySelectorAll("table")].map((table) => {
+      const note = table.parentElement?.nextElementSibling
+      const copy = note?.cloneNode(true) as HTMLElement
+      note?.after(copy)
+      const [room, text] = copy.querySelectorAll("p")
+      const longest = room?.dataset.text ?? ""
+      const taken = ["Short.", longest].map((words) => {
+        if (text) text.textContent = words
+        return copy.offsetHeight
+      })
+      copy.remove()
+      return { longest, taken }
+    })
+  )
+  expect(heights.length).toBeGreaterThan(1)
+  for (const { longest, taken } of heights) {
+    expect(longest).toContain("says why to wait")
+    expect(taken[0]).toBeGreaterThan(0)
+    expect(taken[0]).toBe(taken[1])
+  }
+})
