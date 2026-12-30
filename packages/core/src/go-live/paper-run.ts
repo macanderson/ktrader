@@ -27,7 +27,8 @@ const rule: Rule = {
 
 /**
  * The frozen plan. The checksum is written down here and not worked out, so that a
- * change of the code that would trade the rule in another way is refused.
+ * change of the code that would trade the rule in another way is refused. What only
+ * `behaviourChecksum` notices, the test beside this file refuses.
  */
 export const PAPER_RUN_PLAN: Extract<BotPlan, { kind: "rule" }> = {
   kind: "rule",
