@@ -13,7 +13,7 @@ import { createBlobService, TEST_TOKEN } from "@ktrader/db/testing/blob-service"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { leaveLearning } from "../../src/testing/learning"
-import { news, signOfLife } from "./heartbeat.mjs"
+import { news, signOfLife, speedOf } from "./heartbeat.mjs"
 
 const NOW = Date.UTC(2026, 11, 28, 15)
 const SECOND = 1_000
@@ -82,6 +82,20 @@ describe("the sign of life", () => {
 
   it("is not there when no bot has ever run", () => {
     expect(signOfLife({ real: null, paper: null }, NOW).isAlive).toBe(false)
+  })
+})
+
+describe("how fast the bots are", () => {
+  it("comes from their status, and is null for a bot that says nothing about it", () => {
+    const speed = {
+      sinceTs: NOW,
+      day: { index: { count: 3, middleMs: 400, slowMs: 2_100 } },
+    }
+    expect(speedOf({ real: status(NOW, { speed }), paper: null })).toEqual({
+      real: speed,
+      paper: null,
+    })
+    expect(speedOf({ real: null, paper: status(NOW) }).paper).toBeNull()
   })
 })
 

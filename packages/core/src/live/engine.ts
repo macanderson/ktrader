@@ -89,16 +89,23 @@ export interface Reading {
   orders: ParentOrder[]
 }
 
+/** One contract as a trading rule sees it, before what the account holds there. */
+export type LiveView = Omit<MarketView, "position" | "orders"> & {
+  /**
+   * When the newest minute ended that the odds rest on, by the exchange's clock.
+   * Null without odds. The reading that ends a minute arrives a moment after it, so
+   * whoever decides on the minute waits until it is this one.
+   */
+  minuteTs?: number | null
+}
+
 export interface Engine {
   push(event: LiveEvent): void
   /** Replaces what is given and keeps the rest. A new history is added to what was seen live. */
   update(inputs: Partial<EngineInputs>): void
   read(now: number): Reading
   /** One contract as a trading rule sees it. Use it before the next `push`. Null when it is not followed. */
-  view(
-    ticker: string,
-    now: number
-  ): Omit<MarketView, "position" | "orders"> | null
+  view(ticker: string, now: number): LiveView | null
   /** What the odds of one contract rest on, to save with a prediction. Null without odds of our own. */
   features(ticker: string, now: number): number[] | null
 }
@@ -195,7 +202,8 @@ export function createEngine(inputs: EngineInputs): Engine {
         trades.add(event.prints, event.completeFrom, event.readAt)
         break
       case "index":
-        addTick(event.tick)
+        // Another coin's index says nothing here, however close the two prices are.
+        if ((event.coin ?? BITCOIN) === coin) addTick(event.tick)
         break
       case "health":
         feeds = event.feeds
@@ -280,6 +288,26 @@ export function createEngine(inputs: EngineInputs): Engine {
     // Fills the minutes nobody watched. What was on the chart stays as it was shown.
     for (let ts = window.openTs; ts <= newestTs; ts += SECOND)
       if (!hadOdds || !chart.points.has(ts)) draw(window, ts)
+  }
+
+  /** How late the numbers were that a decision at `now` rests on. */
+  function lateness(
+    ticker: string,
+    fair: FairValue | null,
+    now: number
+  ): Pick<MarketView, "indexDelayMs" | "minuteAgeMs"> {
+    const quote = quotes.get(ticker)
+    const minute = price.volatility(now + indexAheadMs)?.last
+    const isProven = (dated: Pick<Quote, "provenTs">): boolean =>
+      dated.provenTs !== 0
+    return {
+      // Both moments were put on our clock by the same comparison, so its error drops out.
+      indexDelayMs:
+        fair && quote && isProven(fair) && isProven(quote)
+          ? Math.round(confirmedTs(quote) - confirmedTs(fair))
+          : null,
+      minuteAgeMs: fair && minute ? Math.round(fair.ts - minute.ts) : null,
+    }
   }
 
   /** @param now By the clock of the index. */
@@ -563,8 +591,10 @@ export function createEngine(inputs: EngineInputs): Engine {
         bidQty: quote?.bidQty ?? 0,
         askQty: quote?.askQty ?? 0,
         quoteAgeMs: quote ? quoteAge(quote, now) : Infinity,
+        ...lateness(ticker, view.fair, now),
         model: isSound ? score.model : null,
         blended: isSound ? score.blended : null,
+        minuteTs: price.volatility(now + indexAheadMs)?.last.ts ?? null,
         lastWindowSd,
         newsWindow,
         past: {

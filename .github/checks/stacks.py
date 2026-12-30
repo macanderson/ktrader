@@ -81,23 +81,41 @@ class HeartbeatAlarm(unittest.TestCase):
         templates = [stack(app) for app in RUNS_ON]
         return [(one, one["Resources"]["NoHeartbeat"]["Properties"]) for one in templates]
 
+    def watched(self, alarm):
+        """The metric behind the alarm, and the formula that the alarm judges."""
+        (metric,) = [one for one in alarm["Metrics"] if "MetricStat" in one]
+        (judged,) = [one for one in alarm["Metrics"] if one["ReturnData"]]
+        return metric, judged
+
+    def test_a_missing_minute_counts_as_silence_at_once(self):
+        # TreatMissingData alone is too late: CloudWatch then goes on judging the last minutes that had a value.
+        for _, alarm in self.alarms():
+            metric, judged = self.watched(alarm)
+            self.assertEqual(judged["Expression"], f"FILL({metric['Id']}, 0)")
+            self.assertEqual((metric["MetricStat"]["Period"], metric["MetricStat"]["Stat"]), (60, "Sum"))
+            self.assertEqual((alarm["EvaluationPeriods"], alarm["DatapointsToAlarm"]), (5, 5))
+
     def test_silence_is_the_alarm(self):
         for _, alarm in self.alarms():
             self.assertEqual(alarm["TreatMissingData"], "breaching")
             self.assertEqual(alarm["ComparisonOperator"], "LessThanThreshold")
             self.assertEqual(alarm["Threshold"], 1)
 
-    def test_the_message_goes_to_the_address_from_the_parameter(self):
+    def test_the_message_goes_to_the_addresses_from_the_parameters(self):
         for template, alarm in self.alarms():
             topic = alarm["AlarmActions"][0]["Ref"]
             subscriptions = template["Resources"][topic]["Properties"]["Subscription"]
-            self.assertEqual(subscriptions, [{"Protocol": "email", "Endpoint": {"Ref": "AlarmEmail"}}])
+            first = {"Protocol": "email", "Endpoint": {"Ref": "AlarmEmail"}}
+            copy = {"Protocol": "email", "Endpoint": {"Ref": "AlarmCopyEmail"}}
+            self.assertEqual(subscriptions, [first, {"If": ["HasCopy", copy, {"Ref": "AWS::NoValue"}]}])
 
     def test_no_address_is_written_in_a_template(self):
         self.assertNotIn("Default", stack("bot")["Parameters"]["AlarmEmail"])
         # The recorder's server may run without a bot. Then there is no address and no alarm.
         recorder = stack("recorder")
         self.assertEqual(recorder["Parameters"]["AlarmEmail"]["Default"], "")
+        for app in RUNS_ON:
+            self.assertEqual(stack(app)["Parameters"]["AlarmCopyEmail"]["Default"], "")
         for name in ("Alarms", "NoHeartbeat"):
             self.assertEqual(recorder["Resources"][name]["Condition"], "HasAlarm")
 
@@ -105,11 +123,12 @@ class HeartbeatAlarm(unittest.TestCase):
         script = (ROOT / "apps/bot/deploy/aws/ktrader-bot.sh").read_text()
         sent = re.search(r"--namespace (\S+) --metric-name (\S+)", script)
         for template, alarm in self.alarms():
-            self.assertEqual(sent.groups(), (alarm["Namespace"], alarm["MetricName"]))
+            metric = self.watched(alarm)[0]["MetricStat"]["Metric"]
+            self.assertEqual(sent.groups(), (metric["Namespace"], metric["MetricName"]))
             (allowed,) = [one for one in statements(template) if one["Action"] == "cloudwatch:PutMetricData"]
             self.assertEqual(
                 allowed["Condition"],
-                {"StringEquals": {"cloudwatch:namespace": alarm["Namespace"]}},
+                {"StringEquals": {"cloudwatch:namespace": metric["Namespace"]}},
             )
 
     def test_the_server_can_send_to_the_topic_of_the_alarm_and_to_no_other(self):

@@ -143,7 +143,7 @@ export function createCoinPrice(
 
   /** The minute that ended at `ts` as the official index saw it. Null when part of that is missing or still to come. */
   function measure(ts: number): MinuteClose | null {
-    if ((readings.official.at(-1)?.ts ?? 0) <= ts) return null
+    if ((readings.official.at(-1)?.ts ?? 0) < ts) return null
     const prices = [60, 45, 30, 15, 0].flatMap((ago) => {
       const then = ts - ago * SECOND
       const reading = readings.official[lastBefore(readings.official, then)]
@@ -155,9 +155,9 @@ export function createCoinPrice(
       : { ts, close, moved: squaredMoves(prices) }
   }
 
-  /** An official reading completes the minute before its own. That one can be known already, from a history that came first. */
+  /** An official reading completes the minute that ended last, at the reading itself or before it. That one can be known already, from a history that came first. */
   function improve(readingTs: number): void {
-    const ts = (Math.ceil(readingTs / MINUTE) - 1) * MINUTE
+    const ts = Math.floor(readingTs / MINUTE) * MINUTE
     const place = lastBefore(minutes, ts)
     const known = minutes[place]
     if (known?.ts !== ts || known.moved !== undefined) return
@@ -179,6 +179,9 @@ export function createCoinPrice(
       const end = Math.ceil(ts / MINUTE) * MINUTE
       if (running && end > running.ts) finish(running)
       if (!running || end >= running.ts) running = { ts: end, close: value }
+      // With that reading the minute is over at once: a rule that decides on the minute needs it in the odds.
+      // One that comes late can stand on an earlier minute, and the running one goes on.
+      if (ts === running.ts) finish(running)
       if (tick.source === "official") improve(tick.ts)
       return true
     },

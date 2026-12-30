@@ -1,0 +1,67 @@
+import type { BotStatusDetails } from "@ktrader/core"
+import { SPEED_KEYS } from "@ktrader/core/records/speed"
+import { EmptyState } from "@ktrader/ui/kit/empty-state"
+import { Panel } from "@ktrader/ui/kit/panel"
+
+import { secondsWords, speedName, speedWords } from "@/app/bot/speed-words"
+import { DataTable } from "@/components/data-table"
+
+/** How late the bot's numbers were when it decided, and how long its orders took. A step that nobody measured has no row. */
+export function SpeedPanel({
+  speed,
+}: {
+  /** Undefined from a bot that has not measured anything yet. */
+  speed: BotStatusDetails["speed"]
+}) {
+  const rows = SPEED_KEYS.flatMap((key) => {
+    const measured = speed?.day[key]
+    return measured ? [{ key, ...speedName(key), ...measured }] : []
+  })
+  return (
+    <Panel title="How fast it is" description="The last 24 hours">
+      {speed === undefined || rows.length === 0 ? (
+        <EmptyState
+          size="small"
+          title="Nothing measured yet"
+          description="The first numbers come with the next look of a bot that runs the newest version."
+        />
+      ) : (
+        <div className="grid gap-5 rounded-xl border bg-card p-5 md:p-7">
+          <p className="max-w-[80ch] font-medium">{speedWords(speed)}</p>
+          <DataTable
+            caption="How fast the bot is"
+            rows={rows}
+            keyOf={({ key }) => key}
+            columns={[
+              {
+                head: "What",
+                cell: ({ name, what }) => (
+                  <>
+                    {name}
+                    <span className="block text-soft">{what}</span>
+                  </>
+                ),
+              },
+              {
+                head: "Middle",
+                numeric: true,
+                cell: ({ middleMs }) => secondsWords(middleMs),
+              },
+              {
+                head: "Slowest tenth",
+                numeric: true,
+                cell: ({ slowMs }) => `${secondsWords(slowMs)} or more`,
+              },
+              {
+                head: "Times measured",
+                numeric: true,
+                wideOnly: true,
+                cell: ({ count }) => count.toLocaleString("en-US"),
+              },
+            ]}
+          />
+        </div>
+      )}
+    </Panel>
+  )
+}

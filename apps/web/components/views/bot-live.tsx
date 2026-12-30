@@ -62,6 +62,7 @@ import type { Sent } from "@/app/bot/store"
 import { updateCommand } from "@/app/bot/words"
 import { DataTable } from "@/components/data-table"
 import { useClock } from "@/components/live-provider"
+import { SpeedPanel } from "@/components/views/bot-speed"
 import { TurnsPanel } from "@/components/views/bot-turns"
 import { BotStrategy } from "@/components/strategy-results/bot-strategy"
 import {
@@ -220,6 +221,7 @@ export function LiveTab({
   now,
   hasReport,
   counts,
+  speed,
   commit,
   record,
   failed,
@@ -232,6 +234,8 @@ export function LiveTab({
   hasReport: boolean
   /** How often it looked and what came of it. An older bot does not say. */
   counts: BotStatusDetails["counts"]
+  /** How late its numbers were. An older bot does not say. */
+  speed: BotStatusDetails["speed"]
   /** The version that runs on the web, for the command that updates an older bot. */
   commit: string | null
   /** Null until it has been read. */
@@ -257,6 +261,7 @@ export function LiveTab({
       </div>
       <Minutes commit={commit} />
       {hasReport && <TurnsPanel counts={counts} />}
+      {hasReport && <SpeedPanel speed={speed} />}
       <LastResults record={record} failed={failed} onHistory={onHistory} />
     </div>
   )

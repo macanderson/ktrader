@@ -50,7 +50,7 @@ export interface ScoreInputs {
   bankroll: Micros
   /** The part of the bankroll that already goes into contracts that close at the same time. */
   atRisk: Micros
-  /** Share of the Kelly stake, up to 1. That stake grows money fastest when the odds are right. All of it when left out. */
+  /** Share of the Kelly stake: 1 is all of it, and more bets more. That stake grows money fastest when the odds are right. All of it when left out. */
   kellyShare?: number | undefined
   /** A larger trade is cut to this. Null or left out for no cap. */
   maxTrade?: Micros | null | undefined

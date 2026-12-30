@@ -97,31 +97,38 @@ real-time index. If the key is entitled to it we use it (`official`). Otherwise 
 use the median of several exchanges (`estimate`), and the page says so. When the
 official index says nothing for more than two seconds, the estimate stands in until it
 is back. Odds need a reading that is at most two seconds old, so they go on without a
-break (`live/coin-price.ts`). The
+break (`live/coin-price.ts`). The odds also rest on how much the coin moved in each
+minute that has ended. A minute ends with the reading that is dated exactly on it, and
+it is in the odds as soon as that reading arrives. `minuteTs` of a view says which
+minute was the last one, and `waitForMinute` (`live/minute-wait.ts`) says how long a
+decision on the minute waits for it: one second at most. The
 official index is never republished, and nobody but the account holder sees it without a source right (`docs/platform.md`). The web app does not store it. Only
 the recorder does, in the owner's private storage and for the owner's own research, because a rule that is tested on
 recorded order books needs the index of the same second.
 
-**More coins.** The coins and their up-or-down series are data and nothing else:
-one row for a coin and one for a series in `packages/kalshi/src/coin-rows.ts`
-(nine coins, each with a 15-minute series: Bitcoin, Ether, Solana, XRP, Dogecoin,
+**More coins.** The coins and their up-or-down series are data and nothing else: one
+row for a coin and one for a series in `packages/kalshi/src/coin-rows.ts` (nine
+coins, each with a 15-minute series: Bitcoin, Ether, Solana, XRP, Dogecoin,
 Hyperliquid, BNB, Zcash, and NEAR). A row has the id of the coin's official index,
 how many decimals a reading and a result have, and the series whose events draw the
-index of the past: the coin's hourly price levels, or its own 15-minute series
-where Kalshi lists no hourly contracts (Zcash and NEAR). Tickers, links, datasets,
-what the app learns, the archive and the live side follow from the rows, so another
-coin or a series of another length is a row and no code. A series' row also says
-whether a rule was tested on that series' own history (`tested`, read through
+index of the past: the coin's hourly price levels, or its own 15-minute series where
+Kalshi lists no hourly contracts (Zcash and NEAR). Tickers, links, datasets, what
+the app learns, the archive and the live side follow from the rows, so another coin
+or a series of another length is a row and no code. A series' row also says whether
+a rule was tested on that series' own history (`tested`, read through
 `TESTED_SERIES`): those are the series to offer where a strategy is given a series
-to trade. Every series is heard, kept, and learned from either way, and a bot
-trades whatever series its owner's plan names. A row says nothing about what a rule
-earns on a coin. A hub is about one series and its coin
-(`createHub({ of })`): the coin's own index, its own contracts, and its own estimate
-from the exchanges' price of that coin. Bitcoin's hub also carries Bitcoin's hourly
-contracts. Each series learns from its own results and keeps its own weights
-(`trust/<series>.json`). A series without two weeks of results of its own has no
-weights. Its odds stay Kalshi's price, so a rule that buys on an edge of those
-odds buys nothing there. Nothing is borrowed from Bitcoin.
+to trade. Every series is heard, kept, and learned from either way, and a bot trades
+whatever series its owner's plan names. A row says nothing about what a rule earns
+on a coin. A hub is about one series and its coin (`createHub({ of })`): the coin's
+own index, its own contracts, and its own estimate from the exchanges' price of that
+coin. Bitcoin's hub also carries Bitcoin's hourly contracts. Whoever builds an
+engine for a hub takes the coin from the hub (`hub.of`), as the minute job does. A
+reading of the index names its coin, and one that names none is Bitcoin's. An engine
+drops the readings of every coin but its own. Each series learns from its own
+results and keeps its own weights (`trust/<series>.json`). A series without two
+weeks of results of its own has no weights. Its odds stay Kalshi's price, so a rule
+that buys on an edge of those odds buys nothing there. Nothing is borrowed from
+Bitcoin.
 
 **The bot's desk.** The bot follows several series through one desk
 (`packages/live/src/live-desk.ts`): one hub and one engine for each series, behind
@@ -139,6 +146,12 @@ the index has not come for five seconds the desk gives no view of the coin's
 contracts and one sentence that says why (`desk.problem`). So nothing is bought on
 a price that nobody vouches for.
 
+Which indexes a key gets is Kalshi's to say. Ten seconds after its start the bot asks
+once (`askIndexList` in `packages/kalshi/src/index-list.ts`, Kalshi's documented action
+`indexlist`), on a short line of its own. The answer is one line in the log and
+`indexes` in the bot's status. It is news and nothing else: the bot goes by the
+readings that arrive, and when Kalshi does not say, nothing changes.
+
 **Which exchanges.** Kraken and Bitstamp. Coinbase, Gemini, Crypto.com and Bullish
 are left out of the app and the research: their terms rule out using their prices
 for an index, a fair value, a derived work or a trading algorithm without consent.
@@ -148,7 +161,8 @@ happen, with the trades and the index of the same second. It only reads. It runs
 writes the same hourly files either way. On a server it is one process (`apps/recorder/README.md`, and `docs/recorder-on-aws.md` for AWS). On
 Vercel a scheduled job starts a shift every five minutes, each shift records eleven minutes so that two
 always overlap, and an hourly job joins their parts (`docs/recorder-on-vercel.md`). The server on AWS keeps
-every hour in a private S3 bucket and the shifts keep theirs in the Blob store. A reader refuses the newest 28 days unless a reason is logged.
+every hour in a private S3 bucket and the shifts keep theirs in the Blob store. A reader refuses the newest 28 days unless a reason is logged. The server on AWS
+fetches a new version by itself when a merge changes the recorder, and starts it in a quiet minute.
 
 ## From price to verdict
 
@@ -220,6 +234,15 @@ like a losing one. So on bars of a minute an order meets the price that the rule
 the bot or by hand. On bars of a second it meets the price of the bar that has ended by then,
 and it can miss. Bars show that a price moved, not when, so this is the kind end. The hard end
 is a setting of the replay, and the checks below run it.
+
+**A turn that bids first.** Its bid waits at the best bid for a few seconds, and what the bid
+did not buy is bought at once. The replay asks the rule again at the moment the bid is over,
+inside a bar too, as the bot does. The bid fills at its price when a trade went through it in a
+bar that ended while the bid waited and that the bid was there for most of. What comes later
+may not decide whether the rest is bought. So on bars of a minute no bid of a few seconds
+fills. Such a rule then makes what the same rule makes without the bid, and what a filled bid
+saves is not in the result. `bids` in the result counts the bids, those that filled, and those
+that no bar could show. To see what bidding first is worth, test it on bars of a second.
 
 **In dollars.** The page asks for a sum to start with, the size of a trade and the largest
 order in contracts. The defaults are $100, half of the Kelly stake and no largest order.

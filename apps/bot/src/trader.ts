@@ -123,6 +123,11 @@ import type {
   TradedLeg,
 } from "@ktrader/core/plan-legs"
 import {
+  countSpeed,
+  latenessOf,
+  speedReport,
+} from "@ktrader/core/records/speed"
+import {
   countLeg,
   countRun,
   noCounts,
@@ -388,6 +393,8 @@ export interface TraderOptions {
   checksumLike?: typeof checksumLike
   /** Writes the history to Postgres. Left out, there is none. */
   saveHistory?: (history: BotHistory) => Promise<void>
+  /** Of which coins Kalshi sends the official index, for the status. Null while Kalshi has not said. */
+  indexes?: () => string | null
   log?: Log
   /** Hears what the rule decides in every turn, and what becomes of every order. */
   trace?: (line: TraceLine, runId: string | null) => void
@@ -2934,8 +2941,11 @@ export class Trader {
           this.decided = withTurn(this.decided, {
             ...told.reading,
             refused: null,
+            ...lateness(view),
           })
         })
+        if (told.reading.sides.length > 0)
+          draft.speed = countSpeed(draft.speed, now, latenessOf(view))
       }
       if (step.state !== before)
         draft.rules = { ...draft.rules, [memory]: step.state }
@@ -3010,6 +3020,9 @@ export class Trader {
         if (!request.reduceOnly) {
           this.signal(look, view, request, leg.id)
           this.count(look, spec, leg.id, "ordered")
+          // A rule without turns looks all the time, so only its looks that buy are measured.
+          if (told === null)
+            draft.speed = countSpeed(draft.speed, now, latenessOf(view))
           // What the rule expects of this order, so that its result can be held against it.
           draft.edge = noteOpening(
             draft.edge,
@@ -3412,6 +3425,7 @@ export class Trader {
       model: isKnown(view.model) ? view.model : null,
       blended: isKnown(view.blended) ? view.blended : null,
       index: view.past.index(0),
+      ...lateness(view),
       order: null,
       refused: null,
     }
@@ -4052,10 +4066,12 @@ export class Trader {
         source: this.options.switches.allowDemo ? "kalshi_demo" : "kalshi",
         lastTs: this.lastPriceTs,
       },
+      ...(this.options.indexes && { indexes: this.options.indexes() }),
       positionsCheckedTs: this.positionsCheckedTs,
       quietSinceTs: this.venue?.quietSinceTs?.() ?? null,
       turns: this.decided,
       ...(saved.counts && { counts: turnReport(saved.counts, now) }),
+      ...(saved.speed && { speed: speedReport(saved.speed, now) }),
     }
   }
 
@@ -4265,6 +4281,15 @@ const boughtOn = (
   { shares, parts }: Pick<Books, "shares" | "parts">,
   ticker: string
 ): Record<string, Position> => ({ ...shares[ticker], ...parts[ticker] })
+
+/** How late the numbers of a market are, without what nobody can tell. */
+const lateness = ({
+  indexDelayMs,
+  minuteAgeMs,
+}: MarketView): Pick<BotTurn, "indexDelayMs" | "minuteAgeMs"> => ({
+  ...(typeof indexDelayMs === "number" && { indexDelayMs }),
+  ...(typeof minuteAgeMs === "number" && { minuteAgeMs }),
+})
 
 /** False once a signal's order is over and the prices after it are all written down. */
 const isWatched = ({ isOver: over, quoted }: WatchedSignal): boolean =>

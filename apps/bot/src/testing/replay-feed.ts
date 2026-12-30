@@ -63,6 +63,7 @@ export const specOf = (
   status,
   result: null,
   settledAt: null,
+  ...(market.coin !== undefined && { coin: market.coin }),
   ...(status === "settled" &&
     (typeof market.result === "number"
       ? { payout: market.result }
@@ -155,7 +156,12 @@ export function feedOf(
     const [one = first] = open
     const bar = Math.floor((ts - one.openTs) / one.stepMs) - 1
     const value = one.index[Math.max(0, bar)] ?? one.floorStrike
-    say(ts, { type: "index", tick: { ts, value, source: "official" } })
+    say(ts, {
+      type: "index",
+      tick: { ts, value, source: "official" },
+      // An engine takes the readings of its own coin only, and one that names no coin is Bitcoin's.
+      ...(one.coin !== undefined && { coin: one.coin }),
+    })
     const quotes = open.flatMap((market): Quote[] => {
       if (ts < market.openTs + market.stepMs) return []
       const bid = priceAt(market, "bid", ts, between)

@@ -147,8 +147,8 @@ sudo git -C /opt/ktrader checkout --detach <commit>
 sudo bash /opt/ktrader/apps/bot/deploy/aws/ktrader-bot.sh install
 ```
 
-This does not restart the recorder. Both use the folder `/opt/ktrader`. An update of one
-waits until an update or a move of the other has ended.
+This does not restart the recorder. Both use the folder `/opt/ktrader`, so only one of
+the two changes its version at a time, and the other one waits.
 
 ### The alarm
 
@@ -167,7 +167,8 @@ aws cloudformation create-change-set --profile ktrader --region us-east-2 \
   --parameters \
     ParameterKey=Commit,UsePreviousValue=true \
     ParameterKey=ImageId,UsePreviousValue=true \
-    ParameterKey=AlarmEmail,ParameterValue="you@example.com"
+    ParameterKey=AlarmEmail,ParameterValue="you@example.com" \
+    ParameterKey=AlarmCopyEmail,ParameterValue=""
 aws cloudformation describe-change-set --profile ktrader --region us-east-2 \
   --stack-name ktrader-recorder --change-set-name bot-alarm \
   --query 'Changes[].ResourceChange.[Action,LogicalResourceId,Replacement]' --output text
@@ -185,8 +186,12 @@ aws cloudformation execute-change-set --profile ktrader --region us-east-2 \
 AWS then sends a link to the address. Open it. After that, `sudo ktrader-bot message` on
 the server sends a message to try it out.
 
+`AlarmCopyEmail` is a second address that gets the same messages, or empty. Each
+address opens a link of its own before anything arrives there.
+
 To try the alarm without stopping the bot, stop only the sign of life. The
-message comes after about five minutes, and another one after the second command:
+message comes after five to seven minutes, and another one after the second
+command:
 
 ```bash
 sudo systemctl stop ktrader-bot-heartbeat.timer
@@ -257,6 +262,9 @@ late as well. The minute job is late in Kalshi's maintenance every Thursday from
 When the recorder records for good on the same server, the server asks it directly. That
 works without the two parameters and while the web app is down. Its trial is not watched.
 What the last round said is in `/var/lib/ktrader-bot/health.json`, without the secret.
+Under `speed` the file also has how late the numbers of each bot's turns were, for the last
+24 hours: `real` and `paper`, null for a bot that has not measured anything. The times are
+in milliseconds, and "How fast it is" in docs/bot.md explains them.
 
 ## New versions
 

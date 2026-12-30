@@ -2,6 +2,7 @@ import { FEATURES } from "@ktrader/core/learning/features"
 import { memoryStore, notedPayouts, readMinutes } from "@ktrader/db"
 import type { Db, DocumentStore } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db/viewer"
+import { BITCOIN_15M, upDownOf } from "@ktrader/kalshi/coins"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { PAST_SERIES } from "../bars"
@@ -104,6 +105,36 @@ describe("runMinute", { timeout: 60_000 }, () => {
     expect(report.left).toBe(
       "1 journal minute waits to be copied into the database."
     )
+  })
+
+  it("gives a hub of another coin an engine of that coin, and that coin's last hours", async () => {
+    const store = blobLike()
+    const market = fakeMarket({
+      price: 3_010,
+      of: upDownOf("KXETH15M") ?? BITCOIN_15M,
+    })
+    const asked: string[] = []
+    const report = await run(store, market, START, {
+      history(now, coin) {
+        asked.push(coin?.id ?? "no coin")
+        return market.history(now)
+      },
+    })
+
+    expect(asked).toEqual(["ETH"])
+    expect(report.did.desk).toBe("whole")
+    const { predictions } = await readMinutes(store, START, START)
+    expect(predictions.map(({ ticker }) => ticker)).toEqual([
+      "KXETH15M-26DEC281215-15",
+    ])
+    // Odds of our own: an engine of Bitcoin has none for a market about Ether.
+    expect(predictions[0]).toMatchObject({
+      kind: "updown",
+      floorStrike: 3_000,
+      index: 3_010,
+      indexSource: "estimate",
+    })
+    expect(predictions[0]?.model).toBeGreaterThan(0.5)
   })
 
   it("keeps the first prediction of a minute when it runs twice", async () => {

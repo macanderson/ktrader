@@ -104,6 +104,19 @@ const endOf = (bar: number): number => OPEN + (bar + 1) * 60_000
 
 const NO = { kind: "always", side: "no" } as const
 const LEADER = { kind: "leader", pick: "leader" } as const
+/** Buys one contract a minute, up to 10 cents above the price it saw. */
+const TURNS = ruleWith({
+  every: 60,
+  maxEntries: 13,
+  filters: { secondsLeft: { min: 120, max: 840 } },
+  order: { kind: "take", maxSlippage: 10 },
+})
+/** The same, and every turn waits at the best bid for so many seconds before it buys what is left at once. */
+const biddingFirst = (seconds: number, changes: Partial<Rule> = {}): Rule => ({
+  ...TURNS,
+  order: { kind: "take", maxSlippage: 10, bidFirst: seconds },
+  ...changes,
+})
 const WAIT = {
   kind: "wait",
   offset: 0,
@@ -889,6 +902,7 @@ describe("YES and NO", () => {
         size: { kind: "dollars", dollars: 25 },
       }),
     ],
+    ["bids first in every turn", biddingFirst(20, { entry: LEADER })],
   ])("are treated alike by a rule that %s", (_what, forYes, forNo = forYes) => {
     const markets = fairMarkets({
       seed: 4,
@@ -1086,7 +1100,11 @@ describe("what the rule gets to see", () => {
     ) as [MarketBars[], MarketBars[]]
     const trust = trusting(1)
     let compared = 0
-    for (const { rule } of SAMPLE_RULES)
+    const rules = SAMPLE_RULES.map(({ rule }) => rule)
+    // The bid of this one fills in some markets and is over inside a bar in the others. It buys once, because the
+    // price of a trade is the average of its purchases, and a later one would change it.
+    const bidsFirst = biddingFirst(25, { entry: LEADER, maxEntries: 1 })
+    for (const rule of [...rules, bidsFirst])
       for (const [i, bars] of markets.entries()) {
         const other = others[i] ?? bars
         const cut = 10 + pick(75)
@@ -1327,6 +1345,256 @@ describe("a rule that buys in turns with sizes that change", () => {
     expect(trades.reduce((sum, { pnl }) => sum + pnl, 0)).toBe(
       paidOut - bought - fees
     )
+  })
+})
+
+describe("a turn that bids first", () => {
+  /** When the first turn is. In bars of a second that is the end of bar 59. */
+  const TURN = OPEN + 60_000
+  const once = biddingFirst(5, { maxEntries: 1 })
+  /** 48 to 50 cents, with a trade at 47 cents in these bars of a second. */
+  const dips = (...bars: number[]): MarketBars =>
+    seconds(Object.fromEntries(bars.map((bar) => [bar, [48, 50, 47, 50]])))
+
+  it.each([
+    ["the bot", BOT],
+    ["a person", HAND],
+  ])(
+    "buys what the bid left the moment the bid is over, by %s",
+    (_who, delayMs) => {
+      // Bars of a minute, and the bid waits for 5 seconds. It takes as long to pull as to place.
+      expect(replay(minutes(), once, { delayMs })).toEqual({
+        trades: [
+          {
+            ticker: "TEST-1",
+            side: "yes",
+            entryTs: TURN + 5_000 + 2 * delayMs,
+            entryPrice: 5_000,
+            exitTs: CLOSE,
+            exitPrice: PRICE_ONE,
+            exit: "result",
+            qty: CONTRACT,
+            fees: 17_500,
+            pnl: 482_500,
+            waited: false,
+          },
+        ],
+        // The bid is no order that was lost: the turn went on and bought. Nobody can say if it would have filled.
+        unfilled: 0,
+        missed: 0,
+        bids: { sent: 1, filled: 0, unseen: 1 },
+      })
+    }
+  )
+
+  it("buys on bars of a minute what the same rule buys without the bid, at the same prices", () => {
+    const markets = fairMarkets({
+      seed: 41,
+      count: 200,
+      bars: 15,
+      stepMs: 60_000,
+    }).map(withOdds)
+    const trust = trusting(1)
+    const entry = { kind: "edge", minEdge: 1, odds: "blended" } as const
+    const plain = { ...TURNS, entry }
+    let bought = 0
+    for (const bars of markets) {
+      const without = replay(bars, plain, { trust })
+      const withBid = replay(bars, biddingFirst(5, { entry }), { trust })
+      // Nobody can say on such bars whether the bid filled, so what it saves is not in the result.
+      const late = (ts: number): number => ts + 5_000 + BOT
+      const { bids, ...rest } = withBid
+      expect(bids?.unseen).toBe(bids?.sent)
+      expect(rest).toEqual({
+        ...without,
+        trades: without.trades.map((trade) => ({
+          ...trade,
+          entryTs: late(trade.entryTs),
+          exitTs: trade.exit === "result" ? trade.exitTs : late(trade.exitTs),
+        })),
+      })
+      bought += without.trades.length
+    }
+    expect(bought).toBeGreaterThan(100)
+  })
+
+  it("buys at its bid in a bar that ended while it waited, and sends nothing after it", () => {
+    // The trade at 47 cents comes in the third second.
+    const { trades, missed } = replay(dips(62), once)
+    expect(trades).toMatchObject([
+      {
+        entryTs: TURN + 3_000,
+        entryPrice: 4_800,
+        qty: CONTRACT,
+        fees: 0,
+        waited: true,
+      },
+    ])
+    expect(missed).toBe(0)
+  })
+
+  it("does not buy at its bid from a trade before it was there, after it was over, or in a bar that is not over yet", () => {
+    const atOnce = [{ entryPrice: 5_000, waited: false }]
+    // The bid is there from a quarter of a second after the turn to a quarter of a second into the sixth second.
+    expect(replay(dips(59, 65), once).trades).toMatchObject(atOnce)
+    expect(replay(dips(64), once).trades).toMatchObject([
+      { entryPrice: 4_800, entryTs: TURN + 5_000, waited: true },
+    ])
+    // Within this minute the price goes down to 20 cents. Nobody knows that when the bid is over, or when it was.
+    expect(replay(minutes({ 1: [30, 32, 20, 50] }), once).trades).toMatchObject(
+      atOnce
+    )
+    // A bid of 45 seconds is there for most of the minute, and still the minute is not over.
+    const long = biddingFirst(45, { maxEntries: 1 })
+    expect(replay(minutes({ 1: [30, 32, 20, 50] }), long).trades).toMatchObject(
+      [{ ...atOnce[0], entryTs: TURN + 45_000 + 2 * BOT }]
+    )
+  })
+
+  it("says of how many bids the bars are too long to show whether they filled", () => {
+    /** YES at 48 to 50 cents, with a trade at 47 cents in the first bar after the turn. */
+    const dip = (stepMs: number): MarketBars =>
+      barsFrom(
+        Array.from({ length: 900_000 / stepMs }, (_, bar): Row =>
+          bar === 60_000 / stepMs ? [48, 50, 47, 50] : CALM
+        ),
+        { stepMs }
+      )
+    // It waits for 5 seconds. A bar of 5 seconds has ended by then, and one of 10 has not.
+    expect(replay(dip(5_000), once)).toMatchObject({
+      trades: [{ entryPrice: 4_800, entryTs: TURN + 5_000 }],
+      bids: { sent: 1, filled: 1, unseen: 0 },
+    })
+    expect(replay(dip(10_000), once)).toMatchObject({
+      trades: [{ entryPrice: 5_000, entryTs: TURN + 5_000 + 2 * BOT }],
+      bids: { sent: 1, filled: 0, unseen: 1 },
+    })
+    // By hand the bid gets there 6 seconds into one bar of 10 and is gone 6 seconds into the next. Neither shows most of it.
+    const longer = biddingFirst(10, { maxEntries: 1 })
+    expect(replay(dip(10_000), longer, { delayMs: HAND })).toMatchObject({
+      trades: [{ entryPrice: 5_000, waited: false }],
+      bids: { sent: 1, filled: 0, unseen: 1 },
+    })
+    // Nobody trades through this one while the bars show it.
+    expect(replay(seconds(), once)).toMatchObject({
+      trades: [{ entryPrice: 5_000 }],
+      bids: { sent: 1, filled: 0, unseen: 0 },
+    })
+    // A rule that does not bid first has no such count.
+    expect(replay(seconds(), TURNS)).not.toHaveProperty("bids")
+  })
+
+  it("pays what is there once its bid is over, up to the limit of the turn", () => {
+    /** The price from the second second of the wait on. */
+    const running = (...row: Row): MarketBars =>
+      seconds(
+        Object.fromEntries(
+          Array.from({ length: 839 }, (_, i): [number, Row] => [i + 61, row])
+        )
+      )
+    expect(replay(running(55, 57), once)).toMatchObject({
+      trades: [{ entryPrice: 5_700, entryTs: TURN + 5_000 + 2 * BOT }],
+      missed: 0,
+    })
+    // 62 cents are past the 60 that the turn may pay. It bought nothing, so it does not count, and the next one buys.
+    expect(replay(running(60, 62), once)).toMatchObject({
+      trades: [{ entryPrice: 6_200, entryTs: TURN + 65_000 + 2 * BOT }],
+      missed: 1,
+    })
+  })
+
+  it("adds to what it holds, and buys the whole of its bid for the other side", () => {
+    expect(replay(dips(62, 122), biddingFirst(5, { maxEntries: 2 }))).toEqual({
+      trades: [
+        expect.objectContaining({
+          entryTs: TURN + 3_000,
+          entryPrice: 4_800,
+          qty: 2 * CONTRACT,
+          fees: 0,
+          waited: true,
+          exit: "result",
+        }),
+      ],
+      unfilled: 0,
+      missed: 0,
+      bids: { sent: 2, filled: 2, unseen: 0 },
+    })
+    // Our odds say 70% in the first turn and 20% in the second. YES is bid at 48 cents, and NO at 50.
+    const odds = new Uint16Array(900).fill(4_900)
+    odds[59] = 7_000
+    odds[119] = 2_000
+    const turning = seconds(
+      { 62: [48, 50, 47, 50], 122: [48, 50, 48, 51] },
+      { odds, result: "no" }
+    )
+    const byOdds = biddingFirst(5, {
+      entry: { kind: "edge", minEdge: 1, odds: "model" },
+    })
+    const sizes = { yes: 2, no: 5 }
+    const { trades } = replay(turning, byOdds, {
+      sizeOf: (_rule, side) => sizes[side] * CONTRACT,
+    })
+    // The 5 NO set off the 2 YES at 50 cents, and the other 3 are held to the result.
+    expect(trades).toMatchObject([
+      {
+        side: "yes",
+        entryPrice: 4_800,
+        exitPrice: 5_000,
+        exit: "reversal",
+        qty: 2 * CONTRACT,
+        fees: 0,
+        pnl: 40_000,
+        waited: true,
+      },
+      {
+        side: "no",
+        entryTs: TURN + 63_000,
+        entryPrice: 5_000,
+        exitPrice: PRICE_ONE,
+        exit: "result",
+        qty: 3 * CONTRACT,
+        fees: 0,
+        pnl: 3 * 500_000,
+        waited: true,
+      },
+    ])
+  })
+
+  it("is asked about both of its orders by the money behind the rule, one after the other", () => {
+    const asked: unknown[] = []
+    const fit: Fit = ({ clientId, price, qty, postOnly }, ts, held, out) => {
+      asked.push([clientId, price, qty, postOnly, ts, held.qty, out.length])
+      return qty
+    }
+    replay(minutes(), once, { fit })
+    expect(asked).toEqual([
+      ["1", 4_800, CONTRACT, true, TURN, 0, 0],
+      ["2", 6_000, CONTRACT, false, TURN + 5_000 + BOT, 0, 0],
+    ])
+  })
+
+  it("has a step of its own for the moment its bid is over", () => {
+    const steps = startReplay(minutes(), {
+      rule: once,
+      delayMs: BOT,
+      fees: STANDARD_FEES,
+      bands: market().bands,
+      trust: [],
+      isQuiet: () => false,
+    })
+    const seen: [number, number, number][] = []
+    for (let i = 0; i < 4; i++) {
+      const ts = steps.nextTs() ?? NaN
+      steps.step()
+      seen.push([ts - TURN, steps.entries().length, steps.position().qty])
+    }
+    expect(seen).toEqual([
+      // The bid goes out, it is over and the order for the rest goes out, that one buys, and the bar ends.
+      [0, 1, 0],
+      [5_000 + BOT, 1, 0],
+      [5_000 + 2 * BOT, 0, CONTRACT],
+      [60_000, 0, CONTRACT],
+    ])
   })
 })
 

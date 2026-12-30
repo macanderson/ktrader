@@ -40,6 +40,28 @@ export async function askForResult(
   }
 }
 
+/** The last answers, and the address that they belong to. */
+export interface Kept extends PollState<Found> {
+  of: string | null
+}
+
+/** What was read stays while the same strategy is asked for again. The answer about another one never does. */
+export const keep = (
+  before: Kept,
+  of: string,
+  { value, problem }: PollState<Found>
+): Kept => ({
+  of,
+  value: value ?? (before.of === of ? before.value : null),
+  problem,
+})
+
+/** What may be shown for this address: nothing yet while the answers are about another strategy. */
+export const shownFor = (kept: Kept, of: string): PollState<Found> =>
+  kept.of === of
+    ? { value: kept.value, problem: kept.problem }
+    : { value: null, problem: null }
+
 /**
  * The results of one strategy, read again every few minutes while somebody looks, when
  * `changed` changes, and when `again` is called. What was read stays until then.
@@ -48,7 +70,8 @@ export function useStrategyResult(
   which: { bot: BotSide } | { hash: string },
   changed?: unknown
 ): PollState<Found> & { again: () => void } {
-  const [state, setState] = React.useState<PollState<Found>>({
+  const [kept, setKept] = React.useState<Kept>({
+    of: null,
     value: null,
     problem: null,
   })
@@ -64,8 +87,8 @@ export function useStrategyResult(
       ...pageSeen,
     })
     const forget = poll.subscribe(() => {
-      const { value, problem } = poll.get()
-      setState((before) => ({ value: value ?? before.value, problem }))
+      const read = poll.get()
+      setKept((before) => keep(before, addressOf(asked), read))
     })
     const stop = poll.start()
     return () => {
@@ -73,5 +96,5 @@ export function useStrategyResult(
       forget()
     }
   }, [bot, hash, changed, turn])
-  return { ...state, again }
+  return { ...shownFor(kept, addressOf(which)), again }
 }

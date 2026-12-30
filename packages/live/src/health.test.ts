@@ -1,7 +1,39 @@
-import { coinOf } from "@ktrader/kalshi/coins"
+import { coinOf, COINS } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
-import { indexHealth } from "./health"
+import { indexesSent, indexHealth } from "./health"
+
+describe("indexesSent", () => {
+  const all = COINS.map(({ index }) => index)
+  const without = (...coins: string[]): string[] =>
+    COINS.flatMap(({ id, index }) => (coins.includes(id) ? [] : [index]))
+
+  it("names the coins whose index Kalshi lists, in our order, and those that it does not list", () => {
+    expect(indexesSent(["ETHUSD_RTI", "BRTI"])).toMatch(
+      /^Kalshi sends the official index of: Bitcoin and Ethereum\. It does not list that of Solana, .*, and NEAR\.$/
+    )
+    expect(indexesSent(without("ZEC"))).toMatch(
+      /^Kalshi sends the official index of: Bitcoin, .*\. It does not list that of Zcash\.$/
+    )
+  })
+
+  it("says nothing of the others when all are there, and ignores indexes that are not of our coins", () => {
+    const words = indexesSent([...all, "LTCUSD_RTI"])
+    expect(words).toMatch(/^Kalshi sends the official index of: Bitcoin, /)
+    expect(words).not.toContain("does not list")
+    expect(words).not.toContain("LTC")
+    expect(indexesSent(["LTCUSD_RTI"])).toBe(
+      "Kalshi lists no official index of a coin that is followed here."
+    )
+    expect(indexesSent([])).toBe(
+      "Kalshi lists no official index of a coin that is followed here."
+    )
+  })
+
+  it("knows nothing when Kalshi did not say", () => {
+    expect(indexesSent(null)).toBeNull()
+  })
+})
 
 describe("indexHealth", () => {
   const ether = coinOf("ETH")

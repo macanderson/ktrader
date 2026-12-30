@@ -19,6 +19,8 @@ import type { Db, FlushReport, Minute } from "@ktrader/db"
 import { flushJournal, notePayouts, recordMinute } from "@ktrader/db"
 import { isNearlyFull, spaceInWords } from "@ktrader/db/journal"
 import type { Viewer } from "@ktrader/db/viewer"
+import { BITCOIN_15M } from "@ktrader/kalshi/coins"
+import type { Coin } from "@ktrader/kalshi/coins"
 
 import type { BarsLoader } from "../bars"
 import type { MinuteHistory } from "../history"
@@ -67,8 +69,8 @@ export interface MinuteRequest extends JobTools {
   rest: ResultsRest
   /** Finished markets, for learning. Keep one: it remembers the charts it has read. */
   load: BarsLoader
-  /** Bitcoin by the minute. Keep one as well. */
-  history: (now: number) => Promise<MinuteHistory>
+  /** The last hours by the minute of the coin that the hub is about, Bitcoin's when none is named. Keep one as well. */
+  history: (now: number, coin?: Coin) => Promise<MinuteHistory>
   viewer: Viewer
   /** The permanent journal. Null when there is none. */
   openDb?: () => Promise<Db | null>
@@ -230,7 +232,11 @@ async function predict(
 }> {
   const { store, clock, signal } = request
   const now = clock.now()
+  // The hub says whose contracts it lists. An engine of another coin would have no odds for them.
+  const hub = request.openHub()
+  const { coin } = hub.of ?? BITCOIN_15M
   const engine = createEngine({
+    coin: coin.id,
     closes: [],
     learned: {},
     events: [],
@@ -238,7 +244,7 @@ async function predict(
   })
   const until = Math.min(now + DESK_PATIENCE_MS, end - RESULTS_MS)
   // Each part on its own: odds without the calendar are better than no odds.
-  const history = request.history(now).then(
+  const history = request.history(now, coin).then(
     ({ closes }) => {
       engine.update({ closes })
       return closes.length > 0
@@ -252,7 +258,7 @@ async function predict(
   let hasHistory = false
 
   const reading = await readDesk({
-    openHub: request.openHub,
+    openHub: () => hub,
     engine,
     clock,
     listenMs: LISTEN_MS,

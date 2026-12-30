@@ -113,6 +113,59 @@ export const REAL_TIMERS: Timers = {
   },
 }
 
+/** What it takes to open a line to Kalshi's socket. */
+export interface DialOptions {
+  url: string
+  credentials: KalshiCredentials
+  /** For networks that need a proxy. */
+  agent?: Agent
+  now: () => number
+}
+
+/** Opens a signed line to Kalshi's socket. */
+export function dialKalshi(
+  { url, credentials, agent, now }: DialOptions,
+  events: LineEvents
+): Line {
+  let refusal: number | null = null
+  const socket = new WebSocket(url, {
+    // Signed right before dialing: Kalshi turns down a signature older than 30 seconds.
+    headers: authHeaders(credentials, "GET", SOCKET_SIGN_PATH, now()),
+    agent,
+    handshakeTimeout: 10_000,
+    // Many small messages: unpacking each one costs more than it saves.
+    perMessageDeflate: false,
+  })
+  socket.on("open", events.onOpen)
+  socket.on("ping", events.onPing)
+  socket.on("pong", (data) => {
+    events.onPong(data.toString("utf8"))
+  })
+  socket.on("message", (data) => {
+    events.onMessage((data as Buffer).toString("utf8"))
+  })
+  socket.on("unexpected-response", (_request, response) => {
+    refusal = response.statusCode ?? 0
+    socket.terminate()
+  })
+  // Always followed by "close", which does the work.
+  socket.on("error", () => undefined)
+  socket.on("close", () => {
+    events.onClose(refusal)
+  })
+  return {
+    send: (text) => {
+      socket.send(text)
+    },
+    ping: (text) => {
+      socket.ping(text)
+    },
+    cut: () => {
+      socket.terminate()
+    },
+  }
+}
+
 export interface ConnectionOptions {
   url: string
   credentials: KalshiCredentials
@@ -285,7 +338,9 @@ export class Connection {
       return now
     }
     this.random = options.random ?? (() => Math.random())
-    this.dial = options.dial ?? ((events) => this.dialKalshi(events))
+    this.dial =
+      options.dial ??
+      ((events) => dialKalshi({ ...options, now: this.now }, events))
     this.timers = options.timers ?? REAL_TIMERS
     this.timing = { ...TIMING, ...options.timing }
     this.subscriptions = new Map(
@@ -464,47 +519,6 @@ export class Connection {
       },
     })
     this.line = line
-  }
-
-  private dialKalshi(events: LineEvents): Line {
-    const { url, credentials, agent } = this.options
-    let refusal: number | null = null
-    const socket = new WebSocket(url, {
-      // Signed right before dialing: Kalshi turns down a signature older than 30 seconds.
-      headers: authHeaders(credentials, "GET", SOCKET_SIGN_PATH, this.now()),
-      agent,
-      handshakeTimeout: 10_000,
-      // Many small messages: unpacking each one costs more than it saves.
-      perMessageDeflate: false,
-    })
-    socket.on("open", events.onOpen)
-    socket.on("ping", events.onPing)
-    socket.on("pong", (data) => {
-      events.onPong(data.toString("utf8"))
-    })
-    socket.on("message", (data) => {
-      events.onMessage((data as Buffer).toString("utf8"))
-    })
-    socket.on("unexpected-response", (_request, response) => {
-      refusal = response.statusCode ?? 0
-      socket.terminate()
-    })
-    // Always followed by "close", which does the work.
-    socket.on("error", () => undefined)
-    socket.on("close", () => {
-      events.onClose(refusal)
-    })
-    return {
-      send: (text) => {
-        socket.send(text)
-      },
-      ping: (text) => {
-        socket.ping(text)
-      },
-      cut: () => {
-        socket.terminate()
-      },
-    }
   }
 
   /** Nothing carries over to the next connection: not the subscriptions, not the numbering. */
