@@ -8,7 +8,7 @@
  * the money settings. No markup.
  */
 import { defaultPlan } from "@ktrader/core"
-import { EVERY_SERIES, legsOf } from "@ktrader/core/plan-legs"
+import { EVERY_SERIES, legsOf, rulesOf } from "@ktrader/core/plan-legs"
 import {
   bodyHash,
   STRATEGY_VERSIONS,
@@ -24,7 +24,7 @@ import { engineGap } from "@ktrader/core/strategy/version"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 
 import type { BotCommand, BotReading } from "../bot/api"
-import { strategyOf } from "../bot/plan-set"
+import { planKey, strategyOf } from "../bot/plan-set"
 import type { BotSide } from "../bot/side"
 
 import { marketName } from "./markets"
@@ -42,9 +42,13 @@ export interface Proposal {
     name: string
     from: readonly RecentEdge[]
     to: readonly RecentEdge[]
+    /** `RecentPair.held` */
+    held: number
   }[]
-  /** What the press sends. */
-  command: Extract<BotCommand, { kind: "assign" | "assign_set" }>
+  /** What the press sends. `onPlan` names the plan that it was made for, and the server refuses it on any other. */
+  command: Extract<BotCommand, { kind: "assign" | "assign_set" }> & {
+    onPlan: string
+  }
 }
 
 /** Null for a rule from long ago that this version cannot read. */
@@ -74,13 +78,16 @@ const isUnknown = (reading: ProposalReading): boolean =>
  * name, so the server takes the very rule that the plan holds.
  */
 function commandOf(
-  plan: NonNullable<BotReading["control"]["plan"]>,
+  held: BotReading["control"]["plan"],
   { legId, to }: SwapProposal
 ): Proposal["command"] {
+  const plan = held ?? defaultPlan()
   const strategy = `version:${to.id}`
-  if (plan.kind !== "set") return { kind: "assign", strategy }
+  const onPlan = planKey(held)
+  if (plan.kind !== "set") return { kind: "assign", strategy, onPlan }
   return {
     kind: "assign_set",
+    onPlan,
     legs: plan.legs.map(({ id, rule, markets }) => ({
       id,
       strategy: id === legId ? strategy : strategyOf(rule),
@@ -99,16 +106,18 @@ export function proposalsFor(
   evidence: ProposalEvidence
 ): Proposal[] {
   if (reading === null || isUnknown(reading)) return []
-  const plan = reading.control.plan ?? defaultPlan()
-  const places = legsOf(plan, DEFAULT_SERIES).flatMap(
+  const { plan } = reading.control
+  const places = legsOf(plan ?? defaultPlan(), DEFAULT_SERIES).flatMap(
     ({ id, rule, markets }) => {
       const hash = hashOf(rule)
       const series = markets
         .map((market) => market.series)
         .filter((one) => one !== EVERY_SERIES)
-      return hash === null ? [] : [{ legId: id, hash, series }]
+      return hash === null ? [] : [{ legId: id, hash, rule, series }]
     }
   )
+  // What such a rule buys, nobody can tell. So nobody can tell what may stand beside it.
+  if (places.length < rulesOf(plan ?? defaultPlan()).length) return []
   return proposeSwaps({
     places,
     catalog: STRATEGY_VERSIONS,
@@ -119,10 +128,11 @@ export function proposalsFor(
     side,
     from: versionName(proposal.from),
     to: versionName(proposal.to),
-    coins: proposal.series.map(({ series, from, to }) => ({
+    coins: proposal.series.map(({ series, from, to, held }) => ({
       name: marketName(series, proposal.to.rule),
       from,
       to,
+      held,
     })),
     command: commandOf(plan, proposal),
   }))

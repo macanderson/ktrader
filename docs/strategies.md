@@ -386,18 +386,22 @@ other version needs:
 | 7    | No loss beyond the margin                                                        |
 
 Both versions are compared over the whole days that both tests hold (`recentPair`), because
-a longer test makes more for that alone.
+a longer test makes more for that alone. They have to share the 28 days in full, and the last
+of these days may be three days back at most. So nothing is proposed while a new version is
+still tested on the past, or after the nightly job has failed for days.
 
 - **What it does not ask for:** that the difference between the two is larger than chance
   allows. That would wait for months of days, and one press takes a change back. The best of
   many versions also looks better than it is, so expect less than the proposal says.
 - **What it never proposes:** a strategy that the bot does not trade, one less, another coin,
   or another share. Two strategies of a set stand side by side and do not replace each other.
-  Nor does a version that would buy the edges that another part of the set buys on the same
-  coin: `learned-odds@13` stays behind the main rule.
+  Nor is a version that could buy what another part of the set buys on the same coin
+  (`wantTheSame`): `learned-odds@13` stays behind the main rule.
 - **Nothing moves a bot by itself.** A proposal is worked out when the page is read, and
   nothing is stored. The press sends `assign`, or `assign_set` with everything else of the
-  plan as it was (`apps/web/app/strategies/proposals.ts`). Agents read the same proposals in
+  plan as it was (`apps/web/app/strategies/proposals.ts`). It names the plan that it was made
+  for (`onPlan`), and the server refuses it once the bot has another one, so an old page never
+  undoes a later change. During a paper run the page asks first. Agents read the same proposals in
   `strategies_list`, with the input that carries one out. The owner decides on it.
 
 ## Size and limits

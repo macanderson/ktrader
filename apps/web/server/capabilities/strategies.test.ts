@@ -114,6 +114,7 @@ it("hands on what the last days propose, with an input that the named capability
     capability: "bot_assign_strategies",
     input: {
       side: "real",
+      onPlan: expect.stringMatching(/^set-/) as string,
       strategies: [
         {
           id: "btc",

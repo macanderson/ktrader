@@ -30,6 +30,7 @@ import { BOT_NAMES } from "@/components/strategy-results/words"
 
 import type { StrategiesRead } from "./load"
 import type { StrategyRef } from "./names"
+import type { Proposal } from "./proposals"
 
 const OFFLINE =
   "The server did not answer. Check the connection, then try again."
@@ -101,6 +102,14 @@ interface Asks {
   canAdd: boolean
 }
 
+const endsRun = (side: BotSide, paperRunEnds: string, yes: string): Asks => ({
+  side,
+  title: "End the paper run?",
+  text: `The paper bot is on the paper run, which trades one frozen rule. ${paperRunEnds}`,
+  yes,
+  canAdd: false,
+})
+
 /** What `asksFirst` goes by. */
 type Before = Pick<StrategiesRead, "paperRunEnds" | "strategiesOn" | "canAdd">
 
@@ -110,13 +119,7 @@ function asksFirst(
   { paperRunEnds, strategiesOn, canAdd }: Before
 ): Asks | null {
   if (side === "paper" && paperRunEnds !== null)
-    return {
-      side,
-      title: "End the paper run?",
-      text: `The paper bot is on the paper run, which trades one frozen rule. ${paperRunEnds}`,
-      yes: "End the run and assign",
-      canAdd: false,
-    }
+    return endsRun(side, paperRunEnds, "End the run and assign")
   const count = strategiesOn[side]
   const isOne = count < 2
   if (isOne && !canAdd[side]) return null
@@ -201,48 +204,76 @@ export function AssignButtons({
       >
         {ended?.text}
       </p>
-      <Dialog
-        open={isAsking}
-        onOpenChange={(isOpen) => {
-          if (!isOpen && busy === null) setAsking(false)
-        }}
-      >
-        {asks !== null && (
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>{asks.title}</DialogTitle>
-              <DialogDescription>{asks.text}</DialogDescription>
-            </DialogHeader>
-            <Problem problem={ended?.ok === false ? ended.text : null} />
-            <DialogFooter>
-              <NotNow />
-              {asks.canAdd && (
-                <Link
-                  href={sidePath(asks.side, "setup")}
-                  className={cn(
-                    buttonVariants({ variant: "outline" }),
-                    "touch-target"
-                  )}
-                >
-                  Change the strategies
-                </Link>
-              )}
-              <Button
-                disabled={busy !== null}
-                onClick={() =>
-                  void send(asks.side).then(({ ok }) => {
-                    if (ok) setAsking(false)
-                  })
-                }
-                className="touch-target"
-              >
-                {busy === null ? asks.yes : "Assigning"}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        )}
-      </Dialog>
+      <AskDialog
+        asks={asks}
+        isOpen={isAsking}
+        isBusy={busy !== null}
+        problem={ended?.ok === false ? ended.text : null}
+        close={() => setAsking(false)}
+        onYes={(side) => send(side)}
+      />
     </div>
+  )
+}
+
+/** Asks what `asks` says, and closes once the answer worked. */
+function AskDialog({
+  asks,
+  isOpen,
+  isBusy,
+  problem,
+  close,
+  onYes,
+}: {
+  asks: Asks | null
+  isOpen: boolean
+  isBusy: boolean
+  problem: string | null
+  close: () => void
+  onYes: (side: BotSide) => Promise<Ended>
+}) {
+  return (
+    <Dialog
+      open={isOpen}
+      onOpenChange={(next) => {
+        if (!next && !isBusy) close()
+      }}
+    >
+      {asks !== null && (
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{asks.title}</DialogTitle>
+            <DialogDescription>{asks.text}</DialogDescription>
+          </DialogHeader>
+          <Problem problem={problem} />
+          <DialogFooter>
+            <NotNow />
+            {asks.canAdd && (
+              <Link
+                href={sidePath(asks.side, "setup")}
+                className={cn(
+                  buttonVariants({ variant: "outline" }),
+                  "touch-target"
+                )}
+              >
+                Change the strategies
+              </Link>
+            )}
+            <Button
+              disabled={isBusy}
+              onClick={() =>
+                void onYes(asks.side).then(({ ok }) => {
+                  if (ok) close()
+                })
+              }
+              className="touch-target"
+            >
+              {isBusy ? "Assigning" : asks.yes}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      )}
+    </Dialog>
   )
 }
 
@@ -254,7 +285,12 @@ export function Proposals({
   proposals,
   paperRunEnds,
 }: Pick<StrategiesRead, "proposals" | "paperRunEnds">) {
-  const { busy, ended, isReading, run } = useRequest()
+  const { busy, ended, isReading, run, forget } = useRequest()
+  // The proposal that would end the paper run. It stays when the dialog closes, as `asks` above.
+  const [asked, setAsked] = React.useState<Proposal | null>(null)
+  const [isAsking, setAsking] = React.useState(false)
+  const move = ({ key, side, command }: Proposal): Promise<Ended> =>
+    run(key, () => send(side, command))
   return (
     <div className="grid gap-5">
       {/* Outside the cards: the one that was pressed is gone once its bot has moved. */}
@@ -276,7 +312,8 @@ export function Proposals({
       ) : (
         <ul className="grid gap-5">
           {proposals.map((proposal) => {
-            const { key, side, command } = proposal
+            const { key, side } = proposal
+            const runEnds = side === "paper" ? paperRunEnds : null
             const title = proposalTitle(proposal)
             return (
               <li
@@ -295,18 +332,19 @@ export function Proposals({
                   </p>
                 ))}
                 <p className="max-w-[75ch] text-ui text-muted-foreground">
-                  Everything else stays: the other strategies, the coins, the
-                  shares, and the money settings. A bot that is on changes over
-                  by itself.
-                  {side === "paper" && paperRunEnds !== null
-                    ? ` ${paperRunEnds}`
-                    : ""}
+                  {runEnds ??
+                    "Everything else stays: the other strategies, the coins, the shares, and the money settings. A bot that is on changes over by itself."}
                 </p>
                 <div>
                   <Button
                     disabled={busy !== null || isReading}
                     aria-label={`${moveWords(side)}: ${title}`}
-                    onClick={() => void run(key, () => send(side, command))}
+                    onClick={() => {
+                      if (runEnds === null) return void move(proposal)
+                      forget()
+                      setAsked(proposal)
+                      setAsking(true)
+                    }}
                     className="touch-target"
                   >
                     {busy === key ? "Moving" : moveWords(side)}
@@ -317,6 +355,19 @@ export function Proposals({
           })}
         </ul>
       )}
+      <AskDialog
+        asks={
+          asked &&
+          endsRun(asked.side, paperRunEnds ?? "", "End the run and move")
+        }
+        isOpen={isAsking}
+        isBusy={busy !== null}
+        problem={ended?.ok === false ? ended.text : null}
+        close={() => setAsking(false)}
+        onYes={() =>
+          asked ? move(asked) : Promise.resolve({ ok: true, text: "" })
+        }
+      />
     </div>
   )
 }

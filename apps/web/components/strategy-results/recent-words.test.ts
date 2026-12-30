@@ -112,9 +112,14 @@ describe("a proposal in words", () => {
         // One day in two lost a little, so there is a margin to speak of.
         from: test(28, 20, () => 13),
         to: test(28, 20, (day) => (day % 2 === 0 ? 16 : 14)),
+        held: 200,
       },
     ],
-    command: { kind: "assign", strategy: "version:learned-odds@12" },
+    command: {
+      kind: "assign",
+      strategy: "version:learned-odds@12",
+      onPlan: "none",
+    },
   }
 
   it("says what changes, what both made, and which bot the press moves", () => {
@@ -128,5 +133,10 @@ describe("a proposal in words", () => {
     )
     expect(words).toContain("Learned odds 4 lost $32.40 there.")
     expect(words).toContain("In the last 90 days: $22.40 against −$33.60.")
+    // A shorter test is not called one of 90 days.
+    const short = proposal.coins.map((coin) => ({ ...coin, held: 41 }))
+    expect(proposalWords({ ...proposal, coins: short })[0]).toContain(
+      "In the last 41 days: $22.40 against −$33.60."
+    )
   })
 })

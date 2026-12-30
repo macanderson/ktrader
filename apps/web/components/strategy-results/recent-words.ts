@@ -139,7 +139,8 @@ export const proposalTitle = ({ from, to }: Proposal): string =>
 
 /**
  * Why a proposal is made, a sentence or two for each coin: what both versions made in
- * the last 28 and 90 days with one contract an order, and how sure the edge is.
+ * the last 28 days and in all days that both tests hold, up to 90, with one contract an
+ * order, and how sure the edge is.
  */
 export function proposalWords({ from, coins }: Proposal): string[] {
   return coins.map((coin) => {
@@ -156,7 +157,7 @@ export function proposalWords({ from, coins }: Proposal): string[] {
       `In the last ${bar.days} days its test on ${on} ${madeWords(bar.to.pnl)} with one contract an order, in ${counted(bar.to.trades, "trade")}.`,
       `That is ${eachDollars(bar.to.net)} on each contract, most likely ${betweenEach(bar.to.net, bar.to.margin)}.`,
       `${from} ${madeWords(bar.from.pnl)} there.`,
-      `In the last ${long.days} days: ${plainDollars(long.to.pnl)} against ${plainDollars(long.from.pnl)}.`,
+      `In the last ${Math.min(coin.held, long.days)} days: ${plainDollars(long.to.pnl)} against ${plainDollars(long.from.pnl)}.`,
     ].join(" ")
   })
 }

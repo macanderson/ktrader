@@ -22,6 +22,24 @@ export interface RecentEdge {
 
 const DAY = 86_400_000
 
+/** The date that lies `count` calendar days before "2026-12-30". Dates, because a day in New York can have 23 or 25 hours. */
+const daysBefore = (day: string, count: number): string =>
+  new Date(Date.parse(`${day}T00:00:00Z`) - count * DAY)
+    .toISOString()
+    .slice(0, 10)
+
+/** The windows that end with this New York day. */
+const windowsTo = (days: readonly DayTally[], last: string): RecentEdge[] =>
+  RECENT_DAYS.map((count) => {
+    const before = daysBefore(last, count)
+    return {
+      days: count,
+      stats: summarizeDays(
+        days.filter(({ day }) => day > before && day <= last)
+      ),
+    }
+  })
+
 /**
  * @param days The days with a trade, as `tallyDays` makes them.
  * @param through The moment up to which those days are counted.
@@ -29,14 +47,7 @@ const DAY = 86_400_000
 export const recentEdges = (
   days: readonly DayTally[],
   through: number
-): RecentEdge[] =>
-  RECENT_DAYS.map((count) => {
-    const before = newYorkDay(through - count * DAY)
-    return {
-      days: count,
-      stats: summarizeDays(days.filter(({ day }) => day > before)),
-    }
-  })
+): RecentEdge[] => windowsTo(days, newYorkDay(through))
 
 /** The test of a version on a series, as the followed days hold it. */
 export interface RecentTest {
@@ -46,25 +57,46 @@ export interface RecentTest {
   days: readonly DayTally[]
 }
 
+/** Two tests over the same days. */
+export interface RecentPair {
+  from: RecentEdge[]
+  to: RecentEdge[]
+  /** How many calendar days both tests hold. A longer window holds these and no more. */
+  held: number
+}
+
+/** The last day that both tests hold may lie this many days back: yesterday, and two more for a job that is late. */
+const MOST_DAYS_BACK = 3
+
 /**
  * Two tests over the same days, so that what they made in all can be compared: only whole
  * days that both hold. A version that joined later has a shorter test, and without this
  * the one with more days would look better for that alone. The windows end with the last
- * whole day before `now`.
+ * of these days. Null when that day is too old to be one of "the last days", as while a new
+ * version is tested on the past, and when they share no whole day.
  */
 export function recentPair(
-  one: RecentTest,
-  other: RecentTest,
+  from: RecentTest,
+  to: RecentTest,
   now: number
-): [RecentEdge[], RecentEdge[]] {
-  const after = newYorkDay(Math.max(one.from, other.from))
-  const before = newYorkDay(Math.min(one.through, other.through, now))
-  const edges = ({ days }: RecentTest) =>
-    recentEdges(
-      days.filter(({ day }) => day > after && day < before),
-      now - DAY
+): RecentPair | null {
+  const after = newYorkDay(Math.max(from.from, to.from))
+  const last = daysBefore(
+    newYorkDay(Math.min(from.through, to.through, now)),
+    1
+  )
+  if (last <= after || last < daysBefore(newYorkDay(now), MOST_DAYS_BACK))
+    return null
+  const windows = ({ days }: RecentTest) =>
+    windowsTo(
+      days.filter(({ day }) => day > after),
+      last
     )
-  return [edges(one), edges(other)]
+  return {
+    from: windows(from),
+    to: windows(to),
+    held: Math.round((Date.parse(last) - Date.parse(after)) / DAY),
+  }
 }
 
 /** The window of that many days. Null for a list that does not hold it. */

@@ -128,12 +128,13 @@ const plainProposal = ({ side, from, to, coins, command }: Proposal) => ({
     command.kind === "assign"
       ? {
           capability: "bot_assign_strategy",
-          input: { side, strategy: command.strategy },
+          input: { side, strategy: command.strategy, onPlan: command.onPlan },
         }
       : {
           capability: "bot_assign_strategies",
           input: {
             side,
+            onPlan: command.onPlan,
             strategies: command.legs.map(({ id, strategy, markets }) => ({
               id,
               strategy,

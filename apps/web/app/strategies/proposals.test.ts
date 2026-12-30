@@ -8,6 +8,8 @@ import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
 import { sampleDays } from "@ktrader/live/testing/strategies"
 import { describe, expect, it } from "vitest"
 
+import { planKey } from "../bot/plan-set"
+
 import { type ProposalReading, proposalsFor } from "./proposals"
 
 const NOW = Date.UTC(2026, 11, 29, 19)
@@ -35,7 +37,9 @@ const TESTS = new Map([
 /** Bitcoin alone has tests, and there `BETTER` made more than `ON_DUTY`. */
 const evidence: ProposalEvidence = (from, to, series) => {
   const [one, other] = [TESTS.get(from), TESTS.get(to)]
-  return series === "KXBTC15M" && one && other ? [one, other] : null
+  return series === "KXBTC15M" && one && other
+    ? { from: one, to: other, held: 30 }
+    : null
 }
 
 const reading = (
@@ -64,7 +68,11 @@ describe("the proposals for a bot", () => {
     expect(proposal).toMatchObject({
       side: "real",
       coins: [{ name: "Bitcoin" }],
-      command: { kind: "assign", strategy: "version:learned-odds@12" },
+      command: {
+        kind: "assign",
+        strategy: "version:learned-odds@12",
+        onPlan: planKey(planFor(ON_DUTY.rule)),
+      },
     })
     expect(proposal?.from).toContain("Learned odds 4")
     expect(proposal?.to).toContain("Learned odds 12")
@@ -84,6 +92,7 @@ describe("the proposals for a bot", () => {
     )
     expect(proposal?.command).toEqual({
       kind: "assign_set",
+      onPlan: planKey({ kind: "set", legs }),
       legs: [
         {
           id: "btc",
@@ -120,7 +129,7 @@ describe("the proposals for a bot", () => {
         ],
       }),
       // Every other version looks better than both.
-      () => [test(15), test(16)]
+      () => ({ from: test(15), to: test(16), held: 30 })
     )
     expect(found.map(({ from }) => from)).toEqual([
       expect.stringContaining("Learned odds 12"),

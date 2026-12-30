@@ -9,10 +9,11 @@
  *
  * Some versions of one strategy are made to stand side by side too: `learned-odds@13` buys
  * the small edges that `learned-odds@12` leaves. So a version only takes the place of one
- * with the same highest edge, and never one whose edges another place buys on the same
- * series: both would then buy the same signal, with twice the stake (`edgesOf`).
+ * with the same highest edge, and never one that could buy the same signal as another place
+ * on the same series, with twice the stake (`wantTheSame`).
  *
- * The bar, on every series that the place trades. It is `beats` below. An agent set it, by
+ * The bar, on every series that the place trades. It is `beats` below, on tests that share
+ * the 28 days in full. An agent set it, by
  * what the owner asked for on 30 December 2026: profits soon, with a reasonable number of
  * checks and not an overly cautious one.
  *
@@ -29,7 +30,7 @@
  */
 import type { Rule } from "../rule"
 import { COMPARE_DAYS, COMPARE_TRADES } from "./compare"
-import { edgeOf, type RecentEdge } from "./recent"
+import { edgeOf, type RecentEdge, type RecentPair } from "./recent"
 
 /** A place in a bot's plan: one strategy on its series. */
 export interface ProposalPlace {
@@ -37,6 +38,7 @@ export interface ProposalPlace {
   legId: string | null
   /** `bodyHash` of the rule on duty. */
   hash: string
+  rule: Rule
   /** The series that it trades there, by Kalshi's tickers. */
   series: readonly string[]
 }
@@ -58,7 +60,7 @@ export type ProposalEvidence = (
   from: string,
   to: string,
   series: string
-) => readonly [from: readonly RecentEdge[], to: readonly RecentEdge[]] | null
+) => RecentPair | null
 
 export interface SwapProposal<
   Version extends ProposalVersion = ProposalVersion,
@@ -67,11 +69,7 @@ export interface SwapProposal<
   from: Version
   to: Version
   /** The series of the place, each with the test of both versions. */
-  series: {
-    series: string
-    from: readonly RecentEdge[]
-    to: readonly RecentEdge[]
-  }[]
+  series: ({ series: string } & RecentPair)[]
 }
 
 export interface ProposeInput<
@@ -87,20 +85,26 @@ export interface ProposeInput<
 /** The window that has to show an edge beyond its margin, the longer one that has to agree, and the short one that may not speak against it. */
 export const PROPOSAL_DAYS = { bar: 28, agrees: 90, fades: 7 } as const
 
-/** The edges in cents that a rule buys, from the least one up to below the highest. Null for a rule that goes by no edge. */
-const edgesOf = ({ entry }: Rule): { least: number; highest: number } | null =>
-  entry.kind === "edge"
-    ? { least: entry.minEdge, highest: entry.maxEdge ?? Infinity }
-    : null
+/** Below which edge a rule buys, in cents. Null for a rule that goes by no edge. */
+const highestOf = ({ entry }: Rule): number | null =>
+  entry.kind === "edge" ? (entry.maxEdge ?? Infinity) : null
 
 /** Whether one can stand in for the other: small edges only for small edges. */
 const isSameKind = (one: Rule, other: Rule): boolean =>
-  edgesOf(one)?.highest === edgesOf(other)?.highest
+  highestOf(one) === highestOf(other)
 
-/** Whether two rules of one strategy could buy the same signal. Yes where nobody can tell. */
-function wantTheSame(one: Rule, other: Rule): boolean {
-  const [a, b] = [edgesOf(one), edgesOf(other)]
-  return !a || !b || (a.least < b.highest && b.least < a.highest)
+/**
+ * Whether two rules could buy the same signal. Two that go by an edge do not when one
+ * begins where the other ends, and only when both read the same odds: 1¢ by the numbers of
+ * the night can be half a cent by the others.
+ */
+function wantTheSame({ entry: a }: Rule, { entry: b }: Rule): boolean {
+  if (a.kind !== "edge" || b.kind !== "edge") return a.kind === b.kind
+  return (
+    a.odds !== b.odds ||
+    a.numbers !== b.numbers ||
+    (a.minEdge < (b.maxEdge ?? Infinity) && b.minEdge < (a.maxEdge ?? Infinity))
+  )
 }
 
 /** See the top of the file. */
@@ -152,23 +156,26 @@ export function proposeSwaps<Version extends ProposalVersion>({
   for (const place of places) {
     const from = byHash.get(place.hash)
     if (!from || place.series.length === 0) continue
-    const beside = places
-      .filter(
-        (other) =>
-          other !== place &&
-          other.series.some((one) => place.series.includes(one))
-      )
-      .flatMap(({ hash }) => byHash.get(hash) ?? [])
-      .filter(({ strategyId }) => strategyId === from.strategyId)
+    // A rule of the owner's own can be a version with another setting, so it counts too.
+    // Another strategy of the catalog was made to stand beside this one.
+    const beside = places.filter(
+      (other) =>
+        other !== place &&
+        other.series.some((one) => place.series.includes(one)) &&
+        (byHash.get(other.hash)?.strategyId ?? from.strategyId) ===
+          from.strategyId
+    )
     let best: SwapProposal<Version> | null = null
     for (const to of catalog) {
       if (to.strategyId !== from.strategyId || to.hash === from.hash) continue
       if (!isSameKind(from.rule, to.rule) || !canTrade(to.rule)) continue
       if (beside.some(({ rule }) => wantTheSame(rule, to.rule))) continue
       const series = place.series.flatMap((one) => {
-        const [now, then] = evidence(from.hash, to.hash, one) ?? []
-        return now && then && beats(then, now)
-          ? [{ series: one, from: now, to: then }]
+        const pair = evidence(from.hash, to.hash, one)
+        return pair &&
+          pair.held >= PROPOSAL_DAYS.bar &&
+          beats(pair.to, pair.from)
+          ? [{ series: one, ...pair }]
           : []
       })
       if (series.length < place.series.length) continue

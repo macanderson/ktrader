@@ -199,6 +199,14 @@ const testDays = {
     ),
 }
 
+const onPlan = z
+  .string()
+  .regex(/^[\w-]{1,100}$/)
+  .optional()
+  .describe(
+    "The plan that this change was made for, as a proposal of strategies_list names it. The change is refused when the bot has another plan by now. Left out, it replaces any plan."
+  )
+
 export const CAPABILITIES = {
   /* The market */
   markets_list: capability({
@@ -617,7 +625,7 @@ export const CAPABILITIES = {
       "Puts a strategy on duty for a bot. A bot that is on changes over at once. On paper it ends a paper run for good.",
     needs: "practice_bot",
     effect: "strategy",
-    input: z.strictObject({ side, strategy }),
+    input: z.strictObject({ side, strategy, onPlan }),
   }),
   bot_assign_strategies: capability({
     title: "Assign several strategies",
@@ -625,7 +633,7 @@ export const CAPABILITIES = {
       "Puts several strategies on duty for a bot, side by side in one account, each on its coins with its share of the stake. It replaces all that the bot trades, so begin with what bot_status shows under trades. For real money, bestSetups in bot_status has the input of each of our best setups. On paper it ends a paper run for good.",
     needs: "practice_bot",
     effect: "strategy",
-    input: z.strictObject({ side, strategies }),
+    input: z.strictObject({ side, strategies, onPlan }),
   }),
   bot_start_over: capability({
     title: "Start over on paper",

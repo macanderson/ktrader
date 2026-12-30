@@ -60,21 +60,40 @@ describe("the edge of the last days", () => {
       through: at("2026-12-29"),
       days: names.slice(1).map((name) => day(name, 7)),
     }
-    const [one, other] = recentPair(long, late, NOON)
-    // Of the 28th alone both hold every hour.
-    expect(one.map(({ stats }) => stats.trades)).toEqual([10, 10, 10])
-    expect(other.map(({ stats }) => stats.trades)).toEqual([7, 7, 7])
-    expect(recentPair(late, long, NOON)).toEqual([other, one])
+    const pair = recentPair(long, late, NOON)
+    // Of the 27th and the 28th alone both hold every hour.
+    expect(pair?.held).toBe(2)
+    expect(pair?.from.map(({ stats }) => stats.trades)).toEqual([10, 10, 10])
+    expect(pair?.to.map(({ stats }) => stats.trades)).toEqual([7, 7, 7])
+    expect(recentPair(late, long, NOON)).toEqual({
+      ...{ from: pair?.to, to: pair?.from, held: 2 },
+    })
   })
 
-  it("does not take old days for the last ones when a test has stopped", () => {
-    const test = {
-      from: 0,
-      through: Date.parse("2026-12-10T17:00:00Z"),
+  it("compares nothing when a test stopped days ago, or when no whole day is shared", () => {
+    const until = (name: string) => ({
+      from: Date.parse("2026-10-01T17:00:00Z"),
+      through: Date.parse(`${name}T17:00:00Z`),
       days: [day("2026-12-09", 5)],
-    }
-    const [one] = recentPair(test, test, NOON)
-    expect(one.map(({ stats }) => stats.trades)).toEqual([0, 5, 5])
+    })
+    // The last whole day is the one before: the 27th is three days back, and the 26th four.
+    expect(recentPair(until("2026-12-28"), until("2026-12-30"), NOON)).not.toBe(
+      null
+    )
+    expect(recentPair(until("2026-12-27"), until("2026-12-30"), NOON)).toBe(
+      null
+    )
+    const young = { ...until("2026-12-30"), from: NOON - 86_400_000 }
+    expect(recentPair(young, until("2026-12-30"), NOON)).toBe(null)
+  })
+
+  it("holds seven dates also in the week in which the clocks change", () => {
+    // 00:30 in New York on 16 March 2027. The clocks went forward on the 14th.
+    const night = Date.UTC(2027, 2, 16, 4, 30)
+    const days = ["09", "10", "11", "12", "13", "14", "15", "16"].map((n) =>
+      day(`2027-03-${n}`, 1)
+    )
+    expect(edgeOf(recentEdges(days, night), 7)?.trades).toBe(7)
   })
 
   it("has a window without a trade, and none that was not asked for", () => {

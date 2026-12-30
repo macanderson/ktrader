@@ -330,6 +330,29 @@ test.describe("Strategies", () => {
     await expect(card(main, "4.")).toContainText("Assigned to the paper bot")
   })
 
+  test("asks before a proposal ends the paper run, and says what goes with it", async ({
+    page,
+    context,
+  }) => {
+    const main = await open(page, context, "proof")
+    const proposal = main
+      .getByRole("listitem")
+      .filter({ hasText: "For the paper bot" })
+    await expect(proposal).toContainText("This ends the paper run")
+    await expect(proposal).not.toContainText("Everything else stays")
+    const move = proposal.getByRole("button", { name: /^Move the paper bot/ })
+    await move.click()
+    const dialog = page.getByRole("dialog")
+    await expect(dialog).toContainText("End the paper run?")
+    await dialog.getByRole("button", { name: "Not now" }).click()
+    await expect(dialog).toBeHidden()
+    await expect(proposal).toContainText("This ends the paper run")
+    await move.click()
+    await dialog.getByRole("button", { name: "End the run and move" }).click()
+    await expect(dialog).toBeHidden()
+    await expect(proposal).toHaveCount(0)
+  })
+
   test("asks before a strategy takes the place of the only one that a bot was given", async ({
     page,
     context,

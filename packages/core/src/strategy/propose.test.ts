@@ -59,7 +59,7 @@ const evidenceOf =
   (tests: Record<string, RecentEdge[] | undefined>): ProposalEvidence =>
   (from, to) => {
     const [now, then] = [tests[from], tests[to]]
-    return now && then ? [now, then] : null
+    return now && then ? { from: now, to: then, held: 90 } : null
   }
 
 const propose = (
@@ -67,7 +67,7 @@ const propose = (
   more: Partial<ProposeInput> = {}
 ) =>
   proposeSwaps({
-    places: [{ legId: "btc", hash: ON_DUTY.hash, series: ["KXBTC15M"] }],
+    places: [{ legId: "btc", ...ON_DUTY, series: ["KXBTC15M"] }],
     catalog: CATALOG,
     evidence: evidenceOf(tests),
     canTrade: () => true,
@@ -134,10 +134,18 @@ describe("what the last days propose", () => {
     ).toEqual([])
     // A rule of the owner's own, and a place that names no series.
     for (const place of [
-      { legId: null, hash: "a rule of the owner", series: ["KXBTC15M"] },
-      { legId: null, hash: ON_DUTY.hash, series: [] },
+      { ...ON_DUTY, hash: "a rule of the owner", series: ["KXBTC15M"] },
+      { ...ON_DUTY, series: [] },
     ])
-      expect(propose(tests, { places: [place] })).toEqual([])
+      expect(propose(tests, { places: [{ legId: null, ...place }] })).toEqual(
+        []
+      )
+    // Two tests that share less than the 28 days.
+    expect(
+      propose(tests, {
+        evidence: () => ({ from: WEAKER, to: test(), held: 27 }),
+      })
+    ).toEqual([])
   })
 
   it("keeps a rule for small edges and the main rule beside it from buying the same signal", () => {
@@ -151,9 +159,14 @@ describe("what the last days propose", () => {
       version("learned-odds@9", "learned-odds", edges(0.5)),
       version("learned-odds@14", "learned-odds", edges(1)),
     ]
-    const at = (legId: string, { hash }: ProposalVersion, series: string) => ({
+    const at = (
+      legId: string,
+      { hash, rule }: ProposalVersion,
+      series: string
+    ) => ({
       legId,
       hash,
+      rule,
       series: [series],
     })
     const swaps = (
@@ -165,7 +178,7 @@ describe("what the last days propose", () => {
         catalog,
         canTrade: () => true,
         // Whatever is not on duty looks better.
-        evidence: () => [WEAKER, test()],
+        evidence: () => ({ from: WEAKER, to: test(), held: 90 }),
       }).map(({ legId, to }) => [legId, to.id])
     const both = [at("main", main, "KXBTC15M"), at("small", small, "KXBTC15M")]
     // The wide one buys what both of them buy.
@@ -174,6 +187,17 @@ describe("what the last days propose", () => {
     expect(swaps([main, small, wide, better], both)).toEqual([
       ["main", better.id],
     ])
+    // Half a cent by other odds can be the cent of the main rule: nobody can tell them apart.
+    const nightly = version("learned-odds@15", "learned-odds", {
+      ...LEARNED_ODDS,
+      entry: { kind: "edge", odds: "blended", minEdge: 1, numbers: "nightly" },
+    })
+    expect(swaps([main, small, nightly], both)).toEqual([])
+    // The owner's own copy of the small one is in no catalog, and buys the same.
+    const own = { ...small, hash: "the owner's own" }
+    expect(
+      swaps([main, small, wide], [both[0]!, at("own", own, "KXBTC15M")])
+    ).toEqual([])
     // With the main rule alone there is nothing that the wide one could buy twice.
     expect(swaps([main, small, wide], [both[0]!])).toEqual([["main", wide.id]])
     // Nor on another coin.
@@ -186,7 +210,7 @@ describe("what the last days propose", () => {
     const tests = { [ON_DUTY.hash]: WEAKER, [BETTER.hash]: test() }
     const onTwo = {
       legId: "coins",
-      hash: ON_DUTY.hash,
+      ...ON_DUTY,
       series: ["KXETH15M", "KXSOL15M"],
     }
     expect(propose(tests, { places: [onTwo] })).toHaveLength(1)
@@ -202,10 +226,7 @@ describe("what the last days propose", () => {
     ).toEqual([])
     expect(
       propose(tests, {
-        places: [
-          onTwo,
-          { legId: "sol", hash: BETTER.hash, series: ["KXSOL15M"] },
-        ],
+        places: [onTwo, { legId: "sol", ...BETTER, series: ["KXSOL15M"] }],
       }).map(({ legId }) => legId)
     ).toEqual([])
   })
