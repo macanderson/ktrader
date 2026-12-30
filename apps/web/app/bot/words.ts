@@ -220,6 +220,10 @@ export const canStop = (
 export const START_WAITS =
   "The bot has not read your last command yet. You can start it once it has, in a few seconds."
 
+/** When a new paper account takes over from the old one. */
+export const NEW_ACCOUNT_OPENS =
+  "The new account opens within seconds, or once everything the old one holds has its result."
+
 /** A number of the Setup tab with its name and a line below it. */
 export interface Figure {
   label: string
@@ -870,7 +874,7 @@ function lossLimit(
 }
 
 /** The loss limits as one sentence: every one that is set, or that none is. */
-function lossWords(money: MoneySettings, limits: Limits): string {
+export function lossWords(money: MoneySettings, limits: Limits): string {
   const set = LOSSES.flatMap(([name, where]) => {
     const limit = lossLimit(name, money, limits)
     return limit === null ? [] : [`${limit} ${where}`]
@@ -920,8 +924,8 @@ function stakeWords({
 
 /** What each action will do, said before it is done. A paragraph each. */
 export function actionWords(
-  /** The Strategies page says itself what an assigned strategy does, and `release.ts` what a move does. */
-  action: Exclude<BotCommand["kind"], "assign" | "move">,
+  /** The Strategies page says itself what an assigned strategy does, `release.ts` what a move does, and `best-setup.tsx` what starting over does. */
+  action: Exclude<BotCommand["kind"], "assign" | "move" | "start_over">,
   reading: BotReading,
   now: number
 ): string[] {
@@ -1180,6 +1184,8 @@ export function commandWords({ command, outcome }: CommandEntry): LogWords {
         return "Take the permission to trade back"
       case "assign":
         return `Assign ${named(refName(command.strategy))}`
+      case "start_over":
+        return `Start over with ${dollars(DEFAULT_MONEY.bankroll, 0)} on ${named(refName(command.strategy))}`
       case "stop":
         return command.sells === true
           ? "Stop, asked to sell what it holds"

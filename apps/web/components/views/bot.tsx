@@ -57,6 +57,7 @@ import type {
   OrderHistory,
   RunView,
 } from "@/app/bot/api"
+import { BestSetup } from "@/app/bot/best-setup"
 import { LIMIT_FIELDS } from "@/app/bot/limits"
 import {
   boundWords,
@@ -206,6 +207,7 @@ export function BotView({
       <div className="grid gap-8">
         <Problems problems={problems} />
         <NewVersion {...told} />
+        <BestSetup {...told} />
         <Status {...told} />
         <Segmented
           label="Show"

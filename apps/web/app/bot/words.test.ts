@@ -1667,6 +1667,13 @@ describe("a line of the list of commands", () => {
       "Assign Learned odds 2: every minute"
     )
     expect(assigned("saved:mine")).toBe("Assign a rule of your own")
+    const over = {
+      kind: "start_over",
+      strategy: "version:learned-odds@2",
+    } as const
+    expect(commandWords(entry(over, null)).title).toBe(
+      "Start over with $100 on Learned odds 2: every minute"
+    )
     const { openedTs: _, ...money } = DEFAULT_MONEY
     const set = { kind: "money", money, limits: DEFAULT_LIMITS } as const
     expect(commandWords(entry({ ...set, newAccount: false }, null)).title).toBe(
