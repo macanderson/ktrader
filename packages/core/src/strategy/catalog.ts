@@ -431,7 +431,7 @@ export interface StrategySetup {
 export const BEST_SETUPS: readonly StrategySetup[] = [
   {
     name: "Four coins, five strategies",
-    note: "Bitcoin with both rules, and Ether, Solana, and XRP. The parts that are less sure start small. Each one that earns what it promised grows to a whole stake, and one that does not shrinks to nothing.",
+    note: "Bitcoin with both rules, and Ethereum, Solana, and XRP. The parts that are less sure start small. Each one that earns what it promised grows to a whole stake, and one that does not shrinks to nothing.",
     strategies: [
       { versions: ["learned-odds@10"], coin: "BTC", share: 1 },
       { versions: ["above-98@1"], coin: "BTC", share: 0.5, grows: true },
