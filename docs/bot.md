@@ -484,9 +484,13 @@ restart goes on with them. A new run starts its own count.
 | `bought`                           | Turns whose order went out                                                       |
 | `fair`, `small_edge`               | No side is worth more than it costs, or not by as much as the rule needs         |
 | `large_edge`                       | The better side has more edge than the rule buys (`entry.maxEdge`)               |
-| `no_odds`, `no_price`, `old_price` | What the rule needs was missing or too old until the turn was over               |
+| `most_buys`                        | The rule has bought as often as it may in this market                            |
+| `no_odds`, `no_price`, `old_price` | What the rule needs was missing or too old, and it could have bought             |
 | `no_strike`                        | A ladder rule did not know the levels around the strike of the 15-minute window  |
-| `limit`, `exchange`                | The rule wanted an order, and a limit or the exchange stood in the way           |
+| `open_order`                       | An earlier order in this market was still open                                   |
+| `not_seen`                         | The bot did not get to look in the first five seconds of the turn                |
+| `limit`                            | The rule wanted an order, and a limit stood in the way                           |
+| `exchange`                         | No order could go to the exchange at that moment                                 |
 | `ordered`, `not_sent`              | Orders that were decided, and those given up before they left                    |
 | `filled`, `partly`, `unfilled`     | How the orders that left ended                                                   |
 | `too_late`, `rejected`             | Orders that arrived after their time was over, or that the exchange turned down  |
