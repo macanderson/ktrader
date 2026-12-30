@@ -248,9 +248,10 @@ describe("the orders that Kalshi is asked for", () => {
   it("take books that name no exchange to the one of the market that was traded", async () => {
     const { saved, runId } = await running()
     expect(saved).not.toHaveProperty("shard")
-    const { exchange, clock, list } = await setUp("real")
+    const desk = await setUp("real")
+    const { exchange, clock } = desk
     const there = windowSpec(NOON, { ticker: "THERE", shard: 5 })
-    list(there)
+    desk.list(there)
     exchange.floor.deposit(dollars(10), 5)
     exchange.floor.place({
       clientId: `${runId}-${there.ticker}-1`,
