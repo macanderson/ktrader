@@ -4,10 +4,11 @@
  * input that only one of them knows or reads in its own way fails here.
  */
 import { ruleWith } from "@ktrader/core/sim/testing"
-import type { FromWorker, ToWorker } from "../../lib/backtest/messages"
 import { afterEach, expect, it, vi } from "vitest"
 
 import { FIRST_ACCOUNT } from "../../lib/backtest/account"
+import type { RunView } from "../../lib/backtest/api"
+import type { FromWorker, ToWorker } from "../../lib/backtest/messages"
 import { readRecord } from "../../lib/backtest/server/record"
 import {
   commit,
@@ -115,9 +116,8 @@ async function onThePage(
   if (!asked.ok) throw new Error(asked.problem.text)
   const reply = async <T>(answer: Promise<Answer<T>>): Promise<Reply<T>> => {
     const one = await answer
-    return one.ok
-      ? one
-      : { ok: false, refusal: { reason: "unreachable", ...one.refusal } }
+    if (!one.ok) throw new Error(one.refusal.error)
+    return one
   }
   const worker = await openWorker(tools)
   const page = createBench({
@@ -195,42 +195,53 @@ const CASES: {
   },
 ]
 
-it("gives the same result on the server as on the page", async () => {
-  const ends = new Set<number | undefined>()
-  for (const { name, typed, sent } of CASES) {
-    const [pageTools, serverTools] = [await bench(), await bench()]
-    const outcome = await onThePage(pageTools, typed)
-    const answer = await invoke(
-      "backtest_run",
-      { dataset: SAMPLE_DATASET, rule: RULE, checks: true, ...sent },
-      { viewer: OWNER, tools: serverTools, via: "cli", conversation: null }
-    )
-    if (!answer.ok) throw new Error(`${name}: ${answer.refusal.error}`)
+/** The one run in the record, as both ways write it down. */
+async function recorded({ store }: TestTools): Promise<RunView | undefined> {
+  const record = await readRecord(store, OWNER, SAMPLE_DATASET)
+  return record === "damaged" ? undefined : record.runs[0]
+}
+
+/** `backtest_run` with the same rule on days and markets that nobody has used yet. */
+async function onTheServer(sent: Record<string, unknown>) {
+  const tools = await bench()
+  const answer = await invoke(
+    "backtest_run",
+    { dataset: SAMPLE_DATASET, rule: RULE, ...sent },
+    { viewer: OWNER, tools, via: "cli", conversation: null }
+  )
+  if (!answer.ok) throw new Error(answer.refusal.error)
+  return { answer: answer.value, run: await recorded(tools) }
+}
+
+it.each(CASES)(
+  "gives the same result on the server as on the page: $name",
+  async ({ typed, sent }) => {
+    const tools = await bench()
+    const outcome = await onThePage(tools, typed)
+    const run = await recorded(tools)
+    const server = await onTheServer({ ...sent, checks: true })
 
     // In the words of a program: the days, the numbers, the bar, the money and the checks.
-    expect(outcome.checks, name).not.toBeNull()
-    expect(answer.value, name).toEqual({
+    if (!outcome.checks || outcome.checks === "working")
+      throw new Error("The page has no checks.")
+    expect(server.answer).toEqual({
       kind: "done",
       value: {
-        ...plainResult(
-          outcome.ticket,
-          outcome,
-          outcome.checks === "working" ? null : outcome.checks
-        ),
+        ...plainResult(outcome.ticket, outcome, outcome.checks),
         isSaved: true,
       },
     })
     // And in the engine's own units: what was asked, and what the record keeps of the result.
-    const [page, server] = await Promise.all(
-      [pageTools, serverTools].map(({ store }) =>
-        readRecord(store, OWNER, SAMPLE_DATASET)
-      )
-    )
-    expect(server, name).toEqual(page)
-
-    expect(outcome.result.account?.trades, name).toBeGreaterThan(50)
-    ends.add(outcome.result.account?.end)
+    expect(run?.end).toMatchObject({ kind: "result" })
+    expect(server.run).toEqual(run)
+    expect(outcome.result.account?.trades).toBeGreaterThan(50)
   }
-  // No input was passed over: each of them moves the money.
-  expect(ends.size).toBe(CASES.length)
-})
+)
+
+it.each(CASES.slice(1))(
+  "has an input that moves the money: $name",
+  async ({ sent }) => {
+    const [usual, moved] = [await onTheServer({}), await onTheServer(sent)]
+    expect(moved.run?.end).not.toEqual(usual.run?.end)
+  }
+)

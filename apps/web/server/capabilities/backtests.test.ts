@@ -1,16 +1,27 @@
+/**
+ * `backtest_run` and `backtest_result`: what a run answers, which days it reads, how it goes
+ * on as a job, and what is refused. That its numbers are those of the page:
+ * `backtests-worker.test.ts`.
+ */
+import { BOT_REACTION } from "@ktrader/core"
 import { ruleWith } from "@ktrader/core/sim/testing"
-import { expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
+import { readSetup } from "../../lib/backtest/server/service"
 import {
   publishSample,
   SAMPLE_DATASET,
   sampleDays,
 } from "../../lib/backtest/testing"
-import { NOW, OWNER, testTools } from "../testing/tools"
+import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 
+import { accountOf, runHere } from "./backtests"
 import { type Asker, invoke } from "./invoke"
 
 const DAY = 24 * 3_600_000
+const TODAY = Math.floor(NOW / DAY) * DAY
+const day = (daysAgo: number): string =>
+  new Date(TODAY - daysAgo * DAY).toISOString().slice(0, 10)
 /** One that half the Kelly stake buys, so that there is an account to score. */
 const RULE = ruleWith({ entry: { kind: "edge", minEdge: 0, odds: "model" } })
 const SCORED = {
@@ -115,5 +126,273 @@ it("says that a rule with nightly numbers has no day to be tested on yet", async
         "none of these days has them yet"
       ) as string,
     },
+  })
+})
+
+/** Twelve open days and the eight newest locked, and a way to ask with one line. */
+async function bench() {
+  const tools = testTools()
+  await publishSample(
+    tools.store,
+    sampleDays({
+      firstDay: TODAY - 20 * DAY,
+      days: 20,
+      perDay: 24,
+      withOdds: true,
+    }),
+    TODAY - 8 * DAY
+  )
+  const asker: Asker = { viewer: OWNER, tools, via: "cli", conversation: null }
+  const ask = async (name: string, input: object) => {
+    const answer = await invoke(name, input, asker)
+    if (!answer.ok) return { refused: answer.refusal.reason, ...answer.refusal }
+    const { value } = answer.value as { value: Record<string, unknown> }
+    return value
+  }
+  return {
+    tools,
+    asker,
+    run: (input: object = {}) =>
+      ask("backtest_run", { dataset: SAMPLE_DATASET, rule: RULE, ...input }),
+    result: (run: unknown) => ask("backtest_result", { run }),
+    tries: async () =>
+      (await readSetup(tools.backtest)).datasets[0]?.tries ?? null,
+  }
+}
+
+/** The names of the documents that were read since, with those of the locked days. */
+async function watchReads({ store, backtest }: TestTools) {
+  const [dataset] = (await readSetup(backtest)).datasets
+  const locked = (dataset?.days ?? []).filter((one) => one.locked)
+  expect(locked).toHaveLength(8)
+  const read = vi.spyOn(store, "read")
+  return {
+    days: () =>
+      read.mock.calls.filter(([name]) => name.startsWith("datasets/shards/"))
+        .length,
+    lockedDays: () =>
+      read.mock.calls.filter(([name]) =>
+        locked.some((one) => name.includes(one.name))
+      ).length,
+  }
+}
+
+describe("the days of a run", () => {
+  it("are the newest open ones, or those that were asked for, and the answer names them", async () => {
+    const { run } = await bench()
+    const asked: [input: object, first: number, last: number, days: number][] =
+      [
+        [{}, 20, 9, 12],
+        [{ lastDays: 3 }, 11, 9, 3],
+        [{ firstDay: day(12) }, 12, 9, 4],
+        [{ firstDay: day(18), lastDay: day(15) }, 18, 15, 4],
+        [{ lastDay: day(15), lastDays: 2 }, 16, 15, 2],
+        [{ firstDay: "2020-01-01", lastDay: day(19) }, 20, 19, 2],
+      ]
+    for (const [input, first, last, days] of asked)
+      expect(await run(input), JSON.stringify(input)).toMatchObject({
+        firstDay: day(first),
+        lastDay: day(last),
+        days,
+        daysWithoutData: [],
+        openDaysToLearnFrom: 0,
+      })
+  })
+
+  it("are refused when one is locked, and then no locked day is read and no run counts", async () => {
+    const { tools, run, tries } = await bench()
+    const reads = await watchReads(tools)
+    for (const input of [
+      { firstDay: day(8), lastDay: day(8) },
+      { firstDay: day(12), lastDay: day(1) },
+      { lastDay: day(1) },
+    ])
+      expect(await run(input), JSON.stringify(input)).toMatchObject({
+        refused: "locked",
+        error: `${day(8)} is locked. The open days are ${day(20)} to ${day(9)}. A rule reads the locked weeks once, with backtest_look.`,
+      })
+    expect(reads.days()).toBe(0)
+    expect(await tries()).toBe(0)
+  })
+
+  it("stay the open ones when a request for locked days gets as far as the service", async () => {
+    const { tools, asker } = await bench()
+    const reads = await watchReads(tools)
+    const start = {
+      datasetId: SAMPLE_DATASET,
+      locked: false,
+      rule: RULE,
+      reaction: BOT_REACTION,
+      to: TODAY,
+    }
+    const asked = {
+      checks: false,
+      account: {
+        startDollars: 100,
+        sizing: { kind: "contracts", contracts: 1 },
+        minTradeDollars: 0,
+        maxTradeDollars: null,
+        mostContracts: null,
+        followsEdge: {},
+      },
+    } as const
+    expect(
+      await runHere({ ...start, from: TODAY - 12 * DAY }, asked, asker)
+    ).toMatchObject({ value: { firstDay: day(12), lastDay: day(9), days: 4 } })
+    expect(reads.days()).toBe(4)
+    expect(
+      await runHere({ ...start, from: TODAY - 8 * DAY }, asked, asker)
+    ).toMatchObject({ refusal: { reason: "no_days" } })
+    expect(reads.lockedDays()).toBe(0)
+  })
+
+  it("are refused in words when they are none", async () => {
+    const { run, tries } = await bench()
+    const refusals: [input: object, error: RegExp][] = [
+      [{ firstDay: day(12), lastDays: 3 }, /not both/],
+      [{ firstDay: "2026-02-31" }, /no day 2026-02-31/],
+      [{ firstDay: day(12), lastDay: day(15) }, /before the first/],
+      [{ lastDay: "2020-01-01" }, /No open day lies between/],
+    ]
+    for (const [input, error] of refusals)
+      expect(await run(input), JSON.stringify(input)).toMatchObject({
+        error: expect.stringMatching(error) as string,
+      })
+    expect(await tries()).toBe(0)
+  })
+})
+
+it("says how the runs so far raise what a result has to make", async () => {
+  const { run } = await bench()
+  expect(await run()).toMatchObject({
+    runsSoFar: 1,
+    whatTheRunsSoFarAsk: expect.stringMatching(
+      /^No run came before this one/
+    ) as string,
+  })
+  await run()
+  const third = await run()
+  expect(third).toMatchObject({
+    runsSoFar: 3,
+    whatTheRunsSoFarAsk: expect.stringMatching(
+      /^2 runs came before this one\. After 3 tries/
+    ) as string,
+  })
+  expect(third.neededCentsAboveZero).toBeGreaterThan(
+    third.neededCentsHadThisBeenTheFirstRun as number
+  )
+})
+
+it("reads the money that was asked for in the units of the engine", () => {
+  expect(
+    accountOf({
+      startDollars: 250,
+      sizing: { kind: "dollars", dollars: 5 },
+      minTradeDollars: 1,
+      maxTradeDollars: 12.5,
+      mostContracts: 2.5,
+      followsEdge: { follows: false },
+    })
+  ).toEqual({
+    start: 250_000_000,
+    money: {
+      sizing: { kind: "dollars", dollars: 5_000_000 },
+      minTrade: 1_000_000,
+      maxTrade: 12_500_000,
+      edge: { follows: false, priorOrders: 1_000, halfLifeDays: 30 },
+    },
+    mostContracts: 2.5,
+  })
+})
+
+describe("a run as a job", () => {
+  /** A bench whose days do not arrive before `open` is called. */
+  async function held() {
+    const one = await bench()
+    const { store } = one.tools
+    let letIn = (): void => undefined
+    const gate = new Promise<void>((resolve) => {
+      letIn = resolve
+    })
+    const read = store.read.bind(store)
+    vi.spyOn(store, "read").mockImplementation(async (name) => {
+      if (name.startsWith("datasets/shards/")) await gate
+      return read(name)
+    })
+    return {
+      ...one,
+      open: async () => {
+        letIn()
+        await Promise.all(one.tools.goingOn)
+      },
+    }
+  }
+
+  it("answers at once, goes on alone, and gives the answer that the request would have had", async () => {
+    const { run, result, tries, open } = await held()
+    const started = await run({ asJob: true, checks: true })
+    expect(started).toMatchObject({ state: "running" })
+    expect(await result(started.run)).toEqual(started)
+    await open()
+
+    const answer = await result(started.run)
+    expect(answer).toMatchObject({
+      state: "done",
+      run: started.run,
+      isSaved: true,
+      checks: { summary: expect.any(String) as string },
+    })
+    // A second reading, and a run that was waited for.
+    expect(await result(started.run)).toEqual(answer)
+    expect(await tries()).toBe(1)
+    expect(await (await bench()).run({ checks: true })).toEqual(answer)
+  })
+
+  it("keeps the answer of a run that was waited for too", async () => {
+    const { run, result } = await bench()
+    const answer = await run()
+    expect(await result(answer.run)).toEqual(answer)
+  })
+
+  it("says at once that it broke off when the server fails", async () => {
+    const { tools, run, result, open } = await held()
+    const started = await run({ asJob: true })
+    vi.spyOn(console, "error").mockImplementation(() => undefined)
+    // The record of runs is changed this way, and the answers are not.
+    vi.spyOn(tools.store, "compareAndSwap").mockRejectedValue(
+      new Error("The store is down.")
+    )
+    await open()
+    expect(await result(started.run)).toMatchObject({ refused: "broke_off" })
+  })
+
+  it("says that it was cut off, and that it counts", async () => {
+    const { tools, run, result, tries } = await held()
+    const started = await run({ asJob: true })
+    tools.clock.now = tools.cutOffTs()
+    expect(await result(started.run)).toMatchObject({ refused: "broke_off" })
+    expect(await tries()).toBe(1)
+  })
+
+  it("says why it has no result, and does not count then", async () => {
+    const { run, result, tries, open } = await held()
+    const started = await run({
+      asJob: true,
+      rule: ruleWith({
+        entry: { kind: "edge", minEdge: 0, odds: "model", numbers: "nightly" },
+      }),
+    })
+    await open()
+    expect(await result(started.run)).toMatchObject({
+      refused: "no_result",
+      error: expect.stringMatching(/none of these days has them yet/) as string,
+    })
+    expect(await tries()).toBe(0)
+  })
+
+  it("is not known under an id that no run has", async () => {
+    const { result } = await bench()
+    expect(await result("gone")).toMatchObject({ refused: "no_run" })
+    expect(await result("../approvals")).toMatchObject({ refused: "bad_input" })
   })
 })

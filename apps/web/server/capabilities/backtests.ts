@@ -56,7 +56,7 @@ import { REACTIONS } from "../../lib/backtest/settings"
 import type { Answer } from "../http"
 import { logError } from "../log"
 
-import { atWork, readAnswer, saveAnswer } from "./backtest-answers"
+import { atWork, brokeOff, readAnswer, saveAnswer } from "./backtest-answers"
 import { type Context, no, type Readers, yes } from "./handler"
 import {
   at,
@@ -384,21 +384,27 @@ export async function runHere(
     startedTs: run.ts,
     cutOffTs: tools.cutOffTs(),
   }
-  await saveAnswer(store, viewer, { ...about, answer: null })
+  const keep = (answer: Answer<object> | null): Promise<void> =>
+    saveAnswer(store, viewer, { ...about, answer })
+  await keep(null)
   const work = async (): Promise<Answer<object>> => {
     const answer = await replay(started.value, asked, context)
-    await saveAnswer(store, viewer, { ...about, answer }).catch(
-      (error: unknown) => {
-        logError("keeping the answer of a backtest", error)
-      }
-    )
+    // Whoever waits gets the answer, whether or not it could be kept.
+    await keep(answer).catch((error: unknown) => {
+      logError("keeping the answer of a backtest", error)
+    })
     return answer
   }
   if (!asked.asJob) return work()
   tools.waitUntil(
-    work().catch((error: unknown) => {
-      logError("running a backtest as a job", error)
-    })
+    work()
+      .catch((error: unknown) => {
+        logError("running a backtest as a job", error)
+        return keep(brokeOff())
+      })
+      .catch((error: unknown) => {
+        logError("keeping the answer of a backtest", error)
+      })
   )
   return atWork(about)
 }

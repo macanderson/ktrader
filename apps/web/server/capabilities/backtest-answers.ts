@@ -76,6 +76,14 @@ export const atWork = ({
     next: "Ask backtest_result with this run in a moment. Do not start the run a second time: that would count as another try.",
   })
 
+/** What is said of a run that ended without an answer. */
+export const brokeOff = (): Answer<never> =>
+  no(
+    409,
+    "broke_off",
+    "This run broke off before it had a result, and it counts as a try. Run it again, on fewer days or without the checks when it took too long."
+  )
+
 /** The answer of a run: what `backtest_run` answered or would have, or how it stands. */
 export async function readAnswer(
   store: DocumentStore,
@@ -91,11 +99,5 @@ export async function readAnswer(
       "The server has no answer of a run with this id. It keeps those of backtest_run and backtest_look. What a run on the Backtest page came to is under newestRuns in backtest_setup."
     )
   if (value.answer) return value.answer
-  return now < value.cutOffTs
-    ? atWork(value)
-    : no(
-        409,
-        "cut_off",
-        "This run was cut off before it had a result, and it counts as a try. Run it again on fewer days, or without the checks."
-      )
+  return now < value.cutOffTs ? atWork(value) : brokeOff()
 }

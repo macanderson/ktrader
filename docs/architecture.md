@@ -251,6 +251,21 @@ result. When that report gets lost, the run counts, and the page says so. A look
 locked weeks is different: it is used up when its run starts, because by then the
 locked days can be loaded.
 
+**On the server.** The agent, MCP and the command line have no browser. For them `backtest_run`
+(`apps/web/server/capabilities/backtests.ts`) replays a rule on the server, with the code, the
+inputs and the record of the page. `backtests-worker.test.ts` beside it runs one rule both ways
+and compares the results, so an input that is added to the page has to be added there too.
+
+- **The days.** The answer names the days that were tested and those that had no data. A
+  request that reaches into the locked weeks is refused before it counts. `backtest_look` reads
+  those, once for each rule.
+- **The tries.** There is no limit on the runs. The answer says how many came before, what
+  that many ask of a result, and what a first run would have had to make.
+- **A run that takes long.** With `asJob` the answer comes at once, with the id of the run, and the
+  work goes on in the same function until its time limit (`maxDuration` of the route).
+  `backtest_result` has the answer, for a run that was waited for as well: reading it again is no
+  new try. The answers are in `backtest/<userId>/answers/<run>.json` (`backtest-answers.ts`).
+
 **How orders fill.** The replay (`packages/core/src/sim/replay.ts`) goes through a market bar
 by bar. The rule decides at the end of a bar and knows nothing newer. An order that trades at
 once meets the last price that the bars show by the moment it is priced, and that is at least

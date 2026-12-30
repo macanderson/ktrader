@@ -131,7 +131,7 @@ export const changes: Omit<Changes, "candidate_write"> = {
       )
       return answer.ok
         ? yes(
-            `The locked weeks were run. The result: ${JSON.stringify(answer.value)}`
+            `The locked weeks were run, and backtest_result has the whole answer. The result: ${JSON.stringify(answer.value)}`
           )
         : answer
     },
