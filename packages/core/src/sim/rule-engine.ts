@@ -30,7 +30,7 @@ import {
   waitingPrice,
 } from "../rules/signal"
 import type { EntrySizer } from "../rules/signal"
-import { bestBid, onGrid, onYesScale, otherSide } from "../rules/side"
+import { bestBid, onGrid, onYesScale } from "../rules/side"
 import { newYork } from "../time"
 import { CENT, PRICE_ONE, priceFromCents } from "../units"
 import type { Micros, Price, Qty } from "../units"
