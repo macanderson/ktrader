@@ -18,6 +18,12 @@ import {
 } from "@ktrader/core/strategy/catalog"
 import { liveByPart, type LivePart } from "@ktrader/core/strategy/compare"
 import {
+  type RecentEdge,
+  recentEdges,
+  recentPair,
+  type RecentTest,
+} from "@ktrader/core/strategy/recent"
+import {
   runsByStrategy,
   type RunsOfStrategy,
   tradesADay,
@@ -47,6 +53,7 @@ import { readRecord } from "../../lib/backtest/server/record"
 import { logError } from "../../server/log"
 import { marketName } from "./markets"
 import { NEWEST_TRIALS, type StrategyRef } from "./names"
+import { type Proposal, proposalsFor } from "./proposals"
 
 /** What one contract at a time would have made on Kalshi's prices, followed day by day. */
 export interface Followed {
@@ -54,6 +61,8 @@ export interface Followed {
   from: number
   through: number
   tradesADay: number | null
+  /** The same for the last 7, 28, and 90 days before the page was read. */
+  recent: RecentEdge[]
 }
 
 /** The backtests of a rule on the Backtest page. */
@@ -102,6 +111,8 @@ export interface Traded {
   each: BacktestStats
   /** How often it traded there while the runs with this strategy were on. Null before they add up to a day. */
   tradesADay: number | null
+  /** Its trades of the last 7, 28, and 90 days before the page was read, to hold against `Followed.recent`. */
+  recent: RecentEdge[]
 }
 
 /** What a strategy did on the contracts of one coin: its test there, and each bot's trades. */
@@ -146,6 +157,8 @@ export interface StrategiesRead {
   canAdd: Record<BotSide, boolean>
   /** When the newest nightly test ran. Null while none has. */
   testedTs: number | null
+  /** What the last days propose for each bot, real money first. Nothing moves a bot but a press. */
+  proposals: Proposal[]
   problems: string[]
 }
 
@@ -177,11 +190,10 @@ const NOTHING: FromDatabase = {
   runs: { paper: [], real: [] },
 }
 
-async function readDatabase({
-  viewer,
-  openDb,
-  store,
-}: Pick<BotTools, "viewer" | "openDb" | "store">): Promise<FromDatabase> {
+async function readDatabase(
+  { viewer, openDb, store }: Pick<BotTools, "viewer" | "openDb" | "store">,
+  now: number
+): Promise<FromDatabase> {
   const db = await openDb()
   if (!db) return NOTHING
   const noted = await notedPayouts(store).catch((error: unknown) => {
@@ -209,12 +221,16 @@ async function readDatabase({
             sum + Math.max(0, (endedTs ?? updatedTs) - startedTs),
           0
         )
-      const traded = ([series, { each, markets }]: [string, LivePart]): [
+      const traded = ([series, { each, markets, days }]: [string, LivePart]): [
         string,
         Traded,
       ] => [
         series,
-        { each, tradesADay: on < DAY ? null : tradesADay(markets, 0, on) },
+        {
+          each,
+          tradesADay: on < DAY ? null : tradesADay(markets, 0, on),
+          recent: recentEdges(days, now),
+        },
       ]
       return {
         ...one,
@@ -313,11 +329,19 @@ function marketOf(
 /** What every followed version made on each series, by `bodyHash` and then by series. */
 type FollowedBySeries = Map<string, Map<string, Followed>>
 
+/** `tests` holds the days themselves, by `testKey`. The page never gets them: they are long. */
+interface AllFollowed {
+  results: FollowedBySeries
+  tests: Map<string, RecentTest>
+}
+const testKey = (hash: string, series: string): string => `${series} ${hash}`
+
 /** Every series is asked, each by itself: a rule for up-or-down contracts is followed on those of every coin. */
 async function readFollowed(
   { store }: Pick<BotTools, "store">,
-  viewer: Viewer
-): Promise<FollowedBySeries> {
+  viewer: Viewer,
+  now: number
+): Promise<AllFollowed> {
   const records = await Promise.all(
     PAST_SERIES.flatMap((series) =>
       ([undefined, "nightly"] as const).map(async (numbers) => ({
@@ -327,6 +351,7 @@ async function readFollowed(
     )
   )
   const found: FollowedBySeries = new Map()
+  const tests: AllFollowed["tests"] = new Map()
   for (const { series, record } of records)
     for (const { hash, from, days } of record?.versions ?? []) {
       const stats = summarizeDays(days)
@@ -337,10 +362,12 @@ async function readFollowed(
         from,
         through,
         tradesADay: tradesADay(stats.trades, from, through),
+        recent: recentEdges(days, now),
       })
       found.set(hash, ofVersion)
+      tests.set(testKey(hash, series), { from, through, days })
     }
-  return found
+  return { results: found, tests }
 }
 
 /** A dataset with saved days, and what the nights made on it. */
@@ -493,6 +520,7 @@ export async function readStrategiesPage(
     strategiesOn,
     canAdd,
     testedTs,
+    proposals,
     problems,
   } = await readEverything(bots)
   return {
@@ -502,6 +530,7 @@ export async function readStrategiesPage(
     strategiesOn,
     canAdd,
     testedTs,
+    proposals,
     problems,
   }
 }
@@ -546,27 +575,30 @@ async function readEverything(
       problems.push(problem)
       return instead
     }
-  const [found, followed, nightly, paper, real] = await Promise.all([
-    readDatabase(bots.paper).catch(
-      missing(DATABASE_PROBLEM, "reading what the strategies did", NOTHING)
-    ),
-    readFollowed(bots.paper, bots.paper.viewer).catch(
-      missing<FollowedBySeries>(
-        STORAGE_PROBLEM,
-        "reading the results of the strategies",
-        new Map()
-      )
-    ),
-    readNightly(bots.paper, bots.paper.viewer).catch(
-      missing<NightlyDataset[]>(
-        STORAGE_PROBLEM,
-        "reading the nightly tests of the strategies",
-        []
-      )
-    ),
-    readBot(bots.paper),
-    readBot(bots.real),
-  ])
+  // One moment for every window, so that a test and a bot's trades cover the same days.
+  const now = bots.paper.now()
+  const [found, { results: followed, tests: days }, nightly, paper, real] =
+    await Promise.all([
+      readDatabase(bots.paper, now).catch(
+        missing(DATABASE_PROBLEM, "reading what the strategies did", NOTHING)
+      ),
+      readFollowed(bots.paper, bots.paper.viewer, now).catch(
+        missing<AllFollowed>(
+          STORAGE_PROBLEM,
+          "reading the results of the strategies",
+          { results: new Map(), tests: new Map() }
+        )
+      ),
+      readNightly(bots.paper, bots.paper.viewer).catch(
+        missing<NightlyDataset[]>(
+          STORAGE_PROBLEM,
+          "reading the nightly tests of the strategies",
+          []
+        )
+      ),
+      readBot(bots.paper),
+      readBot(bots.real),
+    ])
   const readings: Record<BotSide, BotReading | null> = {
     paper: paper.ok ? paper.value : null,
     real: real.ok ? real.value : null,
@@ -680,6 +712,14 @@ async function readEverything(
         (newest, { testedTs }) => Math.max(testedTs, newest ?? 0),
         null
       ),
+    proposals: (["real", "paper"] as const).flatMap((side) =>
+      proposalsFor(side, readings[side], (from, to, series) => {
+        const [one, other] = [from, to].map((hash) =>
+          days.get(testKey(hash, series))
+        )
+        return one && other ? recentPair(one, other, now) : null
+      })
+    ),
     // Storage that does not answer is asked more than once, and says it once.
     problems: [...new Set(problems)],
     byHash,
