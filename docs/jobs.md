@@ -121,7 +121,7 @@ The schedules and limits are in `apps/web/vercel.json`. A test
    for a series and `advanceStrategies` for its strategies, which use the prices that
    were just read. It does so for every series of `PAST_SERIES` (`bars.ts`):
    `KXBTC15M`, `KXBTCD`, and the up-or-down series of every other coin in the list of
-   coins (`packages/kalshi/src/coin-rows.ts`). It goes round after round until
+   coins (`packages/kalshi/src/series-rows.ts`). It goes round after round until
    nothing is new or time is short. Most minutes there is nothing new, and then
    it reads nothing from Kalshi and writes nothing.
 
@@ -204,7 +204,7 @@ is in the server's environment only, never in the repository.
 
 `runHistory` in `jobs/history.ts`. It builds the datasets a backtest can run on:
 Bitcoin's two, and one for the up-or-down series of every other coin in the list of
-coins (`packages/kalshi/src/coin-rows.ts`). A coin that is added there gets its
+coins (`packages/kalshi/src/series-rows.ts`). A coin that is added there gets its
 dataset by itself.
 
 | Id           | Series      | Kind     | Title                   |

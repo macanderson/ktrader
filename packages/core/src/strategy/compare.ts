@@ -112,7 +112,7 @@ export const liveStats = (tallies: readonly TradeTally[]): BacktestStats =>
   )
 
 /** The fills of every rule that the runs traded, by its `bodyHash`. Runs whose rule cannot be read are left out. */
-function talliesByStrategy(
+export function talliesByStrategy(
   runs: readonly { id: string; rule: Rule }[],
   tallies: readonly (TradeTally & { runId: string })[]
 ): Map<string, TradeTally[]> {

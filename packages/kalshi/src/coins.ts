@@ -1,13 +1,14 @@
 /**
  * What the rest of the code asks about the coins and their series of up-or-down
- * contracts. The facts themselves are the rows of `coin-rows.ts`: a new coin or
- * a series of another length is a row there, and nothing here changes.
- * Safe in the browser.
+ * contracts: all that is heard, kept, learned from and offered to a bot. The facts
+ * themselves are the rows of `series-rows.ts`: a new coin or a series of another
+ * length is a row there, and nothing here changes. What a series of any asset is
+ * called is in `contract-kinds.ts`. Safe in the browser.
  */
-import { COINS as COIN_ROWS, UPDOWN_SERIES as SERIES_ROWS } from "./coin-rows"
-import type { Coin } from "./coin-rows"
+import { ASSETS, COINS as COIN_ROWS, KALSHI_SERIES } from "./series-rows"
+import type { Coin } from "./series-rows"
 
-export type { Coin } from "./coin-rows"
+export type { Coin } from "./series-rows"
 
 /** One series of contracts on whether a coin ends a window at or above where it began. */
 export interface UpDownSeries {
@@ -26,7 +27,7 @@ export interface UpDownSeries {
 
 /** A row that cannot be used is a mistake in the list, and nothing may run on it. */
 function need<T>(found: T | undefined, what: string): T {
-  if (found === undefined) throw new Error(`coin-rows.ts has no ${what}.`)
+  if (found === undefined) throw new Error(`series-rows.ts has no ${what}.`)
   return found
 }
 
@@ -35,16 +36,19 @@ export const COINS: readonly Coin[] = COIN_ROWS
 
 const BY_ID = new Map(COINS.map((one) => [one.id, one]))
 
-/** Every series of up-or-down contracts that is followed, Bitcoin's 15-minute one first. */
-export const UPDOWN_SERIES: readonly UpDownSeries[] = SERIES_ROWS.map(
-  ({ series, coin, minutes, title, tested = false }) => ({
-    series,
-    coin: need(BY_ID.get(coin), `coin ${coin}, which ${series} names`),
-    minutes,
-    title,
-    dataset: `${coin.toLowerCase()}-${minutes}m`,
-    tested,
-  })
+/**
+ * Every series of up-or-down contracts that is followed, Bitcoin's 15-minute one
+ * first. Only a coin's: the other assets of the list have no index that is read here.
+ */
+export const UPDOWN_SERIES: readonly UpDownSeries[] = KALSHI_SERIES.flatMap(
+  ({ series, asset, kind, minutes, title, tested = false }) => {
+    const coin = BY_ID.get(asset)
+    const other = ASSETS.find(({ id }) => id === asset)
+    need(coin ?? other, `asset ${asset}, which ${series} names`)
+    if (coin === undefined || kind !== "updown") return []
+    const dataset = `${asset.toLowerCase()}-${minutes}m`
+    return [{ series, coin, minutes, title, dataset, tested }]
+  }
 )
 
 /**

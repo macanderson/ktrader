@@ -43,6 +43,7 @@ import {
 import { planToStore } from "./bot"
 import type { Db } from "./client"
 import { isRule } from "./documents"
+import { seriesOfTicker } from "./left-out"
 import {
   newestFirst,
   olderThan,
@@ -461,7 +462,14 @@ export async function listOrders(
   db: Db,
   { userId }: Viewer,
   runId: string,
-  { cursor, limit }: PageRequest = {}
+  {
+    cursor,
+    limit,
+    series,
+  }: PageRequest & {
+    /** Only orders on markets of these series. Left out: on every market. */
+    series?: readonly string[]
+  } = {}
 ): Promise<Page<Order>> {
   const size = pageSize(limit)
   const rows = await db
@@ -471,6 +479,7 @@ export async function listOrders(
       and(
         eq(botOrders.userId, userId),
         eq(botOrders.runId, runId),
+        series && inArray(seriesOfTicker(botOrders.ticker), [...series]),
         olderThan(botOrders.createdTs, botOrders.clientId, cursor)
       )
     )
@@ -630,19 +639,21 @@ export async function listLegTallies(
   return withPayouts(db, tallies, noted)
 }
 
-/** What became of the orders of every run in this mode, a line for each run. */
+/** What became of the orders of every run in this mode, a line for each run and each series that it had orders on. */
 export function listOrderTallies(
   db: Db,
   { userId }: Viewer,
   mode: RunMode
-): Promise<(OrderTally & { runId: string })[]> {
-  const { runId, status, qty, filledQty } = botOrders
+): Promise<(OrderTally & { runId: string; series: string })[]> {
+  const { runId, status, qty, filledQty, ticker } = botOrders
+  const series = seriesOfTicker(ticker)
   const isOpen = sql`${status} in ('pending', 'resting', 'unknown')`
   const count = (where: SQL) =>
     sql`count(*) filter (where ${where})`.mapWith(Number)
   return db
     .select({
       runId,
+      series: series.mapWith(String),
       sent: sql`count(*)`.mapWith(Number),
       filled: count(sql`not ${isOpen} and ${filledQty} = ${qty}`),
       partly: count(
@@ -659,7 +670,7 @@ export function listOrderTallies(
       and(eq(botRuns.userId, botOrders.userId), eq(botRuns.id, runId))
     )
     .where(and(eq(botOrders.userId, userId), eq(botRuns.mode, mode)))
-    .groupBy(runId)
+    .groupBy(runId, series)
 }
 
 /** The most points of one curve: more only repeat pixels of the chart. */

@@ -110,7 +110,7 @@ the recorder does, in the owner's private storage and for the owner's own resear
 recorded order books needs the index of the same second.
 
 **More coins.** The coins and their up-or-down series are data and nothing else: one
-row for a coin and one for a series in `packages/kalshi/src/coin-rows.ts` (nine
+row for a coin and one for a series in `packages/kalshi/src/series-rows.ts` (nine
 coins, each with a 15-minute series: Bitcoin, Ether, Solana, XRP, Dogecoin,
 Hyperliquid, BNB, Zcash, and NEAR). A row has the id of the coin's official index,
 how many decimals a reading and a result have, and the series whose events draw the
