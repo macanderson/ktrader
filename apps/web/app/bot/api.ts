@@ -89,9 +89,10 @@ export type BotCommand =
   /**
    * Puts a strategy on duty: `strategy` names it (`app/strategies/names.ts`). A bot that
    * is on changes over by itself, and one that is off trades it from the next start on. A
-   * paper run ends with it.
+   * paper run ends with it. With `onPlan` (`planKey` in `plan-set.ts`) it is refused
+   * unless the bot still has that plan.
    */
-  | { kind: "assign"; strategy: string }
+  | { kind: "assign"; strategy: string; onPlan?: string }
   /**
    * Starts the paper bot over, all as one change: a new paper account with the money and
    * the limits of a first start, one strategy or several on duty in it, and the bot on
@@ -104,9 +105,9 @@ export type BotCommand =
    * Puts several strategies on duty, side by side. Each names its rule the way `assign`
    * does, or as a rule that the bot's plan holds already (`plan-set.ts`), and trades the
    * coins it lists with its share of the stake. One strategy with the whole stake on
-   * Bitcoin is assigned as `assign` would. The paper run ends with it.
+   * Bitcoin is assigned as `assign` would. The paper run ends with it. `onPlan` as in `assign`.
    */
-  | { kind: "assign_set"; legs: SetLeg[] }
+  | { kind: "assign_set"; legs: SetLeg[]; onPlan?: string }
   /**
    * Switches the bot off. `sells` says whether it then sells what it holds. That
    * can be chosen on paper only. Without it the bot does what was set before.
@@ -379,6 +380,7 @@ export type RefusalReason =
   | "unreachable"
   | "not_written_down"
   | "bad_plan"
+  | "plan_changed"
   | "bad_limits"
   | "bad_money"
   | "lost_settings"
