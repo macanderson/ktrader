@@ -109,6 +109,12 @@ const PINS: [id: string, r1: string, r2: string, hash: string][] = [
     "854f2781331361659542ae1a5b22dd83fdbe032356a463f408d3b2aa17626116",
   ],
   [
+    "learned-odds@13",
+    "r1-0be5d0fadd0c121ad6a6312a9e88",
+    "r2-172a07fc66e75e19ae14e9572723",
+    "f0d628980ebf4445bf7ab9d2f4ecf1338c0baff6e22b05863a0ab931cbfc88ca",
+  ],
+  [
     "patient-favorite@1",
     "r1-08edf12cac8474089108ecd39002",
     "r2-06d720c7d176e818357c6196a2d2",
@@ -209,6 +215,7 @@ const twins = Object.values(TWINS)
 /** Versions that were only ever tested on the numbers of each night. No version has their rule with the fixed ones. */
 const NIGHTLY_ONLY = [
   "learned-odds@12",
+  "learned-odds@13",
   "above-98@1",
   "above-98@2",
   "ladder-above-98@1",
@@ -406,13 +413,19 @@ describe("the list of strategies", () => {
     expect(rule(9)).toEqual({ ...favorites, entry: low, order: first })
   })
 
-  it("puts the first bid of the newest favorites just below the offer, and changes nothing else", () => {
+  it("puts the first bid of the newest versions just below the offer, and changes the least edge in one of them", () => {
     const rule = (id: string): Rule => findVersion(id)!.rule
     const bid = { bidFirst: 5, bidAt: "below_offer" }
     const learned = rule("learned-odds@10")
     expect(rule("learned-odds@12")).toEqual({
       ...learned,
       order: { kind: "take", maxSlippage: 10, ...bid },
+    })
+    // The one after it has a lower least edge too, and pays only while that edge is there.
+    expect(rule("learned-odds@13")).toEqual({
+      ...learned,
+      entry: { ...learned.entry, minEdge: 0.5 },
+      order: { kind: "take", maxSlippage: 0, upTo: "edge", ...bid },
     })
     const above = rule("above-98@1")
     expect(rule("above-98@2")).toEqual({
@@ -425,6 +438,7 @@ describe("the list of strategies", () => {
     )
     expect(naming.map(({ id }) => id)).toEqual([
       "learned-odds@12",
+      "learned-odds@13",
       "above-98@2",
     ])
   })
@@ -437,6 +451,7 @@ describe("the list of strategies", () => {
       ["learned-odds@10", 5],
       ["learned-odds@11", 5],
       ["learned-odds@12", 7],
+      ["learned-odds@13", 7],
       ["above-98@1", 5],
       ["above-98@2", 7],
       ["ladder-above-98@1", 6],
@@ -449,6 +464,7 @@ describe("the list of strategies", () => {
     "learned-odds@9",
     "learned-odds@11",
     "learned-odds@12",
+    "learned-odds@13",
   ])(
     "has a checksum from markets on which %s bids, and bids again a turn later",
     (id) => {

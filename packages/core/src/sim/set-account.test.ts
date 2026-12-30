@@ -16,6 +16,7 @@ import type { MoneySizing } from "../money"
 import { BOT_REACTION } from "../rule"
 import type { Rule } from "../rule"
 import { EVERY_MINUTE } from "../rules/learned-odds"
+import { findVersion } from "../strategy/catalog"
 import { DOLLAR } from "../units"
 import { MIN_DAYS_TO_DRAW } from "./account"
 import { runBacktest, runSetBacktest } from "./backtest"
@@ -172,6 +173,69 @@ describe("the stake of several strategies on one result", () => {
   it("is the whole share of each while the shares fit into one stake", () => {
     // Half of $8.5492 buys 8.26, and the other half as well.
     expect(madeBy(0.5, 0.5)).toEqual([won(8.26), won(8.26)])
+  })
+})
+
+describe("the small edges behind the main rule", () => {
+  /** A version of the catalog by our own odds alone, so that the edge is known to the cent. */
+  const byModel = (id: string): Rule => {
+    const rule = findVersion(id)?.rule
+    if (rule?.entry.kind !== "edge") throw new Error(`No edge rule ${id}.`)
+    return { ...rule, entry: { ...rule.entry, odds: "model" } }
+  }
+  /** YES at 80 cents costs 81.12 with its fee. Only the first minute shows this edge. */
+  const once = (edge: number): MarketBars[] => {
+    const odds = new Uint16Array(15).fill(8_000)
+    odds[1] = Math.round((81.12 + edge) * 100)
+    const nightly = { odds, expectedMove: null, lastWindowSd: null }
+    return [
+      barsFrom(
+        Array.from({ length: 15 }, (): Row => [78, 80]),
+        { odds, nightly }
+      ),
+    ]
+  }
+  /** What the second one buys alone with a whole stake, and what each buys in the set, with the orders in its tally. */
+  const bought = (edge: number) => {
+    const markets = once(edge)
+    const [main, small] = [
+      part(byModel("learned-odds@12"), markets),
+      part(byModel("learned-odds@13"), markets, { share: 0.25, grows: true }),
+    ]
+    // The test makes 18.88 cents a contract. The balance is rounded once for each order.
+    const contracts = (made = 0) => Math.round(made / 1_888) / 100
+    return {
+      alone: play([part(small.rule, markets)]).parts.map(({ made }) =>
+        contracts(made)
+      ),
+      together: play([main, small]).parts.map(({ made, edge }) => [
+        contracts(made),
+        Math.round(edge?.reading.orders ?? 0),
+      ]),
+    }
+  }
+
+  it("buy a quarter of a stake where only they see an edge", () => {
+    // Half of the Kelly stake is 0.6 / 18.88 / 2 of $100: $1.589, or 1.95 contracts.
+    expect(bought(0.6)).toEqual({
+      alone: [1.95],
+      together: [
+        [0, 0],
+        [0.48, 1],
+      ],
+    })
+  })
+
+  it("get the rest where both see one, and count that order among their own", () => {
+    // $5.297 buy 6.52 at 81.12 cents. The bid of the main rule is on order at 79 cents without a
+    // fee, so it takes $5.1508 of the stake. The other 14.6 cents buy 0.17.
+    expect(bought(2)).toEqual({
+      alone: [6.52],
+      together: [
+        [6.52, 1],
+        [0.17, 1],
+      ],
+    })
   })
 })
 
