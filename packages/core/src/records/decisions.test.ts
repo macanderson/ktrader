@@ -203,7 +203,11 @@ describe("the bot's decisions on one contract", () => {
       [2, "passed", null],
       [3, "bought", null],
     ])
-    expect(outcomes(null)).toEqual([])
+    // The plan is one rule by now: the set's last contract is shown whole, and of one turn the buy.
+    expect(outcomes(null)).toEqual([
+      [2, "bought", 1_000],
+      [3, "bought", null],
+    ])
   })
 
   it("gives what an older bot told without a name to every strategy", () => {

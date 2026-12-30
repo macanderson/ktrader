@@ -45,6 +45,7 @@ import {
   type Cell,
   type Holding,
   livePartsOf,
+  NO_PART,
   type LiveView,
   liveView,
   type PartNow,
@@ -137,8 +138,7 @@ export function LiveViewProvider({
 }) {
   const [shown, show] = React.useState<string | null>(null)
   const parts = livePartsOf(reading)
-  const part = parts.find(({ key }) => key === shown) ?? parts[0]
-  if (part === undefined) throw new Error("A plan has a strategy.")
+  const part = parts.find(({ key }) => key === shown) ?? parts[0] ?? NO_PART
   const call = useCall(part.rule)
   const current = useDesk(currentOf)
   const clock = useClock()

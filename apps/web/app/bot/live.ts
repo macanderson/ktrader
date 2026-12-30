@@ -214,6 +214,14 @@ function cellsOf(
   })
 }
 
+/** What the tab shows of a plan without a strategy. Nothing writes one, and the page has to stand all the same. */
+export const NO_PART: LivePart = {
+  key: "",
+  leg: null,
+  rule: defaultPlan().rule,
+  series: BITCOIN_15M.series,
+}
+
 /** Every strategy that the bot trades, on every one of its series. */
 export const livePartsOf = ({
   control: { plan },

@@ -19,7 +19,7 @@ import { currentWindow } from "@ktrader/kalshi/tickers"
 import { describe, expect, it } from "vitest"
 
 import type { BotHistory, BotReading } from "./api"
-import { buysNow, createBuyWatch, livePartsOf, liveView } from "./live"
+import { buysNow, createBuyWatch, livePartsOf, liveView, NO_PART } from "./live"
 import {
   botWords,
   buyNews,
@@ -196,11 +196,7 @@ const BOUGHT_DOWN: SignalLine[] = [
 ]
 
 /** The one that the page shows first. */
-const firstPart = (reading: BotReading) => {
-  const [first] = livePartsOf(reading)
-  if (first === undefined) throw new Error("A plan has a strategy.")
-  return first
-}
+const firstPart = (reading: BotReading) => livePartsOf(reading)[0] ?? NO_PART
 
 const viewWith = (parts: Partial<Parameters<typeof liveView>[0]> = {}) =>
   liveView({
@@ -483,6 +479,17 @@ describe("a bot that trades several strategies", () => {
     if (part === undefined) throw new Error("The plan has this strategy.")
     return viewWith({ reading, part })
   }
+
+  it("stands beside a plan without a strategy, which nothing writes", () => {
+    const empty = readingWith({}, { plan: { kind: "set", legs: [] } })
+    expect(livePartsOf(empty)).toEqual([])
+    expect(viewWith({ reading: empty })).toMatchObject({
+      part: NO_PART,
+      parts: [],
+      calls: [],
+      window: { ticker: TICKER },
+    })
+  })
 
   it("says what each of them did on its own contract", () => {
     const { parts, calls } = shown("btc")
