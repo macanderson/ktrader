@@ -487,15 +487,24 @@ async function readMarkets(
       a.spec.closeTs - b.spec.closeTs ||
       (a.spec.ticker < b.spec.ticker ? -1 : 1)
   )
-  const candles = new Map<string, Candle[]>()
-  for (const batch of batches(rows)) {
-    const answer = await rest.candles(
-      batch.rows.map(({ spec }) => spec.ticker),
-      { fromTs: batch.fromTs, toTs: batch.toTs, minutes: 1 },
-      signal
+  // Asked for together, so that one that Kalshi keeps refusing holds up none of the others.
+  // They still go out one by one, at the pace of the budget. When one fails nobody wants the
+  // rest any more, and whoever reads next must not stand in line behind it.
+  const givenUp = new AbortController()
+  const wanted = AbortSignal.any([signal, givenUp.signal])
+  const answers = await Promise.all(
+    batches(rows).map((batch) =>
+      rest.candles(
+        batch.rows.map(({ spec }) => spec.ticker),
+        { fromTs: batch.fromTs, toTs: batch.toTs, minutes: 1 },
+        wanted
+      )
     )
-    for (const [ticker, minutes] of answer) candles.set(ticker, minutes)
-  }
+  ).catch((error: unknown) => {
+    givenUp.abort(error)
+    throw error
+  })
+  const candles = new Map(answers.flatMap((answer) => [...answer]))
   return rows.map((row) => archived(row, candles.get(row.spec.ticker) ?? []))
 }
 

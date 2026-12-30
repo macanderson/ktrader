@@ -1,4 +1,5 @@
 import { memoryStore } from "@ktrader/db"
+import type { DocumentStore } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db/viewer"
 import { describe, expect, it } from "vitest"
 
@@ -10,9 +11,11 @@ import { rememberNights } from "../nights"
 import { readStrategies } from "../strategies"
 import { fakePast, windowAt } from "../testing/fake-past"
 import { beginNightlyTrust, readLearned, readTrust } from "../trust"
+import { runHistory } from "./history"
 import { BULK_PACE } from "./kalshi"
 import { KALSHI_LEASE, takeLease } from "./lease"
 import { learn } from "./learn"
+import { withSavedBars } from "./saved-bars"
 import { blobLike } from "./testing/market"
 
 const SECOND = 1_000
@@ -317,6 +320,40 @@ describe("learn", () => {
     expect(asked).toEqual([])
   })
 
+  it("learns the same from saved days as from Kalshi", async () => {
+    const { load, asked } = fakePast({ ours: 0.7, since: NOW - 4 * DAY })
+    const learned = async (store: DocumentStore, loader: BarsLoader) => {
+      const until = NOW + 10 * MINUTE
+      const clock = clockAt(NOW)
+      await learn({ store, load: loader, viewer, clock, until })
+      return Promise.all(
+        ["KXBTC15M", "KXETH15M"].map(async (series) => [
+          await readTrust(store, series),
+          await readStrategies(store, viewer, series),
+        ])
+      )
+    }
+    const fromKalshi = await learned(blobLike(), load)
+
+    const store = blobLike()
+    const clock = clockAt(NOW)
+    const deadline = NOW + 13 * MINUTE
+    await runHistory({ store, load, clock, deadline })
+    asked.length = 0
+    const saving = withSavedBars(() => store, load, clock.now)
+    expect(await learned(store, saving)).toEqual(fromKalshi)
+    // Kalshi was asked for the days before the dataset begins, up to a step that ends in its
+    // first day, and for the hours of today.
+    const [second, midnight] = [NOW - 3 * DAY, NOW].map(
+      (ts) => Math.floor(ts / DAY) * DAY
+    ) as [number, number]
+    const isSaved = asked.filter(
+      ({ from, to }) => to > second && from <= midnight
+    )
+    expect(isSaved).toEqual([])
+    expect(asked.some(({ from }) => from > midnight)).toBe(true)
+  })
+
   it("gives every series its turn when a run has time for one step", async () => {
     const store = blobLike()
     const clock = clockAt(NOW)
@@ -359,7 +396,7 @@ describe("learn", () => {
     expect(stuck).toEqual(PAST_SERIES.slice(0, 3))
   })
 
-  it("reads what has nothing to catch up with once an hour while another series is behind", async () => {
+  it("reads what has nothing to catch up with every three hours and after midnight while another series is behind", async () => {
     const store = blobLike()
     const clock = clockAt(NOW)
     const past = fakePast(SHORT)
@@ -376,7 +413,15 @@ describe("learn", () => {
     expect(await run()).toBeGreaterThan(0)
     clock.pass(15 * MINUTE)
     expect(await run()).toBe(0)
-    clock.pass(46 * MINUTE)
+    // 6 PM, and then 9 PM.
+    clock.pass(166 * MINUTE)
+    expect(await run()).toBe(1)
+    clock.pass(3 * HOUR)
+    expect(await run()).toBe(1)
+    clock.pass(2 * HOUR + 50 * MINUTE)
+    expect(await run()).toBe(0)
+    // Ten minutes past midnight the results of the day are in, and the trust changes by them.
+    clock.pass(20 * MINUTE)
     expect(await run()).toBe(1)
   })
 

@@ -140,8 +140,9 @@ the three together against a Kalshi that refuses seven of eight requests.
   before learning began come last of all: they are read only while nobody else waits.
 - **Every series gets its turn at learning.** The one that was read longest ago is next
   (`jobs/learn-turns.ts`), and the order of `PAST_SERIES` decides between equals. While a
-  series has days to catch up with, the ones that have none are read once an hour. The trust
-  in our own odds only changes at midnight, so the bot trades by the same numbers either way.
+  series has days to catch up with, the ones that have none are read every three hours and
+  ten minutes after midnight (UTC). The trust in our own odds only changes at midnight, so
+  the bot trades by the same numbers either way.
 
 ## The minute job
 

@@ -4,9 +4,10 @@
  * to are the first ones of the next run. Of those that never had a turn the first one in
  * `PAST_SERIES` comes first.
  *
- * The windows of the last minutes can wait: the trust in our own odds only changes at
- * midnight. So while a series has days to catch up with, the ones that have none are read
- * once an hour, and not after every window.
+ * The windows of the last hours can wait: the trust in our own odds only changes at
+ * midnight (UTC). So while a series has days to catch up with, the ones that have none are
+ * read every three hours and right after midnight, and not after every window. That is a
+ * quarter of what reading every window costs.
  *
  * "jobs/learning.json" remembers the turns.
  */
@@ -17,7 +18,14 @@ import { isBoolean, isMoment, recordOf, shape } from "@ktrader/db/check"
 import type { PastSeries } from "../bars"
 import { PAST_SERIES } from "../bars"
 
-const PAUSE_MS = 3_600_000
+const MINUTE = 60_000
+const DAY = 24 * 60 * MINUTE
+/** Well below the six hours after which the health page calls learning late. */
+const PAUSE_MS = 180 * MINUTE
+/** The results of a day are in this long after its midnight. */
+const RESULTS_IN_MS = 10 * MINUTE
+const dayWithResults = (ts: number): number =>
+  Math.floor((ts - RESULTS_IN_MS) / DAY)
 
 interface Turn {
   /** When it began. */
@@ -37,7 +45,7 @@ const document = jsonDocument<SavedTurns>("jobs/learning.json", (saved) =>
 export interface LearnTurns {
   /** The same ones, with the one first that was read longest ago. */
   inOrder<T extends { series: PastSeries }>(all: readonly T[]): T[]
-  /** Whether a series has nothing to catch up with, was read in the last hour, and holds up others that are behind. */
+  /** Whether a series has nothing to catch up with, was read a short while ago, and holds up others that are behind. */
   canWait(series: PastSeries, now: number): boolean
   begin(series: PastSeries, now: number): Promise<void>
   end(series: PastSeries, isBehind: boolean): Promise<void>
@@ -66,6 +74,7 @@ export async function readTurns(store: DocumentStore): Promise<LearnTurns> {
         own !== undefined &&
         !own.isBehind &&
         now - own.ts < PAUSE_MS &&
+        dayWithResults(own.ts) === dayWithResults(now) &&
         PAST_SERIES.some((one) => turns.get(one)?.isBehind !== false)
       )
     },
