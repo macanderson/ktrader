@@ -51,6 +51,7 @@ const WATCH_DOCUMENT = /["'`]watch\/[^"'`\n]*\.json/
  */
 const USES_THE_WATCH = [
   "apps/web/app/bot/watch-signs.ts",
+  "apps/web/app/api/bot/service.ts",
   "apps/web/app/api/cron/candidates/route.ts",
   "apps/web/app/api/cron/watch/route.ts",
   "apps/web/server/capabilities/candidates.ts",
