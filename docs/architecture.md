@@ -212,6 +212,15 @@ has a replay of its own (`replayOn`), because it keeps the trust that the real m
 earned, and a test holds the two together. With one run on signals a day old the checks
 take about three times as long as the backtest.
 
+The Backtest page shows them below the money, under "Can it be trusted?", each as one
+question with its answer: holds, fails or open. The answers are per contract, because
+they are about the rule and not about the money: a result that is counted again with
+other money keeps them. The worker posts the result first and then goes on to the checks,
+which arrive as a message of their own (`checks`), so no number of the result waits for
+them. The page keeps that worker until they are there and takes them only from the worker
+of the last result. When they cannot be worked out, the page says so and the result
+stands. The sentences are in `apps/web/lib/backtest/checks.ts`.
+
 `runBacktest` takes no period and reports no progress, on purpose:
 
 - **No period.** The server decides which days a run may load, and the run gets the
