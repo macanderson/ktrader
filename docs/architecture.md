@@ -457,6 +457,18 @@ A new store starts learning 45 days back, so it knows less than a rule that was 
 months of prices. `trust/earlier/<series>.json` closes that gap: it holds what the days
 before had taught, worked out by a study, and `advanceTrust` adds it once.
 
+**From the index to a trade by the nightly numbers.** The nights job reads each coin's
+index and keeps the nights (`docs/jobs.md`, "The nights job"). The odds that they give
+have a trust of their own, `trust/nightly/<series>.json`, and earlier days of their own,
+`trust/nightly/earlier/<series>.json`. The history job begins it from the saved days, once
+those carry such odds, and learning goes on from there. Bot and server read both through
+`createNightlyReader` (`packages/live/src/nightly-numbers.ts`): first the small
+`jobs/nights.json`, and the nights themselves only when there is a new one. Every signal
+line names the night behind its odds (`nightTs`). Without a night, or without a trust in
+its odds, the fixed numbers would stand in, on which no such rule was tested. So the bot
+takes the odds away (`apps/bot/src/nights.ts`), and the rule buys nothing until they are
+there. With a night that is old the bot trades on.
+
 The app runs without either store: predictions are then kept in memory and the
 page says they are not being saved.
 
