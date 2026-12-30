@@ -127,6 +127,8 @@ export interface DialOptions {
 export interface ClockMeasure {
   /** The caller's `now` before it was corrected. It may never go back. */
   base: () => number
+  /** Whether `set` was called before. */
+  isKnown: () => boolean
   /** Kalshi's clock is `ms` ahead of `base`, below zero when it is behind. */
   set: (ms: number) => void
 }
@@ -590,7 +592,11 @@ export class Connection {
       },
       onClose: (refusal, theirTs = null) => {
         if (this.line !== line) return
-        if (refusal !== null && theirTs !== null) this.told(theirTs)
+        // In an outage a page from a cache can answer, with the time at which it was made.
+        const isKnown =
+          this.options.measure?.isKnown() ?? this.mostAhead !== null
+        if (theirTs !== null && (isKeyRefusal(refusal) || !isKnown))
+          this.told(theirTs)
         this.closed(refusal)
       },
     })
@@ -625,7 +631,7 @@ export class Connection {
     if (wasOpen && this.now() - this.openedTs >= this.timing.stableMs)
       this.attempts = 0
     this.attempts += 1
-    this.refusals = refusal === 401 || refusal === 403 ? this.refusals + 1 : 0
+    this.refusals = isKeyRefusal(refusal) ? this.refusals + 1 : 0
     this.problem =
       refusalNote(refusal) ??
       (wasOpen
@@ -1141,6 +1147,11 @@ function marketOf({ msg }: Frame): string | null {
       ? (msg as { market_ticker?: unknown }).market_ticker
       : null
   return typeof ticker === "string" ? ticker : null
+}
+
+/** Kalshi does not take the key, or the signature, and that is also what a wrong time makes of it. */
+function isKeyRefusal(status: number | null): boolean {
+  return status === 401 || status === 403
 }
 
 function refusalNote(status: number | null): string | null {

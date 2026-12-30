@@ -725,11 +725,15 @@ describe("Connection, message by message", () => {
   function script(channels: Channel[], isCorrected = false) {
     const clock = new StepClock(NOON)
     const line = new ScriptLine()
-    /** What the caller's clock was moved by. */
-    let ahead = 0
-    const shown = (): number => clock.now() + ahead
-    const set = (ms: number): void => {
-      ahead = ms
+    /** What the caller's clock was moved by. Null until it was. */
+    let ahead: number | null = null
+    const shown = (): number => clock.now() + (ahead ?? 0)
+    const measure = {
+      base: clock.now,
+      isKnown: () => ahead !== null,
+      set: (ms: number) => {
+        ahead = ms
+      },
     }
     /** What `asOfTs` was at every answer to a ping. */
     const answers: (number | null)[] = []
@@ -738,7 +742,7 @@ describe("Connection, message by message", () => {
       credentials: { keyId: "script", privateKey: KEY },
       channels,
       now: shown,
-      ...(isCorrected && { measure: { base: clock.now, set } }),
+      ...(isCorrected && { measure }),
       // The longest pause each time.
       random: () => 1,
       dial: line.dial,
@@ -1064,6 +1068,26 @@ describe("Connection, message by message", () => {
       expect(line.dialed).toBe(2)
       line.drop(401, clock.now() - 603_000)
       expect(shown()).toBe(clock.now() - 600_000)
+    })
+
+    it("does not take the time from an outage once it is known, only from a refused key", () => {
+      const { clock, shown, line, connection, wait, say } = opened(true)
+      connection.ping()
+      line.pong()
+      wait(10)
+      for (let n = 0; n < 3; n++) say(5)
+      expect(shown()).toBe(clock.now())
+      const oldTs = clock.now() - 120_000
+      line.drop(503, oldTs)
+      for (let n = 0; n < 20; n++) {
+        const { dialed } = line
+        while (line.dialed === dialed) wait(100)
+        line.drop(n % 2 === 0 ? 502 : 429, oldTs)
+        expect(shown()).toBe(clock.now())
+      }
+      wait(10_000)
+      line.drop(401, clock.now() - 120_000)
+      expect(shown()).toBe(clock.now() - 120_000)
     })
 
     it("tells when its caller's clock goes back, because what that had dated has no date any more", () => {

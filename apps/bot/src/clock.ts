@@ -128,6 +128,7 @@ export function kalshiClock(
     now,
     measure: {
       base,
+      isKnown: () => ahead !== null,
       set(ms) {
         if (!isCredible(ms)) return
         ahead = Math.round(ms)
