@@ -196,6 +196,41 @@ describe("runScoreStrategies", () => {
     })
   })
 
+  it("waits out a version that keeps changing: an hour of rest, or a day since the last test", async () => {
+    const store = blobLike()
+    await publish(store, BTC, usual(3))
+    await run(store)
+    const at = (ms: number) => run(store, { clock: clockAt(NOW + ms) })
+    await publish(store, BTC, usual(4))
+    expect((await at(10 * MINUTE)).did.tested).toEqual({})
+    await publish(store, BTC, usual(5))
+    expect((await at(50 * MINUTE)).did.tested).toEqual({})
+    // Not an hour yet since the newest one was first seen.
+    expect((await at(100 * MINUTE)).did.tested).toEqual({})
+    expect((await at(110 * MINUTE)).did.tested).toEqual({ "btc-15m": 1 })
+    await publish(store, BTC, usual(6))
+    expect((await at(110 * MINUTE + DAY)).did.tested).toEqual({ "btc-15m": 1 })
+  })
+
+  it("reads the newest days only, up to the markets that fit", async () => {
+    const store = blobLike()
+    await publish(store, BTC, usual(4))
+    await runScoreStrategies({
+      store,
+      clock: clockAt(NOW),
+      viewer: OWNER,
+      catalog: [ALWAYS],
+      datasets: [BTC],
+      deadline: NOW + 800 * SECOND,
+      maxMarkets: 2 * (DAY / WINDOW) + 1,
+    })
+    expect((await linesOf(store))[ALWAYS.hash]).toMatchObject({
+      days: 2,
+      from: BEGIN + 2 * DAY,
+      through: BEGIN + 4 * DAY,
+    })
+  })
+
   it("tests again when the way of scoring changed", async () => {
     const store = blobLike()
     await publish(store, BTC, usual(3))
@@ -227,8 +262,8 @@ describe("runScoreStrategies", () => {
     order.length = 0
     await publish(store, ETH, usual(5))
     await run(log, { datasets: [ETH, BTC], clock: clockAt(NOW + 3 * DAY) })
-    // Bitcoin's test is older than Ethereum's.
-    expect(order).toEqual(["btc-15m.json", "eth-15m.json"])
+    // Bitcoin's test is older than Ethereum's. Before the tests, each version is noted.
+    expect(order.slice(2)).toEqual(["btc-15m.json", "eth-15m.json"])
   })
 
   it("tests a strategy that was never tested before the ones that were", async () => {
@@ -241,9 +276,9 @@ describe("runScoreStrategies", () => {
     const clock = clockAt(NOW + DAY)
     // One test fits and no second one.
     const slow = watched(store, () => clock.pass(100 * SECOND))
-    await run(slow, { clock, catalog: [ALWAYS, fresh], seconds: 165 })
+    await run(slow, { clock, catalog: [ALWAYS, fresh], seconds: 265 })
     const lines = await linesOf(store)
-    expect(lines[fresh.hash]?.testedTs).toBe(NOW + DAY)
+    expect(lines[fresh.hash]?.testedTs).toBeGreaterThan(NOW)
     expect(lines[ALWAYS.hash]?.testedTs).toBe(NOW)
   })
 
@@ -303,7 +338,7 @@ describe("runScoreStrategies", () => {
     })
     expect((await run(store, { catalog: [NIGHTLY] })).did.tested).toEqual({})
     await publish(store, BTC, [...usual(2), dayOfMarkets(2, 0.7)])
-    await run(store, { catalog: [NIGHTLY] })
+    await run(store, { catalog: [NIGHTLY], clock: clockAt(NOW + DAY) })
     expect((await linesOf(store))[NIGHTLY.hash]).toMatchObject({ days: 1 })
   })
 

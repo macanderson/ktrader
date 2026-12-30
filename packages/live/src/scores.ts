@@ -68,6 +68,8 @@ export type StrategyScore = ScoreBase &
 export interface ScoresRecord {
   /** By the line's key. */
   strategies: Record<string, StrategyScore>
+  /** The dataset's version as the job last saw it, and since when: it waits for a version to stand still. */
+  seen?: { version: string; ts: number }
 }
 
 const base = {
@@ -93,7 +95,10 @@ const isUntested = shape<Extract<StrategyScore, { problem: string }>>({
 const isScore: Check<StrategyScore> = (value): value is StrategyScore =>
   isTested(value) || isUntested(value)
 
-const isRecord = shape<ScoresRecord>({ strategies: recordOf(isScore) })
+const isRecord = shape<ScoresRecord>({
+  strategies: recordOf(isScore),
+  seen: orMissing(shape({ version: isId, ts: isMoment })),
+})
 
 export const scoresDocument = (
   { userId }: Viewer,

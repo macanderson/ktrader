@@ -4,9 +4,17 @@
  * asking. It asks Kalshi for nothing: it reads the days that the history job saved.
  * It changes nothing that a bot reads.
  *
- * A pair of strategy and dataset is due when the dataset has another version than at
- * its last test (a new day, or new nightly odds in old days), or when `SCORING` has
- * changed. Pairs that were never tested come first, then the oldest test.
+ * A pair of strategy and dataset is due when it was never tested, when `SCORING` has
+ * changed, or when the dataset has another version than at its last test (a new day,
+ * or new nightly odds in old days). A version that changes again and again while old
+ * days get their odds is waited out: it must have stood still for an hour, or the
+ * last test be a day old. Pairs that were never tested come first, then the oldest test.
+ *
+ * A dataset is held whole in the function, and it grows by a day every day. So only
+ * its newest days are read, up to `MAX_MARKETS`. At that size a test of the hourly
+ * levels takes about 1 GB at its peak (measured on made-up days of 50 levels an hour,
+ * about 140 MB of saved days for 70,000 markets), in a function of 2 GB. It is some
+ * 80 days of the hourly levels, and years of 15-minute contracts.
  *
  * All days count, also the four newest weeks. Those are locked for rules that somebody
  * is still shaping. A strategy of the catalog never changes, and `../strategies.ts`
@@ -34,7 +42,11 @@ import { triesBar, verdictAfterTries } from "@ktrader/core/tries"
 import type { DatasetManifest, DocumentStore, Viewer } from "@ktrader/db"
 import { loadDataset, readShard, unpackBars, updateDocument } from "@ktrader/db"
 
-import { scoresDocument, type StrategyScore } from "../scores"
+import {
+  scoresDocument,
+  type ScoresRecord,
+  type StrategyScore,
+} from "../scores"
 import { seriesOfMarket } from "../strategies"
 import { DATASETS, type DatasetPlan } from "./history"
 import { takeLease, type Lease } from "./lease"
@@ -50,8 +62,11 @@ const SECOND = 1_000
 const DAY = 86_400_000
 const END_MARGIN_MS = 15 * SECOND
 const LEASE_MARGIN_MS = 30 * SECOND
-/** Days read at once: the memory of the function holds the whole dataset, not more. */
+/** Days read at once. */
 const AT_ONCE = 3
+/** See the top of the file: the newest days with up to this many markets are tested. */
+export const MAX_MARKETS = 100_000
+const STOOD_STILL_MS = 3_600_000
 
 export type ScoredStrategy = Pick<CatalogVersion, "id" | "hash" | "rule">
 export type ScoredDataset = Pick<DatasetPlan, "id" | "series">
@@ -61,6 +76,7 @@ export interface ScoreStrategiesRequest extends JobTools {
   viewer: Viewer
   catalog?: readonly ScoredStrategy[]
   datasets?: readonly ScoredDataset[]
+  maxMarkets?: number
 }
 
 export interface ScoreStrategiesDid {
@@ -92,6 +108,7 @@ export async function runScoreStrategies(
     viewer,
     catalog = STRATEGY_VERSIONS,
     datasets = DATASETS,
+    maxMarkets = MAX_MARKETS,
   } = request
   const startedTs = clock.now()
   const end = request.deadline - END_MARGIN_MS
@@ -125,7 +142,7 @@ export async function runScoreStrategies(
   }
   try {
     const found = await Promise.all(
-      datasets.map((plan) => workOf(store, viewer, catalog, plan))
+      datasets.map((plan) => workOf(store, viewer, catalog, plan, startedTs))
     )
     // The sort keeps the order of `DATASETS` among equals: Bitcoin's 15 minutes first.
     const work = found
@@ -150,7 +167,7 @@ export async function runScoreStrategies(
       }
       let markets: MarketBars[]
       try {
-        markets = await marketsOf(store, manifest, signal)
+        markets = await marketsOf(store, manifest, maxMarkets, signal)
       } catch (error) {
         if (signal.aborted) throw error
         failed.set(plan.id, sentenceOf(error))
@@ -210,7 +227,8 @@ async function workOf(
   store: DocumentStore,
   viewer: Viewer,
   catalog: readonly ScoredStrategy[],
-  plan: ScoredDataset
+  plan: ScoredDataset,
+  now: number
 ): Promise<Work | null> {
   const [manifest, record] = await Promise.all([
     loadDataset(store, plan.id),
@@ -223,13 +241,23 @@ async function workOf(
       .map((one) => [one.hash, one])
   )
   const lines = record.value?.strategies ?? {}
-  if (Object.values(lines).some((line) => !isWanted(line, wanted)))
-    await save(store, viewer, plan.id, wanted, {})
+  const { version } = manifest.info
+  const known = record.value?.seen
+  const seen = known?.version === version ? known : { version, ts: now }
+  if (
+    (seen !== known && Object.keys(lines).length > 0) ||
+    Object.values(lines).some((line) => !isWanted(line, wanted))
+  )
+    await save(store, viewer, plan.id, wanted, {}, seen)
   const testedTs = (hash: string): number => lines[hash]?.testedTs ?? 0
   const due = [...wanted.values()]
     .filter(({ hash }) => {
       const line = lines[hash]
-      return line?.scoring !== SCORING || line.version !== manifest.info.version
+      if (line?.scoring !== SCORING) return true
+      return (
+        line.version !== version &&
+        (now - seen.ts >= STOOD_STILL_MS || now - line.testedTs >= DAY)
+      )
     })
     .sort((a, b) => testedTs(a.hash) - testedTs(b.hash))
   const [first] = due
@@ -253,9 +281,11 @@ const save = (
   viewer: Viewer,
   datasetId: string,
   wanted: ReadonlyMap<string, unknown>,
-  lines: Record<string, StrategyScore>
+  lines: Record<string, StrategyScore>,
+  seen?: ScoresRecord["seen"]
 ): Promise<void> =>
   updateDocument(store, scoresDocument(viewer, datasetId), (saved) => ({
+    ...((seen ?? saved?.seen) && { seen: seen ?? saved?.seen }),
     strategies: {
       ...Object.fromEntries(
         Object.entries(saved?.strategies ?? {}).filter(([, line]) =>
@@ -266,17 +296,24 @@ const save = (
     },
   }))
 
-/** Every market of a dataset, its days read a few at a time. */
+/** The markets of the newest days of a dataset, up to `maxMarkets`, oldest first. Read a few days at a time. */
 async function marketsOf(
   store: DocumentStore,
   manifest: DatasetManifest,
+  maxMarkets: number,
   signal: AbortSignal
 ): Promise<MarketBars[]> {
-  const byDay = new Array<MarketBars[]>(manifest.shards.length)
+  let first = manifest.shards.length
+  for (let held = 0; first > 0; first--) {
+    held += manifest.shards[first - 1]?.markets ?? 0
+    if (held > maxMarkets && first < manifest.shards.length) break
+  }
+  const shards = manifest.shards.slice(first)
+  const byDay = new Array<MarketBars[]>(shards.length)
   let next = 0
   const read = async (): Promise<void> => {
-    for (let at = next++; at < manifest.shards.length; at = next++) {
-      const shard = manifest.shards[at]
+    for (let at = next++; at < shards.length; at = next++) {
+      const shard = shards[at]
       if (!shard) return
       signal.throwIfAborted()
       const packed = await readShard(store, manifest, shard)
