@@ -1,0 +1,30 @@
+{
+  "name": "cli",
+  "version": "0.1.0",
+  "description": "ktrader from the command line. It has no commands of its own: it reads the capabilities from the web app",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "ktrader": "./bin/ktrader.mjs"
+  },
+  "scripts": {
+    "ktrader": "tsx src/main.ts",
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests --testTimeout 60000"
+  },
+  "dependencies": {
+    "tsx": "^4.23.16"
+  },
+  "devDependencies": {
+    "@ktrader/eslint-config": "workspace:*",
+    "@ktrader/typescript-config": "workspace:*",
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "engines": {
+    "node": "22.x"
+  }
+}

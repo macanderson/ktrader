@@ -80,7 +80,7 @@ export function Approval({
       {details.length > 0 && (
         <details open={waits} className="mt-2 text-ui">
           <summary className="cursor-pointer rounded-md text-xs text-muted-foreground underline decoration-border-strong underline-offset-4 touch-target hover:text-foreground">
-            What this rests on
+            Details
           </summary>
           <dl className="mt-1.5 grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-x-3 gap-y-1">
             {details.map(({ label, value }) => (

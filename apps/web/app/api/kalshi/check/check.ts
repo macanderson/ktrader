@@ -71,12 +71,13 @@ export function createCheck({
 }
 
 /** The check with this deployment's own key. */
-export const deployedCheck = createCheck({
-  viewer: getViewer,
-  vault: environmentVault(),
-  connect: (credentials) => checkConnection(credentials),
-  where: {
-    region: process.env.VERCEL_REGION ?? "local",
-    environment: process.env.VERCEL_ENV ?? "local",
-  },
-})
+export const deployedCheck = (): Promise<Response> =>
+  createCheck({
+    viewer: getViewer,
+    vault: environmentVault(),
+    connect: (credentials) => checkConnection(credentials),
+    where: {
+      region: process.env.VERCEL_REGION ?? "local",
+      environment: process.env.VERCEL_ENV ?? "local",
+    },
+  })()
