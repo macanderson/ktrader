@@ -1033,6 +1033,38 @@ describe("a clock that is set back", () => {
     expect(openPositions(trader.state!.account)[0]?.qty).toBe(4 * CONTRACT)
   })
 
+  it.each([3_000, 5_000])(
+    "does not buy a minute twice when it goes back by %i ms, over the start of the minute that was just bought",
+    async (backMs) => {
+      const desk = bench(OPEN + 5 * 60_000 - 10_000)
+      const trader = desk.trader("a")
+      desk.list(market())
+      desk.quote(TICKER, 48, 50)
+      await desk.arm(
+        ruleWith({
+          every: 60,
+          maxEntries: 13,
+          filters: { secondsLeft: { min: 120, max: 840 } },
+        })
+      )
+      const run = async (seconds: number): Promise<void> => {
+        for (let second = 0; second < seconds; second++) {
+          desk.quote(TICKER, 48, 50)
+          await desk.run(1_000)
+        }
+      }
+      await run(12)
+      expect(desk.sends).toHaveLength(1)
+      desk.setBack(backMs)
+      await run(130)
+      const minutes = Object.values(trader.state?.ledger ?? {}).map(
+        ({ order }) => Math.floor((order.createdTs - OPEN) / 60_000)
+      )
+      expect(minutes).toEqual([5, 6, 7])
+      expect(openPositions(trader.state!.account)[0]?.qty).toBe(3 * CONTRACT)
+    }
+  )
+
   it.each([
     ["in the process that saw it", false],
     ["in the next process", true],
