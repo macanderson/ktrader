@@ -219,20 +219,13 @@ export function outcomeOf(
   { why, needed, sides }: Pick<TurnReading, "why" | "needed" | "sides">,
   undecided: Undecided = "not_seen"
 ): TurnOutcome {
-  switch (why) {
-    case null:
-      return "bought"
-    case "missed":
-      return undecided
-    case "no signal": {
-      if (needed === null) return "no_signal"
-      const edges = sides.flatMap(({ edge }) => (edge === null ? [] : [edge]))
-      if (edges.length === 0) return "no_price"
-      return Math.max(...edges) > 0 ? "small_edge" : "fair"
-    }
-    default:
-      return why
-  }
+  if (why === null) return "bought"
+  if (why === "missed") return undecided
+  if (why !== "no signal") return why
+  if (needed === null) return "no_signal"
+  const edges = sides.flatMap(({ edge }) => (edge === null ? [] : [edge]))
+  if (edges.length === 0) return "no_price"
+  return Math.max(...edges) > 0 ? "small_edge" : "fair"
 }
 
 export interface TallySums {
