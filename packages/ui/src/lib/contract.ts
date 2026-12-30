@@ -24,6 +24,8 @@ export interface MarketName {
   closeTs: number
   floorStrike: number | null
   capStrike: number | null
+  /** How many decimals of a dollar the market settles on. Left out it is 2. */
+  decimals?: number
 }
 
 export interface Quote {

@@ -883,6 +883,26 @@ describe("LandingChart", () => {
     expect(at(51_000)).toMatch(/^\$50,100 or more/)
   })
 
+  it("names the ranges of a cheap coin with the decimals that it settles on", () => {
+    // Rungs half a cent apart. Kalshi stores "$2.12 or above" as above 2.1199.
+    const buckets = [
+      { from: null, to: 2.1199, model: 0.2, market: 0.25 },
+      { from: 2.1199, to: 2.1249, model: 0.5, market: 0.45 },
+      { from: 2.1249, to: null, model: 0.3, market: 0.3 },
+    ]
+    const at = (price: number, decimals?: number) =>
+      words(
+        <LandingChart buckets={buckets} price={price} decimals={decimals} />
+      )
+    expect(at(2.12, 4)).toMatch(/^\$2\.12 to 2\.1249 Kalshi 45%, ktrader 50%/)
+    expect(at(2.1, 4)).toMatch(/^Below \$2\.12 /)
+    expect(at(2.2, 4)).toMatch(/^\$2\.1249 or more/)
+    // The table for screen readers says the same.
+    expect(at(2.12, 4)).toContain("$2.12 to 2.1249 45% 50%")
+    // With two decimals both ends of a range would get one name.
+    expect(at(2.12)).toMatch(/^\$2\.12 to 2\.12 /)
+  })
+
   describe("along the bottom", () => {
     const chart = (from: number, step: number, levels: number, model = true) =>
       words(

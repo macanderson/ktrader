@@ -202,14 +202,18 @@ export function callWord(
 export const sideName = (kind: MarketKind, side: Side): string =>
   kind === "updown" ? callWord(kind, side).toLowerCase() : sideWord(side)
 
-/** The price region a contract is about: "$50,300" for a level, "$50,100–50,200" for a range. */
+/**
+ * The price region a contract is about: "$50,300" for a level, "$50,100–50,200" for a
+ * range. A coin that costs little keeps the decimals that its market settles on.
+ */
 export function levelName(market: MarketName): string {
-  const { kind, floorStrike: floor, capStrike: cap, label } = market
-  if (kind !== "range") return floor === null ? label : strike(floor)
-  if (floor === null) return cap === null ? label : `under ${strike(cap)}`
+  const { kind, floorStrike: floor, capStrike: cap, label, decimals } = market
+  const level = (value: number): string => strike(value, decimals)
+  if (kind !== "range") return floor === null ? label : level(floor)
+  if (floor === null) return cap === null ? label : `under ${level(cap)}`
   return cap === null
-    ? `${strike(floor)} or more`
-    : `${strike(floor)}–${strike(cap).slice(1)}`
+    ? `${level(floor)} or more`
+    : `${level(floor)}–${level(cap).slice(1)}`
 }
 
 /** A contract in the words of a sentence: "3 PM above $50,300", "2:15 – 2:30 PM". */
