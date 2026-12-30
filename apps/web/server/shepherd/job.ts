@@ -51,7 +51,7 @@ export interface ShepherdDid {
     day: string | null
     alarms: string[]
     tries: number
-    costUsd: number
+    costUsd: number | null
   } | null
 }
 

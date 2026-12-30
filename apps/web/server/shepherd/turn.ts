@@ -2,17 +2,16 @@
  * The model's part of a wake: what it is told, the tools that it has, and what came of it.
  * This is the only file of the shepherd that knows `@ktrader/agent`.
  */
-import { catalog, type Offer } from "@ktrader/agent/models"
-import {
-  type AskModel,
-  ModelError,
-  openRouter,
-} from "@ktrader/agent/openrouter"
+import { type AskModel, ModelError } from "@ktrader/agent/answer"
+import { askModel } from "@ktrader/agent/ask"
+import type { Provider } from "@ktrader/agent/provider"
 import { connectStella, type Stella, StellaError } from "@ktrader/agent/stella"
 import { runTurn, type Tool, type ToolAnswer } from "@ktrader/agent/turn"
 import { listAll } from "@ktrader/capabilities/registry"
 
+import { connectAgent } from "../agent/provider"
 import { agentSettings } from "../agent/settings"
+import { no } from "../capabilities/handler"
 import type { Asker } from "../capabilities/invoke"
 import { logError } from "../log"
 
@@ -28,8 +27,11 @@ export interface Thought {
   /** Why it did not end well. Null when it did. */
   problem: WakeProblem | null
   asked: AskedTool[]
-  /** An answer that was cut off is not in it: nobody tells its price. */
-  costUsd: number
+  /**
+   * Null when an answer came without its price: then nobody knows the sum. An answer that
+   * was cut off is not in it.
+   */
+  costUsd: number | null
   models: string[]
 }
 
@@ -50,8 +52,9 @@ export type Think = (
 
 export interface Model {
   stella: Stella
+  /** Asks the model of `provider`. Made anew for each wake. */
   ask: AskModel
-  offers(): Promise<readonly Offer[]>
+  provider: Provider
 }
 
 const TOOLS: readonly Tool[] = listAll()
@@ -110,17 +113,23 @@ export function wakingMessage(
 }
 
 export const thinkWith =
-  ({ stella, ask, offers }: Model): Think =>
+  ({ stella, ask, provider }: Model): Think =>
   async (wake, asker, limits) => {
     const { limitUsd, reportFromTs, signal } = limits
     const asked: AskedTool[] = []
-    const models = new Set<string>()
-    let costUsd = 0
+    let hasAnswered = false
+    // Counted here as well, because a turn that fails does not say what it has spent.
+    let spentUsd = 0
+    let isPriced = true
+    const pay = (cost: number | null): void => {
+      if (cost === null) isPriced = false
+      else spentUsd += cost
+    }
     const over = (rest: Pick<Thought, "report" | "problem">): Thought => ({
       ...rest,
       asked,
-      costUsd,
-      models: [...models],
+      costUsd: isPriced ? spentUsd : null,
+      models: hasAnswered ? [provider.model] : [],
     })
     const failed = (text: string, again = true): Thought =>
       over({ report: null, problem: { text, again } })
@@ -138,16 +147,18 @@ export const thinkWith =
     try {
       const end = await runTurn({
         stella,
-        // Counted here as well, because a turn that fails does not say what it has spent.
-        ask: async (model, request, parts) => {
-          const result = await ask(model, request, parts)
-          costUsd += result.cost_usd
-          models.add(model)
-          return result
+        ask: async (request, on) => {
+          try {
+            const answer = await ask(request, on)
+            pay(answer.costUsd)
+            hasAnswered = true
+            return answer
+          } catch (error) {
+            if (error instanceof ModelError) pay(error.cost)
+            throw error
+          }
         },
-        offers: await offers(),
-        // It decides about real money with nobody looking on, so it gets the best there is.
-        grade: 3,
+        provider,
         messages: [
           { role: "system", content: INSTRUCTIONS },
           {
@@ -164,7 +175,7 @@ export const thinkWith =
       if (end.ok && end.text.trim() !== "")
         return over({ report: end.text, problem: null })
       // The next try would only spend as much again.
-      return costUsd >= limitUsd
+      return spentUsd >= limitUsd
         ? failed(
             "The shepherd spent what a wake may cost before it came to its report. Raise SHEPHERD_WAKE_LIMIT_USD and deploy again.",
             false
@@ -182,18 +193,30 @@ export const thinkWith =
     }
   }
 
-/** With the engine and the models of the agent in the app. */
+/** With the engine of the agent in the app, and with the model and the effort that are set for it. */
 export const think: Think = async (wake, asker, limits) => {
-  const read = agentSettings(asker.tools.env)
-  if (!read.ok)
-    return {
-      ...{ report: null, asked: [], costUsd: 0, models: [] },
-      problem: { text: read.problem, again: true },
+  const nothing = (text: string): Thought => ({
+    ...{ report: null, asked: [], costUsd: 0, models: [] },
+    problem: { text, again: true },
+  })
+  const { tools, viewer } = asker
+  const read = agentSettings(tools.env)
+  if (!read.ok) return nothing(read.problem)
+  const connected = await connectAgent({ ...tools, viewer }).catch(
+    (error: unknown) => {
+      logError("reading which model answers for the shepherd", error)
+      return no(
+        503,
+        "no_answer",
+        "The storage did not say which model answers for the agent."
+      )
     }
-  const { stellaUrl, stellaToken, openRouterKey, candidates } = read.settings
+  )
+  if (!connected.ok) return nothing(connected.refusal.error)
+  const { stellaUrl, stellaToken } = read.settings
   return thinkWith({
     stella: connectStella({ url: stellaUrl, token: stellaToken }),
-    ask: openRouter({ key: openRouterKey }),
-    offers: catalog(candidates, { now: asker.tools.now }),
+    ask: askModel(connected.value),
+    provider: connected.value.provider,
   })(wake, asker, limits)
 }

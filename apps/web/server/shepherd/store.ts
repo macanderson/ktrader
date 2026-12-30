@@ -62,7 +62,8 @@ export interface ShepherdWake {
   /** Why it did not end well. Null when it did, and while it goes on. */
   problem: string | null
   /** What the models took. An answer that was cut off is not in it: nobody tells its price. */
-  costUsd: number
+  /** Null when the provider does not say what an answer costs. */
+  costUsd: number | null
   models: string[]
 }
 
@@ -101,7 +102,7 @@ const isWake = shape<ShepherdWake>({
   asked: listOf(shape<AskedTool>(askedTool)),
   report: orNull(isText),
   problem: orNull(isText),
-  costUsd: isAmount,
+  costUsd: orNull(isAmount),
   models: listOf(isId),
 })
 

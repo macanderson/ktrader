@@ -486,6 +486,9 @@ the web app because the shepherd works through the capabilities, and those live 
   written down before it is made (`docs/agent.md`).
 - **The switch is `SHEPHERD_WAKE_LIMIT_USD`,** the most that one wake may cost. Without it every run
   is a good one and says how to switch the shepherd on. A value that is no sum of dollars fails.
+- **The model, its effort and its key are those of the agent in the app** (`docs/agent.md`, "Which
+  model answers"). The limit cannot count what has no known price. Then the most steps of a turn
+  (`MOST_STEPS` in `packages/agent/src/turn.ts`) and the time end a wake.
 - **A reason to wake it** is a day, from noon UTC on, or an alarm of the watch, for a week after the
   day that brought it. One wake takes all the reasons that there are. A new alarm does not wait for
   the next try of another reason.

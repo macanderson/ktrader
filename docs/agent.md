@@ -27,6 +27,7 @@ flowchart LR
 | `apps/web/server/capabilities`    | What each contract does (`handlers.ts`), the one way in (`invoke.ts`), the one way through (`carry.ts`) |
 | `apps/web/server/agent`           | The prompt, the provider with its key, and a turn put together                                          |
 | `apps/web/{lib,components}/agent` | The panel, the cards and the charts                                                                     |
+| `apps/web/server/shepherd`        | The agent that wakes by itself and looks after ktrader: `docs/shepherd.md`, section 4                   |
 | `apps/cli`                        | The `ktrader` command. It reads the list of capabilities from the web app                               |
 
 ## Add something the backend can do
@@ -109,6 +110,8 @@ Anthropic with medium effort.
 - **The cost.** Each answer shows its model, and its cost where that is known: OpenRouter says it, and
   `costOf` knows Anthropic's prices. A message stops at `AGENT_TURN_LIMIT_USD`, which cannot count what
   has no known price.
+- **The shepherd** asks the same model with the same effort. What one of its wakes may cost is a
+  setting of its own (`docs/jobs.md`, "The shepherd's job").
 - OpenRouter is told not to use a provider that keeps or trains on what it is sent.
 - **What providers do differently** is in `fieldsFor` in `openai.ts`, and nowhere else.
 
@@ -128,14 +131,15 @@ Anthropic with medium effort.
 
 2. **The web app.** Set these for production and deploy again:
 
-   | Variable               | What it is                                                                      |
-   | ---------------------- | ------------------------------------------------------------------------------- |
-   | `STELLA_URL`           | The address of the engine, with `https://`                                      |
-   | `STELLA_TOKEN`         | The same token as in its `.env`                                                 |
-   | `ANTHROPIC_API_KEY`    | Optional. A key of Anthropic, when none is saved in the settings                |
-   | `OPENROUTER_API_KEY`   | Optional. The same for OpenRouter                                               |
-   | `AGENT_ACCESS_TOKEN`   | Optional. For MCP and the CLI, 32 characters or more: `openssl rand -base64 36` |
-   | `AGENT_TURN_LIMIT_USD` | Optional. The most that one message may cost. 2 unless set                      |
+   | Variable                  | What it is                                                                      |
+   | ------------------------- | ------------------------------------------------------------------------------- |
+   | `STELLA_URL`              | The address of the engine, with `https://`                                      |
+   | `STELLA_TOKEN`            | The same token as in its `.env`                                                 |
+   | `ANTHROPIC_API_KEY`       | Optional. A key of Anthropic, when none is saved in the settings                |
+   | `OPENROUTER_API_KEY`      | Optional. The same for OpenRouter                                               |
+   | `AGENT_ACCESS_TOKEN`      | Optional. For MCP and the CLI, 32 characters or more: `openssl rand -base64 36` |
+   | `AGENT_TURN_LIMIT_USD`    | Optional. The most that one message may cost. 2 unless set                      |
+   | `SHEPHERD_WAKE_LIMIT_USD` | Optional. Switches the shepherd on: the most that one wake may cost, like `2`   |
 
    Then open Settings, Agent, enter the key of the provider and press Save. It asks the model for one
    word and says whether that worked.

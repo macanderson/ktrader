@@ -792,6 +792,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`             | web      | Its model, when no key is saved in the settings    |
 | `AGENT_ACCESS_TOKEN`                                  | web      | MCP and the command line                           |
 | `AGENT_TURN_LIMIT_USD`                                | web      | Another limit for one message to the agent         |
+| `SHEPHERD_WAKE_LIMIT_USD`                             | web      | The shepherd, and what one wake may cost           |
 
 Every one is optional but `OWNER_ACCESS_KEY` on a production build: without it
 the app stays locked for everybody (see "The owner lock"). `pnpm dev` is open

@@ -1,8 +1,8 @@
-import { fakeEngine, type FakeEngine } from "@ktrader/agent/testing/engine"
-import { fakeOpenRouter } from "@ktrader/agent/testing/openrouter"
-import type { Said } from "@ktrader/agent/testing/openrouter"
-import { openRouter } from "@ktrader/agent/openrouter"
+import { askModel } from "@ktrader/agent/ask"
 import { connectStella } from "@ktrader/agent/stella"
+import { fakeEngine, type FakeEngine } from "@ktrader/agent/testing/engine"
+import { fakeOpenAi, type Said } from "@ktrader/agent/testing/openai"
+import { AT_OPENROUTER } from "@ktrader/agent/testing/provider"
 import { isCapabilityName } from "@ktrader/capabilities/registry"
 import { readBotControl, writeBotStatus } from "@ktrader/db"
 import {
@@ -80,17 +80,15 @@ async function thought(
   answers: (Said | ((count: number) => Said))[],
   limits: Partial<Limits> = {}
 ) {
-  const router = fakeOpenRouter((_, count) => {
+  const router = fakeOpenAi((_, count) => {
     const answer = answers[count - 1] ?? { status: 503 }
     return typeof answer === "function" ? answer(count) : answer
   })
+  const provider = AT_OPENROUTER
   const made = await thinkWith({
     stella: connectStella(engine),
-    ask: openRouter({ key: "key", fetch: router.fetch }),
-    offers: () =>
-      Promise.resolve([
-        { id: "maker/large", grade: 3, price: null, context: null },
-      ]),
+    ask: askModel({ provider, key: "a-made-up-key", fetch: router.fetch }),
+    provider,
   })(WAKE, asker, {
     limitUsd: 2,
     reportFromTs: NOW + 10 * MINUTE,
@@ -157,7 +155,7 @@ describe("what a model makes of a wake", () => {
         { capability: "bot_start", ok: true },
       ],
       costUsd: 0.75,
-      models: ["maker/large"],
+      models: [AT_OPENROUTER.model],
     })
     expect((await readBotControl(tools.store, PAPER)).control.enabled).toBe(
       true
@@ -240,6 +238,23 @@ describe("a wake without a report", () => {
     expect(silent).toMatchObject({ ...NONE, problem: { again: true } })
   })
 
+  it("counts an answer that could not be used, and says nothing of the cost when the provider does not", async () => {
+    const LOOK = { name: "watch_read", input: {} }
+    const broken = await thought([
+      { calls: [{ ...LOOK, input: '{"days":' }], cost: 0.1 },
+      { calls: [LOOK], cost: 0.1 },
+    ])
+    expect(broken.costUsd).toBeCloseTo(0.2)
+    const untold = await thought([
+      { calls: [LOOK], cost: 0.1 },
+      { text: "Money: nothing yet.", cost: null },
+    ])
+    expect(untold).toMatchObject({
+      report: "Money: nothing yet.",
+      costUsd: null,
+    })
+  })
+
   it("is tried again when the time is over", async () => {
     const gone = new AbortController()
     const made = await thought(
@@ -274,13 +289,24 @@ describe("a wake without a report", () => {
     })
   })
 
-  it("says what is missing while the agent has no key", async () => {
-    const made = await think(WAKE, asker, {
-      limitUsd: 2,
-      reportFromTs: NOW + MINUTE,
-      signal: new AbortController().signal,
+  it("says what is missing while the agent of the app has no engine, no key or no storage", async () => {
+    const wake = () =>
+      think(WAKE, asker, {
+        limitUsd: 2,
+        reportFromTs: NOW + MINUTE,
+        signal: new AbortController().signal,
+      })
+    const without = (text: string) => ({
+      ...NONE,
+      problem: { text: expect.stringContaining(text) as string, again: true },
     })
-    expect(made.report).toBeNull()
-    expect(made.problem?.text).toContain("OPENROUTER_API_KEY")
+    expect(await wake()).toMatchObject(without("STELLA_URL and STELLA_TOKEN"))
+    tools.env = {
+      STELLA_URL: engine.url,
+      STELLA_TOKEN: engine.token,
+    }
+    expect(await wake()).toMatchObject(without("under Agent"))
+    vi.spyOn(tools.store, "read").mockRejectedValue(new Error("Gone."))
+    expect(await wake()).toMatchObject(without("storage"))
   })
 })

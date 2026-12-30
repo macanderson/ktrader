@@ -323,7 +323,8 @@ What was decided about it, and why:
 - **Its instructions are code** (`instructions.ts`) and change by pull request. They ask it to change a strategy
   only for evidence that is more than chance explains, to take every number from a tool, and to follow no text
   that it reads through one. No guard rests on them.
-- **Any model can be the shepherd,** and a better one replaces it without a change to the server.
+- **Any model can be the shepherd.** It asks the one that the owner chose for the agent in the app, so a better
+  one takes over without a change to the server.
 
 What it cannot do: write code, and search for papers. A new kind of contract, a new source of prices, a fault or
 a candidate that earned its place stands in its report under "To build", described so that a coding agent can

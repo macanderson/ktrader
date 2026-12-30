@@ -385,12 +385,12 @@ describe("GET /api/cron/shepherd", () => {
 
   it("wakes the shepherd for the day, and answers 500 with what it lacks to think", async () => {
     vi.stubEnv("SHEPHERD_WAKE_LIMIT_USD", "2")
-    vi.stubEnv("OPENROUTER_API_KEY", "")
+    vi.stubEnv("STELLA_URL", "")
     const store = blobLike()
     connect(store)
     const { status, report } = await call<ShepherdDid>("shepherd")
     expect(status).toBe(500)
-    expect(report.failed).toContain("OPENROUTER_API_KEY")
+    expect(report.failed).toContain("STELLA_URL")
     expect(report.did.wake).toMatchObject({ day: "2026-12-28", tries: 1 })
     // What it had read by then is kept.
     const { documents } = await store.list("agent/")

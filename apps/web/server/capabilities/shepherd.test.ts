@@ -178,6 +178,12 @@ it("says which wake was cut off, and leaves one alone that goes on", async () =>
   ])
 })
 
+it("says that the cost is not known when the provider did not say it", async () => {
+  const untold = wakeAt(NOW - HOUR, "untold", { costUsd: null })
+  await saveWake(tools.store, OWNER, untold)
+  expect((await read()).wakes).toMatchObject([{ costDollars: null }])
+})
+
 it("shows the others when one wake is damaged", async () => {
   await saveWake(tools.store, OWNER, wakeAt(NOW - DAY, "good"))
   await saveWake(tools.store, OWNER, wakeAt(NOW - HOUR, "bad"))
