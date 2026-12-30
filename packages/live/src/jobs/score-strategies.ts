@@ -28,7 +28,7 @@
 import type { MarketBars } from "@ktrader/core"
 import { BOT_REACTION } from "@ktrader/core"
 import { DEFAULT_ACCOUNT, runMoneyOf } from "@ktrader/core/account"
-import { numbersOf } from "@ktrader/core/pricing/nightly"
+import { hasNightlyOdds, numbersOf } from "@ktrader/core/pricing/nightly"
 import {
   backtestProblem,
   marketsFor,
@@ -340,11 +340,7 @@ function testOn(
   { info }: DatasetManifest
 ) {
   const isNightly = numbersOf(rule) === "nightly"
-  const markets = isNightly
-    ? all.filter(
-        ({ nightly, numbers }) => nightly !== undefined || numbers === "nightly"
-      )
-    : all
+  const markets = isNightly ? all.filter(hasNightlyOdds) : all
   if (isNightly && markets.length === 0 && all.length > 0)
     return { problem: "No day of this data has the nightly numbers yet." }
   const problem = backtestProblem(rule, markets)

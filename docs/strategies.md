@@ -119,6 +119,12 @@ A rule that goes by an edge can name where the numbers behind its odds come from
 `entry.numbers`. Left out, they are the fixed numbers. `"nightly"` are the numbers that are
 learned again each night.
 
+A saved day gets the odds of the nightly numbers from the history job, old days last. A
+test of such a rule covers only the days that have them, on the Backtest page
+(`apps/web/lib/backtest/nights.ts`) and in the nightly tests
+(`packages/live/src/jobs/score-strategies.ts`). Any other day would count as one on which
+the rule found nothing.
+
 The field is written only when it is set. So a rule that leaves it out keeps its hash, its
 checksum and its place in the catalog, and a test holds that for every strategy version. A
 rule that sets it is another strategy with another name, and it needs engine 5.

@@ -279,6 +279,84 @@ describe("runTicket", () => {
     })
   })
 
+  describe("a rule that goes by the nightly numbers", () => {
+    const rule = ruleWith({
+      entry: { kind: "edge", minEdge: 0, odds: "model", numbers: "nightly" },
+    })
+    /** The sample days, of which these have the odds of the nightly numbers. */
+    const withNights = (ready: readonly number[]): MarketBars[][] =>
+      SAMPLE.map((markets, day) =>
+        !ready.includes(day)
+          ? markets
+          : markets.map((market) => ({
+              ...market,
+              nightly: {
+                odds: new Uint16Array(market.bid.length).fill(9_000),
+                expectedMove: null,
+                lastWindowSd: null,
+              },
+            }))
+      )
+    const on = async (days: MarketBars[][]) => {
+      const posted: FromWorker[] = []
+      await runTicket(ticketFor(OPEN, { rule }), DEFAULT_ACCOUNT, {
+        loadDay: ({ name }) =>
+          Promise.resolve(
+            packBars(days[Number(name.replace(/\D/g, ""))] ?? [])
+          ),
+        post: (message) => posted.push(structuredClone(message)),
+      })
+      return posted
+    }
+
+    it("is tested on the days that have them, and the page says so", async () => {
+      const posted = await on(withNights([4, 5, 6]))
+      const result = resultOf(posted)
+      expect(result.all.trades).toBeGreaterThan(0)
+      // Four days without the numbers are no days without a trade.
+      expect(result).toEqual(
+        runBacktest({
+          rule,
+          reaction: BOT_REACTION,
+          dataset: ticketFor(OPEN).dataset,
+          markets: withNights([4, 5, 6]).slice(4, 7).flat(),
+          locked: false,
+          tried: 1,
+          account: DEFAULT_ACCOUNT,
+        })
+      )
+      expect(posted.at(-1)).toMatchObject({
+        fewerDays:
+          "This strategy goes by numbers that ktrader learns every night. 3 of these 7 days have them so far, so the test covers only those. ktrader learns the older days by itself, the newest first. A later test covers more.",
+      })
+    })
+
+    it("says nothing when every day has them", async () => {
+      const last = (await on(withNights(OPEN))).at(-1)
+      expect(last?.type).toBe("done")
+      expect(last).not.toHaveProperty("fewerDays")
+    })
+
+    it("cannot be tested before a day has them, and the page says what to do", async () => {
+      expect((await on(SAMPLE)).at(-1)).toEqual({
+        type: "failed",
+        runId: "run-1",
+        problem:
+          "This strategy goes by numbers that ktrader learns every night, and none of these days has them yet. ktrader learns the older days by itself, the newest first. Pick newer days, or run the test again later.",
+      })
+    })
+
+    it("is told first when the data has no market that it trades", async () => {
+      const ladder = SAMPLE.map((markets) =>
+        markets.map((market): MarketBars => ({ ...market, kind: "above" }))
+      )
+      expect((await on(ladder)).at(-1)).toMatchObject({
+        type: "failed",
+        problem: "There is no data for this kind of market.",
+      })
+    })
+  })
+
   it("gives up with the server's words when a day does not come", async () => {
     const refused = loader(({ name }) =>
       name === "day-1.bin" ? "This day is locked." : null
