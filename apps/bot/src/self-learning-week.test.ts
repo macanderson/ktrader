@@ -103,7 +103,7 @@ it("stays up to date for a week without the web app, and leaves what its jobs wo
     learning.look(now, soFar)
     await turn
   }
-  // Every four hours and a quarter, and the first time a quarter of a day after the jobs.
+  // One turn every four hours and a quarter: a window closes, and then its lesson is four hours late.
   expect(orders.length).toBeGreaterThan(36)
   expect(orders.length).toBeLessThan(42)
   expect(oldest.usual).toBeLessThan(4.5)
