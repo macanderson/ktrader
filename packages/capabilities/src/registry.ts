@@ -346,6 +346,19 @@ export const CAPABILITIES = {
     effect: "read",
     input: nothing,
   }),
+  strategies_record: capability({
+    title: "Compare strategies with their tests",
+    description:
+      "What each bot made with each strategy on each series, on paper and with real money, beside what the strategy's test had promised for the same contracts. Under against stands ahead, in_line or behind, or that there are too few trades to tell. Promised is by what the test had shown before each day began, so a later test changes nothing. Written down once an hour: bot_status has what happened since.",
+    needs: "backtest",
+    effect: "read",
+    input: z.strictObject({
+      bot: z
+        .enum(["paper", "real"])
+        .optional()
+        .describe("One bot alone. Left out: both."),
+    }),
+  }),
   strategy_read: capability({
     title: "Read a strategy's rule",
     description:
@@ -773,6 +786,7 @@ export const CAPABILITIES = {
         "pack",
         "repair",
         "scores",
+        "track",
         "watch",
         "candidates",
       ]),

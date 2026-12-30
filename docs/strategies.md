@@ -191,6 +191,19 @@ still name it in a command. The Strategies page lists it while a bot trades it o
 start. The nights go on testing it. A setup marked `forOldBots` did not pass either. Only a bot
 whose engine is too old for every other setup is offered it (`offeredTo`).
 
+## The record of paper and real money against the tests
+
+Once an hour the app writes down what each bot made with each strategy on each series, a line a
+day, beside what the test of that strategy had shown when the day began ("The track job" in
+`docs/jobs.md`). `@ktrader/core/strategy/track` adds the lines up: what the bot made, what the
+test had promised for the same contracts, and whether the bot is ahead of its test, in line with
+it or behind (`compareWithTest`). Pages read it with `readTracks`
+(`apps/web/app/strategies/tracks.ts`), agents with `strategies_record`.
+
+The numbers of `load.ts` are worked out anew at every look, against the test as it is now. The
+record is what was known at the time, so a test that is made again cannot make a bot look better
+or worse than it was.
+
 ## The K Profit Score and the K Safety Score
 
 Two numbers from 1 to 100. They decide what is listed ("The bar"), and never what a bot trades. `packages/core/src/sim/k-scores.ts`

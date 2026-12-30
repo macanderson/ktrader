@@ -23,6 +23,7 @@ import {
 import { ruleOf } from "../../app/strategies/names"
 import type { Proposal } from "../../app/strategies/proposals"
 import { standingWords } from "../../app/strategies/standing-words"
+import { type NamedTrack, readTracks } from "../../app/strategies/tracks"
 import { missingSettings } from "../../lib/setup"
 
 import { missingForAgent } from "../agent/settings"
@@ -63,6 +64,33 @@ const plainTraded = ({ each, tradesADay, recent }: Traded) => ({
   tradesADay,
   ...plainStats(each),
   recent: plainRecent(recent),
+})
+
+const plainTrack = (track: NamedTrack) => ({
+  bot: track.side,
+  strategy: track.title,
+  series: track.series,
+  assetClass: track.facts.class.name,
+  asset: track.facts.asset.name,
+  contracts: track.facts.kind.name,
+  firstDay: track.from,
+  newestDay: track.through,
+  ...plainStats(track.live),
+  test: track.test && {
+    trades: track.test.trades,
+    days: track.test.days,
+    centsAContractAfterFees: inCents(track.test.net),
+    plusOrMinusCents: inCents(track.test.margin),
+  },
+  against: {
+    result: track.comparison.kind,
+    centsAContractMoreThanTheTest:
+      "difference" in track.comparison
+        ? inCents(track.comparison.difference)
+        : null,
+    madeDollars: track.against && inDollars(track.against.made),
+    promisedDollars: track.against && inDollars(track.against.promised),
+  },
 })
 
 const plainStrategy = (row: StrategyRow) => ({
@@ -161,6 +189,7 @@ export const recordReaders: Pick<
   | "lab_read"
   | "watch_read"
   | "strategies_list"
+  | "strategies_record"
   | "strategy_read"
   | "accounts_read"
   | "bot_status"
@@ -244,6 +273,16 @@ export const recordReaders: Pick<
       strategiesOfEachBot: read.strategiesOn,
       isPaperRunUnderWay: read.paperRunEnds !== null,
       problems: read.problems,
+    })
+  },
+
+  async strategies_record({ bot }, { tools }) {
+    const { tracks, problem } = await readTracks(await tools.bot("paper"))
+    return yes({
+      strategies: tracks
+        .filter(({ side }) => bot === undefined || side === bot)
+        .map(plainTrack),
+      problem,
     })
   },
 

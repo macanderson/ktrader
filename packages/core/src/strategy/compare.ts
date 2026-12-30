@@ -118,16 +118,16 @@ export const liveDays = (tallies: readonly TradeTally[]): DayTally[] =>
   tallyDays(settledTrades(tallies))
 
 /** The fills of every rule that the runs traded, by its `bodyHash`. Runs whose rule cannot be read are left out. */
-export function talliesByStrategy(
+export function talliesByStrategy<T extends TradeTally & { runId: string }>(
   runs: readonly { id: string; rule: Rule }[],
-  tallies: readonly (TradeTally & { runId: string })[]
-): Map<string, TradeTally[]> {
+  tallies: readonly T[]
+): Map<string, T[]> {
   const hashes = new Map(
     runs.flatMap(({ id, rule }) =>
       parseRule(rule).ok ? [[id, bodyHash(rule)] as const] : []
     )
   )
-  const groups = new Map<string, TradeTally[]>()
+  const groups = new Map<string, T[]>()
   for (const tally of tallies) {
     const hash = hashes.get(tally.runId)
     if (hash !== undefined)

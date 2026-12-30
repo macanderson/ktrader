@@ -13,7 +13,6 @@ import type { RunMoney } from "@ktrader/core/account"
 import { growsFrom, rulesOf } from "@ktrader/core/plan-legs"
 import { summarizeDays } from "@ktrader/core/sim/stats"
 import {
-  bodyHash,
   type CatalogVersion,
   STRATEGIES,
   versionName,
@@ -60,7 +59,7 @@ import type { BotReading } from "../bot/api"
 import { readRecord } from "../../lib/backtest/server/record"
 import { logError } from "../../server/log"
 import { marketName } from "./markets"
-import { NEWEST_TRIALS, type StrategyRef } from "./names"
+import { hashOf, NEWEST_TRIALS, type StrategyRef } from "./names"
 import { type Proposal, proposalsFor } from "./proposals"
 
 /** What one contract at a time would have made on Kalshi's prices, followed day by day. */
@@ -317,15 +316,6 @@ async function withRecord(
       ]
     })
   )
-}
-
-/** Null for a rule from long ago that this version cannot read. */
-function hashOf(rule: Rule): string | null {
-  try {
-    return bodyHash(rule)
-  } catch {
-    return null
-  }
 }
 
 /** Every strategy of a plan, the first one first. */
