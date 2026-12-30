@@ -93,3 +93,23 @@ export function LoadingMark({ className }: { className?: string }) {
     </svg>
   )
 }
+
+/** Three arms of the k that light up in turn, where `LoadingMark` is too large: in a line of text or a button. */
+export function LoadingSteps({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 7 32 14"
+      aria-hidden="true"
+      className={cn("h-2 w-auto shrink-0 fill-current", className)}
+    >
+      {[0.4, 8.4, 16.4].map((x, step) => (
+        <path
+          key={x}
+          d={`M${x} 20l9.6-12h5.6l-9.6 12Z`}
+          className="animate-step"
+          style={{ animationDelay: `${step * 150}ms` }}
+        />
+      ))}
+    </svg>
+  )
+}

@@ -33,7 +33,7 @@ flowchart LR
 | `packages/db`           | Storage: Neon tables, the private Blob store, who is looking                          | core                          |
 | `packages/ui`           | Theme, shadcn/ui primitives, the ktrader component kit                                | core (types and formatting)   |
 | `packages/capabilities` | What the backend can do, as contracts. The log of what agents changed                 | core                          |
-| `packages/agent`        | The agent's turn: Stella, OpenRouter, the choice of model                             | nothing                       |
+| `packages/agent`        | The agent's turn: Stella, and the model of one provider                               | nothing                       |
 | `apps/web`              | Pages, route handlers, the worker, scheduled jobs                                     | everything above, recorder    |
 | `apps/bot`              | The trading process                                                                   | core, kalshi, feeds, live, db |
 | `apps/recorder`         | Order books, trades and the index, written down as they happen                        | core, kalshi, feeds, live, db |
@@ -700,6 +700,9 @@ types, the defaults, what is read from storage and what the server accepts.
 | `components/settings/fields.tsx` | One renderer for each kind of field                                           |
 | `app/api/settings/`              | Reads and saves what belongs to the account                                   |
 
+The page Agent is the exception: one `custom` field with a form and a Save button of its
+own (`components/settings/agent-provider.tsx`), kept by `/api/agent/settings`. `docs/agent.md` has it.
+
 **Where a choice is kept.** Every field has a `scope`. `device` stays in this
 browser: sound, notifications. `account` follows the person: the bankroll and
 the size. Both are in the browser's storage (`ktrader.settings`), because the
@@ -785,9 +788,10 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `OWNER_ACCESS_KEY`                                    | web      | Signing in. At least 32 characters                 |
 | `OWNER_LOCK`                                          | web      | `off` opens a production build on your own machine |
 | `BOT_ALLOW_DEMO`                                      | bot      | Trading on Kalshi's demo exchange, and only there  |
-| `OPENROUTER_API_KEY`, `STELLA_URL`, `STELLA_TOKEN`    | web      | The in-app agent (`docs/agent.md`)                 |
+| `STELLA_URL`, `STELLA_TOKEN`                          | web      | The in-app agent (`docs/agent.md`)                 |
+| `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`             | web      | Its model, when no key is saved in the settings    |
 | `AGENT_ACCESS_TOKEN`                                  | web      | MCP and the command line                           |
-| `AGENT_MODELS`, `AGENT_TURN_LIMIT_USD`                | web      | Other models, or another limit for one message     |
+| `AGENT_TURN_LIMIT_USD`                                | web      | Another limit for one message to the agent         |
 
 Every one is optional but `OWNER_ACCESS_KEY` on a production build: without it
 the app stays locked for everybody (see "The owner lock"). `pnpm dev` is open

@@ -25,7 +25,7 @@ export const MAY_IMPORT = {
   "packages/vault": ["core", "db", "kalshi"],
   // Contracts of what the backend can do. No storage, so that every surface can read them.
   "packages/capabilities": ["core"],
-  // Stella and OpenRouter. It knows nothing of trading.
+  // Stella and the model providers. It knows nothing of trading.
   "packages/agent": [],
 
   // No contracts: a page never holds a model or a strategy.
