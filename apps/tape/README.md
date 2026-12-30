@@ -6,15 +6,15 @@ included, and stores each frame unchanged. It places no orders and holds no mark
 
 ## What is recorded
 
-| Stream                                 | Channel                                                                             | Covers                                            |
-| -------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `books-00`, `books-01` and so on       | `orderbook_delta`                                                                   | Every open market, split by a hash of its ticker  |
-| `trades`                               | `trade`                                                                             | Every trade                                       |
-| `ticker`                               | `ticker`                                                                            | Every change of price, volume and open interest   |
-| `life`, `life-combos` and `life-cover` | `market_lifecycle_v2`, `multivariate_market_lifecycle` and `cover_market_lifecycle` | Markets that open, change, are decided or settled |
-| `index` and `index-5hz`                | `cfbenchmarks_value` and `cfbenchmarks_value_5hz`                                   | The index, once and five times a second           |
-| `pyth`, only when it is switched on    | `pyth_value`                                                                        | The other underlying prices that Kalshi relays    |
-| `perps-books`                          | `orderbook_delta` of the margin exchange                                            | Every perpetual future: crypto, stocks, metals    |
+| Stream                                 | Channel                                                                                            | Covers                                            |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `books-00`, `books-01` and so on       | `orderbook_delta`                                                                                  | Every open market, split by a hash of its ticker  |
+| `trades`                               | `trade`                                                                                            | Every trade                                       |
+| `ticker`                               | `ticker`                                                                                           | Every change of price, volume and open interest   |
+| `life`, `life-combos` and `life-cover` | `market_lifecycle_v2`, `multivariate_market_lifecycle` and `cover_market_lifecycle`                | Markets that open, change, are decided or settled |
+| `index` and `index-5hz`                | `cfbenchmarks_value` and `cfbenchmarks_value_5hz`                                                  | The index, once and five times a second           |
+| `pyth`, only when it is switched on    | `pyth_value`                                                                                       | The other underlying prices that Kalshi relays    |
+| `perps-books`                          | `orderbook_delta` of the margin exchange                                                           | Every perpetual future: crypto, stocks, metals    |
 | `perps`                                | Its `trade`, `ticker`, `market_lifecycle_v2`, `auction`, `exchange_status` and `corporate_actions` | The rest of that exchange, funding rates included |
 
 This is the finest that Kalshi offers: changes per price level with a time in
