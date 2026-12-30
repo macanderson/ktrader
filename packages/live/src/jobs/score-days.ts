@@ -5,16 +5,14 @@
  */
 import type { MarketBars, Rule, TestMarket } from "@ktrader/core"
 import { hasNightlyOdds, numbersOf } from "@ktrader/core/pricing/nightly"
-import { LOOKED_AT_STRIKES } from "@ktrader/core/rules/ladder"
 import { backtestProblem, marketsFor } from "@ktrader/core/sim/backtest"
-import type { DatasetManifest, DocumentStore } from "@ktrader/db"
+import type { DatasetManifest, DatasetShard, DocumentStore } from "@ktrader/db"
 import { readShard, unpackBars } from "@ktrader/db"
 
 /** Raise this when the same days would give a strategy other results than before. */
 export const SCORING = 1
 
 const DAY = 86_400_000
-const HOURS_A_DAY = 24
 const STOOD_STILL_MS = 3_600_000
 /** Days read at once. */
 const AT_ONCE = 3
@@ -56,59 +54,56 @@ export function isDue(
   )
 }
 
-/** What the memory of a run can hold of a dataset. */
-export interface ReadDays {
+/** Where saved days are read from. */
+export interface SavedDays {
   store: DocumentStore
   manifest: DatasetManifest
-  maxMarkets: number
   signal: AbortSignal
 }
 
-/**
- * What `keep` makes of each of the newest days, oldest first, read a few days at a time.
- *
- * @param most How many markets of a day `keep` leaves at most. The days end where these come to `maxMarkets`.
- */
-async function newestDays<Kept>(
-  { store, manifest, maxMarkets, signal }: ReadDays,
-  most: (shard: DatasetManifest["shards"][number]) => number,
+/** The newest days with up to `maxMarkets` markets together, and the newest one always. */
+export function newestDays(
+  { shards }: Pick<DatasetManifest, "shards">,
+  maxMarkets: number
+): DatasetShard[] {
+  let first = shards.length
+  for (let held = 0; first > 0; first--) {
+    held += shards[first - 1]?.markets ?? 0
+    if (held > maxMarkets && first < shards.length) break
+  }
+  return shards.slice(first)
+}
+
+/** What `keep` makes of each of these days, in their order. A few are read at a time. */
+async function readDays<Kept>(
+  { store, manifest, signal }: SavedDays,
+  days: readonly DatasetShard[],
   keep: (day: MarketBars[]) => Kept
 ): Promise<Kept[]> {
-  let first = manifest.shards.length
-  for (let held = 0; first > 0; first--) {
-    const shard = manifest.shards[first - 1]
-    held += shard ? most(shard) : 0
-    if (held > maxMarkets && first < manifest.shards.length) break
-  }
-  const shards = manifest.shards.slice(first)
-  const byDay = new Array<Kept>(shards.length)
+  const kept = new Array<Kept>(days.length)
   let next = 0
   const read = async (): Promise<void> => {
-    for (let at = next++; at < shards.length; at = next++) {
-      const shard = shards[at]
-      if (!shard) return
+    for (let at = next++; at < days.length; at = next++) {
+      const day = days[at]
+      if (!day) return
       signal.throwIfAborted()
-      const packed = await readShard(store, manifest, shard)
+      const packed = await readShard(store, manifest, day)
       if (!packed)
         throw new Error(
           "A saved day of the data is missing or damaged. The next run reads it again."
         )
-      byDay[at] = keep(unpackBars(packed))
+      kept[at] = keep(unpackBars(packed))
     }
   }
   await Promise.all(Array.from({ length: AT_ONCE }, read))
-  return byDay
+  return kept
 }
 
-/** The markets of the newest days of a dataset, up to `maxMarkets`, oldest first. */
-export const marketsOf = async (days: ReadDays): Promise<MarketBars[]> =>
-  (
-    await newestDays(
-      days,
-      ({ markets }) => markets,
-      (day) => day
-    )
-  ).flat()
+/** The markets of these days, oldest first. */
+export const marketsOf = async (
+  saved: SavedDays,
+  days: readonly DatasetShard[]
+): Promise<MarketBars[]> => (await readDays(saved, days, (day) => day)).flat()
 
 /** The markets that a rule is tested on, or in plain words why it cannot be. */
 export interface Testable<Market extends TestMarket = MarketBars> {
@@ -133,29 +128,21 @@ export function testable(rule: Rule, all: readonly MarketBars[]): Testable {
 }
 
 /**
- * The same for a ladder rule on the newest days of saved levels, up to `maxMarkets`. An
- * hour has dozens of levels and the rule looks at a few of them, so only those are kept
- * and counted. As many markets then reach as far back as those of a 15-minute series,
- * which has four an hour too.
+ * The same for a ladder rule, on days of saved levels. An hour has dozens of levels and the
+ * rule looks at a few of them, so only the hours that it is tested on stay in memory.
  */
 export async function testableHours(
   rule: Rule,
-  days: ReadDays
+  saved: SavedDays,
+  days: readonly DatasetShard[]
 ): Promise<Testable<TestMarket>> {
-  const byDay = await newestDays(
-    days,
-    ({ markets }) => Math.min(markets, HOURS_A_DAY * LOOKED_AT_STRIKES),
-    (day) => {
-      const { markets, problem } = testable(rule, day)
-      return {
-        hours: problem === null ? marketsFor(rule, markets) : [],
-        problem,
-      }
-    }
-  )
-  const markets = byDay.flatMap(({ hours }) => hours)
+  const read = await readDays(saved, days, (day) => {
+    const { markets, problem } = testable(rule, day)
+    return { hours: problem === null ? marketsFor(rule, markets) : [], problem }
+  })
+  const markets = read.flatMap(({ hours }) => hours)
   return {
     markets,
-    problem: markets.length > 0 ? null : (byDay.at(-1)?.problem ?? null),
+    problem: markets.length > 0 ? null : (read.at(-1)?.problem ?? null),
   }
 }

@@ -60,11 +60,3 @@ export const keyOfParts = (
   parts: readonly Pick<SetupPart, "version" | "market">[]
 ): string =>
   setKey(parts.map(({ version: { hash }, market }) => ({ hash, ...market })))
-
-/**
- * Whether a setup is one strategy with a whole stake. The test of that strategy by itself
- * then says what the setup makes, and there is no test of a set.
- */
-export const isOneStrategy = (
-  parts: readonly Pick<SetupPart, "market">[]
-): boolean => parts.length === 1 && parts[0]?.market.share === 1

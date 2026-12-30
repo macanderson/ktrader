@@ -85,11 +85,11 @@ interface SetScoreBase {
   testedTs: number
   /** `info.version` of each dataset that was tested, by its id. */
   versions: Record<string, string>
-  /** `SCORING` of the job at that time. */
+  /** `SET_SCORING` of the job at that time. */
   scoring: number
 }
 
-/** The test of several strategies in one account. */
+/** The test of one or several strategies in one account. */
 export type SetScore = SetScoreBase &
   (
     | {

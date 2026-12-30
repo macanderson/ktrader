@@ -210,6 +210,8 @@ export type SetupTest =
       days: number
       from: number
       through: number
+      /** For each strategy of the setup, in its order: since when it is in the test when its data begins later, and null for the others. Left out, all were in it from the start. */
+      joined?: readonly (number | null)[]
       /** `kScores` is null when those are too few days to score. */
       account: RunMoney
     }

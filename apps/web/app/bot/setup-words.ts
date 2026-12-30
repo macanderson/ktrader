@@ -16,7 +16,7 @@ import {
 import type { KScores } from "@ktrader/core/account"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import { DEFAULT_MONEY, followsEdge, PAPER_LIMITS } from "@ktrader/core/money"
-import { legsOf, type PlanLeg } from "@ktrader/core/plan-legs"
+import { legsOf, type PlanLeg, type PlanMarket } from "@ktrader/core/plan-legs"
 import {
   BEST_SETUPS,
   bodyHash,
@@ -24,13 +24,13 @@ import {
   versionName,
 } from "@ktrader/core/strategy/catalog"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
-import { dollars } from "@ktrader/ui/lib/format"
+import { dayWithin, dollars } from "@ktrader/ui/lib/format"
 
 import {
   scoredFromWords,
   unscoredWords,
 } from "../../components/strategy-results/words"
-import type { BotReading, SetupTests } from "./api"
+import type { BotReading, SetupTest, SetupTests } from "./api"
 import {
   boundsSentence,
   followsSentence,
@@ -46,7 +46,7 @@ import {
 } from "./plan-words"
 import { isArmed } from "./reading"
 import { releaseNews } from "./release"
-import { commandOfSetup, planOfSetup } from "./setups"
+import { commandOfSetup, planOfSetup, type SetupPlan } from "./setups"
 import type { BotSide } from "./side"
 import { lossWords, NEW_ACCOUNT_OPENS } from "./words"
 
@@ -183,10 +183,32 @@ function waitsFor(
   return `${where} buys nothing until the first nightly numbers are there${isOff ? "" : ", and begins by itself then"}.`
 }
 
+/** Which contracts of a setup are in its test from a later day on. Null when all were in it from the start. */
+function joinedWords(
+  legs: readonly PlanLeg[],
+  { from, through, joined = [] }: Extract<SetupTest, { days: number }>
+): string | null {
+  const day = dayWithin(through - from)
+  const byDay = new Map<string, PlanMarket[]>()
+  for (const [at, { markets }] of legs.entries()) {
+    const since = joined[at] ?? null
+    if (since !== null)
+      byDay.set(day(since), [...(byDay.get(day(since)) ?? []), ...markets])
+  }
+  if (byDay.size === 0) return null
+  const later = [...byDay.values()].flat()
+  const isOne = new Set(later.map(({ series }) => series)).size === 1
+  const begins = [...byDay].map(
+    ([since, markets], at) =>
+      `${coinsOf(markets)}${at === 0 ? " begins" : ""} on ${since}`
+  )
+  return `The data for ${begins.join(", and for ")}. ${isOne ? "It joins" : "They join"} the test then.`
+}
+
 /** The K scores of a setup and the days that they come from, or why it has none. */
 function scoresOfSetup(
   tests: SetupTests | null,
-  key: string
+  { key, legs }: Pick<SetupPlan, "key" | "legs">
 ): Pick<SetupChoice, "scores" | "scoresLine"> {
   if (tests === null)
     return {
@@ -200,10 +222,12 @@ function scoresOfSetup(
   if ("problem" in test)
     return { scores: null, scoresLine: unscoredWords(null, test.problem) }
   const scores = test.account.kScores ?? null
+  if (scores === null)
+    return { scores, scoresLine: unscoredWords(test.account) }
+  const joined = joinedWords(legs, test)
   return {
     scores,
-    scoresLine:
-      scores === null ? unscoredWords(test.account) : scoredFromWords(test),
+    scoresLine: `${scoredFromWords(test)}${joined === null ? "" : ` ${joined}`}`,
   }
 }
 
@@ -304,12 +328,12 @@ export function setupWords(
   }))
   const choices = plans.flatMap(({ setup: { name, note }, found }) => {
     if (found === null) return []
-    const { legs, plan, key } = found
+    const { legs, plan } = found
     return {
       name,
       note,
       strategies: strategyLines(legs),
-      ...scoresOfSetup(tests, key),
+      ...scoresOfSetup(tests, found),
       waits: waitsFor(
         legs,
         status ?? {},
