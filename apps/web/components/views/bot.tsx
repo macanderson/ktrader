@@ -59,6 +59,7 @@ import type {
 import { LIMIT_FIELDS, limitWords, NO_LIMIT } from "@/app/bot/limits"
 import { settingsNow, sizingWords } from "@/app/bot/money"
 import { isArmed, paperRunOf } from "@/app/bot/reading"
+import { NewVersion, VersionPanel } from "@/app/bot/release-notice"
 import { ChangeSettings } from "@/app/bot/settings"
 import { type Tab, TABS } from "@/app/bot/tabs"
 import {
@@ -189,6 +190,7 @@ export function BotView({
     <LiveViewProvider reading={reading} history={history} now={now}>
       <div className="grid gap-8">
         <Problems problems={problems} />
+        <NewVersion {...told} />
         <Status {...told} />
         <Segmented
           label="Show"
@@ -233,6 +235,7 @@ export function BotView({
               <div className="grid min-w-0 content-start gap-10">
                 <Stops reading={reading} now={now} />
                 <Limits {...told} />
+                <VersionPanel {...told} />
               </div>
             </div>
           </div>

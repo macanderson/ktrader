@@ -27,6 +27,9 @@ Require `Browser tests` and not its parts: the number of parts can change. Do no
 the check of `infra.yml`. It only runs when `infra/` changes, and a required check that does
 not run blocks the merge for ever.
 
+Do not require `Hand the bot's image to its server` either. It runs after a merge, not in a
+pull request, and gives the bot's server the image of a commit that passed everything else.
+
 A check can only be chosen after it has run once, so merge the pull request that adds it first.
 
 No check here looks at the live database: CI has no login for it. A merge applies its own

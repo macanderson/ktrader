@@ -1,0 +1,247 @@
+/**
+ * The versions of the bot on its server: which one trades, which one waits for the
+ * owner, and what came of the last move.
+ *
+ * The server fetches every version that has passed all checks and puts it next to the
+ * one that trades. Nothing moves until the owner says so on the Bot page. Both write
+ * into one document, so each change here takes the saved one and returns the next.
+ */
+import type { BotSide } from "./bot"
+
+export interface BotVersion {
+  /** The whole commit on main. */
+  commit: string
+  /** When it was made. */
+  ts: number
+}
+
+export interface ReadyVersion extends BotVersion {
+  /** When the server had it. */
+  readyTs: number
+  /** What changed since the version that trades, newest first. Not all of it when there is a lot. */
+  changes: string[]
+  /** How many changes there are in all. */
+  count: number
+}
+
+/** The strategy version that each bot trades from the move on, by its id in the catalog. Null keeps what it has. */
+export type StrategyPicks = Record<BotSide, string | null>
+
+/** One move to another version, from the owner's click to its end. */
+export interface BotMove {
+  id: string
+  commit: string
+  strategies: StrategyPicks
+  askedTs: number
+  /** `asked` until the server has seen it. The old version trades until `done`, and goes on after `failed`. */
+  state: "asked" | "moving" | "done" | "failed"
+  /** Since when it is in this state. */
+  ts: number
+  /** What went wrong, for the owner. A move that is done can have one too: a strategy that was not put on duty. */
+  problem: string | null
+}
+
+export interface BotRelease {
+  /** When the server last said that it looks for new versions. */
+  checkedTs: number
+  current: BotVersion
+  /** The newest version. Null while the one that trades is the newest. */
+  ready: ReadyVersion | null
+  /** The one before, which is still on the server. */
+  previous: BotVersion | null
+  /** The strategy versions that each of these versions knows, by commit. One that is missing here has not said. */
+  strategies: Record<string, string[]>
+  move: BotMove | null
+  /** Why the server cannot fetch new versions. */
+  problem: string | null
+}
+
+/** What the server finds at one look. */
+export interface ReleaseFacts {
+  current: BotVersion
+  ready: Omit<ReadyVersion, "readyTs"> | null
+  previous: BotVersion | null
+  /** The version that looks, and the strategy versions it knows. */
+  own: { commit: string; strategies: string[] }
+  problem: string | null
+}
+
+/** What the server has to do after a look. `finish`: the version trades already, and the rest of the move is still to do. */
+export interface ReleaseStep {
+  kind: "move" | "finish"
+  move: BotMove
+}
+
+const MINUTE = 60_000
+/** The server looks once a minute. A click that it has not seen after this long does nothing any more. */
+export const MOVE_ASK_MS = 10 * MINUTE
+/** A move takes some minutes. After this long nobody is at it any more. */
+export const MOVE_MS = 20 * MINUTE
+/** The server says at least this often that it still looks. */
+export const RELEASE_NEWS_MS = 10 * MINUTE
+/** After this long without a word the server does not look for new versions. */
+export const RELEASE_SILENT_MS = 3 * RELEASE_NEWS_MS
+
+/** Whether a move is under way. No other one can begin before it has ended. */
+export const isMoving = (
+  move: BotMove | null,
+  now: number
+): move is BotMove & { state: "asked" | "moving" } =>
+  (move?.state === "asked" && now - move.askedTs <= MOVE_ASK_MS) ||
+  (move?.state === "moving" && now - move.ts <= MOVE_MS)
+
+/** The strategy versions that come with `commit` and that the version in use does not know. Empty when that is not known. */
+export function newStrategies(
+  { current, strategies }: Pick<BotRelease, "current" | "strategies">,
+  commit: string
+): string[] {
+  const known = strategies[current.commit]
+  if (known === undefined) return []
+  return (strategies[commit] ?? []).filter((id) => !known.includes(id))
+}
+
+const failed = (move: BotMove, now: number, problem: string): BotMove => ({
+  ...move,
+  state: "failed",
+  ts: now,
+  problem,
+})
+
+/** What is left to do about the last move. Only one process looks at a time, so nobody is at a move when this is asked. */
+function stepOf(
+  move: BotMove | null,
+  { current, ready, previous }: ReleaseFacts,
+  now: number
+): { move: BotMove | null; kind: ReleaseStep["kind"] | null } {
+  if (move === null || move.state === "done" || move.state === "failed")
+    return { move, kind: null }
+  // Also when the version trades by now: somebody has moved the bot by hand since then.
+  if (move.state === "asked" && now - move.askedTs > MOVE_ASK_MS)
+    return {
+      move: failed(
+        move,
+        now,
+        "The server was away and saw your click too late, so it did nothing. Try it again."
+      ),
+      kind: null,
+    }
+  const begun: BotMove = { ...move, state: "moving", ts: now, problem: null }
+  if (move.commit === current.commit) return { move: begun, kind: "finish" }
+  if (move.state === "moving")
+    return {
+      move: failed(
+        move,
+        now,
+        "The move was cut off, and the version before goes on. Try it again."
+      ),
+      kind: null,
+    }
+  return move.commit === ready?.commit || move.commit === previous?.commit
+    ? { move: begun, kind: "move" }
+    : {
+        move: failed(
+          move,
+          now,
+          "Another version arrived just then, so nothing was moved. Look at what is new and choose again."
+        ),
+        kind: null,
+      }
+}
+
+/** The document after one look of the server, and what the server has to do next. */
+export function afterLook(
+  saved: BotRelease | null,
+  facts: ReleaseFacts,
+  now: number
+): { release: BotRelease; step: ReleaseStep | null } {
+  const { current, ready, previous, own, problem } = facts
+  const { move, kind } = stepOf(saved?.move ?? null, facts, now)
+  const known = { ...saved?.strategies, [own.commit]: own.strategies }
+  const wanted = [current, ready, previous].map((one) => one?.commit)
+  const release: BotRelease = {
+    checkedTs: now,
+    current,
+    ready: ready && {
+      ...ready,
+      readyTs:
+        saved?.ready?.commit === ready.commit ? saved.ready.readyTs : now,
+    },
+    previous,
+    strategies: Object.fromEntries(
+      Object.entries(known).filter(([commit]) => wanted.includes(commit))
+    ),
+    move,
+    problem,
+  }
+  return { release, step: kind && move && { kind, move } }
+}
+
+/** Whether `next` says something new, or it is time to say again that the server looks. */
+export function isReleaseNews(
+  saved: BotRelease | null,
+  next: BotRelease
+): boolean {
+  if (saved === null || next.checkedTs - saved.checkedTs >= RELEASE_NEWS_MS)
+    return true
+  const text = (release: BotRelease): string =>
+    JSON.stringify({ ...release, checkedTs: 0 })
+  return text(saved) !== text(next)
+}
+
+/** The document once the move `id` has ended. Null when it is about another move, or about none that is under way. */
+export function afterMove(
+  saved: BotRelease | null,
+  id: string,
+  { ok, problem }: { ok: boolean; problem: string | null },
+  now: number
+): BotRelease | null {
+  if (saved?.move?.id !== id || saved.move.state !== "moving") return null
+  const { move, ready, current, previous } = saved
+  const state = ok ? "done" : "failed"
+  const ended: BotRelease = {
+    ...saved,
+    move: { ...move, state, ts: now, problem },
+  }
+  if (!ok || move.commit === current.commit) return ended
+  const isNewest = move.commit === ready?.commit
+  const next = isNewest ? ready : previous
+  return {
+    ...ended,
+    current: { commit: move.commit, ts: next?.ts ?? move.ts },
+    // The next look finds out what else there is.
+    ready: isNewest ? null : ready,
+    previous: isNewest ? current : null,
+  }
+}
+
+/** Why the owner cannot move the bot to this version now. Null when it can. */
+export function moveProblem(
+  release: BotRelease | null,
+  { commit, strategies }: Pick<BotMove, "commit" | "strategies">,
+  now: number
+): string | null {
+  if (release === null)
+    return "The bot's server does not fetch new versions yet. Update the bot once by hand: docs/bot-on-aws.md says how."
+  if (isMoving(release.move, now))
+    return "The bot is moving to another version right now. Wait until that has ended."
+  const picks = [strategies.paper, strategies.real].filter((id) => id !== null)
+  if (commit === release.ready?.commit)
+    return picks.every((id) => release.strategies[commit]?.includes(id))
+      ? null
+      : "The new version does not know this strategy. Load the page again and choose another one."
+  if (commit !== release.previous?.commit)
+    return "This version is not ready on the server any more. Look at what is new and choose again."
+  return picks.length === 0
+    ? null
+    : "The version before may not know this strategy. Go back first, then assign it on the Strategies page."
+}
+
+/** The document with a new move in it, for the server to find. */
+export const withMove = (
+  release: BotRelease,
+  ask: Pick<BotMove, "id" | "commit" | "strategies">,
+  now: number
+): BotRelease => ({
+  ...release,
+  move: { ...ask, askedTs: now, state: "asked", ts: now, problem: null },
+})

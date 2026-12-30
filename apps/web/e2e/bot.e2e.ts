@@ -1008,6 +1008,61 @@ test.describe("Bot", () => {
     await expect(status).toContainText("The 90-day run is waiting")
   })
 
+  test("moves both bots to a new version after saying what is in it", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "update", true)
+    const main = await open(page)
+    const notice = panel(main, "New version")
+    await expect(notice).toContainText("A new version is ready")
+    await expect(notice).toContainText(
+      "It has 2 changes since the version that trades. Both bots trade on with the old one until you move them."
+    )
+    await looksRight(page, "bot-new-version")
+
+    await notice.getByRole("button", { name: "See what is new" }).click()
+    const window = page.getByRole("dialog", { name: "Move to the new version" })
+    await expect(
+      window.getByRole("region", { name: "What is new" }).getByRole("listitem")
+    ).toHaveText(["Read the index once a second", "Say why a turn was missed"])
+    // Both bots keep what they trade unless the owner picks something else.
+    const paper = window.getByLabel("Strategy on paper")
+    await expect(paper).toHaveValue("keep")
+    await expect(window.getByLabel("Strategy with real money")).toHaveValue(
+      "keep"
+    )
+    await expect(window).not.toContainText("ends a 90-day run")
+    await paper.selectOption({ index: 1 })
+    await expect(window).toContainText("ends a 90-day run")
+    expect(await accessibilityProblems(page)).toEqual([])
+    await page.screenshot({
+      path: `${SCREENS}/${test.info().project.name}/bot-move.png`,
+    })
+    await paper.selectOption("keep")
+
+    // Looking is not doing.
+    await window.getByRole("button", { name: "Not now" }).click()
+    await expect(notice).toContainText("A new version is ready")
+    await notice.getByRole("button", { name: "See what is new" }).click()
+    await window.getByRole("button", { name: "Move both bots" }).click()
+    await expect(window).toHaveCount(0)
+    await expect(notice).toContainText("Moving to the new version")
+    await expect(notice).toContainText("Both bots trade on until it is ready.")
+    await expect(notice.getByRole("button")).toHaveCount(0)
+
+    await show(main, "Setup")
+    const version = panel(main, "Version")
+    await expect(version).toContainText("Trades nowaaaaaaa from")
+    await expect(
+      version.getByRole("button", { name: "Go back" })
+    ).toBeDisabled()
+    await show(main, "History")
+    await expect(
+      panel(main, "Commands").getByRole("listitem").first()
+    ).toContainText("Move both bots to version 0123456")
+  })
+
   test("tells the owner to update a bot that ignores the settings", async ({
     page,
     context,

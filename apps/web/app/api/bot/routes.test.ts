@@ -528,6 +528,7 @@ describe("the log, when file storage breaks", () => {
     })
     expect(lines().map(({ doing }) => doing)).toEqual([
       "reading the bot's commands",
+      "reading the versions of the bot",
       "reading the bot's status",
     ])
   })

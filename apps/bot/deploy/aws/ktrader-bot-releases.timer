@@ -1,0 +1,12 @@
+# Runs ktrader-bot-releases.service every minute, unless the last one is still at it.
+# Not when a minute begins: that is when the bot decides.
+
+[Unit]
+Description=ktrader bot, look for new versions every minute
+
+[Timer]
+OnCalendar=*:*:40
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

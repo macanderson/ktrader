@@ -17,6 +17,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 import type { DocumentStore, JsonDocument } from "@ktrader/db"
 import { botFolder, jsonDocument } from "@ktrader/db"
 import { isLimits, isMoney } from "@ktrader/db/bot"
+import { isCommit, isStrategyPicks } from "@ktrader/db/bot-release"
 import {
   type Check,
   isId,
@@ -72,6 +73,8 @@ const isCommand: Check<PastCommand> = (value): value is PastCommand => {
       return isInteger(command.contracts)
     case "clear":
       return isId(command.clientId)
+    case "move":
+      return isCommit(command.commit) && isStrategyPicks(command.strategies)
     default:
       return false
   }

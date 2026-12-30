@@ -861,6 +861,8 @@ export class Trader {
       this.leaseHolder = answer.lease.holder
       return
     }
+    const decided = await this.decisionsBefore()
+    // From here on nothing waits, so that nobody sees half of the change.
     // What had no answer when the last process ended may have been sent or not.
     const { books, lost } = booksOf(answer.saved)
     this.saved = { ...books, ledger: recoverLedger(books.ledger) }
@@ -874,6 +876,7 @@ export class Trader {
     this.inbox = []
     this.held = []
     this.unsent = []
+    this.decided = decided
     this.forgetHistory()
     this.controlAt = -Infinity
     const waiting = openOrders(this.saved.ledger).length
@@ -890,6 +893,13 @@ export class Trader {
         `An older version of the bot left ${lost} orders and trades that name no run it still knew. They are in the signal log and not in the history.`
       )
     this.startVenue(now)
+  }
+
+  /** What the process before decided last, so that the page goes on listing it. Nothing else rests on it. */
+  private async decisionsBefore(): Promise<BotTurn[]> {
+    const { store, viewer } = this.options
+    const last = await readBotStatus(store, viewer).catch(() => null)
+    return last?.turns ?? this.decided
   }
 
   /**

@@ -179,10 +179,41 @@ sudo systemctl stop ktrader-bot-heartbeat.timer
 sudo systemctl start ktrader-bot-heartbeat.timer
 ```
 
-## Later
+## New versions
 
-**A new version**, a commit that is on `main`. On your own computer, in the
-folder of this repository:
+New versions reach the server by themselves, and the bot moves when you say so.
+
+1. When a commit on `main` has passed every check, CI pushes the bot's image to
+   `ghcr.io/macanderson/ktrader-bot:<commit>`. An image that is there is the proof
+   that its commit passed. GitHub gets no access to AWS.
+2. Once a minute the server looks at `main` (`ktrader-bot-releases.timer`). It fetches
+   the newest image that changes something about the bot and puts it into the place
+   that is free. It writes what it found into `bot/<owner>/release.json`.
+3. The Bot page says that a new version is ready. Its window lists the changes and any
+   new strategy version. Each bot keeps its strategy unless you pick another one there.
+4. "Move both bots" writes your click into the same document, and the server sees it
+   within a minute. It starts the new version next to the old one, as described below,
+   and then waits until both bots are seen trading in it. When one of them does not
+   within three minutes, the old version is started again and the page says so. While file storage
+   does not answer, nobody can tell, so the new version stays and the next look decides.
+
+The page also shows which version trades, and can go back to the one before while its
+image is still on the server. A click that the server has not seen after ten minutes
+does nothing any more.
+
+A run that counts, such as the 90-day run, goes on over a move. When the new code would
+trade its frozen rule differently, the bot buys nothing more in that run until it is
+stopped and started again, and the page says so.
+
+**Once, to set it up:** update the bot by hand to a commit that has these scripts. The
+image has to be public, because the server fetches it without a login: on GitHub, the
+package `ktrader-bot`, Package settings, Change visibility. Until then the page says
+that the server cannot fetch new versions. CI warns about it too.
+
+**When nothing new shows up**, the panel "Version" under Setup says why. On the server,
+`journalctl -u ktrader-bot-releases -n 50` has the details.
+
+**By hand.** On your own computer, in the folder of this repository:
 
 ```bash
 pnpm bot:update <commit>
@@ -201,10 +232,13 @@ The old version trades while the new one is built and started next to it. Only
 when the new one has read the books and waits for the lease is the old one told
 to stop. It cancels what waits and gives the lease back, and the new one takes
 it within some seconds. The run goes on. When the new one does not come up, the
-old one goes on and the command says so.
+old one goes on. When it comes up and does not trade, the old one is started again.
+The command says so in both cases.
 
 Do not change `Commit` or `ImageId` in the stack for this. The first restarts
 the server without updating it, the second replaces it.
+
+## Later
 
 **Changed keys:** change the parameter, then `sudo ktrader-bot restart`.
 
