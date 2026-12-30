@@ -72,7 +72,7 @@ export function follow(
   }
 
   const markets: MarketSpec[] = []
-  // The next window can be two hours away: none closes during Kalshi's Thursday maintenance.
+  // The next window can be hours away: none closes during Kalshi's Thursday maintenance, or while its price is not made.
   const nextOpen = Math.min(
     ...windows.map(({ openTs }) => (openTs > now ? openTs : Infinity))
   )

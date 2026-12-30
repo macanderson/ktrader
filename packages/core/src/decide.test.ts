@@ -154,6 +154,7 @@ describe("reasons to wait", () => {
   const quote = quoteOf(4_900, 5_000)
   /** A market of a coin that the price model has no numbers for. */
   const unfitted: MarketSpec = { ...spec, coin: "NOCOIN" }
+  const unknown: MarketSpec = { ...spec, kind: "other" }
 
   it.each<[string, Partial<ScoreInputs>]>([
     ["no_quote", { quote: null }],
@@ -181,6 +182,10 @@ describe("reasons to wait", () => {
     ["no_model", { spec: { ...unfitted, status: "closed" }, fair: null }],
     ["no_model", { spec: { ...unfitted, closeTs: NOW + 19_999 }, fair: null }],
     ["no_model", { spec: unfitted, fair: null, newsWindow: true }],
+    // Nobody knows what a market of an unknown kind is about. Not even odds that somebody made for it count.
+    ["no_model", { spec: unknown, fair: null }],
+    ["no_model", { spec: unknown }],
+    ["no_model", { spec: { ...unknown, status: "closed" }, quote: null }],
     // A coin with numbers whose odds are away has an old price, and so has Bitcoin, which a market without a coin is about.
     ["stale_data", { spec: { ...spec, coin: "ETH" }, fair: null }],
     ["stale_data", { spec: { ...spec, coin: "BTC" }, fair: null }],

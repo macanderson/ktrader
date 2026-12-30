@@ -167,6 +167,18 @@ describe("createIndexDays", () => {
     ).toBeLessThan(0.3)
   })
 
+  it("asks no exchange about what has no pair there", async () => {
+    const [from, to] = [END - 10 * HOUR, END - 10 * HOUR + 5 * MINUTE]
+    const rest = charts(NOW, undefined, (ts) => ts >= from && ts < to)
+    const read = createIndexDays(rest, { ...ETHER, pair: null }, () =>
+      Promise.reject(new Error("Nobody is asked."))
+    )
+    const day = await read(END, NOW, true)
+    expect(
+      day?.closes.filter((close) => close === null).length
+    ).toBeGreaterThan(0)
+  })
+
   it("waits while the last minutes of the day are still on their way", async () => {
     const isLate = (ts: number): boolean => ts >= END - 10 * MINUTE
     expect(await load(charts(NOW, undefined, isLate))).toBeNull()
