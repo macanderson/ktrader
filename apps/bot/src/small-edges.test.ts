@@ -54,7 +54,8 @@ it("buys a quarter of the stake where only it sees an edge", async () => {
   expect(await bought(0.4, MAIN, SMALL)).toEqual([0, 0])
 })
 
-it("gets only the rest of the stake where both see one", async () => {
+it("buys nothing from 1 cent on, though the main rule leaves a rest of the stake", async () => {
   // As in the account of a test. The bid of the main rule is on order at 79 cents without a fee.
-  expect(await bought(2, MAIN, SMALL)).toEqual([652, 17])
+  expect(await bought(2, MAIN, SMALL)).toEqual([652, 0])
+  expect(await bought(2, SMALL)).toEqual([0])
 })

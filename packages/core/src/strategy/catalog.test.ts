@@ -110,9 +110,9 @@ const PINS: [id: string, r1: string, r2: string, hash: string][] = [
   ],
   [
     "learned-odds@13",
-    "r1-0be5d0fadd0c121ad6a6312a9e88",
-    "r2-172a07fc66e75e19ae14e9572723",
-    "f0d628980ebf4445bf7ab9d2f4ecf1338c0baff6e22b05863a0ab931cbfc88ca",
+    "r1-09fd07469146b31163bfa1810b5f",
+    "r2-18cf75022bcdf60b0705ada5c0dd",
+    "db57402f1419c3fdb38aa9fb2adba9fb7e15f15fe3cf425e060fdf4645439b11",
   ],
   [
     "patient-favorite@1",
@@ -413,7 +413,7 @@ describe("the list of strategies", () => {
     expect(rule(9)).toEqual({ ...favorites, entry: low, order: first })
   })
 
-  it("puts the first bid of the newest versions just below the offer, and changes the least edge in one of them", () => {
+  it("puts the first bid of the newest versions just below the offer, and changes the edges in one of them", () => {
     const rule = (id: string): Rule => findVersion(id)!.rule
     const bid = { bidFirst: 5, bidAt: "below_offer" }
     const learned = rule("learned-odds@10")
@@ -421,10 +421,10 @@ describe("the list of strategies", () => {
       ...learned,
       order: { kind: "take", maxSlippage: 10, ...bid },
     })
-    // The one after it has a lower least edge too, and pays only while that edge is there.
+    // The one after it buys the edges below that rule's least one, and pays only while its own is there.
     expect(rule("learned-odds@13")).toEqual({
       ...learned,
-      entry: { ...learned.entry, minEdge: 0.5 },
+      entry: { ...learned.entry, minEdge: 0.5, maxEdge: 1 },
       order: { kind: "take", maxSlippage: 0, upTo: "edge", ...bid },
     })
     const above = rule("above-98@1")
@@ -443,7 +443,7 @@ describe("the list of strategies", () => {
     ])
   })
 
-  it("needs a newer engine only where a bid goes first, the numbers come from the night, or an hour is one market", () => {
+  it("needs a newer engine only where a bid goes first, there is a highest edge, the numbers come from the night, or an hour is one market", () => {
     const newer = STRATEGY_VERSIONS.filter(({ rule }) => engineNeeded(rule) > 1)
     expect(newer.map(({ id, rule }) => [id, engineNeeded(rule)])).toEqual([
       ["learned-odds@6", 3],
@@ -464,7 +464,6 @@ describe("the list of strategies", () => {
     "learned-odds@9",
     "learned-odds@11",
     "learned-odds@12",
-    "learned-odds@13",
   ])(
     "has a checksum from markets on which %s bids, and bids again a turn later",
     (id) => {
@@ -479,6 +478,19 @@ describe("the list of strategies", () => {
       expect(again.length).toBeGreaterThan(3)
     }
   )
+
+  it("has a second checksum from markets on which learned-odds@13 bids, and bids again a turn later", () => {
+    // Its edges lie so close together that hardly any market of the first one shows one.
+    const { rule } = findVersion("learned-odds@13")!
+    const bids = (one: unknown): boolean =>
+      JSON.stringify(one).includes('"postOnly":true')
+    const answers = ruleProbes(rule)
+    expect(answers.filter(([fresh]) => bids(fresh)).length).toBeGreaterThan(40)
+    // Behind the seven answers about a waiting order: what it does with a position, and a turn later.
+    expect(
+      answers.filter((one) => bids(one[8]) && bids(one[9])).length
+    ).toBeGreaterThan(10)
+  })
 })
 
 describe("the version of a rule", () => {

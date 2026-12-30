@@ -226,14 +226,14 @@ describe("the small edges behind the main rule", () => {
     })
   })
 
-  it("get the rest where both see one, and count that order among their own", () => {
+  it("buy and count nothing from 1 cent on, though the main rule leaves a rest of the stake", () => {
     // $5.297 buy 6.52 at 81.12 cents. The bid of the main rule is on order at 79 cents without a
-    // fee, so it takes $5.1508 of the stake. The other 14.6 cents buy 0.17.
+    // fee, so 14.6 cents of the stake are left. A rule without a highest edge would buy 0.17 with them.
     expect(bought(2)).toEqual({
-      alone: [6.52],
+      alone: [0],
       together: [
         [6.52, 1],
-        [0.17, 1],
+        [0, 0],
       ],
     })
   })

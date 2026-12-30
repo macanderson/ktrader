@@ -42,6 +42,9 @@ describe("the words for the bot's looks", () => {
 
   it("starts a line of the table with a capital", () => {
     expect(reasonTitle("limit")).toBe("One of your limits stopped the order")
+    expect(reasonTitle("large_edge")).toBe(
+      "The edge was too large for this rule"
+    )
     expect(reasonTitle("no_strike")).toBe(
       "The hourly levels around the strike of the 15-minute window were not known"
     )

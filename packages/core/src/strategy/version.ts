@@ -22,7 +22,8 @@ import { contentHash } from "./canonical"
  * 5: the odds can come from the numbers that are learned again each night
  *    (`entry.numbers`).
  * 6: a rule can trade all strikes of an hour as one market (`"ladder"` in `RuleMarket`).
- * 7: the first bid of an order can stand one price step below the offer (`order.bidAt`).
+ * 7: the first bid of an order can stand one price step below the offer (`order.bidAt`),
+ *    and a rule can leave the larger edges to another one (`entry.maxEdge`).
  */
 export const ENGINE_VERSION = 7
 
@@ -66,6 +67,7 @@ export function engineNeeded({
   size,
 }: Asks): number {
   if (order.kind === "take" && order.bidAt !== undefined) return 7
+  if (entry.kind === "edge" && entry.maxEdge !== undefined) return 7
   if (market === "ladder") return 6
   if (entry.kind === "edge" && entry.numbers !== undefined) return 5
   if (maxEntries > MOST_BUYS_OF_ENGINE_3) return 4

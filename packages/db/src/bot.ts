@@ -832,6 +832,7 @@ const isTurn = shape<BotTurn>({
   limit: orNull(isPrice),
   highest: orNull(isPrice),
   needed: orNull(isPrice),
+  neededBelow: orMissing(isPrice),
   sides: listOf(
     shape<BotTurn["sides"][number]>({
       side: isSide,

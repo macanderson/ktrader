@@ -100,10 +100,15 @@ const strategy = (
   })),
 })
 
-/** The same rule with another least edge, in cents. */
-const withEdge = (rule: Rule, minEdge: number): Rule => ({
+/** The same rule with another least edge, in cents, and the edge from which on it leaves a side to another rule. */
+const withEdge = (rule: Rule, minEdge: number, maxEdge?: number): Rule => ({
   ...rule,
-  entry: { kind: "edge", minEdge, odds: "blended" },
+  entry: {
+    kind: "edge",
+    minEdge,
+    ...(maxEdge !== undefined && { maxEdge }),
+    odds: "blended",
+  },
 })
 
 /** The same rule with the order of `FAVORITES_PAY_MORE`: it may pay up to 10¢ more than the price it saw. */
@@ -218,9 +223,9 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         rule: nightly(bidBelowOffer(FAVORITES)),
       },
       {
-        name: "Favorites with nightly numbers, edges from half a cent",
-        note: "The side that costs 70¢ or more, when it looks at least 0.5¢ too cheap after the fee. Bids one price step below the offer for 5 seconds, then buys what is left while that edge is there.",
-        rule: nightly(bidBelowOfferUpToEdge(withEdge(FAVORITES, 0.5))),
+        name: "Favorites with nightly numbers, edges from half a cent to 1 cent",
+        note: "The side that costs 70¢ or more, when it looks 0.5¢ to 1¢ too cheap after the fee. Bids one price step below the offer for 5 seconds, then buys what is left while that edge is there.",
+        rule: nightly(bidBelowOfferUpToEdge(withEdge(FAVORITES, 0.5, 1))),
       },
     ]
   ),

@@ -37,6 +37,21 @@ export function withValue(draft: Draft, path: string, value: unknown): Draft {
   return change(draft, path.split(".")) as Draft
 }
 
+/** Numbers that a rule may leave out. Everywhere else an empty field is a number that is missing. */
+const MAY_BE_LEFT_OUT: ReadonlySet<string> = new Set(["entry.maxEdge"])
+
+/** What a field for a number holds now. Null while it is empty. */
+export const withNumber = (
+  draft: Draft,
+  path: string,
+  value: number | null
+): Draft =>
+  withValue(
+    draft,
+    path,
+    value === null && MAY_BE_LEFT_OUT.has(path) ? undefined : value
+  )
+
 /** What each kind of signal starts with. Its numbers are for the owner to change. */
 const ENTRIES: { [K in Entry["kind"]]: Extract<Entry, { kind: K }> } = {
   edge: { kind: "edge", minEdge: 2, odds: "blended" },

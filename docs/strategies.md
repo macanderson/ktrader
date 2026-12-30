@@ -100,8 +100,8 @@ when a rule can ask for something that an older engine would leave out or cannot
 engine 2 knows an order that pays up to the edge, engine 3 an order that bids first, engine
 4 a size of any height and any number of buys per contract, engine 5 odds from the
 numbers that are learned again each night, engine 6 the market `ladder`, an hour of price
-levels, and engine 7 a first bid that stands one price step below the offer. `engineNeeded`
-says which engine a rule needs.
+levels, and engine 7 a first bid that stands one price step below the offer and a rule with
+a highest edge. `engineNeeded` says which engine a rule needs.
 
 A bot checks its commands with the schema of its own code. With one number or field in the
 rule that this schema does not take, the bot can read none of its commands: it goes on by
@@ -269,18 +269,21 @@ starts, and the strategy's own trades take it up to a whole stake or down to not
 
 ## Small edges behind the main rule
 
-`learned-odds@13` is `learned-odds@12` with a least edge of 0.5¢ in place of 1¢. What its bid
-leaves is bought only up to the highest price that had this edge when the turn began, because 10¢
-more would pay many times what such a trade can make.
+`learned-odds@13` is `learned-odds@12` for the edges below that rule's least one: at least 0.5¢
+and less than 1¢ (`entry.maxEdge`). What its bid leaves is bought only up to the highest price
+that had 0.5¢ of edge when the turn began, because 10¢ more would pay many times what such a
+trade can make. On a market with whole cents that is the price on offer.
 
-It is made to stand after `learned-odds@12` in a set, with a small share that grows. Then it
-buys where the main rule sees too little, and its own trades say how much it gets. The two
-share one stake on a result (`oneStake` in `packages/core/src/money.ts`):
+It is made to stand after `learned-odds@12` in a set, with a small share that grows. The two
+never want the same signal: from 1¢ on only the main rule buys, and below it only this one. So
+the tally of `learned-odds@13` and its K scores are about small edges alone. Without the highest
+edge it would also buy the few percent of the stake that the main rule leaves of each large
+edge, because the bid on order counts at its own price and without a fee.
 
-- Where only the small edge is there, it buys its own share of the stake.
-- Where both see an edge, the main rule takes the stake. The bid on order counts at its own
-  price and without a fee, so a few percent of the stake are left, and `learned-odds@13` buys
-  them. That order counts in its own tally like any other. The rule has no highest edge.
+A highest edge says what a rule buys and not what it believes. A rule that sells when the signal
+turns still sells when the edge of the other side is above it (`hasTurned` in `rules/signal.ts`).
+A rule for the market `ladder` judges each level alone, so where the best level is past the
+highest edge it can buy another one.
 
 ## Hourly levels above 98¢
 

@@ -29,6 +29,12 @@ const EDGE: Rule = ruleWith({
   filters: { secondsLeft: { min: 120, max: 840 } },
 })
 
+/** It leaves an edge of 1 cent or more to another rule. */
+const SMALL: Rule = {
+  ...EDGE,
+  entry: { kind: "edge", minEdge: 0.5, maxEdge: 1, odds: "model" },
+}
+
 const told = (
   rule: Rule,
   changes: Partial<MarketView> = {},
@@ -62,6 +68,18 @@ describe("why a turn ended without an order", () => {
     )
   })
 
+  it("says that the edge is too large for a rule with a highest edge, on either side", () => {
+    // UP costs 52.75 with its fee, DOWN 53.75.
+    expect(reading(SMALL, { model: 0.55 })).toBe(
+      "the edge is too large for this rule"
+    )
+    expect(reading(SMALL, { model: 0.4 })).toBe(
+      "the edge is too large for this rule"
+    )
+    expect(reading(SMALL, { model: 0.535 })).toBeNull()
+    expect(reading(SMALL, { model: 0.53 })).toBe("neither side is cheap enough")
+  })
+
   it("names a turn in which nothing was judged", () => {
     const spec = market()
     expect(noTradeWords(emptyTurn(spec, TURN, TURN, "paused"))).toBe(
@@ -83,6 +101,15 @@ describe("what the live log says about a turn", () => {
   it("says that neither side is cheap enough, and by how much", () => {
     expect(told(EDGE, { model: 0.52 })).toBe(
       "14 min left. No trade: neither side is cheap enough. Odds of UP 52.0%. UP costs 51.0¢, edge -0.7¢. DOWN costs 52.0¢, edge -5.7¢. The rule needs 1.0¢."
+    )
+  })
+
+  it("says that the edge is too large, and which edge the rule buys", () => {
+    expect(told(SMALL, { model: 0.55 })).toBe(
+      "14 min left. No trade: the edge is too large for this rule. Odds of UP 55.0%. UP costs 51.0¢, edge 2.3¢. DOWN costs 52.0¢, edge -8.7¢. The rule needs 0.5¢ or more, and less than 1.0¢."
+    )
+    expect(told(SMALL, { model: 0.53 })).toContain(
+      "neither side is cheap enough"
     )
   })
 

@@ -36,10 +36,16 @@ export type Entry =
    * `numbers` names where the numbers behind the odds come from: `"nightly"` are the
    * ones that are learned again each night. Left out, they are the fixed ones. A
    * rule that leaves it out keeps every hash it had: the field is then not written.
+   *
+   * `maxEdge` is for a rule that leaves the larger edges to another one. It buys the
+   * better side only while that side's edge is below so many cents, so a rule with
+   * `maxEdge: 1` and one with `minEdge: 1` never want the same moment. Left out,
+   * there is no highest edge, and the field is not written either.
    */
   | {
       kind: "edge"
       minEdge: number
+      maxEdge?: number
       odds: "blended" | "model"
       numbers?: "nightly"
     }

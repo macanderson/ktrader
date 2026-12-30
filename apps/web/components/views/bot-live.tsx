@@ -461,7 +461,7 @@ function BotCall({
               note={
                 numbers?.needed == null
                   ? null
-                  : `The rule needs ${cents(numbers.needed)}`
+                  : `The rule needs ${cents(numbers.needed)}${numbers.neededBelow === undefined ? "" : ` or more, and less than ${cents(numbers.neededBelow)}`}`
               }
             />
           </StatRow>

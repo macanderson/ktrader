@@ -306,6 +306,16 @@ describe("tradeHash", () => {
       { entry: EDGE, order: { kind: "take", maxSlippage: 0, upTo: "edge" } },
     ],
     [
+      "a highest edge",
+      { entry: { ...EDGE, minEdge: 0.5 } },
+      { entry: { ...EDGE, minEdge: 0.5, maxEdge: 1 } },
+    ],
+    [
+      "how large the highest edge is",
+      { entry: { ...EDGE, minEdge: 0.5, maxEdge: 1 } },
+      { entry: { ...EDGE, minEdge: 0.5, maxEdge: 1.01 } },
+    ],
+    [
       "a bid that goes first",
       { ...TURNS, order: { kind: "take", maxSlippage: 10 } },
       { ...TURNS, order: { kind: "take", maxSlippage: 10, bidFirst: 5 } },

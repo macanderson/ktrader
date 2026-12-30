@@ -162,10 +162,10 @@ it(
     const tested = boughtIn(backtest.orders)
     const bought = boughtIn(bot.orders)
     expect([...bought.keys()]).toEqual([...tested.keys()])
-    expect([...tested.values()]).toEqual(Array(40).fill(1_000))
+    expect([...tested.values()]).toEqual(Array(9).fill(1_000))
     const amounts = [...bought.values()]
-    expect(amounts.filter((qty) => qty === 0)).toHaveLength(4)
-    expect(amounts.filter((qty) => qty === 1_000)).toHaveLength(36)
+    expect(amounts.filter((qty) => qty === 0)).toHaveLength(2)
+    expect(amounts.filter((qty) => qty === 1_000)).toHaveLength(7)
   },
   LONG
 )

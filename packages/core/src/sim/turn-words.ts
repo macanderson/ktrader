@@ -10,10 +10,11 @@ import { contractsText } from "../orders"
 import type { Fill, OrderRequest, Position } from "../orders"
 import type { Undecided } from "../records/turn-counts"
 import type { Rule } from "../rule"
-import { edgeAt, entryPrice } from "../rules/signal"
+import { edgeAt, entryPrice, isEdgeTooLarge } from "../rules/signal"
 import { onYesScale } from "../rules/side"
 import { CENT, DOLLAR } from "../units"
 import type { RuleState, Turn } from "./rule-engine"
+import { isTooLarge } from "./turn-reading"
 import type { TurnReading } from "./turn-reading"
 
 type Kind = Pick<MarketSpec, "kind">
@@ -50,16 +51,21 @@ const WHY: Record<Exclude<Turn["why"], null>, string> = {
   size: "the order would be too small or too late, or the whole stake is already bought",
 }
 
+const TOO_LARGE = "the edge is too large for this rule"
+
 /** Why a turn ended without an order, as the end of a sentence. Null when it wanted one. */
 export function noTradeWords({
   why,
   needed,
+  neededBelow,
   sides,
-}: Pick<TurnReading, "why" | "needed" | "sides">): string | null {
+}: Pick<TurnReading, "why" | "needed" | "neededBelow" | "sides">):
+  string | null {
   if (why === null) return null
   if (why === "paused") return "the rule pauses after its last order"
   if (why === "missed") return "the bot could not look at that moment"
   if (why !== "no signal" || needed === null) return WHY[why]
+  if (isTooLarge({ neededBelow, sides })) return TOO_LARGE
   return sides.some(({ edge }) => edge !== null)
     ? "neither side is cheap enough"
     : "there are no odds or no price"
@@ -84,7 +90,9 @@ function seenWords(rule: Rule, view: MarketView): string {
       : `Odds of ${sideName(spec, "yes")} ${(odds * 100).toFixed(1)}%.`,
     ...sides,
     ...(entry.kind === "edge"
-      ? [`The rule needs ${cents(entry.minEdge * CENT)}.`]
+      ? [
+          `The rule needs ${cents(entry.minEdge * CENT)}${entry.maxEdge === undefined ? "" : ` or more, and less than ${cents(entry.maxEdge * CENT)}`}.`,
+        ]
       : []),
   ].join(" ")
 }
@@ -97,11 +105,14 @@ export function turnWords(
   judged: Turn
 ): string {
   const { spec } = view
-  const isTooDear = judged.why === "no signal" && rule.entry.kind === "edge"
+  const noSignal = isEdgeTooLarge(rule, view)
+    ? TOO_LARGE
+    : "neither side is cheap enough"
+  const goesByEdge = judged.why === "no signal" && rule.entry.kind === "edge"
   const decision =
     judged.why === null
       ? `Wants to buy ${orderName(spec, judged.request)}`
-      : `No trade: ${isTooDear ? "neither side is cheap enough" : WHY[judged.why]}`
+      : `No trade: ${goesByEdge ? noSignal : WHY[judged.why]}`
   return `${minutesLeft(spec, turn)}. ${decision}. ${seenWords(rule, view)}`
 }
 
