@@ -18,9 +18,7 @@ import { kalshiClock } from "./clock"
 const NOON = Date.UTC(2026, 11, 1, 12)
 const MARKET = "KXBTC15M-26DEC010715-15"
 const BOOKS = "orderbook_delta"
-const KEY = generateKeyPairSync("rsa", { modulusLength: 2048 })
-  .privateKey.export({ type: "pkcs8", format: "pem" })
-  .toString()
+const KEY = generateKeyPairSync("ed25519").privateKey
 /** From Kalshi to the bot, and from the bot to Kalshi and back. */
 const [HERE_MS, ROUND_MS] = [30, 60]
 
@@ -123,7 +121,7 @@ function bot(lines: number, changes: Partial<Trouble> = {}) {
       onEvent: (event) => {
         if (event.type === "quotes") prices[n] = event.quotes.at(-1) ?? null
       },
-      now: clock.now,
+      now: () => clock.now(),
       measure: clock.measure,
       random: () => 0.5,
       dial,
