@@ -50,6 +50,27 @@
       "dependsOn": ["transit"],
       "env": ["SIM_SEEDS"]
     },
+    "@ktrader/ui#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/web/app/**",
+        "$TURBO_ROOT$/apps/web/components/**",
+        "$TURBO_ROOT$/apps/web/lib/**",
+        "$TURBO_ROOT$/apps/web/worker/**"
+      ]
+    },
+    "@ktrader/db#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web/vercel.json"]
+    },
+    "recorder#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web/**"]
+    },
     "@ktrader/eslint-config#test": {
       "dependsOn": ["transit"],
       "cache": false
