@@ -791,9 +791,10 @@ describe("a process that a service starts in the place of the last one", () => {
     await until(
       () =>
         two.events().filter((event) => event === "lease_taken").length === 2,
-      () => two.run(LOOK_MS)
+      // No time passes, so a process that waited for the lease would never get here. Counting how
+      // much passed would count how slow this computer's disk is.
+      () => two.wait(0)
     )
-    expect(two.now() - START).toBeLessThan(5_000)
     // Both see a price to buy at.
     for (const bot of [one, two]) bot.shown.ask = 5_000
     await until(
