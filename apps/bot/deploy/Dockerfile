@@ -27,7 +27,7 @@ RUN pnpm install --frozen-lockfile --prod --filter "bot..." \
 # In production the bot refuses to start without the Blob store and a Kalshi key.
 ENV NODE_ENV=production
 
-# Never as root. It writes nothing to the disk: its books are in the Blob store.
+# Never as root. It writes to one folder at most: the one that BOT_JOURNAL_DIR names.
 USER node
 WORKDIR /app/apps/bot
 

@@ -362,7 +362,7 @@ real money cannot be started.
 **A lost answer** is the dangerous moment: the order may exist or not, and sending it
 again can create a second one. Kalshi does not promise to refuse a repeated client id.
 
-- An order is saved to disk, then sent once. A retry is a new decision with a new id.
+- An order is saved, on the disk or in the Blob store, then sent once. A retry is a new decision with a new id.
 - Every order that opens a position can expire: 10 seconds for a waiting order, 3 for
   one meant to trade at once. That rules out Kalshi's `immediate_or_cancel` for
   entries, because it cannot carry an expiry.

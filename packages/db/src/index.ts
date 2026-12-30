@@ -117,6 +117,12 @@ export {
   type TierDay,
 } from "./journal-queries"
 export type { LeftOut } from "./left-out"
+export {
+  type JournalOptions,
+  type JournalStore,
+  journalStore,
+  type LostJournal,
+} from "./journal-store"
 export { readOwnTrades, saveOwnTrade } from "./own-trades"
 export type { Page, PageRequest } from "./paging"
 export { sumTiers, type TierTotal, type TierTotalsQuery } from "./tier-totals"
