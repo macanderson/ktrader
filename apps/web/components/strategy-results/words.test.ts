@@ -17,6 +17,9 @@ import {
   kScoreWords,
   type RankedLine,
   moneyWords,
+  noScoresWords,
+  rankedLines,
+  scoresOf,
   resultLines,
   testAddress,
   testOf,
@@ -71,6 +74,7 @@ const row = (more: Partial<StrategyRow> = {}): StrategyRow => ({
   note: null,
   rule: EVERY_MINUTE,
   coins: [],
+  nightly: [],
   backtested: null,
   assigned: [],
   trading: [],
@@ -206,15 +210,19 @@ describe("what the tests say", () => {
 
 it("says what a sum of money became, when the run worked it out", () => {
   const account = { start: 100 * DOLLAR, end: 1_240 * DOLLAR, days: 180 }
-  expect(moneyWords({ ...backtested(), account })).toEqual({
-    became: "$100 became $1,240 in 180 days",
-    where: "in the newest backtest, with the trade size picked there",
-  })
-  expect(moneyWords({ ...onEther(), account })?.where).toBe(
+  expect(moneyWords(row({ backtested: { ...backtested(), account } }))).toEqual(
+    {
+      became: "$100 became $1,240 in 180 days",
+      where: "in the newest backtest, with the trade size picked there",
+    }
+  )
+  expect(
+    moneyWords(row({ backtested: { ...onEther(), account } }))?.where
+  ).toBe(
     "in the newest backtest with the prices of Ethereum, with the trade size picked there"
   )
-  expect(moneyWords(backtested())).toBeNull()
-  expect(moneyWords(null)).toBeNull()
+  expect(moneyWords(row({ backtested: backtested() }))).toBeNull()
+  expect(moneyWords(row())).toBeNull()
 })
 
 describe("the lines of the table", () => {
@@ -280,7 +288,7 @@ describe("the lines of the table", () => {
       "Bitcoin paper bot",
     ])
     expect(
-      resultLines({ coins, backtested: onEther() }).map(({ name }) => name)
+      resultLines(row({ coins, backtested: onEther() })).map(({ name }) => name)
     ).toEqual(["Ethereum backtest", "Bitcoin paper bot"])
     expect(
       isFollowed(row({ coins: [bitcoin({ followed: followed() })] }))
@@ -518,18 +526,17 @@ describe("every strategy, best first", () => {
     profit: number | null,
     safety = 50
   ): RankedLine => ({
+    key: name,
     ref: `saved:${name}`,
     name,
     coin: null,
     scored:
       profit === null
         ? null
-        : {
-            scores: { profit, safety } as KScores,
-            became: "",
-            days: 30,
-          },
+        : { scores: { profit, safety } as KScores, became: "" },
+    days: profit === null ? null : 30,
     unscored: "Not tested yet",
+    isBacktest: false,
   })
   const lines = [
     line("none", null),
@@ -543,5 +550,153 @@ describe("every strategy, best first", () => {
   it("sorts by the score that was pressed, and puts the unscored last", () => {
     expect(names("profit")).toEqual(["even", "high", "low", "none"])
     expect(names("safety")).toEqual(["low", "even", "high", "none"])
+  })
+
+  it("keeps the coins of one strategy together, its best one first", () => {
+    const on = (ref: string, coin: string, profit: number | null) => ({
+      ...line(ref, profit),
+      name: `${ref} ${coin}`,
+    })
+    const grouped = [
+      on("a", "Bitcoin", 10),
+      on("a", "Ethereum", null),
+      on("a", "Solana", 70),
+      on("b", "Bitcoin", 40),
+      on("b", "Ethereum", 50),
+    ]
+    expect(bestFirst(grouped, "profit").map(({ name }) => name)).toEqual([
+      "a Solana",
+      "a Bitcoin",
+      "a Ethereum",
+      "b Ethereum",
+      "b Bitcoin",
+    ])
+  })
+})
+
+describe("the nightly tests", () => {
+  const account = (middle: number, days = 61) => ({
+    start: 100 * DOLLAR,
+    end: 150 * DOLLAR,
+    days,
+    kScores: {
+      profit: 30,
+      safety: 40,
+      days: 90,
+      paths: 2_000,
+      start: 100 * DOLLAR,
+      low: 0,
+      middle: middle * DOLLAR,
+      high: 0,
+      profitable: 0.7,
+      dead: 0,
+      fall: 0.2,
+    },
+  })
+  const night = (
+    series: string,
+    market: string,
+    ts = DEC_5,
+    middle = 200
+  ): StrategyRow["nightly"][number] => ({
+    series,
+    market,
+    line: { ts, stats: stats(), tradesADay: 4, account: account(middle) },
+  })
+  const problem: StrategyRow["nightly"][number] = {
+    series: "KXSOL15M",
+    market: "Solana",
+    line: { ts: DEC_5, problem: "No day of this data has the odds." },
+  }
+  const untested: StrategyRow["nightly"][number] = {
+    series: "KXXRP15M",
+    market: "XRP",
+    line: null,
+  }
+  const BTC = night("KXBTC15M", "Bitcoin")
+  const ETH = night("KXETH15M", "Ethereum", DEC_5, 300)
+  const mine = { ...onEther(), ts: OCT_5, account: account(500, 30) }
+
+  it("show the newer of your backtest and the night's test, and say which", () => {
+    const older = row({ nightly: [BTC, ETH], backtested: mine })
+    // The night's test on the coin of your backtest.
+    expect(moneyWords(older)).toEqual({
+      became: "$100 became $150 in 61 days",
+      where:
+        "in the nightly test of Dec 5 with the prices of Ethereum, with the trade size that the Backtest page opens with",
+    })
+    expect(scoresOf(older)?.middle).toBe(300 * DOLLAR)
+    expect(testWords(older)).toContain("The nightly test of Dec 5 on Ethereum")
+    const newer = row({
+      nightly: [BTC],
+      backtested: { ...mine, ts: DEC_5 + 1 },
+    })
+    expect(moneyWords(newer)?.where).toContain("in the newest backtest")
+    expect(scoresOf(newer)?.middle).toBe(500 * DOLLAR)
+    expect(testOf(ether(), mine, [ETH])?.kind).toBe("nightly")
+  })
+
+  it("stand in the results of a strategy that nobody followed, a line a coin", () => {
+    const lines = resultLines(
+      row({ nightly: [BTC, problem], backtested: mine })
+    )
+    expect(lines.map(({ name }) => name)).toEqual([
+      "Ethereum backtest",
+      "Bitcoin nightly test",
+    ])
+  })
+
+  it("say why there are no scores", () => {
+    expect(noScoresWords(row({ nightly: [problem] }))).toBe(
+      "K scores: none. No day of this data has the odds."
+    )
+    expect(noScoresWords(row({ nightly: [untested] }))).toBe(
+      "K scores: not tested yet."
+    )
+  })
+
+  it("give the table a line for every coin with saved days", () => {
+    const tested = row({
+      nightly: [BTC, ETH, problem, untested],
+      backtested: { ...mine, series: "KXXRP15M", market: "XRP" },
+    })
+    const lines = rankedLines({
+      strategies: [{ id: "a", name: "Learned odds", note: "", rows: [tested] }],
+      own: [],
+    })
+    expect(
+      lines.map(({ coin, scored, days, unscored, isBacktest }) => ({
+        coin,
+        became: scored?.became ?? unscored,
+        days,
+        isBacktest,
+      }))
+    ).toEqual([
+      {
+        coin: "Bitcoin",
+        became: "$100 became $200",
+        days: 61,
+        isBacktest: false,
+      },
+      {
+        coin: "Ethereum",
+        became: "$100 became $300",
+        days: 61,
+        isBacktest: false,
+      },
+      {
+        coin: "Solana",
+        became: "No day of this data has the odds.",
+        days: null,
+        isBacktest: false,
+      },
+      // No night has tested it, so your backtest stands there.
+      {
+        coin: "XRP",
+        became: "$100 became $500",
+        days: 30,
+        isBacktest: true,
+      },
+    ])
   })
 })

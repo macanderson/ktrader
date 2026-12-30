@@ -42,6 +42,7 @@ export function StrategiesView({
   strategies,
   own,
   isPaperRun,
+  testedTs,
   problems,
 }: StrategiesRead) {
   return (
@@ -52,7 +53,10 @@ export function StrategiesView({
         to what your bots made with it, coin by coin. All profits are in
         dollars, after fees.
       </p>
-      <EveryStrategy lines={rankedLines({ strategies, own })} />
+      <EveryStrategy
+        lines={rankedLines({ strategies, own })}
+        testedTs={testedTs}
+      />
       {strategies.map(({ id, name, note, rows }) => (
         <Panel key={id} title={name} description={note}>
           <ul className="grid gap-5">
