@@ -16,6 +16,8 @@ import { describe, expect, it } from "vitest"
 import type { BarsLoader } from "../bars"
 import type { Clock } from "../clock"
 import { systemClock } from "../clock"
+import { keepNewsDays } from "../news-days"
+import { newsAt } from "../testing/calendar"
 import { DATASETS, lockedFromAt, readHistoryState, runHistory } from "./history"
 import { blobLike } from "./testing/market"
 
@@ -208,8 +210,15 @@ describe("the strikes of the 15-minute windows in saved hours", () => {
       ((await saved(store)).get(NEWEST) ?? []).every(
         ({ windowStrike }) => windowStrike !== undefined
       )
+    const lastDay = async () =>
+      (await loadDataset(store, LEVELS))?.shards.at(-1)
+    await keepNewsDays(store, NEWEST - 26 * 60 * MINUTE, [
+      newsAt("cpi", NEWEST - 10 * 60 * MINUTE),
+    ])
     expect((await run(store, late)).did.strikes).toEqual({})
     expect(await known()).toBe(false)
+    const before = await lastDay()
+    expect(before?.events).toMatchObject([{ id: "cpi" }])
     isDown = false
     const next = await run(store, late, clockAt(NOW + MINUTE))
     expect(next.did).toMatchObject({
@@ -218,6 +227,10 @@ describe("the strikes of the 15-minute windows in saved hours", () => {
       problem: null,
     })
     expect(await known()).toBe(true)
+    // The day is a new file now, and what was written down with it is still there.
+    const after = await lastDay()
+    expect(after?.name).not.toBe(before?.name)
+    expect(after).toEqual({ ...before, name: after?.name, bytes: after?.bytes })
   })
 
   it("go on with the next run where the time was over", async () => {

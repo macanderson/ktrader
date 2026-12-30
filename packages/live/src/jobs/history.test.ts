@@ -17,6 +17,8 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import type { BarsLoader, BarsRequest } from "../bars"
 import type { Clock } from "../clock"
 import { systemClock } from "../clock"
+import { keepNewsDays } from "../news-days"
+import { newsAt } from "../testing/calendar"
 import { windowAt } from "../testing/fake-past"
 import {
   DATASETS,
@@ -206,8 +208,10 @@ describe("runHistory", () => {
   it("moves the lock on when a new week begins, without reading anything", async () => {
     const store = blobLike()
     const { load, asked } = past()
+    await keepNewsDays(store, utc(11, 20, 20), [newsAt("cpi", utc(11, 21, 14))])
     await run(store, load, clockAt(utc(11, 22, 12)))
     const before = await loadDataset(store, "btc-15m")
+    expect(before?.shards.at(-1)?.events).toMatchObject([{ id: "cpi" }])
     asked.length = 0
 
     // Monday, half an hour in: Sunday is not due yet, but the lock is.
@@ -312,21 +316,9 @@ describe("runHistory", () => {
   }
 
   it("saves when news was due with each day, so that a test stays out when the bot did", async () => {
-    const dueAt = (id: string, ts: number): CalendarEvent => ({
-      id,
-      ts,
-      title: "A made-up number",
-      source: "Test",
-      url: null,
-      impact: 3,
-      topic: "inflation",
-      quietFrom: ts - HOUR,
-      quietTo: ts + HOUR,
-      exact: true,
-    })
-    const cpi = dueAt("cpi", utc(11, 19, 14))
+    const cpi = newsAt("cpi", utc(11, 19, 14))
     // The office announces it when its quiet time has begun.
-    const speech = dueAt("speech", utc(11, 19, 7))
+    const speech = newsAt("speech", utc(11, 19, 7))
     const [first, second] = [utc(11, 18, 20), utc(11, 19, 6) + 40 * MINUTE]
 
     /** What the two jobs left: the news job first with one calendar and then with another. */

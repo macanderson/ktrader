@@ -1,4 +1,4 @@
-import type { CalendarEvent, MarketBars, Rule } from "@ktrader/core"
+import type { MarketBars, Rule } from "@ktrader/core"
 import { BOT_REACTION } from "@ktrader/core"
 import { learnFrom, trustOn } from "@ktrader/core/learning/trust"
 import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
@@ -22,6 +22,7 @@ import type { BarsLoader } from "./bars"
 import { keepNewsDays } from "./news-days"
 import type { FollowedVersion } from "./strategies"
 import { advanceStrategies, readStrategies, seriesOfMarket } from "./strategies"
+import { newsAt } from "./testing/calendar"
 import { fakePast, windowAt } from "./testing/fake-past"
 import { advanceTrust, beginNightlyTrust, readTrust } from "./trust"
 
@@ -227,24 +228,14 @@ describe("advanceStrategies", () => {
 
   it("stays out around news on the days whose calendar was kept, as the bot did", async () => {
     const careful = versionOf(ruleWith({ filters: { skipNews: true } }))
-    const newsAt = (ts: number): CalendarEvent => ({
-      id: `news-${ts}`,
-      ts,
-      title: "A made-up number",
-      source: "Test",
-      url: null,
-      impact: 3,
-      topic: "inflation",
-      quietFrom: ts - HOUR,
-      quietTo: ts + HOUR,
-      exact: true,
-    })
     const store = memoryStore()
     const midnight = Date.UTC(2026, 11, 20)
-    await keepNewsDays(store, midnight - HOUR, [newsAt(midnight + 10 * HOUR)])
+    await keepNewsDays(store, midnight - HOUR, [
+      newsAt("cpi", midnight + 10 * HOUR),
+    ])
     // The calendar got the second one late, so the bot was still in the market before that.
     await keepNewsDays(store, midnight + 15 * HOUR, [
-      newsAt(midnight + 15 * HOUR),
+      newsAt("speech", midnight + 15 * HOUR),
     ])
     const { load } = fakePast()
     await catchUp(store, load, NOW, [UP, careful])
