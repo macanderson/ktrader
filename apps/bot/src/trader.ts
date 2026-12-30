@@ -306,6 +306,7 @@ import {
   usefulRuns,
 } from "./saved"
 import type { Books, Comeback, RunRow, TradedRun } from "./saved"
+import { SentDates } from "./sent-dates"
 import { newChain, oldSignalsFolder, putSignalsAside } from "./signal-chain"
 import { TurnTracer } from "./turn-trace"
 import type { ToldTurn } from "./turn-trace"
@@ -773,6 +774,8 @@ export class Trader {
   private held: Look["held"] = []
   /** Orders that are saved and not sent yet, because the signal log could not be written. */
   private unsent: { request: OrderRequest; since: number }[] = []
+  /** How long ago an order left is worked out with this, never with its `createdTs`. */
+  private readonly sent = new SentDates()
 
   private reading: ControlReading | null = null
   private controlAt = -Infinity
@@ -1006,6 +1009,7 @@ export class Trader {
       this.lastFillAt.set(ticker, at - ms)
     this.unsent = this.unsent.map((one) => ({ ...one, since: one.since - ms }))
     this.held = this.held.map((one) => ({ ...one, since: one.since - ms }))
+    if (this.saved) this.sent.setBack(this.saved.ledger, ms)
     this.venue?.setBack?.(ms)
     // A correction of a few milliseconds happens all the time and is not worth a line.
     if (ms >= 1_000)
@@ -1247,6 +1251,7 @@ export class Trader {
     // What had no answer when the last process ended may have been sent or not.
     const { books, lost } = booksOf(answer.saved)
     this.saved = { ...books, ledger: recoverLedger(books.ledger) }
+    this.sent.takeOver(this.saved.ledger, now)
     for (const id of books.groups) this.ownGroups.add(id)
     this.etag = answer.etag
     this.savedText = textOf(books)
@@ -2319,7 +2324,7 @@ export class Trader {
       return false
     })
     for (const order of openOrders(draft.ledger))
-      if (order.status === "pending" && now - order.createdTs >= answerMs)
+      if (order.status === "pending" && now - this.sent.of(order) >= answerMs)
         this.note(look, { ...plain(order), status: "unknown", updatedTs: now })
 
     // The gateway has just started, and what the last process left open is taken in. Or the account was read before the first start.
@@ -2353,7 +2358,8 @@ export class Trader {
     if (draft.run?.endedTs === null) return
     for (const clientId of this.control.clearedOrders) {
       const order = draft.ledger[clientId]?.order
-      if (!order || !isHopeless(order, now, this.timing)) continue
+      if (!order) continue
+      if (!isHopeless(this.sent.dated(order), now, this.timing)) continue
       this.note(look, givenUp(order, now))
       look.after.push(() => {
         this.say(
@@ -2511,7 +2517,7 @@ export class Trader {
       const allowed = permission({ ...control, armedTs }, switches, 0, now)
       const { plan } = control
       const doubt = openOrders(draft.ledger).find((order) =>
-        isHopeless(order, now, this.timing)
+        isHopeless(this.sent.dated(order), now, this.timing)
       )
       const loss = lossStop(draft.account, limits, now, lost)
       if (!allowed.ok)
@@ -3180,9 +3186,8 @@ export class Trader {
     quoteAgeMs: number
   ): OrderContext {
     const { draft, now, limits, lost } = look
-    // One that is dated in the future left before the clock was set back.
     const sentTimes = Object.values(draft.ledger)
-      .map(({ order }) => order.createdTs)
+      .map(({ order }) => this.sent.of(order))
       .filter((ts) => ts > now - 60_000 && ts <= now)
     const { account } = draft
     const most = this.cash.most(now)
@@ -3364,7 +3369,7 @@ export class Trader {
     if (numbers) this.nights.set(spec.seriesTicker, found.nightTs ?? null)
     const seen = numbers ? onNight(found) : found
     const { ticker } = spec
-    const orders = openOrders(draft.ledger)
+    const orders = openOrders(draft.ledger).map((one) => this.sent.dated(one))
     if (run && leg !== null)
       return {
         ...seen,

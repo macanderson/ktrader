@@ -1261,6 +1261,7 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | `turn-counts.test.ts`             | The count of turns and orders, a price or a store that comes late in a turn                                       |
 | `safety.test.ts`                  | New code, a broken log or database, results and trades that come late, changed limits, saves without an answer    |
 | `clock.test.ts`, `start.test.ts`  | The bot's time on a computer whose clock is wrong, is set back, leaps ahead or slept; the process that uses it    |
+| `sent-dates.test.ts`              | How long ago an order left once the clock was set back: orders in a minute, a lost answer, an order that waits    |
 | `waiting-messages.test.ts`        | Messages that wait at Kalshi move neither the bot's time nor pass for new prices, on one line and on several      |
 | `journal.test.ts`                 | The books on this disk: a store that does not answer, a death, a disk that is gone, two processes in one place    |
 | `activity.test.ts`                | Saving the live log: how often, two processes, a store that fails, nothing secret in a line                       |
@@ -1399,7 +1400,10 @@ that message.
 seconds, the bot goes by the computer's clock until it knows better. When that clock is set
 back, or the first measurement shows that it ran ahead, every wait moves back with it:
 `clockSetBack` in the trader and in the gateway, and `withoutFuture` for the pause of a
-rule. The live log gets one line, `clock_set_back`. A process that waits for another one's
+rule. An order keeps its date in the books, because the exchange goes by it. How long ago it
+left is worked out by `SentDates` (`apps/bot/src/sent-dates.ts`): for the orders in a minute,
+for one without an answer, and for one that waits as long as its rule says. The live log gets
+one line, `clock_set_back`. A process that waits for another one's
 lease does not go by the end that the lease names alone: a lease that nobody has renewed
 for a whole lease time, 90 seconds, has no holder any more, and the waiting process takes
 it (`lease_abandoned`). So a lease that a wrong clock dated hours ahead costs 90 seconds.
