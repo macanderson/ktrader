@@ -14,7 +14,7 @@ fail() {
   exit 1
 }
 
-# shellcheck source=server.sh
+# shellcheck source-path=SCRIPTDIR source=server.sh
 . "$(dirname "$0")/server.sh"
 
 usage="use: pnpm bot:run status | start paper|real [hours] | stop paper|real [sell|hold]"

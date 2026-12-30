@@ -18,7 +18,7 @@ commit=${1:-}
 [[ $# -eq 1 && $commit =~ ^[0-9a-f]{40}$ ]] ||
   fail "give the whole commit that the Bot page shows, 40 letters and digits: pnpm bot:update <commit>"
 
-# shellcheck source=server.sh
+# shellcheck source-path=SCRIPTDIR source=server.sh
 . "$(dirname "$0")/server.sh"
 
 say "It is done when it says \"ktrader-bot: updated.\" or \"ktrader-bot: nothing to do.\" Keep this window open until then."
