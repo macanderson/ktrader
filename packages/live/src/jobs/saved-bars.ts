@@ -8,6 +8,12 @@
  *   as it is read. So a run that is cut off loses one part and not a day, and what one job
  *   has read the other one finds.
  *
+ * A part is read from Kalshi again where what is kept of it could lack something for good:
+ * - It is not kept while an event of it has no result, until its day is due. The history
+ *   job then reads the day once, and what is missing there never comes into the dataset.
+ * - It is no answer to somebody who wants the nightly odds when it was read before its coin
+ *   had the night. What is read then takes its place.
+ *
  * "jobs/parts/<dataset>/<end>.json" is a part. The history job removes those of a day once
  * the day is saved (`forgetParts`).
  */
@@ -25,12 +31,12 @@ import { upDownOf } from "@ktrader/kalshi/coins"
 
 import type { BarsLoader, PastSeries } from "../bars"
 import { RESULT_WAIT_MS } from "../bars"
+import { haveOddsOf } from "../nightly-odds"
 import { endOf } from "./saved-days"
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
-const PARTS = "jobs/parts/"
 /** Days that stay in memory: the trust, the strategies and the nightly numbers go through the same ones one after the other. */
 const DAYS_IN_MEMORY = 4
 
@@ -45,11 +51,16 @@ export const datasetOf = (series: PastSeries): string =>
 const lengthOf = (series: PastSeries): number =>
   upDownOf(series) ? 6 * HOUR : 2 * HOUR
 
+/** Where the parts wait of a dataset, or of a series of the archive. The name of each begins with its end. */
+export const partsFolder = (of: string): string => `jobs/parts/${of}/`
+
 interface Part {
   bars: MarketBars[]
   /** The close times of the events that had no result. */
   waiting: number[]
 }
+
+const dayEndOf = (ts: number): number => Math.ceil(ts / DAY) * DAY
 
 const isSaved = shape<{ bars: string; waiting: number[] }>({
   bars: isText,
@@ -58,7 +69,7 @@ const isSaved = shape<{ bars: string; waiting: number[] }>({
 
 const documentOf = (dataset: string, end: number) =>
   jsonDocument<Part>(
-    `${PARTS}${dataset}/${end}.json`,
+    `${partsFolder(dataset)}${end}.json`,
     (saved) => {
       if (!isSaved(saved)) return null
       try {
@@ -74,13 +85,17 @@ const documentOf = (dataset: string, end: number) =>
     })
   )
 
-/** Removes the parts of every day that ended by `dayEnd`. */
+/**
+ * Removes the parts of every day that ended by `dayEnd`: those of a dataset, or of a series
+ * of the archive (`archive.ts`). A run that ended before it came to this left some behind,
+ * and they go with those of the next day.
+ */
 export async function forgetParts(
   store: DocumentStore,
-  dataset: string,
+  of: string,
   dayEnd: number
 ): Promise<void> {
-  const prefix = `${PARTS}${dataset}/`
+  const prefix = partsFolder(of)
   const old: string[] = []
   let next: string | null = null
   do {
@@ -121,8 +136,8 @@ export function withSavedBars(
     return bars
   }
 
-  const saved: BarsLoader["saved"] = async ({ series, from, to }, numbers) => {
-    const first = Math.ceil(from / DAY) * DAY
+  const saved: BarsLoader["saved"] = async ({ series, from, to, numbers }) => {
+    const first = dayEndOf(from)
     if (!isOver(first)) return null
     const manifest = await loadDataset(getStore(), datasetOf(series))
     if (!manifest) return null
@@ -130,8 +145,7 @@ export function withSavedBars(
     let reached: number | null = null
     for (let dayEnd = first; dayEnd < to + DAY; dayEnd += DAY) {
       const day = await dayOf(manifest, dayEnd)
-      if (!day) break
-      if (numbers === "nightly" && !day.every(({ nightly }) => nightly)) break
+      if (!day || !haveOddsOf(day, numbers)) break
       bars.push(
         ...day.filter(({ closeTs }) => closeTs >= from && closeTs <= to)
       )
@@ -141,7 +155,7 @@ export function withSavedBars(
   }
 
   const inParts: BarsLoader = async (
-    { series, from, to },
+    { series, from, to, numbers },
     signal,
     onWaiting,
     beforePart
@@ -154,14 +168,15 @@ export function withSavedBars(
       if (next > to || !isOver(end)) break
       const document = documentOf(datasetOf(series), end)
       let part = (await document.load(getStore())).value
-      if (!part) {
+      if (!part || !haveOddsOf(part.bars, numbers)) {
         await beforePart?.()
         const waiting: number[] = []
         const period = { series, from: end - length + MINUTE, to: end }
         const bars = await load(period, signal, (ts) => waiting.push(ts))
         part = { bars, waiting }
         // When nothing at all came back, the next run asks again.
-        if (bars.length > 0) await document.save(getStore(), part)
+        const isWhole = waiting.length === 0 || isOver(dayEndOf(end))
+        if (bars.length > 0 && isWhole) await document.save(getStore(), part)
       }
       const isWanted = (ts: number): boolean => ts >= from && ts <= to
       found.push(...part.bars.filter(({ closeTs }) => isWanted(closeTs)))

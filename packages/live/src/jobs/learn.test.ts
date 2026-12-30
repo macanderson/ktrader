@@ -1,4 +1,4 @@
-import { memoryStore } from "@ktrader/db"
+import { loadDataset, memoryStore } from "@ktrader/db"
 import type { DocumentStore } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db/viewer"
 import { describe, expect, it } from "vitest"
@@ -145,6 +145,120 @@ describe("learn", () => {
       MIDNIGHT + 30 * MINUTE,
       MIDNIGHT + 30 * MINUTE,
     ])
+  })
+
+  /** Ethereum's nightly trust knows everything until midnight, and the night of the new day is not there yet. */
+  async function withLateNight(hoursAfter: number) {
+    const store = blobLike()
+    const MIDNIGHT = Date.UTC(2026, 11, 28)
+    const clock = clockAt(MIDNIGHT + hoursAfter * HOUR)
+    let nightly: number | undefined
+    const load = withSavedBars(
+      () => store,
+      (request) => fakePast({ since: MIDNIGHT - DAY, nightly }).load(request),
+      () => clock.now()
+    )
+    const saved = async function* () {
+      yield await Promise.resolve({
+        bars: [windowAt(MIDNIGHT, 0.5, 0.7)],
+        through: MIDNIGHT,
+      })
+    }
+    await beginNightlyTrust(store, "KXETH15M", saved())
+    await rememberNights(store, { nights: { ETH: MIDNIGHT - DAY } })
+    const through = async () => {
+      const until = clock.now() + 10 * MINUTE
+      await learn({ store, load, viewer, clock, until })
+      return [
+        (await readTrust(store, "KXETH15M"))?.through,
+        (await readTrust(store, "KXETH15M", "nightly"))?.through,
+      ]
+    }
+    const nightComes = async () => {
+      nightly = 0.7
+      await rememberNights(store, { nights: { ETH: MIDNIGHT } })
+    }
+    return { MIDNIGHT, clock, load, through, nightComes }
+  }
+
+  it("goes on with the nightly odds of a day whose first hours were read before its night came", async () => {
+    const { MIDNIGHT, clock, through, nightComes } = await withLateNight(10)
+    expect(await through()).toEqual([clock.now(), MIDNIGHT])
+    await nightComes()
+    for (const hours of [1, 3, 4, 4]) {
+      clock.pass(hours * HOUR)
+      expect(await through()).toEqual([clock.now(), clock.now()])
+    }
+  })
+
+  it("does so in the run in which the usual side takes the same hours from what was kept", async () => {
+    const late = await withLateNight(0)
+    const { MIDNIGHT, clock, load, through, nightComes } = late
+    expect(await through()).toEqual([MIDNIGHT, MIDNIGHT])
+    clock.pass(10 * HOUR)
+    // A run that was cut off after its first part.
+    const [from, to] = [MIDNIGHT + MINUTE, MIDNIGHT + 6 * HOUR]
+    await load({ series: "KXETH15M", from, to })
+    await nightComes()
+    expect(await through()).toEqual([clock.now(), clock.now()])
+  })
+
+  it("leaves no market out of the dataset because its result was late when learning read it", async () => {
+    const store = blobLike()
+    const MIDNIGHT = Date.UTC(2026, 11, 28)
+    const [from, until] = [5 * HOUR + 20 * MINUTE, 9 * HOUR + 40 * MINUTE].map(
+      (ms) => MIDNIGHT + ms
+    ) as [number, number]
+    const clock = clockAt(MIDNIGHT + 9 * HOUR + 6 * MINUTE)
+    const past = fakePast({ since: MIDNIGHT })
+    // Kalshi settles nothing for hours.
+    const kalshi: BarsLoader = async (request, signal, onWaiting) => {
+      const bars = await past.load(request, signal)
+      return bars.filter(({ closeTs }) => {
+        const isOpen =
+          clock.now() < until && closeTs >= from && closeTs <= until
+        if (isOpen) onWaiting?.(closeTs)
+        return !isOpen
+      })
+    }
+    const load = withSavedBars(
+      () => store,
+      kalshi,
+      () => clock.now()
+    )
+    const end = clock.now() + 10 * MINUTE
+    await learn({ store, load, viewer, clock, until: end })
+    clock.pass(18 * HOUR)
+    const deadline = clock.now() + 13 * MINUTE
+    await runHistory({ store, load, clock, deadline })
+    const day = (await loadDataset(store, "eth-15m"))?.shards.at(-1)
+    expect(day).toMatchObject({ markets: 96, missingEvents: 0 })
+  })
+
+  it("begins with the first saved day of a coin that it never learned, although Kalshi's archive holds that day", async () => {
+    const store = blobLike()
+    const clock = clockAt(NOW)
+    const { load } = fakePast()
+    // One window a day, and only of this coin.
+    const thin: BarsLoader = async (request) =>
+      request.series === "KXXRP15M"
+        ? (await load(request)).filter(({ closeTs }) => closeTs % DAY === 0)
+        : []
+    const kalshi = withSavedBars(
+      () => store,
+      Object.assign(thin, {
+        archiveEnd: () => Promise.resolve(NOW - 10 * DAY),
+      }),
+      () => clock.now()
+    )
+    const deadline = NOW + 13 * MINUTE
+    await runHistory({ store, load: kalshi, clock, deadline })
+    const until = NOW + 10 * MINUTE
+    await learn({ store, load: kalshi, viewer, clock, until })
+    const { info } = (await loadDataset(store, "xrp-15m")) ?? {}
+    const first = (await readTrust(store, "KXXRP15M"))?.learned?.first ?? 0
+    expect(first * DAY).toBe(Math.floor((info?.from ?? 0) / DAY) * DAY)
+    expect(NOW - first * DAY).toBeGreaterThan(44 * DAY)
   })
 
   it("says how many markets were settled between yes and no", async () => {
@@ -424,9 +538,43 @@ describe("learn", () => {
     expect(await run()).toBe(1)
     clock.pass(2 * HOUR + 50 * MINUTE)
     expect(await run()).toBe(0)
-    // Ten minutes past midnight the results of the day are in, and the trust changes by them.
-    clock.pass(20 * MINUTE)
+    // Two minutes past midnight. The trust of the new day comes from what closed before.
+    clock.pass(10 * MINUTE)
     expect(await run()).toBe(1)
+  })
+
+  it("asks again after ten minutes for what closed by midnight and had no result yet", async () => {
+    const store = blobLike()
+    const clock = clockAt(NOW)
+    const MIDNIGHT = Date.UTC(2026, 11, 29)
+    let isIn = false
+    let isAsked = false
+    const load: BarsLoader = (request, _signal, onWaiting) => {
+      if (request.series === "KXSOL15M")
+        return Promise.reject(new Error("Kalshi answered 503."))
+      if (request.series === "KXBTC15M") isAsked = true
+      if (!isIn && request.to >= MIDNIGHT) onWaiting?.(MIDNIGHT)
+      const missing = isIn ? [] : [MIDNIGHT]
+      return fakePast({ ...SHORT, missing }).load(request)
+    }
+    const run = async () => {
+      isAsked = false
+      const until = clock.now() + 10 * MINUTE
+      await learn({ store, load, viewer, clock, until })
+      const through = (await readTrust(store, "KXBTC15M"))?.through ?? 0
+      return [isAsked, (through - MIDNIGHT) / MINUTE]
+    }
+    await run()
+    clock.pass(9 * HOUR)
+    expect(await run()).toEqual([true, -15])
+    isIn = true
+    clock.pass(9 * MINUTE)
+    expect(await run()).toEqual([false, -15])
+    clock.pass(2 * MINUTE)
+    expect(await run()).toEqual([true, 0])
+    // What has closed since midnight can wait again.
+    clock.pass(30 * MINUTE)
+    expect(await run()).toEqual([false, 0])
   })
 
   it("tells the strategies too which results are still to come", async () => {

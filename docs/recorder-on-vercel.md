@@ -212,9 +212,11 @@ because Vercel runs overlapping shifts and other jobs in one process. A crash of
 one ends them all.
 
 **The nightly check** needs Kalshi's lists, minute prices and trades. It takes
-the same turn as the other bulk readers (`jobs/leases/kalshi.json`). When
-another job holds it, the check runs with the next pack job. It starts only
-with five minutes left and is stopped 20 seconds before the limit.
+the same turn as the other bulk readers (`jobs/leases/kalshi.json`) and stands
+in line for it, for five minutes at most ("Reading the past" in `docs/jobs.md`).
+When its turn does not come, the check runs with the next pack job, which keeps
+its place. It starts only with five minutes left and is stopped 20 seconds before
+the limit.
 
 **When the Blob store does not answer.** A shift keeps the lines in memory and
 puts them into its next part. It tries again until it has to end. What is

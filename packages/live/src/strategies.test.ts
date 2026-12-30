@@ -434,6 +434,33 @@ describe("advanceStrategies for a ladder rule", () => {
     expect(stats.markets).toBe(stats.trades)
   })
 
+  it("takes the windows of its hours from the saved days, and asks Kalshi only when one is missing", async () => {
+    const whole = await trustedStore(CLOSE)
+    while (await follow(whole, past(), NOW));
+    /** The windows are saved until `end`, and the hours are not. */
+    const recordWith = async (end: number) => {
+      const asked: string[] = []
+      const kalshi: BarsLoader = (request) => {
+        asked.push(request.series)
+        return past()(request)
+      }
+      const saved: BarsLoader["saved"] = async (request) =>
+        request.series === "KXBTCD" || request.from > end
+          ? null
+          : {
+              bars: await past()({ ...request, to: Math.min(request.to, end) }),
+              to: Math.min(request.to, end),
+            }
+      const store = await trustedStore(CLOSE)
+      while (await follow(store, Object.assign(kalshi, { saved }), NOW));
+      expect(await recordOf(store)).toEqual(await recordOf(whole))
+      return asked.filter((series) => series === "KXBTC15M").length
+    }
+    expect(await recordWith(CLOSE)).toBe(0)
+    // The step that goes past the saved days needs the windows after them.
+    expect(await recordWith(CLOSE - HOUR)).toBe(1)
+  })
+
   it("waits with an hour while the result of its window is still to come", async () => {
     const store = await trustedStore(CLOSE)
     while (await follow(store, past(CLOSE), NOW));

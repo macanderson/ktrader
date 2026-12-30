@@ -86,6 +86,12 @@ export interface BarsRequest {
   /** Close times, epoch ms, both ends included. */
   from: number
   to: number
+  /**
+   * The odds that are wanted: the usual ones when it is left out. What was kept of the
+   * markets before their coin had its night lacks the nightly ones, so with "nightly" that
+   * is no answer. What Kalshi answers has them as soon as the night is there.
+   */
+  numbers?: Numbers
 }
 
 /** Markets that trade at the same time and are asked for together. */
@@ -111,10 +117,10 @@ export interface BarsLoader {
   archiveEnd?: (signal?: AbortSignal) => Promise<number>
   /**
    * The first days of a period, as far as they are saved without a gap. Null when not even
-   * the first one is. Kalshi is asked nothing. With "nightly" a day counts only when all
-   * its markets have the odds of the nightly numbers. Not there when nothing is saved.
+   * the first one is. Kalshi is asked nothing. A day counts only when all its markets have
+   * the odds that are wanted. Not there when nothing is saved.
    */
-  saved?: (request: BarsRequest, numbers?: Numbers) => Promise<SavedBars | null>
+  saved?: (request: BarsRequest) => Promise<SavedBars | null>
 }
 
 /** Every market of a period that closed by `to`. */
@@ -271,7 +277,11 @@ export async function beginningOf(
   return outsideArchive(load, series, start, now, signal, numbers)
 }
 
-/** `start`, or a day after the end of Kalshi's archive when that is later. What is saved need not come from there. */
+/**
+ * `start`, or a day after the end of Kalshi's archive when that is later. What is saved need
+ * not come from there: then it is `start` all the same, or the midnight after it, because a
+ * dataset begins with a whole day.
+ */
 async function outsideArchive(
   load: BarsLoader,
   series: PastSeries,
@@ -280,13 +290,25 @@ async function outsideArchive(
   signal?: AbortSignal,
   numbers?: Numbers
 ): Promise<number> {
-  const first = start + stepOf(series)
-  if (await load.saved?.({ series, from: first, to: first }, numbers))
-    return start
+  const isSavedFrom = async (ts: number): Promise<boolean> => {
+    const first = ts + stepOf(series)
+    const found = await load.saved?.({
+      series,
+      from: first,
+      to: first,
+      numbers,
+    })
+    return found !== undefined && found !== null
+  }
+  if (await isSavedFrom(start)) return start
   const archived = await load.archiveEnd?.(signal)
-  return archived === undefined
-    ? start
-    : Math.max(start, lastClose(series, Math.min(now, archived + DAY)))
+  if (archived === undefined) return start
+  const outside = lastClose(series, Math.min(now, archived + DAY))
+  if (outside <= start) return start
+  const midnight = Math.ceil(start / DAY) * DAY
+  return midnight < outside && (await isSavedFrom(midnight))
+    ? midnight
+    : outside
 }
 
 /** Kalshi's archive never came this close. Whoever has read further need not ask where it ends. */
@@ -335,9 +357,9 @@ export async function nextBars(
   const newest = lastClose(series, now)
   const upTo = Math.min(newest, through + atOnce(series, newest - through))
   if (upTo <= through) return null
-  const asked = { series, from: through + step, to: upTo }
+  const asked = { series, from: through + step, to: upTo, numbers }
   const waiting = new Set<number>()
-  const saved = await load.saved?.(asked, numbers)
+  const saved = await load.saved?.(asked)
   const { bars, to } = saved ?? {
     bars: await load(asked, signal, (closeTs) => waiting.add(closeTs)),
     to: upTo,

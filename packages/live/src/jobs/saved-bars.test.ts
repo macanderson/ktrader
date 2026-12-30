@@ -107,10 +107,11 @@ describe("saved days", () => {
       () => NOW
     )
     const all = { series, from: MONDAY + MINUTE, to: NOW }
-    expect((await saved?.(all, "nightly"))?.to).toBe(TUESDAY)
+    const nightly = { ...all, numbers: "nightly" } as const
+    expect((await saved?.(nightly))?.to).toBe(TUESDAY)
     expect((await saved?.(all))?.to).toBe(WEDNESDAY)
-    const second = { ...all, from: TUESDAY + MINUTE }
-    expect(await saved?.(second, "nightly")).toBeNull()
+    const second = { ...nightly, from: TUESDAY + MINUTE }
+    expect(await saved?.(second)).toBeNull()
   })
 
   it("are not even looked for while the first day is not over", async () => {
@@ -192,6 +193,60 @@ describe("parts of a day", () => {
     const after = { ...day, from: late + MINUTE }
     await read(after, undefined, (ts) => waiting.push(ts))
     expect(waiting).toEqual([])
+  })
+
+  it("are not kept with an event that has no result before their day is due", async () => {
+    const store = blobLike()
+    const late = TUESDAY + 5 * HOUR
+    let now = TUESDAY + 13 * HOUR
+    const load: BarsLoader = (request, signal, onWaiting) => {
+      const hasResult = now >= TUESDAY + 14 * HOUR
+      if (!hasResult && request.from <= late && late <= request.to)
+        onWaiting?.(late)
+      return fakePast({ missing: hasResult ? [] : [late] }).load(request)
+    }
+    const read = withSavedBars(
+      () => store,
+      load,
+      () => now
+    )
+    // Learning reads the hours that are over. Both parts are, and one lacks a result.
+    const hours = { ...day, to: TUESDAY + 10 * HOUR }
+    expect(await read(hours)).toHaveLength(39)
+    expect(await partsIn(store)).toEqual([])
+    now = TUESDAY + 15 * HOUR
+    await read({ ...day, to: TUESDAY + 12 * HOUR })
+    expect(await partsIn(store)).toHaveLength(2)
+    // The history job reads the day once it is due, and finds every market.
+    now = WEDNESDAY + 3 * HOUR
+    const waiting: number[] = []
+    const bars = await read(day, undefined, (ts) => waiting.push(ts))
+    expect(bars).toEqual(windowsOf(WEDNESDAY))
+    expect(waiting).toEqual([])
+  })
+
+  it("are read once more for the nightly odds when they are from before the night was there", async () => {
+    const store = blobLike()
+    const early = fakePast()
+    const usual = withSavedBars(
+      () => store,
+      early.load,
+      () => NOW
+    )
+    await usual(day)
+    const { load, asked } = fakePast({ nightly: 0.6 })
+    const read = withSavedBars(
+      () => store,
+      load,
+      () => NOW
+    )
+    // The usual side has all it needs.
+    expect(await read(day)).toEqual(windowsOf(WEDNESDAY))
+    expect(asked).toEqual([])
+    const nightly = { ...day, numbers: "nightly" } as const
+    for (const _ of ["from Kalshi", "from the parts"])
+      expect(await read(nightly)).toEqual(windowsOf(WEDNESDAY, 0.6))
+    expect(asked).toHaveLength(4)
   })
 
   it("are not made of the last hours, whose results are still coming in", async () => {

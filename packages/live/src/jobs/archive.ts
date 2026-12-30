@@ -49,6 +49,7 @@ import type { Turns } from "./lease"
 import { sentenceOf } from "./learn"
 import type { JobReport, JobTools } from "./report"
 import { abortAt, problemOf, reportOf } from "./report"
+import { forgetParts, partsFolder } from "./saved-bars"
 import { isSealedDay } from "./seal"
 
 const SECOND = 1_000
@@ -209,13 +210,14 @@ const dayName = (dayEnd: number): string =>
   new Date(dayEnd - DAY).toISOString().slice(0, 10)
 const nameOf = (series: string, day: string): string =>
   `archive/${series}/${day}.json.gz`
-/** "jobs/parts/archive/KXBTCD/2026-12-27/3.json.gz" for the part until 3 AM. */
-const partsOf = (series: string, dayEnd: number): string[] =>
+/** Where the parts of a series wait: "jobs/parts/archive/KXBTCD/<end>.json.gz" for the part until then. */
+const partsKey = (series: string): string => `archive/${series}`
+/** The ends of the parts that a day of the series is read in, the first one first. None when it is read at once. */
+const partsOf = (series: string, dayEnd: number): number[] =>
   IN_PARTS.has(series)
     ? Array.from(
         { length: DAY / PART_MS },
-        (_, i) =>
-          `jobs/parts/archive/${series}/${dayName(dayEnd)}/${((i + 1) * PART_MS) / HOUR}.json.gz`
+        (_, i) => dayEnd - DAY + (i + 1) * PART_MS
       )
     : []
 
@@ -408,11 +410,11 @@ export async function runArchive(
       const readDay = async (): Promise<ArchiveDay | null> => {
         if (parts.length === 0) return readPeriod(next.through, dayEnd)
         const markets: ArchivedMarket[] = []
-        for (const [i, name] of parts.entries()) {
-          const from = next.through + i * PART_MS
+        for (const to of parts) {
+          const name = `${partsFolder(partsKey(next.name))}${to}.json.gz`
           let part = await readDocument(store, name)
           if (!part) {
-            part = await readPeriod(from, from + PART_MS)
+            part = await readPeriod(to - PART_MS, to)
             if (!part) return null
             await saveDocument(store, name, part)
           }
@@ -442,7 +444,8 @@ export async function runArchive(
               : 0),
         },
       }))
-      await store.remove(parts)
+      if (parts.length > 0)
+        await forgetParts(store, partsKey(next.name), dayEnd)
       state.through[next.name] = dayEnd
       did.days[next.name] = (did.days[next.name] ?? 0) + 1
       did.markets += markets.length

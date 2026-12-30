@@ -1,7 +1,8 @@
 /**
  * The jobs that read the past, together as they run on Vercel, each in a process of its
- * own: learning every minute, the datasets and the archive every quarter of an hour. Kalshi
- * refuses seven of eight requests all the time, and every series still catches up.
+ * own: learning every minute, the datasets and the archive every quarter of an hour, and the
+ * recorder's check once an hour. Kalshi refuses seven of eight requests all the time, and
+ * every series still catches up.
  */
 import type { DocumentStore } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db/viewer"
@@ -22,6 +23,9 @@ import {
 import { DATASETS, readHistoryState, runHistory } from "./history"
 import { BULK_PACE, bulkRest } from "./kalshi"
 import { learn } from "./learn"
+import type { NightlySummary, PackSummary } from "./record/pack"
+import { runPack } from "./record/pack"
+import { sleep } from "./report"
 import { withSavedBars } from "./saved-bars"
 import { blobLike } from "./testing/market"
 
@@ -62,11 +66,46 @@ async function upToDate(): Promise<DocumentStore> {
   return store
 }
 
-/** The three jobs on their schedule in `apps/web/vercel.json`. */
-function schedule(store: DocumentStore): { everyMinute(): void } {
+const NOTHING_PACKED: PackSummary = {
+  hasSecondCopy: true,
+  packed: [],
+  removedParts: 0,
+  lateParts: 0,
+  badParts: 0,
+  waiting: [],
+  problems: [],
+}
+
+/** The jobs on their schedule in `apps/web/vercel.json`. */
+function schedule(store: DocumentStore): {
+  everyMinute(): void
+  /** For each run of the pack job that has asked for a turn, whether it got one. */
+  checks: boolean[]
+} {
+  const checks: boolean[] = []
+  /** A check that is due every hour, and reads for three minutes. */
+  const nightly = async ({
+    turn,
+  }: {
+    turn: () => Promise<(() => Promise<void>) | null>
+  }): Promise<NightlySummary> => {
+    const giveBack = await turn()
+    checks.push(giveBack !== null)
+    if (giveBack) await sleep(system, 3 * MINUTE)
+    await giveBack?.()
+    return { day: "", ran: true, line: null, posted: null, why: null }
+  }
+  const packing = {
+    second: null,
+    oneCopyWhy: null,
+    packAfterMs: 0,
+    pack: () => Promise.resolve(NOTHING_PACKED),
+    nightly,
+  }
   const load = () => withSavedBars(() => store, createBarsLoader(bulkRest()))
   const [learning, history, archive] = [load(), load(), bulkRest()]
   return {
+    checks,
     everyMinute() {
       const now = Date.now()
       const minute = (now / MINUTE) % 15
@@ -75,6 +114,7 @@ function schedule(store: DocumentStore): { everyMinute(): void } {
       void learn({ store, load: learning, viewer, clock: system, until })
       if (minute === 7) void runHistory({ ...tools, load: history })
       if (minute === 13) void runArchive({ ...tools, rest: archive })
+      if (now % HOUR === 10 * MINUTE) void runPack({ ...tools, ...packing })
     },
   }
 }
@@ -125,6 +165,9 @@ it("catches up with every series although Kalshi refuses seven of eight requests
     expect(
       (await readArchiveDay(store, series, "2026-11-17", Date.now()))?.markets
     ).toHaveLength(48)
+  // The recorder's check asks once an hour. Whoever is before it in line comes once before it.
+  expect(jobs.checks.length).toBeGreaterThan(4)
+  expect(jobs.checks.join(" ")).not.toContain("false false false")
   // One of the three reads at a time. Each starts with what its own process has saved up.
   expect(mostWithin(kalshi.requests, MINUTE)).toBeLessThanOrEqual(
     3 * BULK_PACE.capacity + 60 * BULK_PACE.perSecond

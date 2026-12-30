@@ -7,7 +7,7 @@
  * were saved before their coin had nights get theirs later (`jobs/nightly-days.ts`).
  */
 import type { MarketBars } from "@ktrader/core"
-import type { ModelNight } from "@ktrader/core/pricing/nightly"
+import type { ModelNight, Numbers } from "@ktrader/core/pricing/nightly"
 import { pastForecasts } from "@ktrader/core/pricing/past-forecasts"
 import type { MinuteClose } from "@ktrader/core/pricing/volatility"
 
@@ -16,6 +16,13 @@ const DAY = 86_400_000
 /** The midnight whose night holds just before `closeTs`. */
 export const midnightBefore = (closeTs: number): number =>
   Math.floor((closeTs - 1) / DAY) * DAY
+
+/** Whether each of these markets has the odds that these numbers give. The usual ones are always there. */
+export const haveOddsOf = (
+  markets: readonly MarketBars[],
+  numbers: Numbers | undefined
+): boolean =>
+  numbers !== "nightly" || markets.every(({ nightly }) => nightly !== undefined)
 
 /**
  * `minutes` and `nights` are those of the markets' coin, oldest first. The minutes

@@ -7,10 +7,11 @@
  * came first. There are three ways to it:
  * - `takeTurns`, for a job that waits for its turn and gives the lease back in between
  *   whenever somebody waits: the datasets and the archive.
- * - `waitForLease`, for one that waits and then keeps it: the nights.
+ * - `waitForLease`, for one that waits and then keeps it: the nights, and the recorder's
+ *   nightly check.
  * - `takeLease`, for one that asks again later. Learning does that every minute, and keeps
  *   its place in line until then (`Queued`). A job without a place gets the lease only when
- *   nobody waits.
+ *   nobody waits: the days before learning began (`earlier-days.ts`).
  *
  * Whoever leaves without a turn and comes back under the same name within `KEPT_MS` has
  * waited all the time. Otherwise a job that never gets there in one run would never get there.
@@ -38,8 +39,11 @@ const LOOK_AGAIN_MS = 5 * SECOND
 const WANTED_MS = 3 * LOOK_AGAIN_MS
 /** A little longer than a whole run of learning. The jobs that wait still have time for a day of data after it. */
 export const LEASE_PATIENCE_MS = 300 * SECOND
-/** How long the time stays known at which a job came that left without a turn. It holds nobody up. */
-const KEPT_MS = 3_600 * SECOND
+/**
+ * How long the time stays known at which a job came that left without a turn. It holds nobody
+ * up. The rarest job comes once an hour (the pack job), and not always at the same minute.
+ */
+const KEPT_MS = 7_200 * SECOND
 /** How long a job reads that takes turns before it looks whether somebody waits. */
 export const TURN_MS = 120 * SECOND
 

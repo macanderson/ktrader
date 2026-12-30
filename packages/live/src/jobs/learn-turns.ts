@@ -4,10 +4,15 @@
  * to are the first ones of the next run. Of those that never had a turn the first one in
  * `PAST_SERIES` comes first.
  *
- * The windows of the last hours can wait: the trust in our own odds only changes at
- * midnight (UTC). So while a series has days to catch up with, the ones that have none are
- * read every three hours and right after midnight, and not after every window. That is a
- * quarter of what reading every window costs.
+ * The windows of the last hours can wait, because whoever trades by the trust in our own
+ * odds goes by what the days before today (UTC) have taught. So while a series has days to
+ * catch up with, the ones that have none are read every three hours and not after every
+ * window. That is a quarter of what reading every window costs.
+ *
+ * What closed by the last midnight cannot wait: the trust of today lacks it until it is in.
+ * So from midnight on every series is due that is not that far, and asked for again every ten
+ * minutes until it is. Until its turn comes the trust of today lacks up to three hours of
+ * evidence. When no series is behind it only lacks the last window, for about a minute.
  *
  * "jobs/learning.json" remembers the turns.
  */
@@ -22,10 +27,8 @@ const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
 /** Well below the six hours after which the health page calls learning late. */
 const PAUSE_MS = 180 * MINUTE
-/** The results of a day are in this long after its midnight. */
-const RESULTS_IN_MS = 10 * MINUTE
-const dayWithResults = (ts: number): number =>
-  Math.floor((ts - RESULTS_IN_MS) / DAY)
+/** The same for what the trust of today lacks: Kalshi did not have the results a moment ago. */
+const PAUSE_FOR_TODAY_MS = 10 * MINUTE
 
 interface Turn {
   /** When it began. */
@@ -45,8 +48,11 @@ const document = jsonDocument<SavedTurns>("jobs/learning.json", (saved) =>
 export interface LearnTurns {
   /** The same ones, with the one first that was read longest ago. */
   inOrder<T extends { series: PastSeries }>(all: readonly T[]): T[]
-  /** Whether a series has nothing to catch up with, was read a short while ago, and holds up others that are behind. */
-  canWait(series: PastSeries, now: number): boolean
+  /**
+   * Whether a series has nothing to catch up with, was read a short while ago, and holds up
+   * others that are behind. `from` is the first close that it wants.
+   */
+  canWait(series: PastSeries, from: number, now: number): boolean
   begin(series: PastSeries, now: number): Promise<void>
   end(series: PastSeries, isBehind: boolean): Promise<void>
 }
@@ -68,13 +74,13 @@ export async function readTurns(store: DocumentStore): Promise<LearnTurns> {
         (a, b) =>
           (turns.get(a.series)?.ts ?? 0) - (turns.get(b.series)?.ts ?? 0)
       ),
-    canWait(series, now) {
+    canWait(series, from, now) {
       const own = turns.get(series)
+      const isForToday = from <= Math.floor(now / DAY) * DAY
       return (
         own !== undefined &&
         !own.isBehind &&
-        now - own.ts < PAUSE_MS &&
-        dayWithResults(own.ts) === dayWithResults(now) &&
+        now - own.ts < (isForToday ? PAUSE_FOR_TODAY_MS : PAUSE_MS) &&
         PAST_SERIES.some((one) => turns.get(one)?.isBehind !== false)
       )
     },

@@ -351,6 +351,30 @@ describe("runArchive", () => {
     expect(day?.markets).toHaveLength(74)
   })
 
+  it("removes the parts of a day that a run left behind", async () => {
+    const memory = blobLike()
+    let isCutOff = true
+    const store: DocumentStore = {
+      ...memory,
+      // The function ends after the day was saved, before its parts are gone.
+      remove: (names) =>
+        isCutOff && names.some((name) => name.startsWith("jobs/parts/"))
+          ? Promise.reject(new Error("The function was stopped."))
+          : memory.remove(names),
+    }
+    const { rest, asked } = fakeArchive(NOW - 2 * DAY - 12 * HOUR)
+    await run(store, rest, clockAt(NOW), 800, ["KXBTCD"])
+    expect((await readArchiveState(store)).through.KXBTCD).toBe(utc(11, 20))
+    const parts = async () => (await store.list("jobs/parts/")).documents
+    expect(await parts()).toHaveLength(8)
+
+    isCutOff = false
+    asked.markets.length = 0
+    await run(store, rest, clockAt(utc(11, 21, 3)), 800, ["KXBTCD"])
+    expect(asked.markets).toHaveLength(8)
+    expect(await parts()).toEqual([])
+  })
+
   it("starts another day only when there is time for a part of it", async () => {
     const store = blobLike()
     const clock = clockAt(NOW)

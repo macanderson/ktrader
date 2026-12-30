@@ -16,6 +16,7 @@ import { coinOfTicker } from "@ktrader/kalshi/coins"
 import type { BarsLoader, BarsRequest, PastSeries } from "../bars"
 import { isBetween, PAST_SERIES } from "../bars"
 import type { Clock } from "../clock"
+import { haveOddsOf } from "../nightly-odds"
 import { nightsHoldUntil, readNightsState } from "../nights"
 import type { NightsState } from "../nights"
 import { advanceStrategies } from "../strategies"
@@ -98,9 +99,10 @@ function rememberLast(load: BarsLoader): BarsLoader {
     { from: number; to: number; bars: MarketBars[]; waiting: number[] }
   >()
   return async (request, signal, onWaiting) => {
-    const { series, from, to } = request
+    const { series, from, to, numbers } = request
     let known = last.get(series)
-    if (known?.from !== from || known.to !== to) {
+    const isSame = known?.from === from && known.to === to
+    if (!known || !isSame || !haveOddsOf(known.bars, numbers)) {
       const waiting: number[] = []
       const bars = await load(request, signal, (ts) => waiting.push(ts))
       known = { from, to, bars, waiting }
@@ -139,10 +141,11 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
     }
     leases.set(job, lease)
   }
-  const takeTurn = async (): Promise<void> => {
+  /** `from` is the first close that is wanted. 0 for somebody who does not know yet where to begin. */
+  const takeTurn = async (from: number): Promise<void> => {
     if (reading.hasTurn) return
     const now = clock.now()
-    if (turns.canWait(reading.series, now)) throw new NotNow()
+    if (turns.canWait(reading.series, from, now)) throw new NotNow()
     const kalshi = leases.get(KALSHI_LEASE)
     if (kalshi && until - now < LONGEST_STEP_MS) {
       reading.stopped = "behind"
@@ -169,14 +172,14 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
   const { archiveEnd, saved } = request.load
   const load: BarsLoader = Object.assign(
     rememberLast(async (bars, signal, onWaiting) => {
-      await takeTurn()
+      await takeTurn(bars.from)
       const found = await request.load(bars, signal, onWaiting)
       count(found)
       return found
     }),
     archiveEnd && {
       archiveEnd: async (signal?: AbortSignal) => {
-        await takeTurn()
+        await takeTurn(0)
         return archiveEnd(signal)
       },
     },
