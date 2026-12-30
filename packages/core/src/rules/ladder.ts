@@ -51,7 +51,9 @@ export const tailsOf = (rule: Pick<Rule, "market">): Tails | undefined =>
 /** The strike of the 15-minute window on the same coin that closes with the hour. Null while it is not known. */
 export function windowStrike(
   hour: Pick<MarketSpec, "coin" | "closeTs">,
-  markets: Iterable<MarketSpec>
+  markets: Iterable<
+    Pick<MarketSpec, "coin" | "kind" | "openTs" | "closeTs" | "floorStrike">
+  >
 ): number | null {
   for (const one of markets)
     if (

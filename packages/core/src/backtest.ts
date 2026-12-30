@@ -50,6 +50,12 @@ export interface MarketBars {
   /** How far Bitcoin moved in the window before, in standard deviations. Null when unknown, and for the hourly markets. */
   lastWindowSd: number | null
   /**
+   * For an hourly level: the strike of the 15-minute window on the same coin that closes
+   * with it (`withWindowStrikes` in `sim/ladder-hour.ts`). A ladder rule picks its strikes
+   * around it, so it needs no second dataset. Left out where that window is not known.
+   */
+  windowStrike?: number
+  /**
    * Where the numbers behind `odds`, `expectedMove` and `lastWindowSd` come from, as
    * `entry.numbers` of a rule says it. Left out, they are the coin's fixed ones.
    */
