@@ -187,7 +187,8 @@ export interface Lessons extends Pick<NextBars, "through"> {
 
 /**
  * Begins the trust in the odds of the nightly numbers with days that are saved, oldest
- * first: reading those weeks from Kalshi again would take hours. Says whether it has
+ * first: reading those weeks from Kalshi again would take hours. It goes as far as the
+ * last day with such odds, and `advanceTrust` goes on from there. Says whether it has
  * begun now. It does not where it had, and where no market has such odds.
  */
 export async function beginNightlyTrust(
@@ -202,7 +203,7 @@ export async function beginNightlyTrust(
   let state: TrustState | null = null
   for await (const { bars, through } of days) {
     const known = withOddsOf("nightly", bars)
-    if (state || known.length > 0)
+    if (known.length > 0)
       state = learnMore(state, earlier, { bars: known, through })
   }
   return state !== null && (await document.replace(store, state, etag)) !== null

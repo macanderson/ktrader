@@ -1,27 +1,15 @@
 import type { ModelNight } from "@ktrader/core/pricing/nightly"
-import { modelOf } from "@ktrader/core/pricing/volatility-coins"
 import { memoryStore } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
 import { addNights, readNights } from "./nights"
+import { nightOf as bitcoinNightOf } from "./testing/nights"
 
 const DAY = 24 * 60 * 60_000
 const NIGHT = Date.UTC(2027, 2, 10)
 
-/** A night whose numbers are the coin's fixed ones, only a little larger or smaller. */
-const nightOf = (ts: number, factor = 1, coin = "ETH"): ModelNight => {
-  const model = modelOf(coin)
-  if (!model) throw new Error(`no numbers for ${coin}`)
-  return {
-    ts,
-    hours: model.hours.map((hour) => hour * factor),
-    minutes: [...model.minutes],
-    horizons: model.horizons.map(({ minutes, weights }) => ({
-      minutes,
-      weights: [...weights],
-    })),
-  }
-}
+const nightOf = (ts: number, lively = 1): ModelNight =>
+  bitcoinNightOf(ts, lively, "ETH")
 
 describe("the nights of a coin", () => {
   it("keeps one document for each coin, which says from which night its numbers are", async () => {

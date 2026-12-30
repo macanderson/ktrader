@@ -43,7 +43,7 @@ import {
   RESULT_WAIT_MS,
   startFor,
 } from "../bars"
-import { nightsHoldUntil, readNightsState } from "../nights"
+import { readNightsState } from "../nights"
 import { beginNightlyTrust } from "../trust"
 import { KALSHI_LEASE, waitForLease } from "./lease"
 import type { Lease } from "./lease"
@@ -267,12 +267,15 @@ export async function runHistory(
     const isStale = (plan: DatasetPlan): boolean =>
       state.lockedFrom[plan.id] !== undefined &&
       state.lockedFrom[plan.id] !== lockedFrom
-    const nights = await readNightsState(store)
-    /** Until when the saved days of a dataset can have the odds of the nightly numbers. One that has not begun has no days. */
+    const { nights } = await readNightsState(store)
+    /**
+     * Until when the saved days of a dataset can get the odds of the nightly numbers: a
+     * coin's index is there up to its newest night. A dataset that has not begun has no days.
+     */
     const nightlyUntil = (plan: DatasetPlan): number =>
       state.lockedFrom[plan.id] === undefined
         ? 0
-        : Math.min(through(plan), nightsHoldUntil(nights, coinIdOf(plan)))
+        : Math.min(through(plan), nights[coinIdOf(plan)] ?? 0)
     const lacksNightly = (plan: DatasetPlan): boolean =>
       (state.nightly?.[plan.id] ?? 0) < nightlyUntil(plan)
     const hasWork = (plan: DatasetPlan): boolean =>
@@ -417,7 +420,8 @@ export async function runHistory(
           saved = await publish(plan, days.shards, saved.emptyDays ?? [])
           did.nightly[plan.id] = days.added
         }
-        if (reached === until)
+        // From a dataset with days to come, learning would have to read those from Kalshi once more.
+        if (reached === until && !isBehind(plan))
           await beginNightlyTrust(store, plan.series, savedDays(store, saved))
       }
       await updateDocument(store, document, (before) => ({

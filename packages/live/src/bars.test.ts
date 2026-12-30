@@ -1,6 +1,5 @@
 import type { MarketSpec } from "@ktrader/core"
 import type { ModelNight } from "@ktrader/core/pricing/nightly"
-import { BITCOIN_MODEL } from "@ktrader/core/pricing/volatility-coins"
 import { memoryStore, publishDataset, saveShard } from "@ktrader/db"
 import { BITCOIN, UPDOWN_SERIES, upDownOfTicker } from "@ktrader/kalshi/coins"
 import type { Candle } from "@ktrader/kalshi/normalize"
@@ -26,6 +25,7 @@ import { addNightlyOdds, savedDays } from "./jobs/nightly-days"
 import { addNights, createNightsOf } from "./nights"
 import { fakeCharts } from "./testing/fake-charts"
 import { fakePast } from "./testing/fake-past"
+import { nightOf } from "./testing/nights"
 import { hourSpecs, windowSpec } from "./testing/specs"
 
 const MINUTE = 60_000
@@ -348,16 +348,6 @@ describe("createBarsLoader", () => {
 describe("the odds of the nightly numbers", () => {
   const DAY = 24 * HOUR
   const MIDNIGHT = Date.UTC(2026, 11, 28)
-  /** Bitcoin's fixed numbers as a night. With `lively` they expect larger moves. */
-  const nightOf = (ts: number, lively = 1): ModelNight => ({
-    ts,
-    hours: BITCOIN_MODEL.hours,
-    minutes: BITCOIN_MODEL.minutes,
-    horizons: BITCOIN_MODEL.horizons.map(({ minutes, weights }) => ({
-      minutes,
-      weights: weights.map((w, i) => (i === 0 ? w + 2 * Math.log(lively) : w)),
-    })),
-  })
   const windows = { series: "KXBTC15M", from: MIDNIGHT - HOUR, to: CLOSE }
 
   it("stand beside the usual ones, which stay as they are", async () => {

@@ -1,0 +1,50 @@
+/** Made-up nights and days of a coin's index, for tests that need no real ones. */
+import type { ModelNight } from "@ktrader/core/pricing/nightly"
+import { modelOf } from "@ktrader/core/pricing/volatility-coins"
+import { createRandom } from "@ktrader/core/testing/random"
+
+import type { IndexDay } from "../index-days"
+
+const DAY = 86_400_000
+const MINUTES_A_DAY = 1_440
+
+/**
+ * A coin's fixed numbers as the night of midnight `ts`, so the odds from it are the
+ * usual ones. With `lively` it expects moves that are so many times as large.
+ */
+export function nightOf(ts: number, lively = 1, coin = "BTC"): ModelNight {
+  const model = modelOf(coin)
+  if (!model) throw new Error(`no numbers for ${coin}`)
+  return {
+    ts,
+    hours: model.hours,
+    minutes: model.minutes,
+    horizons: model.horizons.map(({ minutes, weights }) => ({
+      minutes,
+      weights: weights.map((weight, i) =>
+        i === 0 ? weight + 2 * Math.log(lively) : weight
+      ),
+    })),
+  }
+}
+
+/** The day that ends at midnight `to`: a walk around `price` that is another one every day. `size` makes its steps larger. */
+export function indexDayOf(to: number, price = 50_000, size = 1): IndexDay {
+  const random = createRandom(to / DAY)
+  const moved: number[] = []
+  const closes: number[] = []
+  let close = price
+  for (let minute = 0; minute < MINUTES_A_DAY; minute++) {
+    let squares = 0
+    for (let step = 0; step < 4; step++) {
+      // Back towards the price, so that one day never drifts away from the next.
+      const pull = (Math.log(price / close) * size) / 500
+      const by = pull + (random.uniform() - 0.5) * 5e-4 * size
+      close *= Math.exp(by)
+      squares += by * by
+    }
+    moved.push(squares)
+    closes.push(close)
+  }
+  return { to, moved, closes }
+}
