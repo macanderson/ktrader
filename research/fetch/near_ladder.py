@@ -35,6 +35,7 @@ from ladders import market_frame
 
 EASTERN = ZoneInfo("America/New_York")
 NAMES = 150  # market names in one request
+LIVE = pd.Timedelta(days=60)  # older events are not worth asking whether the live tier still has them
 PERIODS = 9_500  # documented cap 10,000: markets x minutes
 
 
@@ -72,21 +73,22 @@ def by_name(api: Kalshi, series: str, windows: pd.DataFrame, grids: list[tuple[l
         wanted = [g for g, only in grids if only in ("", hour)]
         names += [f"{event_of(series, w.close_time)}-T{x}" for x in levels(w.window_strike, wanted, each_side)]
     parts = [names[i : i + NAMES] for i in range(0, len(names), NAMES)]
-    tiers = [("/historical/markets", "historical"), ("/markets", "live")]
-    if windows["close_time"].min() > pd.Timestamp(api.get("/historical/cutoff")["market_settled_ts"]):
-        tiers = tiers[1:]
 
     def ask(part: list[str]) -> pd.DataFrame:
-        frames = []
-        for path, source in tiers:
-            answer = api.get(path, tickers=",".join(part), limit=1000) or {}
-            frames.append(market_frame(answer.get("markets") or [], series, source))
-            part = [t for t in part if t not in set(frames[-1]["ticker"])]
-            if len(frames[-1]):
-                break
-        return pd.concat(frames)
+        answer = api.get("/historical/markets", tickers=",".join(part), limit=1000) or {}
+        return market_frame(answer.get("markets") or [], series, "historical")
 
     return pd.concat(list(pool.map(ask, parts)), ignore_index=True)
+
+
+def by_event(api: Kalshi, series: str, windows: pd.DataFrame, pool: ThreadPoolExecutor) -> pd.DataFrame:
+    """Whole ladders, one event at a time for 10 tokens.  An archived event answers without its markets."""
+
+    def ask(close: pd.Timestamp) -> pd.DataFrame:
+        event = (api.get(f"/events/{event_of(series, close)}", with_nested_markets="true") or {}).get("event") or {}
+        return market_frame(event.get("markets") or [], series, "live")
+
+    return pd.concat(list(pool.map(ask, windows["close_time"])), ignore_index=True)
 
 
 def by_list(api: Kalshi, series: str, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
@@ -168,7 +170,11 @@ def main() -> None:
     with ThreadPoolExecutor(o.workers) as pool:
         if not file.exists():
             if o.grid:
-                found = by_name(api, o.ladder, windows, grids_of(o.grid), o.each_side, pool)
+                found = by_event(api, o.ladder, windows[windows["close_time"] > pd.Timestamp.now(tz="UTC") - LIVE], pool)
+                rest = windows[~windows["close_time"].isin(found["close_time"])]
+                print(f"{o.ladder}: {found['event_ticker'].nunique()} hours by event, {len(rest)} by name, {api.told()}", flush=True)
+                if len(rest):
+                    found = pd.concat([found, by_name(api, o.ladder, rest, grids_of(o.grid), o.each_side, pool)], ignore_index=True)
             else:
                 found = by_list(api, o.ladder, start, end)
             atomic_write_parquet(nearest(found, windows, o.each_side), file)
@@ -196,9 +202,12 @@ def main() -> None:
             print(o.name, json.dumps(line), f"{(time.monotonic() - began) / 60:.1f} min, {api.told()}", flush=True)
 
         def live(day: str) -> tuple[str, list[tuple]]:
-            """A day that is still in the live tier takes four requests, so several days run at once."""
+            """A day that is still in the live tier takes four requests, so several days run at once.
+
+            The live tier keeps candles for some days longer than the archive's cutoff says, so ``source`` does not decide.
+            """
             part = days.get_group(day)
-            rows = live_candles(api, part[part["source"] == "live"], o.minutes) if (part["source"] == "live").any() else []
+            rows = live_candles(api, part, o.minutes) if part["close_time"].max() > pd.Timestamp.now(tz="UTC") - LIVE else []
             if {r[0] for r in rows} >= set(part["ticker"]):
                 save(day, part, rows)
                 return day, []
