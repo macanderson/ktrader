@@ -4,6 +4,7 @@
  */
 import type {
   Book,
+  Ending,
   Fill,
   MarketView,
   Order,
@@ -12,9 +13,8 @@ import type {
   Quote,
   SeenBook,
   SeenQuote,
-  Side,
 } from "@ktrader/core"
-import { CENT } from "@ktrader/core"
+import { CENT, PRICE_ONE } from "@ktrader/core"
 import type { Account } from "@ktrader/core/risk/account"
 import {
   applyFill,
@@ -90,8 +90,8 @@ export function remainderFills(
  *
  * So a run gets the result of what it bought, whichever run is on by then. When a
  * later run sells what an earlier one bought, the later one gets the price of its
- * sale and the earlier one the result, as in the trade record: of a contract and
- * its opposite exactly one pays, so the two add up to what the account made.
+ * sale and the earlier one the result, as in the trade record: a contract and its
+ * opposite pay one dollar together, so the two add up to what the account made.
  *
  * The account replays the fills of a market in the order in which they traded. A
  * share takes them as they are heard. When one comes late, the profit that a run
@@ -119,7 +119,7 @@ export function shareFill(
   shares: Shares,
   runId: string,
   fill: Fill,
-  result: Side | undefined
+  result: Ending | undefined
 ): { shares: Shares; gain: RunGain } {
   const runs = shares[fill.ticker]
   const before = runs?.[runId] ?? flatPosition(fill.ticker)
@@ -139,7 +139,7 @@ export function shareFill(
 export function shareResult(
   shares: Shares,
   ticker: string,
-  result: Side
+  result: Ending
 ): { shares: Shares; gains: RunGain[] } {
   const { [ticker]: runs = {}, ...rest } = shares
   return {
@@ -174,12 +174,46 @@ export function newRunAccount(account: Account, now: number): Account {
   return { ...fresh, results, settled, trades, fillIds }
 }
 
-/** The same books with the cash that the exchange shows. Only for books with nothing open: then cash is all there is. */
+/**
+ * The same books with the cash that the exchange shows. Money that was paid in
+ * or taken out is no profit and no loss: what was booked stays, what is held
+ * stays at its cost, and the sum that the books started from moves.
+ */
 export function withCash(account: Account, cash: number): Account {
-  const { days, fees, peak } = account
-  const fresh = openAccount(cash, { days, fees, peak })
-  const { results, settled, trades, fillIds, positions } = account
+  const { days, fees, peak, positions } = account
+  // Only what is still held was paid for out of the cash. A market with its result has been paid out.
+  const held = Object.fromEntries(
+    openPositions(account).map((position) => [position.ticker, position])
+  )
+  const fresh = openAccount(cash, { days, fees, peak, positions: held })
+  const { results, settled, trades, fillIds } = account
   return { ...fresh, positions, results, settled, trades, fillIds }
+}
+
+/**
+ * The books without a profit that no order of the bot made. A person traded by
+ * hand on a market that the bot follows, and the books booked what the account
+ * holds there. That sum is neither the strategy's profit nor its loss, so it
+ * comes off the day it was booked on and goes to the sum that the books
+ * started from. The cash stays what it is.
+ *
+ * @param peak The best point before that booking.
+ */
+export function withoutHandProfit(
+  account: Account,
+  peak: number,
+  byHand: number,
+  now: number
+): Account {
+  const day = newYorkDay(now)
+  const days = { ...account.days, [day]: (account.days[day] ?? 0) - byHand }
+  const booked = Object.values(days).reduce((sum, one) => sum + one, 0)
+  return {
+    ...account,
+    start: account.start + byHand,
+    days,
+    peak: Math.max(peak, booked),
+  }
 }
 
 /**
@@ -212,6 +246,45 @@ export function forgetMarkets(
     ),
     fillIds: account.fillIds.filter((id) => !fillIds.has(id)),
   }
+}
+
+/**
+ * The books with what the exchange holds on one market, at the cost the exchange
+ * names. Nobody knows the trades in between, so no profit and no fee is booked
+ * for them: what the market has made so far stays, and the cash moves by the
+ * cost alone. The cash itself is put right from the exchange's once nothing is
+ * open.
+ */
+export function withPosition(
+  account: Account,
+  theirs: Pick<Position, "ticker" | "qty" | "cost">
+): Account {
+  const { ticker, qty } = theirs
+  const mine = account.positions[ticker] ?? flatPosition(ticker)
+  // A contract costs a dollar at most, and nothing held costs nothing.
+  const most = Math.abs(qty) * PRICE_ONE
+  const cost = qty === 0 ? 0 : Math.min(most, Math.max(0, theirs.cost))
+  const position: Position = { ...mine, qty, cost }
+  return {
+    ...account,
+    cash: account.cash - (cost - mine.cost),
+    positions: { ...account.positions, [ticker]: position },
+    // The market starts over from here: the fills before do not lead to this position.
+    trades: { ...account.trades, [ticker]: { base: position, fills: [] } },
+  }
+}
+
+/** What the exchange holds on a market where the books hold something else. Flat where it holds nothing. */
+export function differences(
+  account: Account,
+  theirs: readonly Position[],
+  tickers: Iterable<string>
+): Position[] {
+  const held = new Map(theirs.map((position) => [position.ticker, position]))
+  return [...tickers].flatMap((ticker) => {
+    const other = held.get(ticker) ?? flatPosition(ticker)
+    return (account.positions[ticker]?.qty ?? 0) === other.qty ? [] : [other]
+  })
 }
 
 /** A quote as the signal log keeps it. */

@@ -10,10 +10,9 @@ import { feePerContract } from "./fees"
 import { impliedOdds, quoteAge } from "./market"
 import type { MarketSpec, Side } from "./market"
 import { normCdf, normInv } from "./math/normal"
+import { coinOf, modelOf } from "./pricing/volatility-coins"
 import { PRICE_ONE } from "./units"
 
-/** Strikes further apart than this many dollars are different bets. */
-const MAX_GAP = 15
 /** Smaller savings vanish in the time it takes to click. */
 const MIN_SAVING = 50
 const MAX_AGE_MS = 5_000
@@ -39,7 +38,10 @@ export function findTwins(
     .filter((level) => isLive(level, now))
     .sort((a, b) => gap(a, strike) - gap(b, strike))
   const [near, next] = levels
-  if (!near || !next || gap(near, strike) > MAX_GAP) return []
+  // How close two strikes have to be is the coin's own number: 15 dollars for Bitcoin, far less for a coin that costs a dollar.
+  const widest = modelOf(coinOf(window.spec))?.twinGap
+  if (!near || !next || widest === undefined || gap(near, strike) > widest)
+    return []
 
   // Read the ladder's own odds at the window's strike: the few dollars between the two are worth something.
   const here = odds(near)

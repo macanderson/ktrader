@@ -10,6 +10,7 @@
 import type { BacktestStats, BacktestVerdict } from "./backtest"
 import { errorsFor95 } from "./learning/margins"
 import { normInv } from "./math/normal"
+import { neededT } from "./sim/stats"
 import { PRICE_ONE } from "./units"
 
 /** How often a result that is worth nothing may pass, over all tries together. */
@@ -48,7 +49,7 @@ export function standardError({
 export interface TriesBar {
   /** Runs on this data so far, this one included. */
   tries: number
-  /** Standard errors a result has to be above zero after that many. */
+  /** Standard errors a result has to be above zero after that many, over the whole time. */
   errors: number
   /** The same per contract, in price units (100 = 1¢). Null when the standard error is not known. */
   margin: number | null
@@ -56,9 +57,18 @@ export interface TriesBar {
   clears: boolean
 }
 
-/** What `tries` runs on the same data ask of this result. */
+/**
+ * What `tries` runs on the same data ask of this result over the whole time.
+ *
+ * Two bars grow with the tries. One shares out the one in twenty (`errorsForTries`).
+ * The other is the verdict's own: what the luckiest of that many worthless rules
+ * shows, and more with few days (`neededT`). After a few tries, or with few days,
+ * that one is the higher. A result has to clear both, so its bar is the higher one.
+ * A result that clears it and still could be luck is then always one that does not
+ * hold in both halves of its time.
+ */
 export function triesBar(stats: BacktestStats, tries: number): TriesBar {
-  const errors = errorsForTries(tries)
+  const errors = Math.max(errorsForTries(tries), neededT(tries, stats.days))
   const error = standardError(stats)
   const margin = error === null ? null : errors * error
   return {

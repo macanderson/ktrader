@@ -146,9 +146,7 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
   [
     "POST /api/settings",
     () =>
-      postSettings(
-        post("/api/settings", { values: { risk: "careful" } }, SAME_SITE)
-      ),
+      postSettings(post("/api/settings", { values: { risk: 500 } }, SAME_SITE)),
   ],
 ]
 
@@ -277,7 +275,7 @@ describe("a change of the settings, with the lock on", () => {
     const response = await postSettings(
       post(
         "/api/settings",
-        { values: { risk: "careful" } },
+        { values: { risk: 500 } },
         { "sec-fetch-site": "cross-site" }
       )
     )

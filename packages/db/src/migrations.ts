@@ -1206,4 +1206,44 @@ TO "ktrader_runtime";
     when: 1798527749089,
     sql: `ALTER TABLE "ktrader"."bot_runs" ADD COLUMN "limit_changes" jsonb DEFAULT '[]'::jsonb NOT NULL;`,
   },
+  {
+    tag: "0009_predictions_no_model",
+    when: 1798604814262,
+    sql: `-- A market of a coin that the price model has no numbers for waits for a reason of
+-- its own, 'no_model'. The journal takes that word from now on.
+--
+-- NOT VALID: only new rows are looked at here, so the table is locked for a moment
+-- and not for as long as it takes to read it. 0010 looks at the old rows. Each of
+-- them passed the rule that this one replaces.
+ALTER TABLE "ktrader"."predictions" DROP CONSTRAINT "predictions_verdict";
+--> statement-breakpoint
+ALTER TABLE "ktrader"."predictions" ADD CONSTRAINT "predictions_verdict" CHECK ("ktrader"."predictions"."verdict" in ('trade', 'fair_price', 'unproven', 'no_quote', 'wide_spread', 'stale_data', 'no_model', 'just_opened', 'closing', 'news_window', 'no_room')) NOT VALID;
+`,
+  },
+  {
+    tag: "0010_validate_predictions_no_model",
+    when: 1798604828738,
+    sql: `-- Reads the old rows once, without holding up the app.
+ALTER TABLE "ktrader"."predictions" VALIDATE CONSTRAINT "predictions_verdict";
+`,
+  },
+  {
+    tag: "0011_market_payouts",
+    when: 1798606329684,
+    sql: `-- What a contract paid on a market that Kalshi settled at a value between yes and no.
+-- The app runs without this table: until it is here, the payouts wait in the document
+-- store. It holds market data, the same for everyone, so no row belongs to an account.
+CREATE TABLE "ktrader"."market_payouts" (
+	"ticker" text PRIMARY KEY NOT NULL,
+	"event_ticker" text NOT NULL,
+	"series_ticker" text NOT NULL,
+	"close_ts" timestamp with time zone NOT NULL,
+	"payout" integer NOT NULL,
+	"settled_ts" timestamp with time zone NOT NULL,
+	CONSTRAINT "market_payouts_payout" CHECK ("ktrader"."market_payouts"."payout" between 1 and 9999)
+);
+--> statement-breakpoint
+GRANT SELECT, INSERT, UPDATE, DELETE ON "ktrader"."market_payouts" TO "ktrader_runtime";
+`,
+  },
 ]

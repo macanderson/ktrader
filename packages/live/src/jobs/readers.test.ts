@@ -1,6 +1,13 @@
 import type { Db, DocumentStore } from "@ktrader/db"
-import { flushJournal, memoryStore, recordMinute } from "@ktrader/db"
+import {
+  flushJournal,
+  memoryStore,
+  notedPayouts,
+  notePayouts,
+  recordMinute,
+} from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
+import { MIGRATIONS } from "@ktrader/db/migrations"
 import { openTestDatabase } from "@ktrader/db/testing/database"
 import type { TestDatabase } from "@ktrader/db/testing/database"
 import {
@@ -14,9 +21,10 @@ import { loadCalendar } from "@ktrader/feeds/calendar/load"
 import { pollNews } from "@ktrader/feeds/news/poll"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
+import { PAST_SERIES } from "../bars"
 import { systemClock } from "../clock"
 import { fakePast } from "../testing/fake-past"
-import { runHistory } from "./history"
+import { DATASETS, runHistory } from "./history"
 import { runMinute } from "./minute"
 import { runNews } from "./news"
 import {
@@ -30,6 +38,7 @@ import {
   loadRecentJournal,
   loadScores,
   loadWeights,
+  withPayouts,
 } from "./readers"
 import { SEALED_UNTIL } from "./seal"
 import { blobLike, fakeMarket, finish } from "./testing/market"
@@ -69,7 +78,8 @@ beforeAll(async () => {
   try {
     // Made after the clock: the made-up Kalshi keeps the clock it was born with.
     const market = fakeMarket()
-    const past = fakePast({ ours: 0.7 })
+    // A few nights before the sealed weeks and all of them since, for `loadWeights`.
+    const learned = fakePast({ ours: 0.7, since: Date.UTC(2026, 11, 1) })
     for (let at = START; at <= END; at += MINUTE) {
       vi.setSystemTime(at)
       const tools = { store, clock: systemClock, deadline: at + 800 * SECOND }
@@ -78,7 +88,7 @@ beforeAll(async () => {
           ...tools,
           openHub: market.openHub,
           rest: market.rest,
-          load: past.load,
+          load: learned.load,
           history: market.history,
           viewer,
           openDb: () => Promise.resolve(null),
@@ -96,7 +106,7 @@ beforeAll(async () => {
         loadCalendar: (options) => loadCalendar({ ...options, fetch: offline }),
       })
     )
-    await finish(runHistory({ ...tools, load: past.load }))
+    await finish(runHistory({ ...tools, load: fakePast({ ours: 0.7 }).load }))
   } finally {
     vi.useRealTimers()
   }
@@ -255,7 +265,7 @@ describe("the readers, after the jobs have run", () => {
   it("loadWeights leaves out every night that rests on sealed markets", async () => {
     const first = Date.UTC(2026, 11, 6)
     const sealed = await loadWeights(store, OPENED - 1)
-    expect(sealed.map(({ series }) => series)).toEqual(["KXBTC15M", "KXBTCD"])
+    expect(sealed.map(({ series }) => series)).toEqual([...PAST_SERIES])
     const [windows, hours] = sealed
     // Learning went on all the time. Shown is what was known before the seal.
     expect(windows?.nights.length).toBeGreaterThan(0)
@@ -333,9 +343,15 @@ describe("the readers, after the jobs have run", () => {
 
   it("loadDatasets and loadArchive read what their jobs left", async () => {
     const datasets = await loadDatasets(store)
-    expect(datasets.map(({ manifest }) => manifest.info.id)).toEqual([
+    // In the order of the job's list: Bitcoin's two, then one for each other coin.
+    const ids = datasets.map(({ manifest }) => manifest.info.id)
+    expect(ids).toEqual(DATASETS.map(({ id }) => id))
+    expect(ids.slice(0, 5)).toEqual([
       "btc-15m",
       "btc-hourly",
+      "eth-15m",
+      "sol-15m",
+      "xrp-15m",
     ])
     // Nothing is held back: up to the last full day.
     expect(datasets[0]?.through).toBe(Date.UTC(2026, 11, 28))
@@ -353,20 +369,24 @@ describe("the readers, after the jobs have run", () => {
   it("loadFreshness says how far every job has come", async () => {
     const fresh = await loadFreshness(store)
     expect(fresh.news).toBe(END)
-    expect(Object.keys(fresh.learned)).toEqual(["KXBTC15M", "KXBTCD"])
+    expect(Object.keys(fresh.learned)).toEqual([...PAST_SERIES])
     for (const through of Object.values(fresh.learned)) {
       expect(through).toBeGreaterThan(START - 2 * 60 * MINUTE)
       expect(through).toBeLessThanOrEqual(END)
     }
-    expect(fresh.datasets).toEqual({
+    expect(fresh.datasets).toEqual(
+      Object.fromEntries(DATASETS.map(({ id }) => [id, Date.UTC(2026, 11, 28)]))
+    )
+    expect(fresh.datasets).toMatchObject({
       "btc-15m": Date.UTC(2026, 11, 28),
-      "btc-hourly": Date.UTC(2026, 11, 28),
+      "xrp-15m": Date.UTC(2026, 11, 28),
+      "near-15m": Date.UTC(2026, 11, 28),
     })
     expect(fresh.archive).toEqual({})
 
     expect(await loadFreshness(blobLike())).toEqual({
       news: null,
-      learned: { KXBTC15M: null, KXBTCD: null },
+      learned: Object.fromEntries(PAST_SERIES.map((series) => [series, null])),
       datasets: {},
       archive: {},
     })
@@ -435,6 +455,72 @@ describe("loadJournal, on rows of its own", () => {
     } finally {
       await other.close()
     }
+  })
+})
+
+describe("a contract that was settled between yes and no", () => {
+  it.each([
+    ["with the table of payouts", MIGRATIONS],
+    [
+      "before that table is there",
+      MIGRATIONS.filter(({ tag }) => tag < "0011"),
+    ],
+  ])(
+    "is listed with what it paid, and is in no score, %s",
+    async (_name, migrations) => {
+      const other = await openTestDatabase()
+      try {
+        await ensureSchema(other.db, migrations)
+        const rows = memoryStore()
+        const closeTs = END - MINUTE
+        const made = (ticker: string) =>
+          prediction({ ticker, ts: closeTs - 330 * SECOND, closeTs })
+        await recordMinute(rows, END, {
+          predictions: ["ODD", "WON", "OPEN"].map(made),
+          outcomes: [outcome({ ticker: "WON", closeTs })],
+        })
+        await notePayouts(rows, [
+          {
+            ticker: "ODD",
+            eventTicker: "EVENT",
+            seriesTicker: "SERIES",
+            closeTs,
+            payout: 4_000,
+            settledTs: END,
+          },
+        ])
+        await flushJournal(rows, END, () => Promise.resolve(other.db))
+
+        const page = await loadJournal(other.db, END)
+        // Before the migration the note is still in file storage.
+        const lines = withPayouts(page.entries, await notedPayouts(rows))
+        const found = Object.fromEntries(
+          lines.map(({ prediction: { ticker }, outcome, payout }) => [
+            ticker,
+            payout ?? outcome?.result ?? null,
+          ])
+        )
+        expect(found).toEqual({ ODD: 4_000, WON: outcome().result, OPEN: null })
+        expect(page.score?.n).toBe(1)
+        expect(page.picks?.all.contracts ?? 1).toBe(1)
+      } finally {
+        await other.close()
+      }
+    }
+  )
+
+  it("keeps what it paid to itself while it is held back", () => {
+    const line = {
+      prediction: prediction({ ticker: "ODD" }),
+      outcome: null,
+    }
+    const paid = new Map([["ODD", 4_000]])
+    expect(withPayouts([{ ...line, held: true }], paid)).toEqual([
+      { ...line, held: true },
+    ])
+    expect(withPayouts([{ ...line, held: false }], paid)).toEqual([
+      { ...line, held: false, payout: 4_000 },
+    ])
   })
 })
 

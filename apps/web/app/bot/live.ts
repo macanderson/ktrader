@@ -63,6 +63,8 @@ export interface Holding {
   isOver: boolean
   /** The price that Bitcoin has to reach for UP. Null where this page does not know it. */
   target: number | null
+  /** How many decimals of a dollar that price has: `MarketSpec.decimals`. Left out it is 2. */
+  decimals?: number
 }
 
 export interface Waiting {
@@ -101,6 +103,8 @@ export interface LiveView {
   /** What the owner paid for the side that the bot bought last. */
   own: OwnTrade | null
   target: number | null
+  /** How many decimals of a dollar the target has: `MarketSpec.decimals`. Left out it is 2. */
+  decimals?: number
 }
 
 function holdingOf(
@@ -131,6 +135,7 @@ function holdingOf(
     closeTs,
     isOver: closeTs !== null && closeTs <= now,
     target: here?.spec.floorStrike ?? null,
+    decimals: here?.spec.decimals,
   }
 }
 
@@ -278,6 +283,7 @@ export function liveView({
           })
         : null,
     target: here?.spec.floorStrike ?? null,
+    decimals: here?.spec.decimals,
   }
 }
 

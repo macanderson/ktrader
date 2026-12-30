@@ -204,3 +204,37 @@ describe("fairValue", () => {
     expect(fairValue(contract({}), ending(50_000, 40))).toBeNull()
   })
 })
+
+describe("coins that cost little", () => {
+  // Kalshi rounds the average of these to hundredths of a cent.
+  const cheap = contract({ floorStrike: 0.7514, decimals: 4 })
+  const level = contract({
+    kind: "above",
+    floorStrike: 0.7499,
+    floorInclusive: false,
+    decimals: 4,
+  })
+
+  it("keeps every decimal that the exchange pays by", () => {
+    expect(payingRange(cheap)).toEqual({ from: 7_514, to: Infinity })
+    expect(payingRange(level)).toEqual({ from: 7_500, to: Infinity })
+  })
+
+  it("gives even odds at the strike and not at the next whole cent", () => {
+    // A usual move in 15 minutes is a fifth of a cent.
+    expect(odds(cheap, 0.7514, 0.002)).toBeCloseTo(0.5, 1)
+    expect(odds(cheap, 0.7494, 0.002)).toBeLessThan(0.2)
+    expect(odds(cheap, 0.7534, 0.002)).toBeGreaterThan(0.8)
+  })
+
+  it.each([
+    ["the opening price itself is up", cheap, 0.7514, 1],
+    ["the next lower price is down", cheap, 0.7513, 0],
+    ["the average is rounded first", cheap, 0.75136, 1],
+    ["and not always up", cheap, 0.75134, 0],
+    ["landing on a level is not above it", level, 0.7499, 0],
+    ["the next price is", level, 0.75, 1],
+  ] as const)("once the average is known: %s", (_, spec, average, yes) => {
+    expect(odds(spec, average, 0)).toBe(yes)
+  })
+})

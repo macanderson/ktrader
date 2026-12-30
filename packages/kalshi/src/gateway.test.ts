@@ -1,6 +1,7 @@
 import type { BookSide, Fill, Order, OrderRequest } from "@ktrader/core"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { upDownOf } from "./coins"
 import { KalshiGateway } from "./gateway"
 import type { GatewayOptions } from "./gateway"
 import { LIVE_HOSTS } from "./hosts"
@@ -38,6 +39,7 @@ const CREATE_GROUP = "POST /portfolio/order_groups/create"
 const LIST_GROUPS = "GET /portfolio/order_groups"
 const TRIP_GROUP = "PUT /portfolio/order_groups"
 const DELETE_GROUP = "DELETE /portfolio/order_groups"
+const SUBACCOUNTS = "GET /portfolio/subaccounts/balances"
 
 const STOPPED = "Trading was stopped."
 const BY_KALSHI =
@@ -115,6 +117,8 @@ async function setUp(
 ) {
   const setting = await openExchange(options)
   const { clock, exchange } = setting
+  if (extra.subaccount)
+    exchange.floor.openSubaccount(extra.subaccount, 500_000_000)
   const connected = connect(setting, extra)
   await connected.gateway.start()
   let made = 0
@@ -185,7 +189,14 @@ const inSeconds = (now: number, seconds: number): number =>
 /** An order placed by hand, on Kalshi's own page. */
 const byHand = (
   exchange: MockExchange,
-  change: { book?: BookSide; price?: number; qty?: number } = {}
+  change: {
+    ticker?: string
+    book?: BookSide
+    price?: number
+    qty?: number
+    clientId?: string
+    selfTrade?: "taker" | "maker"
+  } = {}
 ) =>
   exchange.floor.place({
     clientId: "",
@@ -387,8 +398,14 @@ describe("starting", () => {
     expect(floor.groups.has(elsewhere.id)).toBe(true)
   })
 
-  it("names the exchange and the subaccount every time", async () => {
-    const { gateway, exchange, request } = await setUp()
+  it.each([
+    { subaccount: undefined, named: "0" },
+    { subaccount: 3, named: "3" },
+  ])("names the exchange and subaccount $named every time", async (one) => {
+    const { gateway, exchange, request } = await setUp(
+      {},
+      { subaccount: one.subaccount }
+    )
     const order = await gateway.place(request())
     await gateway.renew(order, order.expiresTs ?? 0)
     await gateway.cancel(order)
@@ -396,13 +413,14 @@ describe("starting", () => {
     await gateway.openOrders()
     await gateway.balance()
     await gateway.halt()
-    const own = exchange.requests.filter(({ call }) =>
-      call.includes("/portfolio/")
+    // The question which subaccounts the key may use is about all of them.
+    const own = exchange.requests.filter(
+      ({ call }) => call.includes("/portfolio/") && call !== SUBACCOUNTS
     )
     expect(own.length).toBeGreaterThan(8)
     for (const { call, query, body } of own) {
       const said = { ...query, ...body }
-      expect(String(said.subaccount), call).toBe("0")
+      expect(String(said.subaccount), call).toBe(one.named)
       // Order groups are listed for all exchanges at once.
       if (call !== "GET /portfolio/order_groups")
         expect(String(said.exchange_index), call).toBe("2")
@@ -945,6 +963,34 @@ describe("a lost answer", () => {
     expect(halts).toEqual([])
   })
 
+  it("is looked up as well when the request could not even be made", async () => {
+    const { gateway, clock, request, latest, created } = await setUp()
+    // The key does not sign, once.
+    const { portfolio } = gateway as unknown as {
+      portfolio: { create: () => Promise<never> }
+    }
+    vi.spyOn(portfolio, "create").mockRejectedValueOnce(
+      new Error("The key could not sign.")
+    )
+    const lost = request()
+    await expect(gateway.place(lost)).rejects.toThrow("The key could not sign.")
+    expect(created()).toBe(0)
+    expect(latest(lost.clientId)).toMatchObject({ status: "unknown" })
+
+    // Its market waits like that of any order without an answer, and not for good.
+    const next = await gateway.place(request())
+    expect(next.error).toContain("not known yet what became")
+    clock.jump((lost.expiresTs ?? 0) + 10_001 - clock.now())
+    await eventually(() => {
+      expect(latest(lost.clientId)).toMatchObject({
+        status: "rejected",
+        filledQty: 0,
+        error: "Kalshi never answered, and the order never turned up.",
+      })
+    })
+    expect((await gateway.place(request())).status).toBe("resting")
+  })
+
   it("needs two lists of different ages, not the same one twice", async () => {
     const { gateway, exchange, clock, request, latest } = await setUp()
     exchange.trouble(CREATE, { kind: "request lost" })
@@ -1122,6 +1168,47 @@ describe("a lost answer", () => {
     })
     expect(halts).toEqual([])
   })
+
+  it.each([
+    ["another coin", "KXETH15M", 900_000],
+    // Not a series that is followed: its ticker alone says when it is over.
+    ["a series without a row", "KXDOGE15M", 900_000],
+  ])(
+    "is certain after the result of a contract of %s",
+    async (_, series, length) => {
+      const { gateway, exchange, clock, request, latest, halts } = await setUp()
+      const closeTs = NOON + length
+      const followed = upDownOf(series)
+      const spec = followed
+        ? windowSpec(NOON, {}, followed)
+        : windowSpec(NOON, {
+            ticker: `${series}-27JAN051215-15`,
+            eventTicker: `${series}-27JAN051215`,
+            seriesTicker: series,
+          })
+      const { ticker } = spec
+      expect(ticker).toBe(`${series}-27JAN051215-15`)
+      exchange.floor.addMarket(spec)
+      exchange.floor.setBook(ticker, {
+        bid: [[4_500, 1_000]],
+        ask: [[4_700, 500]],
+      })
+      byHand(exchange, { ticker, price: 4_700, qty: 200 })
+      clock.jump(closeTs - 30_000 - clock.now())
+      exchange.trouble(CREATE, { kind: "request lost" })
+      const lost = await gateway.place(request({ ticker }))
+      exchange.floor.settle(ticker, "yes")
+      clock.jump(closeTs - 5_000 - clock.now())
+      await comparedAgain(exchange)
+      // The fills still say two contracts, and before the close a missing position explains nothing.
+      expect(latest(lost.clientId)?.status).toBe("unknown")
+      clock.jump(closeTs + 1 - clock.now())
+      await eventually(() => {
+        expect(latest(lost.clientId)?.status).toBe("rejected")
+      })
+      expect(halts).toEqual([])
+    }
+  )
 
   it("waits for the signature to run out when an order cannot expire", async () => {
     const { gateway, exchange, clock, entry, exit, latest } = await setUp()
@@ -2007,5 +2094,220 @@ describe("after a crash", () => {
     reads.mockRestore()
     const [settled] = await connect(setting).gateway.start([order])
     expect(settled?.status).toBe("canceled")
+  })
+})
+
+describe("a subaccount of its own", () => {
+  const OWN = { subaccount: 3 }
+
+  it("asks nothing more when no subaccount is given", async () => {
+    const { gateway, exchange } = await setUp()
+    await gateway.balance()
+    expect(exchange.requests.map(({ call }) => call)).not.toContain(SUBACCOUNTS)
+  })
+
+  it.each([{ lockedTo: 3 }, { lockedTo: null }])(
+    "trades there with a key that may use it, locked to $lockedTo",
+    async ({ lockedTo }) => {
+      const setting = await openExchange()
+      const { exchange, clock } = setting
+      exchange.floor.openSubaccount(3, 500_000_000)
+      exchange.lockedTo = lockedTo
+      const { gateway } = connect(setting, OWN)
+      await gateway.start()
+      const order = await gateway.place({
+        clientId: "one",
+        ticker: A,
+        book: "bid",
+        price: 4_800,
+        qty: 500,
+        tif: "gtc",
+        postOnly: false,
+        reduceOnly: false,
+        expiresTs: inSeconds(clock.now(), 10),
+        reason: "test",
+      })
+      expect(order).toMatchObject({ status: "filled", filledQty: 500 })
+      clock.jump(100)
+      expect(await gateway.positions()).toMatchObject([{ ticker: A, qty: 500 }])
+      // Kalshi says it in hundredths of a cent.
+      const { cash } = exchange.floor.account(0, 3)
+      expect(await gateway.balance()).toBe(Math.floor(cash / 100) * 100)
+      // The main account has nothing of it.
+      expect(exchange.floor.account(0)).toMatchObject({
+        positions: [],
+        orders: [],
+        cash: 1_000_000_000,
+      })
+    }
+  )
+
+  it.each([
+    {
+      name: "a key for another subaccount",
+      lockedTo: 3,
+      subaccount: 4,
+      says: "KALSHI_TRADE_SUBACCOUNT is 4, but the trading key is locked to subaccount 3: set it to 3, or use a key for subaccount 4.",
+    },
+    {
+      name: "a locked key and no setting",
+      lockedTo: 3,
+      subaccount: undefined,
+      says: "KALSHI_TRADE_SUBACCOUNT is not set, but the trading key is locked to subaccount 3: set it to 3, or use a key for the main account.",
+    },
+    {
+      name: "a locked key and the main account",
+      lockedTo: 3,
+      subaccount: 0,
+      says: "KALSHI_TRADE_SUBACCOUNT is 0, but the trading key is locked to subaccount 3: set it to 3, or use a key for the main account.",
+    },
+    {
+      name: "a subaccount that does not exist",
+      lockedTo: null,
+      subaccount: 9,
+      says: "KALSHI_TRADE_SUBACCOUNT is 9, but the trading key cannot use subaccount 9: make that subaccount at Kalshi and a key that is locked to it, or leave the setting out to trade in the main account.",
+    },
+  ])("says what to change for $name", async (one) => {
+    const setting = await openExchange()
+    const { exchange } = setting
+    exchange.floor.openSubaccount(3, 500_000_000)
+    exchange.lockedTo = one.lockedTo
+    const { gateway } = connect(setting, { subaccount: one.subaccount })
+    await expect(gateway.start()).rejects.toThrow(one.says)
+    await expect(gateway.balance()).rejects.toThrow(one.says)
+    await expect(gateway.positions()).rejects.toThrow(one.says)
+    expect(gateway.halted).toBe("The gateway is not running.")
+    // Nothing was made or changed at Kalshi.
+    expect([...exchange.floor.groups.values()]).toEqual([])
+
+    // The next try asks again, so a change at Kalshi is enough.
+    exchange.floor.openSubaccount(9, 500_000_000)
+    exchange.lockedTo = one.subaccount ?? 0
+    if (one.subaccount === 4) exchange.floor.openSubaccount(4, 500_000_000)
+    await gateway.start()
+    expect(gateway.halted).toBeNull()
+  })
+
+  it("keeps Kalshi's own words when the question itself fails", async () => {
+    const setting = await openExchange()
+    setting.exchange.floor.openSubaccount(3, 500_000_000)
+    setting.exchange.trouble(SUBACCOUNTS, {
+      kind: "refused",
+      status: 403,
+      code: "insufficient_permissions",
+    })
+    const { gateway } = connect(setting, OWN)
+    await expect(gateway.start()).rejects.toMatchObject({
+      status: 403,
+      code: "insufficient_permissions",
+    })
+  })
+
+  it("takes nothing from what a person does in the main account", async () => {
+    const { gateway, exchange, request, fills, orders, latest } = await setUp(
+      {},
+      OWN
+    )
+    const { floor } = exchange
+    const group = floor.createGroup(3_000)
+    const order = await gateway.place(request({ price: 4_600 }))
+    const before = orders.length
+    const cash = await gateway.balance()
+
+    byHand(exchange, { price: 4_700, qty: 200 })
+    byHand(exchange, { book: "ask", price: 4_500, qty: 100 })
+    // An id has to be new in its own subaccount only, so this one is allowed.
+    byHand(exchange, { price: 4_700, qty: 100, clientId: order.clientId })
+    floor.deposit(200_000_000)
+    floor.deposit(-900_000_000)
+    floor.trip(group.id)
+    await later(250)
+
+    expect(fills).toEqual([])
+    expect(orders.slice(before).filter(({ filledQty }) => filledQty)).toEqual(
+      []
+    )
+    expect(latest(order.clientId)).toMatchObject({
+      status: order.status,
+      filledQty: 0,
+      error: null,
+    })
+    expect(await gateway.positions()).toEqual([])
+    expect(await gateway.balance()).toBe(cash)
+    expect(await gateway.openOrders()).toHaveLength(1)
+    expect(gateway.halted).toBeNull()
+  })
+
+  it("cancels its own orders when it stops, and none of the main account", async () => {
+    const { gateway, exchange, request } = await setUp({}, OWN)
+    const { floor } = exchange
+    const group = floor.createGroup(3_000)
+    const hand = byHand(exchange, { price: 4_300 })
+    await gateway.place(request())
+    await gateway.halt()
+    expect(floor.resting().map(({ orderId }) => orderId)).toEqual([
+      hand.orderId,
+    ])
+    expect(floor.groups.get(group.id)?.tripped).toBe(false)
+  })
+})
+
+describe("an order that meets one placed by hand in another subaccount", () => {
+  const OWN = { subaccount: 3 }
+
+  it.each([
+    { name: "at once", price: 4_600, qty: 500, filledQty: 0 },
+    {
+      name: "after a part has filled",
+      price: 4_800,
+      qty: 2_600,
+      filledQty: 2_500,
+    },
+  ])(
+    "ends $name without an error, and the one by hand stays",
+    async ({ price, qty, filledQty }) => {
+      const { gateway, exchange, entry, halts, clock } = await setUp({}, OWN)
+      const hand = byHand(exchange, { book: "ask", price, qty: 100 })
+      const order = await gateway.place(entry(qty))
+      expect(order).toMatchObject({
+        status: "canceled",
+        filledQty,
+        error: null,
+      })
+      expect(
+        exchange.requests.findLast(({ call }) => call === CREATE)?.body
+      ).toMatchObject({ self_trade_prevention_type: "taker_at_cross" })
+      expect(hand).toMatchObject({ status: "resting", filled: 0 })
+      expect(halts).toEqual([])
+      expect(gateway.halted).toBeNull()
+
+      // The next order trades as always once the other one is gone.
+      exchange.floor.cancel(hand.orderId)
+      exchange.floor.setBook(A, { bid: [[4_500, 1_000]], ask: [[4_700, 500]] })
+      clock.jump(100)
+      expect(await gateway.place(entry(200, { price: 4_800 }))).toMatchObject({
+        filledQty: 200,
+      })
+    }
+  )
+
+  it("counts as canceled when the order by hand came later and Kalshi ends the one that waits", async () => {
+    const { gateway, exchange, request, latest, halts } = await setUp({}, OWN)
+    const order = await gateway.place(request({ price: 4_600 }))
+    byHand(exchange, {
+      book: "ask",
+      price: 4_600,
+      qty: 200,
+      selfTrade: "maker",
+    })
+    await eventually(() => {
+      expect(latest(order.clientId)).toMatchObject({
+        status: "canceled",
+        filledQty: 0,
+        error: null,
+      })
+    })
+    expect(halts).toEqual([])
+    expect(gateway.halted).toBeNull()
   })
 })

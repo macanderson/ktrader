@@ -23,14 +23,24 @@ export const oldSignalsFolder = (owner: BotOwner, ts: number): string =>
   `${botFolder(owner)}signals-${ts}/`
 
 /**
- * Puts the files of the signal log aside. Safe to repeat until it has worked: a
- * file goes only once its copy is there.
+ * Puts the files of the signal log aside, one after the other. A file goes only
+ * once a copy with its bytes is there. Safe to repeat until it has worked, and
+ * safe to stop anywhere: the next try goes on with the files that are left.
+ *
+ * A copy is never written over. When a file of the same name turns up with other
+ * bytes, as the first file of a new log would, it goes beside the copy under a
+ * name with a number. So no line is lost, whoever wrote it.
+ *
+ * @param goOn Asked before every file. False ends the work: the caller no longer
+ *   holds the bot's lease, and another process does this now.
+ * @returns Whether every file is aside.
  */
 export async function putSignalsAside(
   store: DocumentStore,
   owner: BotOwner,
-  ts: number
-): Promise<void> {
+  ts: number,
+  goOn: () => boolean = () => true
+): Promise<boolean> {
   const from = `${botFolder(owner)}signals/`
   const to = oldSignalsFolder(owner, ts)
   const names: string[] = []
@@ -41,10 +51,29 @@ export async function putSignalsAside(
     next = page.next
   } while (next !== null)
   for (const name of names) {
+    if (!goOn()) return false
     const found = await store.read(name)
-    if (found) await store.write(to + name.slice(from.length), found.body)
+    if (!found) continue
+    await keepCopy(store, to + name.slice(from.length), found.body)
+    if (!goOn()) return false
+    await store.remove([name])
   }
-  if (names.length > 0) await store.remove(names)
+  return true
+}
+
+/** Writes `body` where there is nothing yet. Where other bytes are, it tries the next name. */
+async function keepCopy(
+  store: DocumentStore,
+  name: string,
+  body: Uint8Array
+): Promise<void> {
+  for (let copy = 1; ; copy += 1) {
+    const at = copy === 1 ? name : `${name}.${copy}`
+    if ((await store.compareAndSwap(at, body, null)) !== null) return
+    // Somebody was first: an earlier try of this work, or this very write after a dropped connection.
+    const there = await store.read(at)
+    if (there && Buffer.compare(there.body, body) === 0) return
+  }
 }
 
 /**

@@ -2,6 +2,7 @@ import type { FeedHealth, LiveEvent, MarketSpec } from "@ktrader/core"
 import { market } from "@ktrader/core/flow/testing"
 import { createEngine } from "@ktrader/core/live/engine"
 import { fakeSockets } from "@ktrader/feeds/exchanges/fake-socket"
+import { BITCOIN_15M, upDownOf } from "@ktrader/kalshi/coins"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { StartData } from "../lib/live/start"
 import { fakeEventSources } from "./fake-event-source"
@@ -30,11 +31,12 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function connect(answer: StartData = start) {
+function connect(answer: StartData = start, of = BITCOIN_15M) {
   const { EventSource, made: streams } = fakeEventSources()
   const { WebSocket, made: sockets } = fakeSockets()
   const asked: string[] = []
   const engine = createEngine({
+    coin: of.coin.id,
     closes: [],
     learned: {},
     events: [],
@@ -42,6 +44,7 @@ function connect(answer: StartData = start) {
   })
   const source = createLiveSource(engine, {
     origin: "https://ktrader.test",
+    of,
     EventSource,
     WebSocket,
     fetch: (url) => {
@@ -100,6 +103,12 @@ const markets = (...specs: MarketSpec[]): LiveEvent => ({
 const official = (value: number, ts = Date.now()): LiveEvent => ({
   type: "index",
   tick: { ts, value, source: "official" },
+})
+/** The same for another coin, whose readings name it. */
+const officialOf = (coin: string, value: number): LiveEvent => ({
+  type: "index",
+  tick: { ts: Date.now(), value, source: "official" },
+  coin,
 })
 const kalshi: FeedHealth = {
   id: "kalshi",
@@ -290,6 +299,86 @@ describe("the exchanges", () => {
     const { index, feeds } = await wait(SECOND)
     expect(index?.value).toBe(50_005)
     expect(feeds.at(-1)?.id).toBe("price-check")
+  })
+
+  it("learn where the index was from Bitcoin's own results, and from no other coin's", async () => {
+    // The last minute of the window, and a few seconds before it.
+    const { closeTs } = window
+    vi.setSystemTime(closeTs - 65 * SECOND)
+    const { say, prices, wait } = connect()
+    say(hello(), markets(window))
+    // All through that minute the exchanges show $10 more than the index.
+    while (Date.now() <= closeTs) {
+      prices(50_005, 50_015)
+      await wait(SECOND)
+    }
+    expect((await wait(0)).index).toMatchObject({
+      value: 50_010,
+      source: "estimate",
+    })
+
+    // The windows of two coins close at the same time, and Ether's result comes first in the list.
+    const settled = { status: "settled", result: "yes" } as const
+    const ether = market({
+      ...settled,
+      ticker: "KXETH15M-26DEC281015-15",
+      coin: "ETH",
+      floorStrike: 3_000,
+      settledAt: 3_001.5,
+    })
+    say(markets(ether, { ...window, ...settled, settledAt: 50_000 }))
+    prices(50_005, 50_015)
+    // Half of the first difference is believed: $5 of the $10.
+    const { index } = await wait(SECOND)
+    expect(index?.source).toBe("estimate")
+    expect(index?.value).toBeCloseTo(50_005, 1)
+  })
+})
+
+describe("a stream that carries more than one coin", () => {
+  it("never lets another coin's reading reach Bitcoin's odds", async () => {
+    /** Bitcoin's index falls silent after a second, and the exchanges fill in for it. */
+    const listen = async (others: () => LiveEvent[]) => {
+      vi.setSystemTime(NOW)
+      const { source, say, prices, wait } = connect()
+      say(hello(), markets(window), official(50_050))
+      await wait(SECOND)
+      for (let second = 0; second < 20; second++) {
+        say({ type: "health", feeds: [kalshi] }, ...others())
+        prices(50_045, 50_055)
+        await wait(SECOND)
+      }
+      const desk = await wait(0)
+      source.close()
+      return desk
+    }
+    const alone = await listen(() => [])
+    expect(alone.index).toMatchObject({ value: 50_050, source: "estimate" })
+    expect(alone.current?.fair?.yes).toBeGreaterThan(0.5)
+    // Ether at its own price, and a coin that happens to cost what Bitcoin does.
+    expect(await listen(() => [officialOf("ETH", 3_000)])).toEqual(alone)
+    expect(await listen(() => [officialOf("ZEC", 49_000)])).toEqual(alone)
+  })
+
+  it("follows the coin that the page is about, and says whose price it estimates", async () => {
+    const ether = upDownOf("KXETH15M")
+    if (ether === null) throw new Error("nobody follows Ethereum")
+    const { sockets, say, prices, wait } = connect(start, ether)
+    for (const socket of sockets) socket.emit("open")
+    const asked = JSON.stringify(sockets.map(({ sent }) => sent))
+    say(hello(), official(50_050))
+    prices(3_000, 3_001)
+    const { index } = await wait(SECOND)
+    expect(index).toMatchObject({ value: 3_000.5, source: "estimate" })
+    // Each exchange was asked for the pair of this coin.
+    expect(asked).toMatch(/ETH\/USD/)
+    expect(asked).toMatch(/ethusd/)
+    expect(asked).not.toMatch(/btc/i)
+    say(officialOf("ETH", 3_002))
+    expect((await wait(SECOND)).index).toMatchObject({
+      value: 3_002,
+      source: "official",
+    })
   })
 })
 

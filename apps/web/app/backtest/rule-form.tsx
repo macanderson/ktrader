@@ -1,11 +1,17 @@
 "use client"
 
-import type { Entry, OrderStyle, Stance } from "@ktrader/core"
+import type { Entry, OrderStyle, Sizing, Stance } from "@ktrader/core"
 import type { Choice, Choices } from "@ktrader/ui/kit/field"
 import { NumberField, SelectField, SwitchField } from "@ktrader/ui/kit/field"
 
 import type { Draft } from "@/lib/backtest/draft"
-import { valueAt, withEntry, withOrder, withValue } from "@/lib/backtest/draft"
+import {
+  valueAt,
+  withEntry,
+  withOrder,
+  withSize,
+  withValue,
+} from "@/lib/backtest/draft"
 
 const SIGNALS: Choice<Entry["kind"]>[] = [
   { value: "leader", label: "One side is ahead" },
@@ -40,6 +46,12 @@ const STANCES: Partial<Record<Entry["kind"], Choices<Stance>>> = {
 const ORDERS: Choice<OrderStyle["kind"]>[] = [
   { value: "take", label: "Buy at once" },
   { value: "wait", label: "Leave an order waiting" },
+]
+
+const SIZES: Choice<Sizing["kind"]>[] = [
+  { value: "contracts", label: "A number of contracts" },
+  { value: "dollars", label: "An amount in dollars" },
+  { value: "kelly", label: "A share of the Kelly stake" },
 ]
 
 /** New York's nine to five, for whoever switches the hours on. */
@@ -106,7 +118,7 @@ export function RuleForm({
     />
   )
 
-  const { entry, order, filters } = draft
+  const { entry, order, filters, size } = draft
   const stances = STANCES[entry.kind]
   return (
     <div className="grid gap-x-10 gap-y-8 @3xl/settings:grid-cols-2">
@@ -232,6 +244,33 @@ export function RuleForm({
         <div className="col-span-full">
           {flag("exit.onReversal", "Sell when the signal turns")}
         </div>
+      </Group>
+
+      <Group
+        title="Size in the rule"
+        description="Only for the numbers on one contract and the list of trades. Your money above has sizes of its own."
+      >
+        <SelectField
+          label="Size of an order"
+          choices={SIZES}
+          value={size.kind}
+          onChange={(kind) => onChange(withSize(draft, kind))}
+          className="col-span-full"
+        />
+        {size.kind === "contracts" && number("size.contracts", "Contracts")}
+        {size.kind === "dollars" && number("size.dollars", "Dollars", "$")}
+        {size.kind === "kelly" && (
+          <>
+            {number("size.fraction", "Share")}
+            {number("size.bankroll", "Bankroll", "$")}
+            {number(
+              "size.cap",
+              "At most",
+              "$",
+              "An order. Empty for no limit."
+            )}
+          </>
+        )}
       </Group>
     </div>
   )

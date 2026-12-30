@@ -94,6 +94,7 @@ export function NowView({ setup }: { setup?: React.ReactNode }) {
                 <LandingChart
                   buckets={hour.buckets}
                   price={desk?.index?.value ?? null}
+                  decimals={(hour.above[0] ?? hour.ranges[0])?.spec.decimals}
                 />
               </Panel>
             )}
@@ -144,7 +145,7 @@ export function NowView({ setup }: { setup?: React.ReactNode }) {
                   question={
                     desk.current.spec.floorStrike === null
                       ? "Bitcoin ends at or above the opening price"
-                      : `Bitcoin ends at or above ${bitcoin(desk.current.spec.floorStrike)}`
+                      : `Bitcoin ends at or above ${bitcoin(desk.current.spec.floorStrike, desk.current.spec.decimals)}`
                   }
                 />
               </Panel>
@@ -226,6 +227,7 @@ function CurrentWindow({
       <SettlingStrip
         settling={settling}
         target={spec.floorStrike}
+        decimals={spec.decimals}
         closeTs={spec.closeTs}
         now={now}
       />

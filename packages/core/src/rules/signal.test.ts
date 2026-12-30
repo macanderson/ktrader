@@ -3,9 +3,18 @@ import { describe, expect, it } from "vitest"
 import type { Lookback, MarketView } from "../engine"
 import type { Entry, Rule } from "../rule"
 import { market, ruleWith, viewWith } from "../sim/testing"
-import { DOLLAR } from "../units"
+import { highestPrice } from "../sim/turn-reading"
+import { DOLLAR, priceFromCents } from "../units"
 import { bestBid, bestOffer, onGrid } from "./side"
-import { edgeAt, entryPrice, entrySignal, entrySize } from "./signal"
+import {
+  edgeAt,
+  edgeLimit,
+  entryCost,
+  entryPrice,
+  entrySignal,
+  entrySize,
+  waitingPrice,
+} from "./signal"
 
 const WAIT = {
   kind: "wait",
@@ -224,17 +233,20 @@ describe("the price and the size of an entry", () => {
     expect(edgeAt(ruleWith(), "yes", 5_000, viewWith(), "model")).toBeNull()
   })
 
-  it("buys as many whole contracts as the money allows, fee included", () => {
+  it("buys what the money pays for, to the hundredth of a contract, fee included", () => {
     const buy = (size: Rule["size"], changes: Partial<MarketView> = {}) =>
       entrySize(ruleWith({ size }), "yes", 5_000, viewWith(changes)) / 100
     expect(buy({ kind: "contracts", contracts: 7 })).toBe(7)
     // 51.75¢ each.
-    expect(buy({ kind: "dollars", dollars: 10 })).toBe(19)
+    expect(buy({ kind: "dollars", dollars: 10 })).toBe(19.32)
     expect(buy({ kind: "dollars", dollars: 10.35 })).toBe(20)
-    expect(buy({ kind: "dollars", dollars: 0.51 })).toBe(0)
-    // Odds of 60% against a price of 51.75¢: 8.25 / 48.25 of $100, and half of that. $8.55 buys 16.
+    expect(buy({ kind: "dollars", dollars: 0.51 })).toBe(0.98)
+    // A hundredth of a contract is the least that Kalshi takes.
+    expect(buy({ kind: "dollars", dollars: 0.0052 })).toBe(0.01)
+    expect(buy({ kind: "dollars", dollars: 0.0051 })).toBe(0)
+    // Odds of 60% against a price of 51.75¢: 8.25 / 48.25 of $100, and half of that. $8.55 buys 16.52.
     const kelly = { kind: "kelly", fraction: 0.5, maxDollars: 100 } as const
-    expect(buy(kelly, { blended: 0.6 })).toBe(16)
+    expect(buy(kelly, { blended: 0.6 })).toBe(16.52)
     expect(buy(kelly, { blended: 0.5175 })).toBe(0)
     expect(buy(kelly, { blended: 0.4 })).toBe(0)
     expect(buy(kelly)).toBe(0)
@@ -245,16 +257,31 @@ describe("the price and the size of an entry", () => {
       entrySize(ruleWith({ size }), "yes", 5_000, viewWith({ blended: 0.6 })) /
       100
     const kelly = { kind: "kelly", fraction: 0.5 } as const
-    // Half of 8.25 / 48.25 of $100 is $8.55: 16 contracts at 51.75¢. $5 buys 9.
-    expect(buy({ ...kelly, bankroll: 100, cap: null })).toBe(16)
-    expect(buy({ ...kelly, bankroll: 100, cap: 20 })).toBe(16)
-    expect(buy({ ...kelly, bankroll: 100, cap: 5 })).toBe(9)
+    // Half of 8.25 / 48.25 of $100 is $8.55: 16.52 contracts at 51.75¢. $5 buys 9.66.
+    expect(buy({ ...kelly, bankroll: 100, cap: null })).toBe(16.52)
+    expect(buy({ ...kelly, bankroll: 100, cap: 20 })).toBe(16.52)
+    expect(buy({ ...kelly, bankroll: 100, cap: 5 })).toBe(9.66)
     // What a rule from before calls its most was its bankroll, and still is.
     for (const maxDollars of [5, 20, 100, 777])
       expect(buy({ ...kelly, maxDollars })).toBe(
         buy({ ...kelly, bankroll: maxDollars, cap: null })
       )
-    expect(buy({ ...kelly, maxDollars: 100 })).toBe(16)
+    expect(buy({ ...kelly, maxDollars: 100 })).toBe(16.52)
+  })
+
+  it("buys exactly what a stake pays for, and never more than it", () => {
+    for (const price of [150, 1_310, 5_000, 7_200, 9_740])
+      for (const qty of [1, 16, 99, 100, 1_647, 123_456, 98_765_432]) {
+        const rule = (dollars: number) =>
+          ruleWith({ size: { kind: "dollars", dollars } })
+        const view = viewWith({ ask: price })
+        const each = entryCost(ruleWith(), price, view)
+        const buys = (dollars: number): number =>
+          entrySize(rule(dollars), "yes", price, view)
+        expect(buys((each * qty) / 1_000_000)).toBe(qty)
+        // A thousandth of a hundredth less does not pay for the last one.
+        expect(buys((each * (qty - 0.001)) / 1_000_000)).toBe(qty - 1)
+      }
   })
 
   it("sizes an order by the same odds that gave the signal", () => {
@@ -264,7 +291,119 @@ describe("the price and the size of an entry", () => {
       const view = viewWith({ model: 0.6, blended: 0.5 })
       return entrySize(rule, "yes", 5_000, view) / 100
     }
-    expect(contracts("model")).toBe(16)
+    expect(contracts("model")).toBe(16.52)
     expect(contracts("blended")).toBe(0)
+  })
+})
+
+describe("the price of a bid that waits", () => {
+  it("is the best bid for that side, on the YES and on the NO side", () => {
+    const view = viewWith({ bid: 4_700, ask: 5_000 })
+    expect(waitingPrice("yes", view)).toBe(4_700)
+    // NO is bid where YES is offered: 50 cents.
+    expect(waitingPrice("no", view)).toBe(5_000)
+    expect(waitingPrice("yes", view, 2)).toBe(4_900)
+  })
+
+  it("stays a step below the cheapest offer, so that it waits", () => {
+    const tight = viewWith({ bid: 4_900, ask: 5_000 })
+    expect(waitingPrice("yes", tight, 5)).toBe(4_900)
+    // Above 90 cents a step is a tenth of a cent.
+    const fine = viewWith({ bid: 9_500, ask: 9_520 })
+    expect(waitingPrice("yes", fine)).toBe(9_500)
+    expect(waitingPrice("yes", fine, 1)).toBe(9_510)
+  })
+
+  it("is nothing when nobody bids for that side", () => {
+    expect(waitingPrice("yes", viewWith({ bid: null }))).toBeNull()
+    expect(waitingPrice("no", viewWith({ ask: null }))).toBeNull()
+  })
+})
+
+describe("the highest price that still has the edge", () => {
+  /** Buys when our own odds beat the price by this many cents, between 2¢ and 98¢. */
+  const edgeRule = (minEdge = 1, price = { min: 2, max: 98 }): Rule =>
+    ruleWith({
+      entry: { kind: "edge", minEdge, odds: "model" },
+      order: { kind: "take", maxSlippage: 0, upTo: "edge" },
+      filters: { price },
+    })
+  const limit = (
+    model: number,
+    side: "yes" | "no" = "yes",
+    rule = edgeRule()
+  ) => edgeLimit(rule, side, viewWith({ model }))
+
+  it("is worked out from the odds, the fee at that price and the least edge", () => {
+    // Worth 56¢. At 53¢ the fee is 1.7437¢: 54.7437¢ leaves 1.2563¢.
+    // At 54¢ the fee is 1.7388¢: 55.7388¢ leaves 0.2612¢, which is too little.
+    expect(limit(0.56)).toBe(5_300)
+    // NO is worth 44¢. At 41¢ it costs 42.6933¢ with the fee, at 42¢ 43.7052¢.
+    expect(limit(0.56, "no")).toBe(4_100)
+    // With 3¢ to keep: 51¢ costs 52.7493¢, 52¢ costs 53.7472¢.
+    expect(limit(0.56, "yes", edgeRule(3))).toBe(5_100)
+  })
+
+  it("lands on tenths of a cent below 10¢ and above 90¢", () => {
+    // Worth 97¢. At 95.7¢ the fee is 0.2881¢: 95.9881¢ leaves just over 1¢.
+    // At 95.8¢ the fee is 0.2817¢: 96.0817¢ leaves less than 1¢.
+    expect(limit(0.97)).toBe(9_570)
+    // Worth 8¢. At 6.5¢ the fee is 0.4254¢: 6.9254¢. At 6.6¢ it is 0.4315¢: 7.0315¢.
+    expect(limit(0.08)).toBe(650)
+    // Worth 93¢, so that whole cents end at 90¢ on the way down: 91.4¢ costs 91.9502¢, 91.5¢ costs 92.0444¢.
+    expect(limit(0.93)).toBe(9_140)
+    // The same from the other side: NO is worth 8¢ when YES is worth 92¢.
+    expect(limit(0.92, "no")).toBe(650)
+  })
+
+  it("stays inside the prices that the rule may pay", () => {
+    expect(limit(0.56, "yes", edgeRule(1, { min: 2, max: 52 }))).toBe(5_200)
+    expect(limit(0.56, "yes", edgeRule(1, { min: 2, max: 53 }))).toBe(5_300)
+    expect(limit(0.56, "yes", edgeRule(1, { min: 2, max: 54 }))).toBe(5_300)
+    // Nothing from 54¢ up has the edge.
+    expect(limit(0.56, "yes", edgeRule(1, { min: 54, max: 98 }))).toBeNull()
+    expect(limit(0.56, "yes", edgeRule(1, { min: 53, max: 98 }))).toBe(5_300)
+  })
+
+  it("is the exact edge when there is no fee", () => {
+    const free = market({ fees: { kind: "quadratic", multiplier: 0 } })
+    const view = viewWith({ model: 0.5625, spec: free })
+    expect(edgeLimit(edgeRule(), "yes", view)).toBe(5_500)
+    expect(edgeLimit(edgeRule(2), "yes", view)).toBe(5_400)
+  })
+
+  it("is nothing without odds, and for a rule that does not go by an edge", () => {
+    expect(edgeLimit(edgeRule(), "yes", viewWith())).toBeNull()
+    expect(edgeLimit(edgeRule(), "yes", viewWith({ model: NaN }))).toBeNull()
+    // The rule goes by our own odds, and only the combined ones are known.
+    expect(edgeLimit(edgeRule(), "yes", viewWith({ blended: 0.9 }))).toBeNull()
+    expect(edgeLimit(ruleWith(), "yes", viewWith({ model: 0.9 }))).toBeNull()
+    // Worth 1.5¢: nothing from 2¢ up leaves a cent.
+    expect(limit(0.015)).toBeNull()
+  })
+
+  it("has the edge itself, and the next price above it has not", () => {
+    for (const minEdge of [0, 1, 2.5, 5]) {
+      const rule = edgeRule(minEdge)
+      const needed = priceFromCents(minEdge)
+      for (let percent = 1; percent < 100; percent++) {
+        const view = viewWith({ model: percent / 100 })
+        for (const side of ["yes", "no"] as const) {
+          const edge = (price: number | null) =>
+            edgeAt(rule, side, price, view, "model") ?? -Infinity
+          const highest = edgeLimit(rule, side, view)
+          const above = onGrid(side, (highest ?? 199) + 1, "up", view)
+          if (highest !== null) {
+            expect(edge(highest)).toBeGreaterThanOrEqual(needed)
+            expect(highest).toBeGreaterThanOrEqual(200)
+            expect(highest).toBeLessThanOrEqual(9_800)
+          }
+          if (above !== null && above <= 9_800)
+            expect(edge(above)).toBeLessThan(needed)
+          // The Live tab shows the same price as the highest that the rule pays.
+          expect(highestPrice(rule, side, view)).toBe(highest)
+        }
+      }
+    }
   })
 })

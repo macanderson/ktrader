@@ -174,6 +174,26 @@ describe("loadMinuteHistory", () => {
     ])
   })
 
+  it("asks for Bitcoin's pair unless another coin is named", async () => {
+    const now = T + 20_000
+    const bitcoin = exchanges(now)
+    await loadMinuteHistory({ now, fetch: bitcoin.fetch })
+    expect(bitcoin.asked.join(" ")).toContain("/ohlc/btcusd/")
+    expect(bitcoin.asked.join(" ")).toContain("pair=XBTUSD&")
+
+    const ether = exchanges(now)
+    const { closes } = await loadMinuteHistory({
+      now,
+      symbol: "ETH",
+      fetch: ether.fetch,
+    })
+    expect(closes).toHaveLength(2_880)
+    const asked = ether.asked.join(" ")
+    expect(asked).toContain("/ohlc/ethusd/")
+    expect(asked).toContain("pair=ETH/USD&")
+    expect(asked).not.toMatch(/btcusd|XBTUSD/)
+  })
+
   it("does not trust a minute that ended a moment ago", async () => {
     const now = T + 4_000
     const { closes } = await loadMinuteHistory({

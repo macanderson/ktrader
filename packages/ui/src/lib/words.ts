@@ -15,7 +15,7 @@ import type {
   SizeTier,
   StopReason,
 } from "@ktrader/ui/lib/contract"
-import { hourOfDay, strike, timeRange } from "@ktrader/ui/lib/format"
+import { dollars, hourOfDay, strike, timeRange } from "@ktrader/ui/lib/format"
 
 export interface Words {
   /** A few words, for a heading. */
@@ -48,6 +48,11 @@ export const NO_TRADE_WORDS: Record<NoTradeReason, Words> = {
     title: "Prices are out of date",
     detail: "The feed has gone quiet. The next call waits for fresh prices.",
   },
+  no_model: {
+    title: "No odds for this coin",
+    detail:
+      "The price model has no numbers for this coin yet, so ktrader has no odds of its own to compare Kalshi's price with.",
+  },
   just_opened: {
     title: "The contract just opened",
     detail: "The first trades jump around too much to judge.",
@@ -64,9 +69,17 @@ export const NO_TRADE_WORDS: Record<NoTradeReason, Words> = {
   no_room: {
     title: "No room for it",
     detail:
-      "Your limits leave less than one contract. Everything that closes at the same time shares one limit.",
+      "Your size and your bankroll leave less than one contract. Everything that closes at the same time is paid for from one bankroll.",
   },
 }
+
+/**
+ * Why a coin has no odds of ktrader's own, with the coin's symbol. It is core's
+ * `modelProblem`, word for word: the kit cannot read core's pricing code, and a
+ * test in the web app keeps the two the same.
+ */
+export const noModelDetail = (coin: string): string =>
+  `The price model has no numbers for ${coin} yet, so ${coin} gets no odds of our own. Fit them with research/model/export_coins.py.`
 
 /**
  * What stands in the way of any trade, in the space of a price. Null where nothing
@@ -78,6 +91,7 @@ const BLOCKED_WORDS: Record<NoTradeReason, string | null> = {
   no_quote: "No price",
   wide_spread: "Wide spread",
   stale_data: "Old price",
+  no_model: "No odds",
   just_opened: "Just opened",
   closing: "Too late",
   news_window: "Near event",
@@ -118,17 +132,18 @@ export const STOP_WORDS: Record<StopReason, Words> = {
   },
   too_many_errors: {
     title: "Too many errors",
-    detail: "Several requests to Kalshi failed in a row.",
+    detail:
+      "Trading stopped at the exchange or on the way to it. The bot reads the exchange again and goes on by itself.",
   },
   unknown_order: {
     title: "An order is unaccounted for",
     detail:
-      "Kalshi has not confirmed whether an order arrived. Check your orders on Kalshi before you start again.",
+      "Kalshi has not confirmed whether an order arrived. The bot asks again until it knows, and then goes on by itself.",
   },
   position_mismatch: {
     title: "Positions do not match",
     detail:
-      "Kalshi shows different holdings than the bot recorded. Check your positions on Kalshi before you start again.",
+      "Kalshi shows different holdings than the bot recorded. The bot takes what Kalshi shows and goes on by itself.",
   },
   expired: {
     title: "Permission ran out",
@@ -198,18 +213,29 @@ export function callWord(
   return side === "yes" ? "UP" : "DOWN"
 }
 
+/**
+ * What a market paid that was settled between yes and no: "$0.40 for each YES
+ * contract". `yes` is the page's word for that side of the market.
+ */
+export const payoutWords = (payout: number, yes: string): string =>
+  `${dollars(payout * 100, payout % 100 === 0 ? 2 : 4)} for each ${yes} contract`
+
 /** A side in running text: "up" and "down" for the 15-minute contract, "YES" and "NO" for the others. */
 export const sideName = (kind: MarketKind, side: Side): string =>
   kind === "updown" ? callWord(kind, side).toLowerCase() : sideWord(side)
 
-/** The price region a contract is about: "$50,300" for a level, "$50,100–50,200" for a range. */
+/**
+ * The price region a contract is about: "$50,300" for a level, "$50,100–50,200" for a
+ * range. A coin that costs little keeps the decimals that its market settles on.
+ */
 export function levelName(market: MarketName): string {
-  const { kind, floorStrike: floor, capStrike: cap, label } = market
-  if (kind !== "range") return floor === null ? label : strike(floor)
-  if (floor === null) return cap === null ? label : `under ${strike(cap)}`
+  const { kind, floorStrike: floor, capStrike: cap, label, decimals } = market
+  const level = (value: number): string => strike(value, decimals)
+  if (kind !== "range") return floor === null ? label : level(floor)
+  if (floor === null) return cap === null ? label : `under ${level(cap)}`
   return cap === null
-    ? `${strike(floor)} or more`
-    : `${strike(floor)}–${strike(cap).slice(1)}`
+    ? `${level(floor)} or more`
+    : `${level(floor)}–${level(cap).slice(1)}`
 }
 
 /** A contract in the words of a sentence: "3 PM above $50,300", "2:15 – 2:30 PM". */

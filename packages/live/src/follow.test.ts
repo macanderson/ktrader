@@ -68,6 +68,15 @@ describe("15-minute contracts", () => {
     expect(tickers(hub.at(close + 32 * SECOND, null))).toEqual([second, third])
   })
 
+  it("counts a value between yes and no as a result", () => {
+    const hub = follower(windows)
+    const closed = NOON + 15 * MINUTE
+    const odd = windowSpec(NOON, { payout: 4_000, status: "determined" })
+    hub.specs.set(first ?? "", odd)
+    expect(tickers(hub.at(closed + 5 * SECOND, null))).toContain(first)
+    expect(tickers(hub.at(closed + 15 * SECOND, null))).not.toContain(first)
+  })
+
   it("gives up on a result after three minutes", () => {
     const hub = follower(windows)
     const close = NOON + 15 * MINUTE

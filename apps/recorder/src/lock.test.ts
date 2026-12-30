@@ -88,6 +88,16 @@ describe("the lock that keeps two recorders apart", () => {
     expect(() => takeLock(dir, T + 1)).toThrow("process 1 on")
   })
 
+  it("is taken over when it was last touched in a future that a wrong clock made up", () => {
+    const dir = tempFolder()
+    leave(dir, { token: "old", pid: 1, host: "elsewhere" }, T + 60 * 60_000)
+    takeLock(dir, T)
+    const near = tempFolder()
+    // Two clocks may differ a little.
+    leave(near, { token: "old", pid: 1, host: "elsewhere" }, T + 1_000)
+    expect(() => takeLock(near, T)).toThrow(LockError)
+  })
+
   it("is taken over when it was left half made, once it is old", () => {
     const dir = tempFolder()
     mkdirSync(join(dir, "lock"))

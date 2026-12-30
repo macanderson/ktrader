@@ -153,11 +153,12 @@ function plainOrder(
   if (order.kind === "take")
     return {
       ...order,
-      // It never pays more than the highest price, however far it may go.
-      maxSlippage: Math.min(
-        cents(order.maxSlippage),
-        cents(price.max - price.min)
-      ),
+      maxSlippage:
+        order.upTo === undefined
+          ? // It never pays more than the highest price, however far it may go.
+            Math.min(cents(order.maxSlippage), cents(price.max - price.min))
+          : // The edge sets the limit, and nobody looks at these cents.
+            0,
     }
   const { offset, cancelAfter, cancelOnMove } = order
   return {

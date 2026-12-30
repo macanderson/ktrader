@@ -17,8 +17,14 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import type { Duplex } from "node:stream"
 
-import { formatPriceWire, formatQtyWire, PRICE_ONE } from "@ktrader/core"
-import type { BookSide, MarketSpec, Micros, Price, Side } from "@ktrader/core"
+import {
+  endingOf,
+  formatPriceWire,
+  formatQtyWire,
+  payoutOf,
+  PRICE_ONE,
+} from "@ktrader/core"
+import type { BookSide, Ending, MarketSpec, Micros, Price } from "@ktrader/core"
 import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
 
@@ -37,8 +43,19 @@ import {
   WireError,
 } from "../wire"
 import type { Row } from "../wire"
-import { MemoryExchange, Refusal } from "./memory-exchange"
-import type { MockFill, MockGroup, MockOrder } from "./memory-exchange"
+import {
+  MAIN_ACCOUNT,
+  MAIN_EXCHANGE,
+  MemoryExchange,
+  Refusal,
+} from "./memory-exchange"
+import type {
+  MockFill,
+  MockGroup,
+  MockOrder,
+  MockPayment,
+  MockTransfer,
+} from "./memory-exchange"
 
 const API = "/trade-api/v2"
 const SIGNATURE_LIFE = 30_000
@@ -98,6 +115,8 @@ interface Channel {
   /** Empty means every market, except for order books. */
   markets: Set<string>
   yesPrices: boolean
+  /** The indexes asked for on the index channel. */
+  indexes: Set<string>
 }
 
 interface Client {
@@ -124,6 +143,8 @@ export class MockExchange {
   readonly floor: MemoryExchange
   /** Everything asked over REST, oldest first. */
   readonly requests: MockRequest[] = []
+  /** Every request that the exchange itself said no to, with its code. Faults that a test asked for are not in it. */
+  readonly turnedDown: { call: string; code: string }[] = []
   /** Everything asked over the socket, oldest first. */
   readonly commands: Row[] = []
   /** A key made for this run. */
@@ -133,6 +154,8 @@ export class MockExchange {
   silent = false
   /** Answer the next connection attempts with this status. */
   refuse: number | null = null
+  /** The one subaccount that the key is locked to. Null: it may use them all. */
+  lockedTo: number | null = null
   /** Channels whose messages all get lost. */
   readonly muted = new Set<string>()
   /** Whether socket messages say when they were sent. Kalshi calls that optional. */
@@ -285,18 +308,31 @@ export class MockExchange {
     }
   }
 
-  /** A reading of the Bitcoin index, or of another coin's when `id` names it. */
-  index(value: number, ts = this.now(), id = "BRTI"): void {
-    this.publish("cfbenchmarks_value", "cfbenchmarks_value", {
+  /**
+   * A reading of the Bitcoin index, or of another coin's when `id` names it. Like
+   * Kalshi, it goes only to those who asked for that index. `asked` is the name they
+   * asked for, when the reading comes under another one.
+   */
+  index(
+    value: number,
+    ts = this.now(),
+    id = "BRTI",
+    decimals = 2,
+    asked = id
+  ): void {
+    const msg = {
       index_id: id,
       received_at: new Date(this.now()).toISOString(),
       data: JSON.stringify({
         type: "value",
         id,
         time: ts,
-        value: value.toFixed(2),
+        value: value.toFixed(decimals),
       }),
-    })
+    }
+    for (const client of this.clients)
+      if (client.channels.get("cfbenchmarks_value")?.indexes.has(asked))
+        this.deliver(client, "cfbenchmarks_value", "cfbenchmarks_value", msg)
   }
 
   /** News about a market, in Kalshi's words: { event_type: "metadata_updated", market_ticker, ... }. */
@@ -304,10 +340,15 @@ export class MockExchange {
     this.publish("market_lifecycle_v2", type, msg)
   }
 
-  settle(ticker: string, result: Side): void {
+  /** A number settles the market at that value between yes and no: what one YES contract pays. */
+  settle(ticker: string, result: Ending): void {
     this.floor.settle(ticker, result)
-    const news = { market_ticker: ticker, result }
-    this.announce({ event_type: "determined", ...news })
+    const news = { market_ticker: ticker, result: resultWire(result) }
+    this.announce({
+      event_type: "determined",
+      ...news,
+      settlement_value: formatPriceWire(payoutOf(result)),
+    })
     // Kalshi sends an empty book and then drops the market from the channel without a word.
     for (const client of this.clients) {
       const channel = client.channels.get("orderbook_delta")
@@ -403,8 +444,10 @@ export class MockExchange {
     try {
       return this.route(call, url.searchParams, body ?? {})
     } catch (error) {
-      if (error instanceof Refusal)
+      if (error instanceof Refusal) {
+        this.turnedDown.push({ call, code: error.code })
         return refusal(error.status, error.code, error.details)
+      }
       if (error instanceof WireError)
         return refusal(400, "invalid_parameters", error.message)
       throw error
@@ -436,15 +479,31 @@ export class MockExchange {
     return good ? null : "authentication_error"
   }
 
+  /** The subaccount that a request is about. A locked key means its own, and Kalshi turns it away when it names another. */
+  private subaccount(named: number | null): number | null {
+    const { lockedTo } = this
+    if (lockedTo === null) return named
+    if (named !== null && named !== lockedTo)
+      throw new Refusal(403, "subaccount_is_restricted_by_API_key")
+    return lockedTo
+  }
+
   private route(call: string, query: URLSearchParams, body: Row): Answer {
     const { floor } = this
+    const said = query.get("subaccount")
+    /** Null when the request names none. Most lists then show all of them, and everything else means the main account. */
+    const named = this.subaccount(
+      said === null ? optional(readNumber, body, "subaccount") : Number(said)
+    )
+    const own = named ?? MAIN_ACCOUNT
     const parts = call.split("/")
     const id = decodeURIComponent(parts.at(-1) ?? "")
     const ok = (answer: unknown = {}, status = 200): Answer => ({
       status,
       body: answer,
     })
-    const account = () => floor.account(this.lagMs + this.hiddenLagMs)
+    const lagMs = this.lagMs + this.hiddenLagMs
+    const account = (of: number | null = own) => floor.account(lagMs, of)
 
     switch (call) {
       case "GET /exchange/status":
@@ -470,10 +529,94 @@ export class MockExchange {
       case "GET /markets/trades":
         return ok(page("trades", this.listTrades(query), query))
       case "GET /portfolio/balance": {
-        const { cash } = account()
-        const balance = Math.floor(cash / 10_000)
-        return ok({ balance, balance_dollars: money(cash).slice(0, -2) })
+        const { ts } = account()
+        const asked = query.get("exchange_index")
+        const everyone = floor
+          .subaccounts()
+          .map(({ subaccount }) => account(subaccount))
+        const total = {
+          cash: everyone.reduce((sum, view) => sum + view.cash, 0),
+          elsewhere: everyone.reduce((sum, view) => sum + view.elsewhere, 0),
+        }
+        // With an exchange and without a subaccount, this is the sum over all subaccounts.
+        const { cash, elsewhere } =
+          named === null && asked !== null ? total : account()
+        // Without an exchange Kalshi answers with the sum over all of them.
+        const here =
+          asked === null
+            ? cash + elsewhere
+            : Number(asked) === SHARD
+              ? cash
+              : Number(asked) === MAIN_EXCHANGE
+                ? elsewhere
+                : 0
+        const shown = (amount: Micros): string => money(amount).slice(0, -2)
+        return ok({
+          balance: Math.floor(here / 10_000),
+          balance_dollars: shown(here),
+          updated_ts: Math.floor(ts / 1_000),
+          // Every exchange, the empty ones too, and always over all subaccounts. So a locked key does not see it.
+          ...(this.lockedTo === null && {
+            balance_breakdown: [
+              {
+                exchange_index: MAIN_EXCHANGE,
+                balance: shown(total.elsewhere),
+              },
+              { exchange_index: 1, balance: shown(0) },
+              { exchange_index: SHARD, balance: shown(total.cash) },
+            ],
+          }),
+        })
       }
+      case "GET /portfolio/subaccounts/balances":
+        return ok({
+          subaccount_balances: floor
+            .subaccounts()
+            .filter(({ subaccount }) => named === null || subaccount === named)
+            .flatMap(({ subaccount, isFunded }) => {
+              const { cash, elsewhere, ts } = account(subaccount)
+              const row = (exchange: number, amount: Micros): Row => ({
+                subaccount_number: subaccount,
+                exchange_index: exchange,
+                balance: money(amount).slice(0, -2),
+                updated_ts: Math.floor(ts / 1_000),
+              })
+              return [
+                row(MAIN_EXCHANGE, elsewhere),
+                ...(isFunded ? [row(SHARD, cash)] : []),
+              ]
+            }),
+        })
+      case "POST /portfolio/intra_exchange_instance_transfer": {
+        for (const end of ["source", "destination"])
+          if (readText(body, end) !== "event_contract")
+            throw new Refusal(400, "invalid_parameters", end)
+        const shard = (field: string): number =>
+          optional(readNumber, body, field) ?? MAIN_EXCHANGE
+        const end = (field: string): number | null =>
+          this.subaccount(optional(readNumber, body, field) ?? MAIN_ACCOUNT)
+        const subaccount = end("source_subaccount") ?? MAIN_ACCOUNT
+        // Kalshi can move money between subaccounts with this too. Nothing here ever should.
+        if (end("destination_subaccount") !== subaccount)
+          throw new Refusal(400, "invalid_parameters", "subaccount")
+        const transfer = floor.transfer({
+          clientId: optional(readText, body, "client_transfer_id"),
+          subaccount,
+          from: shard("source_exchange_shard"),
+          to: shard("destination_exchange_shard"),
+          // Kalshi takes this amount in hundredths of a cent.
+          amount: readNumber(body, "amount") * 100,
+        })
+        return ok({ transfer_id: transfer.id })
+      }
+      case "GET /portfolio/intra_exchange_instance_transfers": {
+        const rows = [...floor.transfers].reverse().map(transferRow)
+        return ok(page("transfers", rows, query))
+      }
+      case "GET /portfolio/deposits":
+        return ok(page("deposits", paymentRows(floor, "deposit"), query))
+      case "GET /portfolio/withdrawals":
+        return ok(page("withdrawals", paymentRows(floor, "withdrawal"), query))
       case "GET /portfolio/positions": {
         const ticker = query.get("ticker")
         const onlyHeld = query.get("count_filter") === "position"
@@ -494,12 +637,12 @@ export class MockExchange {
         return ok(page("market_positions", rows, query))
       }
       case "GET /portfolio/orders":
-        return ok(page("orders", this.listOrders(query), query))
+        return ok(page("orders", this.listOrders(query, named), query))
       case "GET /portfolio/fills": {
         const after = Number(query.get("min_ts") ?? 0) * 1_000
         const ticker = query.get("ticker")
         const orderId = query.get("order_id")
-        const rows = account()
+        const rows = account(named)
           .fills.filter(
             ({ ts, order }) =>
               ts >= after &&
@@ -511,16 +654,21 @@ export class MockExchange {
         return ok(page("fills", rows, query))
       }
       case "POST /portfolio/events/orders":
-        return ok(this.create(body), 201)
+        return ok(this.create(body, own), 201)
       case "DELETE /portfolio/events/orders":
-        for (const { orderId } of floor.resting()) floor.cancel(orderId)
+        for (const { orderId, subaccount } of floor.resting())
+          if (named === null || subaccount === named) floor.cancel(orderId)
         return { status: 204 }
       case "GET /portfolio/order_groups":
-        return ok({ order_groups: [...floor.groups.values()].map(groupRow) })
+        return ok({
+          order_groups: [...floor.groups.values()]
+            .filter(({ subaccount }) => named === null || subaccount === named)
+            .map(groupRow),
+        })
       case "POST /portfolio/order_groups/create": {
         this.checkShard(readNumber(body, "exchange_index"))
         const limit = readQty(body, "contracts_limit_fp")
-        const group = floor.createGroup(limit)
+        const group = floor.createGroup(limit, SHARD, own)
         return ok({ order_group_id: group.id, exchange_index: SHARD }, 201)
       }
     }
@@ -532,7 +680,7 @@ export class MockExchange {
       this.checkShard(readNumber(body, "exchange_index"))
       const expiresTs = readSeconds(body, "expiration_time")
       const [price, qty] = [readPrice(body, "price"), readQty(body, "count")]
-      floor.renew(amended, { price, qty, expiresTs })
+      floor.renew(amended, { price, qty, expiresTs }, own)
       return ok({ order_id: amended, ts_ms: this.now() })
     }
 
@@ -542,13 +690,13 @@ export class MockExchange {
     if (where === "GET /markets")
       return ok({ market: this.marketRow(this.market(id)) })
     if (where === "GET /portfolio/orders") {
-      const order = account().orders.find(({ orderId }) => orderId === id)
+      const order = account(named).orders.find(({ orderId }) => orderId === id)
       if (!order) throw new Refusal(404, "not_found")
       return ok({ order: orderRow(order) })
     }
     if (where === "DELETE /portfolio/events/orders") {
       this.checkShard(Number(query.get("exchange_index") ?? 0))
-      const left = floor.cancel(id)
+      const left = floor.cancel(id, own)
       return ok({ order_id: id, reduced_by: formatQtyWire(left) })
     }
 
@@ -557,8 +705,12 @@ export class MockExchange {
     )
     const groupId = group?.[2]
     if (groupId === undefined) throw new Refusal(404, "not_found")
+    const { shard, subaccount } = floor.group(groupId)
     // Left out, this means exchange 0, where our groups are not.
-    if (Number(query.get("exchange_index") ?? 0) !== floor.group(groupId).shard)
+    if (
+      Number(query.get("exchange_index") ?? 0) !== shard ||
+      subaccount !== own
+    )
       throw new Refusal(404, "order_group_not_found")
     switch (`${group?.[1] ?? ""} ${group?.[3] ?? ""}`) {
       case "GET ":
@@ -580,11 +732,11 @@ export class MockExchange {
     }
   }
 
-  private create(body: Row): unknown {
+  private create(body: Row, subaccount: number): unknown {
     const ticker = readText(body, "ticker")
     const side = readText(body, "side")
     const tif = readText(body, "time_in_force")
-    readText(body, "self_trade_prevention_type")
+    const selfTrade = readText(body, "self_trade_prevention_type")
     const expires = optional(readSeconds, body, "expiration_time")
     // Milliseconds are the classic mistake here.
     if (expires !== null && (expires % 1_000 !== 0 || expires > 1e13))
@@ -593,6 +745,8 @@ export class MockExchange {
       throw new Refusal(400, "invalid_parameters", "side")
     if (tif !== "good_till_canceled" && tif !== "immediate_or_cancel")
       throw new Refusal(400, "invalid_parameters", "time_in_force")
+    if (selfTrade !== "taker_at_cross" && selfTrade !== "maker")
+      throw new Refusal(400, "invalid_parameters", "self_trade_prevention_type")
     this.checkShard(readNumber(body, "exchange_index"))
     const order = this.floor.place({
       clientId: readText(body, "client_order_id"),
@@ -605,6 +759,8 @@ export class MockExchange {
       reduceOnly: body.reduce_only === true,
       expiresTs: expires,
       groupId: optional(readText, body, "order_group_id"),
+      subaccount,
+      selfTrade: selfTrade === "maker" ? "maker" : "taker",
     })
     const { filled, spent, fees } = order
     return {
@@ -667,12 +823,12 @@ export class MockExchange {
       .reverse()
   }
 
-  private listOrders(query: URLSearchParams): Row[] {
+  private listOrders(query: URLSearchParams, of: number | null): Row[] {
     const from = Number(query.get("min_ts") ?? 0) * 1_000
     const status = query.get("status")
     const ticker = query.get("ticker")
     return this.floor
-      .account(this.lagMs + this.hiddenLagMs)
+      .account(this.lagMs + this.hiddenLagMs, of)
       .orders.filter(
         (order) =>
           order.createdTs >= from &&
@@ -729,6 +885,7 @@ export class MockExchange {
 
   private marketRow(spec: MarketSpec): Row {
     const now = this.now()
+    const ending = endingOf(spec)
     const strike = spec.floorStrike
     const status =
       spec.status === "settled"
@@ -761,7 +918,10 @@ export class MockExchange {
         end: formatPriceWire(to),
         step: formatPriceWire(step),
       })),
-      result: spec.result ?? "",
+      result: ending === null ? "" : resultWire(ending),
+      ...(ending !== null && {
+        settlement_value_dollars: formatPriceWire(payoutOf(ending)),
+      }),
     }
   }
 
@@ -869,6 +1029,9 @@ export class MockExchange {
         seq: 0,
         markets: new Set(tickers),
         yesPrices: params.use_yes_price === true,
+        indexes: new Set(
+          (optional(readList, params, "index_ids") ?? []) as string[]
+        ),
       }
       client.channels.set(name, channel)
       const msg = { channel: name, sid: channel.sid }
@@ -1045,6 +1208,10 @@ export class MockExchange {
   }
 }
 
+/** What Kalshi calls the result of a market that paid this. */
+const resultWire = (ending: Ending): string =>
+  typeof ending === "number" ? "scalar" : ending
+
 /** Kalshi keeps the Bitcoin markets on this one. */
 const SHARD = 2
 
@@ -1107,6 +1274,7 @@ const fillRow = (fill: MockFill): Row => ({
   is_taker: !fill.maker,
   fee_cost: money(fill.fee),
   created_time: new Date(fill.ts).toISOString(),
+  subaccount_number: fill.order.subaccount,
 })
 
 const fillMessage = (fill: MockFill): Row => ({
@@ -1123,6 +1291,10 @@ const fillMessage = (fill: MockFill): Row => ({
   post_position_fp: formatQtyWire(fill.position),
   outcome_side: fill.order.book === "bid" ? "yes" : "no",
   book_side: fill.order.book,
+  // Kalshi calls it optional.
+  ...(fill.order.subaccount !== MAIN_ACCOUNT && {
+    subaccount: fill.order.subaccount,
+  }),
 })
 
 /** What REST and the socket have in common. */
@@ -1143,7 +1315,7 @@ const orderCore = (order: MockOrder): Row => ({
   taker_fees_dollars: money(order.fees.taker),
   maker_fees_dollars: money(order.fees.maker),
   ...(order.groupId !== null && { order_group_id: order.groupId }),
-  subaccount_number: 0,
+  subaccount_number: order.subaccount,
 })
 
 const orderRow = (order: MockOrder): Row => ({
@@ -1162,6 +1334,33 @@ const orderMessage = (order: MockOrder): Row => ({
   last_updated_ts_ms: order.updatedTs,
   ...(order.expiresTs !== null && { expiration_ts_ms: order.expiresTs }),
 })
+
+const transferRow = (transfer: MockTransfer): Row => ({
+  transfer_id: transfer.id,
+  ...(transfer.clientId !== null && { client_transfer_id: transfer.clientId }),
+  source: "event_contract",
+  destination: "event_contract",
+  source_exchange_shard: transfer.from,
+  destination_exchange_shard: transfer.to,
+  amount: money(transfer.amount).slice(0, -2),
+  status: transfer.status,
+  created_ts: Math.floor(transfer.createdTs / 1_000),
+})
+
+/** Deposits or withdrawals, the newest first. Kalshi names no exchange for either. */
+const paymentRows = (floor: MemoryExchange, kind: MockPayment["kind"]): Row[] =>
+  floor.payments
+    .filter((payment) => payment.kind === kind)
+    .reverse()
+    .map((payment) => ({
+      id: payment.id,
+      status: "applied",
+      type: "ach",
+      amount_cents: Math.round(payment.amount / 10_000),
+      fee_cents: 0,
+      created_ts: Math.floor(payment.createdTs / 1_000),
+      finalized_ts: Math.floor(payment.createdTs / 1_000),
+    }))
 
 const groupRow = (group: MockGroup): Row => ({
   id: group.id,

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 
+import { upDownOf } from "./coins"
 import {
+  closeOf,
   currentWindow,
   formatEvent,
   formatMarket,
@@ -27,6 +29,24 @@ describe("reading and writing tickers", () => {
       "2027-01-05T05:00:00Z",
       { kind: "updown" },
       "KXBTC15M-27JAN050000",
+    ],
+    [
+      "KXETH15M-27JAN051530-30",
+      "2027-01-05T20:30:00Z",
+      { kind: "updown" },
+      "KXETH15M-27JAN051530",
+    ],
+    [
+      "KXSOL15M-27JUL050945-45",
+      "2027-07-05T13:45:00Z",
+      { kind: "updown" },
+      "KXSOL15M-27JUL050945",
+    ],
+    [
+      "KXXRP15M-27JAN050000-00",
+      "2027-01-05T05:00:00Z",
+      { kind: "updown" },
+      "KXXRP15M-27JAN050000",
     ],
     [
       "KXBTCD-27JUL0517-T60499.99",
@@ -59,10 +79,13 @@ describe("reading and writing tickers", () => {
   })
 
   it.each([
-    ["another series", "KXETH15M-27JAN051530-30"],
+    ["a series that is not followed", "KXGOLD15M-27JAN051530-30"],
+    ["another coin's hourly ladder", "KXETHD-27JAN0515-T3000"],
     ["an event without a contract", "KXBTC15M-27JAN051530"],
     ["a suffix that contradicts the time", "KXBTC15M-27JAN051530-45"],
     ["a time off the quarter hour", "KXBTC15M-27JAN051520-20"],
+    ["another coin's time off the quarter hour", "KXSOL15M-27JAN051520-20"],
+    ["another coin's contract without its minute", "KXETH15M-27JAN0515-00"],
     ["minutes on an hourly contract", "KXBTCD-27JAN051530-T50000"],
     ["a missing strike", "KXBTCD-27JAN0515-T"],
     ["a bucket in the wrong series", "KXBTCD-27JAN0515-B50150"],
@@ -114,6 +137,55 @@ describe("reading and writing tickers", () => {
     expect(() => formatEvent("KXBTCD", at("2027-01-05T20:30:00Z"))).toThrow(
       RangeError
     )
+    expect(() => formatEvent("KXXRP15M", at("2027-01-05T20:40:00Z"))).toThrow(
+      RangeError
+    )
+  })
+
+  it("names the hourly event of a series it does not follow, for the chart of a coin's index", () => {
+    expect(formatEvent("KXETHD", at("2027-01-05T20:00:00Z"))).toBe(
+      "KXETHD-27JAN0515"
+    )
+    expect(() => formatEvent("KXETHD", at("2027-01-05T20:15:00Z"))).toThrow(
+      RangeError
+    )
+  })
+})
+
+describe("closeOf", () => {
+  it.each([
+    ["a followed contract", "KXSOL15M-27JAN051530-30", "2027-01-05T20:30:00Z"],
+    ["an hourly rung", "KXBTCD-27JAN0515-T50199.99", "2027-01-05T20:00:00Z"],
+    ["an event", "KXBTC15M-27JAN051530", "2027-01-05T20:30:00Z"],
+    // Neither is followed here. Whoever holds an order there still has to know when it is over.
+    [
+      "a coin without a row",
+      "KXDOGE15M-27JAN051530-30",
+      "2027-01-05T20:30:00Z",
+    ],
+    [
+      "a five-minute contract",
+      "KXBTC5M-27JAN051510-10",
+      "2027-01-05T20:10:00Z",
+    ],
+    [
+      "another coin's hourly rung",
+      "KXETHD-27JUL0517-T3000",
+      "2027-07-05T21:00:00Z",
+    ],
+    ["the second 1 AM", "KXDOGE15M-27NOV070130EST-30", "2027-11-07T06:30:00Z"],
+  ])("reads the close of %s off its ticker", (_, ticker, close) => {
+    expect(closeOf(ticker)).toBe(at(close))
+  })
+
+  it.each([
+    ["a ticker with a day and no time", "KXHIGHNY-27JAN05-B53.5"],
+    ["a day that does not exist", "KXDOGE15M-27FEB301530-30"],
+    ["an hour that does not exist", "KXDOGE15M-27JAN052430-30"],
+    ["a series alone", "KXBTC15M"],
+    ["nothing", ""],
+  ])("knows no close for %s", (_, ticker) => {
+    expect(closeOf(ticker)).toBeNull()
   })
 })
 
@@ -160,6 +232,24 @@ describe("the 15-minute timetable", () => {
     expect(tickers(change)).toEqual(["30", "45"])
     expect(tickers(change + 29_999)).toEqual(["30", "45"])
     expect(tickers(change + 30_000)).toEqual(["45"])
+  })
+
+  it("keeps the same timetable for the contracts of another coin", () => {
+    const ether = upDownOf("KXETH15M")
+    if (!ether) throw new Error("KXETH15M is not followed")
+    const change = at("2027-01-05T20:30:00Z")
+    expect(currentWindow(change, ether)).toEqual({
+      ticker: "KXETH15M-27JAN051545-45",
+      eventTicker: "KXETH15M-27JAN051545",
+      openTs: change,
+      closeTs: change + 15 * MINUTE,
+    })
+    expect(nextWindow(change - 1, ether).ticker).toBe("KXETH15M-27JAN051545-45")
+    expect(
+      windowsAround(change, 60_000, 30_000, ether).map(({ ticker }) => ticker)
+    ).toEqual(["KXETH15M-27JAN051530-30", "KXETH15M-27JAN051545-45"])
+    // Thursday, January 7, 2027: the weekly maintenance.
+    expect(currentWindow(at("2027-01-07T09:00:00Z"), ether)).toBeNull()
   })
 })
 

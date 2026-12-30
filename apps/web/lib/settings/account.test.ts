@@ -133,11 +133,39 @@ describe("opening the app", () => {
     world.answer = () =>
       Response.json({
         storage: "account",
-        values: { bankroll: -1, risk: "careful" },
+        values: { bankroll: -1, risk: 500 },
         locked: [],
       })
     await synced.refresh()
-    expect(settings.get()).toEqual({ ...DEFAULT_SETTINGS, risk: "careful" })
+    expect(settings.get()).toEqual({ ...DEFAULT_SETTINGS, risk: 500 })
+  })
+
+  it("knows a size by the name the account saved it under before", async () => {
+    const { settings, synced, world } = start()
+    world.answer = () =>
+      Response.json({
+        storage: "account",
+        values: { risk: "careful" },
+        locked: [],
+      })
+    await synced.refresh()
+    expect(settings.get().risk).toBe(500)
+    expect(world.asked).toEqual(["GET"])
+  })
+
+  it("takes a largest trade away in every browser once it is away in one", async () => {
+    const first = start({ account: { maxTrade: 5 * DOLLAR } })
+    await first.synced.refresh()
+    first.synced.change({ maxTrade: 0 })
+    await settle()
+    expect(first.world.held).toEqual({ maxTrade: 0 })
+    const second = start({
+      account: first.world.held,
+      kept: saved({ maxTrade: 5 * DOLLAR }),
+    })
+    await second.synced.refresh()
+    expect(second.settings.get().maxTrade).toBe(0)
+    expect(second.world.asked).toEqual(["GET"])
   })
 
   it("puts what the plan leaves out back to its default, and sends none of it", async () => {
@@ -185,7 +213,7 @@ describe("a change", () => {
 
   it("wins over the account when it was made before the account answered", async () => {
     const { settings, synced, world } = start({
-      account: { bankroll: 5_000 * DOLLAR, risk: "careful" },
+      account: { bankroll: 5_000 * DOLLAR, risk: 500 },
     })
     const reading = synced.refresh()
     synced.change({ bankroll: 70 * DOLLAR })
@@ -193,9 +221,9 @@ describe("a change", () => {
     await settle()
     expect(settings.get()).toMatchObject({
       bankroll: 70 * DOLLAR,
-      risk: "careful",
+      risk: 500,
     })
-    expect(world.held).toEqual({ bankroll: 70 * DOLLAR, risk: "careful" })
+    expect(world.held).toEqual({ bankroll: 70 * DOLLAR, risk: 500 })
   })
 })
 
@@ -298,7 +326,7 @@ describe("without an account to save to", () => {
 
   it("sends a change once when the browser no longer takes anything new", async () => {
     // An earlier visit left a change behind. Since then the storage is full.
-    const kept = saved({ risk: "careful" })
+    const kept = saved({ risk: 500 })
     kept.set("ktrader.account.owner.unsaved", JSON.stringify(["risk"]))
     const storage = {
       ...fakeStorage(kept),
@@ -341,7 +369,7 @@ describe("without an account to save to", () => {
       practice: false,
       now: () => 0,
     })
-    synced.change({ risk: "careful" })
+    synced.change({ risk: 500 })
     await settle()
     expect(world.sent).toBe(2)
     expect(synced.get()).toEqual({ kind: "saved" })
@@ -360,7 +388,7 @@ describe("two people in one browser", () => {
     await settle()
     // This one never reached the first account.
     first.world.answer = offline
-    first.synced.change({ risk: "careful" })
+    first.synced.change({ risk: 500 })
     await settle()
     expect([...kept.keys()].every((key) => key.includes(A))).toBe(true)
 
@@ -423,10 +451,10 @@ describe("two people in one browser", () => {
   it("names its account with every change, so that the server can refuse it", async () => {
     const { synced, world } = start({ who: A })
     await synced.refresh()
-    synced.change({ risk: "careful" })
+    synced.change({ risk: 500 })
     await settle()
     expect(world.asked[1]).toBe(
-      `POST ${JSON.stringify({ account: A, values: { risk: "careful" } })}`
+      `POST ${JSON.stringify({ account: A, values: { risk: 500 } })}`
     )
   })
 })

@@ -22,6 +22,7 @@ import time
 import httpx
 import pandas as pd
 
+import kalshi_api
 import tapes
 from kalshi_15m import candle_row, rows_to_frame
 
@@ -41,6 +42,7 @@ def windows(start: str, end: str) -> pd.DataFrame:
 def candles(client: httpx.Client, w) -> list[tuple]:
     params = {"start_ts": int(w.open_time.timestamp()), "end_ts": int(w.close_time.timestamp()), "period_interval": 1}
     # Others can empty the bucket for minutes at a time, so this is patient.
+    refusals = 0
     for _ in range(1_000):
         try:
             r = client.get(f"{tapes.BASE}/historical/markets/{w.ticker}/candlesticks", params=params)
@@ -55,7 +57,8 @@ def candles(client: httpx.Client, w) -> list[tuple]:
             return []
         if r.status_code != 429 and r.status_code < 500:
             r.raise_for_status()
-        time.sleep(1)
+        refusals += 1
+        time.sleep(kalshi_api.wait_after(refusals, r.headers, ROOM))
     raise TimeoutError(w.ticker)
 
 

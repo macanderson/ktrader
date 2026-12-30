@@ -1,9 +1,11 @@
 import { BOT_REACTION, HAND_REACTION } from "@ktrader/core"
+import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { tradeHash } from "@ktrader/core/rules/trade-hash"
 import { STRATEGY_VERSIONS, versionName } from "@ktrader/core/strategy/catalog"
 import { describe, expect, it } from "vitest"
 
+import { FIRST_ACCOUNT } from "./account"
 import type { DatasetView, RunView, SavedRuleView } from "./api"
 import { dayOf, withValue } from "./draft"
 import {
@@ -13,7 +15,9 @@ import {
   openRequest,
   ruleChoices,
   settingsFor,
+  settingsWith,
   sourceOf,
+  withDataset,
   withRule,
 } from "./settings"
 
@@ -119,8 +123,45 @@ describe("the form", () => {
       firstDay: "2026-10-05",
       lastDay: "2026-10-09",
       reaction: "bot",
+      account: FIRST_ACCOUNT,
     })
     expect(settingsFor(dataset(), [saved("a")])?.source).toBe("saved:a")
+  })
+
+  it("keeps the money and who orders when the data changes", () => {
+    const settings = settingsFor(dataset(), [])
+    if (!settings) throw new Error("no settings")
+    const account = { ...FIRST_ACCOUNT, start: 2_500 }
+    const typed = { ...settings, reaction: "hand", account } as const
+    expect(withDataset(typed, dataset("above"), [])).toEqual({
+      ...settingsFor(dataset("above"), []),
+      reaction: "hand",
+      account,
+    })
+    // No rule fits this data, so there is nothing to change to.
+    const ranges = dataset()
+    ranges.info.kind = "range"
+    expect(withDataset(typed, ranges, [])).toBe(typed)
+  })
+
+  it("opens with the rule that a link names, on the data it is for", () => {
+    const both = [dataset("updown"), dataset("above")]
+    const [hourly] = STRATEGY_VERSIONS.filter(
+      ({ rule }) => rule.market === "above"
+    )
+    if (!hourly) throw new Error("no hourly strategy")
+    expect(settingsWith("version:learned-odds@4", both, [])).toMatchObject({
+      datasetId: "btc-15m",
+      source: "version:learned-odds@4",
+      draft: favorites.rule,
+    })
+    expect(settingsWith(`version:${hourly.id}`, both, [])).toMatchObject({
+      datasetId: "btc-hourly",
+      draft: hourly.rule,
+    })
+    expect(settingsWith("saved:a", both, [saved("a")])?.source).toBe("saved:a")
+    expect(settingsWith("saved:gone", both, [])).toBeNull()
+    expect(settingsWith("version:learned-odds@4", [], [])).toBeNull()
   })
 
   it("has nothing to open with when no rule fits the data", () => {
@@ -204,6 +245,7 @@ describe("the request for a run", () => {
         from: FIRST,
         to: FIRST + 5 * DAY,
       },
+      account: DEFAULT_ACCOUNT,
     })
     const byHand = openRequest(
       {
@@ -232,6 +274,13 @@ describe("the request for a run", () => {
       field: "rule",
       text: "Has to be a whole number from 1 to 100.",
     })
+    expect(problemOf({ account: { ...FIRST_ACCOUNT, start: null } })).toEqual({
+      field: "account",
+      text: "Enter a number.",
+    })
+    expect(
+      problemOf({ account: { ...FIRST_ACCOUNT, mostContracts: 0 } })
+    ).toEqual({ field: "account", text: "Enter a whole number, 1 or more." })
     expect(problemOf({ firstDay: "" })).toEqual({
       field: "firstDay",
       text: "Pick a day.",

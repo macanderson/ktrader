@@ -5,14 +5,46 @@
  * of it: the money in the paper account, the way a trade is sized, and the
  * smallest and the largest trade. For real money the account is the one at Kalshi. Changing it makes no other strategy, so the
  * frozen rule and its checksum stay as they are.
+ *
+ * Every amount of money can be a sum or a share of what the account is worth.
+ * A share grows and shrinks with the account, so the settings stay right for
+ * years. A sum stays the sum that was typed.
  */
-import { tradeFee } from "./fees"
-import type { FeeSchedule } from "./market"
+import { DEFAULT_EDGE } from "./edge-track"
+import type { EdgeFollowing } from "./edge-track"
+import type { MarketView } from "./engine"
+import { feePerContract, tradeFee } from "./fees"
+import type { FeeSchedule, MarketSpec, Side } from "./market"
 import type { OrderRequest, Position, RiskLimits } from "./orders"
+import type { Account } from "./risk/account"
+import {
+  drawdown,
+  openAccount,
+  openPositions,
+  pnlOnDay,
+  STANDARD_FEES,
+  totalPnl,
+} from "./risk/account"
+import { fitOrder } from "./risk/fit"
+import type { Rule } from "./rule"
 import type { EntrySizer } from "./rules/signal"
-import { entryCost, kellyShare } from "./rules/signal"
-import { CONTRACT, cost, DOLLAR, opposite } from "./units"
-import type { Micros } from "./units"
+import {
+  edgeLimit,
+  entryCost,
+  entrySize,
+  kellyShare,
+  wholeEntrySize,
+} from "./rules/signal"
+import { WHOLE_CENTS } from "./ticks"
+import {
+  CONTRACT,
+  cost,
+  DOLLAR,
+  opposite,
+  PRICE_ONE,
+  priceFromCents,
+} from "./units"
+import type { Micros, Price, Qty } from "./units"
 
 export type MoneySizing =
   /** By the edge: a share of the Kelly stake, which grows with how far the odds beat the price. 1 is all of it. */
@@ -24,17 +56,55 @@ export type MoneySizing =
   /** The same number of contracts in every trade. */
   | { kind: "contracts"; contracts: number }
 
+/** The amounts of money that can follow the account: the two bounds of a trade and the five loss limits. */
+export const SHARE_NAMES = [
+  "minTrade",
+  "maxTrade",
+  "maxMarketLoss",
+  "maxOpenLoss",
+  "maxDailyLoss",
+  "maxTotalLoss",
+  "maxDrawdown",
+] as const
+export type ShareName = (typeof SHARE_NAMES)[number]
+
+/**
+ * Amounts as a share of the account: 0.05 is 5%. A share that is set takes the
+ * place of the sum of the same name.
+ *
+ * The bounds of a trade and the losses on one market and on everything open are
+ * shares of what the account is worth right now. The loss of a day is a share of
+ * what it was worth when the day began, the loss of the run of what it was worth
+ * when the run began, and the fall from the best point of what it was worth at
+ * that point. So "10% in a day" means a tenth of the account that the day began with.
+ */
+export type MoneyShares = Partial<Record<ShareName, number>>
+
 export interface BotMoney {
   /** What a new paper account starts with. 0 for real money: there it is the money at Kalshi. */
   bankroll: Micros
   /** When the owner last asked for a new account. 0 keeps the account there is. */
   openedTs: number
   sizing: MoneySizing
-  /** A smaller stake is raised to this. */
+  /** A smaller stake is raised to this. 0 for none: then a trade is a hundredth of a contract at least. */
   minTrade: Micros
   /** A larger stake is cut to this. Null for no such cap. */
   maxTrade: Micros | null
+  /** The amounts that follow the account. Settings from before there were shares have none, and every amount in them stays the sum that it is. */
+  shares?: MoneyShares
+  /** How the Kelly stake follows the edge that the bot's own trades bring in: `edge-track.ts`. Settings without it follow the edge the way a new account does. */
+  edge?: EdgeFollowing
 }
+
+/** How these settings follow the measured edge. */
+export const edgeFollowing = ({
+  edge,
+}: Pick<BotMoney, "edge">): EdgeFollowing => edge ?? DEFAULT_EDGE
+
+/** Whether these settings let the stakes follow the measured edge. Only the Kelly stake does: the other sizes are the ones the owner typed. */
+export const followsEdge = (
+  money: Pick<BotMoney, "sizing" | "edge">
+): boolean => money.sizing.kind === "kelly" && edgeFollowing(money).follows
 
 /** What an order that opens a position costs at its own price, with the fee of one that trades at once. */
 export function stakeOf(
@@ -45,46 +115,54 @@ export function stakeOf(
   return cost(paid, qty) + tradeFee(paid, qty, fees, "taker")
 }
 
-/** Half of the Kelly stake, on the thousand dollars that the paper account has always started with. */
+/**
+ * What a new paper account starts out with: a hundred dollars, the sum the owner
+ * starts with, and half of the Kelly stake on what the account is worth at each
+ * moment. No smallest trade above a hundredth of a contract and no largest trade,
+ * so the stakes grow with the account for as long as it grows.
+ */
 export const DEFAULT_MONEY: BotMoney = {
-  bankroll: 1_000 * DOLLAR,
+  bankroll: 100 * DOLLAR,
   openedTs: 0,
   sizing: { kind: "kelly", fraction: 0.5 },
-  minTrade: 10 * DOLLAR,
-  maxTrade: 250 * DOLLAR,
-}
-
-const MOST_CONTRACTS = 10_000
-
-/** The limits that go with `DEFAULT_MONEY`: wide enough for its largest trade, and for the loss of the whole account. */
-export const PAPER_LIMITS = {
-  maxOrderContracts: MOST_CONTRACTS,
-  maxMarketLoss: 250 * DOLLAR,
-  maxOpenLoss: 500 * DOLLAR,
-  maxDailyLoss: 500 * DOLLAR,
-  maxTotalLoss: 1_000 * DOLLAR,
-  maxDrawdown: 1_000 * DOLLAR,
-  maxOrdersPerMinute: 60,
-  maxOpenOrders: 20,
-  maxQuoteAgeMs: 5_000,
-  minSecondsToClose: 5,
-} satisfies RiskLimits
-
-/** What the real-money bot starts out with. Ten contracts a trade, whatever they cost. */
-export const REAL_MONEY: BotMoney = {
-  bankroll: 0,
-  openedTs: 0,
-  sizing: { kind: "contracts", contracts: 10 },
   minTrade: 0,
   maxTrade: null,
 }
 
-/** The limits that go with `REAL_MONEY`. The owner can change each of them or take it away. */
-export const REAL_LIMITS: RiskLimits = {
-  maxOrderContracts: 10,
+/**
+ * The limits that go with `DEFAULT_MONEY`. None of them is an amount of money:
+ * the owner sets those, as sums or as shares of the account. What is left says
+ * how old a price may be, how close to the close the bot still buys, and how
+ * many orders it sends.
+ */
+export const PAPER_LIMITS: RiskLimits = {
+  maxOrderContracts: null,
   maxMarketLoss: null,
   maxOpenLoss: null,
-  maxDailyLoss: 60 * DOLLAR,
+  maxDailyLoss: null,
+  maxTotalLoss: null,
+  maxDrawdown: null,
+  maxOrdersPerMinute: 60,
+  maxOpenOrders: 20,
+  maxQuoteAgeMs: 5_000,
+  minSecondsToClose: 5,
+}
+
+/** What the real-money bot starts out with: the same as on paper, on the money that is at Kalshi. */
+export const REAL_MONEY: BotMoney = {
+  bankroll: 0,
+  openedTs: 0,
+  sizing: { kind: "kelly", fraction: 0.5 },
+  minTrade: 0,
+  maxTrade: null,
+}
+
+/** The limits that go with `REAL_MONEY`. The owner can set each of them or take it away. */
+export const REAL_LIMITS: RiskLimits = {
+  maxOrderContracts: null,
+  maxMarketLoss: null,
+  maxOpenLoss: null,
+  maxDailyLoss: null,
   maxTotalLoss: null,
   maxDrawdown: null,
   maxOrdersPerMinute: null,
@@ -111,11 +189,12 @@ export const asksNewAccount = (
 ): boolean =>
   money !== null && money.openedTs !== 0 && money.openedTs !== paperOpenedTs
 
-export type MoneyPreset = "steady" | "bold" | "all_in"
+/** `no_limits` is what a new account starts with: half of the Kelly stake, and no bound on a trade or on a loss. */
+export type MoneyPreset = "no_limits" | "steady" | "bold" | "all_in"
 
 /** Shares of the starting money, except `fraction`, which is the share of the Kelly stake. */
 const SAMPLE_RULES: Record<
-  MoneyPreset,
+  Exclude<MoneyPreset, "no_limits">,
   Record<
     "fraction" | "min" | "max" | "market" | "open" | "day" | "total",
     number
@@ -130,7 +209,6 @@ const SAMPLE_RULES: Record<
     day: 0.2,
     total: 0.5,
   },
-  // For a thousand dollars this is `DEFAULT_MONEY` with `PAPER_LIMITS`.
   bold: {
     fraction: 0.5,
     min: 0.01,
@@ -151,13 +229,60 @@ const SAMPLE_RULES: Record<
   },
 }
 
-/** A whole set of sizes and loss limits for an account of this size. The limits that are no amounts of money stay as they are. */
+/** The contracts that one order may hold at least, when a preset is asked for in sums. */
+const MOST_CONTRACTS = 10_000
+
+/**
+ * A whole set of sizes and loss limits. The limits that are no amounts of money
+ * stay as they are.
+ *
+ * As shares they follow the account, so they stay right while it grows, and no
+ * order is capped at a number of contracts. As sums they are worked out once, for
+ * an account of `bankroll`: that is for a bot from before there were shares, which
+ * cannot read them. Its cap on the contracts in one order leaves room for the
+ * largest trade.
+ */
 export function moneyPreset(
   name: MoneyPreset,
   bankroll: Micros,
-  limits: RiskLimits
+  limits: RiskLimits,
+  form: "shares" | "sums" = "shares"
 ): { money: Omit<BotMoney, "openedTs">; limits: RiskLimits } {
+  /** No sum of money, and no cap on the contracts in one order. */
+  const open: RiskLimits = {
+    ...limits,
+    maxOrderContracts: null,
+    maxMarketLoss: null,
+    maxOpenLoss: null,
+    maxDailyLoss: null,
+    maxTotalLoss: null,
+    maxDrawdown: null,
+  }
+  if (name === "no_limits") {
+    const { sizing, minTrade, maxTrade } = DEFAULT_MONEY
+    return { money: { bankroll, sizing, minTrade, maxTrade }, limits: open }
+  }
   const shares = SAMPLE_RULES[name]
+  const sizing: MoneySizing = { kind: "kelly", fraction: shares.fraction }
+  if (form === "shares")
+    return {
+      money: {
+        bankroll,
+        sizing,
+        minTrade: 0,
+        maxTrade: null,
+        shares: {
+          minTrade: shares.min,
+          maxTrade: shares.max,
+          maxMarketLoss: shares.market,
+          maxOpenLoss: shares.open,
+          maxDailyLoss: shares.day,
+          maxTotalLoss: shares.total,
+          maxDrawdown: shares.total,
+        },
+      },
+      limits: open,
+    }
   // In whole cents, and never nothing.
   const of = (share: number): Micros =>
     Math.max(1, Math.round((bankroll * share) / (DOLLAR / 100))) *
@@ -165,7 +290,7 @@ export function moneyPreset(
   return {
     money: {
       bankroll,
-      sizing: { kind: "kelly", fraction: shares.fraction },
+      sizing,
       minTrade: of(shares.min),
       maxTrade: of(shares.max),
     },
@@ -176,8 +301,8 @@ export function moneyPreset(
         Math.max(
           limits.maxOrderContracts,
           MOST_CONTRACTS,
-          // Enough for the smallest trade, also at ten cents a contract.
-          Math.ceil((10 * of(shares.min)) / DOLLAR)
+          // Enough for the largest trade, also at ten cents a contract.
+          Math.ceil((10 * of(shares.max)) / DOLLAR)
         ),
       maxMarketLoss: of(shares.market),
       maxOpenLoss: of(shares.open),
@@ -194,69 +319,483 @@ export const accountValue = (
   open: readonly Pick<Position, "cost">[]
 ): Micros => open.reduce((sum, one) => sum + one.cost, cash)
 
+/** What the account was worth at the moments that the shares count from. */
+export interface AccountWorth {
+  /** Right now: the cash, and what is open at what it cost. */
+  now: Micros
+  /** When the New York day began. */
+  dayStart: Micros
+  /** When the run's books were opened. */
+  runStart: Micros
+  /** At the best point of the run. */
+  best: Micros
+}
+
 /**
- * Sizes every entry by the owner's settings instead of the size in the rule.
- * The strategy has already decided to buy, so a stake below the smallest trade
- * is raised to it. When the two bounds leave no whole number of contracts, the
- * upper one holds.
+ * The worth of an account now and at the three moments that its losses are
+ * counted from. Profit moves the worth cent for cent, so each of them is the
+ * worth now with the profit since then taken back out.
+ */
+export function accountWorth(account: Account, now: number): AccountWorth {
+  const worth = accountValue(account.cash, openPositions(account))
+  return {
+    now: worth,
+    dayStart: worth - pnlOnDay(account, now),
+    runStart: worth - totalPnl(account),
+    best: worth + drawdown(account),
+  }
+}
+
+/** A share of some worth, in whole micro-dollars. Nothing of an account that is worth nothing. */
+const shareOf = (worth: Micros, share: number): Micros =>
+  Math.max(0, Math.round(worth * share))
+
+/** The smallest and the largest trade right now, as sums. A share takes the place of the sum of the same name. */
+export function tradeBounds(
+  { minTrade, maxTrade, shares = {} }: BotMoney,
+  worth: Micros
+): Pick<BotMoney, "minTrade" | "maxTrade"> {
+  return {
+    minTrade:
+      shares.minTrade === undefined
+        ? minTrade
+        : shareOf(worth, shares.minTrade),
+    maxTrade:
+      shares.maxTrade === undefined
+        ? maxTrade
+        : shareOf(worth, shares.maxTrade),
+  }
+}
+
+/**
+ * The limits that are in force right now, every one a sum or none. A loss limit
+ * that is a share of the account is worked out from what the account was worth
+ * at the moment that the loss counts from. It is never less than the smallest
+ * amount there is: a limit of nothing would end the run before the first trade.
+ *
+ * @param money Null when the size of a trade is the rule's own: then the limits are the sums that are stored.
+ */
+export function limitsInForce(
+  limits: RiskLimits,
+  money: Pick<BotMoney, "shares"> | null,
+  worth: AccountWorth
+): RiskLimits {
+  const shares = money?.shares
+  if (shares === undefined) return limits
+  const loss = (
+    name: Exclude<ShareName, "minTrade" | "maxTrade">,
+    of: Micros
+  ): Micros | null => {
+    const share = shares[name]
+    return share === undefined ? limits[name] : Math.max(1, shareOf(of, share))
+  }
+  return {
+    ...limits,
+    maxMarketLoss: loss("maxMarketLoss", worth.now),
+    maxOpenLoss: loss("maxOpenLoss", worth.now),
+    maxDailyLoss: loss("maxDailyLoss", worth.dayStart),
+    maxTotalLoss: loss("maxTotalLoss", worth.runStart),
+    maxDrawdown: loss("maxDrawdown", worth.best),
+  }
+}
+
+/** What a stake is multiplied by before it becomes an order. */
+export interface StakeShares {
+  /**
+   * The share of the expected edge that the strategy's own orders brought in, 0 to
+   * 1: `readEdge` in `edge-track.ts`. Only a Kelly stake is multiplied by it, and
+   * only while the owner has the stakes follow the edge. At 0 the bot still buys
+   * a hundredth of a contract on a signal, so it keeps measuring.
+   */
+  edge?: number
+  /**
+   * The part of the stake that this strategy and market get, where one bot trades
+   * several at once. 1 is all of it, and more than 1 is allowed. The owner's
+   * smallest and largest trade are for one order, so they are not multiplied. A
+   * market that is to get nothing is left out: a part of 0 still buys a hundredth
+   * of a contract.
+   */
+  share?: number
+}
+
+/**
+ * How a stake becomes the size of an order. The start of a run writes these into the
+ * run, and the run keeps them to its end, also when a newer bot goes on with it. A
+ * choice that is absent is made as it was before there was one. So a run that an
+ * older bot started goes on with the same orders for the same prices.
+ *
+ * A new way to size is a new field here. What a field means never changes.
+ */
+export interface SizeChoices {
+  /** To the hundredth of a contract, and one hundredth at least, also where the size in the rule trades. Absent: whole contracts, and a stake below one contract buys nothing. */
+  hundredths?: true
+  /** A Kelly stake follows the measured edge the way the money settings say. Absent: it never does. */
+  followsEdge?: true
+  /** The largest trade is counted at the most that the order may pay. Absent: at the price that the rule saw. */
+  boundAtLimit?: true
+  /** An order that buys at once asks for no more than the book offers at prices that the rule still buys at. Absent: it asks for the whole stake. */
+  withinBook?: true
+}
+
+/** The choices of a run that starts now. */
+export const NEW_RUN_SIZES: Required<SizeChoices> = {
+  hundredths: true,
+  followsEdge: true,
+  boundAtLimit: true,
+  withinBook: true,
+}
+
+/** Whether a run with these choices sizes in another way than one that starts now. */
+export const hasOldSizes = (sizes: SizeChoices): boolean =>
+  Object.keys(NEW_RUN_SIZES).some(
+    (choice) => sizes[choice as keyof SizeChoices] !== true
+  )
+
+/** The smallest part of an order that these choices know. */
+export const sizeStep = ({ hundredths }: SizeChoices): Qty =>
+  hundredths ? 1 : CONTRACT
+
+/** How these choices read the size that is written in a rule. */
+export const ruleSizer = ({ hundredths }: SizeChoices): EntrySizer =>
+  hundredths ? entrySize : wholeEntrySize
+
+/** A share as a number from 0 up. One that is no number counts as the whole. */
+const partOf = (share: number): number =>
+  Number.isFinite(share) ? Math.max(0, share) : 1
+
+/** One trade as the sizer sees it, without the rule and the market that it came from. */
+export interface StakeCase {
+  /** What one contract costs with its fee at the price the rule saw, in micro-dollars. Not always a whole number. */
+  each: number
+  /** The same at the most that the order may pay. Left out when the order pays no more than the price the rule saw. */
+  eachAtMost?: number
+  /** The Kelly share of the trade: the edge divided by what can be won. 0 when the odds do not beat the price. */
+  kelly: number
+  /** What is held on the same side of the same contract already, at cost. Null when nothing is. */
+  held: Micros | null
+}
+
+/**
+ * What the owner's settings buy of one trade, to the hundredth of a contract.
+ *
+ * Kalshi sells hundredths of a contract. So the stake is divided by what one of
+ * them costs with its fee, and rounded down. An account of a dollar then stakes
+ * the same part of itself as one of a million, and one loss does not end it.
+ *
+ * The strategy has already decided to buy, so a stake below the owner's smallest
+ * trade is raised to it. A stake that is too small for a hundredth buys one, when
+ * nothing is held on that side yet: so the account trades for as long as its cash
+ * pays for a hundredth, and so does one strategy's part of it. Two stakes can be
+ * nothing at all: one by the edge when the odds do not beat the price, and a sum
+ * of money that the owner set and that does not pay for a hundredth. That sum is
+ * the owner's number. When the two bounds leave nothing between them, the upper
+ * one holds.
+ *
+ * The largest trade is the most that a trade may cost. An order may pay more than
+ * the price the rule saw, so the largest trade is counted at the most the order
+ * may pay. Then no fill makes the trade larger than the owner set.
  *
  * A Kelly stake is what one result may cost, however many trades it takes to get
  * there. So what is already held on the same side of the same contract comes off
  * it. Without that, a rule that buys every minute would bet it many times over.
  *
  * @param worth What the account is worth right now, so that stakes grow and shrink with it.
+ * @param shares What the stake is multiplied by. Left out, it is the whole stake.
+ * @param sizes The choices of the run. All of the above is said for those of a run that starts now.
+ */
+export function stakeQty(
+  money: BotMoney,
+  worth: Micros,
+  { each, eachAtMost = each, kelly, held }: StakeCase,
+  { edge = 1, share = 1 }: StakeShares = {},
+  sizes: SizeChoices = NEW_RUN_SIZES
+): Qty {
+  const { sizing } = money
+  const { minTrade, maxTrade } = tradeBounds(money, worth)
+  const step = sizeStep(sizes)
+  // A hair above, so that a stake that buys exactly ten does not buy nine.
+  const buys = (stake: Micros, one = each): Qty =>
+    Math.floor((stake * CONTRACT) / one / step + 1e-9) * step
+  const part = partOf(share)
+  let wanted: Qty
+  /** Whether the settings ask for a trade at all. */
+  let asks = true
+  switch (sizing.kind) {
+    case "contracts":
+      wanted = Math.floor(sizing.contracts * CONTRACT * part + 1e-9)
+      break
+    case "dollars":
+      wanted = buys(sizing.dollars * part)
+      asks = buys(sizing.dollars) >= 1
+      break
+    case "percent":
+      wanted = buys(((worth * sizing.percent) / 100) * part)
+      break
+    case "kelly": {
+      const arrived =
+        sizes.followsEdge && followsEdge(money) ? Math.min(1, partOf(edge)) : 1
+      asks = kelly > 0
+      const stake = kelly * sizing.fraction * worth * arrived * part
+      wanted = buys(stake - (held ?? 0))
+      break
+    }
+  }
+  const least = Math.max(
+    sizes.hundredths && asks && held === null ? 1 : 0,
+    Math.ceil((minTrade * CONTRACT) / each / step - 1e-9) * step
+  )
+  const most =
+    maxTrade === null
+      ? Infinity
+      : buys(maxTrade, sizes.boundAtLimit ? eachAtMost : each)
+  const qty = Math.min(Math.max(wanted, least), most)
+  return qty >= 1 ? qty : 0
+}
+
+/**
+ * The most that an order to open may pay for a contract of `side`: the price the
+ * rule saw, or what the rule lets an order that buys at once pay above it. The
+ * rule engine gives the order this limit (`entryOrder`), and a test holds the two
+ * together.
+ */
+export function mostPaid(
+  rule: Rule,
+  side: Side,
+  price: Price,
+  view: MarketView
+): Price {
+  const { order, filters } = rule
+  if (order.kind !== "take") return price
+  const most =
+    order.upTo === "edge"
+      ? (edgeLimit(rule, side, view) ?? price)
+      : Math.min(
+          price + priceFromCents(order.maxSlippage),
+          priceFromCents(filters.price.max)
+        )
+  return Math.max(price, most)
+}
+
+/**
+ * Sizes every entry by the owner's settings instead of the size in the rule:
+ * `stakeQty` says how.
+ *
+ * @param worth What the account is worth right now, so that stakes grow and shrink with it.
+ * @param shares What the stake is multiplied by. Left out, it is the whole stake.
+ * @param sizes The choices of the run. Left out, those of a run that starts now.
  */
 export const moneySizer =
-  (money: BotMoney, worth: Micros): EntrySizer =>
+  (
+    money: BotMoney,
+    worth: Micros,
+    shares: StakeShares = {},
+    sizes: SizeChoices = NEW_RUN_SIZES
+  ): EntrySizer =>
   (rule, side, price, view) => {
-    const { sizing, minTrade, maxTrade } = money
-    const each = entryCost(rule, price, view) * CONTRACT
-    // A hair above, so that a stake that buys exactly ten does not buy nine.
-    const buys = (stake: Micros): number => Math.floor(stake / each + 1e-9)
-    let wanted: number
-    switch (sizing.kind) {
-      case "contracts":
-        wanted = sizing.contracts
-        break
-      case "dollars":
-        wanted = buys(sizing.dollars)
-        break
-      case "percent":
-        wanted = buys((worth * sizing.percent) / 100)
-        break
-      case "kelly": {
-        const { qty, cost: paid } = view.position
-        const held = side === "yes" ? qty > 0 : qty < 0
-        const stake =
-          kellyShare(rule, side, price, view) * sizing.fraction * worth
-        wanted = buys(stake - (held ? paid : 0))
-        break
-      }
-    }
-    const least = Math.ceil(minTrade / each - 1e-9)
-    const most = maxTrade === null ? Infinity : buys(maxTrade)
-    const contracts = Math.min(Math.max(wanted, least), most)
-    return contracts >= 1 ? contracts * CONTRACT : 0
+    const { qty, cost: paid } = view.position
+    const isHeld = side === "yes" ? qty > 0 : qty < 0
+    const most = mostPaid(rule, side, price, view)
+    return stakeQty(
+      money,
+      worth,
+      {
+        each: entryCost(rule, price, view) * CONTRACT,
+        eachAtMost: entryCost(rule, most, view) * CONTRACT,
+        kelly: kellyShare(rule, side, price, view),
+        held: isHeld ? paid : null,
+      },
+      shares,
+      sizes
+    )
   }
 
-/** Why these settings make no sense together, as one sentence each. The bot can trade with them, but it would trade less than they say. */
-export function moneyWarnings(money: BotMoney, limits: RiskLimits): string[] {
-  const { bankroll, sizing, minTrade, maxTrade } = money
+/** A trade to show sizes with: YES on offer at a price, and the odds that the strategy gives it. */
+export interface TradeExample {
+  /** What YES is offered at. */
+  price: Price
+  /** The odds of YES by the strategy, 0 to 1. */
+  odds: number
+  /** The most that the order may pay: its limit. Left out, the order pays no more than the price on offer. */
+  atMost?: Price
+}
+
+/**
+ * The example that the Bot page shows sizes with. The numbers are made up: YES
+ * is on offer at 80 cents, and the strategy puts it at 85%.
+ */
+export const SAMPLE_TRADE: TradeExample = { price: 8_000, odds: 0.85 }
+
+/** What the settings make of an example. */
+export interface ExampleTrade {
+  /** Contracts, to the hundredth. 0 when no order would leave. */
+  contracts: number
+  /** What they cost at the price on offer, with the fee. */
+  cost: Micros
+  /** Why the trade is smaller than the size the settings ask for, or why none leaves: the limit that stood in the way, in the words of the order check. Null when no limit did: the size is the one asked for, but for a cent or two that are kept for rounding. */
+  cut: string | null
+}
+
+/** A market for the example, with the fees of the Bitcoin series and a day until its close. */
+const SAMPLE_MARKET: MarketSpec = {
+  ticker: "EXAMPLE",
+  eventTicker: "EXAMPLE",
+  seriesTicker: "EXAMPLE",
+  kind: "other",
+  title: "An example",
+  label: "Example",
+  openTs: 0,
+  closeTs: 24 * 3_600_000,
+  floorStrike: null,
+  capStrike: null,
+  floorInclusive: true,
+  bands: WHOLE_CENTS,
+  fees: STANDARD_FEES,
+  shard: 0,
+  status: "open",
+  result: null,
+  settledAt: null,
+}
+
+/**
+ * The example as an order of `rule` would be sent: with the most that the rule
+ * lets an order pay. An order that waits pays no more than the price it names.
+ */
+export function exampleOf(
+  rule: Rule,
+  { price, odds }: TradeExample = SAMPLE_TRADE
+): TradeExample {
+  const { order, entry, filters } = rule
+  if (order.kind !== "take") return { price, odds }
+  const top = priceFromCents(filters.price.max)
+  if (order.upTo !== "edge")
+    return {
+      price,
+      odds,
+      atMost: Math.max(
+        price,
+        Math.min(price + priceFromCents(order.maxSlippage), top)
+      ),
+    }
+  if (entry.kind !== "edge") return { price, odds }
+  // Down the whole cents: the first price that still leaves the edge the rule needs is the limit.
+  const needed = priceFromCents(entry.minEdge)
+  const cent = priceFromCents(1)
+  const free = Math.floor((odds * PRICE_ONE - needed) / cent) * cent
+  for (let most = Math.min(free, top); most > price; most -= cent)
+    if (
+      odds * PRICE_ONE -
+        most -
+        feePerContract(most, SAMPLE_MARKET.fees, "taker") >=
+      needed
+    )
+      return { price, odds, atMost: most }
+  return { price, odds }
+}
+
+/**
+ * What the next trade would be in an account of `worth` that holds nothing: the
+ * size by the owner's settings, and then the cut by the owner's limits and the
+ * cash, the way the order check makes it before an order leaves. So the page can
+ * show the same settings at the account's size now and at ten and a hundred times that.
+ *
+ * @param shares The share of the edge that arrived and the market's part, as the bot has them right now.
+ */
+export function exampleTrade(
+  money: BotMoney,
+  limits: RiskLimits,
+  worth: Micros,
+  { price, odds, atMost = price }: TradeExample = SAMPLE_TRADE,
+  shares: StakeShares = {}
+): ExampleTrade {
+  const { fees } = SAMPLE_MARKET
+  const withFee = (at: Price): number => at + feePerContract(at, fees, "taker")
+  const paid = withFee(price)
+  const most = Math.max(price, atMost)
+  const asked = stakeQty(
+    money,
+    worth,
+    {
+      each: paid * CONTRACT,
+      eachAtMost: withFee(most) * CONTRACT,
+      kelly: Math.max(0, (odds * PRICE_ONE - paid) / (PRICE_ONE - paid)),
+      held: null,
+    },
+    shares
+  )
+  if (asked < 1) return { contracts: 0, cost: 0, cut: null }
+  const request: OrderRequest = {
+    clientId: "example",
+    ticker: SAMPLE_MARKET.ticker,
+    book: "bid",
+    // The order's limit. The cash and every limit are counted there, as for a real order.
+    price: most,
+    qty: asked,
+    // The way a rule's order to buy at once is sent: it may wait a few seconds, and then it expires.
+    tif: "gtc",
+    postOnly: false,
+    reduceOnly: false,
+    expiresTs: SAMPLE_MARKET.openTs + 5_000,
+    reason: "An example",
+  }
+  const fitted = fitOrder(request, {
+    now: SAMPLE_MARKET.openTs,
+    spec: SAMPLE_MARKET,
+    quoteAgeMs: 0,
+    account: openAccount(worth),
+    orders: [],
+    sentTimes: [],
+    limits: limitsInForce(limits, money, {
+      now: worth,
+      dayStart: worth,
+      runStart: worth,
+      best: worth,
+    }),
+  })
+  if (!fitted.ok) return { contracts: 0, cost: 0, cut: fitted.reason }
+  return {
+    contracts: fitted.qty / CONTRACT,
+    cost: stakeOf({ ...request, price, qty: fitted.qty }, fees),
+    cut: fitted.cut,
+  }
+}
+
+/**
+ * Why these settings make no sense together, as one sentence each. The bot can trade with them, but it would trade less than they say.
+ *
+ * @param worth What the account is worth, to work the shares out with. Null when nobody knows: then only the sums are compared.
+ */
+export function moneyWarnings(
+  money: BotMoney,
+  limits: RiskLimits,
+  worth: Micros | null = money.bankroll > 0 ? money.bankroll : null
+): string[] {
+  const { sizing } = money
+  const { minTrade, maxTrade } =
+    worth === null ? money : tradeBounds(money, worth)
+  const inForce =
+    worth === null
+      ? limits
+      : limitsInForce(limits, money, {
+          now: worth,
+          dayStart: worth,
+          runStart: worth,
+          best: worth,
+        })
   const largest = Math.max(
     minTrade,
     sizing.kind === "dollars" ? sizing.dollars : 0
   )
   const { maxOrderContracts } = limits
   const caps: [limit: Micros | null, name: string][] = [
-    [limits.maxMarketLoss, "loss on one market"],
-    [limits.maxOpenLoss, "loss on everything open"],
-    [limits.maxDailyLoss, "loss in a day"],
-    [limits.maxTotalLoss, "loss in one run"],
-    [limits.maxDrawdown, "fall from the best point"],
+    [inForce.maxMarketLoss, "loss on one market"],
+    [inForce.maxOpenLoss, "loss on everything open"],
+    [inForce.maxDailyLoss, "loss in a day"],
+    [inForce.maxTotalLoss, "loss in one run"],
+    [inForce.maxDrawdown, "fall from the best point"],
   ]
   return [
-    // For real money nobody says here how much there is.
-    ...(bankroll > 0 && largest > bankroll
+    // Only where somebody knows how much there is. For real money that is the bot, once it has read the account.
+    ...(worth !== null && largest > worth
       ? ["One trade is larger than the whole account."]
       : []),
     ...(maxTrade !== null && largest > maxTrade

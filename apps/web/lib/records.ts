@@ -14,6 +14,7 @@ import { PARTS } from "@ktrader/core/learning/trust"
 import { MIN_DAYS, MIN_TRADES } from "@ktrader/core/sim/stats"
 import type { Night, PartTrust } from "@ktrader/core/learning/trust"
 import type { Micros } from "@ktrader/core/units"
+import { coinOfTicker } from "@ktrader/kalshi/coins"
 import { parseMarket } from "@ktrader/kalshi/tickers"
 import {
   dayOfYear,
@@ -107,15 +108,18 @@ export function tickerName(ticker: string): string {
   const market = parseMarket(ticker)
   if (!market) return ticker
   const { closeTs, strike: named } = market
+  // A ticker says no more than its coin, so a level has the decimals that the coin settles on.
+  const level = (value: number): string =>
+    strike(value, coinOfTicker(ticker)?.decimals)
   switch (named.kind) {
     case "updown":
       return timeRange(closeTs - QUARTER_HOUR, closeTs)
     case "above":
-      return `${hourOfDay(closeTs)} above ${strike(named.floor)}`
+      return `${hourOfDay(closeTs)} above ${level(named.floor)}`
     case "range":
-      return `${hourOfDay(closeTs)} around ${strike(named.middle)}`
+      return `${hourOfDay(closeTs)} around ${level(named.middle)}`
     case "tail":
-      return `${hourOfDay(closeTs)} ${named.end === "lower" ? "below" : "above"} ${strike(named.edge)}`
+      return `${hourOfDay(closeTs)} ${named.end === "lower" ? "below" : "above"} ${level(named.edge)}`
   }
 }
 

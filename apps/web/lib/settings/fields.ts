@@ -37,6 +37,18 @@ export interface MoneyField<K extends string = string> extends Kept<K> {
   readonly default: Micros
   readonly min: Micros
   readonly max: Micros
+  /** The field may be left empty. That is kept as 0, because null in storage means "never chosen". */
+  readonly mayBeEmpty?: true
+}
+
+/** A percentage with up to two digits after the point, kept as a whole number of hundredths. */
+export interface PercentField<K extends string = string> extends Kept<K> {
+  readonly type: "percent"
+  readonly default: number
+  readonly min: number
+  readonly max: number
+  /** What older versions saved in place of a number. */
+  readonly names?: Readonly<Record<string, number>>
 }
 
 /** One of a few, each with a line that says what it means. */
@@ -74,7 +86,7 @@ export interface CustomField extends Shared {
 
 /** The kinds that hold a value in the settings. */
 export type ValueField<K extends string = string> =
-  MoneyField<K> | ChoiceField<K> | SwitchField<K>
+  MoneyField<K> | PercentField<K> | ChoiceField<K> | SwitchField<K>
 
 export type Field<K extends string = string> =
   ValueField<K> | InfoField | CustomField
@@ -83,11 +95,27 @@ export type FieldType = Field["type"]
 
 const CENT_OF_CASH: Micros = DOLLAR / 100
 
-/** Whether a value from outside, a browser's storage or a request, can be this setting. */
+/**
+ * A value from outside, a browser's storage or a request, as this setting holds
+ * it. Null when it cannot be this setting.
+ */
+export function readValue(field: ValueField, value: unknown): unknown {
+  const known =
+    field.type === "percent" &&
+    typeof value === "string" &&
+    field.names !== undefined &&
+    Object.hasOwn(field.names, value)
+      ? field.names[value]
+      : value
+  return isValid(field, known) ? known : null
+}
+
+/** Whether a value can be this setting as it stands. */
 export function isValid(field: ValueField, value: unknown): boolean {
   switch (field.type) {
     case "money":
-      return moneyProblem(field, value) === null
+    case "percent":
+      return amountProblem(field, value) === null
     case "choice":
       return field.options.some((option) => option.value === value)
     case "switch":
@@ -95,51 +123,77 @@ export function isValid(field: ValueField, value: unknown): boolean {
   }
 }
 
-function moneyProblem(
-  { min, max }: Pick<MoneyField, "min" | "max">,
-  value: unknown
-): string | null {
+/** A field that is typed as a number. */
+export type AmountField = MoneyField | PercentField
+type Bounds<F extends AmountField = AmountField> = F extends AmountField
+  ? Pick<F, "type" | "min" | "max"> & { readonly mayBeEmpty?: true | undefined }
+  : never
+
+/** What one hundredth of what is typed is in storage. */
+const HUNDREDTH = { money: CENT_OF_CASH, percent: 1 } as const
+
+const WORDS = {
+  money: {
+    empty: "Enter an amount in dollars.",
+    unclear: "Enter an amount such as 1,000 or 250.50.",
+  },
+  percent: {
+    empty: "Enter a percentage.",
+    unclear: "Enter a percentage such as 25 or 12.5.",
+  },
+} as const
+
+function amountProblem(field: Bounds, value: unknown): string | null {
+  if (field.mayBeEmpty && value === 0) return null
   if (typeof value !== "number" || !Number.isSafeInteger(value))
-    return "Enter an amount in dollars."
-  if (value % CENT_OF_CASH !== 0) return "Enter whole cents."
-  if (value < min) return `Enter at least ${groupedMoney(min)}.`
-  if (value > max) return `Enter at most ${groupedMoney(max)}.`
+    return WORDS[field.type].empty
+  if (value % HUNDREDTH[field.type] !== 0) return "Enter whole cents."
+  if (value < field.min) return `Enter at least ${withUnit(field, field.min)}.`
+  if (value > field.max) return `Enter at most ${withUnit(field, field.max)}.`
   return null
 }
 
-/** What was typed as an amount, or the sentence that says what is wrong with it. */
-export function parseMoney(
-  field: Pick<MoneyField, "min" | "max">,
+/** What was typed in a field, or the sentence that says what is wrong with it. */
+export function parseAmount(
+  field: Bounds,
   typed: string
-): { value: Micros } | { problem: string } {
+): { value: number } | { problem: string } {
   const text = typed
     .trim()
-    .replace(/^\$\s*/, "")
+    .replace(field.type === "money" ? /^\$\s*/ : /\s*%$/, "")
     .replaceAll(",", "")
-  if (text === "") return { problem: "Enter an amount in dollars." }
-  if (!/^\d+(\.\d*)?$/.test(text))
-    return { problem: "Enter an amount such as 1,000 or 250.50." }
-  let cents: number
+  if (text === "")
+    return field.mayBeEmpty
+      ? { value: 0 }
+      : { problem: WORDS[field.type].empty }
+  if (!/^\d+(\.\d*)?$/.test(text)) return { problem: WORDS[field.type].unclear }
+  let hundredths: number
   try {
-    cents = parseFixed(text.replace(/\.$/, ""), 2)
+    hundredths = parseFixed(text.replace(/\.$/, ""), 2)
   } catch {
     return {
       problem: /\.\d\d.*[1-9]/.test(text)
         ? "Enter at most 2 digits after the point."
-        : `Enter at most ${groupedMoney(field.max)}.`,
+        : `Enter at most ${withUnit(field, field.max)}.`,
     }
   }
-  const value = cents * CENT_OF_CASH
-  const problem = moneyProblem(field, value)
+  const value = hundredths * HUNDREDTH[field.type]
+  // Empty is the way to say none. A typed 0 is more likely a slip.
+  const problem = amountProblem({ ...field, mayBeEmpty: undefined }, value)
   return problem === null ? { value } : { problem }
 }
 
-/** An amount as it is typed: "1,000", "250.50". */
-export function moneyText(value: Micros): string {
-  const cents = Math.round(value / CENT_OF_CASH)
-  const rest = cents % 100
-  const whole = Math.floor(cents / 100).toLocaleString("en-US")
-  return rest === 0 ? whole : `${whole}.${String(rest).padStart(2, "0")}`
+/** A value as it is typed: "1,000", "250.50", "12.5". */
+export function amountText(field: Bounds, value: number): string {
+  if (field.mayBeEmpty && value === 0) return ""
+  const hundredths = Math.round(value / HUNDREDTH[field.type])
+  const rest = String(hundredths % 100).padStart(2, "0")
+  const whole = Math.floor(hundredths / 100).toLocaleString("en-US")
+  if (rest === "00") return whole
+  return `${whole}.${field.type === "money" ? rest : rest.replace(/0$/, "")}`
 }
 
-const groupedMoney = (value: Micros): string => `$${moneyText(value)}`
+const withUnit = (field: Bounds, value: number): string =>
+  field.type === "money"
+    ? `$${amountText(field, value)}`
+    : `${amountText(field, value)}%`

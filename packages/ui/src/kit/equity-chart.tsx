@@ -18,6 +18,7 @@ import {
 import type { EquityPoint } from "@ktrader/ui/lib/contract"
 import {
   dayOfYear,
+  dollars,
   fullDate,
   signedCompactDollars,
   signedDollars,
@@ -37,14 +38,23 @@ const MOST_POINTS = 400
 const roundDollars = (amount: number): string =>
   signedCompactDollars(amount).replace(/\.?0+(?=[KM])/, "")
 
-/** The amounts beside the plot. A curve of a few dollars needs its cents, or two lines get the same label. */
-function amounts(low: number, high: number) {
-  const values = ticks(low, high)
+/**
+ * The amounts beside the plot. A curve of a few dollars needs its cents, or two lines get the same label.
+ * With a `start` they say what the account was worth, which carries no sign.
+ */
+function amounts(low: number, high: number, start: number | undefined) {
+  const from = start ?? 0
+  const values = ticks(low + from, high + from)
   const whole = values.every((value) => value % DOLLAR === 0)
   const text = whole ? roundDollars : signedDollars
   return values.map((value) => ({
-    value,
-    label: value === 0 ? "$0" : text(value),
+    value: value - from,
+    label:
+      value === 0
+        ? "$0"
+        : start === undefined
+          ? text(value)
+          : text(value).replace(/^\+/, ""),
   }))
 }
 
@@ -59,15 +69,21 @@ function moments(span: number) {
   return { when: day, mark: day }
 }
 
-/** Profit after fees over time, against the line where nothing was won or lost. */
+/**
+ * Profit after fees over time, against the line where nothing was won or lost.
+ * With a `start` the same line reads as what an account was worth.
+ */
 export function EquityChart({
   points,
+  start,
   label = "Profit after fees",
   table = true,
   className,
 }: {
   /** Oldest first. */
   points: readonly EquityPoint[]
+  /** What the account began with, in micro-dollars. Every number then says what it was worth, not what was won. */
+  start?: number
   /** What the line is, for screen readers. The heading above says it to everyone else. */
   label?: string
   /** Whether the numbers can be opened below. Not needed where a table stands next to the chart. */
@@ -90,6 +106,8 @@ export function EquityChart({
   const reading = useReading(line.map(([at]) => at))
   if (!first || !last) return null
 
+  const worth = (pnl: number): string =>
+    start === undefined ? signedDollars(pnl) : dollars(start + pnl)
   const shown = kept[reading.index ?? kept.length - 1] ?? last
   const { when, mark } = moments(last.ts - first.ts)
   const zero = y(0)
@@ -106,7 +124,7 @@ export function EquityChart({
             DIRECTION_TEXT[directionOf(shown.pnl)]
           )}
         >
-          {signedDollars(shown.pnl)}
+          {worth(shown.pnl)}
         </span>
         <span className="text-xs text-muted-foreground">{when(shown.ts)}</span>
       </figcaption>
@@ -117,8 +135,8 @@ export function EquityChart({
         aria-valuemin={0}
         aria-valuemax={kept.length - 1}
         aria-valuenow={reading.index ?? kept.length - 1}
-        aria-valuetext={`${when(shown.ts)}: ${signedDollars(shown.pnl)}`}
-        rows={amounts(low, high).map(({ value, label }) => ({
+        aria-valuetext={`${when(shown.ts)}: ${worth(shown.pnl)}`}
+        rows={amounts(low, high, start).map(({ value, label }) => ({
           at: y(value),
           label,
         }))}
@@ -174,10 +192,10 @@ export function EquityChart({
       {table && (
         <ChartTable
           caption={`${label} over time`}
-          head={["When", "Total"]}
+          head={["When", start === undefined ? "Total" : "Worth"]}
           rows={thin(points, 60, (point) => point.pnl).map((point) => [
             `${fullDate(point.ts)}, ${timeOfDay(point.ts)}`,
-            signedDollars(point.pnl),
+            worth(point.pnl),
           ])}
         />
       )}

@@ -8,13 +8,13 @@ import type { DocumentStore } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db/viewer"
 
 import type { BarsLoader, BarsRequest } from "../bars"
-import { PAST_SERIES } from "../bars"
+import { countBetween, PAST_SERIES } from "../bars"
 import type { Clock } from "../clock"
 import { advanceStrategies } from "../strategies"
 import { advanceTrust } from "../trust"
 import { KALSHI_LEASE, takeLease } from "./lease"
 import type { Lease } from "./lease"
-import { abortAt } from "./report"
+import { abortAt, problemOf } from "./report"
 
 const SECOND = 1_000
 /**
@@ -49,7 +49,17 @@ export interface LearnReport {
     | "busy"
     /** Without the Blob store there is nowhere to keep what was learned. */
     | "no_file_storage"
-  /** What went wrong, as one sentence. The next run tries again. */
+  /**
+   * Markets among those read that were settled at a value between yes and no. The
+   * trust learns nothing from them, because neither side was right. The strategies
+   * count the money they paid.
+   */
+  between: number
+  /**
+   * What went wrong, in plain sentences. A series that could not be read is left for
+   * the next run, and the others go on without it: each coin learns from itself, so
+   * one that fails holds nobody up.
+   */
   problem: string | null
 }
 
@@ -81,7 +91,7 @@ function rememberLast(load: BarsLoader): BarsLoader {
 export async function learn(request: LearnRequest): Promise<LearnReport> {
   const { store, viewer, clock, until } = request
   if (store.kind === "memory")
-    return { steps: 0, state: "no_file_storage", problem: null }
+    return { steps: 0, state: "no_file_storage", between: 0, problem: null }
 
   // Most minutes there is nothing new, and then nothing is written at all:
   // the lease is only taken when something has to be read from Kalshi.
@@ -99,11 +109,19 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
     )
     if (!reading.lease) throw new Busy()
   }
+  const report: LearnReport = {
+    steps: 0,
+    state: "up_to_date",
+    between: 0,
+    problem: null,
+  }
   const { archiveEnd } = request.load
   const load: BarsLoader = Object.assign(
     rememberLast(async (bars, signal, onWaiting) => {
       await takeTurn()
-      return request.load(bars, signal, onWaiting)
+      const found = await request.load(bars, signal, onWaiting)
+      report.between += countBetween(found)
+      return found
     }),
     archiveEnd && {
       archiveEnd: async (signal?: AbortSignal) => {
@@ -114,33 +132,54 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
   )
 
   const { signal, cancel } = abortAt(clock, until, request.signal)
+  /** Asked anew each time: the time runs out while a step reads. */
+  const isOver = (): boolean => signal.aborted
   const now = (): number => clock.now()
   // The strategies come right after the trust in their series, while that has its markets at hand.
-  const advances = PAST_SERIES.map((series) => async (): Promise<boolean> => {
-    const isBehind = await advanceTrust(store, series, load, now(), signal)
-    return (
-      (await advanceStrategies(store, viewer, series, load, now(), signal)) ||
-      isBehind
-    )
+  const advances = PAST_SERIES.map((series) => ({
+    series,
+    advance: async (): Promise<boolean> => {
+      const isBehind = await advanceTrust(store, series, load, now(), signal)
+      return (
+        (await advanceStrategies(store, viewer, series, load, now(), signal)) ||
+        isBehind
+      )
+    },
+  }))
+  /** The series that failed in this run, each with what went wrong. They are left alone until the next run. */
+  const failed = new Map<string, string>()
+  /** Whether any series could be read in this run. */
+  let hasWorked = false
+  const reportOf = (state: LearnReport["state"]): LearnReport => ({
+    ...report,
+    // A series that failed has not caught up, whatever the others did.
+    state: state === "up_to_date" && failed.size > 0 ? "behind" : state,
+    problem: problemOf(failed, hasWorked),
   })
-  const report: LearnReport = { steps: 0, state: "up_to_date", problem: null }
   try {
     for (let moved = true; moved;) {
       moved = false
-      for (const advance of advances) {
+      for (const { series, advance } of advances) {
+        if (failed.has(series)) continue
         // Looking whether there is news costs nothing. Reading a second day does.
         const isShort = reading.hasBegun && until - now() < LONGEST_STEP_MS
-        if (signal.aborted || isShort) return { ...report, state: "behind" }
-        if (!(await advance())) continue
+        if (signal.aborted || isShort) return reportOf("behind")
+        let isBehind: boolean
+        try {
+          isBehind = await advance()
+        } catch (error) {
+          if (error instanceof Busy) return reportOf("busy")
+          if (isOver()) return reportOf("behind")
+          failed.set(series, sentenceOf(error))
+          continue
+        }
+        hasWorked = true
+        if (!isBehind) continue
         moved = true
         report.steps += 1
       }
     }
-    return report
-  } catch (error) {
-    if (error instanceof Busy) return { ...report, state: "busy" }
-    if (signal.aborted) return { ...report, state: "behind" }
-    return { ...report, state: "behind", problem: sentenceOf(error) }
+    return reportOf("up_to_date")
   } finally {
     cancel()
     await reading.lease?.release().catch(() => undefined)

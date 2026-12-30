@@ -11,6 +11,7 @@
  * so the same events at the same times always give the same fills.
  */
 import type {
+  Book,
   Fill,
   LiveEvent,
   Micros,
@@ -41,6 +42,8 @@ export interface PaperGateway extends OrderGateway {
   advance(now: number): void
   /** Since when no prices have arrived. Null while they do. */
   readonly quietSinceTs: number | null
+  /** A book without what the bot's paper orders took from prices that it still shows. */
+  left(book: Book): Book
 }
 
 export interface PaperGatewayOptions {
@@ -211,6 +214,8 @@ export function createPaperGateway(options: PaperGatewayOptions): PaperGateway {
     onFill: subscribe(fillListeners),
     onOrder: subscribe(orderListeners),
     onHalt: subscribe(haltListeners),
+
+    left: (book) => exchange.left(book),
 
     hear(event, now) {
       clock = Math.max(clock, now)

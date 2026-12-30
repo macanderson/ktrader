@@ -77,6 +77,27 @@ export function abortAt(
   }
 }
 
+/**
+ * What went wrong in a job that reads several series or datasets, for its report.
+ * `failed` has each one that failed with its sentence. When nothing could be read
+ * and every attempt failed the same way, the cause is not one of them: the sentence
+ * stands alone. Otherwise each sentence names what it is about.
+ */
+export function problemOf(
+  failed: ReadonlyMap<string, string>,
+  hasWorked: boolean
+): string | null {
+  if (failed.size === 0) return null
+  const sentences = new Map<string, string[]>()
+  for (const [name, sentence] of failed)
+    sentences.set(sentence, [...(sentences.get(sentence) ?? []), name])
+  const [only] = sentences.keys()
+  if (sentences.size === 1 && !hasWorked && only !== undefined) return only
+  return [...sentences]
+    .map(([sentence, names]) => `${names.join(", ")}: ${sentence}`)
+    .join(" ")
+}
+
 /** Puts the frame around what a job did. */
 export function reportOf<Did>(
   job: string,

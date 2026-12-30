@@ -34,6 +34,10 @@ describe("describeRule", () => {
       "the side that ktrader's own odds put at least 1 cent above its price after the fee",
     ],
     [
+      { kind: "edge", minEdge: 1, odds: "model", numbers: "nightly" },
+      "the side that ktrader's own odds put at least 1 cent above its price after the fee, worked out with the numbers that are learned again each night",
+    ],
+    [
       { kind: "price_move", move: 8, seconds: 60, stance: "follow" },
       "the side that rose by at least 8 cents within 60 seconds",
     ],
@@ -92,6 +96,53 @@ describe("describeRule", () => {
     [{ from: 23, to: 1 }, "from 11 PM to 1 AM New York time"],
   ])("puts the hours into words: %o", (hours, words) => {
     expect(describeRule(ruleWith({ filters: { hours } }))).toContain(words)
+  })
+
+  it("says what sets an order apart, and nothing about the plain one", () => {
+    const sentence = (order: Rule["order"]): string =>
+      describeRule(
+        ruleWith({
+          every: 60,
+          maxEntries: 13,
+          entry: { kind: "edge", minEdge: 1, odds: "blended" },
+          order,
+        })
+      )
+    const end = " Holds to the result."
+    const plain = sentence({ kind: "take", maxSlippage: 0 })
+    expect(plain).toBe(
+      `Every 60 seconds, up to 13 times, buys the side that the blended odds put at least 1 cent above its price after the fee when it costs 10 to 90 cents with up to 15 minutes left and a spread of at most 10 cents.${end}`
+    )
+    const start = plain.slice(0, -end.length)
+    const first =
+      " Waits at the best bid for 5 seconds first, then buys what is left at once,"
+    expect(sentence({ kind: "take", maxSlippage: 10 })).toBe(
+      `${start} Pays up to 10 cents more than the price it saw when the price has moved.${end}`
+    )
+    expect(sentence({ kind: "take", maxSlippage: 1 })).toBe(
+      `${start} Pays up to 1 cent more than the price it saw when the price has moved.${end}`
+    )
+    expect(sentence({ kind: "take", maxSlippage: 0, upTo: "edge" })).toBe(
+      `${start} Pays more when the price has moved, as long as that edge is left.${end}`
+    )
+    expect(sentence({ kind: "take", maxSlippage: 10, bidFirst: 5 })).toBe(
+      `${start}${first} for up to 10 cents more than the price it saw at the start.${end}`
+    )
+    expect(sentence({ kind: "take", maxSlippage: 0, bidFirst: 5 })).toBe(
+      `${start}${first} for no more than the price it saw at the start.${end}`
+    )
+    expect(
+      sentence({ kind: "take", maxSlippage: 0, upTo: "edge", bidFirst: 5 })
+    ).toBe(
+      `${start}${first} up to the highest price that had that edge at the start.${end}`
+    )
+  })
+
+  it("counts one of a thing as one", () => {
+    const turns = (maxEntries: number): string =>
+      describeRule(ruleWith({ every: 60, maxEntries }))
+    expect(turns(1)).toMatch(/^Every 60 seconds, once at most, buys /)
+    expect(turns(2)).toMatch(/^Every 60 seconds, up to 2 times, buys /)
   })
 
   it.each<[Partial<Rule["exit"]>, string]>([
@@ -205,6 +256,10 @@ describe("the parts of a rule", () => {
       "The combined odds beat the price by 3¢ or more after the fee",
     ],
     [
+      { kind: "edge", minEdge: 3, odds: "blended", numbers: "nightly" },
+      "The combined odds beat the price by 3¢ or more after the fee, worked out with the numbers that are learned again each night",
+    ],
+    [
       { kind: "edge", minEdge: 1.5, odds: "model" },
       "ktrader's own odds beat the price by 1.5¢ or more after the fee",
     ],
@@ -235,7 +290,18 @@ describe("the parts of a rule", () => {
   it("say how the order works", () => {
     const take = { kind: "take", maxSlippage: 1 } as const
     expect(say("Orders", { order: take })).toBe(
-      "At once, up to 1¢ above the best offer"
+      "At once, up to 1¢ above the price it saw"
+    )
+    const edge = { kind: "take", maxSlippage: 0, upTo: "edge" } as const
+    expect(say("Orders", { order: edge })).toBe(
+      "At once, up to the highest price that still leaves the edge it needs after the fee"
+    )
+    // What follows a bid was decided before it, and the words say so.
+    expect(say("Orders", { order: { ...take, bidFirst: 5 } })).toBe(
+      "Waits at the best bid for 5 s first, then buys what is left at once, up to 1¢ above the price it saw at the start"
+    )
+    expect(say("Orders", { order: { ...edge, bidFirst: 120 } })).toBe(
+      "Waits at the best bid for 2 min first, then buys what is left at once, up to the highest price that left the edge it needs at the start"
     )
     const wait = { kind: "wait", offset: 1, cancelAfter: 60 } as const
     expect(say("Orders", { order: { ...wait, cancelOnMove: 5 } })).toBe(
@@ -262,6 +328,9 @@ describe("the parts of a rule", () => {
     expect(say("Size", { size: { kind: "contracts", contracts: 25 } })).toBe(
       "25 contracts"
     )
+    expect(say("Size", { size: { kind: "contracts", contracts: 1 } })).toBe(
+      "1 contract"
+    )
     const kelly = { kind: "kelly", fraction: 0.25 } as const
     expect(say("Size", { size: { ...kelly, bankroll: 1_000, cap: 5 } })).toBe(
       "0.25 of the Kelly stake for a bankroll of $1,000, at most $5 an order"
@@ -283,6 +352,9 @@ describe("the parts of a rule", () => {
     )
     expect(say("How often", { maxEntries: 13, every: 60 })).toBe(
       "Every 1 min while it holds, up to 13 orders per contract"
+    )
+    expect(say("How often", { maxEntries: 1, every: 60 })).toBe(
+      "Every 1 min while it holds, up to 1 order per contract"
     )
     // The pause ends at a turn.
     expect(say("How often", { maxEntries: 5, every: 60, cooldown: 90 })).toBe(

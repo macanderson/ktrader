@@ -9,6 +9,18 @@ describe("contractUrl", () => {
       "https://kalshi.com/markets/kxbtc15m/btc-15-min/kxbtc15m-27jan051530?op_market_ticker=KXBTC15M-27JAN051530-30",
     ],
     [
+      "KXETH15M-27JAN051530-30",
+      "https://kalshi.com/markets/kxeth15m/eth-15-min/kxeth15m-27jan051530?op_market_ticker=KXETH15M-27JAN051530-30",
+    ],
+    [
+      "KXSOL15M-27JAN051530-30",
+      "https://kalshi.com/markets/kxsol15m/sol-15-min/kxsol15m-27jan051530?op_market_ticker=KXSOL15M-27JAN051530-30",
+    ],
+    [
+      "KXXRP15M-27JAN051530-30",
+      "https://kalshi.com/markets/kxxrp15m/xrp-15-min/kxxrp15m-27jan051530?op_market_ticker=KXXRP15M-27JAN051530-30",
+    ],
+    [
       "KXBTCD-27JAN0515-T50199.99",
       "https://kalshi.com/markets/kxbtcd/bitcoin-price-abovebelow/kxbtcd-27jan0515?op_market_ticker=KXBTCD-27JAN0515-T50199.99",
     ],

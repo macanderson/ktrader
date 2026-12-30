@@ -81,7 +81,7 @@ const strikes = Array.from({ length: 25 }, (_, i) => 48_800 + 100 * i)
 /** Quotes one or two cents wide around the odds of `truth`. */
 function ladder(truth: Distribution, spread = 1): Rung[] {
   return strikes.map((strike) => {
-    const odds = 100 * oddsFrom(strike * 100, truth, 5)
+    const odds = 100 * oddsFrom(strike * 100, truth, 5, 100)
     const bid = Math.round(odds - spread / 2)
     return quoted(
       above(strike),
@@ -140,7 +140,7 @@ describe("impliedDistribution", () => {
       const sd = 120 + 400 * random.uniform()
       const implied = impliedDistribution(
         strikes.map((strike) => {
-          const odds = 100 * oddsFrom(strike * 100, { mean, sd }, 5)
+          const odds = 100 * oddsFrom(strike * 100, { mean, sd }, 5, 100)
           // Far strikes are quoted at a cent or two however unlikely they are.
           const middle = Math.max(
             1.5,
@@ -279,6 +279,32 @@ describe("ladderBuckets", () => {
       12
     )
     expect(bucket?.market).toBeNull()
+  })
+
+  it("tells the levels of a coin apart that costs less than a dollar", () => {
+    const levels = [0.7599, 0.7549, 0.7499].map((floorStrike) =>
+      contract({ floorStrike, floorInclusive: false, decimals: 4 })
+    )
+    const cheap = { mean: 0.7551, sd: 0.004 }
+    const buckets = ladderBuckets(levels, cheap, null)
+    expect(buckets.map(({ from, to }) => [from, to])).toEqual([
+      [null, 0.75],
+      [0.75, 0.755],
+      [0.755, 0.76],
+      [0.76, null],
+    ])
+    // Its quotes say where it will end.
+    const rungs = levels.map((spec) => {
+      const odds = oddsFrom(
+        Math.round((spec.floorStrike ?? 0) * 10_000) + 1,
+        cheap,
+        5,
+        10_000
+      )
+      const bid = Math.round(100 * odds - 0.5)
+      return quoted(spec, bid, bid + 1)
+    })
+    expect(impliedDistribution(rungs)?.mean).toBeCloseTo(cheap.mean, 3)
   })
 
   it("is empty without strikes", () => {

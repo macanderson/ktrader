@@ -189,6 +189,22 @@ describe("windows and results", () => {
       { spec: { ticker: "quiet window" }, result: "yes", call: null },
     ])
   })
+
+  it("says what a contract paid that was settled between yes and no", () => {
+    const tracker = createAlertTracker()
+    tracker.update(desk(T, buy("yes")), NOTHING)
+    tracker.update(desk(T + 2_000, buy("yes")), NOTHING)
+    const alerts = tracker.update(desk(T + 903_000, WAIT, {}, "B"), {
+      orders: [],
+      settled: [
+        spec("A", { result: null, payout: 4_000 }),
+        spec("a level nobody called", { kind: "above", payout: 4_000 }),
+      ],
+    })
+    expect(alerts.filter((a) => a.kind === "settled")).toMatchObject([
+      { spec: { ticker: "A" }, result: 4_000, call: "yes" },
+    ])
+  })
 })
 
 describe("orders and events", () => {

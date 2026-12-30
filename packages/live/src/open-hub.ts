@@ -6,6 +6,8 @@ import { validateHeaderValue } from "node:http"
 import type { Agent } from "node:http"
 
 import { createBudget } from "@ktrader/kalshi/budget"
+import type { TokenBudget } from "@ktrader/kalshi/budget"
+import { BITCOIN_15M, seriesWith } from "@ktrader/kalshi/coins"
 import { LIVE_HOSTS } from "@ktrader/kalshi/hosts"
 import type { KalshiHosts } from "@ktrader/kalshi/hosts"
 import { KalshiRest } from "@ktrader/kalshi/rest"
@@ -28,6 +30,13 @@ import { kalshiFeed } from "./kalshi-feed"
  * pages of trades.
  */
 const BUDGET = { capacity: 300, perSecond: 50 }
+
+/**
+ * The allowance of requests for the hubs of one process. Give every hub the
+ * same one, so that together they ask no more than one address may.
+ */
+export const hubBudget = (now: () => number = Date.now): TokenBudget =>
+  createBudget({ ...BUDGET, now })
 
 export interface ReadKey {
   /** Null reads Kalshi's public endpoints every few seconds. */
@@ -75,17 +84,28 @@ export function parseKey(saved: SavedKey | null): ReadKey {
 }
 
 export interface OpenHubOptions
-  extends ReadKey, Pick<HubOptions, "watchExchanges" | "clock" | "pollEvery"> {
+  extends
+    ReadKey,
+    Pick<HubOptions, "watchExchanges" | "clock" | "pollEvery" | "of"> {
   /** The real exchange unless told otherwise. */
   hosts?: KalshiHosts
+  /** The allowance of requests: `hubBudget`. One of its own unless given. */
+  budget?: TokenBudget
   /** Both are for networks that need a proxy. */
   agent?: Agent
   fetch?: typeof globalThis.fetch
 }
 
 export function openHub(options: OpenHubOptions): Hub {
-  const { credentials, hosts = LIVE_HOSTS, agent, fetch, ...rest } = options
-  const { clock = systemClock } = options
+  const {
+    credentials,
+    hosts = LIVE_HOSTS,
+    agent,
+    fetch,
+    budget,
+    ...rest
+  } = options
+  const { clock = systemClock, of = BITCOIN_15M } = options
   const now = (): number => clock.now()
   let feed: Feed | null = null
 
@@ -93,7 +113,7 @@ export function openHub(options: OpenHubOptions): Hub {
     hosts,
     fetch,
     now,
-    budget: createBudget({ ...BUDGET, now }),
+    budget: budget ?? hubBudget(now),
     // Whatever fails is asked again soon anyway.
     tries: 2,
     timeoutMs: 5_000,
@@ -104,7 +124,16 @@ export function openHub(options: OpenHubOptions): Hub {
         ? authHeaders(credentials, method, path, ts)
         : {},
   })
-  const live = { credentials, rest: client, url: hosts.socket, agent, now }
+  const live = {
+    credentials,
+    rest: client,
+    url: hosts.socket,
+    agent,
+    now,
+    // The coin's own index, and the news of this series and nothing else.
+    index: of.coin.index,
+    series: seriesWith(of),
+  }
   const openFeed: OpenFeed | null = credentials
     ? (sink) => (feed = kalshiFeed({ ...live, credentials })(sink))
     : null

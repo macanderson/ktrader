@@ -1,6 +1,7 @@
 /**
- * Builds the data that backtests run on: finished Bitcoin markets, minute by
- * minute, from Kalshi's public API into private storage.
+ * Builds the data that backtests run on: finished markets, minute by minute, from
+ * Kalshi's public API into private storage. One dataset for the up-or-down
+ * contracts of every coin that is followed, and one for Bitcoin's hourly levels.
  *
  * One shard per dataset and UTC day, saved once the day is over and its results
  * are in. A day is never changed afterwards, so a browser can keep its shard for
@@ -22,14 +23,22 @@ import {
   updateDocument,
 } from "@ktrader/db"
 import { isMoment, recordOf, shape } from "@ktrader/db/check"
+import { BITCOIN, BITCOIN_15M, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
+import type { UpDownSeries } from "@ktrader/kalshi/coins"
 
 import type { BarsLoader, PastSeries } from "../bars"
-import { eventsIn, goOnFrom, RESULT_WAIT_MS, startFor } from "../bars"
+import {
+  countBetween,
+  eventsIn,
+  goOnFrom,
+  RESULT_WAIT_MS,
+  startFor,
+} from "../bars"
 import { KALSHI_LEASE, waitForLease } from "./lease"
 import type { Lease } from "./lease"
 import { sentenceOf } from "./learn"
 import type { JobReport, JobTools } from "./report"
-import { abortAt, reportOf } from "./report"
+import { abortAt, problemOf, reportOf } from "./report"
 import { sealedFrom } from "./seal"
 
 const SECOND = 1_000
@@ -61,26 +70,36 @@ export interface DatasetPlan extends Pick<
   readsArchive: boolean
 }
 
-const SOURCE =
-  "Kalshi's minute candles: the best bid and ask at the end of every minute, and the highest and lowest trade. Bitcoin is Kalshi's chart of the official index."
+const sourceOf = (coin: string): string =>
+  `Kalshi's minute candles: the best bid and ask at the end of every minute, and the highest and lowest trade. ${coin} is Kalshi's chart of the official index.`
 
+/** The dataset of one series of up-or-down contracts. Its id never changes: runs and saved days are filed under it. */
+const upDownPlan = ({
+  series,
+  coin,
+  minutes,
+  dataset,
+}: UpDownSeries): DatasetPlan => ({
+  id: dataset,
+  title: `${coin.name}, ${minutes} minutes`,
+  kind: "updown",
+  series,
+  readsArchive: true,
+  source: sourceOf(coin.name),
+})
+
+/** Bitcoin's two first, then one for every other series of up-or-down contracts. */
 export const DATASETS: readonly DatasetPlan[] = [
-  {
-    id: "btc-15m",
-    title: "Bitcoin, 15 minutes",
-    kind: "updown",
-    series: "KXBTC15M",
-    readsArchive: true,
-    source: SOURCE,
-  },
+  upDownPlan(BITCOIN_15M),
   {
     id: "btc-hourly",
     title: "Bitcoin, hourly levels",
     kind: "above",
     series: "KXBTCD",
     readsArchive: false,
-    source: SOURCE,
+    source: sourceOf(BITCOIN.name),
   },
+  ...UPDOWN_SERIES.filter((one) => one !== BITCOIN_15M).map(upDownPlan),
 ]
 
 /** "jobs/history.json" */
@@ -153,8 +172,14 @@ export interface HistoryDid {
   markets: number
   /** Events that are missing from those days, because Kalshi still had no result for them. */
   unsettled: number
+  /** Markets in those days that were settled at a value between yes and no. A backtest counts what they paid. */
+  between: number
   /** Datasets whose locked weeks moved on. */
   relocked: string[]
+  /**
+   * What went wrong. A dataset that could not be read waits for the next run, and
+   * the others go on without it: the sentence then names the dataset.
+   */
   problem: string | null
 }
 
@@ -169,6 +194,7 @@ export async function runHistory(
     days: {},
     markets: 0,
     unsettled: 0,
+    between: 0,
     relocked: [],
     problem: null,
   }
@@ -189,6 +215,26 @@ export async function runHistory(
   const lockedFrom = lockedFromAt(startedTs)
   const { signal, cancel } = abortAt(clock, end, request.signal)
   let lease: Lease | null = null
+  /** Datasets whose series could not be read from Kalshi in this run, each with what went wrong. */
+  const failed = new Map<string, string>()
+  let hasWorked = false
+  /**
+   * Reads from Kalshi for one dataset. What goes wrong there is that dataset's
+   * alone: null, and the dataset waits for the next run. Out of time is nobody's
+   * fault, and a store that fails is everybody's: both end the run.
+   */
+  const reading = async <T>(
+    plan: DatasetPlan,
+    read: () => Promise<T>
+  ): Promise<{ value: T } | null> => {
+    try {
+      return { value: await read() }
+    } catch (error) {
+      if (signal.aborted) throw error
+      failed.set(plan.id, sentenceOf(error))
+      return null
+    }
+  }
   try {
     let state = await readHistoryState(store)
     // A dataset that has not begun is behind, wherever it begins.
@@ -215,14 +261,12 @@ export async function runHistory(
     }
     // Whoever had the lease until now may have been another run of this job.
     state = await readHistoryState(store)
-    for (const plan of DATASETS)
-      state.through[plan.id] = await nextStart(
-        plan,
-        state.through[plan.id],
-        load,
-        startedTs,
-        signal
+    for (const plan of DATASETS) {
+      const start = await reading(plan, () =>
+        nextStart(plan, state.through[plan.id], load, startedTs, signal)
       )
+      if (start) state.through[plan.id] = start.value
+    }
 
     const remember = async (plan: DatasetPlan, dayEnd: number) => {
       await updateDocument(store, document, (saved) => {
@@ -257,7 +301,7 @@ export async function runHistory(
 
     let hasRead = false
     for (const plan of DATASETS) {
-      while (isBehind(plan)) {
+      while (!failed.has(plan.id) && isBehind(plan)) {
         // A day that is cut off has to be read all over again.
         const isShort = hasRead && end - clock.now() < LONGEST_STEP_MS
         if (signal.aborted || isShort) {
@@ -269,9 +313,12 @@ export async function runHistory(
         const dayEnd = from + DAY
         const unsettled = new Set<number>()
         const day = { series: plan.series, from: from + MINUTE, to: dayEnd }
-        const bars = await load(day, signal, (closeTs) =>
-          unsettled.add(closeTs)
+        const read = await reading(plan, () =>
+          load(day, signal, (closeTs) => unsettled.add(closeTs))
         )
+        if (!read) break
+        hasWorked = true
+        const bars = read.value
         if (bars.length === 0 && clock.now() < dayEnd + EMPTY_WAIT_MS) {
           if (did.state === "up_to_date") did.state = "waiting"
           break
@@ -290,6 +337,7 @@ export async function runHistory(
             emptyDays
           )
           did.markets += bars.length
+          did.between += countBetween(bars)
         } else if (shards.length > 0)
           // Before the first day with markets there is no dataset yet, so nothing is missing from it.
           await publish(plan, shards, [
@@ -315,6 +363,11 @@ export async function runHistory(
     cancel()
     await lease?.release().catch(() => undefined)
   }
+  if (failed.size > 0) {
+    did.state = "behind"
+    // What ended the whole run says more than what one dataset lacked.
+    did.problem ??= problemOf(failed, hasWorked)
+  }
   return done(
     did.state === "behind"
       ? "There are finished days left to add. The next run carries on."
@@ -331,7 +384,17 @@ export interface DatasetReading {
   through: number | null
 }
 
-/** Every dataset there is, with how far it has come. For the Backtest page. */
+/** Where a dataset stands in `DATASETS`. One that the job does not build comes after them all. */
+const placeOf = (id: string): number => {
+  const at = DATASETS.findIndex((plan) => plan.id === id)
+  return at < 0 ? DATASETS.length : at
+}
+
+/**
+ * Every dataset there is, with how far it has come. For the Backtest page, in
+ * the order of `DATASETS`: Bitcoin's two first, so the page opens on Bitcoin
+ * whatever the other coins are called.
+ */
 export async function readDatasets(
   store: DocumentStore
 ): Promise<DatasetReading[]> {
@@ -339,8 +402,14 @@ export async function readDatasets(
     listDatasets(store),
     readHistoryState(store),
   ])
-  return manifests.map((manifest) => ({
-    manifest,
-    through: state.through[manifest.info.id] ?? null,
-  }))
+  return manifests
+    .map((manifest) => ({
+      manifest,
+      through: state.through[manifest.info.id] ?? null,
+    }))
+    .sort(
+      (a, b) =>
+        placeOf(a.manifest.info.id) - placeOf(b.manifest.info.id) ||
+        (a.manifest.info.id < b.manifest.info.id ? -1 : 1)
+    )
 }

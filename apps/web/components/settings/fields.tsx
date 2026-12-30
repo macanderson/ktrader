@@ -4,7 +4,7 @@
  * How each kind of field is drawn. `FIELD_RENDERERS` has one entry for every
  * kind in `lib/settings/fields.ts`; leaving one out does not compile.
  */
-import { mostAtRisk } from "@ktrader/core/live/risk-profile"
+import { mostOnOneTrade } from "@ktrader/core/live/risk-profile"
 import type { Profile } from "@ktrader/db"
 import { Button } from "@ktrader/ui/components/button"
 import {
@@ -26,7 +26,7 @@ import {
   useNotificationAccess,
   useSettings,
 } from "@/lib/live"
-import { moneyText, parseMoney } from "@/lib/settings/fields"
+import { amountText, parseAmount } from "@/lib/settings/fields"
 import type { CustomField, FieldType, InfoField } from "@/lib/settings/fields"
 import type { SettingField, SettingsField } from "@/lib/settings/registry"
 import { validSettings } from "@/lib/settings/values"
@@ -43,7 +43,8 @@ type FieldOf<T extends FieldType> = Extract<SettingsField, { type: T }>
 const FIELD_RENDERERS: {
   readonly [T in FieldType]: React.ComponentType<RendererProps<FieldOf<T>>>
 } = {
-  money: MoneyInput,
+  money: AmountInput,
+  percent: AmountInput,
   choice: ChoiceInput,
   switch: SwitchInput,
   info: InfoRow,
@@ -80,14 +81,17 @@ function useSetting<F extends SettingField>(field: F) {
 }
 
 /** Counts when it is done: on Enter, or when the field is left. Half an amount never sizes anything. */
-function MoneyInput({ field, isLocked }: RendererProps<FieldOf<"money">>) {
+function AmountInput({
+  field,
+  isLocked,
+}: RendererProps<FieldOf<"money"> | FieldOf<"percent">>) {
   const [value, change] = useSetting(field)
   const [typed, setTyped] = React.useState<string | null>(null)
   const [problem, setProblem] = React.useState<string | null>(null)
 
   function finish(): void {
     if (typed === null) return
-    const parsed = parseMoney(field, typed)
+    const parsed = parseAmount(field, typed)
     if ("problem" in parsed) return setProblem(parsed.problem)
     setTyped(null)
     setProblem(null)
@@ -98,14 +102,16 @@ function MoneyInput({ field, isLocked }: RendererProps<FieldOf<"money">>) {
     <Field label={field.label} hint={field.help} error={problem}>
       {(control) => (
         <InputGroup className="max-w-56 touch-target">
-          <InputGroupAddon aria-hidden="true">$</InputGroupAddon>
+          {field.type === "money" && (
+            <InputGroupAddon aria-hidden="true">$</InputGroupAddon>
+          )}
           <InputGroupInput
             {...control}
             inputMode="decimal"
             autoComplete="off"
             enterKeyHint="done"
             disabled={isLocked}
-            value={typed ?? moneyText(value)}
+            value={typed ?? amountText(field, value)}
             onChange={(event) => {
               setTyped(event.target.value)
               setProblem(null)
@@ -120,6 +126,11 @@ function MoneyInput({ field, isLocked }: RendererProps<FieldOf<"money">>) {
             }}
             className="tabular-nums"
           />
+          {field.type === "percent" && (
+            <InputGroupAddon align="inline-end" aria-hidden="true">
+              %
+            </InputGroupAddon>
+          )}
         </InputGroup>
       )}
     </Field>
@@ -242,7 +253,9 @@ function InfoValue({
 function MostAtRisk() {
   const [settings] = useSettings()
   return (
-    <output className="text-xl display">{dollars(mostAtRisk(settings))}</output>
+    <output className="text-xl display">
+      {dollars(mostOnOneTrade(settings))}
+    </output>
   )
 }
 

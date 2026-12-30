@@ -9,6 +9,7 @@ import type { FlowStats, TierFlow } from "../flow"
 import type { Lookback } from "../engine"
 import { impliedOdds } from "../market"
 import type { MarketSpec, Quote } from "../market"
+import { coinOf, modelOf } from "../pricing/volatility-coins"
 import type { FairValue } from "../score"
 import { newYork } from "../time"
 import { CENT, DOLLAR } from "../units"
@@ -22,7 +23,7 @@ export const FEATURES = [
   "constant",
   /** 1 when the contract opens, -1 when it closes. */
   "time_left",
-  /** How far Bitcoin is from the strike in standard deviations, whichever side: 0 at the strike, 1 far away. */
+  /** How far the coin is from the strike in standard deviations, whichever side: 0 at the strike, 1 far away. */
   "distance",
   /** Kalshi's log-odds. */
   "market_odds",
@@ -30,7 +31,7 @@ export const FEATURES = [
   "model_gap",
   /** The previous 15-minute window's move. */
   "last_window",
-  /** Bitcoin's move over the last 10 seconds, minute and five minutes, against a normal move. */
+  /** The coin's move over the last 10 seconds, minute and five minutes, against a normal move. */
   "momentum_10s",
   "momentum_60s",
   "momentum_300s",
@@ -39,7 +40,7 @@ export const FEATURES = [
   /** Which side the big and the small orders bought over the last minute. */
   "whale_flow",
   "retail_flow",
-  /** Bitcoin's volatility: 0 is an ordinary day, 1 is wild. */
+  /** The coin's volatility against its own ordinary day: 0 is ordinary, 1 is wild. */
   "volatility",
   /** The hour of the day in New York, as a point on a clock face. */
   "hour_sin",
@@ -57,7 +58,7 @@ export interface FeatureInputs {
   quote: Pick<Quote, "bid" | "ask">
   /** From the pricing model. */
   fair: Pick<FairValue, "yes" | "z">
-  /** Bitcoin so many seconds ago; 0 is now. */
+  /** The coin's index so many seconds ago; 0 is now. */
   index: Lookback["index"]
   /** Size of a normal 15-minute move right now, in dollars. */
   sd15m: number | null
@@ -67,15 +68,13 @@ export interface FeatureInputs {
   flow: Pick<FlowStats, "tiers"> | null
 }
 
-/** One standard deviation over 15 minutes on an ordinary day: 0.18% of the price. */
-const ORDINARY_SD = 0.0018
 /** Orders worth less than this in total say little about which side is being bought. */
 const FEW_DOLLARS = 1_000 * DOLLAR
 
 /** Squeezes a number of standard deviations into -1..1. */
 const squeeze = (sds: number): number => Math.tanh(sds / 2)
 
-/** Which way Bitcoin has to move for YES to become more likely. */
+/** Which way the coin has to move for YES to become more likely. */
 function helpfulMove(spec: MarketSpec, index: number): 1 | 0 | -1 {
   if (spec.kind === "updown" || spec.kind === "above") return 1
   if (spec.kind === "other") return 0
@@ -109,6 +108,8 @@ export function buildFeatures(inputs: FeatureInputs): number[] {
   }
   const { hour, minute } = newYork(ts)
   const clock = (2 * Math.PI * (hour + minute / 60)) / 24
+  // Every coin is measured against its own ordinary day. A coin without numbers has none, and its value is 0.
+  const ordinary = modelOf(coinOf(spec))?.ordinaryMove
 
   const values: Record<FeatureName, number> = {
     constant: 1,
@@ -127,9 +128,9 @@ export function buildFeatures(inputs: FeatureInputs): number[] {
     whale_flow: flow ? lean(flow.tiers.whale, flow.tiers.mega) : 0,
     retail_flow: flow ? lean(flow.tiers.retail) : 0,
     volatility:
-      now === null || !sd15m
+      now === null || !sd15m || !ordinary
         ? 0
-        : Math.tanh(Math.log(sd15m / now / ORDINARY_SD)),
+        : Math.tanh(Math.log(sd15m / now / ordinary)),
     hour_sin: Math.sin(clock),
     hour_cos: Math.cos(clock),
     odds_x_time: marketOdds * timeLeft,

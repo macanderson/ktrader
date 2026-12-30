@@ -34,6 +34,7 @@ const kelly = (changes: object) =>
   }) as const
 const NARROW = { price: { min: 86, max: 90 } }
 const SHORT = { secondsLeft: { min: 60, max: 300 } }
+const EDGE = { kind: "edge", minEdge: 1, odds: "model" } as const
 /** Thirteen turns, from 14 minutes before the close to 2 minutes before it. */
 const TURNS = { every: 60, filters: { secondsLeft: { min: 120, max: 840 } } }
 
@@ -182,6 +183,11 @@ describe("tradeHash", () => {
       { order: wait({ cancelAfter: 3_600 }), filters: SHORT },
     ],
     [
+      "cents of slippage that an order up to the edge never looks at",
+      { entry: EDGE, order: { kind: "take", maxSlippage: 0, upTo: "edge" } },
+      { entry: EDGE, order: { kind: "take", maxSlippage: 5, upTo: "edge" } },
+    ],
+    [
       "a cap that the stake never reaches",
       { size: kelly({ cap: null }) },
       { size: kelly({ cap: 25 }) },
@@ -288,6 +294,26 @@ describe("tradeHash", () => {
       "how long an order waits",
       { order: wait() },
       { order: wait({ cancelAfter: 61 }) },
+    ],
+    [
+      "how much more an order may pay",
+      { order: { kind: "take", maxSlippage: 0 } },
+      { order: { kind: "take", maxSlippage: 10 } },
+    ],
+    [
+      "an order that pays up to the edge",
+      { entry: EDGE, order: { kind: "take", maxSlippage: 0 } },
+      { entry: EDGE, order: { kind: "take", maxSlippage: 0, upTo: "edge" } },
+    ],
+    [
+      "a bid that goes first",
+      { ...TURNS, order: { kind: "take", maxSlippage: 10 } },
+      { ...TURNS, order: { kind: "take", maxSlippage: 10, bidFirst: 5 } },
+    ],
+    [
+      "how long the bid waits",
+      { ...TURNS, order: { kind: "take", maxSlippage: 10, bidFirst: 5 } },
+      { ...TURNS, order: { kind: "take", maxSlippage: 10, bidFirst: 6 } },
     ],
     ["the cap", { size: kelly({}) }, { size: kelly({ cap: 6 }) }],
     ["the bankroll", { size: kelly({}) }, { size: kelly({ bankroll: 90 }) }],

@@ -1,0 +1,180 @@
+/**
+ * Whether a bot makes with a strategy what its test says it should.
+ *
+ * Both sides are averages for one contract, and both can be off. A bot is only said to be
+ * behind or ahead when the two lie further apart than both margins together allow.
+ */
+import type { BacktestStats, BacktestTrade } from "../backtest"
+import { paidFor } from "../market"
+import type { Side } from "../market"
+import { mergeTallies, tradeOf } from "../records/bot-trades"
+import type { BotTrade, TradeTally } from "../records/bot-trades"
+import type { Rule } from "../rule"
+import { parseRule } from "../rules/schema"
+import { summarize } from "../sim/stats"
+import { bodyHash } from "./catalog"
+
+/** With fewer trades or days than this on either side, the averages say nothing yet. */
+export const COMPARE_TRADES = 30
+export const COMPARE_DAYS = 5
+
+export type Comparison =
+  /** There is no test with a trade. */
+  | { kind: "no_test" }
+  /** No bot trade with a known result yet. */
+  | { kind: "no_trades" }
+  /** One of the two is too short to compare. */
+  | { kind: "too_few"; side: "live" | "test"; trades: number; days: number }
+  | {
+      kind: "behind" | "in_line" | "ahead"
+      /** What the bot makes on one contract above its test, in price units. Below zero when it makes less. */
+      difference: number
+      /** How far that difference can be off, with 95% certainty. */
+      margin: number
+    }
+
+type Average = Pick<BacktestStats, "trades" | "days" | "net" | "margin">
+
+const isShort = ({ trades, days }: Average): boolean =>
+  trades < COMPARE_TRADES || days < COMPARE_DAYS
+
+export function compareWithTest(
+  live: Average | null,
+  test: Average | null
+): Comparison {
+  if (test === null || test.trades === 0) return { kind: "no_test" }
+  if (live === null || live.trades === 0) return { kind: "no_trades" }
+  for (const [side, one] of [
+    ["live", live],
+    ["test", test],
+  ] as const)
+    if (isShort(one))
+      return { kind: "too_few", side, trades: one.trades, days: one.days }
+  const difference = live.net - test.net
+  // The errors of two separate averages add up as squares.
+  const margin = Math.hypot(live.margin, test.margin)
+  return {
+    kind:
+      Math.abs(difference) <= margin
+        ? "in_line"
+        : difference < 0
+          ? "behind"
+          : "ahead",
+    difference,
+    margin,
+  }
+}
+
+type Settled = BotTrade & {
+  pnl: NonNullable<BotTrade["pnl"]>
+  result: NonNullable<BotTrade["result"]>
+}
+
+/** A bot's trade in the shape of a tested one. The bot holds every contract to its result. */
+const asTested = ({
+  ticker,
+  ts,
+  side,
+  price,
+  qty,
+  fees,
+  pnl,
+  result,
+}: Settled): BacktestTrade => {
+  // Of a trade on both sides the one that won is shown, and YES where neither did.
+  const shown: Side = side !== "both" ? side : result === "no" ? "no" : "yes"
+  return {
+    ticker,
+    side: shown,
+    entryTs: ts,
+    entryPrice: price,
+    exitTs: ts,
+    exitPrice: paidFor(shown, result),
+    exit: "result",
+    qty,
+    fees,
+    pnl,
+    waited: false,
+  }
+}
+
+/** The same numbers for a bot's trades as for a test. Trades without a result are left out. */
+export const liveStats = (tallies: readonly TradeTally[]): BacktestStats =>
+  summarize(
+    mergeTallies(tallies)
+      .map(tradeOf)
+      .filter(
+        (trade): trade is Settled =>
+          trade.pnl !== null && trade.result !== null && trade.qty > 0
+      )
+      .sort((a, b) => a.ts - b.ts)
+      .map(asTested)
+  )
+
+/** The fills of every rule that the runs traded, by its `bodyHash`. Runs whose rule cannot be read are left out. */
+function talliesByStrategy(
+  runs: readonly { id: string; rule: Rule }[],
+  tallies: readonly (TradeTally & { runId: string })[]
+): Map<string, TradeTally[]> {
+  const hashes = new Map(
+    runs.flatMap(({ id, rule }) =>
+      parseRule(rule).ok ? [[id, bodyHash(rule)] as const] : []
+    )
+  )
+  const groups = new Map<string, TradeTally[]>()
+  for (const tally of tallies) {
+    const hash = hashes.get(tally.runId)
+    if (hash !== undefined)
+      groups.set(hash, [...(groups.get(hash) ?? []), tally])
+  }
+  return groups
+}
+
+/** `liveStats` for every rule that the runs traded, by its `bodyHash`. Runs whose rule cannot be read are left out. */
+export const liveByStrategy = (
+  runs: readonly { id: string; rule: Rule }[],
+  tallies: readonly (TradeTally & { runId: string })[]
+): Map<string, BacktestStats> =>
+  new Map(
+    Array.from(talliesByStrategy(runs, tallies), ([hash, group]) => [
+      hash,
+      liveStats(group),
+    ])
+  )
+
+/** What a bot did in one part of the markets that a strategy trades: the contracts of one coin, for example. */
+export interface LivePart {
+  /** `liveStats` of its trades there. */
+  each: BacktestStats
+  /** The markets it traded there, those without a result included. */
+  markets: number
+}
+
+/**
+ * `liveByStrategy` for every part of a strategy's markets by itself, so that the trades
+ * on one coin are held against the test on that coin. `partOf` names the part that a
+ * ticker belongs to. A part without a fill is not in the answer.
+ */
+export const liveByPart = (
+  runs: readonly { id: string; rule: Rule }[],
+  tallies: readonly (TradeTally & { runId: string })[],
+  partOf: (ticker: string) => string
+): Map<string, Map<string, LivePart>> =>
+  new Map(
+    Array.from(talliesByStrategy(runs, tallies), ([hash, group]) => {
+      const parts = new Map<string, TradeTally[]>()
+      for (const tally of group) {
+        const part = partOf(tally.ticker)
+        parts.set(part, [...(parts.get(part) ?? []), tally])
+      }
+      return [
+        hash,
+        new Map(
+          Array.from(parts, ([part, fills]): [string, LivePart] => [
+            part,
+            { each: liveStats(fills), markets: mergeTallies(fills).length },
+          ])
+        ),
+      ]
+    })
+  )

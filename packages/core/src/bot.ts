@@ -11,6 +11,7 @@
  * make in the same way (may it trade, is the rule the frozen one, what did a
  * signal cost).
  */
+import type { EdgeReading } from "./edge-track"
 import type { PaperRunSummary } from "./go-live/paper-record"
 import type { MarketView } from "./engine"
 import { combine } from "./learning/trust"
@@ -27,11 +28,17 @@ import type {
   RunMode,
   StopReason,
 } from "./orders"
+import { rulesOf, setProblem } from "./plan-legs"
+import type { LegStatus, PlanMarket, SetPlan } from "./plan-legs"
 import type { Rule } from "./rule"
-import { EVERY_MINUTE } from "./rules/learned-odds"
+import { FAVORITES_PAY_MORE } from "./rules/favorites"
 import { onYesScale } from "./rules/side"
+import type { EntrySizer } from "./rules/signal"
 import { NEW_RULE_STATE, sinceTurn, stepRule } from "./sim/rule-engine"
+import { ENGINE_VERSION, engineNeeded } from "./strategy/version"
 import type { RuleState } from "./sim/rule-engine"
+import type { SpeedReport } from "./records/speed"
+import type { TurnReport } from "./records/turn-counts"
 import type { TurnReading } from "./sim/turn-reading"
 import { FINE_TAILS } from "./ticks"
 import { CENT, CONTRACT, DOLLAR, PRICE_ONE } from "./units"
@@ -45,8 +52,8 @@ import type { Micros, Price, Qty } from "./units"
  */
 export type BotSide = "paper" | "real"
 
-/** The rule that a bot trades. `versionOf` in `strategy/catalog` finds the strategy version it belongs to. */
-export interface BotPlan {
+/** One rule. `versionOf` in `strategy/catalog` finds the strategy version it belongs to. */
+export interface RulePlan {
   kind: "rule"
   rule: Rule
   /**
@@ -59,20 +66,37 @@ export interface BotPlan {
   checksum: string | null
 }
 
+/**
+ * What a bot trades: one rule, or several side by side (`plan.ts`). Read it with
+ * `legsOf`, which gives the same answer for both.
+ */
+export type BotPlan = RulePlan | SetPlan
+
 /** A plan that trades this rule, in a run that does not count as proof. */
-export const planFor = (rule: Rule): BotPlan => ({
+export const planFor = (rule: Rule): RulePlan => ({
   kind: "rule",
   rule,
   counted: false,
   checksum: null,
 })
 
-/** What a bot trades while its owner has not chosen anything: the learned odds, bought in every minute that qualifies. */
-export const defaultPlan = (): BotPlan => planFor(EVERY_MINUTE)
+/**
+ * What a bot trades while its owner has not chosen anything: the learned odds in every
+ * minute that qualifies, only for the side that costs 70¢ or more, with an order that may
+ * pay up to 10¢ more than the price it saw. It is version 5 of "Learned odds" in the
+ * catalog.
+ */
+export const defaultPlan = (): RulePlan => planFor(FAVORITES_PAY_MORE)
 
-/** The rule that a bot with these commands trades. */
-export const ruleOf = ({ plan }: Pick<BotControl, "plan">): Rule =>
-  (plan ?? defaultPlan()).rule
+/** The rule that a bot with these commands trades. Of a set it is the first one, for whoever can show one rule only. */
+export const ruleOf = ({ plan }: Pick<BotControl, "plan">): Rule => {
+  const [first] = rulesOf(plan ?? defaultPlan())
+  return first ?? FAVORITES_PAY_MORE
+}
+
+/** Whether the results of this plan are meant to count as proof. A set never does. */
+export const isCounted = (plan: BotPlan | null): boolean =>
+  plan?.kind === "rule" && plan.counted
 
 /**
  * Whether the owner's money settings size the trades of this control document.
@@ -83,7 +107,7 @@ export const usesMoney = ({
   mode,
   plan,
 }: Pick<BotControl, "mode" | "plan">): boolean =>
-  mode !== "demo" && !(plan ?? defaultPlan()).counted
+  mode !== "demo" && !isCounted(plan)
 
 /** The settings that size the trades. Null when the size in the rule does. */
 export const moneyOf = (
@@ -201,8 +225,7 @@ export function permission(
  * learned so far. Both reach the rule as numbers, and those change every night.
  */
 export function ruleChecksum(rule: Rule): string {
-  const text = JSON.stringify([sorted(rule), probeAnswers(rule)])
-  return `r1-${cyrb53(text, 1)}${cyrb53(text, 2)}`
+  return checksumLike("r1-", rule)
 }
 
 /**
@@ -210,7 +233,7 @@ export function ruleChecksum(rule: Rule): string {
  * one, and half a minute or one turn later. Exported so that a test can tell that the
  * markets really make the rule act.
  */
-export function probeAnswers(rule: Rule): unknown[][] {
+export function probeAnswers(rule: Rule, sizeOf?: EntrySizer): unknown[][] {
   const answers: unknown[][] = []
   const next = sequence(20_261_228)
   const everyMs = (rule.every ?? 0) * 1_000
@@ -220,7 +243,7 @@ export function probeAnswers(rule: Rule): unknown[][] {
     const early =
       everyMs > 0 ? sinceTurn(everyMs, probe.spec.closeTs, probe.ts) : 0
     const view = { ...probe, ts: probe.ts - early }
-    const fresh = stepRule(rule, NEW_RULE_STATE, view)
+    const fresh = stepRule(rule, NEW_RULE_STATE, view, sizeOf)
     // The same market with a position, which is what the exits decide about.
     const held = (1 + Math.floor(next() * 5)) * CONTRACT
     const side = next() < 0.5 ? 1 : -1
@@ -235,21 +258,32 @@ export function probeAnswers(rule: Rule): unknown[][] {
         fees: 0,
       },
     }
-    const first = stepRule(rule, NEW_RULE_STATE, holding)
+    const first = stepRule(rule, NEW_RULE_STATE, holding, sizeOf)
     const later = { ...holding, ts: holding.ts + (everyMs || 30_000) }
     answers.push([
       fresh.intents,
       first.intents,
-      stepRule(rule, first.state, later).intents,
+      stepRule(rule, first.state, later, sizeOf).intents,
       blendProbe(next),
     ])
   }
   return answers
 }
 
-/** Why a plan cannot be traded as it is. Null when it can. */
-export function planProblem(plan: BotPlan | null): string | null {
+/**
+ * Why a plan cannot be traded as it is. Null when it can.
+ *
+ * @param engine The engine of the code that would trade it. A rule that needs a newer one is never started: this code would trade it as if what is new were not there.
+ */
+export function planProblem(
+  plan: BotPlan | null,
+  engine: number = ENGINE_VERSION
+): string | null {
   if (plan === null) return "No strategy is chosen."
+  const needed = Math.max(...rulesOf(plan).map(engineNeeded))
+  if (needed > engine)
+    return `This strategy needs engine ${needed}, and this version has engine ${engine}. Update the bot first.`
+  if (plan.kind === "set") return setProblem(plan.legs)
   if (!plan.counted) return null
   const checksum = checksumLike(plan.checksum ?? "", plan.rule)
   return plan.checksum === checksum
@@ -394,29 +428,40 @@ function cyrb53(text: string, seed: number): string {
  * The bot keeps this name of every run next to the other one and goes by both.
  */
 export function behaviourChecksum(rule: Rule): string {
-  const text = JSON.stringify([sorted(rule), ruleProbes(rule)])
-  return `r2-${cyrb53(text, 1)}${cyrb53(text, 2)}`
+  return checksumLike("r2-", rule)
 }
 
 /**
  * What this code calls a rule whose frozen name is `frozen`, made in the same way
  * as that name was. So a rule that was frozen under r1- keeps its old markets.
+ *
+ * @param sizeOf How the size in the rule is read. A run that an older bot started
+ *   reads it in whole contracts, and its frozen name was made that way: `ruleSizer`.
  */
-export const checksumLike = (frozen: string, rule: Rule): string =>
-  frozen.startsWith("r2-") ? behaviourChecksum(rule) : ruleChecksum(rule)
+export function checksumLike(
+  frozen: string,
+  rule: Rule,
+  sizeOf?: EntrySizer
+): string {
+  const [kind, answers] = frozen.startsWith("r2-")
+    ? ["r2-", ruleProbes(rule, sizeOf)]
+    : ["r1-", probeAnswers(rule, sizeOf)]
+  const text = JSON.stringify([sorted(rule), answers])
+  return `${kind}${cyrb53(text, 1)}${cyrb53(text, 2)}`
+}
 
 /**
  * What the rule does on each of the markets made for it: with nothing open, with
  * its own order waiting, and with a position. Exported for tests.
  */
-export function ruleProbes(rule: Rule): unknown[][] {
+export function ruleProbes(rule: Rule, sizeOf?: EntrySizer): unknown[][] {
   const next = sequence(20_270_107)
   return Array.from({ length: PROBES }, () => {
     const probe = fittingProbe(rule, next)
     return [
-      stepRule(rule, NEW_RULE_STATE, probe.view).intents,
-      ...whileWaiting(rule, probe, next),
-      ...whileHolding(rule, probe, next),
+      stepRule(rule, NEW_RULE_STATE, probe.view, sizeOf).intents,
+      ...whileWaiting(rule, probe, next, sizeOf),
+      ...whileHolding(rule, probe, next, sizeOf),
       blendProbe(next),
     ]
   })
@@ -576,7 +621,8 @@ function agesOf({ order }: Rule): number[] {
 function whileWaiting(
   rule: Rule,
   { view, side, bid }: FittingProbe,
-  next: () => number
+  next: () => number,
+  sizeOf: EntrySizer | undefined
 ): unknown[] {
   const { order } = rule
   const pull = order.kind === "wait" ? (order.cancelOnMove ?? 5) : 5
@@ -596,7 +642,7 @@ function whileWaiting(
     attempt: { side, ts: view.ts - age * 1_000, index },
   })
   const answer = (state: RuleState, one: Order): unknown =>
-    stepRule(rule, state, { ...view, orders: [one] }).intents
+    stepRule(rule, state, { ...view, orders: [one] }, sizeOf).intents
   return [
     ...agesOf(rule).map((age) => answer(since(age), waiting(age, "resting"))),
     answer(since(1), waiting(1, "pending")),
@@ -610,7 +656,8 @@ function whileWaiting(
 function whileHolding(
   rule: Rule,
   { view, side, bid }: FittingProbe,
-  next: () => number
+  next: () => number,
+  sizeOf: EntrySizer | undefined
 ): unknown[] {
   const { exit } = rule
   const contracts = 1 + Math.floor(next() * 5)
@@ -626,13 +673,14 @@ function whileHolding(
       cost: paid * qty,
     },
   }
-  const first = stepRule(rule, NEW_RULE_STATE, holding)
+  const first = stepRule(rule, NEW_RULE_STATE, holding, sizeOf)
   const after = (seconds: number, orders: Order[] = []): unknown =>
-    stepRule(rule, first.state, {
-      ...holding,
-      ts: view.ts + seconds * 1_000,
-      orders,
-    }).intents
+    stepRule(
+      rule,
+      first.state,
+      { ...holding, ts: view.ts + seconds * 1_000, orders },
+      sizeOf
+    ).intents
   const left = (view.spec.closeTs - view.ts) / 1_000
 
   const target = within(paid + (exit.target ?? 10) * CENT, CENT, 99 * CENT)
@@ -685,7 +733,12 @@ export type BotState =
   | "running"
   /** Told to stop: canceling orders and, if asked, selling positions. */
   | "stopping"
-  /** Stopped itself. Needs the owner to look and start it again, unless its problem is `DAY_PAUSE`. */
+  /**
+   * Opens nothing new until something changes: a new start after one of the owner's
+   * limits for the run, the next day when its problem is `DAY_PAUSE`, a result when
+   * other books wait for the old ones. After an end over something it could not
+   * know the bot is `starting`, because it goes on by itself.
+   */
   | "halted"
 
 /** The problem of a bot that lost its limit for the day. That is no end: the run waits for the next day. */
@@ -729,7 +782,7 @@ export interface BotStatus {
   stopReason: StopReason | null
   /** One plain sentence about what it is doing or why it stopped. */
   note: string
-  /** The limits in force. */
+  /** The limits in force, every one a sum or none. A limit that the owner gave as a share of the account is the sum that it stands for right now. */
   limits: RiskLimits
   /** The money that is not in a trade. For real money it is what Kalshi says. */
   cash: Micros
@@ -771,6 +824,8 @@ export interface BotStatusDetails {
   paperRecord?: PaperRunSummary | null
   /** Where the prices come from that it decides on and fills against. */
   prices?: BotPrices
+  /** Of which coins Kalshi sends the official index to the bot's key, as one sentence. Null while Kalshi has not said. */
+  indexes?: string | null
   /** Why something that is held and still trades could not be sold. Null when nothing waits for that. The bot may go on buying all the same, so it is no `problem`. */
   unsold?: string | null
   /** What the run trades, as `bodyHash` names it. Null while no run has started. */
@@ -779,12 +834,41 @@ export interface BotStatusDetails {
   openEnds?: boolean
   /** The newest turns that it decided, oldest first and at most `TURNS_TOLD`. A new process goes on with those of the one before. A bot that leaves this out does not report them. */
   turns?: BotTurn[]
+  /** How many turns it took and what came of them. They are part of its books, so a new process goes on with them. */
+  counts?: TurnReport
+  /** How late the numbers were that its turns were decided on, for the last day. */
+  speed?: SpeedReport
+  /** True for a bot that reads amounts that are shares of the account, and the setting for the edge following. An older one takes commands with them for damaged and stays off. */
+  shares?: boolean
+  /** What the account is worth right now: its cash, and what is open at what it cost. Stakes and shares of the account are worked out from it. */
+  worth?: Micros
+  /** How much of the edge that the rule expected the trades of the strategy on duty brought in, and what that does to the stakes. Null while the size in the rule counts. */
+  edge?: EdgeStatus | null
+  /** True for a bot that can trade a plan of several strategies. An older one takes commands with such a plan for damaged and stays off. */
+  sets?: boolean
+  /** The engine that it has: `ENGINE_VERSION` of its code. A bot that leaves this out has the first one. It refuses a rule that needs a newer one, so the web app asks `engineGap` first. */
+  engine?: number
+  /** The strategies of the run on duty, where it trades several: what each one made and whether its edge holds. Left out for a run of one rule. */
+  legs?: LegStatus[]
+  /** True while the run on duty sizes its orders the way of the older bot that started it: `SizeChoices`. The owner's next start takes the new way. */
+  oldSizes?: boolean
+}
+
+/** What the bot says about the edge following: `edge-track.ts`. */
+export interface EdgeStatus extends EdgeReading {
+  /** Whether the stakes follow the share right now: the owner's setting, and only for a stake by the edge. */
+  follows: boolean
+  /** What it does right now, in one sentence. */
+  sentence: string
 }
 
 /** One decision of the bot: what it saw at its turn, and what it made of it. */
 export interface BotTurn extends TurnReading {
   /** Why the order that the rule wanted was not sent. Null when it was sent, or when the rule wanted none. */
   refused: string | null
+  /** How late its numbers were, as `MarketView` has it. Left out while nobody can tell, and by an older bot. */
+  indexDelayMs?: number
+  minuteAgeMs?: number
 }
 
 /** Turns in the status: those of one window, and a few of the one before. */
@@ -814,10 +898,20 @@ export const knowsMoney = (
   status: Pick<BotStatusDetails, "money"> | null
 ): boolean => status === null || status.money !== undefined
 
+/** Whether a bot can trade a plan of several strategies. Nobody has to read one while no bot has reported. */
+export const knowsSets = (
+  status: Pick<BotStatusDetails, "sets"> | null
+): boolean => status === null || status.sets === true
+
 /** Whether a bot can read limits that are not set and a permission without an end. */
 export const knowsOpenEnds = (
   status: Pick<BotStatusDetails, "openEnds"> | null
 ): boolean => status === null || status.openEnds === true
+
+/** Whether a bot can read amounts that are shares of the account, and the setting for the edge following. */
+export const knowsShares = (
+  status: Pick<BotStatusDetails, "shares"> | null
+): boolean => status === null || status.shares === true
 
 /** The profit of the run alone. An older bot does not say it, and then the total is all there is. */
 export const runPnl = ({
@@ -945,6 +1039,8 @@ export type SignalLine =
       mode: RunMode
       rule: BotRule
       limits: RiskLimits
+      /** The strategies of a run that trades several: each one as the bot's code names its rule, and where it trades. Then `rule` is the first of them. */
+      legs?: { id: string; checksum: string; markets: PlanMarket[] }[]
     }
   /** The limits changed while the run was on. From this line on these are in force. */
   | { kind: "limits"; ts: number; runId: string; limits: RiskLimits }
@@ -953,6 +1049,8 @@ export type SignalLine =
       kind: "signal"
       ts: number
       runId: string
+      /** The strategy that wants it, where the run trades several. */
+      leg?: string
       ticker: string
       closeTs: number
       side: Side
@@ -967,6 +1065,10 @@ export type SignalLine =
       blended: number | null
       /** Bitcoin at that moment. */
       index: number | null
+      /** How far the index in the odds was behind the quote, as `MarketView` has it. Below zero when it was ahead. This and the next are left out while nobody can tell, and by an older bot. */
+      indexDelayMs?: number
+      /** From the end of the newest minute in the forecast to that reading of the index. */
+      minuteAgeMs?: number
       /** The order that goes out for it. Null when the limits refused it. */
       order: {
         clientId: string

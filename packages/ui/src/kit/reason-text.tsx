@@ -7,19 +7,29 @@ import { cn } from "@ktrader/ui/lib/utils"
 import {
   BACKTEST_WORDS,
   NO_TRADE_WORDS,
+  noModelDetail,
   STOP_WORDS,
   type Words,
 } from "@ktrader/ui/lib/words"
 
 export type Reason =
-  | { about: "wait"; reason: NoTradeReason }
+  | {
+      about: "wait"
+      reason: NoTradeReason
+      /** The market's coin, by its symbol. With it, a coin without odds is named. */
+      coin?: string | undefined
+    }
   | { about: "stop"; reason: StopReason }
   | { about: "backtest"; reason: BacktestVerdict }
 
 export function reasonWords(reason: Reason): Words {
   switch (reason.about) {
-    case "wait":
-      return NO_TRADE_WORDS[reason.reason]
+    case "wait": {
+      const words = NO_TRADE_WORDS[reason.reason]
+      return reason.reason === "no_model" && reason.coin !== undefined
+        ? { ...words, detail: noModelDetail(reason.coin) }
+        : words
+    }
     case "stop":
       return STOP_WORDS[reason.reason]
     case "backtest":

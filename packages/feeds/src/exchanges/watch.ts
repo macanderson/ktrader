@@ -1,10 +1,10 @@
-/** Watches the best Bitcoin prices on every exchange we may use, and says how each connection is doing. */
+/** Watches the best prices of one coin on every exchange we may use, and says how each connection is doing. */
 import type { FeedHealth } from "@ktrader/core"
 
 import { median } from "../median"
-import { bitstamp } from "./bitstamp"
+import { bitstamp, bitstampSpot } from "./bitstamp"
 import type { Exchange, VenueQuote } from "./exchange"
-import { kraken } from "./kraken"
+import { kraken, krakenSpot } from "./kraken"
 import { openSocket, type SocketConstructor } from "./socket"
 
 /**
@@ -13,9 +13,30 @@ import { openSocket, type SocketConstructor } from "./socket"
  */
 export const EXCHANGES: readonly Exchange[] = [kraken, bitstamp]
 
+/**
+ * The same exchanges for the dollar pair of a coin, named by its symbol: "ETH".
+ * Both list the pair of every coin that is followed today. `only` names the
+ * exchanges to use when one of them does not list a coin.
+ */
+export function exchangesFor(
+  symbol: string,
+  only?: readonly string[]
+): readonly Exchange[] {
+  const all =
+    symbol === "BTC"
+      ? EXCHANGES
+      : [
+          krakenSpot(`${symbol}/USD`),
+          bitstampSpot(`${symbol.toLowerCase()}usd`),
+        ]
+  return only ? all.filter(({ id }) => only.includes(id)) : all
+}
+
 export interface WatchOptions {
   /** Called for every change of a best price and for every trade. */
   onQuote(quote: VenueQuote): void
+  /** The exchanges to watch: `exchangesFor` a coin. Bitcoin's pair on each unless given. */
+  exchanges?: readonly Exchange[]
   /** The platform's own WebSocket unless given. */
   WebSocket?: SocketConstructor
 }
@@ -26,7 +47,9 @@ export interface ExchangeWatch {
 }
 
 export function watchExchanges(options: WatchOptions): ExchangeWatch {
-  const watched = EXCHANGES.map((exchange) => watchOne(exchange, options))
+  const watched = (options.exchanges ?? EXCHANGES).map((exchange) =>
+    watchOne(exchange, options)
+  )
   return {
     health: () => watched.map((one) => one.health()),
     stop() {

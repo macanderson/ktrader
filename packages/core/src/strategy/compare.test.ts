@@ -1,0 +1,235 @@
+import { describe, expect, it } from "vitest"
+
+import type { Ending } from "../market"
+import type { TradeTally } from "../records/bot-trades"
+import { EVERY_MINUTE, LEARNED_ODDS } from "../rules/learned-odds"
+import { CENT, CONTRACT, DOLLAR } from "../units"
+import { bodyHash } from "./catalog"
+import {
+  COMPARE_DAYS,
+  COMPARE_TRADES,
+  compareWithTest,
+  liveByPart,
+  liveByStrategy,
+  liveStats,
+} from "./compare"
+
+const DAY = 86_400_000
+const NOON = Date.UTC(2026, 9, 5, 16)
+
+const average = (
+  net: number,
+  margin: number,
+  trades = COMPARE_TRADES,
+  days = COMPARE_DAYS
+) => ({ net, margin, trades, days })
+
+/** Contracts of YES at 60¢ with one cent of fees each. */
+const tally = (
+  ticker: string,
+  result: Ending | null,
+  more: Partial<TradeTally> = {}
+): TradeTally => ({
+  ticker,
+  ts: NOON,
+  result,
+  yesQty: CONTRACT,
+  yesValue: 60 * CENT * CONTRACT,
+  noQty: 0,
+  noValue: 0,
+  fees: DOLLAR / 100,
+  ...more,
+})
+
+describe("a bot against its test", () => {
+  it("is in line while both margins together reach over the difference", () => {
+    // 3 and 4 make 5.
+    const test = average(200, 400)
+    expect(compareWithTest(average(-300, 300), test)).toEqual({
+      kind: "in_line",
+      difference: -500,
+      margin: 500,
+    })
+    expect(compareWithTest(average(-301, 300), test).kind).toBe("behind")
+    expect(compareWithTest(average(700, 300), test).kind).toBe("in_line")
+    expect(compareWithTest(average(701, 300), test).kind).toBe("ahead")
+  })
+
+  it("says nothing below the fewest trades or days, on either side", () => {
+    const enough = average(200, 1)
+    expect(
+      compareWithTest(average(-900, 1, COMPARE_TRADES - 1), enough)
+    ).toEqual({
+      kind: "too_few",
+      side: "live",
+      trades: COMPARE_TRADES - 1,
+      days: COMPARE_DAYS,
+    })
+    expect(
+      compareWithTest(
+        average(-900, 1, COMPARE_TRADES, COMPARE_DAYS - 1),
+        enough
+      )
+    ).toMatchObject({ kind: "too_few", side: "live" })
+    expect(
+      compareWithTest(enough, average(200, 1, COMPARE_TRADES, 1))
+    ).toMatchObject({ kind: "too_few", side: "test", days: 1 })
+  })
+
+  it("needs a test and a trade", () => {
+    expect(compareWithTest(average(1, 1), null).kind).toBe("no_test")
+    expect(compareWithTest(average(1, 1), average(0, 0, 0, 0)).kind).toBe(
+      "no_test"
+    )
+    expect(compareWithTest(null, average(1, 1)).kind).toBe("no_trades")
+    expect(compareWithTest(average(0, 0, 0, 0), average(1, 1)).kind).toBe(
+      "no_trades"
+    )
+  })
+})
+
+describe("the average of a bot's trades", () => {
+  it("counts each contract, and each New York day once", () => {
+    const stats = liveStats([
+      tally("ONE", "yes"),
+      // Three contracts that lost.
+      tally("TWO", "no", {
+        ts: NOON + DAY,
+        yesQty: 3 * CONTRACT,
+        yesValue: 3 * 60 * CENT * CONTRACT,
+        fees: (3 * DOLLAR) / 100,
+      }),
+      tally("THREE", null),
+    ])
+    // Won 39¢ once and lost 61¢ three times: 144¢ on four contracts.
+    expect(stats).toMatchObject({
+      trades: 2,
+      days: 2,
+      winRate: 0.5,
+      net: -36 * CENT,
+      avgPaid: 60 * CENT,
+      pnl: -1.44 * DOLLAR,
+    })
+  })
+
+  it("takes contracts of both sides as one trade that pays for one side", () => {
+    // One YES at 60¢ and one NO at 30¢: a dollar comes back whatever happens.
+    const stats = liveStats([
+      tally("ONE", "no", {
+        noQty: CONTRACT,
+        noValue: 70 * CENT * CONTRACT,
+        fees: 0,
+      }),
+    ])
+    expect(stats).toMatchObject({ trades: 1, pnl: DOLLAR / 10, net: 5 * CENT })
+  })
+
+  it("counts what a market paid that was settled between yes and no", () => {
+    // YES at 60¢ with a fee of 1¢ got 40¢.
+    const stats = liveStats([tally("ONE", 40 * CENT)])
+    expect(stats).toMatchObject({ trades: 1, net: -21 * CENT, winRate: 0 })
+    // Both sides of it still bring a dollar together.
+    const both = liveStats([
+      tally("ONE", 40 * CENT, {
+        noQty: CONTRACT,
+        noValue: 70 * CENT * CONTRACT,
+        fees: 0,
+      }),
+    ])
+    expect(both).toMatchObject({ trades: 1, pnl: DOLLAR / 10 })
+  })
+
+  it("has no trades before the first result", () => {
+    expect(liveStats([tally("ONE", null)]).trades).toBe(0)
+    expect(liveStats([]).trades).toBe(0)
+  })
+
+  it("belongs to the strategy whatever the size, and joins the runs of one market", () => {
+    const larger = {
+      ...EVERY_MINUTE,
+      size: { kind: "contracts", contracts: 100 },
+    } as const
+    const found = liveByStrategy(
+      [
+        { id: "a", rule: EVERY_MINUTE },
+        { id: "b", rule: larger },
+        { id: "c", rule: LEARNED_ODDS },
+        { id: "d", rule: { ...LEARNED_ODDS, maxEntries: -1 } },
+      ],
+      [
+        { ...tally("ONE", "yes"), runId: "a" },
+        { ...tally("ONE", "yes"), runId: "b" },
+        { ...tally("TWO", "no"), runId: "b" },
+        { ...tally("ONE", "yes"), runId: "d" },
+        { ...tally("ONE", "yes"), runId: "unknown" },
+      ]
+    )
+    expect([...found.keys()]).toEqual([bodyHash(EVERY_MINUTE)])
+    expect(found.get(bodyHash(EVERY_MINUTE))).toMatchObject({
+      trades: 2,
+      pnl: 0.17 * DOLLAR,
+    })
+  })
+
+  it("is counted for each part of a strategy's markets by itself", () => {
+    const coinOf = (ticker: string): string => ticker.slice(0, 3)
+    const found = liveByPart(
+      [
+        { id: "a", rule: EVERY_MINUTE },
+        { id: "b", rule: EVERY_MINUTE },
+        { id: "c", rule: LEARNED_ODDS },
+        { id: "d", rule: { ...LEARNED_ODDS, maxEntries: -1 } },
+      ],
+      [
+        { ...tally("BTC-1", "yes"), runId: "a" },
+        // Two runs in one market are one trade.
+        { ...tally("BTC-1", "yes"), runId: "b" },
+        { ...tally("BTC-2", "no"), runId: "b" },
+        // No result yet: a market that was traded, and no trade in the averages.
+        { ...tally("BTC-3", null), runId: "b" },
+        { ...tally("ETH-1", "no"), runId: "a" },
+        { ...tally("SOL-1", "yes"), runId: "c" },
+        { ...tally("ETH-9", "yes"), runId: "d" },
+        { ...tally("ETH-9", "yes"), runId: "unknown" },
+      ],
+      coinOf
+    )
+    const every = found.get(bodyHash(EVERY_MINUTE))
+    expect([...found.keys()]).toEqual([
+      bodyHash(EVERY_MINUTE),
+      bodyHash(LEARNED_ODDS),
+    ])
+    expect([...(every?.keys() ?? [])]).toEqual(["BTC", "ETH"])
+    expect(every?.get("BTC")).toMatchObject({
+      markets: 3,
+      each: { trades: 2, pnl: 0.17 * DOLLAR },
+    })
+    // One contract lost: 60 cents and one cent of fees.
+    expect(every?.get("ETH")).toMatchObject({
+      markets: 1,
+      each: { trades: 1, pnl: -0.61 * DOLLAR },
+    })
+    // The parts of a strategy add up to the whole of it.
+    const whole = liveByStrategy(
+      [{ id: "a", rule: EVERY_MINUTE }],
+      [
+        { ...tally("BTC-1", "yes"), runId: "a" },
+        { ...tally("ETH-1", "no"), runId: "a" },
+      ]
+    ).get(bodyHash(EVERY_MINUTE))
+    const parts = liveByPart(
+      [{ id: "a", rule: EVERY_MINUTE }],
+      [
+        { ...tally("BTC-1", "yes"), runId: "a" },
+        { ...tally("ETH-1", "no"), runId: "a" },
+      ],
+      coinOf
+    ).get(bodyHash(EVERY_MINUTE))
+    expect(
+      [...(parts?.values() ?? [])].reduce((sum, { each }) => sum + each.pnl, 0)
+    ).toBe(whole?.pnl)
+    expect([...(found.get(bodyHash(LEARNED_ODDS))?.keys() ?? [])]).toEqual([
+      "SOL",
+    ])
+  })
+})
