@@ -673,8 +673,11 @@ const newsOf = (status: BotStatus & BotStatusDetails): string =>
     clockGapMs: Math.sign(status.clockGapMs ?? 0),
   })
 
-/** How often the bot asks for the cash on Kalshi's other exchanges and in its other accounts. Nothing is decided by it: it stands on the Bot page. */
+/** How often the bot asks for the cash on Kalshi's other exchanges. Nothing is decided by it: it stands on the Bot page. */
 const ELSEWHERE_MS = 60_000
+
+/** How often it asks for the accounts of its key at Kalshi, for the same reason. */
+const ACCOUNTS_MS = 60_000
 
 const dollarWords = (micros: Micros): string =>
   `$${(micros / DOLLAR).toFixed(2)}`
@@ -4846,7 +4849,7 @@ export class Trader {
   /** Asks which accounts the key may use, and what lies in each. */
   private askAccounts({ gateway }: Venue, now: number): void {
     if (gateway.mode !== "live" || !gateway.accounts) return
-    if (!this.isDue("accounts", now, ELSEWHERE_MS)) return
+    if (!this.isDue("accounts", now, ACCOUNTS_MS)) return
     gateway.accounts().then(
       (accounts) => {
         this.usableAccounts = accounts
