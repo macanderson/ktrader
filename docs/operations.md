@@ -22,21 +22,22 @@ was learned last.
 
 ## What watches what
 
-| Watcher                               | What it looks at                                 | What it does                                                       |
-| ------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------ |
-| systemd on the server                 | The processes of the bot and the recorder        | Starts them again 10 seconds after any end but exit code 78        |
-| The bot's sign of life, once a minute | The age of the bot's status in the store         | Tells AWS only while the status is fresh                           |
-| The AWS alarm `NoHeartbeat`           | The sign of life                                 | Sends an e-mail after five minutes without one, and one when back  |
-| The bot itself                        | Its lease, its orders, its positions, the prices | See "When something fails"                                         |
-| `GET /api/jobs/health`                | The scheduled jobs, the journal, the results     | Answers `200` when all is well and `503` when somebody should look |
-| `GET /api/recorder/health`            | The recorder                                     | Answers with what is wrong, one sentence each                      |
-| The recorder's nightly check          | The files of the day before                      | Writes one line, and sends it when `RECORDER_NOTIFY_URL` is set    |
+| Watcher                                         | What it looks at                                                        | What it does                                                       |
+| ----------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| systemd on the server                           | The processes of the bot and the recorder                               | Starts them again 10 seconds after any end but exit code 78        |
+| The bot's sign of life, once a minute           | The age of the status of both bots in the store                         | Tells AWS only while both are fresh                                |
+| The messages of the bot's server, once a minute | What both bots say about their run, their permission, and why they halt | Sends an e-mail for each new event, one message each               |
+| The AWS alarm `NoHeartbeat`                     | The sign of life                                                        | Sends an e-mail after five minutes without one, and one when back  |
+| The bot itself                                  | Its lease, its orders, its positions, the prices                        | See "When something fails"                                         |
+| `GET /api/jobs/health`                          | The scheduled jobs, the journal, the results                            | Answers `200` when all is well and `503` when somebody should look |
+| `GET /api/recorder/health`                      | The recorder                                                            | Answers with what is wrong, one sentence each                      |
+| The recorder's nightly check                    | The files of the day before                                             | Writes one line, and sends it when `RECORDER_NOTIFY_URL` is set    |
 
 The two addresses answer to the owner's session, or to `Authorization: Bearer
 <CRON_SECRET>`. A monitor outside Vercel can ask them every few minutes. They only
 answer: whoever asks has to send the message.
 
-The e-mail of the alarm goes to `AlarmEmail`, a setting of the stack. AWS sends a link
+The e-mails of the alarm and of the messages go to `AlarmEmail`, a setting of the stack. AWS sends a link
 to a new address first, and nothing arrives until somebody has opened it. "The alarm"
 in `docs/bot-on-aws.md` says how to try it without stopping the bot. Try it after every
 change of the stack or of the address.
@@ -45,16 +46,16 @@ change of the stack or of the address.
 
 ### The bot
 
-| What happens                            | What the bot does                                                                                               |
-| --------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| The process dies or the server restarts | It starts again by itself and takes over its books once the lease has run out, 90 seconds at most               |
-| Two copies run                          | The lease in the store lets one trade. The other one waits                                                      |
-| An update in the middle of a market     | The new version starts next to the old one and takes over the books and the run                                 |
-| An order gets no answer                 | It counts at its full size, and nothing else is sent to that market, until the exchange says what became of it  |
-| The store does not answer               | Nothing is sent that could not be saved first. It tries again at every look                                     |
-| The database does not answer            | It trades on and saves the history later. It keeps up to 2,000 rows of each kind for that                       |
-| The settings are wrong (exit code 78)   | It is not started again. `sudo ktrader-bot status` names the setting                                            |
-| A run ends by itself                    | The Bot page says why. "Limits and stops" and "Orders" in `docs/bot.md` list every reason and what happens next |
+| What happens                            | What the bot does                                                                                                                      |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| The process dies or the server restarts | It starts again by itself and takes over its books once the lease has run out, 90 seconds at most                                      |
+| Two copies run                          | The lease in the store lets one trade. The other one waits                                                                             |
+| An update in the middle of a market     | The new version starts next to the old one and takes over the books and the run                                                        |
+| An order gets no answer                 | It counts at its full size, and nothing else is sent to that market, until the exchange says what became of it                         |
+| The store does not answer               | Nothing is sent that could not be saved first. It tries again at every look                                                            |
+| The database does not answer            | It trades on and saves the history later. It keeps up to 2,000 rows of each kind for that                                              |
+| The settings are wrong (exit code 78)   | It is not started again. `sudo ktrader-bot status` names the setting                                                                   |
+| A run ends by itself                    | You get a message, and the Bot page says why. "Limits and stops" and "Orders" in `docs/bot.md` list every reason and what happens next |
 
 ### Kalshi
 
@@ -103,7 +104,11 @@ that is suddenly refused can be a wrong clock.
 
 ## What to do when an alarm goes off
 
-**"The bot has shown no sign of life for five minutes"**
+**A message from the bot's server**
+
+"Messages" in `docs/bot-on-aws.md` lists each one, what it means, and what to do.
+
+**"A ktrader bot has shown no sign of life for five minutes"**
 
 1. Open the Bot page. It shows the last status and what the bot holds.
 2. Open a shell on the server: EC2, Instances, Connect, Session Manager. Run

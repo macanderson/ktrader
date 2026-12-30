@@ -28,8 +28,9 @@ nothing more: see "On the recorder's server".
 - The container cannot get the server's AWS role. On a server of its own that
   role cannot read the recorder's keys. On the recorder's server it can read both
   and nothing else.
-- When the bot shows no sign of life for five minutes, AWS sends an e-mail, and
-  another one when it is back.
+- When one of the two bots shows no sign of life for five minutes, AWS sends an e-mail,
+  and another one when it is back. The server itself sends one when a bot ends its run,
+  halts, or starts again by itself: see "Messages".
 - Nothing on the disk is worth keeping. A new server goes on with the same books.
 
 ## What it costs
@@ -44,7 +45,8 @@ Public prices for us-east-2. Check them on the day you start.
 | The alarm           | At most about $0.83, less within AWS's free tier                 |
 
 The alarm is one custom metric ($0.30), one alarm ($0.10) and about 43,000
-requests ($0.01 for each 1,000). On the recorder's server it is the only cost.
+requests ($0.01 for each 1,000). On the recorder's server it is the only cost. The
+messages add nothing: AWS sends the first 1,000 e-mails of a month for free.
 
 The bot also reads and writes the Blob store: about 17,000 reads and 6,000
 writes a day when nothing happens, and more when it trades. Look at the usage
@@ -95,7 +97,7 @@ aws cloudformation create-stack --profile ktrader --region us-east-2 \
     ParameterKey=AlarmEmail,ParameterValue="you@example.com"
 ```
 
-AWS sends a link to that address. Open it, or no alarm ever arrives.
+AWS sends a link to that address. Open it, or no alarm and no message ever arrives.
 
 The server installs itself in some minutes and starts the bot. The bot trades
 nothing until you start it on the Bot page. Until the first start with real money it
@@ -141,8 +143,8 @@ sudo git -C /opt/ktrader checkout --detach <commit>
 sudo bash /opt/ktrader/apps/bot/deploy/aws/ktrader-bot.sh install
 ```
 
-This does not restart the recorder. Both use the folder `/opt/ktrader`, so do not
-update the two at the same time.
+This does not restart the recorder. Both use the folder `/opt/ktrader`. An update of one
+waits until an update or a move of the other has ended.
 
 ### The alarm
 
@@ -167,9 +169,17 @@ aws cloudformation describe-change-set --profile ktrader --region us-east-2 \
   --query 'Changes[].ResourceChange.[Action,LogicalResourceId,Replacement]' --output text
 ```
 
-It may add `Alarms` and `NoHeartbeat` and change `Role`, `Recordings` and
+It may add `Alarms`, `NoHeartbeat`, `Messages`, and `AlarmTopic`, and change `Role`, `Recordings` and
 `RecordingsPolicy`, each with `False`. If it lists `Server`, stop: the recorder
-and the bot run there.
+and the bot run there. When it is as described here, run it:
+
+```bash
+aws cloudformation execute-change-set --profile ktrader --region us-east-2 \
+  --stack-name ktrader-recorder --change-set-name bot-alarm
+```
+
+AWS then sends a link to the address. Open it. After that, `sudo ktrader-bot message` on
+the server sends a message to try it out.
 
 To try the alarm without stopping the bot, stop only the sign of life. The
 message comes after about five minutes, and another one after the second command:
@@ -178,6 +188,40 @@ message comes after about five minutes, and another one after the second command
 sudo systemctl stop ktrader-bot-heartbeat.timer
 sudo systemctl start ktrader-bot-heartbeat.timer
 ```
+
+## Messages
+
+Once a minute the server reads what both bots say about themselves and compares it with
+the minute before. It sends an e-mail to `AlarmEmail` for each thing that is new, one for
+each event. Each message names the bot, the one with real money or the one on paper.
+
+| Subject                                      | What it means                                                                                                                       | What to do                                                                                          |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| has ended its run                            | The run ended and you did not stop it. The message has the bot's reason                                                             | Start the bot again on the Bot page. After an error it may go on by itself, and the message says so |
+| trades again                                 | The bot started its next run by itself, or it had halted and goes on                                                                | Nothing                                                                                             |
+| ended a run and trades again                 | Both of these within one minute                                                                                                     | Nothing                                                                                             |
+| opens no new trades                          | The bot has halted in the middle of a run, or it cannot read its books. The message has the reason                                  | Look at the Bot page                                                                                |
+| has paused for the day                       | The loss of the day reached your limit. It goes on by itself after midnight in New York. This comes once a day at most              | Nothing                                                                                             |
+| may trade for less than a day                | The permission to trade ends soon. One that lasts until you stop the bot has no end, and no such message                            | Start the bot again on the Bot page to let it go on                                                 |
+| may no longer trade                          | The permission has ended                                                                                                            | Start the bot again on the Bot page                                                                 |
+| the bots were started again                  | The process ended without being told to, and the server started it again. If it keeps ending, the next one comes after a quiet hour | Nothing. If it repeats, `sudo ktrader-bot status`                                                   |
+| the bot's server has started again           | The whole server has started again, and the bots with it                                                                            | Nothing                                                                                             |
+| a new version of the bot is ready            | See "New versions". The message lists what changed                                                                                  | Press "Move both bots" on the Bot page when you want it                                             |
+| the bots were not moved to the other version | A move did not work. The message says why                                                                                           | Try it again on the Bot page                                                                        |
+| ALARM: ... `NoHeartbeat` ...                 | From AWS itself: one of the two bots has been silent for five minutes, or the server is gone                                        | "What to do when an alarm goes off" in `docs/operations.md`                                         |
+| OK: ... `NoHeartbeat` ...                    | From AWS itself: both show signs of life again                                                                                      | Nothing                                                                                             |
+
+Your own stop, another strategy, and a new paper account send no message.
+
+What was told is kept in `/var/lib/ktrader-bot` on the server. A message that AWS does not
+take waits there and is sent a minute later. While no address is confirmed, nothing counts
+as told, so what still stands arrives after you have opened the link. A new server knows
+nothing of the old one and tells once more what stands still.
+
+A version from before there were messages sends none, also after a way back to it. The
+alarm works with every version.
+
+`journalctl -u ktrader-bot-heartbeat -n 20` shows what was sent.
 
 ## New versions
 
