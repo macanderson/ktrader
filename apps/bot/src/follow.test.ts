@@ -1,7 +1,11 @@
+import { openPositions } from "@ktrader/core/risk/account"
+import { openOrders } from "@ktrader/core/risk/order-machine"
 import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
-import { seriesFollower } from "./follow"
+import { seriesFollower, seriesNeeded, seriesTraded } from "./follow"
+import type { Books } from "./saved"
+import { bench, market, ruleWith } from "./testing/bench"
 
 /** A desk that follows Bitcoin's 15-minute series always, and knows the up-or-down series and Bitcoin's hourly ones. */
 function fakeDesk() {
@@ -99,5 +103,72 @@ describe("seriesFollower", () => {
       "The bot cannot follow KXETHD: it follows the up-or-down series of the coins and Bitcoin's hourly contracts. It opens nothing there. Name another series in the plan.",
     ])
     expect(reads()).toBe(0)
+  })
+})
+
+describe("the series that a bot has to hear", () => {
+  const ether = market({ ticker: "KXETH15M-1", seriesTicker: "KXETH15M" })
+
+  /** A run on Ether that has bought one contract there and offers it 20 cents higher. */
+  async function holding(): Promise<Books> {
+    const desk = bench()
+    const trader = desk.trader("a")
+    desk.list(ether)
+    desk.quote(ether.ticker, 48, 50)
+    const rule = ruleWith({ exit: { target: 20, targetStyle: "wait" } })
+    await desk.arm(rule, {
+      plan: {
+        kind: "set",
+        legs: [
+          {
+            id: "eth",
+            rule,
+            markets: [
+              { series: "KXETH15M", share: 1 },
+              { series: "KXSOL15M", share: 1 },
+            ],
+          },
+        ],
+      },
+    })
+    await desk.run(5_000)
+    const books = trader.state
+    if (!books) throw new Error("The bot has no books.")
+    expect(openPositions(books.account)).toHaveLength(1)
+    expect(openOrders(books.ledger)).toHaveLength(1)
+    return books
+  }
+
+  it("are those that its run trades, whatever it holds", async () => {
+    const books = await holding()
+    expect(seriesTraded(books)).toEqual(["KXETH15M", "KXSOL15M"])
+    expect(seriesNeeded(books)).toEqual(["KXETH15M", "KXSOL15M"])
+  })
+
+  it("are those of what it holds and of what waits once the run has ended, and none after that", async () => {
+    const books = await holding()
+    const { run } = books
+    const ended = { ...books, run: run && { ...run, endedTs: run.startedTs } }
+    expect(seriesTraded(ended)).toEqual([])
+    expect(seriesNeeded(ended)).toEqual(["KXETH15M"])
+    // The position alone, and the order alone.
+    expect(seriesNeeded({ ...ended, ledger: {} })).toEqual(["KXETH15M"])
+    const account = { ...books.account, positions: {} }
+    expect(seriesNeeded({ ...ended, account })).toEqual(["KXETH15M"])
+    expect(seriesNeeded({ ...ended, account, ledger: {} })).toEqual([])
+    // The same without any run.
+    expect(seriesNeeded({ ...ended, run: null })).toEqual(["KXETH15M"])
+  })
+
+  it("take in what a strategy that left the plan still holds", async () => {
+    const books = await holding()
+    const run = books.run && {
+      ...books.run,
+      legs: books.run.legs?.map((leg) => ({
+        ...leg,
+        markets: [{ series: "KXBTC15M", share: 1 }],
+      })),
+    }
+    expect(seriesNeeded({ ...books, run })).toEqual(["KXBTC15M", "KXETH15M"])
   })
 })

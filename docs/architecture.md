@@ -133,10 +133,11 @@ Bitcoin.
 **The bot's desk.** The bot follows several series through one desk
 (`packages/live/src/live-desk.ts`): one hub and one engine for each series, behind
 one stream that reads like a single hub's. The desk follows Bitcoin's 15-minute
-series always and the series that the runs that are on name
-(`apps/bot/src/follow.ts`), so a coin's hub opens when a run trades it and closes
-when the run is over. All hubs share one allowance of requests at Kalshi. A plan of
-one rule trades Bitcoin's series only, whatever else the desk follows.
+series always, the series that the runs that are on name, and those where the bot
+still holds something or an order waits (`apps/bot/src/follow.ts`). So a coin's hub
+opens when a run trades it and closes when the run is over and nothing is left
+there. All hubs share one allowance of requests at Kalshi. A plan of one rule trades
+Bitcoin's series only, whatever else the desk follows.
 
 Bitcoin's estimate from the exchanges was checked against what its contracts
 settled on, so Bitcoin is traded on it while the official index is away. No other
