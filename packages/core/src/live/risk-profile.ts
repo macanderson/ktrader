@@ -13,7 +13,10 @@ export type RiskProfile = keyof typeof RISK_PROFILES
 export interface Sizing {
   /** Money set aside for trading. */
   bankroll: Micros
-  /** The share of the Kelly stake in hundredths of a percent, up to `KELLY_ONE`, or the name of an older size. */
+  /**
+   * The share of the Kelly stake in hundredths of a percent, or the name of an older
+   * size. `KELLY_ONE` is the whole stake. More than that bets more than the stake.
+   */
   risk: number | RiskProfile
   /** A larger trade is cut to this. 0 or left out for no cap. */
   maxTrade?: Micros
@@ -33,8 +36,16 @@ export const sizesOf = ({
   maxTrade: maxTrade > 0 ? maxTrade : null,
 })
 
-/** The most that one suggestion can cost. A trade that cannot lose would get this much. */
+/**
+ * The most that one suggestion can cost. A trade that cannot lose would get this
+ * much. It is never more than the bankroll: a share above the whole Kelly stake
+ * asks for more, and there is no more money to spend.
+ */
 export function mostOnOneTrade(sizing: Sizing): Micros {
   const { bankroll, kellyShare, maxTrade } = sizesOf(sizing)
-  return Math.min(Math.round(bankroll * kellyShare), maxTrade ?? Infinity)
+  return Math.min(
+    Math.round(bankroll * kellyShare),
+    maxTrade ?? Infinity,
+    bankroll
+  )
 }

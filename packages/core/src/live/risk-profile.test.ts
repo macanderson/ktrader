@@ -12,6 +12,8 @@ describe("sizesOf", () => {
       [1_250, 0.125],
       [5_000, 0.5],
       [KELLY_ONE, 1],
+      // More than the whole stake is a share like any other.
+      [25_000, 2.5],
     ] as const)
       expect(sizesOf({ bankroll, risk })).toEqual({
         bankroll,
@@ -38,6 +40,14 @@ describe("mostOnOneTrade", () => {
     expect(mostOnOneTrade({ bankroll, risk: 5_000 })).toBe(500 * DOLLAR)
     expect(mostOnOneTrade({ bankroll, risk: KELLY_ONE })).toBe(bankroll)
     expect(mostOnOneTrade({ bankroll, risk: "standard" })).toBe(100 * DOLLAR)
+  })
+
+  it("is the whole bankroll for a share above the whole Kelly stake", () => {
+    expect(mostOnOneTrade({ bankroll, risk: 25_000 })).toBe(bankroll)
+    expect(mostOnOneTrade({ bankroll, risk: 10_001 })).toBe(bankroll)
+    expect(
+      mostOnOneTrade({ bankroll, risk: 25_000, maxTrade: 20 * DOLLAR })
+    ).toBe(20 * DOLLAR)
   })
 
   it("is the largest trade where that is less", () => {

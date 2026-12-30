@@ -63,8 +63,11 @@ describe("the registry", () => {
   it("lets any share of the Kelly stake be chosen, and argues for no ceiling", () => {
     const size = SETTING_FIELDS.find(({ key }) => key === "risk")
     if (size?.type !== "percent") throw new Error("the size is a percentage")
-    expect([size.min, size.max]).toEqual([1, 10_000])
-    expect(size.help).not.toMatch(/research|no larger|at most/i)
+    // From a hundredth of a percent up to the largest number that can be kept.
+    expect([size.min, size.max]).toEqual([1, Number.MAX_SAFE_INTEGER])
+    expect(size.help).not.toMatch(
+      /research|no larger|at most|swings|hardest|careful/i
+    )
   })
 
   it("calls the size of a trade what the Bot page calls it", () => {
@@ -166,6 +169,10 @@ describe("a percentage", () => {
     ["0.01", 1, "0.01"],
     ["33.33 %", 3_333, "33.33"],
     ["100", 10_000, "100"],
+    // More than the whole Kelly stake is the owner's choice too.
+    ["100.01", 10_001, "100.01"],
+    ["250", 25_000, "250"],
+    ["1,000%", 100_000, "1,000"],
   ])("reads %s and shows it again", (typed, value, shown) => {
     expect(parseAmount(field, typed)).toEqual({ value })
     expect(amountText(field, value)).toBe(shown)
@@ -175,7 +182,8 @@ describe("a percentage", () => {
     ["", "Enter a percentage."],
     ["half", "Enter a percentage such as 25 or 12.5."],
     ["0", "Enter at least 0.01%."],
-    ["100.01", "Enter at most 100%."],
+    // Only a number that is too long to keep is refused.
+    ["1".padEnd(20, "0"), "Enter at most 90,071,992,547,409.91%."],
     ["1.234", "Enter at most 2 digits after the point."],
   ])("says what is wrong with %j", (typed, problem) => {
     expect(parseAmount(field, typed)).toEqual({ problem })

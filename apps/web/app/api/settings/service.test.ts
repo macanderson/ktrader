@@ -58,6 +58,14 @@ it("saves a size from an older page the way it is held today", async () => {
   expect(await readSettings(test.db, owner)).toEqual({ risk: 500 })
 })
 
+it("saves more than the whole Kelly stake, which is the owner's choice", async () => {
+  expect(await save({ risk: 25_000 })).toMatchObject({ ok: true })
+  expect(await readSettings(test.db, owner)).toEqual({ risk: 25_000 })
+  expect(await readAccount(tools())).toMatchObject({
+    value: { values: { risk: 25_000 } },
+  })
+})
+
 it("reads a size that was saved before it was a percentage", async () => {
   await saveSetting(test.db, owner, "risk", "standard", NOW)
   expect(await readAccount(tools())).toMatchObject({
@@ -75,7 +83,7 @@ it.each([
   ["part of a cent", { bankroll: DOLLAR + 1 }],
   ["money as text", { bankroll: "1000" }],
   ["an unknown size", { risk: "bold" }],
-  ["more than the whole Kelly stake", { risk: 10_001 }],
+  ["no share of the Kelly stake at all", { risk: 0 }],
   ["one good and one bad", { risk: 500, bankroll: -1 }],
 ])("refuses %s and writes nothing", async (_, values) => {
   expect(await save(values)).toMatchObject({

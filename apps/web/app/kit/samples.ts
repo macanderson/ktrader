@@ -49,6 +49,8 @@ import {
   opposite,
   PRICE_ONE,
 } from "@ktrader/core"
+import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
+import type { AccountResult } from "@ktrader/core/account"
 import { createFlowTracker } from "@ktrader/core/flow/stats"
 import { planOf } from "@ktrader/core/plan"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
@@ -981,6 +983,57 @@ const sampleTrades: BacktestTrade[] = Array.from({ length: 40 }, (_, i) => {
   }
 })
 
+/** What the sample's rule made of a hundred dollars. */
+const sampleAccount = ((): AccountResult => {
+  const start = DEFAULT_ACCOUNT.start
+  const curve = equityOf(5, 112, 300, (88 * DAY) / 300).map(({ ts, pnl }) => ({
+    ts,
+    worth: Math.max(dollars(20), start + pnl),
+  }))
+  const worths = curve.map(({ worth }) => worth)
+  let high = start
+  let worstFall = 0
+  let worstFallShare = 0
+  for (const worth of worths) {
+    high = Math.max(high, worth)
+    worstFall = Math.max(worstFall, high - worth)
+    worstFallShare = Math.max(worstFallShare, (high - worth) / high)
+  }
+  const months = new Map<string, number>()
+  for (const { ts, worth } of curve)
+    months.set(new Date(ts).toISOString().slice(0, 7), worth)
+  const end = worths.at(-1) ?? start
+  let before = start
+  return {
+    settings: DEFAULT_ACCOUNT,
+    end,
+    lowest: Math.min(...worths),
+    highest: Math.max(...worths),
+    worstFall,
+    worstFallShare,
+    days: 88,
+    tradingDays: 86,
+    trades: 1271,
+    capped: 0,
+    skipped: 13,
+    fees: dollars(96.4),
+    monthlyGrowth: (end / start) ** (30 / 88) - 1,
+    byMonth: [...months].map(([month, worth]) => {
+      const row = { month, start: before, end: worth, trades: 318 }
+      before = worth
+      return row
+    }),
+    curve,
+    range: {
+      paths: 2_000,
+      low: dollars(61.2),
+      middle: dollars(188.5),
+      high: dollars(604.1),
+      profitable: 0.83,
+    },
+  }
+})()
+
 export const sampleBacktest: BacktestResult = {
   datasetId: "sample-15m",
   datasetVersion: "sample",
@@ -1022,6 +1075,7 @@ export const sampleBacktest: BacktestResult = {
   verdict: "could_be_luck",
   tried: 14,
   neededT: 2.69,
+  account: sampleAccount,
 }
 
 /** A rule that waits for a move so large that it never came. */
@@ -1040,6 +1094,7 @@ export const quietBacktest: BacktestResult = {
   bySecondsLeft: [],
   trades: [],
   verdict: "too_few",
+  account: undefined,
 }
 
 const trial = (
