@@ -773,7 +773,9 @@ test.describe("Bot", () => {
     })
     const setups = best.getByRole("button", { name: "Start over with $100 on" })
     await expect(setups).toHaveCount(3)
-    await best.getByRole("button", { name: "on Every coin we trust" }).click()
+    await best
+      .getByRole("button", { name: "on Four coins, five strategies" })
+      .click()
     // It runs from now on, so the card makes room. The other setups stay under "Setup".
     await expect(best).toHaveCount(0)
     await expect(main).toContainText(

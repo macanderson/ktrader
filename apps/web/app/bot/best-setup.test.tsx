@@ -77,8 +77,8 @@ const planOf = (setup: StrategySetup, status = STATUS) => {
   if (found === null) throw new Error(`Nobody can trade "${setup.name}".`)
   return found.plan
 }
-const [EVERY_COIN, BOTH, ALONE] = BEST_SETUPS
-if (!EVERY_COIN || !BOTH || !ALONE) throw new Error("There are three setups.")
+const [FOUR_COINS, BOTH, ALONE] = BEST_SETUPS
+if (!FOUR_COINS || !BOTH || !ALONE) throw new Error("There are three setups.")
 
 /** One strategy on Bitcoin, whatever its version. */
 const only = (...versions: string[]): StrategySetup => ({
@@ -93,7 +93,7 @@ const RUNS: BotControl = {
   updatedTs: OPENED,
   enabled: true,
   mode: "paper",
-  plan: planOf(EVERY_COIN),
+  plan: planOf(FOUR_COINS),
   limits: PAPER_LIMITS,
   money: { ...DEFAULT_MONEY, openedTs: OPENED },
   armedTs: OPENED,
@@ -342,12 +342,14 @@ describe("our best setup", () => {
       },
     ])
     expect(words?.newer).toBe(
-      'A newer version of the bot trades "Every coin we trust", "Bitcoin, both rules", and "Learned odds 10: favorites with nightly numbers, pays up to 10¢ more". Press "Move both bots" first, and start over after that.'
+      'A newer version of the bot trades "Four coins, five strategies", "Bitcoin, both rules", and "Learned odds 10: favorites with nightly numbers, pays up to 10¢ more". Press "Move both bots" first, and start over after that.'
     )
     // An engine that is new enough for each rule, in a bot that trades one at a time.
     const single = setupWords(reading(off, { sets: undefined }), NOW)
     expect(single?.choices.map(({ name }) => name)).toEqual([ALONE.name])
-    expect(single?.newer).toContain('"Every coin we trust" and "Bitcoin, both')
+    expect(single?.newer).toContain(
+      '"Four coins, five strategies" and "Bitcoin, both'
+    )
     const none = [only("above-98@1")]
     expect(setupWords(reading(off, BEFORE), NOW, none)).toBeNull()
   })

@@ -428,8 +428,8 @@ export interface StrategySetup {
  */
 export const BEST_SETUPS: readonly StrategySetup[] = [
   {
-    name: "Every coin we trust",
-    note: "Five strategies in one account. Each stake follows what that strategy earns, so money moves to what works.",
+    name: "Four coins, five strategies",
+    note: "Bitcoin with both rules, and Ether, Solana, and XRP with a quarter of a stake each. Each stake follows what that strategy earns, so money moves to what works.",
     strategies: [
       { versions: ["learned-odds@10"], coin: "BTC", share: 1 },
       { versions: ["above-98@1"], coin: "BTC", share: 0.5 },
@@ -440,7 +440,7 @@ export const BEST_SETUPS: readonly StrategySetup[] = [
   },
   {
     name: "Bitcoin, both rules",
-    note: "Grows faster in our tests than the favorites alone, with bigger swings.",
+    note: "The favorites with a whole stake, and the ones above 98¢ with half.",
     strategies: [
       { versions: ["learned-odds@10"], coin: "BTC", share: 1 },
       { versions: ["above-98@1"], coin: "BTC", share: 0.5 },
