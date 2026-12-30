@@ -23,9 +23,10 @@ export interface RuleWords {
 export function ruleInWords(rule: Rule): RuleWords {
   const { market, entry, filters, order, exit, size } = rule
   const { every, maxEntries } = rule
+  const inHour = market === "ladder" ? " an hour" : ""
   const buys =
     every !== undefined
-      ? `Every ${time(every)}, ${maxEntries === 1 ? "once at most" : `up to ${grouped(maxEntries)} times`}, buys`
+      ? `Every ${time(every)}, ${maxEntries === 1 ? `once${inHour} at most` : `up to ${grouped(maxEntries)} times${inHour}`}, buys`
       : order.kind === "take"
         ? "Buys"
         : "Waits to buy"
@@ -44,7 +45,7 @@ export function ruleInWords(rule: Rule): RuleWords {
       { label: "Size", text: sizePart(size) },
       { label: "How often", text: oftenPart(rule) },
     ],
-    sentence: `${buys} ${entryWords(entry, market)}${comma}${more}.${orderWords(order)} ${exitWords(exit)}.`,
+    sentence: `${buys} ${entryWords(entry, market)}${comma}${more}.${market === "ladder" ? LADDER : ""}${orderWords(order)} ${exitWords(exit)}.`,
   }
 }
 
@@ -55,7 +56,12 @@ const MARKETS: Record<RuleMarket, string> = {
   updown: "15-minute up or down",
   above: "Hourly levels",
   range: "Hourly ranges",
+  ladder: "Hourly levels, all of one hour together",
 }
+
+/** Which contract a ladder rule buys: `nearestStrikes` in `rules/ladder.ts` and `bestStrike` in `sim/ladder-step.ts`. */
+const LADDER =
+  " Looks at four levels of the hour: the two below and the two above the price at which its last 15-minute window began. Buys the one with the most left after the fee."
 
 /* Filters */
 
@@ -188,12 +194,13 @@ function sizePart(size: Rule["size"]): string {
   }
 }
 
-function oftenPart({ every, maxEntries, cooldown }: Rule): string {
+function oftenPart({ market, every, maxEntries, cooldown }: Rule): string {
   if (every !== undefined) {
     const pause = turnPause(every, cooldown)
     const apart =
       maxEntries > 1 && pause > every ? `, ${span(pause)} apart at least` : ""
-    return `Every ${span(every)} while it holds, up to ${counted(maxEntries, "order")} per contract${apart}`
+    const per = market === "ladder" ? "an hour" : "per contract"
+    return `Every ${span(every)} while it holds, up to ${counted(maxEntries, "order")} ${per}${apart}`
   }
   return maxEntries === 1
     ? "Once per contract"

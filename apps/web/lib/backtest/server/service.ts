@@ -147,7 +147,7 @@ const damagedRecord = (viewer: Viewer, datasetId: string): Answer<never> =>
     `The record of earlier runs cannot be read, so a new run could not be counted. Look at "${recordName(viewer, datasetId)}" in file storage and repair it, or remove it to start the count again.`
   )
 
-const MARKETS: Record<RuleMarket, string> = {
+const MARKETS: Record<Exclude<RuleMarket, "ladder">, string> = {
   updown: "the 15-minute markets",
   above: "the hourly levels",
   range: "the hourly ranges",
@@ -351,7 +351,9 @@ const wrongMarket = (market: RuleMarket): Answer<never> =>
   no(
     409,
     "wrong_market",
-    `This rule is for ${MARKETS[market]}, and this data holds other contracts. Pick the data that goes with the rule.`
+    market === "ladder"
+      ? "A backtest cannot play this rule yet, because it takes all hourly levels of an hour as one market."
+      : `This rule is for ${MARKETS[market]}, and this data holds other contracts. Pick the data that goes with the rule.`
   )
 
 const BAD_START = no(

@@ -59,6 +59,8 @@ export const CONTRACT_TYPES: Record<RuleMarket, string> = {
   updown: "btc-15m",
   above: "btc-hourly",
   range: "btc-hourly-range",
+  // The same contracts. The body says by its market that the rule takes those of an hour as one.
+  ladder: "btc-hourly",
 }
 
 /**

@@ -289,7 +289,7 @@ describe("runBacktest", () => {
     const row: Row = [95.2, 95.5]
     const bars = Array.from({ length: 15 }, () => row)
     const paid = (
-      kind: Rule["market"],
+      kind: "updown" | "above",
       changes: Partial<BacktestInput> = {}
     ) => {
       const rule = ruleWith({

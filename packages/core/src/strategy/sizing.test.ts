@@ -6,6 +6,7 @@ import type { OrderRequest, RiskLimits } from "../orders"
 import { openAccount } from "../risk/account"
 import { checkOrder } from "../risk/limits"
 import { commandsOf } from "../risk/order-machine"
+import { contractKind } from "../rule"
 import type { Rule, Sizing } from "../rule"
 import { EVERY_MINUTE } from "../rules/learned-odds"
 import { SAMPLE_RULES } from "../testing/sample-rules"
@@ -199,7 +200,8 @@ describe("with room in every limit", () => {
 })
 
 /** Made-up markets with a strong signal of every kind. */
-function viewsFor({ market: kind }: Rule): MarketView[] {
+function viewsFor(rule: Rule): MarketView[] {
+  const kind = contractKind(rule.market)
   const random = createRandom(5)
   const pick = (limit: number): number => Math.floor(random.uniform() * limit)
   const life = kind === "updown" ? 900 : 3_600

@@ -18,6 +18,7 @@ import { UNKNOWN_SHARD } from "./market"
 import type { MarketSpec } from "./market"
 import type { StakeShares } from "./money"
 import type { Position } from "./orders"
+import { contractKind } from "./rule"
 import type { Rule, RuleMarket } from "./rule"
 import { hashOf } from "./rules/hash"
 import { parseRule } from "./rules/schema"
@@ -131,7 +132,7 @@ export const marketOf = (
   { rule, markets }: Pick<TradedLeg, "rule" | "markets">,
   { seriesTicker, kind }: Pick<MarketSpec, "seriesTicker" | "kind">
 ): PlanMarket | null =>
-  kind === rule.market
+  kind === contractKind(rule.market)
     ? (markets.find(
         ({ series }) => series === EVERY_SERIES || series === seriesTicker
       ) ?? null)

@@ -8,11 +8,12 @@ import type { Entry, Rule, RuleMarket } from "../rule"
 import { MOST_DOLLARS } from "../units"
 import { hashOf } from "./hash"
 
-/** Seconds from open to close. */
+/** Seconds from open to close. For the ladder of an hour, the last quarter that such a rule trades. */
 const LIFE: Record<RuleMarket, number> = {
   updown: 900,
   above: 3_600,
   range: 3_600,
+  ladder: 900,
 }
 
 function between(from: number, to: number) {
@@ -120,7 +121,7 @@ const kellyShare = {
 
 const fields = z.strictObject({
   version: z.literal(1),
-  market: z.enum(["updown", "above", "range"]),
+  market: z.enum(["updown", "above", "range", "ladder"]),
   entry,
   filters: z.strictObject({
     secondsLeft: z.strictObject({ min: whole(0, 3_600), max: seconds }),
@@ -200,7 +201,9 @@ function* contradictions({
   if (secondsLeft.max > LIFE[market])
     yield [
       "filters.secondsLeft.max",
-      `This market is only open for ${LIFE[market]} seconds.`,
+      market === "ladder"
+        ? `A rule for all levels of an hour buys only in the last ${LIFE[market]} seconds of the hour.`
+        : `This market is only open for ${LIFE[market]} seconds.`,
     ]
   if (price.min >= price.max)
     yield ["filters.price.min", "The lowest price has to be below the highest."]
@@ -257,6 +260,26 @@ function* contradictions({
     ]
   if (exit.onReversal && NEVER_TURNS.has(entry.kind))
     yield ["exit.onReversal", "This signal never turns around."]
+
+  if (market === "ladder") {
+    // The blended odds do not fit: they are learned from odds with other tails (`tailsOf`).
+    if (entry.kind !== "edge" || entry.odds !== "model")
+      yield [
+        entry.kind === "edge" ? "entry.odds" : "entry.kind",
+        "A rule for all levels of an hour picks the level by ktrader's own odds. Choose the signal that those odds beat the price.",
+      ]
+    if (every === undefined)
+      yield [
+        "every",
+        "A rule for all levels of an hour buys in turns. Say how often it looks.",
+      ]
+    // By the time the bid is over, another strike can be the best one.
+    if (order.kind === "take" && order.bidFirst !== undefined)
+      yield [
+        "order.bidFirst",
+        "A rule for all levels of an hour buys at once. Leave this out.",
+      ]
+  }
 
   if (order.kind === "take" && order.bidFirst !== undefined) {
     const longest = (every ?? 0) - BID_FIRST_LEAD

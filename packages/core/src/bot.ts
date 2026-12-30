@@ -30,10 +30,13 @@ import type {
 } from "./orders"
 import { rulesOf, setProblem } from "./plan-legs"
 import type { LegStatus, PlanMarket, SetPlan } from "./plan-legs"
+import { contractKind } from "./rule"
 import type { Rule } from "./rule"
 import { FAVORITES_PAY_MORE } from "./rules/favorites"
+import { isLadder } from "./rules/ladder"
 import { onYesScale } from "./rules/side"
 import type { EntrySizer } from "./rules/signal"
+import { stepLadder } from "./sim/ladder-step"
 import { NEW_RULE_STATE, sinceTurn, stepRule } from "./sim/rule-engine"
 import { ENGINE_VERSION, engineNeeded } from "./strategy/version"
 import type { RuleState } from "./sim/rule-engine"
@@ -472,7 +475,12 @@ export function checksumLike(
     : frozen.startsWith("r2-")
       ? ["r2-", ruleProbes(rule, sizeOf)]
       : ["r1-", probeAnswers(rule, sizeOf)]
-  const text = JSON.stringify([sorted(rule), answers])
+  const text = JSON.stringify([
+    sorted(rule),
+    answers,
+    // Only here. Any other rule that is under way froze its name without them.
+    ...(isLadder(rule) ? [ladderProbes(rule, sizeOf)] : []),
+  ])
   return `${kind}${cyrb53(text, 1)}${cyrb53(text, 2)}`
 }
 
@@ -521,6 +529,40 @@ export function ruleProbes(
       ...whileHolding(rule, probe, next, sizeOf),
       blendProbe(next),
     ]
+  })
+}
+
+/**
+ * Which strike a ladder rule buys, and at which price, when it looks at four that are
+ * offered at any tenth of a cent. The other probes show it one contract at a time.
+ * Exported for tests.
+ */
+export function ladderProbes(rule: Rule, sizeOf?: EntrySizer): unknown[] {
+  const next = sequence(20_261_230)
+  return Array.from({ length: PROBES }, () => {
+    const { view } = fittingProbe(rule, next, TENTHS)
+    const views = [0, 1, 2, 3].map((n): MarketView => {
+      const ticker = `${PROBE_SPEC.ticker}-${n}`
+      const { spec, position, ...offered } = fittingProbe(
+        rule,
+        next,
+        TENTHS
+      ).view
+      return {
+        ...offered,
+        ts: view.ts,
+        spec: {
+          ...spec,
+          ticker,
+          openTs: view.spec.openTs,
+          closeTs: view.spec.closeTs,
+          floorStrike: PROBE_INDEX + (n - 2) * 100,
+        },
+        position: { ...position, ticker },
+      }
+    })
+    const step = stepLadder(rule, NEW_RULE_STATE, views, sizeOf)
+    return [step.view?.spec.ticker, step.intents]
   })
 }
 
@@ -626,7 +668,12 @@ function fittingProbe(
     bid,
     view: {
       ts,
-      spec: { ...PROBE_SPEC, kind: rule.market, openTs, closeTs },
+      spec: {
+        ...PROBE_SPEC,
+        kind: contractKind(rule.market),
+        openTs,
+        closeTs,
+      },
       bid: next() < 0.03 ? null : yesBid,
       ask: next() < 0.03 ? null : yesAsk,
       bidQty: (1 + pick(50)) * CONTRACT,
