@@ -2,11 +2,10 @@
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 
+import { Clones } from "./clones.mjs"
 import { NO_WORK } from "./facts.mjs"
 import { git, lines, parts } from "./git.mjs"
 import { safe, workOf } from "./lanes.mjs"
-
-const HUB = process.env.KTRADER_CLONES ?? "https://github.com/macanderson"
 
 /** Brings one bundle into a clone as refs/saved/<n>. */
 async function unpack(store, save, row, clone, number, folder) {
@@ -88,7 +87,7 @@ const notesOn = (row) =>
     .join("")
 
 /**
- * Puts all saved work of a lane back, one clone per repository, and checks out the branches
+ * Puts all saved work of a lane back, in one clone per repository, and checks out the branches
  * of its pull requests. One part that fails does not keep back the others. Returns a line
  * for each part.
  */
@@ -98,16 +97,7 @@ export async function restore(
   folder
 ) {
   const done = []
-  const clones = new Map()
-  const cloneOf = (repo) => {
-    if (!clones.has(repo)) {
-      const clone = join(folder, repo)
-      const args = ["clone", "-q", `${HUB}/${repo}.git`, clone]
-      const made = git(folder, args, { wait: 300_000 }).then(() => clone)
-      clones.set(repo, made)
-    }
-    return clones.get(repo)
-  }
+  const clones = new Clones(folder)
   const used = new Set()
   const nameFor = (repo, wanted, number) => {
     // git cannot have the branches "a" and "a/b" at the same time.
@@ -125,7 +115,7 @@ export async function restore(
     return name
   }
   const putBack = async (save, row, n, from) => {
-    const clone = await cloneOf(row.repo)
+    const clone = await clones.of(row.repo)
     const ref = await unpack(store, save, row, clone, n, folder)
     if (row.kind === "stash") {
       await git(clone, ["stash", "store", "-m", row.title, ref])
@@ -136,8 +126,8 @@ export async function restore(
       await git(clone, ["branch", "-f", "--no-track", branch, ref])
       return `- ${clone}: branch ${branch}, not checked out, ${row.ahead} commits that GitHub does not have, the last one "${row.title}". Was ${from}.${notesOn(row)}`
     }
-    const place = join(folder, `${row.repo}-${n}-${safe(row.name)}`)
-    await git(clone, ["worktree", "add", "-q", "--detach", place, ref])
+    const name = `${row.repo}-${n}-${safe(row.name)}`
+    const place = await clones.checkOut(row.repo, ref, name)
     await git(place, ["switch", "-q", "-C", branch, "--no-track"])
     await undo(place, branch, row, ref)
     return `- ${place}: branch ${branch}, ${row.unpushed} commits and ${row.changed} files that GitHub does not have. Was ${from}.${notesOn(row)}`
@@ -173,12 +163,10 @@ export async function restore(
   for (const [repo, branch] of open) {
     if (used.has(`${repo}:${branch}`)) continue
     try {
-      const clone = await cloneOf(repo)
-      const place = join(folder, `${repo}-${number++}-${safe(branch)}`)
+      const name = `${repo}-${number++}-${safe(branch)}`
       const from = `origin/${branch}`
-      await git(clone, [
-        ...["worktree", "add", "-q", "--track", "-b", branch, place, from],
-      ])
+      const place = await clones.checkOut(repo, from, name)
+      await git(place, ["switch", "-q", "-c", branch, "--track", from])
       used.add(`${repo}:${branch}`)
       done.push(`- ${place}: branch ${branch}, as GitHub has it.`)
     } catch (error) {
@@ -188,8 +176,9 @@ export async function restore(
   if (done.length === 0) {
     const repo = issue?.repo ?? branches[0]?.repo ?? "ktrader"
     done.push(
-      `- ${await cloneOf(repo)}: a new clone on main. Make a branch for the work in it.`
+      `- ${await clones.of(repo)}: a new clone on main. Make a branch for the work in it.`
     )
   }
+  await clones.rest()
   return done
 }

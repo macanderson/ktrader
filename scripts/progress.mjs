@@ -19,7 +19,8 @@
  *                          bundles, and keys.mjs says what may not be in them
  *   progress/store.mjs     saves and claims on GitHub
  *   progress/lanes.mjs     all open work as lanes. facts.mjs reads it, list.mjs shows it
- *   progress/take.mjs      takes a lane and gives it back. restore.mjs unpacks its work
+ *   progress/take.mjs      takes a lane and gives it back. restore.mjs unpacks its work into
+ *                          the clones of clones.mjs
  *   progress/machine.mjs   the files on this machine. git.mjs runs git and finds the clones
  */
 import {
@@ -297,9 +298,12 @@ async function main([command, ...args]) {
     const drop = args.includes("--drop")
     const text = args.slice(1).filter((word) => word !== "--drop")
     const [id, name] = [lane(), thisSession()]
-    await giveBack(await store(), id, name, command, text.join(" "), { drop })
+    const words = text.join(" ")
+    const said = await giveBack(
+      ...[await store(), id, name, command, words, { drop }]
+    )
     watch(name, (all) => all.filter((one) => one !== id))
-    return void console.log(`${id}: ${command}`)
+    return void console.log(said)
   }
   throw new Problem(
     readFileSync(machine.PROGRAM, "utf8")

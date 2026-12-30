@@ -115,19 +115,21 @@ export const beat = () => {
   const now = new Date()
   if (isSaver()) utimesSync(SAVER, now, now)
 }
+/** Whether a process runs. */
+export function lives(pid) {
+  try {
+    return Boolean(pid) && process.kill(pid, 0)
+  } catch (error) {
+    return error.code === "EPERM"
+  }
+}
 /** A saver that ends by itself says so, and the next hook starts another one. */
 export const endSaver = () => {
   if (isSaver()) rmSync(SAVER)
 }
 export function saverRuns() {
   const beatAt = statSync(SAVER, { throwIfNoEntry: false })?.mtimeMs ?? 0
-  if (Date.now() - beatAt >= DEAD) return false
-  try {
-    process.kill(readJson(SAVER)?.pid ?? 0, 0)
-    return true
-  } catch (error) {
-    return error.code === "EPERM"
-  }
+  return Date.now() - beatAt < DEAD && lives(readJson(SAVER)?.pid)
 }
 
 /** Starts a new saver. An older one sees that it is not the saver any more, and ends. */
@@ -144,11 +146,27 @@ export function startSaver() {
 }
 
 const LANE = "lane.json"
-/** Writes down whose a folder of a lane is. `whole`: all saved work of the lane is in it. */
-export const nameLane = (folder, lane, session, whole) =>
-  writeJson(join(folder, LANE), { lane, session, whole })
-/** The lane whose folder a clone lies in: { lane, session, whole }, or null. */
+/**
+ * Writes down whose a folder of a lane is. `whole`: all saved work of the lane is in it.
+ * `filler` is the process that still puts work there.
+ */
+export const nameLane = (
+  folder,
+  lane,
+  session,
+  { whole = false, filler } = {}
+) =>
+  writeJson(join(folder, LANE), {
+    ...{ lane, session, whole, filler, at: Date.now() },
+  })
+/** The lane whose folder a clone lies in: { lane, session, whole, filler }, or null. */
 export const laneOf = (clone) => readJson(join(dirname(dirname(clone)), LANE))
+/** Whether `take` still fills a clone. Until it is done, every file there looks changed. */
+export const isFilling = (clone) => {
+  const { filler, at } = laneOf(clone) ?? {}
+  // A number of a process that was stopped can belong to another one later.
+  return lives(filler) && Date.now() - at < 30 * 60_000
+}
 /** The folders of lanes that a session took on this machine: [{ folder, lane, session }]. */
 export const lanesOf = (session) =>
   (existsSync(WORK) ? readdirSync(WORK) : [])

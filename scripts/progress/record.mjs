@@ -125,7 +125,9 @@ export async function recordOf(entry, words, now, last) {
     else await keepOld("rest", (row) => row.clone === clone)
   }
 
-  const places = await placesOf(entry, said, since, last)
+  const places = (await placesOf(entry, said, since, last)).filter(
+    ({ clone }) => !machine.isFilling(clone)
+  )
   const found = await lookAtAll(places, { since, failed })
   for (const { path, bundle } of last?.status.folders ?? [])
     if (

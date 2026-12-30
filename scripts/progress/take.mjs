@@ -6,7 +6,7 @@ import { Problem, attempt, findFolders, git, lines } from "./git.mjs"
 import { keysOf } from "./lanes.mjs"
 import { claimsIn, open, partsOf } from "./list.mjs"
 import { WORK, lanesOf, nameLane, settle } from "./machine.mjs"
-import { lookAtAll } from "./record.mjs"
+import { lackingIn, lookAtAll } from "./record.mjs"
 import { restore } from "./restore.mjs"
 import { PRIVATE } from "./store.mjs"
 
@@ -17,10 +17,10 @@ async function fill(store, id, session, what) {
   let folder = join(WORK, id)
   for (let n = 2; existsSync(folder); n++) folder = join(WORK, `${id}-${n}`)
   mkdirSync(folder, { recursive: true })
-  nameLane(folder, id, session, false)
+  nameLane(folder, id, session, { filler: process.pid })
   const places = await restore(store, what, folder)
-  if (!places.some((place) => place.startsWith("- NOT PUT BACK")))
-    nameLane(folder, id, session, true)
+  const whole = !places.some((place) => place.startsWith("- NOT PUT BACK"))
+  nameLane(folder, id, session, { whole })
   return { folder, places }
 }
 
@@ -166,17 +166,20 @@ export async function take(store, id, session, now = Date.now(), from) {
 }
 
 /** What is in the folders of a lane and not on GitHub. */
-async function leftIn(id, session) {
-  const roots = lanesOf(session)
-    .filter((one) => one.lane === id)
-    .map(({ folder }) => [folder, 1])
+async function leftIn(own) {
+  const roots = own.map(({ folder }) => [folder, 1])
   const places = await findFolders({ roots, trees: true })
   const { folders, rest } = await lookAtAll(places, {
     failed: (at, error) => {
       throw new Problem(`${at.path ?? at.clone}: ${error.message}`)
     },
   })
-  return { places, rows: [...folders, ...rest].filter((row) => row.bundle) }
+  const rows = [...folders, ...rest]
+  return {
+    places,
+    rows: rows.filter((row) => row.bundle),
+    leftOut: lackingIn({ folders, rest }),
+  }
 }
 
 /** What changed in a lane since its session took it, and is not that session's own doing. */
@@ -211,7 +214,7 @@ async function changedIn(id, claim, places, state) {
 /**
  * Gives a lane back: "done", or "free" for somebody else to go on. "done" is refused when it
  * would hide work: what changed since the lane was taken, or what is only in its folders.
- * With `drop`, the latter is work that nobody needs.
+ * With `drop`, the latter is work that nobody needs. Returns what the session has to know.
  */
 export async function giveBack(
   store,
@@ -231,8 +234,10 @@ export async function giveBack(
         : `${id} is not yours: you did not take it, or you gave it back already.`
     )
   let { settled } = claim
+  const words = [`${id}: ${state}`]
   if (state === "done") {
-    const { places, rows } = await leftIn(id, session)
+    const own = lanesOf(session).filter((one) => one.lane === id)
+    const { places, rows, leftOut } = await leftIn(own)
     const changed = await changedIn(
       ...[id, claim, places, await open(store, now, from)]
     )
@@ -253,6 +258,11 @@ export async function giveBack(
         ].join("\n")
       )
     if (drop) settle(rows)
+    // Not deleted here: ignored files can still be of use, and only the session knows.
+    if (own.length)
+      words.push(
+        `Delete ${own.map(({ folder }) => folder).join(" and ")} now: a checkout can have gigabytes.${leftOut.length ? ` Only there, and not on GitHub: ${leftOut.join(", ")}.` : ""}`
+      )
     settled = { ...settled, ...claim.keys, ...changed.keys }
   }
   const parts = claims.filter(
@@ -272,4 +282,5 @@ export async function giveBack(
     )
       throw new Problem(`Someone else changed the claim of ${lane}. Run list.`)
   }
+  return words.join("\n")
 }

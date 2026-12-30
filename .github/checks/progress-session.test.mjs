@@ -173,7 +173,7 @@ describe("the program", () => {
   /** The folders of a lane that `take` made, without its clones. */
   const placesOf = (lane) =>
     readdirSync(lane)
-      .filter((name) => /^ktrader-\d/.test(name))
+      .filter((name) => /^ktrader(?:-\d|$)/.test(name))
       .sort()
       .map((name) => join(lane, name))
   afterEach(() => world.endSaver())
@@ -610,6 +610,78 @@ describe("the program", () => {
       giveBack(store, "pull-ktrader-7", "s7", "done", "", pulls(sha))
     await assert.rejects(done("1".repeat(40)), /pull:ktrader:7 changed/)
     await done(mine)
+  })
+
+  it("has the history of a repository once for all lanes, and one checkout for each", async () => {
+    const branches = ["claude/lane-x", "claude/lane-y"].map((name) => {
+      const folder = clone()
+      git(folder, "switch", "-q", "-c", name)
+      write(folder, { [`${name.at(-1)}.txt`]: "work\n" })
+      const changedAt = Date.now() - LATER
+      const sha = commit(folder, name)
+      return { name, sha, title: name, ahead: 1, changedAt, folder }
+    })
+    for (const { name, folder } of branches)
+      git(folder, "push", "-q", "origin", name)
+    const from = async (repo) => ({
+      ...(await nothing(repo)),
+      branches: repo === "ktrader" ? branches : [],
+    })
+    const work = settings.KTRADER_WORK
+    rmSync(join(work, ".shared"), { recursive: true, force: true })
+    const stores = [await reader("reader-10"), await reader("reader-11")]
+    const ids = ["branch-ktrader+claude+lane-x", "branch-ktrader+claude+lane-y"]
+    // Two at once, and neither finds a shared store.
+    await Promise.all(
+      ids.map((id, n) => take(stores[n], id, "s10", Date.now(), from))
+    )
+    assert.deepEqual(readdirSync(join(work, ".shared")), ["ktrader.git"])
+    for (const [n, id] of ids.entries()) {
+      const folder = join(work, id)
+      assert.deepEqual(readdirSync(folder).sort(), [
+        ...["BRIEF.md", "ktrader", "lane.json"],
+      ])
+      const place = join(folder, "ktrader")
+      assert.equal(git(place, "status", "--porcelain"), "")
+      assert.equal(git(place, "rev-parse", "HEAD"), branches[n].sha)
+      assert.equal(git(place, "rev-parse", "@{u}"), branches[n].sha)
+      const has = git(place, "for-each-ref", "refs/remotes")
+      assert.doesNotMatch(has, /origin\/(?:progress|claims)\//)
+      // The commits of main are in the shared store only.
+      git(place, "cat-file", "-e", "origin/main")
+      git(place, "fsck", "--connectivity-only")
+      rmSync(join(place, ".git", "objects", "info", "alternates"))
+      assert.throws(() => git(place, "cat-file", "-e", "origin/main"))
+    }
+    writeFileSync(
+      join(work, ids[0], "ktrader", ".git", "objects", "info", "alternates"),
+      `${join(work, ".shared", "ktrader.git", "objects")}\n`
+    )
+    assert.match(
+      await giveBack(stores[0], ids[0], "s10", "done", "", { from }),
+      /: done\nDelete .*branch-ktrader\+claude\+lane-x now/
+    )
+  })
+
+  it("does not save the folder of a lane while it is filled", async () => {
+    const lane = join(settings.KTRADER_WORK, "filled")
+    const folder = join(lane, "ktrader")
+    mkdirSync(lane, { recursive: true })
+    git(lane, "clone", "-q", `file://${world.hub}/ktrader.git`, folder)
+    write(folder, { "half.txt": "half\n" })
+    const its = { lane: "filled", session: "fills", whole: false }
+    const file = join(lane, "lane.json")
+    const env = { CLAUDE_CODE_SESSION_ID: "fills" }
+    session(ask("Work", { cwd: folder }), "fills")
+    const parts = (at, filler) => {
+      writeFileSync(file, JSON.stringify({ ...its, at, filler }))
+      const { stdout, stderr } = program(["start"], { env })
+      assert.equal(stderr, "")
+      return /(\d+) parts/.exec(stdout)[1]
+    }
+    assert.equal(parts(Date.now(), process.pid), "0")
+    assert.equal(parts(Date.now(), 2 ** 22 + 1), "1")
+    assert.equal(parts(0, process.pid), "1")
   })
 
   it("sends a bundle that did not change only once", async () => {
