@@ -30,6 +30,7 @@ import {
   shareOf,
   strategyChoices,
   strategyOf,
+  withGrows,
   withPercent,
   withSeries,
   withStrategy,
@@ -133,6 +134,7 @@ describe("what the server reads of a plan of several strategies", () => {
       [{ ...first, markets: [{ series: "KXBTC15M", share: "half" }] }],
       [{ ...first, markets: [{ series: "KXBTC15M", share: Infinity }] }],
       [{ ...first, markets: [{ series: 15, share: 1 }] }],
+      [{ ...first, markets: [{ series: "KXBTC15M", share: 1, grows: false }] }],
     ])
       expect(isSetLegs(broken), JSON.stringify(broken)).toBe(false)
   })
@@ -144,6 +146,15 @@ describe("what the server reads of a plan of several strategies", () => {
       markets: leg.markets.map((market) => ({ ...market, note: "more" })),
     }))
     expect(onlyLegs(more)).toEqual(sent)
+    const growing = sent.map((leg) => ({
+      ...leg,
+      markets: leg.markets.map((market) => ({
+        ...market,
+        grows: true as const,
+      })),
+    }))
+    expect(isSetLegs(growing)).toBe(true)
+    expect(onlyLegs(growing)).toEqual(growing)
   })
 
   it("looks up each rule: in the plan for a rule that the plan holds, and with the finder for every other name", async () => {
@@ -431,6 +442,36 @@ describe("the editor of a plan", () => {
       ok: true,
       plan: hourly,
     })
+  })
+
+  it("keeps a part that grows through every other change, and sends it only below a whole stake", () => {
+    const growing = set({
+      id: "btc",
+      rule: FAVORITES_PAY_MORE,
+      markets: [{ series: "KXBTC15M", share: 0.5, grows: true }],
+    })
+    const [btc] = editOf(growing)
+    if (btc === undefined) throw new Error("The set has no strategy.")
+    expect(parseEdit([btc], growing)).toMatchObject({ plan: growing })
+    for (const changed of [
+      withPercent(btc, 0, 40),
+      withSeries(btc, 0, "KXETH15M"),
+      withStrategy(btc, FAVORITE, growing),
+      withStrategy(btc, HOURLY, growing),
+    ])
+      expect(changed.markets[0]?.grows).toBe(true)
+    expect(addLeg([btc], growing).at(-1)?.markets[0]?.grows).toBe(true)
+    // With a whole stake it means nothing and is not sent. A lower share has it again.
+    const whole = withPercent(btc, 0, 100)
+    expect(parseEdit([whole], growing)).toMatchObject({
+      legs: [{ markets: [{ series: "KXBTC15M", share: 1 }] }],
+    })
+    expect(JSON.stringify(parseEdit([whole], growing))).not.toContain("grows")
+    expect(withPercent(whole, 0, 50).markets[0]?.grows).toBe(true)
+    // Switched off, and on again.
+    const off = withGrows(btc, 0, false)
+    expect(off.markets[0]).not.toHaveProperty("grows")
+    expect(withGrows(off, 0, true)).toEqual(btc)
   })
 
   it("names every new strategy after its coin, and sends names of rules, never a rule", () => {

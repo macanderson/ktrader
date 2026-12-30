@@ -66,6 +66,7 @@ const STATUS: BotStatus & BotStatusDetails = {
   shares: true,
   engine: ENGINE_VERSION,
   sets: true,
+  grows: true,
   paperOpenedTs: OPENED,
 }
 
@@ -246,8 +247,8 @@ describe("our best setup", () => {
       "Our best setup",
       ...BEST_SETUPS.flatMap(({ name, note }) => [name, note]),
       "Bitcoin, 100% of the stake: Learned odds 10: favorites with nightly numbers",
-      "Bitcoin, 50% of the stake: Favorites above 98¢ 1: once a window",
-      "Ethereum, Solana, and XRP, 25% of the stake each: Learned odds 10: ",
+      "Bitcoin, 50% of the stake to start with: Favorites above 98¢ 1: once a window",
+      "Ethereum, Solana, and XRP, 25% of the stake each to start with: Learned odds 10: ",
       "It opens a new paper account with $100.",
       "The edge picks the size of each trade, at 50% of the Kelly stake.",
       "The stake follows the edge that the bot's own trades bring in.",
@@ -286,13 +287,15 @@ describe("our best setup", () => {
       {
         id: "btc2",
         strategy: "version:above-98@1",
-        markets: [{ series: "KXBTC15M", share: 0.5 }],
+        markets: [{ series: "KXBTC15M", share: 0.5, grows: true }],
       },
     ]
     const others = ["eth", "sol", "xrp"].map((id) => ({
       id,
       strategy: learned,
-      markets: [{ series: `KX${id.toUpperCase()}15M`, share: 0.25 }],
+      markets: [
+        { series: `KX${id.toUpperCase()}15M`, share: 0.25, grows: true },
+      ],
     }))
     expect(sent).toEqual([
       { kind: "start_over", legs: [...bitcoin, ...others] },

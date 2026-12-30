@@ -236,6 +236,16 @@ describe("what the bot says of a strategy of the plan", () => {
         eth,
       ])
     ).toBe(false)
+    // A part that grows is another share than one that only falls.
+    expect(
+      runsSet(legs, [
+        {
+          ...told("btc"),
+          markets: [{ series: "KXBTC15M", share: 1, grows: true }],
+        },
+        eth,
+      ])
+    ).toBe(false)
     expect(runsSet(legs, [told("btc"), told("eth")])).toBe(false)
     expect(runsSet(legs, [told("btc", other), eth])).toBe(false)
     expect(runsSet(legs, [told("btc")])).toBe(false)

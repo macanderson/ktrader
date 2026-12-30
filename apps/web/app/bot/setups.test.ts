@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest"
 
 import { planOfSetup } from "./setups"
 
-const NEWEST = { engine: ENGINE_VERSION, sets: true }
+const NEWEST = { engine: ENGINE_VERSION, sets: true, grows: true }
 const LEARNED = "learned-odds@10"
 
 const of = (...strategies: SetupStrategy[]) => ({ strategies })
@@ -75,5 +75,21 @@ describe("the plan of a setup", () => {
     const half = of({ ...bitcoin, share: 0.5 })
     expect(planOfSetup(half, { engine: ENGINE_VERSION })).toBeNull()
     expect(planOfSetup(of({ ...bitcoin, coin: "NONE" }), NEWEST)).toBeNull()
+  })
+
+  it("lets a part below a whole stake grow, and is none for a bot that does not know how", () => {
+    const set = of(
+      { ...bitcoin, grows: true },
+      { ...bitcoin, coin: "ETH", share: 0.25, grows: true }
+    )
+    expect(
+      planOfSetup(set, NEWEST)?.legs.map(({ markets }) => markets[0])
+    ).toEqual([
+      // A whole stake has nothing to grow to, so it says nothing.
+      { series: "KXBTC15M", share: 1 },
+      { series: "KXETH15M", share: 0.25, grows: true },
+    ])
+    expect(planOfSetup(set, { ...NEWEST, grows: undefined })).toBeNull()
+    expect(planOfSetup(set, null)).not.toBeNull()
   })
 })

@@ -57,7 +57,7 @@ const LEGS: PlanLeg[] = [
     rule: RULE,
     markets: [
       { series: "TEST15", share: 0.5 },
-      { series: "OTHER15", share: 0.25 },
+      { series: "OTHER15", share: 0.25, grows: true },
     ],
   },
   { id: "eth", rule: LEARNED_ODDS, markets: [{ series: "THIRD15", share: 1 }] },
@@ -133,6 +133,15 @@ describe("the bot's control document", () => {
       [{ ...first, markets: [{ series: "TEST15" }] }, second],
       [{ ...first, markets: [{ series: "TEST15", share: "half" }] }, second],
       [{ ...first, markets: [{ series: 15, share: 1 }] }, second],
+      // A part grows or the field is left out. No other value says anything.
+      [
+        { ...first, markets: [{ series: "TEST15", share: 1, grows: false }] },
+        second,
+      ],
+      [
+        { ...first, markets: [{ series: "TEST15", share: 1, grows: 1 }] },
+        second,
+      ],
       [{ ...first, shares: 1 }, second],
       [first, "eth"],
       "btc",
@@ -476,7 +485,7 @@ describe("the bot's status", () => {
       {
         id: "btc",
         strategy: "b1-0f3a9c2d41b7e85c6a1d9e04b3f7",
-        markets: [{ series: "TEST15", share: 0.5 }],
+        markets: [{ series: "TEST15", share: 0.5, grows: true }],
         pnl: -1_250_000,
         fees: 40_000,
         edge: null,
@@ -499,18 +508,19 @@ describe("the bot's status", () => {
         },
       },
     ]
-    await writeBotStatus(store, owner, { ...status, sets: true, legs })
-    expect(await readBotStatus(store, owner)).toEqual({
-      ...status,
-      sets: true,
-      legs,
-    })
+    const newest = { ...status, sets: true, grows: true, legs }
+    await writeBotStatus(store, owner, newest)
+    expect(await readBotStatus(store, owner)).toEqual(newest)
     const [first, second] = legs
     for (const broken of [
       "btc",
       [{ ...first, id: "Not a name" }, second],
       [{ ...first, pnl: 1.5 }, second],
       [{ ...first, markets: [{ series: "TEST15" }] }, second],
+      [
+        { ...first, markets: [{ series: "TEST15", share: 1, grows: false }] },
+        second,
+      ],
       [first, { ...second, edge: { share: 2 } }],
       [first, {}],
     ]) {

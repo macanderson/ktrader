@@ -23,14 +23,15 @@ type Result = "yes" | "no"
 /** As the web app makes it (`app/bot/setups.ts`). */
 function legsOf({ strategies }: StrategySetup): PlanLeg[] {
   const legs: PlanLeg[] = []
-  for (const { versions, coin, share } of strategies) {
+  for (const { versions, coin, share, grows } of strategies) {
     const rule = bestFor(null, versions)?.version.rule
     const series = UPDOWN_SERIES.find(
       (one) => one.coin.id === coin && one.minutes === 15
     )?.series
     if (!rule || !series) throw new Error("This setup cannot be traded.")
     const id = freeLegId(legs, coin)
-    legs.push({ id, rule, markets: [{ series, share }] })
+    const market = { series, share, ...(grows && { grows }) }
+    legs.push({ id, rule, markets: [market] })
   }
   return legs
 }
@@ -210,5 +211,83 @@ describe("five strategies that start with one press", () => {
     expect(buyers(desk, 1)).toEqual([])
     await settles(desk, 1, ["yes", "no", "yes", "yes"])
     expect(measuredOf(trader)).toEqual(EACH_BY_ITSELF)
+  })
+})
+
+/** Bitcoin with its whole stake beside Ether with a quarter, both by the same rule at the same price and odds. So Ether's contracts over Bitcoin's are the share that Ether gets. */
+const PAIR = LEGS.filter(({ id }) => id === "btc" || id === "eth")
+const FIXED_PAIR = PAIR.map((leg) => ({
+  ...leg,
+  markets: leg.markets.map(({ series, share }) => ({ series, share })),
+}))
+
+/** The tests count as one order, so one result says where a part goes. */
+const SOON: BotMoney = {
+  ...DEFAULT_MONEY,
+  edge: { follows: true, priorOrders: 1, halfLifeDays: 30 },
+}
+
+/** Ether's share of Bitcoin's stake before and after the first window, in which Ether ended as `ether`. */
+async function etherShares(
+  legs: PlanLeg[],
+  ether: Result,
+  money: BotMoney = SOON
+) {
+  const desk = bench()
+  const trader = desk.trader("a", { series: DEFAULT_SERIES })
+  await startOver(desk.store, OWNER, desk.now, { kind: "set", legs })
+  await desk.control({ money: { ...money, openedTs: desk.now } })
+  const share = (n: number): number => {
+    const [bitcoin = 0, other = 0] = SERIES.map(
+      (series) =>
+        trader.state?.account.positions[windowOf(series, n).ticker]?.qty ?? 0
+    )
+    return other / bitcoin
+  }
+  await shows(desk, 1)
+  const first = share(1)
+  await settles(desk, 1, ["yes", ether])
+  await shows(desk, 2)
+  return { first, next: share(2), status: await desk.status() }
+}
+
+describe("a part that grows", () => {
+  it("is in the best setup wherever a strategy starts with less than a whole stake", () => {
+    expect(LEGS.map(({ markets }) => markets[0]?.grows ?? false)).toEqual([
+      false,
+      true,
+      true,
+      true,
+      true,
+    ])
+  })
+
+  it("buys more after a trade that made what it promised, and the bot says where it is and where it began", async () => {
+    const { first, next, status } = await etherShares(PAIR, "yes")
+    expect(first).toBeCloseTo(0.25, 2)
+    expect(next).toBeCloseTo(1, 2)
+    expect(status?.grows).toBe(true)
+    expect(status?.legs?.map(({ edge }) => edge?.sentence)).toEqual([
+      "Trades brought in all of the edge the rule expected, so stakes are at 100%.",
+      "Its stakes are at a whole stake. They began at 25%.",
+    ])
+  })
+
+  it("buys less after a trade that lost", async () => {
+    const { first, next } = await etherShares(PAIR, "no")
+    expect(first).toBeCloseTo(0.25, 2)
+    // Nothing is left of its stake: a hundredth of a contract, which goes on measuring.
+    expect(next).toBeGreaterThan(0)
+    expect(next).toBeLessThan(0.01)
+  })
+
+  it("keeps its share while the stakes do not follow the edge", async () => {
+    const off = { ...SOON, edge: { ...SOON.edge!, follows: false } }
+    for (const ether of ["yes", "no"] as const)
+      expect((await etherShares(PAIR, ether, off)).next).toBeCloseTo(0.25, 2)
+  })
+
+  it("is what the field says: without it the same results never add to a share", async () => {
+    expect((await etherShares(FIXED_PAIR, "yes")).next).toBeCloseTo(0.25, 2)
   })
 })

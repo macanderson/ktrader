@@ -1103,6 +1103,39 @@ describe("a command", () => {
     ).toMatchObject({ kind: "set" })
   })
 
+  it("assigns a part that grows only to a bot that knows the field", async () => {
+    const legs: SetLeg[] = [
+      {
+        ...setLeg("eth", "KXETH15M", 0.25),
+        markets: [{ series: "KXETH15M", share: 0.25, grows: true }],
+      },
+    ]
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, KNOWS_SETS)
+    expect(
+      await sendCommand(tools, { kind: "assign_set", legs })
+    ).toMatchObject({
+      ok: false,
+      status: 409,
+      refusal: {
+        reason: "old_bot",
+        error: expect.stringContaining('Press "Move both bots"'),
+      },
+    })
+    await writeBotStatus(tools.store, owner, { ...KNOWS_SETS, grows: true })
+    const { reading } = valueOf(
+      await sendCommand(tools, { kind: "assign_set", legs })
+    )
+    expect(reading.control.plan).toMatchObject({
+      kind: "set",
+      legs: [{ id: "eth", markets: legs[0]!.markets }],
+    })
+    // The list of commands keeps the field.
+    expect((await entriesOf(tools)).at(-1)).toMatchObject({
+      command: { kind: "assign_set", legs },
+    })
+  })
+
   it("assigns one strategy with the whole stake on Bitcoin as a plan with one rule, which a bot of any age trades", async () => {
     const tools = bench()
     // This bot does not say that it can trade several strategies.
@@ -1333,6 +1366,7 @@ describe("a command", () => {
         openEnds: true,
         engine: ENGINE_VERSION,
         sets: true,
+        grows: true,
       }
       await writeBotStatus(tools.store, owner, newest)
       // What the card "Our best setup" sends for it.
