@@ -914,6 +914,15 @@ exchange again first.
 settings say: the bot switches itself off, and the owner starts it again. The loss limit
 of the day is a pause until midnight in New York.
 
+**Commands that cannot be read.** When the store does not answer, the bot goes by the
+last commands it read. It does the same when `control.json` has something in it that this
+version of the bot does not know, as after an update of the web app alone. `status.problem`
+then says: `The commands were saved in a form that this version of the bot cannot read.
+Update the bot's program. Until then it goes by the last commands it could read, and it
+still obeys a stop.` A stop in such a document is obeyed, because the switch is read on its
+own (`readBotSwitch`). A process that starts in that time decides nothing until it can
+read the commands: it ends no run and starts none.
+
 **A pause of the exchange.** Kalshi pauses trading at set hours. Orders are turned down
 then. That ends no run and counts as no error, and the bot trades again by itself when
 the pause is over.

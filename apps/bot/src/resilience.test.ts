@@ -8,7 +8,7 @@ import {
 } from "@ktrader/core/risk/account"
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import type { BotHistory } from "@ktrader/db"
-import { readBotControl, stopBot } from "@ktrader/db"
+import { botFolder, readBotControl, readBotState, stopBot } from "@ktrader/db"
 import { NOON, windowSpec } from "@ktrader/kalshi/testing/markets"
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -766,6 +766,73 @@ describe("an order whose answer never came", () => {
     expect(trader.state?.account.cash).toBe(5_000 * DOLLAR)
     expect(trader.state?.run?.id).not.toBe(first)
     expect(trader.state?.run).toMatchObject({ endedTs: null })
+  })
+})
+
+describe("commands that this version of the bot cannot read", () => {
+  const FILE = `${botFolder(OWNER)}control.json`
+  /** A paper bot that has bought once and whose run is under way. */
+  const withRun = async () => {
+    const desk = bench()
+    const trader = desk.trader("a")
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(ruleWith())
+    await desk.run(40_000)
+    expect(desk.sends).toHaveLength(1)
+    return { desk, trader, first: trader.state?.run?.id }
+  }
+  /** Saves the commands with a field that this code does not know, as a web app that is newer than the bot does. */
+  const saveNewer = async (desk: Bench, enabled = true): Promise<string> => {
+    const { control, problem } = await readBotControl(desk.store, OWNER)
+    expect(problem).toBeNull()
+    const known = JSON.stringify({ ...control, enabled })
+    await desk.store.write(
+      FILE,
+      JSON.stringify({ ...control, enabled, somethingNew: true })
+    )
+    expect((await readBotControl(desk.store, OWNER)).problem).toBe("damaged")
+    return known
+  }
+
+  it("are left aside for the last ones it could read, and the status says so", async () => {
+    const { desk, trader, first } = await withRun()
+    await saveNewer(desk)
+    await desk.run(60_000)
+    expect(trader.state?.run).toMatchObject({ id: first, endedTs: null })
+    const status = await desk.status()
+    expect(status).toMatchObject({ state: "running", stopReason: null })
+    expect(status?.problem).toBe(
+      "The commands were saved in a form that this version of the bot cannot read. Update the bot's program. Until then it goes by the last commands it could read, and it still obeys a stop."
+    )
+  })
+
+  it("still stop the bot when they say so", async () => {
+    const { desk, trader, first } = await withRun()
+    await saveNewer(desk, false)
+    await desk.run(60_000)
+    expect(trader.state?.run).toMatchObject({
+      id: first,
+      stopReason: "stopped_by_owner",
+    })
+    expect((await desk.status())?.state).toBe("off")
+  })
+
+  it("decide nothing in a process that starts, until they can be read", async () => {
+    const { desk, trader, first } = await withRun()
+    const known = await saveNewer(desk)
+    desk.kill(trader)
+    const next = desk.trader("b")
+    await desk.run(120_000)
+    // Whether the owner still wants the run is not known, so it is neither ended nor traded.
+    const waiting = await readBotState(desk.store, OWNER)
+    expect(waiting.saved?.run).toMatchObject({ id: first, endedTs: null })
+    // The commands can be read again, as after an update of the bot.
+    await desk.store.write(FILE, known)
+    await desk.run(120_000)
+    expect(next.isHolding).toBe(true)
+    expect(next.state?.run).toMatchObject({ id: first, endedTs: null })
+    expect((await desk.status())?.state).toBe("running")
   })
 })
 

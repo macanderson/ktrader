@@ -198,6 +198,7 @@ import {
   readBotControl,
   readBotState,
   readBotStatus,
+  readBotSwitch,
   replaceBotState,
   SignalConflict,
   takeBotLease,
@@ -501,6 +502,10 @@ const PAPER_RUN_NOTES = {
   expired: `The ${PAPER_RUN.days} days of the run are over.`,
   drawdown: `The ${PAPER_RUN.days}-day run fell to its stop line: not one more order fits above it.`,
 }
+
+/** The command document has something in it that this code does not know, as after an update of the web app alone. */
+const UNREAD_COMMANDS =
+  "The commands were saved in a form that this version of the bot cannot read. Update the bot's program."
 
 /** Not a stop either: the bot starts by itself after that. */
 const ACCOUNT_WAITS =
@@ -1256,14 +1261,37 @@ export class Trader {
   private async askControl(): Promise<void> {
     const { store, viewer } = this.options
     const reading = await readBotControl(store, viewer)
-    // A store that does not answer says nothing about what the owner wants. The last word stands.
-    if (reading.problem === "unreachable") {
-      if (!this.reading) {
+    const last = this.reading
+    let { problem } = reading
+    if (problem === "damaged") {
+      // A document that this code cannot read as a whole, as one that a newer web app wrote. Its switch still counts: a stop is obeyed.
+      const lever = await readBotSwitch(store, viewer).then(
+        (isOn) => ({ isOn }),
+        () => null
+      )
+      if (lever === null) problem = "unreachable"
+      else if (lever.isOn === false) {
+        const control = last
+          ? { ...last.control, enabled: false }
+          : reading.control
+        this.reading = { control, problem }
+        return
+      }
+      // Without a last word, a document whose switch cannot be read either reads as off, as a missing one does.
+      else if (!last && lever.isOn === null) problem = null
+    }
+    // A store that does not answer says nothing about what the owner wants, and neither does a document that cannot be read. The last word stands.
+    if (problem === "unreachable" || problem === "damaged") {
+      if (!last) {
         // There is no last word yet. Nothing is decided until there is one.
         this.controlAt = -Infinity
-        throw new Error("The commands cannot be read right now.")
+        throw new Error(
+          problem === "damaged"
+            ? UNREAD_COMMANDS
+            : "The commands cannot be read right now."
+        )
       }
-      this.reading = { ...this.reading, problem: "unreachable" }
+      this.reading = { ...last, problem }
       return
     }
     this.reading = reading
@@ -3856,7 +3884,9 @@ export class Trader {
     const commands =
       this.reading?.problem === "unreachable"
         ? "The commands cannot be read right now."
-        : null
+        : this.reading?.problem === "damaged"
+          ? `${UNREAD_COMMANDS} Until then it goes by the last commands it could read, and it still obeys a stop.`
+          : null
     const problem =
       this.blocked ??
       this.closingOnly ??
