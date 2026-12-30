@@ -142,17 +142,22 @@ export async function withLostOrders(
     const runId = runIdOf(clientId, runIds)
     if (runId === null) continue
     count += 1
-    const spec = markets[ticker] ?? (await market(ticker))
-    if (spec === null)
-      throw new Error(`Kalshi does not say what the market ${ticker} is.`)
-    markets[ticker] = spec
     // A sale after a stop. Its number is a time, and no rule counts it.
     const isSale = clientId.startsWith(`${runId}x-`)
     // An order that is over and traded nothing changes nothing. Its number is still used up.
-    if (report.isOpen !== false || report.filledQty > 0)
-      ledger[clientId] = trackedFrom(clientId, report, isSale)
+    const isKept = report.isOpen !== false || report.filledQty > 0
     const { run } = saved
-    if (isSale || run?.id !== runId) continue
+    const isCounted = !isSale && run?.id === runId
+    // Only these need the market. One that Kalshi no longer lists must not hold up the lease for nothing.
+    if (!isKept && !isCounted) continue
+    const spec = markets[ticker] ?? (await market(ticker))
+    if (spec === null)
+      throw new Error(`Kalshi does not say what the market ${ticker} is.`)
+    if (isKept) {
+      markets[ticker] = spec
+      ledger[clientId] = trackedFrom(clientId, report, isSale)
+    }
+    if (!isCounted) continue
 
     const leg = legOfOrder(run, { clientId, ticker })
     const rule = run.legs?.find(({ id }) => id === leg)?.rule ?? run.rule

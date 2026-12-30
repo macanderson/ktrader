@@ -133,7 +133,7 @@ class Process {
   }
 
   /** Takes the lease as `takeBotLease` does. False while somebody else holds it. */
-  async take(): Promise<boolean> {
+  async take(isGivenUp = false): Promise<boolean> {
     const found = await this.store.read(STATE)
     if (found) {
       const saved = JSON.parse(text(found.body)) as {
@@ -144,7 +144,7 @@ class Process {
       }
       expect(saved.journal).toBeUndefined()
       const { holder, leaseUntil } = saved.lease
-      if (holder !== this.holder && leaseUntil > now) return false
+      if (holder !== this.holder && leaseUntil > now && !isGivenUp) return false
       this.head = saved.signals.head
       this.outbox = saved.signals.outbox
       this.orders = saved.orders
@@ -213,15 +213,29 @@ const stored = async (): Promise<{
 }
 
 /** The disk, until the moment it stops working. */
-function failingFiles(): JournalFiles & { fails: "no" | "before" | "after" } {
+function failingFiles(): JournalFiles & {
+  fails: "no" | "dies before" | "dies after" | "full"
+  /** Resolves when a process has died at the disk. */
+  died: Promise<void>
+} {
   const files = journalFiles(folder)
+  let die = (): void => undefined
+  /** A process that died never goes on. */
+  const never = (): Promise<never> => {
+    die()
+    return new Promise(() => undefined)
+  }
   const made = {
     ...files,
-    fails: "no" as "no" | "before" | "after",
+    fails: "no" as "no" | "dies before" | "dies after" | "full",
+    died: new Promise<void>((done) => {
+      die = done
+    }),
     async write(name: string, body: string) {
-      if (made.fails === "before") throw new Error("The disk is gone.")
+      if (made.fails === "full") throw new Error("No space left on device.")
+      if (made.fails === "dies before") return never()
       await files.write(name, body)
-      if (made.fails === "after") throw new Error("The process died.")
+      if (made.fails === "dies after") return never()
     },
   }
   return made
@@ -449,9 +463,10 @@ describe("the death of a process", () => {
     await bot.take()
     await bot.order(1)
     await settle()
-    files.fails = "before"
+    files.fails = "dies before"
     bot.decide(2)
-    await expect(bot.save()).rejects.toThrow("The disk is gone.")
+    void bot.save()
+    await files.died
     expect((await nextOnThisDisk()).orders).toEqual(["order-1"])
   })
 
@@ -460,9 +475,10 @@ describe("the death of a process", () => {
     const bot = start("a", { files })
     await bot.take()
     await settle()
-    files.fails = "after"
+    files.fails = "dies after"
     bot.decide(1)
-    await expect(bot.save()).rejects.toThrow("The process died.")
+    void bot.save()
+    await files.died
     const next = await nextOnThisDisk()
     expect(next.orders).toEqual(["order-1"])
     // Its line is not in the log yet, and the next one adds it.
@@ -701,5 +717,141 @@ describe("the signal log in the shared store", () => {
     const listing = readSignals(bot.store, owner)
     open()
     expect(await listing).toHaveLength(1)
+  })
+})
+
+describe("a save that waits for the shared store", () => {
+  it.each(["before", "after"] as const)(
+    "that fails %s it arrived can be made again with other lines",
+    async (trouble) => {
+      const bot = start("a")
+      await bot.take()
+      await settle()
+      // A new run, so the save waits.
+      bot.run = "r2"
+      remote.trouble = trouble
+      const { head, outbox, orders } = bot
+      bot.decide(1)
+      await expect(bot.save()).rejects.toThrow()
+      expect(bot.store.mayOpen(owner)).toBe(true)
+      // The trader keeps the books it had, and decides something else.
+      Object.assign(bot, { head, outbox, orders })
+      remote.trouble = "none"
+      bot.decide(2)
+      expect(await bot.save()).toBe(true)
+      await bot.log()
+      await settle()
+      expect((await stored()).orders).toEqual(["order-2"])
+      expect(await checkSignalLog(remote.store, owner, bot.head)).toMatchObject(
+        { ok: true, count: 1 }
+      )
+    }
+  )
+
+  it("is not done when giving up the lease failed", async () => {
+    const bot = start("a")
+    await bot.take()
+    await settle()
+    remote.trouble = "before"
+    await expect(bot.save(0)).rejects.toThrow("No answer.")
+    await expect(bot.save(0)).rejects.toThrow("No answer.")
+    // Past the trouble, straight from the documents.
+    const found = await remote.base.read(STATE)
+    expect(text(found?.body ?? bytes(""))).toContain(
+      `"leaseUntil":${now + LEASE_MS}`
+    )
+    remote.trouble = "none"
+    expect(await bot.save(0)).toBe(true)
+    expect((await stored()).lease.leaseUntil).toBe(0)
+  })
+
+  it("does not fail because a line of the log could not be copied", async () => {
+    const bot = start("a")
+    await bot.take()
+    await settle()
+    const swap = remote.store.compareAndSwap.bind(remote.store)
+    remote.store.compareAndSwap = (name, body, expected) =>
+      name === STATE
+        ? swap(name, body, expected)
+        : Promise.reject(new Error("No answer."))
+    await bot.order(1)
+    await settle()
+    bot.run = "r2"
+    expect(await bot.save()).toBe(true)
+    remote.store.compareAndSwap = swap
+    await new Promise((done) => setTimeout(done, 20))
+    await settle()
+    expect(await readSignals(remote.store, owner)).toHaveLength(1)
+  })
+})
+
+describe("a disk that cannot be written to", () => {
+  it("makes every save wait for the shared store, and says so once it starts and once it ends", async () => {
+    const files = failingFiles()
+    const heard: (string | null)[] = []
+    const bot = start("a", {
+      files,
+      tellDisk: (_owner, problem) => heard.push(problem),
+    })
+    files.fails = "full"
+    expect(await bot.take()).toBe(true)
+    const open = remote.hold()
+    bot.decide(1)
+    let isSaved = false
+    const saving = bot.save().then((is) => (isSaved = is))
+    await settle()
+    expect(isSaved).toBe(false)
+    open()
+    expect(await saving).toBe(true)
+    await bot.log()
+    expect((await stored()).orders).toEqual(["order-1"])
+    expect(heard.at(-1)).toBe("No space left on device.")
+    files.fails = "no"
+    await bot.order(2)
+    await settle()
+    expect(heard.at(-1)).toBeNull()
+    expect((await stored()).orders).toEqual(["order-1", "order-2"])
+  })
+})
+
+describe("a lease that names a later end, taken from a holder that was given up on", () => {
+  /** An order that only the disk of `a` has, under a lease that this clock says still holds. */
+  const stuck = async (): Promise<void> => {
+    const bot = start("a")
+    await bot.take()
+    await settle()
+    remote.trouble = "before"
+    await bot.order(1)
+    remote = slowStore(remote.base)
+    now += 1_000
+  }
+
+  it("counts the newer file on this disk", async () => {
+    await stuck()
+    const next = start("b", {
+      recover: () => Promise.reject(new Error("Nobody should ask.")),
+    })
+    expect(await next.take(true)).toBe(true)
+    expect(next.orders).toEqual(["order-1"])
+    expect((await stored()).orders).toEqual(["order-1"])
+  })
+
+  it("completes the books without that disk, before it takes the lease", async () => {
+    await stuck()
+    const asked: LostJournal[] = []
+    const other = await mkdtemp(join(folder, "other-"))
+    const next = start("b", {
+      folder: other,
+      recover: (books, lost) => {
+        asked.push(lost)
+        const state = JSON.parse(books) as { orders: string[] }
+        return Promise.resolve(JSON.stringify({ ...state, orders: ["found"] }))
+      },
+    })
+    // The first try completes the books, the second takes the lease with them.
+    expect(await next.take(true)).toBe(false)
+    expect(await next.take(true)).toBe(true)
+    expect((await stored()).orders).toEqual(["found"])
+    expect(asked).toMatchObject([{ leaseUntil: now }])
   })
 })

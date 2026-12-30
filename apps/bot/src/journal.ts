@@ -24,7 +24,7 @@ const NOT_CONFIRMED =
 /** The store with a journal in `BOT_JOURNAL_DIR`, or null when that is not set. Throws when the folder cannot be written to. */
 export async function openJournal(
   env: Env,
-  options: Omit<JournalOptions, "folder" | "tell"> & {
+  options: Omit<JournalOptions, "folder" | "tell" | "tellDisk"> & {
     remote: DocumentStore
     log: Log
   }
@@ -46,7 +46,12 @@ export async function openJournal(
     )
   }
   const { log, ...rest } = options
-  return journalStore({ ...rest, folder, tell: copyNews(log) })
+  return journalStore({
+    ...rest,
+    folder,
+    tell: copyNews(log),
+    tellDisk: diskNews(log),
+  })
 }
 
 /** Says when the books cannot be copied and when they are again, each time once. */
@@ -68,6 +73,29 @@ function copyNews(log: Log): (owner: BotOwner, problem: string | null) => void {
       "warn",
       `${who}The books are safe on this computer and could not be copied to the Blob store. The bot tries again. ${sentence(problem)}`,
       { event: "books_not_copied" }
+    )
+  }
+}
+
+/** Says when the journal cannot be written to this computer's disk and when it can again, each time once. */
+function diskNews(log: Log): (owner: BotOwner, problem: string | null) => void {
+  const failing = new Set<string>()
+  return ({ side }, problem) => {
+    const who = side === "real" ? "Real money: " : ""
+    const key = side ?? "paper"
+    if (problem === null) {
+      if (failing.delete(key))
+        log("info", `${who}The bot writes its journal to the disk again.`, {
+          event: "journal_disk_back",
+        })
+      return
+    }
+    if (failing.has(key)) return
+    failing.add(key)
+    log(
+      "warn",
+      `${who}The bot cannot write its journal to this computer's disk, so it saves in the Blob store before each order, which is slower. Free space on the disk, or check it. ${sentence(problem)}`,
+      { event: "journal_disk_failed" }
     )
   }
 }

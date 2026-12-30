@@ -44,7 +44,20 @@ export class OrderTimes {
     private readonly tell: (clientId: string, times: FiveTimes) => void
   ) {}
 
+  /** When each market that has a price closes. */
+  private readonly closes = new Map<string, number>()
+
   hear(event: LiveEvent, now: number): void {
+    // Or the prices of every market there ever was would be copied at each save.
+    if (event.type === "markets") {
+      for (const { ticker, closeTs } of event.markets)
+        this.closes.set(ticker, closeTs)
+      for (const [ticker, closeTs] of this.closes)
+        if (closeTs < now - 60_000) {
+          this.closes.delete(ticker)
+          this.prices.delete(ticker)
+        }
+    }
     if (event.type === "quotes")
       for (const { ticker } of event.quotes) this.prices.set(ticker, now)
     if (event.type === "book") this.prices.set(event.book.ticker, now)

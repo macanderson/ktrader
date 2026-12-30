@@ -40,6 +40,13 @@
  * - Refused, but the store shows this very process: an earlier copy arrived and its
  *   answer got lost. The copying goes on from that version.
  *
+ * A SAVE THAT WAITS counts only once the Blob store has it. Until then this process
+ * reads the books as they were, and none of its new lines goes into the log. So a
+ * save that failed can be made again, with other lines under the same numbers.
+ *
+ * A DISK THAT CANNOT BE WRITTEN TO costs speed only. Every save then waits for the
+ * Blob store, and it is said once.
+ *
  * A save also waits for the Blob store when the run or the order groups change, and
  * when the lease is given up. So whoever comes next knows the ids of every order
  * that can be at the exchange. None of this is between a price and an order: a new
@@ -57,6 +64,8 @@
  * - The disk is gone, or its file is older than the copy: the books in the Blob store
  *   count. What was sent after them is not in them, so `recover` is asked to
  *   complete them before the lease is taken. When it cannot, the lease is not taken.
+ * - The lease names a later end, but its holder was given up on: the same holds. The
+ *   file on this disk counts if it is there, and `recover` is asked if it is not.
  * - The last holder gave the lease up: then the Blob store has everything.
  * - The last holder was a bot without a journal: it wrote to the Blob store only. Its
  *   name is not the one in `journal`, so no file on the disk counts.
@@ -112,6 +121,8 @@ export interface JournalOptions {
   recover?: (text: string, lost: LostJournal) => Promise<string>
   /** Hears why the books of a bot cannot be copied, and null once they are again. */
   tell?: (owner: BotOwner, problem: string | null) => void
+  /** Hears why the disk cannot be written to, and null once it can. */
+  tellDisk?: (owner: BotOwner, problem: string | null) => void
   roomMs?: number
   /** Between two tries to copy. */
   retryMs?: number
@@ -195,8 +206,27 @@ interface Segment {
   text: Promise<string>
 }
 
+/** A version that counts only once the Blob store has it. */
+interface Pending {
+  seq: number
+  next: string
+  until: number
+  reach: string
+  /** What holds once it counts. */
+  apply: () => void
+}
+
+/** The lines of the log could not be copied. The state could. */
+class LinesNotCopied extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause })
+  }
+}
+
 /** Somebody who waits for a copy. */
 interface Waiter {
+  /** Whether it waits for the state only, so that lines that fail are not its business. */
+  isForState: boolean
   isDone: () => boolean
   resolve: (isOurs: boolean) => void
   reject: (error: unknown) => void
@@ -223,6 +253,8 @@ interface Held {
   etag: string
   copiedSeq: number
   copiedReach: string
+  /** A save that waits for the Blob store. */
+  pending: Pending | null
   confirmedUntil: number
   readonly tail: LogTail
   /** The Blob store's log holds another line where one of ours should go. */
@@ -232,8 +264,10 @@ interface Held {
   waiters: Waiter[]
 }
 
-const isBehind = ({ seq, copiedSeq, conflict, lines }: Held): boolean =>
-  seq > copiedSeq || (conflict === null && lines.length > 0)
+const isBehind = (held: Held): boolean =>
+  held.pending !== null ||
+  held.seq > held.copiedSeq ||
+  (held.conflict === null && held.lines.length > 0)
 
 const DOCUMENT =
   /^(bot\/([^/]+)\/(real\/)?)(?:state\.json|signals\/(\d{10})\.jsonl)$/
@@ -249,6 +283,9 @@ class BotJournal {
   private readonly names = new Set<string>()
   /** Books that were completed for one version in the Blob store, so that they are not completed twice. */
   private completed: { etag: string; text: string } | null = null
+  /** The version in the Blob store that was read last. */
+  private seen: { etag: string; state: StateText } | null = null
+  private isDiskFailing = false
   private readonly stateName: string
   private readonly logFolder: string
   private readonly files: JournalFiles
@@ -285,6 +322,7 @@ class BotJournal {
     // With no books there is nothing left to have lost, and a new chain begins where the log ends.
     if (!found) this.isLost = false
     // Whoever reads it says what is wrong with it.
+    this.seen = found && state ? { etag: found.etag, state } : null
     if (!found || !state) return found
     const text = await this.newest(found.etag, state)
     return { body: toBytes(text), etag: found.etag }
@@ -298,25 +336,78 @@ class BotJournal {
     this.seq = Math.max(this.seq, journal.seq)
     // A bot without a journal has written since, or everything was copied before the lease was given up.
     if (journal.holder !== lease.holder || lease.leaseUntil === 0) return text
-    // Its holder may still write. What it writes is its own business.
-    const isOver = lease.leaseUntil <= this.options.now()
-    if (!isOver && !this.names.has(lease.holder)) return text
     if (this.completed?.etag === etag) return this.completed.text
+    // Not kept: a holder that still runs writes on.
     const local = await this.readFile(lease.holder)
-    let whole: string
     if (local?.journal && local.journal.seq >= journal.seq) {
       this.seq = Math.max(this.seq, local.journal.seq)
-      whole = withoutMark({ ...local, lease })
-    } else {
-      const { savedTs } = journal
-      const { leaseUntil } = lease
-      const { recover } = this.options
-      whole = recover
-        ? await recover(text, { owner: this.owner, savedTs, leaseUntil })
-        : text
+      return withoutMark({ ...local, lease })
     }
+    // Its holder may still trade. Whoever gives up on it completes the books then.
+    const isOver = lease.leaseUntil <= this.options.now()
+    if (!isOver && !this.names.has(lease.holder)) return text
+    return this.complete(etag, state)
+  }
+
+  /** The books with what was sent after them, as far as `recover` can tell. */
+  private async complete(etag: string, state: StateText): Promise<string> {
+    const text = withoutMark(state)
+    const { recover, now } = this.options
+    const { journal, lease } = state
+    const whole =
+      recover && journal
+        ? await recover(text, {
+            owner: this.owner,
+            savedTs: journal.savedTs,
+            // A holder that was given up on sends nothing any more.
+            leaseUntil: Math.min(lease.leaseUntil, now()),
+          })
+        : text
     this.completed = { etag, text: whole }
     return whole
+  }
+
+  /**
+   * A lease that is taken although it names a later end: its holder was given up
+   * on. True when the books had to be completed first, so that the caller reads
+   * them again and takes the lease after that.
+   */
+  private async completedNow(
+    holder: string,
+    expected: string | null
+  ): Promise<boolean> {
+    const { seen } = this
+    if (!seen || seen.etag !== expected || this.completed?.etag === expected)
+      return false
+    const { journal, lease } = seen.state
+    if (
+      !journal ||
+      journal.holder !== lease.holder ||
+      lease.holder === holder ||
+      this.names.has(lease.holder) ||
+      lease.leaseUntil <= this.options.now()
+    )
+      return false
+    const local = await this.readFile(lease.holder)
+    if (local?.journal && local.journal.seq >= journal.seq) return false
+    await this.complete(seen.etag, seen.state)
+    return true
+  }
+
+  /** Writes the file of the holder. False when the disk does not take it. */
+  private async keep(holder: string, text: string): Promise<boolean> {
+    const name = this.fileOf(holder)
+    try {
+      await this.files.write(name, text)
+    } catch (error) {
+      this.isDiskFailing = true
+      const why = error instanceof Error ? error.message : String(error)
+      this.options.tellDisk?.(this.owner, why)
+      return false
+    }
+    if (this.isDiskFailing) this.options.tellDisk?.(this.owner, null)
+    this.isDiskFailing = false
+    return true
   }
 
   async saveState(
@@ -340,10 +431,12 @@ class BotJournal {
       return remote.compareAndSwap(this.stateName, text, expected)
     const { holder, leaseUntil } = state.lease
     const { head, outbox } = state.signals
+    if (await this.completedNow(holder, expected)) return null
     this.names.add(holder)
     const seq = ++this.seq
     const next = this.version(state, seq, outbox)
-    await this.files.write(this.fileOf(holder), next)
+    // Without the file the Blob store has these books all the same.
+    await this.keep(holder, next)
     const etag = await remote.compareAndSwap(this.stateName, next, expected)
     if (etag === null) return null
     const isBroken = Boolean(state.signalBreak)
@@ -362,6 +455,7 @@ class BotJournal {
       etag,
       copiedSeq: seq,
       copiedReach: reachOf(state),
+      pending: null,
       confirmedUntil: leaseUntil,
       tail: { last: null },
       conflict: null,
@@ -391,34 +485,42 @@ class BotJournal {
     if (state.lease.holder !== held.holder) return null
     const { leaseUntil } = state.lease
     const changes = this.linesAfter(held, state)
-    const seq = held.seq + 1
+    // A number of its own for every try, so that the newer file always wins.
+    const seq = ++this.seq
     const next = this.version(
       state,
       seq,
       state.signalBreak ? state.signals.outbox : changes.lines
     )
-    await this.files.write(this.fileOf(held.holder), next)
+    const isKept = await this.keep(held.holder, next)
     if (held.isLost) return null
-    // From here on it counts.
-    this.seq = seq
-    // The copying may have taken lines off in the meantime. They may stay: a line can be added twice.
-    Object.assign(held, changes, {
-      seq,
-      own: text,
-      next,
-      until: leaseUntil,
-      reach: reachOf(state),
-    })
-    this.wake(held)
+    const reach = reachOf(state)
     const isReleased = leaseUntil === 0
+    /** From here on it counts. */
+    const apply = (): void => {
+      // The copying may have taken lines off in the meantime. They may stay: a line can be added twice.
+      Object.assign(held, changes, {
+        seq,
+        own: text,
+        next,
+        until: leaseUntil,
+        reach,
+      })
+    }
     if (
+      !isKept ||
       isReleased ||
-      held.reach !== held.copiedReach ||
+      reach !== held.copiedReach ||
       // Looked at after the flush: that can take long, too.
       !this.hasRoom(held)
     ) {
-      const isOurs = await this.until(held, () => held.copiedSeq >= seq)
+      held.pending = { seq, next, until: leaseUntil, reach, apply }
+      this.wake(held)
+      const isOurs = await this.until(held, () => held.copiedSeq >= seq, true)
       if (!isOurs) return null
+    } else {
+      apply()
+      this.wake(held)
     }
     // The lines are in the outbox of what was copied, so whoever comes next adds them if this process does not.
     if (isReleased && this.held === held) this.held = null
@@ -505,10 +607,18 @@ class BotJournal {
       } catch (error) {
         const why = error instanceof Error ? error.message : String(error)
         this.options.tell?.(this.owner, why)
-        for (const { reject } of held.waiters.splice(0)) reject(error)
+        const isOfLines = error instanceof LinesNotCopied
+        // A save that waited has failed. It is made again, or not at all.
+        if (!isOfLines) held.pending = null
+        held.waiters = held.waiters.filter(({ isForState, reject }) => {
+          if (isOfLines && isForState) return true
+          reject(error)
+          return false
+        })
         // The lease is given up, and the lines are in the outbox of the last state. The process may end.
         if (held.copiedSeq === held.seq && held.confirmedUntil === 0) break
-        await sleep(this.retryMs)
+        // A save that came meanwhile does not wait for the next try.
+        if (held.pending === null) await sleep(this.retryMs)
       }
       this.answer(held)
     }
@@ -525,12 +635,15 @@ class BotJournal {
 
   private async copyOnce(held: Held): Promise<void> {
     const { remote } = this.options
-    const { seq, next, until, reach } = held
-    /** The lines that this version of the state names. */
+    const { pending } = held
+    const { seq, next, until, reach } = pending ?? held
+    /** The lines that count so far. Those of a save that waits are not among them. */
     const lines = [...held.lines]
     if (seq > held.copiedSeq) {
       const etag = await remote.compareAndSwap(this.stateName, next, held.etag)
       if (etag === null) return this.lookAgain(held)
+      pending?.apply()
+      if (held.pending === pending) held.pending = null
       Object.assign(held, {
         etag,
         copiedSeq: seq,
@@ -543,14 +656,15 @@ class BotJournal {
     try {
       await appendSignals(remote, this.owner, lines, held.tail)
     } catch (error) {
-      if (!(error instanceof SignalConflict)) throw error
+      if (!(error instanceof SignalConflict)) throw new LinesNotCopied(error)
       // The trader hears of it with its next line, and begins a new log.
       if (!held.isBroken) held.conflict = error
       return
     }
-    const last = lines.at(-1)?.seq ?? 0
-    if (!held.isBroken && held.lines[0] === lines[0])
-      held.lines = held.lines.filter((line) => line.seq > last)
+    // Line by line: a save that waited may have brought a new list meanwhile.
+    const copied = new Set(lines)
+    if (!held.isBroken)
+      held.lines = held.lines.filter((line) => !copied.has(line))
   }
 
   /** The Blob store holds another version than the last one copied. */
@@ -568,11 +682,15 @@ class BotJournal {
   }
 
   /** Waits for a copy. False when the lease is lost. Rejects when a try fails. */
-  private until(held: Held, isDone: () => boolean): Promise<boolean> {
+  private until(
+    held: Held,
+    isDone: () => boolean,
+    isForState = false
+  ): Promise<boolean> {
     if (held.isLost) return Promise.resolve(false)
     if (isDone()) return Promise.resolve(true)
     return new Promise((resolve, reject) => {
-      held.waiters.push({ isDone, resolve, reject })
+      held.waiters.push({ isForState, isDone, resolve, reject })
     })
   }
 

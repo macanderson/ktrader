@@ -61,6 +61,8 @@ export type LogEvent =
   | "books_copied"
   | "books_not_copied"
   | "books_recovered"
+  | "journal_disk_failed"
+  | "journal_disk_back"
   | "unhandled"
   | "crashed"
 
