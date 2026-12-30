@@ -12,7 +12,7 @@ import { callWord } from "@ktrader/ui/lib/words"
 import type { BuyNews } from "../../lib/live"
 import { tickerName } from "../../lib/records"
 
-import type { Cell, Holding, LiveView, PartNow } from "./live"
+import type { Buy, Cell, Holding, LiveView, PartNow } from "./live"
 
 const UPDOWN: MarketKind = "updown"
 
@@ -152,11 +152,12 @@ export const cellWord = ({ state }: Pick<Cell, "state">): string =>
   STATES[state]
 
 /** What an alert says about a buy. */
-export function buyNews(decision: Decision): BuyNews | null {
+export function buyNews({ leg, decision }: Buy): BuyNews | null {
   const { ticker, side, limit, qty } = decision
   if (side === null) return null
   return {
     ticker,
+    leg,
     side,
     title: `The bot called ${callWord(UPDOWN, side)}`,
     detail:

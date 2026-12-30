@@ -138,6 +138,7 @@ describe("respecting the settings", () => {
 describe("telling of a buy of the bot", () => {
   const buy: BuyNews = {
     ticker: spec.ticker,
+    leg: null,
     side: "no",
     title: "The bot called DOWN",
     detail: "Buy 100 at 37¢ or better.",
@@ -319,6 +320,7 @@ describe("browserBanner", () => {
     const { shown, opened, click } = browser("granted")
     const buy: BuyNews = {
       ticker: spec.ticker,
+      leg: null,
       side: "yes",
       title: "The bot called UP",
       detail: "Buy 100 at 55¢ or better.",
@@ -333,6 +335,22 @@ describe("browserBanner", () => {
     })
     click(1)
     expect(opened).toEqual([expect.stringContaining(spec.ticker)])
+  })
+
+  it("lets a strategy's newer buy replace its older one, and no other strategy's", async () => {
+    const { shown } = browser("granted")
+    await browserBanner.ask()
+    const buyOf = (leg: string): BuyNews => ({
+      ticker: spec.ticker,
+      leg,
+      side: "yes",
+      title: "The bot called UP",
+      detail: "Buy 100 at 55¢ or better.",
+    })
+    for (const leg of ["btc", "btc2", "btc"]) showBuy(buyOf(leg))
+    const [, first, neighbor, newer] = shown.map(({ options }) => options.tag)
+    expect(newer).toBe(first)
+    expect(neighbor).not.toBe(first)
   })
 
   it("takes no for an answer", async () => {
