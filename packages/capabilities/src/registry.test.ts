@@ -45,6 +45,11 @@ it("lists each as a tool that every model and MCP client can read", () => {
   for (const { name, description, input } of listAll()) {
     expect(name).toMatch(/^[a-z][a-z_]{2,40}$/)
     expect(description.length).toBeGreaterThan(20)
+    // Every description is sent with every turn, to whatever model and client the
+    // owner connects. OpenAI's API has refused a tool whose description is longer
+    // ("string too long. Expected a string with maximum length 1024"), which fails
+    // the whole turn. Say it in fewer words, or put the detail into the answer.
+    expect(description.length, name).toBeLessThanOrEqual(1_024)
     expect(input).toMatchObject({ type: "object", additionalProperties: false })
   }
   expect(listAll()).toHaveLength(NAMES.length)

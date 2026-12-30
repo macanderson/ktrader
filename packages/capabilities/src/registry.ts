@@ -414,7 +414,7 @@ export const CAPABILITIES = {
   candidates_list: capability({
     title: "List candidate rules",
     description:
-      "Every rule that was written down to be judged on the markets that open after its entry, newest first: its place, when it was written down, what it claims, its rule, the series it is replayed on and what it has to make. An entry never changes and is never taken out, and a later place has to show more before the rule is proposed. Also names the series that a candidate of each kind can name, and those that wait for a test and cannot be named yet, each with the time from which it can once that is set. Says so when the stored list cannot be trusted.",
+      'Every rule that was written down to be judged on the markets that open after its entry, newest first: its place, when it was written, what it claims, its rule, the series it is replayed on and what it has to make. An entry never changes and is never taken out, and a later place needs at least as much before its rule is proposed, mostly more. "test" says how each one stands: its rounds, what a stake of 1 on its claim has become, what it needs for its place, how far it is on the way, when it earned its place or why its test ended, and the days on which it took no round. An earned place says that the markets since the entry spoke for the claim more than chance easily does. It proves nothing and promises nothing. "judged" says up to which day the tests are counted, and why none is shown when the stored list or tests cannot be trusted. Also names the series a candidate can name, and those that wait for a test, each with the time it opens once that is set. system_health says whether the judge still runs.',
     needs: "backtest",
     effect: "read",
     input: z.strictObject({
@@ -430,7 +430,7 @@ export const CAPABILITIES = {
   candidate_write: capability({
     title: "Write a candidate rule down",
     description:
-      "Writes a rule for up-or-down contracts down as a candidate before its first round, with what it claims, the series it is replayed on and what it has to make. The entry gets the next place and can never be changed or taken out, and every later candidate has to show more, so write down only what a backtest could not rule out. The owner has to approve it, one candidate at a time: a second request takes the place of one that still waits. Give either strategy or rule.",
+      "Writes a rule for up-or-down contracts down as a candidate before its first round, with what it claims, the series it is replayed on and what it has to make. The entry gets the next place and can never be changed or taken out. No later candidate has to show less because of it, and most have to show more, so write down only what a backtest could not rule out. The owner has to approve it, one candidate at a time: a second request takes the place of one that still waits. Give either strategy or rule.",
     needs: "backtest",
     effect: "record",
     input: z.strictObject({
@@ -766,6 +766,7 @@ export const CAPABILITIES = {
         "repair",
         "scores",
         "watch",
+        "candidates",
       ]),
     }),
   }),

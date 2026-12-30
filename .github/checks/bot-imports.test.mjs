@@ -27,9 +27,13 @@ const ROOT = join(import.meta.dirname, "../..")
 /** The code of the watch, as paths from the top of the repository. */
 const WATCH = [
   /^packages\/core\/src\/watch\//,
+  /^packages\/live\/src\/candidate-standing\.ts$/,
   /^packages\/live\/src\/candidate-store\.ts$/,
+  /^packages\/live\/src\/candidate-tests\.ts$/,
   /^packages\/live\/src\/gap-sign-standing\.ts$/,
   /^packages\/live\/src\/gap-signs\.ts$/,
+  /^packages\/live\/src\/jobs\/candidate-series-day\.ts$/,
+  /^packages\/live\/src\/jobs\/candidates\.ts$/,
   /^packages\/live\/src\/jobs\/watch\.ts$/,
 ]
 /** A stored document of the watch, named in code. They all lie under "watch/". */
@@ -37,10 +41,11 @@ const WATCH_DOCUMENT = /["'`]watch\/[^"'`\n]*\.json/
 
 /**
  * Where the web app runs the watch and where it reads it: the job that feeds the signs,
- * the readers of the capabilities, and the two capabilities of the list of candidates.
- * They show that this walk can find the watch.
+ * the job that judges the candidates, the readers of the capabilities, and the two
+ * capabilities of the list of candidates. They show that this walk can find the watch.
  */
 const USES_THE_WATCH = [
+  "apps/web/app/api/cron/candidates/route.ts",
   "apps/web/app/api/cron/watch/route.ts",
   "apps/web/server/capabilities/candidates.ts",
   "apps/web/server/capabilities/records.ts",

@@ -11,15 +11,23 @@
  * a second time. With the place comes a share of a budget that never runs out
  * (`candidateShare`). From then on it collects wealth: its evidence of every round,
  * multiplied up from 1 (`CandidateTest`). It has earned its place when its wealth
- * reaches `candidateBar`: 1 / (accepted × share × (found + 1)). `found` is the number
- * of candidates that earned their place before, and `accepted` is the owner's number.
+ * reaches `candidateBar`: 1 / (accepted × share × (found + 1)), and never less than
+ * 1 / accepted. `found` is the number of candidates that earned their place before,
+ * and `accepted` is the owner's number.
  *
  * The guarantee. Take all candidates that have earned their place by some day. The
  * share of them that in truth earn no more than their line is expected to be at most
  * `accepted`. It holds for every dependence between the candidates, and it holds when
- * every candidate is looked at after every round. It needs three things:
+ * every candidate is asked after every round of its own. And each candidate that in
+ * truth earns no more than its line gets its place with a probability of at most
+ * `accepted`, whatever the others do. It needs four things:
  *  - The evidence of a round is fair given everything before it, the rounds of the
  *    other candidates included. evidence.ts makes such evidence: `earnEvidence`.
+ *  - A candidate is asked for its place only while no round of it is open, so at the
+ *    close of a round of its own. Its wealth holds its closed rounds alone. A moment
+ *    that another candidate's result picks, with a round of this one half known, is
+ *    no moment that the past of that wealth decides. candidate-judge.ts asks that
+ *    way: `judgeMoment`.
  *  - Only rounds after the entry count. The rule was chosen with the earlier ones in
  *    view, so they are no evidence.
  *  - A candidate that is changed is a new candidate, with a new place. Otherwise the
@@ -33,6 +41,16 @@
  *
  * The bar falls when another candidate is found. That is part of the rule: one more
  * found candidate makes room for one more false one at the same share.
+ *
+ * Why it never falls below 1 / accepted. The source lets it: with enough candidates
+ * found, the first term sinks below 1, and a candidate whose rounds speak against it
+ * gets its place as one of the false ones that the accepted share pays for. A search
+ * that runs for decades finds many, so in the end every old candidate would get its
+ * place that way. 1 / accepted is what one test alone needs at the accepted share: a
+ * fair wealth that starts at 1 ever reaches it with at most that probability (Ville's
+ * inequality), which is the second guarantee above. The first one stands: its
+ * argument needs only that a candidate has 1 ≤ wealth × accepted × share ×
+ * (found + 1) at the moment it earns its place, and a higher bar keeps that.
  *
  * Wealth is never set back, unlike the level of a detector (e-detector.ts). A test asks
  * whether the rule has earned since its entry. A detector asks whether something
@@ -115,8 +133,8 @@ export const shareSpent = (places: number): number =>
 /**
  * The wealth that the candidate at `place` needs, when `found` candidates have earned
  * their place before it and the owner accepts that the share `accepted` of all found
- * candidates is false. Infinite for a place that is none or a share outside 0 to 1:
- * such a candidate never passes.
+ * candidates is false. Never below 1 / accepted: the file's head says why. Infinite
+ * for a place that is none or a share outside 0 to 1: such a candidate never passes.
  */
 export function candidateBar(
   place: number,
@@ -126,7 +144,7 @@ export function candidateBar(
   const share = candidateShare(place)
   if (!(share > 0) || !(accepted > 0 && accepted < 1) || !(found >= 0))
     return Number.POSITIVE_INFINITY
-  return 1 / (accepted * share * (found + 1))
+  return Math.max(1 / accepted, 1 / (accepted * share * (found + 1)))
 }
 
 export const hasEarnedItsPlace = (

@@ -11,6 +11,7 @@ import { isMoment, isText, orNull, shape } from "@ktrader/db/check"
 /** Every address under /api/cron. */
 export const JOBS = [
   "archive",
+  "candidates",
   "history",
   "minute",
   "news",
