@@ -270,13 +270,14 @@ it("names the locked days that a look tested, and says how many it only learned 
   const database = await openTestDatabase()
   onTestFinished(() => database.close())
   await ensureSchema(database.db)
-  const { tools, asker, result } = await bench()
+  const { tools, asker, run, result } = await bench()
   const backtest = {
     ...tools.backtest,
     database: () => Promise.resolve(database.db),
   }
   const saved = await commit(backtest, { name: "Final", rule: RULE })
   if (!saved.ok) throw new Error(saved.refusal.error)
+  await run()
   // What `backtest_look` does once the owner said yes.
   const look = await runHere(
     {
@@ -296,8 +297,8 @@ it("names the locked days that a look tested, and says how many it only learned 
     days: 8,
     openDaysToLearnFrom: 12,
   })
-  const [run] = (await readSetup(backtest)).datasets[0]?.runs ?? []
-  expect(await result(run?.id)).toEqual(look.value)
+  const { run: id } = look.value as { run?: string }
+  expect(await result(id)).toEqual(look.value)
 })
 
 it("refuses a largest trade below the smallest one, before the run counts", async () => {
