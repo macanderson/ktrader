@@ -106,15 +106,22 @@ export function ordersOfBacktest(
         ...steps,
         step() {
           const before = steps.position()
+          const isResult = (steps.nextTs() ?? 0) >= market.closeTs
           steps.step()
           const after = steps.position()
-          const qty = Math.abs(after.qty) - Math.abs(before.qty)
-          if (qty <= 0) return
-          const paid = (after.cost - before.cost) / qty
+          const change = after.qty - before.qty
+          if (change === 0 || isResult) return
+          const qty = Math.abs(change)
+          // A buy of the other side ends pairs of YES and NO, and each pair pays a dollar at once.
+          const pairs =
+            before.qty * change < 0 ? Math.min(Math.abs(before.qty), qty) : 0
+          const got =
+            after.realized - after.cost - (before.realized - before.cost)
+          const paid = (pairs * PRICE_ONE - got) / qty
           fills.push({
             ticker: market.ticker,
             qty,
-            price: after.qty > 0 ? paid : PRICE_ONE - paid,
+            price: change > 0 ? paid : PRICE_ONE - paid,
             fee: after.fees - before.fees,
           })
         },
