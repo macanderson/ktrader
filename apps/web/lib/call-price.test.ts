@@ -68,8 +68,8 @@ describe("the price on a trade button", () => {
   const MOMENTS = [
     { reason: "just_opened", now: OPEN + 30 * SECOND, over: {} },
     { reason: "closing", now: OPEN + 15 * MINUTE - 10 * SECOND, over: {} },
-    // Less than one contract on offer is no offer.
-    { reason: "no_quote", now: OPEN + 8 * MINUTE, over: { askQty: 50 } },
+    // A price with nothing behind it is no offer.
+    { reason: "no_quote", now: OPEN + 8 * MINUTE, over: { askQty: 0 } },
   ] as const
 
   it("is shown at those moments while the quote is fresh", () => {

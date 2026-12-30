@@ -247,6 +247,12 @@ the bot trades for as long as there is about a cent in the account. A sum in eac
 does not pay for a hundredth buys nothing. A size in contracts is the number that the owner
 typed.
 
+**A market can take whole contracts only.** Kalshi's list of order errors speaks of such
+markets, and nothing in a market says that it is one. So the bot learns it from the refusal
+(`invalid_order_size`). It rounds the order down to whole contracts in the same turn, and
+every later one on that market. A stake that does not pay for one contract buys nothing
+there. The bot does not save this, so after a restart one more order is refused.
+
 The numbers of this example are made up. YES is on offer at 80¢, which is 81.12¢ with the
 fee, and the strategy puts it at 85%. Half of the Kelly stake is then 10.28% of the account:
 
@@ -291,6 +297,11 @@ limits and the same check of the cash as a real order, and it names the limit th
   part, and all of them together no more than one whole stake (`stakeQty`). Two strategies
   with a half each both buy. With a whole stake each, the second one gets what the first
   left.
+- **For a ladder rule one market is an hour** with all of its price levels
+  (`docs/strategies.md`, "Hourly levels above 98¢"). A stake by the edge then counts what
+  is held and on order on any level of the hour, YES and NO each for itself (`lyingOnHour`
+  in `apps/bot/src/ladder-hour.ts`). The 15-minute window that closes with the hour is
+  another market with a stake of its own.
 - **New sizes and limits** apply at the bot's next look, also to a run that is
   under way. The page has four presets that fill in the form. "No limits" is what a new
   account starts with. "Steady", "Bold", and "All in" set shares of the account.
@@ -441,27 +452,30 @@ The fields the page needs most. `BotStatus` in `packages/core/src/bot.ts` has al
 
 **Strategies that go by the nightly numbers** (`entry.numbers`). Where there is no night
 yet, or nothing was learned from its odds, such a strategy has no odds: it buys nothing,
-takes back the bids that wait, and still sells at its prices. `nights` names the series
-with null, and `problem` says so when no strategy of the run can buy. The others go on.
-When the newest night is more than a day and a half old, the bot trades on with it, writes
-its age into its log once an hour, and the server sends a message
-(`docs/operations.md`). Each signal line names its night, `nightTs`.
+takes back the bids that wait, and still sells at its prices. A ladder rule needs the
+night alone (`seriesOnNight` in `apps/bot/src/inputs.ts`). `nights` names the series with
+null, and `problem` says so when no strategy of the run can buy. The others go on. When
+the newest night is more than a day and a half old, the bot trades on with it, writes its
+age into its log once an hour, and the server sends a message (`docs/operations.md`). Each
+signal line names its night, `nightTs`.
 
 **The count of turns.** `counts` (`packages/core/src/records/turn-counts.ts`) has one
-number for each thing that can come of a turn: bought, or the reason why not. The
-reasons are the answers of the rule engine and of the limits, not a second judgement. It
-also counts orders by how they ended, and markets in which something was bought. There
-is a count for today in New York, for the last 24 hours, for the run, and for each of
-the 12 newest windows. The last 24 hours are the hour under way and the 23 before
-it. A turn that comes while the bot is off, starting or only closing counts as `off`, as
-long as its process runs. The counts are part of the books, so a restart goes on with
-them. A new run starts its own count.
+number for each thing that can come of a turn: bought, or the reason why not. A ladder
+rule has one turn each minute for all levels of its hour together, and an hour in which it
+bought is one market. The reasons are the answers of the rule engine and of the limits,
+not a second judgement. It also counts orders by how they ended, and markets in which
+something was bought. There is a count for today in New York, for the last 24 hours, for
+the run, and for each of the 12 newest windows. The last 24 hours are the hour under way
+and the 23 before it. A turn that comes while the bot is off, starting or only closing
+counts as `off`, as long as its process runs. The counts are part of the books, so a
+restart goes on with them. A new run starts its own count.
 
 | Name                               | Counts                                                                           |
 | ---------------------------------- | -------------------------------------------------------------------------------- |
 | `bought`                           | Turns whose order went out                                                       |
 | `fair`, `small_edge`               | No side is worth more than it costs, or not by as much as the rule needs         |
 | `no_odds`, `no_price`, `old_price` | What the rule needs was missing or too old until the turn was over               |
+| `no_strike`                        | A ladder rule did not know the levels around the strike of the 15-minute window  |
 | `limit`, `exchange`                | The rule wanted an order, and a limit or the exchange stood in the way           |
 | `ordered`, `not_sent`              | Orders that were decided, and those given up before they left                    |
 | `filled`, `partly`, `unfilled`     | How the orders that left ended                                                   |
@@ -1255,6 +1269,9 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | `cash.test.ts`                    | When the cash is read at the exchange, and what counts after a refusal for lack of money                          |
 | `another-exchange.test.ts`        | Kalshi lists the next contracts on another of its exchanges: the way there and back, and what stays behind        |
 | `subaccount.test.ts`              | The bot in its own subaccount while a person trades in the main account, and a setting that does not fit the key  |
+| `whole-contracts.test.ts`         | A market that refuses a part of a contract: the same turn, the turns after it, a bid that goes first              |
+| `ladder-*.test.ts`                | An hour of price levels as one market: on paper, with real money, and the whole process with the real engine      |
+| `bid-first.test.ts`               | What the bid of a turn left after a restart, without the index, and without news about the orders                 |
 | `trader.test.ts`                  | The paper bot: starting, limits, save then log then send, stops, results, the quotes after a signal, counted runs |
 | `guards.test.ts`                  | Permission, restart, handover, a lost lease, an order nobody can find, the log and its checker, bad books         |
 | `turn-trace.test.ts`              | The live log: every turn told once, missed turns, refusals                                                        |

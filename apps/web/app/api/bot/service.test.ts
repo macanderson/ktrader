@@ -19,6 +19,7 @@ import {
   PAPER_RUN_PLAN,
 } from "@ktrader/core/go-live/paper-run"
 import type { BotRelease } from "@ktrader/core/release"
+import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { LEARNED_ODDS } from "@ktrader/core/rules/learned-odds"
 import {
   BEST_SETUPS,
@@ -1203,6 +1204,45 @@ describe("a command", () => {
     expect(
       valueOf(await sendCommand(tools, command)).reading.control.plan
     ).toMatchObject({ kind: "set", legs: [{ id: "btc" }, { id: "eth" }] })
+  })
+
+  it("gives the hourly levels as one market only to a bot that can trade them, and leaves the commands of an older one alone", async () => {
+    const tools = bench()
+    const command = {
+      kind: "assign_set",
+      legs: [
+        setLeg("btc", "KXBTC15M", 0.75),
+        setLeg("hour", "KXBTCD", 0.25, "version:ladder-above-98@1"),
+      ],
+    }
+    await writeBotStatus(tools.store, owner, { ...KNOWS_SETS, engine: 5 })
+    await sendCommand(tools, { kind: "assign_set", legs: TWO })
+    const before = await readBotControl(tools.store, owner)
+    expect(before.control.plan).toMatchObject({ kind: "set" })
+    expect(await sendCommand(tools, command)).toMatchObject({
+      ok: false,
+      status: 409,
+      refusal: {
+        reason: "old_bot",
+        error:
+          'This strategy needs engine 6, and the bot on your server has engine 5. Update the bot first with "Move both bots" on the Bot page, then try again.',
+      },
+    })
+    expect(await readBotControl(tools.store, owner)).toEqual(before)
+
+    await writeBotStatus(tools.store, owner, { ...KNOWS_SETS, engine: 6 })
+    expect(
+      valueOf(await sendCommand(tools, command)).reading.control.plan
+    ).toMatchObject({
+      legs: [
+        { id: "btc" },
+        {
+          id: "hour",
+          rule: LADDER_ABOVE_98,
+          markets: [{ series: "KXBTCD", share: 0.25 }],
+        },
+      ],
+    })
   })
 
   it("keeps a rule that the plan holds, and assigns nothing for a rule that the plan has lost", async () => {

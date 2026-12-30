@@ -98,8 +98,9 @@ to nobody new. A bot that trades it is not moved to another one.
 `minEngineVersion` says which engine a strategy version needs. `ENGINE_VERSION` goes up
 when a rule can ask for something that an older engine would leave out or cannot read:
 engine 2 knows an order that pays up to the edge, engine 3 an order that bids first, engine
-4 a size of any height and any number of buys per contract, and engine 5 odds from the
-numbers that are learned again each night. `engineNeeded` says which engine a rule needs.
+4 a size of any height and any number of buys per contract, engine 5 odds from the
+numbers that are learned again each night, and engine 6 the market `ladder`, an hour of
+price levels. `engineNeeded` says which engine a rule needs.
 
 A bot checks its commands with the schema of its own code. With one number or field in the
 rule that this schema does not take, the bot can read none of its commands: it goes on by
@@ -252,6 +253,36 @@ starts, and the strategy's own trades take it up to a whole stake or down to not
 "Size and limits" in `docs/bot.md`. In the setups of the card "Our best setup"
 (`BEST_SETUPS`) every part below a whole stake grows.
 
+## Hourly levels above 98¢
+
+`ladder-above-98@1`, the rule in `packages/core/src/rules/ladder-above-98.ts`, for Bitcoin's
+hourly price levels (`KXBTCD`). It does what `above-98@1` does, for another market:
+`ladder`, one hour with all of its levels. A rule for the market `above` takes each level
+for a market of its own.
+
+- **One hour is one market**, because all of its levels settle on one number. The rule has
+  one memory, one count of orders (`maxEntries`) and one stake for all of them, kept under
+  the ticker of the event (`marketKey` in `rules/ladder.ts`).
+- **It trades the last quarter of the hour**, the time of the 15-minute window that closes
+  with it (`tradingWindow`). The event that ends at 5 PM in New York is open for days, and
+  it is the last quarter there too.
+- **Each look is about four levels**: two at or below the strike of that window and two
+  above it (`nearestStrikes`). While the window's strike is not known, the rule buys
+  nothing.
+- **A look picks one level** (`bestStrike` in `sim/ladder-step.ts`): of those that the rule
+  may buy, the side with the most cents left after the fee. When two leave the same, YES
+  goes before NO, and then the lower level. `stepRule` decides about that one level as about
+  any contract.
+- **Its odds have the tails of the 15-minute window** (`tailsOf`, `Tails` in
+  `pricing/fair-value.ts`). The pages, and rules for the market `above`, get odds of an
+  hourly contract with the tails that were fitted for whole hours.
+- **It needs a night of its coin and nothing else.** It goes by our own odds alone, so it
+  does not wait for a trust that is learned from results of the hourly series.
+- **The levels move in whole cents**, so 99¢ is the one price in the band of the rule.
+
+Whoever runs a ladder rule calls `stepLadder`, or `bestStrike` and then `stepRule`, with the
+memory of the hour. The bot's part is `apps/bot/src/ladder-hour.ts`.
+
 ## The results of a strategy
 
 The Strategies, Bot and Backtest pages show one block for a strategy
@@ -317,6 +348,7 @@ book (`withinBook` in `packages/core/src/rules/within-book.ts`):
 - The price that the rule saw always counts. The order's limit stays what the rule says.
 - The book counts when its best price is the price that the rule saw. Without such a book
   the size that the quote names at that price counts. Without either, nothing is held back.
+  The stream has no books of the hourly levels, so there it is always the size of the quote.
 - What is offered counts to the hundredth, so the rule also buys less than one contract
   when the book has no more.
 

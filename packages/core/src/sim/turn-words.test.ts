@@ -139,6 +139,12 @@ describe("a turn without a decision", () => {
       "14 min left. Turn missed. There was no price."
     )
   })
+
+  it("says of an hour that the strike of the 15-minute window is missing", () => {
+    expect(undecidedWords("no_strike")).toBe(
+      "The hourly levels around the strike of the 15-minute window are not known."
+    )
+  })
 })
 
 describe("what the live log says about an order", () => {

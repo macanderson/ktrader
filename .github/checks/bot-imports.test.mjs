@@ -27,14 +27,21 @@ const ROOT = join(import.meta.dirname, "../..")
 /** The code of the watch, as paths from the top of the repository. */
 const WATCH = [
   /^packages\/core\/src\/watch\//,
+  /^packages\/live\/src\/gap-sign-standing\.ts$/,
   /^packages\/live\/src\/gap-signs\.ts$/,
   /^packages\/live\/src\/jobs\/watch\.ts$/,
 ]
 /** A stored document of the watch, named in code. They all lie under "watch/". */
 const WATCH_DOCUMENT = /["'`]watch\/[^"'`\n]*\.json/
 
-/** The job of the web app that feeds the watch. It shows that this walk can find the watch. */
-const FEEDS_THE_WATCH = "apps/web/app/api/cron/watch/route.ts"
+/**
+ * Where the web app runs the watch and where it reads it: the job that feeds the signs,
+ * and the readers of the capabilities. They show that this walk can find the watch.
+ */
+const USES_THE_WATCH = [
+  "apps/web/app/api/cron/watch/route.ts",
+  "apps/web/server/capabilities/records.ts",
+]
 
 const CODE = /\.[cm]?[jt]sx?$/
 /** Files that only tests load. No process of the bot starts from one. */
@@ -172,13 +179,13 @@ describe("what the bot loads", () => {
 })
 
 describe("the walk of this check", () => {
-  it("finds the watch from the job that feeds it", () => {
-    const { cameFrom } = loadedBy([FEEDS_THE_WATCH])
+  it("finds the watch from the files of the web app that use it", () => {
+    const { cameFrom } = loadedBy(USES_THE_WATCH)
     const reached = [...cameFrom.keys()]
     for (const part of WATCH)
       assert.ok(
         reached.some((path) => part.test(path)),
-        `${FEEDS_THE_WATCH} no longer leads to ${part}. When the watch has moved, bring WATCH in .github/checks/bot-imports.test.mjs up to date.`
+        `None of ${USES_THE_WATCH.join(", ")} leads to ${part} any more. When the watch has moved, bring WATCH and USES_THE_WATCH in .github/checks/bot-imports.test.mjs up to date.`
       )
     assert.ok(
       reached.some((path) => WATCH_DOCUMENT.test(read(path))),

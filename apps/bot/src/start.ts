@@ -44,7 +44,7 @@ import { kalshiClock } from "./clock"
 import { ConfigError, readConfig } from "./config"
 import type { Env } from "./config"
 import { legsTraded, seriesFollower, seriesNeeded } from "./follow"
-import { inputNews, learnedNews, seriesLearned } from "./inputs"
+import { inputNews, learnedNews, seriesLearned, seriesOnNight } from "./inputs"
 import { guarded, openJournal } from "./journal"
 import { bookRecovery, kalshiBookkeeper } from "./journal-recovery"
 import { isOrderOf, legsOfRun } from "./legs"
@@ -309,6 +309,8 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
     /** The series that a run is on for right now, by odds that rest on these numbers. */
     const traded = (numbers?: Numbers): string[] =>
       seriesLearned(books().flatMap(legsTraded), numbers)
+    /** The same for the strategies that need the night alone. */
+    const onNight = (): string[] => seriesOnNight(books().flatMap(legsTraded))
     /** One for each thing that a coin's odds need, so that each says once when it fails and when it is back. */
     const coinNews = new Map<string, ReturnType<typeof inputNews>>()
     const tellOf = (name: string): ReturnType<typeof inputNews> => {
@@ -351,11 +353,11 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
           readNightly().then(
             (reading) => {
               desk.update({ nightly: reading.numbers })
-              return nightNews(reading, traded("nightly"), now)
+              return nightNews(reading, traded("nightly"), now, onNight())
             },
             (error: unknown) => {
               // Nobody misses them while no strategy goes by them.
-              if (traded("nightly").length === 0) return null
+              if ([...traded("nightly"), ...onNight()].length === 0) return null
               throw error
             }
           )

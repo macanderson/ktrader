@@ -11,8 +11,8 @@ import type { MarketSpec, Quote, Side } from "./market"
 import { coinOf, modelProblem } from "./pricing/volatility-coins"
 import type { FairValue, NoTradeReason, Score, Verdict } from "./score"
 import { mirrorBands, snapDown, tickDown } from "./ticks"
-import { CONTRACT, opposite, PRICE_ONE } from "./units"
-import type { Micros, Price } from "./units"
+import { CONTRACT, opposite, PRICE_ONE, qtyFromContracts } from "./units"
+import type { Micros, Price, Qty } from "./units"
 
 export const THRESHOLDS = {
   /** A trade must be expected to earn this much per contract after the fee: 1¢. */
@@ -117,8 +117,8 @@ function obstacle(inputs: ScoreInputs): NoTradeReason | null {
   if (!(now - spec.openTs >= THRESHOLDS.secondsAfterOpen * 1_000))
     return "just_opened"
   if (!quote || quote.bid === null || quote.ask === null) return "no_quote"
-  // Contracts trade in hundredths. A price for less than one whole contract is no offer.
-  if (!(Math.min(quote.bidQty, quote.askQty) >= CONTRACT)) return "no_quote"
+  // Kalshi takes orders down to a hundredth of a contract. A price with nothing behind it is no offer.
+  if (!(Math.min(quote.bidQty, quote.askQty) >= 1)) return "no_quote"
   if (!within(confirmedTs(quote), THRESHOLDS.maxQuoteAgeMs)) return "stale_data"
   if (!fair || !within(confirmedTs(fair), THRESHOLDS.maxIndexAgeMs))
     return "stale_data"
@@ -180,30 +180,36 @@ export function highestPrice(
   return highest
 }
 
-/** Money that leaves the account when this many contracts are bought at once, fee included. */
-function costOf(price: Price, contracts: number, { fees }: MarketSpec): Micros {
-  const qty = contracts * CONTRACT
-  return -cashChange(price, qty, tradeFee(price, qty, fees, "taker"), -1)
-}
+/** Money that leaves the account when this much is bought at once, fee included. */
+const costOf = (price: Price, qty: Qty, { fees }: MarketSpec): Micros =>
+  -cashChange(price, qty, tradeFee(price, qty, fees, "taker"), -1)
 
 /** What following a verdict puts at risk. */
 export const stakeOf = (verdict: Verdict, spec: MarketSpec): Micros =>
-  verdict.kind === "trade" ? costOf(verdict.price, verdict.contracts, spec) : 0
+  verdict.kind === "trade"
+    ? costOf(verdict.price, qtyFromContracts(verdict.contracts), spec)
+    : 0
 
-/** Whole contracts for the share of the Kelly stake, for no more money than is left and no more than are on offer. 0 when there is no room for one. */
+/**
+ * Contracts for the share of the Kelly stake, to the hundredth: for no more money than
+ * is left, and no more than are on offer. 0 when there is no room for a hundredth.
+ */
 function contractsFor(
-  { side, price, worth }: Offer,
+  { side, price, edge }: Offer,
   { spec, quote, bankroll, atRisk, kellyShare = 1, maxTrade }: ScoreInputs
 ): number {
-  const cost = costOf(price, 1, spec)
-  const share = cost / (PRICE_ONE * CONTRACT)
-  const kelly = (worth / PRICE_ONE - share) / (1 - share)
+  // What a contract costs in price units is what a hundredth of it costs in millionths of a dollar.
+  const each = price + feePerContract(price, spec.fees, "taker")
+  const kelly = edge / (PRICE_ONE - each)
   const money = Math.min(
     kellyShare * kelly * bankroll,
     maxTrade ?? Infinity,
     bankroll - atRisk
   )
   const available = (side === "yes" ? quote?.askQty : quote?.bidQty) ?? 0
-  const contracts = Math.floor(Math.min(money / cost, available / CONTRACT))
-  return contracts > 0 ? contracts : 0
+  // A hair above, so that money for exactly ten contracts does not buy 9.99.
+  let qty = Math.floor(Math.min((money / each) * (1 + 1e-12), available))
+  // What an order costs is rounded up, so the last hundredth can cost more than is left.
+  while (qty > 0 && costOf(price, qty, spec) > money) qty -= 1
+  return qty > 0 ? qty / CONTRACT : 0
 }

@@ -1,5 +1,6 @@
-/** The readers of what is written down: the journal, the lab, strategies, the bots and the app itself. */
+/** The readers of what is written down: the journal, the lab, the watch, strategies, the bots and the app itself. */
 import { cardOf } from "@ktrader/capabilities/approval"
+import { readWatchStanding } from "@ktrader/live/gap-sign-standing"
 
 import {
   readAccounts,
@@ -115,6 +116,7 @@ export const recordReaders: Pick<
   Readers,
   | "journal_read"
   | "lab_read"
+  | "watch_read"
   | "strategies_list"
   | "strategy_read"
   | "accounts_read"
@@ -177,6 +179,9 @@ export const recordReaders: Pick<
       problems,
     })
   },
+
+  watch_read: async ({ days }, { tools }) =>
+    yes(await readWatchStanding(tools.store, days)),
 
   async strategies_list(_, { tools }) {
     const [paper, real] = await Promise.all([

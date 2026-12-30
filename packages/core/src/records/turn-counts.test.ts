@@ -91,6 +91,18 @@ describe("the counts of turns", () => {
     expect(outcomeOf({ why: null, needed, sides: [] })).toBe("bought")
   })
 
+  it("counts a look at an hour without the window's strike as a look, and reads it back", () => {
+    const counts = count(noCounts(NOON), NOON, at(NOON), "no_strike")
+    const saved = turnReport(counts, NOON)
+    const report = readTurnReport(JSON.parse(JSON.stringify(saved)))
+    expect(report).toEqual(saved)
+    expect(sumsOf(report?.day ?? {})).toMatchObject({
+      looks: 1,
+      buys: 0,
+      reasons: [{ why: "no_strike", count: 1 }],
+    })
+  })
+
   it("adds the counts up for a page", () => {
     expect(
       sumsOf({

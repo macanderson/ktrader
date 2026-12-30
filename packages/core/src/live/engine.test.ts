@@ -22,7 +22,7 @@ import { BITCOIN_MODEL, modelOf } from "../pricing/volatility-coins"
 import type { CoinModel } from "../pricing/volatility-coins"
 import type { CompleteFrom, LiveEvent, TradesReadAt } from "../stream"
 import { createScenario } from "../testing/scenario"
-import { DOLLAR } from "../units"
+import { CONTRACT, DOLLAR, qtyFromContracts } from "../units"
 import { createEngine } from "./engine"
 import type { Engine, EngineInputs } from "./engine"
 
@@ -622,26 +622,29 @@ describe("prices and verdicts", () => {
 
   it("sizes by the bankroll, the share of the Kelly stake and the largest trade, and follows changes at once", () => {
     const engine = cheap()
-    const contracts = () => {
+    /** In hundredths of a contract. */
+    const size = () => {
       const verdict = verdictAt(engine, 200)
-      return verdict.kind === "trade" ? verdict.contracts : null
+      return verdict.kind === "trade"
+        ? qtyFromContracts(verdict.contracts)
+        : null
     }
     const bankroll = 1_000 * DOLLAR
-    const tenth = contracts() ?? 0
-    expect(tenth).toBeGreaterThan(50)
+    const tenth = size() ?? 0
+    expect(tenth).toBeGreaterThan(50 * CONTRACT)
     engine.update({ settings: { bankroll, risk: "careful" } })
-    expect(contracts()).toBe(Math.floor(tenth / 2))
+    expect(size()).toBe(Math.floor(tenth / 2))
     engine.update({ settings: { bankroll, risk: 5_000 } })
-    // Rounding down happens once, so half of the stake buys up to four more than five times a tenth.
-    expect(contracts()).toBeGreaterThanOrEqual(5 * tenth)
-    expect(contracts()).toBeLessThan(5 * (tenth + 1))
-    // $20 at 61¢ and a fee of 1.67¢: $20 / $0.6267 = 31 contracts.
+    // Rounding down happens once, so half of the stake buys up to four hundredths more than five times a tenth.
+    expect(size()).toBeGreaterThanOrEqual(5 * tenth)
+    expect(size()).toBeLessThan(5 * (tenth + 1))
+    // $20 at 61¢ and a fee of 1.6653¢: $20 / $0.626653 = 31.91 contracts.
     engine.update({
       settings: { bankroll, risk: 10_000, maxTrade: 20 * DOLLAR },
     })
-    expect(contracts()).toBe(31)
+    expect(size()).toBe(3_191)
     engine.update({ settings: { bankroll: 0, risk: "standard" } })
-    expect(contracts()).toBeNull()
+    expect(size()).toBeNull()
   })
 
   it("keeps quiet around a scheduled event", () => {
@@ -1243,7 +1246,7 @@ describe("the hour", () => {
   })
 
   it("spends the bankroll once on contracts that close together, the best trade first", () => {
-    // Most of the bankroll goes into each of them, so there is not enough for both.
+    // Most of the bankroll goes into each of them, so there is not enough for both stakes.
     const sure = learnedWith(1, 0.02, OPEN)
     const engine = start({
       learned: { KXBTC15M: sure, KXBTCD: sure },
@@ -1261,17 +1264,21 @@ describe("the hour", () => {
         (view) => view?.score.verdict
       )
     }
-    // One at 51¢ and a fee of 1.75¢ leaves 45¢ of the 98¢. The other costs 62.67¢.
+    const bought = (contracts: number, price: number): unknown =>
+      expect.objectContaining({ kind: "trade", contracts, price })
+    // The Kelly stake of the first is 75.2% of the 98¢: 1.39 at 52.75¢ with the fee cost 73.33¢.
+    // The other one's would be 78.3%, and the 24.67¢ that are left pay for 0.39 at 62.67¢.
+    expect(views()).toEqual([bought(1.39, 5_100), bought(0.39, 6_100)])
+    // With twice the stake the first takes everything: 1.85 leave 0.41¢, and a hundredth of the other costs 0.63¢.
+    engine.update({ settings: { bankroll: 0.98 * DOLLAR, risk: 20_000 } })
     expect(views()).toEqual([
-      expect.objectContaining({ kind: "trade", price: 5_100, contracts: 1 }),
+      bought(1.85, 5_100),
       { kind: "wait", reason: "no_room" },
     ])
-    // The other way round once the other one is the better bargain.
+    engine.update({ settings: all(0.98) })
+    // The other way round once the other one is the better bargain: 1.52 at 46.73¢ leave 26.96¢, so 0.51 at 52.75¢.
     play(engine, quote(200, 44, 45))
-    expect(views()).toEqual([
-      { kind: "wait", reason: "no_room" },
-      expect.objectContaining({ kind: "trade", price: 4_500 }),
-    ])
+    expect(views()).toEqual([bought(0.51, 5_100), bought(1.52, 4_500)])
   })
 
   it("adds up what every contract takes from the bankroll, one closing time at a time", () => {
@@ -1296,13 +1303,13 @@ describe("the hour", () => {
     )
     const bought = (contracts: number, price: number): unknown =>
       expect.objectContaining({ kind: "trade", contracts, price })
-    // 10 at 51¢ and 15 at 61¢ with their fees make $14.68 of the $20. The Kelly stake of the third is $10.32,
-    // and 7 at 71¢ are what the rest pays for. The next hour has $20 of its own.
+    // 10 at 51¢ and 15.35 at 61¢ with their fees make $14.89 of the $20. The Kelly stake of the third is $10.32,
+    // and 7.04 at 71¢ are what the rest pays for. The next hour has $20 of its own.
     expect(Object.fromEntries(verdicts)).toEqual({
       [middle?.ticker ?? ""]: bought(10, 5_100),
-      [window.ticker]: bought(15, 6_100),
-      [low?.ticker ?? ""]: bought(7, 7_100),
-      [evening[0]?.ticker ?? ""]: bought(12, 5_100),
+      [window.ticker]: bought(15.35, 6_100),
+      [low?.ticker ?? ""]: bought(7.04, 7_100),
+      [evening[0]?.ticker ?? ""]: bought(12.73, 5_100),
     })
   })
 
