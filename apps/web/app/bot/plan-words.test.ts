@@ -371,18 +371,12 @@ describe("the share of a coin in words", () => {
 
   it("says where a part that grows began, and where it is now", () => {
     expect(stakeWords(market)).toBe("25% of the stake to start")
-    expect(stakeWords(market, told(0.44))).toBe(
-      "25% of the stake to start, 44% now"
-    )
-    expect(stakeWords(market, told(1))).toBe(
-      "25% of the stake to start, a whole stake now"
-    )
-    expect(stakeWords(market, told(0))).toBe(
-      "25% of the stake to start, nothing now"
-    )
+    expect(stakeWords(market, told(0.44))).toBe("Stake now 44%, began at 25%")
+    expect(stakeWords(market, told(1))).toBe("Stake now 100%, began at 25%")
+    expect(stakeWords(market, told(0))).toBe("Stake now nothing, began at 25%")
     // While the stakes do not follow, it stays where it began.
     expect(stakeWords(market, told(0.9, false))).toBe(
-      "25% of the stake to start, 25% now"
+      "Stake now 25%, began at 25%"
     )
     // A run that trades another share says nothing about this one.
     expect(stakeWords({ ...market, share: 0.5 }, told(0.9))).toBe(

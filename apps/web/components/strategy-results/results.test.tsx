@@ -60,6 +60,7 @@ const row: StrategyRow = {
   backtested: null,
   assigned: ["paper"],
   trading: [],
+  stakes: [],
 }
 
 const html = renderToStaticMarkup(

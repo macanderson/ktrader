@@ -42,9 +42,9 @@ export const shareWords = (share: number): string =>
   `${Number((share * 100).toFixed(1))}%`
 
 /**
- * The share of one coin of a strategy: "25% of the stake", and for a part that
- * grows where it began, with where it is now once the bot's run says so: "25% of
- * the stake to start, 44% now".
+ * The share of one coin of a strategy: "25% of the stake". For a part that grows
+ * it is "25% of the stake to start", and once the bot's run says where it is,
+ * "Stake now 44%, began at 25%".
  */
 export function stakeWords(
   market: PlanMarket,
@@ -60,10 +60,10 @@ export function stakeWords(
   const read = told?.markets.find((one) => growsFrom(one) < 1)
   const edge = isRunning && read?.share === share ? told?.edge : null
   if (!edge) return `${words} to start`
+  // The bot's own reading. While the stakes do not follow it, the bot buys the share it began with.
   const now = edge.follows ? edge.share : share
-  const nowWords =
-    now >= 1 ? "a whole stake" : now <= 0 ? "nothing" : sharePercent(now)
-  return `${words} to start, ${nowWords} now`
+  const nowWords = now >= 1 ? "100%" : now <= 0 ? "nothing" : sharePercent(now)
+  return `Stake now ${nowWords}, began at ${shareWords(share)}`
 }
 
 /** "Bitcoin, Ethereum, and Solana". */

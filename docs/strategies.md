@@ -252,7 +252,8 @@ The Strategies, Bot and Backtest pages show one block for a strategy
   margins together, which add up as squares. With fewer than 30 trades or 5 days on either
   side the page says that there are too few.
 - **Who trades it.** The bots whose run under way trades it, and the ones that will from
-  their next start on.
+  their next start on. For a part that grows, also where the bot says its stake is now
+  and where it began (`stakeWords`).
 
 `liveStats` gives a bot's trades the numbers of a test: one trade is one market, and a New
 York day counts as one observation. `readStrategyResults` in

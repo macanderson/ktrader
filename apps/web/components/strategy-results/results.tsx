@@ -215,6 +215,11 @@ export function StrategyResults({
               </p>
             ))}
           <p>{tradingWords(row)}</p>
+          {row.stakes.map((line) => (
+            <p key={line} className="figure">
+              {line}
+            </p>
+          ))}
           {backtests !== null && followed && (
             <p className="text-muted-foreground">{backtests}</p>
           )}

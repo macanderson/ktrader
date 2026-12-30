@@ -7,7 +7,7 @@
 import type { BacktestStats, BotPlan, Rule } from "@ktrader/core"
 import { defaultPlan, isBotSilent } from "@ktrader/core"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
-import { rulesOf } from "@ktrader/core/plan-legs"
+import { growsFrom, rulesOf } from "@ktrader/core/plan-legs"
 import { summarizeDays } from "@ktrader/core/sim/stats"
 import {
   bodyHash,
@@ -36,7 +36,9 @@ import { PAST_SERIES } from "@ktrader/live/bars"
 import { DATASETS } from "@ktrader/live/jobs/history"
 import { readStrategies } from "@ktrader/live/strategies"
 
+import { BOT_NAMES } from "../../components/strategy-results/words"
 import { type BotTools, MOST_TRADES, readBot } from "../api/bot/service"
+import { stakeWords } from "../bot/plan-words"
 import { type BotSide, MODES_OF } from "../bot/side"
 import type { BotReading } from "../bot/api"
 import type { RunMoney } from "../../lib/backtest/api"
@@ -104,6 +106,8 @@ export interface StrategyRow {
   assigned: BotSide[]
   /** The bots whose run under way trades it. */
   trading: BotSide[]
+  /** Where the stakes of its parts that grow are now and where they began, a line each. */
+  stakes: string[]
 }
 
 export interface StrategiesRead {
@@ -327,19 +331,42 @@ function assignedHashes(reading: BotReading | null): (string | null)[] | null {
   return hashesOf(reading.control.plan ?? defaultPlan())
 }
 
+/** What the bot says of its run while it is on one. Null else, and while the bot is silent. */
+function runningStatus(reading: BotReading | null): BotReading["status"] {
+  const status = reading?.status
+  return reading &&
+    status?.state === "running" &&
+    !isBotSilent(status.heartbeatTs, reading.now)
+    ? status
+    : null
+}
+
 /** The strategies that the run under way trades. None while no run is. */
 function tradedHashes(reading: BotReading | null): (string | null)[] {
-  const status = reading?.status
-  if (
-    !reading ||
-    !status ||
-    status.state !== "running" ||
-    isBotSilent(status.heartbeatTs, reading.now)
-  )
-    return []
+  const status = runningStatus(reading)
+  if (!status) return []
   if (status.legs) return status.legs.map(({ strategy }) => strategy)
   // An older bot does not say which strategy its run trades.
   return status.strategy ? [status.strategy] : (assignedHashes(reading) ?? [])
+}
+
+/** For each coin of a strategy whose stake grows: where the bot says it is, a line each. */
+function stakeLines(
+  hash: string | null,
+  readings: Record<BotSide, BotReading | null>
+): string[] {
+  return (["paper", "real"] as const).flatMap((side) =>
+    (runningStatus(readings[side])?.legs ?? [])
+      .filter(({ strategy }) => strategy === hash)
+      .flatMap((leg) =>
+        leg.markets
+          .filter((market) => growsFrom(market) < 1)
+          .map(
+            (market) =>
+              `${stakeWords(market, leg)} (${BOT_NAMES[side]}, ${marketName(market.series)})`
+          )
+      )
+  )
 }
 
 /** One strategy where it does not stand under its name, with what its page and its buttons need. */
@@ -465,6 +492,7 @@ async function readEverything(
       backtested: (hash !== null && backtests.get(hash)) || null,
       assigned: sidesOf(assigned),
       trading: sidesOf(trading),
+      stakes: stakeLines(hash, readings),
     }
   }
   const byHash = new Map<string, StrategyRow>()
