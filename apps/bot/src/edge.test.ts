@@ -2,12 +2,15 @@ import type { Position } from "@ktrader/core"
 import { CONTRACT, DEFAULT_EDGE, DOLLAR, readEdge } from "@ktrader/core"
 import { describe, expect, it } from "vitest"
 
+import type { UnboughtSignal } from "./edge"
 import {
   edgeBooksOf,
   forgetEdge,
+  forgetUnbought,
   NO_EDGE,
   noteBought,
   noteOpening,
+  noteUnbought,
   settleEdge,
 } from "./edge"
 
@@ -32,9 +35,18 @@ const yes = (contracts: number, cost: number, fees: number): Position => ({
 const settle = (
   books = NO_EDGE,
   positions: Record<string, Position>,
-  result: "yes" | "no" = "yes"
+  result: "yes" | "no" | null = "yes"
 ) =>
   settleEdge(books, "TEST-1", positions, result, NOW, DEFAULT_EDGE.halfLifeDays)
+/** A signal for YES at 50 cents with a fee of 1.75, of which the rule expected 3 cents. */
+const unbought = (id: string, changes: Partial<UnboughtSignal> = {}) => ({
+  key: KEY,
+  id,
+  side: "yes" as const,
+  expected: 3 * CENT,
+  cost: 51.75 * CENT,
+  ...changes,
+})
 
 describe("the edge that a rule expected of an order", () => {
   it("adds up with its fills, and goes into the tally with the result", () => {
@@ -155,6 +167,82 @@ describe("the edge that a rule expected of an order", () => {
   })
 })
 
+describe("a signal that no order went out for", () => {
+  it("counts as one contract at the price the rule saw, held to the result", () => {
+    const books = noteUnbought(NO_EDGE, "TEST-1", unbought("turn-1"))
+    // YES wins: a dollar for 51.75 cents.
+    const won = settle(books, {})
+    expect(won.signals).toEqual({})
+    expect(readEdge(won.tallies[KEY], NOW, DEFAULT_EDGE)).toMatchObject({
+      orders: 1,
+      contracts: 1,
+      expected: 3 * CENT,
+      made: 48.25 * CENT,
+    })
+    // NO wins: the 51.75 cents are gone.
+    const lost = settle(books, {}, "no")
+    expect(readEdge(lost.tallies[KEY], NOW, DEFAULT_EDGE)).toMatchObject({
+      orders: 1,
+      expected: 3 * CENT,
+      made: -51.75 * CENT,
+    })
+  })
+
+  it("counts once, however often the rule asks again, and once for each turn", () => {
+    let books = noteUnbought(NO_EDGE, "TEST-1", unbought("turn-1"))
+    expect(noteUnbought(books, "TEST-1", unbought("turn-1"))).toBe(books)
+    books = noteUnbought(books, "TEST-1", unbought("turn-2"))
+    books = noteUnbought(books, "TEST-1", unbought("turn-2", { key: "b" }))
+    const settled = settle(books, {})
+    expect(readEdge(settled.tallies[KEY], NOW, DEFAULT_EDGE).orders).toBe(2)
+    expect(readEdge(settled.tallies.b, NOW, DEFAULT_EDGE).orders).toBe(1)
+  })
+
+  it("counts beside the orders that did go out in other turns", () => {
+    let books = noteOpening(NO_EDGE, "r1-a", KEY, 3 * CENT)
+    books = noteBought(books, fill("r1-a", 10), false)
+    books = noteUnbought(books, "TEST-1", unbought("turn-2"))
+    // The order: $4.70 on ten contracts, 47 cents a contract. The signal: 48.25 cents.
+    const settled = settle(books, { r1: yes(10, 510, 20) })
+    expect(settled.tallies[KEY]).toMatchObject({
+      orders: 2,
+      expected: 6 * CENT,
+      made: 95.25 * CENT,
+    })
+  })
+
+  it("gives way to the order, for a rule that asks until its order leaves", () => {
+    // Without turns the signal is named by its side. The order that left later is the same signal.
+    let books = noteUnbought(NO_EDGE, "TEST-1", unbought("yes"))
+    books = noteOpening(books, "r1-a", KEY, 3 * CENT)
+    books = noteBought(books, fill("r1-a", 10), false)
+    const settled = settle(books, { r1: yes(10, 510, 20) })
+    expect(settled.tallies[KEY]).toMatchObject({ orders: 1, made: 47 * CENT })
+    // Another strategy's order on the same market changes nothing for it.
+    let other = noteUnbought(NO_EDGE, "TEST-1", unbought("yes"))
+    other = noteOpening(other, "r1-a", "b", 3 * CENT)
+    other = noteBought(other, fill("r1-a", 10), false)
+    expect(settle(other, { r1: yes(10, 510, 20) }).tallies[KEY]).toMatchObject({
+      orders: 1,
+      made: 48.25 * CENT,
+    })
+  })
+
+  it("is forgotten when its market goes without a result", () => {
+    let books = noteUnbought(NO_EDGE, "TEST-1", unbought("turn-1"))
+    expect(settle(books, {}, null)).toEqual(NO_EDGE)
+    books = noteUnbought(books, "TEST-2", unbought("turn-1"))
+    const kept = forgetUnbought(books, (ticker) => ticker === "TEST-2")
+    expect(Object.keys(kept.signals)).toEqual(["TEST-2"])
+    expect(forgetUnbought(kept, () => true)).toBe(kept)
+  })
+
+  it("stays when the orders and the markets of the books go", () => {
+    const books = noteUnbought(NO_EDGE, "TEST-1", unbought("turn-1"))
+    expect(forgetEdge(books, new Set(), new Set())).toBe(books)
+  })
+})
+
 describe("what is no longer needed", () => {
   it("goes: the orders that are over and the markets that nobody waits for", () => {
     let books = noteOpening(NO_EDGE, "r1-a", KEY, 3 * CENT)
@@ -179,6 +267,7 @@ describe("the saved edge books", () => {
     books = settle(books, { r1: yes(10, 500, 20) })
     books = noteOpening(books, "r1-b", KEY, 2 * CENT)
     books = noteBought(books, { ...fill("r1-b", 5), ticker: "TEST-2" }, false)
+    books = noteUnbought(books, "TEST-3", unbought("turn-1"))
     expect(edgeBooksOf(JSON.parse(JSON.stringify(books)))).toEqual(books)
   })
 
@@ -202,11 +291,18 @@ describe("the saved edge books", () => {
           c: { key: KEY, edge: null },
         },
         open: { "TEST-1": { r1: { key: KEY } }, "TEST-2": "open" },
+        signals: {
+          "TEST-1": [unbought("turn-1")],
+          "TEST-2": [{ ...unbought("turn-1"), side: "up" }],
+        },
       })
     ).toEqual({
       tallies: { [KEY]: tally },
       orders: { a: { key: KEY, edge: 1 }, c: { key: KEY, edge: null } },
       open: {},
+      signals: { "TEST-1": [unbought("turn-1")] },
     })
+    // Books of a bot from before signals were counted have none.
+    expect(edgeBooksOf({ tallies: {}, orders: {}, open: {} })).toEqual(NO_EDGE)
   })
 })

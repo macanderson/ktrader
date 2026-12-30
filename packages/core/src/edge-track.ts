@@ -29,7 +29,7 @@ import type { MarketView } from "./engine"
 import type { Side } from "./market"
 import type { RunMode } from "./orders"
 import type { Rule } from "./rule"
-import { edgeAt, entryPrice } from "./rules/signal"
+import { edgeAt, entryCost, entryPrice } from "./rules/signal"
 import { tradeHash } from "./rules/trade-hash"
 import { CONTRACT, DOLLAR, PRICE_ONE } from "./units"
 import type { Micros, Qty } from "./units"
@@ -90,6 +90,50 @@ export function expectedEdge(
   const edge = edgeAt(rule, side, price, view, which)
   return edge === null ? null : Math.round(edge * (DOLLAR / PRICE_ONE))
 }
+
+/** One contract of a signal that no order went out for. */
+export interface UnboughtContract {
+  /** The edge the rule expected of it. */
+  expected: Micros
+  /** What it would have cost with its fee, at the price the rule saw. */
+  cost: Micros
+}
+
+/**
+ * One contract of a signal whose order did not leave for want of money, so that
+ * the measure goes on while a strategy cannot trade. It counts as bought at the
+ * price the rule saw and held to the result.
+ *
+ * Null where nobody can say what an order would have made: the rule has no odds
+ * or no price, its order waits in the book and may never fill, or the rule sells
+ * before the result at a price that nobody knows now.
+ */
+export function unboughtContract(
+  rule: Rule,
+  side: Side,
+  view: MarketView
+): UnboughtContract | null {
+  const { order, exit } = rule
+  if (order.kind !== "take" || order.bidFirst !== undefined) return null
+  const holds =
+    exit.target === null &&
+    exit.stop === null &&
+    exit.after === null &&
+    exit.beforeClose === null &&
+    !exit.onReversal
+  const price = entryPrice(rule, side, view)
+  const expected = expectedEdge(rule, side, view)
+  if (!holds || price === null || expected === null) return null
+  const cost = Math.round(entryCost(rule, price, view) * (DOLLAR / PRICE_ONE))
+  return { expected, cost }
+}
+
+/** What an unbought contract would have made, once its market has its result. */
+export const unboughtMade = (
+  { cost }: Pick<UnboughtContract, "cost">,
+  side: Side,
+  result: Side
+): Micros => (side === result ? DOLLAR : 0) - cost
 
 export interface EdgeTally {
   /** When the sums were last faded. 0 before the first trade. */

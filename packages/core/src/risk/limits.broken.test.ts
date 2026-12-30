@@ -550,6 +550,7 @@ describe("a good order with one thing broken", () => {
     expect(checkOrder(trap, good.context)).toEqual({
       ok: false,
       reason: "The order or the account could not be read.",
+      forMoney: false,
     })
   })
 })

@@ -94,6 +94,63 @@ const limits = (changes: Partial<RiskLimits>): RiskLimits => ({
   ...changes,
 })
 
+describe("a no for want of money", () => {
+  const forMoney = (
+    request: Partial<OrderRequest>,
+    context: Partial<OrderContext> = {}
+  ): boolean | null => {
+    const check = checkOrder(requestWith(request), contextWith(context))
+    return check.ok ? null : check.forMoney
+  }
+  const NO_LIMITS = limits({
+    maxOrderContracts: null,
+    maxMarketLoss: null,
+    maxOpenLoss: null,
+    maxDailyLoss: null,
+    maxTotalLoss: null,
+    maxDrawdown: null,
+  })
+
+  it("is said of a loss limit, of the largest order and of the cash", () => {
+    const five = { qty: 5 * CONTRACT }
+    expect(
+      forMoney(five, { limits: { ...NO_LIMITS, maxOrderContracts: 4 } })
+    ).toBe(true)
+    // Five contracts at 50 cents can lose $2.50 and their fee.
+    for (const name of [
+      "maxMarketLoss",
+      "maxOpenLoss",
+      "maxDailyLoss",
+      "maxTotalLoss",
+      "maxDrawdown",
+    ] as const)
+      expect(
+        forMoney(five, { limits: { ...NO_LIMITS, [name]: 2 * DOLLAR } })
+      ).toBe(true)
+    expect(
+      forMoney(five, { limits: NO_LIMITS, account: openAccount(2 * DOLLAR) })
+    ).toBe(true)
+    expect(forMoney(five, { limits: NO_LIMITS })).toBeNull()
+  })
+
+  it("is not said of an old price, of the clock, of the pace or of an order that is wrong", () => {
+    expect(forMoney({}, { quoteAgeMs: 60_000 })).toBe(false)
+    expect(forMoney({}, { now: CLOSE - 1_000 })).toBe(false)
+    expect(forMoney({}, { limits: limits({ maxOpenOrders: 0 }) })).toBe(false)
+    expect(
+      forMoney(
+        {},
+        { limits: limits({ maxOrdersPerMinute: 1 }), sentTimes: [NOW] }
+      )
+    ).toBe(false)
+    expect(forMoney({ qty: 0 })).toBe(false)
+    expect(forMoney({}, { limits: null })).toBe(false)
+    // Fees that the worst case does not know are no matter of money either.
+    const spec = market({ fees: { kind: "quadratic", multiplier: 2 } })
+    expect(forMoney({}, { spec })).toBe(false)
+  })
+})
+
 describe("an order that is all right", () => {
   it.each<[string, Partial<OrderRequest>, Partial<OrderContext>]>([
     ["a waiting order", {}, {}],

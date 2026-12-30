@@ -11,6 +11,8 @@ import {
   readEdge,
   type SettledTrade,
   tallyKey,
+  unboughtContract,
+  unboughtMade,
 } from "./edge-track"
 import { kellyShare } from "./rules/signal"
 import { ruleWith, viewWith } from "./sim/testing"
@@ -82,6 +84,53 @@ describe("the edge a rule expects of a contract", () => {
   it("is not known without odds or without a price", () => {
     expect(expectedEdge(ruleWith(), "yes", viewWith())).toBeNull()
     expect(expectedEdge(ruleWith(), "yes", { ...view, ask: null })).toBeNull()
+  })
+})
+
+describe("one contract of a signal that no order went out for", () => {
+  const view = viewWith({ blended: 0.6 })
+
+  it("counts at the price the rule saw, with its fee, and is held to the result", () => {
+    // YES at 50 cents with a fee of 1.75: the rule expected 8.25 cents of it.
+    const contract = unboughtContract(ruleWith(), "yes", view)
+    expect(contract).toEqual({ expected: 82_500, cost: 517_500 })
+    if (contract === null) throw new Error("There is no contract.")
+    // It pays a dollar when YES wins, and nothing when NO does.
+    expect(unboughtMade(contract, "yes", "yes")).toBe(482_500)
+    expect(unboughtMade(contract, "yes", "no")).toBe(-517_500)
+    // NO at 52 cents with a fee of 1.7472.
+    const no = unboughtContract(ruleWith(), "no", view)
+    expect(no).toEqual({ expected: -137_472, cost: 537_472 })
+    if (no === null) throw new Error("There is no contract.")
+    expect(unboughtMade(no, "no", "no")).toBe(462_528)
+    expect(unboughtMade(no, "no", "yes")).toBe(-537_472)
+  })
+
+  it("is not counted where nobody can say what an order would have made", () => {
+    // Without odds the rule expected nothing that could be measured.
+    expect(unboughtContract(ruleWith(), "yes", viewWith())).toBeNull()
+    expect(
+      unboughtContract(ruleWith(), "yes", { ...view, ask: null })
+    ).toBeNull()
+    // An order that waits in the book may never fill.
+    const waits = ruleWith({
+      order: { kind: "wait", offset: 1, cancelAfter: 60, cancelOnMove: null },
+    })
+    expect(unboughtContract(waits, "yes", view)).toBeNull()
+    const bidsFirst = ruleWith({
+      order: { kind: "take", maxSlippage: 0, bidFirst: 20 },
+      every: 60,
+    })
+    expect(unboughtContract(bidsFirst, "yes", view)).toBeNull()
+    // A rule that sells before the result gets a price that nobody knows now.
+    for (const exit of [
+      { target: 5 },
+      { stop: 5 },
+      { after: 60 },
+      { beforeClose: 30 },
+      { onReversal: true },
+    ])
+      expect(unboughtContract(ruleWith({ exit }), "yes", view)).toBeNull()
   })
 })
 

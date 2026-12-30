@@ -166,6 +166,49 @@ describe("stakes that follow the measured edge", () => {
     expect(await held(desk, D)).toBe(151)
   })
 
+  it("come back without money, by the signals that a limit kept from leaving", async () => {
+    const settings = money({ edge: OWN_TRADES })
+    const { desk, show, settle } = await armed(settings)
+    await show(A)
+    await settle(A, "no")
+    expect((await desk.status())?.edge).toMatchObject({ share: 0, orders: 1 })
+    // The owner lets a market lose 40 cents at most. One contract can lose 51.75, so no order leaves.
+    const tight = { ...PAPER_LIMITS, maxMarketLoss: 0.4 * DOLLAR }
+    await desk.control({ limits: tight })
+    await desk.run(READS_SETTINGS_MS)
+    await show(B)
+    expect(await held(desk, B)).toBe(0)
+    await settle(B, "yes")
+    // The signal counts as one contract: 8.25 cents expected, 48.25 made. With the lost order that is still less than nothing.
+    const two = (await desk.status())!.edge!
+    expect(two.share).toBe(0)
+    expect(two.orders).toBeCloseTo(2, 4)
+    await show(C)
+    expect(await held(desk, C)).toBe(0)
+    await settle(C, "yes")
+    // Three orders: 24.75 cents expected and 44.75 made.
+    const three = (await desk.status())!.edge!
+    expect(three.share).toBe(1)
+    expect(three.orders).toBeCloseTo(3, 4)
+    // The limit goes, and the stake is whole again: 8.549% of the $914.6125 in the account buy 151.
+    await desk.control({ limits: PAPER_LIMITS })
+    await desk.run(READS_SETTINGS_MS)
+    await show(D)
+    expect(await held(desk, D)).toBe(151)
+  })
+
+  it("do not count a signal that was turned down for another reason than money", async () => {
+    // No order may be open at all: that is about the pace, and nobody knows what an order would have got.
+    const { desk, show, settle } = await armed(money({ edge: OWN_TRADES }), {
+      ...PAPER_LIMITS,
+      maxOpenOrders: 0,
+    })
+    await show(A)
+    expect(await held(desk, A)).toBe(0)
+    await settle(A, "yes")
+    expect((await desk.status())?.edge).toMatchObject({ share: 1, orders: 0 })
+  })
+
   it("leave the stakes alone when the owner turns the following off, and still measure", async () => {
     const { desk, show, settle } = await armed(
       money({ edge: { ...OWN_TRADES, follows: false } })
