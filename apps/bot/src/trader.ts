@@ -78,7 +78,6 @@ import {
   canonicalJson,
   checksumLike,
   COMES_BACK,
-  CONTRACT,
   contractsText,
   DAY_PAUSE,
   DEFAULT_EDGE,
