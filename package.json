@@ -13,6 +13,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "adr": "node scripts/adr.mjs",
+    "progress": "node scripts/progress.mjs",
     "bot:run": "bash apps/bot/deploy/aws/run-server.sh",
     "bot:update": "bash apps/bot/deploy/aws/update-server.sh"
   },

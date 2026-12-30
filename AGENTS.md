@@ -6,6 +6,9 @@ contract, backtests rules and trades the strategies its owner assigns through a
 separate bot, with real money or on paper.
 Today it serves its owner. It is becoming a paid product for many customers.
 
+First command of every session: `node scripts/progress.mjs start`. It keeps your work safe
+when your account runs out ("Saved work" below). To go on with the work of others: "Resume".
+
 New here? If there is a `handoff/` folder, start with `handoff/README.md`: what is unfinished and what comes next.
 Read `docs/architecture.md` before changing how parts talk to each other: it
 describes what runs today. Read `docs/platform.md` before any work for customers:
@@ -152,16 +155,19 @@ cannot show it, do not merge.
   this repository, a pull request or a CI log. Permissions, legal questions and
   customer matters go to `macanderson/ktrader-data`. ktrader's paid models and
   strategies go to `macanderson/ktrader-contracts`.
-- **Saved work.** An agent can stop at any minute, and an agent on another account
-  has to finish the work. Commit after each step, and at least every 10 minutes
-  while files change. A message that begins with "WIP:" is fine. Read the diff, then
-  push. Keep one handoff note. Write it before the first edit, after each step,
-  before each long wait and at the end. The note says what is done, what comes next
-  and what the code does not show. It ends with a prompt that another agent can start
-  from. Notes go to the branch `handoff` of `macanderson/ktrader-data`, never into
-  this repository. `HOW.md` on that branch shows the form. On the owner's machine the
-  branch is the folder `~/Projects/ktrader-handoff`. Copy this rule into the prompt of
-  every agent you start.
+- **Saved work.** An account can run out at any second, and a session on another account
+  has to finish the work. The first command of every session, and again after a long pause:
+  `node scripts/progress.mjs start`. It saves the whole machine every 150 seconds to the
+  private `macanderson/ktrader-data`, subagents included, and never less than every
+  4 minutes (the owner's decision of 30 December 2026). When it says that your work is not
+  safe, fix that first. Still commit after each step ("WIP:" is fine), read the diff, and
+  push. Keep one handoff note for what the code does not show: what is done, what comes
+  next, and a prompt that another agent can start from. Notes go to the branch `handoff` of
+  `macanderson/ktrader-data`, never into this repository. `HOW.md` there shows the form.
+  Copy this rule into the prompt of every agent you start. `docs/progress.md` has the rest.
+- **Resume.** When the owner says "Resume delivering Ktrader autonomously", or asks to go on
+  with the work on ktrader, follow `.claude/skills/resume-ktrader/SKILL.md`. Before you take
+  up work that you did not start: `node scripts/progress.mjs list`, then `take <lane>`.
 - **Public APIs.** Use documented public APIs only. Do not scrape kalshi.com and do
   not work around rate limits, geo-blocks or bot protection.
 - **Source rights.** Data from Kalshi or a price source, and any number worked out
