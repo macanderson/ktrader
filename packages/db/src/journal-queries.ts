@@ -38,12 +38,7 @@ import { alias } from "drizzle-orm/pg-core"
 import type { DocumentStore } from "./blob"
 import { isMoment } from "./check"
 import type { Db } from "./client"
-import {
-  goOnInPacked,
-  type Source,
-  sourcesOf,
-  withPacked,
-} from "./journal-packed"
+import { allSince, newestOf, type Source, withPacked } from "./journal-packed"
 import { type LeftOut, seriesOfTicker, without } from "./left-out"
 import {
   newestFirst,
@@ -102,7 +97,7 @@ export async function listPredictions(
   const size = pageSize(query.limit, 5_000)
   const made = alias(predictions, "made")
   const columns = getTableColumns(made)
-  const rows = await goOnInPacked(
+  const rows = await newestOf(
     store,
     "predictions",
     { cursor, size, from, to },
@@ -194,38 +189,43 @@ export async function listSettledPicks(
 ): Promise<SettledPick[]> {
   const made = alias(predictions, "made")
   const { ticker, ts, model, blended, seriesTicker, closeTs } = made
-  // By contract and moment: a day that is being moved is in both places.
-  const picks = new Map<string, SettledPick>()
-  for (const source of await sourcesOf(db, store, "predictions", from)) {
-    const rows = await db
-      .select({
-        ticker,
-        ts,
-        model,
-        blended,
-        closeTs: outcomes.closeTs,
-        settledTs: outcomes.settledTs,
-        result: outcomes.result,
-        pickFinish: made.pickFinish,
-        pickSide: made.pickSide,
-        pickBuyUpTo: made.pickBuyUpTo,
-        pickSellFrom: made.pickSellFrom,
-        pickConfidence: made.pickConfidence,
-        quotes: quotesAfter(source, made),
-      })
-      .from(source("made"))
-      .innerJoin(outcomes, eq(outcomes.ticker, ticker))
-      .where(
-        and(
-          gte(ts, from),
-          kind && eq(made.kind, kind),
-          isNotNull(made.pickFinish),
-          madeWith(made, secondsLeft),
-          without(leftOut, seriesTicker, closeTs)
+  const rows = await allSince(
+    store,
+    "predictions",
+    from,
+    (source) =>
+      db
+        .select({
+          ticker,
+          ts,
+          model,
+          blended,
+          closeTs: outcomes.closeTs,
+          settledTs: outcomes.settledTs,
+          result: outcomes.result,
+          pickFinish: made.pickFinish,
+          pickSide: made.pickSide,
+          pickBuyUpTo: made.pickBuyUpTo,
+          pickSellFrom: made.pickSellFrom,
+          pickConfidence: made.pickConfidence,
+          quotes: quotesAfter(source, made),
+        })
+        .from(source("made"))
+        .innerJoin(outcomes, eq(outcomes.ticker, ticker))
+        .where(
+          and(
+            gte(ts, from),
+            kind && eq(made.kind, kind),
+            isNotNull(made.pickFinish),
+            madeWith(made, secondsLeft),
+            without(leftOut, seriesTicker, closeTs)
+          )
         )
-      )
-      .orderBy(ts, ticker)
-    for (const {
+        .orderBy(ts, ticker),
+    (row) => `${row.ticker} ${row.ts}`
+  )
+  return rows.flatMap(
+    ({
       pickFinish,
       pickSide,
       pickBuyUpTo,
@@ -233,7 +233,7 @@ export async function listSettledPicks(
       pickConfidence,
       quotes,
       ...row
-    } of rows) {
+    }) => {
       const pick = toPick({
         pickFinish,
         pickSide,
@@ -241,15 +241,17 @@ export async function listSettledPicks(
         pickSellFrom,
         pickConfidence,
       })
-      if (pick)
-        picks.set(`${row.ticker} ${row.ts}`, {
-          ...row,
-          pick,
-          quotes: quotes.map(([at, bid, ask]) => ({ ts: at, bid, ask })),
-        })
+      return pick
+        ? [
+            {
+              ...row,
+              pick,
+              quotes: quotes.map(([at, bid, ask]) => ({ ts: at, bid, ask })),
+            },
+          ]
+        : []
     }
-  }
-  return [...picks.values()]
+  )
 }
 
 function toPrediction({
@@ -355,7 +357,7 @@ export async function listTierDays(
   const allowed = without(leftOut, seriesOfTicker(tiers.ticker), closeTs)
   /** When the newest market that counts closed, up to a moment. */
   const newestUntil = async (to?: number): Promise<number | undefined> => {
-    const [newest] = await goOnInPacked(
+    const [newest] = await newestOf(
       store,
       "tierResults",
       { size: 0, to },
@@ -383,7 +385,7 @@ export async function listTierDays(
   const total = (value: typeof tiers.yes | typeof tiers.orders) =>
     sql`sum(${value})`.mapWith(Number)
   const measured = sql`filter (where ${tiers.after60s} is not null)`
-  const source = await withPacked(db, store, "tierResults", {
+  const source = await withPacked(store, "tierResults", {
     from,
     to: newest,
   })
@@ -429,7 +431,7 @@ export async function listWhaleOrders(
 ): Promise<Page<ParentOrder>> {
   const size = pageSize(limit)
   const orders = alias(whaleOrders, "orders")
-  const rows = await goOnInPacked(
+  const rows = await newestOf(
     store,
     "whaleOrders",
     { cursor, size },

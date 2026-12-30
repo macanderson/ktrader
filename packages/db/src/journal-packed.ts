@@ -12,14 +12,15 @@
  * counts when each of them is in the file, letter by letter. Until then a day is in both
  * places, and whoever reads both takes each row once.
  *
- * WHERE A ROW IS. The oldest day always goes first, and as a whole. So each table has every
- * row from its oldest one on, and what is older is packed. A result that comes in for a
- * packed day is in Postgres until the next run adds it to the file. A reader asks Postgres
- * first.
- * - A list, newest first, goes on in the packed days where Postgres ends: `goOnInPacked`.
- * - A sum gets the table with the packed rows of its stretch under it: `withPacked`.
- * Both hand packed rows to Postgres as a table (`selectPacked`), so one query says what counts,
- * wherever a row is. A column that a later migration adds is null in older files.
+ * WHERE A ROW IS. In its table, or packed, or for a moment in both. The oldest day goes
+ * first, and as a whole. A result that comes in for a packed day is in Postgres until the
+ * next run adds it to the file, so what Postgres has does not say what is packed: only the
+ * list of the files does, and every reader asks for it. It opens the files of its stretch.
+ * - A list, newest first, goes on in the packed days: `newestOf`.
+ * - A long list, oldest first, has them in front: `allSince`.
+ * - A sum gets the table with the packed rows under it: `withPacked`.
+ * All of them hand packed rows to Postgres as a table (`selectPacked`), so one query says
+ * what counts, wherever a row is. A column that a later migration adds is null in older files.
  *
  * SPACE. Postgres uses the space of removed rows again and does not get smaller. Neon forgets
  * the counts that autovacuum goes by whenever it sleeps, so `freeSpace` has to say it.
@@ -48,8 +49,9 @@ const DAY_MS = 86_400_000
 const FOLDER = "journal-packed/"
 
 const TABLES = { predictions, tierResults, whaleOrders }
-const tableOf = (part: keyof typeof TABLES): PgTable => TABLES[part]
 type Part = keyof typeof TABLES
+const PARTS = Object.keys(TABLES) as Part[]
+const tableOf = (part: Part): PgTable => TABLES[part]
 type Row<P extends Part> = (typeof TABLES)[P]["$inferSelect"]
 
 /** The rows of one UTC day, as the tables had them. */
@@ -144,18 +146,15 @@ export function keptDays(
 const isOn = (part: Part, day: number): SQL | undefined =>
   and(gte(MOMENTS[part], day), lt(MOMENTS[part], day + DAY_MS))
 
-/** When the oldest row of a table is from. Null when it is empty. */
-async function oldestIn(db: Db, part: Part): Promise<number | null> {
-  const [row] = await db.select({ ts: min(MOMENTS[part]) }).from(tableOf(part))
-  return row?.ts ?? null
-}
-
 /** The first moment of the oldest day that a table still has rows of. */
 async function oldestDay(db: Db): Promise<number | null> {
-  const found: number[] = []
-  for (const part of Object.keys(TABLES) as Part[])
-    found.push((await oldestIn(db, part)) ?? Infinity)
-  const oldest = Math.min(...found)
+  let oldest = Infinity
+  for (const part of PARTS) {
+    const [row] = await db
+      .select({ ts: min(MOMENTS[part]) })
+      .from(tableOf(part))
+    oldest = Math.min(oldest, row?.ts ?? Infinity)
+  }
   return Number.isFinite(oldest) ? Math.floor(oldest / DAY_MS) * DAY_MS : null
 }
 
@@ -234,8 +233,7 @@ export async function packOldestDay(
 
 /** Lets new rows use the space of the ones that left. Without the right to do it Postgres only warns. */
 export async function freeSpace(db: Db): Promise<void> {
-  for (const table of Object.values(TABLES))
-    await db.execute(sql`vacuum ${table}`)
+  for (const part of PARTS) await db.execute(sql`vacuum ${tableOf(part)}`)
 }
 
 /* Reading */
@@ -270,88 +268,85 @@ function selectPacked(
   return sql`select * from json_populate_recordset(null::${tableOf(part)}, ${JSON.stringify(values)}::json)`
 }
 
+/** The packed days that have rows between two moments, the newest first. */
+const daysWithin = async (
+  store: DocumentStore,
+  { from = -Infinity, to = Infinity }: { from?: number; to?: number }
+): Promise<number[]> =>
+  (await listPackedDays(store)).filter(
+    (day) => day <= to && day + DAY_MS > from
+  )
+
+const packedOn = async (
+  store: DocumentStore,
+  part: Part,
+  day: number
+): Promise<Source> =>
+  sourceOf(selectPacked(part, await rowsOf(store, part, day)))
+
 /**
- * The rows of a list, newest first: those of Postgres, and those of the packed days where it
- * ends. `read` puts the question to one of them. Answers with more than `size` rows when
- * there are more, as `toPage` wants it.
+ * One page of a list, newest first. `read` puts the question to one source at a time. Answers
+ * with more than `size` rows when there are more, as `toPage` wants it.
+ *
+ * Postgres comes first here and in `allSince`: a day that moves meanwhile is then in its file.
  */
-export async function goOnInPacked<T>(
+export async function newestOf<T>(
   store: DocumentStore,
   part: Part,
   {
     cursor,
     size,
-    from = -Infinity,
+    from,
     to = Infinity,
   }: Pick<PageRequest, "cursor"> & { size: number; from?: number; to?: number },
   read: (source: Source) => Promise<T[]>,
   positionOf: (row: T) => Position
 ): Promise<T[]> {
-  const rows = await read(inPostgres(part))
-  if (rows.length > size) return rows
-  const keyOf = (row: T): string => {
-    const { ts, id } = positionOf(row)
-    return `${ts} ${id}`
-  }
-  const found = new Map(rows.map((row) => [keyOf(row), row]))
+  let rows = await read(inPostgres(part))
   const newest = Math.min(readCursor(cursor)?.ts ?? Infinity, to)
-  for (const day of await listPackedDays(store)) {
-    if (day > newest) continue
-    if (found.size > size || day + DAY_MS <= from) break
-    const packed = selectPacked(part, await rowsOf(store, part, day))
-    for (const row of await read(sourceOf(packed)))
-      if (!found.has(keyOf(row))) found.set(keyOf(row), row)
+  for (const day of await daysWithin(store, { from, to: newest })) {
+    const last = rows[size]
+    if (last !== undefined && positionOf(last).ts >= day + DAY_MS) break
+    rows = once(
+      [...rows, ...(await read(await packedOn(store, part, day)))],
+      (row) => `${positionOf(row).ts} ${positionOf(row).id}`
+    ).sort((a, b) => positionOf(b).ts - positionOf(a).ts)
   }
-  // Postgres can have a row that came in for a packed day.
-  return [...found.values()].sort((a, b) => positionOf(b).ts - positionOf(a).ts)
+  return rows
 }
 
-/**
- * The packed days that have rows of a stretch, the oldest first. None when Postgres has all
- * of it, and then the document store is not asked: that is so for everything a page adds up.
- */
-async function packedWithin(
-  db: Db,
+/** Every row since a moment, oldest first. `read` puts the question to one source at a time. */
+export async function allSince<T>(
   store: DocumentStore,
   part: Part,
-  from: number | undefined,
-  to = Infinity
-): Promise<number[]> {
-  if (from !== undefined) {
-    const oldest = await oldestIn(db, part)
-    if (oldest !== null && oldest <= from) return []
-  }
-  return (await listPackedDays(store))
-    .filter((day) => day <= to && day + DAY_MS > (from ?? -Infinity))
-    .reverse()
+  from: number,
+  read: (source: Source) => Promise<T[]>,
+  keyOf: (row: T) => string
+): Promise<T[]> {
+  let rows = await read(inPostgres(part))
+  for (const day of await daysWithin(store, { from }))
+    rows = [...(await read(await packedOn(store, part, day))), ...rows]
+  return once(rows, keyOf)
 }
 
-/** One source for each packed day of a stretch, the oldest first, and then the table. */
-export async function sourcesOf(
-  db: Db,
-  store: DocumentStore,
-  part: Part,
-  from: number
-): Promise<Source[]> {
-  const sources: Source[] = []
-  for (const day of await packedWithin(db, store, part, from)) {
-    const packed = selectPacked(part, await rowsOf(store, part, day))
-    sources.push(sourceOf(packed))
-  }
-  return [...sources, inPostgres(part)]
+/** The first row of each key. */
+const once = <T>(rows: T[], keyOf: (row: T) => string): T[] => {
+  const found = new Map<string, T>()
+  for (const row of rows) if (!found.has(keyOf(row))) found.set(keyOf(row), row)
+  return [...found.values()]
 }
 
 /**
  * A table with the packed rows of a stretch under it, for a sum. A long stretch sends all of
- * its packed rows to Postgres.
+ * its packed rows to Postgres. A day that moves between this and the sum is left out of that
+ * one answer: no page adds up more than what stays in Postgres.
  */
 export async function withPacked(
-  db: Db,
   store: DocumentStore,
   part: Part,
-  { from, to }: { from?: number; to?: number }
+  stretch: { from?: number; to?: number }
 ): Promise<Source> {
-  const days = await packedWithin(db, store, part, from, to)
+  const days = await daysWithin(store, stretch)
   if (days.length === 0) return inPostgres(part)
   const packed: Row<Part>[] = []
   for (const day of days) packed.push(...(await rowsOf(store, part, day)))

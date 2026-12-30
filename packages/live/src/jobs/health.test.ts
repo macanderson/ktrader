@@ -634,7 +634,7 @@ describe("jobsHealth", () => {
     expect(health.ok).toBe(false)
     expect(health.late).toEqual([])
     expect(health.problems).toEqual([
-      "The database holds 630 MB of the 900 MB the journal may fill (70%). At 100% nothing more is copied into it.",
+      "The database holds 630 MB of the 900 MB the journal may fill (70%). At 100% nothing more is copied into it. docs/jobs.md says how to make room.",
     ])
   })
 

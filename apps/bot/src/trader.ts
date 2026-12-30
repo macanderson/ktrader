@@ -60,6 +60,7 @@ import type {
   OrderGateway,
   OrderRequest,
   Permission,
+  PingReport,
   Position,
   Price,
   Qty,
@@ -488,6 +489,8 @@ export interface TraderOptions {
   indexes?: () => string | null
   /** How far Kalshi's clock is ahead of the computer's, for the status alone: `KalshiClock.gapMs`. Every time that the trader is given is Kalshi's already. */
   clockGapMs?: () => number
+  /** How Kalshi answers the pings of this process, for the status alone. */
+  pings?: () => PingReport
   log?: Log
   /** Hears what the rule decides in every turn, and what becomes of every order. */
   trace?: (line: TraceLine, runId: string | null) => void
@@ -667,6 +670,7 @@ const newsOf = (status: BotStatus & BotStatusDetails): string =>
     positionsCheckedTs: status.positionsCheckedTs == null ? null : 0,
     prices: status.prices && { source: status.prices.source },
     clockGapMs: Math.sign(status.clockGapMs ?? 0),
+    pings: null,
   })
 
 /** How often the bot asks for the cash on Kalshi's other exchanges. Nothing is decided by it: it stands on the Bot page. */
@@ -5067,6 +5071,7 @@ export class Trader {
       ...(saved.counts && { counts: turnReport(saved.counts, now) }),
       ...(saved.speed && { speed: speedReport(saved.speed, now) }),
       ...(Math.abs(clockGapMs) >= CLOCK_GAP_MS && { clockGapMs }),
+      ...(this.options.pings && { pings: this.options.pings() }),
     }
   }
 

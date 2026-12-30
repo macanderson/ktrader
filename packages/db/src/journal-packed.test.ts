@@ -263,7 +263,6 @@ describe("packOldestDay", () => {
       db,
       { userId: "owner", role: "owner" },
       {
-        botId: "paper",
         run: run({ startedTs: FIRST, updatedTs: FIRST }),
         orders: [order({ createdTs: FIRST, updatedTs: FIRST })],
         fills: [fill({ ts: FIRST })],
@@ -392,9 +391,9 @@ describe("packOldestDay", () => {
       ).rejects.toThrow("damaged")
       expect(await dump(PACKED)).toEqual(rows)
       await expect(packOldestDay(db, store, END)).rejects.toThrow("damaged")
-      expect((await store.read(nameOf(FIRST)))?.body.toString()).toBe(
-        damaged.toString()
-      )
+      expect(
+        Buffer.from((await store.read(nameOf(FIRST)))!.body).equals(damaged)
+      ).toBe(true)
       expect(await dump(PACKED)).toEqual(rows)
     })
 
@@ -414,22 +413,23 @@ describe("packOldestDay", () => {
     )
   })
 
-  it("asks the document store for nothing when Postgres has all of a stretch", async () => {
+  it("opens no file of a day outside the stretch", async () => {
+    await packOldestDay(db, store, END)
     await packOldestDay(db, store, END)
     const closed: DocumentStore = {
       ...store,
-      list: () => Promise.reject(new Error("Not reachable.")),
+      read: (name) => Promise.reject(new Error(`${name} was opened.`)),
     }
-    const from = DAYS[1]! + HOUR
+    const from = DAYS[2]!
     const secondsLeft = { min: 480, max: 600 }
     expect(await sumTiers(db, closed, { from })).not.toEqual([])
     expect(
       await listSettledPicks(db, closed, { from, secondsLeft })
     ).not.toEqual([])
-    expect((await listPredictions(db, closed, { limit: 9 })).rows).toHaveLength(
-      9
-    )
-    await expect(sumTiers(db, closed)).rejects.toThrow("Not reachable.")
+    const { rows } = await listPredictions(db, closed, { limit: 9 })
+    expect(rows).toHaveLength(9)
+    expect((await listPredictions(db, closed, { from })).rows).toHaveLength(45)
+    await expect(sumTiers(db, closed)).rejects.toThrow("was opened")
   })
 })
 

@@ -434,6 +434,7 @@ The fields the page needs most. `BotStatus` in `packages/core/src/bot.ts` has al
 | `counts`                                                          | How often it looked and what came of it. See "The count of turns". Missing from an older bot           |
 | `speed`                                                           | How late the numbers of its turns were. See "How fast it is". Missing from an older bot                |
 | `clockGapMs`                                                      | How far Kalshi's clock is ahead of the computer's, in ms, below zero when it is behind. Only from 500  |
+| `pings`                                                           | How Kalshi answered its pings since it started. See "Known limits". Missing from an older bot          |
 | `mode`                                                            | Where it trades: `live` for real money, `paper` or `demo`                                              |
 | `limits`                                                          | The limits in force. See "Limits and stops"                                                            |
 | `cash`, `atRisk`, `pnlToday`, `pnlTotal`, `feesTotal`, `drawdown` | Micro-dollars. With `limits` they give the distance to every stop                                      |
@@ -1335,7 +1336,10 @@ only.
   Kalshi does not answer, or has been silent about order books for 13 seconds,
   prices grow old, and above `maxQuoteAgeMs` (5 seconds by default) a buy is
   refused, also one that only sets off what is held. The refusal is in the log. A
-  sale goes out at any age, so that the bot can always get out.
+  sale goes out at any age, so that the bot can always get out. `pings` in the status,
+  `pingsToKalshi` in `ktrader bot_status`, says how many pings were sent and answered
+  since the bot started, how long the slowest answer took, and how many connections were
+  opened. `old_price` in `counts` is how often a turn was refused for the age of a price.
 - **How sure an age is.** The bot dates Kalshi's messages by a question: what comes after
   the answer left Kalshi after the question left the bot. An age is never younger than that
   proves, and it can come out older by about the time a ping takes there and back. The

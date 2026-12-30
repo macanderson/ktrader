@@ -589,6 +589,32 @@ describe("the clock of the bot's computer", () => {
     }
   )
 
+  it("tells how Kalshi answers the pings, with the next sign of life and no save of its own", async () => {
+    const bot = wrongFrom({})
+    await start(bot)
+    await bot.run(1_000)
+    const before = await status(bot)
+    expect(before?.pings).toMatchObject({ opened: 0, sent: 0 })
+    // Every connection counts on.
+    for (const { measure } of bot.hubs)
+      Object.assign(measure!.pings!, {
+        opened: 1,
+        sent: 60,
+        answered: 59,
+        slowestMs: 140,
+      })
+    await bot.run(5_000)
+    expect(await status(bot)).toEqual(before)
+    await bot.run(60_000)
+    expect((await status(bot))?.pings).toEqual({
+      sinceTs: before?.pings?.sinceTs,
+      opened: 1,
+      sent: 60,
+      answered: 59,
+      slowestMs: 140,
+    })
+  })
+
   it("does not take a lease that still runs: the first look waits for Kalshi's time", async () => {
     const other = processWith({})
     await other.run(1_000)

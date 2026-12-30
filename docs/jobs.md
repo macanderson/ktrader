@@ -13,7 +13,7 @@ only check the secret, call the job, log one line and answer with its report.
 | `/api/cron/archive`    | at 43 past every hour | 800 s | Saves finished days of all crypto markets, and tidies up |
 | `/api/cron/record`     | every 5 minutes       | 800 s | One shift of the recorder: 11 minutes of order books     |
 | `/api/cron/pack`       | at 10 past every hour | 800 s | Joins the shifts' parts into hourly files, in two stores |
-| `/api/cron/repair`     | at 16 past every hour | 120 s | Finds contracts that never got a result                  |
+| `/api/cron/repair`     | at 16 past every hour | 120 s | Finds contracts without a result, packs old days         |
 | `/api/cron/scores`     | at 27 and 57 past     | 800 s | Tests every strategy, and our setups, on the saved days  |
 | `/api/cron/watch`      | at 12 and 42 past     | 800 s | Gives the signs of the watch the days saved since        |
 | `/api/cron/candidates` | at 19 and 49 past     | 800 s | Judges the candidate rules on the days saved since       |
@@ -459,6 +459,26 @@ chance and not one an hour for ever. The first run begins 45 days back. It never
 past the oldest minute of the journal that is not in the database yet. It sees the
 contracts that have a prediction in the database (see "What is stored where").
 
+**Room in the database.** Then it moves the days of the journal that are older than
+`JOURNAL_KEEP_DAYS` out of Neon, the oldest first: the `predictions`, `tier_results` and
+`whale_orders` of one UTC day become one file in `journal-packed/`. Without that setting
+every row stays in Neon. `packages/db/src/journal-packed.ts` says how no row is lost and
+how the readers join both. `did.packed` in the answer names the days that were moved. When
+it cannot make room, the job has failed and says why.
+
+- **When to set it.** Neon does not get smaller, it only fills the space again. So set it
+  long before the 70%: with 32 the three tables stop growing after about a month.
+- **What still grows:** `outcomes`, `news_items` and everything of the bots. The results
+  stay because the bots' trades of all time are counted with them.
+- **How fast it fills** follows from the series that the minute job follows
+  (`packages/live/src/follow.ts`). A row takes, with its indexes, about 480 bytes in
+  `predictions`, 200 in `tier_results`, 290 in `whale_orders` and 240 in `outcomes`. A
+  finished contract has one row in `outcomes` and at most four in `tier_results`. A
+  15-minute series makes 1,440 predictions a day. An hourly one makes two for each level.
+- **The login.** The job tells Postgres that the space is free again. The login
+  `ktrader_runtime` may do that once `packages/db/scripts/logins.sql` has run in the form it
+  has now, so run it again where it ran before. Without the right only autovacuum does it.
+
 ## The archive job
 
 `runArchive` in `jobs/archive.ts`. Kalshi keeps minute prices on its quick endpoints
@@ -587,6 +607,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | ------------------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `journal/<yyyy-mm-dd>/<hh-mm>.json`         | minute, news      | `Minute` (`@ktrader/db`): the rows of one minute. Kept 8 hours                                                                       |
 | `journal-archive/<day>/<hh>.json.gz`        | minute            | Every minute of one hour, gzip (`readArchivedHour`). Kept for good                                                                   |
+| `journal-packed/<day>.json.gz`              | repair            | The rows of one old UTC day that are no longer in Neon, gzip (`PackedDay`). Kept for good, the only copy in this form                |
 | `journal-progress.json`                     | minute            | Which minutes are in Neon, and how full it is (`readJournalState`)                                                                   |
 | `journal-payouts.json`                      | minute            | What markets paid that settled between yes and no, until Neon has it                                                                 |
 | `journal-damaged/<day>/<hh-mm>.json`        | minute            | Minutes that could not be copied. Removed after 30 days                                                                              |
@@ -643,7 +664,9 @@ the calls. The Blob store has all of them, in `journal-archive/`.
 `flushJournal` stops copying when the database holds `JOURNAL_LIMIT_MB` (900 when it is
 not set) and reports `database_full`. Then the minutes wait in the Blob store and the
 minute job answers `500` each time it tries. From 70% on every copy says so in the
-minute job's `problems`, and `/api/jobs/health` answers `503`.
+minute job's `problems`, and `/api/jobs/health` answers `503`. 900 is below
+the 1 GB of Neon's free plan, so that the bots can still write their runs when the journal
+may not. Learning and trading do not read these tables: they go on. "The repair job" says how to make room.
 
 ## Readers for the pages
 
@@ -653,15 +676,16 @@ that uses one has to `await connection()` first.
 
 A reader that takes `store` (`getDocuments()`) reads the Blob store. A reader that
 takes `db` (`getDb()`, null when there is none) reads Neon: keep its answer for a
-quarter of an hour, the data does not change faster.
+quarter of an hour, the data does not change faster. One that takes both reads old days
+from the Blob store, where the repair job put them. Up to 30 days it opens no such file.
 
 | Reader                                    | For           | Reads | Returns                                                                   |
 | ----------------------------------------- | ------------- | ----- | ------------------------------------------------------------------------- |
 | `loadNews(store)`                         | News          | Blob  | `{ ts, page }`, `page` is exactly `NewsData`. Null before the first run   |
 | `loadRecentJournal(store, now, minutes?)` | Journal, Flow | Blob  | `{ entries, tierResults, whaleOrders, ts }` of the last minutes           |
-| `loadJournal(db, now, query?)`            | Journal       | Neon  | `JournalPage`: fits `JournalData`, plus `next` and `ts`                   |
-| `loadScores(db, now, query?)`             | Lab, Journal  | Neon  | `{ scores, score, bins, scored }`. `scores` fits `LabView`                |
-| `loadFlowHistory(db, now, query?)`        | Flow          | Neon  | `{ from, totals, days, whales }`, without the sealed weeks                |
+| `loadJournal(db, store, now, query?)`     | Journal       | both  | `JournalPage`: fits `JournalData`, plus `next` and `ts`                   |
+| `loadScores(db, store, now, query?)`      | Lab, Journal  | both  | `{ scores, score, bins, scored }`. `scores` fits `LabView`                |
+| `loadFlowHistory(db, store, now, query?)` | Flow          | both  | `{ from, totals, days, whales }`, without the sealed weeks                |
 | `loadWeights(store, now)`                 | Lab           | Blob  | `{ series, nights, held }[]`: the learner's trust, night by night         |
 | `loadDatasets(store)`                     | Backtest      | Blob  | `{ manifest, through }[]`                                                 |
 | `loadArchive(store)`                      | no page yet   | Blob  | `ArchiveState`                                                            |
@@ -676,7 +700,7 @@ Readers that existed before and that the jobs keep fresh:
 | `readTrust(store, series)`                                                                   | Lab                 | `TrustState` with the last 100 nights    |
 | `readStrategies(store, viewer, series)`                                                      | Strategies          | `StrategiesRecord`: each version's days  |
 | `loadDataset`, `readShard`, `isLocked` (`@ktrader/db`)                                       | Backtest            | A dataset, a shard, whether it is locked |
-| `listPredictions`, `listTierDays`, `listWhaleOrders`, `listNews`, `sumTiers` (`@ktrader/db`) | Journal, Flow, News | Pages of rows from Neon                  |
+| `listPredictions`, `listTierDays`, `listWhaleOrders`, `listNews`, `sumTiers` (`@ktrader/db`) | Journal, Flow, News | Pages of rows, old days included         |
 
 Notes for whoever wires a page:
 
@@ -706,7 +730,7 @@ Notes for whoever wires a page:
   Postgres like any others. `listPredictions`, `sumTiers`, `listTierDays` and
   `listWhaleOrders` take `leftOut`: by series, the moment after which its markets
   are left out (`packages/db/src/left-out.ts`). `sealedSeries(now)` in
-  `jobs/seal.ts` is what to pass: the rows are then never read. The readers above
+  `jobs/seal.ts` is what to pass: the rows then never leave Postgres. The readers above
   do it by themselves, going by the `now` they are given.
 - **Backtest.** The trials of a rule are personal: `listTrials`, `countTried` and
   `findLockedTrial` in `@ktrader/db`.
@@ -715,15 +739,16 @@ Notes for whoever wires a page:
 
 ## Settings
 
-| Variable                                  | Needed for                                             |
-| ----------------------------------------- | ------------------------------------------------------ |
-| `CRON_SECRET`                             | Every job. Vercel sends it by itself once it is set    |
-| `BLOB_STORE_ID`                           | Everything the jobs keep                               |
-| `DATABASE_URL`                            | The permanent journal                                  |
-| `JOURNAL_LIMIT_MB`                        | How far the database may fill. 900 when not set        |
-| `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY` | Live prices for the desk. Without it prices are polled |
-| `RECORDER_*`                              | The record and pack jobs: `docs/recorder-on-vercel.md` |
-| `SOURCE_CONTACT`                          | News and release dates from BLS, see "The news job"    |
+| Variable                                  | Needed for                                                                                         |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `CRON_SECRET`                             | Every job. Vercel sends it by itself once it is set                                                |
+| `BLOB_STORE_ID`                           | Everything the jobs keep                                                                           |
+| `DATABASE_URL`                            | The permanent journal                                                                              |
+| `JOURNAL_LIMIT_MB`                        | How far the database may fill. 900 when not set                                                    |
+| `JOURNAL_KEEP_DAYS`                       | How many days of the journal stay in Neon, at least 31. Not set: all of them. See "The repair job" |
+| `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY` | Live prices for the desk. Without it prices are polled                                             |
+| `RECORDER_*`                              | The record and pack jobs: `docs/recorder-on-vercel.md`                                             |
+| `SOURCE_CONTACT`                          | News and release dates from BLS, see "The news job"                                                |
 
 To run a job by hand:
 

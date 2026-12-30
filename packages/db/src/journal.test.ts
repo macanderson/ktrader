@@ -241,7 +241,7 @@ describe("the journal's limit", () => {
     expect(isNearlyFull(at(699_999_999))).toBe(false)
     expect(isNearlyFull(at(700_000_000))).toBe(true)
     expect(spaceInWords(at(700_000_000))).toBe(
-      "The database holds 700 MB of the 1000 MB the journal may fill (70%). At 100% nothing more is copied into it."
+      "The database holds 700 MB of the 1000 MB the journal may fill (70%). At 100% nothing more is copied into it. docs/jobs.md says how to make room."
     )
   })
 })

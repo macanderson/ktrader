@@ -48,7 +48,7 @@ export async function sumTiers(
   const total = (value: typeof tiers.yes | typeof tiers.orders) =>
     sql`sum(${value})`.mapWith(Number)
   const measured = sql`filter (where ${tiers.after60s} is not null)`
-  const source = await withPacked(db, store, "tierResults", { from, to })
+  const source = await withPacked(store, "tierResults", { from, to })
   const rows = await db
     .select({
       tier: tiers.tier,
