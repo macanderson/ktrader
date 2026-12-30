@@ -23,7 +23,6 @@ import type { DatasetShard, DocumentStore } from "@ktrader/db"
 import { loadDataset, readShard, unpackBars } from "@ktrader/db"
 import { coinOfTicker } from "@ktrader/kalshi/coins"
 
-import { PAST_SERIES } from "../bars"
 import type { CandidateGapReason, LackingPart } from "../candidate-tests"
 import { watchWaitsUntil } from "../gap-signs"
 import { keptTrustOn, readTrust } from "../trust"
@@ -63,13 +62,16 @@ export interface CandidateSeriesRead {
  * The markets of one series that closed on the UTC day `place`, and what of them is not
  * at hand. Read the history state before this is called: the list of saved days that
  * is read here is then at least as far along.
+ *
+ * @param waitsUntil `watchWaitsUntil`, which is what runs. A test gives another.
  */
 export async function readCandidateSeriesDay(
   store: DocumentStore,
   { history, nights }: CandidateUpstream,
   series: string,
   place: number,
-  wants: CandidateWants
+  wants: CandidateWants,
+  waitsUntil: typeof watchWaitsUntil = watchWaitsUntil
 ): Promise<CandidateSeriesRead> {
   const dayStart = place * DAY
   const dayEnd = dayStart + DAY
@@ -101,7 +103,8 @@ export async function readCandidateSeriesDay(
     },
   })
 
-  const until = watchWaitsUntil(series)
+  const until = waitsUntil(series)
+  // Only a day that begins when the wait is over: nothing of a market from before is read.
   if (until === null || dayStart < until) {
     lack("every", "watch_waits", false)
     return read([])
@@ -148,12 +151,12 @@ export async function readCandidateSeriesDay(
   ] as const
   for (const { numbers, who, isWanted } of kinds) {
     if (!isWanted) continue
-    // Learning goes on for these series only (`jobs/learn.ts`).
-    const isFollowed =
-      PAST_SERIES.includes(series) && (numbers === undefined || hasNights)
+    // The learner follows every saved series (`jobs/learn.ts`), and the odds of the
+    // nightly numbers once the coin has nights (`beginNightlyTrust`).
+    const canLearn = numbers === undefined || hasNights
     const trust = await readTrust(store, series, numbers)
     // `advanceStrategies` never replays past the trust either.
-    if (!trust || trust.through < lastClose) lack(who, "no_trust", isFollowed)
+    if (!trust || trust.through < lastClose) lack(who, "no_trust", canLearn)
     else if (markets.some(({ openTs }) => !keptTrustOn(trust, openTs)))
       // The trust is past the day and no longer keeps its night: it will not come back.
       lack(who, "no_trust", false)

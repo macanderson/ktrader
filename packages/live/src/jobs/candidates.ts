@@ -155,27 +155,32 @@ export async function runCandidates(
   const isOver = (): boolean => signal.aborted || clock.now() >= end
   let lease: Lease | null = null
 
-  /** Null with `did.problem` set when nothing may be judged. */
+  /** Null when nothing may be judged: `did` then says why, and that the judge is behind. */
   const stand = async (): Promise<Standing | null> => {
     const [list, tests] = await Promise.all([
       readCandidateList(store),
       readCandidateTests(store),
     ])
     const record = tests.record ?? startCandidateTests()
-    did.problem =
+    const cannot = (problem: string): null => {
+      did.state = "behind"
+      did.problem = problem
+      return null
+    }
+    const problem =
       list.problem ??
       tests.problem ??
       candidateTestsListProblem(list.entries, record)
-    if (did.problem !== null) return null
+    if (problem !== null) return cannot(problem)
     const planOf = new Map<number, CandidatePlan>()
     for (const entry of list.entries) {
       const plan = candidatePlanOf(entry)
-      if (!plan) {
-        // Not skipped: the rule of an entry stays readable for as long as the catalog's
-        // published versions do, so this is a version of the code from before the entry.
-        did.problem = `The rule at place ${entry.place.toString()} of the list of candidates cannot be read by this version of ktrader. No candidate is judged until a version runs that reads it.`
-        return null
-      }
+      // Not skipped: the rule of an entry stays readable for as long as the catalog's
+      // published versions do, so this is a version of the code from before the entry.
+      if (!plan)
+        return cannot(
+          `The rule at place ${entry.place.toString()} of the list of candidates cannot be read by this version of ktrader. No candidate is judged until a version runs that reads it.`
+        )
       planOf.set(entry.place, plan)
     }
     const met = list.entries
