@@ -1,4 +1,4 @@
-/** The readers of what is written down: the journal, the lab, the watch, strategies, the bots and the app itself. */
+/** The readers of what is written down: the journal, the lab, the watch, the bots and the app itself. */
 import { cardOf } from "@ktrader/capabilities/approval"
 import { readWatchStanding } from "@ktrader/live/gap-sign-standing"
 

@@ -429,15 +429,32 @@ export const CAPABILITIES = {
   strategies_list: capability({
     title: "List strategies",
     description:
-      "Every strategy and saved rule with its results: coin by coin what it made on Kalshi's prices, on paper and with real money, its nightly test on every coin and its newest backtest, both with K Profit Score and K Safety Score, and which bot it is assigned to. The best strategies are those with the highest scores. Under recent stands what a contract made in the last 7, 28 and 90 days, in the test and with each bot. Under proposals stands a better version of a strategy that a bot trades, when the last days show one, with the input that carries it out.",
+      "The best strategies for each kind of contract, with their K Profit Score and K Safety Score of the nightly test, what one contract made in the last 7, 28 and 90 days in the test and with each bot, and which bot each is assigned to. Under proposals stands a better version of a strategy that a bot trades, when the last days show one, with the input that carries it out. strategy_read has every number of one strategy.",
     needs: "backtest",
     effect: "read",
-    input: nothing,
+    input: z.strictObject({
+      series: z
+        .string()
+        .regex(/^[A-Z0-9]{2,40}$/)
+        .nullable()
+        .default(null)
+        .describe(
+          "Only this kind of contract, by Kalshi's name of the series, as KXETH15M. Null for all."
+        ),
+      most: z
+        .int()
+        .min(1)
+        .max(200)
+        .default(6)
+        .describe(
+          "How many strategies of each kind, best first. One that a bot has is always there."
+        ),
+    }),
   }),
   strategy_read: capability({
-    title: "Read a strategy's rule",
+    title: "Read a strategy",
     description:
-      "The full rule behind one strategy: when it buys, how, how much and when it sells.",
+      "One strategy whole. Its rule in words and as data: when it buys, how, how much and when it sells. And its results on every kind of contract: what it made on Kalshi's prices, on paper and with real money, in all and in the last 7, 28 and 90 days, its nightly test with the K Profit Score and the K Safety Score, and its newest backtest.",
     needs: "backtest",
     effect: "read",
     input: z.strictObject({ strategy }),

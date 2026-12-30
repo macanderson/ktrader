@@ -406,7 +406,8 @@ still tested on the past, or after the nightly job has failed for days.
   plan as it was (`apps/web/app/strategies/proposals.ts`). It names the plan that it was made
   for (`onPlan`), and the server refuses it once the bot has another one, so an old page never
   undoes a later change. During a paper run the page asks first. Agents read the same proposals in
-  `strategies_list`, with the input that carries one out. The owner decides on it.
+  `strategies_list`, with the input that carries one out. An agent may do that by itself, as an act
+  of its own that is written down (`docs/agent.md`).
 
 ## Size and limits
 

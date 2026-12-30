@@ -1,8 +1,27 @@
-/** What an agent reads of the strategies: the list with its results, and one of them. */
-import type { RecentEdge } from "@ktrader/core/strategy/recent"
+/**
+ * What an agent reads of the strategies: a list that says which is best for each kind of
+ * contract (`strategies_list`), and one strategy with every number (`strategy_read`).
+ *
+ * The list has to stay far below what a model is given of an answer (`forModel`). With every
+ * number of every strategy it was several times as long, so a model saw the first few
+ * strategies and never what the last days propose.
+ */
+import type { BacktestStats } from "@ktrader/core"
+import { byKProfit, type KScores } from "@ktrader/core/account"
+import {
+  bodyHash,
+  findVersion,
+  versionName,
+} from "@ktrader/core/strategy/catalog"
+import {
+  edgeOf,
+  type RecentDays,
+  type RecentEdge,
+} from "@ktrader/core/strategy/recent"
 
 import {
   readStrategiesPage,
+  readStrategyResults,
   type StrategyRow,
   type Traded,
 } from "../../app/strategies/load"
@@ -11,7 +30,163 @@ import type { Proposal } from "../../app/strategies/proposals"
 
 import { plainMarkets } from "./bot-sets"
 import { no, type Readers, yes } from "./handler"
-import { at, plainMoney, plainRule, plainStats } from "./plain"
+import { at, inCents, plainMoney, plainRule, plainStats } from "./plain"
+
+/* The list */
+
+/** "1.21 ± 0.95 cents, 140 trades": what one contract made on average after fees, and how far chance can move that. */
+function edgeWords(stats: BacktestStats | null): string {
+  if (!stats?.trades) return "no trades"
+  const { net, margin, trades } = stats
+  return `${inCents(net).toFixed(2)} ± ${inCents(margin).toFixed(2)} cents, ${trades} trades`
+}
+
+/** Undefined, and so left out of the answer, when there was no trade in 90 days. */
+function lastDays(recent: readonly RecentEdge[] | undefined) {
+  if (!recent?.some(({ stats }) => stats.trades > 0)) return undefined
+  const words = (days: RecentDays): string => edgeWords(edgeOf(recent, days))
+  return {
+    last7Days: words(7),
+    last28Days: words(28),
+    last90Days: words(90),
+  }
+}
+
+/** One strategy on one series. */
+interface OnSeries {
+  series: string
+  row: StrategyRow
+  /** What a person calls the contracts: "Ethereum". */
+  contracts: string
+  scores: KScores | null
+  /** Why it has no scores, where it has none. */
+  unscored: string
+}
+
+function onEverySeries(row: StrategyRow): OnSeries[] {
+  const tested = row.nightly.map(({ series, market, line }): OnSeries => {
+    const account = line && "account" in line ? line.account : null
+    return {
+      ...{ series, row, contracts: market },
+      scores: account?.kScores ?? null,
+      unscored:
+        line === null
+          ? "No night has tested it yet"
+          : "problem" in line
+            ? line.problem
+            : account?.kScores === null
+              ? "Too few days to score"
+              : "Not scored",
+    }
+  })
+  const others = row.coins
+    .filter(({ series }) => !tested.some((one) => one.series === series))
+    .map(({ series, name }) => ({
+      ...{ series, row, contracts: name },
+      scores: null,
+      unscored: "The night does not test it",
+    }))
+  return [...tested, ...others]
+}
+
+/** Best first, as `byKProfit` says. What has no scores comes last, in the order of the catalog. */
+const byScores = (a: OnSeries, b: OnSeries): number =>
+  a.scores && b.scores
+    ? byKProfit(a.scores, b.scores)
+    : Number(!a.scores) - Number(!b.scores)
+
+const isOnDuty = ({ assigned, trading }: StrategyRow): boolean =>
+  assigned.length > 0 || trading.length > 0
+
+function plainOnSeries({ series, row, scores, unscored }: OnSeries) {
+  const coin = row.coins.find((one) => one.series === series)
+  return {
+    ref: row.ref,
+    ...(scores
+      ? { kProfitScore: scores.profit, kSafetyScore: scores.safety }
+      : { unscored }),
+    test: lastDays(coin?.followed?.recent),
+    withRealMoney: lastDays(coin?.traded.real?.recent),
+    onPaper: lastDays(coin?.traded.paper?.recent),
+  }
+}
+
+const nameOf = ({ ref, name }: StrategyRow): string => {
+  const version = findVersion(ref.replace(/^version:/, ""))
+  return version ? versionName(version) : (name ?? "A rule without a name")
+}
+
+interface Kind {
+  series: string
+  contracts: string
+  best: OnSeries[]
+  notShown: number
+}
+
+/** Each kind of contract with its `most` best strategies, and with every one that a bot has. */
+function kindsWithBest(rows: readonly StrategyRow[], most: number): Kind[] {
+  const bySeries = new Map<string, OnSeries[]>()
+  for (const one of rows.flatMap(onEverySeries))
+    bySeries.set(one.series, [...(bySeries.get(one.series) ?? []), one])
+  return [...bySeries].map(([series, all]) => {
+    const best = [...all]
+      .sort(byScores)
+      .filter(({ row }, place) => place < most || isOnDuty(row))
+    return {
+      series,
+      contracts: all[0]?.contracts ?? series,
+      best,
+      notShown: all.length - best.length,
+    }
+  })
+}
+
+const plainName = (row: StrategyRow) => ({
+  ref: row.ref,
+  name: nameOf(row),
+  note: row.note ?? undefined,
+  assignedTo: row.assigned,
+  tradedNowBy: row.trading,
+  stakesNow: row.stakes.length > 0 ? row.stakes : undefined,
+})
+
+/** Of the rules that stand under no kind of contract. The owner can save any number of them. */
+const MOST_OTHERS = 20
+
+/** A proposal of the page, with the capability and the input that carry it out. Nothing carries it out by itself. */
+const plainProposal = ({ side, from, to, coins, command }: Proposal) => ({
+  bot: side,
+  inPlaceOf: from,
+  trade: to,
+  coins: coins.map(({ name, from: now, to: then }) => ({
+    coin: name,
+    proposed: lastDays(then),
+    onDuty: lastDays(now),
+  })),
+  toCarryOut:
+    command.kind === "assign"
+      ? {
+          capability: "bot_assign_strategy",
+          input: { side, strategy: command.strategy, onPlan: command.onPlan },
+        }
+      : {
+          capability: "bot_assign_strategies",
+          input: {
+            side,
+            onPlan: command.onPlan,
+            strategies: command.legs.map(({ id, strategy, markets }) => ({
+              id,
+              strategy,
+              markets: plainMarkets(markets),
+            })),
+          },
+        },
+})
+
+const HOW_TO_READ =
+  'Every kind of contract has its strategies best first, by the K Profit Score of the nightly test. "1.21 ± 0.95 cents, 140 trades" is what one contract made on average after fees, how far chance can move that average (95 times out of 100), and how many trades it comes from. test is the replay on Kalshi\'s prices, withRealMoney and onPaper are the trades of the bots. assignedTo says which bot has the strategy, on some kind of contract: bot_status says on which. strategy_read has every number of one strategy.'
+
+/* One strategy */
 
 const plainTraded = ({ each, tradesADay, recent }: Traded) => ({
   tradesADay,
@@ -19,11 +194,7 @@ const plainTraded = ({ each, tradesADay, recent }: Traded) => ({
   recent: plainRecent(recent),
 })
 
-const plainStrategy = (row: StrategyRow) => ({
-  ref: row.ref,
-  name: row.name,
-  note: row.note,
-  rule: plainRule(row.rule),
+const plainResults = (row: StrategyRow) => ({
   assignedTo: row.assigned,
   tradedNowBy: row.trading,
   coins: row.coins.map(({ series, name, followed, traded }) => ({
@@ -70,65 +241,72 @@ const plainStrategy = (row: StrategyRow) => ({
 const plainRecent = (recent: readonly RecentEdge[]) =>
   recent.map(({ days, stats }) => ({ lastDays: days, ...plainStats(stats) }))
 
-/** A proposal of the page, with the capability and the input that carry it out. Nothing carries it out by itself. */
-const plainProposal = ({ side, from, to, coins, command }: Proposal) => ({
-  bot: side,
-  inPlaceOf: from,
-  trade: to,
-  coins: coins.map(({ name, from: now, to: then }) => ({
-    coin: name,
-    proposed: plainRecent(then),
-    onDuty: plainRecent(now),
-  })),
-  toCarryOut:
-    command.kind === "assign"
-      ? {
-          capability: "bot_assign_strategy",
-          input: { side, strategy: command.strategy, onPlan: command.onPlan },
-        }
-      : {
-          capability: "bot_assign_strategies",
-          input: {
-            side,
-            onPlan: command.onPlan,
-            strategies: command.legs.map(({ id, strategy, markets }) => ({
-              id,
-              strategy,
-              markets: plainMarkets(markets),
-            })),
-          },
-        },
-})
-
 export const strategyReaders: Pick<
   Readers,
   "strategies_list" | "strategy_read"
 > = {
-  async strategies_list(_, { tools }) {
+  async strategies_list({ series, most }, { tools }) {
     const [paper, real] = await Promise.all([
       tools.bot("paper"),
       tools.bot("real"),
     ])
     const read = await readStrategiesPage({ paper, real })
+    const rows = [...read.strategies.flatMap((one) => one.rows), ...read.own]
+    const kinds = kindsWithBest(rows, most)
+    const asked =
+      series === null ? kinds : kinds.filter((one) => one.series === series)
+    // With a problem nobody knows what stands on this series: then the problem is the answer.
+    if (series !== null && asked.length === 0 && read.problems.length === 0)
+      return no(
+        404,
+        "no_such_series",
+        `Nothing tests or trades a strategy on ${series}. ${kinds.length === 0 ? "No kind of contract has one yet." : `These have one: ${kinds.map((one) => one.series).join(", ")}.`}`
+      )
+    const shown = new Set(
+      asked.flatMap(({ best }) => best.map(({ row }) => row))
+    )
+    const others = read.own.filter((row) => onEverySeries(row).length === 0)
     return yes({
-      strategies: read.strategies.map(({ name, note, rows }) => ({
-        name,
-        note,
-        versions: rows.map(plainStrategy),
-      })),
-      yourOwn: read.own.map(plainStrategy),
       proposals: read.proposals.map(plainProposal),
-      newestNightlyTest: at(read.testedTs),
       strategiesOfEachBot: read.strategiesOn,
       isPaperRunUnderWay: read.paperRunEnds !== null,
+      newestNightlyTest: at(read.testedTs),
       problems: read.problems,
+      howToRead: HOW_TO_READ,
+      kindsOfContracts: asked.map(({ best, ...kind }) => ({
+        ...kind,
+        bestFirst: best.map(plainOnSeries),
+      })),
+      strategies: rows.filter((row) => shown.has(row)).map(plainName),
+      // Nothing tests or trades these, so they have no result to be judged by.
+      rulesWithoutResults: others
+        .slice(0, MOST_OTHERS)
+        .map((row) => ({ ref: row.ref, name: nameOf(row) })),
+      moreRulesWithoutResults: Math.max(0, others.length - MOST_OTHERS),
     })
   },
 
   async strategy_read({ strategy }, { tools }) {
-    const rule = await ruleOf(strategy, await tools.bot("paper"))
-    return rule === null
-      ? no(404, "no_such_strategy", "There is no strategy with this name.")
-      : yes({ ref: strategy, inWords: plainRule(rule), rule })
+    const [paper, real] = await Promise.all([
+      tools.bot("paper"),
+      tools.bot("real"),
+    ])
+    const rule = await ruleOf(strategy, paper)
+    if (rule === null)
+      return no(404, "no_such_strategy", "There is no strategy with this name.")
+    const [found] = await readStrategyResults(
+      { paper, real },
+      { hash: bodyHash(rule) }
+    )
+    return yes({
+      ref: strategy,
+      name: found?.title ?? null,
+      note: found?.row.note ?? null,
+      inWords: plainRule(rule),
+      rule,
+      // Null for a rule that nobody tested, traded or saved.
+      results: found ? plainResults(found.row) : null,
+      problems: found?.problems ?? [],
+    })
   },
 }
