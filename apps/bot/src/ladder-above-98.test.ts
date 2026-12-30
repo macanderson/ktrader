@@ -261,6 +261,24 @@ describe("a hole in the prices", () => {
     expect(sentBy(desk, trader)).toEqual([`${strikeAt(50_000)}-1`])
   })
 
+  it("costs the look when the rule buys none of the other strikes: the one that nobody knows could be the one", async () => {
+    const { desk, trader, lines } = await ladderBot()
+    const { 49_900: _, ...dull } = DULL_LADDER
+    await until(desk, QUARTER + 70_000, dull)
+    expect(sentBy(desk, trader)).toEqual([])
+    expect((await countsOf(desk))?.run).toEqual({ early: 1, old_price: 1 })
+    expect(lines.at(-1)).toBe(
+      "14 min left. Turn missed. The price was too old."
+    )
+    // With a price on every strike the rule's no is an answer.
+    await until(desk, QUARTER + 130_000, DULL_LADDER)
+    expect((await countsOf(desk))?.run).toEqual({
+      early: 1,
+      old_price: 1,
+      fair: 1,
+    })
+  })
+
   it("costs the look when no strike has a price", async () => {
     const { desk, trader } = await ladderBot()
     await until(desk, QUARTER + 30_000, TWO)

@@ -27,7 +27,7 @@ interface Seen {
   why: Undecided | RuledOut
 }
 
-/** What the bot itself waited for at a look, so that the rule decided nothing. */
+/** What the bot itself waited for at a look: the rule decided nothing, or went by what there was once the wait was over. */
 export interface Waiting {
   why: Undecided
   /** What the bot knows of the market meanwhile. Prices that nobody can vouch for are left out: `withoutPrices`. */
@@ -45,6 +45,29 @@ export interface ToldTurn {
 /** Markets that are remembered. Old ones are long closed. */
 const MOST_MARKETS = 100
 const NOT_SEEN = "The bot could not see the market at that moment."
+
+/** What is told of a turn without a decision: what the bot lacked, or why the rule would have bought nothing anyway. */
+function undecidedTurn(
+  { spec, ts }: MarketView,
+  turn: number,
+  why: Seen["why"],
+  isUnseen = false
+): ToldTurn {
+  if (isRuledOut(why)) {
+    const reading = emptyTurn(spec, turn, ts, why)
+    return {
+      words: ruledOutWords(spec, turn, why),
+      reading,
+      outcome: outcomeOf(reading),
+    }
+  }
+  const words = isUnseen && why === "not_seen" ? NOT_SEEN : undecidedWords(why)
+  return {
+    words: missedWords(spec, turn, words),
+    reading: emptyTurn(spec, turn, ts, "missed"),
+    outcome: why,
+  }
+}
 
 export class TurnTracer {
   /** By `marketKey`. */
@@ -85,6 +108,15 @@ export class TurnTracer {
     if (after.pausedUntil !== before.pausedUntil) {
       note(true)
       const judged = judgeTurn(rule, view, turn, sizeOf)
+      // The wait was over, and the rule went by a price that is too old, or by the other strikes of the hour.
+      // That it buys nothing there says nothing about the price that nobody knows. An order that it wants is
+      // checked before it goes.
+      if (judged.request === null && waiting !== null)
+        return undecidedTurn(
+          view,
+          turn,
+          whyUndecided(rule, after, waiting.view, turn, waiting.why)
+        )
       const reading = turnReading(rule, view, turn, judged)
       return {
         words: turnWords(rule, view, turn, judged),
@@ -121,22 +153,6 @@ export class TurnTracer {
     const why = wasSeen
       ? last.why
       : whyUndecided(rule, after, unseen, turn, "not_seen")
-    if (isRuledOut(why)) {
-      const reading = emptyTurn(spec, turn, ts, why)
-      return {
-        words: ruledOutWords(spec, turn, why),
-        reading,
-        outcome: outcomeOf(reading),
-      }
-    }
-    return {
-      words: missedWords(
-        spec,
-        turn,
-        !wasSeen && why === "not_seen" ? NOT_SEEN : undecidedWords(why)
-      ),
-      reading: emptyTurn(spec, turn, ts, "missed"),
-      outcome: why,
-    }
+    return undecidedTurn(view, turn, why, !wasSeen)
   }
 }

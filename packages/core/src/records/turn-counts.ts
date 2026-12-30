@@ -12,7 +12,7 @@ import { newYorkDay } from "../time"
 import { isTooLarge } from "../sim/turn-reading"
 import type { TurnReading } from "../sim/turn-reading"
 
-/** Why a turn went by without the rule being asked. */
+/** Why a turn went by without an answer of the rule. What it says to a price that is too old is none. */
 export type Undecided =
   | "old_price"
   | "no_price"

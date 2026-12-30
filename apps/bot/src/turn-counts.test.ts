@@ -1,4 +1,5 @@
 import type { Rule } from "@ktrader/core"
+import { findVersion } from "@ktrader/core/strategy/catalog"
 import { describe, expect, it } from "vitest"
 
 import { bench, LIMITS, market, OPEN, ruleWith } from "./testing/bench"
@@ -157,6 +158,60 @@ describe("the counts of turns in the bot's status", () => {
       await pass(10)
       expect(await pass(50, false)).toEqual({ [reason]: 1 })
     }
+  })
+
+  /** A bot of a published version whose prices stop 10 seconds before its first turn. The odds stay as fresh as ever. */
+  async function silent(version: string, ask: number, odds: number) {
+    const desk = bench(OPEN + 30_000)
+    const lines: string[] = []
+    desk.trader("a", {
+      trace: ({ kind, text }) => {
+        if (kind === "minute") lines.push(text)
+      },
+    })
+    desk.list(market())
+    desk.setOdds(TICKER, odds)
+    desk.setNight(TICKER, { nightTs: OPEN - 60_000, model: odds })
+    await desk.arm(findVersion(version)!.rule)
+    const pass = async (seconds: number, isQuoted: boolean) => {
+      for (let passed = 0; passed < seconds; passed += 1) {
+        if (isQuoted) desk.quote(TICKER, ask - 1, ask)
+        await desk.run(1_000)
+      }
+    }
+    await pass(20, true)
+    return { desk, lines, pass }
+  }
+
+  it.each([
+    // By the old price: worth no more than it costs, with too small an edge, outside of the rule's range, and with no edge again.
+    ["learned-odds@12", 81, 0.81],
+    ["learned-odds@12", 81, 0.83],
+    ["learned-odds@12", 61, 0.7],
+    ["above-98@2", 91, 0.9],
+  ])(
+    "does not take the no of %s to %i cents at odds of %d for an answer when that price is too old",
+    async (version, ask, odds) => {
+      const { desk, lines, pass } = await silent(version, ask, odds)
+      await pass(8 * 60, false)
+      expect(desk.sends).toEqual([])
+      const status = await desk.status()
+      expect(status?.counts?.run).toEqual({ old_price: 8 })
+      expect(status?.turns?.at(-1)).toMatchObject({ why: "missed", sides: [] })
+      expect(lines.at(-1)).toBe(
+        "7 min left. Turn missed. The price was too old."
+      )
+    }
+  )
+
+  it("takes the rule's no for an answer again at the first turn with a new price", async () => {
+    const { desk, pass } = await silent("learned-odds@12", 81, 0.81)
+    await pass(60, false)
+    await pass(60, true)
+    expect((await desk.status())?.counts?.run).toEqual({
+      old_price: 1,
+      fair: 1,
+    })
   })
 
   it("counts no look as lost once the rule has bought as often as it may", async () => {

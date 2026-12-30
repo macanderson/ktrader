@@ -645,9 +645,14 @@ that the bot needed was missing. `isLostLook` (`packages/core/src/records/turn-c
 says which reasons those are: `no_odds`, `no_strike`, `no_price`, `old_price`, `open_order`,
 `not_seen` and `exchange`. `bot_status` marks each with `lostLook`. A bot that buys less often
 than its rule was tested shows up there. Every other reason is the rule itself, or the
-owner's money and limits. A price that is too old tells nothing about the rule, so that look
-counts as lost. The bot counts and the web app marks, so a bot that was built before
+owner's money and limits. The bot counts and the web app marks, so a bot that was built before
 `isLostLook` still has looks among them at a price that its rule never buys.
+
+A price that is too old tells nothing about the rule, so that look counts as lost, whatever the
+odds are. In the last second of a turn the rule does go by the old price, or by the other
+strikes of an hour in which one has no new price. When it buys nothing then, nobody has decided
+the look: it counts as `old_price` and stands in the log as a missed turn (`TurnTracer.look` in
+`apps/bot/src/turn-trace.ts`).
 
 **How fast it is** shows how late the bot's numbers were when it decided, from
 `status.speed` (`packages/core/src/records/speed.ts`). Each row has the middle and the
@@ -667,9 +672,8 @@ that reading. A turn comes right after a minute has ended, so near 0 seconds thi
 in the forecast, and near 59 seconds it is missing.
 
 Both are taken at the look that decides. They stand in the `signal` line of the log and in
-each of `status.turns`. The counts have every turn in which the rule looked at the market,
-bought or not. A rule without turns looks all the time, so only its looks that send an
-order are counted. A strategy of several is counted for itself. The counts are part of the
+each of `status.turns`. The counts have every turn that was decided, bought or not. A rule
+without turns looks all the time, so only its looks that send an order are counted. A strategy of several is counted for itself. The counts are part of the
 books, so a restart goes on with them. The server's health file has them too
 (docs/bot-on-aws.md).
 

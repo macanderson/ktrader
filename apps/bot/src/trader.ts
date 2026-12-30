@@ -3715,7 +3715,7 @@ export class Trader {
             step.state,
             seen,
             sizer,
-            // In the last second the rule goes by an old price. When it lacks its odds then, the price is still the reason.
+            // In the last second the rule goes by an old price, or by the other strikes. When it buys nothing then, the price is still the reason.
             isWaiting || isOld || isPartial
               ? { why: waitsFor ?? "not_seen", view: known }
               : null
