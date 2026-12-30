@@ -86,6 +86,9 @@ five of ten minutes (`terraform/README.md`).
   connections have room for 16 million, and `/health/complete` answers 503 when one is 90%
   full. Kalshi allows 200 connections for all machines of the account together. A start needs
   about 85 minutes to list every combo, and 4 minutes for all other markets.
+- Kalshi makes the 15-minute windows of a day about a day ahead, and the news names a market
+  only when it is made. So the lists ask for unopened markets too, and a book is followed
+  before its market opens.
 - A market that ended while the news connection was down stays wanted until a restart.
 - Recordings are Kalshi's data. They never go into this repository or to a customer.
 - They hold Bitcoin's markets of the weeks that are held back for the sealed-weeks test, the
