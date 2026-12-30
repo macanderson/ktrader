@@ -108,10 +108,10 @@ export function nextWords(
 }
 
 /** What has to happen for a position to pay. */
-export function goalWords({ kind, worth, target }: Holding): string {
+export function goalWords({ kind, worth, target, decimals }: Holding): string {
   if (kind !== UPDOWN)
     return `Pays $1 a contract if the result is ${callWord(kind, worth.side)}.`
-  const level = target === null ? "the target" : strike(target)
+  const level = target === null ? "the target" : strike(target, decimals)
   return worth.side === "yes"
     ? `Pays $1 a contract if Bitcoin ends at ${level} or above.`
     : `Pays $1 a contract if Bitcoin ends below ${level}.`

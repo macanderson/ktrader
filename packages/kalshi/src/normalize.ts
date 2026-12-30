@@ -2,7 +2,7 @@
  * Turns Kalshi's payloads into the types the rest of ktrader uses: integer
  * units, YES prices, epoch milliseconds. Safe in the browser.
  */
-import { PRICE_ONE, WHOLE_CENTS } from "@ktrader/core"
+import { DOLLAR, PRICE_ONE, WHOLE_CENTS } from "@ktrader/core"
 import type {
   Book,
   FeeSchedule,
@@ -17,11 +17,13 @@ import type {
   Quote,
 } from "@ktrader/core"
 
+import { BITCOIN, coinOfTicker, UPDOWN_SERIES } from "./coins"
 import {
   asRow,
   optional,
   parseJson,
   readLevels,
+  readMoney,
   readNumber,
   readPrice,
   readQty,
@@ -78,8 +80,11 @@ export function eventFeesFrom(event: Row): FeeSchedule | null {
     : feesFrom(kind, readNumber(event, "fee_multiplier_override"))
 }
 
+/** What the contracts of a series are. Up or down for every coin and every length of window. */
 const KINDS: Record<string, MarketKind> = {
-  KXBTC15M: "updown",
+  ...Object.fromEntries(
+    UPDOWN_SERIES.map(({ series }): [string, MarketKind] => [series, "updown"])
+  ),
   KXBTCD: "above",
   KXBTC: "range",
 }
@@ -109,9 +114,15 @@ export function specFrom(value: unknown, context: MarketContext): MarketSpec {
   const eventTicker = readText(row, "event_ticker")
   const series = context.seriesTicker ?? eventTicker.replace(/-.*$/, "")
   const kind = KINDS[series] ?? "other"
+  const coin = coinOfTicker(series)
+  const decimals = decimalsFrom(row, series)
   const label = optional(readText, row, "yes_sub_title") ?? ticker
-  const result = row.result
-  const settledAt = Number(optional(readText, row, "expiration_value") ?? NaN)
+  const ending = endingFrom(row, "settlement_value_dollars")
+  // Nobody says what this number means for a market that was settled at a value of its own. It must not pass for an index.
+  const settledAt =
+    row.result === "scalar"
+      ? NaN
+      : Number(optional(readText, row, "expiration_value") ?? NaN)
   return {
     ticker,
     eventTicker,
@@ -121,31 +132,124 @@ export function specFrom(value: unknown, context: MarketContext): MarketSpec {
     label: kind === "updown" ? "Up" : label,
     openTs: readTime(row, "open_time"),
     closeTs: readTime(row, "close_time"),
-    floorStrike: floorFrom(row, kind),
-    capStrike: capFrom(row, kind),
-    floorInclusive: row.strike_type !== "greater",
+    floorStrike: floorFrom(row, kind, decimals),
+    capStrike: capFrom(row, kind, decimals),
+    floorInclusive: strikeTypeOf(row) !== "greater",
     bands: bandsFrom(row),
     fees: context.fees,
     shard: optional(readNumber, row, "exchange_index") ?? 0,
     // A status Kalshi has not told us about is not one to trade in.
     status: STATUSES[readText(row, "status")] ?? "paused",
-    result: result === "yes" || result === "no" ? result : null,
+    ...ending,
     settledAt: Number.isFinite(settledAt) ? settledAt : null,
+    // Left out for a result in whole cents, which is what a market without it means.
+    ...(decimals !== CENTS && { decimals }),
+    // Left out for Bitcoin, which is what a market without it means.
+    ...(coin && coin !== BITCOIN && { coin: coin.id }),
   }
 }
 
 /**
- * How far the strike in words may be from the number and still say the same.
- * The words are rounded to a cent, and until April 2026 they could be a cent low.
+ * How Kalshi says a market ended. `scalar` means that it was settled at a value
+ * between yes and no: `field` then holds what one YES contract pays, in dollars,
+ * with up to six decimals. It is rounded to the 1/10,000 dollar that prices are
+ * counted in. A value that is missing or not between $0 and $1 is left out, and
+ * `endingProblem` says so for a market that is decided.
  */
-const WORDS_ROUNDING = 0.015
+function endingFrom(
+  row: Row,
+  field: string
+): Pick<MarketSpec, "result" | "payout"> {
+  if (row.result === "yes" || row.result === "no") return { result: row.result }
+  if (row.result !== "scalar") return { result: null }
+  const value = row[field]
+  const money =
+    typeof value === "string" && /^\d+(\.\d{1,6})?$/.test(value)
+      ? readMoney(row, field)
+      : NaN
+  return money >= 0 && money <= DOLLAR
+    ? { result: null, payout: Math.round((money * PRICE_ONE) / DOLLAR) }
+    : { result: null }
+}
+
+/** The decimals of a result in whole cents. */
+const CENTS = 2
 
 /**
- * Kalshi says the strike of a 15-minute contract twice: as a number, and in
- * words such as "Target Price: $50,053.56". The number is the exact one, so it
- * stands while the words only round it. A few times the number was wrong by a
- * factor of 10,000 and the words were right, so when the two say something
- * else the words win.
+ * What a market says about its strike under `custom_strike`: the strike in
+ * full, and how many decimals a result has. Kalshi describes it as free in
+ * form and sends its values as text, so what cannot be read counts as missing.
+ */
+function customOf(row: Row): Row {
+  const custom = row.custom_strike
+  return typeof custom === "object" && custom !== null && !Array.isArray(custom)
+    ? (custom as Row)
+    : {}
+}
+
+/** A positive amount from `custom_strike`, as text or as a number. Null when there is none. */
+function customAmount(row: Row, field: string): number | null {
+  const value = customOf(row)[field]
+  const amount =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim() !== ""
+        ? Number(value)
+        : NaN
+  return Number.isFinite(amount) && amount > 0 ? amount : null
+}
+
+/** The most decimals a result is taken to have. More than any coin has. */
+const MOST_DECIMALS = 12
+
+/**
+ * How many decimals of a dollar the result of a market has. The market says so
+ * itself under `custom_strike.round_digits`. A market that does not has the
+ * decimals of its coin, and whole cents when its coin is not known.
+ */
+function decimalsFrom(row: Row, series: string): number {
+  const said = customOf(row).round_digits
+  const digits =
+    typeof said === "number"
+      ? said
+      : typeof said === "string"
+        ? Number(said)
+        : NaN
+  return Number.isInteger(digits) && digits >= 0 && digits <= MOST_DECIMALS
+    ? digits
+    : (coinOfTicker(series)?.decimals ?? CENTS)
+}
+
+/** Kalshi names the rule of a strike that it gives in full under `custom_strike` there as well. */
+function strikeTypeOf(row: Row): unknown {
+  return row.strike_type === "custom"
+    ? (customOf(row).strike_type ?? row.strike_type)
+    : row.strike_type
+}
+
+/**
+ * The most that the strike in words was ever below the number: one cent, on
+ * every coin, until April 2026. Half a cent more for the rounding of the words.
+ */
+const LOW_WORDS = 0.015
+
+/** Kalshi writes a strike as a number with this many decimals at most. */
+const NUMBER_DECIMALS = 6
+
+/**
+ * Kalshi says the strike of an up-or-down contract up to three times: in full
+ * under `custom_strike`, as a number, and in words such as
+ * "Target Price: $50,053.56". The full one stands wherever it is given.
+ *
+ * Of the other two the number is the exact one, and the words only round it.
+ * Until April 2026 the words were also low, by one cent or by one step of
+ * their last decimal. So the number stands while the words are that near. On
+ * 13 April 2026 the number of three windows of every coin had its digits moved
+ * (61,234.50 would have come as 0.612345) and the words were right, so when the two are
+ * further apart than low words explain, the words win.
+ *
+ * The number holds six decimals. For a coin whose results have more, it is cut
+ * short and the words say the last decimal, so there the words stand.
  *
  * Kalshi writes the number about half a second after the contract opens. Older
  * contracts, and possibly the live message that announces it, have the strike
@@ -154,12 +258,21 @@ const WORDS_ROUNDING = 0.015
  * The words of other markets name a range or a rung, not one strike. There the
  * number stands alone.
  */
-function floorFrom(row: Row, kind: MarketKind): number | null {
+function floorFrom(
+  row: Row,
+  kind: MarketKind,
+  decimals: number
+): number | null {
+  const full = customAmount(row, "floor_strike")
+  if (full !== null) return full
   const floor = optional(readNumber, row, "floor_strike")
   if (kind !== "updown") return floor
   const words = amountIn(optional(readText, row, "yes_sub_title") ?? "")
   if (floor === null || words === null) return floor ?? words
-  return Math.abs(floor - words) > WORDS_ROUNDING ? words : floor
+  const gap = Math.abs(floor - words)
+  // Half of the words covers a coin that costs less than a few cents, where a cent is no small step.
+  if (gap > LOW_WORDS || gap > words / 2) return words
+  return decimals > NUMBER_DECIMALS ? words : floor
 }
 
 /** The one dollar amount in a text. Null when it names none, more than one, or zero. */
@@ -171,15 +284,17 @@ function amountIn(words: string): number | null {
 }
 
 /**
- * Every Bitcoin bucket includes its upper edge except the lowest one, which pays
- * strictly below it. The index settles in whole cents, so taking one cent off
- * says the same thing and leaves a single rule.
+ * Every bucket includes its upper edge except the lowest one, which pays strictly
+ * below it. A result has `decimals` decimals, so taking one step of the last one
+ * off says the same thing and leaves a single rule.
  */
-function capFrom(row: Row, kind: MarketKind): number | null {
-  const cap = optional(readNumber, row, "cap_strike")
-  return cap !== null && kind === "range" && row.strike_type === "less"
-    ? cap - 0.01
-    : cap
+function capFrom(row: Row, kind: MarketKind, decimals: number): number | null {
+  const cap =
+    customAmount(row, "cap_strike") ?? optional(readNumber, row, "cap_strike")
+  if (cap === null || kind !== "range" || strikeTypeOf(row) !== "less")
+    return cap
+  const steps = 10 ** decimals
+  return Math.round(cap * steps - 1) / steps
 }
 
 function bandsFrom(row: Row): PriceBand[] {
@@ -322,7 +437,7 @@ function lifecycleChange(row: Row): Partial<MarketSpec> | null {
     case "determined":
       return {
         status: "determined",
-        result: row.result === "yes" || row.result === "no" ? row.result : null,
+        ...endingFrom(row, "settlement_value"),
       }
     case "settled":
       return { status: "settled" }
@@ -339,14 +454,15 @@ function lifecycleChange(row: Row): Partial<MarketSpec> | null {
 function strikeChange(row: Row): Partial<MarketSpec> | null {
   const series = readText(row, "market_ticker").replace(/-.*$/, "")
   const kind = KINDS[series] ?? "other"
-  const floor = floorFrom(row, kind)
-  const cap = capFrom(row, kind)
+  const decimals = decimalsFrom(row, series)
+  const floor = floorFrom(row, kind, decimals)
+  const cap = capFrom(row, kind, decimals)
   const label = optional(readText, row, "yes_sub_title")
   const change: Partial<MarketSpec> = {
     ...(floor !== null && { floorStrike: floor }),
     ...(cap !== null && { capStrike: cap }),
     ...(row.strike_type !== undefined && {
-      floorInclusive: row.strike_type !== "greater",
+      floorInclusive: strikeTypeOf(row) !== "greater",
     }),
     ...(label !== null && kind !== "updown" && { label }),
   }

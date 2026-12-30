@@ -81,7 +81,8 @@ describe("the server's word about the versions of the bot", () => {
     await look(store, FACTS, NOW + 2 * MINUTE)
     expect(await planOf(store, "paper")).toBeNull()
     await finish(store, "m1", NOW + 4 * MINUTE)
-    expect((await planOf(store, "paper"))?.rule).toEqual(
+    const plan = await planOf(store, "paper")
+    expect(plan?.kind === "rule" ? plan.rule : null).toEqual(
       findVersion(PICK)?.rule
     )
     expect(await planOf(store, "real")).toBeNull()

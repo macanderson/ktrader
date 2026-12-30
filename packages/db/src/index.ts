@@ -29,6 +29,7 @@ export { type BotOwner, botFolder } from "./bot-owner"
 export {
   armBot,
   assignRule,
+  assignSet,
   changeBotControl,
   clearBotOrder,
   type ControlReading,
@@ -36,6 +37,7 @@ export {
   neededOf,
   readBotControl,
   readBotStatus,
+  readBotSwitch,
   setBotLimits,
   setBotMoney,
   setBotPlan,
@@ -55,6 +57,7 @@ export { changeBotRelease, readBotRelease } from "./bot-release"
 export {
   appendSignals,
   chainSignal,
+  CHECKPOINT_LINES,
   checkSignalLog,
   checkSignals,
   type LogTail,
@@ -63,12 +66,16 @@ export {
   readSignals,
   type SignalCheck,
   SignalConflict,
+  type SignalLogCheck,
+  SignalWorkStopped,
 } from "./bot-signals"
+export { keepSignalLog, type LogKept } from "./bot-signals-keep"
 export {
   type BotSaved,
   type LeaseAnswer,
   readBotState,
   replaceBotState,
+  type RunLeg,
   type SavedRun,
   type SavedSignals,
   type StateReading,
@@ -110,6 +117,12 @@ export {
   type TierDay,
 } from "./journal-queries"
 export type { LeftOut } from "./left-out"
+export {
+  type JournalOptions,
+  type JournalStore,
+  journalStore,
+  type LostJournal,
+} from "./journal-store"
 export { readOwnTrades, saveOwnTrade } from "./own-trades"
 export type { Page, PageRequest } from "./paging"
 export { sumTiers, type TierTotal, type TierTotalsQuery } from "./tier-totals"
@@ -126,6 +139,7 @@ export {
   listCredentials,
   listEquity,
   listFills,
+  listLegTallies,
   listOrders,
   listOrderTallies,
   listRules,
@@ -142,6 +156,12 @@ export {
   saveRule,
   saveSetting,
 } from "./personal"
+export {
+  type MarketPayout,
+  notedPayouts,
+  notePayouts,
+  payoutsOf,
+} from "./payouts"
 export {
   type AccountScope,
   type Operator,

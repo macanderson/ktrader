@@ -1,0 +1,146 @@
+/** The bot's journal in this process: where it is, what it says, and the last check before an order leaves. */
+import { randomUUID } from "node:crypto"
+import { mkdir, rm, writeFile } from "node:fs/promises"
+import { isAbsolute, join } from "node:path"
+
+import type { Order, OrderRequest } from "@ktrader/core"
+import type {
+  BotOwner,
+  DocumentStore,
+  JournalOptions,
+  JournalStore,
+} from "@ktrader/db"
+import { journalStore } from "@ktrader/db"
+
+import { ConfigError } from "./config"
+import type { Env } from "./config"
+import type { Log } from "./log"
+import { reasonOf, sentence } from "./log"
+import type { Venue } from "./trader"
+
+const NOT_CONFIRMED =
+  "The Blob store has not confirmed the bot's lease for long enough, so nothing new is sent."
+
+/** The store with a journal in `BOT_JOURNAL_DIR`, or null when that is not set. Throws when the folder cannot be written to. */
+export async function openJournal(
+  env: Env,
+  options: Omit<JournalOptions, "folder" | "tell" | "tellDisk"> & {
+    remote: DocumentStore
+    log: Log
+  }
+): Promise<JournalStore | null> {
+  const folder = env.BOT_JOURNAL_DIR?.trim() ?? ""
+  if (folder === "") return null
+  if (!isAbsolute(folder))
+    throw new ConfigError(
+      `BOT_JOURNAL_DIR is ${JSON.stringify(folder)}. Set it to the full path of a folder on this computer's own disk, or leave it out.`
+    )
+  try {
+    await mkdir(folder, { recursive: true, mode: 0o700 })
+    const probe = join(folder, `.probe-${randomUUID()}`)
+    await writeFile(probe, "")
+    await rm(probe)
+  } catch (error) {
+    throw new ConfigError(
+      `The bot cannot write to the folder in BOT_JOURNAL_DIR. ${sentence(reasonOf(error))} Let the bot's user write there, or leave the setting out.`
+    )
+  }
+  const { log, ...rest } = options
+  return journalStore({
+    ...rest,
+    folder,
+    tell: copyNews(log),
+    tellDisk: diskNews(log),
+  })
+}
+
+/** Says when the books cannot be copied and when they are again, each time once. */
+function copyNews(log: Log): (owner: BotOwner, problem: string | null) => void {
+  const failing = new Set<string>()
+  return ({ side }, problem) => {
+    const who = side === "real" ? "Real money: " : ""
+    const key = side ?? "paper"
+    if (problem === null) {
+      if (failing.delete(key))
+        log("info", `${who}The books are copied to the Blob store again.`, {
+          event: "books_copied",
+        })
+      return
+    }
+    if (failing.has(key)) return
+    failing.add(key)
+    log(
+      "warn",
+      `${who}The books are safe on this computer and could not be copied to the Blob store. The bot tries again. ${sentence(problem)}`,
+      { event: "books_not_copied" }
+    )
+  }
+}
+
+/** Says when the journal cannot be written to this computer's disk and when it can again, each time once. */
+function diskNews(log: Log): (owner: BotOwner, problem: string | null) => void {
+  const failing = new Set<string>()
+  return ({ side }, problem) => {
+    const who = side === "real" ? "Real money: " : ""
+    const key = side ?? "paper"
+    if (problem === null) {
+      if (failing.delete(key))
+        log("info", `${who}The bot writes its journal to the disk again.`, {
+          event: "journal_disk_back",
+        })
+      return
+    }
+    if (failing.has(key)) return
+    failing.add(key)
+    log(
+      "warn",
+      `${who}The bot cannot write its journal to this computer's disk, so it saves in the Blob store before each order, which is slower. Free space on the disk, or check it. ${sentence(problem)}`,
+      { event: "journal_disk_failed" }
+    )
+  }
+}
+
+/** An order that never left. */
+const notSent = (request: OrderRequest, now: number): Order => ({
+  ...request,
+  orderId: null,
+  status: "rejected",
+  filledQty: 0,
+  avgPrice: null,
+  fees: 0,
+  createdTs: now,
+  updatedTs: now,
+  error: NOT_CONFIRMED,
+})
+
+/**
+ * The same place to trade, with one more look at the lease right before an order
+ * leaves. The books were saved under a lease that held, but an order can wait
+ * after that. One that only closes a position needs a lease that still holds: a
+ * process that stood still could otherwise sell what the next one bought.
+ */
+export function guarded(
+  venue: Venue,
+  {
+    mayOpen,
+    mayClose,
+    now,
+  }: {
+    mayOpen: () => boolean
+    mayClose: () => boolean
+    now: () => number
+  }
+): Venue {
+  const { gateway } = venue
+  const place = gateway.place.bind(gateway)
+  const renew = gateway.renew.bind(gateway)
+  gateway.place = (request) =>
+    (request.reduceOnly ? mayClose() : mayOpen())
+      ? place(request)
+      : Promise.resolve(notSent(request, now()))
+  gateway.renew = (order, expiresTs) =>
+    mayOpen()
+      ? renew(order, expiresTs)
+      : Promise.reject(new Error(NOT_CONFIRMED))
+  return venue
+}

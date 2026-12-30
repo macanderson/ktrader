@@ -192,6 +192,10 @@ cannot show it, do not merge.
 - **Agent.** Whatever the backend can do has a capability in `packages/capabilities`, and
   the agent, MCP and the CLI get it from there. A change to money or a bot only becomes a
   request. Never give a model, a tool or a token a way to answer one (`docs/agent.md`).
+- **The owner's choices.** Never add a limit, a lock, a waiting time, a warning or a text whose purpose is to
+  protect the owner from the owner's own choices, and remove one where you find it (the owner's decision of
+  30 December 2026). Sizes and limits that the owner sets are the owner's settings, and they follow the account
+  as it grows. Data is held back from a study only to keep a test fair, and the docs say which test and until when.
 - **Access.** `isAllowed` in `packages/core/src/platform/access.ts` is the only rule
   for what an account may use. Do not decide it anywhere else.
 - **Determinism.** `packages/core` never reads the clock, a random source, the

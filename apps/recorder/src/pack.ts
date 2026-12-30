@@ -8,9 +8,9 @@ import { createHash } from "node:crypto"
 import { createReadStream, createWriteStream } from "node:fs"
 import { mkdir, open, rename, rm } from "node:fs/promises"
 import { dirname } from "node:path"
-import { Transform } from "node:stream"
+import { Transform, Writable } from "node:stream"
 import { pipeline } from "node:stream/promises"
-import { createGzip } from "node:zlib"
+import { createGunzip, createGzip } from "node:zlib"
 
 import { parseQty } from "@ktrader/core"
 
@@ -273,4 +273,25 @@ export async function packHour(
     throw error
   }
   return { bytes, sha256: hash.digest("hex"), stats: counter.done() }
+}
+
+/** Counts what is in a file that `packHour` made. Throws when the file is damaged. */
+export async function countHour(
+  path: string,
+  hour: string
+): Promise<HourStats> {
+  const counter = hourCounter(hour)
+  await pipeline(
+    createReadStream(path),
+    createGunzip(),
+    lineTap((line) => {
+      counter.add(line)
+    }),
+    new Writable({
+      write(_chunk, _encoding, done) {
+        done()
+      },
+    })
+  )
+  return counter.done()
 }

@@ -66,7 +66,8 @@ function isDead(owner: Owner | null, folder: string, now: number): boolean {
       return true
     }
   }
-  if (now - touchedTs > STALE_AFTER) return true
+  // Far ahead of now: the clock was wrong back then, and a living owner stops when it is set right.
+  if (Math.abs(now - touchedTs) > STALE_AFTER) return true
   // In a container every process has the same number, so there only the age of the lock counts.
   if (!owner || owner.host !== hostname() || owner.pid === process.pid)
     return false

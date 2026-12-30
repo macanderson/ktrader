@@ -8,6 +8,8 @@ script=$PWD/apps/bot/deploy/aws/ktrader-bot.sh
 folder=$(mktemp -d)
 PATH=$folder:$PATH
 export CALLS=$folder/calls
+# systemd names it on the server. What the owner was told is kept there.
+export STATE_DIRECTORY=$folder/state
 
 printf '#!/bin/bash\nexit 1\n' >"$folder/systemctl" # Place b is not in use, so a is.
 # shellcheck disable=SC2016
@@ -19,6 +21,7 @@ bot() { # The answer of the check inside the container.
   printf '#!/bin/bash\necho "docker $*" >>"$CALLS"\nexit %s\n' "$1" >"$folder/docker"
   chmod +x "$folder/docker"
   : >"$CALLS"
+  rm -rf "$STATE_DIRECTORY"
 }
 
 bot 0
@@ -32,7 +35,8 @@ if bash "$script" heartbeat; then
   echo "A silent bot must not look alive."
   exit 1
 fi
-if grep -q "^aws" "$CALLS"; then
+# It may still read its settings from AWS, to ask how the jobs are doing.
+if grep -v "^aws ssm get-parameter " "$CALLS" | grep "^aws"; then
   echo "A silent bot must not send a sign of life."
   exit 1
 fi

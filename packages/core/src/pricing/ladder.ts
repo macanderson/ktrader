@@ -14,7 +14,12 @@ import type { FeeSchedule, MarketSpec, Quote, Side } from "../market"
 import { studentInv, studentPdf } from "../math/student"
 import { CONTRACT, opposite, PRICE_ONE } from "../units"
 import type { Price, Qty } from "../units"
-import { HOURLY_TAILS, oddsFrom, payingRange } from "./fair-value"
+import {
+  HOURLY_TAILS,
+  oddsFrom,
+  payingRange,
+  resultsPerDollar,
+} from "./fair-value"
 import type { Distribution } from "./fair-value"
 
 /** One contract with its best prices. A `ContractView` is one too. */
@@ -51,9 +56,8 @@ export function impliedDistribution(
     if (spread <= 0 || spread > WIDEST_SPREAD) return []
     if (odds < LEAST_ODDS || odds > 1 - LEAST_ODDS) return []
     const z = studentInv(odds, HOURLY_TAILS)
-    return [
-      { x: Math.log(pays.from / 100), z, density: studentPdf(z, HOURLY_TAILS) },
-    ]
+    const strike = pays.from / resultsPerDollar(spec)
+    return [{ x: Math.log(strike), z, density: studentPdf(z, HOURLY_TAILS) }]
   })
 
   /** How far each quote is from a line, in odds. */
@@ -115,14 +119,17 @@ export function ladderBuckets(
 ): Bucket[] {
   const strikes = strikesOf(specs).filter(Number.isFinite)
   if (strikes.length === 0) return []
+  // All of them settle on one number, so they round it alike.
+  const perDollar = resultsPerDollar(specs[0] ?? {})
   const edges = [-Infinity, ...strikes, Infinity]
   return edges.slice(1).map((to, i) => {
     const from = edges[i] ?? -Infinity
     const chance = (ending: Distribution | null): number | null =>
       ending &&
-      oddsFrom(from, ending, HOURLY_TAILS) - oddsFrom(to, ending, HOURLY_TAILS)
-    const dollars = (cents: number): number | null =>
-      Number.isFinite(cents) ? cents / 100 : null
+      oddsFrom(from, ending, HOURLY_TAILS, perDollar) -
+        oddsFrom(to, ending, HOURLY_TAILS, perDollar)
+    const dollars = (result: number): number | null =>
+      Number.isFinite(result) ? result / perDollar : null
     return {
       from: dollars(from),
       to: dollars(to),
@@ -132,7 +139,7 @@ export function ladderBuckets(
   })
 }
 
-/** Every price at which some contract starts or stops paying, in cents, lowest first. */
+/** Every price at which some contract starts or stops paying, in the steps of `payingRange`, lowest first. */
 function strikesOf(specs: readonly MarketSpec[]): number[] {
   const strikes = new Set<number>()
   for (const spec of specs) {

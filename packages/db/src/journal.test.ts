@@ -598,6 +598,23 @@ describe("flushJournal", () => {
     const closing = (ticker: string, closeTs: number): Prediction =>
       prediction({ ticker, eventTicker: `${ticker}-E`, closeTs })
 
+    it("moves on when one moment closes more contracts than one read holds", async () => {
+      const closeTs = NOW + 10 * MINUTE
+      const tickers = Array.from(
+        { length: 1_001 },
+        (_, i) => `T${String(i).padStart(4, "0")}`
+      )
+      await recordMinute(store, NOW, {
+        predictions: tickers.map((ticker) =>
+          prediction({ ticker, eventTicker: "BIG-E", closeTs })
+        ),
+      })
+      await flushJournal(store, NOW + 2 * MINUTE, open)
+      const page = await listUnresolved(test.db, NOW, closeTs + MINUTE)
+      expect(page.through).toBeGreaterThanOrEqual(closeTs)
+      expect(page.events.flatMap((event) => event.tickers)).toEqual(tickers)
+    })
+
     it("names every contract with a prediction and no result, once", async () => {
       await recordMinute(store, NOW, {
         predictions: [
@@ -912,8 +929,8 @@ describe("flushJournal", () => {
         "journal/2026-12-28/13-05.json",
         "journal/2026-12-28/13-14.json",
       ])
-      // 14 for the store, 1 to connect, 1 for the size, and 3 times BEGIN, inserts, COMMIT.
-      expect(total).toBe(14 + 1 + 1 + (5 + 2) + (2 + 2) + (1 + 2))
+      // 15 for the store, 1 to connect, 1 for the size, and 3 times BEGIN, inserts, COMMIT.
+      expect(total).toBe(15 + 1 + 1 + (5 + 2) + (2 + 2) + (1 + 2))
 
       let cases = 0
       for (let step = 1; step <= total; step++)

@@ -39,7 +39,7 @@ const NOT_MOVED: Record<string, string> = {
   "backtest/runs/route.ts": "Lane 1B.",
   "backtest/runs/[run]/result/route.ts": "Lane 1B.",
   "backtest/shards/[dataset]/[shard]/route.ts": "Lane 1B.",
-  "jobs/health/route.ts": "Lane 1C. A monitor asks it with the jobs' secret.",
+  "jobs/health/route.ts": "A monitor asks it with the jobs' secret.",
   "recorder/health/route.ts":
     "A monitor asks it with the jobs' secret. It moves with jobs/health.",
   "kalshi/check/route.ts": "In no lane yet. It asks can() itself.",
@@ -190,9 +190,9 @@ describe("every route under /api", () => {
     const expected = (file: string): RouteClass[] => {
       if (file.startsWith("cron/")) return ["cron"]
       if (IN_AND_OUT.includes(file)) return ["session"]
+      // Shut as every other address is, but a monitor gets through with the jobs' secret.
       if (file === "recorder/health/route.ts") return ["health"]
-      // Shut either way. As "health" a monitor also gets through with the jobs' secret.
-      if (file === "jobs/health/route.ts") return ["api", "health"]
+      if (file === "jobs/health/route.ts") return ["health"]
       // The owner's own programs get through with their token, and only here.
       if (file.startsWith("capabilities/") || file === "mcp/route.ts")
         return ["program"]
@@ -321,8 +321,7 @@ describe("every file that reads the owner's data on the server", () => {
     "app/api/bot/tools.ts": "app/api/bot/service.ts asks can().",
     "app/api/start/route.ts": "It asks can() itself.",
     "app/api/stream/route.ts": "It asks can() itself.",
-    "app/api/jobs/health/route.ts":
-      "A monitor asks it with the jobs' secret. Lane 1C adds it.",
+    "app/api/jobs/health/route.ts": "A monitor asks it with the jobs' secret.",
     "server/capabilities/tools.ts":
       "server/capabilities/invoke.ts asks for the feature of each capability.",
     "app/flow/kept.ts": "app/(app)/flow/page.tsx names the feature first.",

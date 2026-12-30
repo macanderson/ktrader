@@ -1,5 +1,6 @@
 /** Historical data, runs and results. */
-import type { MarketKind, Side } from "./market"
+import type { AccountResult } from "./account"
+import type { Ending, MarketKind, Side } from "./market"
 import type { CalendarEvent } from "./news"
 import type { Reaction, Rule } from "./rule"
 import type { Micros, Price, Qty } from "./units"
@@ -16,7 +17,16 @@ export interface MarketBars {
   closeTs: number
   floorStrike: number
   capStrike: number | null
-  result: Side
+  /**
+   * How the market ended. A number is what one YES contract paid where the exchange
+   * settled at a value in between. A backtest counts that money. Learning leaves such
+   * a market out, because neither side was right.
+   */
+  result: Ending
+  /** `MarketSpec.decimals`: how many decimals of a dollar the result has. Left out it is 2. */
+  decimals?: number
+  /** `MarketSpec.coin`: the coin the market is about. Left out it is Bitcoin. */
+  coin?: string
   stepMs: number
   /** Best bid and ask at the end of the bar. */
   bid: Uint16Array
@@ -120,6 +130,17 @@ export interface BacktestStats {
 export type BacktestVerdict =
   "loses" | "too_few" | "could_be_luck" | "promising"
 
+/** What became of the bids that the turns of a rule began with, when the rule bids first. */
+export interface FirstBids {
+  sent: number
+  filled: number
+  /**
+   * Over before the data could show whether they would have filled, because its
+   * bars are too long. They count as not filled, so what they save is in no result.
+   */
+  unseen: number
+}
+
 export interface BacktestResult {
   datasetId: string
   datasetVersion: string
@@ -138,12 +159,22 @@ export interface BacktestResult {
   trades: BacktestTrade[]
   /** Waiting orders that never filled. */
   unfilled: number
+  /**
+   * Orders to get in that were to trade at once and bought nothing: the price had
+   * passed their limit by the time they arrived, or nobody was there. Missing in
+   * results from before it was counted.
+   */
+  missed?: number
+  /** Missing for a rule that does not bid first, and in results from before it was counted. */
+  bids?: FirstBids
   verdict: BacktestVerdict
   /** Rules tried on this dataset so far, this one included, and the t-value that many tries demand. */
   tried: number
   neededT: number
   /** What the rule asks for and this run left out, because the data does not have it. The bot does not leave it out. */
   ignored?: readonly IgnoredInput[]
+  /** What the rule made of a sum of money, when the run was asked for one. */
+  account?: AccountResult
 }
 
 /** One line of the trial log. Every run counts, including the bad ones. */

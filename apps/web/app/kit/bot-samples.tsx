@@ -3,19 +3,25 @@
  * was sent: the buttons open their dialogs, and every command is answered
  * with a no.
  */
+import type { SpeedReport } from "@ktrader/core/records/speed"
+import type { TurnReport } from "@ktrader/core/records/turn-counts"
 import type {
   BotControl,
   BotStatus,
   BotTurn,
+  EdgeStatus,
   EquityPoint,
   Order,
   SignalEntry,
   SignalLine,
 } from "@ktrader/core"
 import {
+  DEFAULT_EDGE,
   DEFAULT_LIMITS,
   DEFAULT_MONEY,
-  defaultPlan,
+  edgeSentence,
+  planFor,
+  readEdge,
   ruleChecksum,
   SIGNAL_GENESIS,
   signalCosts,
@@ -26,6 +32,7 @@ import {
   tradeStats,
 } from "@ktrader/core/records/bot-trades"
 import type { OwnTrade } from "@ktrader/core/records/own-trades"
+import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import { buys, readingNow } from "@ktrader/core/sim/turn-reading"
 import type { TurnReading } from "@ktrader/core/sim/turn-reading"
 import { formatMarket } from "@ktrader/kalshi/tickers"
@@ -54,13 +61,75 @@ const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
 const RUN = "sample-run"
 const RUN_START = SAMPLE_NOW - 2 * HOUR
-const RULE_PLAN = defaultPlan()
+/** The prices of these samples are in the middle, where the rule of every minute buys. */
+const RULE_PLAN = planFor(EVERY_MINUTE)
 const CHECKSUM = ruleChecksum(RULE_PLAN.rule)
 
 const [position] = sampleBot.positions
 const [waiting] = sampleBot.openOrders
 const TICKER = position?.ticker ?? ""
 const CLOSE = SAMPLE_NOW + 6 * MINUTE + 42 * SECOND
+
+/** A day of looks, most of them at a fair price. */
+const SPEED: SpeedReport = {
+  sinceTs: SAMPLE_NOW - 26 * 60 * MINUTE,
+  day: {
+    index: { count: 1_248, middleMs: 600, slowMs: 1_400 },
+    minute: { count: 1_248, middleMs: 0, slowMs: 59_000 },
+  },
+}
+
+const COUNTS: TurnReport = {
+  sinceTs: SAMPLE_NOW - 26 * 60 * MINUTE,
+  today: {
+    bought: 9,
+    fair: 412,
+    no_odds: 14,
+    spread: 22,
+    ordered: 9,
+    filled: 7,
+    unfilled: 2,
+    markets: 3,
+  },
+  day: {
+    bought: 37,
+    fair: 1_102,
+    no_odds: 61,
+    spread: 48,
+    off: 12,
+    ordered: 37,
+    filled: 27,
+    partly: 1,
+    unfilled: 9,
+    markets: 12,
+  },
+  run: {
+    bought: 13,
+    fair: 260,
+    no_odds: 9,
+    ordered: 13,
+    filled: 11,
+    unfilled: 2,
+    markets: 3,
+  },
+  windows: [
+    {
+      openTs: CLOSE - 15 * MINUTE,
+      closeTs: CLOSE,
+      tally: { bought: 2, fair: 6, ordered: 2, filled: 2, markets: 1 },
+    },
+    {
+      openTs: CLOSE - 30 * MINUTE,
+      closeTs: CLOSE - 15 * MINUTE,
+      tally: { fair: 11, no_odds: 2, spread: 1 },
+    },
+    {
+      openTs: CLOSE - 45 * MINUTE,
+      closeTs: CLOSE - 30 * MINUTE,
+      tally: { off: 13 },
+    },
+  ],
+}
 
 /** The log from its first line on. The chain values are placeholders: the gallery shows no hash. */
 const chained = (lines: SignalLine[]): SignalEntry[] =>
@@ -127,6 +196,30 @@ const TURNS: BotTurn[] = (
     refused: left === 12 ? HELD_BACK : null,
   }
 })
+
+/**
+ * What the sample bot measured of its strategy. The numbers are made up: 200
+ * settled orders of 5 contracts each made $10.00, where the strategy expected
+ * $40.00 of them.
+ */
+const MEASURED = readEdge(
+  {
+    ts: SAMPLE_NOW,
+    orders: 200,
+    contracts: 1_000,
+    expected: 8_000_000,
+    made: 2_000_000,
+    expectedMoney: 40_000_000,
+    madeMoney: 10_000_000,
+  },
+  SAMPLE_NOW,
+  DEFAULT_EDGE
+)
+const SAMPLE_EDGE: EdgeStatus = {
+  ...MEASURED,
+  follows: true,
+  sentence: edgeSentence(MEASURED, true),
+}
 
 /** The sample's owner bought by hand as well, a little later. */
 const OWN: OwnTrade[] = [
@@ -402,8 +495,12 @@ function botSample({
       ...status,
       rule: { checksum: CHECKSUM, counted: false },
       turns,
+      ...(turns.length > 0 && { counts: COUNTS, speed: SPEED }),
       signals: head,
       money: DEFAULT_MONEY,
+      // The bot reads shares of the account, and says what it measured of its strategy.
+      shares: true,
+      edge: SAMPLE_EDGE,
       paperOpenedTs: 0,
       prices: { source: "kalshi", lastTs: status.heartbeatTs - SECOND },
     },
@@ -452,6 +549,30 @@ function botSample({
       mode: status.mode,
       all: RECORD,
       run: null,
+      runs: [
+        {
+          id: status.runId ?? "r1",
+          startedTs: RUN_START,
+          endedTs: status.stopReason ? SAMPLE_NOW - 40 * SECOND : null,
+          stopReason: status.stopReason,
+          markets: 3,
+          sent: 13,
+          filled: 11,
+          qty: 13_000,
+          pnl: status.pnlTotal,
+        },
+        {
+          id: "sample-run-before",
+          startedTs: RUN_START - 24 * 3_600_000,
+          endedTs: RUN_START - 4 * 3_600_000,
+          stopReason: "stopped_by_owner",
+          markets: 12,
+          sent: 104,
+          filled: 91,
+          qty: 91_000,
+          pnl: 11_520_000,
+        },
+      ],
       isCut: false,
     },
     commands: { state: "ready", entries: COMMANDS },
@@ -473,6 +594,8 @@ function botSample({
             expected: head,
             at: null,
             problem: null,
+            checkpoint: null,
+            notes: [],
           },
         }}
       />

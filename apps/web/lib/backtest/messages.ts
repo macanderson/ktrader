@@ -1,5 +1,6 @@
 /** What the Backtest page and its worker say to each other. */
-import type { BacktestResult } from "@ktrader/core"
+import type { AccountSettings, BacktestResult } from "@ktrader/core"
+import type { Checks } from "@ktrader/core/sim/robust"
 import type { TriesBar } from "@ktrader/core/tries"
 
 import type { RunTicket } from "./api"
@@ -11,6 +12,8 @@ export interface ToWorker {
   origin: string
   /** The server's yes to this run: the rule, the count of tries and the days to load. */
   ticket: RunTicket
+  /** The money the rule trades with, next to the test of one contract at a time. */
+  account: AccountSettings
 }
 
 export type FromWorker =
@@ -27,6 +30,18 @@ export type FromWorker =
     }
   /** Every day is here and the rule is being replayed. No number comes before the end. */
   | { type: "running"; runId: string }
-  | { type: "done"; runId: string; result: BacktestResult; bar: TriesBar }
+  | {
+      type: "done"
+      runId: string
+      result: BacktestResult
+      bar: TriesBar
+      /** Why the result has no money in it, in words for the owner. The rule itself could be tested. */
+      noMoney?: string
+    }
   /** No result. `problem` says why, in words for the owner. */
   | { type: "failed"; runId: string; problem: string }
+  /**
+   * How far the result can be trusted. It follows `done` from the same worker, so
+   * no number of the result waits for it. Null when it could not be worked out.
+   */
+  | { type: "checks"; runId: string; checks: Checks | null }

@@ -37,7 +37,7 @@ import {
 } from "@ktrader/db/check"
 import { isRule, withRuleOfToday, withStoredRule } from "@ktrader/db/documents"
 
-import type { MissingEvents, RunEnd, RunView } from "../api"
+import type { MissingEvents, RunEnd, RunMoney, RunView } from "../api"
 
 export interface RunRecord {
   /** Oldest first. */
@@ -76,11 +76,18 @@ export const isReaction: Check<Reaction> = (value): value is Reaction =>
     delayMs: isAmount,
   })(value) && value.delayMs <= LONGEST_DELAY_MS
 
+export const isRunMoney = shape<RunMoney>({
+  start: isAmount,
+  end: isAmount,
+  days: isAmount,
+})
+
 const isResult = shape<Extract<RunEnd, { kind: "result" }>>({
   kind: oneOf({ result: true }),
   ts: isMoment,
   stats: isStats,
   verdict: isVerdict,
+  account: orMissing(isRunMoney),
 })
 const isProblem = shape<Extract<RunEnd, { kind: "problem" }>>({
   kind: oneOf({ problem: true }),

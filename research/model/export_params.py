@@ -78,7 +78,12 @@ def fit_weights(q: np.ndarray, x: np.ndarray, day: np.ndarray, horizon: int) -> 
 
 def fit(until: pd.Timestamp) -> tuple[tuple[np.ndarray, np.ndarray], dict[int, np.ndarray]]:
     start = until - pd.Timedelta(days=official.LEARN_DAYS)
-    variance = official.Official(str(start.date()), until)._minute_variance()
+    return fit_on(official.Official(str(start.date()), until)._minute_variance(), start)
+
+
+def fit_on(variance: np.ndarray, start: pd.Timestamp) -> tuple[tuple[np.ndarray, np.ndarray], dict[int, np.ndarray]]:
+    """The tables and weights of any index.  ``variance`` is its squared moves by minute, ``official.LEARN_DAYS``
+    days of them from midnight UTC of ``start``.  ``export_coins.py`` fits every other coin with it."""
     clock = Clock(start, np.arange(len(variance)))
     # Every day is measured against the four weeks before it, as a forecast would be.
     pattern = np.ones(len(variance))
@@ -91,18 +96,19 @@ def fit(until: pd.Timestamp) -> tuple[tuple[np.ndarray, np.ndarray], dict[int, n
     return tables, {h: fit_weights(q, x, average, h) for h in c.HORIZONS}
 
 
-def made_up(rng: np.random.Generator, sizes: np.ndarray, repeat: float) -> tuple[np.ndarray, np.ndarray]:
-    """The last price and the squared moves of each minute of a random walk in cents with fat tails.
-    ``repeat`` of its 15-second steps keep the last price."""
+def made_up(rng: np.random.Generator, sizes: np.ndarray, repeat: float, price: float = 50_000, digits: int = 2) -> tuple[np.ndarray, np.ndarray]:
+    """The last price and the squared moves of each minute of a random walk with fat tails that starts at ``price``
+    and is rounded to ``digits`` decimals: for Bitcoin a walk in cents.  ``repeat`` of its 15-second steps keep the
+    last price."""
     steps = rng.standard_t(4, (len(sizes), STEPS)) * sizes[:, None] / np.sqrt(STEPS)
     steps[rng.random(steps.shape) < repeat] = 0.0
-    prices = np.round(50_000 * np.exp(np.cumsum(steps)), 2)
+    prices = np.round(price * np.exp(np.cumsum(steps)), digits)
     moved = np.r_[0.0, (np.diff(np.log(prices)) ** 2)].reshape(-1, STEPS).sum(axis=1)
     return prices[STEPS - 1 :: STEPS], np.array([float(f"{m:.6g}") for m in moved])
 
 
-def golden(name: str, start: str, minutes: tuple[np.ndarray, np.ndarray], asked: tuple[int, ...], tables, weights) -> dict:
-    """What the study's formulas answer after each number of minutes in ``asked``."""
+def golden(name: str, start: str, minutes: tuple[np.ndarray, np.ndarray], asked: tuple[int, ...], tables, weights, digits: int = 2) -> dict:
+    """What the study's formulas answer after each number of minutes in ``asked``.  Strikes have ``digits`` decimals."""
     closes, moved = minutes
     pattern = season(tables, Clock(pd.Timestamp(start), np.arange(len(closes) + max(LEFT))))
     x, day = features(np.r_[0.0, moved[1:]] / pattern[: len(closes)])  # nobody saw where the first minute began
@@ -112,7 +118,7 @@ def golden(name: str, start: str, minutes: tuple[np.ndarray, np.ndarray], asked:
     for at in asked:
         for left in LEFT:
             variance = float(volatility.settlement_variance(np.array([at]), np.array([at + left]))[0])
-            strike = round(closes[at] * np.exp((left % 5 - 2) * 0.6 * np.sqrt(variance)), 2)
+            strike = round(closes[at] * np.exp((left % 5 - 2) * 0.6 * np.sqrt(variance)), digits)
             z = np.log(closes[at] / strike) / np.sqrt(variance)
             odds = {str(nu): float(c.student_cdf(z, nu)) for nu in (5, 8)}
             cases.append({"minute": at, "minutesLeft": left, "variance": variance, "strike": strike, "odds": odds})

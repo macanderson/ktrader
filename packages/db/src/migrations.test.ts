@@ -238,6 +238,14 @@ const PLATFORM_ROWS = {
     scopes: "'{read}'",
     state: "'active'",
   },
+  market_payouts: {
+    ticker: "'T'",
+    event_ticker: "'E'",
+    series_ticker: "'S'",
+    close_ts: TS,
+    payout: "4000",
+    settled_ts: TS,
+  },
 } satisfies Record<string, Row>
 type PlatformTable = keyof typeof PLATFORM_ROWS
 const PLATFORM_TABLES = Object.keys(PLATFORM_ROWS) as PlatformTable[]
@@ -277,6 +285,7 @@ const REFUSED: Record<string, [table: Table | PlatformTable, change: Row]> = {
   predictions_bid: ["predictions", { bid: "-1" }],
   predictions_ask: ["predictions", { ask: "10001" }],
   predictions_contracts: ["predictions", { contracts: "-0.01" }],
+  market_payouts_payout: ["market_payouts", { payout: "10000" }],
   predictions_pick_finish: ["predictions", { ...PICK, pick_finish: "'up'" }],
   predictions_pick_side: ["predictions", { ...PICK, pick_side: "'both'" }],
   predictions_pick_confidence: [
@@ -429,6 +438,26 @@ describe("the tables", () => {
     await expect(
       put("predictions", { minute: "4", pick_buy_up_to: "5000" })
     ).rejects.toThrow('"predictions_pick_whole"')
+  })
+
+  it("take the reason of a coin without numbers, also where rows were written before the word existed", async () => {
+    const at = MIGRATIONS.findIndex(
+      ({ tag }) => tag === "0009_predictions_no_model"
+    )
+    await ensureSchema(test.db, MIGRATIONS.slice(0, at))
+    await put("predictions", { verdict: "'stale_data'" })
+    const unfitted = { verdict: "'no_model'", minute: "2" }
+    await expect(put("predictions", unfitted)).rejects.toThrow(
+      '"predictions_verdict"'
+    )
+
+    await ensureSchema(test.db)
+    await put("predictions", unfitted)
+    await expect(
+      put("predictions", { verdict: "'maybe'", minute: "3" })
+    ).rejects.toThrow('"predictions_verdict"')
+    // The row from before was read too: no rule is left unchecked.
+    expect(await rules("not convalidated")).toEqual([])
   })
 
   it("do not lose what was traded with the person or the run", async () => {

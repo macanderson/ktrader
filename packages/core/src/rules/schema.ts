@@ -3,6 +3,7 @@
  * saved file or a link. What passes makes sense as a whole, not just field by field.
  */
 import { z } from "zod"
+import { BID_FIRST_LEAD } from "../rule"
 import type { Entry, Rule, RuleMarket } from "../rule"
 import { hashOf } from "./hash"
 
@@ -33,6 +34,9 @@ const entry = z.discriminatedUnion("kind", [
     kind: z.literal("edge"),
     minEdge: between(0, 50),
     odds: z.enum(["blended", "model"]),
+    numbers: z
+      .literal("nightly", 'Has to be "nightly", or left out.')
+      .optional(),
   }),
   z.strictObject({
     kind: z.literal("price_move"),
@@ -67,13 +71,16 @@ const entry = z.discriminatedUnion("kind", [
   }),
 ])
 
+/** A sum for one trade. A cent is enough to name, because Kalshi sells a hundredth of a contract. */
+const stake = between(0.01, 10_000)
+
 const contractsSize = z.strictObject({
   kind: z.literal("contracts"),
   contracts: whole(1, 10_000),
 })
 const dollarsSize = z.strictObject({
   kind: z.literal("dollars"),
-  dollars: between(1, 10_000),
+  dollars: stake,
 })
 const kellyShare = {
   kind: z.literal("kelly"),
@@ -92,7 +99,12 @@ const fields = z.strictObject({
     skipNews: z.boolean(),
   }),
   order: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("take"), maxSlippage: between(0, 20) }),
+    z.strictObject({
+      kind: z.literal("take"),
+      maxSlippage: between(0, 20),
+      upTo: z.literal("edge", 'Has to be "edge", or left out.').optional(),
+      bidFirst: whole(1, 600).optional(),
+    }),
     z.strictObject({
       kind: z.literal("wait"),
       offset: between(-20, 20),
@@ -113,8 +125,8 @@ const fields = z.strictObject({
     dollarsSize,
     z.strictObject({
       ...kellyShare,
-      bankroll: between(1, 10_000),
-      cap: between(1, 10_000).nullable(),
+      bankroll: stake,
+      cap: stake.nullable(),
     }),
   ]),
   maxEntries: whole(1, 100),
@@ -128,7 +140,7 @@ const oldFields = z.strictObject({
   size: z.discriminatedUnion("kind", [
     contractsSize,
     dollarsSize,
-    z.strictObject({ ...kellyShare, maxDollars: between(1, 10_000) }),
+    z.strictObject({ ...kellyShare, maxDollars: stake }),
   ]),
 }) satisfies z.ZodType<Rule>
 
@@ -166,6 +178,19 @@ function* contradictions({
 
   if (entry.kind === "always" && entry.side === "both" && order.kind === "take")
     yield ["order.kind", "Quoting both sides only works with waiting orders."]
+  if (order.kind === "take" && order.upTo !== undefined) {
+    // Only this signal says what a contract is worth, and so how far a price may go.
+    if (entry.kind !== "edge")
+      yield [
+        "order.upTo",
+        "A rule can pay up to the edge only when its signal is that the odds beat the price. Choose that signal, or leave this out.",
+      ]
+    if (order.maxSlippage !== 0)
+      yield [
+        "order.maxSlippage",
+        "An order that pays up to the edge takes its limit from the edge. Set this to 0.",
+      ]
+  }
   if (entry.kind === "last_window" && market !== "updown")
     yield [
       "entry.kind",
@@ -201,6 +226,20 @@ function* contradictions({
     ]
   if (exit.onReversal && NEVER_TURNS.has(entry.kind))
     yield ["exit.onReversal", "This signal never turns around."]
+
+  if (order.kind === "take" && order.bidFirst !== undefined) {
+    const longest = (every ?? 0) - BID_FIRST_LEAD
+    if (every === undefined)
+      yield [
+        "order.bidFirst",
+        "A rule can bid first only when it buys in turns. Say how often it buys, or leave this out.",
+      ]
+    else if (order.bidFirst > longest)
+      yield [
+        "order.bidFirst",
+        `The wait at the bid has to end ${BID_FIRST_LEAD} seconds before the next turn, so that what is left can still be bought. Here that is ${longest} seconds at most.`,
+      ]
+  }
 
   if (every === undefined) return
   const { target, stop, after, beforeClose, onReversal } = exit

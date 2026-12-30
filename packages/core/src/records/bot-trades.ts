@@ -6,7 +6,8 @@
  * the market has one result, so it is won or lost once. A trade counts once its
  * result is known. Profit is after fees everywhere.
  */
-import type { Side } from "../market"
+import { paidFor } from "../market"
+import type { Ending, Side } from "../market"
 import { CENT, PRICE_ONE } from "../units"
 import type { Micros, Price, Qty } from "../units"
 
@@ -16,7 +17,7 @@ export interface TradeTally {
   /** The time of the last fill. */
   ts: number
   /** Null while it is not known. */
-  result: Side | null
+  result: Ending | null
   /** Contracts of YES that were bought, and price times contracts. */
   yesQty: Qty
   yesValue: Micros
@@ -36,7 +37,7 @@ export interface BotTrade {
   /** What one contract cost on average, in price units. */
   price: Price
   fees: Micros
-  result: Side | null
+  result: Ending | null
   /** Null while the result is not known. */
   pnl: Micros | null
 }
@@ -86,15 +87,17 @@ export interface TradeStats extends TradeGroup {
 
 /**
  * One trade from its fills. Contracts of both sides are no special case: of each
- * pair exactly one pays a dollar, and so the sums come out the same as when the
- * exchange sets the two off against each other.
+ * pair the two together pay a dollar, whatever the result, and so the sums come out
+ * the same as when the exchange sets the two off against each other.
  */
 export function tradeOf(tally: TradeTally): BotTrade {
   const { ticker, ts, result, yesQty, yesValue, noQty, noValue, fees } = tally
   const qty = yesQty + noQty
   const paid = yesValue + noQty * PRICE_ONE - noValue
   const payout =
-    result === null ? null : (result === "yes" ? yesQty : noQty) * PRICE_ONE
+    result === null
+      ? null
+      : yesQty * paidFor("yes", result) + noQty * paidFor("no", result)
   return {
     ticker,
     ts,

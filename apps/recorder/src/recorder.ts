@@ -75,6 +75,12 @@ const TICK = 250
 const BACKLOG_LIMIT = 64 * 1024 * 1024
 /** An exchange that sent no price for this long is a problem worth a word. */
 const SPOT_LATE = MINUTE
+/**
+ * The recorder's clock stands still until a clock that was set back has caught up.
+ * For some seconds that is fine. After a clock that was hours ahead, nothing would be
+ * rolled, copied or checked for as long, so a new start is better.
+ */
+const LONGEST_STANDSTILL = MINUTE
 const MB = 1024 * 1024
 
 export class Recorder {
@@ -466,6 +472,10 @@ export class Recorder {
   private tick(): void {
     if (this.stopping.signal.aborted) return
     const now = this.now()
+    if (now - this.options.clock.now() > LONGEST_STANDSTILL) {
+      void this.stop("the clock was set back")
+      return
+    }
     try {
       this.journal.roll(now)
       this.kalshi.tick()

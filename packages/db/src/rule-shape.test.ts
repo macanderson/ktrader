@@ -26,6 +26,7 @@ import { readBotState, replaceBotState } from "./bot-state"
 import { ensureSchema } from "./client"
 import {
   findLockedTrial,
+  getRun,
   listRules,
   listRuns,
   listTrials,
@@ -232,6 +233,47 @@ describe("the rules in the database", () => {
     const changed = { ...newer, plan: { ...plan, rule: next } }
     await saveBotHistory(db, owner, { run: changed })
     expect((await listRuns(db, owner)).rows).toEqual([changed, run])
+  })
+
+  it("are read in every strategy of a past run that traded several", async () => {
+    const { db } = test
+    const store = memoryStore()
+    const control = json(STORED_CONTROL)
+    const { rule } = control.plan as { rule: Rule }
+    const kept = {
+      kind: "set" as const,
+      legs: [
+        { id: "btc", rule, markets: [{ series: "TEST15", share: 0.5 }] },
+        { id: "eth", rule, markets: [{ series: "OTHER15", share: 1 }] },
+      ],
+    }
+    await store.write(CONTROL, JSON.stringify({ ...control, plan: kept }))
+    const { plan, limits } = (await readBotControl(store, owner)).control
+    if (plan?.kind !== "set") throw new Error("There is no set.")
+    expect(plan.legs.map((leg) => leg.rule)).toEqual([
+      { ...rule, patience: 0 },
+      { ...rule, patience: 0 },
+    ])
+    const run = {
+      id: "set",
+      mode: "paper" as const,
+      plan,
+      limits,
+      limitChanges: [],
+      startedTs: NOW,
+      updatedTs: NOW,
+      endedTs: null,
+      stopReason: null,
+      pnl: 0,
+      fees: 0,
+    }
+    await saveBotHistory(db, owner, { run })
+    const [row] = await db
+      .select({ plan: botRuns.plan })
+      .from(botRuns)
+      .where(eq(botRuns.id, "set"))
+    expect(row?.plan).toEqual(kept)
+    expect(await getRun(db, owner, "set")).toEqual(run)
   })
 
   it("keep the new field of a new rule", async () => {

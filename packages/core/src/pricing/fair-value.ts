@@ -15,7 +15,13 @@ import type { AverageForecast } from "./settlement"
 /** What the odds of a contract depend on. */
 export type Payoff = Pick<
   MarketSpec,
-  "ticker" | "kind" | "closeTs" | "floorStrike" | "capStrike" | "floorInclusive"
+  | "ticker"
+  | "kind"
+  | "closeTs"
+  | "floorStrike"
+  | "capStrike"
+  | "floorInclusive"
+  | "decimals"
 >
 
 /** Where a settlement average may land, in index dollars. */
@@ -36,31 +42,41 @@ export const HOURLY_TAILS = 5
 /** Nothing changes any more beyond this many standard deviations, and infinity does not survive JSON. */
 const FARTHEST = 100
 
-const toCents = (dollars: number): number => Math.round(dollars * 100)
+/** How many results fit in a dollar: 100 for one that is rounded to whole cents. */
+export const resultsPerDollar = ({
+  decimals = 2,
+}: Pick<MarketSpec, "decimals">): number => 10 ** decimals
 
 /**
- * The results that pay YES, in whole cents because Kalshi rounds the average to
- * cents: from `from` up to, but not including, `to`. Null for a contract without
- * a strike. A cap always pays; the ticker parser has already seen to that.
+ * The results that pay YES, counted in the smallest step of a result, because Kalshi
+ * rounds the average before it compares. For Bitcoin that is a cent. From `from` up to,
+ * but not including, `to`. Null for a contract without a strike. A cap always pays; the
+ * ticker parser has already seen to that.
  */
 export function payingRange({
   kind,
   floorStrike,
   capStrike,
   floorInclusive,
+  decimals,
 }: Omit<Payoff, "ticker" | "closeTs">): { from: number; to: number } | null {
+  const perDollar = resultsPerDollar({ decimals })
+  const steps = (dollars: number): number => Math.round(dollars * perDollar)
   if (kind === "other" || (floorStrike === null && capStrike === null))
     return null
   const from =
     floorStrike === null
       ? -Infinity
-      : toCents(floorStrike) + (floorInclusive ? 0 : 1)
-  const to = capStrike === null ? Infinity : toCents(capStrike) + 1
+      : steps(floorStrike) + (floorInclusive ? 0 : 1)
+  const to = capStrike === null ? Infinity : steps(capStrike) + 1
   return from < to ? { from, to } : null
 }
 
-/** Adding up 60 prices leaves an error far below this. The averages of prices in whole cents are 0.00017 dollars apart. */
-const ROUNDING_ERROR = 1e-6
+/**
+ * As a share of the price. Adding up 60 prices leaves an error far below this, and the
+ * averages of 60 prices are further apart, for Bitcoin and for a coin that costs a dollar.
+ */
+const ROUNDING_ERROR = 1e-11
 
 /** How far the expected average is above `price`, in standard deviations. */
 export function deviationsAbove(
@@ -70,18 +86,21 @@ export function deviationsAbove(
   if (price <= 0) return Infinity
   const distance = Math.log(mean / price) * mean
   if (sd > 0) return distance / sd
-  return distance > -ROUNDING_ERROR ? Infinity : -Infinity
+  return distance > -ROUNDING_ERROR * mean ? Infinity : -Infinity
 }
 
-/** Half a cent below a price is where the average starts being rounded up to it. */
-const roundsTo = (cents: number): number => (cents - 0.5) / 100
+/** Half a step below a result is where the average starts being rounded up to it. */
+const roundsTo = (result: number, perDollar: number): number =>
+  (result - 0.5) / perDollar
 
-/** Odds that the average, rounded to cents, is `cents` or more. */
+/** Odds that the average, once it is rounded, is `result` or more. `perDollar` is that of `resultsPerDollar`. */
 export const oddsFrom = (
-  cents: number,
+  result: number,
   average: Distribution,
-  tails: number
-): number => studentCdf(deviationsAbove(roundsTo(cents), average), tails)
+  tails: number,
+  perDollar: number
+): number =>
+  studentCdf(deviationsAbove(roundsTo(result, perDollar), average), tails)
 
 /**
  * Kalshi has sent strikes that were 10,000 times too low, which would make YES
@@ -106,12 +125,14 @@ export function fairValue(
   if (!isPlausible(spec.floorStrike, forecast.mean)) return null
   if (!isPlausible(spec.capStrike, forecast.mean)) return null
   const tails = spec.kind === "updown" ? WINDOW_TAILS : HOURLY_TAILS
+  const perDollar = resultsPerDollar(spec)
   const yes =
-    oddsFrom(pays.from, forecast, tails) - oddsFrom(pays.to, forecast, tails)
+    oddsFrom(pays.from, forecast, tails, perDollar) -
+    oddsFrom(pays.to, forecast, tails, perDollar)
   // For a range this is the distance to the nearer edge, below zero outside it.
   const z = Math.min(
-    deviationsAbove(roundsTo(pays.from), forecast),
-    -deviationsAbove(roundsTo(pays.to), forecast)
+    deviationsAbove(roundsTo(pays.from, perDollar), forecast),
+    -deviationsAbove(roundsTo(pays.to, perDollar), forecast)
   )
   return {
     ticker: spec.ticker,

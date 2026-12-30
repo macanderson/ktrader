@@ -1,7 +1,15 @@
 /** The market model every package shares. Prices are always YES prices unless a name says otherwise. */
+import { PRICE_ONE } from "./units"
 import type { Price, Qty } from "./units"
 
 export type Side = "yes" | "no"
+
+/**
+ * How a market ended: the side that won, or what one YES contract paid when the
+ * exchange settled it at a value in between, from 1 to 9,999. Kalshi calls such a
+ * result "scalar". The books keep this, so a side is never written as a number.
+ */
+export type Ending = Side | Price
 
 /**
  * - `updown`: the 15-minute contract. YES when Bitcoin ends at or above where the window opened.
@@ -49,14 +57,71 @@ export interface MarketSpec {
   capStrike: number | null
   /** True when landing exactly on the floor still pays YES. */
   floorInclusive: boolean
+  /**
+   * How many decimals of a dollar the exchange rounds the settlement average to before
+   * it compares it with the strikes. Left out it is 2, as for Bitcoin and Ether. Solana
+   * and XRP have 4: at such prices a whole cent is more than a usual move.
+   */
+  decimals?: number
+  /**
+   * The coin the market is about, by its symbol: "ETH". Left out it is Bitcoin. The
+   * price model has numbers of its own for every coin.
+   */
+  coin?: string
   bands: PriceBand[]
   fees: FeeSchedule
   /** Kalshi's exchange shard, needed to route an order. */
   shard: number
   status: MarketStatus
+  /** The side that won. Null while there is no result, and also for a market that was settled at a value in between: see `payout`. */
   result: Side | null
+  /**
+   * What one YES contract paid, for a market that was settled at a value between yes
+   * and no. Left out for every other one. `endingOf` reads both fields, so whoever
+   * counts money asks that. Whoever learns from right and wrong reads `result` alone.
+   */
+  payout?: Price
   /** The index average the market settled on. */
   settledAt: number | null
+}
+
+/** How the market ended. Null while nobody knows. */
+export const endingOf = ({
+  result,
+  payout,
+}: Pick<MarketSpec, "result" | "payout">): Ending | null =>
+  result ?? (payout === undefined ? null : endingAt(payout))
+
+/** The ending in which one YES contract paid this much. */
+export const endingAt = (payout: Price): Ending =>
+  payout >= PRICE_ONE ? "yes" : payout <= 0 ? "no" : payout
+
+/** What one YES contract paid: $1 for yes, nothing for no. A NO contract got $1 less it. */
+export const payoutOf = (ending: Ending): Price =>
+  ending === "yes" ? PRICE_ONE : ending === "no" ? 0 : ending
+
+/** What one contract of that side paid. */
+export const paidFor = (side: Side, ending: Ending): Price =>
+  side === "yes" ? payoutOf(ending) : PRICE_ONE - payoutOf(ending)
+
+/** True for an ending as `endingAt` writes it. For books that were read from a file. */
+export const isEnding = (value: unknown): value is Ending =>
+  value === "yes" ||
+  value === "no" ||
+  (Number.isInteger(value) && Number(value) > 0 && Number(value) < PRICE_ONE)
+
+/**
+ * Why nobody can say what a finished market paid, in one sentence. Null when it is
+ * known, and while the market is not decided. Without this, a value that is missing
+ * or makes no sense would look like a result that is still to come.
+ */
+export function endingProblem(
+  spec: Pick<MarketSpec, "ticker" | "status" | "result" | "payout">
+): string | null {
+  const isDecided = spec.status === "determined" || spec.status === "settled"
+  return isDecided && endingOf(spec) === null
+    ? `Kalshi has decided ${spec.ticker} and does not say what a contract pays, or names a value that is not between $0 and $1.`
+    : null
 }
 
 /** Best prices. Buying NO costs `10,000 - bid`. */

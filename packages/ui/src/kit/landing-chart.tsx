@@ -14,11 +14,12 @@ import type { Bucket } from "@ktrader/ui/lib/contract"
 import { odds, percent, strike } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
 
-function bucketName({ from, to }: Bucket): string {
+function bucketName({ from, to }: Bucket, decimals: number): string {
+  const level = (value: number): string => strike(value, decimals)
   if (from !== null && to !== null)
-    return `${strike(from)} to ${strike(to).slice(1)}`
-  if (from !== null) return `${strike(from)} or more`
-  return to === null ? "Any price" : `Below ${strike(to)}`
+    return `${level(from)} to ${level(to).slice(1)}`
+  if (from !== null) return `${level(from)} or more`
+  return to === null ? "Any price" : `Below ${level(to)}`
 }
 
 const orDash = (share: number | null) => (share === null ? "–" : odds(share))
@@ -34,7 +35,7 @@ const holding = (buckets: readonly Bucket[], price: number): number =>
   )
 
 /** A few round prices and where along the bottom they belong. */
-function priceTicks(buckets: readonly Bucket[]): Tick[] {
+function priceTicks(buckets: readonly Bucket[], decimals: number): Tick[] {
   const edges = buckets.flatMap(({ from }) => (from === null ? [] : [from]))
   if (edges.length === 0) return []
   const round = ticks(Math.min(...edges), Math.max(...edges))
@@ -46,7 +47,10 @@ function priceTicks(buckets: readonly Bucket[]): Tick[] {
     // The ranges at both ends are open, so there is nothing to measure inside them.
     const inside =
       from === null || to === null ? 0 : (price - from) / (to - from)
-    return { at: ((i + inside) / buckets.length) * 100, label: strike(price) }
+    return {
+      at: ((i + inside) / buckets.length) * 100,
+      label: strike(price, decimals),
+    }
   })
 }
 
@@ -54,12 +58,15 @@ function priceTicks(buckets: readonly Bucket[]): Tick[] {
 export function LandingChart({
   buckets,
   price,
+  decimals = 2,
   className,
 }: {
   /** Lowest price first. */
   buckets: readonly Bucket[]
   /** The Bitcoin index, or null while it is unknown. */
   price: number | null
+  /** How many decimals of a dollar the hour's contracts settle on: `MarketSpec.decimals`. */
+  decimals?: number
   className?: string
 }) {
   const width = 100 / Math.max(1, buckets.length)
@@ -84,7 +91,7 @@ export function LandingChart({
         {shown ? (
           <>
             <span className="font-medium text-foreground">
-              {bucketName(shown)}
+              {bucketName(shown, decimals)}
             </span>
             <br />
             Kalshi {orDash(shown.market)}, ktrader {orDash(shown.model)}
@@ -102,14 +109,14 @@ export function LandingChart({
         aria-valuenow={Math.max(0, reading.index ?? here)}
         aria-valuetext={
           shown
-            ? `${bucketName(shown)}: Kalshi ${orDash(shown.market)}, ktrader ${orDash(shown.model)}`
+            ? `${bucketName(shown, decimals)}: Kalshi ${orDash(shown.market)}, ktrader ${orDash(shown.model)}`
             : "Use the arrow keys to read a range"
         }
         className="h-40 border-b border-border-strong"
         rows={ticks(0, highest * 1.12)
           .filter((share) => share > 0)
           .map((share) => ({ at: y(share), label: percent(share) }))}
-        columns={priceTicks(buckets)}
+        columns={priceTicks(buckets, decimals)}
         marks={
           <>
             {buckets.map(({ market }, i) => (
@@ -179,7 +186,7 @@ export function LandingChart({
         caption="Chance of ending in each price range"
         head={["Range", "Kalshi", "ktrader"]}
         rows={buckets.map((bucket) => [
-          bucketName(bucket),
+          bucketName(bucket, decimals),
           orDash(bucket.market),
           orDash(bucket.model),
         ])}

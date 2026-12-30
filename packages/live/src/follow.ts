@@ -2,6 +2,7 @@
  * Which contracts to follow. Pure: the listed contracts, the Bitcoin price and
  * the time go in, the few contracts worth a subscription come out.
  */
+import { endingOf } from "@ktrader/core"
 import type { MarketSpec } from "@ktrader/core"
 
 const SECOND = 1_000
@@ -51,7 +52,7 @@ export function follow(
   const hourly = new Map<string, MarketSpec[]>()
   const results = new Map<string, number>()
   for (const spec of listed) {
-    if (spec.result !== null)
+    if (endingOf(spec) !== null)
       results.set(spec.ticker, before.results.get(spec.ticker) ?? now)
     if (spec.kind === "updown") windows.push(spec)
     else if (spec.kind !== "other" && strikeOf(spec) !== null) {

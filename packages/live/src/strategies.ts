@@ -32,6 +32,7 @@ import {
   listOf,
   shape,
 } from "@ktrader/db/check"
+import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 
 import { type BarsLoader, goOnFrom, nextBars, type PastSeries } from "./bars"
 import { readTrust } from "./trust"
@@ -39,11 +40,17 @@ import { readTrust } from "./trust"
 /** Raise this when the same prices would lead to other results than before. */
 export const CALCULATION = 1
 
-/** The contracts that a rule for this kind of market trades. Nobody loads the past of ranges. */
-const SERIES: Partial<Record<RuleMarket, PastSeries>> = {
-  updown: "KXBTC15M",
-  above: "KXBTCD",
-}
+/**
+ * The series that a rule for this kind of market is followed on, each by itself:
+ * a rule for up-or-down contracts on those of every coin, Bitcoin's first.
+ * Nobody loads the past of ranges.
+ */
+export const seriesOfMarket = (market: RuleMarket): readonly PastSeries[] =>
+  market === "updown"
+    ? UPDOWN_SERIES.map(({ series }) => series)
+    : market === "above"
+      ? ["KXBTCD"]
+      : []
 
 export type FollowedVersion = Pick<CatalogVersion, "hash" | "rule">
 
@@ -128,7 +135,9 @@ export async function advanceStrategies(
   signal?: AbortSignal,
   catalog: readonly FollowedVersion[] = STRATEGY_VERSIONS
 ): Promise<boolean> {
-  const followed = catalog.filter(({ rule }) => SERIES[rule.market] === series)
+  const followed = catalog.filter(({ rule }) =>
+    seriesOfMarket(rule.market).includes(series)
+  )
   if (followed.length === 0) return false
   const document = documentOf(viewer, series)
   const [{ value, etag }, trust] = await Promise.all([

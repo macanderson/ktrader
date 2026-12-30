@@ -2,13 +2,19 @@ import type { MarketSpec } from "@ktrader/core"
 import type { DocumentStore } from "@ktrader/db"
 import { memoryStore } from "@ktrader/db"
 import type { Candle } from "@ktrader/kalshi/normalize"
+import { COINS, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import type { MarketFilter, MarketRow } from "@ktrader/kalshi/rest"
 import { windowSpec } from "@ktrader/kalshi/testing/markets"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { Clock } from "../clock"
 import { systemClock } from "../clock"
-import { readArchiveDay, readArchiveState, runArchive } from "./archive"
+import {
+  ARCHIVE_SERIES,
+  readArchiveDay,
+  readArchiveState,
+  runArchive,
+} from "./archive"
 import type { ArchiveRest } from "./archive"
 import { KALSHI_LEASE, takeLease } from "./lease"
 import { blobLike } from "./testing/market"
@@ -375,6 +381,61 @@ describe("runArchive", () => {
       problem: "Kalshi answered 503.",
     })
     expect(await takeLease(store, KALSHI_LEASE, NOW, NOW + 1)).not.toBeNull()
+  })
+
+  it("goes on with the other series when Kalshi refuses one, and names it", async () => {
+    const store = blobLike()
+    // Kalshi's quick endpoints have the last three and a half days: two finished days to save.
+    const { rest } = fakeArchive(NOW - 3 * DAY - 12 * HOUR)
+    let refused = 0
+    const refusing: ArchiveRest = {
+      ...rest,
+      markets(filter, signal) {
+        if (filter.seriesTicker !== "KXBAD") return rest.markets(filter, signal)
+        refused += 1
+        return Promise.reject(new Error("Kalshi answered 404."))
+      },
+    }
+    // The refused series comes first, and it has the oldest day in every round.
+    const report = await run(store, refusing, clockAt(NOW), 800, [
+      "KXBAD",
+      "KXBTC15M",
+      "KXBTCD",
+    ])
+    expect(report.did).toMatchObject({
+      state: "behind",
+      days: { KXBTC15M: 2, KXBTCD: 2 },
+      problem: "KXBAD: Kalshi answered 404.",
+    })
+    expect(report.did.days.KXBAD).toBeUndefined()
+    // Something was saved, so the run did not fail as a whole.
+    expect(report.failed).toBeUndefined()
+    expect(report.left).toBe(
+      "There are finished days left to save. The next run carries on."
+    )
+    const state = await readArchiveState(store)
+    expect(state.through).toMatchObject({
+      KXBTC15M: utc(11, 20),
+      KXBTCD: utc(11, 20),
+    })
+    // The refused series was asked once in this run, not once for every day of the others.
+    expect(refused).toBe(1)
+    // Nothing counts as saved for it, so the next run asks again.
+    expect(state.days.KXBAD).toBeUndefined()
+    expect(await takeLease(store, KALSHI_LEASE, NOW, NOW + 1)).not.toBeNull()
+  })
+
+  it("keeps every coin's up-or-down series and hourly levels, each once", () => {
+    expect(new Set(ARCHIVE_SERIES).size).toBe(ARCHIVE_SERIES.length)
+    for (const { series } of UPDOWN_SERIES)
+      expect(ARCHIVE_SERIES).toContain(series)
+    for (const { chart } of COINS) expect(ARCHIVE_SERIES).toContain(chart)
+    // Bitcoin's ranges and the contract on which coin leads have no row of their own.
+    expect(ARCHIVE_SERIES).toEqual(
+      expect.arrayContaining(["KXBTC", "KXCRYPTOLEAD15M"])
+    )
+    // Bitcoin's come first: of two days that are equally old, the earlier series is read first.
+    expect(ARCHIVE_SERIES.slice(0, 3)).toEqual(["KXBTC15M", "KXBTCD", "KXBTC"])
   })
 
   it("reads nothing when there is nowhere to keep it", async () => {

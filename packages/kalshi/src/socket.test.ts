@@ -491,6 +491,24 @@ describe("the index", () => {
     )
   })
 
+  it("is the index of the coin that was asked for, with all its decimals", async () => {
+    const { exchange, only, clock } = await setUp(
+      {},
+      {},
+      { index: "XRPUSD_RTI" }
+    )
+    await eventually(() => expect(only("missed")).toHaveLength(1))
+    const ts = clock.now() - 30
+    // Bitcoin's readings go to those who asked for Bitcoin's index.
+    exchange.index(60_123.45, ts)
+    await eventually(() => {
+      if (only("index").length === 0)
+        exchange.index(0.75141, ts, "XRPUSD_RTI", 5)
+      expect(only("index")[0]?.tick).toMatchObject({ ts, value: 0.75141 })
+    })
+    expect(only("index").every(({ tick }) => tick.value < 1)).toBe(true)
+  })
+
   it("is not missed by the rest when the key may not read it", async () => {
     const { socket } = await setUp(
       { books: [A] },
@@ -633,16 +651,25 @@ describe("message by message", () => {
   const H2 = "KXBTCD-27JAN0513-T60250"
   /** One whose hour ended a minute ago. */
   const CLOSED = "KXBTCD-27JAN0512-T60000"
+  /** Ether's contract that is trading, and the next one. */
+  const E1 = "KXETH15M-27JAN051215-15"
+  const E2 = "KXETH15M-27JAN051230-30"
   const names = new Map([
     [A, "A"],
     [B, "B"],
     [H1, "H1"],
     [H2, "H2"],
     [CLOSED, "CLOSED"],
+    [E1, "E1"],
+    [E2, "E2"],
   ])
 
   /** `aheadMs` is how far our clock is ahead of Kalshi's, which is `clock`. */
-  function script(followed: Followed, aheadMs = 0) {
+  function script(
+    followed: Followed,
+    aheadMs = 0,
+    extra: Partial<SocketOptions> = {}
+  ) {
     const clock = new StepClock(NOON + 60_000)
     let ours = aheadMs
     const line = new ScriptLine()
@@ -656,6 +683,7 @@ describe("message by message", () => {
       dial: line.dial,
       timers: clock.timers,
       onEvent: (event) => events.push(event),
+      ...extra,
     })
     socket.follow(followed)
     socket.start()
@@ -1105,6 +1133,52 @@ describe("message by message", () => {
   it("does not wait for Kalshi's word on a market that has closed", () => {
     // Nothing new can come about it, so nothing is missing.
     expect(followUnknown(CLOSED)).toEqual([true, true])
+  })
+
+  it("does not wait for Kalshi's word on another coin's contract before it opens", () => {
+    // It opens in a quarter of an hour. Until then Kalshi may not know it.
+    expect(followUnknown(E2)).toEqual([true, true])
+    expect(followUnknown(E1)).toEqual([true, false])
+  })
+
+  describe("the connection of another coin", () => {
+    const ETHER = { index: "ETHUSD_RTI", series: ["KXETH15M"] }
+
+    it("asks for the index of its coin, and takes no other coin's reading for it", () => {
+      const { line, hear, only, clock } = script({}, 0, ETHER)
+      const asked = line.sent
+        .map(({ params }) => params as Record<string, unknown>)
+        .find(({ channels }) =>
+          (channels as string[] | undefined)?.includes("cfbenchmarks_value")
+        )
+      expect(asked).toMatchObject({ index_ids: ["ETHUSD_RTI"] })
+      const reading = (value: string, id?: string) => ({
+        ...(id !== undefined && { index_id: id }),
+        data: JSON.stringify({ time: clock.now(), value }),
+      })
+      const hearIndex = (value: string, id?: string): void => {
+        hear("cfbenchmarks_value", "cfbenchmarks_value", reading(value, id))
+      }
+      hearIndex("60000.00", "BRTI")
+      expect(only("index")).toEqual([])
+      hearIndex("3000.25", "ETHUSD_RTI")
+      expect(only("index").map(({ tick }) => tick.value)).toEqual([3_000.25])
+    })
+
+    it("passes on the news of its own series and of no other", () => {
+      const { hear, only } = script({}, 0, ETHER)
+      const news = (market_ticker: string): void => {
+        hear("market_lifecycle_v2", "market_lifecycle_v2", {
+          event_type: "metadata_updated",
+          market_ticker,
+          floor_strike: 3_000.5,
+          strike_type: "greater_or_equal",
+        })
+      }
+      news(A)
+      news(E1)
+      expect(only("market").map(({ ticker }) => ticker)).toEqual([E1])
+    })
   })
 
   it("says what it is waiting for, and is live again once Kalshi confirms it", () => {

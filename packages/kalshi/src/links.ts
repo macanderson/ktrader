@@ -4,12 +4,23 @@
  * Kalshi's API has no field for them, so they are built from tickers. We only
  * ever hand them to a person to click: nothing here requests kalshi.com.
  */
+import { UPDOWN_SERIES } from "./coins"
 
 const SITE = "https://kalshi.com"
 
-/** What Kalshi puts in the path for the series we follow. */
+/** Kalshi's own rule: the series title in lower case, without punctuation, joined by hyphens. */
+export const slugify = (title: string): string =>
+  title
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, "")
+    .trim()
+    .replace(/[\s-]+/g, "-")
+
+/** What Kalshi puts in the path for the series we follow: made from the title it gives each of them. */
 const SLUGS: Record<string, string> = {
-  KXBTC15M: "btc-15-min",
+  ...Object.fromEntries(
+    UPDOWN_SERIES.map(({ series, title }) => [series, slugify(title)])
+  ),
   KXBTCD: "bitcoin-price-abovebelow",
   KXBTC: "bitcoin-range",
 }
@@ -20,14 +31,6 @@ export interface LinkTarget {
   eventTicker?: string
   seriesTicker?: string
 }
-
-/** Kalshi's own rule: the series title in lower case, without punctuation, joined by hyphens. */
-export const slugify = (title: string): string =>
-  title
-    .toLowerCase()
-    .replace(/[^a-z0-9\s-]/g, "")
-    .trim()
-    .replace(/[\s-]+/g, "-")
 
 const segment = (text: string): string => encodeURIComponent(text.toLowerCase())
 

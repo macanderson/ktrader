@@ -8,6 +8,8 @@ import type { DocumentStore } from "@ktrader/db"
 import { memoryStore } from "@ktrader/db"
 import type { VenueQuote } from "@ktrader/feeds/exchanges/exchange"
 import type { WatchOptions } from "@ktrader/feeds/exchanges/watch"
+import { BITCOIN_15M } from "@ktrader/kalshi/coins"
+import type { UpDownSeries } from "@ktrader/kalshi/coins"
 import { vi } from "vitest"
 
 import type { MinuteHistory } from "../../history"
@@ -32,8 +34,17 @@ export interface FakeMarket {
   history: (now: number) => Promise<MinuteHistory>
 }
 
-/** Bitcoin stands still at `price`, a little above the strike of every 15-minute window. */
-export function fakeMarket({ price = 50_010 } = {}): FakeMarket {
+export interface FakeMarketOptions {
+  price?: number
+  /** The series that the hubs are about. Bitcoin's 15-minute contracts unless told otherwise. */
+  of?: UpDownSeries
+}
+
+/** The coin stands still at `price`, a little above the strike of every 15-minute window. Bitcoin unless another series is named. */
+export function fakeMarket({
+  price = 50_010,
+  of = BITCOIN_15M,
+}: FakeMarketOptions = {}): FakeMarket {
   const kalshi = fakeKalshi({ price })
   let [running, started] = [0, 0]
 
@@ -42,20 +53,23 @@ export function fakeMarket({ price = 50_010 } = {}): FakeMarket {
       venue,
       ts: Date.now(),
       seenTs: Date.now(),
-      bid: middle - 1,
-      ask: middle + 1,
+      bid: middle * 0.99998,
+      ask: middle * 1.00002,
       last: null,
     })
+    // As close to each other as they are on a quiet day, whatever the coin costs.
+    const apart = price * 0.0001
     const send = (): void => {
-      watch.onQuote(quote("kraken", price - 5))
-      watch.onQuote(quote("bitstamp", price + 5))
+      watch.onQuote(quote("kraken", price - apart))
+      watch.onQuote(quote("bitstamp", price + apart))
     }
     send()
     const timer = setInterval(send, SECOND)
     return { health: () => [], stop: () => clearInterval(timer) }
   }
 
-  const isWindow = (ticker: string): boolean => ticker.startsWith("KXBTC15M-")
+  const isWindow = (ticker: string): boolean =>
+    ticker.startsWith(`${of.series}-`)
 
   return {
     kalshi,
@@ -64,6 +78,7 @@ export function fakeMarket({ price = 50_010 } = {}): FakeMarket {
     openHub() {
       const hub = createHub({
         rest: kalshi.rest,
+        of,
         openFeed: null,
         watchExchanges,
       })

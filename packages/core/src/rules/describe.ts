@@ -25,7 +25,7 @@ export function ruleInWords(rule: Rule): RuleWords {
   const { every, maxEntries } = rule
   const buys =
     every !== undefined
-      ? `Every ${time(every)}, up to ${maxEntries} times, buys`
+      ? `Every ${time(every)}, ${maxEntries === 1 ? "once at most" : `up to ${maxEntries} times`}, buys`
       : order.kind === "take"
         ? "Buys"
         : "Waits to buy"
@@ -40,7 +40,7 @@ export function ruleInWords(rule: Rule): RuleWords {
       { label: "Size", text: sizePart(size) },
       { label: "How often", text: oftenPart(rule) },
     ],
-    sentence: `${buys} ${entryWords(entry, market)}${only.map(({ words }) => words).join("")}. ${exitWords(exit)}.`,
+    sentence: `${buys} ${entryWords(entry, market)}${only.map(({ words }) => words).join("")}.${orderWords(order)} ${exitWords(exit)}.`,
   }
 }
 
@@ -103,12 +103,16 @@ function filterWords(filters: Filters): FilterWords[] {
     .filter((words) => words !== null)
 }
 
+/** What a rule says about odds that are not worked out with the fixed numbers. */
+const NIGHTLY =
+  ", worked out with the numbers that are learned again each night"
+
 /* The parts */
 
 function entryPart(entry: Entry): string {
   switch (entry.kind) {
     case "edge":
-      return `${entry.odds === "blended" ? "The combined odds beat" : "ktrader's own odds beat"} the price by ${entry.minEdge}¢ or more after the fee`
+      return `${entry.odds === "blended" ? "The combined odds beat" : "ktrader's own odds beat"} the price by ${entry.minEdge}¢ or more after the fee${entry.numbers === undefined ? "" : NIGHTLY}`
     case "price_move":
       return `The contract moved ${entry.move}¢ within ${span(entry.seconds)}: ${entry.stance === "follow" ? "go with it" : "bet that it snaps back"}`
     case "bitcoin_move":
@@ -127,8 +131,19 @@ function entryPart(entry: Entry): string {
 }
 
 function orderPart(order: OrderStyle): string {
-  if (order.kind === "take")
-    return `At once, up to ${order.maxSlippage}¢ above the best offer`
+  if (order.kind === "take") {
+    const { bidFirst, maxSlippage, upTo } = order
+    if (bidFirst === undefined)
+      return upTo === "edge"
+        ? "At once, up to the highest price that still leaves the edge it needs after the fee"
+        : `At once, up to ${maxSlippage}¢ above the price it saw`
+    // What follows the bid is the order that was decided before it.
+    const limit =
+      upTo === "edge"
+        ? "up to the highest price that left the edge it needs at the start"
+        : `up to ${maxSlippage}¢ above the price it saw at the start`
+    return `Waits at the best bid for ${span(bidFirst)} first, then buys what is left at once, ${limit}`
+  }
   const pulled =
     order.cancelOnMove === null
       ? ""
@@ -152,7 +167,7 @@ function exitPart(exit: ExitPlan): string {
 function sizePart(size: Rule["size"]): string {
   switch (size.kind) {
     case "contracts":
-      return `${size.contracts} contracts`
+      return counted(size.contracts, "contract")
     case "dollars":
       return dollars(size.dollars)
     case "kelly": {
@@ -168,7 +183,7 @@ function oftenPart({ every, maxEntries, cooldown }: Rule): string {
     const pause = turnPause(every, cooldown)
     const apart =
       maxEntries > 1 && pause > every ? `, ${span(pause)} apart at least` : ""
-    return `Every ${span(every)} while it holds, up to ${maxEntries} orders per contract${apart}`
+    return `Every ${span(every)} while it holds, up to ${counted(maxEntries, "order")} per contract${apart}`
   }
   return maxEntries === 1
     ? "Once per contract"
@@ -182,7 +197,7 @@ function entryWords(entry: Entry, market: RuleMarket): string {
   switch (entry.kind) {
     case "edge": {
       const odds = entry.odds === "blended" ? "the blended" : "ktrader's own"
-      return `the side that ${odds} odds put at least ${cents(entry.minEdge)} above its price after the fee`
+      return `the side that ${odds} odds put at least ${cents(entry.minEdge)} above its price after the fee${entry.numbers === undefined ? "" : NIGHTLY}`
     }
     case "price_move": {
       const went = entry.stance === "follow" ? "rose" : "fell"
@@ -205,6 +220,31 @@ function entryWords(entry: Entry, market: RuleMarket): string {
     case "always":
       return { yes, no, both: `both ${yes} and ${no}` }[entry.side]
   }
+}
+
+/**
+ * What sets an order apart from one that buys at once at the price it saw, as
+ * sentences of their own: whether a bid goes first, and how far the order goes
+ * when the price has moved on the way. Nothing for the plain order.
+ */
+function orderWords(order: OrderStyle): string {
+  if (order.kind !== "take") return ""
+  const { bidFirst, maxSlippage, upTo } = order
+  if (bidFirst === undefined) {
+    if (upTo === "edge")
+      return " Pays more when the price has moved, as long as that edge is left."
+    return maxSlippage > 0
+      ? ` Pays up to ${cents(maxSlippage)} more than the price it saw when the price has moved.`
+      : ""
+  }
+  // What follows the bid is the order that was decided before it.
+  const limit =
+    upTo === "edge"
+      ? "up to the highest price that had that edge at the start"
+      : maxSlippage > 0
+        ? `for up to ${cents(maxSlippage)} more than the price it saw at the start`
+        : "for no more than the price it saw at the start"
+  return ` Waits at the best bid for ${time(bidFirst)} first, then buys what is left at once, ${limit}.`
 }
 
 function exitWords(exit: ExitPlan): string {
@@ -238,8 +278,11 @@ function article(amount: number): string {
   return vowel ? "an" : "a"
 }
 
-const cents = (amount: number): string =>
-  amount === 1 ? "1 cent" : `${amount} cents`
+const cents = (amount: number): string => counted(amount, "cent")
+
+/** "1 contract", but "2 contracts" and "0.5 contracts". */
+const counted = (count: number, thing: string): string =>
+  `${count} ${thing}${count === 1 ? "" : "s"}`
 
 const dollars = (amount: number): string => "$" + amount.toLocaleString("en-US")
 

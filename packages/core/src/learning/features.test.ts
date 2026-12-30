@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { market, OPEN } from "../flow/testing"
 import type { MarketSpec } from "../market"
+import { MODELLED_COINS, modelOf } from "../pricing/volatility-coins"
 import { createRandom } from "../testing/random"
 import { CENT, DOLLAR } from "../units"
 import { buildFeatures, FEATURE_VERSION, FEATURES } from "./features"
@@ -154,5 +155,49 @@ describe("buildFeatures", () => {
       expect(values).toHaveLength(FEATURES.length)
       expect(values.every((value) => Math.abs(value) <= 1)).toBe(true)
     }
+  })
+})
+
+describe("the volatility of a coin", () => {
+  /** The same market on another coin. */
+  const on = (coin: string): MarketSpec => {
+    const named = { ...market(), coin }
+    return named
+  }
+  const lively = (coin: string, price: number, times: number) => {
+    const ordinary = modelOf(coin)?.ordinaryMove ?? Number.NaN
+    return named({
+      spec: on(coin),
+      index: () => price,
+      sd15m: times * ordinary * price,
+    }).volatility
+  }
+
+  it.each(MODELLED_COINS)(
+    "is measured against the coin's own ordinary day: %s",
+    (coin) => {
+      for (const price of [0.08, 1.27, 95.8, 2_292, 78_195]) {
+        expect(lively(coin, price, 1)).toBeCloseTo(0, 12)
+        expect(lively(coin, price, 2)).toBeCloseTo(0.6, 12)
+        expect(lively(coin, price, 0.5)).toBeCloseTo(-0.6, 12)
+      }
+    }
+  )
+
+  it("calls a move ordinary for Ether that would be lively for Bitcoin", () => {
+    const sd15m = 0.00235 * 2_292
+    const ether = named({ spec: on("ETH"), index: () => 2_292, sd15m })
+    const bitcoin = named({ spec: market(), index: () => 2_292, sd15m })
+    expect(ether.volatility).toBeCloseTo(0, 6)
+    // tanh(ln(0.00235 / 0.0018))
+    expect(bitcoin.volatility).toBeCloseTo(0.260485, 6)
+  })
+
+  it("is unknown for a coin without numbers, and that leaves the other values alone", () => {
+    const known = named({ spec: on("BTC") })
+    const unknown = named({ spec: on("NOPE") })
+    expect(unknown.volatility).toBe(0)
+    expect({ ...unknown, volatility: known.volatility }).toEqual(known)
+    expect(known).toEqual(named())
   })
 })

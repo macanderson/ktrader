@@ -10,11 +10,12 @@ import { bodyHash } from "@ktrader/core/strategy/catalog"
 import { playWindow } from "@ktrader/core/strategy/window"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import { memoryStore } from "@ktrader/db"
+import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
 import type { BarsLoader } from "./bars"
 import type { FollowedVersion } from "./strategies"
-import { advanceStrategies, readStrategies } from "./strategies"
+import { advanceStrategies, readStrategies, seriesOfMarket } from "./strategies"
 import { fakePast, windowAt } from "./testing/fake-past"
 import { advanceTrust, readTrust } from "./trust"
 
@@ -74,6 +75,40 @@ async function statsOf(store: DocumentStore, { hash }: FollowedVersion) {
 }
 
 describe("advanceStrategies", () => {
+  it("follows a rule for up-or-down contracts on every coin, each coin by itself", async () => {
+    const upDown = seriesOfMarket("updown")
+    expect(upDown).toEqual(UPDOWN_SERIES.map(({ series }) => series))
+    expect(upDown[0]).toBe("KXBTC15M")
+    expect(upDown).toEqual(
+      expect.arrayContaining(["KXETH15M", "KXSOL15M", "KXXRP15M"])
+    )
+    expect(seriesOfMarket("above")).toEqual(["KXBTCD"])
+    expect(seriesOfMarket("range")).toEqual([])
+
+    const store = memoryStore()
+    const { load, asked } = fakePast()
+    const ether = "KXETH15M"
+    const follow = (catalog: FollowedVersion[]) =>
+      advanceStrategies(store, ME, ether, load, NOW, undefined, catalog)
+    while (await advanceTrust(store, ether, load, NOW));
+    while (await follow([UP]));
+    // Only Ether's contracts were read, and what the rule did there is filed under Ether.
+    expect(asked.every(({ series }) => series === ether)).toBe(true)
+    const record = await readStrategies(store, ME, ether)
+    expect(record?.through).toBe(CLOSE)
+    expect(record?.versions.map(({ hash }) => hash)).toEqual([UP.hash])
+    const [version] = record?.versions ?? []
+    expect(summarizeDays(version?.days ?? []).trades).toBe(45 * 96)
+    expect(await read(store)).toBeNull()
+    expect(await readTrust(store, "KXBTC15M")).toBeNull()
+
+    // A rule for hourly levels has nothing to do on a coin's contracts.
+    const hourly = versionOf(ruleWith({ market: "above" }))
+    asked.length = 0
+    expect(await follow([hourly])).toBe(false)
+    expect(asked).toEqual([])
+  })
+
   it("follows every version over the past month and a half", async () => {
     const store = memoryStore()
     const { load } = fakePast()

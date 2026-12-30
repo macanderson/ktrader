@@ -78,7 +78,7 @@ export function Desk({ initial }: { initial: BotReading }) {
       liveLog={<LiveLog side={initial.side} />}
       handlers={{
         onCommand: desk.send,
-        onCheck: () => void desk.checkLog(),
+        onCheck: (from) => void desk.checkLog(from),
         onRun: (runId) => void desk.showRun(runId),
         onOlder: () => void desk.showOlder(),
         onOwnPrice: desk.ownPrice,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import type { MarketSpec, Print, Side } from "../market"
+import type { Book, MarketSpec, Print, Side } from "../market"
 import type { BookSide, Fill, Order, OrderRequest } from "../orders"
 import {
   feeOnFill,
@@ -157,6 +157,34 @@ describe("an order that trades at once", () => {
     })
   })
 
+  it("says what it left of a book that goes on showing it, for as long as the price is there", () => {
+    const { paper, order } = open({ asks: [[49, 3], [50, 15]] }) // prettier-ignore
+    const shown: Book = {
+      ticker: "TEST-1",
+      ts: START,
+      bids: levels([[48, 20]]),
+      asks: levels([[49, 3], [50, 15]]), // prettier-ignore
+    }
+    // Nothing was taken yet, on this market or on one that nobody listed.
+    expect(paper.left(shown)).toBe(shown)
+    const other = { ...shown, ticker: "TEST-2" }
+    expect(paper.left(other)).toBe(other)
+    // Ten contracts: three at 49 cents, and seven of the fifteen at 50.
+    order({ price: 5_000 })
+    expect(paper.left(shown)).toEqual({
+      ...shown,
+      asks: levels([[49, 0], [50, 8]]), // prettier-ignore
+    })
+    // A later picture with fewer contracts than were taken there has none for us.
+    expect(paper.left({ ...shown, asks: levels([[50, 5]]) }).asks).toEqual(
+      levels([[50, 0]])
+    )
+    // Both prices were gone, so what comes back is new.
+    paper.push(bookAt(START + 500, [], [[51, 15]]), START + 500)
+    paper.push(bookAt(START + 600, [], [[49, 3], [50, 15]]), START + 600) // prettier-ignore
+    expect(paper.left(shown)).toBe(shown)
+  })
+
   it("does not get the same contracts twice", () => {
     const { paper, order } = open({ asks: [[50, 15]] })
     expect(deals(order({}))).toEqual([[50, 10]])
@@ -277,6 +305,72 @@ describe("an order that trades at once", () => {
       )
       expect(ordersIn(paper.advance(START + 300))).toMatchObject([{ status }])
     }
+  })
+})
+
+describe("an order for a part of a contract", () => {
+  it("fills 0.16 of a contract against an offer of 3, and leaves 2.84", () => {
+    const { paper, order } = open({ asks: [[72, 3]] })
+    const events = order({ price: 7_200, qty: 16 })
+    expect(deals(events)).toEqual([[72, 0.16]])
+    expect(ordersIn(events)).toMatchObject([
+      { status: "filled", qty: 16, filledQty: 16, avgPrice: 7_200 },
+    ])
+    expect(held(paper)).toBe(0.16)
+    // $0.1152 and a fee of $0.002258, with the balance on the next hundredth of a cent.
+    expect(fillsIn(events)).toMatchObject([{ fee: 2_300 }])
+    expect(paper.account().cash).toBe(100 * DOLLAR - 117_500)
+    // Somebody who wants all 3 gets what is left.
+    const next = { clientId: "run-2", price: 7_200, qty: 300, postOnly: false }
+    paper.place(requestWith({ ...next, expiresTs: CLOSE }), START + 200)
+    const rest = paper.advance(START + 300)
+    expect(deals(rest)).toEqual([[72, 2.84]])
+    expect(ordersIn(rest)).toMatchObject([
+      { status: "resting", filledQty: 284 },
+    ])
+  })
+
+  it("fills the smallest one there is, a hundredth of a contract", () => {
+    const { paper, order } = open({ asks: [[72, 3]] })
+    expect(deals(order({ price: 7_200, qty: 1 }))).toEqual([[72, 0.01]])
+    expect(paper.account().cash).toBe(100 * DOLLAR - 7_400)
+  })
+
+  it("waits, and fills to the hundredth when somebody trades with it", () => {
+    const { paper, order } = open()
+    // A price of its own, so it is first in line.
+    order({ price: 4_900, postOnly: true, qty: 16 })
+    const later = START + 1_000
+    const first = paper.push(printAt(later, 49, 0.05, "no"), later)
+    expect(deals(first)).toEqual([[49, 0.05]])
+    expect(ordersIn(first)).toMatchObject([
+      { status: "resting", qty: 16, filledQty: 5 },
+    ])
+    const last = paper.push(printAt(later, 49, 3, "no"), later)
+    expect(deals(last)).toEqual([[49, 0.11]])
+    expect(ordersIn(last)).toMatchObject([{ status: "filled", filledQty: 16 }])
+  })
+
+  it("is closed again, or paid out, as the part that it is", () => {
+    const { paper, order } = open({ asks: [[50, 3]] })
+    order({ qty: 16 })
+    const close = { tif: "ioc", reduceOnly: true, expiresTs: null } as const
+    const sale = {
+      ...close,
+      book: "ask",
+      price: 4_800,
+      postOnly: false,
+    } as const
+    paper.place(
+      requestWith({ ...sale, clientId: "run-2", qty: 6 }),
+      START + 200
+    )
+    expect(deals(paper.advance(START + 300))).toEqual([[48, 0.06]])
+    expect(held(paper)).toBe(0.1)
+    const before = paper.account().cash
+    paper.settle("TEST-1", "yes", CLOSE + 1_000)
+    // A tenth of a contract pays ten cents.
+    expect(paper.account().cash).toBe(before + 100_000)
   })
 })
 
@@ -606,6 +700,18 @@ describe("the result", () => {
     expect(paper.push(event, CLOSE + 2_000)).toEqual([])
     expect(paper.settle("TEST-1", "no", CLOSE + 3_000)).toEqual([])
     expect(paper.account().cash).toBe(100 * DOLLAR + pnl)
+  })
+
+  it("pays what a contract is worth in a market that was settled between yes and no", () => {
+    const { paper, order } = open()
+    order({ contracts: 10 })
+    const odd = market({ status: "settled", payout: 4_000 })
+    const pnl = 4_000_000 - 5_000_000 - 175_000
+    expect(
+      paper.push({ type: "markets", markets: [odd] }, CLOSE + 1_000)
+    ).toEqual([{ type: "settled", ts: CLOSE + 1_000, ticker: "TEST-1", pnl }])
+    expect(paper.account().cash).toBe(100 * DOLLAR + pnl)
+    expect(paper.account().positions["TEST-1"]).toMatchObject({ qty: 0 })
   })
 
   it("can be told from outside when the stream has lost it", () => {

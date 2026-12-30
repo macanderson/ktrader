@@ -6,6 +6,7 @@
  * To add a setting, add one entry to a section. To add a page, add one entry to
  * a domain. `docs/architecture.md`, "The settings area", has the steps.
  */
+import { KELLY_ONE, RISK_PROFILES } from "@ktrader/core/live/risk-profile"
 import { DOLLAR } from "@ktrader/core/units"
 import type { LucideIcon } from "lucide-react"
 import { BellIcon, CircleUserIcon, SunMoonIcon, WalletIcon } from "lucide-react"
@@ -16,6 +17,7 @@ import type {
   Field,
   InfoField,
   MoneyField,
+  PercentField,
   SwitchField,
   ValueField,
 } from "./fields"
@@ -60,38 +62,42 @@ const LISTED = [
                 key: "bankroll",
                 label: "Bankroll",
                 help: "The money you set aside for trading. Suggested sizes are a share of it. ktrader does not read your Kalshi balance.",
-                default: 1_000 * DOLLAR,
+                default: 100 * DOLLAR,
                 min: DOLLAR,
                 max: 10_000_000 * DOLLAR,
                 scope: "account",
                 needs: "live",
               },
               {
-                type: "choice",
+                type: "percent",
                 key: "risk",
-                label: "Size",
-                help: "Standard is already the most that the research supports, so there is no larger choice.",
-                default: "standard",
-                options: [
-                  {
-                    value: "careful",
-                    label: "Careful",
-                    detail: "Sizes for half of your bankroll.",
-                  },
-                  {
-                    value: "standard",
-                    label: "Standard",
-                    detail: "Sizes for all of your bankroll.",
-                  },
-                ],
+                label: "Share of the Kelly stake",
+                help: "The Kelly stake grows with the edge: the better the odds against the price, the bigger the bet. 100% is the whole Kelly stake, and 50% is half of it.",
+                default: KELLY_ONE / 2,
+                min: 1,
+                // Any share above nothing. No suggestion costs more than the bankroll, and that is the only bound.
+                max: Number.MAX_SAFE_INTEGER,
+                names: RISK_PROFILES,
+                scope: "account",
+                needs: "live",
+              },
+              {
+                type: "money",
+                key: "maxTrade",
+                label: "Largest trade",
+                help: "A larger trade is cut to this. Leave it empty for no cap.",
+                default: 0,
+                min: DOLLAR / 100,
+                max: 10_000_000 * DOLLAR,
+                mayBeEmpty: true,
                 scope: "account",
                 needs: "live",
               },
               {
                 type: "info",
                 key: "most-at-risk",
-                label: "Most at risk at once",
-                help: "For all suggestions that close at the same time, together. Cheap contracts get less. The bot has its own limits, on the Bot page.",
+                label: "Most one trade can cost",
+                help: "A suggestion this large would need a contract that cannot lose. The size of the bot's trades is set on the Bot page.",
                 shows: "most_at_risk",
                 needs: "live",
               },
@@ -233,7 +239,7 @@ type ValueOf<F> = F extends {
   options: readonly { value: infer V }[]
 }
   ? V
-  : F extends { type: "money" }
+  : F extends { type: "money" | "percent" }
     ? number
     : F extends { type: "switch" }
       ? boolean
@@ -256,6 +262,7 @@ type KeyOf<T extends ValueField["type"]> = Extract<
 /** A field that holds a value. Its key fits its kind: `settings[field.key]` of a switch is a boolean. */
 export type SettingField =
   | MoneyField<KeyOf<"money">>
+  | PercentField<KeyOf<"percent">>
   | ChoiceField<KeyOf<"choice">>
   | SwitchField<KeyOf<"switch">>
 export type SettingsField = SettingField | InfoField | CustomField

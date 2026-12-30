@@ -8,6 +8,7 @@
  * No result is written down here. The app works them out and keeps them private.
  */
 import type { Rule, RuleMarket } from "../rule"
+import { FAVORITES, FAVORITES_PAY_MORE } from "../rules/favorites"
 import {
   EVERY_MINUTE,
   LEARNED_ODDS,
@@ -69,6 +70,28 @@ const strategy = (
   })),
 })
 
+/** The same rule with another least edge, in cents. */
+const withEdge = (rule: Rule, minEdge: number): Rule => ({
+  ...rule,
+  entry: { kind: "edge", minEdge, odds: "blended" },
+})
+
+/** The same rule with the order of `FAVORITES_PAY_MORE`: it may pay up to 10¢ more than the price it saw. */
+const payingMore = (rule: Rule): Rule => ({
+  ...rule,
+  order: FAVORITES_PAY_MORE.order,
+})
+
+/**
+ * The same rule with a bid that goes first: the order waits at the best bid for
+ * 5 seconds, and what it has not bought by then is bought at once, for up to 10¢
+ * more than the price it saw when it decided.
+ */
+const bidFirst = (rule: Rule): Rule => ({
+  ...rule,
+  order: { kind: "take", maxSlippage: 10, bidFirst: 5 },
+})
+
 export const STRATEGIES: readonly CatalogStrategy[] = [
   strategy(
     {
@@ -90,21 +113,37 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
       {
         name: "Edges above 3¢",
         note: "Every minute, but only what looks at least 3¢ too cheap after the fee. It trades much less often.",
-        rule: {
-          ...EVERY_MINUTE,
-          entry: { kind: "edge", minEdge: 3, odds: "blended" },
-        },
+        rule: withEdge(EVERY_MINUTE, 3),
       },
       {
         name: "Favorites from 70¢",
         note: "Every minute, but only the side that already costs 70¢ or more. It wins often and little, so one loss takes back several wins.",
-        rule: {
-          ...EVERY_MINUTE,
-          filters: {
-            ...EVERY_MINUTE.filters,
-            price: { ...EVERY_MINUTE.filters.price, min: 70 },
-          },
-        },
+        rule: FAVORITES,
+      },
+      {
+        name: "Favorites, pays up to 10¢ more",
+        note: "The side that costs 70¢ or more. Pays up to 10¢ more than the price it saw when the price has moved on the way. It pays what is offered.",
+        rule: FAVORITES_PAY_MORE,
+      },
+      {
+        name: "Favorites, bid first",
+        note: "The side that costs 70¢ or more. Waits at the best bid for 5 seconds first, then buys what is left for up to 10¢ more than the price it saw.",
+        rule: bidFirst(FAVORITES),
+      },
+      {
+        name: "Favorites with edges above 0.5¢",
+        note: "Every minute, the side that costs 70¢ or more, when it looks at least 0.5¢ too cheap after the fee. A lower bar than 1¢, so it buys more often.",
+        rule: withEdge(FAVORITES, 0.5),
+      },
+      {
+        name: "Favorites with edges above 0.5¢, pays up to 10¢ more",
+        note: "The side that costs 70¢ or more, when it looks at least 0.5¢ too cheap after the fee. Pays up to 10¢ more than the price it saw when the price has moved on the way. It pays what is offered.",
+        rule: payingMore(withEdge(FAVORITES, 0.5)),
+      },
+      {
+        name: "Favorites with edges above 0.5¢, bid first",
+        note: "The side that costs 70¢ or more, when it looks at least 0.5¢ too cheap after the fee. Waits at the best bid for 5 seconds first, then buys what is left for up to 10¢ more than the price it saw.",
+        rule: bidFirst(withEdge(FAVORITES, 0.5)),
       },
     ]
   ),

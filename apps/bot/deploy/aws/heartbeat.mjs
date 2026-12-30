@@ -1,47 +1,203 @@
 /**
- * Says whether the bot shows a sign of life. `ktrader-bot heartbeat` runs this once
- * a minute in a container of its own, next to the bot's, and tells AWS only when the
- * answer is yes.
+ * Says whether the bots show a sign of life, and what the owner has to hear about.
+ * `ktrader-bot heartbeat` runs this once a minute in a container of its own, next to the
+ * bots', and tells AWS only when both are alive.
  *
- * It asks the store where the bot leaves its status, as the Bot page does. So it also
+ * It asks the store where the bots leave their status, as the Bot page does. So it also
  * notices a bot whose process runs but that hangs or can no longer save.
  *
- * Ends with 0 for a living bot and with 1 for a silent one or when nobody can tell.
+ * With `messages` it also reads what the server knows from its input and writes the new
+ * messages as one line of JSON: see `messages.mjs`. The server sends them. This has no
+ * access to AWS. The same line says how fast the bots are, for the server's health file.
+ *
+ * Ends with 0 when both bots are alive, and with 1 when one is silent or nobody can tell.
  */
 import process from "node:process"
+import { text } from "node:stream/consumers"
 
 import { isBotSilent } from "@ktrader/core/bot"
-import { getViewer, openDocuments, readBotStatus } from "@ktrader/db"
+import {
+  getViewer,
+  openDocuments,
+  readBotControl,
+  readBotRelease,
+  readBotStatus,
+  readSignals,
+} from "@ktrader/db"
+
+import { seriesOfPlan } from "@ktrader/core/plan-legs"
+import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
+import { readLearning } from "@ktrader/live/trust"
+
+import { learnedNews, seriesLearned } from "../../src/inputs"
+import { newsFor, readMemory, SIDES } from "./messages.mjs"
 
 import { reasonOf } from "../../src/log"
 
 /**
- * @param {import("@ktrader/db").DocumentStore} store
- * @param {number} now
- * @returns {Promise<{ isAlive: boolean, says: string }>}
+ * @typedef {import("@ktrader/db").DocumentStore} DocumentStore
+ * @typedef {import("@ktrader/core/bot").BotSide} BotSide
+ * @typedef {import("@ktrader/core/bot").BotStatus} BotStatus
  */
-export async function signOfLife(store, now) {
-  if (store.kind === "memory")
-    return { isAlive: false, says: "BLOB_READ_WRITE_TOKEN is not set." }
-  const status = await readBotStatus(store, await getViewer())
-  if (!status) return { isAlive: false, says: "The bot has left no status." }
-  const seconds = Math.round((now - status.heartbeatTs) / 1_000)
+
+const NAMES = { real: "The bot with real money", paper: "The paper bot" }
+/** As many of the newest lines of the signal log as are searched for the end of a run. */
+const LINES = 200
+
+/** @param {DocumentStore} store @returns {Promise<Record<BotSide, BotStatus | null>>} */
+async function readStatuses(store) {
+  const viewer = await getViewer()
+  const [real, paper] = await Promise.all(
+    SIDES.map((side) => readBotStatus(store, { ...viewer, side }))
+  )
+  return { real: real ?? null, paper: paper ?? null }
+}
+
+/**
+ * Both bots run in one process, but each looks and saves for itself, so each can hang alone.
+ * One that has left no status is only missed when it is the paper bot: a version from
+ * before there was a bot with real money writes none for that one.
+ *
+ * @param {Record<BotSide, BotStatus | null>} statuses
+ * @param {number} now
+ * @returns {{ isAlive: boolean, says: string }}
+ */
+export function signOfLife(statuses, now) {
+  const answers = SIDES.flatMap((side) => {
+    const status = statuses[side]
+    const name = NAMES[side]
+    if (!status)
+      return side === "real"
+        ? []
+        : [{ isAlive: false, says: `${name} has left no status.` }]
+    const seconds = Math.round((now - status.heartbeatTs) / 1_000)
+    return [
+      {
+        isAlive: !isBotSilent(status.heartbeatTs, now),
+        says: `${name} showed its last sign of life ${seconds} seconds ago.`,
+      },
+    ]
+  })
   return {
-    isAlive: !isBotSilent(status.heartbeatTs, now),
-    says: `The bot's last sign of life is ${seconds} seconds old.`,
+    isAlive: answers.every(({ isAlive }) => isAlive),
+    says: answers.map(({ says }) => says).join(" "),
   }
 }
 
-if (process.argv[1] === import.meta.filename) {
-  const { isAlive, says } = await signOfLife(
-    openDocuments(process.env),
-    Date.now()
-  ).catch(
-    /** @param {unknown} error */ (error) => ({
-      isAlive: false,
-      says: `The status could not be read: ${reasonOf(error)}`,
-    })
-  )
-  process.stdout.write(`${says}\n`)
-  process.exitCode = isAlive ? 0 : 1
+/** How a run ended, from the newest lines of the signal log. @param {DocumentStore} store @param {BotSide} side @param {BotStatus} status @param {string} runId */
+async function endOf(store, side, status, runId) {
+  const bot = { ...(await getViewer()), side }
+  const { seq } = status.signals
+  const lines = await readSignals(store, bot, Math.max(1, seq - LINES + 1), seq)
+  for (const { line } of lines.toReversed())
+    if (line.kind === "stop" && line.runId === runId)
+      return { reason: line.reason, note: line.note }
+  return null
 }
+
+/**
+ * What is wrong with the learning that the bots trade by, in the bot's own words. Null
+ * while no run is on, and when it cannot be read: then nobody can tell.
+ *
+ * @param {DocumentStore} store
+ * @param {Record<BotSide, BotStatus | null>} statuses
+ * @param {number} now
+ */
+async function learningOf(store, statuses, now) {
+  const viewer = await getViewer()
+  try {
+    const plans = await Promise.all(
+      SIDES.map(async (side) => {
+        const status = statuses[side]
+        if (!status?.runId || status.stopReason !== null) return null
+        return (await readBotControl(store, { ...viewer, side })).control.plan
+      })
+    )
+    const traded = seriesLearned(
+      plans.flatMap((plan) => (plan ? seriesOfPlan(plan, DEFAULT_SERIES) : []))
+    )
+    if (traded.length === 0) return null
+    const learning = await readLearning(store, traded)
+    return { problem: learnedNews()(learning, traded, now) }
+  } catch (error) {
+    process.stderr.write(`The learning could not be read: ${reasonOf(error)}\n`)
+    return null
+  }
+}
+
+/**
+ * @param {DocumentStore} store
+ * @param {Record<BotSide, BotStatus | null>} statuses
+ * @param {string} input `{ memory, server, health }` as JSON. `memory` is what this answered the last time, as text.
+ * @param {number} now
+ */
+export async function news(store, statuses, input, now) {
+  const { memory: saved, server, health } = JSON.parse(input)
+  const memory = readMemory(saved)
+  const viewer = await getViewer()
+  /** @type {import("./messages.mjs").Facts["bots"]} */
+  const bots = {}
+  for (const side of SIDES) {
+    const status = statuses[side]
+    if (!status) continue
+    const last = memory.bots[side]
+    // Only when another run is on than at the last look. That is rare.
+    const isNext =
+      last !== undefined &&
+      last.runId !== null &&
+      last.runId !== status.runId &&
+      status.stopReason === null
+    const { control, problem } = isNext
+      ? await readBotControl(store, { ...viewer, side })
+      : { control: null, problem: null }
+    bots[side] = {
+      status,
+      before:
+        isNext && last.endedRun === null
+          ? await endOf(store, side, status, last.runId)
+          : null,
+      startedTs: problem === null ? (control?.armedTs ?? null) : null,
+    }
+  }
+  const release = await readBotRelease(store, viewer)
+  const learning = await learningOf(store, statuses, now)
+  return newsFor(memory, { now, bots, server, release, health, learning })
+}
+
+/**
+ * How late the numbers of each bot's turns were, for the server's health file. Null for
+ * a bot that has not measured anything.
+ *
+ * @param {Awaited<ReturnType<typeof readStatuses>>} statuses
+ */
+export const speedOf = ({ real, paper }) => ({
+  real: real?.speed ?? null,
+  paper: paper?.speed ?? null,
+})
+
+/** @param {string[]} args */
+async function run([command]) {
+  const store = openDocuments(process.env)
+  if (store.kind === "memory")
+    throw new Error("BLOB_READ_WRITE_TOKEN is not set.")
+  const now = Date.now()
+  const statuses = await readStatuses(store)
+  const { isAlive, says } = signOfLife(statuses, now)
+  process.stderr.write(`${says}\n`)
+  process.exitCode = isAlive ? 0 : 1
+  if (command !== "messages") return
+  // What goes wrong here says nothing about the bots, so it does not count as silence.
+  try {
+    const answer = await news(store, statuses, await text(process.stdin), now)
+    const speed = speedOf(statuses)
+    process.stdout.write(`${JSON.stringify({ ...answer, speed })}\n`)
+  } catch (error) {
+    process.stderr.write(`No messages this time: ${reasonOf(error)}\n`)
+  }
+}
+
+if (process.argv[1] === import.meta.filename)
+  await run(process.argv.slice(2)).catch((error) => {
+    process.stderr.write(`The status could not be read: ${reasonOf(error)}\n`)
+    process.exitCode = 1
+  })

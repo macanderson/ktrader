@@ -1,0 +1,4683 @@
+{
+  "id": "42642857-448b-46e0-8185-6ac31a54fa71",
+  "prevId": "462b2dd7-8ea6-4cc9-a952-359477cfe476",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "ktrader.alerts": {
+      "name": "alerts",
+      "schema": "ktrader",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'owner'"
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ts": {
+          "name": "ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "alert": {
+          "name": "alert",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "alerts_ts": {
+          "name": "alerts_ts",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "ts",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "alerts_user_id_users_id_fk": {
+          "name": "alerts_user_id_users_id_fk",
+          "tableFrom": "alerts",
+          "tableTo": "users",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "alerts_account_id_accounts_id_fk": {
+          "name": "alerts_account_id_accounts_id_fk",
+          "tableFrom": "alerts",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "alerts_user_id_id_pk": {
+          "name": "alerts_user_id_id_pk",
+          "columns": ["user_id", "id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"alerts\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"alerts\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "ktrader.api_credentials": {
+      "name": "api_credentials",
+      "schema": "ktrader",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'owner'"
+        },
+        "vault_entry": {
+          "name": "vault_entry",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "exchange": {
+          "name": "exchange",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "permission": {
+          "name": "permission",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_ts": {
+          "name": "created_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "checked_ts": {
+          "name": "checked_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "api_credentials_user_id_users_id_fk": {
+          "name": "api_credentials_user_id_users_id_fk",
+          "tableFrom": "api_credentials",
+          "tableTo": "users",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "api_credentials_account_id_accounts_id_fk": {
+          "name": "api_credentials_account_id_accounts_id_fk",
+          "tableFrom": "api_credentials",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "api_credentials_user_id_vault_entry_pk": {
+          "name": "api_credentials_user_id_vault_entry_pk",
+          "columns": ["user_id", "vault_entry"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"api_credentials\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"api_credentials\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {
+        "api_credentials_exchange": {
+          "name": "api_credentials_exchange",
+          "value": "\"ktrader\".\"api_credentials\".\"exchange\" in ('kalshi', 'kalshi_demo')"
+        },
+        "api_credentials_permission": {
+          "name": "api_credentials_permission",
+          "value": "\"ktrader\".\"api_credentials\".\"permission\" in ('read', 'trade')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.bot_equity": {
+      "name": "bot_equity",
+      "schema": "ktrader",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'owner'"
+        },
+        "bot_id": {
+          "name": "bot_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ts": {
+          "name": "ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "pnl": {
+          "name": "pnl",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "bot_equity_account_id_accounts_id_fk": {
+          "name": "bot_equity_account_id_accounts_id_fk",
+          "tableFrom": "bot_equity",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "bot_equity_user_id_run_id_bot_runs_user_id_id_fk": {
+          "name": "bot_equity_user_id_run_id_bot_runs_user_id_id_fk",
+          "tableFrom": "bot_equity",
+          "tableTo": "bot_runs",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["user_id", "run_id"],
+          "columnsTo": ["user_id", "id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "bot_equity_account_id_bot_id_bots_account_id_id_fk": {
+          "name": "bot_equity_account_id_bot_id_bots_account_id_id_fk",
+          "tableFrom": "bot_equity",
+          "tableTo": "bots",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id", "bot_id"],
+          "columnsTo": ["account_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "bot_equity_user_id_run_id_ts_pk": {
+          "name": "bot_equity_user_id_run_id_ts_pk",
+          "columns": ["user_id", "run_id", "ts"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"bot_equity\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"bot_equity\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "ktrader.bot_fills": {
+      "name": "bot_fills",
+      "schema": "ktrader",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'owner'"
+        },
+        "bot_id": {
+          "name": "bot_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "order_id": {
+          "name": "order_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "client_id": {
+          "name": "client_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ticker": {
+          "name": "ticker",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "book": {
+          "name": "book",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "price": {
+          "name": "price",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "qty": {
+          "name": "qty",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "maker": {
+          "name": "maker",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fee": {
+          "name": "fee",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ts": {
+          "name": "ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "bot_fills_account_id_accounts_id_fk": {
+          "name": "bot_fills_account_id_accounts_id_fk",
+          "tableFrom": "bot_fills",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "bot_fills_user_id_run_id_bot_runs_user_id_id_fk": {
+          "name": "bot_fills_user_id_run_id_bot_runs_user_id_id_fk",
+          "tableFrom": "bot_fills",
+          "tableTo": "bot_runs",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["user_id", "run_id"],
+          "columnsTo": ["user_id", "id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "bot_fills_account_id_bot_id_bots_account_id_id_fk": {
+          "name": "bot_fills_account_id_bot_id_bots_account_id_id_fk",
+          "tableFrom": "bot_fills",
+          "tableTo": "bots",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id", "bot_id"],
+          "columnsTo": ["account_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "bot_fills_user_id_run_id_id_pk": {
+          "name": "bot_fills_user_id_run_id_id_pk",
+          "columns": ["user_id", "run_id", "id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"bot_fills\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"bot_fills\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {
+        "bot_fills_book": {
+          "name": "bot_fills_book",
+          "value": "\"ktrader\".\"bot_fills\".\"book\" in ('bid', 'ask')"
+        },
+        "bot_fills_price": {
+          "name": "bot_fills_price",
+          "value": "\"ktrader\".\"bot_fills\".\"price\" between 0 and 10000"
+        },
+        "bot_fills_qty": {
+          "name": "bot_fills_qty",
+          "value": "\"ktrader\".\"bot_fills\".\"qty\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.bot_orders": {
+      "name": "bot_orders",
+      "schema": "ktrader",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'owner'"
+        },
+        "bot_id": {
+          "name": "bot_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "client_id": {
+          "name": "client_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "order_id": {
+          "name": "order_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ticker": {
+          "name": "ticker",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "book": {
+          "name": "book",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "price": {
+          "name": "price",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "qty": {
+          "name": "qty",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tif": {
+          "name": "tif",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "post_only": {
+          "name": "post_only",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reduce_only": {
+          "name": "reduce_only",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_ts": {
+          "name": "expires_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "filled_qty": {
+          "name": "filled_qty",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "avg_price": {
+          "name": "avg_price",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fees": {
+          "name": "fees",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_ts": {
+          "name": "created_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_ts": {
+          "name": "updated_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "error": {
+          "name": "error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "bot_orders_account_id_accounts_id_fk": {
+          "name": "bot_orders_account_id_accounts_id_fk",
+          "tableFrom": "bot_orders",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "bot_orders_user_id_run_id_bot_runs_user_id_id_fk": {
+          "name": "bot_orders_user_id_run_id_bot_runs_user_id_id_fk",
+          "tableFrom": "bot_orders",
+          "tableTo": "bot_runs",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["user_id", "run_id"],
+          "columnsTo": ["user_id", "id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "bot_orders_account_id_bot_id_bots_account_id_id_fk": {
+          "name": "bot_orders_account_id_bot_id_bots_account_id_id_fk",
+          "tableFrom": "bot_orders",
+          "tableTo": "bots",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id", "bot_id"],
+          "columnsTo": ["account_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "bot_orders_user_id_run_id_client_id_pk": {
+          "name": "bot_orders_user_id_run_id_client_id_pk",
+          "columns": ["user_id", "run_id", "client_id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"bot_orders\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"bot_orders\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {
+        "bot_orders_book": {
+          "name": "bot_orders_book",
+          "value": "\"ktrader\".\"bot_orders\".\"book\" in ('bid', 'ask')"
+        },
+        "bot_orders_tif": {
+          "name": "bot_orders_tif",
+          "value": "\"ktrader\".\"bot_orders\".\"tif\" in ('ioc', 'gtc')"
+        },
+        "bot_orders_status": {
+          "name": "bot_orders_status",
+          "value": "\"ktrader\".\"bot_orders\".\"status\" in ('pending', 'resting', 'filled', 'canceled', 'rejected', 'unknown')"
+        },
+        "bot_orders_price": {
+          "name": "bot_orders_price",
+          "value": "\"ktrader\".\"bot_orders\".\"price\" between 0 and 10000"
+        },
+        "bot_orders_avg_price": {
+          "name": "bot_orders_avg_price",
+          "value": "\"ktrader\".\"bot_orders\".\"avg_price\" between 0 and 10000"
+        },
+        "bot_orders_filled_qty": {
+          "name": "bot_orders_filled_qty",
+          "value": "\"ktrader\".\"bot_orders\".\"filled_qty\" >= 0 and \"ktrader\".\"bot_orders\".\"filled_qty\" <= \"ktrader\".\"bot_orders\".\"qty\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.bot_runs": {
+      "name": "bot_runs",
+      "schema": "ktrader",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'owner'"
+        },
+        "bot_id": {
+          "name": "bot_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "mode": {
+          "name": "mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "plan": {
+          "name": "plan",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "limits": {
+          "name": "limits",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "limit_changes": {
+          "name": "limit_changes",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "started_ts": {
+          "name": "started_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_ts": {
+          "name": "updated_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ended_ts": {
+          "name": "ended_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "stop_reason": {
+          "name": "stop_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pnl": {
+          "name": "pnl",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fees": {
+          "name": "fees",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "bot_runs_user_id_users_id_fk": {
+          "name": "bot_runs_user_id_users_id_fk",
+          "tableFrom": "bot_runs",
+          "tableTo": "users",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "bot_runs_account_id_accounts_id_fk": {
+          "name": "bot_runs_account_id_accounts_id_fk",
+          "tableFrom": "bot_runs",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "bot_runs_account_id_bot_id_bots_account_id_id_fk": {
+          "name": "bot_runs_account_id_bot_id_bots_account_id_id_fk",
+          "tableFrom": "bot_runs",
+          "tableTo": "bots",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id", "bot_id"],
+          "columnsTo": ["account_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "bot_runs_user_id_id_pk": {
+          "name": "bot_runs_user_id_id_pk",
+          "columns": ["user_id", "id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"bot_runs\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"bot_runs\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {
+        "bot_runs_mode": {
+          "name": "bot_runs_mode",
+          "value": "\"ktrader\".\"bot_runs\".\"mode\" in ('paper', 'demo', 'live')"
+        },
+        "bot_runs_stop_reason": {
+          "name": "bot_runs_stop_reason",
+          "value": "\"ktrader\".\"bot_runs\".\"stop_reason\" in ('stopped_by_owner', 'daily_loss', 'total_loss', 'drawdown', 'stale_data', 'too_many_errors', 'unknown_order', 'position_mismatch', 'expired', 'shutdown')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.market_payouts": {
+      "name": "market_payouts",
+      "schema": "ktrader",
+      "columns": {
+        "ticker": {
+          "name": "ticker",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "event_ticker": {
+          "name": "event_ticker",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "series_ticker": {
+          "name": "series_ticker",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "close_ts": {
+          "name": "close_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payout": {
+          "name": "payout",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "settled_ts": {
+          "name": "settled_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "market_payouts_payout": {
+          "name": "market_payouts_payout",
+          "value": "\"ktrader\".\"market_payouts\".\"payout\" between 1 and 9999"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.news_items": {
+      "name": "news_items",
+      "schema": "ktrader",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "ts": {
+          "name": "ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "seen_ts": {
+          "name": "seen_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "url": {
+          "name": "url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "impact": {
+          "name": "impact",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "topics": {
+          "name": "topics",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "news_items_ts": {
+          "name": "news_items_ts",
+          "columns": [
+            {
+              "expression": "ts",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "news_items_impact": {
+          "name": "news_items_impact",
+          "value": "\"ktrader\".\"news_items\".\"impact\" in (1, 2, 3)"
+        },
+        "news_items_topics": {
+          "name": "news_items_topics",
+          "value": "\"ktrader\".\"news_items\".\"topics\" <@ array['rates', 'inflation', 'jobs', 'regulation', 'exchange', 'network', 'options', 'politics', 'market']::text[]"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.outcomes": {
+      "name": "outcomes",
+      "schema": "ktrader",
+      "columns": {
+        "ticker": {
+          "name": "ticker",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "event_ticker": {
+          "name": "event_ticker",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "series_ticker": {
+          "name": "series_ticker",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "open_ts": {
+          "name": "open_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "close_ts": {
+          "name": "close_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "floor_strike": {
+          "name": "floor_strike",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cap_strike": {
+          "name": "cap_strike",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "settled_at": {
+          "name": "settled_at",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "result": {
+          "name": "result",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "volume": {
+          "name": "volume",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "settled_ts": {
+          "name": "settled_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "recorded_ts": {
+          "name": "recorded_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "outcomes_kind": {
+          "name": "outcomes_kind",
+          "value": "\"ktrader\".\"outcomes\".\"kind\" in ('updown', 'above', 'range', 'other')"
+        },
+        "outcomes_result": {
+          "name": "outcomes_result",
+          "value": "\"ktrader\".\"outcomes\".\"result\" in ('yes', 'no')"
+        },
+        "outcomes_volume": {
+          "name": "outcomes_volume",
+          "value": "\"ktrader\".\"outcomes\".\"volume\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.predictions": {
+      "name": "predictions",
+      "schema": "ktrader",
+      "columns": {
+        "ts": {
+          "name": "ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "close_ts": {
+          "name": "close_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "floor_strike": {
+          "name": "floor_strike",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cap_strike": {
+          "name": "cap_strike",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "index_value": {
+          "name": "index_value",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "model": {
+          "name": "model",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "market": {
+          "name": "market",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "blended": {
+          "name": "blended",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "edge": {
+          "name": "edge",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "contracts": {
+          "name": "contracts",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "price": {
+          "name": "price",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "max_price": {
+          "name": "max_price",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "bid": {
+          "name": "bid",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ask": {
+          "name": "ask",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "feature_version": {
+          "name": "feature_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "minute": {
+          "name": "minute",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verdict": {
+          "name": "verdict",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "side": {
+          "name": "side",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ticker": {
+          "name": "ticker",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "event_ticker": {
+          "name": "event_ticker",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "series_ticker": {
+          "name": "series_ticker",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "index_source": {
+          "name": "index_source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "model_version": {
+          "name": "model_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "features": {
+          "name": "features",
+          "type": "double precision[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "pick_buy_up_to": {
+          "name": "pick_buy_up_to",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pick_sell_from": {
+          "name": "pick_sell_from",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pick_finish": {
+          "name": "pick_finish",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pick_side": {
+          "name": "pick_side",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pick_confidence": {
+          "name": "pick_confidence",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "predictions_ts": {
+          "name": "predictions_ts",
+          "columns": [
+            {
+              "expression": "ts",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "predictions_trades": {
+          "name": "predictions_trades",
+          "columns": [
+            {
+              "expression": "ts",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"ktrader\".\"predictions\".\"verdict\" = 'trade'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "predictions_ticker_minute_pk": {
+          "name": "predictions_ticker_minute_pk",
+          "columns": ["ticker", "minute"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "predictions_verdict": {
+          "name": "predictions_verdict",
+          "value": "\"ktrader\".\"predictions\".\"verdict\" in ('trade', 'fair_price', 'unproven', 'no_quote', 'wide_spread', 'stale_data', 'no_model', 'just_opened', 'closing', 'news_window', 'no_room')"
+        },
+        "predictions_side": {
+          "name": "predictions_side",
+          "value": "\"ktrader\".\"predictions\".\"side\" in ('yes', 'no')"
+        },
+        "predictions_kind": {
+          "name": "predictions_kind",
+          "value": "\"ktrader\".\"predictions\".\"kind\" in ('updown', 'above', 'range', 'other')"
+        },
+        "predictions_index_source": {
+          "name": "predictions_index_source",
+          "value": "\"ktrader\".\"predictions\".\"index_source\" in ('official', 'estimate')"
+        },
+        "predictions_price": {
+          "name": "predictions_price",
+          "value": "\"ktrader\".\"predictions\".\"price\" between 0 and 10000"
+        },
+        "predictions_max_price": {
+          "name": "predictions_max_price",
+          "value": "\"ktrader\".\"predictions\".\"max_price\" between 0 and 10000"
+        },
+        "predictions_bid": {
+          "name": "predictions_bid",
+          "value": "\"ktrader\".\"predictions\".\"bid\" between 0 and 10000"
+        },
+        "predictions_ask": {
+          "name": "predictions_ask",
+          "value": "\"ktrader\".\"predictions\".\"ask\" between 0 and 10000"
+        },
+        "predictions_contracts": {
+          "name": "predictions_contracts",
+          "value": "\"ktrader\".\"predictions\".\"contracts\" >= 0"
+        },
+        "predictions_pick_finish": {
+          "name": "predictions_pick_finish",
+          "value": "\"ktrader\".\"predictions\".\"pick_finish\" in ('yes', 'no')"
+        },
+        "predictions_pick_side": {
+          "name": "predictions_pick_side",
+          "value": "\"ktrader\".\"predictions\".\"pick_side\" in ('yes', 'no')"
+        },
+        "predictions_pick_confidence": {
+          "name": "predictions_pick_confidence",
+          "value": "\"ktrader\".\"predictions\".\"pick_confidence\" in ('against', 'unproven', 'unknown', 'margin', 'backed')"
+        },
+        "predictions_pick_buy_up_to": {
+          "name": "predictions_pick_buy_up_to",
+          "value": "\"ktrader\".\"predictions\".\"pick_buy_up_to\" between 0 and 10000"
+        },
+        "predictions_pick_sell_from": {
+          "name": "predictions_pick_sell_from",
+          "value": "\"ktrader\".\"predictions\".\"pick_sell_from\" between 0 and 10000"
+        },
+        "predictions_pick_whole": {
+          "name": "predictions_pick_whole",
+          "value": "num_nulls(\"ktrader\".\"predictions\".\"pick_finish\", \"ktrader\".\"predictions\".\"pick_side\", \"ktrader\".\"predictions\".\"pick_confidence\") = 0 or num_nonnulls(\"ktrader\".\"predictions\".\"pick_finish\", \"ktrader\".\"predictions\".\"pick_side\", \"ktrader\".\"predictions\".\"pick_confidence\", \"ktrader\".\"predictions\".\"pick_buy_up_to\", \"ktrader\".\"predictions\".\"pick_sell_from\") = 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.saved_rules": {
+      "name": "saved_rules",
+      "schema": "ktrader",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'owner'"
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "rule": {
+          "name": "rule",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "rule_hash": {
+          "name": "rule_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_ts": {
+          "name": "created_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_ts": {
+          "name": "updated_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "committed_ts": {
+          "name": "committed_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "saved_rules_user_id_users_id_fk": {
+          "name": "saved_rules_user_id_users_id_fk",
+          "tableFrom": "saved_rules",
+          "tableTo": "users",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "saved_rules_account_id_accounts_id_fk": {
+          "name": "saved_rules_account_id_accounts_id_fk",
+          "tableFrom": "saved_rules",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "saved_rules_user_id_id_pk": {
+          "name": "saved_rules_user_id_id_pk",
+          "columns": ["user_id", "id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"saved_rules\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"saved_rules\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "ktrader.settings": {
+      "name": "settings",
+      "schema": "ktrader",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'owner'"
+        },
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "value": {
+          "name": "value",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_ts": {
+          "name": "updated_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "settings_user_id_users_id_fk": {
+          "name": "settings_user_id_users_id_fk",
+          "tableFrom": "settings",
+          "tableTo": "users",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "settings_account_id_accounts_id_fk": {
+          "name": "settings_account_id_accounts_id_fk",
+          "tableFrom": "settings",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "settings_user_id_key_pk": {
+          "name": "settings_user_id_key_pk",
+          "columns": ["user_id", "key"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"settings\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"settings\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "ktrader.tier_results": {
+      "name": "tier_results",
+      "schema": "ktrader",
+      "columns": {
+        "ticker": {
+          "name": "ticker",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tier": {
+          "name": "tier",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "close_ts": {
+          "name": "close_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "orders": {
+          "name": "orders",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "yes": {
+          "name": "yes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "no": {
+          "name": "no",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "profit": {
+          "name": "profit",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "after_60s": {
+          "name": "after_60s",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "recorded_ts": {
+          "name": "recorded_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "tier_results_close_ts": {
+          "name": "tier_results_close_ts",
+          "columns": [
+            {
+              "expression": "close_ts",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "tier_results_ticker_tier_pk": {
+          "name": "tier_results_ticker_tier_pk",
+          "columns": ["ticker", "tier"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "tier_results_tier": {
+          "name": "tier_results_tier",
+          "value": "\"ktrader\".\"tier_results\".\"tier\" in ('retail', 'mid', 'whale', 'mega')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.trials": {
+      "name": "trials",
+      "schema": "ktrader",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'owner'"
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ts": {
+          "name": "ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "dataset_id": {
+          "name": "dataset_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "dataset_version": {
+          "name": "dataset_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "rule_hash": {
+          "name": "rule_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "rule": {
+          "name": "rule",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reaction": {
+          "name": "reaction",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "locked": {
+          "name": "locked",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "stats": {
+          "name": "stats",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verdict": {
+          "name": "verdict",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "trials_rules": {
+          "name": "trials_rules",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "dataset_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "rule_hash",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "trials_one_locked_look": {
+          "name": "trials_one_locked_look",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "dataset_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "rule_hash",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"ktrader\".\"trials\".\"locked\"",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "trials_user_id_users_id_fk": {
+          "name": "trials_user_id_users_id_fk",
+          "tableFrom": "trials",
+          "tableTo": "users",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "trials_account_id_accounts_id_fk": {
+          "name": "trials_account_id_accounts_id_fk",
+          "tableFrom": "trials",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "trials_user_id_id_pk": {
+          "name": "trials_user_id_id_pk",
+          "columns": ["user_id", "id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"trials\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"trials\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {
+        "trials_verdict": {
+          "name": "trials_verdict",
+          "value": "\"ktrader\".\"trials\".\"verdict\" in ('loses', 'too_few', 'could_be_luck', 'promising')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.whale_orders": {
+      "name": "whale_orders",
+      "schema": "ktrader",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "ticker": {
+          "name": "ticker",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ts": {
+          "name": "ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "taker": {
+          "name": "taker",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "qty": {
+          "name": "qty",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "avg_price": {
+          "name": "avg_price",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "worst_price": {
+          "name": "worst_price",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "cost": {
+          "name": "cost",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "effective": {
+          "name": "effective",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tier": {
+          "name": "tier",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "prints": {
+          "name": "prints",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "levels": {
+          "name": "levels",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sweep": {
+          "name": "sweep",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tail": {
+          "name": "tail",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "direction": {
+          "name": "direction",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ms_to_close": {
+          "name": "ms_to_close",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "whale_orders_ts": {
+          "name": "whale_orders_ts",
+          "columns": [
+            {
+              "expression": "ts",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "whale_orders_taker": {
+          "name": "whale_orders_taker",
+          "value": "\"ktrader\".\"whale_orders\".\"taker\" in ('yes', 'no')"
+        },
+        "whale_orders_tier": {
+          "name": "whale_orders_tier",
+          "value": "\"ktrader\".\"whale_orders\".\"tier\" in ('retail', 'mid', 'whale', 'mega')"
+        },
+        "whale_orders_direction": {
+          "name": "whale_orders_direction",
+          "value": "\"ktrader\".\"whale_orders\".\"direction\" in (-1, 0, 1)"
+        },
+        "whale_orders_avg_price": {
+          "name": "whale_orders_avg_price",
+          "value": "\"ktrader\".\"whale_orders\".\"avg_price\" between 0 and 10000"
+        },
+        "whale_orders_worst_price": {
+          "name": "whale_orders_worst_price",
+          "value": "\"ktrader\".\"whale_orders\".\"worst_price\" between 0 and 10000"
+        },
+        "whale_orders_qty": {
+          "name": "whale_orders_qty",
+          "value": "\"ktrader\".\"whale_orders\".\"qty\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.accounts": {
+      "name": "accounts",
+      "schema": "ktrader",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_ts": {
+          "name": "created_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"accounts\".\"id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"accounts\".\"id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {
+        "accounts_id": {
+          "name": "accounts_id",
+          "value": "\"ktrader\".\"accounts\".\"id\" <> ''"
+        },
+        "accounts_state": {
+          "name": "accounts_state",
+          "value": "\"ktrader\".\"accounts\".\"state\" in ('active', 'suspended', 'closed')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.users": {
+      "name": "users",
+      "schema": "ktrader",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_ts": {
+          "name": "created_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": ["ktrader_app"],
+          "using": "exists (select 1 from ktrader.members m where m.user_id = \"ktrader\".\"users\".\"id\" and m.account_id = (select nullif(current_setting('app.account_id', true), '')))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {
+        "users_role": {
+          "name": "users_role",
+          "value": "\"ktrader\".\"users\".\"role\" in ('owner', 'member')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.access_grants": {
+      "name": "access_grants",
+      "schema": "ktrader",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "feature": {
+          "name": "feature",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "contract_type_id": {
+          "name": "contract_type_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "strategy_id": {
+          "name": "strategy_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "from_ts": {
+          "name": "from_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "until_ts": {
+          "name": "until_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "access_grants_account_id_accounts_id_fk": {
+          "name": "access_grants_account_id_accounts_id_fk",
+          "tableFrom": "access_grants",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "access_grants_account_id_id_pk": {
+          "name": "access_grants_account_id_id_pk",
+          "columns": ["account_id", "id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"access_grants\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"access_grants\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {
+        "access_grants_feature": {
+          "name": "access_grants_feature",
+          "value": "\"ktrader\".\"access_grants\".\"feature\" in ('signals', 'bot', 'strategy')"
+        },
+        "access_grants_source": {
+          "name": "access_grants_source",
+          "value": "\"ktrader\".\"access_grants\".\"source\" in ('subscription', 'operator')"
+        },
+        "access_grants_strategy": {
+          "name": "access_grants_strategy",
+          "value": "(\"ktrader\".\"access_grants\".\"feature\" = 'strategy') = (\"ktrader\".\"access_grants\".\"strategy_id\" is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.audit_log": {
+      "name": "audit_log",
+      "schema": "ktrader",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()::text"
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target": {
+          "name": "target",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ts": {
+          "name": "ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "date_trunc('milliseconds', clock_timestamp())"
+        },
+        "detail": {
+          "name": "detail",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "audit_log_account": {
+          "name": "audit_log_account",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "ts",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "audit_log_ts": {
+          "name": "audit_log_ts",
+          "columns": [
+            {
+              "expression": "ts",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "audit_log_account_id_accounts_id_fk": {
+          "name": "audit_log_account_id_accounts_id_fk",
+          "tableFrom": "audit_log",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"audit_log\".\"account_id\" = (select nullif(current_setting('app.account_id', true), '')) and \"ktrader\".\"audit_log\".\"actor\" like 'user:%'",
+          "withCheck": "\"ktrader\".\"audit_log\".\"account_id\" = (select nullif(current_setting('app.account_id', true), '')) and \"ktrader\".\"audit_log\".\"actor\" like 'user:%'"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "ktrader.billing_events": {
+      "name": "billing_events",
+      "schema": "ktrader",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "received_ts": {
+          "name": "received_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "handled_ts": {
+          "name": "handled_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "ktrader.bot_control": {
+      "name": "bot_control",
+      "schema": "ktrader",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bot_id": {
+          "name": "bot_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_ts": {
+          "name": "updated_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "body": {
+          "name": "body",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "bot_control_account_id_accounts_id_fk": {
+          "name": "bot_control_account_id_accounts_id_fk",
+          "tableFrom": "bot_control",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "bot_control_account_id_bot_id_bots_account_id_id_fk": {
+          "name": "bot_control_account_id_bot_id_bots_account_id_id_fk",
+          "tableFrom": "bot_control",
+          "tableTo": "bots",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id", "bot_id"],
+          "columnsTo": ["account_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "bot_control_account_id_bot_id_pk": {
+          "name": "bot_control_account_id_bot_id_pk",
+          "columns": ["account_id", "bot_id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"bot_control\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"bot_control\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "ktrader.bot_signal_log": {
+      "name": "bot_signal_log",
+      "schema": "ktrader",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bot_id": {
+          "name": "bot_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "seq": {
+          "name": "seq",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "prev": {
+          "name": "prev",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "hash": {
+          "name": "hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "line": {
+          "name": "line",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "bot_signal_log_account_id_accounts_id_fk": {
+          "name": "bot_signal_log_account_id_accounts_id_fk",
+          "tableFrom": "bot_signal_log",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "bot_signal_log_account_id_bot_id_bots_account_id_id_fk": {
+          "name": "bot_signal_log_account_id_bot_id_bots_account_id_id_fk",
+          "tableFrom": "bot_signal_log",
+          "tableTo": "bots",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id", "bot_id"],
+          "columnsTo": ["account_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "bot_signal_log_account_id_bot_id_seq_pk": {
+          "name": "bot_signal_log_account_id_bot_id_seq_pk",
+          "columns": ["account_id", "bot_id", "seq"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"bot_signal_log\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"bot_signal_log\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "ktrader.bot_state": {
+      "name": "bot_state",
+      "schema": "ktrader",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bot_id": {
+          "name": "bot_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "holder": {
+          "name": "holder",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "lease_until": {
+          "name": "lease_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "body": {
+          "name": "body",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "bot_state_account_id_accounts_id_fk": {
+          "name": "bot_state_account_id_accounts_id_fk",
+          "tableFrom": "bot_state",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "bot_state_account_id_bot_id_bots_account_id_id_fk": {
+          "name": "bot_state_account_id_bot_id_bots_account_id_id_fk",
+          "tableFrom": "bot_state",
+          "tableTo": "bots",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id", "bot_id"],
+          "columnsTo": ["account_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "bot_state_account_id_bot_id_pk": {
+          "name": "bot_state_account_id_bot_id_pk",
+          "columns": ["account_id", "bot_id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"bot_state\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"bot_state\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "ktrader.bot_status": {
+      "name": "bot_status",
+      "schema": "ktrader",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bot_id": {
+          "name": "bot_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ts": {
+          "name": "ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "body": {
+          "name": "body",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "bot_status_account_id_accounts_id_fk": {
+          "name": "bot_status_account_id_accounts_id_fk",
+          "tableFrom": "bot_status",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "bot_status_account_id_bot_id_bots_account_id_id_fk": {
+          "name": "bot_status_account_id_bot_id_bots_account_id_id_fk",
+          "tableFrom": "bot_status",
+          "tableTo": "bots",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id", "bot_id"],
+          "columnsTo": ["account_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "bot_status_account_id_bot_id_pk": {
+          "name": "bot_status_account_id_bot_id_pk",
+          "columns": ["account_id", "bot_id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"bot_status\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"bot_status\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "ktrader.bots": {
+      "name": "bots",
+      "schema": "ktrader",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "contract_type_id": {
+          "name": "contract_type_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "connection_id": {
+          "name": "connection_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "mode": {
+          "name": "mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "limits": {
+          "name": "limits",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "plan": {
+          "name": "plan",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "bots_account_id_accounts_id_fk": {
+          "name": "bots_account_id_accounts_id_fk",
+          "tableFrom": "bots",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "bots_account_id_connection_id_trading_connections_account_id_id_fk": {
+          "name": "bots_account_id_connection_id_trading_connections_account_id_id_fk",
+          "tableFrom": "bots",
+          "tableTo": "trading_connections",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id", "connection_id"],
+          "columnsTo": ["account_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "bots_account_id_id_pk": {
+          "name": "bots_account_id_id_pk",
+          "columns": ["account_id", "id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"bots\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"bots\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {
+        "bots_mode": {
+          "name": "bots_mode",
+          "value": "\"ktrader\".\"bots\".\"mode\" in ('paper', 'demo', 'live')"
+        },
+        "bots_state": {
+          "name": "bots_state",
+          "value": "\"ktrader\".\"bots\".\"state\" in ('active', 'archived')"
+        },
+        "bots_connection": {
+          "name": "bots_connection",
+          "value": "\"ktrader\".\"bots\".\"mode\" = 'paper' or \"ktrader\".\"bots\".\"connection_id\" is not null"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.consents": {
+      "name": "consents",
+      "schema": "ktrader",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "document": {
+          "name": "document",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "accepted_ts": {
+          "name": "accepted_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "consents_account_id_accounts_id_fk": {
+          "name": "consents_account_id_accounts_id_fk",
+          "tableFrom": "consents",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "consents_user_id_users_id_fk": {
+          "name": "consents_user_id_users_id_fk",
+          "tableFrom": "consents",
+          "tableTo": "users",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "consents_account_id_user_id_document_version_pk": {
+          "name": "consents_account_id_user_id_document_version_pk",
+          "columns": ["account_id", "user_id", "document", "version"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"consents\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"consents\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "ktrader.contract_type_state": {
+      "name": "contract_type_state",
+      "schema": "ktrader",
+      "columns": {
+        "contract_type_id": {
+          "name": "contract_type_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "on_sale": {
+          "name": "on_sale",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "places": {
+          "name": "places",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "changed_ts": {
+          "name": "changed_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": ["ktrader_app"],
+          "using": "true"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "ktrader.launch_gates": {
+      "name": "launch_gates",
+      "schema": "ktrader",
+      "columns": {
+        "gate": {
+          "name": "gate",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "open": {
+          "name": "open",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "evidence": {
+          "name": "evidence",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "changed_by": {
+          "name": "changed_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "changed_ts": {
+          "name": "changed_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": ["ktrader_app"],
+          "using": "true"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {
+        "launch_gates_gate": {
+          "name": "launch_gates_gate",
+          "value": "\"ktrader\".\"launch_gates\".\"gate\" in ('signals', 'bots', 'profit_share')"
+        },
+        "launch_gates_evidence": {
+          "name": "launch_gates_evidence",
+          "value": "not \"ktrader\".\"launch_gates\".\"open\" or coalesce(\"ktrader\".\"launch_gates\".\"evidence\", '') <> ''"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.members": {
+      "name": "members",
+      "schema": "ktrader",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "members_user": {
+          "name": "members_user",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "members_account_id_accounts_id_fk": {
+          "name": "members_account_id_accounts_id_fk",
+          "tableFrom": "members",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "members_user_id_users_id_fk": {
+          "name": "members_user_id_users_id_fk",
+          "tableFrom": "members",
+          "tableTo": "users",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "members_account_id_user_id_pk": {
+          "name": "members_account_id_user_id_pk",
+          "columns": ["account_id", "user_id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"members\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"members\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {
+        "members_role": {
+          "name": "members_role",
+          "value": "\"ktrader\".\"members\".\"role\" in ('owner', 'member')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.prices": {
+      "name": "prices",
+      "schema": "ktrader",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "product_id": {
+          "name": "product_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "interval": {
+          "name": "interval",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount_cents": {
+          "name": "amount_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "share_bps": {
+          "name": "share_bps",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "provider_price_id": {
+          "name": "provider_price_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "published_ts": {
+          "name": "published_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "retired_ts": {
+          "name": "retired_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "prices_product": {
+          "name": "prices_product",
+          "columns": [
+            {
+              "expression": "product_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "prices_product_id_products_id_fk": {
+          "name": "prices_product_id_products_id_fk",
+          "tableFrom": "prices",
+          "tableTo": "products",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["product_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "prices_provider_price_id_unique": {
+          "name": "prices_provider_price_id_unique",
+          "nullsNotDistinct": false,
+          "columns": ["provider_price_id"]
+        }
+      },
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"prices\".\"published_ts\" is not null"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {
+        "prices_kind": {
+          "name": "prices_kind",
+          "value": "\"ktrader\".\"prices\".\"kind\" in ('flat', 'profit_share', 'flat_and_profit_share')"
+        },
+        "prices_interval": {
+          "name": "prices_interval",
+          "value": "\"ktrader\".\"prices\".\"interval\" in ('month', 'year')"
+        },
+        "prices_amount": {
+          "name": "prices_amount",
+          "value": "case when \"ktrader\".\"prices\".\"kind\" = 'profit_share' then \"ktrader\".\"prices\".\"amount_cents\" is null else \"ktrader\".\"prices\".\"amount_cents\" is not null and \"ktrader\".\"prices\".\"amount_cents\" >= 0 end"
+        },
+        "prices_share": {
+          "name": "prices_share",
+          "value": "case when \"ktrader\".\"prices\".\"kind\" = 'flat' then coalesce(\"ktrader\".\"prices\".\"share_bps\", 0) = 0 else \"ktrader\".\"prices\".\"share_bps\" is not null and \"ktrader\".\"prices\".\"share_bps\" between 1 and 10000 end"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.product_grants": {
+      "name": "product_grants",
+      "schema": "ktrader",
+      "columns": {
+        "product_id": {
+          "name": "product_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "feature": {
+          "name": "feature",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "contract_type_id": {
+          "name": "contract_type_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "strategy_id": {
+          "name": "strategy_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "product_grants_once": {
+          "name": "product_grants_once",
+          "columns": [
+            {
+              "expression": "product_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "feature",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "contract_type_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "coalesce(strategy_id, '')",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "product_grants_product_id_products_id_fk": {
+          "name": "product_grants_product_id_products_id_fk",
+          "tableFrom": "product_grants",
+          "tableTo": "products",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["product_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": ["ktrader_app"],
+          "using": "exists (select 1 from ktrader.products p where p.id = \"ktrader\".\"product_grants\".\"product_id\")"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {
+        "product_grants_feature": {
+          "name": "product_grants_feature",
+          "value": "\"ktrader\".\"product_grants\".\"feature\" in ('signals', 'bot', 'strategy')"
+        },
+        "product_grants_strategy": {
+          "name": "product_grants_strategy",
+          "value": "(\"ktrader\".\"product_grants\".\"feature\" = 'strategy') = (\"ktrader\".\"product_grants\".\"strategy_id\" is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.products": {
+      "name": "products",
+      "schema": "ktrader",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"products\".\"state\" <> 'draft'"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {
+        "products_state": {
+          "name": "products_state",
+          "value": "\"ktrader\".\"products\".\"state\" in ('draft', 'on_sale', 'retired')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.profit_groups": {
+      "name": "profit_groups",
+      "schema": "ktrader",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "contract_type_id": {
+          "name": "contract_type_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "high_water": {
+          "name": "high_water",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "total": {
+          "name": "total",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "profit_groups_account_id_accounts_id_fk": {
+          "name": "profit_groups_account_id_accounts_id_fk",
+          "tableFrom": "profit_groups",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "profit_groups_account_id_contract_type_id_pk": {
+          "name": "profit_groups_account_id_contract_type_id_pk",
+          "columns": ["account_id", "contract_type_id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"profit_groups\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"profit_groups\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {
+        "profit_groups_high_water": {
+          "name": "profit_groups_high_water",
+          "value": "\"ktrader\".\"profit_groups\".\"high_water\" >= 0 and \"ktrader\".\"profit_groups\".\"high_water\" >= \"ktrader\".\"profit_groups\".\"total\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.profit_statements": {
+      "name": "profit_statements",
+      "schema": "ktrader",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "contract_type_id": {
+          "name": "contract_type_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "month": {
+          "name": "month",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "net_profit": {
+          "name": "net_profit",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "billable": {
+          "name": "billable",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fee_cents": {
+          "name": "fee_cents",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_invoice_id": {
+          "name": "provider_invoice_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "profit_statements_account_id_accounts_id_fk": {
+          "name": "profit_statements_account_id_accounts_id_fk",
+          "tableFrom": "profit_statements",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "profit_statements_account_id_contract_type_id_profit_groups_account_id_contract_type_id_fk": {
+          "name": "profit_statements_account_id_contract_type_id_profit_groups_account_id_contract_type_id_fk",
+          "tableFrom": "profit_statements",
+          "tableTo": "profit_groups",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id", "contract_type_id"],
+          "columnsTo": ["account_id", "contract_type_id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "profit_statements_account_id_id_pk": {
+          "name": "profit_statements_account_id_id_pk",
+          "columns": ["account_id", "id"]
+        }
+      },
+      "uniqueConstraints": {
+        "profit_statements_month": {
+          "name": "profit_statements_month",
+          "nullsNotDistinct": false,
+          "columns": ["account_id", "contract_type_id", "month"]
+        }
+      },
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"profit_statements\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"profit_statements\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {
+        "profit_statements_state": {
+          "name": "profit_statements_state",
+          "value": "\"ktrader\".\"profit_statements\".\"state\" in ('draft', 'in_review', 'final', 'charged')"
+        },
+        "profit_statements_month_word": {
+          "name": "profit_statements_month_word",
+          "value": "\"ktrader\".\"profit_statements\".\"month\" ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'"
+        },
+        "profit_statements_amounts": {
+          "name": "profit_statements_amounts",
+          "value": "\"ktrader\".\"profit_statements\".\"billable\" >= 0 and \"ktrader\".\"profit_statements\".\"fee_cents\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.signal_results": {
+      "name": "signal_results",
+      "schema": "ktrader",
+      "columns": {
+        "signal_id": {
+          "name": "signal_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "result": {
+          "name": "result",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "profit": {
+          "name": "profit",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "settled_ts": {
+          "name": "settled_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "signal_results_signal_id_signals_id_fk": {
+          "name": "signal_results_signal_id_signals_id_fk",
+          "tableFrom": "signal_results",
+          "tableTo": "signals",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["signal_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": ["ktrader_app"],
+          "using": "exists (select 1 from ktrader.signals s where s.id = \"ktrader\".\"signal_results\".\"signal_id\")"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "ktrader.signals": {
+      "name": "signals",
+      "schema": "ktrader",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "contract_type_id": {
+          "name": "contract_type_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "strategy_id": {
+          "name": "strategy_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "strategy_version": {
+          "name": "strategy_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "strategy_checksum": {
+          "name": "strategy_checksum",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ticker": {
+          "name": "ticker",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "event_ticker": {
+          "name": "event_ticker",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ts": {
+          "name": "ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_ts": {
+          "name": "expires_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "side": {
+          "name": "side",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "odds": {
+          "name": "odds",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "price": {
+          "name": "price",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "max_price": {
+          "name": "max_price",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "edge": {
+          "name": "edge",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "capacity": {
+          "name": "capacity",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "model_version": {
+          "name": "model_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "signals_contract_type": {
+          "name": "signals_contract_type",
+          "columns": [
+            {
+              "expression": "contract_type_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "ts",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "signals_strategy": {
+          "name": "signals_strategy",
+          "columns": [
+            {
+              "expression": "strategy_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "ts",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": ["ktrader_app"],
+          "using": "exists (select 1 from ktrader.access_grants g where g.account_id = (select nullif(current_setting('app.account_id', true), '')) and g.contract_type_id = \"ktrader\".\"signals\".\"contract_type_id\" and g.feature = 'signals' and g.from_ts <= now() and (g.until_ts is null or g.until_ts > now())) and exists (select 1 from ktrader.access_grants g where g.account_id = (select nullif(current_setting('app.account_id', true), '')) and g.contract_type_id = \"ktrader\".\"signals\".\"contract_type_id\" and g.strategy_id = \"ktrader\".\"signals\".\"strategy_id\" and g.from_ts <= now() and (g.until_ts is null or g.until_ts > now()))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "ktrader.source_rights": {
+      "name": "source_rights",
+      "schema": "ktrader",
+      "columns": {
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "use": {
+          "name": "use",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "until_ts": {
+          "name": "until_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "evidence": {
+          "name": "evidence",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "source_rights_source_use_pk": {
+          "name": "source_rights_source_use_pk",
+          "columns": ["source", "use"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {
+        "source_rights_use": {
+          "name": "source_rights_use",
+          "value": "\"ktrader\".\"source_rights\".\"use\" in ('internal', 'derived', 'display')"
+        },
+        "source_rights_evidence": {
+          "name": "source_rights_evidence",
+          "value": "\"ktrader\".\"source_rights\".\"evidence\" <> ''"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.statement_adjustments": {
+      "name": "statement_adjustments",
+      "schema": "ktrader",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "statement_id": {
+          "name": "statement_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "price_id": {
+          "name": "price_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount": {
+          "name": "amount",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "statement_adjustments_statement": {
+          "name": "statement_adjustments_statement",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "statement_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "statement_adjustments_account_id_accounts_id_fk": {
+          "name": "statement_adjustments_account_id_accounts_id_fk",
+          "tableFrom": "statement_adjustments",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "statement_adjustments_price_id_prices_id_fk": {
+          "name": "statement_adjustments_price_id_prices_id_fk",
+          "tableFrom": "statement_adjustments",
+          "tableTo": "prices",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["price_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "statement_adjustments_account_id_statement_id_profit_statements_account_id_id_fk": {
+          "name": "statement_adjustments_account_id_statement_id_profit_statements_account_id_id_fk",
+          "tableFrom": "statement_adjustments",
+          "tableTo": "profit_statements",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id", "statement_id"],
+          "columnsTo": ["account_id", "id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "statement_adjustments_account_id_id_pk": {
+          "name": "statement_adjustments_account_id_id_pk",
+          "columns": ["account_id", "id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"statement_adjustments\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"statement_adjustments\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "ktrader.statement_parts": {
+      "name": "statement_parts",
+      "schema": "ktrader",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "statement_id": {
+          "name": "statement_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "price_id": {
+          "name": "price_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "net_profit": {
+          "name": "net_profit",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "share_bps": {
+          "name": "share_bps",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "statement_parts_account_id_accounts_id_fk": {
+          "name": "statement_parts_account_id_accounts_id_fk",
+          "tableFrom": "statement_parts",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "statement_parts_price_id_prices_id_fk": {
+          "name": "statement_parts_price_id_prices_id_fk",
+          "tableFrom": "statement_parts",
+          "tableTo": "prices",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["price_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "statement_parts_account_id_statement_id_profit_statements_account_id_id_fk": {
+          "name": "statement_parts_account_id_statement_id_profit_statements_account_id_id_fk",
+          "tableFrom": "statement_parts",
+          "tableTo": "profit_statements",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id", "statement_id"],
+          "columnsTo": ["account_id", "id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "statement_parts_account_id_statement_id_price_id_pk": {
+          "name": "statement_parts_account_id_statement_id_price_id_pk",
+          "columns": ["account_id", "statement_id", "price_id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"statement_parts\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"statement_parts\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {
+        "statement_parts_share": {
+          "name": "statement_parts_share",
+          "value": "\"ktrader\".\"statement_parts\".\"share_bps\" between 0 and 10000"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.statement_trades": {
+      "name": "statement_trades",
+      "schema": "ktrader",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "statement_id": {
+          "name": "statement_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bot_id": {
+          "name": "bot_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "price_id": {
+          "name": "price_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ticker": {
+          "name": "ticker",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "closed_ts": {
+          "name": "closed_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "profit": {
+          "name": "profit",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fees": {
+          "name": "fees",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "statement_trades_statement": {
+          "name": "statement_trades_statement",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "statement_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "statement_trades_account_id_accounts_id_fk": {
+          "name": "statement_trades_account_id_accounts_id_fk",
+          "tableFrom": "statement_trades",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "statement_trades_price_id_prices_id_fk": {
+          "name": "statement_trades_price_id_prices_id_fk",
+          "tableFrom": "statement_trades",
+          "tableTo": "prices",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["price_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "statement_trades_account_id_statement_id_profit_statements_account_id_id_fk": {
+          "name": "statement_trades_account_id_statement_id_profit_statements_account_id_id_fk",
+          "tableFrom": "statement_trades",
+          "tableTo": "profit_statements",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id", "statement_id"],
+          "columnsTo": ["account_id", "id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "statement_trades_account_id_bot_id_bots_account_id_id_fk": {
+          "name": "statement_trades_account_id_bot_id_bots_account_id_id_fk",
+          "tableFrom": "statement_trades",
+          "tableTo": "bots",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id", "bot_id"],
+          "columnsTo": ["account_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "statement_trades_account_id_id_pk": {
+          "name": "statement_trades_account_id_id_pk",
+          "columns": ["account_id", "id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"statement_trades\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"statement_trades\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "ktrader.subscription_items": {
+      "name": "subscription_items",
+      "schema": "ktrader",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "subscription_id": {
+          "name": "subscription_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "price_id": {
+          "name": "price_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_item_id": {
+          "name": "provider_item_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "subscription_items_account_id_accounts_id_fk": {
+          "name": "subscription_items_account_id_accounts_id_fk",
+          "tableFrom": "subscription_items",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "subscription_items_price_id_prices_id_fk": {
+          "name": "subscription_items_price_id_prices_id_fk",
+          "tableFrom": "subscription_items",
+          "tableTo": "prices",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["price_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "subscription_items_account_id_subscription_id_subscriptions_account_id_id_fk": {
+          "name": "subscription_items_account_id_subscription_id_subscriptions_account_id_id_fk",
+          "tableFrom": "subscription_items",
+          "tableTo": "subscriptions",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id", "subscription_id"],
+          "columnsTo": ["account_id", "id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "subscription_items_account_id_subscription_id_price_id_pk": {
+          "name": "subscription_items_account_id_subscription_id_price_id_pk",
+          "columns": ["account_id", "subscription_id", "price_id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"subscription_items\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"subscription_items\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "ktrader.subscriptions": {
+      "name": "subscriptions",
+      "schema": "ktrader",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_customer_id": {
+          "name": "provider_customer_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "provider_subscription_id": {
+          "name": "provider_subscription_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "period_end_ts": {
+          "name": "period_end_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_ts": {
+          "name": "created_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_ts": {
+          "name": "updated_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "subscriptions_account_id_accounts_id_fk": {
+          "name": "subscriptions_account_id_accounts_id_fk",
+          "tableFrom": "subscriptions",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "subscriptions_account_id_id_pk": {
+          "name": "subscriptions_account_id_id_pk",
+          "columns": ["account_id", "id"]
+        }
+      },
+      "uniqueConstraints": {
+        "subscriptions_provider_subscription_id_unique": {
+          "name": "subscriptions_provider_subscription_id_unique",
+          "nullsNotDistinct": false,
+          "columns": ["provider_subscription_id"]
+        }
+      },
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"subscriptions\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"subscriptions\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {
+        "subscriptions_state": {
+          "name": "subscriptions_state",
+          "value": "\"ktrader\".\"subscriptions\".\"state\" in ('trialing', 'active', 'past_due', 'paused', 'ended')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "ktrader.trading_connections": {
+      "name": "trading_connections",
+      "schema": "ktrader",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "exchange": {
+          "name": "exchange",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "subaccount": {
+          "name": "subaccount",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "encrypted_key": {
+          "name": "encrypted_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "key_name": {
+          "name": "key_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scopes": {
+          "name": "scopes",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "checked_ts": {
+          "name": "checked_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "trading_connections_account_id_accounts_id_fk": {
+          "name": "trading_connections_account_id_accounts_id_fk",
+          "tableFrom": "trading_connections",
+          "tableTo": "accounts",
+          "schemaTo": "ktrader",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "trading_connections_account_id_id_pk": {
+          "name": "trading_connections_account_id_id_pk",
+          "columns": ["account_id", "id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "account": {
+          "name": "account",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_app"],
+          "using": "\"ktrader\".\"trading_connections\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
+          "withCheck": "\"ktrader\".\"trading_connections\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
+        },
+        "operator": {
+          "name": "operator",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": ["ktrader_operator"],
+          "using": "true",
+          "withCheck": "true"
+        }
+      },
+      "checkConstraints": {
+        "trading_connections_exchange": {
+          "name": "trading_connections_exchange",
+          "value": "\"ktrader\".\"trading_connections\".\"exchange\" in ('kalshi', 'kalshi_demo')"
+        },
+        "trading_connections_state": {
+          "name": "trading_connections_state",
+          "value": "\"ktrader\".\"trading_connections\".\"state\" in ('active', 'failing', 'revoked')"
+        },
+        "trading_connections_key": {
+          "name": "trading_connections_key",
+          "value": "(\"ktrader\".\"trading_connections\".\"state\" = 'revoked') = (\"ktrader\".\"trading_connections\".\"encrypted_key\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {},
+  "schemas": {
+    "ktrader": "ktrader"
+  },
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

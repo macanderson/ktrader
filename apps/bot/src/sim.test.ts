@@ -68,11 +68,11 @@ import {
 } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
+import { closes } from "./legs"
 import { fedWith, OWNER, plainEngine } from "./testing/bench"
 import { dayOf, limitsOf, ruleOf, TICK_MS } from "./testing/day"
 import { flakyGateway } from "./testing/flaky-gateway"
 import type { FlakyGateway } from "./testing/flaky-gateway"
-import { closes } from "./trader"
 import type { Trader, TraderTiming } from "./trader"
 
 const SEEDS = Number(process.env.SIM_SEEDS ?? 40)

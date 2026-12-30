@@ -1,6 +1,7 @@
 import { expect } from "@playwright/test"
 import type { BrowserContext, Locator, Page } from "@playwright/test"
 
+import { expectNoSidewaysScroll } from "./news-flow.support"
 import { accessibilityProblems, seen, test } from "./support"
 
 /**
@@ -36,10 +37,40 @@ async function settled(page: Page): Promise<Locator> {
 }
 
 async function looksRight(page: Page, name: string): Promise<void> {
+  await expectNoSidewaysScroll(page)
   expect(await accessibilityProblems(page)).toEqual([])
   await page.screenshot({
     path: `${SCREENS}/${test.info().project.name}/${name}.png`,
     fullPage: true,
+  })
+}
+
+/**
+ * The numbers of a strategy scroll sideways where the screen is narrow. While they
+ * do, the keyboard has to reach them: the box is a stop for the Tab key and the
+ * arrow keys move it. A box that shows everything is no stop.
+ */
+async function reachedByKeyboard(numbers: Locator): Promise<void> {
+  const scrolls = await numbers.evaluate(
+    (box) => box.scrollWidth > box.clientWidth
+  )
+  // Eight columns never fit on a phone.
+  if (test.info().project.name === "phone") expect(scrolls).toBe(true)
+  if (!scrolls) {
+    await expect(numbers).not.toHaveAttribute("tabindex")
+    return
+  }
+  await expect(numbers).toHaveAttribute("tabindex", "0")
+  await numbers.focus()
+  await expect(numbers).toBeFocused()
+  await numbers.page().keyboard.press("ArrowRight")
+  await expect
+    .poll(() => numbers.evaluate((box) => box.scrollLeft))
+    .toBeGreaterThan(0)
+  // Back to where a reader starts, for the picture.
+  await numbers.evaluate((box) => {
+    box.scrollLeft = 0
+    box.blur()
   })
 }
 
@@ -54,23 +85,40 @@ test.describe("Strategies", () => {
     context,
   }) => {
     const main = await open(page, context)
-    const every = card(main, "2. Every minute")
-    await expect(every).toContainText("Profit a contract")
-    await expect(every).toContainText("Trades a day")
-    await expect(every).toContainText("Assigned to the paper bot")
-    await expect(every).toContainText("in 1 trade")
+    // The paper bot trades what nobody chose: version 5.
+    const traded = card(main, "5. Favorites, pays up to 10¢ more")
+    await expect(traded).toContainText("Profit a contract")
+    await expect(traded).toContainText("Trades a day")
+    await expect(traded).toContainText("Assigned to the paper bot")
+    await expect(traded).toContainText("on each contract after fees")
+    await expect(traded).toContainText("1 trade on 1 day so far")
+    // Every line names its coin: the test on each one, and the bot where it traded.
+    for (const coin of ["Bitcoin", "Ethereum", "Solana", "XRP"])
+      await expect(
+        traded.getByRole("rowheader", { name: `${coin} test`, exact: true })
+      ).toHaveCount(1)
+    await expect(
+      traded.getByRole("rowheader", { name: "Bitcoin paper bot" })
+    ).toHaveCount(1)
+    await expect(traded).toContainText("its test on Bitcoin made")
+    await expect(traded).toContainText("Too few trades on Bitcoin to compare")
+    await reachedByKeyboard(
+      traded.getByRole("group", { name: "Results of Learned odds 5" })
+    )
+    // Money is in dollars, and a range is said in words.
+    await expect(main).not.toContainText("±")
     // New in the list: nothing is known about it yet, and it can be assigned all the same.
     const fresh = card(main, "3.")
-    await expect(fresh).toContainText("Not followed yet.")
+    await expect(fresh).toContainText("No test of the last weeks yet.")
     await expect(
       fresh.getByRole("button", { name: /^Assign to the real-money bot/ })
     ).toBeEnabled()
-    await every.getByRole("button", { name: "The rule" }).click()
+    await traded.getByRole("button", { name: "The rule" }).click()
     await expect(
-      every.getByRole("term").filter({ hasText: "Buys" })
+      traded.getByRole("term").filter({ hasText: "Buys" })
     ).toHaveCount(1)
     const own = card(main, "My patient one")
-    await expect(own).toContainText("2, the newest on")
+    await expect(own).toContainText("The newest of its 2 backtests")
     await expect(card(main, "A rule that a bot traded")).toHaveCount(1)
     await looksRight(page, "strategies")
   })
@@ -91,7 +139,7 @@ test.describe("Strategies", () => {
     )
     await expect(favorites).toContainText("Assigned to the real-money bot")
     // The paper bot keeps its own.
-    await expect(card(main, "2. Every minute")).toContainText(
+    await expect(card(main, "5. Favorites, pays up to 10¢ more")).toContainText(
       "Assigned to the paper bot"
     )
     await page.goto("/bot?tab=setup")
@@ -102,6 +150,62 @@ test.describe("Strategies", () => {
     await expect(strategy).toContainText("Learned odds 4")
     await strategy.getByRole("link", { name: "All strategies" }).click()
     await expect(page).toHaveURL(/\/strategies$/)
+  })
+
+  test("puts the strategy of a bot with its test at the top of the Live tab", async ({
+    page,
+    context,
+  }) => {
+    await open(page, context)
+    await page.goto("/bot?side=paper")
+    const strategy = seen(page.getByRole("main")).getByRole("region", {
+      name: "Learned odds 5: favorites, pays up to 10¢ more",
+    })
+    await expect(strategy).toContainText("Too few trades on Bitcoin to compare")
+    await expect(
+      strategy.getByRole("rowheader", { name: "Ethereum test", exact: true })
+    ).toHaveCount(1)
+    await reachedByKeyboard(
+      strategy.getByRole("group", {
+        name: "Results of Learned odds 5: favorites, pays up to 10¢ more",
+      })
+    )
+    await expect(
+      strategy.getByRole("link", { name: "Test it" })
+    ).toHaveAttribute("href", "/backtest?rule=version%3Alearned-odds%405")
+    await looksRight(page, "bot-strategy")
+  })
+
+  test("shows each strategy of a bot that trades two at once with its own trades", async ({
+    page,
+    context,
+  }) => {
+    const main = await open(page, context, "several")
+    const paperOn = (place: Locator, coin: string): Locator =>
+      place.getByRole("rowheader", { name: `${coin} paper bot` })
+    // What the one bought on Bitcoin and the other on Ethereum stays apart.
+    for (const [title, coin, other] of [
+      ["5. Favorites, pays up to 10¢ more", "Bitcoin", "Ethereum"],
+      ["2. Every minute", "Ethereum", "Bitcoin"],
+    ] as const) {
+      const traded = card(main, title)
+      await expect(traded).toContainText("Assigned to the paper bot")
+      await expect(paperOn(traded, coin)).toHaveCount(1)
+      await expect(paperOn(traded, other)).toHaveCount(0)
+    }
+    await looksRight(page, "strategies-several")
+    await page.goto("/bot?side=paper")
+    const bot = seen(page.getByRole("main"))
+    for (const [title, coin, other] of [
+      ["Learned odds 5: favorites, pays up to 10¢ more", "Bitcoin", "Ethereum"],
+      ["Learned odds 2: every minute", "Ethereum", "Bitcoin"],
+    ] as const) {
+      const strategy = bot.getByRole("region", { name: title })
+      await expect(paperOn(strategy, coin)).toHaveCount(1)
+      await expect(paperOn(strategy, other)).toHaveCount(0)
+    }
+    await expect(bot.getByRole("status")).toHaveCount(0)
+    await looksRight(page, "bot-several")
   })
 
   test("asks before another strategy ends the paper run", async ({

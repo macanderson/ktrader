@@ -14,6 +14,7 @@ import {
   knowsOpenEnds,
   moneyOf,
   permission,
+  planFor,
   planProblem,
   probeAnswers,
   ruleChecksum,
@@ -32,6 +33,7 @@ import { DEFAULT_MONEY } from "./money"
 import { drawdown, openAccount, pnlOnDay, totalPnl } from "./risk/account"
 import { lossStop } from "./risk/limits"
 import type { Rule } from "./rule"
+import { FAVORITES_PAY_MORE } from "./rules/favorites"
 import { EVERY_MINUTE, LEARNED_ODDS } from "./rules/learned-odds"
 import { SAMPLE_RULES } from "./testing/sample-rules"
 import { market, ruleWith } from "./sim/testing"
@@ -164,8 +166,13 @@ describe("the permission to trade", () => {
 })
 
 describe("the rule on duty", () => {
-  it("buys in every minute, on paper, in a run that does not count", () => {
-    expect(defaultPlan()).toEqual(plain(EVERY_MINUTE))
+  it("buys the favorites in every minute, with room for a price that has moved, in a run that does not count", () => {
+    expect(defaultPlan()).toEqual(plain(FAVORITES_PAY_MORE))
+    expect(FAVORITES_PAY_MORE).toEqual({
+      ...EVERY_MINUTE,
+      filters: { ...EVERY_MINUTE.filters, price: { min: 70, max: 98 } },
+      order: { kind: "take", maxSlippage: 10 },
+    })
     expect(EVERY_MINUTE).toEqual({ ...RULE, every: 60, maxEntries: 13 })
   })
 })
@@ -267,9 +274,15 @@ describe("the checksum of a rule", () => {
     expect(ruleChecksum(RULE)).toBe("r1-1b6d588ca912fe0f84f8644cd82d")
   })
 
-  /* The same for the rule on duty, which buys in every minute. */
-  it("of the rule on duty is the one that was frozen", () => {
+  /* The same for the rule that buys in every minute, and for the rule on duty, which is built on it. */
+  it("of the rule that buys in every minute is the one that was frozen", () => {
     expect(ruleChecksum(EVERY_MINUTE)).toBe("r1-0847eec978deb71d3b1611a67156")
+  })
+
+  it("of the rule on duty is the one that was frozen", () => {
+    expect(ruleChecksum(FAVORITES_PAY_MORE)).toBe(
+      "r1-0b68526461b4561c1ede7fa41766"
+    )
   })
 
   it("is made at the turns of a rule that buys in turns, where it acts", () => {
@@ -281,6 +294,35 @@ describe("the checksum of a rule", () => {
     expect(
       answers.filter(([, held, later]) => buys(held) && buys(later)).length
     ).toBeGreaterThan(20)
+  })
+
+  it("lets no plan pass that needs a newer engine than the code that would trade it", () => {
+    const bidsFirst = ruleWith({
+      every: 60,
+      order: { kind: "take", maxSlippage: 10, bidFirst: 5 },
+    })
+    expect(planProblem(planFor(bidsFirst))).toBe(null)
+    expect(planProblem(planFor(bidsFirst), 3)).toBe(null)
+    expect(planProblem(planFor(bidsFirst), 2)).toBe(
+      "This strategy needs engine 3, and this version has engine 2. Update the bot first."
+    )
+    // The engine that every rule could always be traded with.
+    expect(planProblem(planFor(EVERY_MINUTE), 1)).toBe(null)
+    // Odds from the numbers that are learned each night need the fourth engine.
+    const nightly: Rule = {
+      ...LEARNED_ODDS,
+      entry: { kind: "edge", minEdge: 1, odds: "model", numbers: "nightly" },
+    }
+    expect(planProblem(planFor(nightly), 4)).toBe(null)
+    expect(planProblem(planFor(nightly), 3)).toBe(
+      "This strategy needs engine 4, and this version has engine 3. Update the bot first."
+    )
+    // One strategy of several is enough.
+    const legs = [
+      { id: "a", rule: EVERY_MINUTE, markets: [{ series: "A", share: 1 }] },
+      { id: "b", rule: bidsFirst, markets: [{ series: "B", share: 1 }] },
+    ]
+    expect(planProblem({ kind: "set", legs }, 2)).toContain("needs engine 3")
   })
 
   it("lets a counted plan pass only with the checksum of its own rule", () => {

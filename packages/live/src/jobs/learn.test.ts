@@ -17,8 +17,11 @@ import { blobLike } from "./testing/market"
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
 /** A Monday, a few seconds after a window closed. */
 const NOW = Date.UTC(2026, 11, 28, 15) + 20 * SECOND
+/** For the tests that are not about what is learned. The days before are empty. */
+const SHORT = { ours: 0.7, since: NOW - 2 * DAY }
 const viewer: Viewer = { userId: "owner", role: "owner" }
 const LEASE = "jobs/leases/kalshi.json"
 
@@ -35,6 +38,7 @@ function clockAt(start: number): Clock & { pass(ms: number): void } {
 }
 
 describe("learn", () => {
+  // The whole 45 days back, for every strategy and series: about a minute while CI is busy.
   it("catches up a day at a time, and then leaves Kalshi and the store alone", async () => {
     const store = blobLike()
     const clock = clockAt(NOW)
@@ -51,10 +55,10 @@ describe("learn", () => {
     expect(first).toMatchObject({ state: "up_to_date", problem: null })
     // A day at a time: 45 of them for the first series alone.
     expect(first.steps).toBeGreaterThan(45)
-    expect(Object.keys(await readLearned(store)).sort()).toEqual([
-      "KXBTC15M",
-      "KXBTCD",
-    ])
+    // Every series by itself: a coin learns from its own contracts only.
+    expect(Object.keys(await readLearned(store)).sort()).toEqual(
+      [...PAST_SERIES].sort()
+    )
     for (const series of PAST_SERIES)
       expect(await readStrategies(store, viewer, series)).not.toBeNull()
 
@@ -64,6 +68,7 @@ describe("learn", () => {
     expect(await learn({ ...request, until: NOW + 11 * MINUTE })).toEqual({
       steps: 0,
       state: "up_to_date",
+      between: 0,
       problem: null,
     })
     expect(asked).toEqual([])
@@ -73,6 +78,26 @@ describe("learn", () => {
     expect(
       await takeLease(store, KALSHI_LEASE, clock.now(), clock.now() + 1)
     ).not.toBeNull()
+  }, 240_000)
+
+  it("says how many markets were settled between yes and no", async () => {
+    const past = fakePast(SHORT)
+    let left = 2
+    const odd: BarsLoader = async (request, signal) =>
+      (await past.load(request, signal)).map((one) =>
+        left-- > 0 ? { ...one, result: 4_000 } : one
+      )
+    const clock = clockAt(NOW)
+    const until = NOW + 10 * MINUTE
+    const report = await learn({
+      store: blobLike(),
+      load: odd,
+      viewer,
+      clock,
+      until,
+    })
+    // The strategies read the same markets again, and each counts once.
+    expect(report).toMatchObject({ state: "up_to_date", between: 2 })
   })
 
   it("starts another day only when there is time to finish it", async () => {
@@ -90,12 +115,17 @@ describe("learn", () => {
       clock,
       until: NOW + 250 * SECOND,
     })
-    expect(report).toEqual({ steps: 1, state: "behind", problem: null })
+    expect(report).toEqual({
+      steps: 1,
+      state: "behind",
+      between: 0,
+      problem: null,
+    })
     expect(past.asked).toHaveLength(1)
   })
 
   it("asks for no more at once than it can read in the time it starts a step with", async () => {
-    const { load, asked } = fakePast({ ours: 0.7 })
+    const { load, asked } = fakePast(SHORT)
     await learn({
       store: blobLike(),
       load,
@@ -164,7 +194,7 @@ describe("learn", () => {
 
   it("tells the strategies too which results are still to come", async () => {
     const store = blobLike()
-    const { load } = fakePast({ missing: [NOW - 20 * SECOND] })
+    const { load } = fakePast({ ...SHORT, missing: [NOW - 20 * SECOND] })
     const waits: BarsLoader = (request, signal, onWaiting) => {
       if (request.to >= NOW - 20 * SECOND) onWaiting?.(NOW - 20 * SECOND)
       return load(request, signal)
@@ -216,6 +246,7 @@ describe("learn", () => {
     expect(await learn(request)).toEqual({
       steps: 0,
       state: "busy",
+      between: 0,
       problem: null,
     })
     expect(asked).toEqual([])
@@ -237,6 +268,7 @@ describe("learn", () => {
     expect(report).toEqual({
       steps: 0,
       state: "no_file_storage",
+      between: 0,
       problem: null,
     })
     expect(asked).toEqual([])
@@ -255,10 +287,89 @@ describe("learn", () => {
     expect(report).toEqual({
       steps: 0,
       state: "behind",
+      between: 0,
       problem: "Kalshi answered 503.",
     })
     expect(await takeLease(store, KALSHI_LEASE, NOW, NOW + 1)).not.toBeNull()
   })
+
+  it("goes on with the other series when one cannot be read, and catches that one up later", async () => {
+    const store = blobLike()
+    const clock = clockAt(NOW)
+    const { load } = fakePast(SHORT)
+    const withoutEther: BarsLoader = (request, signal, onWaiting) =>
+      request.series === "KXETH15M"
+        ? Promise.reject(new Error("Kalshi answered 404."))
+        : load(request, signal, onWaiting)
+
+    const report = await learn({
+      store,
+      load: withoutEther,
+      viewer,
+      clock,
+      until: NOW + 10 * MINUTE,
+    })
+    // The report names the series, and the job is not up to date while one is missing.
+    expect(report).toMatchObject({
+      state: "behind",
+      problem: "KXETH15M: Kalshi answered 404.",
+    })
+    // Every other series is learned to the end, as if nothing had happened.
+    const learned = await readLearned(store)
+    expect(Object.keys(learned).sort()).toEqual(
+      PAST_SERIES.filter((series) => series !== "KXETH15M").sort()
+    )
+    for (const series of PAST_SERIES) {
+      const through = (await readTrust(store, series))?.through
+      if (series === "KXETH15M") expect(through).toBeUndefined()
+      else expect(through).toBeGreaterThan(NOW - HOUR)
+    }
+    // The series that failed was asked once, not once a round.
+    expect(report.steps).toBeGreaterThan(45 * 3)
+    expect(await takeLease(store, KALSHI_LEASE, NOW, NOW + 1)).not.toBeNull()
+
+    // The next run reads it, and what it learns is the series' own.
+    clock.pass(MINUTE)
+    const next = await learn({
+      store,
+      load,
+      viewer,
+      clock,
+      until: clock.now() + 10 * MINUTE,
+    })
+    expect(next).toMatchObject({ state: "up_to_date", problem: null })
+    expect(Object.keys(await readLearned(store)).sort()).toEqual(
+      [...PAST_SERIES].sort()
+    )
+  })
+
+  // The whole 45 days back, for every strategy and series: about a minute while CI is busy.
+  it("teaches each series from its own results, and saves each under its own name", async () => {
+    const store = blobLike()
+    const clock = clockAt(NOW)
+    // Our odds were right about Bitcoin's windows (up wins seven times of ten) and wrong about Ether's.
+    const right = fakePast({ ours: 0.7 }).load
+    const wrong = fakePast({ ours: 0.3 }).load
+    const load: BarsLoader = (request, signal, onWaiting) =>
+      (request.series === "KXETH15M" ? wrong : right)(
+        request,
+        signal,
+        onWaiting
+      )
+    await learn({ store, load, viewer, clock, until: NOW + 10 * MINUTE })
+
+    const pull = (known: { before: { pull: number }[] } | undefined): number =>
+      (known?.before ?? []).reduce((sum, part) => sum + part.pull, 0)
+    const learned = await readLearned(store)
+    // The results took the side of our odds on Bitcoin, and Kalshi's side on Ether.
+    expect(pull(learned.KXBTC15M)).toBeGreaterThan(0)
+    expect(pull(learned.KXETH15M)).toBeLessThan(0)
+    // Solana had the same past as Bitcoin here, and its document is still its own.
+    expect(learned.KXSOL15M).toEqual(learned.KXBTC15M)
+    expect((await readTrust(store, "KXETH15M"))?.learned).not.toEqual(
+      (await readTrust(store, "KXBTC15M"))?.learned
+    )
+  }, 240_000)
 
   it("stops reading when its time is up", async () => {
     const store = blobLike()
@@ -275,6 +386,11 @@ describe("learn", () => {
       clock: clockAt(NOW),
       until: NOW + 30,
     })
-    expect(report).toEqual({ steps: 0, state: "behind", problem: null })
+    expect(report).toEqual({
+      steps: 0,
+      state: "behind",
+      between: 0,
+      problem: null,
+    })
   })
 })

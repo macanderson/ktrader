@@ -17,7 +17,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises"
-import { dirname, join } from "node:path"
+import { dirname, join, sep } from "node:path"
 
 import type { Clock } from "@ktrader/live/clock"
 
@@ -40,9 +40,9 @@ import {
 import type { ClosedHour } from "./journal"
 import { reasonOf, sentence } from "./log"
 import type { Log } from "./log"
-import { packHour } from "./pack"
+import { countHour, packHour } from "./pack"
 import type { HourStats } from "./pack"
-import { fileChecksum } from "./stores"
+import { fileChecksum, syncFile } from "./stores"
 import type { FileStore } from "./stores"
 
 export type Copy = "primary" | "second"
@@ -104,6 +104,18 @@ export const parseManifest = (body: Uint8Array | string): Manifest =>
   JSON.parse(
     typeof body === "string" ? body : new TextDecoder().decode(body)
   ) as Manifest
+
+const byName = (a: FileEntry, b: FileEntry): number =>
+  a.name < b.name ? -1 : 1
+
+const newManifest = (day: string): Manifest => ({
+  format: FORMAT,
+  day,
+  recorder: RECORDER,
+  seal: { days: SEALED_DAYS, rule: SEAL_RULE },
+  updatedTs: 0,
+  files: [],
+})
 
 export class Archive {
   private readonly stores: Record<Copy, FileStore | null>
@@ -273,7 +285,12 @@ export class Archive {
       // Half-written files of a process that died.
       for (const name of await readdir(folder, { recursive: true }))
         if (name.endsWith(".tmp")) await rm(join(folder, name), { force: true })
-      const manifest = await this.readManifest(day)
+      let manifest = await this.readManifest(day)
+      if (!manifest && existsSync(this.pathOf(manifestName(day)))) {
+        manifest = await this.rebuild(day)
+        this.manifests.set(day, manifest)
+        await this.save(manifest)
+      }
       if (!manifest) continue
       this.manifests.set(day, manifest)
       for (const entry of manifest.files) this.plan(entry)
@@ -288,6 +305,64 @@ export class Archive {
     } catch {
       return null
     }
+  }
+
+  /**
+   * Makes a day's list again after a power cut damaged it: from the copy in a
+   * store, and from the files that still wait here. Without it the next hour
+   * would begin a new list, and the files that wait would never be copied.
+   */
+  private async rebuild(day: string): Promise<Manifest> {
+    let stored: Manifest | null = null
+    for (const copy of COPIES) {
+      try {
+        const body = await this.stores[copy]?.read(manifestName(day))
+        const found = body ? parseManifest(body) : null
+        if (found && found.updatedTs > (stored?.updatedTs ?? -Infinity))
+          stored = found
+      } catch {
+        // The other store may have it.
+      }
+    }
+    const manifest = stored ?? newManifest(day)
+    const folder = join(this.options.dir, ROOT, day)
+    for (const file of await readdir(folder, { recursive: true })) {
+      const name = `${ROOT}/${day}/${file.replaceAll(sep, "/")}`
+      const parsed = parseName(name)
+      if (!parsed || name === manifestName(day)) continue
+      const path = this.pathOf(name)
+      if (!(await stat(path)).isFile()) continue
+      const sha256 = await fileChecksum(path)
+      const known = manifest.files.find((entry) => entry.name === name)
+      if (known?.sha256 === sha256) continue
+      const { hour, stream } = parsed
+      const isHour = hour !== null && stream !== null
+      // A file that cannot be counted is still worth a copy.
+      const stats = isHour
+        ? await countHour(path, hour).catch(() => null)
+        : null
+      manifest.files = [
+        ...manifest.files.filter((entry) => entry.name !== name),
+        {
+          name,
+          kind: isHour ? "hour" : "nightly",
+          ...(isHour && { stream, hour }),
+          bytes: (await stat(path)).size,
+          sha256,
+          sealedUntil: new Date(sealedUntilOf(name) ?? 0).toISOString(),
+          ...(stats && { stats }),
+          copies: { primary: false, second: false },
+        },
+      ]
+    }
+    manifest.files.sort(byName)
+    this.options.log(
+      "warn",
+      stored
+        ? `The list of the files of ${day} was damaged. It was made again from a stored copy and from the files that wait here.`
+        : `The list of the files of ${day} was damaged, and no store has a copy of it. It was made again from the files that wait here.`
+    )
+    return manifest
   }
 
   private plan(entry: FileEntry): void {
@@ -335,18 +410,11 @@ export class Archive {
 
   /** Puts an entry into its day's manifest, in place of an older one with the same name. */
   private async enter(day: string, entry: FileEntry): Promise<void> {
-    const manifest = (await this.manifest(day)) ?? {
-      format: FORMAT,
-      day,
-      recorder: RECORDER,
-      seal: { days: SEALED_DAYS, rule: SEAL_RULE },
-      updatedTs: 0,
-      files: [],
-    }
+    const manifest = (await this.manifest(day)) ?? newManifest(day)
     manifest.files = [
       ...manifest.files.filter(({ name }) => name !== entry.name),
       entry,
-    ].sort((a, b) => (a.name < b.name ? -1 : 1))
+    ].sort(byName)
     this.manifests.set(day, manifest)
     await this.save(manifest)
     this.plan(entry)
@@ -358,6 +426,8 @@ export class Archive {
     const path = this.pathOf(manifestName(manifest.day))
     await mkdir(dirname(path), { recursive: true })
     await writeFile(`${path}.tmp`, JSON.stringify(manifest))
+    // Without this a power cut can leave an empty file under the final name.
+    await syncFile(`${path}.tmp`)
     await rename(`${path}.tmp`, path)
     this.markStale(manifest.day)
   }

@@ -1,7 +1,7 @@
 import type { FeedState, LiveEvent } from "@ktrader/core"
 import { describe, expect, it } from "vitest"
 
-import { clockNews, jsonLog, priceNews } from "./log"
+import { calmly, clockNews, jsonLog, priceNews } from "./log"
 
 const health = (state: FeedState, note: string | null): LiveEvent => ({
   type: "health",
@@ -114,5 +114,27 @@ describe("a line of the log", () => {
         message: "It ended.",
       },
     ])
+  })
+})
+
+describe("a failure in every look", () => {
+  it("is said once a minute, and another one at once", () => {
+    let now = 0
+    const said: string[] = []
+    const log = calmly(
+      (_level, message) => void said.push(message),
+      () => now
+    )
+    const fail = (message: string): void => {
+      log("error", message, { event: "look_failed" })
+    }
+    fail("a")
+    now = 59_999
+    fail("a")
+    fail("b")
+    now = 119_999
+    fail("b")
+    log("info", "b", { event: "run_started" })
+    expect(said).toEqual(["a", "b", "b", "b"])
   })
 })
