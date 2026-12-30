@@ -4,12 +4,13 @@
  * markets from Kalshi, a day at a time at most, and save after every step.
  */
 import type { MarketBars } from "@ktrader/core"
+import type { Numbers } from "@ktrader/core/pricing/nightly"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import type { DocumentStore } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db/viewer"
 import { coinOfTicker } from "@ktrader/kalshi/coins"
 
-import type { BarsLoader, BarsRequest } from "../bars"
+import type { BarsLoader, BarsRequest, PastSeries } from "../bars"
 import { countBetween, PAST_SERIES } from "../bars"
 import type { Clock } from "../clock"
 import { nightsHoldUntil, readNightsState } from "../nights"
@@ -32,14 +33,31 @@ const LONGEST_STEP_MS = 200 * SECOND
 /** How long after its end a run that never came back still blocks the next one. */
 const LEASE_MARGIN_MS = 30 * SECOND
 
-export interface LearnRequest {
+interface LearnTools {
   store: DocumentStore
   load: BarsLoader
-  viewer: Viewer
   clock: Clock
   /** Stop reading from Kalshi at this moment. */
   until: number
   signal?: AbortSignal
+}
+
+/** All of it, for every series: what the web app's minute job wants. */
+export interface LearnRequest extends LearnTools {
+  /** Whose strategies are followed. */
+  viewer: Viewer
+}
+
+/**
+ * Only the trust in our own odds, and only of these series: what a bot trades by. The
+ * strategies wait for the minute job, which makes up for them by itself.
+ */
+export interface LearnTrustRequest extends LearnTools {
+  trustOnly: {
+    usual: readonly PastSeries[]
+    /** By the odds of the nightly numbers. */
+    nightly: readonly PastSeries[]
+  }
 }
 
 export interface LearnReport {
@@ -92,8 +110,10 @@ function rememberLast(load: BarsLoader): BarsLoader {
   }
 }
 
-export async function learn(request: LearnRequest): Promise<LearnReport> {
-  const { store, viewer, clock, until } = request
+export async function learn(
+  request: LearnRequest | LearnTrustRequest
+): Promise<LearnReport> {
+  const { store, clock, until } = request
   if (store.kind === "memory")
     return { steps: 0, state: "no_file_storage", between: 0, problem: null }
 
@@ -140,14 +160,22 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
   const isOver = (): boolean => signal.aborted
   const now = (): number => clock.now()
   let nights: NightsState | null = null
+  /** The sides of a series that this run learns: the usual odds, those of the nightly numbers, or both. */
+  const sidesOf = (series: PastSeries): readonly Numbers[] =>
+    ([undefined, "nightly"] as const).filter(
+      (numbers) =>
+        !("trustOnly" in request) ||
+        request.trustOnly[numbers ?? "usual"].includes(series)
+    )
   // The strategies come right after the trust that they go by, while the markets are at
   // hand. The odds of the nightly numbers teach from the same markets once more, until
   // the end of the newest night: later ones do not have such odds yet.
-  const advances = PAST_SERIES.map((series) => ({
+  const wanted = PAST_SERIES.filter((series) => sidesOf(series).length > 0)
+  const advances = wanted.map((series) => ({
     series,
     advance: async (): Promise<boolean> => {
       let isBehind = false
-      for (const numbers of [undefined, "nightly"] as const) {
+      for (const numbers of sidesOf(series)) {
         nights ??= await readNightsState(store)
         const until = numbers
           ? nightsHoldUntil(nights, coinOfTicker(series)?.id ?? "")
@@ -156,9 +184,10 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
         if (until === 0) continue
         if (await advanceTrust(store, series, load, ts(), signal, numbers))
           isBehind = true
+        if ("trustOnly" in request) continue
         const strategies = advanceStrategies(
           store,
-          viewer,
+          request.viewer,
           series,
           load,
           ts(),

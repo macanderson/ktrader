@@ -409,6 +409,31 @@ describe("runNights", () => {
     expect(asked).toEqual([])
   })
 
+  it("goes away at once when another job reads there and it is not to wait", async () => {
+    const store = await lastNight(ETHER)
+    const clock = clockAt(NOW)
+    const { openIndex, asked } = index(clock)
+    await takeLease(store, KALSHI_LEASE, NOW, NOW + 20 * MINUTE)
+    const held = (await store.read("jobs/leases/kalshi.json"))?.etag
+    const request = {
+      store,
+      clock,
+      openIndex,
+      coins: ETHER,
+      deadline: NOW + 800 * SECOND,
+      waitsForTurn: false,
+    }
+    // The clock never moves, so a run that waited would never end.
+    expect((await runNights(request)).did.state).toBe("busy")
+    expect(asked).toEqual([])
+    // And the job that is at it does not have to hurry for somebody who has gone.
+    expect((await store.read("jobs/leases/kalshi.json"))?.etag).toBe(held)
+    clock.pass(20 * MINUTE)
+    const deadline = clock.now() + 800 * SECOND
+    const { did } = await runNights({ ...request, deadline })
+    expect(did).toMatchObject({ state: "up_to_date", nights: { ETH: 1 } })
+  })
+
   it("says that it needs file storage", async () => {
     const clock = clockAt(NOW)
     const report = await run(memoryStore(), clock, index(clock).openIndex)

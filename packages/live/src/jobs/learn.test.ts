@@ -1,3 +1,4 @@
+import type { DocumentStore } from "@ktrader/db"
 import { memoryStore } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db/viewer"
 import { describe, expect, it } from "vitest"
@@ -142,6 +143,64 @@ describe("learn", () => {
       MIDNIGHT + 30 * MINUTE,
       MIDNIGHT + 30 * MINUTE,
     ])
+  })
+
+  it("learns only the trust of the series that a bot trades, and leaves the rest to the minute job", async () => {
+    const MIDNIGHT = Date.UTC(2026, 11, 28)
+    const until = NOW + 10 * MINUTE
+    const { load, asked } = fakePast({ ...SHORT, nightly: 0.6 })
+    const begun = async () => {
+      const store = blobLike()
+      await rememberNights(store, { nights: { BTC: MIDNIGHT, ETH: MIDNIGHT } })
+      for (const series of ["KXBTC15M", "KXETH15M"])
+        await beginNightlyTrust(
+          store,
+          series,
+          (async function* () {
+            const bars = [windowAt(MIDNIGHT, 0.7, 0.6)]
+            yield await Promise.resolve({ bars, through: MIDNIGHT })
+          })()
+        )
+      return store
+    }
+    const documents = async (store: DocumentStore, folder: string) => {
+      const { documents } = await store.list(folder, null)
+      const texts = documents.map(async ({ name }) => {
+        const body = (await store.read(name))?.body
+        return [name, new TextDecoder().decode(body)] as const
+      })
+      return Object.fromEntries(await Promise.all(texts))
+    }
+
+    const store = await begun()
+    const before = await documents(store, "trust/")
+    const trustOnly = { usual: ["KXETH15M"], nightly: ["KXBTC15M"] }
+    const report = await learn({
+      store,
+      load,
+      clock: clockAt(NOW),
+      until,
+      trustOnly,
+    })
+    expect(report).toMatchObject({ state: "up_to_date", problem: null })
+    expect(new Set(asked.map(({ series }) => series))).toEqual(
+      new Set(["KXBTC15M", "KXETH15M"])
+    )
+    expect(await documents(store, "strategies/")).toEqual({})
+    const after = await documents(store, "trust/")
+    const changed = Object.keys(after).filter(
+      (name) => after[name] !== before[name]
+    )
+    expect(changed.sort()).toEqual([
+      "trust/KXETH15M.json",
+      "trust/nightly/KXBTC15M.json",
+    ])
+
+    // The minute job writes the same, to the letter. A bot that runs reads its documents.
+    const whole = await begun()
+    await learn({ store: whole, load, viewer, clock: clockAt(NOW), until })
+    const theirs = await documents(whole, "trust/")
+    for (const name of changed) expect(after[name]).toBe(theirs[name])
   })
 
   it("says how many markets were settled between yes and no", async () => {
