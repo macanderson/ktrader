@@ -182,6 +182,7 @@ test.describe("Bot", () => {
     await expect(status).toContainText("Paper money")
     await expect(status).toContainText("Running")
     await expect(status).toContainText(/Last heard (just now|\d+ s ago)/)
+    await expect(status).toContainText(/Positions checked \d+ s ago/)
     await expect(status).toContainText(
       "Trades Learned odds 5: favorites, pays up to 10¢ more with paper money, until Dec 29, 1:04 PM."
     )

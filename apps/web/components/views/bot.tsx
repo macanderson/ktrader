@@ -98,6 +98,7 @@ import {
   updateCommand,
   VERDICT_WORDS,
   verdictWords,
+  watchWords,
 } from "@/app/bot/words"
 import { Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
@@ -383,6 +384,7 @@ function Status({
   const facts = [
     `Last heard ${ago(Math.max(0, now - status.heartbeatTs))}`,
     priceWords(status, now),
+    ...watchWords(status, now),
     ...nightFacts(status, now),
     run === null ? null : "On the paper run",
   ].filter((fact) => fact !== null)

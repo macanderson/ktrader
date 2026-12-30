@@ -495,7 +495,39 @@ export function priceWords(
       : "Made-up prices from Kalshi's demo exchange"
   return lastTs === null
     ? `${from}: none yet`
-    : `${from}: newest ${ago(Math.max(0, Math.min(now, heartbeatTs) - lastTs))}${now - heartbeatTs > MINUTE ? " when the bot was last heard" : ""}`
+    : `${from}: newest ${agoWhenHeard(lastTs, heartbeatTs, now)}`
+}
+
+/** How long before the bot's last sign of life something was. Nobody knows what came after that. */
+const agoWhenHeard = (ts: number, heartbeatTs: number, now: number): string =>
+  `${ago(Math.max(0, Math.min(now, heartbeatTs) - ts))}${now - heartbeatTs > MINUTE ? " when the bot was last heard" : ""}`
+
+/**
+ * When the bot last compared what it holds with the exchange, and when the prices
+ * stopped, only while none arrive. An older bot does not say when it compared: the
+ * page then says that it is not known. A bot that is off compares nothing.
+ */
+export function watchWords(
+  {
+    state,
+    positionsCheckedTs,
+    quietSinceTs,
+    heartbeatTs,
+  }: Pick<
+    Reported["status"],
+    "state" | "positionsCheckedTs" | "quietSinceTs" | "heartbeatTs"
+  >,
+  now: number
+): string[] {
+  if (state === "off") return []
+  return [
+    positionsCheckedTs == null
+      ? `Positions checked: ${positionsCheckedTs === null ? "not yet" : "not known"}`
+      : `Positions checked ${agoWhenHeard(positionsCheckedTs, heartbeatTs, now)}`,
+    ...(quietSinceTs == null
+      ? []
+      : [`Prices stopped ${agoWhenHeard(quietSinceTs, heartbeatTs, now)}`]),
+  ]
 }
 
 const CHOICE_WORDS: Record<OwnChoice, string> = {
