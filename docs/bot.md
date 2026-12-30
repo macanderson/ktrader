@@ -470,10 +470,11 @@ them. A new run starts its own count.
 
 `halted` means the bot opens nothing new until something changes. After a limit for the
 run, that is a new start by the owner. After the loss limit of the day, it is the next day.
-When other books were asked for, it is the result of what the old ones still hold. With saved
-books that cannot be read, somebody has to look at them. After books that do not match the
-exchange, an order without an answer, a stop by the exchange or a signal log that was
-changed, the state is `starting` and not `halted`: the bot reads the exchange again and goes
+With saved books that cannot be read, somebody has to look at them. The page calls it
+"Stopped itself", so it is never the state of a bot that only waits. When other books were
+asked for, the state is `starting` until everything the old ones hold has its result. After
+books that do not match the exchange, an order without an answer, a stop by the exchange or a
+signal log that was changed, it is `starting` too: the bot reads the exchange again and goes
 on by itself. See "After an error".
 
 ## Permission, runs and the frozen rule

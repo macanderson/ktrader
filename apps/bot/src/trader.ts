@@ -4690,13 +4690,10 @@ export class Trader {
       ({ status }) => status !== "unknown"
     )
     if (isCanceling) return "stopping"
-    // Armed, and only the place to trade is missing.
+    // Armed, and only the place to trade is missing, or `blocked` names what has to end first. It goes on by itself then.
     const wants =
       this.mayStart(run, now).ok && planProblem(this.control.plan) === null
-    if (wants)
-      return this.blocked === null || this.blocked === ACCOUNT_WAITS
-        ? "starting"
-        : "halted"
+    if (wants) return "starting"
     const byBot =
       run?.stopReason != null && !OWNER_STOPS.includes(run.stopReason)
     return byBot ? "halted" : "off"
