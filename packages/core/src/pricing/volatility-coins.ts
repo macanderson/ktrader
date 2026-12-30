@@ -7,6 +7,7 @@
  * index and writes volatility-coins.json.
  *
  * A coin without numbers has no odds of its own. Bitcoin's would be wrong for it.
+ * `modelProblem` says so in words.
  */
 import type { MarketSpec } from "../market"
 import fitted from "./volatility-coins.json" with { type: "json" }
@@ -71,6 +72,16 @@ export const MODELLED_COINS: readonly string[] = [
  */
 export const modelOf = (coin: string = BITCOIN): CoinModel | null =>
   MODELS.get(coin) ?? null
+
+/**
+ * Why a coin gets no odds of our own, in words for a person. Null when it has
+ * numbers. Show it wherever a coin is chosen for the bot or for a test on the
+ * past: without it such a coin only looks quiet.
+ */
+export const modelProblem = (coin: string = BITCOIN): string | null =>
+  MODELS.has(coin)
+    ? null
+    : `The price model has no numbers for ${coin} yet, so ${coin} gets no odds of our own. Fit them with research/model/export_coins.py.`
 
 /** The coin a market is about. */
 export const coinOf = ({ coin }: Pick<MarketSpec, "coin">): string =>

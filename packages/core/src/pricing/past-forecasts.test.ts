@@ -8,7 +8,7 @@ import type { PastMarket } from "./past-forecasts"
 import { addReading, createWindow, forecastAverage } from "./settlement"
 import { createVolatility, returnVariance } from "./volatility"
 import type { MinuteClose } from "./volatility"
-import { modelOf } from "./volatility-coins"
+import { coinOf, modelOf, modelProblem } from "./volatility-coins"
 import type { CoinModel } from "./volatility-coins"
 
 const MINUTE = 60_000
@@ -284,9 +284,15 @@ describe("the markets of another coin", () => {
     expect(named[0]?.odds[7]).toBe(liveOdds(marketFrom(closes), closes, 7))
   })
 
-  it("get no forecast for a coin without numbers", () => {
+  it("get no forecast for a coin without numbers, and the reason in words", () => {
     const market = marketFrom(closes, { coin: "NOPE" })
     expect(pastForecasts([market], closes)).toEqual([nothing])
+    // Bitcoin's numbers would have made odds here. The caller asks why there are none.
+    expect(pastForecasts([marketFrom(closes)], closes)).not.toEqual([nothing])
+    expect(modelProblem(coinOf(market))).toBe(
+      "The price model has no numbers for NOPE yet, so NOPE gets no odds of our own. Fit them with research/model/export_coins.py."
+    )
+    expect(modelProblem(coinOf(marketFrom(closes)))).toBeNull()
   })
 
   it("get no forecast from the prices of another coin", () => {

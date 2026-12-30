@@ -48,7 +48,8 @@ interface Moment {
  *
  * One call is about one coin: `minutes` are that coin's, and its numbers make the
  * forecast. The coin is the first market's. A market about another coin gets no
- * odds, and neither does a coin that has no numbers.
+ * odds, and neither does a coin that has no numbers: `modelProblem` says that in
+ * words for whoever asked.
  */
 export function pastForecasts(
   markets: readonly PastMarket[],

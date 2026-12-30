@@ -18,6 +18,7 @@ import {
   coinOf,
   MODELLED_COINS,
   modelOf,
+  modelProblem,
 } from "./volatility-coins"
 import type { CoinModel } from "./volatility-coins"
 import golden from "./volatility-golden-coins.json"
@@ -113,6 +114,28 @@ describe("the numbers of each coin", () => {
     // Ether costs a fraction of Bitcoin, so strikes have to be far closer in dollars to be the same bet.
     expect(numbers("ETH").twinGap).toBeLessThan(1.5)
     expect(numbers("XRP").twinGap).toBeLessThan(0.01)
+  })
+})
+
+describe("a coin without numbers", () => {
+  it("says so in plain words, with what to do about it", () => {
+    expect(modelProblem("NOPE")).toBe(
+      "The price model has no numbers for NOPE yet, so NOPE gets no odds of our own. Fit them with research/model/export_coins.py."
+    )
+  })
+
+  it("is told apart by the exact symbol, as the numbers are", () => {
+    for (const coin of ["btc", "", " ETH"])
+      expect(modelProblem(coin)).toContain(`no numbers for ${coin} yet`)
+  })
+
+  it.each(MODELLED_COINS)("has nothing to say about %s", (coin) => {
+    expect(modelOf(coin)).not.toBeNull()
+    expect(modelProblem(coin)).toBeNull()
+  })
+
+  it("is asked about Bitcoin when no coin is named", () => {
+    expect(modelProblem()).toBeNull()
   })
 })
 

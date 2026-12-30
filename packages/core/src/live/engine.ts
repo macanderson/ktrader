@@ -64,7 +64,8 @@ export interface EngineInputs {
   /**
    * The coin whose index and markets this engine follows, by its symbol: "ETH".
    * Left out it is Bitcoin. It is set once, and `update` does not change it. A coin
-   * without numbers of its own (`modelOf`) has its price followed and gets no odds.
+   * without numbers of its own (`modelOf`) has its price followed and gets no odds:
+   * `modelProblem` says that in words.
    */
   coin?: string
   /** The coin at the end of every minute, oldest first. Odds need at least the last 24 hours. */
