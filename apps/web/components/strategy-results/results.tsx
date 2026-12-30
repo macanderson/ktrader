@@ -121,66 +121,83 @@ export function StrategyResults({
     botColumn("Paper bot", row.traded.paper),
     botColumn("Real money", row.traded.real),
   ]
+  // A table of nothing but dashes says less than the sentence above it.
+  const hasNumbers = columns.some(({ stats }) => stats !== null)
   return (
-    <div className="grid min-w-0 gap-4">
-      <p className="max-w-[75ch]">{testWords(row)}</p>
-      <div className="overflow-x-auto border-y">
-        <table className="w-full text-ui">
-          <caption className="sr-only">
-            What the test says and what each bot made, after fees
-          </caption>
-          <thead className="text-muted-foreground">
-            <tr className="[&>th]:py-2 [&>th]:font-medium">
-              <th scope="col" className="text-left">
-                <span className="sr-only">Result</span>
-              </th>
-              {columns.map(({ name }) => (
-                <th key={name} scope="col" className="pl-3 text-right">
-                  {name}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y border-t">
-            {ROWS.map(({ name, cell }) => (
-              <tr key={name} className="[&>*]:py-2">
-                <th
-                  scope="row"
-                  className="text-left font-normal text-muted-foreground"
-                >
-                  {name}
-                </th>
-                {columns.map((column) => (
-                  <td
-                    key={column.name}
-                    className="pl-3 text-right whitespace-nowrap tabular-nums"
-                  >
-                    {column.stats === null ? (
-                      <Unknown />
-                    ) : (
-                      cell({ ...column, stats: column.stats })
-                    )}
-                  </td>
+    <div className="@container/results min-w-0">
+      <div
+        className={cn(
+          "grid gap-x-12 gap-y-4",
+          hasNumbers && "@4xl/results:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]"
+        )}
+      >
+        <p className="max-w-[75ch]">{testWords(row)}</p>
+        {hasNumbers && (
+          <div className="overflow-x-auto border-y @4xl/results:row-span-2">
+            <table className="w-full text-ui">
+              <caption className="sr-only">
+                What the test says and what each bot made, after fees
+              </caption>
+              <thead className="text-muted-foreground">
+                <tr className="[&>th]:py-2 [&>th]:font-medium">
+                  <th scope="col" className="text-left">
+                    <span className="sr-only">Result</span>
+                  </th>
+                  {columns.map(({ name }) => (
+                    <th
+                      key={name}
+                      scope="col"
+                      className="w-1/4 pl-3 text-right"
+                    >
+                      {name}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y border-t">
+                {ROWS.map(({ name, cell }) => (
+                  <tr key={name} className="[&>*]:py-2">
+                    <th
+                      scope="row"
+                      className="text-left font-normal text-muted-foreground"
+                    >
+                      {name}
+                    </th>
+                    {columns.map((column) => (
+                      <td
+                        key={column.name}
+                        className="pl-3 text-right whitespace-nowrap tabular-nums"
+                      >
+                        {column.stats === null ? (
+                          <Unknown />
+                        ) : (
+                          cell({ ...column, stats: column.stats })
+                        )}
+                      </td>
+                    ))}
+                  </tr>
                 ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <div className="grid max-w-[75ch] gap-1.5 text-ui">
-        <p className="font-medium">
-          {compareWords(comparisonOf(row, about), about)}
-        </p>
-        <p>{tradingWords(row)}</p>
-        {backtests !== null && test?.kind === "followed" && (
-          <p className="text-muted-foreground">{backtests}</p>
+              </tbody>
+            </table>
+          </div>
         )}
-        {test?.kind === "followed" && (
-          <p className="text-muted-foreground">
-            The test buys one contract at a time. The bots buy the size that you
-            set.
-          </p>
-        )}
+        <div className="grid max-w-[75ch] content-start gap-1.5 text-ui">
+          {hasNumbers && (
+            <p className="font-medium">
+              {compareWords(comparisonOf(row, about), about)}
+            </p>
+          )}
+          <p>{tradingWords(row)}</p>
+          {backtests !== null && test?.kind === "followed" && (
+            <p className="text-muted-foreground">{backtests}</p>
+          )}
+          {test?.kind === "followed" && (
+            <p className="text-muted-foreground">
+              The test buys one contract at a time. The bots buy the size that
+              you set.
+            </p>
+          )}
+        </div>
       </div>
     </div>
   )

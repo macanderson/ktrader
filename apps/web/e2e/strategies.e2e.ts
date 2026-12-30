@@ -58,10 +58,16 @@ test.describe("Strategies", () => {
     await expect(every).toContainText("Profit a contract")
     await expect(every).toContainText("Trades a day")
     await expect(every).toContainText("Assigned to the paper bot")
-    await expect(every).toContainText("in 1 trade")
+    await expect(every).toContainText("on each contract after fees")
+    await expect(every).toContainText("1 trade on 1 day so far")
+    await expect(
+      every.getByRole("columnheader", { name: "Paper bot" })
+    ).toHaveCount(1)
+    // Money is in dollars, and a range is said in words.
+    await expect(main).not.toContainText("±")
     // New in the list: nothing is known about it yet, and it can be assigned all the same.
     const fresh = card(main, "3.")
-    await expect(fresh).toContainText("Not followed yet.")
+    await expect(fresh).toContainText("No test yet.")
     await expect(
       fresh.getByRole("button", { name: /^Assign to the real-money bot/ })
     ).toBeEnabled()
@@ -70,7 +76,7 @@ test.describe("Strategies", () => {
       every.getByRole("term").filter({ hasText: "Buys" })
     ).toHaveCount(1)
     const own = card(main, "My patient one")
-    await expect(own).toContainText("2, the newest on")
+    await expect(own).toContainText("The newest of its 2 backtests")
     await expect(card(main, "A rule that a bot traded")).toHaveCount(1)
     await looksRight(page, "strategies")
   })
@@ -102,6 +108,22 @@ test.describe("Strategies", () => {
     await expect(strategy).toContainText("Learned odds 4")
     await strategy.getByRole("link", { name: "All strategies" }).click()
     await expect(page).toHaveURL(/\/strategies$/)
+  })
+
+  test("puts the strategy of a bot with its test at the top of the Live tab", async ({
+    page,
+    context,
+  }) => {
+    await open(page, context)
+    await page.goto("/bot?side=paper")
+    const strategy = seen(page.getByRole("main")).getByRole("region", {
+      name: "Learned odds 2: every minute",
+    })
+    await expect(strategy).toContainText("Too few trades to compare")
+    await expect(
+      strategy.getByRole("link", { name: "Test it" })
+    ).toHaveAttribute("href", "/backtest?rule=version%3Alearned-odds%402")
+    await looksRight(page, "bot-strategy")
   })
 
   test("asks before another strategy ends the 90-day run", async ({
