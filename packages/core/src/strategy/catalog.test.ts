@@ -109,56 +109,67 @@ const PINS: [id: string, r1: string, r2: string, hash: string][] = [
   [
     "late-favorite@1",
     "r1-0e391680a74b6804e45949f76a50",
+    "r2-1de48e9ec417ec19849c2ec36833",
     "32deeba2ab6f6892fd65a42269a230b2cb9a5b84d3b4d1a069836eececd96139",
   ],
   [
     "first-to-30@1",
     "r1-16e48b6300aacd1df10430bc0805",
+    "r2-1bd9ec2474cc84063aded07050a7",
     "c55179a2291cd9577b53e33b9db84b0f73cf019e243c3c37650df41babc64221",
   ],
   [
     "snap-back@1",
     "r1-1ac2575be53b231f7cfc5e94799b",
+    "r2-02008966b4f43f0136518b0ed8fe",
     "82cce8a01a4b464095e7800ad9232d4d54a0c3d9a5181e415e6369c9a3c99726",
   ],
   [
     "follow-bitcoin@1",
     "r1-0c6cef2a860f001a736d08106a76",
+    "r2-0a444b086494db00885bae92b617",
     "0fc13085801064203379df2e056ba5165ddf87400033cb28535ff96956b10ab6",
   ],
   [
     "after-a-big-window@1",
     "r1-04b4475343f213068460ea33b76f",
+    "r2-15135efcd3fd9108624955a75f28",
     "dd8cdd27c4f67f36263fcaeb331a96a80e82af6b8233943f1858f94804523022",
   ],
   [
     "big-orders@1",
     "r1-1ae6884b15a28e1beff8683b6177",
+    "r2-082503f9c7e20209ef02c90a2a53",
     "91778bffeb3877b270242ae2f89e2558d8457b5fe9f246a31e47ac1b0613897d",
   ],
   [
     "both-sides@1",
     "r1-1612f488821250196b85176f1e9e",
+    "r2-0583771fa8813009e2af26be775a",
     "38d3bcdec896ff98b44a2016cdea81a37bd3c2c8fe3310ff718328adee2aedab",
   ],
   [
     "early-dip@1",
     "r1-05b8db8a8fe5191b6cf471e8ebe1",
+    "r2-15b5ad534702161d8b05afad3b60",
     "a10380544b317082209151f3e2f3761c24fd9888f2422962184d68a56fea666d",
   ],
   [
     "early-drop@1",
     "r1-009c9baa9b3ca704fbb35dee4fc3",
+    "r2-1a64c54ceb35c3055e026160dcaa",
     "b59734b8a597b815399862362d01e50881b9b87e93e0f65b3fee4fee14c742ac",
   ],
   [
     "long-shot@1",
     "r1-06fb55eea1e7c411073e1aa51c66",
+    "r2-155fc03c9f1d9a190a070d7277c6",
     "34edac70a148ce9c853128cec3f0d21b280021ae0adb121dfaa33d91f1ebb674",
   ],
   [
     "hourly-learned-odds@1",
     "r1-1fb78752153db517ddcd3a292d20",
+    "r2-1e6ea1a5a2cfac0f350f7f4ec0c9",
     "10bcf7141198078aafac20f1696847c1f05b18213299265df19fce92399913f8",
   ],
   [
