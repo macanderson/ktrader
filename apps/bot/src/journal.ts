@@ -1,7 +1,6 @@
 /** The bot's journal in this process: where it is, what it says, and the last check before an order leaves. */
 import { randomUUID } from "node:crypto"
-import { mkdir, rm, writeFile } from "node:fs/promises"
-import { isAbsolute, join } from "node:path"
+import { isAbsolute } from "node:path"
 
 import type { Order, OrderRequest } from "@ktrader/core"
 import type {
@@ -10,7 +9,7 @@ import type {
   JournalOptions,
   JournalStore,
 } from "@ktrader/db"
-import { journalStore } from "@ktrader/db"
+import { journalFiles, journalStore } from "@ktrader/db"
 
 import { ConfigError } from "./config"
 import type { Env } from "./config"
@@ -23,7 +22,17 @@ const NOT_CONFIRMED =
 const REPLACED =
   "Another process of the bot has started in the place of this one, so this one sends nothing."
 
-/** The store with a journal in `BOT_JOURNAL_DIR`, or null when that is not set. Throws when the folder cannot be written to. */
+/** Only a person can put these right, so the bot ends for good. A full or broken disk can come right by itself, and until then the journal does without it. */
+const WRONG_FOLDER = new Set([
+  "EACCES",
+  "EEXIST",
+  "ELOOP",
+  "ENAMETOOLONG",
+  "ENOTDIR",
+  "EPERM",
+])
+
+/** The store with a journal in `BOT_JOURNAL_DIR`, or null when that is not set. Throws when the folder is none that the bot may write to. */
 export async function openJournal(
   env: Env,
   options: Omit<JournalOptions, "folder" | "tell" | "tellDisk"> & {
@@ -37,19 +46,21 @@ export async function openJournal(
     throw new ConfigError(
       `BOT_JOURNAL_DIR is ${JSON.stringify(folder)}. Set it to the full path of a folder on this computer's own disk, or leave it out.`
     )
+  const { log, files = journalFiles(folder), ...rest } = options
   try {
-    await mkdir(folder, { recursive: true, mode: 0o700 })
-    const probe = join(folder, `.probe-${randomUUID()}`)
-    await writeFile(probe, "")
-    await rm(probe)
+    const probe = `.probe-${randomUUID()}`
+    await files.write(probe, "")
+    await files.remove(probe)
   } catch (error) {
-    throw new ConfigError(
-      `The bot cannot write to the folder in BOT_JOURNAL_DIR. ${sentence(reasonOf(error))} Let the bot's user write there, or leave the setting out.`
-    )
+    const code = (error as NodeJS.ErrnoException).code ?? ""
+    if (WRONG_FOLDER.has(code))
+      throw new ConfigError(
+        `The bot cannot write to the folder in BOT_JOURNAL_DIR. ${sentence(reasonOf(error))} Let the bot's user write there, or leave the setting out.`
+      )
   }
-  const { log, ...rest } = options
   return journalStore({
     ...rest,
+    files,
     folder,
     tell: copyNews(log),
     tellDisk: diskNews(log),
