@@ -1,0 +1,188 @@
+/**
+ * The bot loads nothing of the watch.
+ *
+ * The watch reads the app's own data for a lost edge. It tells, and stops nothing
+ * (`docs/shepherd.md`, section 2): a job of the web app feeds it, and no bot runs its
+ * code or reads its documents. This walks every import from the bot's files through
+ * the packages, and fails when one arrives at a file of the watch or names one of its
+ * documents. CI runs it with `node --test`, after `pnpm install`.
+ *
+ * It follows what TypeScript itself finds in a file, `import type` too: a type today
+ * is one edit away from a call. An import that it cannot follow fails as well, so
+ * that no path is passed over in silence.
+ *
+ * Letting a bot read the watch is a decision of the owner. Record it first
+ * (`node scripts/adr.mjs new "Title"`), then change `WATCH` here in the same pull
+ * request.
+ */
+import assert from "node:assert/strict"
+import { readdirSync, readFileSync, statSync } from "node:fs"
+import { dirname, join, relative } from "node:path"
+import { describe, it } from "node:test"
+
+import ts from "typescript"
+
+const ROOT = join(import.meta.dirname, "../..")
+
+/** The code of the watch, as paths from the top of the repository. */
+const WATCH = [
+  /^packages\/core\/src\/watch\//,
+  /^packages\/live\/src\/gap-signs\.ts$/,
+  /^packages\/live\/src\/jobs\/watch\.ts$/,
+]
+/** A stored document of the watch, named in code. They all lie under "watch/". */
+const WATCH_DOCUMENT = /["'`]watch\/[^"'`\n]*\.json/
+
+/** The job of the web app that feeds the watch. It shows that this walk can find the watch. */
+const FEEDS_THE_WATCH = "apps/web/app/api/cron/watch/route.ts"
+
+const CODE = /\.[cm]?[jt]sx?$/
+/** Files that only tests load. No process of the bot starts from one. */
+const ONLY_TESTS = /\.test\.[cm]?[jt]sx?$|(^|\/)testing(\/|\.)/
+
+const read = (path) => readFileSync(join(ROOT, path), "utf8")
+const isFile = (path) =>
+  statSync(join(ROOT, path), { throwIfNoEntry: false })?.isFile() ?? false
+
+/** The file that an import without an ending means. */
+const fileAt = (path) =>
+  ["", ".ts", ".tsx", "/index.ts", "/index.tsx"]
+    .map((ending) => path + ending)
+    .find(isFile)
+
+/** Where `@ktrader/<name>/<rest>` lies, by the `exports` of that package. */
+const inPackage = (name, rest) => {
+  const folder = join("packages", name)
+  if (!isFile(join(folder, "package.json"))) return undefined
+  const { exports = {} } = JSON.parse(read(join(folder, "package.json")))
+  const wanted = rest === "" ? "." : `./${rest}`
+  const fileOf = (to, part) => {
+    const target = typeof to === "string" ? to : to?.default
+    return typeof target === "string"
+      ? fileAt(join(folder, target.replace("*", part)))
+      : undefined
+  }
+  if (wanted in exports) return fileOf(exports[wanted], "")
+  // As Node does it: of the patterns that fit, the one with the longest beginning.
+  const fits = Object.keys(exports)
+    .filter((key) => key.includes("*"))
+    .map((key) => ({ key, cut: key.split("*") }))
+    .filter(
+      ({ key, cut: [before, after] }) =>
+        wanted.length >= key.length &&
+        wanted.startsWith(before) &&
+        wanted.endsWith(after)
+    )
+    .toSorted((a, b) => b.cut[0].length - a.cut[0].length)
+  const [fit] = fits
+  if (fit === undefined) return undefined
+  const [before, after] = fit.cut
+  return fileOf(
+    exports[fit.key],
+    wanted.slice(before.length, wanted.length - after.length)
+  )
+}
+
+/** Nothing of ours: a package from outside, or a part of Node. */
+const OUTSIDE = null
+
+/** The file that `spec` means in `from`. Undefined when this check cannot tell. */
+const follow = (from, spec) => {
+  if (spec.startsWith(".")) return fileAt(join(dirname(from), spec))
+  const [, name, rest = ""] = /^@ktrader\/([^/]+)(?:\/(.+))?$/.exec(spec) ?? []
+  if (name !== undefined) return inPackage(name, rest)
+  // An alias of a tsconfig or of a package.json would lead to our own files unseen.
+  return /^(@\/|~|#)/.test(spec) ? undefined : OUTSIDE
+}
+
+/**
+ * Every file that `starts` load, each with the file that led to it, and the imports
+ * that could not be followed.
+ */
+const loadedBy = (starts) => {
+  const cameFrom = new Map(starts.map((path) => [path, null]))
+  const unfollowed = []
+  const todo = [...starts]
+  while (todo.length > 0) {
+    const path = todo.pop()
+    const { importedFiles } = ts.preProcessFile(read(path), true, true)
+    for (const { fileName: spec } of importedFiles) {
+      const target = follow(path, spec)
+      if (target === undefined) unfollowed.push(`${path} imports "${spec}"`)
+      else if (target !== OUTSIDE && !cameFrom.has(target)) {
+        cameFrom.set(target, path)
+        if (CODE.test(target)) todo.push(target)
+      }
+    }
+  }
+  return { cameFrom, unfollowed }
+}
+
+/** The imports that lead to `path`, from a file of `starts` on. */
+const wayTo = (cameFrom, path) => {
+  const steps = []
+  for (let at = path; at !== null; at = cameFrom.get(at)) steps.unshift(at)
+  return steps.join(" -> ")
+}
+
+const isWatch = (path) => WATCH.some((part) => part.test(path))
+
+/** Every file below `folder` that a process could start from. */
+const sources = (folder) =>
+  readdirSync(join(ROOT, folder), { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(ROOT, join(entry.parentPath, entry.name)))
+    .filter((path) => CODE.test(path) && !ONLY_TESTS.test(path))
+    .toSorted()
+
+describe("what the bot loads", () => {
+  const bot = loadedBy(sources("apps/bot/src"))
+  const loaded = [...bot.cameFrom.keys()]
+
+  it("is followed to the end, through the packages", () => {
+    assert.deepEqual(
+      bot.unfollowed,
+      [],
+      "Teach `follow` in .github/checks/bot-imports.test.mjs this kind of import."
+    )
+    for (const folder of ["packages/core/src/", "packages/live/src/"])
+      assert.ok(
+        loaded.some((path) => path.startsWith(folder)),
+        `The walk from apps/bot/src found no file of ${folder}, so it proves nothing.`
+      )
+  })
+
+  it("has no file of the watch in it", () => {
+    assert.deepEqual(
+      loaded.filter(isWatch).map((path) => wayTo(bot.cameFrom, path)),
+      [],
+      "The watch tells and stops nothing, and no bot runs it (docs/shepherd.md, section 2). Feed it from a job of the web app. The header of .github/checks/bot-imports.test.mjs says how the rule is changed."
+    )
+  })
+
+  it("names no stored document of the watch", () => {
+    assert.deepEqual(
+      loaded.filter(
+        (path) => CODE.test(path) && WATCH_DOCUMENT.test(read(path))
+      ),
+      [],
+      "No bot reads a document of the watch (docs/shepherd.md, section 2)."
+    )
+  })
+})
+
+describe("the walk of this check", () => {
+  it("finds the watch from the job that feeds it", () => {
+    const { cameFrom } = loadedBy([FEEDS_THE_WATCH])
+    const reached = [...cameFrom.keys()]
+    for (const part of WATCH)
+      assert.ok(
+        reached.some((path) => part.test(path)),
+        `${FEEDS_THE_WATCH} no longer leads to ${part}. When the watch has moved, bring WATCH in .github/checks/bot-imports.test.mjs up to date.`
+      )
+    assert.ok(
+      reached.some((path) => WATCH_DOCUMENT.test(read(path))),
+      'No file of the watch names a document under "watch/". When its documents have moved, bring WATCH_DOCUMENT up to date.'
+    )
+  })
+})

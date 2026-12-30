@@ -1,0 +1,341 @@
+/**
+ * The gap signs of the watch: which series have one, how each is set, and the document
+ * that keeps them between two days. `jobs/watch.ts` feeds them.
+ *
+ * A gap sign reads the finished markets of one series day by day. It rings when the
+ * gaps between our own odds and Kalshi's price spread less than on the days of the
+ * same kind before (`@ktrader/core/watch/gap-sign`). It needs no result, so it can
+ * show a lost edge before the money does. It tells and stops nothing.
+ *
+ * Every number of a sign was written down before the sign read its first real day,
+ * with the test that it has to pass: the private plan of the watch
+ * (macanderson/ktrader-data, `notes/shepherd/PLAN.md`, section 16). `docs/shepherd.md`,
+ * section 2, says why that order. No number here may follow what a sign has seen
+ * since. Another idea is another sign, with a name of its own in the document.
+ *
+ * "watch/gap-signs.json" follows from the saved days of the datasets. If it is lost or
+ * damaged, the job reads those days again from the first one and comes to the same
+ * signs: what a sign reads of a saved day never changes (`jobs/history.ts`). No bot
+ * reads the document.
+ */
+import type { MarketBars } from "@ktrader/core"
+import type { Numbers } from "@ktrader/core/pricing/nightly"
+import { daySignRunLength } from "@ktrader/core/watch/day-sign"
+import type { DaySign } from "@ktrader/core/watch/day-sign"
+import type { EDetector } from "@ktrader/core/watch/e-detector"
+import { gapDaysOf, hasGapDayReading } from "@ktrader/core/watch/gap-day"
+import type {
+  GapDay,
+  GapDayCuts,
+  GapDayKind,
+} from "@ktrader/core/watch/gap-day"
+import { addGapDay, startGapSign } from "@ktrader/core/watch/gap-sign"
+import type {
+  GapSign,
+  GapSignOutcome,
+  GapSignRule,
+} from "@ktrader/core/watch/gap-sign"
+import type { DocumentStore, JsonDocument } from "@ktrader/db"
+import { jsonDocument } from "@ktrader/db"
+import {
+  type Check,
+  isAmount,
+  isBoolean,
+  isCount,
+  isInteger,
+  isNumber,
+  isOdds,
+  isText,
+  listOf,
+  oneOf,
+  orNull,
+  recordOf,
+  shape,
+} from "@ktrader/db/check"
+import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
+
+/**
+ * Each sign may ring by mistake once in so many years, on average or rarer
+ * (`daySignRunLength`). It stands in for the owner's one number for all signs of the
+ * watch, which no setting holds yet. That number is then divided among the signs.
+ */
+export const GAP_SIGN_YEARS = 6
+
+/**
+ * Whose odds the signs read: the coin's fixed numbers. A sign keeps them from its first
+ * day to its last, and the odds of the nightly numbers are another series
+ * (`@ktrader/core/watch/gap-day`).
+ */
+const NUMBERS: Numbers = undefined
+
+/**
+ * The first UTC day that a sign may score. The days before it only fill its past and
+ * fix its kinds of day. A sign scores from this day on once 56 days with a reading
+ * have filled its past (`fillDays`): where fewer are saved before it, the days from it
+ * on go on filling, and the first day after them scores (`addGapDay`).
+ */
+const FIRST_DAY = Date.UTC(2026, 11, 30)
+
+/**
+ * By `Coin.id`, for the coin's series of 15-minute contracts: the number that stands
+ * for the series (`DaySignRule.seed`), and the first UTC day that its sign scores.
+ * Null: the sign has not begun, and the job reads no day of the series.
+ *
+ * Bitcoin's has not begun. Its weeks from 6 December 2026 were set aside for one test
+ * of the strategy (`jobs/seal.ts`), and the sign reads no day of the series before
+ * that test has run. Its first day is then the day after the test.
+ */
+const BEGINS: Readonly<
+  Record<string, { seed: number; firstDay: number | null }>
+> = {
+  BTC: { seed: 1, firstDay: null },
+  ETH: { seed: 2, firstDay: FIRST_DAY },
+  SOL: { seed: 3, firstDay: FIRST_DAY },
+  XRP: { seed: 4, firstDay: FIRST_DAY },
+}
+const MINUTES = 15
+const DAY = 86_400_000
+
+/** One series with a gap sign. */
+export interface GapSignPlan {
+  /** The id of the series' dataset: where its saved days are, and the name of its sign in the document. */
+  dataset: string
+  /** `Coin.id` of the coin it is about. */
+  coin: string
+  rule: GapSignRule
+}
+
+/**
+ * How every gap sign is set: a day against the 56 days before it, among those of its
+ * kind, and it rings when the spread falls. The 56 days with a reading before the
+ * first day fill the past.
+ */
+const ruleOf = (seed: number, firstDay: number | null): GapSignRule => ({
+  sign: {
+    windowDays: 56,
+    gapDays: 0,
+    leastSame: 10,
+    fillDays: 56,
+    step: 0.001,
+    side: "down",
+    runLength: daySignRunLength(GAP_SIGN_YEARS, 1),
+    seed,
+  },
+  leastGaps: 20,
+  firstPlace: firstDay === null ? null : Math.floor(firstDay / DAY),
+})
+
+/** Every series with a gap sign, in the order of `UPDOWN_SERIES`. */
+export const GAP_SIGNS: readonly GapSignPlan[] = UPDOWN_SERIES.flatMap(
+  ({ coin, minutes, dataset }) => {
+    const begin =
+      minutes === MINUTES && Object.hasOwn(BEGINS, coin.id)
+        ? BEGINS[coin.id]
+        : undefined
+    return begin === undefined
+      ? []
+      : [{ dataset, coin: coin.id, rule: ruleOf(begin.seed, begin.firstDay) }]
+  }
+)
+
+/** What `addGapDay` answers for a day that it took. */
+export type GapSignTaken = Exclude<
+  GapSignOutcome,
+  "bad_rule" | "not_begun" | "bad_place" | "not_after_last"
+>
+
+/** One day as a sign took it: what the day measured, and what the sign made of it. */
+export interface GapSignLine {
+  /** The UTC day, in days since 1970. */
+  place: number
+  /** Markets of the day that gave at least one gap. */
+  markets: number
+  gaps: number
+  /** How far the gaps spread. Null with fewer than two gaps. */
+  spread: number | null
+  /** The mean expected move of the day's markets. Null when none had one. */
+  move: number | null
+  /** Null for a day without a reading, and before the kinds of day are fixed. */
+  kind: GapDayKind | null
+  outcome: GapSignTaken
+  /** The share of the days of its kind in the window that spread further. Null when the day gave no evidence. */
+  high: number | null
+  /** The level of the sign after the day. On the day of an alarm, the level that rang. */
+  level: number
+  /** How far that level is on its way to the alarm, from 0 to 1. */
+  share: number
+  alarm: boolean
+}
+
+/** The newest days of a sign that the document keeps for the page. */
+export const LINES_KEPT = 120
+/** The newest alarms of a sign that the document keeps. `GapSign.sign.alarms` counts all. */
+export const ALARMS_KEPT = 100
+
+export interface SavedGapSign {
+  /** What `addGapDay` keeps between two days. */
+  state: GapSign
+  /** The newest days that the sign took, oldest first. */
+  lines: GapSignLine[]
+  /** The UTC days on which it rang, in days since 1970, oldest first. */
+  alarms: number[]
+}
+
+/** "watch/gap-signs.json" */
+export interface GapSignsRecord {
+  /** By `GapSignPlan.dataset`. */
+  signs: Record<string, SavedGapSign>
+}
+
+const isGapDay = shape<GapDay>({
+  markets: isCount,
+  gaps: isCount,
+  spread: orNull(isAmount),
+  move: orNull(isAmount),
+})
+const isCuts: Check<GapDayCuts> = (value): value is GapDayCuts =>
+  Array.isArray(value) && value.length === 2 && value.every(isAmount)
+const isKind = oneOf<GapDayKind>({ quiet: true, middle: true, wild: true })
+
+const isState = shape<GapSign>({
+  fill: listOf(shape({ place: isInteger, day: isGapDay })),
+  cuts: orNull(isCuts),
+  sign: shape<DaySign>({
+    past: listOf(shape({ place: isInteger, value: isAmount, kind: isText })),
+    lastPlace: orNull(isInteger),
+    readings: isCount,
+    detector: shape<EDetector>({
+      levels: listOf(isAmount),
+      seen: isCount,
+      refused: isCount,
+    }),
+    counted: isCount,
+    refused: isCount,
+    alarms: isCount,
+    lastAlarmPlace: orNull(isInteger),
+  }),
+  lastPlace: orNull(isInteger),
+})
+
+const isLine = shape<GapSignLine>({
+  place: isInteger,
+  markets: isCount,
+  gaps: isCount,
+  spread: orNull(isNumber),
+  move: orNull(isNumber),
+  kind: orNull(isKind),
+  outcome: oneOf<GapSignTaken>({
+    before_first: true,
+    filling: true,
+    no_reading: true,
+    too_few_same: true,
+    counted: true,
+  }),
+  high: orNull(isOdds),
+  level: isAmount,
+  share: isOdds,
+  alarm: isBoolean,
+})
+
+const isRecord = shape<GapSignsRecord>({
+  signs: recordOf(
+    shape<SavedGapSign>({
+      state: isState,
+      lines: listOf(isLine),
+      alarms: listOf(isInteger),
+    })
+  ),
+})
+
+export const gapSignsDocument: JsonDocument<GapSignsRecord> = jsonDocument(
+  "watch/gap-signs.json",
+  (saved) => (isRecord(saved) ? saved : null)
+)
+
+/**
+ * Every sign as it stands. Null while no day was taken, and when the document is damaged.
+ * Its numbers are worked out from Kalshi's prices: they are the owner's, and go to a
+ * customer only as the source rights allow (`rightsProblem` in
+ * `packages/core/src/platform/rights.ts`).
+ */
+export const readGapSigns = async (
+  store: DocumentStore
+): Promise<GapSignsRecord | null> => (await gapSignsDocument.load(store)).value
+
+/**
+ * How many of a sign's newest days in a row had no reading: too few of the day's markets
+ * carry our odds, or it had no market. Such a sign is silent whatever happens, so
+ * `jobs/health.ts` names it. A day with a reading and too few days of its kind is not
+ * counted: it joins the window, so that passes by itself after `leastSame` such days.
+ * Counted among the days that the document keeps (`LINES_KEPT`).
+ */
+export function gapSignUnreadDays(
+  { rule }: GapSignPlan,
+  { lines }: SavedGapSign
+): number {
+  const lastRead = lines.findLastIndex((line) =>
+    hasGapDayReading(line, rule.leastGaps)
+  )
+  return lines.length - 1 - lastRead
+}
+
+/** A sign that has taken no day. */
+export const startSavedGapSign = (): SavedGapSign => ({
+  state: startGapSign(),
+  lines: [],
+  alarms: [],
+})
+
+/** A measure as a document can hold it: JSON has no word for a number without an end. */
+const kept = (value: number | null): number | null =>
+  value !== null && Number.isFinite(value) ? value : null
+
+/**
+ * A sign after one more UTC day.
+ *
+ * @param place The day, in days since 1970. It has to be after the last day that the sign took.
+ * @param markets The saved markets of the series for that day. One that opened on another day is left out.
+ * @returns Null when the sign did not take the day: its rule cannot be used, it has
+ *   not begun, or the day is not after its last one. Nothing has changed then.
+ */
+export function takeGapDay(
+  { rule }: GapSignPlan,
+  saved: SavedGapSign,
+  place: number,
+  markets: readonly MarketBars[]
+): SavedGapSign | null {
+  const [measured] = gapDaysOf(markets, NUMBERS, place, place)
+  if (!measured) return null
+  const { state, outcome, kind, high, level, share, alarm } = addGapDay(
+    rule,
+    saved.state,
+    place,
+    measured.day
+  )
+  if (
+    outcome === "bad_rule" ||
+    outcome === "not_begun" ||
+    outcome === "bad_place" ||
+    outcome === "not_after_last"
+  )
+    return null
+  const { markets: read, gaps, spread, move } = measured.day
+  const line: GapSignLine = {
+    place,
+    markets: read,
+    gaps,
+    spread: kept(spread),
+    move: kept(move),
+    kind,
+    outcome,
+    high,
+    level,
+    share,
+    alarm,
+  }
+  return {
+    state,
+    lines: [...saved.lines, line].slice(-LINES_KEPT),
+    alarms: alarm ? [...saved.alarms, place].slice(-ALARMS_KEPT) : saved.alarms,
+  }
+}

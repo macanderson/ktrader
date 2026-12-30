@@ -15,6 +15,7 @@ import {
 } from "@ktrader/db/journal"
 import type { JournalSpace } from "@ktrader/db/journal"
 
+import { GAP_SIGNS, gapSignUnreadDays, readGapSigns } from "../gap-signs"
 import { readScores, readSetScores } from "../scores"
 import { ARCHIVE_SERIES } from "./archive"
 import { DATASETS, newestDay, newestFullDay } from "./history"
@@ -25,9 +26,11 @@ import type { Missing } from "./report"
 import { readResultsState } from "./results"
 import { JOBS, readRuns } from "./runs"
 import type { JobName, JobRun } from "./runs"
+import { gapDaysLeft } from "./watch"
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
 
 /**
  * How long after its last good run a job is late. Some runs may fail before that:
@@ -44,9 +47,20 @@ export const LATE_AFTER_MS: Readonly<Record<JobName, number>> = {
   repair: 3 * HOUR,
   archive: 3 * HOUR,
   scores: 3 * HOUR,
+  watch: 3 * HOUR,
 }
 /** A test is made again with every new day, one a day. So one that is this far behind has missed its turn. */
 const SCORES_LATE_MS = 36 * HOUR
+/**
+ * How long ago a saved day may have ended that a sign of the watch has not taken. Time,
+ * and no count of days: the history job saves several days at once after a day without
+ * a market and while it catches up, and the oldest of them ended two days before or
+ * more. A run that cannot feed a sign fails long before this (`jobs/watch.ts`): this
+ * is for what no run notices.
+ */
+const WATCH_STALE_MS = 4 * DAY
+/** A day without a reading can be an outage at Kalshi. This many in a row, and the sign reads nothing. */
+const WATCH_UNREAD_DAYS = 3
 /** The journal is copied every quarter of an hour. */
 const COPY_LATE_MS = HOUR
 /** Learning waits three hours for a result, and reads in steps after that. */
@@ -158,6 +172,49 @@ async function hasStaleSet(
   )
 }
 
+/**
+ * The gap signs that are silent for a reason of their own, by dataset.
+ *
+ * `stale`: a saved day that the sign has not taken ended more than `WATCH_STALE_MS`
+ * ago (`gapDaysLeft`). A sign whose document is lost counts from the first saved day,
+ * until the watch job has read the days again. Not asked while the dataset itself is
+ * behind: the sign then waits for the history job, which is named for it.
+ *
+ * `unread`: the newest `WATCH_UNREAD_DAYS` days had no reading (`gapSignUnreadDays`).
+ *
+ * A sign that has not begun takes no day, so it is neither.
+ */
+async function silentSigns(
+  store: DocumentStore,
+  manifests: readonly DatasetManifest[],
+  through: Readonly<Record<string, number>>,
+  behind: ReadonlySet<string>,
+  now: number
+): Promise<{ stale: string[]; unread: string[] }> {
+  const record = await readGapSigns(store)
+  const stale: string[] = []
+  const unread: string[] = []
+  for (const plan of GAP_SIGNS) {
+    const { dataset, rule } = plan
+    if (rule.firstPlace === null) continue
+    const sign = record?.signs[dataset]
+    const reached = through[dataset]
+    const left =
+      reached === undefined || behind.has(dataset)
+        ? null
+        : gapDaysLeft(
+            sign?.state.lastPlace ?? null,
+            reached,
+            manifests.find(({ info }) => info.id === dataset)?.shards ?? []
+          )
+    if (left && now - (left.from + 1) * DAY > WATCH_STALE_MS)
+      stale.push(dataset)
+    if (sign && gapSignUnreadDays(plan, sign) >= WATCH_UNREAD_DAYS)
+      unread.push(dataset)
+  }
+  return { stale, unread }
+}
+
 const when = (ts: number): string =>
   `${new Date(ts).toISOString().slice(0, 16).replace("T", " ")} UTC`
 
@@ -243,11 +300,12 @@ export async function jobsHealth({
       `${unresolved.length} finished ${events} waited more than two hours for a result. The oldest closed at ${when(oldest)}.`
     )
   }
-  for (const plan of DATASETS)
-    if (
+  const incompleteData = DATASETS.filter(
+    (plan) =>
       (freshness.datasets[plan.id] ?? 0) < newestDay(plan, now - DAYS_LATE_MS)
-    )
-      markLate("history", `The dataset ${plan.id} is missing finished days.`)
+  ).map(({ id }) => id)
+  for (const id of incompleteData)
+    markLate("history", `The dataset ${id} is missing finished days.`)
   // A coin that is new has no night for some hours, and that is no fault.
   const old = NIGHTLY_COINS.filter(
     ({ id }) => now - (freshness.nights[id] ?? now) > NIGHT_LATE_MS
@@ -275,6 +333,23 @@ export async function jobsHealth({
     )
   if (await hasStaleSet(store, viewer, manifests, now))
     markLate("scores", "The nightly tests of our setups are far behind.")
+  const silent = await silentSigns(
+    store,
+    manifests,
+    freshness.datasets,
+    new Set(incompleteData),
+    now
+  )
+  if (silent.stale.length > 0)
+    markLate(
+      "watch",
+      `The signs of the watch have not taken saved days of ${silent.stale.join(", ")} that ended more than ${(WATCH_STALE_MS / DAY).toString()} days ago.`
+    )
+  if (silent.unread.length > 0)
+    markLate(
+      "watch",
+      `The signs of the watch for ${silent.unread.join(", ")} read nothing on their last ${WATCH_UNREAD_DAYS.toString()} days, so they cannot ring. Too few of the saved markets carry our odds, or the series had no market.`
+    )
 
   if (hasDatabase && now - (journal.copiedTs ?? 0) > COPY_LATE_MS)
     markLate(
