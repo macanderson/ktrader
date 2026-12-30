@@ -70,7 +70,7 @@ export interface BotClients {
   getDb(): Promise<Db | null>
   openHub(options: OpenHubOptions): Hub
   /** Public reads of the real exchange, for results that the stream no longer shows. */
-  rest: Pick<KalshiRest, "event">
+  rest: Pick<KalshiRest, "event" | "markets">
   /** The last hours of a coin. Bitcoin's unless another coin is named. */
   readMinutes(now: number, coin?: Coin): Promise<Pick<MinuteHistory, "closes">>
   clock: Clock

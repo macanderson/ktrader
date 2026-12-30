@@ -107,7 +107,10 @@ function processWith(env: Env, changes: Partial<BotClients> = {}) {
         ],
       }
     },
-    rest: { event: () => Promise.reject(new Error("Nobody should ask.")) },
+    rest: {
+      event: () => Promise.reject(new Error("Nobody should ask.")),
+      markets: () => Promise.reject(new Error("Nobody should ask.")),
+    },
     readMinutes() {
       seen.minutes++
       return Promise.resolve({ closes: [] })
