@@ -228,6 +228,19 @@ function lookAt(
 const gapOf = (model: number, market: number): number =>
   Math.max(-WIDEST_GAP, Math.min(WIDEST_GAP, logit(model) - logit(market)))
 
+/**
+ * The gap between our own odds and Kalshi's at every look that learning reads of a
+ * finished market, first look first: in log-odds and cut off as for learning. A look
+ * that `lookAt` leaves out is left out here, so a market that was settled between yes
+ * and no gives none. The watch reads how far a day's gaps spread (`watch/gap-day.ts`).
+ */
+export const learningGaps = (market: MarketBars): number[] =>
+  PARTS.flatMap(([first, last]) =>
+    Array.from({ length: last - first + 1 }, (_, i) =>
+      lookAt(market, first + i)
+    )
+  ).flatMap((seen) => (seen === null ? [] : [seen.gap]))
+
 /** Both odds combined. */
 export interface Combined {
   odds: number
