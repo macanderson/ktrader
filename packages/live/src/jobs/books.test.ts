@@ -291,6 +291,17 @@ describe("the books of the bot with real money", () => {
     )
   })
 
+  it("lack the fills of a run that the database has not heard of yet", async () => {
+    await saveFills([])
+    const market = list()
+    now += MINUTE
+    const { orderId } = buy(market, "m2-A-1")
+    now = AFTER
+    await writeBotStatus(store, REAL, status({ runId: "m2" }))
+    await books()
+    expect(await differences()).toMatchObject([{ kind: "contracts", orderId }])
+  })
+
   it("have a payout that Kalshi never paid", async () => {
     const market = list()
     now += MINUTE
@@ -424,6 +435,11 @@ describe("the cash of the bot with real money", () => {
     )
     await books()
     expect(await cash()).toMatchObject(found)
+    // An hour later it is right, and nobody waits a day to hear that.
+    now += HOUR
+    await writeBotStatus(store, REAL, status({ cash: 100 * DOLLAR }))
+    await books()
+    expect(await cash()).toMatchObject({ ts: now, booked: 100 * DOLLAR })
   })
 
   it("is left open while the bot holds something and goes by its own sum", async () => {
@@ -638,7 +654,10 @@ describe("what the health check says", () => {
       cash: { ts: AFTER, booked: 9_999, kalshi: 0 },
     })
     expect(booksProblems({ real: good, paper: null }, AFTER)).toEqual([])
-    const old = check({ days: [bad(TODAY)] })
+    const old = check({
+      days: [bad(TODAY)],
+      cash: { ts: AFTER, booked: DOLLAR, kalshi: 0 },
+    })
     expect(booksProblems({ real: null, paper: old }, AFTER + 5 * DAY)).toEqual(
       []
     )

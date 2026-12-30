@@ -7,6 +7,7 @@ import {
 } from "@ktrader/capabilities/registry"
 import { defaultPlan } from "@ktrader/core"
 import { readBotControl, readOwnTrades, writeBotStatus } from "@ktrader/db"
+import { saveBooksCheck } from "@ktrader/db/books-check"
 import { candidateSeriesOf } from "@ktrader/live/candidate-store"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -330,6 +331,48 @@ describe("every capability", () => {
       expect(await readApprovals(tools.store, OWNER)).toEqual([])
     }
   )
+
+  it("names the day up to which Kalshi agrees with a bot's results, and both sides of what differs", async () => {
+    const day = {
+      ...{ comparedTs: tools.now(), orders: 1, markets: 1, waiting: 0 },
+      ...{ totals: null, differences: [], more: 0 },
+    }
+    await saveBooksCheck(tools.store, REAL, {
+      days: [
+        { ...day, day: "2026-12-26" },
+        {
+          ...day,
+          day: "2026-12-27",
+          differences: [
+            {
+              ...{ kind: "fee", ticker: "SOME-MARKET", orderId: "o-1" },
+              ...{ booked: 10_000, kalshi: 20_000 },
+            },
+          ],
+        },
+      ],
+    })
+    expect(await invoke("bot_history", { side: "real" }, asker)).toMatchObject({
+      value: {
+        kind: "done",
+        value: {
+          checkedAgainstKalshi: {
+            summary:
+              "These books agree with the account at Kalshi up to Dec 26. Dec 27 differs.",
+            agreesThrough: "2026-12-26",
+            comparedThrough: "2026-12-27",
+            daysThatDiffer: ["2026-12-27"],
+            differences: [
+              {
+                ...{ day: "2026-12-27", market: "SOME-MARKET", order: "o-1" },
+                ...{ what: "Fee", ktrader: "$0.01", kalshi: "$0.02" },
+              },
+            ],
+          },
+        },
+      },
+    })
+  })
 
   it("reads any coin that is followed, and names them when one is not", async () => {
     const read = vi.spyOn(tools, "history")

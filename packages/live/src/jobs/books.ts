@@ -90,7 +90,7 @@ const ACCOUNT_PACE = { capacity: 50, perSecond: 10 }
 /** The bot reads its cash every 30 seconds and right after a trade. */
 const CASH_AGAIN_MS = 40 * SECOND
 const CASH_TRIES = 3
-/** For how long after its end a day with a difference is a problem of the health check. An alarm that never ends would hide the next one. */
+/** For how long after its end a day with a difference, and cash that differed, is a problem of the health check. An alarm that never ends would hide the next one. */
 const TOLD_MS = 4 * DAY
 
 export interface AccountToRead {
@@ -257,7 +257,9 @@ async function compareReal(
   const due = daysDue(saved, first.startedTs, now)
   const [oldest] = due
   const newestEnd = endedDays(now - 2 * DAY, now - AFTER_MS).at(-1)?.to ?? now
-  const isCashDue = (saved?.cash?.ts ?? 0) < newestEnd
+  // One that differed is looked at every hour, so that the alarm ends with its cause.
+  const known = saved?.cash ?? null
+  const isCashDue = !known || known.ts < newestEnd || isCashOff(known)
   if (!oldest && !isCashDue) {
     if (saved?.problem) await saveBooksCheck(store, owner, {})
     return didWith([])
@@ -288,11 +290,14 @@ async function compareReal(
       strange.length === 0
         ? []
         : await readOrderNames(rest, { ...range, fromTs: range.fromTs - DAY })
+    // The run that is on may not be in the database yet, when that did not answer.
+    const running = (await readBotStatus(store, owner))?.runId ?? null
+    const runIds = [...runs.map(({ id }) => id), ...(running ? [running] : [])]
     const lost = new Set(
       names
         .filter(
           ({ clientId }) =>
-            clientId !== null && runs.some(({ id }) => isOrderOf(clientId, id))
+            clientId !== null && runIds.some((id) => isOrderOf(clientId, id))
         )
         .map(({ orderId }) => orderId)
     )
@@ -493,7 +498,7 @@ export function booksProblems(
               ? `The results that ${NAMES.paper} went by differ from Kalshi's on ${days.join(", ")}. The Bot page has them, under "Checked against Kalshi".`
               : `What ktrader booked for ${NAMES.real} differs from the account at Kalshi on ${days.join(", ")}. The Bot page has both sides, under "Checked against Kalshi".`,
           ]),
-      ...(check.cash && isCashOff(check.cash)
+      ...(check.cash && isCashOff(check.cash) && now - check.cash.ts < TOLD_MS
         ? [
             `The cash of ${NAMES.real} differs from the account at Kalshi. The Bot page has both numbers, under "Checked against Kalshi".`,
           ]

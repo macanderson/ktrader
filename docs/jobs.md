@@ -479,10 +479,10 @@ Kalshi all day long, so a fee that it booked wrong leaves no trace there. Only t
   runs. Any other was placed by a person and is left out.
 - A market is compared by what it paid. Where a person held contracts of it too, Kalshi's
   payout is about both, and only its result is compared.
-- The cash is compared once a day while the bot trades. A difference counts when the bot
-  held nothing at two looks in a row. While it holds something it goes by its own sum, so
-  an order under way, a trade by hand or a deposit makes a difference that is none. When
-  nothing can be said, the next run tries again.
+- The cash is compared once a day while the bot trades, and every hour after it differed. A
+  difference counts when the bot held nothing at two looks in a row. While it holds something
+  it goes by its own sum, so an order under way, a trade by hand or a deposit makes a
+  difference that is none. When nothing can be said, the next run tries again.
 - A difference is one of a cent or more. Smaller ones are added up over the day.
 
 **On paper** there is no account. The job compares the result that ktrader has for each

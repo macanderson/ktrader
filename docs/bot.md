@@ -100,18 +100,18 @@ a log. The owner's own prices are about contracts and not about a bot, so there 
 list of them, beside the paper bot's documents. Shapes are in `packages/core/src/bot.ts`
 and `packages/db/src/bot*.ts`. In the database, runs with real money have the mode `live`.
 
-| Document                       | Written by   | Holds                                                                |
-| ------------------------------ | ------------ | -------------------------------------------------------------------- |
-| `control.json`                 | the owner    | `BotControl`: on or off, mode, plan, limits, money, the permission   |
-| `status.json`                  | the bot      | `BotStatus`: what it is doing, its numbers, why it is stopped        |
-| `state.json`                   | the bot      | `BotSaved`: the lease, the books, every order, the log's end         |
-| `signals/<first seq>.jsonl`    | the bot      | The signal log, 200 lines to a file                                  |
-| `signals/months/*.jsonl.gz`    | the bot      | The signal log of past months, one compressed file for each          |
-| `signals/checkpoints.json`     | a check      | How far the signal log was checked                                   |
-| `activity.json`                | the bot      | The live log: its newest 500 lines                                   |
-| `commands/<year>-<month>.json` | the Bot page | The list of commands: who told the bot what, and the outcome         |
-| `own-trades.json`              | the Bot page | What the owner paid when they bought by hand. The bot never reads it |
-| `books-check.json`             | the books job | What the comparison with Kalshi found. The bot never reads it       |
+| Document                       | Written by    | Holds                                                                |
+| ------------------------------ | ------------- | -------------------------------------------------------------------- |
+| `control.json`                 | the owner     | `BotControl`: on or off, mode, plan, limits, money, the permission   |
+| `status.json`                  | the bot       | `BotStatus`: what it is doing, its numbers, why it is stopped        |
+| `state.json`                   | the bot       | `BotSaved`: the lease, the books, every order, the log's end         |
+| `signals/<first seq>.jsonl`    | the bot       | The signal log, 200 lines to a file                                  |
+| `signals/months/*.jsonl.gz`    | the bot       | The signal log of past months, one compressed file for each          |
+| `signals/checkpoints.json`     | a check       | How far the signal log was checked                                   |
+| `activity.json`                | the bot       | The live log: its newest 500 lines                                   |
+| `commands/<year>-<month>.json` | the Bot page  | The list of commands: who told the bot what, and the outcome         |
+| `own-trades.json`              | the Bot page  | What the owner paid when they bought by hand. The bot never reads it |
+| `books-check.json`             | the books job | What the comparison with Kalshi found. The bot never reads it        |
 
 The list of commands is the page's audit log (`apps/web/app/api/bot/audit.ts`).
 The bot never reads it. A command is written there before `control.json` is
