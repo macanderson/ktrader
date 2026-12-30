@@ -1,8 +1,9 @@
 /**
  * CI keeps turbo's results between runs: the steps "turbo-cache" in .github/workflows/ci.yml.
  * Turbo runs a test again only when a file that it counts for the test has changed. It counts the
- * package's own files, the files of the packages that package.json depends on, and the "inputs" of
- * the task in turbo.json. A test that reads any other file would be called unchanged when it is not.
+ * package's own files, the files of the packages that package.json depends on, the "inputs" of the
+ * task in turbo.json, and "globalDependencies" there. A test that reads any other file would be
+ * called unchanged when it is not.
  *
  * So this looks in every package for a path that leads out of it, and asks turbo whether it counts
  * what is there. It reads paths as they are written, which makes it a net and not a proof:
@@ -83,17 +84,19 @@ function readsOutside(file, text, folder, paths = there) {
   return [...found].sort()
 }
 
-/** What turbo would run for the tests, and the files that it counts for each task. */
-const plan = () =>
-  JSON.parse(said("pnpm", ["exec", "turbo", "run", "test", "--dry=json"])).tasks
+/** What turbo would run for the tests, and the files that it counts: for each task, and for all. */
+const { tasks, globalCacheInputs } = JSON.parse(
+  said("pnpm", ["exec", "turbo", "run", "test", "--dry=json"])
+)
+const forAll = Object.keys(globalCacheInputs.files)
 
 /**
  * Every path that a test reads and turbo does not count for it.
  * @param {{ taskId: string, task: string, command: string, directory: string, dependencies: string[],
- *   inputs: Record<string, string>, resolvedTaskDefinition: { cache: boolean } }[]} tasks
+ *   inputs: Record<string, string>, resolvedTaskDefinition: { cache: boolean } }[]} plan
  */
-function problems(tasks) {
-  const byId = new Map(tasks.map((task) => [task.taskId, task]))
+function problems(plan) {
+  const byId = new Map(plan.map((task) => [task.taskId, task]))
   /** The files of a task and of everything it waits for. @param {string} id */
   const counted = (id, files = new Set(), seen = new Set()) => {
     const task = byId.get(id)
@@ -104,7 +107,7 @@ function problems(tasks) {
     for (const next of task.dependencies) counted(next, files, seen)
     return files
   }
-  return tasks
+  return plan
     .filter(
       ({ task, command, resolvedTaskDefinition }) =>
         task === "test" &&
@@ -112,7 +115,7 @@ function problems(tasks) {
         resolvedTaskDefinition.cache
     )
     .flatMap(({ taskId, directory }) => {
-      const files = counted(taskId)
+      const files = counted(taskId, new Set(forAll))
       return tracked
         .filter((file) => isIn(file, directory) && /\.[cm]?[jt]sx?$/.test(file))
         .flatMap((file) =>
@@ -135,8 +138,6 @@ const HOW =
   'Turbo keeps the result of a test until a file that it counts for the test changes, and it does not count these. In turbo.json, copy "test" to "<package>#test" and give it "inputs": ["$TURBO_DEFAULT$", ...] with the lines below.'
 
 describe("a test that reads outside its package", () => {
-  const tasks = plan()
-
   it("names in turbo.json what it reads", () => {
     assert.deepEqual(problems(tasks).map(told), [], HOW)
   })
@@ -165,6 +166,11 @@ describe("a test that reads outside its package", () => {
         ),
       ]
     )
+  })
+
+  it("may read what counts for every task", () => {
+    // The lint rule "turbo/no-undeclared-env-vars" reads turbo.json, and tsx the root tsconfig.json.
+    assert.deepEqual(forAll.toSorted(), ["tsconfig.json", "turbo.json"])
   })
 
   it("keeps what every test has: what it waits for, and its settings", () => {
