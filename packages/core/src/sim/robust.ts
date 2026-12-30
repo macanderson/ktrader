@@ -1,0 +1,749 @@
+/**
+ * How far the result of a backtest can be trusted.
+ *
+ * A backtest says what a rule made. The questions that come after it are answered here:
+ *
+ * - Was it luck? The same trades are settled again as fair bets, many times over.
+ * - Was it the signal? The rule runs again on signals that know nothing about the market.
+ * - Did it last? Month by month, and the newest days against all the days before.
+ * - Does it need fast and cheap fills? The same run a moment later, and a cent worse.
+ *
+ * `runBench` asks all of them at once. Nothing here reads a clock or a random
+ * source: whoever calls brings the numbers to draw from.
+ */
+import type {
+  BacktestStats,
+  BacktestTrade,
+  CalendarDay,
+  MarketBars,
+} from "../backtest"
+import { errorsFor95 } from "../learning/margins"
+import { logit, sigmoid } from "../learning/odds"
+import { learnFrom, trustOn } from "../learning/trust"
+import type { Night } from "../learning/trust"
+import { isQuiet } from "../live/calendar"
+import { impliedOdds } from "../market"
+import type { CalendarEvent } from "../news"
+import { STANDARD_FEES } from "../risk/account"
+import type { Rule } from "../rule"
+import { FINE_TAILS, WHOLE_CENTS } from "../ticks"
+import { newYorkDay } from "../time"
+import { CENT, PRICE_ONE } from "../units"
+import type { Micros, Price } from "../units"
+import { backtestProblem } from "./backtest"
+import type { BacktestInput } from "./backtest"
+import { replayMarket } from "./replay"
+import type { ReplaySettings } from "./replay"
+import { joinDays, summarize, summarizeDays, tallyDays } from "./stats"
+import type { DayTally } from "./stats"
+
+const DAY = 86_400_000
+
+/** Numbers between 0 and 1. A seeded source gives the same ones every time, and so the same answers. */
+export interface Draws {
+  uniform(): number
+}
+
+// ---------------------------------------------------------------------------
+// Every trade of a run
+// ---------------------------------------------------------------------------
+
+/** What every replay of one run has in common. */
+interface Stage {
+  /** All markets of the rule's kind that are at hand, and the ones it trades in. */
+  known: MarketBars[]
+  markets: MarketBars[]
+  settings: Omit<ReplaySettings, "delayMs" | "trust" | "isQuiet">
+  /** How far our own odds were trusted, night by night. Learned from the real markets. */
+  nights: Night[]
+  /** The scheduled events around each market, for a rule that stays out of the news. */
+  news: (readonly CalendarEvent[])[]
+}
+
+/**
+ * Picks the markets and learns the trust the way `runBacktest` does. That function
+ * keeps only its newest trades, and the questions here need all of them, so the
+ * markets are replayed here once more. A test holds the two together.
+ */
+function stageOf(input: BacktestInput): Stage {
+  const { rule, reaction, dataset, locked } = input
+  const known = input.markets.filter(({ kind }) => kind === rule.market)
+  const markets = known.filter(
+    ({ closeTs }) => closeTs > dataset.lockedFrom === locked
+  )
+  const problem = backtestProblem(rule, markets)
+  if (problem !== null) throw new Error(problem)
+  if (!(reaction.delayMs >= 0 && reaction.delayMs < Infinity))
+    throw new Error("The reaction time has to be zero or more.")
+  return {
+    known,
+    markets,
+    settings: {
+      rule,
+      fees: input.fees ?? STANDARD_FEES,
+      bands:
+        input.bands ?? (rule.market === "updown" ? FINE_TAILS : WHOLE_CENTS),
+    },
+    nights: learnFrom(null, usesBlendedOdds(rule) ? known : []).nights,
+    news: rule.filters.skipNews
+      ? eventsAround(input.calendar ?? [], markets)
+      : [],
+  }
+}
+
+/** Whether the side or the size of a trade depends on how far our own odds are trusted. */
+const usesBlendedOdds = ({ entry, size }: Rule): boolean =>
+  entry.kind === "edge" ? entry.odds === "blended" : size.kind === "kelly"
+
+/** The events whose quiet time touches each market. None where no day of the calendar speaks for it. */
+function eventsAround(
+  calendar: readonly CalendarDay[],
+  markets: readonly MarketBars[]
+): (readonly CalendarEvent[])[] {
+  const all = calendar.flatMap(({ events }) => events)
+  const found = new Map<string, readonly CalendarEvent[]>()
+  return markets.map(({ openTs, closeTs }) => {
+    const key = `${openTs}-${closeTs}`
+    const before = found.get(key)
+    if (before) return before
+    const isKnown = calendar.some(
+      ({ from, to }) => from <= openTs && closeTs <= to
+    )
+    const events = isKnown
+      ? all.filter(
+          ({ quietFrom, quietTo }) => quietFrom < closeTs && quietTo > openTs
+        )
+      : []
+    found.set(key, events)
+    return events
+  })
+}
+
+const compare = <T extends string | number>(a: T, b: T): number =>
+  a < b ? -1 : a > b ? 1 : 0
+
+/**
+ * Trades the markets and gives every trade, in the order they ended. The markets
+ * stand for the ones of the stage, one for one: the same, or made-up copies.
+ */
+function play(
+  stage: Stage,
+  markets: readonly MarketBars[],
+  delayMs: number
+): BacktestTrade[] {
+  return markets
+    .flatMap((market, i) => {
+      const events = stage.news[i] ?? []
+      const { trades } = replayMarket(market, {
+        ...stage.settings,
+        delayMs,
+        trust: trustOn(stage.nights, market.openTs),
+        isQuiet: (ts) => isQuiet(events, ts),
+      })
+      return trades
+    })
+    .sort(
+      (a, b) =>
+        a.exitTs - b.exitTs ||
+        a.entryTs - b.entryTs ||
+        compare(a.ticker, b.ticker)
+    )
+}
+
+/**
+ * Every trade of a run, in the order they ended. The result of `runBacktest` holds
+ * the newest 200 only. Throws in plain words when the rule cannot be tested on this data.
+ */
+export function everyTrade(input: BacktestInput): BacktestTrade[] {
+  const stage = stageOf(input)
+  return play(stage, stage.markets, input.reaction.delayMs)
+}
+
+// ---------------------------------------------------------------------------
+// Luck: the same trades with made-up results
+// ---------------------------------------------------------------------------
+
+/** What a trade paid, as the price of YES. */
+const yesPrice = ({ side, entryPrice }: BacktestTrade): Price =>
+  side === "yes" ? entryPrice : PRICE_ONE - entryPrice
+
+/** A trade that was held to the result, with this result. */
+function settled(trade: BacktestTrade, yesWins: boolean): BacktestTrade {
+  const exitPrice = yesWins === (trade.side === "yes") ? PRICE_ONE : 0
+  return {
+    ...trade,
+    exitPrice,
+    pnl: (exitPrice - trade.entryPrice) * trade.qty - trade.fees,
+  }
+}
+
+/**
+ * The same trades with made-up results. Every trade that was held to the result is
+ * settled as a fair bet at the price it paid: one that paid 60¢ wins 6 times in 10.
+ * So it loses its fee on average and nothing else, and no rule has an edge here.
+ *
+ * Trades that got out earlier stay as they were: no result ever decided them.
+ * Trades that ended at the same moment were decided by the same move, so one
+ * draw decides them all.
+ *
+ * Giving each market the result of any other market would not do. A 5¢ contract
+ * would then win half the time, and every rule that buys the cheap side would win.
+ */
+export function settledAgain(
+  trades: readonly BacktestTrade[],
+  random: Draws
+): BacktestTrade[] {
+  const draws = new Map<number, number>()
+  return trades.map((trade) => {
+    if (trade.exit !== "result") return trade
+    const draw = draws.get(trade.exitTs) ?? random.uniform()
+    draws.set(trade.exitTs, draw)
+    return settled(trade, draw * PRICE_ONE < yesPrice(trade))
+  })
+}
+
+/** Where one result stands among made-up ones. */
+export interface Standing {
+  /** How many made-up results there are. */
+  runs: number
+  /** Its place among them, 1 for the best. A made-up result that is just as good counts as better. */
+  rank: number
+  /** The share of them that it beat, from 0 to 1. */
+  beaten: number
+}
+
+export function standingAmong(
+  real: number,
+  madeUp: readonly number[]
+): Standing {
+  const runs = madeUp.length
+  const beaten = madeUp.filter((one) => one < real).length
+  return { runs, rank: runs - beaten + 1, beaten: runs > 0 ? beaten / runs : 0 }
+}
+
+/** What luck alone makes of a rule's trades. */
+export interface Luck extends Standing {
+  /** What the rule really made. */
+  real: Micros
+  /** What the made-up runs made: the worst twentieth, the middle and the best twentieth. */
+  low: Micros
+  middle: Micros
+  high: Micros
+}
+
+/** The entry this share of the others lie below, in a list in rising order. */
+const shareOf = (rising: readonly number[], share: number): number =>
+  rising[Math.round(share * (rising.length - 1))] ?? 0
+
+/**
+ * Settles the trades again `runs` times, as `settledAgain` does, and says where
+ * the real profit stands among those runs. A rule with no edge lands anywhere
+ * among them. A rule that beats nearly all of them made more than luck does.
+ */
+export function luckOf(
+  trades: readonly BacktestTrade[],
+  random: Draws,
+  runs = 1_000
+): Luck {
+  const moments = new Map<number, number>()
+  let rest = 0
+  const bets: { moment: number; yes: number; ifYes: Micros; ifNo: Micros }[] =
+    []
+  for (const trade of trades) {
+    if (trade.exit !== "result") {
+      rest += trade.pnl
+      continue
+    }
+    const moment = moments.get(trade.exitTs) ?? moments.size
+    moments.set(trade.exitTs, moment)
+    bets.push({
+      moment,
+      yes: yesPrice(trade) / PRICE_ONE,
+      ifYes: settled(trade, true).pnl,
+      ifNo: settled(trade, false).pnl,
+    })
+  }
+
+  const draws = new Float64Array(moments.size)
+  const made = Array.from({ length: runs }, () => {
+    for (let moment = 0; moment < draws.length; moment++)
+      draws[moment] = random.uniform()
+    let pnl = rest
+    for (const bet of bets)
+      pnl += (draws[bet.moment] ?? 0) < bet.yes ? bet.ifYes : bet.ifNo
+    return pnl
+  }).sort(compare)
+
+  const real = trades.reduce((sum, { pnl }) => sum + pnl, 0)
+  return {
+    ...standingAmong(real, made),
+    real,
+    low: shareOf(made, 0.05),
+    middle: shareOf(made, 0.5),
+    high: shareOf(made, 0.95),
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The signal: markets whose signals know nothing about them
+// ---------------------------------------------------------------------------
+
+/**
+ * Whether a rule reads anything besides Kalshi's prices: our own odds, Bitcoin's
+ * moves, the window before or large orders. A rule that does not has no signal
+ * that could be replaced.
+ */
+export const readsSignals = ({ entry, size, order }: Rule): boolean =>
+  entry.kind === "edge" ||
+  entry.kind === "bitcoin_move" ||
+  entry.kind === "last_window" ||
+  entry.kind === "big_orders" ||
+  size.kind === "kelly" ||
+  (order.kind === "wait" && order.cancelOnMove !== null)
+
+/** Markets that are open over the same time and are read at the same pace. */
+const momentOf = (
+  { kind, stepMs, odds, openTs }: MarketBars,
+  earlier: number
+): string => `${kind}/${stepMs}/${odds.length}/${openTs - earlier}`
+
+const priceAt = (column: Uint16Array, bar: number): Price | null =>
+  column[bar] || null
+
+/**
+ * Our odds for a bar of `market`, made from what we thought of `old` at that bar:
+ * as far from the price as they stood there, in log-odds. 0 when either price or
+ * the old odds are missing.
+ */
+function movedOdds(market: MarketBars, old: MarketBars, bar: number): number {
+  const mine = impliedOdds({
+    bid: priceAt(market.bid, bar),
+    ask: priceAt(market.ask, bar),
+  })
+  const theirs = impliedOdds({
+    bid: priceAt(old.bid, bar),
+    ask: priceAt(old.ask, bar),
+  })
+  const then = (old.odds[bar] ?? 0) / PRICE_ONE
+  if (mine === null || theirs === null || then === 0) return 0
+  const moved = sigmoid(logit(mine) + logit(then) - logit(theirs))
+  return Math.min(PRICE_ONE - 1, Math.max(1, Math.round(moved * PRICE_ONE)))
+}
+
+/**
+ * The same markets with signals that know nothing about them. Each one keeps its
+ * prices and its result. What a rule reads besides them comes from the market that
+ * was open `days` days earlier, at the same time of day: Bitcoin's moves, the large
+ * orders, the window before, and how far our own odds stood from the price.
+ *
+ * Our odds themselves would not do. Bitcoin stood elsewhere on that day, so they
+ * would lie far from today's price and a rule would buy at every look. Moved to
+ * today's price they disagree with it as often and as much as the real ones do,
+ * and say nothing about what comes.
+ *
+ * A rule that still makes money here does not make it with its signal. Markets
+ * with nothing that early get no signal at all. `known` is everything at hand,
+ * these markets included.
+ */
+export function withOldSignals(
+  markets: readonly MarketBars[],
+  days = 1,
+  known: readonly MarketBars[] = markets
+): MarketBars[] {
+  const moments = new Map<string, MarketBars[]>()
+  for (const one of known) {
+    const key = momentOf(one, 0)
+    const moment = moments.get(key)
+    if (moment) moment.push(one)
+    else moments.set(key, [one])
+  }
+  // Price levels of one hour, or several coins: the first goes with the first of that day.
+  for (const moment of moments.values())
+    moment.sort(
+      (a, b) =>
+        compare(a.floorStrike, b.floorStrike) || compare(a.ticker, b.ticker)
+    )
+
+  return markets.map((market) => {
+    const place = moments.get(momentOf(market, 0))?.indexOf(market) ?? -1
+    const then = moments.get(momentOf(market, days * DAY)) ?? []
+    const old = then[Math.max(0, place) % Math.max(1, then.length)]
+    const bars = market.odds.length
+    return old
+      ? {
+          ...market,
+          odds: Uint16Array.from({ length: bars }, (_, bar) =>
+            movedOdds(market, old, bar)
+          ),
+          bigNet: old.bigNet,
+          index: old.index,
+          history: old.history,
+          expectedMove: old.expectedMove,
+          lastWindowSd: old.lastWindowSd,
+        }
+      : {
+          ...market,
+          odds: new Uint16Array(bars),
+          bigNet: new Float32Array(bars),
+          index: new Float64Array(bars),
+          history: new Float64Array(market.history.length),
+          expectedMove: null,
+          lastWindowSd: null,
+        }
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Over time: block by block, and the newest days against the rest
+// ---------------------------------------------------------------------------
+
+/** With fewer days than this on one side, two stretches of time cannot be compared. */
+const FEWEST_DAYS = 5
+
+/** Days since 1970 for a day like "2026-12-29". */
+const dayNumber = (day: string): number => Date.parse(`${day}T00:00:00Z`) / DAY
+
+/** One stretch of days against the one before it. Averages are per contract, in price units, after fees. */
+export interface Comparison {
+  /** How much less a contract made in the later stretch. Below 0 it made more. */
+  drop: number
+  /** How far off that can be, to be 95% sure. A day counts as one observation. */
+  margin: number
+}
+
+/** What a contract made, and the variance of that average with a day as one observation. */
+function averageOf(days: readonly DayTally[]): { net: number; spread: number } {
+  const qty = days.reduce((sum, day) => sum + day.qty, 0)
+  const pnl = days.reduce((sum, day) => sum + day.pnl, 0)
+  const net = qty > 0 ? pnl / qty : 0
+  const count = days.length
+  const squares = days.reduce(
+    (sum, day) => sum + (day.pnl - net * day.qty) ** 2,
+    0
+  )
+  return {
+    net,
+    spread:
+      count < 2 || qty === 0
+        ? Infinity
+        : (squares * count) / (count - 1) / qty ** 2,
+  }
+}
+
+function comparisonOf(
+  earlier: readonly DayTally[],
+  later: readonly DayTally[]
+): Comparison {
+  const [a, b] = [averageOf(earlier), averageOf(later)]
+  const drop = a.net - b.net
+  const spread = a.spread + b.spread
+  // Nobody can be off by more than a whole contract on either side.
+  const most = 2 * PRICE_ONE
+  if (!(spread < Infinity)) return { drop, margin: most }
+  if (spread === 0) return { drop, margin: 0 }
+  // Two stretches that differ in length and in spread have fewer days to speak for
+  // them than both together (Welch).
+  const freedom =
+    spread ** 2 /
+    (a.spread ** 2 / (earlier.length - 1) + b.spread ** 2 / (later.length - 1))
+  const errors = errorsFor95(Math.floor(freedom) + 1)
+  return { drop, margin: Math.min(most, errors * Math.sqrt(spread)) }
+}
+
+/** A month, or so many days in a row. */
+export interface WalkBlock {
+  /** The first and the last day with a trade, as "2026-12-29". */
+  from: string
+  to: string
+  stats: BacktestStats
+}
+
+/** A run cut into blocks of time, each one on its own. */
+export interface WalkForward {
+  /** In order of time. A block without a trade is left out. */
+  blocks: WalkBlock[]
+  /** The share of the blocks that made money, from 0 to 1. */
+  profitable: number
+  /** The block that made the least. Null without a trade. */
+  worst: WalkBlock | null
+  /** The first half of the days with a trade and the rest. */
+  earlier: BacktestStats
+  later: BacktestStats
+  /** How much less a contract made in the later half. */
+  halves: Comparison
+  /**
+   * Whether the later half made what the earlier half did. "no": it lost money.
+   * "weaker": it made money, but less by more than chance allows.
+   */
+  holds: "yes" | "weaker" | "no" | "too_few"
+}
+
+/**
+ * The result of each New York month on its own, or of each block of so many days
+ * counted from the first day with a trade. A rule that made all its money in one
+ * block shows here.
+ */
+export function walkForward(
+  tallies: readonly DayTally[],
+  block: "month" | number = "month"
+): WalkForward {
+  if (block !== "month" && !(Number.isInteger(block) && block >= 1))
+    throw new Error("A block is a month or a whole number of days.")
+  const days = joinDays([], tallies)
+  const first = dayNumber(days[0]?.day ?? "1970-01-01")
+  const keyOf = (day: string): string =>
+    block === "month"
+      ? day.slice(0, "2026-12".length)
+      : `${Math.floor((dayNumber(day) - first) / block)}`
+
+  const groups = new Map<string, DayTally[]>()
+  for (const day of days) {
+    const key = keyOf(day.day)
+    const group = groups.get(key)
+    if (group) group.push(day)
+    else groups.set(key, [day])
+  }
+  const blocks = Array.from(groups.values(), (group): WalkBlock => ({
+    from: group[0]?.day ?? "",
+    to: group.at(-1)?.day ?? "",
+    stats: summarizeDays(group),
+  }))
+
+  const half = Math.floor(days.length / 2)
+  const [early, late] = [days.slice(0, half), days.slice(half)]
+  const later = summarizeDays(late)
+  const halves = comparisonOf(early, late)
+  return {
+    blocks,
+    profitable:
+      blocks.length > 0
+        ? blocks.filter(({ stats }) => stats.pnl > 0).length / blocks.length
+        : 0,
+    worst: blocks.reduce<WalkBlock | null>(
+      (worst, one) =>
+        worst === null || one.stats.pnl < worst.stats.pnl ? one : worst,
+      null
+    ),
+    earlier: summarizeDays(early),
+    later,
+    halves,
+    holds:
+      Math.min(early.length, late.length) < FEWEST_DAYS
+        ? "too_few"
+        : later.net <= 0
+          ? "no"
+          : halves.drop > halves.margin
+            ? "weaker"
+            : "yes",
+  }
+}
+
+/** What a contract made over the days up to one day. */
+export interface EdgePoint {
+  /** The last day of the window, as "2026-12-29". */
+  day: string
+  /** The average per contract after fees, and how far off it can be. Price units. */
+  net: number
+  margin: number
+  trades: number
+  /** The days with a trade in the window. */
+  days: number
+  pnl: Micros
+}
+
+/**
+ * The edge as it moved: for every day with a trade, what a contract made over the
+ * `window` days that end with it. The first points have fewer days behind them,
+ * and their margin says so.
+ */
+export function edgeOverTime(
+  tallies: readonly DayTally[],
+  window = 30
+): EdgePoint[] {
+  const days = joinDays([], tallies)
+  const numbers = days.map(({ day }) => dayNumber(day))
+  let from = 0
+  return days.map(({ day }, to) => {
+    while ((numbers[from] ?? 0) <= (numbers[to] ?? 0) - window) from++
+    const stats = summarizeDays(days.slice(from, to + 1))
+    return {
+      day,
+      net: stats.net,
+      margin: stats.margin,
+      trades: stats.trades,
+      days: stats.days,
+      pnl: stats.pnl,
+    }
+  })
+}
+
+/** Whether the newest days made less than the days before them. */
+export interface Fading extends Comparison {
+  /**
+   * "fading": the newest days made less per contract by more than chance allows.
+   * "holding": they did not. "too_few": one side has too few days with a trade to say.
+   */
+  answer: "fading" | "holding" | "too_few"
+  /** The newest days, and all the days before them. */
+  recent: BacktestStats
+  before: BacktestStats
+}
+
+/**
+ * The newest `window` days against all the days before them. They end with `until`,
+ * the last day of the data, or else with the last day that has a trade.
+ */
+export function fadingOf(
+  tallies: readonly DayTally[],
+  window = 30,
+  until?: string
+): Fading {
+  const days = joinDays([], tallies)
+  const end = until ?? days.at(-1)?.day
+  const last = end === undefined ? 0 : dayNumber(end) - window
+  const before = days.filter(({ day }) => dayNumber(day) <= last)
+  const recent = days.filter(({ day }) => dayNumber(day) > last)
+  const { drop, margin } = comparisonOf(before, recent)
+  return {
+    answer:
+      Math.min(before.length, recent.length) < FEWEST_DAYS
+        ? "too_few"
+        : drop > margin
+          ? "fading"
+          : "holding",
+    recent: summarizeDays(recent),
+    before: summarizeDays(before),
+    drop,
+    margin,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Fills: later, and worse
+// ---------------------------------------------------------------------------
+
+/** The same run with every order reaching the exchange later. A second if not said otherwise. */
+export const withLaterFills = (
+  input: BacktestInput,
+  laterMs = 1_000
+): BacktestInput => ({
+  ...input,
+  reaction: {
+    ...input.reaction,
+    delayMs: input.reaction.delayMs + laterMs,
+  },
+})
+
+/**
+ * The same trades with every fill a cent worse, or by what is given: more paid to
+ * get in, and less got for getting out before the result. The rule decided on the
+ * price it saw, so the trades are the same ones. Fees stay as they were charged.
+ */
+export function withWorseFills(
+  trades: readonly BacktestTrade[],
+  by: Price = CENT
+): BacktestTrade[] {
+  return trades.map((trade) => {
+    const entryPrice = Math.min(PRICE_ONE, trade.entryPrice + by)
+    const exitPrice =
+      trade.exit === "result"
+        ? trade.exitPrice
+        : Math.max(0, trade.exitPrice - by)
+    const lost =
+      (entryPrice - trade.entryPrice + trade.exitPrice - exitPrice) * trade.qty
+    return { ...trade, entryPrice, exitPrice, pnl: trade.pnl - lost }
+  })
+}
+
+// ---------------------------------------------------------------------------
+// All of it
+// ---------------------------------------------------------------------------
+
+export interface BenchSettings {
+  /** Where the made-up results come from. */
+  random: Draws
+  /** How many times the trades are settled again. This costs next to nothing. */
+  runs?: number
+  /**
+   * How many days old the made-up signals are. The rule runs once for each entry,
+   * and each run takes as long as the backtest itself.
+   */
+  daysBack?: readonly number[]
+  /** The days in the window that the edge is followed over. */
+  window?: number
+  /** How much later every fill comes, in milliseconds, and how much worse it is, in price units. */
+  laterMs?: number
+  worseBy?: Price
+}
+
+/** A run on signals that are some days old. */
+export interface OldSignals {
+  days: number
+  stats: BacktestStats
+}
+
+/** Everything that says how far a backtest can be trusted. Plain data. */
+export interface Bench {
+  /** The run itself with every trade in it: what `runBacktest` says of all of them. */
+  real: BacktestStats
+  /** Whether luck alone could have made it. */
+  luck: Luck
+  /** The rule on signals that know nothing about the market. Null for a rule that reads only Kalshi's prices. */
+  oldSignals: OldSignals[] | null
+  /** Month by month. */
+  months: WalkForward
+  /** What a contract made over the days up to each day, and whether the newest days fell behind. */
+  edge: EdgePoint[]
+  fading: Fading
+  /** The same rule with every fill later, and the same trades with every fill worse. */
+  later: { ms: number; stats: BacktestStats }
+  worse: { by: Price; stats: BacktestStats }
+}
+
+/**
+ * Asks every question of this file about one run. It replays the markets three
+ * times if nothing else is said: as they are, a second later, and on signals a day
+ * old. So it takes about three times as long as `runBacktest` on the same input.
+ */
+export function runBench(
+  input: BacktestInput,
+  {
+    random,
+    runs = 1_000,
+    daysBack = [1],
+    window = 30,
+    laterMs = 1_000,
+    worseBy = CENT,
+  }: BenchSettings
+): Bench {
+  const stage = stageOf(input)
+  const { delayMs } = input.reaction
+  const trades = play(stage, stage.markets, delayMs)
+  const days = tallyDays(trades)
+  const end = stage.markets.reduce((ts, one) => Math.max(ts, one.closeTs), 0)
+  return {
+    real: summarize(trades),
+    luck: luckOf(trades, random, runs),
+    oldSignals: readsSignals(input.rule)
+      ? daysBack.map((back) => ({
+          days: back,
+          stats: summarize(
+            play(
+              stage,
+              withOldSignals(stage.markets, back, stage.known),
+              delayMs
+            )
+          ),
+        }))
+      : null,
+    months: walkForward(days, "month"),
+    edge: edgeOverTime(days, window),
+    // A market that closes at midnight belongs to the day before.
+    fading: fadingOf(days, window, newYorkDay(end - 1)),
+    later: {
+      ms: laterMs,
+      stats: summarize(play(stage, stage.markets, delayMs + laterMs)),
+    },
+    worse: { by: worseBy, stats: summarize(withWorseFills(trades, worseBy)) },
+  }
+}

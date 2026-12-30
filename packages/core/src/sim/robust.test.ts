@@ -1,0 +1,1010 @@
+import { describe, expect, it } from "vitest"
+
+import type { BacktestTrade, CalendarDay, MarketBars } from "../backtest"
+import { logit, sigmoid } from "../learning/odds"
+import type { CalendarEvent } from "../news"
+import { BOT_REACTION } from "../rule"
+import type { Rule } from "../rule"
+import { createRandom } from "../testing/random"
+import { WHOLE_CENTS } from "../ticks"
+import { CENT, CONTRACT } from "../units"
+import type { Micros } from "../units"
+import { runBacktest } from "./backtest"
+import type { BacktestInput } from "./backtest"
+import {
+  edgeOverTime,
+  everyTrade,
+  fadingOf,
+  luckOf,
+  readsSignals,
+  runBench,
+  settledAgain,
+  standingAmong,
+  walkForward,
+  withLaterFills,
+  withOldSignals,
+  withWorseFills,
+} from "./robust"
+import type { Draws } from "./robust"
+import { summarize, tallyDays } from "./stats"
+import { barsFrom, CLOSE, fairMarkets, OPEN, ruleWith } from "./testing"
+
+const DAY = 86_400_000
+const NEVER = Number.MAX_SAFE_INTEGER
+const MIDNIGHT = OPEN - (OPEN % DAY)
+
+const inputOf = (
+  rule: Rule,
+  markets: readonly MarketBars[],
+  changes: Partial<BacktestInput> = {}
+): BacktestInput => ({
+  rule,
+  markets,
+  reaction: BOT_REACTION,
+  dataset: { id: "test", version: "1", lockedFrom: NEVER },
+  locked: false,
+  tried: 1,
+  ...changes,
+})
+
+/** One market a day in which YES costs 50¢ after the first bar. Every third one loses. */
+const dailyFor = (days: number): MarketBars[] =>
+  Array.from({ length: days }, (_, day) =>
+    barsFrom(
+      Array.from({ length: 15 }, () => [48, 50] as const),
+      {
+        ticker: `TEST-${day}`,
+        openTs: OPEN + day * DAY,
+        result: day % 3 === 0 ? "no" : "yes",
+      }
+    )
+  )
+const daily = dailyFor(60)
+/** 48.25¢ after the fee when it wins, and -51.75¢ when it loses. */
+const WIN = 482_500
+const LOSS = -517_500
+const FEE = 17_500
+
+/**
+ * Forty windows a day for fifty days. YES costs between 30¢ and 70¢, three cents
+ * more to buy and three cents less to sell. Our own odds know more than the price:
+ * they stand up to one in log-odds away from it, and the result goes by them.
+ */
+const informed = ((): MarketBars[] => {
+  const random = createRandom(7)
+  return Array.from({ length: 50 * 40 }, (_, i) => {
+    const mid = 30 + Math.floor(41 * random.uniform())
+    const own = sigmoid(logit(mid / 100) + 2 * (random.uniform() - 0.5))
+    return barsFrom(
+      Array.from({ length: 15 }, () => [mid - 3, mid + 3] as const),
+      {
+        ticker: `TEST-${i}`,
+        openTs: MIDNIGHT + (i * DAY) / 40,
+        odds: new Uint16Array(15).fill(Math.round(own * 10_000)),
+        result: random.uniform() < own ? "yes" : "no",
+      }
+    )
+  })
+})()
+const byBothOdds = ruleWith({
+  entry: { kind: "edge", minEdge: 1, odds: "blended" },
+})
+
+/** Numbers to draw, in this order and then from the start again. */
+const drawing = (...numbers: number[]): Draws & { drawn: number } => {
+  const draws = {
+    drawn: 0,
+    uniform: () => numbers[draws.drawn++ % numbers.length] ?? 0,
+  }
+  return draws
+}
+
+/** One contract of YES bought at 50¢ a minute after the open and held to the result, which it won. */
+const trade = (changes: Partial<BacktestTrade> = {}): BacktestTrade => ({
+  ticker: "TEST-1",
+  side: "yes",
+  entryTs: OPEN + 60_000,
+  entryPrice: 5_000,
+  exitTs: CLOSE,
+  exitPrice: 10_000,
+  exit: "result",
+  qty: CONTRACT,
+  fees: FEE,
+  pnl: WIN,
+  waited: false,
+  ...changes,
+})
+
+/** One contract traded on each of these days after the first, with these profits. */
+const tradesOn = (profits: Record<number, Micros>): BacktestTrade[] =>
+  Object.entries(profits).map(([day, pnl]) =>
+    trade({
+      ticker: `TEST-${day}`,
+      entryTs: OPEN + Number(day) * DAY,
+      exitTs: CLOSE + Number(day) * DAY,
+      pnl,
+    })
+  )
+const daysOn = (profits: Record<number, Micros>) => tallyDays(tradesOn(profits))
+/** The same profit on each day from `from` to just before `to`, a little more on odd days and a little less on even ones. */
+const steady = (
+  from: number,
+  to: number,
+  pnl: Micros
+): Record<number, Micros> =>
+  Object.fromEntries(
+    Array.from({ length: to - from }, (_, i) => [
+      from + i,
+      pnl + (i % 2 ? 100_000 : -100_000),
+    ])
+  )
+
+describe("everyTrade", () => {
+  /** The same trades as `runBacktest` made, and all of them. */
+  const expectTheSame = (input: BacktestInput): BacktestTrade[] => {
+    const result = runBacktest(input)
+    const trades = everyTrade(input)
+    expect(summarize(trades)).toEqual(result.all)
+    expect(trades.slice(-result.trades.length)).toEqual(result.trades)
+    return trades
+  }
+
+  it("gives the trades that a result leaves out", () => {
+    const input = inputOf(ruleWith(), dailyFor(300))
+    expect(runBacktest(input).trades).toHaveLength(200)
+    expect(expectTheSame(input)).toHaveLength(300)
+  })
+
+  it("trusts our own odds just as far as runBacktest does", () => {
+    const trades = expectTheSame(inputOf(byBothOdds, informed))
+    // Two weeks of watching, and then it trades.
+    expect(trades.length).toBeGreaterThan(100)
+    expect(trades[0]?.entryTs).toBeGreaterThan(MIDNIGHT + 14 * DAY)
+  })
+
+  it("stays on its side of the lock", () => {
+    const dataset = {
+      id: "test",
+      version: "1",
+      lockedFrom: MIDNIGHT + 40 * DAY,
+    }
+    const open = expectTheSame(inputOf(byBothOdds, informed, { dataset }))
+    const locked = expectTheSame(
+      inputOf(byBothOdds, informed, { dataset, locked: true })
+    )
+    expect(open.every(({ exitTs }) => exitTs <= dataset.lockedFrom)).toBe(true)
+    expect(locked.every(({ exitTs }) => exitTs > dataset.lockedFrom)).toBe(true)
+    expect([...open, ...locked]).toEqual(
+      everyTrade(inputOf(byBothOdds, informed))
+    )
+  })
+
+  it("stays out of the news that runBacktest stays out of", () => {
+    const event: CalendarEvent = {
+      id: "test",
+      ts: OPEN + 3 * DAY,
+      title: "A made-up number",
+      source: "Test",
+      url: null,
+      impact: 3,
+      topic: "inflation",
+      quietFrom: OPEN + 3 * DAY,
+      quietTo: OPEN + 9 * DAY,
+      exact: true,
+    }
+    // The last ten days are missing from the calendar: nobody knows what was due then.
+    const calendar: CalendarDay[] = daily
+      .slice(0, 50)
+      .map(({ openTs, closeTs }, day) => ({
+        from: openTs,
+        to: closeTs,
+        events: day === 3 ? [event] : [],
+      }))
+    const careful = ruleWith({ filters: { skipNews: true } })
+    expect(expectTheSame(inputOf(careful, daily, { calendar }))).toHaveLength(
+      60 - 6
+    )
+  })
+
+  it("takes the fees, the prices and the pace it is given", () => {
+    const markets = fairMarkets({
+      seed: 3,
+      count: 400,
+      bars: 15,
+      stepMs: 60_000,
+    })
+    const patient = ruleWith({
+      order: { kind: "wait", offset: 1, cancelAfter: 120, cancelOnMove: 5 },
+      exit: { after: 120 },
+      maxEntries: 3,
+    })
+    const trades = expectTheSame(
+      inputOf(patient, markets, {
+        reaction: { kind: "hand", delayMs: 6_000 },
+        fees: { kind: "quadratic", multiplier: 0.5 },
+        bands: WHOLE_CENTS,
+      })
+    )
+    expect(trades.length).toBeGreaterThan(200)
+  })
+
+  it("refuses what runBacktest refuses, in the same words", () => {
+    const wrongKind = inputOf(ruleWith({ market: "above" }), daily)
+    expect(() => everyTrade(wrongKind)).toThrow(
+      "There is no data for this kind of market."
+    )
+    const backwards = inputOf(ruleWith(), daily, {
+      reaction: { kind: "bot", delayMs: -1 },
+    })
+    expect(() => everyTrade(backwards)).toThrow(/zero or more/)
+    expect(() => runBacktest(backwards)).toThrow(/zero or more/)
+  })
+})
+
+describe("settledAgain", () => {
+  it("settles a trade as a fair bet at the price it paid", () => {
+    const yes = trade({ entryPrice: 6_000 })
+    expect(settledAgain([yes], drawing(0.59))).toEqual([
+      { ...yes, exitPrice: 10_000, pnl: 4_000 * CONTRACT - FEE },
+    ])
+    expect(settledAgain([yes], drawing(0.6))).toEqual([
+      { ...yes, exitPrice: 0, pnl: -6_000 * CONTRACT - FEE },
+    ])
+    // NO at 30¢ wins 3 times in 10: when YES, at 70¢, does not.
+    const no = trade({ side: "no", entryPrice: 3_000 })
+    expect(settledAgain([no], drawing(0.69))).toEqual([
+      { ...no, exitPrice: 0, pnl: -3_000 * CONTRACT - FEE },
+    ])
+    expect(settledAgain([no], drawing(0.7))).toEqual([
+      { ...no, exitPrice: 10_000, pnl: 7_000 * CONTRACT - FEE },
+    ])
+  })
+
+  it("leaves a trade alone that got out before the result", () => {
+    const sold = trade({ exit: "target", exitPrice: 5_500, pnl: 30_000 })
+    const draws = drawing(0.99)
+    expect(settledAgain([sold], draws)).toEqual([sold])
+    expect(draws.drawn).toBe(0)
+  })
+
+  it("decides trades that ended at the same moment with one draw", () => {
+    const trades = [
+      trade({ ticker: "A", entryPrice: 6_000 }),
+      trade({ ticker: "B", entryPrice: 3_000 }),
+      trade({ ticker: "C", side: "no", entryPrice: 6_000 }),
+      trade({ ticker: "D", entryPrice: 3_000, exitTs: CLOSE + 1 }),
+    ]
+    // 0.5 for the first three: YES wins where it cost more than 50¢. Then 0.1 for the last.
+    const draws = drawing(0.5, 0.1)
+    expect(
+      settledAgain(trades, draws).map(({ exitPrice }) => exitPrice)
+    ).toEqual([10_000, 0, 10_000, 10_000])
+    expect(draws.drawn).toBe(2)
+  })
+
+  it("gives a real trade its real profit when the result is the real one", () => {
+    const trades = everyTrade(inputOf(ruleWith(), daily))
+    expect(trades).toHaveLength(60)
+    // YES wins below its price, so 0 lets it win and 0.9999 lets it lose.
+    const asItWas = drawing(...trades.map(({ pnl }) => (pnl > 0 ? 0 : 0.9999)))
+    expect(settledAgain(trades, asItWas)).toEqual(trades)
+  })
+})
+
+describe("standingAmong", () => {
+  it("says how many made-up results a real one beat", () => {
+    expect(standingAmong(5, [1, 2, 3, 9])).toEqual({
+      runs: 4,
+      rank: 2,
+      beaten: 0.75,
+    })
+    expect(standingAmong(10, [1, 2, 3, 9])).toMatchObject({
+      rank: 1,
+      beaten: 1,
+    })
+    expect(standingAmong(0, [1, 2, 3, 9])).toMatchObject({ rank: 5, beaten: 0 })
+  })
+
+  it("counts one that is just as good as better", () => {
+    expect(standingAmong(3, [1, 3, 3, 9])).toEqual({
+      runs: 4,
+      rank: 4,
+      beaten: 0.25,
+    })
+  })
+
+  it("has nothing to say without made-up results", () => {
+    expect(standingAmong(3, [])).toEqual({ runs: 0, rank: 1, beaten: 0 })
+  })
+})
+
+describe("luckOf", () => {
+  it("is what settledAgain adds up to", () => {
+    const trades = everyTrade(inputOf(ruleWith(), daily))
+    const once = luckOf(trades, createRandom(5), 1)
+    const again = settledAgain(trades, createRandom(5))
+    expect(once.middle).toBe(again.reduce((sum, { pnl }) => sum + pnl, 0))
+    expect(once).toMatchObject({ runs: 1, low: once.middle, high: once.middle })
+  })
+
+  it("loses the fees on average, and nothing else", () => {
+    const trades = everyTrade(inputOf(ruleWith(), daily))
+    const luck = luckOf(trades, createRandom(1), 2_000)
+    expect(luck.real).toBe(40 * WIN + 20 * LOSS)
+    // 60 fair bets of 50¢ each: one standard deviation of their sum is $3.87.
+    expect(luck.middle).toBeGreaterThan(-60 * FEE - 500_000)
+    expect(luck.middle).toBeLessThan(-60 * FEE + 500_000)
+    expect(luck.low).toBeLessThan(-60 * FEE - 5_000_000)
+    expect(luck.high).toBeGreaterThan(-60 * FEE + 5_000_000)
+    // Two wins in three at 50¢ is more than luck gives: 2.6 standard deviations.
+    expect(luck.beaten).toBeGreaterThan(0.98)
+    expect(luck.rank).toBeLessThan(40)
+  })
+
+  it("keeps what trades made that got out before the result", () => {
+    const sold = trade({ exit: "stop", exitPrice: 4_000, pnl: -120_000 })
+    expect(luckOf([sold, sold], createRandom(1), 10)).toEqual({
+      runs: 10,
+      rank: 11,
+      beaten: 0,
+      real: -240_000,
+      low: -240_000,
+      middle: -240_000,
+      high: -240_000,
+    })
+  })
+
+  it("puts trades that were fair bets anywhere among the made-up runs", () => {
+    // Twenty sets of 300 trades at prices from 10¢ to 90¢, each won as often as its price says.
+    const random = createRandom(4)
+    const places = Array.from({ length: 20 }, () => {
+      const trades = Array.from({ length: 300 }, (_, i) => {
+        const entryPrice = 1_000 + 100 * Math.floor(81 * random.uniform())
+        const won = random.uniform() * 10_000 < entryPrice
+        return trade({
+          ticker: `TEST-${i}`,
+          exitTs: CLOSE + i,
+          entryPrice,
+          exitPrice: won ? 10_000 : 0,
+          fees: 0,
+          pnl: ((won ? 10_000 : 0) - entryPrice) * CONTRACT,
+        })
+      })
+      return luckOf(trades, random, 200).beaten
+    })
+    // Now high, now low, and half of the runs beaten on average.
+    expect(Math.min(...places)).toBeLessThan(0.2)
+    expect(Math.max(...places)).toBeGreaterThan(0.8)
+    const average = places.reduce((sum, one) => sum + one, 0) / places.length
+    expect(average).toBeGreaterThan(0.35)
+    expect(average).toBeLessThan(0.65)
+  })
+
+  it("does not put a rule without an edge above the made-up runs", () => {
+    const markets = fairMarkets({
+      seed: 11,
+      count: 2_000,
+      bars: 15,
+      stepMs: 60_000,
+    })
+    // It buys at a fair price plus half the spread, so it does a little worse than luck.
+    const trades = everyTrade(inputOf(ruleWith(), markets))
+    expect(trades).toHaveLength(2_000)
+    expect(luckOf(trades, createRandom(2), 1_000).beaten).toBeLessThan(0.5)
+  })
+
+  it("puts a rule that knows more than the price above them all", () => {
+    const trades = everyTrade(inputOf(byBothOdds, informed))
+    expect(luckOf(trades, createRandom(2), 1_000)).toMatchObject({
+      rank: 1,
+      beaten: 1,
+    })
+  })
+
+  it("draws the same runs from the same seed", () => {
+    const trades = everyTrade(inputOf(ruleWith(), daily))
+    expect(luckOf(trades, createRandom(9), 100)).toEqual(
+      luckOf(trades, createRandom(9), 100)
+    )
+    expect(luckOf(trades, createRandom(9), 100)).not.toEqual(
+      luckOf(trades, createRandom(10), 100)
+    )
+  })
+})
+
+describe("readsSignals", () => {
+  it("is true for a rule that reads more than Kalshi's prices", () => {
+    const reading: Partial<Rule>[] = [
+      { entry: { kind: "edge", minEdge: 1, odds: "model" } },
+      { entry: { kind: "edge", minEdge: 1, odds: "blended" } },
+      { entry: { kind: "bitcoin_move", bps: 2, seconds: 60, stance: "fade" } },
+      { entry: { kind: "last_window", sd: 1, stance: "follow" } },
+      {
+        entry: {
+          kind: "big_orders",
+          dollars: 500,
+          seconds: 60,
+          stance: "follow",
+        },
+      },
+      { size: { kind: "kelly", fraction: 0.5, bankroll: 100, cap: null } },
+      { order: { kind: "wait", offset: 1, cancelAfter: 60, cancelOnMove: 5 } },
+    ]
+    for (const changes of reading)
+      expect(readsSignals(ruleWith(changes))).toBe(true)
+  })
+
+  it("is false for a rule that goes by the price alone", () => {
+    const blind: Partial<Rule>[] = [
+      {},
+      { entry: { kind: "leader", pick: "leader" } },
+      { entry: { kind: "price_move", move: 3, seconds: 60, stance: "fade" } },
+      {
+        order: { kind: "wait", offset: 1, cancelAfter: 60, cancelOnMove: null },
+      },
+    ]
+    for (const changes of blind)
+      expect(readsSignals(ruleWith(changes))).toBe(false)
+  })
+})
+
+describe("withOldSignals", () => {
+  const yesterday = barsFrom(
+    [
+      [39, 41, 38, 42],
+      [39, 41],
+      [39, 41],
+    ],
+    {
+      ticker: "OLD",
+      odds: Uint16Array.of(5_000, 4_000, 4_500),
+      bigNet: Float32Array.of(1, 2, 3),
+      index: Float64Array.of(101, 102, 103),
+      history: new Float64Array(30).fill(100),
+      expectedMove: 12,
+      lastWindowSd: -2,
+      result: "yes",
+    }
+  )
+  const today = barsFrom(
+    [
+      [49, 51, 45, 55],
+      [59, 61],
+      [0, 61],
+    ],
+    {
+      ticker: "NEW",
+      openTs: OPEN + DAY,
+      odds: Uint16Array.of(9_000, 9_000, 9_000),
+      bigNet: Float32Array.of(7, 8, 9),
+      index: Float64Array.of(201, 202, 203),
+      history: new Float64Array(30).fill(200),
+      expectedMove: 30,
+      lastWindowSd: 3,
+      result: "no",
+    }
+  )
+
+  it("keeps a market's prices and result, and reads what was known a day earlier", () => {
+    const [, made] = withOldSignals([yesterday, today])
+    expect(made).toEqual({
+      ...today,
+      // At 40¢ we said 50%: 0.405 log-odds more. That much more than 50¢ is 60%.
+      // Then we agreed with the price, so we agree with today's 60¢.
+      // And where today has no price, there are no odds.
+      odds: Uint16Array.of(6_000, 6_000, 0),
+      bigNet: yesterday.bigNet,
+      index: yesterday.index,
+      history: yesterday.history,
+      expectedMove: 12,
+      lastWindowSd: -2,
+    })
+  })
+
+  it("leaves a market without signals when nothing was open a day earlier", () => {
+    const [made] = withOldSignals([yesterday, today])
+    expect(made).toEqual({
+      ...yesterday,
+      odds: new Uint16Array(3),
+      bigNet: new Float32Array(3),
+      index: new Float64Array(3),
+      history: new Float64Array(30),
+      expectedMove: null,
+      lastWindowSd: null,
+    })
+  })
+
+  it("has no odds where the old market had no price or no odds", () => {
+    const blank = {
+      ...yesterday,
+      bid: Uint16Array.of(0, 3_900, 3_900),
+      odds: Uint16Array.of(5_000, 0, 4_500),
+    }
+    const [, made] = withOldSignals([blank, today])
+    expect(made?.odds).toEqual(Uint16Array.of(0, 0, 0))
+  })
+
+  it("goes back as many days as it is told", () => {
+    const lastWeek = { ...yesterday, openTs: OPEN - 6 * DAY, lastWindowSd: 7 }
+    const markets = [lastWeek, yesterday, today]
+    const sdOf = (days: number) =>
+      withOldSignals(markets, days).map(({ lastWindowSd }) => lastWindowSd)
+    expect(sdOf(1)).toEqual([null, null, -2])
+    expect(sdOf(7)).toEqual([null, null, 7])
+    expect(sdOf(6)).toEqual([null, 7, null])
+  })
+
+  it("finds the earlier market among everything at hand", () => {
+    const [made] = withOldSignals([today], 1, [yesterday, today])
+    expect(made?.lastWindowSd).toBe(-2)
+    expect(withOldSignals([today])[0]?.lastWindowSd).toBeNull()
+  })
+
+  it("only takes a market of the same kind, pace and length", () => {
+    const others: Partial<MarketBars>[] = [
+      { kind: "above" },
+      { stepMs: 30_000 },
+      { odds: new Uint16Array(4) },
+      { openTs: OPEN + 60_000 },
+    ]
+    for (const changes of others) {
+      const [, made] = withOldSignals([{ ...yesterday, ...changes }, today])
+      expect(made?.lastWindowSd).toBeNull()
+    }
+  })
+
+  it("pairs the price levels of an hour in the order of their prices", () => {
+    const level = (
+      ticker: string,
+      floorStrike: number,
+      day: number
+    ): MarketBars => ({
+      ...yesterday,
+      kind: "above",
+      ticker,
+      floorStrike,
+      openTs: OPEN + day * DAY,
+      lastWindowSd: floorStrike,
+    })
+    const old = [level("B", 50_500, 0), level("A", 49_000, 0)]
+    const now = [
+      level("Z", 50_000, 1),
+      level("Y", 51_000, 1),
+      level("X", 52_000, 1),
+    ]
+    const made = withOldSignals([...old, ...now]).slice(2)
+    // The lowest goes with the lowest. With more levels than a day earlier, it starts again.
+    expect(made.map(({ lastWindowSd }) => lastWindowSd)).toEqual([
+      49_000, 50_500, 49_000,
+    ])
+  })
+})
+
+describe("walkForward", () => {
+  // The first day is 28 December 2026: four days of December, then January from day 4, February from day 35.
+  it("gives each month on its own", () => {
+    const days = daysOn({
+      ...steady(0, 4, 300_000),
+      ...steady(4, 35, -100_000),
+      ...steady(35, 41, 200_000),
+    })
+    const { blocks, profitable, worst } = walkForward(days)
+    expect(blocks.map(({ from, to }) => [from, to])).toEqual([
+      ["2026-12-28", "2026-12-31"],
+      ["2027-01-01", "2027-01-31"],
+      ["2027-02-01", "2027-02-06"],
+    ])
+    expect(blocks.map(({ stats }) => [stats.trades, stats.pnl])).toEqual([
+      [4, 1_200_000],
+      [31, -3_200_000],
+      [6, 1_200_000],
+    ])
+    expect(profitable).toBeCloseTo(2 / 3, 12)
+    expect(worst).toBe(blocks[1])
+  })
+
+  it("gives each block of so many days, counted from the first trade", () => {
+    const days = daysOn({
+      2: 100_000,
+      3: 100_000,
+      8: -50_000,
+      9: 100_000,
+      30: 0,
+    })
+    const { blocks, profitable, worst } = walkForward(days, 7)
+    expect(blocks.map(({ from, to, stats }) => [from, to, stats.pnl])).toEqual([
+      ["2026-12-30", "2027-01-05", 150_000],
+      ["2027-01-06", "2027-01-06", 100_000],
+      ["2027-01-27", "2027-01-27", 0],
+    ])
+    expect(profitable).toBeCloseTo(2 / 3, 12)
+    expect(worst?.from).toBe("2027-01-27")
+  })
+
+  it("says that the later half held up", () => {
+    const walk = walkForward(daysOn(steady(0, 40, 300_000)))
+    expect(walk.earlier).toMatchObject({ days: 20, net: 3_000 })
+    expect(walk.later).toMatchObject({ days: 20, net: 3_000 })
+    expect(walk.halves.drop).toBe(0)
+    expect(walk.holds).toBe("yes")
+  })
+
+  it("says that the later half made less than chance allows", () => {
+    const walk = walkForward(
+      daysOn({
+        ...{ 0: 200_000, 1: 400_000, 2: 200_000, 3: 400_000, 4: 300_000 },
+        ...{ 5: 0, 6: 200_000, 7: 0, 8: 200_000, 9: 100_000 },
+      })
+    )
+    expect(walk.earlier.net).toBe(3_000)
+    expect(walk.later.net).toBe(1_000)
+    expect(walk.halves.drop).toBe(2_000)
+    // Each half is off by 447 at one standard error, both together by 632. Eight
+    // degrees of freedom take 2.306 of those.
+    expect(walk.halves.margin).toBeCloseTo(2.306004 * Math.sqrt(400_000), 2)
+    expect(walk.holds).toBe("weaker")
+  })
+
+  it("says that the later half lost money", () => {
+    const walk = walkForward(
+      daysOn({ ...steady(0, 10, 300_000), ...steady(10, 20, -50_000) })
+    )
+    expect(walk.later.net).toBe(-500)
+    expect(walk.holds).toBe("no")
+  })
+
+  it("does not compare halves of fewer than five days", () => {
+    const walk = walkForward(
+      daysOn({ ...steady(0, 4, 300_000), ...steady(4, 9, -300_000) })
+    )
+    expect(walk.earlier.days).toBe(4)
+    expect(walk.holds).toBe("too_few")
+  })
+
+  it("has nothing to say without a trade", () => {
+    expect(walkForward([])).toMatchObject({
+      blocks: [],
+      profitable: 0,
+      worst: null,
+      holds: "too_few",
+    })
+  })
+
+  it("takes days in any order, also split in two", () => {
+    const days = daysOn(steady(0, 12, 100_000))
+    const mixed = [...days.slice(6), ...days.slice(0, 6), ...days.slice(3, 5)]
+    const twice = daysOn({ ...steady(0, 12, 100_000), 3: 400_000, 4: 0 })
+    expect(walkForward(mixed).blocks[0]?.stats.pnl).toBe(
+      walkForward(twice).blocks[0]?.stats.pnl
+    )
+    expect(walkForward(mixed).blocks.map(({ from }) => from)).toEqual([
+      "2026-12-28",
+      "2027-01-01",
+    ])
+  })
+
+  it("refuses a block that is no whole number of days", () => {
+    expect(() => walkForward([], 0)).toThrow(/whole number of days/)
+    expect(() => walkForward([], 2.5)).toThrow(/whole number of days/)
+  })
+})
+
+describe("edgeOverTime", () => {
+  it("follows what a contract made over the last 30 days", () => {
+    const days = daysOn({
+      ...Object.fromEntries(Array.from({ length: 30 }, (_, i) => [i, 100_000])),
+      ...Object.fromEntries(
+        Array.from({ length: 30 }, (_, i) => [30 + i, -100_000])
+      ),
+    })
+    const edge = edgeOverTime(days)
+    expect(edge).toHaveLength(60)
+    expect(edge[0]).toMatchObject({ day: "2026-12-28", days: 1, trades: 1 })
+    expect(edge[29]).toMatchObject({ days: 30, net: 1_000, pnl: 3_000_000 })
+    // Fifteen good days and fifteen bad ones.
+    expect(edge[44]).toMatchObject({ day: "2027-02-10", days: 30, net: 0 })
+    expect(edge[59]).toMatchObject({ days: 30, net: -1_000, margin: 0 })
+    // Halfway through, the days differ, and the margin says so.
+    expect(edge[44]?.margin).toBeGreaterThan(300)
+  })
+
+  it("counts days of the calendar, not days with a trade", () => {
+    const edge = edgeOverTime(daysOn({ 0: 100_000, 10: 300_000, 45: -100_000 }))
+    expect(edge.map(({ days, net }) => [days, net])).toEqual([
+      [1, 1_000],
+      [2, 2_000],
+      [1, -1_000],
+    ])
+    const week = edgeOverTime(daysOn({ 0: 100_000, 6: 300_000, 7: 500_000 }), 7)
+    expect(week.map(({ days }) => days)).toEqual([1, 2, 2])
+  })
+})
+
+describe("fadingOf", () => {
+  it("says that the newest 30 days made less than chance allows", () => {
+    const fading = fadingOf(
+      daysOn({ ...steady(0, 40, 100_000), ...steady(40, 70, -50_000) })
+    )
+    expect(fading.before).toMatchObject({ days: 40, net: 1_000 })
+    expect(fading.recent).toMatchObject({ days: 30, net: -500 })
+    expect(fading.drop).toBe(1_500)
+    expect(fading.margin).toBeLessThan(1_500)
+    expect(fading.answer).toBe("fading")
+  })
+
+  it("says that they held when the difference could be chance", () => {
+    const profits = steady(0, 70, 100_000)
+    const lower = { ...profits, 69: (profits[69] ?? 0) - 300_000 }
+    const fading = fadingOf(daysOn(lower))
+    expect(fading.drop).toBe(100)
+    expect(fading.margin).toBeGreaterThan(100)
+    expect(fading.answer).toBe("holding")
+    // More in the newest days is never fading.
+    const higher = fadingOf(
+      daysOn({ ...steady(0, 40, 0), ...steady(40, 70, 900_000) })
+    )
+    expect(higher).toMatchObject({ drop: -9_000, answer: "holding" })
+  })
+
+  it("does not say with fewer than five days on one side", () => {
+    const few = fadingOf(
+      daysOn({ ...steady(0, 40, 100_000), ...steady(66, 70, -900_000) })
+    )
+    expect(few.recent.days).toBe(4)
+    expect(few.answer).toBe("too_few")
+    expect(fadingOf(daysOn(steady(0, 20, 100_000))).answer).toBe("too_few")
+    expect(fadingOf([])).toMatchObject({ answer: "too_few", drop: 0 })
+  })
+
+  it("counts the newest days back from the end of the data", () => {
+    const days = daysOn({
+      ...steady(0, 40, 100_000),
+      ...steady(40, 50, -50_000),
+    })
+    // The last trade was on 15 February. To the data's end on 10 March it made none.
+    expect(fadingOf(days, 30)).toMatchObject({
+      before: { days: 20 },
+      recent: { days: 30 },
+    })
+    expect(fadingOf(days, 30, "2027-03-10")).toMatchObject({
+      before: { days: 43 },
+      recent: { days: 7 },
+    })
+    expect(fadingOf(days, 30, "2027-04-10")).toMatchObject({
+      recent: { days: 0, trades: 0 },
+      answer: "too_few",
+    })
+  })
+
+  it("takes a window of any length", () => {
+    const days = daysOn({
+      ...steady(0, 20, 100_000),
+      ...steady(20, 30, -50_000),
+    })
+    expect(fadingOf(days, 10)).toMatchObject({
+      before: { days: 20 },
+      recent: { days: 10 },
+      answer: "fading",
+    })
+  })
+})
+
+describe("withLaterFills", () => {
+  it("lets every order arrive a second later, or as much as is said", () => {
+    const input = inputOf(ruleWith(), daily)
+    expect(withLaterFills(input)).toEqual({
+      ...input,
+      reaction: { kind: "bot", delayMs: 1_250 },
+    })
+    expect(withLaterFills(input, 5_000).reaction.delayMs).toBe(5_250)
+    expect(input.reaction).toBe(BOT_REACTION)
+  })
+
+  it("pays what the price has become by the time the order arrives", () => {
+    // YES costs 50¢ at the end of the third bar and 60¢ a minute later. An order
+    // that is on its way for half of that minute finds it halfway there.
+    const rising = Array.from({ length: 60 }, (_, day) =>
+      barsFrom(
+        [
+          [0, 0],
+          [0, 0],
+          [48, 50],
+          ...Array.from({ length: 12 }, () => [58, 60] as const),
+        ],
+        { ticker: `TEST-${day}`, openTs: OPEN + day * DAY }
+      )
+    )
+    const input = inputOf(ruleWith(), rising)
+    const paid = (trades: readonly BacktestTrade[]) => [
+      trades.length,
+      ...new Set(trades.map(({ entryPrice }) => entryPrice)),
+    ]
+    expect(paid(everyTrade(input))).toEqual([60, 5_000])
+    expect(paid(everyTrade(withLaterFills(input, 30_000)))).toEqual([60, 5_500])
+  })
+})
+
+describe("withWorseFills", () => {
+  it("makes a trade that was held to the result pay a cent more", () => {
+    const held = trade()
+    expect(withWorseFills([held])).toEqual([
+      { ...held, entryPrice: 5_100, pnl: WIN - CENT * CONTRACT },
+    ])
+  })
+
+  it("also gives a cent less to a trade that got out earlier", () => {
+    const sold = trade({
+      exit: "target",
+      exitPrice: 5_500,
+      qty: 3 * CONTRACT,
+      pnl: 97_500,
+    })
+    expect(withWorseFills([sold])).toEqual([
+      {
+        ...sold,
+        entryPrice: 5_100,
+        exitPrice: 5_400,
+        pnl: 97_500 - 2 * CENT * 3 * CONTRACT,
+      },
+    ])
+    expect(withWorseFills([sold], 25)[0]).toMatchObject({
+      entryPrice: 5_025,
+      exitPrice: 5_475,
+      pnl: 97_500 - 2 * 25 * 3 * CONTRACT,
+    })
+  })
+
+  it("never pays more than a dollar or gets less than nothing", () => {
+    const dear = trade({ entryPrice: 9_950, pnl: 5_000 - FEE })
+    expect(withWorseFills([dear])[0]).toMatchObject({
+      entryPrice: 10_000,
+      pnl: 5_000 - FEE - 50 * CONTRACT,
+    })
+    const cheap = trade({ exit: "stop", exitPrice: 30, pnl: -497_000 - FEE })
+    expect(withWorseFills([cheap])[0]).toMatchObject({
+      exitPrice: 0,
+      pnl: -497_000 - FEE - (CENT + 30) * CONTRACT,
+    })
+  })
+})
+
+describe("runBench", () => {
+  const input = inputOf(byBothOdds, informed)
+  const bench = runBench(input, { random: createRandom(1) })
+  const trades = everyTrade(input)
+
+  it("starts from the run itself", () => {
+    expect(bench.real).toEqual(runBacktest(input).all)
+    expect(bench.real.net).toBeGreaterThan(300)
+  })
+
+  it("says that luck did not make it", () => {
+    expect(bench.luck).toEqual(luckOf(trades, createRandom(1)))
+    expect(bench.luck).toMatchObject({ runs: 1_000, rank: 1, beaten: 1 })
+  })
+
+  it("says that the rule loses on signals that are a day old", () => {
+    const [old] = bench.oldSignals ?? []
+    expect(bench.oldSignals).toHaveLength(1)
+    expect(old?.days).toBe(1)
+    // It trades about as often, because the old signals disagree with the price as often.
+    expect(old?.stats.trades).toBeGreaterThan(bench.real.trades * 0.7)
+    expect(old?.stats.trades).toBeLessThan(bench.real.trades * 1.3)
+    // And it loses what a trade costs: the fee and half the spread, 2.7¢ together.
+    expect(old?.stats.net).toBeLessThan(0)
+    expect(old?.stats.net).toBeGreaterThan(-600)
+  })
+
+  it("runs once for each age of the signals that is asked for", () => {
+    const more = runBench(input, {
+      random: createRandom(1),
+      runs: 10,
+      daysBack: [1, 2, 7],
+    })
+    expect(more.oldSignals?.map(({ days }) => days)).toEqual([1, 2, 7])
+    expect(more.oldSignals?.[0]).toEqual(bench.oldSignals?.[0])
+    for (const { stats } of more.oldSignals ?? [])
+      expect(stats.net).toBeLessThan(0)
+    expect(more.luck.runs).toBe(10)
+  })
+
+  it("has no old signals for a rule that reads only the price", () => {
+    const blind = runBench(inputOf(ruleWith(), daily), {
+      random: createRandom(1),
+      runs: 10,
+    })
+    expect(blind.oldSignals).toBeNull()
+    expect(blind.real.trades).toBe(60)
+  })
+
+  it("goes through the months and the days", () => {
+    const days = tallyDays(trades)
+    expect(bench.months).toEqual(walkForward(days))
+    expect(bench.months.blocks.map(({ from }) => from.slice(0, 7))).toEqual([
+      "2027-01",
+      "2027-02",
+    ])
+    expect(bench.months.holds).toBe("yes")
+    expect(bench.edge).toEqual(edgeOverTime(days))
+    expect(bench.edge).toHaveLength(bench.real.days)
+    // The last window closes on 15 February at 18:39 in New York.
+    expect(bench.fading).toEqual(fadingOf(days, 30, "2027-02-15"))
+    expect(bench.fading.answer).toBe("holding")
+  })
+
+  it("follows the edge over the window it is given", () => {
+    const short = runBench(input, {
+      random: createRandom(1),
+      runs: 10,
+      window: 10,
+    })
+    const days = tallyDays(trades)
+    expect(short.edge).toEqual(edgeOverTime(days, 10))
+    expect(short.fading).toEqual(fadingOf(days, 10, "2027-02-15"))
+  })
+
+  it("says what later and worse fills leave of it", () => {
+    expect(bench.later).toEqual({
+      ms: 1_000,
+      stats: runBacktest(withLaterFills(input)).all,
+    })
+    expect(bench.worse).toEqual({
+      by: CENT,
+      stats: summarize(withWorseFills(trades)),
+    })
+    // Every trade here is one contract held to the result: a cent less each.
+    expect(bench.worse.stats.net).toBeCloseTo(bench.real.net - CENT, 6)
+    const harder = runBench(input, {
+      random: createRandom(1),
+      runs: 10,
+      laterMs: 30_000,
+      worseBy: 5 * CENT,
+    })
+    expect(harder.later).toEqual({
+      ms: 30_000,
+      stats: runBacktest(withLaterFills(input, 30_000)).all,
+    })
+    expect(harder.worse.stats.net).toBeCloseTo(bench.real.net - 5 * CENT, 6)
+  })
+
+  it("gives the same answers for the same seed, as plain data", () => {
+    expect(runBench(input, { random: createRandom(1) })).toEqual(bench)
+    expect(JSON.parse(JSON.stringify(bench))).toEqual(bench)
+  })
+
+  it("stays on its side of the lock, also for the old signals", () => {
+    const dataset = {
+      id: "test",
+      version: "1",
+      lockedFrom: MIDNIGHT + 40 * DAY,
+    }
+    const settings = { runs: 10, daysBack: [1] }
+    const open = runBench(inputOf(byBothOdds, informed, { dataset }), {
+      ...settings,
+      random: createRandom(1),
+    })
+    // What comes after the lock changes nothing before it.
+    const cut = informed.filter(({ closeTs }) => closeTs <= dataset.lockedFrom)
+    expect(open).toEqual(
+      runBench(inputOf(byBothOdds, cut), {
+        ...settings,
+        random: createRandom(1),
+      })
+    )
+    const locked = runBench(
+      inputOf(byBothOdds, informed, { dataset, locked: true }),
+      { ...settings, random: createRandom(1) }
+    )
+    expect(locked.real.trades).toBe(bench.real.trades - open.real.trades)
+    // The first locked day reads the signals of the last open one.
+    expect(locked.oldSignals?.[0]?.stats.trades).toBeGreaterThan(
+      locked.real.trades * 0.7
+    )
+  })
+
+  it("refuses a rule that the data cannot answer for", () => {
+    expect(() =>
+      runBench(inputOf(byBothOdds, daily), { random: createRandom(1) })
+    ).toThrow(/needs ktrader's own odds/)
+  })
+})
