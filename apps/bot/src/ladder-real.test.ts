@@ -117,7 +117,8 @@ const BY_EDGE: BotMoney = {
 async function started(
   plan: BotControl["plan"] = hourly(),
   shard = first.shard,
-  cash = 100
+  cash = 100,
+  money = BY_EDGE
 ): Promise<{ desk: Desk; trader: Trader }> {
   const desk = await setUp("real")
   desk.exchange.floor.open(dollars(cash))
@@ -128,7 +129,7 @@ async function started(
   await desk.arm(LADDER_ABOVE_98, {
     limits: NO_LIMITS,
     armedUntil: null,
-    money: BY_EDGE,
+    money,
     plan,
   })
   await running(desk)
@@ -437,7 +438,9 @@ describe("an hour on another of Kalshi's exchanges than the 15-minute windows", 
   const ELSEWHERE = 5
 
   it("takes a bot there that trades nothing else, and the window's strike is read all the same", async () => {
-    const { desk, trader } = await started(hourly(), ELSEWHERE)
+    // Left alone, the bot would bring the $100 there too: see `cash-moves-real.test.ts`.
+    const money = { ...BY_EDGE, moveCash: false }
+    const { desk, trader } = await started(hourly(), ELSEWHERE, 100, money)
     desk.exchange.floor.deposit(dollars(60), ELSEWHERE)
     await desk.until(async () => {
       expect(await desk.status()).toMatchObject({

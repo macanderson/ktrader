@@ -690,6 +690,23 @@ test.describe("Bot", () => {
     )
     await expect(panel(main, "Limits")).toContainText("Loss in a day$60.00")
     await looksRight(page, "bot-real-setups-chosen")
+
+    // The bot moves that cash by itself, until somebody switches it off.
+    const change = panel(main, "Trading settings").getByRole("button", {
+      name: "Change settings",
+    })
+    const form = page.getByRole("dialog", { name: "Change trading settings" })
+    const moves = form.getByRole("switch", {
+      name: "Use the cash in every part of the account",
+    })
+    await change.click()
+    await expect(moves).toBeChecked()
+    await moves.click()
+    expect(await accessibilityProblems(page)).toEqual([])
+    await form.getByRole("button", { name: "Save settings" }).click()
+    await expect(form).toHaveCount(0)
+    await change.click()
+    await expect(moves).not.toBeChecked()
   })
 
   test("shows a bot whose saved books cannot be read as stopped, with the last numbers it knew", async ({
