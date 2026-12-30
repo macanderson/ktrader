@@ -8,8 +8,12 @@
  *
  * - An order that trades at once gets the price of the moment it arrives, better or
  *   worse. That is at least a second later, taken on a straight line between two bars.
- *   If the price has passed its limit by then, nothing fills. Live such an order stays
- *   in the book until the rule looks again, and now and then somebody takes it.
+ *   If the price has passed its limit by then, nothing fills: an order at the price of
+ *   the decision misses the signals whose price runs away, and one that may pay more
+ *   gets them at the price that is there. Live an order that missed stays in the book
+ *   until the rule looks again, and now and then somebody takes it. Across a bar of a
+ *   minute the line moves little in a second, so an order misses less often here than
+ *   at the exchange.
  * - An entry with a target waiting right behind it gets nothing better than the last
  *   price before the bar. The line leans to where the bar ends, and so would the target.
  * - A waiting order fills at its price, and only when a trade went strictly through it.
@@ -63,13 +67,16 @@ export interface ReplaySettings {
  * `held` is what this market holds then, and `entries` are its orders that are out
  * already and can still open a position. Zero sends nothing.
  *
- * It is asked when an order goes out, with the order's own limit. It is asked once
- * more when an order that trades at once finds a worse price than its limit, with
- * that price: the money that was meant for it may no longer buy all of it.
- * `hasArrived` says which of the two it is, so that one order is not taken for two.
+ * It is asked once for each order, when the order goes out, with the order's own
+ * limit: an order never trades at a worse price, so that is the most it can cost.
+ * `clientId` is the name that the order carries if any of it goes out. `traded`
+ * of the replay tells by that name which orders bought or sold something.
+ *
+ * `hasArrived` is false every time. It is from the time when an order was asked
+ * about twice, and it stays until nobody reads it.
  */
 export type Fit = (
-  order: Pick<OrderRequest, "book" | "price" | "qty" | "postOnly">,
+  order: Pick<OrderRequest, "clientId" | "book" | "price" | "qty" | "postOnly">,
   ts: number,
   held: Position,
   entries: readonly Order[],
@@ -81,6 +88,8 @@ export interface Replay {
   trades: BacktestTrade[]
   /** Waiting orders to get in that never filled. */
   unfilled: number
+  /** Orders to get in that were to trade at once, and found their price gone or nobody there. */
+  missed: number
 }
 
 /** A replay that goes on one step at a time. */
@@ -93,6 +102,11 @@ export interface ReplaySteps {
   position(): Position
   /** The orders that are out and can still open a position: waiting, or on their way. */
   entries(): readonly Order[]
+  /**
+   * The names of the orders that traded so far, the first one first. An order
+   * trades once and whole, and one that missed is never here.
+   */
+  traded(): readonly string[]
   /** What happened so far. */
   result(): Replay
 }
@@ -104,8 +118,6 @@ interface Arriving {
   order: Order
   at: number
   pricedAt: number
-  /** What the rule knew before it sent the order. */
-  before: RuleState
 }
 
 /** An order that waits at the exchange, or is on its way there. */
@@ -135,6 +147,7 @@ interface Run {
   arriving: Arriving | null
   waiting: Waiting[]
   unfilled: number
+  missed: number
 }
 
 /** The price has at least this long to move before an order trades, however quick the bot is. */
@@ -160,6 +173,7 @@ export function startReplay(
   const { target, targetStyle } = rule.exit
   const targetWaits = target !== null && targetStyle === "wait"
   const trades: BacktestTrade[] = []
+  const traded: string[] = []
   const run: Run = {
     state: NEW_RULE_STATE,
     position: flatPosition(ticker),
@@ -167,6 +181,7 @@ export function startReplay(
     arriving: null,
     waiting: [],
     unfilled: 0,
+    missed: 0,
   }
   let sent = 0
   /** `bar` is the last one that is finished. */
@@ -243,17 +258,19 @@ export function startReplay(
   ): void {
     const at = now.ts + delayMs
     if (at >= closeTs) return
+    const clientId = String(sent + 1)
     const qty = fit
-      ? fit(request, now.ts, run.position, entries(), false)
+      ? fit({ ...request, clientId }, now.ts, run.position, entries(), false)
       : request.qty
     if (!(qty > 0)) {
-      freeTurn(before, now.ts)
+      freeTurn(before)
       return
     }
+    sent++
     const order: Order = {
       ...request,
       qty,
-      clientId: String(++sent),
+      clientId,
       orderId: null,
       status: "pending",
       filledQty: 0,
@@ -265,7 +282,7 @@ export function startReplay(
     }
     if (!request.postOnly) {
       const pricedAt = Math.max(at, now.ts + LEAST_DELAY_MS)
-      run.arriving = { order, at, pricedAt, before }
+      run.arriving = { order, at, pricedAt }
       return
     }
     // It lives as long as the rule wanted, only everything happens later.
@@ -275,15 +292,15 @@ export function startReplay(
   }
 
   /**
-   * An order that the money did not take bought nothing. For a rule that buys in
-   * turns it is then none of the buys that the rule may make, and no pause follows
-   * it. The turn of the moment `ts` is over. The bot counts the same way when an
-   * order of its own is refused.
+   * An order that did not go out bought nothing. For a rule that buys in turns it
+   * is then none of the buys that the rule may make, and no pause follows it. The
+   * turn itself is over. The bot counts the same way. An order that went out and
+   * missed is another matter: it was one of the buys, here and in the bot.
    */
-  function freeTurn({ entries: bought }: RuleState, ts: number): void {
+  function freeTurn({ entries: bought }: RuleState): void {
     if (rule.every === undefined) return
     const everyMs = rule.every * 1_000
-    const turn = ts - sinceTurn(everyMs, closeTs, ts)
+    const turn = now.ts - sinceTurn(everyMs, closeTs, now.ts)
     run.state = {
       ...run.state,
       entries: bought,
@@ -291,34 +308,41 @@ export function startReplay(
     }
   }
 
-  function arrive({ order, at, pricedAt, before }: Arriving): void {
-    const { book, reduceOnly, price: limit } = order
+  function arrive({ order, at, pricedAt }: Arriving): void {
+    const { book, reduceOnly } = order
     const held = leaves(book) ? Math.abs(run.position.qty) : 0
     const qty = reduceOnly ? Math.min(order.qty, held) : order.qty
+    if (qty === 0) return
+    const found = priceFound(order, pricedAt)
+    if (found === null) {
+      // It trades nothing, and the rule hears of that at its next look.
+      if (!reduceOnly) run.missed++
+      return
+    }
+    fill(order, found, qty, at)
+    decide(at, false)
+  }
+
+  /**
+   * The price that an order finds at the moment `pricedAt`. Null when it trades
+   * nothing: nobody is there, or the price has passed its limit. An order never
+   * trades past its limit.
+   */
+  function priceFound(
+    { book, price: limit }: Order,
+    pricedAt: number
+  ): Price | null {
     const passed = Math.min(1, (pricedAt - endOf(now.bar)) / stepMs)
     const { last, price } = priceOnArrival(bars, book, now.bar, passed)
-    if (last === null || qty === 0) return
-    // Inside a bar the line points to where the price will end up. Were it to decide
-    // what fills, orders would miss when the price went their way and fill when not.
-    if (book === "bid" ? last > limit : last < limit) return
-    // And were it to make an entry cheaper, a target set from there would be hit too often.
+    if (last === null) return null
+    // Inside a bar the line points to where the price will end up. Were it to make
+    // an entry cheaper, a target set from there would be hit too often.
     const isCheaper = book === "bid" ? price < last : price > last
     const isTooGood = isCheaper && targetWaits && !leaves(book)
     const found = nearest(isTooGood ? last : price, book, bands) ?? last
-    const isWorse = book === "bid" ? found > limit : found < limit
-    const taken =
-      fit && isWorse
-        ? fit(
-            { ...order, price: found, qty },
-            at,
-            run.position,
-            entries(),
-            true
-          )
-        : qty
-    if (taken > 0) fill(order, found, taken, at)
-    else if (!reduceOnly) freeTurn(before, at)
-    decide(at, false)
+    const isPast = (one: Price): boolean =>
+      book === "bid" ? one > limit : one < limit
+    return isPast(last) || isPast(found) ? null : found
   }
 
   /** What happened to the waiting orders in the bar after the last finished one. */
@@ -372,6 +396,7 @@ export function startReplay(
    */
   function fill(order: Order, price: Price, qty: Qty, ts: number): void {
     const { book, postOnly } = order
+    traded.push(order.clientId)
     const fee = feeOnFill(book, price, qty, fees, postOnly ? "maker" : "taker")
     const held = leaves(book) ? Math.abs(run.position.qty) : 0
     const ending = held > 0 && held < qty ? held : qty
@@ -478,7 +503,8 @@ export function startReplay(
     },
     position: () => run.position,
     entries,
-    result: () => ({ trades, unfilled: run.unfilled }),
+    traded: () => traded,
+    result: () => ({ trades, unfilled: run.unfilled, missed: run.missed }),
   }
 }
 

@@ -290,9 +290,11 @@ describe("the price an order gets", () => {
     const no = ruleWith({ entry: NO, exit: { target: 4 } })
     expect(replay(turnBars(falling), no, slow).trades).toMatchObject(kept)
 
+    // It can still be worse, for an order that may pay more.
     const rising = minutes({ 1: [58, 60] })
-    expect(paid(rising, yes, HAND)).toBe(5_100)
-    expect(paid(turnBars(rising), no, HAND)).toBe(5_100)
+    const order = { kind: "take", maxSlippage: 5 } as const
+    expect(paid(rising, { ...yes, order }, HAND)).toBe(5_100)
+    expect(paid(turnBars(rising), { ...no, order }, HAND)).toBe(5_100)
   })
 
   it("is the one some bars later when bars are short", () => {
@@ -313,10 +315,77 @@ describe("the price an order gets", () => {
   it("is never more than the rule pays when a bar is as short as the delay", () => {
     const rule = ruleWith({ order: { kind: "take", maxSlippage: 5 } })
     // It jumps to 60¢ for one second, just when the order gets there. The next one goes out two seconds later.
-    const { trades } = replay(seconds({ 1: [58, 60] }), rule)
+    const { trades, missed } = replay(seconds({ 1: [58, 60] }), rule)
     expect(trades).toMatchObject([
       { entryPrice: 5_000, entryTs: OPEN + 4_000 + BOT },
     ])
+    expect(missed).toBe(1)
+  })
+
+  describe("when it has passed the order's limit", () => {
+    /** Calm for a minute, and then YES costs 88 to 90 cents. */
+    const away = minutes(
+      Object.fromEntries(
+        Array.from({ length: 14 }, (_, i): [number, Row] => [i + 1, [88, 90]])
+      )
+    )
+    const room = (cents: number): Rule =>
+      ruleWith({ order: { kind: "take", maxSlippage: cents } })
+
+    it("is not paid by an order at the price that the rule saw: that order buys nothing", () => {
+      // A second later the price is a sixtieth of the way from 50¢ to 90¢: 50.67¢, and the closest price is 51¢.
+      // The order at 50¢ buys nothing. One look sees that, and the next one buys what is there by then.
+      expect(replay(away, ruleWith())).toMatchObject({
+        trades: [{ entryPrice: 9_000, entryTs: endOf(2) + BOT }],
+        missed: 1,
+      })
+      // When the price comes back, the next order gets the old one, two minutes late.
+      expect(replay(minutes({ 1: [88, 90] }), ruleWith())).toMatchObject({
+        trades: [{ entryPrice: 5_000, entryTs: endOf(2) + BOT }],
+        missed: 1,
+      })
+    })
+
+    it("is paid by an order that may pay that much", () => {
+      expect(replay(away, room(1))).toMatchObject({
+        trades: [{ entryPrice: 5_100, entryTs: endOf(0) + BOT }],
+        missed: 0,
+      })
+      // By hand the order is six seconds on its way: 54¢ by then. Three cents of room are not enough for that.
+      expect(paid(away, room(4), HAND)).toBe(5_400)
+      expect(paid(away, room(3), HAND)).toBe(9_000)
+    })
+
+    it("is the same for somebody who buys NO", () => {
+      const no = (cents: number): Rule => ({ ...room(cents), entry: NO })
+      // NO costs 50¢, and then 90¢. A second later that is 50.67¢, so 51¢.
+      expect(replay(turnBars(away), no(0))).toMatchObject({
+        trades: [{ side: "no", entryPrice: 9_000, entryTs: endOf(2) + BOT }],
+        missed: 1,
+      })
+      expect(replay(turnBars(away), no(1))).toMatchObject({
+        trades: [{ side: "no", entryPrice: 5_100, entryTs: endOf(0) + BOT }],
+        missed: 0,
+      })
+    })
+
+    it("does not matter when the price it finds is the one the rule saw", () => {
+      // 29 cents in a minute are less than half a cent in a second.
+      const { trades, missed } = replay(minutes({ 1: [77, 79] }), ruleWith())
+      expect(trades).toMatchObject([
+        { entryPrice: 5_000, entryTs: endOf(0) + BOT },
+      ])
+      expect(missed).toBe(0)
+    })
+  })
+
+  it("is not there when nobody sells any more: the order buys nothing", () => {
+    // Nobody offers YES in the second in which the order arrives.
+    const { trades, missed } = replay(seconds({ 1: [99, 0] }), ruleWith())
+    expect(trades).toMatchObject([
+      { entryPrice: 5_000, entryTs: OPEN + 4_000 + BOT },
+    ])
+    expect(missed).toBe(1)
   })
 
   it("can be worse than the stop that sent it", () => {
@@ -347,6 +416,15 @@ describe("the price an order gets", () => {
     ])
   })
 
+  it("is not there for a sale when nobody bids, and that is no order to get in that missed", () => {
+    const rule = ruleWith({ exit: { stop: 5 } })
+    // The stop is seen after second 10, and nobody bids in the second in which the sale arrives.
+    const bars = seconds({ 10: [44, 46], 11: [0, 46] })
+    const { trades, missed } = replay(bars, rule)
+    expect(trades).toMatchObject([{ exit: "stop", exitPrice: 4_800 }])
+    expect(missed).toBe(0)
+  })
+
   it("does not exist when nobody buys: then it holds on", () => {
     const rule = ruleWith({ exit: { stop: 5 } })
     const empty: Row = [0, 1]
@@ -370,7 +448,11 @@ describe("a waiting order", () => {
 
   it("is counted when it leaves without a fill", () => {
     // Placed at the end of bars 0, 5 and 10. The rule hears a bar later that it is gone, and waits for one more.
-    expect(replay(minutes(), rule)).toEqual({ trades: [], unfilled: 3 })
+    expect(replay(minutes(), rule)).toEqual({
+      trades: [],
+      unfilled: 3,
+      missed: 0,
+    })
     // Bars 1 to 3 are its three minutes.
     const { trades } = replay(minutes({ 4: [48, 50, 47, 50] }), rule)
     expect(trades).toEqual([])
@@ -1029,39 +1111,46 @@ describe("the money behind a rule", () => {
     ])
   })
 
-  it("is asked again when the price ran past the limit on the way", () => {
+  it("is asked once for each order, with the most that the order can cost", () => {
     const asked: [price: number, qty: number, ts: number, again: boolean][] = []
     const fit: Fit = ({ price, qty }, ts, _held, _entries, hasArrived) => {
       asked.push([price, qty, ts, hasArrived])
-      return asked.length === 1 ? qty : 2 * CONTRACT
-    }
-    const { trades } = replay(jumping, five, { fit })
-    // A sixtieth of the way from 50 to 90 cents is 50.67, and the closest price is 51.
-    // The second time it is told that the order has arrived, so that it is not taken for a new one.
-    expect(asked).toEqual([
-      [5_000, 500, OPEN + 60_000, false],
-      [5_100, 500, OPEN + 60_000 + BOT, true],
-    ])
-    expect(trades).toMatchObject([{ qty: 2 * CONTRACT, entryPrice: 5_100 }])
-  })
-
-  it("is not asked again when the price it finds is no worse than the limit", () => {
-    let asked = 0
-    const fit: Fit = ({ qty }) => {
-      asked++
       return qty
     }
-    replay(minutes(), five, { fit })
-    expect(asked).toBe(1)
+    const room = { ...five, order: { kind: "take", maxSlippage: 5 } } as const
+    const { trades } = replay(jumping, room, { fit })
+    // A sixtieth of the way from 50 to 90 cents is 50.67, and the closest price is 51.
+    // The order pays that, which is less than its limit, so nobody asks again.
+    expect(asked).toEqual([[5_500, 500, OPEN + 60_000, false]])
+    expect(trades).toMatchObject([{ qty: 5 * CONTRACT, entryPrice: 5_100 }])
   })
 
-  it("buys nothing when it cannot pay the worse price, and the rule goes on", () => {
-    let asked = 0
-    const { trades } = replay(jumping, five, {
-      fit: ({ qty }) => (++asked === 2 ? 0 : qty),
-    })
-    // The next look finds YES at 90 cents, and that is where it buys.
+  it("is asked about the next order when one found its price gone", () => {
+    const asked: [price: number, qty: number, ts: number][] = []
+    const fit: Fit = ({ price, qty }, ts) => {
+      asked.push([price, qty, ts])
+      return qty
+    }
+    const { trades, missed } = replay(jumping, five, { fit })
+    // The order at 50 cents finds 51 and buys nothing. One look sees that, and the next one buys at 90 cents.
+    expect(asked).toEqual([
+      [5_000, 500, OPEN + 60_000],
+      [9_000, 500, OPEN + 180_000],
+    ])
     expect(trades).toMatchObject([{ qty: 5 * CONTRACT, entryPrice: 9_000 }])
+    expect(missed).toBe(1)
+  })
+
+  it("is told the name of each order, and an order that did not go out leaves its name to the next", () => {
+    const names: string[] = []
+    const fit: Fit = ({ clientId, qty }) => {
+      names.push(clientId)
+      return names.length === 2 ? 0 : qty
+    }
+    const { trades } = replay(jumping, five, { fit })
+    // The first one went out and found its price gone. The second one did not go out. The third one bought.
+    expect(names).toEqual(["1", "2", "2"])
+    expect(trades).toMatchObject([{ entryTs: OPEN + 300_000 + BOT }])
   })
 
   it("is told which orders that can open a position are out already", () => {
@@ -1103,32 +1192,42 @@ describe("the money behind a rule", () => {
   })
 })
 
-describe("a turn whose order the money does not take on arrival", () => {
-  it("is not one of the buys that the rule may make", () => {
-    // Our odds say 99% all the time. YES costs 50 cents for a minute and 90 cents after that.
-    const bars = barsFrom(
-      Array.from({ length: 15 }, (_, bar): Row =>
-        bar === 0 ? [48, 50] : [88, 90]
-      ),
-      { odds: new Uint16Array(15).fill(9_900) }
-    )
-    const once: Rule = {
-      ...EVERY_MINUTE,
-      entry: { kind: "edge", minEdge: 1, odds: "model" },
-      maxEntries: 1,
-    }
-    // The first order finds 51 cents where its limit was 50, and the money takes none of it at that price.
-    const fit: Fit = ({ qty }, _ts, _held, _entries, hasArrived) =>
-      hasArrived ? 0 : qty
-    const { trades } = replay(bars, once, { fit })
-    // So the one buy is still to come, and the next turn makes it at 90 cents.
-    expect(trades).toMatchObject([
-      { entryPrice: 9_000, entryTs: OPEN + 120_000 + BOT, exit: "result" },
-    ])
-    // Without the money in the way the first order fills at the 51 cents, and that was the one buy.
-    expect(replay(bars, once).trades).toMatchObject([
-      { entryPrice: 5_100, entryTs: OPEN + 60_000 + BOT },
-    ])
+describe("a turn whose order found its price gone", () => {
+  // Our odds say 99% all the time. YES costs 50 cents for a minute and 90 cents after that.
+  const bars = barsFrom(
+    Array.from({ length: 15 }, (_, bar): Row =>
+      bar === 0 ? [48, 50] : [88, 90]
+    ),
+    { odds: new Uint16Array(15).fill(9_900) }
+  )
+  const turns = (maxEntries: number, maxSlippage: number): Rule => ({
+    ...EVERY_MINUTE,
+    entry: { kind: "edge", minEdge: 1, odds: "model" },
+    order: { kind: "take", maxSlippage },
+    maxEntries,
+  })
+
+  it("was one of the buys that the rule may make, as in the bot", () => {
+    // The first order finds 51 cents where its limit was 50, and buys nothing. It went out, so the one buy is used up.
+    expect(replay(bars, turns(1, 0))).toEqual({
+      trades: [],
+      unfilled: 0,
+      missed: 1,
+    })
+    // With a second buy to make, the next turn buys at 90 cents.
+    expect(replay(bars, turns(2, 0))).toMatchObject({
+      trades: [
+        { entryPrice: 9_000, entryTs: OPEN + 120_000 + BOT, exit: "result" },
+      ],
+      missed: 1,
+    })
+  })
+
+  it("does not happen to an order that may pay more: it buys at the price that is there", () => {
+    expect(replay(bars, turns(1, 5))).toMatchObject({
+      trades: [{ entryPrice: 5_100, entryTs: OPEN + 60_000 + BOT }],
+      missed: 0,
+    })
   })
 })
 
@@ -1195,12 +1294,34 @@ describe("a replay that goes one step at a time", () => {
     expect(steps.position()).toBe(held)
   })
 
+  it("names the orders that traded, in the order they did, and none that bought nothing", () => {
+    const all = (bars: MarketBars, rule: Rule): readonly string[] => {
+      const steps = startReplay(bars, settings(rule))
+      expect(steps.traded()).toEqual([])
+      while (steps.nextTs() !== null) steps.step()
+      return steps.traded()
+    }
+    // The purchase and the sale at the stop.
+    const stops = ruleWith({ exit: { stop: 5 } })
+    expect(all(minutes({ 3: [30, 32] }), stops)).toEqual(["1", "2"])
+    // Calm, and then 88 to 90 cents: the first order finds its price gone, and the second one buys.
+    const away = minutes(
+      Object.fromEntries(
+        Array.from({ length: 14 }, (_, i): [number, Row] => [i + 1, [88, 90]])
+      )
+    )
+    expect(all(away, ruleWith())).toEqual(["2"])
+    // A bid that nobody takes is the first order, and the one after it is taken.
+    const waits = ruleWith({ order: WAIT })
+    expect(all(minutes({ 7: [48, 50, 47, 50] }), waits)).toEqual(["2"])
+  })
+
   it("is over at once for a market that never was open", () => {
     const steps = startReplay(
       minutes({}, { closeTs: OPEN }),
       settings(ruleWith())
     )
     expect(steps.nextTs()).toBeNull()
-    expect(steps.result()).toEqual({ trades: [], unfilled: 0 })
+    expect(steps.result()).toEqual({ trades: [], unfilled: 0, missed: 0 })
   })
 })

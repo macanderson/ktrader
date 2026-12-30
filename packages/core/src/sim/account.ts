@@ -10,19 +10,24 @@
  *
  * - What the account is worth is its cash plus what is open at what it cost, the
  *   way the bot counts it. Nothing that happens later plays a part.
- * - An order never opens more than the largest order its owner set, and never
- *   costs more than the cash at hand, at its own limit and with its fee. Cash that
- *   another order out there may still need is not at hand. What the cash does not
- *   cover is cut off, and an order that cannot pay for one contract is not sent.
+ * - An order never opens more than the largest order, when its owner set one, and
+ *   never costs more than the cash at hand, at its own limit and with its fee. Cash
+ *   that another order out there may still need is not at hand. What the cash does
+ *   not cover is cut off, and an order that cannot pay for one contract is not sent.
+ * - The data does not say how many contracts the best price offered. So no order
+ *   is cut there, and the result counts the orders that were larger than the best
+ *   price usually offers.
  * - Markets that are open at the same time share the cash. At the same moment the
  *   one that opened first goes first.
  *
  * The range says what the same days could have brought in another order. A day is
  * not played again as a growth factor: a day that doubled a small account does not
- * double a large one whose orders stop at the largest order. So every order is
- * written down with the way its size answers to the size of the account, and a day
- * that is drawn again trades the sizes that the same settings give it there.
+ * double a large one whose orders stop at the largest order, and it does nothing
+ * for one that cannot pay for a contract. So every order is written down with the
+ * way its size answers to the size of the account, and a day that is drawn again
+ * trades the sizes that the same settings give it there, in whole contracts.
  */
+import { USUAL_OFFER } from "../account"
 import type {
   AccountMonth,
   AccountRange,
@@ -71,6 +76,8 @@ const SAME = SCALE_POWERS * SCALE_STEPS
 /** The sizer is asked about accounts this many times as large, to see how its answer grows. */
 const FINE = 1_024
 const VAST = 2 ** 40
+/** A size this close below a whole contract is that contract: the sizer counts the same way. */
+const NEARLY = 1e-9
 
 type Hooks = Required<Pick<ReplaySettings, "sizeOf" | "fit">>
 
@@ -94,11 +101,14 @@ export function accountProblem({
   start,
   money,
   mostContracts,
+  usualOffer = null,
 }: AccountSettings): string | null {
   if (!(Number.isSafeInteger(start) && start > 0))
     return "The account has to start with some money."
   if (mostContracts !== null && !(mostContracts >= 1))
     return "The largest order has to be one contract or more."
+  if (usualOffer !== null && !(usualOffer >= 1))
+    return "What the best price offers has to be one contract or more."
   const { sizing, minTrade, maxTrade } = money
   if (!(sizeIn(sizing) > 0 && sizeIn(sizing) < Infinity))
     return "The size of a trade has to be more than zero."
@@ -180,6 +190,16 @@ const mostPriced = ({ multiplier }: FeeSchedule): Qty =>
 /** What became of an order that the money made smaller: cut to the largest order, or to the cash at hand. */
 type Cut = "capped" | "trimmed" | null
 
+/** What the account wrote down about an order that went out to open a position, for the moment it trades. */
+interface Sent {
+  /** When it went out. */
+  ts: number
+  sized: Sized
+  cut: Cut
+  /** Whether it is larger than the best price usually offers. */
+  isBeyond: boolean
+}
+
 /** What one market adds to the account, as of its last step. */
 interface Share {
   position: Position
@@ -191,12 +211,13 @@ interface Share {
   isRefused: boolean
   /** For the size that was last worked out for each side: how it grows with the account. Only asked when the order goes out. */
   grows: Partial<Record<Side, () => Growth>>
+  /** Its orders that went out to open a position and have not traded, by name. */
+  sent: Map<string, Sent>
+  /** How many of its orders that traded are counted. */
+  counted: number
   /** The orders that opened its positions, and when the first of them went out. */
   sized: Sized[]
   firstTs: number
-  /** The order on its way that trades at once, and what it was counted as when it went out. */
-  onWay: Sized | null
-  cut: Cut
 }
 
 const newShare = (ticker: string): Share => ({
@@ -206,10 +227,10 @@ const newShare = (ticker: string): Share => ({
   aside: 0,
   isRefused: false,
   grows: {},
+  sent: new Map(),
+  counted: 0,
   sized: [],
   firstTs: 0,
-  onWay: null,
-  cut: null,
 })
 
 /** One market at the table. */
@@ -260,12 +281,17 @@ const byOpen = (a: MarketBars, b: MarketBars): number =>
   (a.ticker < b.ticker ? -1 : a.ticker > b.ticker ? 1 : 0)
 
 export function runAccount(input: AccountInput): AccountResult {
-  const { settings, fees, from, to } = input
-  const { start } = settings
+  const { fees, from, to } = input
+  const { start, usualOffer = USUAL_OFFER } = input.settings
+  const settings: AccountSettings = { ...input.settings, usualOffer }
+  const { sizing, minTrade, maxTrade } = settings.money
   // The size of the account is its own: the bot's starting money plays no part here.
+  // The smallest and the largest trade are sums here, and none of the bot's shares of the account comes along.
   const money: BotMoney = {
     ...DEFAULT_MONEY,
-    ...settings.money,
+    sizing,
+    minTrade,
+    maxTrade,
     bankroll: start,
     openedTs: 0,
   }
@@ -274,19 +300,25 @@ export function runAccount(input: AccountInput): AccountResult {
     settings.mostContracts === null
       ? priced
       : Math.min(Math.floor(settings.mostContracts * CONTRACT), priced)
+  /** An order of more than this is more than the best price usually offers. */
+  const offered = usualOffer === null ? Infinity : usualOffer * CONTRACT
   const inTurns = input.rule.every !== undefined
 
   /** The account, with every market counted as of its last step. */
   let cash = start
   let worth = start
   let aside = 0
-  let [capped, trimmed, skipped] = [0, 0, 0]
+  let [capped, trimmed, skipped, unstaked, beyond, missed] = [0, 0, 0, 0, 0, 0]
   const moves: Move[] = []
   const trades: BacktestTrade[] = []
 
-  const leaveOut = (share: Share): void => {
+  /** A trade that is not made: the settings gave it no stake, or the cash does not pay for one contract. */
+  const leaveOut = (share: Share, why: "no stake" | "no cash"): void => {
     // A rule that buys in turns asks once a turn. Any other rule asks again at every look, and that is still one trade.
-    if (inTurns || !share.isRefused) skipped++
+    if (inTurns || !share.isRefused) {
+      if (why === "no stake") unstaked++
+      else skipped++
+    }
     share.isRefused = true
   }
   const count = (cut: Cut, by: number): void => {
@@ -296,12 +328,13 @@ export function runAccount(input: AccountInput): AccountResult {
 
   const { kind } = money.sizing
   const isFixed = kind === "contracts" || kind === "dollars"
-  const hasBounds = money.minTrade > 0 || money.maxTrade !== null
   const unbound: BotMoney = { ...money, minTrade: 0, maxTrade: null }
   /**
    * How the size that the sizer gave grows with the account. The sizer is asked
    * about the same market in accounts of other sizes, with what is held grown
-   * alike. So none of its sums is written down a second time here.
+   * alike. So none of its sums is written down a second time here: its answer in
+   * a vast account without bounds says how fast the size grows, its answer in a
+   * tiny account is the least it buys, and its answer in a vast one the most.
    */
   const growthOf = (
     qty: Qty,
@@ -319,10 +352,11 @@ export function runAccount(input: AccountInput): AccountResult {
           cost: position.cost * times,
         },
       })
-    const raw = ask(unbound, FINE) / FINE
-    return hasBounds
-      ? { raw, least: ask(money, 1 / VAST), most: ask(money, VAST) }
-      : { raw, least: 0, most: Infinity }
+    return {
+      raw: ask(unbound, FINE) / FINE,
+      least: ask(money, 1 / VAST),
+      most: money.maxTrade === null ? Infinity : ask(money, VAST),
+    }
   }
 
   const hooksOf = (share: Share): Hooks => ({
@@ -339,10 +373,10 @@ export function runAccount(input: AccountInput): AccountResult {
       // When enough is held already, the size is at work, and no trade is left out.
       const flat = { ...view, position: flatPosition(position.ticker) }
       const isEnough = position.qty !== 0 && sizer(rule, side, price, flat) > 0
-      if (!isEnough) leaveOut(share)
+      if (!isEnough) leaveOut(share, "no stake")
       return 0
     },
-    fit(order, ts, held, entries, hasArrived) {
+    fit(order, ts, held, entries) {
       const closing = closes(order, held)
         ? Math.min(order.qty, Math.abs(held.qty))
         : 0
@@ -356,36 +390,18 @@ export function runAccount(input: AccountInput): AccountResult {
       const back = freed > 0 ? proceedsOf(order, freed, fees) : 0
       const free = cash - share.cash + mine - needed + back - ROUNDING
       // The fee of many contracts is never more than that many fees of one, so this many can be paid for.
-      const paysFor = Math.max(
-        0,
-        Math.floor(free / stakeOf(order, CONTRACT, fees)) * CONTRACT
-      )
+      const payable =
+        Math.max(0, free / stakeOf(order, CONTRACT, fees)) * CONTRACT
+      const paysFor = Math.floor(payable / CONTRACT) * CONTRACT
       const bought = Math.min(wanted, paysFor)
-      // An order that finds a worse price is looked at a second time. It is still one trade, and it is counted once.
-      const sized = hasArrived ? share.onWay : null
-      const before = sized ? share.cut : null
       if (bought <= 0) {
-        count(before, -1)
-        if (sized) share.sized.splice(share.sized.indexOf(sized), 1)
-        share.onWay = null
-        if (wanted > 0) leaveOut(share)
+        if (wanted > 0) leaveOut(share, "no cash")
         else capped++
         return freed
       }
       share.isRefused = false
       const cut: Cut =
-        bought < wanted ? "trimmed" : wanted < asked ? "capped" : before
-      if (cut !== before) {
-        count(before, -1)
-        count(cut, 1)
-      }
-      const stake = stakeOf(order, bought, fees)
-      if (sized) {
-        sized.stake = stake
-        sized.scaling.cash = paysFor
-        share.cut = cut
-        return freed + bought
-      }
+        bought < wanted ? "trimmed" : wanted < asked ? "capped" : null
       const side = order.book === "bid" ? "yes" : "no"
       const growth = share.grows[side]?.() ?? {
         raw: 0,
@@ -395,32 +411,54 @@ export function runAccount(input: AccountInput): AccountResult {
       share.grows[side] = undefined
       // The part of the order that opens a position. The rest of it sets off what is held.
       const part = asked / order.qty
-      const one: Sized = {
-        stake,
+      const sized: Sized = {
+        stake: stakeOf(order, bought, fees),
         scaling: {
           raw: growth.raw * part,
           least: growth.least * part,
           most: growth.most * part,
           cap: bound,
-          cash: paysFor,
+          cash: payable,
         },
       }
-      if (share.sized.length === 0) share.firstTs = ts
-      share.sized.push(one)
-      if (!order.postOnly) {
-        share.onWay = one
-        share.cut = cut
-      }
+      // Whether the order trades is not known yet. It is counted when it does.
+      share.sent.set(order.clientId, {
+        ts,
+        sized,
+        cut,
+        isBeyond: bought > offered,
+      })
       return freed + bought
     },
   })
 
+  /**
+   * Counts the orders of a market that traded since the last time. An order that
+   * went out and bought nothing is in no count, and no day of the range has it.
+   */
+  const countTraded = ({ steps, share }: Seat): void => {
+    const traded = steps.traded()
+    while (share.counted < traded.length) {
+      const name = traded[share.counted++]
+      const one = name === undefined ? undefined : share.sent.get(name)
+      // An order that only closed what was held has nothing written down.
+      if (name === undefined || one === undefined) continue
+      share.sent.delete(name)
+      count(one.cut, 1)
+      if (one.isBeyond) beyond++
+      if (share.sized.length === 0) share.firstTs = one.ts
+      share.sized.push(one.sized)
+    }
+  }
+
   /** Counts what a market did in its last step, at the moment `ts`. */
-  const book = ({ steps, share }: Seat, ts: number): void => {
+  const book = (seat: Seat, ts: number): void => {
+    const { steps, share } = seat
     const position = steps.position()
     const entries = steps.entries()
     if (position === share.position && entries.length + share.aside === 0)
       return
+    countTraded(seat)
     const mine = position.realized - position.fees
     const needs = setAside(entries, position, fees)
     if (mine !== share.worth) moves.push({ ts, worth: mine - share.worth })
@@ -458,7 +496,9 @@ export function runAccount(input: AccountInput): AccountResult {
       sink(table, first)
       continue
     }
-    for (const trade of first.steps.result().trades) trades.push(trade)
+    const done = first.steps.result()
+    for (const trade of done.trades) trades.push(trade)
+    missed += done.missed
     const { sized, firstTs, worth: made } = first.share
     if (sized.length > 0) byDay.add(dayAt(starts, firstTs), made, sized)
     const last = table.pop()
@@ -485,6 +525,9 @@ export function runAccount(input: AccountInput): AccountResult {
     capped,
     trimmed,
     skipped,
+    unstaked,
+    ...(usualOffer === null ? {} : { beyondOffer: beyond }),
+    missed,
     fees: trades.reduce((sum, trade) => sum + trade.fees, 0),
     monthlyGrowth: days < 2 ? null : monthlyGrowth(start, path.end, days),
     byMonth: monthsOf(path.days, tradesOn),
@@ -649,11 +692,12 @@ export function drawDays(count: number, random: Random): number[] {
 }
 
 /**
- * How the size of one order answers to the size of the account. All of it is in
- * contracts, for the account as it was. In an account `scale` times as large the
- * sizer wants `raw` times `scale`, kept between `least` and `most`. A size that is
- * fixed has no `raw`, and its `least` is that size. The order then stops at `cap`,
- * the largest order, and at what the cash pays for, which grows with the account.
+ * How the size of one order answers to the size of the account. All of it counts
+ * contracts the way a `Qty` does, for the account as it was, and none of it need
+ * be a whole contract. In an account `scale` times as large the sizer wants `raw`
+ * times `scale`, kept between `least` and `most`. A size that is fixed has no
+ * `raw`, and its `least` is that size. The order then stops at `cap`, the largest
+ * order, and at what the cash pays for, which grows with the account.
  */
 export interface Scaling {
   raw: number
@@ -665,11 +709,17 @@ export interface Scaling {
 
 type Growth = Pick<Scaling, "raw" | "least" | "most">
 
-/** How large an order would have been in an account `scale` times as large. */
-export const sizeAt = (
+/**
+ * How large an order would have been in an account `scale` times as large: whole
+ * contracts, as the bot buys them, and none where that is less than one.
+ */
+export function sizeAt(
   { raw, least, most, cap, cash }: Scaling,
   scale: number
-): number => Math.min(cap, cash * scale, most, Math.max(least, raw * scale))
+): Qty {
+  const size = Math.min(cap, cash * scale, most, Math.max(least, raw * scale))
+  return Math.floor(size / CONTRACT + NEARLY) * CONTRACT
+}
 
 /** One order that opened a position: what it cost with its fee, and how its size grows with the account. */
 export interface Sized {
@@ -687,7 +737,9 @@ export type DayOutcome = (worth: number) => number
  * A market's profit is shared among the orders that opened its positions, by what
  * they cost. In another account each order has the size that the same settings
  * give it there, and it makes that much more or less. The whole day is taken as
- * that many times larger or smaller, from its first trade to its last.
+ * that many times larger or smaller, from its first trade to its last. Its profit
+ * is worked out for a row of sizes of account, and for a size in between it lies
+ * on the straight line between its two neighbours.
  */
 export function dayBook(days: number): {
   /** A market that began on `day` and made `profit` in all, with the orders that opened its positions. */
@@ -732,7 +784,7 @@ export function dayBook(days: number): {
 function profitAt(table: Float64Array, scale: number): number {
   const last = table.length - 1
   const at = (Math.log10(scale) + SCALE_POWERS) * SCALE_STEPS
-  // Smaller than the smallest: every order shrinks with the account.
+  // Smaller than the smallest: whatever an account that small still trades shrinks with it.
   if (!(at > 0)) return ((table[0] ?? 0) * scale) / (SCALES[0] ?? 1)
   // Larger than the largest: every order has long reached its bound.
   if (at >= last) return table[last] ?? 0

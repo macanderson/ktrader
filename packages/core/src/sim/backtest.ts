@@ -77,6 +77,8 @@ export interface BacktestRun {
   trades: BacktestTrade[]
   /** Waiting orders to get in that never filled. */
   unfilled: number
+  /** Orders to get in that were to trade at once, and found their price gone or nobody there. */
+  missed: number
   /** Parts of the rule that had no effect, because their data is missing. */
   ignored: BacktestResult["ignored"]
 }
@@ -88,8 +90,8 @@ export interface BacktestRun {
  * rule cannot be tested on this data.
  */
 export function replayRun(input: BacktestInput): BacktestRun {
-  const { markets, trades, unfilled, ignored } = replayAll(input)
-  return { markets, trades, unfilled, ignored }
+  const { markets, trades, unfilled, missed, ignored } = replayAll(input)
+  return { markets, trades, unfilled, missed, ignored }
 }
 
 interface Replayed extends BacktestRun {
@@ -160,6 +162,7 @@ function replayAll(input: BacktestInput): Replayed {
     markets,
     trades: replays.flatMap((replay) => replay.trades).sort(inOrder),
     unfilled: replays.reduce((sum, replay) => sum + replay.unfilled, 0),
+    missed: replays.reduce((sum, replay) => sum + replay.missed, 0),
     ignored: news.includes(null) ? ["skipNews"] : [],
     wanted: [...wanted],
     accountSettingsOf: settingsOn(accountNights),
@@ -201,6 +204,7 @@ export function runBacktest(input: BacktestInput): BacktestResult {
     equity: equity(trades, start),
     trades: trades.slice(-MAX_TRADES),
     unfilled: run.unfilled,
+    missed: run.missed,
     verdict: judge(all, firstHalf, secondHalf, needed),
     tried,
     neededT: needed,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { DEFAULT_ACCOUNT } from "../account"
+import { DEFAULT_ACCOUNT, USUAL_OFFER } from "../account"
 import type { AccountResult, AccountSettings } from "../account"
 import type { MarketBars } from "../backtest"
 import { createRandom } from "../math/random"
@@ -112,7 +112,8 @@ describe("an account that trades a rule", () => {
   it("buys the same number of contracts every time", () => {
     const account = money({ kind: "contracts", contracts: 3 })
     expect(trade(BUY, [calm()], account)).toEqual({
-      settings: account,
+      // The settings as the run used them: what the best price offers is filled in.
+      settings: { ...account, usualOffer: USUAL_OFFER },
       end: 100 * DOLLAR + 3 * WIN,
       // The fee is gone the moment the contracts are bought. They count at what they cost until the result.
       lowest: 100 * DOLLAR - 3 * FEE,
@@ -125,6 +126,9 @@ describe("an account that trades a rule", () => {
       capped: 0,
       trimmed: 0,
       skipped: 0,
+      unstaked: 0,
+      beyondOffer: 0,
+      missed: 0,
       fees: 3 * FEE,
       monthlyGrowth: null,
       byMonth: [
@@ -308,12 +312,40 @@ describe("an account that trades a rule", () => {
     ])
   })
 
-  it("leaves a trade out when the stake does not buy one contract", () => {
+  it("leaves a trade out when the sum for a trade does not buy one contract", () => {
+    // That is the owner's number, and not the cash: it is counted by itself.
     const account = money({ kind: "dollars", dollars: 300_000 })
-    expect(trade(BUY, [calm()], account)).toMatchObject({
+    expect(trade(BUY, daily(2), account)).toMatchObject({
       end: 100 * DOLLAR,
       trades: 0,
-      skipped: 1,
+      skipped: 0,
+      unstaked: 2,
+    })
+  })
+
+  it("leaves a trade out when the odds do not beat the price, with a stake by the edge", () => {
+    // Our odds say 50%, and a contract costs 51.75¢: the Kelly stake is nothing.
+    const even = calm({ odds: new Uint16Array(15).fill(5_000) })
+    const account = money({ kind: "kelly", fraction: 0.5 })
+    expect(trade(BUY, [even], account)).toMatchObject({
+      end: 100 * DOLLAR,
+      trades: 0,
+      skipped: 0,
+      unstaked: 1,
+    })
+  })
+
+  it("buys one contract when the stake is too small for one, as the bot does", () => {
+    // One percent of $10 is 10¢, and a contract costs 51.75¢.
+    const account = money(
+      { kind: "percent", percent: 1 },
+      { start: 10 * DOLLAR }
+    )
+    expect(trade(BUY, [calm()], account)).toMatchObject({
+      end: 10 * DOLLAR + WIN,
+      trades: 1,
+      skipped: 0,
+      unstaked: 0,
     })
   })
 
@@ -349,32 +381,63 @@ describe("an account that trades a rule", () => {
     })
   })
 
-  /** Calm for a minute, then YES jumps to 88 to 90 cents. An order that is on its way finds 51 cents. */
+  /**
+   * Calm for a minute, then YES jumps to 88 to 90 cents. An order that is on its way
+   * finds 51 cents: a sixtieth of the way, at the closest price.
+   */
   const jumping = barsFrom(
     Array.from({ length: 15 }, (_, bar): Row =>
       bar === 0 ? [48, 50] : [88, 90]
     )
   )
+  /** The same, and after one minute up there YES costs 8 to 10 cents. */
+  const back = barsFrom(
+    Array.from({ length: 15 }, (_, bar): Row =>
+      bar === 0 ? [48, 50] : bar === 1 ? [88, 90] : [8, 10]
+    )
+  )
+  /** May pay up to 5 cents more than the price it saw. */
+  const WITH_ROOM = ruleWith({ order: { kind: "take", maxSlippage: 5 } })
 
-  it("counts an order once that the cash cut when it went out and again when it arrived", () => {
-    // 200 contracts are asked for. $100 pay for 193 at 50¢, and for 189 at the 51¢ that the order finds.
+  it("does not count an order that went out and found its price gone", () => {
+    // 200 contracts are asked for. $100 pay for 193 at 50¢, and that order finds 51¢ and buys nothing.
+    // Two minutes later YES costs 10¢, and all 200 are bought for $20 and a fee of $1.26.
+    const account = money({ kind: "contracts", contracts: 200 })
+    expect(trade(BUY, [back], account)).toMatchObject({
+      end: 100 * DOLLAR + 200 * 900_000 - 1_260_000,
+      fees: 1_260_000,
+      trades: 1,
+      capped: 0,
+      // The order that the cash cut never traded.
+      trimmed: 0,
+      skipped: 0,
+      missed: 1,
+    })
+  })
+
+  it("counts the order that trades after one that found its price gone", () => {
+    // The first order finds 51¢ and buys nothing. At 90¢ a contract costs 90.63¢ with its fee, and $100 pay for 110.
     const account = money({ kind: "contracts", contracts: 200 })
     expect(trade(BUY, [jumping], account)).toMatchObject({
-      fees: 3_306_200,
+      end: 100 * DOLLAR + 110 * 100_000 - 693_000,
+      fees: 693_000,
       trades: 1,
       capped: 0,
       trimmed: 1,
       skipped: 0,
+      missed: 1,
     })
   })
 
   it("counts an order as cut to the cash when the largest order cut it first", () => {
     const account = money(
       { kind: "contracts", contracts: 200 },
-      { mostContracts: 193 }
+      { mostContracts: 195 }
     )
-    expect(trade(BUY, [jumping], account)).toMatchObject({
-      fees: 3_306_200,
+    // $100 pay for 193 contracts at 51.75¢.
+    expect(trade(BUY, [calm()], account)).toMatchObject({
+      end: 100 * DOLLAR + 193 * WIN,
+      fees: 193 * FEE,
       trades: 1,
       capped: 0,
       trimmed: 1,
@@ -382,8 +445,9 @@ describe("an account that trades a rule", () => {
     })
   })
 
-  it("counts an order as left out when the price it finds is more than the account has", () => {
-    // 52¢ pay for one contract at 50¢ with its fee of 1.75¢, and not for one at 51¢ with 1.7493¢.
+  it("leaves a trade out when the price has run to more than the account has", () => {
+    // 52¢ pay for one contract at 50¢ with its fee of 1.75¢. That order finds 51¢ and buys nothing.
+    // The next one would cost 90.63¢.
     const account = money(
       { kind: "contracts", contracts: 2 },
       { start: 520_000 }
@@ -394,21 +458,121 @@ describe("an account that trades a rule", () => {
       capped: 0,
       trimmed: 0,
       skipped: 1,
+      missed: 1,
     })
   })
 
-  it("pays the price it finds: when that is worse than the limit, the money buys fewer", () => {
-    // All of $100 goes in: 193 contracts at 50¢ cost $99.8775. On the way YES jumps towards 90¢,
-    // and the order finds 51¢. With its fee a contract costs 52.7493¢ there, and $100 pay for 189.
+  it("keeps the cash for the most that an order can cost, and pays the price that the order finds", () => {
+    // All of $100 goes in: 193 contracts at the 50¢ that the rule saw. The order may pay 55¢, where
+    // a contract costs 56.74¢ with its fee, so the cash lets 176 of them go out.
     const account = money({ kind: "percent", percent: 100 })
-    // 189 at 51¢ cost $96.39 and a fee of $3.306177, which the balance rounds up to $3.3062.
-    const fees = 3_306_200
-    expect(trade(BUY, [jumping], account)).toMatchObject({
-      end: 100 * DOLLAR + 189 * 490_000 - fees,
+    // They find 51¢: $89.76 and a fee of $3.078768, which the balance rounds up to $3.0788.
+    const fees = 3_078_800
+    expect(trade(WITH_ROOM, [jumping], account)).toMatchObject({
+      end: 100 * DOLLAR + 176 * 490_000 - fees,
       lowest: 100 * DOLLAR - fees,
       fees,
       trades: 1,
       trimmed: 1,
+      missed: 0,
+    })
+  })
+
+  describe("with an order that is larger than the best price offers", () => {
+    /** Everything goes into one trade: $5,000 buy 9,661 contracts at 51.75¢. */
+    const all = (changes: Partial<AccountSettings> = {}): AccountSettings =>
+      money(
+        { kind: "percent", percent: 100 },
+        { start: 5_000 * DOLLAR, ...changes }
+      )
+
+    it("has no largest order unless its owner sets one", () => {
+      expect(DEFAULT_ACCOUNT.mostContracts).toBeNull()
+      expect(trade(BUY, [calm()], all())).toMatchObject({
+        end: 5_000 * DOLLAR + 9_661 * WIN,
+        trades: 1,
+        capped: 0,
+        trimmed: 0,
+      })
+    })
+
+    it("fills it whole and counts it, by the size in the settings or else by 2,000 contracts", () => {
+      expect(USUAL_OFFER).toBe(2_000)
+      const result = trade(BUY, [calm()], all())
+      expect(result.settings.usualOffer).toBe(2_000)
+      expect(result.beyondOffer).toBe(1)
+      // An order of just that size is not larger.
+      expect(trade(BUY, [calm()], all({ usualOffer: 9_661 }))).toMatchObject({
+        end: 5_000 * DOLLAR + 9_661 * WIN,
+        beyondOffer: 0,
+      })
+      expect(trade(BUY, [calm()], all({ usualOffer: 9_660 }))).toMatchObject({
+        end: 5_000 * DOLLAR + 9_661 * WIN,
+        beyondOffer: 1,
+      })
+    })
+
+    it("counts nothing when the settings say so", () => {
+      const result = trade(BUY, [calm()], all({ usualOffer: null }))
+      expect(result.settings.usualOffer).toBeNull()
+      expect(result).not.toHaveProperty("beyondOffer")
+    })
+
+    it("counts it also when the largest order cut it, as long as it is still larger", () => {
+      expect(trade(BUY, [calm()], all({ mostContracts: 3_000 }))).toMatchObject(
+        { end: 5_000 * DOLLAR + 3_000 * WIN, capped: 1, beyondOffer: 1 }
+      )
+      expect(trade(BUY, [calm()], all({ mostContracts: 1_500 }))).toMatchObject(
+        { end: 5_000 * DOLLAR + 1_500 * WIN, capped: 1, beyondOffer: 0 }
+      )
+    })
+
+    it("counts it when it trades, and not when it found its price gone", () => {
+      // All of $100 goes in. The 193 contracts at 50¢ find 51¢ and buy nothing. At 90¢ the $100 buy 110.
+      const account = (usualOffer: number): AccountSettings =>
+        money({ kind: "percent", percent: 100 }, { usualOffer })
+      expect(trade(BUY, [jumping], account(150))).toMatchObject({
+        end: 100 * DOLLAR + 110 * 100_000 - 693_000,
+        beyondOffer: 0,
+        missed: 1,
+      })
+      expect(trade(BUY, [jumping], account(100))).toMatchObject({
+        beyondOffer: 1,
+        missed: 1,
+      })
+    })
+
+    it("does not count it when it buys nothing at all", () => {
+      // YES costs 1¢, and two contracts with their fee cost 2.14¢. The account has 2.15¢. On the way
+      // the price runs away, and the order buys nothing. After that one contract costs 99.07¢.
+      const cheap = barsFrom(
+        Array.from({ length: 15 }, (_, bar): Row =>
+          bar === 0 ? [0.5, 1] : [97, 99]
+        )
+      )
+      const atAnyPrice = ruleWith({
+        filters: { price: { min: 1, max: 99 }, maxSpread: 100 },
+      })
+      const account = money(
+        { kind: "contracts", contracts: 2 },
+        { start: 21_500, usualOffer: 1 }
+      )
+      expect(trade(atAnyPrice, [cheap], account)).toMatchObject({
+        end: 21_500,
+        trades: 0,
+        skipped: 1,
+        beyondOffer: 0,
+        missed: 1,
+      })
+      // With a little more money the two contracts are bought at 1¢, and they are more than one.
+      const calmCheap = barsFrom(
+        Array.from({ length: 15 }, (): Row => [0.5, 1])
+      )
+      expect(trade(atAnyPrice, [calmCheap], account)).toMatchObject({
+        trades: 1,
+        skipped: 0,
+        beyondOffer: 1,
+      })
     })
   })
 })
@@ -639,6 +803,11 @@ describe("an account and the run it belongs to", () => {
     expect(accountProblem(money(one, { mostContracts: 0 }))).toBe(
       "The largest order has to be one contract or more."
     )
+    expect(accountProblem(money(one, { usualOffer: 0 }))).toBe(
+      "What the best price offers has to be one contract or more."
+    )
+    expect(accountProblem(money(one, { usualOffer: null }))).toBeNull()
+    expect(accountProblem(money(one, { usualOffer: 1 }))).toBeNull()
     for (const sizing of [
       { kind: "kelly", fraction: 0 },
       { kind: "percent", percent: Number.NaN },
@@ -843,28 +1012,38 @@ describe("growth in a month", () => {
 describe("an order in an account of another size", () => {
   const contracts = (scaling: Scaling, scale: number): number =>
     sizeAt(scaling, scale) / CONTRACT
-  /** The sizer wanted 10.4 contracts. The cash paid for 193, and an order stops at 2,000. */
+  /** The sizer wanted 10.4 contracts. The cash paid for 193.7, and an order stops at 2,000. */
   const free: Scaling = {
     raw: 10.4 * CONTRACT,
     least: 0,
     most: Infinity,
     cap: 2_000 * CONTRACT,
-    cash: 193 * CONTRACT,
+    cash: 193.7 * CONTRACT,
   }
 
   it("grows with the account until it reaches the largest order", () => {
-    expect(contracts(free, 1)).toBe(10.4)
-    expect(contracts(free, 0.5)).toBe(5.2)
+    expect(contracts(free, 1)).toBe(10)
     expect(contracts(free, 100)).toBe(1_040)
     expect(contracts(free, 1_000)).toBe(2_000)
     expect(contracts(free, 1_000_000)).toBe(2_000)
   })
 
+  it("buys whole contracts, and none where the account is too small for one", () => {
+    // Half the account wants 5.2 contracts and buys 5.
+    expect(contracts(free, 0.5)).toBe(5)
+    expect(contracts(free, 0.25)).toBe(2)
+    // A tenth of it wants 1.04 contracts. A little less than that wants less than one.
+    expect(contracts(free, 0.1)).toBe(1)
+    expect(contracts(free, 0.09)).toBe(0)
+    // What is as good as a whole contract is one: three times a third of a contract.
+    expect(contracts({ ...free, raw: CONTRACT / 3 }, 3)).toBe(1)
+  })
+
   it("is cut to the cash in every size of account when it was cut to the cash", () => {
-    // The sizer wanted 250, and the cash paid for 193.
+    // The sizer wanted 250, and the cash paid for 193.7.
     const short = { ...free, raw: 250 * CONTRACT }
     expect(contracts(short, 1)).toBe(193)
-    expect(contracts(short, 2)).toBe(386)
+    expect(contracts(short, 2)).toBe(387)
     expect(contracts(short, 20)).toBe(2_000)
   })
 
@@ -873,8 +1052,9 @@ describe("an order in an account of another size", () => {
     expect(contracts(fixed, 1)).toBe(10)
     expect(contracts(fixed, 1_000)).toBe(10)
     expect(contracts(fixed, 0.1)).toBe(10)
-    // A hundredth of the cash pays for 1.93 contracts.
-    expect(contracts(fixed, 0.01)).toBe(1.93)
+    // A hundredth of the cash pays for 1.937 contracts: one. A thousandth of it pays for none.
+    expect(contracts(fixed, 0.01)).toBe(1)
+    expect(contracts(fixed, 0.001)).toBe(0)
   })
 
   it("stays between the smallest and the largest trade", () => {
@@ -889,8 +1069,8 @@ describe("an order in an account of another size", () => {
     expect(contracts(bound, 5)).toBe(20)
     expect(contracts(bound, 10)).toBe(30)
     expect(contracts(bound, 1_000)).toBe(500)
-    // A twentieth of the cash pays for 9.65 contracts.
-    expect(contracts(bound, 0.05)).toBe(9.65)
+    // A twentieth of the cash pays for 9.685 contracts.
+    expect(contracts(bound, 0.05)).toBe(9)
   })
 })
 
@@ -937,12 +1117,32 @@ describe("a day in an account of another size", () => {
 
   it("makes as many times more as its orders are larger", () => {
     const [first] = three()
-    expect(dollars(first, 200)).toBeCloseTo(220, 9)
-    expect(dollars(first, 50)).toBeCloseTo(55, 9)
-    expect(dollars(first, 137)).toBeCloseTo(150.7, 9)
-    expect(dollars(first, 0.01)).toBeCloseTo(0.011, 9)
     // Ten times the account wants a thousand contracts, and the cash pays for them.
     expect(dollars(first, 1_000)).toBeCloseTo(1_100, 9)
+    expect(dollars(first, 10)).toBeCloseTo(11, 9)
+    // A hundredth of the account buys one contract, which makes 10 cents.
+    expect(dollars(first, 1)).toBeCloseTo(1.1, 9)
+  })
+
+  it("makes nothing where the account is too small for one contract", () => {
+    const [first] = three()
+    // A thousandth of the account wants a tenth of a contract. It stays where it is.
+    expect(dollars(first, 0.1)).toBe(0.1)
+    expect(dollars(first, 0.000_001)).toBe(0.000_001)
+  })
+
+  it("lies on the line between two sizes that were worked out, never more than a contract off", () => {
+    const [first] = three()
+    // Each contract made 10 cents. Twice the account buys 200 of them, 1.37 times buys 137, half of it 50.
+    for (const [worth, made] of [
+      [200, 20],
+      [137, 13.7],
+      [50, 5],
+      [3, 0.3],
+    ] as const) {
+      const off = dollars(first, worth) - worth - made
+      expect(Math.abs(off)).toBeLessThan(0.1)
+    }
   })
 
   it("makes no more than the largest order does, however large the account", () => {
@@ -962,8 +1162,10 @@ describe("a day in an account of another size", () => {
     const [, , third] = three()
     expect(dollars(third, 1_100)).toBeCloseTo(1_100 - 5.175, 9)
     expect(dollars(third, 11)).toBeCloseTo(11 - 5.175, 9)
-    // A fiftieth of the account pays for 4.24 contracts.
-    expect(dollars(third, 2.2)).toBeCloseTo(2.2 - 0.424 * 5.175, 9)
+    // A hundredth of the account pays for 2.12 contracts, so it buys two and loses a fifth as much.
+    expect(dollars(third, 1.1)).toBeCloseTo(1.1 - 0.2 * 5.175, 9)
+    // A thousandth of it pays for none.
+    expect(dollars(third, 0.11)).toBe(0.11)
   })
 
   it("leaves an account alone on a day without a trade, and one that is empty on any day", () => {
@@ -988,8 +1190,8 @@ describe("a day in an account of another size", () => {
     book.add(0, 8 * DOLLAR, [{ ...hundred, stake: 30 * DOLLAR }, atBound])
     const [day] = book.outcomes(100 * DOLLAR)
     expect(dollars(day, 100)).toBeCloseTo(108, 9)
-    // Twice the account: 12 dollars from the one, and still 2 from the other.
-    expect(dollars(day, 200)).toBeCloseTo(214, 9)
+    // Ten times the account: 60 dollars from the one, and still 2 from the other.
+    expect(dollars(day, 1_000)).toBeCloseTo(1_062, 9)
     // A tenth of it: 60 cents, and a quarter of the 2 dollars, because 500 contracts are a quarter of 2,000.
     expect(dollars(day, 10)).toBeCloseTo(11.1, 9)
   })
@@ -999,10 +1201,9 @@ describe("a day in an account of another size", () => {
     book.add(0, 10 * DOLLAR, [hundred])
     book.add(0, -5_175_000, [ten])
     book.add(0, 0, [ten])
-    book.add(0, 3 * DOLLAR, [])
     const [day] = book.outcomes(100 * DOLLAR)
     expect(day?.(100 * DOLLAR)).toBe(104_825_000)
-    expect(dollars(day, 200)).toBeCloseTo(200 + 20 - 5.175, 9)
+    expect(dollars(day, 1_000)).toBeCloseTo(1_000 + 100 - 5.175, 9)
   })
 })
 
@@ -1173,11 +1374,69 @@ describe("drawing the days again", () => {
       const { low, high, profitable } = result.range ?? noRange
       // Whatever the order of the days, none of them makes more than a thousand contracts that win.
       expect(high).toBeLessThanOrEqual(5 * DOLLAR + 40 * 1_000 * WIN)
-      // A day that loses takes all of a small account with it. That happens in many an order of these days.
-      expect(low).toBeLessThan(DOLLAR / 100)
-      expect(low).toBeGreaterThanOrEqual(0)
+      // A day that loses takes nearly all of a small account with it, and what is left
+      // no longer pays for one contract. That happens in many an order of these days.
+      expect(low).toBeLessThan(-LOSS)
+      expect(low).toBeGreaterThan(0)
       expect(profitable).toBeGreaterThan(0)
       expect(profitable).toBeLessThan(1)
+    })
+  })
+
+  describe("with sizes that do not follow the account", () => {
+    /** Forty days, one market a day, and YES wins every time. */
+    const winners = Array.from({ length: 40 }, (_, day) =>
+      calm({ ticker: `TEST-${day}`, openTs: OPEN + day * DAY })
+    )
+    const noRange = { low: -1, middle: -1, high: Infinity, profitable: -1 }
+
+    it("keeps to the smallest trade in every order of the days", () => {
+      // One percent of the account is a dollar or two. The smallest trade is $5, which takes 10 contracts.
+      const sizing = { kind: "percent", percent: 1 } as const
+      const account = money(sizing, {
+        money: { sizing, minTrade: 5 * DOLLAR, maxTrade: null },
+      })
+      const result = trade(BUY, winners, account)
+      const end = 100 * DOLLAR + 40 * 10 * WIN
+      expect(result.end).toBe(end)
+      // Every day adds what ten contracts win, wherever it comes. Days that grew
+      // the account by a share of it would add more and more, and the paths would differ.
+      expect(result.range).toMatchObject({
+        low: end,
+        middle: end,
+        high: end,
+        profitable: 1,
+      })
+    })
+
+    it("buys one contract where the stake is too small for one, in every order of the days", () => {
+      // One percent of $10 to $30 never pays for a contract, so each day buys one.
+      const account = money(
+        { kind: "percent", percent: 1 },
+        { start: 10 * DOLLAR }
+      )
+      const result = trade(BUY, winners, account)
+      const end = 10 * DOLLAR + 40 * WIN
+      expect(result.end).toBe(end)
+      expect(result.range).toMatchObject({ low: end, middle: end, high: end })
+    })
+
+    it("keeps to the largest trade in every order of the days", () => {
+      // Everything goes in, up to the largest trade of $20, which buys 38 contracts.
+      const sizing = { kind: "percent", percent: 100 } as const
+      const account = money(sizing, {
+        start: 5 * DOLLAR,
+        money: { sizing, minTrade: 0, maxTrade: 20 * DOLLAR },
+      })
+      const result = trade(BUY, winners, account)
+      // 9, 18 and 34 contracts, and 38 on each of the other 37 days. That is the sizer's bound, not the largest order.
+      const end = 5 * DOLLAR + (9 + 18 + 34 + 37 * 38) * WIN
+      expect(result).toMatchObject({ end, capped: 0 })
+      expect(end).toBe(712_827_500)
+      const { low, high } = result.range ?? noRange
+      expect(high).toBeLessThanOrEqual(5 * DOLLAR + 40 * 38 * WIN)
+      // Any order of these days needs about three of them to reach the largest trade.
+      expect(low).toBeGreaterThan(end - 3 * 38 * WIN)
     })
   })
 

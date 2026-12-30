@@ -15,17 +15,27 @@ export interface AccountSettings {
   /** How a trade is sized: the bot's own settings. */
   money: Pick<BotMoney, "sizing" | "minTrade" | "maxTrade">
   /**
-   * The most contracts one order buys: about what the best price offers. Null for
-   * no bound. Then an order stops only where its fee can no longer be worked out
-   * exactly, at about half a million contracts.
+   * The most contracts one order buys: the bot's own largest order. Null for no
+   * bound. Then the sizes follow the account however far it grows, and an order
+   * stops only where its fee can no longer be worked out exactly, at about half a
+   * million contracts.
    */
   mostContracts: number | null
+  /**
+   * The size above which an order counts as more than the best price offers. The
+   * data does not say how much was on offer, so no order is cut there. The result
+   * counts the orders that were larger: at the exchange they would have paid more
+   * than the run says. Left out it is `USUAL_OFFER`. Null: nothing is counted.
+   */
+  usualOffer?: number | null
 }
 
+/** The size above which an order counts as more than the best price offers, where the settings do not say. In contracts. */
+export const USUAL_OFFER = 2_000
+
 /**
- * A hundred dollars, half of the Kelly stake, no smallest and no largest trade.
- * An order stops at two thousand contracts, so that the account does not grow
- * past what a market can fill at the price it shows.
+ * A hundred dollars, half of the Kelly stake, no smallest and no largest trade,
+ * and no largest order: the sizes follow the account as it grows, as the bot's do.
  */
 export const DEFAULT_ACCOUNT: AccountSettings = {
   start: 100 * DOLLAR,
@@ -34,7 +44,7 @@ export const DEFAULT_ACCOUNT: AccountSettings = {
     minTrade: 0,
     maxTrade: null,
   },
-  mostContracts: 2_000,
+  mostContracts: null,
 }
 
 /** One New York month of the account. */
@@ -64,6 +74,7 @@ export interface AccountRange {
 }
 
 export interface AccountResult {
+  /** The settings as the run used them: `usualOffer` is filled in. */
   settings: AccountSettings
   /** What the account was worth at the end. `end - settings.start` is the profit. */
   end: Micros
@@ -81,16 +92,37 @@ export interface AccountResult {
   tradingDays: number
   trades: number
   /**
-   * Orders cut down to `mostContracts`, and trades left out because the account
-   * could not pay for one contract: the stake was too small for one, or the cash
-   * at hand was. A rule that looks again and again counts once until it gets in.
-   * A rule that buys in turns counts every turn. An order is in one of the three
-   * counts at most: left out, or else cut to the cash, or else cut to the bound.
+   * Orders cut down to `mostContracts`, and trades left out because the cash at
+   * hand did not pay for one contract. A rule that looks again and again counts
+   * once until it gets in. A rule that buys in turns counts every turn. An order
+   * is in one of these counts at most: left out, or else cut to the cash, or else
+   * cut to the bound. An order that was cut counts once it trades: one that went
+   * out and bought nothing is in `missed` alone.
    */
   capped: number
   skipped: number
   /** Orders made smaller because the cash at hand did not pay for all of the stake. Missing in results from before it was counted. */
   trimmed?: number
+  /**
+   * Trades left out because the settings gave them no stake: a Kelly stake where
+   * the odds do not beat the price, or a sum that does not pay for one contract.
+   * Counted like `skipped`. Missing in results from before it was counted: those
+   * have them in `skipped`.
+   */
+  unstaked?: number
+  /**
+   * Orders of more contracts than `settings.usualOffer`. The run filled each of
+   * them whole at the price that the data shows, which is kinder than an exchange
+   * is to an order that large. Missing when nothing was counted, and in results
+   * from before it was counted.
+   */
+  beyondOffer?: number
+  /**
+   * Orders to get in that went out to trade at once and bought nothing: the price
+   * had passed their limit by the time they arrived, or nobody was there. Missing
+   * in results from before it was counted.
+   */
+  missed?: number
   fees: Micros
   /** Growth in an average month of 30 days as a share: 0.25 is 25%. Null with fewer than two days. */
   monthlyGrowth: number | null

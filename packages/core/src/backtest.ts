@@ -143,6 +143,12 @@ export interface BacktestResult {
   trades: BacktestTrade[]
   /** Waiting orders that never filled. */
   unfilled: number
+  /**
+   * Orders to get in that were to trade at once and bought nothing: the price had
+   * passed their limit by the time they arrived, or nobody was there. Missing in
+   * results from before it was counted.
+   */
+  missed?: number
   verdict: BacktestVerdict
   /** Rules tried on this dataset so far, this one included, and the t-value that many tries demand. */
   tried: number
