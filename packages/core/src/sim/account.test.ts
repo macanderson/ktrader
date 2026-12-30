@@ -308,11 +308,12 @@ describe("an account that trades a rule", () => {
       expect(reading).toMatchObject({
         orders: 4,
         expected: Math.round(50.51 * EXPECTED),
-        made,
+        // 17.49 won and 33.02 lost. The account paid 0.0175¢ more, because the balance is rounded down.
+        made: 17.49 * WIN + 33.02 * LOSS,
       })
+      expect(made).toBe(17.49 * WIN + 33.02 * LOSS - 175)
       expect(reading?.contracts).toBeCloseTo(50.51, 9)
-      // A contract that wins makes a thousandth of a cent less than 48.25¢, because the balance is rounded down.
-      expect(reading?.measured).toBeCloseTo((82.5 - 7) / (82.5 + 33), 4)
+      expect(reading?.measured).toBeCloseTo((82.5 - 7) / (82.5 + 33), 9)
       expect(reading?.share).toBe(reading?.measured)
     })
 
@@ -360,7 +361,8 @@ describe("an account that trades a rule", () => {
         contracts: 59.14,
         // 16.52 times 8.25¢ and 42.62 times 21.2528¢.
         expected: 1_362_900 + 9_057_943,
-        made: 11_163_800,
+        // The fee of the NO is 74.4657¢ before rounding.
+        made: 11_163_843,
       })
     })
 
@@ -400,7 +402,8 @@ describe("an account that trades a rule", () => {
             orders: 1,
             contracts: 0.01,
             expected: 1_832,
-            made: 5_800,
+            // It costs 0.4168¢ before rounding.
+            made: 5_832,
           },
         },
       })
@@ -1038,6 +1041,7 @@ describe("the cash check of an account", () => {
           position: () => flatPosition("TEST"),
           entries: () => [],
           traded: () => [],
+          rounding: () => 0,
           result: () => ({ trades: [], unfilled: 0, missed: 0 }),
         }
       },

@@ -616,7 +616,7 @@ export function runAccount(input: AccountInput): AccountResult {
           : {
               orders: expected.orders + 1,
               qty: expected.qty + one.qty,
-              edge: expected.edge + Math.round((one.edge * one.qty) / CONTRACT),
+              edge: expected.edge + (one.edge * one.qty) / CONTRACT,
             }
       if (one.opens === null) continue
       const { sized, cut, isBeyond } = one.opens
@@ -628,9 +628,13 @@ export function runAccount(input: AccountInput): AccountResult {
     }
   }
 
-  /** Takes a market that is over into the tally: what it made of the edge that the rule expected there. */
+  /**
+   * Takes a market that is over into the tally: what it made of the edge that the rule
+   * expected there. What rounding took is no part of it, as in the bot's books: the
+   * account pays it, but it says nothing about the edge.
+   */
   const measure = (
-    { expected, unbought, worth: made }: Share,
+    { steps, share: { expected, unbought, worth: made } }: Seat,
     at: MarketBars
   ): void => {
     const add = (trade: Omit<SettledTrade, "ts">): void => {
@@ -641,7 +645,7 @@ export function runAccount(input: AccountInput): AccountResult {
         orders: expected.orders,
         qty: expected.qty,
         expected: expected.edge,
-        made,
+        made: made + steps.rounding(),
       })
     // A rule that does not buy in turns asks until its order leaves. Once it has bought, the order is the signal.
     if (!inTurns && (expected === null || expected.orders > 0)) return
@@ -705,7 +709,7 @@ export function runAccount(input: AccountInput): AccountResult {
     const { sized, firstTs, worth: made } = first.share
     if (sized.length > 0) byDay.add(dayAt(starts, firstTs), made, sized)
     const over = waiting[first.place]
-    if (follows && over) measure(first.share, over)
+    if (follows && over) measure(first, over)
     const last = table.pop()
     if (last && last !== first) sink(table, last)
   }
