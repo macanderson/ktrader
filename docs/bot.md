@@ -950,6 +950,15 @@ does not go by the end that the lease names alone: a lease that nobody has renew
 whole lease time, 90 seconds, has no holder any more, and the waiting process takes it
 (`lease_abandoned`). So a lease that a wrong clock dated hours ahead costs 90 seconds.
 
+**A signal log with a line of somebody else.** Nothing may be added to such a log, so the
+run ends and the old files go into a folder of their own, `signals-<time>/`. After years
+there are many files, and moving them takes minutes. The bot does it beside its looks: it
+goes on reading its commands, renewing its lease and writing its status, and the status says
+`Before that it puts the old signal log aside, which can take some minutes.` Each file goes
+only once a copy with its bytes is there, a copy is never written over, and the work stops
+at the next file when the process no longer holds the lease. Then the new log begins and the
+next run starts by itself.
+
 **A pause of the exchange.** Kalshi pauses trading at set hours. Orders are turned down
 then. That ends no run and counts as no error, and the bot trades again by itself when
 the pause is over.
