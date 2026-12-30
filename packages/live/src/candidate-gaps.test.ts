@@ -124,6 +124,7 @@ describe("the gaps", () => {
   it("has words for every reason", () => {
     expect(Object.keys(GAP_IN_WORDS).sort()).toEqual([
       "lost_days",
+      "no_calendar",
       "no_days",
       "no_nightly_odds",
       "no_trust",
@@ -305,6 +306,20 @@ describe("daysLeftOutOf", () => {
     // Its three days without a saved day, and the two without the trust that it reads.
     expect(daysLeftOutOf(gaps, blended, PLACE, PLACE + 9)).toBe(5)
     expect(daysLeftOutOf([], blended, PLACE, PLACE + 9)).toBe(0)
+
+    const unkept: CandidateGap[] = [
+      {
+        ...written(part("ONE", "skips_news", "no_calendar")),
+        first: PLACE,
+        last: PLACE + 2,
+      },
+    ]
+    const skips = {
+      rule: ruleWith({ filters: { skipNews: true } }),
+      series: ["ONE"],
+    }
+    expect(daysLeftOutOf(unkept, skips, PLACE, PLACE + 9)).toBe(3)
+    expect(daysLeftOutOf(unkept, plain, PLACE, PLACE + 9)).toBe(0)
   })
 
   it("counts a gap of a hundred years without counting its days", () => {

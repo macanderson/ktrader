@@ -5,6 +5,7 @@
  *  3. "the tests of a list": `candidateTestsStanding` and `readCandidatesStanding`,
  *     with tests that cannot be shown, and after a run of the judge itself.
  */
+import type { Rule } from "@ktrader/core"
 import { candidateBar, candidateWealth } from "@ktrader/core/watch/candidate"
 import {
   startJudgedCandidate,
@@ -43,6 +44,7 @@ import {
   LIST_DOCUMENT,
   listening,
   MINUTE,
+  SKIPS_NEWS,
   TESTS_DOCUMENT,
   wish,
   writeDown,
@@ -559,6 +561,39 @@ describe("the days on which a candidate took no round", () => {
         ACCEPTED
       ).daysLeftOut
     ).toBe(4)
+  })
+
+  it("tells only a rule that stays out around news of a day whose calendar nobody kept", async () => {
+    const kept = {
+      through: momentOf(10),
+      gaps: [gap(ONE.series, 8, 9, "skips_news", "no_calendar")],
+    }
+    const toldFor = async (rule: Rule) => {
+      const entry = await entryOf(wish(rule), momentOf(2))
+      return candidateTestTold(
+        entry,
+        startJudgedCandidate(entry, null),
+        kept,
+        0,
+        ACCEPTED
+      )
+    }
+
+    expect(await toldFor(SKIPS_NEWS)).toMatchObject({
+      daysLeftOut: 2,
+      leftOutNow: [
+        {
+          series: ONE.series,
+          since: "2026-12-28",
+          why: "no_calendar",
+          inWords: GAP_IN_WORDS.no_calendar,
+        },
+      ],
+    })
+    expect(await toldFor(ALWAYS)).toMatchObject({
+      daysLeftOut: 0,
+      leftOutNow: [],
+    })
   })
 
   it("cannot say what a rule lacks that this version cannot read", async () => {

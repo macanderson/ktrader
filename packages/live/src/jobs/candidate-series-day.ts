@@ -8,6 +8,7 @@
  *  - its saved day: the history job is not past it, or it is and the day is gone or
  *    damaged (`seriesDayProblem`);
  *  - the odds of the nightly numbers, for a rule that goes by them;
+ *  - the times at which news was due, for a rule that stays out then;
  *  - the trust in our odds at the open of every market, for a rule that reads it.
  * Each comes with whether it can still come, which is what the judge waits on
  * (`candidateDayWaitsFor`).
@@ -28,6 +29,7 @@ import { coinOfTicker, upDownOf } from "@ktrader/kalshi/coins"
 
 import type { CandidateGapReason, LackingPart } from "../candidate-gaps"
 import { watchWaitsUntil } from "../gap-signs"
+import type { QuietTimes } from "../news-days"
 import { keptTrustOn, readTrust } from "../trust"
 import type { TrustState } from "../trust"
 import { DATASETS } from "./history"
@@ -45,6 +47,11 @@ export interface CandidateWants {
   /** The trust in the odds of the fixed numbers, and in those of the nightly ones. */
   fixedTrust: boolean
   nightlyTrust: boolean
+  /**
+   * `readQuietTimes` of the day, when a rule stays out around news. It is the same for
+   * every series, so the judge reads it once. Not there when no rule asks for it.
+   */
+  quietTimes?: QuietTimes | null
 }
 
 export interface CandidateSeriesRead {
@@ -97,6 +104,14 @@ export async function readCandidateSeriesDay(
             `The judge of the candidates was asked for a trust of ${series} that it had found missing.`
           )
         return kept
+      },
+      isQuiet(ts) {
+        // The same.
+        if (!wants.quietTimes)
+          throw new Error(
+            "The judge of the candidates was asked for the news of a day that it had found missing."
+          )
+        return wants.quietTimes(ts)
       },
     },
   })
@@ -157,6 +172,7 @@ export async function readCandidateSeriesDay(
       "no_nightly_odds",
       hasNights && (history.nightly?.[plan.id] ?? 0) < dayEnd
     )
+  if (wants.quietTimes === null) lack("skips_news", "no_calendar", false)
   const lastClose = markets.reduce(
     (last, { closeTs }) => Math.max(last, closeTs),
     -Infinity

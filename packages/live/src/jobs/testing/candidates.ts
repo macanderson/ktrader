@@ -46,6 +46,8 @@ export const LEASE_DOCUMENT = `jobs/leases/${CANDIDATES_LEASE}.json`
 export const ALWAYS = ruleWith()
 /** The same on NO: another rule, so another candidate. */
 export const ALWAYS_NO = ruleWith({ entry: { kind: "always", side: "no" } })
+/** The same as `ALWAYS`, and stays out around scheduled news. */
+export const SKIPS_NEWS = ruleWith({ filters: { skipNews: true } })
 /** Buys when the odds of the nightly numbers are three cents past the price. */
 export const BY_NIGHTLY = ruleWith({
   entry: { kind: "edge", minEdge: 3, odds: "model", numbers: "nightly" },
@@ -132,17 +134,18 @@ export const tookDays = (days: number): CandidatesDid => ({
   problem: null,
 })
 
-/** The markets of one series on one day, with nothing left out and no trust to hand out. */
+/** The markets of one series on one day, with nothing left out, no trust to hand out and no news. */
 export const seriesDay = (
   series: string,
   markets: readonly MarketBars[],
-  more: Partial<Pick<SeriesDay, "leftOut" | "trustIn">> = {}
+  more: Partial<Pick<SeriesDay, "leftOut" | "trustIn" | "isQuiet">> = {}
 ): SeriesDay => ({
   series,
   lengthMs: WINDOW,
   markets,
   leftOut: [],
   trustIn: () => [],
+  isQuiet: () => false,
   ...more,
 })
 

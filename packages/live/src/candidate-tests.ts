@@ -128,6 +128,7 @@ const isGap = exactly<CandidateGap>({
   who: oneOf<LeftOutFor>({
     every: true,
     nightly: true,
+    skips_news: true,
     fixed_trust: true,
     nightly_trust: true,
   }),
@@ -136,6 +137,7 @@ const isGap = exactly<CandidateGap>({
     no_days: true,
     lost_days: true,
     no_nightly_odds: true,
+    no_calendar: true,
     no_trust: true,
   }),
   first: isDay,

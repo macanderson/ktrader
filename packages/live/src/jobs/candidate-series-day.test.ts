@@ -5,7 +5,8 @@
  * 2. a series that the watch waits with: nothing of it is read
  * 3. the odds of the nightly numbers: asked only for a rule that goes by them
  * 4. the trust in our odds: asked only for a rule that reads it, and which night it gives
- * 5. several parts at once: their order, and what `SeriesDay.leftOut` says
+ * 5. the times around news: what the judge hands over, and a day whose calendar nobody kept
+ * 6. several parts at once: their order, and what `SeriesDay.leftOut` says
  *
  * The made-up days are in `../testing/candidate-days.ts` and `../testing/gap-days.ts`.
  */
@@ -645,6 +646,45 @@ describe("readCandidateSeriesDay: the trust in our odds", () => {
   })
 })
 
+describe("readCandidateSeriesDay: the times around news", () => {
+  const withDay = async () => {
+    const store = blobLike()
+    await saveDays(store, ONE.id, [windowsOf(0)])
+    return store
+  }
+
+  it("hands on the quiet times that it was given", async () => {
+    const quietTimes = (ts: number): boolean => ts === momentOf(0)
+
+    const { day, lacking } = await read(await withDay(), 0, { quietTimes })
+
+    expect(lacking).toEqual([])
+    expect(day.leftOut).toEqual([])
+    expect(day.isQuiet(momentOf(0))).toBe(true)
+    expect(day.isQuiet(momentOf(0) + 1)).toBe(false)
+  })
+
+  it("leaves out the rules that stay out around news when nobody kept the calendar, and does not wait", async () => {
+    const { day, lacking } = await read(await withDay(), 0, {
+      quietTimes: null,
+    })
+
+    expect(lacking).toEqual([lacks("skips_news", "no_calendar", false)])
+    expect(day.leftOut).toEqual(["skips_news"])
+    expect(day.markets).toHaveLength(8)
+    expect(() => day.isQuiet(momentOf(0))).toThrow(
+      "The judge of the candidates was asked for the news of a day that it had found missing."
+    )
+  })
+
+  it("throws when nobody had asked for them", async () => {
+    const { day, lacking } = await read(await withDay(), 0)
+
+    expect(lacking).toEqual([])
+    expect(() => day.isQuiet(momentOf(0))).toThrow("the news of a day")
+  })
+})
+
 describe("readCandidateSeriesDay: several parts at once", () => {
   it("names them in the order of `LeftOutFor`, and each kind of rule once", async () => {
     const store = blobLike()
@@ -654,14 +694,21 @@ describe("readCandidateSeriesDay: several parts at once", () => {
       nightly: true,
       fixedTrust: true,
       nightlyTrust: true,
+      quietTimes: null,
     })
 
     expect(lacking).toEqual([
       lacks("nightly", "no_nightly_odds", true),
+      lacks("skips_news", "no_calendar", false),
       lacks("fixed_trust", "no_trust", true),
       lacks("nightly_trust", "no_trust", true),
     ])
-    expect(day.leftOut).toEqual(["nightly", "fixed_trust", "nightly_trust"])
+    expect(day.leftOut).toEqual([
+      "nightly",
+      "skips_news",
+      "fixed_trust",
+      "nightly_trust",
+    ])
     expect(day.markets).toHaveLength(8)
   })
 })

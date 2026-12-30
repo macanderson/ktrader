@@ -5,15 +5,16 @@
  * 2. what a candidate's test comes to: its rounds, a place that is earned, a test that ends
  * 3. a part that is not at hand: waiting, saying so, and the day without it
  * 4. the trust and the nightly odds: asked only for the rules that read them
- * 5. something lost or broken: the list, the stored tests, a rule, the store
- * 6. its time, and other runs
- * 7. after `runHistory`
+ * 5. the times around news: asked only for the rules that stay out then
+ * 6. something lost or broken: the list, the stored tests, a rule, the store
+ * 7. its time, and other runs
+ * 8. after `runHistory`
  *
  * The made-up days are in `../testing/candidate-days.ts`, what the parts share in
  * `./testing/candidates.ts`. What is read of one series on one day has its own tests:
  * `./candidate-series-day.test.ts`.
  */
-import type { MarketBars, Rule } from "@ktrader/core"
+import type { CalendarEvent, MarketBars, Rule } from "@ktrader/core"
 import { ruleWith } from "@ktrader/core/sim/testing"
 import { contentHash } from "@ktrader/core/strategy/canonical"
 import { candidateBar } from "@ktrader/core/watch/candidate"
@@ -37,6 +38,7 @@ import {
   readCandidateTests,
   startCandidateTests,
 } from "../candidate-tests"
+import { keepNewsDays } from "../news-days"
 import {
   FULL_TRUST,
   HALF_TRUST,
@@ -72,6 +74,7 @@ import {
   SECOND,
   seriesDay,
   shardsAmong,
+  SKIPS_NEWS,
   stored,
   TESTS_DOCUMENT,
   tookDays,
@@ -1217,6 +1220,132 @@ describe("runCandidates: the trust in our odds and the nightly odds", () => {
         first: placeAt(0),
         last: placeAt(0),
       },
+    ])
+  })
+})
+
+describe("runCandidates: the times around news", () => {
+  /** News for which a rule stays out from `quietFrom` to `quietTo`. */
+  const news = (quietFrom: number, quietTo: number): CalendarEvent => ({
+    id: "cpi",
+    ts: quietFrom,
+    title: "Consumer prices",
+    source: "BLS",
+    url: null,
+    impact: 3,
+    topic: "inflation",
+    quietFrom,
+    quietTo,
+    exact: true,
+  })
+  /** The evening before the made-up day 0, when the news job writes down its calendar. */
+  const evening = momentOf(-1, 18 * HOUR)
+
+  it("keeps a rule that stays out around news from trading in those times, and no other", async () => {
+    const store = blobLike()
+    const markets = windowsOf(0)
+    await saveDays(store, ONE.id, [markets])
+    // All through the second and the third window of the day.
+    const due = news(momentOf(0, WINDOW), momentOf(0, 3 * WINDOW))
+    await keepNewsDays(store, evening, [due])
+    const entries = [
+      await writeDown(store, momentOf(0), wish(SKIPS_NEWS)),
+      await writeDown(store, momentOf(0), wish(ALWAYS)),
+    ]
+
+    expect((await judge(store, momentOf(1, 5 * MINUTE))).did).toEqual(
+      tookDays(1)
+    )
+
+    const { record } = await readCandidateTests(store)
+    expect(record?.gaps).toEqual([])
+    const withQuiet = (isQuiet: SeriesDay["isQuiet"]) =>
+      judgedByHand(entries, [[seriesDay(SERIES, markets, { isQuiet })]])
+    expect(record?.judged).toEqual(
+      withQuiet((ts) => due.quietFrom <= ts && ts < due.quietTo)
+    )
+    const [skips, always] = record?.judged ?? []
+    const [asIfNone] = withQuiet(() => false)
+    expect(skips?.test).not.toEqual(asIfNone?.test)
+    // The two rules differ in nothing else.
+    expect(always?.test).toEqual(asIfNone?.test)
+  })
+
+  it("leaves such a rule out on a day whose calendar nobody kept, waits for none, and judges the others", async () => {
+    const store = blobLike()
+    const markets = windowsOf(0)
+    await saveDays(store, ONE.id, [markets])
+    // Kept from the first hour of the day on: too late for its first windows.
+    await keepNewsDays(store, momentOf(0, HOUR), [])
+    const entries = [
+      await writeDown(store, momentOf(0), wish(SKIPS_NEWS)),
+      await writeDown(store, momentOf(0), wish(ALWAYS)),
+    ]
+
+    expect((await judge(store, momentOf(1, 5 * MINUTE))).did).toEqual({
+      ...tookDays(1),
+      leftOut: 1,
+    })
+
+    const { record } = await readCandidateTests(store)
+    expect(record?.gaps).toEqual([
+      {
+        series: SERIES,
+        who: "skips_news",
+        why: "no_calendar",
+        first: placeAt(0),
+        last: placeAt(0),
+      },
+    ])
+    expect(record?.judged.map(({ test }) => test.seen)).toEqual([0, 8])
+    expect(record?.judged).toEqual(
+      judgedByHand(entries, [
+        [seriesDay(SERIES, markets, { leftOut: ["skips_news"] })],
+      ])
+    )
+  })
+
+  it("reads the calendar of the day no more often for two series than for one, and only for such a rule", async () => {
+    const plain = blobLike()
+    for (const { id } of [ONE, OTHER]) await saveDays(plain, id, [windowsOf(0)])
+    await keepNewsDays(plain, evening, [])
+    const daysAsked = async (
+      rule: Rule,
+      series: string[]
+    ): Promise<string[]> => {
+      const { store, asked } = listening(plain)
+      await store.remove([LIST_DOCUMENT, TESTS_DOCUMENT])
+      await writeDown(store, momentOf(0), wish(rule, { series }))
+      expect((await judge(store, momentOf(1, 5 * MINUTE))).did).toEqual(
+        tookDays(1)
+      )
+      return asked.filter((name) => name.startsWith("news/"))
+    }
+
+    const forOne = await daysAsked(SKIPS_NEWS, [ONE.series])
+    expect([...new Set(forOne)]).toEqual([
+      `news/days/${new Date(momentOf(0)).toISOString().slice(0, 10)}.json`,
+    ])
+    const both = [ONE.series, OTHER.series]
+    expect(await daysAsked(SKIPS_NEWS, both)).toEqual(forOne)
+    expect(await daysAsked(ALWAYS, both)).toEqual([])
+  })
+
+  it("does not ask a series for a calendar that only a rule of another one reads", async () => {
+    const store = blobLike()
+    for (const { id } of [ONE, OTHER]) await saveDays(store, id, [windowsOf(0)])
+    await writeDown(store, momentOf(0), wish(SKIPS_NEWS))
+    await writeDown(
+      store,
+      momentOf(0),
+      wish(ALWAYS, { series: [OTHER.series] })
+    )
+
+    await judge(store, momentOf(1, 5 * MINUTE))
+
+    const { record } = await readCandidateTests(store)
+    expect(record?.gaps.map(({ series, who }) => [series, who])).toEqual([
+      [ONE.series, "skips_news"],
     ])
   })
 })

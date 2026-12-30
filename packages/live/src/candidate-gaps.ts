@@ -43,10 +43,17 @@ export const CANDIDATE_GRACE_MS = 12 * HOUR
  *    names (`DatasetManifest.emptyDays`): a rule would then stand still for as long as
  *    nobody looks.
  *  - `no_nightly_odds`: a market of the day has no odds of the nightly numbers.
+ *  - `no_calendar`: nobody kept when news was due on the day (`readQuietTimes`). It is the
+ *    same for every series.
  *  - `no_trust`: the trust in our odds does not reach the day, or no longer keeps it.
  */
 export type CandidateGapReason =
-  "watch_waits" | "no_days" | "lost_days" | "no_nightly_odds" | "no_trust"
+  | "watch_waits"
+  | "no_days"
+  | "lost_days"
+  | "no_nightly_odds"
+  | "no_calendar"
+  | "no_trust"
 
 /** What a reason means, as the end of a sentence about a series. */
 export const GAP_IN_WORDS: Readonly<Record<CandidateGapReason, string>> = {
@@ -54,6 +61,7 @@ export const GAP_IN_WORDS: Readonly<Record<CandidateGapReason, string>> = {
   no_days: "its saved day did not come",
   lost_days: "its saved day is gone or damaged",
   no_nightly_odds: "its markets have no odds of the nightly numbers",
+  no_calendar: "nobody kept when news was due on its day",
   no_trust:
     "the trust in our odds does not reach its day or no longer keeps it",
 }
@@ -62,6 +70,8 @@ export const GAP_IN_WORDS: Readonly<Record<CandidateGapReason, string>> = {
 export const LEFT_OUT_IN_WORDS: Readonly<Record<LeftOutFor, string>> = {
   every: "No candidate on it takes a round.",
   nightly: "The candidates on it that go by the nightly numbers take no round.",
+  skips_news:
+    "The candidates on it that stay out around scheduled news take no round.",
   fixed_trust:
     "The candidates on it that read the trust in the odds of the fixed numbers take no round.",
   nightly_trust:

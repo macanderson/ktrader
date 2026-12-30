@@ -54,6 +54,7 @@ import type {
   LackingPart,
 } from "../candidate-gaps"
 import type { CandidateTestsRecord } from "../candidate-tests"
+import { readQuietTimes } from "../news-days"
 import { readCandidateSeriesDay } from "./candidate-series-day"
 import { EMPTY_WAIT_MS, readHistoryState } from "./history"
 import { takeLease, type Lease } from "./lease"
@@ -270,6 +271,9 @@ export async function runCandidates(
     })
     // The history state first: see `readCandidateSeriesDay`.
     const history = await readHistoryState(store)
+    const quietTimes = plans.some(({ rule }) => needsOf(rule).news)
+      ? await readQuietTimes(store, place)
+      : undefined
     const days: SeriesDay[] = []
     const lacking: LackingPart[] = []
     for (const series of [
@@ -286,6 +290,7 @@ export async function runCandidates(
         nightlyTrust: needs.some(
           ({ numbers, trust }) => trust && numbers === "nightly"
         ),
+        ...(needs.some(({ news }) => news) && { quietTimes }),
       })
       days.push(one.day)
       lacking.push(...one.lacking)
