@@ -84,13 +84,23 @@ export interface SelfLearningRequest {
  * `BULK_PACE`: that is what the lease stands for.
  */
 export function selfLearningReaders(
-  store: DocumentStore
+  store: DocumentStore,
+  signal: AbortSignal
 ): Pick<SelfLearningRequest, "load" | "openIndex"> {
-  const rest = bulkRest()
+  const rest = bulkRest(signal)
   const nightsOf = createNightsOf(() => store)
   return {
     load: createBarsLoader(rest, nightsOf),
-    openIndex: (coin) => createIndexDays(rest, coin),
+    openIndex: (coin) => {
+      const readDay = createIndexDays(rest, coin)
+      return async (...asked) => {
+        const day = await readDay(...asked)
+        // A chart that was cut off looks like one that Kalshi does not have, and a saved
+        // day keeps its holes for good.
+        signal.throwIfAborted()
+        return day
+      }
+    },
   }
 }
 

@@ -440,6 +440,46 @@ describe("a turn of learning by the bot's server", () => {
     expect(await takeLease(store, KALSHI_LEASE, NOW, NOW + 1)).not.toBeNull()
   })
 
+  it("keeps no day of the index whose charts were cut off by the end", async () => {
+    const store = await left()
+    // This day has waited for longer than anyone waits for a chart, so Bitstamp may fill its holes.
+    const stuck = { BTC: { to: MIDNIGHT, since: NOW - 2 * DAY } }
+    await rememberNights(store, { stuck })
+    const before = await textsIn(store)
+    const stop = new AbortController()
+    const kalshi = kalshiAnswers({ now: () => NOW })
+    const bitstamp = (start: number) => ({
+      data: {
+        ohlc: Array.from({ length: 1_000 }, (_, i) => ({
+          timestamp: String(start + 60 * i),
+          ...{ open: "50000", high: "50000", low: "50000", close: "50000" },
+          volume: "1",
+        })),
+      },
+    })
+    vi.stubGlobal("fetch", (url: URL | string, init?: RequestInit) => {
+      const { host, searchParams } = new URL(url)
+      if (host === "www.bitstamp.net")
+        return Promise.resolve(
+          Response.json(bitstamp(Number(searchParams.get("start"))))
+        )
+      if (kalshi.asked.length === 3) stop.abort()
+      init?.signal?.throwIfAborted()
+      return kalshi.fetch(url, init)
+    })
+    const { signal } = stop
+    const report = await runSelfLearning({
+      store,
+      clock: clockAt(NOW),
+      order: orderAt(NOW, { usual: [], nightly: [] }),
+      ...selfLearningReaders(store, signal),
+      signal,
+    })
+    expect(report).toMatchObject({ state: "behind", problem: null })
+    expect(kalshi.asked).toHaveLength(3)
+    expect(await textsIn(store)).toEqual(before)
+  })
+
   it("never asks Kalshi faster than the jobs do", async () => {
     vi.useFakeTimers({ now: NOW })
     const kalshi = kalshiAnswers()
@@ -449,7 +489,7 @@ describe("a turn of learning by the bot's server", () => {
       store,
       clock: systemClock,
       order: orderAt(NOW, { usual: [WINDOWS, HOURS] }),
-      ...selfLearningReaders(store),
+      ...selfLearningReaders(store, new AbortController().signal),
     })
     await vi.advanceTimersByTimeAsync(400 * SECOND)
     expect((await ended).moved.usual[WINDOWS]).toBe(NOW - 6 * MINUTE)

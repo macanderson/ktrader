@@ -29,9 +29,13 @@ export const BULK_PATIENCE = 8
  */
 export const QUICK_PACE = { capacity: 300, perSecond: 10 }
 
-/** Keep one for the process: everything it reads comes out of the same allowance. */
-export const bulkRest = (): KalshiRest =>
-  new KalshiRest({ budget: createBudget(BULK_PACE), patience: BULK_PATIENCE })
+/** Keep one for the process: everything it reads comes out of the same allowance. `signal` ends all of it. */
+export const bulkRest = (signal?: AbortSignal): KalshiRest =>
+  new KalshiRest({
+    budget: createBudget(BULK_PACE),
+    patience: BULK_PATIENCE,
+    signal,
+  })
 
 /** Keep one of these as well. */
 export const quickRest = (): KalshiRest =>
