@@ -196,6 +196,28 @@ describe("runScoreStrategies", () => {
     })
   })
 
+  it("writes its own documents and its lease, and nothing that a bot reads", async () => {
+    const store = blobLike()
+    await publish(store, BTC, usual(2))
+    const written = new Set<string>()
+    const note = (name: string): void => void written.add(name)
+    await run({
+      ...store,
+      compareAndSwap: (name, body, etag) => {
+        note(name)
+        return store.compareAndSwap(name, body, etag)
+      },
+      write: (name, body) => {
+        note(name)
+        return store.write(name, body)
+      },
+    })
+    expect([...written].sort()).toEqual([
+      `jobs/leases/${SCORE_LEASE}.json`,
+      "strategies/owner/scores/btc-15m.json",
+    ])
+  })
+
   it("waits out a version that keeps changing: an hour of rest, or a day since the last test", async () => {
     const store = blobLike()
     await publish(store, BTC, usual(3))
