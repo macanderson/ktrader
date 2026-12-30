@@ -1,10 +1,12 @@
 /**
  * Log lines for whoever runs the bot: one JSON object on each line, with one plain
- * sentence in it. Never a key.
+ * sentence in it. Never a key: every message goes through `redact`.
  *
  * {"ts":"2026-12-28T15:00:00.000Z","level":"warn","event":"prices","botId":"owner","runId":null,"message":"..."}
  */
 import type { LiveEvent } from "@ktrader/core"
+
+import { redact } from "./redact"
 
 export type Level = "info" | "warn" | "error"
 
@@ -48,6 +50,7 @@ export type LogEvent =
   | "inputs_read"
   | "settings"
   | "unhandled"
+  | "crashed"
 
 export interface LogAbout {
   event: LogEvent
@@ -70,13 +73,20 @@ export const jsonLog =
   ): Log =>
   (level, message, { event, runId = null }) => {
     const ts = new Date(now()).toISOString()
-    const line = { ts, level, event, botId: botId(), runId, message }
+    const line = {
+      ts,
+      level,
+      event,
+      botId: botId(),
+      runId,
+      message: redact(message),
+    }
     write(`${JSON.stringify(line)}\n`)
   }
 
-/** What went wrong, as one sentence. */
+/** What went wrong, as one sentence without a key in it. */
 export const reasonOf = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error)
+  redact(error instanceof Error ? error.message : String(error))
 
 /** The same words, ending like a sentence. */
 export const sentence = (text: string): string =>
