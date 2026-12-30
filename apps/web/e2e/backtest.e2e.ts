@@ -316,6 +316,21 @@ test("practices on made-up contracts without storage", async ({
     path: testInfo.outputPath("practice.png"),
     fullPage: true,
   })
+
+  // The numbers behind the chart open below it, in a box that scrolls. The keyboard has to get there too.
+  const numbers = main(page).getByRole("group", {
+    name: "What the account was worth over time",
+  })
+  await expect(numbers).toBeHidden()
+  await main(page).getByText("Show as a table").press("Enter")
+  await expect(numbers).toBeVisible()
+  expect(await accessibilityProblems(page)).toEqual([])
+  await page.keyboard.press("Tab")
+  await expect(numbers).toBeFocused()
+  await page.keyboard.press("End")
+  await expect
+    .poll(() => numbers.evaluate((box) => box.scrollTop))
+    .toBeGreaterThan(0)
 })
 
 test("stays usable while a run is under way, and stops it", async ({

@@ -174,7 +174,9 @@ describe("runTicket", () => {
     expect(result.account?.trades).toBeGreaterThan(0)
     const last = posted.at(-1)
     expect(last?.type === "done" && last.bar).toEqual(triesBar(expected.all, 4))
-    expect(last?.type === "done" && last.bar.errors).toBe(errorsForTries(4))
+    // Of the two bars after four runs, the higher one: on seven days that is the verdict's own.
+    expect(expected.neededT).toBeGreaterThan(errorsForTries(4))
+    expect(last?.type === "done" && last.bar.errors).toBe(expected.neededT)
   })
 
   it("tests the rule all the same when the size needs odds that the data lacks", async () => {

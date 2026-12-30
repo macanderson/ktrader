@@ -242,7 +242,9 @@ it is no new try.
   grows with the tries, up to 20,000 (`luckRuns`). The verdict of the result asks for more
   than this check: it goes by how much the days differ, and each half of the days has to
   clear a bar of its own. Where the check holds and the verdict is still "could be luck",
-  the page says why.
+  the page says why. The page names one bar for the whole time, the higher of the two that
+  the tries set (`triesBar`): the shared-out one in twenty, and what the luckiest of that
+  many worthless rules shows (`neededT`), which is what the verdict asks for.
 - **Old signals.** The rule runs again on markets that keep their prices and their results
   and read what was known a day earlier: the coin's moves, the large orders, the window
   before, and how far our own odds stood from the price. The rule keeps the trust in our
