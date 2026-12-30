@@ -55,6 +55,8 @@ export const windowsOf = (
 export const FULL_TRUST: Trust = PARTS.map(() => ({ share: 1, error: 0 }))
 /** Half of the say. */
 export const HALF_TRUST: Trust = PARTS.map(() => ({ share: 0.5, error: 0 }))
+/** No say: the price alone decides. */
+export const NO_TRUST: Trust = PARTS.map(() => ({ share: 0, error: 0 }))
 
 /**
  * Leaves the trust in our odds the way the learner does: it has counted everything

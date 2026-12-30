@@ -59,9 +59,9 @@ export interface CandidateSeriesRead {
 }
 
 /**
- * The markets of one series that closed on the UTC day `place`, and what of them is not
- * at hand. Read the history state before this is called: the list of saved days that
- * is read here is then at least as far along.
+ * The markets of one series that the history job saved for the UTC day `place`
+ * (`placeOf`), and what of them is not at hand. Read the history state before this is
+ * called: the list of saved days that is read here is then at least as far along.
  *
  * @param waitsUntil `watchWaitsUntil`, which is what runs. A test gives another.
  */

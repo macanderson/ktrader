@@ -118,7 +118,11 @@ export const isLeftOutFor = (
   (trust &&
     leftOut.includes(numbers === "nightly" ? "nightly_trust" : "fixed_trust"))
 
-/** The finished markets of one series that closed on one day. Give one for a series at most. */
+/**
+ * The finished markets of one series on one day of the judge: those that closed after
+ * the midnight that begins it and by the midnight that ends it. Give one for a series
+ * at most.
+ */
 export interface SeriesDay {
   series: string
   markets: readonly MarketBars[]

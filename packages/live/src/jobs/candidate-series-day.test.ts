@@ -29,6 +29,7 @@ import {
   WINDOW,
   windowsOf,
 } from "../testing/candidate-days"
+import { windowAt } from "../testing/fake-past"
 import { placeAt, saveDays, sayThrough } from "../testing/gap-days"
 import { readCandidateSeriesDay } from "./candidate-series-day"
 import type { CandidateWants } from "./candidate-series-day"
@@ -109,7 +110,7 @@ const lastCloseOf = (day: number, count = 8): number =>
   momentOf(day, count * WINDOW)
 
 describe("readCandidateSeriesDay: the saved day", () => {
-  it("gives the markets that closed on the day, and reads no other day", async () => {
+  it("gives the markets that were saved for the day, and reads no other day", async () => {
     const plain = blobLike()
     const days = [windowsOf(0), windowsOf(1, 4), windowsOf(2)]
     await saveDays(plain, ONE.id, days)
@@ -135,6 +136,23 @@ describe("readCandidateSeriesDay: the saved day", () => {
     const { day } = await read(store, 0)
 
     expect(day.markets).toEqual([saved])
+  })
+
+  it("takes the market that closes at the midnight which ends the day as one of that day", async () => {
+    const store = blobLike()
+    // As the history job saves them: the windows that open on a day, the last of which closes at the next midnight.
+    const last = (day: number): MarketBars => windowAt(momentOf(day + 1))
+    await saveDays(store, ONE.id, [
+      [...windowsOf(0, 2), last(0)],
+      [...windowsOf(1, 2), last(1)],
+    ])
+
+    expect(tickersOf((await read(store, 0)).day.markets)).toEqual(
+      tickersOf([...windowsOf(0, 2), last(0)])
+    )
+    expect(tickersOf((await read(store, 1)).day.markets)).toEqual(
+      tickersOf([...windowsOf(1, 2), last(1)])
+    )
   })
 
   it("takes the day that the history job has just passed, and waits for the next", async () => {
