@@ -59,7 +59,12 @@ it("only looks at which migrations there are, and refuses a database without the
   apply("0007_platform_guards")
   // The bot writes how the limits of a run changed, and the page shows it.
   await expect(getDb()).rejects.toThrow("0008_limit_changes")
+  // It does not wait for the two after it. They let the journal take a reason to
+  // wait that no prediction is written with, so a bot that is updated before the
+  // deploy step has run goes on working.
   apply("0008_limit_changes")
+  expect(await getDb()).not.toBe(null)
+  apply("0010_validate_predictions_no_model")
   expect(await getDb()).not.toBe(null)
 
   expect(asked).toHaveLength(7)

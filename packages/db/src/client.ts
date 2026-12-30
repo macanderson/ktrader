@@ -163,11 +163,15 @@ const hashOf = ({ sql: text }: Migration): string =>
  * Migrations that this code runs without. The app must work both before and after
  * one of these. Every other migration has to be in the database before the code is.
  * 0001, 0002 and 0004 only make the database refuse what the app never writes.
+ * 0009 and 0010 let it take a reason to wait that no prediction is written with:
+ * a market without odds of our own gets no row.
  */
 const CAN_WAIT: ReadonlySet<string> = new Set([
   "0001_allowed_values",
   "0002_validate_allowed_values",
   "0004_validate_saved_pick",
+  "0009_predictions_no_model",
+  "0010_validate_predictions_no_model",
 ])
 
 /** Rejects unless the database has what this code needs. One query, and it only reads. */
