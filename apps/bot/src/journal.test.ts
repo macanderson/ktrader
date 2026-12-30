@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { ConfigError } from "./config"
 import { guarded, openJournal } from "./journal"
 import { bookRecovery, kalshiBookkeeper } from "./journal-recovery"
+import { heldByBot } from "./legs"
 import type { Log } from "./log"
 import {
   A,
@@ -162,6 +163,9 @@ async function expectNothingLost(desk: Desk, next: Trader): Promise<void> {
   await desk.pass(400)
   expect(desk.created()).toHaveLength(1)
   expect(desk.held(A)).toBe(2 * CONTRACT)
+  // The bot sells only what its own orders bought, so the lost order has to count as one.
+  expect(heldByBot(next.state!.shares, A).qty).toBe(2 * CONTRACT)
+  expect(next.state?.byHand).toEqual({})
   expect(next.state?.account.cash).toBe(desk.exchange.floor.account(0).cash)
   expect((await desk.status())?.state).toBe("running")
   await desk.until(async () => {
