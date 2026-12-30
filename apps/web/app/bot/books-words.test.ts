@@ -11,6 +11,8 @@ import {
   bookDay,
   cashWords,
   dayWords,
+  orderWords,
+  whereWords,
 } from "./books-words"
 
 const NOW = Date.UTC(2026, 11, 30, 8, 18)
@@ -56,6 +58,7 @@ it("names a day of New York by its own date, in summer and in winter", () => {
 it("says what was found on a day, with the differences that found no room", () => {
   const day: BooksDay = {
     ...{ day: "2026-12-29", comparedTs: NOW, orders: 1, markets: 1 },
+    ...{ runs: 1, unfollowed: 0 },
     ...{ waiting: 0, totals: null, differences: [], more: 0 },
   }
   const fee: BooksDifference = {
@@ -67,6 +70,12 @@ it("says what was found on a day, with the differences that found no room", () =
   expect(dayWords({ ...day, differences: [fee], more: 2, waiting: 1 })).toBe(
     "3 differences, 1 result still missing"
   )
+  expect(dayWords({ ...day, unfollowed: 2 })).toBe(
+    "Both sides agree, 2 markets checked by the profit alone"
+  )
+  expect(dayWords({ ...day, runs: 0, unfollowed: 1 })).toBe(
+    "Both sides agree, 1 market not checked"
+  )
 })
 
 it("names both sides of every kind of difference", () => {
@@ -74,10 +83,27 @@ it("names both sides of every kind of difference", () => {
   expect(amountWords("contracts", null)).toBe("None")
   expect(amountWords("fee", CENT * CONTRACT)).toBe("$0.01")
   expect(amountWords("payout", null)).toBe("None")
+  expect(amountWords("profit", -4 * DOLLAR)).toBe("−$4.00")
   expect(amountWords("result", 100 * CENT)).toBe("YES")
   expect(amountWords("result", 0)).toBe("NO")
   expect(amountWords("result", 25 * CENT)).toBe("25¢")
   expect(amountWords("result", null)).toBe("No result")
+})
+
+it("says where a difference is, and which order or run it is about", () => {
+  const profit: BooksDifference = {
+    ...{ kind: "profit", ticker: null, orderId: null, runId: "r1" },
+    ...{ booked: 0, kalshi: DOLLAR },
+  }
+  expect(whereWords(profit)).toBe("One of several markets")
+  expect(whereWords({ ...profit, ticker: "M" })).toBe("M")
+  expect(orderWords(profit)).toBe("Run r1")
+  const fee: BooksDifference = {
+    ...{ kind: "fee", ticker: null, orderId: null, booked: 0, kalshi: DOLLAR },
+  }
+  expect(whereWords(fee)).toBe("All of the day together")
+  expect(orderWords(fee)).toBeNull()
+  expect(orderWords({ ...fee, orderId: "o" })).toBe("Order o")
 })
 
 it("says whether the cash is the same, and since when", () => {

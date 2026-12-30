@@ -1,6 +1,6 @@
 /**
  * What the check of the books found, in words: for the panel of the Bot page
- * (`components/views/bot-books.tsx`), the trade record and the agent. The job that
+ * (`components/views/bot-books.tsx`) and the agent. The job that
  * compares is `packages/live/src/jobs/books.ts`, the math `core/records/books-check`.
  */
 import type {
@@ -13,6 +13,8 @@ import type {
 import { isCashOff } from "@ktrader/core/records/books-check"
 import { PRICE_ONE } from "@ktrader/core/units"
 import { cents, dayOfYear, dollars } from "@ktrader/ui/lib/format"
+
+import { tickerName } from "@/lib/records"
 
 import type { BotSide } from "./side"
 import { contractWords, momentWords } from "./words"
@@ -58,7 +60,13 @@ const counted = (n: number, one: string, many: string): string =>
   `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`
 
 /** What was found on one day. */
-export function dayWords({ differences, more, waiting }: BooksDay): string {
+export function dayWords({
+  differences,
+  more,
+  waiting,
+  runs,
+  unfollowed,
+}: BooksDay): string {
   const found = differences.length + more
   return [
     found === 0
@@ -67,6 +75,12 @@ export function dayWords({ differences, more, waiting }: BooksDay): string {
     ...(waiting === 0
       ? []
       : [`${counted(waiting, "result", "results")} still missing`]),
+    // The trade record has no result of these, so only the profit shows what the bot went by.
+    ...(unfollowed === 0
+      ? []
+      : [
+          `${counted(unfollowed, "market", "markets")} ${runs === 0 ? "not checked" : "checked by the profit alone"}`,
+        ]),
   ].join(", ")
 }
 
@@ -76,6 +90,7 @@ export const KIND_WORDS: Record<DifferenceKind, string> = {
   fee: "Fee",
   payout: "Payout",
   result: "Result",
+  profit: "Profit of the run on this day",
 }
 
 /** One side of a difference. */
@@ -97,15 +112,25 @@ export function amountWords(
     case "value":
     case "fee":
     case "payout":
+    case "profit":
       return amount === null ? "None" : dollars(amount)
   }
 }
 
-/** Where a difference is, when no single order or market is off by a cent. */
-export const ALL_TOGETHER = "All of the day together"
+/** Where a difference is. */
+export function whereWords({ ticker, kind }: BooksDifference): string {
+  if (ticker !== null) return tickerName(ticker)
+  return kind === "profit"
+    ? "One of several markets"
+    : // No single order or market is off by a cent.
+      "All of the day together"
+}
 
-export const orderWords = ({ orderId }: BooksDifference): string | null =>
-  orderId === null ? null : `Order ${orderId}`
+/** The order or the run that a difference is about. */
+export function orderWords({ orderId, runId }: BooksDifference): string | null {
+  if (orderId !== null) return `Order ${orderId}`
+  return runId === undefined ? null : `Run ${runId}`
+}
 
 export const cashWords = (cash: CashCheck): string =>
   isCashOff(cash)

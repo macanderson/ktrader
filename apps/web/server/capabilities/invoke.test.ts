@@ -279,8 +279,8 @@ describe("every capability", () => {
 
   it("names the day up to which Kalshi agrees with a bot's results, and both sides of what differs", async () => {
     const day = {
-      ...{ comparedTs: tools.now(), orders: 1, markets: 1, waiting: 0 },
-      ...{ totals: null, differences: [], more: 0 },
+      ...{ comparedTs: tools.now(), orders: 1, markets: 1, runs: 1 },
+      ...{ unfollowed: 0, waiting: 0, totals: null, differences: [], more: 0 },
     }
     await saveBooksCheck(tools.store, REAL, {
       days: [
@@ -292,6 +292,10 @@ describe("every capability", () => {
             {
               ...{ kind: "fee", ticker: "SOME-MARKET", orderId: "o-1" },
               ...{ booked: 10_000, kalshi: 20_000 },
+            },
+            {
+              ...{ kind: "profit", ticker: null, orderId: null, runId: "r1" },
+              ...{ booked: 6_000_000, kalshi: -4_000_000 },
             },
           ],
         },
@@ -307,10 +311,20 @@ describe("every capability", () => {
             agreesThrough: "2026-12-26",
             comparedThrough: "2026-12-27",
             daysThatDiffer: ["2026-12-27"],
+            days: [
+              { day: "2026-12-27", found: "2 differences" },
+              { day: "2026-12-26", found: "Both sides agree" },
+            ],
             differences: [
               {
                 ...{ day: "2026-12-27", market: "SOME-MARKET", order: "o-1" },
                 ...{ what: "Fee", ktrader: "$0.01", kalshi: "$0.02" },
+                run: null,
+              },
+              {
+                ...{ day: "2026-12-27", market: null, order: null, run: "r1" },
+                what: "Profit of the run on this day",
+                ...{ ktrader: "$6.00", kalshi: "−$4.00" },
               },
             ],
           },

@@ -3,7 +3,7 @@
  * daily check of the books (`compareProfit`) replays the fills and compares the curve. The
  * rows here come from the trader itself, so a change of what it writes shows here first.
  */
-import type { Ending } from "@ktrader/core"
+import type { Side } from "@ktrader/core"
 import { endedDays } from "@ktrader/core/records/books-check"
 import { compareProfit, heldMarkets } from "@ktrader/core/records/books-profit"
 import type { RunBooks } from "@ktrader/core/records/books-profit"
@@ -46,7 +46,7 @@ function runsOf(saves: readonly BotHistory[]): RunBooks[] {
  * what the first one had bought. So each of them has a share in a market on which the
  * account holds nothing. Then the bot hears this result.
  */
-async function twoRuns(heard: Ending | null) {
+async function twoRuns(heard: Side | null) {
   const desk = bench()
   const saves: BotHistory[] = []
   const trader = desk.trader("a", {
@@ -74,7 +74,7 @@ async function twoRuns(heard: Ending | null) {
   }
   expect(trader.status?.runId).toBeDefined()
   /** What the check says the day after, when Kalshi published this one. */
-  const check = (published: Ending) =>
+  const check = (published: Side) =>
     runsOf(saves).flatMap((run) =>
       compareProfit(endedDays(closeTs, closeTs + DAY + MINUTE), run, {
         results: new Map([

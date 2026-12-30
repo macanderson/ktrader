@@ -2464,8 +2464,8 @@ describe("the history", () => {
     const on = (viewer: BotOwner) =>
       readHistory(bench(viewer, store), { ...ask, check: false })
     const day = {
-      ...{ comparedTs: NOW, orders: 1, markets: 1, waiting: 0, totals: null },
-      ...{ differences: [], more: 0 },
+      ...{ comparedTs: NOW, orders: 1, markets: 1, runs: 1, unfollowed: 0 },
+      ...{ waiting: 0, totals: null, differences: [], more: 0 },
     }
     const days = Array.from({ length: BOOK_DAYS_LISTED + 1 }, (_, n) => ({
       ...day,

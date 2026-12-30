@@ -8,23 +8,22 @@ import { CircleAlertIcon, CircleCheckIcon } from "lucide-react"
 import type { BooksReading } from "@/app/bot/api"
 import {
   agreementWords,
-  ALL_TOGETHER,
   amountWords,
   bookDay,
   cashWords,
   dayWords,
   KIND_WORDS,
   orderWords,
+  whereWords,
 } from "@/app/bot/books-words"
 import type { BotSide } from "@/app/bot/side"
 import { momentWords } from "@/app/bot/words"
 import { DataTable } from "@/components/data-table"
-import { tickerName } from "@/lib/records"
 
 const ABOUT: Record<BotSide, string> = {
-  real: "What ktrader booked, beside the account at Kalshi. A day is compared a few hours after it ends",
+  real: "What ktrader booked and what each run made, beside the account at Kalshi. A day is compared a few hours after it ends",
   paper:
-    "The results that this bot went by, beside those that Kalshi published. A day is compared a few hours after it ends",
+    "The results in the trade record and what each run made, beside the results that Kalshi published. A day is compared a few hours after it ends",
 }
 
 /** A sign and words, so that nothing hangs on the colour. */
@@ -47,8 +46,8 @@ export function BooksPanel({
   side,
   failed,
 }: {
-  /** Null until it has been read. */
-  books: BooksReading | null
+  /** Null or left out until it has been read. */
+  books: BooksReading | null | undefined
   side: BotSide
   /** Why it could not be read. */
   failed: string | null
@@ -150,6 +149,11 @@ function Found({
                 numeric: true,
                 cell: ({ markets }) => markets.toLocaleString("en-US"),
               },
+              {
+                head: "Runs",
+                numeric: true,
+                cell: ({ runs }) => runs.toLocaleString("en-US"),
+              },
             ]}
           />
         </div>
@@ -173,9 +177,7 @@ function Differences({ days }: { days: readonly BooksDay[] }) {
             head: "Where",
             cell: (row) => (
               <>
-                <span className="block font-medium">
-                  {row.ticker === null ? ALL_TOGETHER : tickerName(row.ticker)}
-                </span>
+                <span className="block font-medium">{whereWords(row)}</span>
                 <span className="block text-xs break-all text-muted-foreground tabular-nums">
                   {[bookDay(row.day), orderWords(row)]
                     .filter((part) => part !== null)

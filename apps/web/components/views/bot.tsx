@@ -60,7 +60,6 @@ import type {
   SetupTests,
 } from "@/app/bot/api"
 import { BestSetup } from "@/app/bot/best-setup"
-import { agreementWords } from "@/app/bot/books-words"
 import { LIMIT_FIELDS } from "@/app/bot/limits"
 import {
   boundWords,
@@ -296,20 +295,14 @@ function HistoryTab({
   liveLog: React.ReactNode
 }) {
   const orders = history?.orders ?? null
-  const books = history?.books ?? null
   return (
     <div className="grid gap-10">
       <BotRecord
         record={history?.record ?? null}
         own={history?.own ?? null}
-        agrees={
-          books?.state === "ready"
-            ? agreementWords(books.agreement, reading.side)
-            : null
-        }
         failed={failed}
       />
-      <BooksPanel books={books} side={reading.side} failed={failed} />
+      <BooksPanel books={history?.books} side={reading.side} failed={failed} />
       <Runs
         record={history?.record ?? null}
         shown={orders?.state === "ready" ? orders.runId : null}

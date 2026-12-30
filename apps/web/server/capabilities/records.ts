@@ -15,6 +15,7 @@ import {
   agreementWords,
   amountWords,
   cashWords,
+  dayWords,
   KIND_WORDS,
 } from "../../app/bot/books-words"
 import { readSetupTests } from "../../app/bot/setup-tests"
@@ -128,14 +129,16 @@ const plainBooks = (
   comparedThrough: books.agreement?.comparedThrough ?? null,
   daysThatDiffer: books.agreement?.except ?? [],
   lastCompared: at(books.days[0]?.comparedTs),
+  days: books.days.map((day) => ({ day: day.day, found: dayWords(day) })),
   problem: books.problem,
   cash: books.cash && cashWords(books.cash),
   differences: books.days
     .flatMap(({ day, differences }) =>
-      differences.map(({ kind, ticker, orderId, booked, kalshi }) => ({
+      differences.map(({ kind, ticker, orderId, runId, booked, kalshi }) => ({
         day,
         market: ticker,
         order: orderId,
+        run: runId ?? null,
         what: KIND_WORDS[kind],
         ktrader: amountWords(kind, booked),
         kalshi: amountWords(kind, kalshi),

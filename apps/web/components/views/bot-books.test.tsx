@@ -23,6 +23,7 @@ const words = (
 const COMPARED = Date.UTC(2026, 11, 30, 8, 18)
 const day = (over: Partial<BooksDay>): BooksDay => ({
   ...{ day: "2026-12-29", comparedTs: COMPARED, orders: 7, markets: 4 },
+  ...{ runs: 2, unfollowed: 0 },
   ...{ waiting: 0, totals: null, differences: [], more: 0 },
   ...over,
 })
@@ -38,7 +39,7 @@ describe("the check against Kalshi", () => {
     expect(text).toContain(
       "agree with the account at Kalshi up to Dec 29. Last compared Dec 30, 3:18 AM"
     )
-    expect(text).toMatch(/Dec 29 Both sides agree 7 4/)
+    expect(text).toMatch(/Dec 29 Both sides agree 7 4 2/)
     expect(text).not.toContain("What differs")
   })
 
@@ -55,6 +56,10 @@ describe("the check against Kalshi", () => {
               ...{ kind: "fee", ticker: null, orderId: null },
               ...{ booked: 1 * DOLLAR, kalshi: 2 * DOLLAR },
             },
+            {
+              ...{ kind: "profit", ticker: "M", orderId: null, runId: "r1" },
+              ...{ booked: 6 * DOLLAR, kalshi: -4 * DOLLAR },
+            },
           ],
         }),
       ])
@@ -63,7 +68,10 @@ describe("the check against Kalshi", () => {
       /SOME-MARKET Dec 29\. Order o-1 Contracts that filled None 10 contracts /
     )
     expect(text).toMatch(/All of the day together Dec 29 Fee \$1\.00 \$2\.00/)
-    expect(text).toContain("2 differences")
+    expect(text).toMatch(
+      /M Dec 29\. Run r1 Profit of the run on this day \$6\.00 −\$4\.00/
+    )
+    expect(text).toContain("3 differences")
   })
 
   it("names the cash of the account, and why a try failed", () => {
@@ -79,8 +87,12 @@ describe("the check against Kalshi", () => {
     )
   })
 
-  it("compares results on paper, where no order is at Kalshi", () => {
+  it("compares results and profit on paper, where no order is at Kalshi", () => {
     const text = words(ready([day({ orders: 0 })]), "paper")
+    // The two things that the job compares, and no more.
+    expect(text).toContain(
+      "The results in the trade record and what each run made"
+    )
     expect(text).toContain("the results that Kalshi published")
     expect(text).not.toContain("Orders")
   })
