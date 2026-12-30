@@ -132,6 +132,7 @@ describe("the bot's decisions on one contract", () => {
     expect(decisionsOf(TICKER, { ...NOTHING, log })).toEqual([
       {
         ticker: TICKER,
+        leg: null,
         turn: OPEN + 2 * MINUTE,
         outcome: "bought",
         side: "no",
@@ -208,11 +209,15 @@ describe("the bot's decisions on one contract", () => {
       [2, "bought", 1_000],
       [3, "bought", null],
     ])
+    const names = decisionsOf(TICKER, { ...NOTHING, turns, log })
+    expect(names.map(({ leg }) => leg)).toEqual(["btc", "btc2"])
   })
 
   it("gives what an older bot told without a name to every strategy", () => {
     const told = { ...NOTHING, turns: [turnAt(2, 0.9)] }
     for (const leg of ["btc", "btc2", null])
-      expect(decisionsOf(TICKER, { ...told, leg })).toHaveLength(1)
+      expect(decisionsOf(TICKER, { ...told, leg })).toMatchObject([
+        { leg: null },
+      ])
   })
 })
