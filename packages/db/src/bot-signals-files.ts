@@ -251,7 +251,7 @@ export async function* readPieces(
   }
 
   while (at <= to) {
-    const { small, months } = files
+    const { small, months }: LogFiles = files
     const here = new Set(small)
     const firsts: number[] = []
     for (

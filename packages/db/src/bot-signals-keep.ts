@@ -309,11 +309,9 @@ async function nextMonth(
   const isJoined = (seq: number): boolean =>
     months.some(({ from, to }) => from <= seq && seq <= to)
   const free = small.filter((first) => !isJoined(first) && !left.has(first))
-  let group: Omit<MonthFile, "name"> | null = null
-  const ready = (): { month: MonthFile | null; problems: string[] } => ({
-    month: group && monthFile(owner, group),
-    problems,
-  })
+  type Group = Omit<MonthFile, "name">
+  let group: Group | null = null
+  const ready = (month: Group) => ({ month: monthFile(owner, month), problems })
   for (const some of chunks(free, FILES_AT_ONCE)) {
     goOn()
     for (const { first, body } of await readFiles(store, owner, some)) {
@@ -321,7 +319,7 @@ async function nextMonth(
       const month = monthOf(body)
       if (group && first !== group.to + 1) {
         const next = group.to + 1
-        if (isJoined(next) || left.has(next)) return ready()
+        if (isJoined(next) || left.has(next)) return ready(group)
         problems.push(
           notJoined(monthFile(owner, group), `Line ${next} is missing.`)
         )
@@ -331,13 +329,14 @@ async function nextMonth(
         problems.push(
           `The file with line ${first} was not joined and stays as it is. Its last line is damaged.`
         )
-        if (group) return ready()
+        if (group) return ready(group)
         continue
       }
-      if (group && group.month !== month) return ready()
+      if (group && group.month !== month) return ready(group)
       if (first >= firstKept || month >= monthAt(now)) return none
-      group = { month, from: group?.from ?? first, to: first + SEGMENT - 1 }
-      if (group.to - group.from + 1 === most * SEGMENT) return ready()
+      const from: number = group?.from ?? first
+      group = { month, from, to: first + SEGMENT - 1 }
+      if (group.to - from + 1 === most * SEGMENT) return ready(group)
     }
   }
   return none

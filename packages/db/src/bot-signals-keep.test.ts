@@ -392,7 +392,7 @@ describe("a signal log of five years", () => {
     )
     const newest = (await store.list(FOLDER)).documents
     const listed = [...old.map((name) => ({ name, etag: "" })), ...newest]
-    const { read } = store
+    const read = store.read.bind(store)
     store.read = (name) =>
       old.includes(name)
         ? Promise.resolve({ body: new Uint8Array([1]), etag: "" })
