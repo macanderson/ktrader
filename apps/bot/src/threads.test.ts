@@ -1,0 +1,306 @@
+/** The bots of the list in one process: which thread runs which, and what becomes of the others when one begins, ends or fails. */
+import { EventEmitter } from "node:events"
+
+import type { ListedBot } from "@ktrader/core/bots/list"
+import { addBot, putAway } from "@ktrader/core/bots/list"
+import type { DocumentStore } from "@ktrader/db"
+import {
+  botFolder,
+  changeBotControl,
+  changeBotList,
+  ownerOfBot,
+  readBotState,
+  readBotStatus,
+} from "@ktrader/db"
+import { describe, expect, it } from "vitest"
+
+import type { CrewNews } from "./crew"
+import { EXIT, runBot } from "./start"
+import type { BotClients } from "./start"
+import { LIMITS, OWNER, ruleWith } from "./testing/bench"
+import { processWith, sharedStore, WAITS } from "./testing/bot-process"
+import { AGAIN_MS, placeOf, runThreads } from "./threads"
+import type { ThreadTask, Wire } from "./threads"
+
+const bot = (
+  id: string,
+  side: ListedBot["side"],
+  more: Partial<ListedBot> = {}
+): Omit<ListedBot, "archivedTs"> => ({
+  id,
+  name: `Bot ${id}`,
+  side,
+  series: side === "real" ? "KXETH15M" : null,
+  share: side === "real" ? 4_000 : null,
+  version: null,
+  createdTs: 1,
+  ...more,
+})
+
+const ownerOf = (id: string, side: ListedBot["side"]) =>
+  ownerOfBot(OWNER, { id, side })
+
+/** A process whose threads all run in this one, with a way to make one of them die. */
+function threaded(store: DocumentStore = sharedStore()) {
+  const listeners = new Map<object, (news: CrewNews) => void>()
+  const wire = (): Wire => {
+    const me = {}
+    return {
+      post(news) {
+        for (const [other, listener] of listeners)
+          if (other !== me) listener(structuredClone(news))
+      },
+      onNews: (listener) => void listeners.set(me, listener),
+    }
+  }
+  const tasks: ThreadTask[] = []
+  const codes = new Map<string, number>()
+  const deaths = new Map<string, (code: number) => void>()
+  const process = processWith(
+    {},
+    {},
+    {
+      store,
+      runProcess: (env, clients) =>
+        runThreads(env, clients, wire(), (task) => {
+          tasks.push(task)
+          const own: BotClients = {
+            ...clients,
+            // Only the first thread of a process hears its signals.
+            signals: new EventEmitter(),
+            // A thread that died writes nothing any more.
+            openDocuments: () => {
+              const stopped = (): never => {
+                throw new Error("This thread is gone.")
+              }
+              const isGone = (): boolean => !deaths.has(key)
+              return {
+                ...store,
+                write: (...about) =>
+                  isGone() ? stopped() : store.write(...about),
+                compareAndSwap: (...about) =>
+                  isGone() ? stopped() : store.compareAndSwap(...about),
+              }
+            },
+          }
+          const key = `${task.botId}/${task.attempt}`
+          const died = new Promise<number>((resolve) =>
+            deaths.set(key, resolve)
+          )
+          return Promise.race([
+            died,
+            runBot(env, own, placeOf(task, wire())),
+          ]).then((code) => {
+            deaths.delete(key)
+            codes.set(key, code)
+            return code
+          })
+        }),
+    }
+  )
+  return {
+    process,
+    run: (ms: number) => process.run(ms),
+    tasks,
+    codes,
+    die(key: string): void {
+      deaths.get(key)?.(1)
+    },
+    status: (id: string, side: ListedBot["side"]) =>
+      readBotStatus(store, ownerOf(id, side)),
+    books: async (id: string, side: ListedBot["side"]) =>
+      (await readBotState(store, ownerOf(id, side))).saved,
+    list: (change: Parameters<typeof changeBotList>[2]) =>
+      changeBotList(store, OWNER, change),
+    start: (id: string, rule = WAITS) =>
+      changeBotControl(store, ownerOf(id, "paper"), process.now(), () => ({
+        enabled: true,
+        mode: "paper",
+        plan: { kind: "rule", rule, counted: false, checksum: null },
+        limits: LIMITS,
+        armedTs: process.now(),
+        armedUntil: null,
+        flattenOnStop: false,
+      })),
+  }
+}
+
+describe("the threads of the process", () => {
+  it("gives each bot with real money its own, and all paper bots the first", async () => {
+    const store = sharedStore()
+    await changeBotList(store, OWNER, (bots) =>
+      addBot(addBot(bots, bot("b00001", "real")), bot("b00002", "paper"))
+    )
+    const all = threaded(store)
+    await all.run(3_000)
+    expect(all.tasks.map(({ botId, attempt }) => [botId, attempt])).toEqual([
+      ["real", 1],
+      ["b00001", 1],
+    ])
+    for (const [id, side] of [
+      ["real", "real"],
+      ["paper", "paper"],
+      ["b00001", "real"],
+      ["b00002", "paper"],
+    ] as const)
+      expect(await all.status(id, side), id).toMatchObject({ listed: true })
+    // One process, so one name in every lease.
+    const holders = new Set([
+      (await all.books("real", "real"))?.lease.holder,
+      (await all.books("b00001", "real"))?.lease.holder,
+      (await all.books("b00002", "paper"))?.lease.holder,
+    ])
+    expect(holders.size).toBe(1)
+  })
+
+  it("starts a bot that is added and ends one that is put away, and leaves the others alone", async () => {
+    const all = threaded()
+    await all.process.arm()
+    await all.run(3_000)
+    const before = (await all.books("paper", "paper"))?.run?.id
+    await all.list((bots) =>
+      addBot(addBot(bots, bot("b00001", "real")), bot("b00002", "paper"))
+    )
+    await all.run(8_000)
+    expect(all.tasks.map(({ botId }) => botId)).toEqual(["real", "b00001"])
+    expect(await all.status("b00002", "paper")).not.toBeNull()
+    await all.list((bots) =>
+      putAway(
+        putAway(bots, "b00001", all.process.now()),
+        "b00002",
+        all.process.now()
+      )
+    )
+    await all.run(8_000)
+    expect(all.codes).toEqual(new Map([["b00001/1", EXIT.done]]))
+    for (const [id, side] of [
+      ["b00001", "real"],
+      ["b00002", "paper"],
+    ] as const)
+      expect((await all.books(id, side))?.lease.leaseUntil).toBeLessThanOrEqual(
+        all.process.now()
+      )
+    expect(all.process.code).toBeNull()
+    expect(await all.books("paper", "paper")).toMatchObject({
+      run: { id: before, endedTs: null },
+    })
+  })
+
+  it("starts a thread that died again, which goes on at once, and no other notices", async () => {
+    const all = threaded()
+    await all.list((bots) => addBot(bots, bot("b00001", "real")))
+    await all.run(6_000)
+    const [first, other] = [
+      (await all.books("b00001", "real"))?.lease.holder,
+      (await all.books("real", "real"))?.lease.holder,
+    ]
+    all.die("b00001/1")
+    // Far sooner than the lease of the one that died runs out.
+    await all.run(AGAIN_MS + 3_000)
+    expect(all.tasks.map(({ botId, attempt }) => [botId, attempt])).toEqual([
+      ["real", 1],
+      ["b00001", 1],
+      ["b00001", 2],
+    ])
+    expect(all.process.events()).toContain("thread_ended")
+    expect((await all.books("b00001", "real"))?.lease.holder).toBe(`${first}-2`)
+    expect((await all.books("real", "real"))?.lease.holder).toBe(other)
+  })
+
+  it("hands every bot over when the process is told to stop", async () => {
+    const all = threaded()
+    await all.list((bots) =>
+      addBot(addBot(bots, bot("b00001", "real")), bot("b00002", "paper"))
+    )
+    await all.run(3_000)
+    all.process.signals.emit("SIGTERM")
+    await all.run(5_000)
+    expect(all.process.code).toBe(EXIT.done)
+    expect([...all.codes.values()]).toEqual([EXIT.done, EXIT.done])
+    for (const [id, side] of [
+      ["real", "real"],
+      ["paper", "paper"],
+      ["b00001", "real"],
+      ["b00002", "paper"],
+    ] as const)
+      expect(
+        (await all.books(id, side))?.lease.leaseUntil,
+        id
+      ).toBeLessThanOrEqual(all.process.now())
+  })
+})
+
+describe("ten paper bots in one process", () => {
+  const ids = Array.from({ length: 10 }, (_, i) => `b0000${i}`)
+
+  it("trade side by side, and what happens to one happens to no other", async () => {
+    const reads = new Map<string, number>()
+    const made = sharedStore()
+    const store: DocumentStore = {
+      ...made,
+      read(name) {
+        reads.set(name, (reads.get(name) ?? 0) + 1)
+        // The books of one bot are damaged from the start.
+        if (name === `${botFolder(ownerOf("b00003", "paper"))}state.json`)
+          return Promise.resolve({
+            body: new TextEncoder().encode("{"),
+            etag: "x",
+          })
+        return made.read(name)
+      },
+    }
+    await changeBotList(store, OWNER, (bots) =>
+      ids.reduce((all, id) => addBot(all, bot(id, "paper")), bots)
+    )
+    const all = threaded(store)
+    for (const [i, id] of ids.entries())
+      await all.start(
+        id,
+        ruleWith({
+          order: {
+            kind: "wait",
+            offset: 0,
+            cancelAfter: 600,
+            cancelOnMove: null,
+          },
+          size: { kind: "contracts", contracts: i + 1 },
+        })
+      )
+    await all.run(10_000)
+    const healthy = ids.filter((id) => id !== "b00003")
+    for (const id of healthy) {
+      const books = await all.books(id, "paper")
+      expect(books?.run?.id.slice(-6), id).toBe(id)
+      expect(Object.values(books?.ledger ?? {}), id).toMatchObject([
+        {
+          order: { status: "resting", qty: (Number(id.slice(-1)) + 1) * 100 },
+        },
+      ])
+    }
+    // One is stopped. The other eight go on.
+    await changeBotControl(
+      store,
+      ownerOf("b00000", "paper"),
+      all.process.now(),
+      () => ({
+        enabled: false,
+      })
+    )
+    await all.run(10_000)
+    expect((await all.books("b00000", "paper"))?.run?.endedTs).not.toBeNull()
+    for (const id of healthy.slice(1))
+      expect((await all.books(id, "paper"))?.run?.endedTs, id).toBeNull()
+
+    // Ten bots read their commands far less often than ten times one bot.
+    const readsOf = (owner: ReturnType<typeof ownerOf>): number =>
+      reads.get(`${botFolder(owner)}control.json`) ?? 0
+    reads.clear()
+    await all.run(120_000)
+    const ten = healthy.reduce(
+      (sum, id) => sum + readsOf(ownerOf(id, "paper")),
+      0
+    )
+    expect(ten).toBeLessThan(3 * readsOf(ownerOf("paper", "paper")))
+    expect(ten).toBeGreaterThan(0)
+  })
+})

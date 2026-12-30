@@ -1,0 +1,160 @@
+/**
+ * The bots of one process, and what its threads tell each other about them.
+ *
+ * Every bot with real money has a thread of its own, and all paper bots share the first
+ * one (`threads.ts`). One thread reads the list of bots and passes it on. Every bot with
+ * real money says whether it is on and which series it trades, because the others need
+ * that to know their part of the capital (`@ktrader/core/bots/capital`).
+ *
+ * WHAT IS NOT KNOWN YET COUNTS AS TAKEN. A bot of the list that has said nothing so far
+ * counts as on, with its share. So right after a start a bot may use less than its part,
+ * and never more.
+ */
+import type { CapitalClaim } from "@ktrader/core/bots/capital"
+import type { ListedBot } from "@ktrader/core/bots/list"
+import { inUse, withRealMoney } from "@ktrader/core/bots/list"
+import type { SavedBotList } from "@ktrader/db"
+
+/** What one bot with real money says of itself. */
+interface Word {
+  isOn: boolean
+  series: readonly string[]
+}
+
+/** A message between two threads. It holds plain data only. */
+export type CrewNews =
+  | { kind: "list"; list: SavedBotList }
+  | ({ kind: "word"; id: string } & Word)
+  /** A thread that has just begun wants to hear everything that is known. */
+  | { kind: "ask" }
+  | { kind: "leave" }
+
+export class Crew {
+  private saved: SavedBotList | null = null
+  /** Whether this thread is the one that reads the list. Only it passes the list on, so nobody hears an older one again. */
+  private isReader = false
+  private readonly words = new Map<string, Word>()
+  /** The bots of this thread. Each thread speaks for its own only, for the same reason. */
+  private readonly own = new Set<string>()
+  private readonly listeners = new Set<() => void>()
+  private isLeaving = false
+
+  /** @param post Sends to the other threads. Left out where there are none. */
+  constructor(
+    private readonly post: (news: CrewNews) => void = () => undefined
+  ) {}
+
+  /** Null until the list has been read once. */
+  get list(): SavedBotList | null {
+    return this.saved
+  }
+
+  get isToldToLeave(): boolean {
+    return this.isLeaving
+  }
+
+  /** The bots that are not put away, in the order of the list. */
+  get bots(): readonly ListedBot[] {
+    return this.saved ? inUse(this.saved.bots) : []
+  }
+
+  /** Calls back when the list changed or everybody has to leave. */
+  onNews(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  /** The thread that reads the list has read it. */
+  read(list: SavedBotList): void {
+    this.isReader = true
+    if (JSON.stringify(list) === JSON.stringify(this.saved)) return
+    this.saved = list
+    this.post({ kind: "list", list })
+    this.tell()
+  }
+
+  /** A bot of this thread says how it is. Passed on when it is news. */
+  say(id: string, { isOn, series }: Word): void {
+    this.own.add(id)
+    const word = { isOn, series: [...series].sort() }
+    const before = this.words.get(id)
+    if (JSON.stringify(before) === JSON.stringify(word)) return
+    this.words.set(id, word)
+    this.post({ kind: "word", id, ...word })
+  }
+
+  /** Every thread ends its bots and goes. */
+  leave(): void {
+    if (this.isLeaving) return
+    this.isLeaving = true
+    this.post({ kind: "leave" })
+    this.tell()
+  }
+
+  /** Something another thread said. */
+  hear(news: CrewNews): void {
+    switch (news.kind) {
+      case "list":
+        this.saved = news.list
+        this.tell()
+        return
+      case "word":
+        this.words.set(news.id, { isOn: news.isOn, series: news.series })
+        return
+      case "leave":
+        this.isLeaving = true
+        this.tell()
+        return
+      case "ask":
+        if (this.isReader && this.saved)
+          this.post({ kind: "list", list: this.saved })
+        for (const [id, word] of this.words)
+          if (this.own.has(id)) this.post({ kind: "word", id, ...word })
+        if (this.isLeaving) this.post({ kind: "leave" })
+    }
+  }
+
+  /** What each bot with real money has of the capital, and what it trades there. */
+  claims(): CapitalClaim[] {
+    return withRealMoney(this.saved?.bots ?? []).map((bot) => {
+      const word = this.words.get(bot.id)
+      const series = new Set(word?.series ?? [])
+      if (bot.series !== null) series.add(bot.series)
+      return {
+        id: bot.id,
+        share: bot.share ?? 0,
+        isOn: word?.isOn ?? true,
+        series: [...series],
+      }
+    })
+  }
+
+  /**
+   * Why a bot with real money may open nothing on a series: another one trades it. Kalshi
+   * adds up what one account holds on a market, so neither could tell what is its own. The
+   * web app does not assign such a strategy, so this is for a list that changed meanwhile.
+   */
+  seriesTaken(bot: ListedBot, series: string): string | null {
+    if (bot.side !== "real") return null
+    if (bot.series !== null)
+      return bot.series === series
+        ? null
+        : `This bot trades ${bot.series} only. Assign ${series} to another bot.`
+    const other = this.bots.find(
+      (one) => one.side === "real" && one.id !== bot.id && one.series === series
+    )
+    return other
+      ? `${other.name} trades ${series} with real money. Take ${series} out of the strategy of this bot.`
+      : null
+  }
+
+  /** Whether the commands of a bot changed since it read them. True as well for one that the list says nothing about. */
+  hasNewCommands(id: string, revision: number): boolean {
+    const changed = this.saved?.changed[id]
+    return changed === undefined || changed > revision
+  }
+
+  private tell(): void {
+    for (const listener of [...this.listeners]) listener()
+  }
+}

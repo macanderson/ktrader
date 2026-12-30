@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest"
 
 import { inputFrom, type Schema } from "./flags"
 import { EXIT, run } from "./run"
+import type { Sent } from "./send"
 
 const LIST = {
   capabilities: [
@@ -39,14 +40,13 @@ async function type(
   answers: Record<string, [number, unknown]> = {},
   env: Record<string, string> = SETTINGS
 ) {
-  const asked: { path: string; init: RequestInit }[] = []
+  const asked: { path: string; init: Sent }[] = []
   const out: string[] = []
   const err: string[] = []
   const code = await run(words, {
     env,
-    fetch: (url, init) => {
-      const { pathname } = new URL(url as URL)
-      asked.push({ path: pathname, init: init ?? {} })
+    send: ({ pathname }, init) => {
+      asked.push({ path: pathname, init })
       const [status, body] = answers[pathname] ?? [200, LIST]
       return Promise.resolve(Response.json(body, { status }))
     },
@@ -102,6 +102,17 @@ describe("ktrader", () => {
       "/api/capabilities/news_read": [503, { error: "No storage." }],
     })
     expect([code, err]).toEqual([EXIT.failed, "No storage."])
+  })
+
+  it("says to look first when the server was cut off, and only then", async () => {
+    const at = "/api/capabilities/news_read"
+    const cutOff = await type(["news_read"], { [at]: [504, {}] })
+    expect(cutOff.code).toBe(EXIT.failed)
+    expect(cutOff.err).toMatch(/Look before you give it again/)
+    const { err } = await type(["news_read"], {
+      "/api/capabilities": [504, {}],
+    })
+    expect(err).toBe("ktrader.test answered with 504.")
   })
 
   it("sends the token nowhere without https", async () => {

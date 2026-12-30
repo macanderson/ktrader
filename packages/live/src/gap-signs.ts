@@ -19,9 +19,9 @@
  * reads the document.
  *
  * This file also says with which series the whole watch waits, and until when
- * (`WATCH_WAITS`, `watchWaitsUntil`). The signs begin by it (`gapSignsOf`), and the
- * list of candidate rules takes no entry for such a series (`candidateSeriesOf` in
- * candidate-store.ts).
+ * (`WATCH_WAITS`, `watchWaitsUntil`). The signs begin by it (`gapSignsOf`). From when on
+ * a series counts for a candidate rule is another question with another answer:
+ * `COUNTS_FROM` in candidate-door.ts.
  */
 import type { MarketBars } from "@ktrader/core"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
@@ -86,17 +86,16 @@ const FIRST_DAY = Date.UTC(2026, 11, 30)
  * wait ends, in epoch milliseconds of a midnight UTC like `FIRST_DAY`. Null while that
  * day is not known: the wait then lasts, however late it is.
  *
- * Whatever reads finished markets for the watch asks `watchWaitsUntil` first and reads
- * no market of a series from before the end of its wait: the job of the gap signs does
- * (`gapSignsOf`), and whatever judges the candidate rules has to.
+ * Every sign asks `watchWaitsUntil` first and reads no market of a series from before
+ * the end of its wait.
  *
  * Bitcoin's 15-minute weeks from 6 December 2026 belong to one test of the strategy,
  * which is due on 17 January 2027 (`jobs/seal.ts`), and nothing that the watch shows is
- * to move a rule before that test has run. The wait ends on the day after the test.
- * Write that day here only when the test has run, and never by taking the row out:
- * this one line begins Bitcoin's gap sign and opens the series for candidate rules
- * (`candidateSeriesOf` in candidate-store.ts). gap-signs.test.ts refuses a day before
- * 18 January 2027.
+ * to move a rule before that test has run. No date can end this wait by itself: a gap
+ * sign fills its past with the 56 days before its first day, and the job reads those as
+ * soon as a day stands here (`jobs/watch.ts`), also when that day is still to come. They
+ * are the weeks of the test. So write the day after the test when it has run, and never
+ * take the row out. gap-signs.test.ts refuses a day before 18 January 2027.
  */
 const WATCH_WAITS: Readonly<Record<string, number | null>> = {
   [BITCOIN_15M.series]: null,
