@@ -478,7 +478,8 @@ export function paperRunWords(
         ]),
     ...(isOpen && left < PAPER_RUN.contracts * DOLLAR
       ? [
-          `Only ${dollars(left)} is left in its paper account, so most orders no longer fit. For a new account, start the bot on a strategy and then on the paper run again.`,
+          // The bot makes such an order smaller. A run that an older version began leaves it out.
+          `Only ${dollars(left)} is left in its paper account, so an order that costs more can no longer go out in full. For a new account, start the bot on a strategy and then on the paper run again.`,
         ]
       : []),
   ]

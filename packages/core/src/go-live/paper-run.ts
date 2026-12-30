@@ -37,7 +37,7 @@ export const PAPER_RUN_PLAN: Extract<BotPlan, { kind: "rule" }> = {
   checksum: "r1-0775dd047fd7e11d9416153f8c41",
 }
 
-/** No loss ends the run. Only the cash of its account decides whether an order still fits. */
+/** No loss ends the run. Only the cash of its account makes an order smaller than `PAPER_RUN.contracts`. */
 export const PAPER_RUN_LIMITS = {
   ...PAPER_LIMITS,
   maxOrderContracts: PAPER_RUN.contracts,

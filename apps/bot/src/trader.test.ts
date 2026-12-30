@@ -1274,6 +1274,27 @@ describe("the paper run", () => {
     expect((await desk.status())?.positions).toHaveLength(1)
   })
 
+  it("buys fewer contracts once its account cannot pay for 100", async () => {
+    const { desk, trader, trade } = await begin()
+    await trade(5, 48, 50)
+    const { account } = trader.state!
+    const lost = account.cash - 45 * DOLLAR
+    Object.assign(trader.state!, {
+      account: {
+        ...account,
+        cash: 45 * DOLLAR,
+        days: { "2026-01-02": -lost },
+      },
+    })
+    await trade(35, 48, 50)
+    // One costs 51.75 cents with its fee, and a cent is kept for rounding.
+    expect(await desk.status()).toMatchObject({
+      state: "running",
+      problem: null,
+      positions: [{ qty: 86.93 * CONTRACT }],
+    })
+  })
+
   it("is judged when it reaches the number of orders, and keeps the verdict over a stop", async () => {
     const { desk, trader, trade, settle } = await begin()
     await trade(100, 48, 50)

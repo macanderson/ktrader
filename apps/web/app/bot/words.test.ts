@@ -560,8 +560,8 @@ describe("the paper run", () => {
     expect(words(before)[1]).toBe(
       "Its paper account opens once everything the old one holds has its result."
     )
-    expect(words({ pnlTotal: -9_950 * DOLLAR })[1]).toContain(
-      "Only $50.00 is left in its paper account"
+    expect(words({ pnlTotal: -9_950 * DOLLAR })[1]).toBe(
+      "Only $50.00 is left in its paper account, so an order that costs more can no longer go out in full. For a new account, start the bot on a strategy and then on the paper run again."
     )
     expect(words({}, OLD)[0]).toContain("began with the lines of before")
   })

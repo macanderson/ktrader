@@ -535,8 +535,9 @@ end of its own. The plan, the money and the limits are in
   lose together. So a verdict comes with the first market that reaches its number. An
   order that bought nothing does not count.
 - **The margin goes by days**, because trades of one day are not independent.
-- **No loss ends the run or refuses an order.** Only the cash of the account does. The
-  limit for one market is $1,300, which fits 13 buys of 100 contracts at any price.
+- **No loss ends the run or refuses an order.** Once the cash of the account does not pay
+  for 100 contracts, the bot buys as many as it does pay for. The limit for one market is
+  $1,300, which fits 13 buys of 100 contracts at any price.
 - **Starting and ending.** "Start the bot" with "The paper run" opens its account and
   starts the bot in one step. After a stop, the same choice lets the run go on. The run
   ends when the bot is started on its strategy, or when another strategy is assigned.
