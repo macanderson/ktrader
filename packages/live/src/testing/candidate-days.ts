@@ -15,7 +15,7 @@ import { DATASETS } from "../jobs/history"
 import type { DatasetPlan } from "../jobs/history"
 import { NIGHTLY_COINS } from "../jobs/nights"
 import { windowAt } from "./fake-past"
-import { BEGIN, DAY } from "./gap-days"
+import { BEGIN, DAY, saveDays } from "./gap-days"
 
 const MINUTE = 60_000
 export const WINDOW = 15 * MINUTE
@@ -59,6 +59,15 @@ export const windowsOf = (
     ...windowAt(momentOf(day, (at + 1) * WINDOW), 0.5, nightly),
     ...changes,
   }))
+
+/**
+ * Saves one made-up day of every up-or-down series, so that a candidate can name each one
+ * that the watch does not wait with (`readCandidateDoor`).
+ */
+export async function saveFirstDays(store: DocumentStore): Promise<void> {
+  for (const { kind, id } of DATASETS)
+    if (kind === "updown") await saveDays(store, id, [windowsOf(0, 1)])
+}
 
 /** Our odds have all of the say, in every part of a contract's life. */
 export const FULL_TRUST: Trust = PARTS.map(() => ({ share: 1, error: 0 }))

@@ -19,7 +19,8 @@ import type {
   CandidateWish,
 } from "@ktrader/core/watch/candidate-list"
 import {
-  candidateSeriesOf,
+  type CandidateSeries,
+  readCandidateDoor,
   type WaitingSeries,
 } from "@ktrader/live/candidate-door"
 import { readCandidatesStanding } from "@ktrader/live/candidate-standing"
@@ -85,9 +86,15 @@ export const waitingTold = (waiting: readonly WaitingSeries[]) =>
     openFrom: until !== null && Math.abs(until) <= LAST_DATE ? at(until) : null,
   }))
 
+const openTold = ({ open }: CandidateSeries): string[] =>
+  open.map(({ series }) => series)
+
 export const candidateReaders: Pick<Readers, "candidates_list"> = {
   candidates_list: async ({ before, most }, { tools }) => {
-    const { list, tests, ...judged } = await readCandidatesStanding(tools.store)
+    const [{ list, tests, ...judged }, door] = await Promise.all([
+      readCandidatesStanding(tools.store),
+      readCandidateDoor(tools.store),
+    ])
     const { entries, problem } = list
     const upTo = Math.min(
       before === null ? Infinity : before - 1,
@@ -97,7 +104,7 @@ export const candidateReaders: Pick<Readers, "candidates_list"> = {
     // by hand is shown with its problem, and its pages still come to an end.
     const from = Math.max(0, upTo - most)
     const now = tools.now()
-    const upOrDown = candidateSeriesOf("updown", now)
+    const upOrDown = door("updown", now)
     // The candidates come last: a model is given the beginning of a long answer only
     // (`forModel`), and what is cut off is then the oldest of the page, never whether
     // the list goes on, its problem or where the judge stands.
@@ -109,11 +116,12 @@ export const candidateReaders: Pick<Readers, "candidates_list"> = {
       judged,
       // Empty for a kind of market on which no candidate is judged yet.
       replayedOn: {
-        updown: upOrDown.open,
-        above: candidateSeriesOf("above", now).open,
-        range: candidateSeriesOf("range", now).open,
+        updown: openTold(upOrDown),
+        above: openTold(door("above", now)),
+        range: openTold(door("range", now)),
       },
       waitingForATest: waitingTold(upOrDown.waiting),
+      withoutASavedDay: upOrDown.unsaved,
       candidates: entries
         .slice(from, upTo)
         // By where an entry stands, as its test is kept: `candidateTestsStanding`.

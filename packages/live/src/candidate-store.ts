@@ -11,7 +11,7 @@
  *  - A document that cannot be read is left as it is. Writing a new list over it would
  *    give the places 1, 2, 3 a second time, and the bar of every candidate with them.
  *  - A store that forgets at the next start gives no place at all.
- *  - A candidate names only series on which it can be replayed from its entry on:
+ *  - A candidate names only series on which it can be judged from its entry on:
  *    `candidate-door.ts`.
  *
  * The whole list lies in one document, read and written whole. That suits a list of a
@@ -50,7 +50,7 @@ import {
   shape,
 } from "@ktrader/db/check"
 
-import { candidateSeriesOf, candidateSeriesProblem } from "./candidate-door"
+import { candidateSeriesProblem, readCandidateDoor } from "./candidate-door"
 import type { CandidateDoor } from "./candidate-door"
 
 export interface CandidateListRecord {
@@ -134,11 +134,13 @@ const answerOf = (
   wish: CandidateWish,
   ts: number,
   door: CandidateDoor
-): CandidateAdded =>
-  candidateSeriesProblem(wish, ts, door) ??
-  (isDamaged
+): CandidateAdded => {
+  const problem = candidateSeriesProblem(wish, ts, door)
+  if (problem !== null) return { ok: false, error: "bad_series", problem }
+  return isDamaged
     ? { ok: false, error: "damaged_list", problem: UNREADABLE }
-    : addCandidate(saved?.entries ?? [], wish, ts))
+    : addCandidate(saved?.entries ?? [], wish, ts)
+}
 
 /**
  * What `writeCandidateDown` would answer at this moment, with nothing written: the
@@ -148,12 +150,13 @@ export async function wouldWriteCandidateDown(
   store: DocumentStore,
   wish: CandidateWish,
   ts: number,
-  door: CandidateDoor = candidateSeriesOf
+  door?: CandidateDoor
 ): Promise<CandidateWritten> {
   if (store.kind === "memory") return NO_STORAGE
+  const asked = door ?? (await readCandidateDoor(store))
   const { value, etag } = await candidateListDocument.load(store)
   // A document that is there and cannot be read: `Loaded` in `@ktrader/db`.
-  return answerOf(value, value === null && etag !== null, wish, ts, door)
+  return answerOf(value, value === null && etag !== null, wish, ts, asked)
 }
 
 /**
@@ -167,16 +170,17 @@ export async function wouldWriteCandidateDown(
  *   when another writer came first, this entry is written after that one, and its time
  *   says so.
  * @param door The series that a rule for one kind of market can name at the time of
- *   its entry. It is asked with each reading of the clock, and never for a write of
- *   this call that is already stored.
+ *   its entry. Without it: `readCandidateDoor`. It is asked with each reading of the
+ *   clock, and never for a write of this call that is already stored.
  */
 export async function writeCandidateDown(
   store: DocumentStore,
   wish: CandidateWish,
   now: () => number,
-  door: CandidateDoor = candidateSeriesOf
+  door?: CandidateDoor
 ): Promise<CandidateWritten> {
   if (store.kind === "memory") return NO_STORAGE
+  const asked = door ?? (await readCandidateDoor(store))
   let written: CandidateWritten | null = null
   // The entry that an earlier turn of the callback below sent to the store.
   let sent: CandidateEntry | null = null
@@ -192,7 +196,7 @@ export async function writeCandidateDown(
         return null
       }
     }
-    const answer = answerOf(saved, isDamaged, wish, now(), door)
+    const answer = answerOf(saved, isDamaged, wish, now(), asked)
     written = answer
     if (!answer.ok) return null
     sent = answer.entry

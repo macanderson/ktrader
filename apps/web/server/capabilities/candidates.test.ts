@@ -47,6 +47,7 @@ import { seriesOfMarket } from "@ktrader/live/strategies"
 import {
   momentOf,
   ONE as SAVED,
+  saveFirstDays,
   windowsOf,
 } from "@ktrader/live/testing/candidate-days"
 import { saveDays } from "@ktrader/live/testing/gap-days"
@@ -72,9 +73,11 @@ const LEVELS = STRATEGY_VERSIONS.find(({ rule }) => rule.market === "above")
 
 let tools: TestTools
 let asker: Asker
-beforeEach(() => {
+beforeEach(async () => {
   tools = testTools()
   asker = { viewer: OWNER, tools, via: "mcp", conversation: null }
+  // A candidate can name a series once a day of it is saved.
+  await saveFirstDays(tools.store)
 })
 
 const wish = (rule: Rule, more: object = {}) => ({
@@ -102,6 +105,7 @@ interface Listed {
   problem: string | null
   replayedOn: Record<string, string[]>
   waitingForATest: { series: string; openFrom: string | null }[]
+  withoutASavedDay: string[]
   judged: Pick<
     CandidatesStanding,
     "lastDay" | "acceptedFalseShare" | "found" | "problem"
@@ -156,12 +160,31 @@ it("lists nothing before the first candidate, and names where a rule can be repl
       range: [],
     },
     waitingForATest: [{ series: BITCOIN, openFrom: null }],
+    withoutASavedDay: [],
     // The judge has taken no day and met nobody.
     judged: {
       lastDay: null,
       acceptedFalseShare: CANDIDATES_ACCEPTED,
       found: 0,
       problem: null,
+    },
+  })
+})
+
+it("names the series without a saved day apart, and refuses a candidate for one before anybody is asked", async () => {
+  tools = { ...testTools() }
+  asker = { ...asker, tools }
+  const { replayedOn, waitingForATest, withoutASavedDay } = await list()
+  expect(replayedOn.updown).toEqual([])
+  expect(waitingForATest.map(({ series }) => series)).toEqual([BITCOIN])
+  expect(withoutASavedDay).toEqual(seriesOfMarket("updown").slice(1))
+
+  expect(await invoke("candidate_write", wish(FAVORITES), asker)).toEqual({
+    ok: false,
+    status: 400,
+    refusal: {
+      reason: "bad_series",
+      error: `No day of ${ONE} is saved yet, so nothing could be judged on it. Write this candidate down when the first day is saved.`,
     },
   })
 })

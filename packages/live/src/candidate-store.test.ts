@@ -35,6 +35,7 @@ import {
 } from "./candidate-store"
 import { blobLike } from "./jobs/testing/market"
 import { seriesOfMarket } from "./strategies"
+import { saveFirstDays } from "./testing/candidate-days"
 
 const NOW = Date.UTC(2027, 0, 5, 12)
 const MINUTE = 60_000
@@ -59,6 +60,8 @@ const wish = (
   ...more,
 })
 
+const isSaved = (): boolean => true
+
 /** A clock that stands at this time. */
 const at = (ts: number) => (): number => ts
 
@@ -68,9 +71,16 @@ const stored = async (store: DocumentStore): Promise<string | null> => {
   return found && new TextDecoder().decode(found.body)
 }
 
-/** A store with these wishes written down, a minute apart. Fails the test when one is refused. */
-async function storeWith(...wishes: CandidateWish[]): Promise<DocumentStore> {
+/** A store in which every up-or-down series has a saved day: the door of the list asks for one. */
+async function keptStore(): Promise<DocumentStore> {
   const store = blobLike()
+  await saveFirstDays(store)
+  return store
+}
+
+/** The same with these wishes written down, a minute apart. Fails the test when one is refused. */
+async function storeWith(...wishes: CandidateWish[]): Promise<DocumentStore> {
+  const store = await keptStore()
   for (const [i, one] of wishes.entries()) {
     const written = await writeCandidateDown(store, one, at(NOW + i * MINUTE))
     if (!written.ok) throw new Error(written.problem)
@@ -141,7 +151,7 @@ describe("readCandidateList", () => {
 
 describe("writeCandidateDown", () => {
   it("answers with the entry and the list that now holds it", async () => {
-    const store = blobLike()
+    const store = await keptStore()
     const first = await writeCandidateDown(store, wish(FAVORITES), at(NOW))
     const second = await writeCandidateDown(
       store,
@@ -161,7 +171,7 @@ describe("writeCandidateDown", () => {
   })
 
   it("gives two writers at once two places", async () => {
-    const store = blobLike()
+    const store = await keptStore()
     const written = await Promise.all([
       writeCandidateDown(store, wish(FAVORITES), at(NOW)),
       writeCandidateDown(store, wish(FAVORITES_PAY_MORE), at(NOW)),
@@ -177,7 +187,7 @@ describe("writeCandidateDown", () => {
   })
 
   it("writes a candidate once when the answer to its write was lost", async () => {
-    const inner = blobLike()
+    const inner = await keptStore()
     let lost = 0
     const store: DocumentStore = {
       ...inner,
@@ -199,7 +209,7 @@ describe("writeCandidateDown", () => {
   })
 
   it("tells its own write as written when the answer was lost and another writer came after it", async () => {
-    const inner = blobLike()
+    const inner = await keptStore()
     let lost = 0
     const store: DocumentStore = {
       ...inner,
@@ -228,7 +238,7 @@ describe("writeCandidateDown", () => {
   })
 
   it("gives two places when the writer that read its clock first is stored second", async () => {
-    const inner = blobLike()
+    const inner = await keptStore()
     let isFirst = true
     const store: DocumentStore = {
       ...inner,
@@ -292,7 +302,7 @@ describe("writeCandidateDown", () => {
   it("reads every version of the catalog back as a sound list", async () => {
     // A rule whose body changed on its way through JSON would be written down and
     // then freeze the list: it would read as changed for good.
-    const store = blobLike()
+    const store = await keptStore()
     const places: number[] = []
     const kinds = new Set<string>()
     for (const [i, { rule }] of STRATEGY_VERSIONS.entries()) {
@@ -305,7 +315,15 @@ describe("writeCandidateDown", () => {
         store,
         wish(rule, { series: [series] }),
         at(NOW + i * MINUTE),
-        (market) => ({ open: seriesOfMarket(market), waiting: [] })
+        (market) => ({
+          open: seriesOfMarket(market).map((one) => ({
+            series: one,
+            minutes: 15,
+            hasNights: true,
+          })),
+          waiting: [],
+          unsaved: [],
+        })
       )
       if (written.ok) places.push(written.entry.place)
       else expect(written.error).toBe("listed")
@@ -319,7 +337,7 @@ describe("writeCandidateDown", () => {
   })
 
   it("passes every refusal of the list on, and writes nothing", async () => {
-    const store = blobLike()
+    const store = await keptStore()
     expect((await refusal(store, wish("buy low"))).error).toBe("bad_rule")
     expect((await refusal(store, wish(FAVORITES, { line: 0.5 }))).error).toBe(
       "bad_line"
@@ -349,7 +367,7 @@ describe("writeCandidateDown", () => {
   })
 
   it("leaves a document that cannot be read as it is, and gives no place", async () => {
-    const store = blobLike()
+    const store = await keptStore()
     await store.write(NAME, '{"entries":"lost"}')
     const answer = await refusal(store, wish(FAVORITES))
 
@@ -379,8 +397,27 @@ describe("writeCandidateDown", () => {
     expect(await stored(store)).toBeNull()
   })
 
+  it("takes only series that have a saved day in this store, with one sentence for whoever asked", async () => {
+    const store = blobLike()
+    const early = await refusal(store, wish(FAVORITES))
+    expect(early).toEqual({
+      ok: false,
+      error: "bad_series",
+      problem: `No day of ${ONE} is saved yet, so nothing could be judged on it. Write this candidate down when the first day is saved.`,
+    })
+    expect(await wouldWriteCandidateDown(store, wish(FAVORITES), NOW)).toEqual(
+      early
+    )
+
+    await saveFirstDays(store)
+    expect(await wouldWriteCandidateDown(store, wish(FAVORITES), NOW)).toEqual(
+      await writeCandidateDown(store, wish(FAVORITES), at(NOW))
+    )
+    expect((await readCandidateList(store)).entries).toHaveLength(1)
+  })
+
   it("asks the door with each reading of the clock when another writer came first", async () => {
-    const inner = blobLike()
+    const inner = await keptStore()
     let isFirst = true
     const store: DocumentStore = {
       ...inner,
@@ -405,7 +442,7 @@ describe("writeCandidateDown", () => {
       () => readings.shift() ?? NOW + 10,
       (market, ts) => {
         asked.push(ts)
-        return candidateSeriesOf(market, ts)
+        return candidateSeriesOf(market, ts, isSaved)
       }
     )
 
@@ -417,10 +454,10 @@ describe("writeCandidateDown", () => {
   it("refuses an entry whose series waits at the time that it would get, whatever the door said before", async () => {
     const FIRST = NOW + 60 * MINUTE
     const door = (market: RuleMarket, ts: number) =>
-      candidateSeriesOf(market, ts, (series) =>
+      candidateSeriesOf(market, ts, isSaved, (series) =>
         series === BITCOIN ? FIRST : 0
       )
-    const inner = blobLike()
+    const inner = await keptStore()
     let isFirst = true
     const store: DocumentStore = {
       ...inner,
@@ -454,7 +491,7 @@ describe("writeCandidateDown", () => {
   })
 
   it("tells a write that is stored as written, also when the door has closed since", async () => {
-    const inner = blobLike()
+    const inner = await keptStore()
     let lost = 0
     const store: DocumentStore = {
       ...inner,
@@ -474,8 +511,8 @@ describe("writeCandidateDown", () => {
       // Open at the first call, and waiting from the second one on.
       (market, ts) =>
         ++calls === 1
-          ? candidateSeriesOf(market, ts)
-          : { open: [], waiting: [{ series: ONE, until: null }] }
+          ? candidateSeriesOf(market, ts, isSaved)
+          : { open: [], waiting: [{ series: ONE, until: null }], unsaved: [] }
     )
 
     expect(lost).toBe(1)
@@ -500,10 +537,10 @@ describe("writeCandidateDown", () => {
 
 describe("wouldWriteCandidateDown", () => {
   it("answers as the write would, and writes nothing", async () => {
-    const empty = blobLike()
+    const empty = await keptStore()
     const first = await wouldWriteCandidateDown(empty, wish(FAVORITES), NOW)
     expect(first).toEqual(
-      await writeCandidateDown(blobLike(), wish(FAVORITES), at(NOW))
+      await writeCandidateDown(await keptStore(), wish(FAVORITES), at(NOW))
     )
     expect(await stored(empty)).toBeNull()
 
@@ -549,7 +586,7 @@ describe("wouldWriteCandidateDown", () => {
       )
     }
 
-    const damaged = blobLike()
+    const damaged = await keptStore()
     await damaged.write(NAME, "{")
     expect(
       await wouldWriteCandidateDown(damaged, wish(FAVORITES), NOW)
@@ -594,7 +631,7 @@ describe("a list as it was stored when the form c1 was new", () => {
   ).trimEnd()
 
   it("still reads as a sound list", async () => {
-    const store = blobLike()
+    const store = await keptStore()
     await store.write(NAME, FIXTURE)
     const { entries, problem } = await readCandidateList(store)
 
@@ -608,7 +645,7 @@ describe("a list as it was stored when the form c1 was new", () => {
 
   it("is written again byte for byte from what its entries hold", async () => {
     const { entries } = JSON.parse(FIXTURE) as { entries: CandidateEntry[] }
-    const store = blobLike()
+    const store = await keptStore()
     for (const { body, series, line, claim, by, ts } of entries) {
       const read = readBody(body)
       if (!read.ok) throw new Error("A rule of the fixture cannot be read.")
@@ -624,7 +661,7 @@ describe("a list as it was stored when the form c1 was new", () => {
   })
 
   it("takes the next entry after it", async () => {
-    const store = blobLike()
+    const store = await keptStore()
     await store.write(NAME, FIXTURE)
     const written = await writeCandidateDown(
       store,

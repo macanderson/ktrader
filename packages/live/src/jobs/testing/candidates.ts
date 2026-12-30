@@ -19,6 +19,8 @@ import type {
 } from "@ktrader/core/watch/candidate-list"
 import type { DocumentStore } from "@ktrader/db"
 
+import { candidateSeriesOf } from "../../candidate-door"
+import type { CandidateDoor } from "../../candidate-door"
 import { writeCandidateDown } from "../../candidate-store"
 import { CANDIDATES_ACCEPTED } from "../../candidate-tests"
 import type { Clock } from "../../clock"
@@ -65,13 +67,26 @@ export const wish = (
   ...more,
 })
 
+/**
+ * Opens every series that the watch does not wait with, for every rule, whether or not a
+ * day of it is saved. The judge has to cope with whatever stands in the list, also with
+ * an entry that the door of today would refuse (`readCandidateDoor`).
+ */
+const openDoor: CandidateDoor = (market, ts) => {
+  const kept = candidateSeriesOf(market, ts, () => true)
+  return {
+    ...kept,
+    open: kept.open.map((one) => ({ ...one, hasNights: true })),
+  }
+}
+
 /** Writes a candidate down at the moment `ts`. Fails the test when it is refused. */
 export async function writeDown(
   store: DocumentStore,
   ts: number,
   one: CandidateWish
 ): Promise<CandidateEntry> {
-  const written = await writeCandidateDown(store, one, () => ts)
+  const written = await writeCandidateDown(store, one, () => ts, openDoor)
   if (!written.ok) throw new Error(written.problem)
   return written.entry
 }
