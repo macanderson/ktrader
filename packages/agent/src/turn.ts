@@ -6,9 +6,11 @@
 import { setTimeout as sleep } from "node:timers/promises"
 
 import { type AskModel, type ModelAnswer, ModelError } from "./answer"
+import type { TokensUsed } from "./claude"
 import { hostOf, type Provider, providerName } from "./provider"
+import type { Purse } from "./purse"
 import type { Stella } from "./stella"
-import type { CompletionRequest, Message } from "./wire"
+import type { CompletionRequest, CompletionResult, Message } from "./wire"
 
 export interface Tool {
   name: string
@@ -39,7 +41,7 @@ export interface TurnEnd {
   ok: boolean
   /** The last words of the model, or why there are none. */
   text: string
-  /** Null when the provider does not say it and `claude.ts` has no price. */
+  /** `Purse.costUsd` */
   costUsd: number | null
   /** The model, once it has answered. */
   models: string[]
@@ -59,7 +61,8 @@ export interface TurnParts {
   ) => Promise<ToolAnswer>
   emit: (event: TurnEvent) => void
   signal: AbortSignal
-  limitUsd: number
+  /** Made anew for each turn. It says what the turn has spent, also when it fails. */
+  purse: Purse
 }
 
 /** The most answers of the model in one turn. A turn that needs more ends without a reply. */
@@ -72,7 +75,7 @@ const MOST_TRIES = 3
 const LONGEST_WAIT_MS = 20_000
 
 export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
-  const { stella, provider, tools, messages, emit, limitUsd, callTool } = parts
+  const { stella, provider, tools, messages, emit, purse, callTool } = parts
   // Ends whatever still runs for a turn that is over.
   const over = new AbortController()
   const signal = AbortSignal.any([parts.signal, over.signal])
@@ -100,7 +103,7 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
       max_steps: MOST_STEPS,
       // Longer than the slowest answer can take with every try.
       reverse_request_timeout_ms: 280_000,
-      budget: { mode: "enforced", turn_limit_usd: limitUsd },
+      budget: { mode: "enforced", turn_limit_usd: purse.limitUsd },
       engine: {
         max_output_tokens:
           MOST_OUTPUT[provider.effort === null ? "plain" : "thinking"],
@@ -151,9 +154,8 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
     asked: CompletionRequest
   ): Promise<void> {
     try {
-      const { costUsd, ...result } = await model.answer(asked)
       await stella.answerModel(turn, request, {
-        result: { ...result, cost_usd: costUsd ?? 0 },
+        result: await model.answer(asked),
       })
     } catch (error) {
       if (!(error instanceof ModelError)) throw error
@@ -165,7 +167,7 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
   const end = (ok: boolean, text: string): TurnEnd => ({
     ok,
     text,
-    costUsd: model.isPriced ? model.spent : null,
+    costUsd: purse.costUsd,
     models: model.hasAnswered ? [provider.model] : [],
   })
   let isComplete = false
@@ -182,14 +184,14 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
           isComplete = true
           if (frame.outcome.status === "completed")
             return end(true, frame.outcome.text)
-          return end(false, whyNot(model, provider, limitUsd))
+          return end(false, whyNot(model, provider, purse))
         case "event":
         case "turn_held":
         case "turn_released":
         case "requery_request":
           break
       }
-    return end(false, whyNot(model, provider, limitUsd))
+    return end(false, whyNot(model, provider, purse))
   } catch (error) {
     throw broken[0] ?? error
   } finally {
@@ -200,43 +202,78 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
 }
 
 interface Model {
-  answer(request: CompletionRequest): Promise<ModelAnswer>
-  spent: number
-  /** False once an answer came without its cost. */
-  isPriced: boolean
+  /** With what the answer counts as its cost, so that Stella holds the same limit. */
+  answer(request: CompletionRequest): Promise<CompletionResult>
   hasAnswered: boolean
   problem: ModelError | null
 }
 
+/** A token has three letters or more, so this is rather too many than too few. */
+const tokensIn = (text: string): number => Math.ceil(text.length / 3)
+
+/** What an answer read and wrote, by its letters. */
+const usedByLetters = (
+  request: CompletionRequest,
+  written: string
+): TokensUsed => ({
+  read: tokensIn(JSON.stringify(request)),
+  cached: 0,
+  intoCache: 0,
+  written: tokensIn(written),
+})
+
+const usedBy = (
+  request: CompletionRequest,
+  { usage, text, tool_calls: calls }: ModelAnswer
+): TokensUsed =>
+  usage.reported
+    ? {
+        read: usage.input_tokens,
+        cached: usage.cached_input_tokens,
+        intoCache: 0,
+        written: usage.output_tokens,
+      }
+    : usedByLetters(request, text + JSON.stringify(calls))
+
 function createModel(
-  { ask, emit, limitUsd }: TurnParts,
+  { ask, emit, purse, provider }: TurnParts,
   signal: AbortSignal
 ): Model {
-  const pay = (cost: number | null): void => {
-    if (cost === null) model.isPriced = false
-    else model.spent += cost
-  }
   const model: Model = {
-    spent: 0,
-    isPriced: true,
     hasAnswered: false,
     problem: null,
     async answer(request) {
       for (let tries = 1; ; tries++) {
-        if (model.spent >= limitUsd)
+        if (purse.spentUsd >= purse.limitUsd)
           throw new ModelError("The turn has spent its limit.", "request")
         emit({ type: "answer", again: tries > 1 })
+        let heard = ""
         try {
           const answer = await ask(request, {
-            text: (text) => emit({ type: "text", text }),
+            text(text) {
+              heard += text
+              emit({ type: "text", text })
+            },
             signal,
           })
-          pay(answer.costUsd)
           model.hasAnswered = true
-          return answer
+          const { costUsd, ...result } = answer
+          return {
+            ...result,
+            cost_usd: purse.pay({
+              model: provider.model,
+              costUsd,
+              used: usedBy(request, answer),
+            }),
+          }
         } catch (error) {
+          purse.pay({
+            model: provider.model,
+            // One that was stopped in the middle fails with another error.
+            costUsd: error instanceof ModelError ? error.cost : null,
+            used: usedByLetters(request, heard),
+          })
           if (!(error instanceof ModelError)) throw error
-          pay(error.cost)
           const { kind, waitMs } = error
           if (kind === "key" || kind === "request" || tries === MOST_TRIES)
             throw error
@@ -255,11 +292,11 @@ function createModel(
 
 /** Why a turn ended without a reply, for the owner. */
 function whyNot(
-  { spent, problem }: Model,
+  { problem }: Model,
   provider: Provider,
-  limitUsd: number
+  { spentUsd, limitUsd }: Purse
 ): string {
-  if (spent >= limitUsd)
+  if (spentUsd >= limitUsd)
     return "This took more than one message may cost, so I stopped. Ask for less at once, or raise the limit."
   return problem
     ? problemWords(problem, provider)

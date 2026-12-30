@@ -10,6 +10,7 @@ import { AT_OPENROUTER } from "@ktrader/agent/testing/provider"
 import { MOST_STEPS } from "@ktrader/agent/turn"
 import { isCapabilityName } from "@ktrader/capabilities/registry"
 import { readBotControl, writeBotStatus } from "@ktrader/db"
+import { StepClock } from "@ktrader/kalshi/testing/step-clock"
 import {
   afterAll,
   beforeAll,
@@ -30,7 +31,7 @@ import {
   testTools,
 } from "../testing/tools"
 
-import { INSTRUCTIONS } from "./instructions"
+import { INSTRUCTIONS, isReport } from "./instructions"
 import type { ShepherdWake } from "./store"
 import { type Limits, ROUNDS, think, thinkWith, wakingMessage } from "./turn"
 
@@ -61,11 +62,15 @@ const WAKE: ShepherdWake = {
   asked: [],
   report: null,
   problem: null,
-  costUsd: 0,
+  costUsd: null,
+  countedUsd: null,
   models: [],
 }
+/** When the report is due in these tests. */
+const DUE = NOW + 10 * MINUTE
 
 let engine: FakeEngine
+let clock: StepClock
 let tools: TestTools
 let asker: Asker
 beforeAll(async () => {
@@ -74,7 +79,8 @@ beforeAll(async () => {
 afterAll(() => engine.close())
 beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation(() => undefined)
-  tools = testTools()
+  clock = new StepClock(NOW)
+  tools = { ...testTools(), now: clock.now }
   await writeBotStatus(tools.store, REAL, botStatus("live"))
   await writeBotStatus(tools.store, PAPER, botStatus("paper"))
   asker = { viewer: OWNER, tools, via: "shepherd", conversation: WAKE.id }
@@ -100,7 +106,8 @@ async function thought(
     provider,
   })(WAKE, asker, {
     limitUsd: 2,
-    reportFromTs: NOW + 10 * MINUTE,
+    clock: { ...clock.timers, now: clock.now },
+    reportFromTs: DUE,
     signal: new AbortController().signal,
     ...limits,
   })
@@ -112,7 +119,7 @@ const START_PAPER: Said = {
 const LOOK: Said = { calls: [{ name: "watch_read", input: {} }] }
 /** A model that always wants to see more, and writes its report only when a tool says that it is due. */
 const curious =
-  (cost: number): Answering =>
+  (cost: number | null): Answering =>
   ({ messages }) =>
     JSON.stringify(messages.at(-1)).includes("Write your report now.")
       ? { text: "Money: enough seen.", cost }
@@ -123,6 +130,24 @@ describe("what it is told about its job", () => {
     const named = INSTRUCTIONS.match(/\b[a-z]+_[a-z_]+\b/g) ?? []
     expect(named).toContain("backtest_run")
     expect(named.filter((name) => !isCapabilityName(name))).toEqual([])
+  })
+
+  it("knows a report by the names of its parts, however they are written", () => {
+    for (const text of [
+      "Money: 12 dollars.",
+      "Here it is.\n\n**Changes:** none.",
+      "## To build\nA source of prices.",
+      "Seen 3 alarms.",
+      "\u2022 You \u2013 connect the store.",
+    ])
+      expect(isReport(text), text).toBe(true)
+    for (const text of [
+      "",
+      "I will look at the money of each bot first.",
+      "You are out of time.",
+      "Money is what I look at first.",
+    ])
+      expect(isReport(text), text).toBe(false)
   })
 })
 
@@ -201,7 +226,7 @@ describe("what a model makes of a wake", () => {
           },
         ],
       },
-      { text: "It was refused." },
+      { text: "Changes: none, it was refused." },
     ])
     expect(made.asked).toMatchObject([
       { capability: "bot_assign_strategy", ok: false },
@@ -213,10 +238,13 @@ describe("what a model makes of a wake", () => {
   })
 
   it("is written while there is time: from then on no tool runs", async () => {
-    const made = await thought(
-      [START_PAPER, { text: "Money: I had no time to look." }],
-      { reportFromTs: NOW }
-    )
+    const made = await thought([
+      () => {
+        clock.runUntil(DUE)
+        return START_PAPER
+      },
+      { text: "Money: I had no time to look." },
+    ])
     expect(made.report).toBe("Money: I had no time to look.")
     expect(made.asked).toEqual([])
     expect((await readBotControl(tools.store, PAPER)).control.enabled).toBe(
@@ -227,15 +255,86 @@ describe("what a model makes of a wake", () => {
     )
   })
 
-  it("is written while there is money, also by a model that always wants to see more", async () => {
-    const made = await thought(curious(0.2), { limitUsd: 1 })
+  it("does not wait for a tool that is still at work when the report is due", async () => {
+    tools.checks.jobs = () => {
+      clock.runUntil(DUE)
+      return new Promise(() => undefined)
+    }
+    const made = await thought([
+      { calls: [{ name: "system_health", input: {} }] },
+      { text: "Seen: the checks were too slow." },
+    ])
+    expect(made).toMatchObject({
+      report: "Seen: the checks were too slow.",
+      problem: null,
+      asked: [{ capability: "system_health", ok: false }],
+    })
+    expect(JSON.stringify(made.router.asked[1]?.messages)).toContain(
+      "this is still at work"
+    )
+  })
+
+  it("does not begin a change once the report is due", async () => {
+    const readBot = tools.bot
+    tools.bot = (side) => {
+      clock.runUntil(DUE)
+      return readBot(side)
+    }
+    const made = await thought([
+      START_PAPER,
+      { text: "Changes: none, there was no time." },
+    ])
+    expect(made.report).not.toBeNull()
+    expect(await readApprovals(tools.store, OWNER)).toEqual([])
+    expect((await readBotControl(tools.store, PAPER)).control.enabled).toBe(
+      false
+    )
+  })
+
+  it.each([
+    // The last quarter of the limit is for the report.
+    { cost: 0.1, looks: 7 },
+    // Two answers like the dearest one are, when they cost more.
+    { cost: 0.15, looks: 4 },
+    { cost: 0.3, looks: 1 },
+    // One answer took more than half. The report is worth the rest and a little more.
+    { cost: 0.6, looks: 0 },
+  ])(
+    "is written while there is money, with answers of $cost of a dollar",
+    async ({ cost, looks }) => {
+      const made = await thought(curious(cost), { limitUsd: 1 })
+      expect(made).toMatchObject({
+        report: "Money: enough seen.",
+        problem: null,
+      })
+      expect(made.asked).toHaveLength(looks)
+      expect(made.costUsd).toBeCloseTo((looks + 2) * cost)
+    }
+  )
+
+  it("is written while there is money, also when nobody says what an answer costs", async () => {
+    const made = await thought(curious(null), { limitUsd: 0.02 })
     expect(made).toMatchObject({
       report: "Money: enough seen.",
       problem: null,
+      costUsd: null,
     })
-    // 0.2, 0.4 and 0.6 of the dollar let it look. The fourth answer does not, and the fifth is the report.
-    expect(made.asked).toHaveLength(3)
-    expect(made.costUsd).toBeCloseTo(1)
+    expect(made.countedUsd).toBeGreaterThan(0)
+    expect(made.countedUsd).toBeLessThanOrEqual(0.02)
+    expect(made.asked.length).toBeLessThan(ROUNDS)
+  })
+
+  it("is kept when it breaks off in the middle, and says so", async () => {
+    const made = await thought([
+      { text: "Money: 12 dollars. Changes: I", finish: "length" },
+    ])
+    expect(made).toMatchObject({
+      report: "Money: 12 dollars. Changes: I",
+      problem: {
+        text: expect.stringContaining("breaks off") as string,
+        again: false,
+      },
+    })
   })
 
   it("is written before the turn runs out of answers", async () => {
@@ -252,7 +351,7 @@ describe("what a model makes of a wake", () => {
 describe("a wake without a report", () => {
   const NONE = { report: null, asked: expect.any(Array) as unknown[] }
 
-  it("is not tried again once it has spent its limit", async () => {
+  it("is not tried again once it has spent its limit, as by a model that goes on looking", async () => {
     const dear = { ...LOOK, cost: 0.6 }
     const made = await thought([dear, dear, { text: "Never asked for." }], {
       limitUsd: 1,
@@ -269,6 +368,14 @@ describe("a wake without a report", () => {
     expect(down.asked).toHaveLength(1)
     const silent = await thought([{ text: " " }])
     expect(silent).toMatchObject({ ...NONE, problem: { again: true } })
+  })
+
+  it("is tried again when its last words are no report, and tells them", async () => {
+    const words = "I will look at the money of each bot first."
+    expect(await thought([{ text: words }])).toMatchObject({
+      ...NONE,
+      problem: { text: expect.stringContaining(words) as string, again: true },
+    })
   })
 
   it("counts an answer that could not be used, and says nothing of the cost when the provider does not", async () => {
@@ -325,7 +432,8 @@ describe("a wake without a report", () => {
     const wake = () =>
       think(WAKE, asker, {
         limitUsd: 2,
-        reportFromTs: NOW + MINUTE,
+        clock: { ...clock.timers, now: clock.now },
+        reportFromTs: DUE,
         signal: new AbortController().signal,
       })
     const without = (text: string) => ({

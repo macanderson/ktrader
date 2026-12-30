@@ -11,7 +11,7 @@ import {
   saveWake,
   type ShepherdWake,
 } from "./store"
-import { NEVER_AWAKE, type ShepherdState } from "./wake"
+import { begun, dayOf, NEVER_AWAKE, type ShepherdState } from "./wake"
 
 const HOUR = 3_600_000
 const NOON = Date.UTC(2026, 11, 31, 12)
@@ -33,6 +33,7 @@ const wakeAt = (startedTs: number, id: string): ShepherdWake => ({
   report: "All is quiet.",
   problem: null,
   costUsd: 0.31,
+  countedUsd: 0.31,
   models: ["maker/small"],
 })
 
@@ -60,6 +61,33 @@ describe("the state", () => {
     await saveShepherdState(store, OWNER, state)
     expect(await readShepherdState(store, OWNER)).toEqual(state)
     expect(await readShepherdState(store, SOMEBODY)).toEqual(NEVER_AWAKE)
+  })
+
+  it("has the end of its last wake from the wake itself", async () => {
+    const day = dayOf(NOON)
+    const open = begun(
+      NEVER_AWAKE,
+      { why: { day, alarms: [] }, tries: 1 },
+      { wake: "w", now: NOON }
+    )
+    await saveShepherdState(store, OWNER, open)
+    const wake = wakeAt(NOON, "w")
+    await saveWake(store, OWNER, { ...wake, endedTs: null, report: null })
+    expect(await readShepherdState(store, OWNER)).toEqual(open)
+
+    const problem = { text: "No model could answer.", again: true }
+    await saveWake(store, OWNER, { ...wake, report: null, problem })
+    expect(await readShepherdState(store, OWNER)).toEqual({
+      ...open,
+      problem: problem.text,
+    })
+
+    await saveWake(store, OWNER, wake)
+    expect(await readShepherdState(store, OWNER)).toEqual({
+      over: [{ reason: `day-${day}`, ts: wake.endedTs }],
+      open: null,
+      problem: null,
+    })
   })
 
   it("counts as none when it is damaged", async () => {

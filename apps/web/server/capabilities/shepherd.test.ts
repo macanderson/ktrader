@@ -47,6 +47,7 @@ const wakeAt = (
   report: `Report of ${id}.`,
   problem: null,
   costUsd: 0.314,
+  countedUsd: 0.314,
   models: ["maker/large"],
   ...over,
 })
@@ -143,6 +144,7 @@ it("tells its newest wakes, each with the changes of its own", async () => {
     ],
     questions: 1,
     costDollars: 0.31,
+    countedDollars: 0.31,
     models: ["maker/large"],
   })
   const older = await read({ most: 2, before: newest.older })
@@ -178,10 +180,21 @@ it("says which wake was cut off, and leaves one alone that goes on", async () =>
   ])
 })
 
-it("says that the cost is not known when the provider did not say it", async () => {
+it("says that the cost is not known when the provider did not say it, and what counted", async () => {
   const untold = wakeAt(NOW - HOUR, "untold", { costUsd: null })
   await saveWake(tools.store, OWNER, untold)
-  expect((await read()).wakes).toMatchObject([{ costDollars: null }])
+  expect((await read()).wakes).toMatchObject([
+    { costDollars: null, countedDollars: 0.31 },
+  ])
+})
+
+it("says why a wake did not end well", async () => {
+  const problem = { text: "No model could answer.", again: true }
+  const failed = wakeAt(NOW - HOUR, "failed", { report: null, problem })
+  await saveWake(tools.store, OWNER, failed)
+  expect((await read()).wakes).toMatchObject([
+    { report: null, problem: problem.text },
+  ])
 })
 
 it("shows the others when one wake is damaged", async () => {

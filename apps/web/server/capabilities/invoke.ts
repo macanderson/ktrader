@@ -31,7 +31,15 @@ export interface Asker extends Context {
   via: WayIn
   /** The conversation in the app, or the wake of the shepherd. Null for the other ways. */
   conversation: string | null
+  /** Fires once nobody waits for the answer any more. A change that has not begun by then does not begin. */
+  over?: AbortSignal
 }
+
+const TOO_LATE = no(
+  409,
+  "too_late",
+  "Nobody waited for this any more, so nothing was changed."
+)
 
 export interface Outcome {
   kind: "done"
@@ -79,6 +87,7 @@ export async function invoke(
       "no_file_storage",
       "There is no file storage, so no change can be written down. Connect a Blob store and deploy again."
     )
+  if (asker.over?.aborted) return TOO_LATE
   const askedTs = asker.tools.now()
   const id = asker.tools.newId()
   await changeApprovals(asker.tools.store, asker.viewer, (approvals) =>
@@ -92,7 +101,12 @@ export async function invoke(
       askedTs,
     })
   )
-  const one = await carry(id, asker)
+  // The entry stays, as one that nobody carried out.
+  if (asker.over?.aborted) return TOO_LATE
+  const work = carry(id, asker)
+  // Once it has begun it comes to its end, also when nobody waits for the answer any more.
+  asker.tools.waitUntil(work)
+  const one = await work
   // The change is made, so nothing here may turn it into a failure. The next one files as well.
   await fileOld(asker.tools.store, asker.viewer, asker.tools.now()).catch(
     (error: unknown) => {

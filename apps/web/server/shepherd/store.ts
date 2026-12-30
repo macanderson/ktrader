@@ -27,8 +27,10 @@ import { isNewestFirst, newestFirst } from "../newest-first"
 import { toJson } from "../secrets"
 
 import {
+  ended,
   NEVER_AWAKE,
   type ShepherdState,
+  type WakeProblem,
   type WatchAlarm,
   type WhyAwake,
 } from "./wake"
@@ -60,12 +62,14 @@ export interface ShepherdWake {
   /** Its last words. Null when it came to none. */
   report: string | null
   /** Why it did not end well. Null when it did, and while it goes on. */
-  problem: string | null
+  problem: WakeProblem | null
   /**
    * What the models took. Null when nobody knows: while it goes on, for one that was cut off,
-   * and when an answer came without its price.
+   * and when nobody said it of one answer.
    */
   costUsd: number | null
+  /** What of it counted against the limit of a wake. Null while it goes on, and for one that was cut off. */
+  countedUsd: number | null
   models: string[]
 }
 
@@ -103,8 +107,9 @@ const isWake = shape<ShepherdWake>({
   brief: listOf(shape<BriefPart>({ ...askedTool, text: isText })),
   asked: listOf(shape<AskedTool>(askedTool)),
   report: orNull(isText),
-  problem: orNull(isText),
+  problem: orNull(shape<WakeProblem>({ text: isText, again: isBoolean })),
   costUsd: orNull(isAmount),
+  countedUsd: orNull(isAmount),
   models: listOf(isId),
 })
 
@@ -120,13 +125,30 @@ const wakeNamed = (viewer: Viewer, name: string): JsonDocument<ShepherdWake> =>
     isWake(saved) ? saved : null
   )
 
-/** A state that is damaged counts as none. The shepherd then wakes once more for the same day, and the state is whole again. */
-export const readShepherdState = async (
+/**
+ * How the wake that is open ended stands in its own document only, and is worked out here.
+ * With a second write for it, a wake whose second write failed would be woken and paid again.
+ *
+ * A state that is damaged counts as none. The shepherd then wakes once more for the same
+ * day, and the state is whole again.
+ */
+export async function readShepherdState(
   store: DocumentStore,
   viewer: Viewer
-): Promise<ShepherdState> =>
-  (await stateOf(viewer).load(store)).value ?? NEVER_AWAKE
+): Promise<ShepherdState> {
+  const state = (await stateOf(viewer).load(store)).value ?? NEVER_AWAKE
+  if (!state.open) return state
+  const wake = await readWake(
+    store,
+    viewer,
+    newestFirst(state.open.ts, state.open.wake)
+  )
+  return wake && wake.endedTs !== null
+    ? ended(state, wake.problem, wake.endedTs)
+    : state
+}
 
+/** For the start of a wake: `begun` of what `readShepherdState` says. */
 export const saveShepherdState = (
   store: DocumentStore,
   viewer: Viewer,

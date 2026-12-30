@@ -1,5 +1,6 @@
 import { writeBotStatus } from "@ktrader/db"
-import { systemClock } from "@ktrader/live/clock"
+import { StepClock } from "@ktrader/kalshi/testing/step-clock"
+import { type Clock, systemClock } from "@ktrader/live/clock"
 import { gapSignsDocument } from "@ktrader/live/gap-signs"
 import { takeLease } from "@ktrader/live/jobs/lease"
 import { planOf, signAfter, steady } from "@ktrader/live/testing/gap-days"
@@ -22,6 +23,7 @@ const GOOD: Thought = {
   problem: null,
   asked: [{ capability: "bot_history", input: { side: "real" }, ok: true }],
   costUsd: 0.4,
+  countedUsd: 0.4,
   models: ["maker/large"],
 }
 const DOWN: Thought = {
@@ -45,20 +47,46 @@ beforeEach(async () => {
   think = vi.fn<Think>().mockResolvedValue(GOOD)
 })
 
-const run = (now = tools.clock.now) => {
-  tools.clock.now = now
-  return runShepherd(
-    {
-      store: tools.store,
-      clock: { ...systemClock, now: tools.now },
-      deadline: now + 800_000,
-    },
+const LIMIT = 800_000
+const runWith = (clock: Clock) =>
+  runShepherd(
+    { store: tools.store, clock, deadline: clock.now() + LIMIT },
     {
       viewer: () => Promise.resolve(OWNER),
       tools: () => tools,
       think,
     }
   )
+const run = (now = tools.clock.now) => {
+  tools.clock.now = now
+  return runWith({ ...systemClock, now: tools.now })
+}
+/** A run from `AFTERNOON` on whose clock goes on by itself, a second at a time, until it has answered. */
+async function runThrough() {
+  const clock = new StepClock(AFTERNOON)
+  tools = { ...tools, now: clock.now }
+  let hasAnswered = false
+  const job = runWith({ ...clock.timers, now: clock.now })
+  const answered = (): void => {
+    hasAnswered = true
+  }
+  job.then(answered, answered)
+  while (!hasAnswered) {
+    await new Promise(setImmediate)
+    clock.runUntil(clock.now() + 1_000)
+  }
+  return job
+}
+/** Lets the store refuse the end of a wake `times` times. */
+function refuseTheEnd(times: number) {
+  const write = tools.store.write.bind(tools.store)
+  let refused = 0
+  vi.spyOn(tools.store, "write").mockImplementation((name, body) => {
+    const isEnd = /"endedTs":\d/.test(new TextDecoder().decode(body as never))
+    if (!isEnd || refused === times) return write(name, body)
+    refused++
+    return Promise.reject(new Error("The store is down."))
+  })
 }
 const wakes = async () =>
   (await readWakes(tools.store, OWNER, { before: null, most: 20 })).wakes.map(
@@ -111,14 +139,34 @@ describe("a day", () => {
     expect(await wakes()).toHaveLength(2)
   })
 
+  it("is over although the store refused its end at first", async () => {
+    refuseTheEnd(3)
+    expect((await runThrough()).failed).toBeUndefined()
+    expect(await wakes()).toMatchObject([GOOD])
+    expect((await run(AFTERNOON + 2 * HOUR)).did.wake).toBeNull()
+    expect(think).toHaveBeenCalledTimes(1)
+  })
+
   it("gives the model the brief, the limit and its time, and asks as the shepherd", async () => {
     await run()
     const [wake, asker, limits] = think.mock.calls[0] ?? []
     expect(wake?.brief.length).toBeGreaterThan(0)
     expect(asker).toMatchObject({ via: "shepherd", conversation: wake?.id })
     expect(limits?.limitUsd).toBe(2)
-    // Time for one long answer before the last writes, and for those before the function ends.
-    expect(limits?.reportFromTs).toBe(AFTERNOON + 650_000)
+    // Time for two long answers before the last write, and for that one before the function ends.
+    expect(limits?.reportFromTs).toBe(AFTERNOON + 530_000)
+  })
+
+  it("stops the model while there is time for the last write", async () => {
+    think.mockImplementation(
+      (_wake, _asker, { signal }) =>
+        new Promise((resolve) => {
+          signal.addEventListener("abort", () => resolve(DOWN))
+        })
+    )
+    expect((await runThrough()).failed).toBe(DOWN.problem?.text)
+    const [wake] = await wakes()
+    expect(wake?.endedTs).toBe(AFTERNOON + LIMIT - 30_000)
   })
 })
 
@@ -143,7 +191,7 @@ describe("a wake that comes to no report", () => {
     const [wake] = await wakes()
     expect(wake).toMatchObject({
       report: null,
-      problem: DOWN.problem?.text,
+      problem: DOWN.problem,
       costUsd: 0.4,
     })
     expect(wake?.brief).not.toEqual([])
@@ -165,6 +213,15 @@ describe("a wake that comes to no report", () => {
     expect((await run(AFTERNOON + HOUR / 2)).failed).toBe(CUT_OFF)
     expect((await run(AFTERNOON + HOUR)).did.wake?.tries).toBe(2)
   })
+
+  it("counts as cut off when the store is down until the function ends", async () => {
+    refuseTheEnd(Infinity)
+    await expect(runThrough()).rejects.toThrow("The store is down.")
+    vi.restoreAllMocks()
+    // No write began so late that the function could end in the middle of it.
+    expect(tools.now()).toBeLessThanOrEqual(AFTERNOON + LIMIT - 10_000)
+    expect((await wakes())[0]).toMatchObject({ endedTs: null, report: null })
+  })
 })
 
 it("goes on without a part of the brief that could not be read, and says which", async () => {
@@ -176,6 +233,22 @@ it("goes on without a part of the brief that could not be read, and says which",
   expect(missing[0]?.text).toBe("The storage or Kalshi did not answer.")
   expect(wake?.brief.some(({ ok }) => ok)).toBe(true)
   expect(think).toHaveBeenCalledTimes(1)
+})
+
+it("does not wait for a slow part of the brief", async () => {
+  tools = { ...tools, bot: () => new Promise(() => undefined) }
+  expect((await runThrough()).failed).toBeUndefined()
+  const [wake] = await wakes()
+  expect(wake?.brief.filter(({ ok }) => !ok)).toMatchObject(
+    // What each of these four asks a bot for.
+    ["accounts_read", "bot_status", "bot_status", "strategies_list"].map(
+      (capability) => ({
+        capability,
+        text: expect.stringContaining("60 seconds") as string,
+      })
+    )
+  )
+  expect(wake?.report).toBe(GOOD.report)
 })
 
 describe("the shepherd sleeps", () => {

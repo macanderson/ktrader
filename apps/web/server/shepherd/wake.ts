@@ -121,7 +121,7 @@ export interface WakeProblem {
   again: boolean
 }
 
-/** The state once the wake that is open has ended. */
+/** The state once the wake that is open has ended. `readShepherdState` asks for it. */
 export function ended(
   state: ShepherdState,
   problem: WakeProblem | null,

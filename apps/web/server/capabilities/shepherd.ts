@@ -52,7 +52,7 @@ const plainWake = (
   problem:
     wake.endedTs === null && now - wake.startedTs > OVER_AFTER_MS
       ? CUT_OFF
-      : wake.problem,
+      : (wake.problem?.text ?? null),
   changes: changes
     .filter(({ conversation }) => conversation === wake.id)
     .map((one) => ({
@@ -63,11 +63,13 @@ const plainWake = (
       outcome: one.outcome,
     })),
   questions: wake.asked.length,
-  /** Null when nobody knows, as for a wake that was cut off. */
-  costDollars:
-    wake.costUsd === null ? null : Math.round(wake.costUsd * 100) / 100,
+  costDollars: inWholeCents(wake.costUsd),
+  countedDollars: inWholeCents(wake.countedUsd),
   models: wake.models,
 })
+
+const inWholeCents = (usd: number | null): number | null =>
+  usd === null ? null : Math.round(usd * 100) / 100
 
 export const readShepherd: Reader<"shepherd_read"> = async (
   { most, before, wake: name },

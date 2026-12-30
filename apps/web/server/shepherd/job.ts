@@ -4,21 +4,24 @@
  * act of the agent's own, through a capability that writes it down first
  * (`../capabilities/invoke.ts`).
  *
- * What it knew is stored before a model is asked, and the report before its reasons count as
- * over. So a run that is cut off loses neither, and a later one tries again.
+ * What it knew is stored before a model is asked, and its end in one write (`readShepherdState`),
+ * which is made again when it fails. A run that is cut off is tried again by a later one.
  */
 import { getViewer } from "@ktrader/db"
 import type { DocumentStore, Viewer } from "@ktrader/db"
+import type { Clock } from "@ktrader/live/clock"
 import { takeLease } from "@ktrader/live/jobs/lease"
 import {
   abortAt,
   type JobReport,
   type JobTools,
   reportOf,
+  sleep,
 } from "@ktrader/live/jobs/report"
 
 import type { Asker } from "../capabilities/invoke"
 import { openTools, type Tools } from "../capabilities/tools"
+import { logError } from "../log"
 
 import { readAlarms } from "./alarms"
 import { readBrief } from "./brief"
@@ -30,12 +33,14 @@ import {
   type ShepherdWake,
 } from "./store"
 import { think, type Think } from "./turn"
-import { begun, type DueWake, dueWake, ended, type ShepherdState } from "./wake"
+import { begun, type DueWake, dueWake, type ShepherdState } from "./wake"
 
-/** What the last writes of a wake have, once the model has stopped. */
-const LAST_WRITES_MS = 30_000
-/** How long before that the model is told to write its report. One long answer fits in. */
-const REPORT_MS = 120_000
+/** The model has stopped this long before the function ends, so that the end of the wake can be stored. */
+const LAST_WRITE_MS = 30_000
+/** The longest that the store takes for one write (`blobStore`), and the answer of the job after it. */
+const ONE_WRITE_MS = 12_000
+/** The report is due this long before the model is stopped. An answer that is under way then fits in, and the report. */
+const REPORT_MS = 240_000
 
 export interface ShepherdParts {
   viewer(): Promise<Viewer>
@@ -51,7 +56,9 @@ export interface ShepherdDid {
     day: string | null
     alarms: string[]
     tries: number
+    /** As in `ShepherdWake`. */
     costUsd: number | null
+    countedUsd: number | null
   } | null
 }
 
@@ -86,22 +93,25 @@ export async function runShepherd(
     const due = dueWake(state, await readAlarms(store), clock.now())
     // The checks go on naming this job until a wake ends well.
     if (!due) return done({ failed: state.problem })
-    const { id, why, tries, costUsd, problem } = await wakeUp(due, state, {
-      ...{ job, store, viewer, tools },
-      think: parts.think,
-      limitUsd: power.limitUsd,
-    })
+    const { id, why, tries, costUsd, countedUsd, problem } = await wakeUp(
+      due,
+      state,
+      {
+        ...{ job, store, viewer, tools },
+        think: parts.think,
+        limitUsd: power.limitUsd,
+      }
+    )
     return done({
       did: {
         wake: {
           id,
           day: why.day,
           alarms: why.alarms.map((alarm) => alarm.id),
-          tries,
-          costUsd,
+          ...{ tries, costUsd, countedUsd },
         },
       },
-      failed: problem,
+      failed: problem?.text ?? null,
     })
   } finally {
     await lease.release()
@@ -129,8 +139,7 @@ async function wakeUp(
 ): Promise<ShepherdWake> {
   const now = clock.now()
   const id = tools.newId()
-  const open = begun(state, due, { wake: id, now })
-  await saveShepherdState(store, viewer, open)
+  await saveShepherdState(store, viewer, begun(state, due, { wake: id, now }))
 
   const asker: Asker = { viewer, tools, via: "shepherd", conversation: id }
   const wake: ShepherdWake = {
@@ -143,25 +152,39 @@ async function wakeUp(
     report: null,
     problem: null,
     costUsd: null,
+    countedUsd: null,
     models: [],
   }
   await saveWake(store, viewer, wake)
 
-  const last = deadline - LAST_WRITES_MS
+  const last = deadline - LAST_WRITE_MS
   const stop = abortAt(clock, last, signal)
-  const { problem, ...rest } = await think(wake, asker, {
+  const thought = await think(wake, asker, {
     limitUsd,
+    clock,
     reportFromTs: last - REPORT_MS,
     signal: stop.signal,
   }).finally(stop.cancel)
 
-  const over: ShepherdWake = {
-    ...wake,
-    ...rest,
-    problem: problem?.text ?? null,
-    endedTs: clock.now(),
-  }
-  await saveWake(store, viewer, over)
-  await saveShepherdState(store, viewer, ended(open, problem, clock.now()))
+  const over: ShepherdWake = { ...wake, ...thought, endedTs: clock.now() }
+  await insist(clock, deadline - ONE_WRITE_MS, () =>
+    saveWake(store, viewer, over)
+  )
   return over
+}
+
+/** Makes a write again until it works, after longer and longer waits. None begins after `lastTs`. */
+async function insist(
+  clock: Clock,
+  lastTs: number,
+  write: () => Promise<void>
+): Promise<void> {
+  for (let waitMs = 1_000; ; waitMs *= 2)
+    try {
+      return await write()
+    } catch (error) {
+      if (clock.now() + waitMs > lastTs) throw error
+      logError("saving the end of a wake, which is tried again", error)
+      await sleep(clock, waitMs)
+    }
 }

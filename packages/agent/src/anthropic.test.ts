@@ -264,6 +264,13 @@ it("says nothing of an error that may hold the request", async () => {
   ).rejects.toThrow(/^The connection to claude-opus-5-6 broke\.$/)
 })
 
+it("knows an answer that broke off from one that never began, by what it cost", async () => {
+  const { ask } = claude([{ text: "The bot is", breaksOff: true }])
+  await expect(ask()).rejects.toMatchObject({ kind: "down", cost: null })
+  const never = claude([{ status: 529 }])
+  await expect(never.ask()).rejects.toMatchObject({ kind: "down", cost: 0 })
+})
+
 it("lists the models with what each can do", async () => {
   const yes = { supported: true }
   const no = { supported: false }

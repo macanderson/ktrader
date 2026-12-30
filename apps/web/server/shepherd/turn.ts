@@ -5,6 +5,7 @@
 import { type AskModel, ModelError } from "@ktrader/agent/answer"
 import { askModel } from "@ktrader/agent/ask"
 import type { Provider } from "@ktrader/agent/provider"
+import { openPurse } from "@ktrader/agent/purse"
 import { connectStella, type Stella, StellaError } from "@ktrader/agent/stella"
 import {
   MOST_STEPS,
@@ -13,6 +14,8 @@ import {
   type ToolAnswer,
 } from "@ktrader/agent/turn"
 import { listAll } from "@ktrader/capabilities/registry"
+import type { Clock } from "@ktrader/live/clock"
+import { abortAt } from "@ktrader/live/jobs/report"
 
 import { connectAgent } from "../agent/provider"
 import { agentSettings } from "../agent/settings"
@@ -21,7 +24,7 @@ import type { Asker } from "../capabilities/invoke"
 import { logError } from "../log"
 
 import { askCapability } from "./ask"
-import { INSTRUCTIONS } from "./instructions"
+import { INSTRUCTIONS, isReport } from "./instructions"
 import type { AskedTool, ShepherdWake } from "./store"
 import type { WakeProblem } from "./wake"
 
@@ -32,17 +35,16 @@ export interface Thought {
   /** Why it did not end well. Null when it did. */
   problem: WakeProblem | null
   asked: AskedTool[]
-  /**
-   * Null when an answer came without its price: then nobody knows the sum. An answer that
-   * was cut off is not in it.
-   */
+  /** `Purse.costUsd` and `Purse.spentUsd`: what it cost, null when nobody knows, and what counted against the limit. */
   costUsd: number | null
+  countedUsd: number
   models: string[]
 }
 
 export interface Limits {
   limitUsd: number
-  /** From then on only the report is left to write. */
+  clock: Clock
+  /** From then on only the report is left to write. Whatever still works is not waited for. */
   reportFromTs: number
   /** Ends it, whatever it is at. */
   signal: AbortSignal
@@ -73,10 +75,11 @@ const TOOLS: readonly Tool[] = listAll()
   }))
 
 /**
- * From this share of its money on, only the report is left to write. A wake that ends without
- * one has cost as much and told nobody anything, and one long answer costs less than the rest.
+ * The money that is kept for the report: this share of the limit, or so many answers like the
+ * dearest one so far when that is more. A wake that ends without a report has cost as much
+ * and told nobody anything.
  */
-const REPORT_FROM_SHARE = 0.75
+const REPORT_KEEPS = { share: 0.25, answers: 2 }
 /** The answers at the end of a turn that are for the report. The first may still ask for a tool, and one is spare. */
 const REPORT_ANSWERS = 3
 /** So many times in a wake the model can ask for tools, for as many at once as it wants. */
@@ -88,6 +91,8 @@ const NEW_YORK = new Intl.DateTimeFormat("en-US", {
   timeStyle: "short",
 })
 const MINUTE = 60_000
+
+const WRITE_NOW = "Write your report now."
 
 /** The message that wakes it: why, how long it has, and how everything stands. */
 export function wakingMessage(
@@ -127,45 +132,65 @@ export function wakingMessage(
 export const thinkWith =
   ({ stella, ask, provider }: Model): Think =>
   async (wake, asker, limits) => {
-    const { limitUsd, reportFromTs, signal } = limits
+    const { limitUsd, clock, reportFromTs, signal } = limits
+    const purse = openPurse(limitUsd)
     const asked: AskedTool[] = []
     let answers = 0
-    // Counted here as well, because a turn that fails does not say what it has spent.
-    let spentUsd = 0
-    let isPriced = true
-    const pay = (cost: number | null): void => {
-      if (cost === null) isPriced = false
-      else spentUsd += cost
-    }
+    let wasCut = false
     const over = (rest: Pick<Thought, "report" | "problem">): Thought => ({
       ...rest,
       asked,
-      costUsd: isPriced ? spentUsd : null,
+      costUsd: purse.costUsd,
+      countedUsd: purse.spentUsd,
       models: answers > 0 ? [provider.model] : [],
     })
     const failed = (text: string, again = true): Thought =>
       over({ report: null, problem: { text, again } })
 
+    const reportIsDue = abortAt(clock, reportFromTs, signal)
+    const late = new Promise<ToolAnswer>((resolve) =>
+      reportIsDue.signal.addEventListener("abort", () =>
+        resolve({
+          ok: false,
+          text: `The time of this wake is nearly used up, and this is still at work. If it is a change, approvals_list says later what came of it. ${WRITE_NOW}`,
+        })
+      )
+    )
+
     /** What is nearly used up. Null while there is enough of everything. */
     const scarce = (): string | null =>
-      asker.tools.now() >= reportFromTs
+      reportIsDue.signal.aborted
         ? "The time"
-        : spentUsd >= limitUsd * REPORT_FROM_SHARE
+        : limitUsd - purse.spentUsd <
+            Math.max(
+              limitUsd * REPORT_KEEPS.share,
+              purse.dearestUsd * REPORT_KEEPS.answers
+            )
           ? "The money"
           : answers > ROUNDS
             ? "The number of calls"
             : null
 
-    async function callTool(name: string, input: unknown): Promise<ToolAnswer> {
+    async function callTool(
+      name: string,
+      input: unknown,
+      turnIsOver: AbortSignal
+    ): Promise<ToolAnswer> {
       const used = scarce()
       if (used !== null)
         return {
           ok: false,
-          text: `${used} of this wake is nearly used up, so nothing more is read or changed. Write your report now.`,
+          text: `${used} of this wake is nearly used up, so nothing more is read or changed. ${WRITE_NOW}`,
         }
       const one: AskedTool = { capability: name, input, ok: false }
       asked.push(one)
-      const told = await askCapability(name, input, asker)
+      const told = await Promise.race([
+        askCapability(name, input, {
+          ...asker,
+          over: AbortSignal.any([turnIsOver, reportIsDue.signal]),
+        }),
+        late,
+      ])
       one.ok = told.ok
       return told
     }
@@ -174,15 +199,10 @@ export const thinkWith =
       const end = await runTurn({
         stella,
         ask: async (request, on) => {
-          try {
-            const answer = await ask(request, on)
-            pay(answer.costUsd)
-            answers++
-            return answer
-          } catch (error) {
-            if (error instanceof ModelError) pay(error.cost)
-            throw error
-          }
+          const answer = await ask(request, on)
+          answers++
+          wasCut = answer.finish_reason === "length"
+          return answer
         },
         provider,
         messages: [
@@ -196,17 +216,27 @@ export const thinkWith =
         callTool,
         emit: () => undefined,
         signal,
-        limitUsd,
+        purse,
       })
-      if (end.ok && end.text.trim() !== "")
-        return over({ report: end.text, problem: null })
+      if (end.ok && isReport(end.text))
+        return over({
+          report: end.text,
+          problem: wasCut
+            ? {
+                text: "The report breaks off in the middle, because the model wrote more than it may in one answer.",
+                again: false,
+              }
+            : null,
+        })
       // The next try would only spend as much again.
-      return spentUsd >= limitUsd
+      return purse.spentUsd >= limitUsd
         ? failed(
             "The shepherd spent what a wake may cost before it came to its report. Raise SHEPHERD_WAKE_LIMIT_USD and deploy again.",
             false
           )
-        : failed(`The shepherd came to no report. ${end.text}`)
+        : failed(
+            `The shepherd came to no report. ${end.ok ? `Its last words were: ${end.text.trim() || "none"}` : end.text}`
+          )
     } catch (error) {
       if (signal.aborted)
         return failed("The shepherd ran out of time before its report.")
@@ -216,13 +246,15 @@ export const thinkWith =
           ? error.message
           : "The shepherd stopped in the middle, before its report."
       )
+    } finally {
+      reportIsDue.cancel()
     }
   }
 
 /** With the engine of the agent in the app, and with the model and the effort that are set for it. */
 export const think: Think = async (wake, asker, limits) => {
   const nothing = (text: string): Thought => ({
-    ...{ report: null, asked: [], costUsd: 0, models: [] },
+    ...{ report: null, asked: [], costUsd: 0, countedUsd: 0, models: [] },
     problem: { text, again: true },
   })
   const { tools, viewer } = asker
