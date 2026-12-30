@@ -137,21 +137,13 @@ export function learnNights(
   from: number,
   until: number
 ): ModelNight[] {
-  const rhythms = new Map<number, Rhythm | null>()
-  const rhythmOf = (midnight: number): Rhythm | null => {
-    const known = rhythms.get(midnight)
-    if (known !== undefined) return known
-    const made = rhythmBefore(moves, midnight)
-    rhythms.set(midnight, made)
-    return made
-  }
-  const fits = new Map<number, CoinModel["horizons"] | null>()
+  const sizesOf = remember((midnight) => sizesOn(moves, midnight))
+  const rhythmOf = remember((midnight) => rhythmBefore(midnight, sizesOf))
+  const fitOf = remember((refit) => fitAt(model, moves, refit, rhythmOf))
   const nights: ModelNight[] = []
   for (let ts = Math.ceil(from / DAY) * DAY; ts <= until; ts += DAY) {
-    const refit = lastRefit(ts)
-    if (!fits.has(refit)) fits.set(refit, fitAt(model, moves, refit, rhythmOf))
     const own = rhythmOf(ts)
-    const horizons = fits.get(refit)
+    const horizons = fitOf(lastRefit(ts))
     if (!own || !horizons) continue
     nights.push({
       ts,
@@ -168,7 +160,22 @@ export function learnNights(
 
 type Rhythm = Pick<CoinModel, "hours" | "minutes">
 
+/** Asks each question about a midnight only once. */
+function remember<T>(ask: (midnight: number) => T): (midnight: number) => T {
+  const answers = new Map<number, T>()
+  return (midnight) => {
+    const known = answers.get(midnight)
+    if (known !== undefined) return known
+    const answer = ask(midnight)
+    answers.set(midnight, answer)
+    return answer
+  }
+}
+
 const rounded = (value: number): number => Number(value.toPrecision(DIGITS))
+
+const add = (values: readonly number[]): number =>
+  values.reduce((sum, value) => sum + value, 0)
 
 /** The last Friday, 00:00 UTC, by a midnight. The first Friday of 1970 was day 1. */
 function lastRefit(midnight: number): number {
@@ -188,49 +195,61 @@ const covers = (
 const moveFrom = ({ from, moved }: MinuteMoves, began: number): number =>
   moved[(began + MINUTE - from) / MINUTE] ?? 0
 
+/** How large the moves of one day were, added up by hour and by minute of the hour. */
+interface Sizes {
+  hours: number[]
+  minutes: number[]
+}
+
+function sizesOn(moves: MinuteMoves, midnight: number): Sizes | null {
+  if (!covers(moves, midnight, midnight + DAY)) return null
+  const hours = new Array<number>(24).fill(0)
+  const minutes = new Array<number>(60).fill(0)
+  for (let i = 0; i < MINUTES_A_DAY; i++) {
+    const size = Math.sqrt(moveFrom(moves, midnight + i * MINUTE))
+    const [hour, minute] = [Math.floor(i / 60), i % 60]
+    hours[hour] = (hours[hour] ?? 0) + size
+    minutes[minute] = (minutes[minute] ?? 0) + size
+  }
+  return { hours, minutes }
+}
+
 /**
  * The rhythm of the day by the four weeks before a midnight: how large the moves of
  * each hour and of each minute of the hour were against all of them. It is scaled so
  * that taking it out leaves the average variance as it was.
  */
-function rhythmBefore(moves: MinuteMoves, midnight: number): Rhythm | null {
-  const first = midnight - RHYTHM_DAYS * DAY
-  if (!covers(moves, first, midnight)) return null
-  const byHour = createMeans(48)
-  const byMinute = createMeans(60)
-  const all = createMeans(1)
-  for (let began = first; began < midnight; began += MINUTE) {
-    const size = Math.sqrt(moveFrom(moves, began))
-    const place = placeInRhythm(began)
-    byHour.add(place.hour, size)
-    byMinute.add(place.minute, size)
-    all.add(0, size)
+function rhythmBefore(
+  midnight: number,
+  sizesOf: (midnight: number) => Sizes | null
+): Rhythm | null {
+  const byHour = new Array<number>(48).fill(0)
+  /** How many of the days have each hour: a weekday has none of a weekend's. */
+  const days = new Array<number>(48).fill(0)
+  const byMinute = new Array<number>(60).fill(0)
+  for (let day = midnight - RHYTHM_DAYS * DAY; day < midnight; day += DAY) {
+    const sizes = sizesOf(day)
+    if (!sizes) return null
+    const { hour: first } = placeInRhythm(day)
+    for (const [i, size] of sizes.hours.entries()) {
+      byHour[first + i] = (byHour[first + i] ?? 0) + size
+      days[first + i] = (days[first + i] ?? 0) + 1
+    }
+    for (const [i, size] of sizes.minutes.entries())
+      byMinute[i] = (byMinute[i] ?? 0) + size
   }
-  const [usual = 0] = all.read()
-  const hours = byHour.read().map((size) => size / usual)
-  const minutes = byMinute.read().map((size) => size / usual)
+  const usual = add(byMinute) / (RHYTHM_DAYS * MINUTES_A_DAY)
+  const hours = byHour.map((sum, i) => sum / (60 * (days[i] ?? 0)) / usual)
+  const minutes = byMinute.map((sum) => sum / (24 * RHYTHM_DAYS) / usual)
   // An hour in which nothing ever moves has no rhythm that could be taken out.
   if (![...hours, ...minutes].every((size) => size > 0 && size < Infinity))
     return null
-  const squares = createMeans(1)
-  for (let began = first; began < midnight; began += MINUTE)
-    squares.add(0, rhythm({ hours, minutes }, began))
-  const [square = 1] = squares.read()
+  // Every hour has every minute, so the average square is the product of the two averages.
+  const square =
+    (add(hours.map((size, i) => size * size * (days[i] ?? 0))) /
+      (24 * RHYTHM_DAYS)) *
+    (add(minutes.map((size) => size * size)) / 60)
   return { hours: hours.map((size) => size / Math.sqrt(square)), minutes }
-}
-
-/** The averages of `length` groups of numbers. */
-function createMeans(length: number) {
-  const sums = new Float64Array(length)
-  const counts = new Float64Array(length)
-  return {
-    add(group: number, value: number): void {
-      sums[group] = (sums[group] ?? 0) + value
-      counts[group] = (counts[group] ?? 0) + 1
-    },
-    read: (): number[] =>
-      Array.from(sums, (sum, group) => sum / Math.max(1, counts[group] ?? 0)),
-  }
 }
 
 /**
@@ -244,15 +263,17 @@ function fitAt(
   refit: number,
   rhythmOf: (midnight: number) => Rhythm | null
 ): CoinModel["horizons"] | null {
-  const start = refit - (FIT_DAYS + 1) * DAY
-  if (!covers(moves, start, refit)) return null
   /** The moves without their rhythm, added up: `total[i]` holds the first `i` minutes. */
   const total = new Float64Array((FIT_DAYS + 1) * MINUTES_A_DAY + 1)
-  for (let i = 0; i < total.length - 1; i++) {
-    const began = start + i * MINUTE
-    const own = rhythmOf(Math.floor(began / DAY) * DAY)
-    if (!own) return null
-    total[i + 1] = (total[i] ?? 0) + moveFrom(moves, began) / rhythm(own, began)
+  let filled = 0
+  for (let day = refit - (FIT_DAYS + 1) * DAY; day < refit; day += DAY) {
+    const own = rhythmOf(day)
+    if (!own || !covers(moves, day, day + DAY)) return null
+    for (let began = day; began < day + DAY; began += MINUTE) {
+      const move = moveFrom(moves, began) / rhythm(own, began)
+      total[filled + 1] = (total[filled] ?? 0) + move
+      filled++
+    }
   }
   /** The average move of the minutes from the `from`th to the `to`th. */
   const between = (from: number, to: number): number =>
@@ -290,10 +311,8 @@ function fitAt(
 }
 
 function variance(values: readonly number[]): number {
-  const mean = values.reduce((sum, value) => sum + value, 0) / values.length
-  return (
-    values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length
-  )
+  const mean = add(values) / values.length
+  return add(values.map((value) => (value - mean) ** 2)) / values.length
 }
 
 /**
