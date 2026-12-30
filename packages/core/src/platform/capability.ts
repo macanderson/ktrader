@@ -159,7 +159,8 @@ export function callProblem(
         ? `${title} acts on one bot. Say which one.`
         : `${title} is not about one bot. Leave the bot out.`,
     }
-  if (caller.kind === "agent" && isLocked(effect))
+  // Asked for whoever is no person, so that a kind of caller that is new is locked out too.
+  if (caller.kind !== "person" && isLocked(effect))
     return {
       code: "person_required",
       reason: `Only a signed-in person can do this. Open ktrader to ${inSentence(title)}.`,

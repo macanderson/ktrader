@@ -161,6 +161,7 @@ describe("a test that reads outside its package", () => {
     assert.deepEqual([...new Set(found.map(({ file }) => file))].sort(), [
       "apps/recorder/src/shift/reads-only.test.ts",
       "apps/web/server/capabilities/boundary.test.ts",
+      "apps/web/server/secrets.test.ts",
       "packages/db/src/migrate-live.test.ts",
       "packages/ui/src/unused.test.ts",
     ])
@@ -173,7 +174,33 @@ describe("a test that reads outside its package", () => {
             `packages/ui/src/unused.test.ts reads apps/web/${name}. Add "$TURBO_ROOT$/apps/web/${name}/**" to the "inputs" of "@ktrader/ui#test".`
         ),
         'apps/web/server/capabilities/boundary.test.ts reads apps/cli. Add "$TURBO_ROOT$/apps/cli/**" to the "inputs" of "web#test".',
+        'apps/web/server/secrets.test.ts reads packages. Add "$TURBO_ROOT$/packages/**" to the "inputs" of "web#test".',
       ]
+    )
+  })
+
+  it("does not count what git ignores there", () => {
+    // Turbo leaves such files out below the package itself, and "inputs" bring them back for a
+    // folder outside of it. A run writes them (.turbo, node_modules/.vite), so the same test would
+    // have another hash after the run than before it, and CI would drop its result as not used.
+    const counted = tasks.flatMap(({ taskId, directory, inputs }) =>
+      Object.keys(inputs)
+        .filter((name) => name.startsWith("../"))
+        .map((name) => ({ taskId, path: pathOf(directory, name) }))
+    )
+    const { stdout } = spawnSync("git", ["check-ignore", "-z", "--stdin"], {
+      cwd: ROOT,
+      encoding: "utf8",
+      input: counted.map(({ path }) => path).join("\0"),
+      maxBuffer: 2 ** 28,
+    })
+    const ignored = new Set(stdout.split("\0").filter(Boolean))
+    assert.deepEqual(
+      counted
+        .filter(({ path }) => ignored.has(path))
+        .map(({ taskId, path }) => `${taskId} counts ${path}`),
+      [],
+      'Leave them out in turbo.json: "!$TURBO_ROOT$/<folder>/.turbo/**" in the "inputs" of the task.'
     )
   })
 

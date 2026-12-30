@@ -777,10 +777,18 @@ export const CAPABILITIES = {
   }),
   approvals_list: capability({
     title: "List the changes by agents",
-    description: "The changes that agents made lately, and what came of each.",
+    description:
+      "Every change that an agent made and what came of it, newest first. It answers with a page and with the name of the older one.",
     needs: "signed_in",
     effect: "read",
-    input: nothing,
+    input: z.strictObject({
+      before: z
+        .string()
+        .max(200)
+        .nullable()
+        .default(null)
+        .describe('"older" of the answer before, for the next page.'),
+    }),
   }),
 } as const satisfies Record<string, CapabilityContract>
 
