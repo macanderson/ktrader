@@ -20,10 +20,10 @@
       "supportsCancellation": true
     },
     "app/api/capabilities/[name]/route.ts": {
-      "maxDuration": 300
+      "maxDuration": 800
     },
     "app/api/mcp/route.ts": {
-      "maxDuration": 300
+      "maxDuration": 800
     },
     "app/api/agent/turn/route.ts": {
       "maxDuration": 300,
