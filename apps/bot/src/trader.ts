@@ -3415,13 +3415,16 @@ export class Trader {
     )
   }
 
-  /** Tells for any contract that the books or the stream know whether it is of the same event as this one. */
+  /**
+   * Tells whether a contract is of the same event as this one. The books know every
+   * contract with an order or a holding, also one that the stream lists no more because
+   * the price has moved away from it.
+   */
   private ofSameHour(
     { markets }: Books,
     { eventTicker }: MarketSpec
   ): (ticker: string) => boolean {
-    return (ticker) =>
-      (markets[ticker] ?? this.specs.get(ticker))?.eventTicker === eventTicker
+    return (ticker) => markets[ticker]?.eventTicker === eventTicker
   }
 
   /** The tracer of one strategy: each tells its own turns. */

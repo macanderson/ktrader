@@ -252,6 +252,11 @@ describe("strikes that take whole contracts only", () => {
       `hour-${strikeAt(59_900)}-1`,
       `hour-${strikeAt(60_000)}-2`,
     ])
+    // Only the first strike is known to take no parts of a contract.
+    expect(tried(trader)).toEqual([
+      { contracts: 39.62, status: "rejected" },
+      { contracts: 39.62, status: "filled" },
+    ])
     await desk.until(async () => {
       const status = await desk.status()
       expect(status?.counts?.run).toEqual({

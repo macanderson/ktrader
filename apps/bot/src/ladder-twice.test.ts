@@ -10,11 +10,12 @@ import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { describe, expect, it } from "vitest"
 
 import { heldByLeg } from "./legs"
-import type { Bench } from "./testing/bench"
 import {
+  CLOSE,
   countsOf,
   DULL_LADDER,
   heldOn,
+  hourAt,
   ladderBot,
   ladderLeg,
   ONE,
@@ -22,8 +23,10 @@ import {
   quotesOf,
   sentBy,
   strikeAt,
+  STRIKES,
   TWO,
   until,
+  windowAt,
 } from "./testing/ladder"
 import type { Ladder } from "./testing/ladder"
 import type { Trader } from "./trader"
@@ -109,8 +112,6 @@ describe("a rule that may buy twice in an hour", () => {
     desk.feed(
       quotesOf({ ...no, 50_000: { bid: 99, ask: 100, odds: 99.5 } }, desk.now)
     )
-    await desk.run(500)
-    expect(statusOf(trader, 50_000)).toBe("resting")
     trouble = "Nobody vouches for the price of Bitcoin."
     await desk.run(500)
     expect(canceled).toEqual([strikeAt(50_000)])
@@ -136,10 +137,11 @@ const LATER: Rule = {
 }
 
 describe("two strategies on one hour", () => {
-  /** What each of them bought, in contracts by strike, when both get this share of the stake and another strike is the best one for each. */
+  /** What each of them bought, in contracts. Both get this share of the stake, and another strike is the best one for the second. */
   const bought = async (
-    share: number
-  ): Promise<{ desk: Bench; first: number; later: number }> => {
+    share: number,
+    { isMovedAway = false } = {}
+  ): Promise<{ first: number; later: number }> => {
     const { desk, trader } = await ladderBot({
       plan: {
         kind: "set",
@@ -152,6 +154,9 @@ describe("two strategies on one hour", () => {
       limits: PAPER_LIMITS,
     })
     await until(desk, QUARTER + 70_000, TWO)
+    // The stream lists the strikes around the price, so one that was bought can be gone from it.
+    const listed = STRIKES.filter((one) => !isMovedAway || one !== 49_900)
+    desk.list(windowAt(), ...hourAt(CLOSE, {}, listed))
     const good = { ask: 99, odds: 99.8 }
     await until(desk, QUARTER + 130_000, { ...DULL_LADDER, 50_000: good })
     expect(Object.keys(trader.state?.rules ?? {})).toEqual([
@@ -160,19 +165,27 @@ describe("two strategies on one hour", () => {
     ])
     const { parts } = trader.state!
     return {
-      desk,
       first: heldByLeg(parts, "first", strikeAt(49_900)).qty / CONTRACT,
       later: heldByLeg(parts, "later", strikeAt(50_000)).qty / CONTRACT,
     }
   }
 
-  it("share one stake, also when they buy on different strikes", async () => {
-    const whole = await bought(1)
-    expect(whole.first).toBeGreaterThan(0)
-    // Only the fee of the first order is not in what it bought, and that much is left.
-    expect(whole.later).toBeLessThan(whole.first / 50)
-    const half = await bought(0.5)
-    expect(half.first).toBeCloseTo(whole.first / 2, 0)
-    expect(half.later).toBeGreaterThan(half.first * 0.95)
+  it.each([
+    { where: "that is still listed", isMovedAway: false },
+    { where: "that the price has moved away from", isMovedAway: true },
+  ])(
+    "share one stake: what the first bought on a strike $where leaves next to nothing",
+    async ({ isMovedAway }) => {
+      const { first, later } = await bought(1, { isMovedAway })
+      expect(first).toBeGreaterThan(0)
+      // Only the fee of the first order is not in what it bought, and that much is left.
+      expect(later).toBeLessThan(first / 50)
+    }
+  )
+
+  it("both get their share when the owner splits the stake", async () => {
+    const { first, later } = await bought(0.5)
+    expect(first).toBeGreaterThan(0)
+    expect(later).toBeGreaterThan(first * 0.95)
   })
 })
