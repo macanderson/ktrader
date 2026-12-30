@@ -131,6 +131,24 @@ describe("a strategy that goes by the nightly numbers", () => {
     expect(waiting()).toEqual([])
   })
 
+  it("writes into the signal log on which night a trade rests, and nothing for the usual numbers", async () => {
+    const bot = setup()
+    bot.night(TONIGHT)
+    await bot.desk.arm(USUAL, both())
+    await bot.pass(3_000)
+    const signals = (await bot.desk.signals()).flatMap(({ line }) =>
+      line.kind === "signal" ? [line] : []
+    )
+    expect(signals).toHaveLength(2)
+    const [night, usual] = ["night", "usual"].map((leg) =>
+      signals.find((line) => line.leg === leg)
+    )
+    expect(night).toMatchObject({ ticker: bitcoin.ticker, nightTs: TONIGHT })
+    expect(usual).toMatchObject({ ticker: ether.ticker })
+    expect(usual).not.toHaveProperty("nightTs")
+    expect(await bot.desk.checkLog(bot.trader)).toMatchObject({ ok: true })
+  })
+
   it("counts a turn without a night as one without odds", async () => {
     const bot = setup()
     await bot.desk.arm({ ...NIGHTLY, every: 60, maxEntries: 13 })
@@ -185,7 +203,10 @@ describe("a strategy that goes by the usual numbers", () => {
       const status = await bot.status()
       expect(status).not.toHaveProperty("nights")
       // Every run gets an id of its own.
-      const told = JSON.stringify([bot.desk.trail, status])
+      const lines = (await bot.desk.signals()).map(({ line }) => line)
+      expect(lines.map(({ kind }) => kind)).toContain("signal")
+      const { signals: _, ...said } = status
+      const told = JSON.stringify([bot.desk.trail, said, lines])
       reports.push(told.replaceAll(status.runId ?? "", "run"))
     }
     expect(reports[1]).toBe(reports[0])

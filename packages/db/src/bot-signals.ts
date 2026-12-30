@@ -179,6 +179,7 @@ export const isSignalLine = byKind<SignalLine>({
     index: orNull(isNumber),
     indexDelayMs: orMissing(isInteger),
     minuteAgeMs: orMissing(isInteger),
+    nightTs: orMissing(isMoment),
     order: orNull(isSent),
     refused: orNull(isText),
   },

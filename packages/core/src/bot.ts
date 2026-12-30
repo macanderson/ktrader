@@ -1076,6 +1076,8 @@ export type SignalLine =
       indexDelayMs?: number
       /** From the end of the newest minute in the forecast to that reading of the index. */
       minuteAgeMs?: number
+      /** Midnight UTC of the night whose numbers gave these odds. Left out where the rule goes by the usual numbers. */
+      nightTs?: number
       /** The order that goes out for it. Null when the limits refused it. */
       order: {
         clientId: string

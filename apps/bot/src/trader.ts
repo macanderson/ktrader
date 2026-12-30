@@ -111,7 +111,7 @@ import {
 } from "@ktrader/core"
 import { openPaperRecord, summaryOf } from "@ktrader/core/go-live/paper-record"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
-import type { Engine } from "@ktrader/core/live/engine"
+import type { Engine, LiveView } from "@ktrader/core/live/engine"
 import {
   legsKey,
   marketOf,
@@ -3791,7 +3791,7 @@ export class Trader {
 
   private signalLine(
     { draft, now }: Look,
-    view: MarketView,
+    view: MarketView & Pick<LiveView, "nightTs">,
     request: OrderRequest,
     leg: string | null
   ): Extract<SignalLine, { kind: "signal" }> {
@@ -3820,6 +3820,7 @@ export class Trader {
       blended: isKnown(view.blended) ? view.blended : null,
       index: view.past.index(0),
       ...lateness(view),
+      ...(view.nightTs != null && { nightTs: view.nightTs }),
       order: null,
       refused: null,
     }

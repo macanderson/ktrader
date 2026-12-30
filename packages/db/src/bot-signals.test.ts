@@ -345,6 +345,22 @@ describe("the chain of the signal log", () => {
     expect(isSignalLine({ ...late, minuteAgeMs: 0.5 })).toBe(false)
   })
 
+  it("takes lines with and without the night behind the odds, and finds a changed one", () => {
+    const nightTs = Date.UTC(2026, 11, 28)
+    const usual = signal(1)
+    const nightly = { ...signal(2), nightTs }
+    const first = chainSignal(NO_SIGNALS, usual)
+    const second = chainSignal(first, nightly)
+    const entries = [first, second]
+    expect(checkSignals(entries, headOf(entries)).ok).toBe(true)
+    const other = { ...nightly, nightTs: nightTs - 86_400_000 }
+    expect(
+      checkSignals([first, { ...second, line: other }], headOf(entries))
+    ).toMatchObject({ ok: false, at: 2 })
+    expect(isSignalLine({ ...nightly, nightTs: "last night" })).toBe(false)
+    expect(isSignalLine({ ...nightly, nightTs: null })).toBe(false)
+  })
+
   it("finds a log that was written anew from some line on", () => {
     const entries = chain(8)
     // Everything from line 5 on is replaced by a chain that adds up.
