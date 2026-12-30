@@ -170,7 +170,7 @@ describe("a turn without a decision", () => {
     filters: { ...BLENDED.filters, hours: { from: 15, to: 17 } },
   }
   const WAITS = ["old_price", "exchange", "no_odds", "no_strike"] as const
-  const UNKNOWN = { bid: null, ask: null }
+  const UNKNOWN = { bid: null, ask: null, quoteAgeMs: Infinity }
   const LAST = OPEN + 14 * 60_000
 
   /** The reason of a look without odds, at a price that BLENDED buys, unless told otherwise. */
@@ -201,14 +201,14 @@ describe("a turn without a decision", () => {
       undecidedWords(why(...of) as Undecided)
     expect(words({ orders: [orderWith()] })).toContain("still open")
     expect(words({}, { entries: 13 })).toContain("as often as it may")
-    expect(words(UNKNOWN)).toBe("A price was missing.")
+    expect(words(UNKNOWN)).toBe("There was no price.")
     expect(words()).toBe("There were no odds.")
     expect(words({ blended: 0.9 })).toContain("not looking")
     expect(words({}, { waitsFor: "no_strike" })).toBe(
       "The hourly levels around the strike of the 15-minute window are not known."
     )
-    expect(missedWords(market(), TURN, "A price was missing.")).toBe(
-      "14 min left. Turn missed. A price was missing."
+    expect(missedWords(market(), TURN, "There was no price.")).toBe(
+      "14 min left. Turn missed. There was no price."
     )
   })
 
@@ -234,7 +234,6 @@ describe("a turn without a decision", () => {
         for (const ask of prices) {
           if (bid !== null && ask !== null && !(bid < ask && ask - bid < 1_500))
             continue
-          if (bid === null && ask === null) continue
           const view = viewWith({ ts: TURN, bid, ask })
           // Without two prices close together there is no blend, in a backtest as in the bot.
           const hasOdds =
@@ -283,6 +282,7 @@ describe("a turn without a decision", () => {
     // A side that nobody offers counts as far away.
     expect(why({ bid: 9_600, ask: null })).toBe("spread")
     expect(why({ bid: null, ask: 400 })).toBe("spread")
+    expect(why({ bid: null, ask: null })).toBe("spread")
     // Without a cap of the rule there is still no blend, in a backtest as in the bot.
     const anyGap = {
       ...BLENDED,

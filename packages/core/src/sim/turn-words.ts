@@ -121,7 +121,7 @@ export function turnWords(
 const UNDECIDED: Record<Undecided, string> = {
   open_order: "An earlier order was still open.",
   most_buys: "The rule has bought as often as it may in this window.",
-  no_price: "A price was missing.",
+  no_price: "There was no price.",
   old_price: "The price was too old.",
   no_odds: "There were no odds.",
   no_strike:
@@ -156,6 +156,14 @@ function whyNever(rule: Rule, view: MarketView, turn: number): RuledOut | null {
     : null
 }
 
+/** The market with prices that nobody knows, for a look that may not go by them. */
+export const withoutPrices = (view: MarketView): MarketView => ({
+  ...view,
+  bid: null,
+  ask: null,
+  quoteAgeMs: Infinity,
+})
+
 /**
  * Why a turn is not decided, going by one look at it.
  *
@@ -163,7 +171,7 @@ function whyNever(rule: Rule, view: MarketView, turn: number): RuledOut | null {
  * it there, the rule would have bought nothing either. So a reason of `isLostLook`
  * (`records/turn-counts.ts`) comes out only when the rule could have bought.
  *
- * @param view Its prices have to be right. Whoever cannot vouch for them leaves both out.
+ * @param view Its prices have to be right. Whoever cannot vouch for them takes them out with `withoutPrices`.
  * @param waitsFor What the bot itself waited for before it let the rule decide.
  */
 export function whyUndecided(
@@ -175,15 +183,17 @@ export function whyUndecided(
 ): Undecided | RuledOut {
   const { entry, filters, maxEntries } = rule
   if (entries >= maxEntries) return "most_buys"
-  const isPriced = view.bid !== null || view.ask !== null
+  // A price that is null with an age is known: nobody is on that side of the book.
+  const isKnown =
+    view.bid !== null || view.ask !== null || Number.isFinite(view.quoteAgeMs)
   const keptOut = whyKeptOut(filters, view, turn)
   // Two prices that nobody knows are no gap between them.
-  if (keptOut !== null && (isPriced || keptOut !== "spread")) return keptOut
-  const never = isPriced ? whyNever(rule, view, turn) : null
+  if (keptOut !== null && (isKnown || keptOut !== "spread")) return keptOut
+  const never = isKnown ? whyNever(rule, view, turn) : null
   if (never !== null) return never
   if (view.orders.length > 0) return "open_order"
   if (waitsFor !== null) return waitsFor
-  if (!isPriced) return "no_price"
+  if (!isKnown) return "no_price"
   return entry.kind === "edge" && view[entry.odds] === null
     ? "no_odds"
     : "not_seen"

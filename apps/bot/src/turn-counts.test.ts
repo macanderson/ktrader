@@ -127,6 +127,9 @@ describe("the counts of turns in the bot's status", () => {
     // Somebody bids 99.4 cents for UP and nobody offers it, so there is no blend. DOWN costs 0.6.
     const oneSided = await without(rule, { bid: 9_940, ask: null })
     expect(await oneSided(60)).toEqual({ price: 1 })
+    // The book is empty, which is no price that the bot failed to hear.
+    const empty = await without(rule, { bid: null, ask: null })
+    expect(await empty(60)).toEqual({ spread: 1 })
     const even = await without(rule, { bid: 4_900, ask: 5_000 })
     expect(await even(60)).toEqual({ price: 1 })
     const dear = await without(rule, { bid: 9_000, ask: 9_100 })

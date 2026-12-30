@@ -229,6 +229,7 @@ import {
   refusedWords,
   sentWords,
   settledWords,
+  withoutPrices,
 } from "@ktrader/core/sim/turn-words"
 import { bodyHash } from "@ktrader/core/strategy/catalog"
 import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
@@ -330,7 +331,7 @@ import {
 import type { Books, Comeback, RunRow, TradedRun } from "./saved"
 import { SentDates } from "./sent-dates"
 import { newChain, oldSignalsFolder, putSignalsAside } from "./signal-chain"
-import { TurnTracer, withoutPrices } from "./turn-trace"
+import { TurnTracer } from "./turn-trace"
 import type { ToldTurn } from "./turn-trace"
 
 /** Somewhere to trade, as the trader needs it. */

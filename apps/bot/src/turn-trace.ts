@@ -17,6 +17,7 @@ import {
   turnWords,
   undecidedWords,
   whyUndecided,
+  withoutPrices,
 } from "@ktrader/core/sim/turn-words"
 
 interface Seen {
@@ -44,12 +45,6 @@ export interface ToldTurn {
 /** Markets that are remembered. Old ones are long closed. */
 const MOST_MARKETS = 100
 const NOT_SEEN = "The bot could not see the market at that moment."
-
-export const withoutPrices = (view: MarketView): MarketView => ({
-  ...view,
-  bid: null,
-  ask: null,
-})
 
 export class TurnTracer {
   /** By `marketKey`. */
