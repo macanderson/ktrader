@@ -409,8 +409,8 @@ export function withOldSignals(
 // Over time: block by block, and the newest days against the rest
 // ---------------------------------------------------------------------------
 
-/** With fewer days than this on one side, two stretches of time cannot be compared. */
-const FEWEST_DAYS = 5
+/** With fewer days with a trade than this on one side, two stretches of time cannot be compared. */
+export const FEWEST_DAYS = 5
 
 /** Days since 1970 for a day like "2026-12-29". */
 const dayNumber = (day: string): number => Date.parse(`${day}T00:00:00Z`) / DAY
