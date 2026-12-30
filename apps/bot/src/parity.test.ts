@@ -11,7 +11,6 @@ import { describe, expect, it } from "vitest"
 
 import {
   accountWith,
-  decisionsOf,
   HALF_KELLY,
   linesOf,
   runBoth,
@@ -27,8 +26,14 @@ const versionOf = (id: string) => {
 }
 const EVERY_MINUTE = versionOf("learned-odds@2").rule
 
-/** Rules that decide once a turn. The others may buy at any moment. */
-const inTurns = STRATEGY_VERSIONS.filter(({ rule }) => rule.every !== undefined)
+/**
+ * Rules that decide once a turn and buy at once. `parity-differences.test.ts` has the
+ * others: those that may buy at any moment, and those that wait at the bid first.
+ */
+const inTurns = STRATEGY_VERSIONS.filter(
+  ({ rule: { every, order } }) =>
+    every !== undefined && order.kind === "take" && order.bidFirst === undefined
+)
 const quarterDay = madeUpDays({ seed: 1, windows: 24 })
 
 const LONG = 240_000

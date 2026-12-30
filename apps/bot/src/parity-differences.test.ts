@@ -96,6 +96,51 @@ it(
   LONG
 )
 
+it(
+  "lets Kelly stakes follow the edge that its own trades brought in, which a backtest does not know",
+  async () => {
+    const { backtest, bot } = await runBoth(
+      madeUpDays({ seed: 1, windows: 24 }),
+      EVERY_MINUTE,
+      HALF_KELLY,
+      { between: "line" },
+      { ...SAME_SECOND, followsEdge: true }
+    )
+    expect(decisionsOf(bot.orders)).toEqual(decisionsOf(backtest.orders))
+    // The tests count as a thousand orders, so a good quarter of a day moves two sizes by one contract.
+    expect(bot.orders).toHaveLength(54)
+    expect(missingIn(linesOf(backtest.orders), linesOf(bot.orders))).toBe(2)
+    expect((bot.end - backtest.account.end) / DOLLARS).toBeCloseTo(-0.0197, 4)
+  },
+  LONG
+)
+
+// A backtest looks once a minute, so it never sees the end of a bid that waits five
+// seconds, and it does not count one that short as filled. Once it does, this test has
+// to say what is left of the difference.
+it.each([
+  ["learned-odds@10", 28, 23],
+  ["learned-odds@13", 38, 31],
+])(
+  "buys with %s, which bids first, where a backtest on bars of a minute buys nothing",
+  async (id, turns, buys) => {
+    const { backtest, bot } = await runBoth(
+      madeUpDays({ seed: 1, windows: 24 }),
+      ruleOf(id),
+      TEN_CONTRACTS,
+      { between: "line" }
+    )
+    expect(backtest.fills).toHaveLength(0)
+    expect(new Set(bot.orders.map(({ ticker, ts }) => ticker + ts)).size).toBe(
+      turns
+    )
+    expect(bot.orders.filter(({ filledQty }) => filledQty > 0)).toHaveLength(
+      buys
+    )
+  },
+  LONG
+)
+
 describe("a rule that may buy at any moment", () => {
   const quarterDay = madeUpDays({ seed: 1, windows: 24 })
   const ONCE = ruleOf("learned-odds@1")

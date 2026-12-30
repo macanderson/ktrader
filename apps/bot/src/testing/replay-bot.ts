@@ -12,6 +12,7 @@ import type {
   RiskLimits,
   Rule,
 } from "@ktrader/core"
+import { DEFAULT_EDGE } from "@ktrader/core"
 import type { Night } from "@ktrader/core/learning/trust"
 import type { Tally } from "@ktrader/core/records/turn-counts"
 import { sinceTurn } from "@ktrader/core/sim/rule-engine"
@@ -71,6 +72,11 @@ export interface BotRun {
   limits?: Partial<RiskLimits>
   /** How long after a full quarter of a second its looks come. A look never falls on the turn itself. */
   phaseMs?: number
+  /**
+   * Whether Kelly stakes follow the edge that the bot's own trades brought in. A new
+   * bot does that, and a backtest cannot. So it is off here unless a test asks for it.
+   */
+  followsEdge?: boolean
   /** From one look to the next. As in `start.ts` unless said otherwise. */
   everyMs?: number
   /** How far the bot's own clock is ahead of the true time. */
@@ -113,9 +119,15 @@ const NO_LIMITS: RiskLimits = {
 }
 
 /** Whether a look at this moment could decide something, or a restart is about to come. */
-function isWatching(ts: number, restart: Restart | undefined): boolean {
+function isWatching(
+  ts: number,
+  { order }: Rule,
+  restart: Restart | undefined
+): boolean {
   const into = ts % MINUTE
-  const isNearTurn = into <= BUSY_AFTER || into >= MINUTE - BUSY_BEFORE
+  // A turn that waits at the bid first goes on when that is over.
+  const wait = order.kind === "take" ? (order.bidFirst ?? 0) * SECOND : 0
+  const isNearTurn = into <= BUSY_AFTER + wait || into >= MINUTE - BUSY_BEFORE
   return isNearTurn || (restart !== undefined && restart.at - ts < MINUTE)
 }
 
@@ -222,7 +234,12 @@ export async function runBot(run: BotRun): Promise<BotResult> {
     mode: "paper",
     plan: { kind: "rule", rule, counted: false, checksum: null },
     limits: { ...NO_LIMITS, ...run.limits },
-    money: { ...settings.money, bankroll: settings.start, openedTs: 0 },
+    money: {
+      ...settings.money,
+      bankroll: settings.start,
+      openedTs: 0,
+      edge: { ...DEFAULT_EDGE, follows: run.followsEdge ?? false },
+    },
     armedTs: clockAt(clock),
     armedUntil: null,
     flattenOnStop: false,
@@ -249,15 +266,15 @@ export async function runBot(run: BotRun): Promise<BotResult> {
 
   /** One look, and all the time that it takes. */
   const look = async (trader: Trader): Promise<void> => {
-    let isDone = false
+    const progress = { isDone: false }
     const looks = [trader.look(clockAt(clock))]
     if (run.looksTwice) looks.push(trader.look(clockAt(clock)))
     const all = Promise.all(looks).then(() => {
-      isDone = true
+      progress.isDone = true
     })
     if (!passTime) return all
     await settle()
-    while (!isDone) {
+    while (!progress.isDone) {
       goTo(clock + 10)
       await passTime(10)
       await settle()
@@ -294,10 +311,10 @@ export async function runBot(run: BotRun): Promise<BotResult> {
     }
     next = Math.max(clock, started + everyMs)
     // The looks it leaves out are the ones where nothing is near, never the first one that is.
-    if (bot && !isWatching(started, waits))
+    if (bot && !isWatching(started, rule, waits))
       while (
         next + everyMs <= started + QUIET_LOOK_MS &&
-        !isWatching(next, waits)
+        !isWatching(next, rule, waits)
       )
         next += everyMs
     if (passTime && clock < next) {

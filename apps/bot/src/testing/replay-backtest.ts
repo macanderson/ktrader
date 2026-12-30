@@ -88,10 +88,10 @@ export function ordersOfBacktest(
         trust: trustOn(nights, market.openTs),
         isQuiet: () => false,
         sizeOf,
-        fit(order, ts, held, entries) {
-          const qty = fit(order, ts, held, entries)
-          // The account is asked once more when an order arrives. By then it has an id.
-          if (qty > 0 && !("clientId" in order))
+        fit(order, ts, held, entries, hasArrived) {
+          const qty = fit(order, ts, held, entries, hasArrived)
+          // The account is asked once more when an order finds a worse price. It is still one order.
+          if (qty > 0 && !hasArrived)
             orders.push({
               ticker: market.ticker,
               ts,
