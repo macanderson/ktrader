@@ -14,6 +14,7 @@ import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import { describe, expect, it } from "vitest"
 
+import { runCommand } from "./run-command"
 import { bench, market, OPEN, OWNER } from "./testing/bench"
 
 type Desk = ReturnType<typeof bench>
@@ -144,6 +145,19 @@ describe("five strategies that start with one press", () => {
     )
     expect(bitcoin).toBeGreaterThan(10 * DOLLAR)
     for (const other of others) expect(other / bitcoin).toBeCloseTo(0.25, 1)
+  })
+
+  it("all go on when the owner stops the bot and starts it again in a terminal", async () => {
+    const { desk } = await started()
+    await desk.run(2_000)
+    expect((await desk.status())?.state).toBe("running")
+    await runCommand(desk.store, ["stop", "paper", "hold"], desk.now)
+    await desk.run(5_000)
+    expect((await desk.status())?.state).toBe("off")
+    const again = await runCommand(desk.store, ["start", "paper"], desk.now)
+    expect(again.ok).toBe(true)
+    await shows(desk, 1)
+    expect(buyers(desk, 1)).toEqual(["btc", "eth", "sol", "xrp"])
   })
 
   it("measure their edge apart, also the four that trade the same rule", async () => {
