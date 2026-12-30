@@ -10,14 +10,17 @@
 import type { BotMoney, RiskLimits, Rule } from "@ktrader/core"
 import {
   BOT_REACTION,
+  CONTRACT,
   DEFAULT_MONEY,
   DOLLAR,
+  exampleOf,
+  exampleTrade,
   PAPER_LIMITS,
+  stakeOf,
 } from "@ktrader/core"
 import { runBacktest } from "@ktrader/core/sim/backtest"
 import { barsFrom } from "@ktrader/core/sim/testing"
 import type { Row } from "@ktrader/core/sim/testing"
-import { stakeOf } from "@ktrader/core/money"
 import { STANDARD_FEES } from "@ktrader/core/risk/account"
 import { describe, expect, it } from "vitest"
 
@@ -225,9 +228,20 @@ const isForBacktest = ({ money, limits }: Case): boolean =>
 
 describe("an order", () => {
   it.each(RECORDED)(
-    "of the bot is as large as it was: %s",
+    "of the bot is as large as it was, and the page shows it: %s",
     async (_, qty, settings) => {
-      expect((await orderOfBot(settings)).qty).toBe(qty)
+      const sent = await orderOfBot(settings)
+      expect(sent.qty).toBe(qty)
+      const { rule = RULE, worth } = settings
+      const shown = exampleTrade(
+        moneyOf(settings),
+        limitsOf(settings),
+        worth * DOLLAR,
+        exampleOf(rule)
+      )
+      expect(Math.round(shown.contracts * CONTRACT)).toBe(qty)
+      // Where the bot wrote down why it sent nothing, the page says the same.
+      if (sent.refused !== null) expect(shown.cut).toBe(sent.refused)
     }
   )
 

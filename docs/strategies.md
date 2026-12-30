@@ -371,13 +371,17 @@ the hundredth and never more: 10 cents buy 0.15 of a contract at 62 cents. A siz
 many contracts stays that number. The code counts in hundredths everywhere (`Qty` in
 `packages/core/src/units.ts`).
 
-`sizeOrder` works out what the bot's size asks for, in the same way as the engine. When
-that is more than its limits allow, it gives the largest size that fits. A strategy that
-suggests 5 contracts buys 2 for a bot with a limit of 2. The answer is zero, with a
-reason, only when not even a hundredth of a contract fits.
+The owner's money settings work out what an order asks for (`moneySizer` in
+`packages/core/src/money.ts`), or the size in the rule does (`entrySize`). When that is
+more than the limits or the cash allow, `fitTrade` gives the largest size that fits. A
+strategy that asks for 5 contracts buys 2 for a bot with a limit of 2. Nothing is sent,
+with a reason, only when not even a hundredth of a contract fits, or when a limit leaves
+less than the owner's smallest trade.
 
-It asks `checkOrder`, so there is one place that knows the limits. `checkOrder` is still
-the last gate, and looks at every order before it leaves.
+`fitTrade` decides this for the bot's order and for the example on the Bot page, and a
+backtest is held to it. `apps/bot/src/next-trade.test.ts` compares all three. It asks
+`checkOrder`, so there is one place that knows the limits. `checkOrder` is still the last
+gate, and looks at every order before it leaves.
 
 ## Size and the book
 
