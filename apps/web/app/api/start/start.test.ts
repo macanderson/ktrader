@@ -211,6 +211,48 @@ describe("createStart", () => {
       expect(calendar).toHaveBeenCalledTimes(1)
     })
 
+    it("gives up on a load that never ends, and lets no late answer of it count", async () => {
+      const slow = Promise.withResolvers<{
+        events: CalendarEvent[]
+        statuses: SourceStatus[]
+      }>()
+      const late = { ...cpi, id: "late" }
+      const calendar = vi
+        .fn<StartSources["calendar"]>()
+        .mockReturnValueOnce(slow.promise)
+        .mockResolvedValue({ events: [cpi], statuses: [status("bls")] })
+      const { start } = setup({ calendar })
+      const first = start(0)
+      const second = start(19_999)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await first).not.toHaveProperty("events")
+      expect(await second).not.toHaveProperty("events")
+      expect(calendar).toHaveBeenCalledTimes(1)
+
+      expect((await start(20_000)).events).toEqual([cpi])
+      expect(calendar).toHaveBeenCalledTimes(2)
+      slow.resolve({ events: [late], statuses: [status("bls", "Broken.")] })
+      await vi.advanceTimersByTimeAsync(0)
+      // Neither its events nor its shorter time to live.
+      expect((await start(20_000 + HOUR)).events).toEqual([cpi])
+      expect(calendar).toHaveBeenCalledTimes(2)
+    })
+
+    it("lets a late failure of a load it gave up on change nothing", async () => {
+      const slow = Promise.withResolvers<never>()
+      const calendar = vi
+        .fn<StartSources["calendar"]>()
+        .mockReturnValueOnce(slow.promise)
+        .mockResolvedValue({ events: [cpi], statuses: [status("bls")] })
+      const { start } = setup({ calendar })
+      void start(0)
+      await start(20_000)
+      slow.reject(new Error("too late"))
+      await vi.advanceTimersByTimeAsync(0)
+      expect((await start(20_001)).events).toEqual([cpi])
+      expect(calendar).toHaveBeenCalledTimes(2)
+    })
+
     it("forgets a failure at once", async () => {
       const calendar = vi
         .fn<StartSources["calendar"]>()
