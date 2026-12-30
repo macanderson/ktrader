@@ -125,7 +125,10 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
   await expect(form.getByLabel("Data")).toHaveValue(SAMPLE_DATASET)
   await expect(form.getByLabel("Rule")).toHaveValue(`version:${strategy.id}`)
   await expect(form.getByLabel("Start with")).toHaveValue("100")
-  await expect(form.getByLabel("Largest order")).toHaveValue("2000")
+  // Empty when the account has no largest order.
+  await expect(form.getByLabel("Largest order")).toHaveValue(
+    String(DEFAULT_ACCOUNT.mostContracts ?? "")
+  )
   await expect(form.getByLabel("First day")).toHaveValue("2026-09-07")
   await expect(form.getByLabel("Last day")).toHaveValue("2026-10-11")
   await expect(
