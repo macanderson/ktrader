@@ -137,6 +137,16 @@ describe("describeRule", () => {
     ).toBe(
       `${start}${first} up to the highest price that had that edge at the start.${end}`
     )
+    expect(
+      sentence({
+        kind: "take",
+        maxSlippage: 10,
+        bidFirst: 5,
+        bidAt: "below_offer",
+      })
+    ).toBe(
+      `${start} Waits one price step below the offer for 5 seconds first, then buys what is left at once, for up to 10 cents more than the price it saw at the start.${end}`
+    )
   })
 
   it("says of a rule for the ladder of an hour which levels it looks at, and counts by the hour", () => {
@@ -321,6 +331,10 @@ describe("the parts of a rule", () => {
     )
     expect(say("Orders", { order: { ...edge, bidFirst: 120 } })).toBe(
       "Waits at the best bid for 2 min first, then buys what is left at once, up to the highest price that left the edge it needs at the start"
+    )
+    const below = { ...edge, bidFirst: 5, bidAt: "below_offer" } as const
+    expect(say("Orders", { order: below })).toBe(
+      "Waits one price step below the offer for 5 s first, then buys what is left at once, up to the highest price that left the edge it needs at the start"
     )
     const wait = { kind: "wait", offset: 1, cancelAfter: 60 } as const
     expect(say("Orders", { order: { ...wait, cancelOnMove: 5 } })).toBe(
