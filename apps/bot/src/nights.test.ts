@@ -5,14 +5,18 @@
  */
 import { CONTRACT } from "@ktrader/core"
 import type { BotControl, Rule } from "@ktrader/core"
+import { learnedWith } from "@ktrader/core/learning/testing"
 import { openPositions } from "@ktrader/core/risk/account"
 import { openOrders } from "@ktrader/core/risk/order-machine"
+import type { NightlyReading } from "@ktrader/live/nightly-numbers"
+import { nightOf } from "@ktrader/live/testing/nights"
 import { describe, expect, it } from "vitest"
 
 import { nightNews } from "./nights"
 import { bench, market, OPEN, ruleWith } from "./testing/bench"
 
-const DAY = 24 * 3_600_000
+const HOUR = 3_600_000
+const DAY = 24 * HOUR
 /** Midnight of the day that the bench is in. */
 const TONIGHT = Math.floor(OPEN / DAY) * DAY
 
@@ -185,5 +189,66 @@ describe("a strategy that goes by the usual numbers", () => {
       reports.push(told.replaceAll(status.runId ?? "", "run"))
     }
     expect(reports[1]).toBe(reports[0])
+  })
+})
+
+describe("the news about the nightly numbers", () => {
+  const NOW = TONIGHT + 11 * HOUR
+  const [BITCOIN, ETHER] = ["KXBTC15M", "KXETH15M"] as const
+  /** @param nights By coin, midnight of its newest. @param lessons By series, the hours since the last one. */
+  const read = (
+    nights: Record<string, number>,
+    lessons: Record<string, number>
+  ): NightlyReading => {
+    const each = <A, B>(
+      all: Record<string, A>,
+      of: (one: A, key: string) => B
+    ) =>
+      Object.fromEntries(
+        Object.entries(all).map(([key, one]) => [key, of(one, key)])
+      )
+    return {
+      numbers: {
+        nights: each(nights, (ts, coin) => [nightOf(ts, 1, coin)]),
+        learned: each(lessons, () => learnedWith(0.5, 0.02, NOW)),
+      },
+      through: each(lessons, (hours) => NOW - hours * HOUR),
+    }
+  }
+  const lessons = { [BITCOIN]: 1, [ETHER]: 1 }
+
+  it("is none while each coin has last night's, and for a coin that nobody trades by them", () => {
+    const fresh = read({ BTC: TONIGHT, ETH: TONIGHT }, lessons)
+    expect(nightNews(fresh, [BITCOIN, ETHER], NOW)).toBeNull()
+    expect(nightNews(read({}, {}), [], NOW)).toBeNull()
+    expect(nightNews(read({ BTC: TONIGHT }, {}), [], NOW)).toBeNull()
+  })
+
+  it("names the coins that have none, or whose odds nobody has learned to trust yet", () => {
+    const none = nightNews(read({}, {}), [BITCOIN, ETHER], NOW)
+    expect(none).toContain(
+      "There are no nightly numbers for Bitcoin and Ethereum yet"
+    )
+    const some = read({ BTC: TONIGHT, ETH: TONIGHT }, { [BITCOIN]: 1 })
+    expect(nightNews(some, [BITCOIN, ETHER], NOW)).toContain(
+      "There are no nightly numbers for Ethereum yet"
+    )
+  })
+
+  it("says how old they are once the next night is half a day late", () => {
+    const day = (ago: number, now: number) =>
+      nightNews(read({ BTC: TONIGHT - ago * DAY }, lessons), [BITCOIN], now)
+    expect(day(1, NOW)).toBeNull()
+    expect(day(1, TONIGHT + 13 * HOUR)).toBe(
+      "The nightly numbers for Bitcoin are one night old: the newest are of 2026-12-27. The bot trades on with them. Look at the web app's scheduled jobs: the nights job makes new ones."
+    )
+    expect(day(9, NOW)).toContain("are 9 nights old")
+  })
+
+  it("says when nobody learns from their odds any more", () => {
+    const old = read({ BTC: TONIGHT }, { [BITCOIN]: 37 })
+    expect(nightNews(old, [BITCOIN], NOW)).toContain(
+      "Nothing new was learned about KXBTC15M since"
+    )
   })
 })
