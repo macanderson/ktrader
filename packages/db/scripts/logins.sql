@@ -59,6 +59,14 @@ GRANT USAGE ON SCHEMA ktrader, drizzle TO ktrader_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ktrader TO ktrader_runtime;
 GRANT SELECT ON drizzle.ktrader_migrations TO ktrader_runtime;
 
+-- To let new rows use the space of removed ones: `freeSpace` in packages/db/src/journal-packed.ts.
+-- Before Postgres 17 only the owner of a table can, and the space waits for autovacuum.
+DO $$ BEGIN
+	IF current_setting('server_version_num')::int >= 170000 THEN
+		GRANT MAINTAIN ON ktrader.predictions, ktrader.tier_results, ktrader.whale_orders TO ktrader_runtime;
+	END IF;
+END $$;
+
 -- The same for every table that a later migration makes.
 ALTER DEFAULT PRIVILEGES FOR ROLE ktrader_migrator IN SCHEMA ktrader
 	GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ktrader_runtime;

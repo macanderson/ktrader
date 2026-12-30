@@ -19,7 +19,7 @@ import type { Db } from "@ktrader/db"
 import { jsonDocument, updateDocument } from "@ktrader/db"
 import { isMoment, shape } from "@ktrader/db/check"
 import { listUnresolved, oldestUncopied } from "@ktrader/db/journal"
-import { freeSpace, keptDays, packOldDays } from "@ktrader/db/journal-packed"
+import { freeSpace, keptDays, packOldestDay } from "@ktrader/db/journal-packed"
 
 import { sentenceOf } from "./learn"
 import type { JobReport, JobTools } from "./report"
@@ -68,7 +68,7 @@ export interface RepairDid {
   problem: string | null
   /** The days of the journal that this run moved to file storage: "2026-12-28". */
   packed: string[]
-  /** Why old days could not be moved. */
+  /** Why old days could not be moved, or their space not be freed. */
   packProblem: string | null
 }
 
@@ -98,7 +98,7 @@ export async function runRepair(
           did.problem &&
             `Missing results could not be looked for. ${did.problem}`,
           did.packProblem &&
-            `Old days of the journal could not be moved out of the database. ${did.packProblem}`,
+            `Making room in the database failed. ${did.packProblem}`,
         ]
           .filter((line) => line !== null)
           .join(" ") || null,
@@ -106,20 +106,19 @@ export async function runRepair(
   /** False when there was no time for all of it. */
   const pack = async (db: Db, until: number): Promise<boolean> => {
     try {
-      const { packed, isDone } = await packOldDays(
-        db,
-        store,
-        until,
-        () =>
-          signal?.aborted !== true &&
-          request.deadline - clock.now() >= PACK_NEEDS_MS
-      )
-      did.packed = packed.map((day) => new Date(day).toISOString().slice(0, 10))
-      if (packed.length > 0) await freeSpace(db)
+      let isDone = false
+      while (
+        !isDone &&
+        signal?.aborted !== true &&
+        request.deadline - clock.now() >= PACK_NEEDS_MS
+      ) {
+        const day = await packOldestDay(db, store, until)
+        if (day === null) isDone = true
+        else did.packed.push(new Date(day).toISOString().slice(0, 10))
+      }
       return isDone
-    } catch (error) {
-      did.packProblem = sentenceOf(error)
-      return true
+    } finally {
+      if (did.packed.length > 0) await freeSpace(db)
     }
   }
   if (store.kind === "memory") {
@@ -170,10 +169,14 @@ export async function runRepair(
     if (keepDays !== null && did.state === "up_to_date") {
       // The last predictions of a day can be about contracts that close a day later.
       const until = Math.min(startedTs - keepDays * DAY, through - DAY)
-      if (!(await pack(db, until)))
-        return done(
-          "There are older days left to move out of the database. The next run carries on."
-        )
+      try {
+        if (!(await pack(db, until)))
+          return done(
+            "There are more old days to move out of the database. The next run carries on."
+          )
+      } catch (error) {
+        did.packProblem = sentenceOf(error)
+      }
     }
   } catch (error) {
     did.state = "behind"

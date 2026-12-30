@@ -383,7 +383,10 @@ export async function listTierDays(
   const total = (value: typeof tiers.yes | typeof tiers.orders) =>
     sql`sum(${value})`.mapWith(Number)
   const measured = sql`filter (where ${tiers.after60s} is not null)`
-  const stretch = { from, to: newest }
+  const source = await withPacked(db, store, "tierResults", {
+    from,
+    to: newest,
+  })
   const rows = await db
     .select({
       day,
@@ -397,7 +400,7 @@ export async function listTierDays(
         number | null
       >`(sum(${tiers.after60s} * ${spent}) ${measured} / nullif(sum(${spent}) ${measured}, 0))::float8`,
     })
-    .from(await withPacked(db, store, "tierResults", stretch, "tiers"))
+    .from(source("tiers"))
     .leftJoin(outcomes, eq(outcomes.ticker, tiers.ticker))
     .where(
       and(

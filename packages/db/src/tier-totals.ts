@@ -48,6 +48,7 @@ export async function sumTiers(
   const total = (value: typeof tiers.yes | typeof tiers.orders) =>
     sql`sum(${value})`.mapWith(Number)
   const measured = sql`filter (where ${tiers.after60s} is not null)`
+  const source = await withPacked(db, store, "tierResults", { from, to })
   const rows = await db
     .select({
       tier: tiers.tier,
@@ -60,7 +61,7 @@ export async function sumTiers(
         number | null
       >`(sum(${tiers.after60s} * ${spent}) ${measured} / nullif(sum(${spent}) ${measured}, 0))::float8`,
     })
-    .from(await withPacked(db, store, "tierResults", { from, to }, "tiers"))
+    .from(source("tiers"))
     .leftJoin(outcomes, eq(outcomes.ticker, tiers.ticker))
     .where(
       and(
