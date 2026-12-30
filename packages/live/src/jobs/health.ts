@@ -15,7 +15,7 @@ import {
 } from "@ktrader/db/journal"
 import type { JournalSpace } from "@ktrader/db/journal"
 
-import { readScores } from "../scores"
+import { readScores, readSetScores } from "../scores"
 import { ARCHIVE_SERIES } from "./archive"
 import { DATASETS, newestDay, newestFullDay } from "./history"
 import { NIGHTLY_COINS } from "./nights"
@@ -142,6 +142,22 @@ async function staleScores(
   return stale.flat()
 }
 
+/** Whether a set of strategies was not tested for that long, and the data of one of its coins has changed since. */
+async function hasStaleSet(
+  store: DocumentStore,
+  viewer: Viewer,
+  manifests: readonly DatasetManifest[],
+  now: number
+): Promise<boolean> {
+  const newest = new Map(manifests.map(({ info }) => [info.id, info.version]))
+  const record = await readSetScores(store, viewer)
+  return Object.values(record?.sets ?? {}).some(
+    ({ testedTs, versions }) =>
+      now - testedTs > SCORES_LATE_MS &&
+      Object.entries(versions).some(([id, tested]) => newest.get(id) !== tested)
+  )
+}
+
 const when = (ts: number): string =>
   `${new Date(ts).toISOString().slice(0, 16).replace("T", " ")} UTC`
 
@@ -257,6 +273,8 @@ export async function jobsHealth({
       "scores",
       `The nightly tests of the strategies are far behind the data of ${stale.join(", ")}.`
     )
+  if (await hasStaleSet(store, viewer, manifests, now))
+    markLate("scores", "The nightly tests of our setups are far behind.")
 
   if (hasDatabase && now - (journal.copiedTs ?? 0) > COPY_LATE_MS)
     markLate(

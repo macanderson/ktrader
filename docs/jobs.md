@@ -14,7 +14,7 @@ only check the secret, call the job, log one line and answer with its report.
 | `/api/cron/record`  | every 5 minutes       | 800 s | One shift of the recorder: 11 minutes of order books     |
 | `/api/cron/pack`    | at 10 past every hour | 800 s | Joins the shifts' parts into hourly files, in two stores |
 | `/api/cron/repair`  | at 16 past every hour | 120 s | Finds contracts that never got a result                  |
-| `/api/cron/scores`  | at 27 and 57 past     | 800 s | Tests every strategy of the catalog on the saved days    |
+| `/api/cron/scores`  | at 27 and 57 past     | 800 s | Tests every strategy, and our setups, on the saved days  |
 
 The schedules and limits are in `apps/web/vercel.json`. A test
 (`apps/web/app/api/cron/vercel.test.ts`) fails when that file and the routes disagree.
@@ -307,14 +307,22 @@ watched all along.
 
 `runScoreStrategies` in `jobs/score-strategies.ts`. It runs the Backtest page's own test
 for every strategy of the catalog on every dataset, with the account that the page opens
-with, so that each one has its numbers and its K scores. It asks Kalshi for nothing, and it
-changes nothing that a bot reads. The top of the file says when a pair is due, which days
-are tested and why only the newest ones of a very large dataset.
+with, so that each one has its numbers and its K scores. After them it tests every set of
+strategies that the card "Our best setup" starts in one account (`jobs/score-sets.ts`). It
+asks Kalshi for nothing, and it changes nothing that a bot reads. The top of
+`score-strategies.ts` says which days are tested and why only the newest ones of a very
+large dataset, and `isDue` in `jobs/score-days.ts` says when a test is made again.
 
-The results are in `strategies/<userId>/scores/<datasetId>.json` (`scores.ts`). A line has
-`parts`, so that sets of several strategies can get lines beside single versions. A
-strategy that cannot be tested on a dataset has a sentence that says why, in place of
-numbers.
+`scores.ts` has the shape of the results. A strategy or a set that cannot be tested has a
+sentence that says why, in place of numbers.
+
+- **Strategies** are in `strategies/<userId>/scores/<datasetId>.json`, each under the
+  `bodyHash` of its rule.
+- **Sets** are in `strategies/<userId>/scores/sets.json`, each under its `setKey`: the
+  strategies, their series, and their shares. So a set that changes is another line, and
+  the line of the old one goes. Only days that every strategy of the set has data for are
+  tested, and the line says from when to when. A setup of one strategy with a whole stake is
+  no set: the strategy's own line says what it makes.
 
 ## The repair job
 
@@ -452,6 +460,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `strategies/<userId>/nightly/<series>.json` | minute          | What the versions made that go by the nightly numbers                                                      |
 | `strategies/<userId>/<series>.json`         | minute          | What every strategy version made. Read it with `readStrategies`                                            |
 | `strategies/<userId>/scores/<id>.json`      | scores          | What each version made on the saved days of a dataset (`ScoresRecord`)                                     |
+| `strategies/<userId>/scores/sets.json`      | scores          | What each set of strategies made in one account (`SetScoresRecord`)                                        |
 | `news/latest.json`                          | news            | `NewsDocument`: `{ ts, events, items, sources }`. A minute old at most                                     |
 | `jobs/news.json`                            | news            | What the poller remembers between runs                                                                     |
 | `datasets/manifests/<id>.json`              | history         | `DatasetManifest`: `{ info, shards, emptyDays, retired }`                                                  |

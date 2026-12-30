@@ -188,8 +188,9 @@ which it is.
 **A set of strategies has scores of its own.** Those of its strategies do not tell them: in
 a set they share one cash balance and one stake on a market, and the stake of each follows
 the edge of its own trades. `runSetBacktest` in `packages/core/src/sim/backtest.ts` trades
-them together, on the days for which every one of them has data. `docs/bot.md` says how a
-bot trades a set, and `apps/bot/src/parity-set.test.ts` holds the orders of the two together.
+them together, on the days for which every one of them has data. The scores job does this
+for the setups of the card "Our best setup". `docs/bot.md` says how a bot trades a set, and
+`apps/bot/src/parity-set.test.ts` holds the orders of the two together.
 
 ## How a rule buys
 
