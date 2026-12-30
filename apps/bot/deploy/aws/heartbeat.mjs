@@ -8,7 +8,7 @@
  *
  * With `messages` it also reads what the server knows from its input and writes the new
  * messages as one line of JSON: see `messages.mjs`. The server sends them. This has no
- * access to AWS.
+ * access to AWS. The same line says how fast the bots are, for the server's health file.
  *
  * Ends with 0 when both bots are alive, and with 1 when one is silent or nobody can tell.
  */
@@ -164,6 +164,17 @@ export async function news(store, statuses, input, now) {
   return newsFor(memory, { now, bots, server, release, health, learning })
 }
 
+/**
+ * How late the numbers of each bot's turns were, for the server's health file. Null for
+ * a bot that has not measured anything.
+ *
+ * @param {Awaited<ReturnType<typeof readStatuses>>} statuses
+ */
+export const speedOf = ({ real, paper }) => ({
+  real: real?.speed ?? null,
+  paper: paper?.speed ?? null,
+})
+
 /** @param {string[]} args */
 async function run([command]) {
   const store = openDocuments(process.env)
@@ -178,7 +189,8 @@ async function run([command]) {
   // What goes wrong here says nothing about the bots, so it does not count as silence.
   try {
     const answer = await news(store, statuses, await text(process.stdin), now)
-    process.stdout.write(`${JSON.stringify(answer)}\n`)
+    const speed = speedOf(statuses)
+    process.stdout.write(`${JSON.stringify({ ...answer, speed })}\n`)
   } catch (error) {
     process.stderr.write(`No messages this time: ${reasonOf(error)}\n`)
   }

@@ -38,13 +38,15 @@ export interface MarketView {
    * How far the index is behind the price: the moment up to which the price is known
    * to be right, less the time of the newest index reading in the odds. Below zero
    * when the index is ahead. Null while nobody can tell, and left out where nobody
-   * measures it. The same goes for the two below.
+   * measures it.
    */
   indexDelayMs?: number | null
-  /** From the end of the newest minute in the forecast to that reading. More than a minute means that the minute which just ended is missing. */
+  /**
+   * From the end of the newest minute in the forecast to that reading. At a look right
+   * after a minute has ended, near zero means that this minute is in the forecast, and
+   * near 59 seconds that it is missing. Null and left out like the delay.
+   */
   minuteAgeMs?: number | null
-  /** How long ago the best prices last changed. */
-  priceAgeMs?: number | null
   /** Odds of YES, 0 to 1. Null when there is no answer yet. */
   model: number | null
   blended: number | null
@@ -100,13 +102,4 @@ export interface OrderGateway {
   onOrder(listener: (order: Order) => void): () => void
   /** Calls back when trading stopped without a call of `halt`. The reason is one sentence. */
   onHalt(listener: (why: string) => void): () => void
-  /** Calls back once for every order that the exchange has answered, with a yes or a no. Left out where there is no exchange. */
-  onAnswer?(listener: (answer: AnswerTimes) => void): () => void
-}
-
-/** When an order left and when the exchange had answered, by the clock of this computer. */
-export interface AnswerTimes {
-  clientId: string
-  sentTs: number
-  answeredTs: number
 }

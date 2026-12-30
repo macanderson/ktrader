@@ -1397,59 +1397,59 @@ describe("one contract for a trading rule", () => {
       ts: at(seconds + gap),
       provenTs: at(seconds - 0.3),
     })
-    const reading = (seconds: number, gap: number): LiveEvent => ({
+    const reading = (seconds: number, gap = 0): LiveEvent => ({
       type: "index",
       tick: { ...dated(seconds, gap), value: 50_000, source: "official" },
     })
-    const priced = (seconds: number, gap: number, ask = 61): LiveEvent =>
-      quote(seconds + gap, 60, ask, { provenTs: dated(seconds, gap).provenTs })
-    const late = (engine: Engine, seconds: number) => {
-      const view = engine.view(window.ticker, at(seconds))
-      return [view?.indexDelayMs, view?.priceAgeMs]
-    }
+    const priced = (seconds: number, gap = 0): LiveEvent =>
+      quote(seconds + gap, 60, 61, { provenTs: dated(seconds, gap).provenTs })
+    const delay = (engine: Engine, seconds: number) =>
+      engine.view(window.ticker, at(seconds))?.indexDelayMs
 
     it.each([
       ["right", 0],
       ["5 seconds ahead of Kalshi's", -5],
       ["5 seconds behind Kalshi's", 5],
-    ])("measures the same when our clock is %s", (_way, gap) => {
+    ])("measures the same delay when our clock is %s", (_way, gap) => {
       const engine = start(proven)
       play(engine, hello(180), markets(window))
       play(engine, reading(200, gap), priced(200.5, gap))
-      expect(late(engine, 200.6)).toEqual([500, 400])
-      // A price that is only confirmed has not changed, and the next reading is late.
+      expect(delay(engine, 200.6)).toBe(500)
+      // The price is confirmed, and the next reading is late.
       play(engine, priced(202.2, gap))
-      expect(late(engine, 202.4)).toEqual([2_200, 2_200])
-      play(engine, reading(203, gap), priced(202.9, gap, 62))
-      expect(late(engine, 203)).toEqual([-100, 400])
+      expect(delay(engine, 202.4)).toBe(2_200)
+      // It counts from the newest price, not from the time of the look.
+      expect(delay(engine, 202.9)).toBe(2_200)
+      // An index that is ahead of the price is not late.
+      play(engine, reading(203, gap), priced(202.9, gap))
+      expect(delay(engine, 203)).toBe(-100)
     })
 
     it("tells whether the minute that just ended is in the forecast", () => {
       const engine = start(proven)
-      play(engine, hello(100), markets(window), priced(100, 0))
-      play(engine, ...range(100, 180).map((s) => reading(s, 0)))
+      play(engine, hello(100), markets(window), priced(100))
+      play(engine, ...range(100, 179).map((s) => reading(s)))
       const age = (seconds: number) =>
         engine.view(window.ticker, at(seconds))?.minuteAgeMs
-      // The reading of the full minute does not end it. The first one after it does.
-      expect(age(180)).toBe(60_000)
-      play(engine, reading(181, 0))
+      expect(age(180.2)).toBe(59_000)
+      play(engine, reading(180), reading(181))
       expect(age(181)).toBe(1_000)
     })
 
     it("says nothing without odds, without a price, or while nothing is proven", () => {
       const engine = start(proven)
       play(engine, hello(180), markets(window))
-      expect(late(engine, 181)).toEqual([null, null])
-      play(engine, reading(200, 0))
-      expect(late(engine, 200)).toEqual([null, null])
+      expect(delay(engine, 181)).toBeNull()
+      play(engine, reading(200))
+      expect(delay(engine, 200)).toBeNull()
       play(engine, quote(200, 60, 61, { provenTs: 0 }))
-      expect(late(engine, 200)).toEqual([null, null])
-      play(engine, priced(201, 0, 62))
-      expect(late(engine, 201)).toEqual([1_000, 300])
-      const last = reading(200, 0)
+      expect(delay(engine, 200)).toBeNull()
+      play(engine, priced(201))
+      expect(delay(engine, 201)).toBe(1_000)
+      const last = reading(200)
       if (last.type !== "index") throw new Error("not a reading")
       play(engine, { ...last, tick: { ...last.tick, provenTs: 0 } })
-      expect(late(engine, 201)).toEqual([null, 300])
+      expect(delay(engine, 201)).toBeNull()
     })
   })
 

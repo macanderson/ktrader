@@ -805,6 +805,8 @@ const isTurn = shape<BotTurn>({
     })
   ),
   refused: orNull(isText),
+  indexDelayMs: orMissing(isInteger),
+  minuteAgeMs: orMissing(isInteger),
 })
 
 /**

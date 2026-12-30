@@ -123,8 +123,6 @@ export function createEngine(inputs: EngineInputs): Engine {
   let feeds: FeedHealth[] = []
   let specs = new Map<string, MarketSpec>()
   const quotes = new Map<string, Quote>()
-  /** By market: the first quote with the best prices that it has now. */
-  const changes = new Map<string, Quote>()
   const books = new Map<string, Book>()
   /** The middle of each contract's spread, second by second. NaN while one side was missing. */
   const middles = new Map<string, Recent>()
@@ -181,7 +179,6 @@ export function createEngine(inputs: EngineInputs): Engine {
         newestTs = Math.max(newestTs, event.now)
         kalshiTs = Math.max(kalshiTs, event.now)
         quotes.clear()
-        changes.clear()
         books.clear()
         trades.interrupt(event.now)
         break
@@ -215,7 +212,7 @@ export function createEngine(inputs: EngineInputs): Engine {
         settled.push(spec)
     }
     specs = new Map(markets.map((spec) => [spec.ticker, spec]))
-    for (const map of [quotes, changes, books, middles, sides])
+    for (const map of [quotes, books, middles, sides])
       for (const ticker of map.keys())
         if (!specs.has(ticker)) map.delete(ticker)
     trades.follow(markets, newestTs)
@@ -228,7 +225,6 @@ export function createEngine(inputs: EngineInputs): Engine {
     newestTs = Math.max(newestTs, ts)
     kalshiTs = Math.max(kalshiTs, ts)
     quotes.set(ticker, quote)
-    if (last?.bid !== bid || last.ask !== ask) changes.set(ticker, quote)
     const middle = middles.get(ticker) ?? createRecent()
     middles.set(ticker, middle)
     middle.add({
@@ -291,9 +287,8 @@ export function createEngine(inputs: EngineInputs): Engine {
     ticker: string,
     fair: FairValue | null,
     now: number
-  ): Pick<MarketView, "indexDelayMs" | "minuteAgeMs" | "priceAgeMs"> {
+  ): Pick<MarketView, "indexDelayMs" | "minuteAgeMs"> {
     const quote = quotes.get(ticker)
-    const change = changes.get(ticker)
     const minute = price.volatility(now + indexAheadMs)?.last
     const isProven = (dated: Pick<Quote, "provenTs">): boolean =>
       dated.provenTs !== 0
@@ -304,10 +299,6 @@ export function createEngine(inputs: EngineInputs): Engine {
           ? Math.round(confirmedTs(quote) - confirmedTs(fair))
           : null,
       minuteAgeMs: fair && minute ? Math.round(fair.ts - minute.ts) : null,
-      priceAgeMs:
-        change && isProven(change)
-          ? Math.max(0, Math.round(quoteAge(change, now)))
-          : null,
     }
   }
 

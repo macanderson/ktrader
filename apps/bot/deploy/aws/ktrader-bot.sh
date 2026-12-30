@@ -153,7 +153,7 @@ heartbeat() {
   fi
   tell_owner "$news" || say "a message could not be sent. It is tried again in a minute." >&2
   # Last, because an address can take its time. The next look reads the answers.
-  ask_health || say "the health of the jobs and the recorder could not be asked for." >&2
+  ask_health "$news" || say "the health of the jobs and the recorder could not be asked for." >&2
   return "$code"
 }
 
@@ -186,10 +186,11 @@ web_health() {
   printf 'Authorization: Bearer %s' "$2" | health_of --proto '=https' --header @- "$1"
 }
 
-# Every five minutes: how the scheduled jobs and the recorder are doing. Without the address
+# Every five minutes: how the scheduled jobs and the recorder are doing, and how fast the
+# bots are. That part comes from the answer of heartbeat.mjs. Without the address
 # of the web app and the secret of its jobs in Parameter Store nobody asks the web app.
 ask_health() {
-  local address secret jobs=null recorder=null
+  local address secret speed jobs=null recorder=null
   [[ -z $(find "$MESSAGES/health.json" -mmin -4.5 2>/dev/null) ]] || return 0
   address=$(optional_parameter WEB_ADDRESS) && secret=$(optional_parameter JOBS_SECRET) || return 1
   address=${address%/}
@@ -208,9 +209,12 @@ ask_health() {
     # Without an answer nobody knows. The message about the jobs says that the web app is away.
     [[ $(jq .status <<<"$recorder") != 0 ]] || recorder=null
   fi
+  # A version of the bot that does not say how fast it is may answer something that is no JSON.
+  speed=$(jq -c '.speed // null' <<<"$1" 2>/dev/null) || speed=null
   mkdir -p "$MESSAGES" || return 1
   jq -n --argjson ts "$(date +%s)000" --argjson jobs "$jobs" --argjson recorder "$recorder" \
-    '{ts: $ts, jobs: $jobs, recorder: $recorder}' >"$MESSAGES/health.part" || return 1
+    --argjson speed "${speed:-null}" \
+    '{ts: $ts, jobs: $jobs, recorder: $recorder, speed: $speed}' >"$MESSAGES/health.part" || return 1
   mv "$MESSAGES/health.part" "$MESSAGES/health.json"
 }
 

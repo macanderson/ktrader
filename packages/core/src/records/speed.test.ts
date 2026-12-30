@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   countSpeed,
+  latenessOf,
   readSpeed,
   readSpeedReport,
   slowestStep,
@@ -31,23 +32,23 @@ describe("how fast the bot is", () => {
   })
 
   it("tells of a single time", () => {
-    const { day } = speedReport(counted([{ write: 249 }]), NOW)
-    expect(day.write).toEqual({ count: 1, middleMs: 200, slowMs: 200 })
+    const { day } = speedReport(counted([{ saved: 249 }]), NOW)
+    expect(day.saved).toEqual({ count: 1, middleMs: 200, slowMs: 200 })
   })
 
   it("leaves out what nobody could measure", () => {
-    expect(countSpeed(null, NOW, { index: null, price: NaN })).toBeNull()
-    const counts = counted([{ index: 500, price: null }])
+    expect(countSpeed(null, NOW, { index: null, minute: NaN })).toBeNull()
+    const counts = counted([{ index: 500, minute: null }])
     expect(countSpeed(counts, NOW, {})).toBe(counts)
     expect(Object.keys(speedReport(counts, NOW).day)).toEqual(["index"])
   })
 
-  it("counts long times by the second, and none as longer than a minute", () => {
+  it("counts long times by the second, and none as longer than ten minutes", () => {
     const { day } = speedReport(
-      counted([{ price: 12_400 }, { price: 3 * HOUR }]),
+      counted([{ minute: 59_400 }, { minute: 3 * HOUR }]),
       NOW
     )
-    expect(day.price).toEqual({ count: 2, middleMs: 12_000, slowMs: 60_000 })
+    expect(day.minute).toEqual({ count: 2, middleMs: 59_000, slowMs: 600_000 })
   })
 
   it("forgets what is older than a day", () => {
@@ -62,17 +63,35 @@ describe("how fast the bot is", () => {
     expect(counted([{ index: 0 }], NOW + HOUR, both).hours).toHaveLength(2)
   })
 
-  it("names the slowest step by its middle, and never the age of the price", () => {
+  it("counts an index that was ahead of the price as no delay", () => {
+    const { day } = speedReport(counted([{ index: -300 }]), NOW)
+    expect(day.index).toEqual({ count: 1, middleMs: 0, slowMs: 0 })
+  })
+
+  it("takes how late the numbers were from the view of a market", () => {
+    expect(latenessOf({ indexDelayMs: 1_200, minuteAgeMs: 59_000 })).toEqual({
+      index: 1_200,
+      minute: 59_000,
+    })
+    expect(latenessOf({})).toEqual({ index: null, minute: null })
+  })
+
+  it("names the slowest step by its middle, and never the age of the minute", () => {
     const report = speedReport(
-      counted([{ index: 400, price: 30_000, write: 700, send: 0 }]),
+      counted([{ index: 400, minute: 59_000, saved: 700, sent: 0 }]),
       NOW
     )
-    expect(slowestStep(report)).toBe("write")
+    expect(slowestStep(report)).toBe("saved")
+  })
+
+  it("names none while there is nothing to compare", () => {
     expect(slowestStep({ day: {} })).toBeNull()
+    const report = speedReport(counted([{ index: 400, minute: 0 }]), NOW)
+    expect(slowestStep(report)).toBeNull()
   })
 
   it("reads back what was saved, and leaves out what is damaged", () => {
-    const counts = counted([{ index: 400, write: 700 }])
+    const counts = counted([{ index: 400, saved: 700 }])
     expect(readSpeed(JSON.parse(JSON.stringify(counts)))).toEqual(counts)
     expect(readSpeed(undefined)).toBeNull()
     expect(
@@ -94,7 +113,7 @@ describe("how fast the bot is", () => {
     const report = speedReport(counts, NOW)
     expect(readSpeedReport(JSON.parse(JSON.stringify(report)))).toEqual(report)
     expect(
-      readSpeedReport({ sinceTs: NOW, day: { index: { count: 1 }, write: 3 } })
+      readSpeedReport({ sinceTs: NOW, day: { index: { count: 1 }, saved: 3 } })
     ).toEqual({ sinceTs: NOW, day: {} })
     expect(readSpeedReport(null)).toBeNull()
   })

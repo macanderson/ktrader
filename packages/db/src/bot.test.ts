@@ -18,6 +18,7 @@ import {
   paperRunStart,
 } from "@ktrader/core/go-live/paper-run"
 import type { LegStatus, PlanLeg } from "@ktrader/core/plan-legs"
+import type { SpeedReport } from "@ktrader/core/records/speed"
 import { LEARNED_ODDS } from "@ktrader/core/rules/learned-odds"
 import { market } from "@ktrader/core/sim/testing"
 import { emptyTurn } from "@ktrader/core/sim/turn-reading"
@@ -554,6 +555,30 @@ describe("the bot's status", () => {
       )
       expect(await readBotStatus(store, owner)).toEqual(status)
     }
+  })
+
+  it("keeps how late the numbers of the turns were, and does without a measure that is damaged", async () => {
+    const speed: SpeedReport = {
+      sinceTs: NOW,
+      day: { index: { count: 3, middleMs: 400, slowMs: 2_100 } },
+    }
+    const turn: BotTurn = {
+      ...emptyTurn(market(), NOW, NOW + 200, "missed"),
+      refused: null,
+      indexDelayMs: -120,
+      minuteAgeMs: 59_000,
+    }
+    await writeBotStatus(store, owner, { ...status, turns: [turn], speed })
+    expect(await readBotStatus(store, owner)).toEqual({
+      ...status,
+      turns: [turn],
+      speed,
+    })
+    await store.write(
+      "bot/owner/status.json",
+      JSON.stringify({ ...status, speed: "fast" })
+    )
+    expect(await readBotStatus(store, owner)).toEqual(status)
   })
 
   it("keeps what the account is worth and the reading of the edge, and does without one that is damaged", async () => {

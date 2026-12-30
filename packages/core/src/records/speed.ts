@@ -4,36 +4,32 @@
  *
  * Every time is put into a step of a tenth of a second and counted by the hour, so
  * the books stay small and the middle of a whole day can still be told. The exact
- * times stand in the signal log.
+ * times of a signal stand in the signal log.
  */
 import type { MarketView } from "../engine"
 
 export type SpeedKey =
   /** How far the index in the odds was behind the price of the market. One that was ahead counts as zero. */
   | "index"
-  /** How long ago the best prices of the market had last changed. */
-  | "price"
-  /** From the decision until the order was written down, in the books and in the signal log. */
-  | "write"
-  /** From there until the order left. */
-  | "send"
-  /** From there until the exchange answered. */
-  | "answer"
+  /** From the end of the newest minute in the forecast to that reading of the index. */
+  | "minute"
+  /** The steps of an order, each from the end of the one before: from the price to the decision, */
+  | "decided"
+  /** until the books with the order in them were safe, */
+  | "saved"
+  /** until the order was handed to the place to trade, */
+  | "sent"
+  /** and until the exchange had answered. */
+  | "answered"
 
 export const SPEED_KEYS: readonly SpeedKey[] = [
   "index",
-  "price",
-  "write",
-  "send",
-  "answer",
+  "minute",
+  "decided",
+  "saved",
+  "sent",
+  "answered",
 ]
-
-/** The steps of one order in milliseconds. One that nobody could measure is left out. */
-export interface OrderSpeed {
-  writeMs?: number
-  sendMs?: number
-  answerMs?: number
-}
 
 /** Times in milliseconds. One that nobody can tell is null or left out. */
 export type Times = Partial<Record<SpeedKey, number | null>>
@@ -74,28 +70,22 @@ const SECOND = 1_000
 const HOUR = 3_600_000
 const HOURS = 24
 
-/** A tenth of a second below ten seconds, a whole one above, and a minute for everything longer. */
+/** A tenth of a second below ten seconds, a whole one above, and ten minutes for everything longer. */
 function stepOf(ms: number): number {
   const size = ms < 10 * SECOND ? 100 : SECOND
-  return Math.min(60 * SECOND, Math.round(Math.max(0, ms) / size) * size)
+  return Math.min(600 * SECOND, Math.round(Math.max(0, ms) / size) * size)
 }
 
 const hourOf = (ts: number): number => Math.floor(ts / HOUR) * HOUR
 
 /** How late the numbers were that a decision on this market rests on. */
-export const agesOf = ({
+export const latenessOf = ({
   indexDelayMs = null,
-  priceAgeMs = null,
-}: Pick<MarketView, "indexDelayMs" | "priceAgeMs">): Times => ({
+  minuteAgeMs = null,
+}: Pick<MarketView, "indexDelayMs" | "minuteAgeMs">): Times => ({
   index: indexDelayMs,
-  price: priceAgeMs,
+  minute: minuteAgeMs,
 })
-
-export const stepsOf = ({
-  writeMs = null,
-  sendMs = null,
-  answerMs = null,
-}: OrderSpeed): Times => ({ write: writeMs, send: sendMs, answer: answerMs })
 
 /** The counts with these times added at `now`. The same counts when there is nothing to add. */
 export function countSpeed(
@@ -156,20 +146,24 @@ export function speedReport(counts: SpeedCounts, now: number): SpeedReport {
   return { sinceTs: counts.sinceTs, day }
 }
 
-/** The step with the longest middle, of those that were measured. The price is no step: one that has not moved for long is not late. */
+/**
+ * The step that takes longest in the middle, of those that were measured. The age of
+ * the newest minute is no step: it says what the forecast rests on, not how long
+ * something took. Null when there are not two steps to compare.
+ */
 export function slowestStep({
   day,
-}: Pick<SpeedReport, "day">): Exclude<SpeedKey, "price"> | null {
-  const steps = (["index", "write", "send", "answer"] as const).flatMap(
-    (key) => {
-      const speed = day[key]
-      return speed ? [{ key, ...speed }] : []
-    }
-  )
-  const [slowest] = steps.sort(
+}: Pick<SpeedReport, "day">): Exclude<SpeedKey, "minute"> | null {
+  const steps = (
+    ["index", "decided", "saved", "sent", "answered"] as const
+  ).flatMap((key) => {
+    const speed = day[key]
+    return speed ? [{ key, ...speed }] : []
+  })
+  const [slowest, next] = steps.sort(
     (a, b) => b.middleMs - a.middleMs || b.slowMs - a.slowMs
   )
-  return slowest?.key ?? null
+  return slowest && next ? slowest.key : null
 }
 
 /* Reading what was saved. What cannot be read is left out, so that a measure is never a reason to stop. */
