@@ -11,7 +11,7 @@ import { mergeTallies, tradeOf } from "../records/bot-trades"
 import type { BotTrade, TradeTally } from "../records/bot-trades"
 import type { Rule } from "../rule"
 import { parseRule } from "../rules/schema"
-import { summarize } from "../sim/stats"
+import { type DayTally, summarize, tallyDays } from "../sim/stats"
 import { bodyHash } from "./catalog"
 
 /** With fewer trades or days than this on either side, the averages say nothing yet. */
@@ -98,18 +98,24 @@ const asTested = ({
   }
 }
 
+/** A bot's trades with a result, in the shape of tested ones, the first one first. */
+const settledTrades = (tallies: readonly TradeTally[]): BacktestTrade[] =>
+  mergeTallies(tallies)
+    .map(tradeOf)
+    .filter(
+      (trade): trade is Settled =>
+        trade.pnl !== null && trade.result !== null && trade.qty > 0
+    )
+    .sort((a, b) => a.ts - b.ts)
+    .map(asTested)
+
 /** The same numbers for a bot's trades as for a test. Trades without a result are left out. */
 export const liveStats = (tallies: readonly TradeTally[]): BacktestStats =>
-  summarize(
-    mergeTallies(tallies)
-      .map(tradeOf)
-      .filter(
-        (trade): trade is Settled =>
-          trade.pnl !== null && trade.result !== null && trade.qty > 0
-      )
-      .sort((a, b) => a.ts - b.ts)
-      .map(asTested)
-  )
+  summarize(settledTrades(tallies))
+
+/** The same trades day by day, by the New York day of their last fill: what `recentEdges` in `recent.ts` takes. */
+export const liveDays = (tallies: readonly TradeTally[]): DayTally[] =>
+  tallyDays(settledTrades(tallies))
 
 /** The fills of every rule that the runs traded, by its `bodyHash`. Runs whose rule cannot be read are left out. */
 export function talliesByStrategy(
@@ -148,6 +154,8 @@ export interface LivePart {
   each: BacktestStats
   /** The markets it traded there, those without a result included. */
   markets: number
+  /** `liveDays` of its trades there. */
+  days: DayTally[]
 }
 
 /**
@@ -172,7 +180,11 @@ export const liveByPart = (
         new Map(
           Array.from(parts, ([part, fills]): [string, LivePart] => [
             part,
-            { each: liveStats(fills), markets: mergeTallies(fills).length },
+            {
+              each: liveStats(fills),
+              markets: mergeTallies(fills).length,
+              days: liveDays(fills),
+            },
           ])
         ),
       ]
