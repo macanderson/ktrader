@@ -420,6 +420,20 @@ describe("an account with its cash on another of Kalshi's exchanges", () => {
     expect(real(STRANDED)).toHaveLength(1)
   })
 
+  it("is told of a bot that moves money by itself only when it does not, with the reason", () => {
+    const { look } = owner()
+    const real = (changes) =>
+      look({
+        bots: { real: { status: status(changes), before: null, startedTs: 0 } },
+      })
+    const moving = { ...STRANDED, movesCash: true }
+    expect(real(moving)).toEqual([])
+    const cashStuck = "Moving it is switched off in the trading settings."
+    const [message] = real({ ...moving, cashStuck })
+    expect(message?.text).toContain(`${cashStuck} It buys nothing until`)
+    expect(message?.text).toContain("kalshi.com/account/exchange-indexes")
+  })
+
   it("is not told while the bot has something to trade with, or no run is on", () => {
     for (const changes of [
       // All of its cash is in what it bought.

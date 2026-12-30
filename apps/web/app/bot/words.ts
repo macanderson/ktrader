@@ -90,6 +90,7 @@ import {
   followsSentence,
   hasBounds,
   type MoneySettings,
+  moveCashSentence,
   settingsNow,
   sizingSentence,
   worthOf,
@@ -418,6 +419,10 @@ export const OLD_FOR_OPEN_ENDS =
 export const OLD_FOR_SHARES =
   "The bot on your server is an older version. It reads sums in dollars only, and it does not measure the edge. Update the bot on its server, then try again."
 
+/** The same for the setting that keeps cash where it is. */
+export const OLD_FOR_MOVE_CASH =
+  "The bot on your server is an older version. It moves no cash, so there is nothing to switch. Update the bot on its server, then try again."
+
 /** The same for the paper run. */
 export const OLD_FOR_PAPER_RUN =
   "The bot on your server is an older version that cannot keep a paper run. Update the bot on its server, then start the run here."
@@ -613,13 +618,21 @@ const capital = (words: string): string =>
 /** Kalshi's page on which a person moves cash between the parts of the account. */
 export const MOVE_CASH_URL = "https://kalshi.com/account/exchange-indexes"
 
-/** Why the bot trades with less than the account holds: Kalshi keeps the rest where the bot cannot use it. Null when that is less than a cent. */
-export const elsewhereWords = ({
+/** Why the bot trades with less than the account holds: Kalshi keeps the rest where the bot cannot use it. With what comes of that. Null when it is less than a cent. */
+export function elsewhereWords({
   cashElsewhere = 0,
-}: Pick<BotStatusDetails, "cashElsewhere">): string | null =>
-  cashElsewhere < DOLLAR / 100
-    ? null
-    : `Another ${dollars(cashElsewhere)} is in your Kalshi account, outside the part for crypto. The bot can't use it there.`
+  movesCash = false,
+  cashStuck,
+}: Pick<
+  BotStatusDetails,
+  "cashElsewhere" | "movesCash" | "cashStuck"
+>): string | null {
+  if (cashElsewhere < DOLLAR / 100) return null
+  const words = `Another ${dollars(cashElsewhere)} is in your Kalshi account, outside the part for crypto.`
+  return movesCash && cashStuck === undefined
+    ? `${words} The bot is moving it.`
+    : [words, "The bot can't use it there.", cashStuck].filter(Boolean).join(" ")
+}
 
 /** What could not be read of the bot's two documents, and what that means. */
 export function readingProblems({
@@ -1073,6 +1086,9 @@ export function actionWords(
             ? `The bot buys and sells on your Kalshi account by itself, with real money. It trades ${named(startStrategyName(reading))}.`
             : `The bot trades ${named(startStrategyName(reading))} with ${MODE_MONEY[control.mode]}. No real money is involved.`,
           control.mode === "live" ? stakeWords(reading) : null,
+          control.mode === "live" && reading.status?.movesCash === true
+            ? moveCashSentence(settingsNow(reading).money)
+            : null,
           endsPaperRunWords(reading),
           ...startMoneyWords(reading),
           reading.side === "real" && reading.status?.runId === null

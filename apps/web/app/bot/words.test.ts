@@ -771,6 +771,30 @@ describe("what an action will do", () => {
     ])
   })
 
+  it("says before a start with real money whether the bot moves the cash at Kalshi", () => {
+    const lines = (status: Partial<BotStatusDetails>, moveCash?: boolean) => {
+      const money = {
+        ...DEFAULT_MONEY,
+        bankroll: 0,
+        ...(moveCash === false && { moveCash }),
+      }
+      const control = { mode: "live", money } as const
+      return actionWords(
+        "arm",
+        reading({ money, mode: "live", ...status }, control),
+        NOW
+      ).join(" ")
+    }
+    expect(lines({ movesCash: true })).toContain(
+      "The bot moves the account's cash to the part of Kalshi where it trades."
+    )
+    expect(lines({ movesCash: true }, false)).toContain(
+      "The bot leaves the cash in other parts of the Kalshi account where it is."
+    )
+    // An older bot moves none, whatever is set.
+    expect(lines({})).not.toMatch(/cash/)
+  })
+
   it("says before a start when a limit is smaller than one trade", () => {
     // Ten contracts cost less than a smallest trade of $10 at any price.
     const limits = { ...PAPER_LIMITS, maxOrderContracts: 10 }
@@ -982,6 +1006,17 @@ describe("cash that the bot cannot use", () => {
   it("is named with its sum and the reason", () => {
     expect(elsewhereWords({ cashElsewhere: 25_500_000 })).toBe(
       "Another $25.50 is in your Kalshi account, outside the part for crypto. The bot can't use it there."
+    )
+  })
+
+  it("says that the bot moves it, or why it does not, for a bot that can", () => {
+    const there = { cashElsewhere: 25_500_000, movesCash: true }
+    const words =
+      "Another $25.50 is in your Kalshi account, outside the part for crypto."
+    expect(elsewhereWords(there)).toBe(`${words} The bot is moving it.`)
+    const cashStuck = "The bot moves it once it trades."
+    expect(elsewhereWords({ ...there, cashStuck })).toBe(
+      `${words} The bot can't use it there. ${cashStuck}`
     )
   })
 

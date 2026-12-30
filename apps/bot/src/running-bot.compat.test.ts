@@ -109,6 +109,11 @@ describe("a bot that goes on with the run of the bot of 29 December 2026", () =>
       problem: null,
       oldSizes: true,
     })
+    // Only a bot with real money moves cash. On paper nothing is noted or said of it.
+    expect(trader.state).not.toHaveProperty("cashMoves")
+    const status = await desk.status()
+    for (const key of ["cashElsewhere", "movesCash", "cashStuck"])
+      expect(status).not.toHaveProperty(key)
   })
 
   it("does the same with real money, on what the account holds at the exchange", async () => {

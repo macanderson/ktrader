@@ -6,11 +6,12 @@ import type { ChangeName } from "@ktrader/capabilities/registry"
 import { readingOf, send } from "./bot-command"
 import { botRuns } from "./bot-runs"
 import { knowsMoney, usesMoney } from "@ktrader/core"
-import { edgeFollowing } from "@ktrader/core/money"
+import { edgeFollowing, movesCash } from "@ktrader/core/money"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import { dollars } from "@ktrader/ui/lib/format"
 import {
   boundsSentence,
+  moveCashSentence,
   settingsNow,
   sizingSentence,
 } from "../../app/bot/money"
@@ -131,6 +132,9 @@ export const botChanges: Pick<Changes, Extract<ChangeName, `bot_${string}`>> = {
               detail("Measured edge now", edge),
               detail("Measured edge from then on", nextEdge),
             ]),
+        ...(movesCash(now.money) === movesCash(size)
+          ? []
+          : [detail("Cash from then on", moveCashSentence(size))]),
         ...(newAccount
           ? [
               detail(

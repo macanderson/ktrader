@@ -29,6 +29,7 @@ import {
   type BotPlan,
   type BotStatusDetails,
   knowsMoney,
+  knowsMoveCash,
   knowsShares,
   knowsOpenEnds,
   knowsGrowth,
@@ -110,7 +111,7 @@ import type {
 } from "../../bot/api"
 import { accountsOf } from "../../bot/accounts"
 import { limitsProblem } from "../../bot/limits"
-import { moneyProblem, needsShares } from "../../bot/money"
+import { moneyProblem, needsMoveCash, needsShares } from "../../bot/money"
 import {
   isSetLegs,
   legsFor,
@@ -131,6 +132,7 @@ import {
   noBotForReal,
   OLD_BOT,
   OLD_FOR_OPEN_ENDS,
+  OLD_FOR_MOVE_CASH,
   OLD_FOR_SHARES,
   OLD_FOR_PAPER_RUN,
   OLD_LONGEST_ARM_MS,
@@ -949,6 +951,8 @@ async function carryOut(
       // A bot from before there were shares takes commands that name one for damaged, and stays off.
       if (needsShares(money) && !knowsShares(status))
         throw new Refused("old_bot", OLD_FOR_SHARES)
+      if (needsMoveCash(money) && !knowsMoveCash(status))
+        throw new Refused("old_bot", OLD_FOR_MOVE_CASH)
       await mustKnowOpenLimits(tools, limits)
       if (!(await setBotMoney(store, viewer, now, money, limits, newAccount)))
         throw new Refused(

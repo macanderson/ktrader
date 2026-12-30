@@ -657,7 +657,7 @@ test.describe("Bot", () => {
     // Kalshi keeps some of the cash where the bot cannot use it.
     const status = panel(main, "Bot status")
     await expect(status).toContainText(
-      "Another $25.00 is in your Kalshi account, outside the part for crypto. The bot can't use it there."
+      "Another $25.00 is in your Kalshi account, outside the part for crypto. The bot can't use it there. The bot moves it once it trades."
     )
     await expect(
       status.getByRole("link", { name: "Move it on Kalshi" })

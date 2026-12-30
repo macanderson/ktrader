@@ -1,6 +1,11 @@
 "use client"
 
-import { knowsOpenEnds, knowsShares, ruleOf } from "@ktrader/core/bot"
+import {
+  knowsMoveCash,
+  knowsOpenEnds,
+  knowsShares,
+  ruleOf,
+} from "@ktrader/core/bot"
 import { DEFAULT_MONEY, moneyWarnings, opensAccount } from "@ktrader/core/money"
 import { Button } from "@ktrader/ui/components/button"
 import {
@@ -70,7 +75,8 @@ export function ChangeSettings({
   const hasAccount = reading.side === "paper"
   const mayBeOff = knowsOpenEnds(reading.status)
   const mayBeShare = knowsShares(reading.status)
-  const rules = { hasAccount, mayBeOff, mayBeShare }
+  const mayMoveCash = !hasAccount && knowsMoveCash(reading.status)
+  const rules = { hasAccount, mayBeOff, mayBeShare, mayMoveCash }
   const [isOpen, setOpen] = React.useState(false)
   const [typed, setTyped] = React.useState<MoneyTexts | null>(null)
   const [startsOver, setStartsOver] = React.useState(false)
@@ -165,6 +171,17 @@ export function ChangeSettings({
                   hint="Your trade record stays."
                   checked={startsOver}
                   onChange={setStartsOver}
+                />
+              </fieldset>
+            )}
+            {mayMoveCash && (
+              <fieldset className="grid gap-4">
+                <legend className="mb-3 font-medium">Money at Kalshi</legend>
+                <SwitchField
+                  label="Use the cash in every part of the account"
+                  hint="Kalshi keeps your cash in separate parts, and the bot can only spend what is in the part where it trades. While it trades, it moves the rest there. Cash that you move away yourself stays where you put it. Money never leaves your account."
+                  checked={texts.movesCash}
+                  onChange={(movesCash) => change({ movesCash })}
                 />
               </fieldset>
             )}

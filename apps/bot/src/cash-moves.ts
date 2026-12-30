@@ -168,13 +168,13 @@ function waitsUntil(transfers: readonly CashTransfer[], from: number): number {
  * goes out again as it is. It is given up when the cash for it is not there any more,
  * and the list has had the time to know it, or when nothing came of it for an hour.
  *
- * @param refusedUntil Until when nothing is moved from an exchange, because Kalshi refused.
+ * @param waits Until when nothing is moved from an exchange, beside what the list says.
  */
 export function nextMove(
   { open, left }: CashBooks,
   { places, transfers, askedAt }: CashLists,
   here: number,
-  refusedUntil: (from: number) => number = () => -Infinity
+  waits: (from: number) => number = () => -Infinity
 ): Pick<OpenMove, "from" | "amount"> | "again" | "give up" | null {
   const free = places
     .filter(({ shard }) => shard !== here)
@@ -196,7 +196,7 @@ export function nextMove(
         amount >= LEAST &&
         // Cash that has only just come may be what a person moved there, and the list does not say so yet.
         askedAt - changedTs >= SETTLE_MS &&
-        askedAt >= Math.max(waitsUntil(transfers, from), refusedUntil(from))
+        askedAt >= Math.max(waitsUntil(transfers, from), waits(from))
     )
     .sort((a, b) => b.amount - a.amount)
   return next ? { from: next.from, amount: next.amount } : null
@@ -220,7 +220,9 @@ export interface CashStep {
   send: OpenMove | null
   /** A move that Kalshi has carried out: the bot's exchange has more cash now. */
   arrived: CashTransfer | null
-  /** Why a move did not happen, in words that were not said before. */
+  /** A move that did not happen, and why. */
+  failed: { from: number; why: string } | null
+  /** The same for the live log. Null when that was the reason the last time too. */
   problem: string | null
   lists: CashLists | null
   refusal: Refusal | null
@@ -247,8 +249,8 @@ export class CashMoves {
   private couldMove = false
   /** Why the last question brought no answer. Null when it did. */
   private unread: string | null = null
-  /** By exchange: how often in a row Kalshi refused to move cash from there. */
-  private readonly refused = new Map<
+  /** By exchange: how often in a row no cash could be moved from there, and why the last time. */
+  private readonly failures = new Map<
     number,
     { times: number; at: number; why: string }
   >()
@@ -300,23 +302,29 @@ export class CashMoves {
       books: before,
       send: null,
       arrived: null,
+      failed: null,
       problem: null,
       lists,
       refusal,
       mayMove,
     }
+    const fail = (
+      { from, amount }: Pick<OpenMove, "from" | "amount">,
+      why: string
+    ): void => {
+      step.failed = { from, why }
+      if (this.failures.get(from)?.why !== why)
+        step.problem = `${cashWords(amount)} could not be moved from ${exchangeName(from)}. ${why} The bot goes on and tries again later.`
+    }
     if (refusal !== null && refusal.move.id === before.open?.id) {
-      const { move, why } = refusal
       step.books = { ...before, open: null }
-      if (this.refused.get(move.from)?.why !== why)
-        step.problem = `Kalshi refused to move ${cashWords(move.amount)} from ${exchangeName(move.from)}. ${why} The bot goes on and tries again later.`
+      fail(refusal.move, refusal.why)
     }
     if (lists === null) return step
     const { books, ended, isClear } = hearLists(step.books, lists, here)
     step.books = books
     if (ended?.status === "complete") step.arrived = ended
-    else if (ended)
-      step.problem = `Kalshi could not move ${cashWords(ended.amount)} from ${exchangeName(ended.from)}. The bot goes on and tries again later.`
+    else if (ended) fail(ended, "Kalshi did not carry the move out.")
     if (!isClear || !mayMove) return step
     const next = nextMove(books, lists, here, (from) => this.waits(from))
     if (next === "again") {
@@ -331,19 +339,18 @@ export class CashMoves {
 
   /** The books of a step are saved. */
   done(step: CashStep, now: number): void {
-    const { lists, refusal, send, arrived, mayMove } = step
+    const { lists, refusal, send, arrived, failed, mayMove } = step
     // The answers from before a start, or from before the setting was switched on, are used up. So it asks at once.
     if (mayMove && !this.couldMove) this.askedAt = -Infinity
     this.couldMove = mayMove
     // What came in while they were being saved is for the next look.
     if (this.lists === lists) this.lists = null
     if (this.refusal === refusal) this.refusal = null
-    if (refusal) {
-      const { move, why } = refusal
-      const times = (this.refused.get(move.from)?.times ?? 0) + 1
-      this.refused.set(move.from, { times, at: now, why })
+    if (failed) {
+      const times = (this.failures.get(failed.from)?.times ?? 0) + 1
+      this.failures.set(failed.from, { times, at: now, why: failed.why })
     }
-    if (arrived) this.refused.delete(arrived.from)
+    if (arrived) this.failures.delete(arrived.from)
     if (send) {
       const times = this.sent?.id === send.id ? this.sent.times : 0
       this.sent = { id: send.id, times: times + 1, at: now }
@@ -359,8 +366,9 @@ export class CashMoves {
       return `Kalshi did not say what was moved there. ${this.unread}`
     const places = (this.places ?? []).filter(({ cash }) => cash >= LEAST)
     for (const { shard } of places) {
-      const refused = this.refused.get(shard)
-      if (refused) return `Kalshi refused to move it. ${refused.why}`
+      const failure = this.failures.get(shard)
+      if (failure)
+        return `The last move did not go through. ${failure.why} The bot tries again later.`
     }
     const isLeft = places.every(
       ({ shard, cash }) => cash - (left[shard] ?? 0) < LEAST
@@ -374,7 +382,7 @@ export class CashMoves {
   setBack(ms: number): void {
     this.askedAt -= ms
     if (this.sent) this.sent.at -= ms
-    for (const refused of this.refused.values()) refused.at -= ms
+    for (const failure of this.failures.values()) failure.at -= ms
   }
 
   /** At once the first time, and then after a wait that doubles. A process that has just started has sent nothing. */
@@ -383,10 +391,10 @@ export class CashMoves {
     return sent?.id !== id || now - sent.at >= retryWait(sent.times)
   }
 
-  /** Until when nothing is moved from an exchange, because Kalshi refused. */
+  /** Until when nothing is moved from an exchange after a failure that this process saw. A refusal is in no list. */
   private waits(from: number): number {
-    const refused = this.refused.get(from)
-    return refused ? refused.at + retryWait(refused.times) : -Infinity
+    const failure = this.failures.get(from)
+    return failure ? failure.at + retryWait(failure.times) : -Infinity
   }
 
   /** Whether there was cash on another exchange that was too new to be moved. */

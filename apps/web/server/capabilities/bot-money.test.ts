@@ -94,6 +94,36 @@ it("refuses an amount that is given twice, and a share for a bot that reads sums
   ).toMatch(/older version/)
 })
 
+it("turns the moving of cash at Kalshi off and on again, for a bot with real money that can move it", async () => {
+  const REAL = { ...OWNER, side: "real" } as const
+  const report = (movesCash?: boolean) =>
+    writeBotStatus(tools.store, REAL, {
+      ...botStatus("real"),
+      shares: true,
+      ...(movesCash && { movesCash }),
+    })
+  const moneyOfReal = async () =>
+    (await readBotControl(tools.store, REAL)).control.money
+  await report()
+  const off = { side: "real", movesCash: false }
+  expect(await refused("bot_set_money", off)).toMatch(/older version/)
+  expect(await moneyOfReal()).toBeNull()
+
+  await report(true)
+  const { card } = await set("bot_set_money", off)
+  expect(JSON.stringify(card.details)).toContain("The bot leaves the cash")
+  expect(await moneyOfReal()).toMatchObject({ moveCash: false })
+  // What is not named stays.
+  await set("bot_set_money", { side: "real", maxTradePercent: 10 })
+  expect(await moneyOfReal()).toMatchObject({ moveCash: false })
+  await set("bot_set_money", { side: "real", movesCash: true })
+  expect(await moneyOfReal()).not.toHaveProperty("moveCash")
+
+  expect(await refused("bot_set_money", { movesCash: false })).toMatch(
+    /Only the bot with real money/
+  )
+})
+
 it("shows every strategy of a set, and where each one trades, before a start", async () => {
   await assignSet(tools.store, PAPER, NOW, [
     {

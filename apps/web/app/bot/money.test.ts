@@ -24,6 +24,7 @@ import {
   moneyProblem,
   type MoneyTexts,
   moneyTexts,
+  needsMoveCash,
   needsShares,
   nextTrades,
   nextTradeWords,
@@ -529,6 +530,30 @@ describe("the trading settings as they are typed", () => {
     expect(moneyProblem(REAL)).toContain("Account value")
   })
 
+  it("hold that the bot leaves cash where it is, only when somebody chose that for a bot with real money that can move it", () => {
+    const rules = { hasAccount: false, mayMoveCash: true }
+    const texts = moneyTexts(REAL, REAL_LIMITS)
+    expect(texts.movesCash).toBe(true)
+    const on = parseMoney(texts, rules)
+    expect(on.ok && on.money).not.toHaveProperty("moveCash")
+    const off = parseMoney({ ...texts, movesCash: false }, rules)
+    if (!off.ok) throw new Error("The form was refused.")
+    expect(off.money.moveCash).toBe(false)
+    expect(needsMoveCash(off.money)).toBe(true)
+    expect(moneyTexts(off.money, off.limits).movesCash).toBe(false)
+    // A preset leaves it alone.
+    const filled = presetTexts(
+      "bold",
+      { ...texts, movesCash: false },
+      REAL_LIMITS,
+      rules
+    )
+    expect(filled?.movesCash).toBe(false)
+    const older = { hasAccount: false, mayMoveCash: false }
+    const left = parseMoney({ ...texts, movesCash: false }, older)
+    expect(left.ok && left.money).not.toHaveProperty("moveCash")
+  })
+
   it("need every limit for a bot that is too old to read an empty one", () => {
     const texts = form({ limits: { ...form().limits, maxDailyLoss: "" } })
     expect(parseMoney(texts)).toMatchObject({
@@ -628,6 +653,14 @@ describe("money settings that arrive over the network", () => {
     ],
   ])("refuses the edge setting %j", (edge, problem) => {
     expect(moneyProblem({ ...USUAL, edge })).toBe(problem)
+  })
+
+  it("may hold whether cash is moved, with real money only", () => {
+    expect(moneyProblem({ ...REAL, moveCash: false }, false)).toBeNull()
+    const problem =
+      "Only a bot with real money moves cash, and the setting is on or off."
+    expect(moneyProblem({ ...REAL, moveCash: "no" }, false)).toBe(problem)
+    expect(moneyProblem({ ...USUAL, moveCash: false })).toBe(problem)
   })
 
   it("refuses anything else beside the settings", () => {

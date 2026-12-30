@@ -839,6 +839,8 @@ async function writeScene(
       sets: true,
       grows: true,
       cashElsewhere: 25 * DOLLAR,
+      movesCash: true,
+      cashStuck: "The bot moves it once it trades.",
     }
     return writeBotStatus(store, viewer, { ...REAL_OFF, ...newest, revision })
   }
