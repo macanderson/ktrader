@@ -200,9 +200,12 @@ export async function setUp(side: "demo" | "real" = "demo") {
       tell([{ type: "markets", markets: specs }])
     },
     /** Opens the stand-in exchange for a process, for a test that puts something in between. */
-    openFor: (holder: string): TraderOptions["open"] =>
+    openFor: (
+      holder: string,
+      switches: { tradeSubaccount?: number } = {}
+    ): TraderOptions["open"] =>
       venueOpener({
-        switches: { allowDemo: !isReal },
+        switches: { allowDemo: !isReal, ...switches },
         holder,
         demoKey: exchange.credentials,
         tradeKey: isReal ? { credentials: exchange.credentials } : NO_TRADE_KEY,

@@ -23,6 +23,7 @@ import {
 import {
   dollars,
   FAVORITE,
+  HALF,
   PLENTY,
   sent,
   settled,
@@ -84,7 +85,10 @@ const isOn = (desk: Desk, trader: Trader, shard: number): Promise<void> =>
 
 describe("a bot whose next market is on another of Kalshi's exchanges", () => {
   it("goes there once its last result is in, and trades with the cash that lies there", async () => {
-    const { desk, trader } = await started(dollars(100))
+    // It leaves the other cash where it is. `cash-moves-real.test.ts` is about the bot that brings it along.
+    const { desk, trader } = await started(dollars(100), {
+      money: { ...HALF, moveCash: false },
+    })
     const { floor } = desk.exchange
     floor.deposit(dollars(60), NEW)
     desk.list(next)

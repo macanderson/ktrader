@@ -224,6 +224,7 @@ export interface CashStep {
   problem: string | null
   lists: CashLists | null
   refusal: Refusal | null
+  mayMove: boolean
 }
 
 interface Refusal {
@@ -242,6 +243,8 @@ export class CashMoves {
   private sent: { id: string; times: number; at: number } | null = null
   private askedAt = -Infinity
   private isAsking = false
+  /** Whether the last look might move cash. */
+  private couldMove = false
   /** Why the last question brought no answer. Null when it did. */
   private unread: string | null = null
   /** By exchange: how often in a row Kalshi refused to move cash from there. */
@@ -300,6 +303,7 @@ export class CashMoves {
       problem: null,
       lists,
       refusal,
+      mayMove,
     }
     if (refusal !== null && refusal.move.id === before.open?.id) {
       const { move, why } = refusal
@@ -326,7 +330,11 @@ export class CashMoves {
   }
 
   /** The books of a step are saved. */
-  done({ lists, refusal, send, arrived }: CashStep, now: number): void {
+  done(step: CashStep, now: number): void {
+    const { lists, refusal, send, arrived, mayMove } = step
+    // The answers from before a start, or from before the setting was switched on, are used up. So it asks at once.
+    if (mayMove && !this.couldMove) this.askedAt = -Infinity
+    this.couldMove = mayMove
     // What came in while they were being saved is for the next look.
     if (this.lists === lists) this.lists = null
     if (this.refusal === refusal) this.refusal = null

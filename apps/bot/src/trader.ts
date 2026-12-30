@@ -3171,7 +3171,7 @@ export class Trader {
       this.say(
         "info",
         "exchange_changed",
-        `Kalshi lists the next contracts on its exchange number ${next}. The bot trades there from now on, with the cash that lies there.`
+        `Kalshi lists the next contracts on its exchange number ${next}. The bot trades there from now on.`
       )
     })
   }
