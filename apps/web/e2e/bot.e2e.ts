@@ -209,7 +209,7 @@ test.describe("Bot", () => {
 
     const log = panel(main, "Signal log")
     await expect(log).toContainText("The chain check passed")
-    await expect(log).toContainText(
+    expect(await explained(log, "the check")).toContain(
       "All 13 lines were read at 2:22:30 PM. Each follows the one before it and none was changed, and the log ends where the bot says it ends."
     )
     await expect(log.getByRole("listitem")).toHaveCount(13)
@@ -525,9 +525,9 @@ test.describe("Bot", () => {
     await settings.getByRole("button", { name: "Change settings" }).click()
     const form = page.getByRole("dialog", { name: "Change trading settings" })
     await expect(form).toContainText("The account is the one at Kalshi.")
-    await expect(form.getByLabel("Account value", { exact: true })).toHaveCount(
-      0
-    )
+    await expect(
+      form.getByLabel("Account value, in dollars", { exact: true })
+    ).toHaveCount(0)
     const size = form.getByLabel("Contracts in each trade", { exact: true })
     await expect(size).toHaveValue("10")
     await size.fill("20")
@@ -540,10 +540,14 @@ test.describe("Bot", () => {
 
     // An empty field is no limit.
     await expect(form).toContainText("Leave a limit empty for no limit.")
-    const daily = form.getByLabel("Loss in a day, in dollars", { exact: true })
+    const daily = form.getByLabel("Loss in a day, in dollars or percent", {
+      exact: true,
+    })
     await expect(daily).toHaveValue("60")
     await expect(
-      form.getByLabel("Loss in the whole run", { exact: true })
+      form.getByLabel("Loss in the whole run, in dollars or percent", {
+        exact: true,
+      })
     ).toHaveValue("")
     await daily.fill("")
     expect(await accessibilityProblems(page)).toEqual([])
@@ -770,7 +774,9 @@ test.describe("Bot", () => {
     await expect(form).toContainText(
       "New limits apply from the bot's next look, also to a run that is under way."
     )
-    const daily = form.getByLabel("Loss in a day, in dollars", { exact: true })
+    const daily = form.getByLabel("Loss in a day, in dollars", {
+      exact: true,
+    })
     await expect(daily).toHaveValue("25")
     await daily.fill("")
     await form.getByRole("button", { name: "Save the limits" }).click()
@@ -901,7 +907,7 @@ test.describe("Bot", () => {
     // A sum is typed without a percent sign.
     await largest.fill("5000")
     await form
-      .getByLabel("Smallest trade, in dollars", { exact: true })
+      .getByLabel("Smallest trade, in dollars or percent", { exact: true })
       .fill("6000")
     await form.getByRole("button", { name: "Save settings" }).click()
     await expect(form).toContainText(
@@ -910,7 +916,7 @@ test.describe("Bot", () => {
     await expect(largest).toHaveAttribute("aria-invalid", "true")
     expect(await accessibilityProblems(page)).toEqual([])
     await form
-      .getByLabel("Smallest trade, in dollars", { exact: true })
+      .getByLabel("Smallest trade, in dollars or percent", { exact: true })
       .fill("1%")
     await expect(form).toContainText("This opens a new account with $5000.")
     await page.screenshot({

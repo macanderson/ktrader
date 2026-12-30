@@ -48,7 +48,7 @@ export function Explain({
       aria-label={`About ${about}`}
       className={cn(
         // 44 px to press on a touch screen, and no more room on the page than the icon takes.
-        "relative -my-1 text-muted-foreground pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5",
+        "relative -my-1 text-muted-foreground pointer-coarse:after:absolute pointer-coarse:after:-inset-[11px]",
         className
       )}
     />
