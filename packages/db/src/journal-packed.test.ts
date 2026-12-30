@@ -168,6 +168,8 @@ async function everyAnswer(from: DocumentStore = store): Promise<unknown> {
     { limit: 3, settled: true, features: false },
     { limit: 2, ticker: "TESTS-1-2" },
     { limit: 5, secondsLeft, leftOut },
+    { limit: 4, series: ["HOURS"] },
+    { series: [] },
     { limit: 5, from: DAYS[1]!, to: DAYS[3]! },
     { limit: 5, from: DAYS[1]! + 1, to: DAYS[3]! + 9 * HOUR },
     { ticker: "NOBODY" },
@@ -186,6 +188,11 @@ async function everyAnswer(from: DocumentStore = store): Promise<unknown> {
         kind: "updown",
         leftOut,
       }),
+      await listSettledPicks(db, from, {
+        from: start,
+        secondsLeft,
+        series: ["HOURS"],
+      }),
       // These are calls, which Postgres keeps without the minutes that follow.
       await listSettledPicks(db, from, {
         from: start,
@@ -193,7 +200,8 @@ async function everyAnswer(from: DocumentStore = store): Promise<unknown> {
       }),
       await sumTiers(db, from, { from: start }),
       await sumTiers(db, from, { from: start, to: DAYS[3]!, leftOut }),
-      await sumTiers(db, from, { from: start, kind: "above" })
+      await sumTiers(db, from, { from: start, kind: "above" }),
+      await sumTiers(db, from, { from: start, series: ["HOURS"] })
     )
   answers.push(await sumTiers(db, from), await sumTiers(db, from, { to: END }))
   for (const query of [
