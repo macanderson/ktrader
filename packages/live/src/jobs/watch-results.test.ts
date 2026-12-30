@@ -343,6 +343,22 @@ describe("what holds a round back", () => {
     expect((await only("results")).state.counted).toBe(1)
   })
 
+  it("waits for a run that the database does not have yet, and holds back no other", async () => {
+    await addSignals(store, [
+      ...rounds(1, 1, holds, { runId: "run-2" }, "KXSOL15M"),
+      ...rounds(1, 1, holds),
+    ])
+    const seen = async () => (await streams("odds")).map(({ series }) => series)
+    await look(closeAt(1) + 4 * MINUTE)
+    expect(await seen()).toEqual([ETH])
+    await startRun(FAVORITES, "run-2")
+    await look(closeAt(1) + 34 * MINUTE)
+    expect((await seen()).sort()).toEqual([ETH, "KXSOL15M"])
+    expect((await streams("odds")).map(({ state }) => state.counted)).toEqual([
+      1, 1,
+    ])
+  })
+
   it("does not look at a round before its bot has written its last line", async () => {
     await addSignals(store, rounds(1, 1))
     await look(closeAt(1) + MINUTE)
@@ -415,7 +431,13 @@ describe("the owner's number", () => {
       news: [],
     })
 
-    await saveSetting(db, OWNER, FALSE_ALARMS_KEY, "every_three_months", closeAt(1))
+    await saveSetting(
+      db,
+      OWNER,
+      FALSE_ALARMS_KEY,
+      "every_three_months",
+      closeAt(1)
+    )
     await addSignals(store, rounds(2, 2))
     await look(closeAt(2) + 4 * MINUTE)
     const { state, rounds: taken } = await only("odds")
@@ -451,7 +473,9 @@ describe("the owner's number", () => {
     expect(doubted[0]).toBeLessThan(rang[0] ?? 0)
     expect(did.results?.rang).toContainEqual({
       sign: "odds",
-      stream: Object.keys((await readResultSigns(store)).odds?.streams ?? {})[0],
+      stream: Object.keys(
+        (await readResultSigns(store)).odds?.streams ?? {}
+      )[0],
       ts: rang[0],
     })
 
@@ -515,7 +539,13 @@ describe("what is broken", () => {
 
   it("feeds the gap signs all the same, by the number that was read last", async () => {
     const { saveDays, steady } = await import("../testing/gap-days")
-    await saveSetting(db, OWNER, FALSE_ALARMS_KEY, "every_two_years", closeAt(0))
+    await saveSetting(
+      db,
+      OWNER,
+      FALSE_ALARMS_KEY,
+      "every_two_years",
+      closeAt(0)
+    )
     await startRun(FAVORITES)
     await addSignals(store, rounds(1, 1))
     await look(closeAt(1) + 4 * MINUTE)

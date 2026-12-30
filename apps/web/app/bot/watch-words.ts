@@ -17,7 +17,8 @@ const wayWords = (share: number): string =>
 export function signWords(sign: WatchedSign, unit: "round" | "day"): SignWords {
   const { stage, wayToAlarm, inDoubt, rangAt, read } = sign
   if (stage === "waits") return { state: "Not read yet", detail: null }
-  if (stage === "cannot") return { state: "Not for this strategy", detail: null }
+  if (stage === "cannot")
+    return { state: "Not for this strategy", detail: null }
   if (rangAt !== null)
     return {
       state: `Alarm on ${dayOfYear(rangAt)}`,

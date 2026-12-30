@@ -34,6 +34,7 @@ import {
   shape,
 } from "@ktrader/db/check"
 import { UPDOWN_SERIES, upDownOf } from "@ktrader/kalshi/coins"
+import { isHourly } from "@ktrader/kalshi/tickers"
 
 import { GAP_SIGNS, readGapSigns } from "./gap-signs"
 import type { GapSignsRecord } from "./gap-signs"
@@ -72,7 +73,9 @@ const isState = shape<WatchState>({
   falseAlarmsAYear: isAmount,
   tellsDoubt: isBoolean,
   detectors: isCount,
-  news: listOf(shape<WatchNews>({ id: isId, ts: isMoment, title: isText, text: isText })),
+  news: listOf(
+    shape<WatchNews>({ id: isId, ts: isMoment, title: isText, text: isText })
+  ),
 })
 
 export const watchStateDocument: JsonDocument<WatchState> = jsonDocument(
@@ -93,6 +96,7 @@ export const watchYears = (state: Omit<WatchState, "news">): number =>
 
 /** The contracts of a series in words. One that is in no list is named by its ticker. */
 export function seriesWords(series: string): string {
+  if (isHourly(series)) return "Bitcoin's hourly price levels"
   const known = upDownOf(series)
   return known
     ? `${known.coin.name}'s ${known.minutes}-minute windows`

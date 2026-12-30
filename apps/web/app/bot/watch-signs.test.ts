@@ -5,6 +5,7 @@ import { startResultSign } from "@ktrader/core/watch/result-sign"
 import { blobLike } from "@ktrader/live/jobs/testing/market"
 import { resultSignDocuments, streamKey } from "@ktrader/live/result-signs"
 import type { SavedResultStream } from "@ktrader/live/result-signs"
+import { strategyWords } from "@ktrader/live/watch-state"
 import { afterEach, expect, it, vi } from "vitest"
 
 import type { BotOwner } from "./side"
@@ -66,7 +67,7 @@ it("shows both signs of what this bot traded in the last month, and names what w
   expect(paper?.strategies).toEqual([
     {
       key: streamKey(stream({})),
-      strategy: expect.stringMatching(/^Learned odds/),
+      strategy: strategyWords(versionOf(FAVORITES)?.id ?? null),
       contracts: "Ethereum's 15-minute windows",
       results: {
         stage: "watching",
@@ -87,14 +88,14 @@ it("shows both signs of what this bot traded in the last month, and names what w
       roundsToSee: null,
     },
   ])
-  expect(paper?.gaps.map(({ contracts, sign }) => [contracts, sign.stage])).toEqual(
-    [
-      ["Bitcoin's 15-minute windows", "waits"],
-      ["Ethereum's 15-minute windows", "learning"],
-      ["Solana's 15-minute windows", "learning"],
-      ["XRP's 15-minute windows", "learning"],
-    ]
-  )
+  expect(
+    paper?.gaps.map(({ contracts, sign }) => [contracts, sign.stage])
+  ).toEqual([
+    ["Bitcoin's 15-minute windows", "waits"],
+    ["Ethereum's 15-minute windows", "learning"],
+    ["Solana's 15-minute windows", "learning"],
+    ["XRP's 15-minute windows", "learning"],
+  ])
   const real = await read(store, "real")
   expect(real?.strategies.map(({ contracts }) => contracts)).toEqual([
     "XRP's 15-minute windows",

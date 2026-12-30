@@ -42,6 +42,7 @@ import {
   NO_RESULT_SIGNS,
   readResultSigns,
   resultSignDocuments,
+  ROUND_PATIENCE_MS,
   roundsOf,
   streamKey,
   takeRounds,
@@ -114,7 +115,9 @@ export async function surveyResults(
   const records = await readResultSigns(store)
   const logs = await Promise.all(
     SIDES.map(async (side): Promise<Log> => {
-      const places = RESULT_SIGNS.map((sign) => records[sign]?.read[side] ?? null)
+      const places = RESULT_SIGNS.map(
+        (sign) => records[sign]?.read[side] ?? null
+      )
       const from = places.reduce((a, b) =>
         a === null || b === null ? null : a.seq <= b.seq ? a : b
       )
@@ -140,7 +143,10 @@ export const readWatchChoice = async (
 const ruleKey = (runId: string, leg: string | null): string =>
   `${runId} ${leg ?? ""}`
 
-/** The rule of every leg of these runs. A run that the database does not have is left out. */
+/**
+ * The rule of every leg of these runs. A run that the database does not have is left out:
+ * the bot could not save its history yet.
+ */
 async function rulesOfRuns(
   db: Db,
   viewer: Viewer,
@@ -242,14 +248,19 @@ export async function feedResults({
       )
     ),
   ])
+  const ruleOf = (runId: string, leg: string | null): Rule | null =>
+    rules.get(ruleKey(runId, leg)) ?? null
   const parts: LogPart[] = kept.map(({ side, entries, lines }) => ({
     side,
     entries,
-    rounds: roundsOf(
-      side,
-      lines,
-      (runId, leg) => rules.get(ruleKey(runId, leg)) ?? null
-    ),
+    rounds: roundsOf(side, lines, ruleOf),
+    again:
+      lines.find(
+        ({ line }) =>
+          line.kind === "signal" &&
+          line.closeTs > now - ROUND_PATIENCE_MS &&
+          ruleOf(line.runId, line.leg ?? null) === null
+      )?.seq ?? null,
   }))
 
   const take: TakeRules = { now, waitsUntil: watchWaitsUntil }

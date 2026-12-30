@@ -10,6 +10,7 @@ import {
   NEWS_KEPT,
   readWatchNews,
   saveWatchState,
+  seriesWords,
   USUAL_WATCH_STATE,
   watchNews,
   watchStateDocument,
@@ -21,6 +22,14 @@ const PLACE = Date.UTC(2027, 0, 20) / DAY
 const none = { results: null, odds: null }
 const gaps = (changes: { alarms?: number[]; doubts?: number[] }) => ({
   signs: { "eth-15m": { ...startSavedGapSign(), ...changes } },
+})
+
+it("names the contracts of every series, also of one that is in no list", () => {
+  expect(["KXETH15M", "KXBTCD", "KXHIGHNY"].map(seriesWords)).toEqual([
+    "Ethereum's 15-minute windows",
+    "Bitcoin's hourly price levels",
+    "the contracts KXHIGHNY",
+  ])
 })
 
 describe("watchNews", () => {

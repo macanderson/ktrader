@@ -281,9 +281,9 @@ describe("readWatchStanding", () => {
     })
     const told = await readWatchStanding(store, 0)
     expect(told).toMatchObject({ falseAlarmsAYear: 4, dividedAmong: 10 })
-    expect(
-      new Set(told.signs.map((one) => one.falseAlarmOnceInDays))
-    ).toEqual(new Set([daySignRunLength(10 / 4, 1)]))
+    expect(new Set(told.signs.map((one) => one.falseAlarmOnceInDays))).toEqual(
+      new Set([daySignRunLength(10 / 4, 1)])
+    )
   })
 
   it("finds nothing wrong with a store that holds no sign yet", async () => {

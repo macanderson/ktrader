@@ -12,9 +12,7 @@ function Sign({ sign, unit }: { sign: WatchedSign; unit: "round" | "day" }) {
   return (
     <>
       {state}
-      {detail && (
-        <span className="block text-soft tabular-nums">{detail}</span>
-      )}
+      {detail && <span className="block text-soft tabular-nums">{detail}</span>}
     </>
   )
 }
@@ -25,7 +23,9 @@ export function WatchPanel({ watch }: { watch: BotWatch | null }) {
     <Panel
       title="Signs of a fading edge"
       description="What the watch reads from this bot's rounds and from Kalshi's prices"
-      action={<MoreLink href={"/settings/alerts" as Route}>False alarms</MoreLink>}
+      action={
+        <MoreLink href={"/settings/alerts" as Route}>False alarms</MoreLink>
+      }
     >
       {watch === null ? (
         <EmptyState
@@ -75,9 +75,9 @@ export function WatchPanel({ watch }: { watch: BotWatch | null }) {
           />
           <p className="max-w-[80ch] text-ui text-muted-foreground">
             Results: whether the orders lose money. Odds: whether our odds still
-            tell the result better than Kalshi's price. Gap to the price: whether
-            the price has moved close to our odds, so that little is left to
-            earn.
+            tell the result better than Kalshi's price. Gap to the price:
+            whether the price has moved close to our odds, so that little is
+            left to earn.
           </p>
         </div>
       )}

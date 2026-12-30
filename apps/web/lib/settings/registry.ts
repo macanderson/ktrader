@@ -174,7 +174,8 @@ const LISTED = [
                   {
                     value: "every_two_years",
                     label: "One in two years",
-                    detail: "An alarm almost always means something. A lost edge is noticed late.",
+                    detail:
+                      "The fewest false alarms. A lost edge is noticed latest.",
                   },
                   {
                     value: "yearly",
@@ -189,7 +190,8 @@ const LISTED = [
                   {
                     value: "every_three_months",
                     label: "Four a year",
-                    detail: "Sooner still, with a false alarm every three months.",
+                    detail:
+                      "Sooner still, with a false alarm every three months.",
                   },
                   {
                     value: "monthly",

@@ -384,9 +384,7 @@ export function isSettledRound(
 ): boolean {
   const ends = signals.map(({ line }) => endings.get(line.ticker))
   if (!isDueRound(closeTs, now) || ends.includes(undefined)) return false
-  return (
-    (isOver && !ends.includes(null)) || closeTs <= now - ROUND_PATIENCE_MS
-  )
+  return (isOver && !ends.includes(null)) || closeTs <= now - ROUND_PATIENCE_MS
 }
 
 /** The part of one bot's log that is handed in. */
@@ -396,6 +394,8 @@ export interface LogPart {
   rounds: readonly StreamRound[]
   /** The lines as they are in the log, also those of deleted runs. */
   entries: readonly SignalEntry[]
+  /** A line that has to be read again whatever becomes of the rounds: the first of a run that nobody knows yet. */
+  again?: number | null
 }
 
 /**
@@ -409,7 +409,7 @@ export interface LogPart {
 export function takeRounds(
   sign: ResultSignName,
   before: ResultSignsRecord,
-  { side, rounds, entries }: LogPart,
+  { side, rounds, entries, again }: LogPart,
   endings: Endings,
   years: number,
   rules: TakeRules
@@ -417,7 +417,7 @@ export function takeRounds(
   const streams = { ...before.streams }
   const held = new Set<string>()
   /** The first line that a later run needs again. */
-  let needed = Infinity
+  let needed = again ?? Infinity
   for (const round of rounds) {
     const key = streamKey(round)
     const stream = streams[key] ?? startStream(round, sign)

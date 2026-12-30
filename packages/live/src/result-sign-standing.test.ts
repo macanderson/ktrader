@@ -9,6 +9,7 @@ import { blobLike } from "./jobs/testing/market"
 import { resultSignStanding, resultSignStandings } from "./result-sign-standing"
 import { resultSignDocuments, streamKey } from "./result-signs"
 import type { SavedResultStream } from "./result-signs"
+import { strategyWords } from "./watch-state"
 
 const QUARTER = 15 * 60_000
 const CLOSE = Date.UTC(2027, 0, 4, 12)
@@ -50,7 +51,7 @@ describe("resultSignStanding", () => {
       stream: streamKey(stream()),
       sign: "odds",
       bot: "paper",
-      strategy: expect.stringMatching(/^Learned odds \d+: /),
+      strategy: strategyWords(versionOf(FAVORITES)?.id ?? null),
       version: versionOf(FAVORITES)?.id,
       series: "KXETH15M",
       contracts: "Ethereum's 15-minute windows",

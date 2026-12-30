@@ -118,9 +118,9 @@ describe("what a round gives the sign on results", () => {
     const cheap = signal({}, { paid: 5_000, paidWithFee: 5_000 })
     const refused = signal({}, null)
     const empty = signal({}, { paid: null, paidWithFee: null })
-    expect(
-      read([refused, signal(), empty, signal(), cheap])?.evidence
-    ).toEqual(read([signal(), signal()])?.evidence)
+    expect(read([refused, signal(), empty, signal(), cheap])?.evidence).toEqual(
+      read([signal(), signal()])?.evidence
+    )
   })
 
   it("is nothing where no order bought anything, and refused without a result", () => {
