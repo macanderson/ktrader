@@ -12,7 +12,7 @@
 import { setTimeout as sleep } from "node:timers/promises"
 
 import type { Reaction, Rule } from "@ktrader/core"
-import { tradeHash } from "@ktrader/core/rules/trade-hash"
+import { backtestHash } from "@ktrader/core/rules/trade-hash"
 import type { DocumentStore, JsonDocument, Viewer } from "@ktrader/db"
 import { jsonDocument } from "@ktrader/db"
 import {
@@ -185,7 +185,7 @@ export async function recordStart(
   viewer: Viewer,
   datasetId: string,
   run: RunView,
-  nameOf: (rule: Rule) => string = (rule) => tradeHash(rule)
+  nameOf: (rule: Rule) => string = (rule) => backtestHash(rule)
 ): Promise<Started> {
   const changed = await change(store, viewer, datasetId, (record) => {
     const { runs } = record
