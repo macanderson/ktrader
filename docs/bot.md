@@ -1370,7 +1370,10 @@ it can read the commands: it ends no run and starts none.
 **The bot goes by Kalshi's time** (`apps/bot/src/clock.ts`). A market closes and an order
 ends by Kalshi's clock. Each connection to Kalshi measures how far the clock of the bot's
 computer is off (`ConnectionOptions.measure`), and the whole process reads the corrected
-one: turns, ages, orders, signatures, the lease and every date it saves. The first look
+one: turns, ages, orders, signatures, the lease and every date it saves. Three messages have
+to agree on how far it is off, because one can have a wrong date (`AGREED` in
+`packages/kalshi/src/connection.ts`), and a connection that the others contradict is not
+followed (`isCredible` in `clock.ts`). The first look
 waits up to 5 seconds for the first measurement. After that it makes no difference when
 the computer's clock is set back or leaps ahead: the bot's time runs on by the time that
 passes, a sleep of the computer included. Kalshi refuses a signature that is more than 30

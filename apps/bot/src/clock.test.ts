@@ -165,6 +165,38 @@ describe("the bot's clock once Kalshi's time is known", () => {
     expect(clock.now()).toBe(NOON + 60 - 1_000)
   })
 
+  it.each([
+    { first: 0, other: 60 * MINUTE },
+    { first: 60 * MINUTE, other: 0 },
+  ])(
+    "does not go back and forth between two connections that differ: $first and $other",
+    ({ first, other }) => {
+      const { clock, pass, truth } = setUp()
+      const { measure } = clock
+      measure.set(first)
+      measure.set(other)
+      // The computer's clock is right, so the connection that agrees with it is.
+      for (let n = 0; n < 600; n++) {
+        pass(100)
+        measure.set(n % 2 === 0 ? first : other)
+        expect(clock.now()).toBe(truth())
+      }
+    }
+  )
+
+  it("follows a connection that says something else once nobody has said the same as before for ten seconds", () => {
+    const { clock, pass, truth } = setUp()
+    const { measure } = clock
+    measure.set(0)
+    for (let second = 0; second < 10; second++) {
+      measure.set(5_000)
+      expect(clock.now()).toBe(truth())
+      pass(1_000)
+    }
+    measure.set(5_000)
+    expect(clock.now()).toBe(truth() + 5_000)
+  })
+
   it("shows whole milliseconds, because every time that is saved has to be one", () => {
     const { clock } = setUp()
     clock.measure.set(2_000.4)

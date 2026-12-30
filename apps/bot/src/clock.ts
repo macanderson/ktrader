@@ -25,6 +25,10 @@ const STEP_MS = 250
 const SLEPT_MS = 2_000
 /** The bot's time stands still for a correction back of up to this long. A larger one is a step back. */
 const STAND_MS = 2_000
+/** Two connections that differ by more than this do not say the same. */
+const APART_MS = 1_000
+/** How long nobody may have said what counts so far, before the clock follows somebody who says something else. */
+const UNSAID_MS = 10_000
 /** The computer's clock is worth a word when it differs from Kalshi's by this much. */
 export const CLOCK_GAP_MS = 500
 
@@ -81,6 +85,8 @@ export function kalshiClock(
   let last = -Infinity
   /** How far Kalshi's clock is ahead of `base`. Null until it was measured. */
   let ahead: number | null = null
+  /** Since when somebody says something else, and nobody `ahead`. */
+  let unsaidSince: number | null = null
   const waiting = new Set<() => void>()
 
   /** The computer's clock as long as nobody sets it, and what it would show when somebody did. Never goes back. */
@@ -99,12 +105,31 @@ export function kalshiClock(
     return last
   }
 
+  /**
+   * Whether the clock follows a connection that says `ms`. There is one for each coin, and
+   * the one that talks to a machine with a wrong clock would move the bot's time back and
+   * forth with every message. Between two that differ, the one nearer to the computer's
+   * clock counts, and the other one only when nobody has said the same as before for a while.
+   */
+  function isCredible(ms: number): boolean {
+    const ts = base()
+    const off = (gap: number): number => Math.abs(ts + gap - computer.now())
+    const isOther = ahead !== null && Math.abs(ms - ahead) > APART_MS
+    if (isOther && off(ms) >= off(ahead ?? 0)) {
+      unsaidSince ??= ts
+      if (ts - unsaidSince < UNSAID_MS) return false
+    }
+    unsaidSince = null
+    return true
+  }
+
   return {
     ...computer,
     now,
     measure: {
       base,
       set(ms) {
+        if (!isCredible(ms)) return
         ahead = Math.round(ms)
         for (const go of waiting) go()
       },
