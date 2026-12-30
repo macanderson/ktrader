@@ -22,16 +22,12 @@ import type { BotCommand } from "@/app/bot/api"
 import { createApi } from "@/app/bot/client"
 import type { BotSide } from "@/app/bot/side"
 import { doneWords } from "@/app/bot/store"
+import { BOT_NAMES } from "@/components/strategy-results/words"
 
 import type { StrategyRef } from "./names"
 
 const OFFLINE =
   "The server did not answer. Check the connection, then try again."
-
-const BOT_NAMES: Record<BotSide, string> = {
-  paper: "paper bot",
-  real: "real-money bot",
-}
 
 /** How a request ended, in words for the person. */
 interface Ended {
@@ -67,7 +63,7 @@ async function deleteSaved(id: string): Promise<Ended> {
 }
 
 /** Runs one request at a time and reads the page again after one that worked. */
-function useRequest() {
+function useRequest(onDone?: () => void) {
   const router = useRouter()
   const [busy, setBusy] = React.useState<string | null>(null)
   const [ended, setEnded] = React.useState<Ended | null>(null)
@@ -78,7 +74,10 @@ function useRequest() {
     const answer = await work()
     setBusy(null)
     setEnded(answer)
-    if (answer.ok) startReading(() => router.refresh())
+    if (answer.ok) {
+      startReading(() => router.refresh())
+      onDone?.()
+    }
     return answer
   }
   return { busy, ended, isReading, run, forget: () => setEnded(null) }
@@ -93,14 +92,17 @@ export function AssignButtons({
   label,
   assigned,
   isPaperRun,
+  onAssigned,
 }: {
   strategy: StrategyRef
   /** What the strategy is called, for a screen reader that hears only the button. */
   label: string
   assigned: readonly BotSide[]
   isPaperRun: boolean
+  /** For a page that asked for the strategy itself: it has to ask again. */
+  onAssigned?: () => void
 }) {
-  const { busy, ended, isReading, run, forget } = useRequest()
+  const { busy, ended, isReading, run, forget } = useRequest(onAssigned)
   const [isAsking, setAsking] = React.useState(false)
   const send = (side: BotSide): Promise<Ended> =>
     run(side, () => assign(side, strategy))

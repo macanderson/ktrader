@@ -62,6 +62,7 @@ import type { Sent } from "@/app/bot/store"
 import { updateCommand } from "@/app/bot/words"
 import { DataTable } from "@/components/data-table"
 import { useClock } from "@/components/live-provider"
+import { BotStrategy } from "@/components/strategy-results/bot-strategy"
 import {
   useCall,
   useDesk,
@@ -240,6 +241,7 @@ export function LiveTab({
 }) {
   return (
     <div className="grid gap-10">
+      <BotStrategy />
       <div className="grid items-start gap-x-10 gap-y-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,28rem)]">
         <BotCall now={now} onOwnPrice={onOwnPrice} />
         {hasReport && (
