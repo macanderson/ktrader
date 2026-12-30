@@ -739,7 +739,7 @@ describe("what an action will do", () => {
       NOW
     )
   const REAL_START =
-    "The bot buys and sells on your Kalshi account by itself, with real money. It trades Learned odds 2: every minute."
+    "The bot buys and sells on your Kalshi account by itself, with real money. It trades Learned odds 5: favorites, pays up to 10¢ more."
   const BY_THE_EDGE =
     "The edge picks the size of each trade, at 50% of the Kelly stake. The stake follows the edge that the bot's own trades bring in."
 

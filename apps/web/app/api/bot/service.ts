@@ -27,6 +27,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 import {
   type BotControl,
   knowsMoney,
+  knowsShares,
   knowsOpenEnds,
   planProblem,
   type RunMode,
@@ -94,7 +95,7 @@ import type {
 } from "../../bot/api"
 import { accountsOf } from "../../bot/accounts"
 import { limitsProblem } from "../../bot/limits"
-import { moneyProblem } from "../../bot/money"
+import { moneyProblem, needsShares } from "../../bot/money"
 import {
   choosesSale,
   keepsPaperRun,
@@ -108,6 +109,7 @@ import {
   noBotForReal,
   OLD_BOT,
   OLD_FOR_OPEN_ENDS,
+  OLD_FOR_SHARES,
   OLD_FOR_PAPER_RUN,
   OLD_LONGEST_ARM_MS,
 } from "../../bot/words"
@@ -757,8 +759,11 @@ async function carryOut(
           "not_paper",
           "These settings are not used on the demo exchange, nor for a rule that is frozen as proof."
         )
-      if (!knowsMoney(await readBotStatus(store, viewer)))
-        throw new Refused("old_bot", OLD_BOT)
+      const status = await readBotStatus(store, viewer)
+      if (!knowsMoney(status)) throw new Refused("old_bot", OLD_BOT)
+      // A bot from before there were shares takes commands that name one for damaged, and stays off.
+      if (needsShares(money) && !knowsShares(status))
+        throw new Refused("old_bot", OLD_FOR_SHARES)
       await mustKnowOpenLimits(tools, limits)
       await setBotMoney(store, viewer, now, money, limits, newAccount)
       break

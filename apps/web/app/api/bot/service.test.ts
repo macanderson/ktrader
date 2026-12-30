@@ -1,6 +1,8 @@
 import {
   type BotStatus,
+  DEFAULT_EDGE,
   DEFAULT_LIMITS,
+  DEFAULT_MONEY,
   defaultPlan,
   planFor,
   type Order,
@@ -641,6 +643,65 @@ describe("a command", () => {
     expect((await readBotControl(real.store, owner)).problem).toBe("missing")
   })
 
+  it("saves shares of the account and the setting for the measured edge for a bot that reads them", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, { ...REPORT, shares: true })
+    const shares = { minTrade: 0.01, maxTrade: 0.1, maxDailyLoss: 0.2 }
+    const edge = { follows: false, priorOrders: 250, halfLifeDays: 7 }
+    const { reading } = valueOf(
+      await sendCommand(tools, setMoney({ shares, edge }))
+    )
+    expect(reading.control.money).toMatchObject({ ...SETTINGS, shares, edge })
+    // With real money too, and before any bot has reported: nobody has to read them yet.
+    const real = bench(REAL)
+    const sent = setMoney({ bankroll: 0, shares, edge: DEFAULT_EDGE })
+    expect(
+      valueOf(await sendCommand(real, sent)).reading.control.money
+    ).toMatchObject({ shares, edge: DEFAULT_EDGE })
+  })
+
+  it.each([[{ shares: { maxTrade: 0.1 } }], [{ edge: DEFAULT_EDGE }]])(
+    "never writes %j for a bot that reads sums only, which would take the commands for damaged",
+    async (newer) => {
+      const tools = bench()
+      // This bot reads money settings, and says nothing of shares.
+      await writeBotStatus(tools.store, owner, REPORT)
+      const answer = await sendCommand(tools, setMoney(newer))
+      expect(answer).toMatchObject({
+        ok: false,
+        status: 409,
+        refusal: { reason: "old_bot" },
+      })
+      expect(!answer.ok && answer.refusal.error).toBe(
+        "The bot on your server is an older version. It reads sums in dollars only, and it does not measure the edge. Update the bot on its server, then try again."
+      )
+      expect((await readBotControl(tools.store, owner)).problem).toBe("missing")
+      // The same settings as sums are saved.
+      valueOf(await sendCommand(tools, setMoney()))
+    }
+  )
+
+  it.each([
+    [{ shares: { maxTrade: 1.5 } }, "Largest trade: Enter a share"],
+    [{ shares: { other: 0.1 } }, "is no amount that can be a share"],
+    [{ shares: { minTrade: 0.2, maxTrade: 0.1 } }, "below the smallest"],
+    [{ edge: { follows: true } }, "measured edge is incomplete"],
+    [
+      { edge: { ...DEFAULT_EDGE, halfLifeDays: 0 } },
+      "Days until a result counts half",
+    ],
+  ])("refuses the newer money settings %j", async (changes, says) => {
+    const tools = bench()
+    const answer = await sendCommand(tools, setMoney(changes))
+    expect(answer).toMatchObject({
+      ok: false,
+      status: 400,
+      refusal: { reason: "bad_money" },
+    })
+    expect(!answer.ok && answer.refusal.error).toContain(says)
+    expect((await tools.store.list("", null)).documents).toEqual([])
+  })
+
   it("never writes money settings for a bot that cannot read them", async () => {
     const tools = bench()
     await writeBotStatus(tools.store, owner, STATUS)
@@ -724,10 +785,11 @@ describe("a command", () => {
     const other = valueOf(
       await sendCommand(tools, { kind: "arm", forMs: HOUR })
     )
+    // A new paper account, with what a new account starts with.
     expect(other.reading.control).toMatchObject({
       enabled: true,
       plan: defaultPlan(),
-      money: { bankroll: 1_000_000_000, openedTs: tools.clock.now },
+      money: { ...DEFAULT_MONEY, openedTs: tools.clock.now },
       armedUntil: tools.clock.now + HOUR,
     })
   })
@@ -768,7 +830,7 @@ describe("a command", () => {
     expect(reading.control).toMatchObject({
       enabled: true,
       plan: planFor(FAVORITES),
-      money: { bankroll: 1_000_000_000, openedTs: tools.clock.now },
+      money: { ...DEFAULT_MONEY, openedTs: tools.clock.now },
     })
   })
 
@@ -1002,18 +1064,26 @@ describe("a command", () => {
     valueOf(await sendCommand(real, { kind: "stop" }))
   })
 
-  it("starts real money at 10 contracts an order and 60 dollars a day", async () => {
+  it("starts real money at half of the Kelly stake, with no limit that is an amount of money", async () => {
     const real = bench(REAL)
     await writeBotStatus(real.store, REAL, REAL_BOT)
-    const before = valueOf(await readBot(real)).control.limits
-    expect(before).toMatchObject({
-      maxOrderContracts: 10,
-      maxDailyLoss: 60_000_000,
+    const before = valueOf(await readBot(real)).control
+    expect(before).toMatchObject({ money: REAL_MONEY, limits: REAL_LIMITS })
+    expect(before.money?.sizing).toEqual({ kind: "kelly", fraction: 0.5 })
+    expect(before.limits).toMatchObject({
+      maxOrderContracts: null,
+      maxMarketLoss: null,
+      maxOpenLoss: null,
+      maxDailyLoss: null,
       maxTotalLoss: null,
       maxDrawdown: null,
     })
+    // A start changes none of it.
     const armed = valueOf(await sendCommand(real, { kind: "arm", forMs: HOUR }))
-    expect(armed.reading.control.limits).toEqual(before)
+    expect(armed.reading.control).toMatchObject({
+      money: before.money,
+      limits: before.limits,
+    })
   })
 
   it.each([

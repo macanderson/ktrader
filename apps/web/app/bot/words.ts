@@ -354,6 +354,10 @@ export const OLD_LONGEST_ARM_MS = 31 * 24 * 3_600_000
 export const OLD_FOR_OPEN_ENDS =
   "The bot on your server is an older version. It needs every limit and an end to its permission, 31 days ahead at most. Update the bot on its server, then try again."
 
+/** The same for an amount that is a share of the account, and for the setting of the measured edge. */
+export const OLD_FOR_SHARES =
+  "The bot on your server is an older version. It reads sums in dollars only, and it does not measure the edge. Update the bot on its server, then try again."
+
 /** The same for the 90-day run. */
 export const OLD_FOR_PAPER_RUN =
   "The bot on your server is an older version that cannot keep a 90-day run. Update the bot on its server, then start the run here."
