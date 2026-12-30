@@ -9,7 +9,7 @@ import { confirmedTs, quoteAge } from "./market"
 import type { Side } from "./market"
 import { flatPosition } from "./risk/account"
 import type { Entry, Rule } from "./rule"
-import { edgeAt, entryPrice } from "./rules/signal"
+import { edgeAt, entryPrice, isEdgeTooLarge } from "./rules/signal"
 import { judgeTurn } from "./sim/rule-engine"
 import type { KeptOut } from "./sim/rule-engine"
 import { CONTRACT } from "./units"
@@ -38,7 +38,13 @@ export function callNow({
 
 /** Why a rule buys nothing now. `price`: the price is outside what the rule takes. */
 export type WaitNow =
-  KeptOut | "not open" | "no price" | "no odds" | "no signal" | "price"
+  | KeptOut
+  | "not open"
+  | "no price"
+  | "no odds"
+  | "no signal"
+  | "large edge"
+  | "price"
 
 export type RuleNow =
   | {
@@ -99,12 +105,11 @@ export function ruleNow(
     orders: [],
   }
   const { side, why } = judgeTurn(rule, view, ts, () => CONTRACT)
-  if (side === null)
-    return wait(
-      why === "no signal" && entry.kind === "edge" && view[entry.odds] === null
-        ? "no odds"
-        : why
-    )
+  if (side === null) {
+    if (why !== "no signal" || entry.kind !== "edge") return wait(why)
+    if (view[entry.odds] === null) return wait("no odds")
+    return wait(isEdgeTooLarge(rule, view) ? "large edge" : why)
+  }
   const price = why === null ? entryPrice(rule, side, view) : null
   if (price === null) return wait("price")
   return {

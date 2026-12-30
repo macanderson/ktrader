@@ -126,7 +126,7 @@ const NIGHTLY =
 function entryPart(entry: Entry): string {
   switch (entry.kind) {
     case "edge":
-      return `${entry.odds === "blended" ? "The combined odds beat" : "ktrader's own odds beat"} the price by ${entry.minEdge}¢ or more after the fee${entry.numbers === undefined ? "" : NIGHTLY}`
+      return `${entry.odds === "blended" ? "The combined odds beat" : "ktrader's own odds beat"} the price by ${entry.maxEdge === undefined ? `${entry.minEdge}¢ or more` : `at least ${entry.minEdge}¢ and less than ${entry.maxEdge}¢`} after the fee${entry.numbers === undefined ? "" : NIGHTLY}`
     case "price_move":
       return `The contract moved ${entry.move}¢ within ${span(entry.seconds)}: ${entry.stance === "follow" ? "go with it" : "bet that it snaps back"}`
     case "bitcoin_move":
@@ -220,7 +220,11 @@ function entryWords(entry: Entry, market: RuleMarket): string {
   switch (entry.kind) {
     case "edge": {
       const odds = entry.odds === "blended" ? "the blended" : "ktrader's own"
-      return `the side that ${odds} odds put at least ${cents(entry.minEdge)} above its price after the fee${entry.numbers === undefined ? "" : NIGHTLY}`
+      const below =
+        entry.maxEdge === undefined
+          ? ""
+          : ` and less than ${cents(entry.maxEdge)}`
+      return `the side that ${odds} odds put at least ${cents(entry.minEdge)}${below} above its price after the fee${entry.numbers === undefined ? "" : NIGHTLY}`
     }
     case "price_move": {
       const went = entry.stance === "follow" ? "rose" : "fell"

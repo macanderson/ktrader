@@ -8,7 +8,7 @@ import type { Side } from "../market"
 import type { Rule, Stance } from "../rule"
 import { CONTRACT, DOLLAR, MOST_QTY, PRICE_ONE, priceFromCents } from "../units"
 import type { Price, Qty } from "../units"
-import { bestBid, bestOffer, onGrid } from "./side"
+import { bestBid, bestOffer, onGrid, otherSide } from "./side"
 import { kellyMoney } from "./size"
 
 type Odds = "blended" | "model"
@@ -31,8 +31,10 @@ export function entrySignal(
         -Infinity
       const yes = edge("yes")
       const no = edge("no")
+      const best = Math.max(yes, no)
       // Asked this way round, a broken number is no signal.
-      if (!(Math.max(yes, no) >= priceFromCents(entry.minEdge))) return null
+      if (!(best >= priceFromCents(entry.minEdge))) return null
+      if (best >= highestEdge(rule)) return null
       return yes >= no ? "yes" : "no"
     }
     case "price_move": {
@@ -65,6 +67,37 @@ export function entrySignal(
     case "always":
       return entry.side
   }
+}
+
+/** The edge from which a rule leaves a side to others, in price units. Infinite for a rule without one. */
+const highestEdge = ({ entry }: Rule): number =>
+  entry.kind === "edge" && entry.maxEdge !== undefined
+    ? priceFromCents(entry.maxEdge)
+    : Infinity
+
+/** Whether the rule has no signal only because the edge of the better side is too large for it. */
+export function isEdgeTooLarge(rule: Rule, view: MarketView): boolean {
+  const { entry } = rule
+  if (entry.kind !== "edge") return false
+  return (["yes", "no"] as const).some(
+    (side) =>
+      (edgeAt(rule, side, entryPrice(rule, side, view), view, entry.odds) ??
+        -Infinity) >= highestEdge(rule)
+  )
+}
+
+/**
+ * Whether the signal now speaks for the side other than `side`. A highest edge says
+ * what the rule buys and not what it believes, so it plays no part here: an edge on the
+ * other side that is too large to buy turns the signal all the more.
+ */
+export function hasTurned(rule: Rule, side: Side, view: MarketView): boolean {
+  const { entry } = rule
+  const believes: Rule =
+    entry.kind === "edge"
+      ? { ...rule, entry: { ...entry, maxEdge: undefined } }
+      : rule
+  return entrySignal(believes, view) === otherSide(side)
 }
 
 /** After a rise: YES to follow it, NO to bet that it snaps back. */

@@ -198,6 +198,7 @@ const WAIT_WORDS: Record<WaitNow, string> = {
   "no price": "no fresh price",
   "no odds": "no odds yet",
   "no signal": "the price is fair",
+  "large edge": "the edge is too large for this rule",
   price: "the price is out of range",
 }
 

@@ -11,6 +11,7 @@ type Reason = Exclude<TurnOutcome, "bought" | "off">
 const REASONS: Record<Reason, string> = {
   fair: "the price was fair",
   small_edge: "the edge was smaller than the rule asks for",
+  large_edge: "the edge was too large for this rule",
   no_signal: "the rule had no signal",
   price: "the price was outside the rule's range",
   spread: "the gap between the two prices was too wide",

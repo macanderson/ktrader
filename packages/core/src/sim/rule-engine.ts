@@ -22,6 +22,7 @@ import {
   edgeAt,
   entryPrice,
   entrySignal,
+  hasTurned,
   entrySize,
   priceBelowOffer,
   riseInBps,
@@ -606,8 +607,7 @@ function whyPull(
       spec.kind === "range" ? Math.abs(rise) : side === "yes" ? -rise : rise
     if (!(against < cancelOnMove)) return "Bitcoin moved against it."
   }
-  if (entrySignal(rule, view) === otherSide(side))
-    return "The signal turned around."
+  if (hasTurned(rule, side, view)) return "The signal turned around."
   if (entry.kind === "edge") {
     const price = onYesScale(side, order.price)
     const edge = edgeAt(rule, side, price, view, entry.odds)
@@ -668,8 +668,7 @@ function whyLeave(
   if (beforeClose !== null && spec.closeTs - ts <= beforeClose * 1_000)
     return "before_close"
   if (after !== null && ts - trade.since >= after * 1_000) return "time"
-  if (onReversal && entrySignal(rule, view) === otherSide(trade.side))
-    return "reversal"
+  if (onReversal && hasTurned(rule, trade.side, view)) return "reversal"
   return null
 }
 

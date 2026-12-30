@@ -5,7 +5,7 @@
 import { z } from "zod"
 import { BID_FIRST_LEAD } from "../rule"
 import type { Entry, Rule, RuleMarket } from "../rule"
-import { MOST_DOLLARS } from "../units"
+import { MOST_DOLLARS, priceFromCents } from "../units"
 import { hashOf } from "./hash"
 
 /** Seconds from open to close. For the ladder of an hour, the last quarter that such a rule trades. */
@@ -35,6 +35,7 @@ const entry = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("edge"),
     minEdge: between(0, 50),
+    maxEdge: between(0, 50).optional(),
     odds: z.enum(["blended", "model"]),
     numbers: z
       .literal("nightly", 'Has to be "nightly", or left out.')
@@ -228,6 +229,16 @@ function* contradictions({
         "An order that pays up to the edge takes its limit from the edge. Set this to 0.",
       ]
   }
+  // The engine counts hundredths of a cent, so two that are the same there leave nothing to buy.
+  if (
+    entry.kind === "edge" &&
+    entry.maxEdge !== undefined &&
+    priceFromCents(entry.maxEdge) <= priceFromCents(entry.minEdge)
+  )
+    yield [
+      "entry.maxEdge",
+      "The highest edge has to be above the lowest one. Pick a higher number, or leave this out.",
+    ]
   if (entry.kind === "last_window" && market !== "updown")
     yield [
       "entry.kind",

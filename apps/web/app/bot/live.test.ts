@@ -720,6 +720,10 @@ describe("a bot that trades whole hours", () => {
       description:
         "The bot looks at four levels once a minute. Each box shows the best of them, with its better side, its odds, its price and its edge after the fee, which has to reach 0.25¢",
     })
+    const told = view.told && { ...view.told, neededBelow: 100 }
+    expect(minuteWords({ ...view, told }).description).toMatch(
+      /, which has to reach 0\.25¢ and stay below 1¢$/
+    )
   })
 
   it("says that this page reads no prices of the levels", () => {

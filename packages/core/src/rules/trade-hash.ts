@@ -125,7 +125,11 @@ function shortestTrade({ target, stop, after, onReversal }: ExitPlan): number {
 function plainEntry(entry: Entry): Entry {
   switch (entry.kind) {
     case "edge":
-      return { ...entry, minEdge: cents(entry.minEdge) }
+      return {
+        ...entry,
+        minEdge: cents(entry.minEdge),
+        ...(entry.maxEdge !== undefined && { maxEdge: cents(entry.maxEdge) }),
+      }
     case "price_move":
       return { ...entry, move: cents(entry.move) }
     case "bitcoin_move":

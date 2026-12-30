@@ -30,8 +30,9 @@ import type {
 } from "./orders"
 import { rulesOf, setProblem } from "./plan-legs"
 import type { LegStatus, PlanMarket, SetPlan } from "./plan-legs"
+import { feePerContract } from "./fees"
 import { contractKind } from "./rule"
-import type { Rule } from "./rule"
+import type { Entry, Rule } from "./rule"
 import { FAVORITES_PAY_MORE } from "./rules/favorites"
 import { isLadder } from "./rules/ladder"
 import { onYesScale } from "./rules/side"
@@ -586,6 +587,20 @@ const within = (value: number, low: number, high: number): number =>
 const around = (next: () => number, amount: number): number =>
   ((Math.floor(next() * 41) - 20) / 10) * amount
 
+/**
+ * Where the edges lie that a rule with a highest edge buys, in cents: `half` to each side
+ * of `middle`. Null for any other rule. Few of the edges made for those would lie in here,
+ * and a name made on markets without orders notices no change in how the rule trades.
+ * The other rules keep theirs, because runs that are under way froze names made on them.
+ */
+const edgesBetween = (entry: Entry) =>
+  entry.kind === "edge" && entry.maxEdge !== undefined
+    ? {
+        middle: (entry.maxEdge + entry.minEdge) / 2,
+        half: (entry.maxEdge - entry.minEdge) / 2,
+      }
+    : null
+
 function fittingProbe(
   rule: Rule,
   next: () => number,
@@ -639,8 +654,15 @@ function fittingProbe(
   const mid = (yesBid + yesAsk) / 2
 
   const edge = entry.kind === "edge" ? entry.minEdge + 2 / perCent : 5
+  const between = edgesBetween(entry)
   const oddsOfYes = (): number => {
-    const own = within(offer / PRICE_ONE + around(next, edge) / 100, ...odds)
+    const worth =
+      between === null
+        ? offer / PRICE_ONE + around(next, edge) / 100
+        : (offer + feePerContract(offer, PROBE_SPEC.fees, "taker")) /
+            PRICE_ONE +
+          (between.middle + around(next, between.half)) / 100
+    const own = within(worth, ...odds)
     return side === "yes" ? own : 1 - own
   }
   const model = oddsOfYes()

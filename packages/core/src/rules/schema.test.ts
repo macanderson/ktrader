@@ -57,6 +57,13 @@ describe("parseRule", () => {
     ["entry.kind", { entry: { kind: "hunch" } }],
     ["entry.minEdge", { entry: { kind: "edge", minEdge: -1, odds: "model" } }],
     ["entry.odds", { entry: { kind: "edge", minEdge: 1, odds: "mine" } }],
+    ["entry.maxEdge", { entry: { ...EDGE, maxEdge: 51 } }],
+    ["entry.maxEdge", { entry: { ...EDGE, maxEdge: null } }],
+    ["entry.maxEdge", { entry: { ...EDGE, minEdge: 1, maxEdge: 1 } }],
+    ["entry.maxEdge", { entry: { ...EDGE, minEdge: 1, maxEdge: 0.5 } }],
+    // The same hundredth of a cent for the engine.
+    ["entry.maxEdge", { entry: { ...EDGE, minEdge: 1, maxEdge: 1.001 } }],
+    ["entry", { entry: { kind: "always", side: "yes", maxEdge: 1 } }],
     ["entry.numbers", { entry: { ...EDGE, numbers: "weekly" } }],
     ["entry.numbers", { entry: { ...EDGE, numbers: null } }],
     // Only odds are worked out with numbers.
@@ -466,6 +473,8 @@ describe("parseRule", () => {
       ruleWith({ entry: { kind: "always", side: "both" }, order: WAIT }),
       ruleWith({ entry: EDGE, order: { ...TAKE, upTo: "edge" } }),
       ruleWith({ entry: { ...EDGE, numbers: "nightly" } }),
+      ruleWith({ entry: { ...EDGE, minEdge: 1, maxEdge: 1.01 } }),
+      ruleWith({ entry: { ...EDGE, minEdge: 1, maxEdge: undefined } }),
       ruleWith({ every: 60, order: { ...TAKE, bidFirst: 45 } }),
       ruleWith({ every: 30, order: { ...TAKE, bidFirst: 15 } }),
       // Both together: the bid goes first, and what is left may cost up to the edge.

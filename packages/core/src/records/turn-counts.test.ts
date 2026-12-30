@@ -81,6 +81,14 @@ describe("the counts of turns", () => {
     expect(outcomeOf({ why, needed, sides: [side(-20), side(40)] })).toBe(
       "small_edge"
     )
+    // From the highest edge on, for a rule that has one.
+    const sides = [side(-20), side(100)]
+    expect(outcomeOf({ why, needed: 50, neededBelow: 100, sides })).toBe(
+      "large_edge"
+    )
+    expect(
+      outcomeOf({ why, needed, neededBelow: 150, sides: [side(40)] })
+    ).toBe("small_edge")
     expect(outcomeOf({ why, needed: null, sides: [side(null)] })).toBe(
       "no_signal"
     )

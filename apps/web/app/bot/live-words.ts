@@ -83,8 +83,11 @@ export function minuteWords(view: LiveView): {
   description: string
 } {
   const { kind, live, told, part, parts } = view
-  const needed = (live ?? told)?.needed ?? null
-  const reach = needed === null ? "" : `, which has to reach ${cents(needed)}`
+  const { needed = null, neededBelow } = live ?? told ?? {}
+  const below =
+    neededBelow === undefined ? "" : ` and stay below ${cents(neededBelow)}`
+  const reach =
+    needed === null ? "" : `, which has to reach ${cents(needed)}${below}`
   if (kind !== UPDOWN)
     return {
       title: "Every decision on this hour",

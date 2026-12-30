@@ -109,6 +109,24 @@ describe("the engine that a rule needs", () => {
     expect(engineGap({ engine: 6 }, LADDER_ABOVE_98)).toBeNull()
   })
 
+  it("is the seventh one for a rule with a highest edge, whatever the order", () => {
+    const small = {
+      kind: "edge",
+      minEdge: 0.5,
+      maxEdge: 1,
+      odds: "blended",
+    } as const
+    const rule = { entry: small, order: take }
+    expect(engineNeeded(rule)).toBe(7)
+    expect(
+      engineNeeded({ entry: { ...small, maxEdge: undefined }, order: take })
+    ).toBe(1)
+    // An engine from before would buy the large edges too, or refuse all of its commands.
+    for (let engine = 1; engine < 7; engine++)
+      expect(engineGap({ engine }, rule)).toEqual({ needed: 7, has: engine })
+    expect(engineGap({ engine: 7 }, rule)).toBeNull()
+  })
+
   it("is the seventh one for a first bid one step below the offer, whatever else it asks for", () => {
     const below = { ...take, bidFirst: 5, bidAt: "below_offer" } as const
     expect(needed(below)).toBe(7)

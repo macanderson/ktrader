@@ -8,6 +8,7 @@ import type { Draft } from "@/lib/backtest/draft"
 import {
   valueAt,
   withEntry,
+  withNumber,
   withOrder,
   withSize,
   withValue,
@@ -85,7 +86,7 @@ export function RuleForm({
         hint={hint}
         value={typeof value === "number" ? value : null}
         error={problems.get(path)}
-        onChange={(next) => onChange(withValue(draft, path, next))}
+        onChange={(next) => onChange(withNumber(draft, path, next))}
       />
     )
   }
@@ -158,6 +159,13 @@ export function RuleForm({
         {stances && select("entry.stance", "Then", stances)}
         {entry.kind === "edge" &&
           number("entry.minEdge", "By at least, after the fee", "¢")}
+        {entry.kind === "edge" &&
+          number(
+            "entry.maxEdge",
+            "By less than, after the fee",
+            "¢",
+            "Empty for no highest edge."
+          )}
         {entry.kind === "edge" &&
           select("entry.odds", "Which odds", [
             { value: "blended", label: "The combined odds" },

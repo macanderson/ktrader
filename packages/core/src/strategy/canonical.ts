@@ -32,6 +32,8 @@ const DOLLARS = 6
 const DECIMALS: Readonly<Record<number, Decimals>> = {
   1: {
     "entry.minEdge": CENTS,
+    // Added later. No body before had this field, so no hash changed.
+    "entry.maxEdge": CENTS,
     "entry.move": CENTS,
     "entry.dollars": DOLLARS,
     "filters.price.min": CENTS,
