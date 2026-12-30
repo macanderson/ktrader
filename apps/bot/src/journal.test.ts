@@ -86,7 +86,8 @@ async function journalDesk(side: "demo" | "real") {
               : kalshiBookkeeper(
                   desk.exchange.credentials,
                   desk.exchange.hosts,
-                  desk.clock.now
+                  desk.clock.now,
+                  undefined
                 )
           ),
       }),

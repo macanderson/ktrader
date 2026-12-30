@@ -203,11 +203,16 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
           if (mode === "demo") {
             const { credentials } = await findKey(env, viewer, "demo")
             return credentials
-              ? kalshiBookkeeper(credentials, DEMO_HOSTS, now)
+              ? kalshiBookkeeper(credentials, DEMO_HOSTS, now, undefined)
               : "There is no key for the demo exchange."
           }
           return tradeKey.credentials
-            ? kalshiBookkeeper(tradeKey.credentials, LIVE_HOSTS, now)
+            ? kalshiBookkeeper(
+                tradeKey.credentials,
+                LIVE_HOSTS,
+                now,
+                switches.tradeSubaccount
+              )
             : tradeKey.why
         },
       }),

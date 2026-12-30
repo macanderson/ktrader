@@ -30,9 +30,8 @@ import { booksOf, runIdOf } from "./saved"
 const EARLIER_MS = 60_000
 /** The last order of a holder has arrived this long before its lease ends, or never will: `ROOM_MS` less the 30 seconds that Kalshi takes a signature. */
 const ARRIVED_MS = 5_000
-/** The exchange that lists the markets the bot trades, and the main account: the same as the gateway's. */
+/** The exchange that lists the markets the bot trades: the same as the gateway's. */
 const SHARD = 2
-const SUBACCOUNT = 0
 
 /** What is asked of an exchange here. All of it only reads. */
 export interface OrderBookkeeper {
@@ -41,11 +40,17 @@ export interface OrderBookkeeper {
   market(ticker: string): Promise<MarketSpec | null>
 }
 
-/** Asks Kalshi. Without `allowLive`, the client behind it cannot change anything there. */
+/**
+ * Asks Kalshi. Without `allowLive`, the client behind it cannot change anything there.
+ *
+ * `subaccount` is the one that the gateway trades in, and it has no default on
+ * purpose: orders looked for in the wrong one are simply not there.
+ */
 export function kalshiBookkeeper(
   credentials: KalshiCredentials,
   hosts: KalshiHosts,
-  now: () => number
+  now: () => number,
+  subaccount: number | undefined
 ): OrderBookkeeper {
   const rest = new KalshiRest({
     hosts,
@@ -54,7 +59,7 @@ export function kalshiBookkeeper(
     timeoutMs: 5_000,
     tries: 2,
   })
-  const portfolio = new Portfolio(rest, SHARD, SUBACCOUNT)
+  const portfolio = new Portfolio(rest, SHARD, subaccount ?? 0)
   return {
     async orders(fromTs, untilTs) {
       // Read first: the list that comes after it is at least as new.

@@ -9,8 +9,13 @@ import type { OrderReport } from "@ktrader/kalshi/order-wire"
 import { NOON } from "@ktrader/kalshi/testing/markets"
 import { afterEach, describe, expect, it } from "vitest"
 
-import { bookRecovery, withLostOrders } from "./journal-recovery"
+import {
+  bookRecovery,
+  kalshiBookkeeper,
+  withLostOrders,
+} from "./journal-recovery"
 import { market } from "./testing/bench"
+import { dollars } from "./testing/shared-account"
 import { A, setUp, stopAll, TAKE } from "./testing/exchange-desk"
 
 afterEach(async () => {
@@ -123,5 +128,38 @@ describe("orders that the books do not know", () => {
     await shelf.write("bot/owner/state.json", text)
     expect(await recover(text, { owner, savedTs: 1, leaseUntil: 2 })).toBe(text)
     expect(said).toEqual([expect.stringContaining("Paper orders")])
+  })
+})
+
+describe("the orders that Kalshi is asked for", () => {
+  it("are those of the subaccount that real money trades in", async () => {
+    const desk = await setUp("real")
+    const { floor, credentials, hosts } = desk.exchange
+    floor.openSubaccount(3, dollars(100))
+    desk.show(A, 45, 47)
+    floor.place({
+      clientId: "ours",
+      ticker: A,
+      book: "bid",
+      price: 1_000,
+      qty: CONTRACT,
+      tif: "gtc",
+      postOnly: false,
+      reduceOnly: false,
+      expiresTs: null,
+      groupId: null,
+      subaccount: 3,
+    })
+    const found = async (subaccount: number | undefined) => {
+      const bookkeeper = kalshiBookkeeper(
+        credentials,
+        hosts,
+        desk.clock.now,
+        subaccount
+      )
+      return (await bookkeeper.orders(0, 0)).map(({ clientId }) => clientId)
+    }
+    expect(await found(3)).toEqual(["ours"])
+    expect(await found(undefined)).toEqual([])
   })
 })
