@@ -923,6 +923,15 @@ describe("the tests as the second witness of the list", () => {
     ).toMatch(/place 2\b/)
   })
 
+  it("name the place when a test counts from before its entry was written down", () => {
+    const from = (ts: number) =>
+      judged.map((one) => (one.place === 2 ? { ...one, from: ts } : one))
+    expect(judgedListProblem(entries, from(ENTRY))).toBeNull()
+    expect(judgedListProblem(entries, from(ENTRY - 1))).toMatch(
+      /place 2 counts markets that opened before its entry/
+    )
+  })
+
   it("name the place when the tests are out of order", () => {
     const swapped = [judged[1], judged[0]].flatMap((one) => (one ? [one] : []))
     expect(judgedListProblem(entries, swapped)).toMatch(/place 1\b/)

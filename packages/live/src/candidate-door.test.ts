@@ -251,14 +251,18 @@ describe("candidateSeriesProblem", () => {
     )
   })
 
-  it("takes no rule for price levels or ranges, whatever series it names", () => {
-    const levels = STRATEGY_VERSIONS.find(({ rule }) => rule.market === "above")
-    if (!levels) throw new Error("The catalog has a rule for price levels.")
-    for (const series of [[...seriesOfMarket("above")], [ONE], []]) {
-      const problem = problemOf(series, all, levels.rule)
-      expect(problem).toMatch(/^Only a rule for up-or-down contracts/)
-      expect(problem).toMatch(/Backtest page/)
-    }
+  it("takes no rule for any other kind of market, whatever series it names", () => {
+    const others = STRATEGY_VERSIONS.filter(
+      ({ rule }) => rule.market !== "updown"
+    )
+    // A ladder rule passes `addCandidate`, and would then never take a round.
+    expect(new Set(others.map(({ rule }) => rule.market))).toContain("ladder")
+    for (const { rule } of others)
+      for (const series of [[...seriesOfMarket(rule.market)], [ONE], []]) {
+        const problem = problemOf(series, all, rule)
+        expect(problem).toMatch(/^Only a rule for up-or-down contracts/)
+        expect(problem).toMatch(/Backtest page/)
+      }
   })
 
   it("takes no candidate for Bitcoin's 15-minute series while the watch waits with it", () => {
