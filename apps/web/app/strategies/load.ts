@@ -129,7 +129,11 @@ async function readDatabase({
         modes.map((mode) => listTradeTallies(db, viewer, mode, MOST_TRADES))
       ),
     ])
-    const runs = rows.map(({ plan, ...run }) => ({ ...run, rule: plan.rule }))
+    // A run of several strategies stands under its first one.
+    const runs = rows.map(({ plan, ...run }) => ({
+      ...run,
+      rule: ruleOf({ plan }),
+    }))
     const each = liveByStrategy(runs, tallies.flat())
     return runsByStrategy(runs, tallies.flat()).map((one) => {
       const on = runs

@@ -58,6 +58,7 @@ import type {
 } from "@/app/bot/api"
 import { LIMIT_FIELDS, limitWords, NO_LIMIT } from "@/app/bot/limits"
 import { settingsNow, sizingWords } from "@/app/bot/money"
+import { PlanLegs } from "@/app/bot/plan-legs"
 import { isArmed, paperRunOf } from "@/app/bot/reading"
 import { NewVersion, VersionPanel } from "@/app/bot/release-notice"
 import { ChangeSettings } from "@/app/bot/settings"
@@ -1138,6 +1139,15 @@ function Strategy({ reading }: { reading: BotReading }) {
     return (
       <Panel title="Strategy" action={all}>
         {about}
+      </Panel>
+    )
+  if (plan.kind === "set")
+    return (
+      <Panel title="Strategies" action={all}>
+        <div className="grid gap-3">
+          {planProblem !== null && <Problems problems={[planProblem]} />}
+          <PlanLegs legs={plan.legs} />
+        </div>
       </Panel>
     )
   const running = status?.rule ?? null
