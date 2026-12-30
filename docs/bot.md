@@ -1280,8 +1280,9 @@ only.
   to then have arrived, so a steady price stays fresh. When no message comes, the
   feed pings Kalshi about once a second, and the answer moves that time on. When
   Kalshi does not answer, or has been silent about order books for 13 seconds,
-  prices grow old, and above `maxQuoteAgeMs` (5 seconds by default) the order is
-  refused. The refusal is in the log.
+  prices grow old, and above `maxQuoteAgeMs` (5 seconds by default) a buy is
+  refused, also one that only sets off what is held. The refusal is in the log. A
+  sale goes out at any age, so that the bot can always get out.
 - **How sure an age is.** The bot dates Kalshi's messages by a question: what comes after
   the answer left Kalshi after the question left the bot. An age is never younger than that
   proves, and it can come out older by about the time a ping takes there and back. The

@@ -168,7 +168,11 @@ import {
 } from "@ktrader/core/risk/account"
 import { fitOrder } from "@ktrader/core/risk/fit"
 import type { OrderContext } from "@ktrader/core/risk/limits"
-import { checkOrder, lossStop } from "@ktrader/core/risk/limits"
+import {
+  checkOrder,
+  lossStop,
+  oldPriceProblem,
+} from "@ktrader/core/risk/limits"
 import {
   bookedLosses,
   followMoney,
@@ -3592,9 +3596,14 @@ export class Trader {
           request,
           this.contextOf(look, spec, view.quoteAgeMs)
         )
+        // The check asks this only of what adds contracts. A buy that sets off what is held adds none.
+        const oldPrice = isSale
+          ? null
+          : oldPriceProblem(view.quoteAgeMs, look.limits)
         const obstacle = request.reduceOnly
           ? null
-          : (this.venue?.gateway.problem ??
+          : (oldPrice ??
+            this.venue?.gateway.problem ??
             (opensNothing ? null : this.positionsProblem) ??
             // It could not leave, and while it waits the rule cannot sell what it holds.
             (this.isLogDown && view.position.qty !== 0 ? NO_LOG : null))
