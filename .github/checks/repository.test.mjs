@@ -129,6 +129,41 @@ describe("the bot's server", () => {
   })
 })
 
+describe("the recorder's server", () => {
+  const read = (path) => readFileSync(join(ROOT, path), "utf8")
+  const script = read("apps/recorder/deploy/aws/ktrader-recorder.sh")
+
+  it("lets the timer end nothing that an update by hand is using", () => {
+    assert.doesNotMatch(
+      read("apps/recorder/deploy/aws/ktrader-recorder-releases.service"),
+      /^ExecStopPost=/m
+    )
+  })
+
+  it("takes the same lock as the bot, because both use one folder", () => {
+    const lock = /^ {2}exec 9>(\S+)$/m
+    const [, own] = lock.exec(script) ?? []
+    assert.ok(own)
+    assert.equal(
+      lock.exec(read("apps/bot/deploy/aws/ktrader-bot.sh"))?.[1],
+      own
+    )
+  })
+
+  it("counts everything that it installs as part of a version", () => {
+    const [, setup = ""] = /^setup\(\) \{\n([\s\S]*?)^\}/m.exec(script) ?? []
+    const installed = [...setup.matchAll(/\$HERE\/([\w.-]+)/g)].map(
+      ([, name]) => `"deploy/aws/${name}"`
+    )
+    assert.ok(installed.length >= 4)
+    const code = read("apps/recorder/deploy/code.mjs")
+    assert.deepEqual(
+      installed.filter((path) => !code.includes(path)),
+      []
+    )
+  })
+})
+
 describe("the build cache", () => {
   /** What turbo names the build of the web app in this environment. */
   const buildFor = (environment) => {
