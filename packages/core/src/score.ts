@@ -30,7 +30,7 @@ export type NoTradeReason =
   | "just_opened"
   | "closing"
   | "news_window"
-  /** Worth it, but the bankroll and the limits leave less than one contract. */
+  /** Worth it, but the bankroll and the limits do not pay for a hundredth of a contract. */
   | "no_room"
 
 export type Verdict =
@@ -43,7 +43,7 @@ export type Verdict =
       maxPrice: Price
       /** Expected profit per contract after the fee, in price units (100 = 1¢). */
       edge: number
-      /** Whole contracts, at least one. */
+      /** To the hundredth, and at least one hundredth. */
       contracts: number
     }
   | { kind: "wait"; reason: NoTradeReason }
