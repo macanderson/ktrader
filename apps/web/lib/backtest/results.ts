@@ -8,6 +8,7 @@ import type {
   AccountResult,
   AccountSettings,
   BacktestResult,
+  BacktestVerdict,
   Rule,
 } from "@ktrader/core"
 import { ruleHash } from "@ktrader/core/rules/schema"
@@ -191,7 +192,8 @@ export function moneyMeaning({
 /** How many runs came before this one, and what that many ask of a result. */
 export function triesWords(
   { net }: Pick<BacktestResult["all"], "net">,
-  { tries, margin, clears }: TriesBar
+  { tries, margin, clears }: TriesBar,
+  verdict: BacktestVerdict
 ): string {
   const before =
     tries === 1
@@ -200,5 +202,8 @@ export function triesWords(
   if (margin === null)
     return `${before} A single day cannot say how much could be luck.`
   const asked = `After ${counted(tries, "try", "tries")}, a result has to make ${perContract(margin)} to be more than luck.`
+  // The verdict asks for more than the average: the first and the second half each have to hold.
+  if (clears && verdict === "could_be_luck")
+    return `${before} ${asked} This one does over the whole time, but not in both halves of it, so it can still be luck.`
   return `${before} ${asked} This one ${clears ? "does" : net > 0 ? "does not" : "lost money"}.`
 }

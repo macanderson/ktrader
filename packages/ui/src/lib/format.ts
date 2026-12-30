@@ -210,11 +210,18 @@ export const bitcoin = (value: number, decimals = 2): string =>
 export const signedBitcoin = (change: number, decimals = 2): string =>
   signed(change, money(digits(change, decimals)))
 
-/** A price level. Kalshi stores "$50,300 or above" as above 50,299.99, so that cent is added back. */
-export function strike(value: number): string {
-  const hundredths = Math.round(value * 100)
-  const level = (hundredths % 100 === 99 ? hundredths + 1 : hundredths) / 100
-  return money(digits(level, Number.isInteger(level) ? 0 : 2))
+/**
+ * A price level. Kalshi stores "$50,300 or above" as above 50,299.99, so the last
+ * step below a round level is added back. `decimals` is how many the coin settles on
+ * (`MarketSpec.decimals`): with four, "$1.99 or above" is stored as above 1.9899.
+ */
+export function strike(value: number, decimals = 2): string {
+  const perDollar = 10 ** decimals
+  const steps = Math.round(value * perDollar)
+  const level = (steps % 100 === 99 ? steps + 1 : steps) / perDollar
+  return money(
+    Number.isInteger(level) ? digits(level, 0) : digits(level, 2, decimals)
+  )
 }
 
 const two = (value: number) => String(value).padStart(2, "0")

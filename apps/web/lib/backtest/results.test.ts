@@ -223,14 +223,21 @@ describe("what the runs before ask of a result", () => {
   const bar = { tries: 2, errors: 2.24, margin: 246, clears: true }
 
   it("is a profit on one contract, in dollars", () => {
-    expect(triesWords({ net: 300 }, bar)).toBe(
+    expect(triesWords({ net: 300 }, bar, "promising")).toBe(
       "1 run came before this one. After 2 tries, a result has to make $0.025 a contract to be more than luck. This one does."
     )
-    expect(triesWords({ net: 100 }, { ...bar, clears: false })).toMatch(
-      /This one does not\.$/
-    )
-    expect(triesWords({ net: -100 }, { ...bar, clears: false })).toMatch(
-      /This one lost money\.$/
+    expect(
+      triesWords({ net: 100 }, { ...bar, clears: false }, "could_be_luck")
+    ).toMatch(/This one does not\.$/)
+    expect(
+      triesWords({ net: -100 }, { ...bar, clears: false }, "loses")
+    ).toMatch(/This one lost money\.$/)
+  })
+
+  it("does not call a result more than luck that the verdict calls luck", () => {
+    // High enough on average, and made in one half of the time only.
+    expect(triesWords({ net: 300 }, bar, "could_be_luck")).toMatch(
+      /This one does over the whole time, but not in both halves of it, so it can still be luck\.$/
     )
   })
 
@@ -238,7 +245,8 @@ describe("what the runs before ask of a result", () => {
     expect(
       triesWords(
         { net: 100 },
-        { tries: 1, errors: 1.96, margin: null, clears: false }
+        { tries: 1, errors: 1.96, margin: null, clears: false },
+        "too_few"
       )
     ).toBe(
       "No run came before this one. A single day cannot say how much could be luck."

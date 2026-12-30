@@ -90,6 +90,7 @@ function dataOf(
     trials: [],
     bar,
     noMoney,
+    hasLocked: dataset.lockedFrom < dataset.to,
   }
 }
 

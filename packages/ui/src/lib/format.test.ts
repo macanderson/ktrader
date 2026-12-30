@@ -220,6 +220,14 @@ describe("Bitcoin", () => {
     expect(f.strike(50_299.99)).toBe("$50,300")
     expect(f.strike(50_300)).toBe("$50,300")
     expect(f.strike(50_075.22)).toBe("$50,075.22")
+    // Solana and XRP have four decimals. The last one is added back, and no other price is rounded.
+    expect(f.strike(2.1234, 4)).toBe("$2.1234")
+    expect(f.strike(1.9899, 4)).toBe("$1.99")
+    expect(f.strike(1.9999, 4)).toBe("$2")
+    expect(f.strike(2.99, 4)).toBe("$2.99")
+    expect(f.strike(2.125, 4)).toBe("$2.125")
+    expect(f.strike(142.4999, 4)).toBe("$142.50")
+    expect(f.strike(142, 4)).toBe("$142")
   })
 })
 

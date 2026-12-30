@@ -697,6 +697,22 @@ describe("the final minute", () => {
     expect(early(null)).toContain("Starts in --:--")
   })
 
+  it("compares and shows a cheap coin in all the decimals it settles on", () => {
+    const text = words(
+      <SettlingStrip
+        settling={{ readings: 40, average: 2.12338, needed: 2.1236 }}
+        target={2.1235}
+        decimals={4}
+        closeTs={closeTs}
+        now={closeTs - 20_000}
+      />
+    )
+    // In whole cents both are $2.12, and the average would count as level with the target.
+    expect(text).toContain(
+      "The average so far is $2.1234, below the target of $2.1235. To change the result, the rest has to average above $2.1236."
+    )
+  })
+
   it("compares the average in whole cents, as Kalshi does", () => {
     const end = strip(60, 50_075.2163, null)
     expect(end).toContain(

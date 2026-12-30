@@ -67,6 +67,8 @@ export interface BacktestData {
   result: BacktestResult
   /** Which strategy the result belongs to. Worked out from the rule alone when it is left out. */
   strategy?: StrategyName
+  /** Whether the newest days of this data are locked. They are when it is left out. */
+  hasLocked?: boolean
   /** Why the result has no money in it, in words for the owner. */
   noMoney?: string
   /** The events that the days of the run lack. */
@@ -203,6 +205,7 @@ export function BacktestView({
           strategy={data.strategy ?? strategyOf(result.rule)}
           missing={missing}
           noMoney={data.noMoney}
+          hasLocked={data.hasLocked}
         />
       )}
       {traded && trading}
@@ -313,10 +316,12 @@ function Verdict({
   strategy,
   missing,
   noMoney,
+  hasLocked = true,
 }: {
   result: BacktestResult
   strategy: StrategyName
   noMoney?: string
+  hasLocked?: boolean
   missing?: MissingEvents
 }) {
   const { all, account, verdict, locked } = result
@@ -339,11 +344,13 @@ function Verdict({
             {BACKTEST_WORDS[verdict].title}
           </p>
           <p className="mt-1 max-w-[60ch]">{moneyMeaning(result)}</p>
-          <p className="mt-2 max-w-[60ch] text-ui text-muted-foreground">
-            {locked
-              ? "This was the one look at the locked weeks."
-              : "The newest weeks are locked and not part of this."}
-          </p>
+          {(locked || hasLocked) && (
+            <p className="mt-2 max-w-[60ch] text-ui text-muted-foreground">
+              {locked
+                ? "This was the one look at the locked weeks."
+                : "The newest weeks are locked and not part of this."}
+            </p>
+          )}
           {[
             ...ignoredWords(result.ignored),
             ...missingWords(missing),
@@ -406,7 +413,7 @@ function OneContract({
   result: BacktestResult
   bar?: TriesBar
 }) {
-  const { all, reaction, tried, neededT, unfilled } = result
+  const { all, reaction, tried, neededT, unfilled, verdict } = result
   return (
     <Panel
       title="On one contract"
@@ -441,7 +448,7 @@ function OneContract({
       </StatRow>
       <p className="mt-5 max-w-[70ch] text-ui text-muted-foreground">
         {bar
-          ? triesWords(all, bar)
+          ? triesWords(all, bar, verdict)
           : `Evidence score ${decimal(all.t, 1)}. After trying ${counted(tried, "rule", "rules")}, anything under ${decimal(neededT, 1)} can be luck.`}
       </p>
     </Panel>
