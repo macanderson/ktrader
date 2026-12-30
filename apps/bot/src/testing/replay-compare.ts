@@ -1,12 +1,19 @@
-/** Runs one rule both ways over the same days, and holds the orders next to each other. */
+/** Runs one rule, or a set of them, both ways over the same days, and holds the orders next to each other. */
 import type { AccountSettings, BotMoney, Rule } from "@ktrader/core"
 import { DEFAULT_EDGE, DOLLAR } from "@ktrader/core"
+import { numbersOf } from "@ktrader/core/pricing/nightly"
 
-import { ordersOfBacktest } from "./replay-backtest"
-import type { BacktestOrders, BuyOrder, SentOrder } from "./replay-backtest"
+import { ordersOfBacktest, ordersOfSetBacktest } from "./replay-backtest"
+import type {
+  BacktestOrders,
+  BuyOrder,
+  SentOrder,
+  SetBacktestOrders,
+  SetPart,
+} from "./replay-backtest"
 import { runBot } from "./replay-bot"
 import type { BotResult, BotRun } from "./replay-bot"
-import { feedOf } from "./replay-feed"
+import { feedOf, seriesOf } from "./replay-feed"
 import type { FeedOptions } from "./replay-feed"
 import { MINUTE } from "./replay-markets"
 import type { Days } from "./replay-markets"
@@ -51,8 +58,8 @@ export async function runBoth(
   const bot = await runBot({
     arrivals: feedOf(days.traded, feed),
     markets: days.traded,
-    nights: backtest.nights,
-    rule,
+    nightsOf: () => backtest.nights,
+    plan: { kind: "rule", rule, counted: false, checksum: null },
     settings,
     limits: { maxOrderContracts: settings.mostContracts },
     ...pace,
@@ -60,9 +67,64 @@ export async function runBoth(
   return { backtest, bot }
 }
 
-/** An order as one line: market, minutes since midnight, side, price, and contracts. */
-export const lineOf = ({ ticker, ts, book, price, qty }: SentOrder): string =>
-  `${ticker} ${(ts / MINUTE) % 1_440} ${book === "bid" ? "yes" : "no"} ${price / 100}¢ ${qty / 100}`
+export interface SetBoth {
+  backtest: SetBacktestOrders
+  bot: BotResult
+}
+
+/** The same for several strategies in one account. Two that trade the same series get the same `days`. */
+export async function runSetBoth(
+  parts: readonly SetPart[],
+  settings: AccountSettings,
+  feed: FeedOptions = {},
+  pace: Partial<BotRun> = {}
+): Promise<SetBoth> {
+  const backtest = ordersOfSetBacktest(parts, settings)
+  const markets = [...new Set(parts.flatMap(({ days }) => days.traded))]
+  const seriesTradedBy = ({ days: { traded } }: SetPart): string =>
+    traded[0] ? seriesOf(traded[0]) : ""
+  const bot = await runBot({
+    arrivals: feedOf(markets, feed),
+    markets,
+    nightsOf(ticker, numbers) {
+      const asks = parts.findIndex(
+        (part) =>
+          seriesTradedBy(part) === seriesOf({ ticker }) &&
+          numbersOf(part.rule) === numbers
+      )
+      return backtest.nights[asks] ?? []
+    },
+    plan: {
+      kind: "set",
+      legs: parts.map((part) => ({
+        id: part.id,
+        rule: part.rule,
+        markets: [
+          {
+            series: seriesTradedBy(part),
+            share: part.share,
+            ...(part.grows && { grows: part.grows }),
+          },
+        ],
+      })),
+    },
+    settings,
+    limits: { maxOrderContracts: settings.mostContracts },
+    ...pace,
+  })
+  return { backtest, bot }
+}
+
+/** An order as one line: its strategy in a set, market, minutes since midnight, side, price, and contracts. */
+export const lineOf = ({
+  leg,
+  ticker,
+  ts,
+  book,
+  price,
+  qty,
+}: SentOrder): string =>
+  `${leg === undefined ? "" : `${leg} `}${ticker} ${(ts / MINUTE) % 1_440} ${book === "bid" ? "yes" : "no"} ${price / 100}¢ ${qty / 100}`
 
 export const linesOf = (orders: readonly SentOrder[]): string[] =>
   orders.map(lineOf)

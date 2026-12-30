@@ -37,13 +37,13 @@ function oddsAt(
     : from + (to - from) * (passed - bar)
 }
 
-/**
- * @param nights How far to trust our odds, for the numbers that the bot's rule asks for.
- * @param between What our odds do between two bars.
- */
+/** How far to trust our odds on a market, by the numbers that a strategy asks for. */
+export type NightsOf = (ticker: string, numbers: Numbers) => readonly Night[]
+
+/** @param between What our odds do between two bars. */
 export function engineWithOdds(
   markets: readonly MarketBars[],
-  nights: readonly Night[],
+  nightsOf: NightsOf,
   now: number,
   between: "hold" | "line" = "hold"
 ): Pick<Engine, "push" | "view"> {
@@ -87,7 +87,7 @@ export function engineWithOdds(
           model === null || implied === null || seen.blended === null
             ? null
             : combine(
-                trustOn(nights, market.openTs),
+                trustOn(nightsOf(ticker, numbers), market.openTs),
                 market,
                 at,
                 model,

@@ -8,6 +8,7 @@
  *
  * No result is written down here. The app works them out and keeps them private.
  */
+import type { PlanMarket } from "../plan-legs"
 import type { Rule, RuleMarket } from "../rule"
 import { ABOVE_98 } from "../rules/above-98"
 import { FAVORITES, FAVORITES_PAY_MORE } from "../rules/favorites"
@@ -66,6 +67,21 @@ export const CONTRACT_TYPES: Record<RuleMarket, string> = {
  */
 export const bodyHash = (rule: Rule): string =>
   contentHash(toBody(rule, CONTRACT_TYPES[rule.market]))
+
+/**
+ * The name of a set of strategies in one account: each strategy (`bodyHash`), what it
+ * trades, and its share, in the order of the set, because the first one orders first.
+ * Any change gives another name, so no test of a set is taken for that of another one.
+ * It never looks like a `bodyHash`.
+ */
+export const setKey = (
+  parts: readonly (Readonly<PlanMarket> & { hash: string })[]
+): string =>
+  parts
+    .map(({ hash, series, share, grows }) =>
+      [hash, series, share, ...(grows ? ["grows"] : [])].join(" ")
+    )
+    .join(" + ")
 
 const strategy = (
   about: Omit<CatalogStrategy, "versions">,

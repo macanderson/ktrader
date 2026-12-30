@@ -87,7 +87,7 @@ const over = (signalSeq: number, filledQty: number): SignalLine => ({
   error: null,
 })
 
-const NOTHING = { turns: [], log: [], everyMs: MINUTE }
+const NOTHING = { turns: [], log: [], everyMs: MINUTE, leg: null }
 
 describe("the bot's decisions on one contract", () => {
   it("tells a buy from a turn without one and from one that a limit held back", () => {
@@ -162,7 +162,7 @@ describe("the bot's decisions on one contract", () => {
       fill(1, 5_100, 1_000),
     ])
     const turns = [turnAt(2, 0.9)]
-    const told = { turns, log: log.toReversed(), everyMs: MINUTE }
+    const told = { ...NOTHING, turns, log: log.toReversed() }
     const [both, ...rest] = decisionsOf(TICKER, told)
     expect(rest).toEqual([])
     expect(both).toMatchObject({ odds: 0.9, filled: 1_000, paid: 5_100 })
@@ -175,12 +175,40 @@ describe("the bot's decisions on one contract", () => {
       signal(OPEN + 95_000, { ticker: "TEST-2" }),
       signal(OPEN + 99_000, { order: null, refused: "Too old." }),
     ])
-    const found = decisionsOf(TICKER, { turns: [], log, everyMs: null })
+    const found = decisionsOf(TICKER, { ...NOTHING, log, everyMs: null })
     expect(found.map(({ turn, outcome, why }) => [turn, outcome, why])).toEqual(
       [
         [OPEN + 90_500, "bought", null],
         [OPEN + 99_000, "held_back", "Too old."],
       ]
     )
+  })
+
+  it("keeps apart what two strategies decided on one contract, in the status and in the log", () => {
+    const turns = [
+      { ...turnAt(2, 0.9), leg: "btc" },
+      { ...turnAt(2, 0.52), leg: "btc2" },
+    ]
+    const log = logged([
+      signal(OPEN + 2 * MINUTE + 700, { side: "yes", leg: "btc" }),
+      fill(1, 5_100, 1_000),
+      signal(OPEN + 3 * MINUTE + 700, { leg: "btc2" }),
+    ])
+    const outcomes = (leg: string | null) =>
+      decisionsOf(TICKER, { ...NOTHING, turns, log, leg }).map(
+        ({ turn, outcome, filled }) => [(turn - OPEN) / MINUTE, outcome, filled]
+      )
+    expect(outcomes("btc")).toEqual([[2, "bought", 1_000]])
+    expect(outcomes("btc2")).toEqual([
+      [2, "passed", null],
+      [3, "bought", null],
+    ])
+    expect(outcomes(null)).toEqual([])
+  })
+
+  it("gives what an older bot told without a name to every strategy", () => {
+    const told = { ...NOTHING, turns: [turnAt(2, 0.9)] }
+    for (const leg of ["btc", "btc2", null])
+      expect(decisionsOf(TICKER, { ...told, leg })).toHaveLength(1)
   })
 })

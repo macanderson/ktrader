@@ -21,6 +21,7 @@ import {
   bodyHash,
   findStrategy,
   findVersion,
+  setKey,
   STRATEGIES,
   STRATEGY_VERSIONS,
   versionName,
@@ -276,6 +277,25 @@ describe("the list of strategies", () => {
       expect(versionOf(nightly)?.id).toBe(TWINS[id])
     }
   )
+
+  it("names a set by everything that changes what it trades, and by nothing else", () => {
+    const one = { hash: "a", series: "KXBTC15M", share: 1 }
+    const two = { hash: "b", series: "KXETH15M", share: 0.25 }
+    const grown = { ...two, grows: true as const }
+    const keys = [
+      [one, two],
+      [two, one],
+      [one],
+      [one, grown],
+      [one, { ...two, hash: "c" }],
+      [one, { ...two, series: "KXSOL15M" }],
+      [one, { ...two, share: 0.5 }],
+    ].map(setKey)
+    expect(new Set(keys).size).toBe(keys.length)
+    expect(setKey([{ ...one }, { ...two, grows: undefined }])).toBe(keys[0])
+    for (const { hash } of STRATEGY_VERSIONS)
+      expect(setKey([{ ...one, hash }])).not.toBe(hash)
+  })
 
   it("asks for the numbers of each night in the twins of two older versions, and in those that have no other", () => {
     const asking = STRATEGY_VERSIONS.filter(({ rule }) => numbersOf(rule))

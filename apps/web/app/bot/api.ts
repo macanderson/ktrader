@@ -29,6 +29,7 @@ import type {
   StopDistance,
   StopReason,
 } from "@ktrader/core"
+import type { RunMoney } from "@ktrader/core/account"
 import type {
   BotTrade,
   OrderStats,
@@ -201,6 +202,22 @@ export interface BotReading {
   /** The versions on the bot's server, for both bots. Null when no server says, or when it could not be read. */
   release: BotRelease | null
 }
+
+/** The newest nightly test of a setup of the card "Our best setup": one new account that trades all of it. */
+export type SetupTest =
+  | {
+      /** How many days of prices it had, with the first open and the last close of them. */
+      days: number
+      from: number
+      through: number
+      /** `kScores` is null when those are too few days to score. */
+      account: RunMoney
+    }
+  /** Why it cannot be tested, in plain words. */
+  | { problem: string }
+
+/** By the `key` of a setup's plan (`planOfSetup`). A setup that no night has tested is not in it. */
+export type SetupTests = Readonly<Record<string, SetupTest>>
 
 /** The chain check of the signal log, and when it was made. */
 export interface LogCheck {

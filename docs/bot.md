@@ -149,13 +149,32 @@ changes `control.json` of the bot whose owner it gets (`BotOwner`, with `side: "
 | `readBotStatus(store, owner)`                                  | The bot's last status. Null when it never wrote one                                                                                                                                   |
 
 The card "Our best setup" on the paper side of the Bot page (`apps/web/app/bot/best-setup.tsx`)
-offers the setups of `BEST_SETUPS` in `packages/core/src/strategy/catalog.ts`, our best first.
-Each has a button that sends `start_over` with the strategies that the card shows, so one click
+offers the setups of `BEST_SETUPS` in `packages/core/src/strategy/catalog.ts`. Each shows the K
+scores of its nightly test and how many days of prices they come from, which can be other days for
+each. The highest K Profit Score stands first. While one setup has no scores, all of them stand in
+the order of the list. Nothing else depends on the scores. `readSetupTests` in
+`apps/web/app/bot/setup-tests.ts` reads them once, with the page, and for the agent's `bot_status`.
+
+Each setup has a button that sends `start_over` with the strategies that the card shows, so one click
 opens one new account that all of them trade. `planOfSetup` in `apps/web/app/bot/setups.ts` takes
 of each strategy the first version that the bot's engine can trade (`bestFor`). A setup that this
 bot cannot trade has no button, and the card says that a newer bot trades it. While the bot runs
 one of the setups, the card is under the tab "Setup" and marks that one. To offer another setup,
 add it to the list. To offer a better version, put its id first in the `versions` of its strategy.
+
+**"Change strategies"** under "Setup" (`apps/web/app/bot/plan-editor.tsx`) edits all that a bot
+trades: a line for each strategy with its rule, its coin, its share of the stake in percent, and
+whether that share grows. `editOf` in `plan-set.ts` turns the plan into lines, and `parseEdit`
+turns the lines into the legs of the command `assign_set`.
+
+- The page names a rule and never sends one: `version:<id>` for the catalog, `plan:<checksum>`
+  for a rule that only this bot's plan holds.
+- A strategy that stays on its coin keeps its name in the plan, so its record and its measured
+  edge go on. On another coin it gets a new name, and both start again there.
+- One strategy with the whole stake on the series that its rule trades by default is a plan with
+  one rule (`planOfLegs`), and not a set of one: the bot's order ids stay as they were.
+- The button is there only for a bot that can read a set (`knowsSets`) and whose commands can be
+  read.
 
 After the owner's stop the bot holds its positions to the result, unless `flattenOnStop` is set.
 It trades again only after a new start.
@@ -214,10 +233,10 @@ them at any time.
 **An order is sized to the hundredth of a contract.** Kalshi takes orders down to 0.01
 contract. The stake is divided by what a hundredth costs with its fee, and rounded down
 (`stakeQty`). So an account of $1 stakes the same part of itself as one of $10,000, and one
-loss does not end it. A stake that is too small for a hundredth buys one, when nothing is
-held on that side and the cash pays for it. A hundredth costs less than a cent, so the bot
-trades for as long as there is about a cent in the account. A sum in each trade that does
-not pay for a hundredth buys nothing. A size in contracts is the number that the owner
+loss does not end it. A stake that is too small for a hundredth buys one, when the strategy
+holds nothing on that side and the cash pays for it. A hundredth costs less than a cent, so
+the bot trades for as long as there is about a cent in the account. A sum in each trade that
+does not pay for a hundredth buys nothing. A size in contracts is the number that the owner
 typed.
 
 The numbers of this example are made up. YES is on offer at 80¢, which is 81.12¢ with the
@@ -317,7 +336,9 @@ edge by the share that arrived (`packages/core/src/edge-track.ts`):
   1,000.
 - **The bot never stops itself over it.** At a share of 0 it still buys a hundredth of a
   contract on every signal. Such an order counts as much as a large one, so the share comes
-  back once the edge does. It also comes back with time, as the old orders fade.
+  back once the edge does. It also comes back with time, as the old orders fade. In a set it
+  buys that hundredth also where another strategy holds the same side, unless the others used
+  up the whole stake there.
 - **A signal without an order counts too**, when it was a loss limit, the smallest trade, or
   the cash that kept the order from leaving: as one contract at the price the rule saw, held
   to the result. A signal that failed for another reason, such as an old price, does not
@@ -386,7 +407,7 @@ The fields the page needs most. `BotStatus` in `packages/core/src/bot.ts` has al
 | `stopReason`                                                      | Why the last run ended. Null while it runs                                                             |
 | `problem`                                                         | Why no new position would be opened right now, although the bot may trade. Null when fine              |
 | `revision`                                                        | The revision of the commands it has read. Behind the page's: the command has not arrived               |
-| `turns`                                                           | Its newest decisions as numbers, bought or not. Missing from an older bot                              |
+| `turns`                                                           | Its newest decisions as numbers, bought or not. In a set each names its strategy (`leg`)               |
 | `counts`                                                          | How often it looked and what came of it. See "The count of turns". Missing from an older bot           |
 | `speed`                                                           | How late the numbers of its turns were. See "How fast it is". Missing from an older bot                |
 | `mode`                                                            | Where it trades: `live` for real money, `paper` or `demo`                                              |
@@ -537,6 +558,13 @@ trades. A panel names the version and shows its test beside what the bots made w
 coin by coin, with links to its backtest and to the Strategies page. The page asks
 `GET /api/strategies/results` again every five minutes.
 
+**A bot that trades several strategies shows one of them at a time.** The Live tab opens
+with a card for each strategy on each of its coins (`partsNow` in
+`apps/web/app/bot/live.ts`): what it did on the contract that trades now. The card that is
+pressed is the one that the call and the decisions below are about. This browser reads
+Bitcoin's prices alone. For another coin the page shows the numbers that the bot saw at its
+last turn, with their time.
+
 **Two answers stand side by side on the Live tab.** The big words follow the
 bot's rule on the prices that this browser reads, a few times a second
 (`readingNow` in `packages/core/src/sim/turn-reading.ts`). They say "Buy" only
@@ -547,8 +575,10 @@ minute, on its own prices and inside its limits.
 **The bot's decisions** come from two places, joined by `decisionsOf` in
 `packages/core/src/records/decisions.ts`. `status.turns` has each of the last
 turns as numbers, with the reason where nothing was bought. The signal log has
-the buys and what was filled. A bot from before `status.turns` tells only what it
-buys, and the page then shows the command that updates it.
+the buys and what was filled. Two strategies of a set can decide on the same contract at the
+same moment, so both sources name the strategy, and each strategy keeps its last turns
+whatever the others decide (`withTurn` in `packages/core/src/bot.ts`). A bot from before
+`status.turns` tells only what it buys, and the page then shows the command that updates it.
 
 **Looks and buys** answers why the bot trades or does not, from `status.counts`: how many
 looks it took, how many bought, what became of the orders, and every reason with its

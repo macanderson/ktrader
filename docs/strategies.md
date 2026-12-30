@@ -185,6 +185,13 @@ each strategy and coin from those tests, and a line without one shows the newest
 of that coin. A strategy's own section and the Bot page show the newer of the two and say
 which it is.
 
+**A set of strategies has scores of its own.** Those of its strategies do not tell them: in
+a set they share one cash balance and one stake on a market, and the stake of each follows
+the edge of its own trades. `runSetBacktest` in `packages/core/src/sim/backtest.ts` trades
+them together, on the days for which every one of them has data. The scores job does this
+for the setups of the card "Our best setup", which shows the scores. `docs/bot.md` says how a
+bot trades a set, and `apps/bot/src/parity-set.test.ts` holds the orders of the two together.
+
 ## How a rule buys
 
 The `order` of a rule says how it buys. A strategy version of the catalog that does not buy
@@ -266,6 +273,12 @@ The Strategies, Bot and Backtest pages show one block for a strategy
 - **Who trades it.** The bots whose run under way trades it, and the ones that will from
   their next start on. For a part that grows, also where the bot says its stake is now
   and where it began (`stakeWords`).
+
+"Assign to a bot" (`AssignButtons` in `apps/web/app/strategies/actions.tsx`) puts a strategy
+alone on duty, in the place of everything that the bot trades. It asks first in two cases
+(`asksFirst`): when that ends the paper run, and when the bot was given another strategy and can
+trade both (`canAdd` in `load.ts`). Then it also leads to "Change strategies" on the Bot page,
+where a strategy is added beside the others.
 
 `liveStats` gives a bot's trades the numbers of a test: one trade is one market, and a New
 York day counts as one observation. `readStrategyResults` in

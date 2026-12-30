@@ -93,7 +93,8 @@ import type { BotOwner, BotSide } from "../app/bot/side"
 import type { RunView } from "../lib/backtest/api"
 import { recordName } from "../lib/backtest/server/record"
 import { BOT_SAMPLE_NOW, deskFolder } from "./bot-desk-folder"
-import { SET_LEGS, SET_SENT } from "./bot-set"
+import { SET_LEGS, SET_SENT, SET_TURNS } from "./bot-set"
+import { writeSetupTests } from "./bot-setup-tests"
 import { SAMPLE_COMMIT } from "./sample-commit"
 import { openPostgres } from "./journal-lab-samples"
 
@@ -621,6 +622,8 @@ const RUNNING: BotStatus & BotStatusDetails = {
   paperOpenedTs: 0,
   paperRecord: null,
   prices: { source: "kalshi", lastTs: BOT_SAMPLE_NOW - 4 * SECOND },
+  positionsCheckedTs: BOT_SAMPLE_NOW - 9 * SECOND,
+  quietSinceTs: null,
   strategy: bodyHash(defaultPlan().rule),
   openEnds: true,
   shares: true,
@@ -631,7 +634,8 @@ const RUNNING: BotStatus & BotStatusDetails = {
 
 /**
  * An older bot: it says nothing about money settings, open ends, shares of the
- * account or the measured edge, because it does not know them.
+ * account, the measured edge or its last check of the positions, because it does
+ * not know them.
  */
 const {
   money: _money,
@@ -642,6 +646,8 @@ const {
   shares: _shares,
   worth: _worth,
   edge: _edge,
+  positionsCheckedTs: _checkedTs,
+  quietSinceTs: _quietTs,
   ...OLDER
 } = RUNNING
 const OFF: BotStatus = {
@@ -893,6 +899,7 @@ async function writeScene(
       grows: true,
     }
     await writeBotStatus(store, viewer, { ...newest, revision })
+    await writeSetupTests(store, viewer)
     clock.now = RUN_START - 40 * SECOND
     const assigned = await sendCommand(tools, {
       kind: "assign_set",
@@ -911,6 +918,7 @@ async function writeScene(
       armedUntil: control.armedUntil,
       note: `Trading ${SET_LEGS.length} strategies on paper money.`,
       legs: SET_LEGS,
+      turns: SET_TURNS,
       // What the two made is what the run made, and nothing is open.
       cash: PAPER_SETTINGS.money.bankroll + made,
       atRisk: 0,

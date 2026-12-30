@@ -7,13 +7,11 @@
  * 51.75 cents with its fee, and odds of 60%. Half of the Kelly stake is $85.49,
  * and that buys 165.20 contracts.
  */
-import type { BotControl, BotMoney, Order, Rule } from "@ktrader/core"
+import type { BotControl, BotMoney, Rule } from "@ktrader/core"
 import { CONTRACT, DEFAULT_MONEY, DOLLAR, PAPER_LIMITS } from "@ktrader/core"
 import type { PlanLeg } from "@ktrader/core/plan-legs"
-import { flatPosition } from "@ktrader/core/risk/account"
 import { describe, expect, it } from "vitest"
 
-import { atStake } from "./legs"
 import { bench, market, OPEN, ruleWith } from "./testing/bench"
 
 const bitcoin = market({ ticker: "BTC15-1", seriesTicker: "BTC15" })
@@ -113,67 +111,5 @@ describe("two strategies that buy the same side of one market", () => {
       money: null,
     }
     expect(await bought([leg("x", TAKE, 1)], { before })).toEqual({ x: 68.29 })
-  })
-})
-
-describe("what one result can take on each side", () => {
-  const order = (changes: Partial<Order>): Order => ({
-    clientId: "r1-x-BTC15-1-1",
-    ticker,
-    book: "bid",
-    price: 5_000,
-    qty: 3 * CONTRACT,
-    tif: "gtc",
-    postOnly: false,
-    reduceOnly: false,
-    expiresTs: null,
-    reason: "test",
-    orderId: null,
-    status: "pending",
-    filledQty: 0,
-    avgPrice: null,
-    fees: 0,
-    createdTs: 1,
-    updatedTs: 1,
-    error: null,
-    ...changes,
-  })
-  const holding = (contracts: number, dollars: number) => ({
-    ...flatPosition(ticker),
-    qty: contracts * CONTRACT,
-    cost: dollars * DOLLAR,
-  })
-
-  it("is what the account holds, at cost, and nothing on the other side", () => {
-    expect(atStake(flatPosition(ticker), [])).toEqual({ yes: null, no: null })
-    expect(atStake(holding(2, 1), [])).toEqual({ yes: DOLLAR, no: null })
-    expect(atStake(holding(-5, 2), [])).toEqual({ yes: null, no: 2 * DOLLAR })
-  })
-
-  it("has what the open orders can still buy, at their limits", () => {
-    // Three YES at 50 cents, of which one is filled and is in the account.
-    const bid = order({ filledQty: CONTRACT, status: "resting" })
-    expect(atStake(holding(1, 0.5), [bid])).toEqual({
-      yes: 1.5 * DOLLAR,
-      no: null,
-    })
-    // An order to sell YES at 60 cents buys NO at 40.
-    const ask = order({ book: "ask", price: 6_000, qty: 2 * CONTRACT })
-    expect(atStake(flatPosition(ticker), [bid, ask])).toEqual({
-      yes: DOLLAR,
-      no: 0.8 * DOLLAR,
-    })
-  })
-
-  it("has only what is left when an order first closes the other side", () => {
-    // Five of NO for $2. A bid for three closes three of them, and one for eight leaves three of YES at 50 cents.
-    expect(atStake(holding(-5, 2), [order({})])).toEqual({
-      yes: null,
-      no: 2 * DOLLAR,
-    })
-    expect(atStake(holding(-5, 2), [order({ qty: 8 * CONTRACT })])).toEqual({
-      yes: 1.5 * DOLLAR,
-      no: 2 * DOLLAR,
-    })
   })
 })

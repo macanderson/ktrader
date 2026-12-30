@@ -597,6 +597,7 @@ function botSample({
             checkpoint: null,
             notes: [],
           },
+          setupTests: {},
         }}
       />
     </>

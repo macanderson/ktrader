@@ -698,18 +698,16 @@ describe("a bot that trades several strategies at once", () => {
         .filter((row) => row[key].includes("paper"))
         .map(({ ref }) => ref)
     const both = ["version:learned-odds@2", "version:learned-odds@4"]
-    expect((await readStrategiesPage(tools)).strategiesOn).toEqual({
-      paper: 1,
-      real: 1,
-    })
+    const page = () => readStrategiesPage(tools)
+    expect((await page()).strategiesOn).toEqual({ paper: 1, real: 1 })
+    // Nobody chose a strategy yet, so another one takes nobody's place.
+    expect((await page()).canAdd).toEqual({ paper: false, real: false })
     await assignSet(store, viewer, NOW, LEGS)
     expect(await refsWith("assigned")).toEqual(both)
     expect(await refsWith("trading")).toEqual([])
     // The buttons ask before one strategy takes the place of both.
-    expect((await readStrategiesPage(tools)).strategiesOn).toEqual({
-      paper: 2,
-      real: 1,
-    })
+    expect((await page()).strategiesOn).toEqual({ paper: 2, real: 1 })
+    expect((await page()).canAdd).toEqual({ paper: true, real: false })
     await writeBotStatus(store, viewer, {
       ...STATUS,
       strategy: bodyHash(FAVORITES),
@@ -719,6 +717,20 @@ describe("a bot that trades several strategies at once", () => {
       })),
     })
     expect(await refsWith("trading")).toEqual(both)
+  })
+
+  it("says which bots can trade one more strategy beside the one that somebody chose", async () => {
+    const store = blobStore()
+    const tools = toolsFor("one-more", store, () => Promise.resolve(null))
+    const { viewer } = tools.paper
+    const canAdd = async () => (await readStrategiesPage(tools)).canAdd
+    await assignRule(store, viewer, NOW, FAVORITES)
+    expect(await canAdd()).toEqual({ paper: true, real: false })
+    // An older bot trades one strategy at a time.
+    await writeBotStatus(store, viewer, STATUS)
+    expect(await canAdd()).toEqual({ paper: false, real: false })
+    await writeBotStatus(store, viewer, { ...STATUS, sets: true })
+    expect(await canAdd()).toEqual({ paper: true, real: false })
   })
 
   it("says where the stake of a part that grows is, by the bot's own reading", async () => {

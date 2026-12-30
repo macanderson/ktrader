@@ -119,9 +119,9 @@ function fillsOf(
 }
 
 /**
- * Every decision on the market `ticker` that is on record, oldest first and one
- * for each turn. Where the status and the log tell of the same turn, the status
- * says what the bot saw and the log what the order brought.
+ * Every decision of one strategy on the market `ticker` that is on record, oldest
+ * first and one for each turn. Where the status and the log tell of the same turn,
+ * the status says what the bot saw and the log what the order brought.
  */
 export function decisionsOf(
   ticker: string,
@@ -130,12 +130,18 @@ export function decisionsOf(
     log: readonly SignalEntry[]
     /** How often the rule decides. Null for a rule that decides at any moment. */
     everyMs: number | null
+    /** The strategy, where the bot trades several (`PlanLeg.id`). Null for the one rule of a plan. */
+    leg: string | null
   }
 ): Decision[] {
-  const { turns, log, everyMs } = told
+  const { turns, log, everyMs, leg } = told
+  // What does not name its strategy comes from a run of one rule, or from an older bot.
+  const isIts = (one: { leg?: string }): boolean =>
+    one.leg === undefined || one.leg === leg
   const found = new Map<number, Decision>()
   for (const { seq, line } of log.toSorted((a, b) => a.seq - b.seq)) {
-    if (line.kind !== "signal" || line.ticker !== ticker) continue
+    if (line.kind !== "signal" || line.ticker !== ticker || !isIts(line))
+      continue
     const decision = decisionOfSignal(line, everyMs)
     found.set(decision.turn, {
       ...decision,
@@ -143,7 +149,7 @@ export function decisionsOf(
     })
   }
   for (const turn of turns) {
-    if (turn.ticker !== ticker) continue
+    if (turn.ticker !== ticker || !isIts(turn)) continue
     const decision = decisionOfTurn(turn)
     const logged = found.get(turn.turn)
     found.set(turn.turn, {

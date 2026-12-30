@@ -16,6 +16,7 @@ import { LIMIT_FIELDS } from "../../app/bot/limits"
 import { sizingSentence } from "../../app/bot/money"
 import { OLD_FOR_SETS } from "../../app/bot/plan-words"
 import { planOfSetup } from "../../app/bot/setups"
+import { writeSetupTests } from "../../e2e/bot-setup-tests"
 import {
   ENDS_PAPER_RUN,
   OPENS_PAPER_RUN,
@@ -203,6 +204,40 @@ describe("several strategies", () => {
       )
       expectSame(said, after)
     }
+  })
+
+  it("reads the K scores of each setup, in the order of the card", async () => {
+    const scoresOf = async (): Promise<object[]> => {
+      const read = await invoke("bot_status", { side: "paper" }, asker)
+      if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
+      const { bestSetups } = read.value.value as {
+        bestSetups: { setups: { name: string; kScores: object }[] }
+      }
+      return bestSetups.setups.map(({ name, kScores }) => ({ name, kScores }))
+    }
+    const [coins, both, alone] = BEST_SETUPS.map(({ name }) => name)
+    const none = { none: "K scores: not tested yet." }
+    expect(await scoresOf()).toEqual(
+      [coins, both, alone].map((name) => ({ name, kScores: none }))
+    )
+    await writeSetupTests(tools.store, OWNER)
+    const testedOn = (days: number, from: string) =>
+      `These scores come from ${days} days of prices, ${from} to Dec 27.`
+    expect(await scoresOf()).toMatchObject([
+      {
+        name: both,
+        kScores: {
+          kProfitScore: 40,
+          kSafetyScore: 60,
+          testedOn: testedOn(60, "Oct 28"),
+        },
+      },
+      { name: alone, kScores: { kProfitScore: 30, kSafetyScore: 70 } },
+      {
+        name: coins,
+        kScores: { kProfitScore: 20, testedOn: testedOn(30, "Nov 27") },
+      },
+    ])
   })
 
   it("keeps what the bot has when it is sent back as bot_status shows it", async () => {

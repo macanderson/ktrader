@@ -2,12 +2,16 @@
  * What the Live tab says about the 15-minute contract that trades right now: the
  * call, the bot's own decisions, what it holds and what waits. It joins three
  * sources that know nothing of each other: the bot's status, its signal log, and
- * the prices that this browser reads by itself.
+ * the prices that this browser reads by itself, which are Bitcoin's alone.
+ *
+ * A bot can trade several strategies on several coins. The tab shows one of them at
+ * a time, a `LivePart`, and lists what each one did on its contract (`partsNow`).
  */
 import type { MarketKind, Order, Position, Rule, Side } from "@ktrader/core"
-import { ruleOf } from "@ktrader/core/bot"
+import { defaultPlan } from "@ktrader/core/bot"
 import type { WindowView } from "@ktrader/core/desk"
 import { quoteAge } from "@ktrader/core/market"
+import { legsOf } from "@ktrader/core/plan-legs"
 import { type Decision, decisionsOf } from "@ktrader/core/records/decisions"
 import { ownTradeOf } from "@ktrader/core/records/own-trades"
 import type { OwnTrade } from "@ktrader/core/records/own-trades"
@@ -20,6 +24,9 @@ import {
   turnsOf,
 } from "@ktrader/core/sim/turn-reading"
 import type { Price } from "@ktrader/core/units"
+import { BITCOIN_15M, upDownOf } from "@ktrader/kalshi/coins"
+import type { UpDownSeries } from "@ktrader/kalshi/coins"
+import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import { currentWindow, parseMarket } from "@ktrader/kalshi/tickers"
 
 import { kindOf, tradeWords } from "../../lib/records"
@@ -35,6 +42,25 @@ const STOPPED_MS = 5_000
 const WORTH_MS = 10_000
 /** The bot's decision is in its status a few seconds after its turn. */
 const DECIDING_MS = 12_000
+
+/** One strategy of the bot on one of its series. */
+export interface LivePart {
+  /** Names it on the page. */
+  key: string
+  /** `PlanLeg.id`. Null for a plan of one rule. */
+  leg: string | null
+  rule: Rule
+  series: string
+}
+
+/** What a part decided on the contract that trades now. */
+export interface PartNow {
+  part: LivePart
+  /** Its newest buy. */
+  bought: Decision | null
+  /** Its newest decision of any kind. */
+  last: Decision | null
+}
 
 /** The part of the desk that counts here. */
 type Current = Pick<WindowView, "spec" | "quote">
@@ -76,6 +102,13 @@ export interface Waiting {
 }
 
 export interface LiveView {
+  part: LivePart
+  /** Every strategy of the bot on every one of its series, in the order of its plan. */
+  parts: PartNow[]
+  /** The newest buy of each part on the contract that trades now, newest first. */
+  calls: Decision[]
+  /** Whether this browser reads prices of this contract by itself. */
+  readsPrices: boolean
   /** Null during Kalshi's weekly maintenance. */
   window: { ticker: string; openTs: number; closeTs: number } | null
   /** The rule that the live call goes by. */
@@ -83,6 +116,8 @@ export interface LiveView {
   call: Call
   /** What the rule makes of the prices right now. Null without prices of this contract. */
   live: TurnReading | null
+  /** What the bot itself saw at its last turn on this contract. */
+  told: TurnReading | null
   /** The prices are too old to act on. */
   isOld: boolean
   /** Whether a bot is at work that will decide on this contract. */
@@ -179,35 +214,71 @@ function cellsOf(
   })
 }
 
-/** The bot's decisions on the market `ticker`, oldest first. */
-export const decisionsOn = (
-  ticker: string,
-  { control, status }: Pick<BotReading, "control" | "status">,
-  history: Pick<BotHistory, "log"> | null
-): Decision[] =>
-  decisionsOf(ticker, {
+/** Every strategy that the bot trades, on every one of its series. */
+export const livePartsOf = ({
+  control: { plan },
+}: Pick<BotReading, "control">): LivePart[] =>
+  legsOf(plan ?? defaultPlan(), DEFAULT_SERIES).flatMap(
+    ({ id, rule, markets }) =>
+      markets.map(({ series }) => ({
+        key: `${id ?? ""} ${series}`,
+        leg: id,
+        rule,
+        series,
+      }))
+  )
+
+/** The 15-minute contracts that the tab shows for a part. A rule for the hourly ladders is shown beside Bitcoin's. */
+const upDownFor = ({ series }: LivePart): UpDownSeries =>
+  upDownOf(series) ?? BITCOIN_15M
+
+/** The part's decisions on the contract that trades now, oldest first. */
+function decisionsOn(
+  part: LivePart,
+  { status }: Pick<BotReading, "status">,
+  history: Pick<BotHistory, "log"> | null,
+  now: number
+): Decision[] {
+  const window = currentWindow(now, upDownFor(part))
+  if (window === null) return []
+  return decisionsOf(window.ticker, {
     turns: status?.turns ?? [],
     log: history?.log.state === "ready" ? history.log.entries : [],
-    everyMs: everyMsOf(ruleOf(control)),
+    everyMs: everyMsOf(part.rule),
+    leg: part.leg,
   })
+}
 
-/** Every buy on the contract that trades now, for the alert. */
-export function buysNow(
+const isBuy = ({ outcome }: Decision): boolean => outcome === "bought"
+
+/** Every buy on the contracts that trade now, for the alert. */
+export const buysNow = (
   reading: BotReading,
   history: BotHistory | null,
   now: number
-): Decision[] {
-  const window = currentWindow(now)
-  return window === null
-    ? []
-    : decisionsOn(window.ticker, reading, history).filter(
-        ({ outcome }) => outcome === "bought"
-      )
-}
+): Decision[] =>
+  livePartsOf(reading).flatMap((part) =>
+    decisionsOn(part, reading, history, now).filter(isBuy)
+  )
+
+const partsNow = (
+  reading: BotReading,
+  history: BotHistory | null,
+  now: number
+): PartNow[] =>
+  livePartsOf(reading).map((part) => {
+    const decisions = decisionsOn(part, reading, history, now)
+    return {
+      part,
+      bought: decisions.findLast(isBuy) ?? null,
+      last: decisions.at(-1) ?? null,
+    }
+  })
 
 export function liveView({
   reading,
   history,
+  part,
   current,
   call: heard,
   now,
@@ -215,18 +286,20 @@ export function liveView({
 }: {
   reading: BotReading
   history: BotHistory | null
+  /** The one that is shown: one of `livePartsOf`. */
+  part: LivePart
   /** The 15-minute contract that this browser reads prices of. */
   current: Current | null
-  /** What the rule makes of those prices. */
+  /** What the rule of the part makes of those prices. */
   call: TurnReading | null
   /** By the clock of the server that read the status. */
   now: number
   /** By the clock that the prices in this browser go by. Null until it runs. */
   clock: number | null
 }): LiveView {
-  const { control, status } = reading
-  const rule = ruleOf(control)
-  const listed = currentWindow(now)
+  const { status } = reading
+  const { rule, leg } = part
+  const listed = currentWindow(now, upDownFor(part))
   const window = listed && {
     ticker: listed.ticker,
     openTs: listed.openTs,
@@ -240,8 +313,9 @@ export function liveView({
     (live.ageMs === null ||
       live.ageMs > FRESH_MS ||
       (clock !== null && clock - live.ts > STOPPED_MS))
-  const decisions = window ? decisionsOn(window.ticker, reading, history) : []
-  const bought = decisions.findLast(({ outcome }) => outcome === "bought")
+  const decisions = decisionsOn(part, reading, history, now)
+  const bought = decisions.findLast(isBuy)
+  const parts = partsNow(reading, history, now)
   const isDeciding = status?.state === "running" && !isSilent(reading, now)
   const nextTs = window && isDeciding ? nextTurn(rule, window, now) : null
   const price = live?.sides.find(({ side }) => side === live.side)?.price
@@ -256,10 +330,23 @@ export function liveView({
   })()
   const positions = status?.positions ?? []
   return {
+    part,
+    parts,
+    calls: parts
+      .flatMap((one) => one.bought ?? [])
+      .sort((a, b) => b.turn - a.turn),
+    readsPrices: upDownFor(part) === BITCOIN_15M,
     window,
     rule,
     call,
     live,
+    told:
+      status?.turns?.findLast(
+        (turn) =>
+          turn.ticker === window?.ticker &&
+          (turn.leg === undefined || turn.leg === leg) &&
+          turn.sides.length > 0
+      ) ?? null,
     isOld,
     isDeciding,
     last: decisions.at(-1) ?? null,

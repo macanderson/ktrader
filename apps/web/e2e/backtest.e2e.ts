@@ -395,9 +395,12 @@ test("practices on made-up contracts without storage", async ({
     expect(await accessibilityProblems(page)).toEqual([])
     await page.keyboard.press("Tab")
     await expect(numbers).toBeFocused()
-    await page.keyboard.press("End")
+    // The browser drops a key that comes before it has laid out the box, so one press is not enough on a slow machine.
     await expect
-      .poll(() => numbers.evaluate((box) => box.scrollTop))
+      .poll(async () => {
+        await page.keyboard.press("End")
+        return numbers.evaluate((box) => box.scrollTop)
+      })
       .toBeGreaterThan(0)
   }
 })

@@ -1,103 +1,48 @@
-import type { MarketBars } from "@ktrader/core"
 import { BOT_REACTION } from "@ktrader/core"
 import { DEFAULT_ACCOUNT, runMoneyOf } from "@ktrader/core/account"
 import { runBacktest } from "@ktrader/core/sim/backtest"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
-import type { DocumentStore, Viewer } from "@ktrader/db"
-import { memoryStore, publishDataset, saveShard } from "@ktrader/db"
+import type { DocumentStore } from "@ktrader/db"
+import { memoryStore } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
 import type { Clock } from "../clock"
-import { systemClock } from "../clock"
 import { readScores, scoresDocument } from "../scores"
 import type { StrategyScore } from "../scores"
-import { windowAt } from "../testing/fake-past"
 import { takeLease } from "./lease"
+import { SCORING } from "./score-days"
 import {
   runScoreStrategies,
   SCORE_LEASE,
-  SCORING,
   type ScoredDataset,
   type ScoredStrategy,
 } from "./score-strategies"
 import { blobLike } from "./testing/market"
+import {
+  ALWAYS,
+  BEGIN,
+  BTC,
+  clockAt,
+  DAY,
+  dayOfMarkets,
+  ETH,
+  HOURLY,
+  MINUTE,
+  NIGHTLY,
+  NOW,
+  OWNER,
+  publish,
+  SECOND,
+  usual,
+  versionWhere,
+  watched,
+  WINDOW,
+} from "./testing/scores"
 
-const SECOND = 1_000
-const MINUTE = 60 * SECOND
-const DAY = 24 * 60 * MINUTE
-const WINDOW = 15 * MINUTE
-/** A Sunday at midnight UTC. */
-const BEGIN = Date.UTC(2026, 10, 1)
-const NOW = BEGIN + 60 * DAY
-const OWNER: Viewer = { userId: "owner", role: "owner" }
-const BTC: ScoredDataset = { id: "btc-15m", series: "KXBTC15M" }
-const ETH: ScoredDataset = { id: "eth-15m", series: "KXETH15M" }
-const HOURLY: ScoredDataset = { id: "btc-hourly", series: "KXBTCD" }
-
-/** Up costs 50 cents all the time and wins seven times out of ten: any way to buy it makes something. */
-const ALWAYS: ScoredStrategy = {
-  id: "always",
-  hash: "always-hash",
-  rule: { ...ruleOf("learned-odds"), entry: { kind: "always", side: "yes" } },
-}
-
-function ruleOf(part: string): ScoredStrategy["rule"] {
-  const found = STRATEGY_VERSIONS.find(({ id }) => id.startsWith(part))
-  if (!found) throw new Error(`The catalog has no ${part}.`)
-  return found.rule
-}
-
-const versionWhere = (
-  test: (version: (typeof STRATEGY_VERSIONS)[number]) => boolean
-): ScoredStrategy => {
-  const found = STRATEGY_VERSIONS.find(test)
-  if (!found) throw new Error("The catalog has no such version.")
-  return found
-}
-const NIGHTLY = versionWhere(
-  ({ rule }) => "numbers" in rule.entry && rule.entry.numbers === "nightly"
-)
 const LADDER = versionWhere(({ rule }) => rule.market === "above")
 const PLAIN = STRATEGY_VERSIONS.filter(
   ({ rule }) => rule.market === "updown"
 ).slice(0, 3)
-
-function clockAt(start: number): Clock & { pass(ms: number): void } {
-  let now = start
-  return { ...systemClock, now: () => now, pass: (ms) => void (now += ms) }
-}
-
-/** The windows of one UTC day. With `nightly`, the nightly numbers gave odds too. */
-const dayOfMarkets = (day: number, nightly?: number): MarketBars[] =>
-  Array.from({ length: DAY / WINDOW }, (_, i) =>
-    // Our odds say up a little more often than its price does: the account grows slowly.
-    windowAt(BEGIN + day * DAY + (i + 1) * WINDOW, 0.52, nightly)
-  )
-
-async function publish(
-  store: DocumentStore,
-  dataset: ScoredDataset,
-  days: MarketBars[][]
-): Promise<void> {
-  const shards = []
-  for (const markets of days)
-    shards.push(await saveShard(store, dataset.id, markets))
-  await publishDataset(
-    store,
-    {
-      id: dataset.id,
-      title: dataset.id,
-      kind: dataset.series === "KXBTCD" ? "above" : "updown",
-      stepMs: MINUTE,
-      // The newest day is locked: the nightly tests take it too.
-      lockedFrom: BEGIN + (days.length - 1) * DAY,
-      source: "Made up for a test.",
-    },
-    shards
-  )
-}
-const usual = (days: number): MarketBars[][] =>
-  Array.from({ length: days }, (_, day) => dayOfMarkets(day))
 
 const run = (
   store: DocumentStore,
@@ -119,6 +64,8 @@ const run = (
     viewer: OWNER,
     catalog,
     datasets,
+    // `score-sets.test.ts` is about them.
+    sets: [],
     deadline: clock.now() + seconds * SECOND,
   })
 
@@ -127,20 +74,6 @@ const linesOf = async (
   id = "btc-15m"
 ): Promise<Record<string, StrategyScore>> =>
   (await readScores(store, OWNER, id))?.strategies ?? {}
-
-/** A store that writes down the order in which the documents of scores are written. */
-function watched(
-  store: DocumentStore,
-  onWrite: (name: string) => void = () => undefined
-): DocumentStore {
-  return {
-    ...store,
-    compareAndSwap(name, body, etag) {
-      if (name.startsWith("strategies/")) onWrite(name)
-      return store.compareAndSwap(name, body, etag)
-    },
-  }
-}
 
 describe("runScoreStrategies", () => {
   it("gives each strategy the numbers of the Backtest page's own test on every day, locked ones too", async () => {
@@ -243,6 +176,7 @@ describe("runScoreStrategies", () => {
       viewer: OWNER,
       catalog: [ALWAYS],
       datasets: [BTC],
+      sets: [],
       deadline: NOW + 800 * SECOND,
       maxMarkets: 2 * (DAY / WINDOW) + 1,
     })

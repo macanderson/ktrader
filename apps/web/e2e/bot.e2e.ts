@@ -182,6 +182,7 @@ test.describe("Bot", () => {
     await expect(status).toContainText("Paper money")
     await expect(status).toContainText("Running")
     await expect(status).toContainText(/Last heard (just now|\d+ s ago)/)
+    await expect(status).toContainText(/Positions checked \d+ s ago/)
     await expect(status).toContainText(
       "Trades Learned odds 5: favorites, pays up to 10¢ more with paper money, until Dec 29, 1:04 PM."
     )
@@ -804,6 +805,15 @@ test.describe("Bot", () => {
     await expect(best).toContainText(
       "Ethereum, Solana, and XRP, 25% of the stake each to start with: Learned odds 10"
     )
+    // Each one has the scores of its nightly test, and the highest K Profit Score stands first.
+    await expect(best.getByRole("group", { name: "K scores" })).toHaveCount(3)
+    await expect(best).toContainText(
+      "These scores come from 30 days of prices, Nov 27 to Dec 27."
+    )
+    await expect(setups.first()).toHaveAttribute(
+      "aria-label",
+      "Start over with $100 on Bitcoin, both rules"
+    )
     await looksRight(page, "bot-best-setups")
     await best
       .getByRole("button", { name: "on Four coins, five strategies" })
@@ -1379,6 +1389,29 @@ test.describe("Bot", () => {
     await expect(panel(main, "Bot status")).toContainText(
       "Trades 2 strategies with paper money"
     )
+    // What each did on its contract. The first one fills the rest of the tab.
+    const now = panel(main, "Every strategy right now").getByRole("button")
+    await expect(now).toHaveCount(2)
+    await expect(now.nth(0)).toContainText("Bitcoin")
+    await expect(now.nth(0)).toContainText("No buy at 2:22 PM")
+    await expect(now.nth(1)).toContainText("Ethereum")
+    await expect(now.nth(1)).toContainText("UPbought at 2:21 PM for 80¢")
+    await expect(panel(main, "Bot status")).toContainText(
+      "Ethereum, called at 2:21 PM"
+    )
+    await expect(panel(main, "Bot's call on Bitcoin")).toContainText(
+      "At 2:22 PM the bot passed"
+    )
+    await now.nth(1).click()
+    await expect(now.nth(1)).toHaveAttribute("aria-pressed", "true")
+    const call = panel(main, "Bot's call on Ethereum")
+    await expect(call).toContainText("UP called at 2:21 PM")
+    // This browser has no prices of Ethereum, so the numbers are those of the bot, with their time.
+    await expect(call).toContainText("UP cost at 2:22 PM83¢")
+    const decided = panel(main, "Every decision on this Ethereum contract")
+    await expect(decided.getByText("Bought", { exact: true })).toHaveCount(1)
+    await expect(decided.getByText("No buy", { exact: true })).toHaveCount(2)
+    await looksRight(page, "bot-set-live")
     await show(main, "Setup")
     const strategies = panel(main, "Strategies")
     const cards = strategies.getByRole("listitem")

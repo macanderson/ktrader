@@ -20,7 +20,7 @@ const REASONS: Record<Reason, string> = {
   news: "news was due",
   paused: "the rule paused after its last order",
   most_buys: "the rule had bought as often as it may in the window",
-  size: "the order would have been too small or too late",
+  size: "the order would have been too small or too late, or the whole stake was already bought",
   no_odds:
     "there were no odds, as when the price of the coin is too old or missing",
   no_price: "the contract had no price",

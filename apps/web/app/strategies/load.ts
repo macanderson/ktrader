@@ -5,7 +5,7 @@
  * answer leaves its part out and says so in `problems`.
  */
 import type { BacktestStats, BotPlan, Rule } from "@ktrader/core"
-import { defaultPlan, isBotSilent } from "@ktrader/core"
+import { defaultPlan, isBotSilent, knowsSets } from "@ktrader/core"
 import type { RunMoney } from "@ktrader/core/account"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import { growsFrom, rulesOf } from "@ktrader/core/plan-legs"
@@ -143,6 +143,8 @@ export interface StrategiesRead {
   isPaperRun: boolean
   /** How many strategies each bot trades, or will from its next start on. 1 for a bot that nobody can read. */
   strategiesOn: Record<BotSide, number>
+  /** True for a bot that was given a strategy and can trade another one beside it. */
+  canAdd: Record<BotSide, boolean>
   /** When the newest nightly test ran. Null while none has. */
   testedTs: number | null
   problems: string[]
@@ -408,6 +410,13 @@ function assignedHashes(reading: BotReading | null): (string | null)[] | null {
   return hashesOf(reading.control.plan ?? defaultPlan())
 }
 
+/** A bot that nobody chose a strategy for has none to keep: its first start would take the default one. */
+const canAddTo = (reading: BotReading | null): boolean =>
+  assignedHashes(reading) !== null &&
+  reading !== null &&
+  reading.control.plan !== null &&
+  knowsSets(reading.status)
+
 /** What the bot says of its run while it is on one. Null else, and while the bot is silent. */
 function runningStatus(reading: BotReading | null): BotReading["status"] {
   const status = reading?.status
@@ -453,6 +462,7 @@ export interface StrategyResult {
   row: StrategyRow
   isPaperRun: boolean
   strategiesOn: Record<BotSide, number>
+  canAdd: Record<BotSide, boolean>
   problems: string[]
 }
 
@@ -473,9 +483,24 @@ const titleOf = ({ ref, name }: StrategyRow): string => {
 export async function readStrategiesPage(
   bots: Record<BotSide, BotTools>
 ): Promise<StrategiesRead> {
-  const { strategies, own, isPaperRun, strategiesOn, testedTs, problems } =
-    await readEverything(bots)
-  return { strategies, own, isPaperRun, strategiesOn, testedTs, problems }
+  const {
+    strategies,
+    own,
+    isPaperRun,
+    strategiesOn,
+    canAdd,
+    testedTs,
+    problems,
+  } = await readEverything(bots)
+  return {
+    strategies,
+    own,
+    isPaperRun,
+    strategiesOn,
+    canAdd,
+    testedTs,
+    problems,
+  }
 }
 
 /**
@@ -487,14 +512,14 @@ export async function readStrategyResults(
   bots: Record<BotSide, BotTools>,
   which: { hash: string } | { bot: BotSide }
 ): Promise<(StrategyResult | null)[]> {
-  const { byHash, assigned, isPaperRun, strategiesOn, problems } =
+  const { byHash, assigned, isPaperRun, strategiesOn, canAdd, problems } =
     await readEverything(bots)
   const hashes = "bot" in which ? (assigned[which.bot] ?? [null]) : [which.hash]
   // One rule on two coins is one strategy.
   return [...new Set(hashes)].map((hash) => {
     const row = hash === null ? undefined : byHash.get(hash)
     return row
-      ? { title: titleOf(row), row, isPaperRun, strategiesOn, problems }
+      ? { title: titleOf(row), row, isPaperRun, strategiesOn, canAdd, problems }
       : null
   })
 }
@@ -635,6 +660,10 @@ async function readEverything(
     strategiesOn: {
       paper: assigned.paper?.length ?? 1,
       real: assigned.real?.length ?? 1,
+    },
+    canAdd: {
+      paper: canAddTo(readings.paper),
+      real: canAddTo(readings.real),
     },
     testedTs: nightly
       .flatMap(({ lines }) => Object.values(lines))

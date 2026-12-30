@@ -15,6 +15,7 @@
  */
 import type { BotPlan, EdgeStatus } from "./bot"
 import type { MarketSpec } from "./market"
+import type { StakeShares } from "./money"
 import type { Position } from "./orders"
 import type { Rule, RuleMarket } from "./rule"
 import { hashOf } from "./rules/hash"
@@ -48,6 +49,21 @@ export const growsFrom = ({
   grows,
 }: Pick<PlanMarket, "share" | "grows">): number =>
   grows && share < 1 ? share : 1
+
+/**
+ * What the stake of one trade on this market is multiplied by, for the bot and for the
+ * test of a set (`sim/account.ts`).
+ *
+ * @param read The share that `readEdge` says with `growsFrom(market)` as its `from`, or that `from` itself while the stakes do not follow the edge.
+ */
+export const stakeShares = (
+  market: Pick<PlanMarket, "share" | "grows">,
+  read: number
+): Required<Pick<StakeShares, "edge" | "share">> =>
+  // What a part that grows reads is its share itself, so no edge comes off it a second time.
+  growsFrom(market) < 1
+    ? { edge: 1, share: read }
+    : { edge: read, share: market.share }
 
 /** Whether a market of one of these strategies grows. A bot has to know the field to read them. */
 export const someGrow = (

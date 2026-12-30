@@ -1,16 +1,17 @@
 /**
- * What the nightly tests made: for each dataset one document,
- * `strategies/<user>/scores/<datasetId>.json`, with one line for each strategy
- * of the catalog. `jobs/score-strategies.ts` writes it. The Strategies page and
- * the health check read it.
+ * What the nightly tests made. `jobs/score-strategies.ts` writes two kinds of documents:
  *
- * A line is the test of its `parts`, each with its share of one account, and stands
- * under a key. A single strategy is one part with the whole share, and its key is
- * the `bodyHash` of its rule. A set of several strategies in one account would be
- * a line with more parts and a key of its own.
+ * - `strategies/<user>/scores/<datasetId>.json`, one for each dataset, with a line for
+ *   each strategy of the catalog under the `bodyHash` of its rule. The Strategies page
+ *   and the health check read it.
+ * - `strategies/<user>/scores/sets.json`, with a line for each set of strategies that
+ *   the card "Our best setup" starts in one account, under its `setKey`. A set can read
+ *   several datasets, so it has no place in the document of one. The card and the health
+ *   check read it.
  */
 import type { BacktestStats, BacktestVerdict } from "@ktrader/core"
 import type { RunMoney } from "@ktrader/core/account"
+import type { PlanMarket } from "@ktrader/core/plan-legs"
 import {
   type DocumentStore,
   type JsonDocument,
@@ -72,6 +73,42 @@ export interface ScoresRecord {
   seen?: { version: string; ts: number }
 }
 
+/** One strategy of a set: what it trades, its share, and whether that share grows (`PlanMarket`). */
+export interface SetScorePart extends PlanMarket {
+  /** `bodyHash` of its rule. */
+  hash: string
+}
+
+interface SetScoreBase {
+  /** In the order of the set. */
+  parts: SetScorePart[]
+  testedTs: number
+  /** `info.version` of each dataset that was tested, by its id. */
+  versions: Record<string, string>
+  /** `SCORING` of the job at that time. */
+  scoring: number
+}
+
+/** The test of several strategies in one account. */
+export type SetScore = SetScoreBase &
+  (
+    | {
+        /** The first open and the last close of the days that every strategy of the set has data for. Only those were tested. */
+        from: number
+        through: number
+        /** How many days (UTC) those are. */
+        days: number
+        account: RunMoney
+      }
+    /** Why this set cannot be tested, in plain words. */
+    | { problem: string }
+  )
+
+export interface SetScoresRecord {
+  /** By `setKey`. */
+  sets: Record<string, SetScore>
+}
+
 const base = {
   parts: listOf(shape<ScorePart>({ hash: isId, share: isAmount })),
   testedTs: isMoment,
@@ -115,3 +152,48 @@ export const readScores = async (
   datasetId: string
 ): Promise<ScoresRecord | null> =>
   (await scoresDocument(viewer, datasetId).load(store)).value
+
+const setBase = {
+  parts: listOf(
+    shape<SetScorePart>({
+      hash: isId,
+      series: isId,
+      share: isAmount,
+      grows: (value): value is true | undefined =>
+        value === undefined || value === true,
+    })
+  ),
+  testedTs: isMoment,
+  versions: recordOf(isId),
+  scoring: isCount,
+}
+const isTestedSet = shape<Extract<SetScore, { account: RunMoney }>>({
+  ...setBase,
+  from: isMoment,
+  through: isMoment,
+  days: isCount,
+  account: isRunMoney,
+})
+const isUntestedSet = shape<Extract<SetScore, { problem: string }>>({
+  ...setBase,
+  problem: isText,
+})
+const isSetRecord = shape<SetScoresRecord>({
+  sets: recordOf(
+    (value): value is SetScore => isTestedSet(value) || isUntestedSet(value)
+  ),
+})
+
+export const setScoresDocument = ({
+  userId,
+}: Viewer): JsonDocument<SetScoresRecord> =>
+  jsonDocument(`strategies/${userId}/scores/sets.json`, (saved) =>
+    isSetRecord(saved) ? saved : null
+  )
+
+/** Null while no set was tested, or when the document is damaged. */
+export const readSetScores = async (
+  store: DocumentStore,
+  viewer: Viewer
+): Promise<SetScoresRecord | null> =>
+  (await setScoresDocument(viewer).load(store)).value

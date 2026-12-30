@@ -1,13 +1,13 @@
 "use client"
 
 import type { BotStatusDetails, Desk } from "@ktrader/core"
-import { ruleOf } from "@ktrader/core/bot"
 import { contractsText } from "@ktrader/core/orders"
 import type { Decision } from "@ktrader/core/records/decisions"
 import type { OwnTrade } from "@ktrader/core/records/own-trades"
 import { betterSide } from "@ktrader/core/sim/turn-reading"
 import type { TurnReading } from "@ktrader/core/sim/turn-reading"
 import { priceFromCents, priceToCents } from "@ktrader/core/units"
+import { coinOfTicker } from "@ktrader/kalshi/coins"
 import { contractUrl } from "@ktrader/kalshi/links"
 import { Button } from "@ktrader/ui/components/button"
 import {
@@ -44,8 +44,10 @@ import type {
 import {
   type Cell,
   type Holding,
+  livePartsOf,
   type LiveView,
   liveView,
+  type PartNow,
   type Waiting,
 } from "@/app/bot/live"
 import {
@@ -55,7 +57,9 @@ import {
   goalWords,
   liveWords,
   nextWords,
+  partWords,
 } from "@/app/bot/live-words"
+import { legName, seriesName } from "@/app/bot/plan-words"
 import { paidDollars, signedPaidDollars } from "@/app/bot/small-money"
 import type { Sent } from "@/app/bot/store"
 import { updateCommand } from "@/app/bot/words"
@@ -105,13 +109,20 @@ function SideMark({
   )
 }
 
-const LiveContext = React.createContext<LiveView | null>(null)
+interface Live {
+  view: LiveView
+  /** Shows another strategy of the bot, by the key of its part. */
+  show: (key: string) => void
+}
+
+const LiveContext = React.createContext<Live | null>(null)
 
 const currentOf = (desk: Desk) => desk.current
 
 /**
- * Follows the bot's rule on this browser's own prices, and joins that with what the
- * bot has said. Only what reads it is drawn again when a price moves.
+ * Follows the rule of the strategy that is shown on this browser's own prices, and
+ * joins that with what the bot has said. Only what reads it is drawn again when a
+ * price moves.
  */
 export function LiveViewProvider({
   reading,
@@ -124,26 +135,36 @@ export function LiveViewProvider({
   now: number
   children: React.ReactNode
 }) {
-  const call = useCall(ruleOf(reading.control))
+  const [shown, show] = React.useState<string | null>(null)
+  const parts = livePartsOf(reading)
+  const part = parts.find(({ key }) => key === shown) ?? parts[0]
+  if (part === undefined) throw new Error("A plan has a strategy.")
+  const call = useCall(part.rule)
   const current = useDesk(currentOf)
   const clock = useClock()
-  const view = liveView({ reading, history, current, call, now, clock })
-  return <LiveContext value={view}>{children}</LiveContext>
+  const view = liveView({ reading, history, part, current, call, now, clock })
+  return <LiveContext value={{ view, show }}>{children}</LiveContext>
 }
 
-export function useLiveView(): LiveView {
-  const view = React.use(LiveContext)
-  if (view === null) throw new Error("There is no live view around this.")
-  return view
+function useLive(): Live {
+  const live = React.use(LiveContext)
+  if (live === null) throw new Error("There is no live view around this.")
+  return live
 }
+
+export const useLiveView = (): LiveView => useLive().view
 
 /* At the top of every tab */
 
 /** The contract in five numbers. */
 export function ContractTiles({ now }: { now: number }) {
-  const { window, bought, call, nextTs, holdings, waiting } = useLiveView()
+  const { window, parts, calls, call, nextTs, holdings, waiting } =
+    useLiveView()
   const [held] = holdings
+  // The newest buy of all strategies. The card below tells of the one that is shown.
+  const [bought] = calls
   const side = bought?.side ?? null
+  const coin = parts.length > 1 && bought ? coinOfTicker(bought.ticker) : null
   return (
     <StatRow>
       <StatTile
@@ -161,7 +182,7 @@ export function ContractTiles({ now }: { now: number }) {
         direction={side === null ? undefined : directionFor(side)}
         note={
           bought
-            ? `Called at ${timeOfDay(bought.turn)}`
+            ? `${coin === null ? "Called" : `${coin.name}, called`} at ${timeOfDay(bought.turn)}${calls.length > 1 ? `, and ${calls.length - 1} more` : ""}`
             : nextTs !== null
               ? `Decides next at ${timeOfDay(nextTs)}`
               : call.kind === "none" && call.isOver
@@ -248,6 +269,7 @@ export function LiveTab({
 }) {
   return (
     <div className="grid gap-10">
+      <PartsPanel />
       <BotStrategy />
       <div className="grid items-start gap-x-10 gap-y-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,28rem)]">
         <BotCall now={now} onOwnPrice={onOwnPrice} />
@@ -263,6 +285,54 @@ export function LiveTab({
       {hasReport && <SpeedPanel speed={speed} />}
       <LastResults record={record} failed={failed} onHistory={onHistory} />
     </div>
+  )
+}
+
+/**
+ * What each strategy of a bot that trades several did on its contract. The one that
+ * is pressed is the one that the rest of the tab is about.
+ */
+function PartsPanel() {
+  const { view, show } = useLive()
+  if (view.parts.length < 2) return null
+  return (
+    <Panel
+      title="Every strategy right now"
+      description="What each one did on the contract that trades now. Press one to see its decisions below"
+    >
+      <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {view.parts.map((one) => (
+          <li key={one.part.key} className="grid">
+            <Button
+              variant="outline"
+              aria-pressed={one.part.key === view.part.key}
+              onClick={() => show(one.part.key)}
+              className="h-auto flex-col items-start gap-1 rounded-xl p-4 text-left whitespace-normal aria-pressed:border-foreground"
+            >
+              <span className="font-medium">{seriesName(one.part.series)}</span>
+              <span className="font-normal text-soft">
+                {legName(one.part.rule)}
+              </span>
+              <PartState now={one} />
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  )
+}
+
+function PartState({ now }: { now: PartNow }) {
+  const side = now.bought?.side ?? null
+  return (
+    <span className="flex flex-wrap items-baseline gap-x-1.5 tabular-nums">
+      {side !== null && <SideMark side={side} />}
+      <span
+        className={side === null ? "font-normal text-muted-foreground" : ""}
+      >
+        {partWords(now)}
+      </span>
+    </span>
   )
 }
 
@@ -297,8 +367,11 @@ function BigWords({ view }: { view: LiveView }) {
 }
 
 /** The side that all numbers of the card are about: the one that is called, else the better one. */
-const sideOfInterest = ({ call, live }: LiveView): Side | null =>
-  call.kind === "none" ? live && (betterSide(live)?.side ?? null) : call.side
+const sideOfInterest = (
+  { call }: LiveView,
+  seen: TurnReading | null
+): Side | null =>
+  call.kind === "none" ? seen && (betterSide(seen)?.side ?? null) : call.side
 
 function BotCall({
   now,
@@ -308,19 +381,31 @@ function BotCall({
   onOwnPrice: SaveOwnPrice
 }) {
   const view = useLiveView()
-  const { window, live, isOld, bought, own, target, decimals, isOtherRule } =
-    view
-  const side = sideOfInterest(view)
-  const seen = live?.sides.find((each) => each.side === side) ?? null
+  const { window, live, told, isOld, bought, own, target, decimals } = view
+  const { part, parts, isOtherRule } = view
+  // Without prices of its own the page shows what the bot saw at its last turn, and says when that was.
+  const numbers = live ?? told
+  const side = sideOfInterest(view, numbers)
+  const seen = numbers?.sides.find((each) => each.side === side) ?? null
   const word = side === null ? null : callWord("updown", side)
+  const costs =
+    live === null && told !== null
+      ? `cost at ${timeOfDay(told.turn)}`
+      : "costs now"
   const explained = liveWords(view)
+  const contract =
+    window === null
+      ? "No contract trades right now"
+      : `${timeRange(window.openTs, window.closeTs)}${target === null ? "" : `, UP wins at ${bitcoin(target, decimals)} or above`}`
   return (
     <Panel
-      title="Bot's call"
+      title={
+        parts.length > 1
+          ? `Bot's call on ${seriesName(part.series)}`
+          : "Bot's call"
+      }
       description={
-        window === null
-          ? "No contract trades right now"
-          : `${timeRange(window.openTs, window.closeTs)}${target === null ? "" : `, UP wins at ${bitcoin(target, decimals)} or above`}`
+        parts.length > 1 ? `${legName(part.rule)}. ${contract}` : contract
       }
     >
       <div className={cn(CARD, "@container/call grid gap-6 p-5 md:p-7")}>
@@ -343,13 +428,17 @@ function BotCall({
         <div className="grid gap-6">
           <StatRow className="border-t pt-6">
             <StatTile
-              label={word === null ? "Costs now" : `${word} costs now`}
+              label={
+                word === null
+                  ? `${costs[0]?.toUpperCase()}${costs.slice(1)}`
+                  : `${word} ${costs}`
+              }
               value={seen?.price == null ? null : cents(seen.price)}
               note={live && isOld ? "An old price" : null}
             />
             <StatTile
               label="Buy up to"
-              value={live?.highest == null ? null : cents(live.highest)}
+              value={numbers?.highest == null ? null : cents(numbers.highest)}
               note="The most the rule pays"
             />
             <StatTile
@@ -363,13 +452,22 @@ function BotCall({
                 seen?.edge == null ? undefined : directionOf(seen.edge)
               }
               note={
-                live?.needed == null
+                numbers?.needed == null
                   ? null
-                  : `The rule needs ${cents(live.needed)}`
+                  : `The rule needs ${cents(numbers.needed)}`
               }
             />
           </StatRow>
-          {live !== null && live.sides.length > 0 && <BothSides live={live} />}
+          {numbers !== null && numbers.sides.length > 0 && (
+            <BothSides
+              sides={numbers.sides}
+              caption={
+                live === null
+                  ? `Both sides at ${timeOfDay(numbers.turn)}`
+                  : "Both sides at this moment"
+              }
+            />
+          )}
         </div>
         {bought !== null && bought.side !== null && (
           <OwnPriceForm
@@ -396,11 +494,14 @@ function BotCall({
   )
 }
 
-function BothSides({ live }: { live: TurnReading }) {
+function BothSides({
+  sides,
+  caption,
+}: Pick<TurnReading, "sides"> & { caption: string }) {
   return (
     <DataTable
-      caption="Both sides at this moment"
-      rows={live.sides}
+      caption={caption}
+      rows={sides}
       keyOf={({ side }) => side}
       columns={[
         { head: "Side", cell: ({ side }) => <SideMark side={side} /> },
@@ -734,12 +835,16 @@ function MinuteCell({ cell }: { cell: Cell }) {
 }
 
 function Minutes({ commit }: { commit: string | null }) {
-  const { cells, tellsTurns, live } = useLiveView()
+  const { cells, tellsTurns, live, told, part, parts } = useLiveView()
   if (cells.length === 0) return null
-  const needed = live?.needed ?? null
+  const needed = (live ?? told)?.needed ?? null
   return (
     <Panel
-      title="Every decision on this contract"
+      title={
+        parts.length > 1
+          ? `Every decision on this ${seriesName(part.series)} contract`
+          : "Every decision on this contract"
+      }
       description={`The bot decides once a minute. Each box shows the better side, its odds, its price and its edge after the fee${needed === null ? "" : `, which has to reach ${cents(needed)}`}`}
     >
       <ol className="grid grid-cols-[repeat(auto-fill,minmax(5.25rem,1fr))] gap-2">

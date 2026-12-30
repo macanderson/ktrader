@@ -1,5 +1,6 @@
 import {
   type BotControl,
+  type BotPlan,
   type BotStatus,
   type BotStatusDetails,
   type BotTurn,
@@ -13,11 +14,12 @@ import { market } from "@ktrader/core/flow/testing"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import { readingNow } from "@ktrader/core/sim/turn-reading"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import { upDownOf } from "@ktrader/kalshi/coins"
 import { currentWindow } from "@ktrader/kalshi/tickers"
 import { describe, expect, it } from "vitest"
 
 import type { BotHistory, BotReading } from "./api"
-import { buysNow, createBuyWatch, liveView } from "./live"
+import { buysNow, createBuyWatch, livePartsOf, liveView } from "./live"
 import {
   botWords,
   buyNews,
@@ -25,6 +27,7 @@ import {
   goalWords,
   liveWords,
   nextWords,
+  partWords,
 } from "./live-words"
 import { readingOf } from "./reading"
 
@@ -32,6 +35,11 @@ const SECOND = 1_000
 const MINUTE = 60 * SECOND
 /** 2:22:30 PM in New York. The contract runs from 2:15 to 2:30. */
 const NOW = Date.UTC(2026, 11, 28, 19, 22, 30)
+const need = (series: string) => {
+  const found = upDownOf(series)
+  if (found === null) throw new Error("This series is followed.")
+  return found
+}
 const listed = currentWindow(NOW)
 if (listed === null) throw new Error("A contract trades at this time.")
 const { ticker: TICKER, openTs: OPEN, closeTs: CLOSE } = listed
@@ -187,9 +195,17 @@ const BOUGHT_DOWN: SignalLine[] = [
   },
 ]
 
+/** The one that the page shows first. */
+const firstPart = (reading: BotReading) => {
+  const [first] = livePartsOf(reading)
+  if (first === undefined) throw new Error("A plan has a strategy.")
+  return first
+}
+
 const viewWith = (parts: Partial<Parameters<typeof liveView>[0]> = {}) =>
   liveView({
     reading: readingWith(),
+    part: firstPart(parts.reading ?? readingWith()),
     history: null,
     current: null,
     call: null,
@@ -436,6 +452,83 @@ describe("what is held and what waits", () => {
       "the same as the bot"
     )
     expect(comparedWords(mine, { side: "both", price: 3_700 })).toBeNull()
+  })
+})
+
+describe("a bot that trades several strategies", () => {
+  const ETHER = currentWindow(NOW, need("KXETH15M"))
+  if (ETHER === null) throw new Error("A contract trades at this time.")
+  const plan: BotPlan = {
+    kind: "set",
+    legs: [
+      { id: "btc", rule, markets: [{ series: "KXBTC15M", share: 1 }] },
+      { id: "btc2", rule, markets: [{ series: "KXBTC15M", share: 0.5 }] },
+      { id: "eth", rule, markets: [{ series: "KXETH15M", share: 0.25 }] },
+    ],
+  }
+  const reading = readingWith(
+    {
+      turns: [
+        { ...turnAt(5, 0.63), leg: "btc" },
+        { ...turnAt(5, 0.54), leg: "btc2" },
+        { ...turnAt(6, 0.54), leg: "btc" },
+        { ...turnAt(6, 0.63), leg: "eth", ticker: ETHER.ticker },
+        { ...turnAt(7, 0.54), leg: "eth", ticker: ETHER.ticker },
+      ],
+    },
+    { plan }
+  )
+  const shown = (leg: string) => {
+    const part = livePartsOf(reading).find((one) => one.leg === leg)
+    if (part === undefined) throw new Error("The plan has this strategy.")
+    return viewWith({ reading, part })
+  }
+
+  it("says what each of them did on its own contract", () => {
+    const { parts, calls } = shown("btc")
+    expect(
+      parts.map(({ part, ...did }) => [part.leg, part.series, partWords(did)])
+    ).toEqual([
+      ["btc", "KXBTC15M", "bought at 2:20 PM for 55¢"],
+      ["btc2", "KXBTC15M", "No buy at 2:20 PM"],
+      ["eth", "KXETH15M", "bought at 2:21 PM for 55¢"],
+    ])
+    // The newest buy first, whichever strategy is shown.
+    expect(calls.map(({ ticker }) => ticker)).toEqual([ETHER.ticker, TICKER])
+    expect(shown("btc2").calls).toEqual(calls)
+  })
+
+  it("shows the decisions of one strategy and not of its neighbor on the same contract", () => {
+    const outcomes = (leg: string) =>
+      shown(leg)
+        .cells.filter(({ decision }) => decision !== null)
+        .map(({ minutesLeft, state }) => [minutesLeft, state])
+    expect(outcomes("btc")).toEqual([
+      [10, "bought"],
+      [9, "passed"],
+    ])
+    expect(outcomes("btc2")).toEqual([[10, "passed"]])
+    expect(outcomes("eth")).toEqual([
+      [9, "bought"],
+      [8, "passed"],
+    ])
+  })
+
+  it("shows what the bot saw where this browser reads no prices", () => {
+    const view = shown("eth")
+    expect(view.window?.ticker).toBe(ETHER.ticker)
+    expect(view.readsPrices).toBe(false)
+    expect(view.live).toBeNull()
+    expect(view.told?.turn).toBe(OPEN + 7 * MINUTE)
+    expect(liveWords(view)).toMatch(/^This page reads live prices of Bitcoin/)
+    expect(shown("btc").readsPrices).toBe(true)
+  })
+
+  it("tells of the buys of every strategy", () => {
+    expect(buysNow(reading, null, NOW).map(({ ticker }) => ticker)).toEqual([
+      TICKER,
+      ETHER.ticker,
+    ])
   })
 })
 

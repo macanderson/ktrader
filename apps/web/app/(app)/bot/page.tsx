@@ -9,6 +9,7 @@ import { Suspense } from "react"
 import { readBot } from "@/app/api/bot/service"
 import { botTools } from "@/app/api/bot/tools"
 import { Desk } from "@/app/bot/desk"
+import { readSetupTests } from "@/app/bot/setup-tests"
 import { shownSide } from "@/app/bot/side"
 import { SideSwitch } from "@/app/bot/side-switch"
 import { SampleNote } from "@/app/journal/sample-note"
@@ -48,9 +49,9 @@ async function Bot({ searchParams }: Asked) {
   const side = shownSide((await searchParams).side)
   const tools = await botTools(side)
   const requestId = requestIdOf(await headers())
-  const read = await inRequest(
+  const [read, setupTests] = await inRequest(
     { route: "/bot", method: "GET", requestId },
-    () => readBot(tools)
+    () => Promise.all([readBot(tools), readSetupTests(tools)])
   )
   if (!read.ok)
     return (
@@ -79,7 +80,7 @@ async function Bot({ searchParams }: Asked) {
     <>
       <SampleNote sample={reading.sample} />
       {/* Each bot has a desk of its own, so nothing of one is ever shown or sent for the other. */}
-      <Desk key={side} initial={reading} />
+      <Desk key={side} initial={reading} setupTests={setupTests} />
     </>
   )
 }

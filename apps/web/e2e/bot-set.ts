@@ -4,7 +4,7 @@
  * are made up, and the sentences about them are worked out by the bot's own
  * arithmetic, so that a test can say what the page must read.
  */
-import { defaultPlan } from "@ktrader/core"
+import { type BotTurn, defaultPlan } from "@ktrader/core"
 import {
   addTrade,
   DEFAULT_EDGE,
@@ -13,9 +13,13 @@ import {
   readEdge,
   type SettledTrade,
 } from "@ktrader/core/edge-track"
+import { market } from "@ktrader/core/flow/testing"
 import type { LegStatus } from "@ktrader/core/plan-legs"
+import { readingNow } from "@ktrader/core/sim/turn-reading"
 import { bodyHash } from "@ktrader/core/strategy/catalog"
 import { CONTRACT } from "@ktrader/core/units"
+import { upDownOf } from "@ktrader/kalshi/coins"
+import { currentWindow } from "@ktrader/kalshi/tickers"
 
 import { type SetLeg, strategyOf } from "../app/bot/plan-set"
 import { BOT_SAMPLE_NOW } from "./bot-desk-folder"
@@ -92,4 +96,43 @@ export const SET_LEGS: LegStatus[] = [
       made: -1_100_000,
     },
   ]),
+]
+
+/** What a strategy saw `minutes` after the contract opened: UP for `ask`, at these odds. */
+function turnOf(
+  { id, markets: [first] }: SetLeg,
+  minutes: number,
+  ask: number,
+  odds: number
+): BotTurn {
+  const series = first && upDownOf(first.series)
+  const window = series && currentWindow(BOT_SAMPLE_NOW, series)
+  if (!window) throw new Error("A contract of each coin trades at this time.")
+  const { ticker, openTs, closeTs } = window
+  const turn = openTs + minutes * MINUTE
+  const reading = readingNow(RULE, {
+    ts: turn + 1_000,
+    spec: market({ ticker, openTs, closeTs }),
+    bid: ask - 100,
+    ask,
+    bidQty: 500 * CONTRACT,
+    askQty: 500 * CONTRACT,
+    quoteAgeMs: 0,
+    model: odds,
+    blended: odds,
+    lastWindowSd: null,
+    newsWindow: false,
+    past: { mid: () => null, index: () => null, bigNet: () => null },
+  })
+  return { ...reading, turn, qty: 4 * CONTRACT, leg: id, refused: null }
+}
+
+/** The bot's newest decisions: Bitcoin is too dear for its odds, and Ethereum was bought a minute ago. */
+export const SET_TURNS: BotTurn[] = [
+  turnOf(BTC, 5, 8_400, 0.85),
+  turnOf(ETH, 5, 7_900, 0.79),
+  turnOf(BTC, 6, 8_600, 0.86),
+  turnOf(ETH, 6, 8_000, 0.92),
+  turnOf(BTC, 7, 8_800, 0.88),
+  turnOf(ETH, 7, 8_300, 0.83),
 ]

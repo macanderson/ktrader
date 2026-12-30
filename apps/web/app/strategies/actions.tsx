@@ -96,13 +96,13 @@ interface Asks {
   canAdd: boolean
 }
 
-/** Null when the strategy takes the place of one other, which its button says well enough. */
+/** What `asksFirst` goes by. */
+type Before = Pick<StrategiesRead, "isPaperRun" | "strategiesOn" | "canAdd">
+
+/** Null when nothing ends that somebody chose, and for an older bot that trades one strategy at a time. */
 function asksFirst(
   side: BotSide,
-  {
-    isPaperRun,
-    strategiesOn,
-  }: Pick<StrategiesRead, "isPaperRun" | "strategiesOn">
+  { isPaperRun, strategiesOn, canAdd }: Before
 ): Asks | null {
   if (side === "paper" && isPaperRun)
     return {
@@ -113,11 +113,14 @@ function asksFirst(
       canAdd: false,
     }
   const count = strategiesOn[side]
-  if (count < 2) return null
+  const isOne = count < 2
+  if (isOne && !canAdd[side]) return null
   return {
     side,
     title: "Trade only this strategy?",
-    text: `The ${BOT_NAMES[side]} has ${count} strategies. This one takes the place of all of them. To trade it beside them, change the strategies on the Bot page.`,
+    text: isOne
+      ? `The ${BOT_NAMES[side]} has a strategy already. This one takes its place. To trade both, change the strategies on the Bot page.`
+      : `The ${BOT_NAMES[side]} has ${count} strategies. This one takes the place of all of them. To trade it beside them, change the strategies on the Bot page.`,
     yes: "Trade only this one",
     canAdd: true,
   }
@@ -125,8 +128,8 @@ function asksFirst(
 
 /**
  * A button for each bot that puts this strategy on duty there, or a word that it is.
- * A bot asks once more when more than one other strategy ends with it: the paper run,
- * or a set of strategies.
+ * A bot asks once more when the paper run ends with it, or when it could trade the
+ * strategy beside what it has.
  */
 export function AssignButtons({
   strategy,
@@ -134,6 +137,7 @@ export function AssignButtons({
   assigned,
   isPaperRun,
   strategiesOn,
+  canAdd,
   onAssigned,
 }: {
   strategy: StrategyRef
@@ -142,7 +146,7 @@ export function AssignButtons({
   assigned: readonly BotSide[]
   /** For a page that asked for the strategy itself: it has to ask again. */
   onAssigned?: () => void
-} & Pick<StrategiesRead, "isPaperRun" | "strategiesOn">) {
+} & Before) {
   const { busy, ended, isReading, run, forget } = useRequest(onAssigned)
   const [isAsking, setAsking] = React.useState(false)
   // It stays when the dialog closes, so that the words do not go before the dialog does.
@@ -166,7 +170,11 @@ export function AssignButtons({
               aria-label={`Assign to the ${BOT_NAMES[side]}: ${label}`}
               onClick={() => {
                 forget()
-                const first = asksFirst(side, { isPaperRun, strategiesOn })
+                const first = asksFirst(side, {
+                  isPaperRun,
+                  strategiesOn,
+                  canAdd,
+                })
                 if (first === null) return void send(side)
                 setAsks(first)
                 setAsking(true)

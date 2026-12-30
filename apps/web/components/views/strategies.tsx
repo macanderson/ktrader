@@ -43,6 +43,7 @@ export function StrategiesView({
   own,
   isPaperRun,
   strategiesOn,
+  canAdd,
   testedTs,
   problems,
 }: StrategiesRead) {
@@ -69,6 +70,7 @@ export function StrategiesView({
                 label={`${name} ${index + 1}`}
                 isPaperRun={isPaperRun}
                 strategiesOn={strategiesOn}
+                canAdd={canAdd}
               />
             ))}
           </ul>
@@ -96,6 +98,7 @@ export function StrategiesView({
                   label={title}
                   isPaperRun={isPaperRun}
                   strategiesOn={strategiesOn}
+                  canAdd={canAdd}
                 />
               )
             })}
@@ -112,11 +115,12 @@ function Version({
   label,
   isPaperRun,
   strategiesOn,
+  canAdd,
 }: {
   row: StrategyRow
   title: string
   label: string
-} & Pick<StrategiesRead, "isPaperRun" | "strategiesOn">) {
+} & Pick<StrategiesRead, "isPaperRun" | "strategiesOn" | "canAdd">) {
   const { note, ref, rule, assigned } = row
   const savedId = ref.startsWith("saved:") ? ref.slice("saved:".length) : null
   return (
@@ -159,6 +163,7 @@ function Version({
         assigned={assigned satisfies readonly BotSide[]}
         isPaperRun={isPaperRun}
         strategiesOn={strategiesOn}
+        canAdd={canAdd}
       />
     </li>
   )

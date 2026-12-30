@@ -63,6 +63,7 @@ import {
   priceWords,
   updateCommand,
   verdictWords,
+  watchWords,
 } from "./words"
 
 const SECOND = 1_000
@@ -1613,6 +1614,44 @@ describe("where the prices come from", () => {
 
   it("says nothing for a bot that does not say", () => {
     expect(words(undefined)).toBeNull()
+  })
+})
+
+describe("what the bot watches", () => {
+  const words = (
+    status: Partial<Parameters<typeof watchWords>[0]>,
+    now = NOW
+  ) => watchWords({ ...STATUS, state: "running", ...status }, now)
+
+  it("says when the positions were last compared with the exchange's", () => {
+    // The status is three seconds old. What came since is not known.
+    expect(words({ positionsCheckedTs: NOW - 23 * SECOND })).toEqual([
+      "Positions checked 20 s ago",
+    ])
+    expect(words({ positionsCheckedTs: null })).toEqual([
+      "Positions checked: not yet",
+    ])
+    expect(
+      words({ positionsCheckedTs: NOW - 23 * SECOND }, NOW + HOUR)
+    ).toEqual(["Positions checked 20 s ago when the bot was last heard"])
+  })
+
+  it("does not make up a time for a bot that does not send one", () => {
+    expect(words({ positionsCheckedTs: undefined })).toEqual([
+      "Positions checked: not known",
+    ])
+  })
+
+  it("says since when no price has arrived, only while none does", () => {
+    const positionsCheckedTs = NOW - 23 * SECOND
+    expect(
+      words({ positionsCheckedTs, quietSinceTs: NOW - 63 * SECOND })
+    ).toEqual(["Positions checked 20 s ago", "Prices stopped 1 min ago"])
+    expect(words({ positionsCheckedTs, quietSinceTs: null })).toHaveLength(1)
+  })
+
+  it("says nothing for a bot that is off", () => {
+    expect(words({ state: "off", positionsCheckedTs: null })).toEqual([])
   })
 })
 

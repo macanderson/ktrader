@@ -12,7 +12,7 @@ import { callWord } from "@ktrader/ui/lib/words"
 import type { BuyNews } from "../../lib/live"
 import { tickerName } from "../../lib/records"
 
-import type { Cell, Holding, LiveView } from "./live"
+import type { Cell, Holding, LiveView, PartNow } from "./live"
 
 const UPDOWN: MarketKind = "updown"
 
@@ -73,13 +73,32 @@ export function botWords(view: LiveView): string {
     : "The bot is not running, so it makes no call on this contract."
 }
 
+/** What one strategy did on its contract, in a few words. Its side stands beside them. */
+export function partWords({ bought, last }: Omit<PartNow, "part">): string {
+  if (bought !== null) {
+    const at = timeOfDay(bought.turn)
+    const { filled, paid, price } = bought
+    if (filled === 0) return `ordered at ${at}, nothing filled`
+    const each = paid ?? price
+    return `bought at ${at}${each === null ? "" : ` for ${cents(each)}`}`
+  }
+  if (last === null) return "Nothing decided yet"
+  const at = timeOfDay(last.turn)
+  return last.outcome === "held_back"
+    ? `Order not sent at ${at}`
+    : `No buy at ${at}`
+}
+
 /** Why the big words above it are what they are, by the prices of this moment. */
 export function liveWords({
   live,
   isOld,
   call,
   isDeciding,
+  readsPrices,
 }: LiveView): string | null {
+  if (!readsPrices)
+    return "This page reads live prices of Bitcoin only. The numbers here are the ones that the bot itself saw."
   if (live === null)
     return "There are no live prices of this contract here yet."
   if (isOld) return "The newest price is too old to act on."

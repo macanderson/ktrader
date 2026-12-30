@@ -44,6 +44,7 @@ export function TestedStrategy({
             assigned={result.row.assigned}
             isPaperRun={result.isPaperRun}
             strategiesOn={result.strategiesOn}
+            canAdd={result.canAdd}
             onAssigned={again}
           />
         </div>

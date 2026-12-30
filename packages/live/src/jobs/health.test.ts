@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest"
 
 import { PAST_SERIES } from "../bars"
 import { systemClock } from "../clock"
-import { scoresDocument } from "../scores"
+import { scoresDocument, setScoresDocument } from "../scores"
 import { fakePast, windowAt } from "../testing/fake-past"
 import { advanceTrust } from "../trust"
 import { ARCHIVE_SERIES } from "./archive"
@@ -219,6 +219,52 @@ describe("jobsHealth", () => {
     expect(health.late).toEqual(["scores"])
     expect(health.problems).toEqual([
       "The nightly tests of the strategies are far behind the data of btc-15m.",
+    ])
+  })
+
+  it("says when the test of a setup is far behind the data of one of its coins", async () => {
+    const publish = async (id: string) =>
+      publishDataset(
+        store,
+        {
+          id,
+          title: id,
+          kind: "updown",
+          stepMs: MINUTE,
+          lockedFrom: TODAY,
+          source: "Made up for a test.",
+        },
+        [await saveShard(store, id, [windowAt(TODAY)])]
+      )
+    const [bitcoin, ether] = [
+      await publish("btc-15m"),
+      await publish("eth-15m"),
+    ]
+    const tested = (ago: number, version = ether.info.version) =>
+      setScoresDocument(OWNER).save(store, {
+        sets: {
+          "a set": {
+            parts: [
+              { hash: "one", series: "KXBTC15M", share: 1 },
+              { hash: "one", series: "KXETH15M", share: 0.25, grows: true },
+            ],
+            testedTs: NOW - ago,
+            versions: { "btc-15m": bitcoin.info.version, "eth-15m": version },
+            scoring: 1,
+            problem: "Made up.",
+          },
+        },
+      })
+    // The same data as at its test, however long ago that was.
+    await tested(48 * HOUR)
+    expect((await look()).ok).toBe(true)
+    await tested(36 * HOUR, "older")
+    expect((await look()).ok).toBe(true)
+    await tested(37 * HOUR, "older")
+    const health = await look()
+    expect(health.late).toEqual(["scores"])
+    expect(health.problems).toEqual([
+      "The nightly tests of our setups are far behind.",
     ])
   })
 

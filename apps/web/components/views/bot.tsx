@@ -57,6 +57,7 @@ import type {
   LogCheck,
   OrderHistory,
   RunView,
+  SetupTests,
 } from "@/app/bot/api"
 import { BestSetup } from "@/app/bot/best-setup"
 import { LIMIT_FIELDS } from "@/app/bot/limits"
@@ -98,6 +99,7 @@ import {
   updateCommand,
   VERDICT_WORDS,
   verdictWords,
+  watchWords,
 } from "@/app/bot/words"
 import { Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
@@ -122,6 +124,8 @@ export interface BotData {
   historyProblem: string | null
   /** The last chain check of the signal log. Null until one has been made. */
   check: LogCheck | null
+  /** What the nightly tests made of our setups. Null when they could not be read. */
+  setupTests: SetupTests | null
 }
 
 /** What the page can be asked to do. The view itself changes nothing. */
@@ -210,7 +214,7 @@ export function BotView({
       <div className="grid gap-8">
         <Problems problems={problems} />
         <NewVersion {...told} />
-        <BestSetup {...told} place="top" />
+        <BestSetup {...told} tests={data.setupTests} place="top" />
         <Status {...told} />
         <Segmented
           label="Show"
@@ -247,7 +251,7 @@ export function BotView({
         {tab === "setup" && (
           <div className="grid gap-10">
             {reading.side === "paper" && <PaperRun reading={reading} />}
-            <BestSetup {...told} place="setup" />
+            <BestSetup {...told} tests={data.setupTests} place="setup" />
             <Settings {...told} />
             <div className={COLUMNS}>
               <div className="grid min-w-0 content-start gap-10">
@@ -383,6 +387,7 @@ function Status({
   const facts = [
     `Last heard ${ago(Math.max(0, now - status.heartbeatTs))}`,
     priceWords(status, now),
+    ...watchWords(status, now),
     ...nightFacts(status, now),
     run === null ? null : "On the paper run",
   ].filter((fact) => fact !== null)

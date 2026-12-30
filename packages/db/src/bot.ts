@@ -832,6 +832,7 @@ const isTurn = shape<BotTurn>({
       meets: isBoolean,
     })
   ),
+  leg: orMissing(isLegId),
   refused: orNull(isText),
   indexDelayMs: orMissing(isInteger),
   minuteAgeMs: orMissing(isInteger),

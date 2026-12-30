@@ -890,7 +890,7 @@ export interface BotStatusDetails {
   strategy?: string | null
   /** True for a bot that can read a limit that is not set and a permission without an end. An older one takes such commands for damaged and stays off. */
   openEnds?: boolean
-  /** The newest turns that it decided, oldest first and at most `TURNS_TOLD`. A new process goes on with those of the one before. A bot that leaves this out does not report them. */
+  /** The newest turns that it decided, oldest first, as `withTurn` keeps them. A new process goes on with those of the one before. A bot that leaves this out does not report them. */
   turns?: BotTurn[]
   /** How many turns it took and what came of them. They are part of its books, so a new process goes on with them. */
   counts?: TurnReport
@@ -931,6 +931,8 @@ export interface EdgeStatus extends EdgeReading {
 
 /** One decision of the bot: what it saw at its turn, and what it made of it. */
 export interface BotTurn extends TurnReading {
+  /** The strategy that decided it, where the run trades several (`PlanLeg.id`). An older bot leaves it out. */
+  leg?: string
   /** Why the order that the rule wanted was not sent. Null when it was sent, or when the rule wanted none. */
   refused: string | null
   /** How late its numbers were, as `MarketView` has it. Left out while nobody can tell, and by an older bot. */
@@ -938,20 +940,31 @@ export interface BotTurn extends TurnReading {
   minuteAgeMs?: number
 }
 
-/** Turns in the status: those of one window, and a few of the one before. */
+/** Turns in the status for each market of a strategy: those of one window, and a few of the one before. */
 export const TURNS_TOLD = 20
+/** The turns of a strategy that trades no more leave the list after this long. */
+const TURNS_GONE_MS = 60 * 60_000
 
-/** The list with one more turn. A turn that was decided again replaces what was there. */
-export const withTurn = (
+/**
+ * The list with one more turn. A turn that the same strategy decided again replaces
+ * what was there. Each strategy has room of its own, `TURNS_TOLD` for each of its
+ * `markets`, so that none pushes out what another decided.
+ */
+export function withTurn(
   turns: readonly BotTurn[],
-  added: BotTurn
-): BotTurn[] =>
-  [
-    ...turns.filter(
-      ({ ticker, turn }) => ticker !== added.ticker || turn !== added.turn
-    ),
-    added,
-  ].slice(-TURNS_TOLD)
+  added: BotTurn,
+  markets = 1
+): BotTurn[] {
+  const kept = turns.filter(({ leg, ticker, turn }) =>
+    leg === added.leg
+      ? ticker !== added.ticker || turn !== added.turn
+      : turn > added.turn - TURNS_GONE_MS
+  )
+  const own = kept.filter(({ leg }) => leg === added.leg)
+  const tooMany = own.length + 1 - TURNS_TOLD * markets
+  const gone = new Set(own.slice(0, Math.max(0, tooMany)))
+  return [...kept.filter((one) => !gone.has(one)), added]
+}
 
 export interface BotPrices {
   /** The real exchange, or Kalshi's demo exchange with its made-up market. */
