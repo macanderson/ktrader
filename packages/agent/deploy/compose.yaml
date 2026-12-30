@@ -1,5 +1,5 @@
 # The engine of the in-app agent: Stella's server behind Caddy, which gets the certificate.
-# It holds no key of OpenRouter or Kalshi, runs no tool and stores nothing. docs/agent.md
+# It holds no key of a model provider or of Kalshi, runs no tool and stores nothing. docs/agent.md
 # says how to start it. This folder needs a file .env with STELLA_DOMAIN and STELLA_TOKEN.
 name: ktrader-agent
 

@@ -6,6 +6,9 @@ settings:
 
 catalogs:
   default:
+    '@anthropic-ai/sdk':
+      specifier: 1.25.0
+      version: 1.25.0
     '@aws-sdk/client-kms':
       specifier: 3.1197.0
       version: 3.1197.0
@@ -413,7 +416,7 @@ importers:
   packages/agent:
     dependencies:
       '@anthropic-ai/sdk':
-        specifier: 1.25.0
+        specifier: 'catalog:'
         version: 1.25.0(zod@4.6.7)
     devDependencies:
       '@ktrader/eslint-config':
