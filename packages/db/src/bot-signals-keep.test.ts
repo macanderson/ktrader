@@ -1,3 +1,5 @@
+import { gzipSync } from "node:zlib"
+
 import type { SignalEntry, SignalHead, SignalLine } from "@ktrader/core"
 import { beforeEach, describe, expect, it } from "vitest"
 
@@ -56,22 +58,24 @@ const textOf = (entries: readonly SignalEntry[]): string =>
 
 const during = (month: string): number => Date.parse(`${month}-10T12:00:00Z`)
 
-/** Writes this many files of each month, and seven lines of the last month on top. */
-async function write(
-  months: Record<string, number>,
-  into = store
-): Promise<SignalEntry[]> {
+/** This many files of each month, and seven lines of the last month on top. */
+function year(months: Record<string, number>): SignalEntry[] {
   const entries: SignalEntry[] = []
   for (const [month, files] of Object.entries(months))
     entries.push(...lines(files * SEGMENT, headOf(entries), during(month)))
   const last = Object.keys(months).at(-1) ?? "2026-12"
   entries.push(...lines(7, headOf(entries), during(last)))
-  await appendSignals(into, owner, entries)
   return entries
 }
 
-async function names(of = store): Promise<string[]> {
-  const { documents } = await of.list(FOLDER)
+async function write(months: Record<string, number>): Promise<SignalEntry[]> {
+  const entries = year(months)
+  await appendSignals(store, owner, entries)
+  return entries
+}
+
+async function names(): Promise<string[]> {
+  const { documents } = await store.list(FOLDER)
   return documents.map(({ name }) => name.slice(FOLDER.length))
 }
 
@@ -193,7 +197,6 @@ describe("the checkpoints of the signal log", () => {
   })
 
   it("do not hide a changed line in a month's file either", async () => {
-    // Line 1,005 is another one than the bot wrote, and its month was joined by somebody who made the bytes fit.
     const entries = await write({ "2026-11": 22, "2026-12": 3 })
     await checkSignalLog(store, owner, headOf(entries))
     await joinMonths(store, owner, JANUARY, undefined, FEW)
@@ -201,7 +204,6 @@ describe("the checkpoints of the signal log", () => {
     const changed = entries.map((entry) =>
       entry.seq === 1_005 ? { ...entry, line: note(0, "Another") } : entry
     )
-    const { gzipSync } = await import("node:zlib")
     await store.write(month.name, gzipSync(textOf(changed.slice(0, 4_400))))
     expect(
       await checkSignalLog(store, owner, headOf(entries), all)
@@ -562,14 +564,11 @@ describe("the files of past months", () => {
   it.each([false, true])(
     "lose and double no line wherever the work is cut off (the last request arrives: %s)",
     async (arrives) => {
+      const entries = year({ "2026-11": 3, "2026-12": 2, "2027-01": 3 })
       let stops = 0
       for (let asks = 0; ; asks++) {
         store = memoryStore()
-        const entries = await write({
-          "2026-11": 3,
-          "2026-12": 2,
-          "2027-01": 3,
-        })
+        await appendSignals(store, owner, entries)
         const work = joinMonths(
           dying(store, asks, arrives),
           owner,
@@ -613,36 +612,29 @@ describe("the files of past months", () => {
   it.each([1, 150])(
     "are found by a reader that began before they were made (from line %i)",
     async (from) => {
+      const entries = year({ "2026-11": 23, "2026-12": 2, "2027-01": 3 })
+      const early = memoryStore()
+      await appendSignals(early, owner, entries)
+      await appendSignals(store, owner, entries)
+      await joinMonths(store, owner, JANUARY, undefined, FEW)
+      const late = store
+      expect(await names()).toContain(
+        "months/2026-11-0000000001-0000004600.jsonl.gz"
+      )
       let isOver = false
       for (let turn = 1; !isOver; turn++) {
-        store = memoryStore()
-        const entries = await write({
-          "2026-11": 23,
-          "2026-12": 2,
-          "2027-01": 3,
-        })
+        // The months are joined right before what this reader asks for in this turn.
         let asked = 0
-        isOver = true
-        const before = async (): Promise<void> => {
-          if (++asked !== turn) return
-          isOver = false
-          await joinMonths(store, owner, JANUARY, undefined, FEW)
-        }
-        // All months are joined right before what this reader asks for in this turn.
+        const now = (): DocumentStore => (++asked < turn ? early : late)
         const reader: DocumentStore = {
-          ...store,
-          read: async (name) => {
-            await before()
-            return store.read(name)
-          },
-          list: async (prefix, next) => {
-            await before()
-            return store.list(prefix, next)
-          },
+          ...early,
+          read: (name) => now().read(name),
+          list: (prefix, next) => now().list(prefix, next),
         }
         expect(await readSignals(reader, owner, from)).toEqual(
           entries.slice(from - 1)
         )
+        isOver = asked < turn
       }
     }
   )
@@ -704,7 +696,6 @@ describe("the files of past months", () => {
 
   it("are not trusted when they hold other lines than the small files", async () => {
     const entries = await write(YEAR)
-    const { gzipSync } = await import("node:zlib")
     const others = lines(600, NO_SIGNALS, during("2026-10"))
     others[599] = chainSignal(
       headOf(others.slice(0, 599)),

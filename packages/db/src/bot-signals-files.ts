@@ -17,6 +17,7 @@
  * every step.
  */
 import { Readable } from "node:stream"
+import { setImmediate as nextTurn } from "node:timers/promises"
 import { createGunzip } from "node:zlib"
 
 import type { DocumentStore } from "./blob"
@@ -122,6 +123,9 @@ export const readFiles = (
       body: (await store.read(nameOf(owner, first)))?.body ?? null,
     }))
   )
+
+/** Lets everything else that waits in the process go first. The bot trades while it reads its log, and 20 files at a stretch would hold it up for a tenth of a second. */
+export const breathe = (): Promise<void> => nextTurn()
 
 /** The lines of one file as they are. A damaged one is null. */
 export function linesOf(body: Uint8Array): unknown[] {

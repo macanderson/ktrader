@@ -54,6 +54,7 @@ export { changeBotRelease, readBotRelease } from "./bot-release"
 export {
   appendSignals,
   chainSignal,
+  CHECKPOINT_LINES,
   checkSignalLog,
   checkSignals,
   type LogTail,
@@ -62,7 +63,10 @@ export {
   readSignals,
   type SignalCheck,
   SignalConflict,
+  type SignalLogCheck,
+  SignalWorkStopped,
 } from "./bot-signals"
+export { keepSignalLog, type LogKept } from "./bot-signals-keep"
 export {
   type BotSaved,
   type LeaseAnswer,

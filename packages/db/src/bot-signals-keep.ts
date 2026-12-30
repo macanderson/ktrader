@@ -37,6 +37,7 @@ import {
   SignalWorkStopped,
 } from "./bot-signals"
 import {
+  breathe,
   FILES_AT_ONCE,
   linesOf,
   listLog,
@@ -190,6 +191,7 @@ async function join(
     for (const some of chunks(firsts, FILES_AT_ONCE)) {
       goOn()
       for (const { body } of await readFiles(store, owner, some)) {
+        await breathe()
         take(body)
         if (body) yield body
       }
@@ -261,6 +263,7 @@ async function compare(
       const next = await unpacked.next()
       if (next.done) break
       body = next.value
+      await breathe()
       take(body)
     } catch (error) {
       return wrong(
@@ -314,6 +317,7 @@ async function nextMonth(
   for (const some of chunks(free, FILES_AT_ONCE)) {
     goOn()
     for (const { first, body } of await readFiles(store, owner, some)) {
+      await breathe()
       const month = monthOf(body)
       if (group && first !== group.to + 1) {
         const next = group.to + 1

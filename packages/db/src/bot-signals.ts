@@ -67,6 +67,7 @@ import {
 } from "./check"
 import type { BotOwner } from "./bot-owner"
 import {
+  breathe,
   firstOf,
   linesOf,
   nameOf,
@@ -619,6 +620,7 @@ async function checkFrom(
     reading
   )) {
     if (!goesOn()) throw new SignalWorkStopped()
+    await breathe()
     if (start && proof === null) {
       const [line] = lines
       if (first !== firstOf(start.seq) || !isSignalEntry(line)) return null
