@@ -489,8 +489,7 @@ describe("wouldWriteCandidateDown", () => {
       ["listed", store, wish(FAVORITES)],
       ["bad_series", store, wish(LEARNED_ODDS, { series: ["no-such-series"] })],
       ["bad_claim", store, wish(LEARNED_ODDS, { claim: " " })],
-      // What the store could not hold is refused before anybody is asked: a yes
-      // would otherwise end in a write that fails.
+      // What the store could not hold is refused here too: the write would fail.
       ["bad_claim", store, wish(LEARNED_ODDS, { claim: "It wins.\0More." })],
       [
         "bad_rule",

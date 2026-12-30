@@ -24,8 +24,8 @@
  * off: what is left is a sound list. Whoever stores the list needs a second witness of
  * its length for that, such as the stored tests of the candidates, one for each place.
  *
- * Nothing here can assign a rule, start a bot or change what one trades. A candidate
- * that has earned its place is proposed to a person (docs/shepherd.md, section 3).
+ * Nothing here can assign a rule, start a bot or change what one trades. What is done
+ * with a candidate that has earned its place: docs/shepherd.md, section 3.
  */
 import { isId, isMoment } from "../go-live/values"
 import { parseRule } from "../rules/schema"

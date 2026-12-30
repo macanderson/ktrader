@@ -153,7 +153,7 @@ const answerOf = (
 
 /**
  * What `writeCandidateDown` would answer at this moment, with nothing written: the
- * entry as it would stand, or the refusal. For whoever asks a person first.
+ * entry as it would stand, or the refusal. For whoever tells of it before it is written.
  */
 export async function wouldWriteCandidateDown(
   store: DocumentStore,

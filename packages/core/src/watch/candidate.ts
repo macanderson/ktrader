@@ -1,5 +1,5 @@
 /**
- * The bar that a new rule has to reach before it is proposed, so that a long search
+ * The bar that a new rule has to reach before it earns its place, so that a long search
  * finds no winner by luck.
  *
  * Twenty rules without an edge, each tested the usual way, give one "winner". An agent

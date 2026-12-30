@@ -184,7 +184,7 @@ export const candidateChanges: Pick<Changes, "candidate_write"> = {
       const meant = await ruleMeant(input, context)
       if (!meant.ok) return meant
       const { rule, name } = meant.value
-      // What cannot be written down is refused now, and not after the owner said yes.
+      // Refused here and not only by `run`: the log of changes then has no entry that failed.
       const badLine = lineProblem(input)
       if (badLine) return badLine
       const would = await wouldWriteCandidateDown(
@@ -196,7 +196,8 @@ export const candidateChanges: Pick<Changes, "candidate_write"> = {
       // The rule as the entry will hold it, which is how the engine rounds it.
       const held = ruleOf(would.entry.body) ?? rule
       const version = versionOf(held)
-      // Not its place: another candidate may get that one first, and the yes holds all the same.
+      // Not its place: when another candidate gets that one first, `carry` would find another
+      // plan than the one in the log and make no change.
       return plan(
         "Write a rule down as a candidate. The entry can never be changed or taken out. No later candidate has to show less because of it, and most have to show more.",
         // As `candidates_list` will name it: by the catalog's version when the rule is one.
@@ -215,7 +216,7 @@ export const candidateChanges: Pick<Changes, "candidate_write"> = {
     async run(input, context) {
       const meant = await ruleMeant(input, context)
       if (!meant.ok) return meant
-      // A line that is too fine was refused when the request was made (`prepare`).
+      // A line that is too fine was refused by `prepare`.
       const written = await writeCandidateDown(
         context.tools.store,
         wishOf(meant.value.rule, input, context),
