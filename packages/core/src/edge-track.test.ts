@@ -25,14 +25,14 @@ const DAY = 24 * 3_600_000
 const T0 = Date.UTC(2027, 0, 1)
 
 /**
- * The trade of these tests: one contract at 50 cents with a fee of 2 cents, which
- * the rule puts at 55%. So the rule expects 55 - 52 = 3 cents of it. A win pays a
- * dollar and makes 48 cents, a loss makes -52. One result swings by about 50
- * cents, seventeen times the edge.
+ * The trade of these tests, with figures that are made up: one contract at 58
+ * cents with a fee of 2 cents, which the rule puts at 62%. So the rule expects
+ * 62 - 60 = 2 cents of it. A win pays a dollar and makes 40 cents, a loss makes
+ * -60. Three wins in five make nothing.
  */
-const EXPECTED = 3 * CENT
-const WIN = 48 * CENT
-const LOSS = -52 * CENT
+const EXPECTED = 2 * CENT
+const WIN = 40 * CENT
+const LOSS = -60 * CENT
 
 const trade = (
   made: number,
@@ -180,74 +180,74 @@ describe("the share of the expected edge that arrived", () => {
   })
 
   it("is the prior and what was made, over the prior and what was expected", () => {
-    // 1,000 orders that the rule expected 3 cents of each: $30. They made half: 520 wins
-    // and 480 losses are 520 x 48 - 480 x 52 = 0 cents, and 15 more wins are 15 x 100 more.
-    const half = tallyOf(535, 465)
+    // 1,000 orders that the rule expected 2 cents of each: $20. They made half: 600 wins
+    // and 400 losses are 600 x 40 - 400 x 60 = 0 cents, and 10 more wins are 10 x 100 more.
+    const half = tallyOf(610, 390)
     const reading = readEdge(half, T0, DEFAULT_EDGE)
     expect(reading.orders).toBe(1_000)
     expect(reading.contracts).toBe(1_000)
-    expect(reading.expected).toBe(3_000 * CENT)
-    expect(reading.made).toBe(1_500 * CENT)
-    // The prior is 1,000 orders at 3 cents: (3,000 + 1,500) / (3,000 + 3,000).
+    expect(reading.expected).toBe(2_000 * CENT)
+    expect(reading.made).toBe(1_000 * CENT)
+    // The prior is 1,000 orders at 2 cents: (2,000 + 1,000) / (2,000 + 2,000).
     expect(reading.measured).toBeCloseTo(0.75, 12)
     expect(reading.share).toBeCloseTo(0.75, 12)
   })
 
   it("stays at 1 when the trades bring in what the rule expected, or more", () => {
-    // 550 wins of 1,000 are the rule's 55%: 550 x 48 - 450 x 52 = 3,000 cents.
-    const asExpected = readEdge(tallyOf(550, 450), T0, DEFAULT_EDGE)
+    // 620 wins of 1,000 are the rule's 62%: 620 x 40 - 380 x 60 = 2,000 cents.
+    const asExpected = readEdge(tallyOf(620, 380), T0, DEFAULT_EDGE)
     expect(asExpected.measured).toBeCloseTo(1, 12)
     expect(asExpected.share).toBe(1)
-    // 600 wins make 8,000 cents: (3,000 + 8,000) / 6,000 is 183%, and the stake stays the rule's.
-    const better = readEdge(tallyOf(600, 400), T0, DEFAULT_EDGE)
-    expect(better.measured).toBeCloseTo(11 / 6, 12)
+    // 700 wins make 10,000 cents: (2,000 + 10,000) / 4,000 is 300%, and the stake stays the rule's.
+    const better = readEdge(tallyOf(700, 300), T0, DEFAULT_EDGE)
+    expect(better.measured).toBeCloseTo(3, 12)
     expect(better.share).toBe(1)
   })
 
   it("falls slowly when the edge is gone, and reaches 0 only when trades lose", () => {
-    // A coin that pays nothing: 52 wins in a hundred, which makes 0 cents.
-    // After 250 such trades the share is 3,000 / (3,000 + 750) cents: 80%.
-    expect(shareOf(tallyOf(130, 120))).toBeCloseTo(0.8, 12)
+    // A coin that pays nothing: 60 wins in a hundred, which makes 0 cents.
+    // After 250 such trades the share is 2,000 / (2,000 + 500) cents: 80%.
+    expect(shareOf(tallyOf(150, 100))).toBeCloseTo(0.8, 12)
     // After 1,000 it is 50%, after 3,000 it is 25%, and after 9,000 it is 10%.
-    expect(shareOf(tallyOf(520, 480))).toBeCloseTo(0.5, 12)
-    expect(shareOf(tallyOf(1_560, 1_440))).toBeCloseTo(0.25, 12)
-    expect(shareOf(tallyOf(4_680, 4_320))).toBeCloseTo(0.1, 12)
-    // Trades that lose as much as the rule expected to win: 490 wins make -3,000 cents.
-    expect(shareOf(tallyOf(490, 510))).toBeCloseTo(0, 12)
-    expect(shareOf(tallyOf(480, 520))).toBe(0)
-    expect(readEdge(tallyOf(480, 520), T0, DEFAULT_EDGE).measured).toBeLessThan(
+    expect(shareOf(tallyOf(600, 400))).toBeCloseTo(0.5, 12)
+    expect(shareOf(tallyOf(1_800, 1_200))).toBeCloseTo(0.25, 12)
+    expect(shareOf(tallyOf(5_400, 3_600))).toBeCloseTo(0.1, 12)
+    // Trades that lose as much as the rule expected to win: 580 wins make -2,000 cents.
+    expect(shareOf(tallyOf(580, 420))).toBeCloseTo(0, 12)
+    expect(shareOf(tallyOf(570, 430))).toBe(0)
+    expect(readEdge(tallyOf(570, 430), T0, DEFAULT_EDGE).measured).toBeLessThan(
       0
     )
   })
 
   it("moves by luck alone, which is why the prior is a thousand orders and not a hundred", () => {
-    // Wins of 1,000 trades at 55% scatter by the root of 1,000 x 0.55 x 0.45: 15.7.
-    // One such step of bad luck is 534 wins: 534 x 48 - 466 x 52 = 1,400 cents.
-    expect(shareOf(tallyOf(534, 466))).toBeCloseTo(4_400 / 6_000, 12)
-    // Two steps are 519 wins, which make -100 cents: the same as an edge that is gone.
-    expect(shareOf(tallyOf(519, 481))).toBeCloseTo(2_900 / 6_000, 12)
+    // Wins of 1,000 trades at 62% scatter by the root of 1,000 x 0.62 x 0.38: 15.3.
+    // One such step of bad luck is 605 wins: 605 x 40 - 395 x 60 = 500 cents.
+    expect(shareOf(tallyOf(605, 395))).toBeCloseTo(2_500 / 4_000, 12)
+    // Two steps are 589 wins, which make -1,100 cents: as if the trades lost money.
+    expect(shareOf(tallyOf(589, 411))).toBeCloseTo(900 / 4_000, 12)
     // With a prior of 100 orders the same two steps of luck would cut the stakes to nothing:
-    // (300 - 100) / (300 + 3,000) is 6%, and one step would leave 52%.
+    // 200 - 1,100 cents is less than nothing. One step would leave (200 + 500) / (200 + 2,000): 32%.
     const light = { ...DEFAULT_EDGE, priorOrders: 100 }
-    expect(shareOf(tallyOf(519, 481), T0, light)).toBeCloseTo(200 / 3_300, 12)
-    expect(shareOf(tallyOf(534, 466), T0, light)).toBeCloseTo(1_700 / 3_300, 12)
-    // And with ten thousand they hardly move it: (30,000 - 100) / 33,000 is 91%.
+    expect(shareOf(tallyOf(589, 411), T0, light)).toBe(0)
+    expect(shareOf(tallyOf(605, 395), T0, light)).toBeCloseTo(700 / 2_200, 12)
+    // And with ten thousand they hardly move it: (20,000 - 1,100) / 22,000 is 86%.
     const heavy = { ...DEFAULT_EDGE, priorOrders: 10_000 }
-    expect(shareOf(tallyOf(519, 481), T0, heavy)).toBeCloseTo(
-      29_900 / 33_000,
+    expect(shareOf(tallyOf(589, 411), T0, heavy)).toBeCloseTo(
+      18_900 / 22_000,
       12
     )
   })
 
-  it("moves by two points with one loss, and by 18 with ten losses in a row", () => {
-    // One loss: (3,000 - 52) / (3,000 + 3) cents is 98.2%.
-    expect(shareOf(tallyOf(0, 1))).toBeCloseTo(2_948 / 3_003, 12)
-    expect(1 - shareOf(tallyOf(0, 1))).toBeCloseTo(0.0183, 4)
-    // Ten in a row: (3,000 - 520) / 3,030 is 81.8%.
-    expect(shareOf(tallyOf(0, 10))).toBeCloseTo(2_480 / 3_030, 12)
-    // Fifty-eight in a row leave nothing: 58 x 52 is more than the prior's 3,000 cents.
-    expect(shareOf(tallyOf(0, 57))).toBeGreaterThan(0)
-    expect(shareOf(tallyOf(0, 58))).toBe(0)
+  it("moves by three points with one loss, and by 31 with ten losses in a row", () => {
+    // One loss: (2,000 - 60) / (2,000 + 2) cents is 96.9%.
+    expect(shareOf(tallyOf(0, 1))).toBeCloseTo(1_940 / 2_002, 12)
+    expect(1 - shareOf(tallyOf(0, 1))).toBeCloseTo(0.031, 4)
+    // Ten in a row: (2,000 - 600) / 2,020 is 69.3%.
+    expect(shareOf(tallyOf(0, 10))).toBeCloseTo(1_400 / 2_020, 12)
+    // Thirty-four in a row leave nothing: 34 x 60 is more than the prior's 2,000 cents.
+    expect(shareOf(tallyOf(0, 33))).toBeGreaterThan(0)
+    expect(shareOf(tallyOf(0, 34))).toBe(0)
     // One win leaves it at 1: there is nothing above the rule's stake.
     expect(shareOf(tallyOf(1, 0))).toBe(1)
   })
@@ -258,14 +258,14 @@ describe("the share of the expected edge that arrived", () => {
     expect(shareOf(large)).toBeCloseTo(shareOf(small), 12)
     // A hundred small wins after one large loss weigh a hundred times as much as it,
     // so an account that has grown does not let its last trades outweigh the rest.
-    let grown = tallyOf(55, 45)
+    let grown = tallyOf(62, 38)
     grown = addTrade(grown, trade(LOSS, { contracts: 10_000 }), 30)
-    expect(shareOf(grown)).toBeCloseTo(shareOf(tallyOf(55, 46)), 12)
-    // The page still gets the money as it was: 100 contracts expected $3, and 10,000 more $300.
+    expect(shareOf(grown)).toBeCloseTo(shareOf(tallyOf(62, 39)), 12)
+    // The page still gets the money as it was: 100 contracts expected $2, and 10,000 more $200.
     const reading = readEdge(grown, T0, DEFAULT_EDGE)
     expect(reading.contracts).toBe(10_100)
-    expect(reading.expected).toBe(30_300 * CENT)
-    expect(reading.made).toBe((55 * 48 - 45 * 52 - 10_000 * 52) * CENT)
+    expect(reading.expected).toBe(20_200 * CENT)
+    expect(reading.made).toBe((62 * 40 - 38 * 60 - 10_000 * 60) * CENT)
   })
 
   it("counts a market that several orders bought into once for each of them", () => {
@@ -301,38 +301,38 @@ describe("the share of the expected edge that arrived", () => {
 
 describe("older trades", () => {
   it("count half after one half-life, and a quarter after two", () => {
-    const tally = tallyOf(520, 480)
+    const tally = tallyOf(600, 400)
     const later = fadeTally(tally, T0 + 30 * DAY, 30)
     expect(later.orders).toBeCloseTo(500, 9)
-    expect(later.expected).toBeCloseTo(1_500 * CENT, 3)
+    expect(later.expected).toBeCloseTo(1_000 * CENT, 3)
     expect(fadeTally(tally, T0 + 60 * DAY, 30).orders).toBeCloseTo(250, 9)
     expect(fadeTally(tally, T0 + 15 * DAY, 15).orders).toBeCloseTo(500, 9)
   })
 
   it("let a share that fell come back by itself", () => {
     // A thousand trades that made nothing put the stakes at 50%.
-    const dead = tallyOf(520, 480)
+    const dead = tallyOf(600, 400)
     expect(shareOf(dead)).toBeCloseTo(0.5, 12)
-    // Thirty days without a trade: 500 orders are left, 3,000 / (3,000 + 1,500) is 67%.
-    expect(shareOf(dead, T0 + 30 * DAY)).toBeCloseTo(3_000 / 4_500, 9)
+    // Thirty days without a trade: 500 orders are left, 2,000 / (2,000 + 1,000) is 67%.
+    expect(shareOf(dead, T0 + 30 * DAY)).toBeCloseTo(2_000 / 3_000, 9)
     // Sixty days: 250 are left, which is 80%. A year: all but nothing, which is 100%.
-    expect(shareOf(dead, T0 + 60 * DAY)).toBeCloseTo(3_000 / 3_750, 9)
+    expect(shareOf(dead, T0 + 60 * DAY)).toBeCloseTo(2_000 / 2_500, 9)
     expect(shareOf(dead, T0 + 365 * DAY)).toBeGreaterThan(0.999)
   })
 
   it("weigh less than new ones, so trades that pay again bring the share back faster", () => {
-    // After thirty days a thousand new trades come in as the rule expects: 550 wins.
-    let tally = tallyOf(520, 480)
+    // After thirty days a thousand new trades come in as the rule expects: 620 wins.
+    let tally = tallyOf(600, 400)
     for (let i = 0; i < 1_000; i++)
       tally = addTrade(
         tally,
-        trade(i < 550 ? WIN : LOSS, { ts: T0 + 30 * DAY }),
+        trade(i < 620 ? WIN : LOSS, { ts: T0 + 30 * DAY }),
         30
       )
-    // 500 old orders that made nothing and 1,000 new ones that made 3,000 cents:
-    // (3,000 + 3,000) / (3,000 + 4,500) is 80%.
+    // 500 old orders that made nothing and 1,000 new ones that made 2,000 cents:
+    // (2,000 + 2,000) / (2,000 + 3,000) is 80%.
     expect(tally.orders).toBeCloseTo(1_500, 9)
-    expect(shareOf(tally, T0 + 30 * DAY)).toBeCloseTo(6_000 / 7_500, 9)
+    expect(shareOf(tally, T0 + 30 * DAY)).toBeCloseTo(4_000 / 5_000, 9)
   })
 
   it("do not fade when the clock goes back, and a late trade is counted in full", () => {
@@ -354,22 +354,22 @@ describe("the sentence about it", () => {
     expect(edgeSentence(read(0, 0), true)).toBe(
       "No trade of this strategy has settled yet, so stakes are at 100%."
     )
-    // 529 wins make 900 cents of the 3,000 that the rule expected. With the rule's own estimate, (3,000 + 900) / 6,000 is 65%.
-    expect(edgeSentence(read(529, 471), true)).toBe(
+    // 606 wins make 600 cents of the 2,000 that the rule expected. With the rule's own estimate, (2,000 + 600) / 4,000 is 65%.
+    expect(edgeSentence(read(606, 394), true)).toBe(
       "The trades and the rule's own estimate together come to 65% of the edge the rule expected, so stakes are at 65%."
     )
-    expect(edgeSentence(read(550, 450), true)).toBe(
+    expect(edgeSentence(read(620, 380), true)).toBe(
       "Trades brought in all of the edge the rule expected, so stakes are at 100%."
     )
-    expect(edgeSentence(read(480, 520), true)).toBe(
+    expect(edgeSentence(read(570, 430), true)).toBe(
       "Trades brought in none of the edge the rule expected, so the bot buys one contract on a signal until they do."
     )
   })
 
   it("does not round a share to all or nothing", () => {
-    // A thousand trades as expected and one that made 2 cents for 3: 6,002 / 6,003.
+    // A thousand trades as expected and one that made 1 cent for 2: 4,001 / 4,002.
     const most = readEdge(
-      addTrade(tallyOf(550, 450), { ...trade(WIN), made: 2 * CENT }, 30),
+      addTrade(tallyOf(620, 380), { ...trade(WIN), made: 1 * CENT }, 30),
       T0,
       DEFAULT_EDGE
     )
@@ -377,9 +377,9 @@ describe("the sentence about it", () => {
     expect(edgeSentence(most, true)).toBe(
       "The trades and the rule's own estimate together come to more than 99% of the edge the rule expected, so stakes are at more than 99%."
     )
-    // (3,000 - 2,996) / 6,000: 4 cents are left of 6,000.
+    // (2,000 - 1,998) / 4,000: 2 cents are left of 4,000.
     const least = readEdge(
-      addTrade(tallyOf(490, 509), { ...trade(LOSS), made: -48 * CENT }, 30),
+      addTrade(tallyOf(580, 419), { ...trade(LOSS), made: -58 * CENT }, 30),
       T0,
       DEFAULT_EDGE
     )
@@ -393,10 +393,10 @@ describe("the sentence about it", () => {
     expect(edgeSentence(read(0, 0), false)).toBe(
       "No trade of this strategy has settled yet."
     )
-    expect(edgeSentence(read(529, 471), false)).toBe(
+    expect(edgeSentence(read(606, 394), false)).toBe(
       "The trades and the rule's own estimate together come to 65% of the edge the rule expected. Stakes do not follow it."
     )
-    expect(edgeSentence(read(600, 400), false)).toBe(
+    expect(edgeSentence(read(700, 300), false)).toBe(
       "Trades brought in all of the edge the rule expected. Stakes do not follow it."
     )
   })
