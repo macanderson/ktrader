@@ -188,7 +188,7 @@ Rules that every use of the watch keeps:
   no day of its series is read. Its weeks from 6 December 2026 belong to one test of the strategy, which is due
   on 17 January 2027 (`packages/live/src/jobs/seal.ts`), and nothing that the watch shows is to move the rule
   before it. A sign fills its past with the days before its first day, so this one would read those weeks as
-  soon as a first day stood there. It gets one when that test has run: one line at `GAP_SIGN_WAITS` in
+  soon as a first day stood there. It gets one when that test has run: one line at `WATCH_WAITS` in
   `gap-signs.ts`.
 - **An alarm of a gap sign is written down, and nothing tells the owner of one yet.** The record is
   `SavedGapSign.alarms` in `watch/gap-signs.json`. What tells the owner reads it there and keeps a mark of its

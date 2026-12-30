@@ -18,9 +18,10 @@
  * signs: what a sign reads of a saved day never changes (`jobs/history.ts`). No bot
  * reads the document.
  *
- * This file also says which sign waits for a test of the strategy, and until when
- * (`GAP_SIGN_WAITS`). From when on a series counts for a candidate rule is another
- * question with another answer: `COUNTS_FROM` in candidate-door.ts.
+ * This file also says with which series the whole watch waits, and until when
+ * (`WATCH_WAITS`, `watchWaitsUntil`). The signs begin by it (`gapSignsOf`). From when on
+ * a series counts for a candidate rule is another question with another answer:
+ * `COUNTS_FROM` in candidate-door.ts.
  */
 import type { MarketBars } from "@ktrader/core"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
@@ -81,25 +82,31 @@ const NUMBERS: Numbers = undefined
 const FIRST_DAY = Date.UTC(2026, 11, 30)
 
 /**
- * By series: a series whose gap sign waits for a test of the strategy, with the first
- * midnight UTC after that test has run, in epoch milliseconds like `FIRST_DAY`. Null
- * while it has not run: the sign has then not begun, however late it is.
+ * By series: the series that the watch waits with, each with the moment at which the
+ * wait ends, in epoch milliseconds of a midnight UTC like `FIRST_DAY`. Null while that
+ * day is not known: the wait then lasts, however late it is.
  *
- * Bitcoin's 15-minute weeks from 6 December 2026 belong to one test, which is due on 17
- * January 2027 (`jobs/seal.ts`), and nothing that the watch shows is to move a rule
- * before it has run. No date can end this wait by itself. A sign fills its past with the
- * 56 days before its first day, and the job reads those as soon as a first day stands
- * here (`jobs/watch.ts`), also when that day is still to come: they are the weeks of the
- * test. So write the day when the test has run, and never take the row out.
- * gap-signs.test.ts refuses a day before 18 January 2027.
+ * Every sign asks `watchWaitsUntil` first and reads no market of a series from before
+ * the end of its wait.
+ *
+ * Bitcoin's 15-minute weeks from 6 December 2026 belong to one test of the strategy,
+ * which is due on 17 January 2027 (`jobs/seal.ts`), and nothing that the watch shows is
+ * to move a rule before that test has run. No date can end this wait by itself: a gap
+ * sign fills its past with the 56 days before its first day, and the job reads those as
+ * soon as a day stands here (`jobs/watch.ts`), also when that day is still to come. They
+ * are the weeks of the test. So write the day after the test when it has run, and never
+ * take the row out. gap-signs.test.ts refuses a day before 18 January 2027.
  */
-const GAP_SIGN_WAITS: Readonly<Record<string, number | null>> = {
+const WATCH_WAITS: Readonly<Record<string, number | null>> = {
   [BITCOIN_15M.series]: null,
 }
 
-/** `GAP_SIGN_WAITS` of a series, and 0 for one whose sign never waited. */
-export const gapSignWaitsUntil = (series: string): number | null =>
-  Object.hasOwn(GAP_SIGN_WAITS, series) ? (GAP_SIGN_WAITS[series] ?? null) : 0
+/**
+ * Until when the watch waits with a series, in epoch milliseconds: null while the end
+ * of the wait is not known, and 0 for a series that it never waited with.
+ */
+export const watchWaitsUntil = (series: string): number | null =>
+  Object.hasOwn(WATCH_WAITS, series) ? (WATCH_WAITS[series] ?? null) : 0
 
 /**
  * By `Coin.id`, for the coin's series of 15-minute contracts: the number that stands
@@ -145,14 +152,14 @@ const ruleOf = (seed: number, firstPlace: number | null): GapSignRule => ({
 
 /**
  * Every series with a gap sign, in the order of `UPDOWN_SERIES`. A sign scores from
- * `FIRST_DAY` on, or from the first whole UTC day after its wait has ended, whichever is
- * later. While the wait has no end, the sign has not begun (`GapSignRule.firstPlace` is
- * null) and the job reads no day of the series.
+ * `FIRST_DAY` on, or from the first whole UTC day after the watch has stopped waiting
+ * with its series, whichever is later. While that wait has no end, the sign has not
+ * begun (`GapSignRule.firstPlace` is null) and the job reads no day of the series.
  *
- * @param waitsUntil `gapSignWaitsUntil`, which is what runs. A test gives another.
+ * @param waitsUntil Until when the watch waits with a series: `watchWaitsUntil`.
  */
 export const gapSignsOf = (
-  waitsUntil: (series: string) => number | null = gapSignWaitsUntil
+  waitsUntil: (series: string) => number | null = watchWaitsUntil
 ): GapSignPlan[] =>
   UPDOWN_SERIES.flatMap(({ coin, minutes, dataset, series }) => {
     const seed =
