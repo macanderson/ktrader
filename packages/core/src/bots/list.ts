@@ -201,10 +201,19 @@ export function addBot(
   return bot.side === "real" ? withShare(more, bot.id, bot.share ?? 0) : more
 }
 
+/** Whether a bot was there before the list. The server's scripts and older versions of the bot count on these two, so they stay on it. */
+export const isOldBot = (id: string): boolean =>
+  OLD_BOTS.some((old) => old.id === id)
+
 /** Takes a bot out of use. Its share goes to the other bots with real money, in their proportions. */
 export function putAway(bots: BotList, id: string, now: number): BotList {
+  if (isOldBot(id)) throw new Error(`The bot ${id} stays on the list.`)
   const rest = bots.map((bot) =>
     bot.id === id && bot.archivedTs === null ? { ...bot, archivedTs: now } : bot
   )
   return rescaled(rest, WHOLE_SHARE)
 }
+
+/** The list with another name for one bot. Its id stays, and with it everything that it wrote. */
+export const renameBot = (bots: BotList, id: string, name: string): BotList =>
+  bots.map((bot) => (bot.id === id ? { ...bot, name } : bot))

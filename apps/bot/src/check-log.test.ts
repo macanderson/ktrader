@@ -1,4 +1,5 @@
 import type { SignalHead, SignalLine } from "@ktrader/core"
+import { type ListedBot, OLD_BOTS } from "@ktrader/core/bots/list"
 import {
   appendSignals,
   type BotOwner,
@@ -11,6 +12,8 @@ import {
 import { describe, expect, it } from "vitest"
 
 import { checkWholeLog } from "./check-log"
+
+const [REAL, PAPER] = OLD_BOTS as [ListedBot, ListedBot]
 
 /** Writes a log of 2,300 lines, enough for a checkpoint. */
 async function written() {
@@ -36,11 +39,11 @@ async function written() {
 describe("the check of the whole signal log on the server", () => {
   it("says how much it read and where the log ends", async () => {
     const { store, head } = await written()
-    expect(await checkWholeLog(store, "real")).toEqual({
+    expect(await checkWholeLog(store, REAL)).toEqual({
       ok: true,
-      words: `The bot with real money: All 2300 lines were read, and none was changed. The last one is line 2300 with the hash ${head.hash}. There is no status to compare the end of the log with.`,
+      words: `Real money: All 2300 lines were read, and none was changed. The last one is line 2300 with the hash ${head.hash}. There is no status to compare the end of the log with.`,
     })
-    expect(await checkWholeLog(store, "paper")).toMatchObject({ ok: true })
+    expect(await checkWholeLog(store, PAPER)).toMatchObject({ ok: true })
   })
 
   it("finds a line that was changed before the newest checkpoint", async () => {
@@ -53,7 +56,7 @@ describe("the check of the whole signal log on the server", () => {
     await store.write(name ?? "", text.replace("Line 12", "Line 0"))
     // The checks that run by themselves begin after it.
     expect((await checkSignalLog(store, owner)).ok).toBe(true)
-    const { ok, words } = await checkWholeLog(store, "real")
+    const { ok, words } = await checkWholeLog(store, REAL)
     expect(ok).toBe(false)
     expect(words).toContain("Line 12 was changed after it was written.")
   })

@@ -16,7 +16,7 @@ import { randomUUID } from "node:crypto"
 import type { LiveEvent } from "@ktrader/core"
 import { DEFAULT_MONEY } from "@ktrader/core"
 import type { Allotment } from "@ktrader/core/bots/capital"
-import { OLD_BOTS } from "@ktrader/core/bots/list"
+import { OLD_BOTS, withRealMoney } from "@ktrader/core/bots/list"
 import type { ListedBot } from "@ktrader/core/bots/list"
 import type { TradedLeg } from "@ktrader/core/plan-legs"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
@@ -144,16 +144,17 @@ export interface ThreadPlace {
   isFirst: boolean
   /** Which bots of the list this thread runs. */
   runs: (bot: ListedBot) => boolean
-  /** How many threads of the process hear prices. They share the allowance of requests. */
-  threads: number
   /** Which try this is to run the thread. One after the first follows a thread that died. */
   attempt?: number
+  /** Called once the settings are right and the bots begin. The other threads wait for it. */
+  onBegin?: (about: {
+    shiftEndsTs: number | null
+    hasRealMoney: boolean
+  }) => void
 }
 
 /** A bot that this thread runs. */
 interface RunningBot {
-  bot: ListedBot
-  page: ActivityLog
   trader: Trader
   wake: () => void
   isAbout: (event: LiveEvent) => boolean
@@ -205,7 +206,6 @@ const alone = (now: number): ThreadPlace => ({
   startedTs: now,
   isFirst: true,
   runs: () => true,
-  threads: 1,
 })
 
 /** Names a process. A new one for every start. */
@@ -322,9 +322,9 @@ export async function runBot(
       startedTs,
       isFirst,
       runs,
-      threads,
       attempt = 1,
       holder: processHolder,
+      onBegin,
     } = place ?? alone(clock.now())
     // A thread that follows one that died takes over from it, as a new process does.
     const holder = attempt === 1 ? processHolder : `${processHolder}-${attempt}`
@@ -376,9 +376,11 @@ export async function runBot(
     }
     /** Nobody can say which bots there are before the list has been read, and without the store none could trade. */
     const listKnown = async (): Promise<void> => {
-      while (isFirst && crew.list === null && !crew.isToldToLeave) {
-        await readList()
-        if (crew.list === null)
+      const isWaiting = (): boolean => crew.list === null && !crew.isToldToLeave
+      while (isWaiting()) {
+        // Every other thread hears it from the first one.
+        if (isFirst) await readList()
+        if (isWaiting())
           await new Promise<void>((done) => clock.after(LIST_RETRY_MS, done))
       }
     }
@@ -426,7 +428,11 @@ export async function runBot(
       )
     // One hub and one engine for every series that is followed: Bitcoin's 15-minute
     // contracts, and what `desk.follow` names. All hubs share the key's allowance of requests.
-    const budget = hubBudget(() => clock.now(), threads)
+    // Counted once, so a thread that comes later slows down itself and not the others.
+    const budget = hubBudget(
+      () => clock.now(),
+      place === undefined ? 1 : 1 + withRealMoney(crew.bots).length
+    )
     const desk = createDesk({
       openHub: (of) =>
         clients.openHub({
@@ -652,6 +658,19 @@ export async function runBot(
           { event: "look_slow", runId: trader.state?.run?.id }
         )
     }
+    /** Whether nothing is left to wait for once no bot is at work. */
+    const isOver = (): boolean =>
+      crew.isToldToLeave ||
+      !isFirst ||
+      (shiftEndsTs !== null && clock.now() >= shiftEndsTs)
+    /** A bot has handed over. The last lines of the process still go to the pages of those that were there until the end. */
+    const end = (id: string, page: ActivityLog): void => {
+      bots.delete(id)
+      if (isOver()) return
+      pages.delete(id)
+      activities.splice(activities.indexOf(page), 1)
+      void page.close()
+    }
     /** Puts a bot to work. It hears everything from now on, and looks for the first time once `ready` resolves. */
     const begin = (bot: ListedBot, ready: Promise<unknown>): void => {
       const page = pageOf(bot)
@@ -674,12 +693,16 @@ export async function runBot(
         nextTurn: (ts) => followed.nextTurn(legsOn(trader), ts),
       })
       bots.set(bot.id, {
-        bot,
-        page,
         trader,
-        wake: loop.wake,
+        wake: () => {
+          loop.wake()
+        },
         isAbout: (event) => followed.isAbout(event, needed),
-        ended: ready.then(() => loop.run()),
+        ended: ready
+          .then(() => loop.run())
+          .then(() => {
+            end(bot.id, page)
+          }),
       })
       const now = clock.now()
       for (const event of desk.snapshot()) trader.hear(event, now)
@@ -718,6 +741,7 @@ export async function runBot(
       hearNews()
     })
     follow(ready)
+    onBegin?.({ shiftEndsTs, hasRealMoney: !switches.allowDemo })
     log(
       "info",
       `The bot ${holder} starts. It trades on paper${switches.allowDemo ? " or on the demo exchange" : " and with real money, each when you start it"}.${config.shiftMs === null ? "" : ` Its shift lasts ${config.shiftMs / MINUTE} minutes.`}`,
@@ -742,27 +766,14 @@ export async function runBot(
       ? clock.every(LIST_MS, () => void readList())
       : () => undefined
 
-    /** Whether nothing is left to wait for once no bot is at work. */
-    const isOver = (): boolean =>
-      crew.isToldToLeave ||
-      !isFirst ||
-      (shiftEndsTs !== null && clock.now() >= shiftEndsTs)
-    // Each bot looks for itself, and none waits for another. One that has handed over leaves the thread.
-    for (;;) {
-      const news = new Promise<void>((done) => {
-        hearNews = done
-      })
-      const ends = [...bots].map(async ([id, { ended, page }]) => {
-        await ended
-        if (!bots.delete(id)) return
-        await page.close()
-        // The last lines of the process still go to the bots that were there until the end.
-        if (isOver()) return
-        pages.delete(id)
-        activities.splice(activities.indexOf(page), 1)
-      })
-      if (bots.size === 0 && isOver()) break
-      await Promise.race([news, ...ends])
+    // Each bot looks for itself, and none waits for another.
+    while (bots.size > 0 || !isOver()) {
+      await Promise.race([
+        new Promise<void>((done) => {
+          hearNews = done
+        }),
+        ...[...bots.values()].map(({ ended }) => ended),
+      ])
       // One that was put on the list again while it ended.
       if (!isOver()) follow(ready)
     }

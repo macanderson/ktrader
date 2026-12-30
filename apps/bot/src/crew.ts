@@ -31,7 +31,11 @@ export type CrewNews =
 
 export class Crew {
   private saved: SavedBotList | null = null
+  /** Whether this thread is the one that reads the list. Only it passes the list on, so nobody hears an older one again. */
+  private isReader = false
   private readonly words = new Map<string, Word>()
+  /** The bots of this thread. Each thread speaks for its own only, for the same reason. */
+  private readonly own = new Set<string>()
   private readonly listeners = new Set<() => void>()
   private isLeaving = false
 
@@ -62,6 +66,7 @@ export class Crew {
 
   /** The thread that reads the list has read it. */
   read(list: SavedBotList): void {
+    this.isReader = true
     if (JSON.stringify(list) === JSON.stringify(this.saved)) return
     this.saved = list
     this.post({ kind: "list", list })
@@ -70,6 +75,7 @@ export class Crew {
 
   /** A bot of this thread says how it is. Passed on when it is news. */
   say(id: string, { isOn, series }: Word): void {
+    this.own.add(id)
     const word = { isOn, series: [...series].sort() }
     const before = this.words.get(id)
     if (JSON.stringify(before) === JSON.stringify(word)) return
@@ -100,9 +106,10 @@ export class Crew {
         this.tell()
         return
       case "ask":
-        if (this.saved) this.post({ kind: "list", list: this.saved })
+        if (this.isReader && this.saved)
+          this.post({ kind: "list", list: this.saved })
         for (const [id, word] of this.words)
-          this.post({ kind: "word", id, ...word })
+          if (this.own.has(id)) this.post({ kind: "word", id, ...word })
         if (this.isLeaving) this.post({ kind: "leave" })
     }
   }

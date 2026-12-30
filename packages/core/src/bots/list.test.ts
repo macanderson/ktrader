@@ -7,6 +7,7 @@ import {
   type ListedBot,
   OLD_BOTS,
   putAway,
+  renameBot,
   seriesProblem,
   sharesProblem,
   WHOLE_SHARE,
@@ -163,6 +164,21 @@ describe("which bot may trade a series", () => {
     expect(seriesProblem(bots, one, ["KXETH15M", "KXBTC15M"], traded)).toBe(
       null
     )
+  })
+})
+
+describe("the two bots from before the list", () => {
+  it("stay on it, because the server and older versions of the bot count on them", () => {
+    for (const { id } of OLD_BOTS)
+      expect(() => putAway(OLD_BOTS, id, 5)).toThrow("stays on the list")
+  })
+
+  it("can get another name, and keep their ids", () => {
+    const bots = renameBot(OLD_BOTS, "real", "Bitcoin")
+    expect(bots.map(({ id, name }) => [id, name])).toEqual([
+      ["real", "Bitcoin"],
+      ["paper", "Paper"],
+    ])
   })
 })
 

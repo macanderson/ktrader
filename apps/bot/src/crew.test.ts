@@ -49,20 +49,26 @@ describe("a crew", () => {
     }
   })
 
-  it("tells a thread that begins later everything that is known", () => {
-    const [first, one] = threads()
-    first.read(list)
-    one.say("real", { isOn: false, series: ["KXBTC15M"] })
+  it("tells a thread that begins later what it knows at first hand", () => {
     const heard: CrewNews[] = []
-    const relay = new Crew((news) => heard.push(news))
-    relay.read(list)
-    relay.hear({ kind: "word", id: "real", isOn: false, series: ["KXBTC15M"] })
+    const post = (news: CrewNews): void => void heard.push(news)
+    const [reader, trader, late] = [new Crew(post), new Crew(post), new Crew()]
+    reader.read(list)
+    trader.hear({ kind: "list", list })
+    trader.say("real", { isOn: false, series: ["KXBTC15M"] })
+    reader.hear({
+      kind: "word",
+      id: "real",
+      isOn: false,
+      series: ["KXBTC15M"],
+    })
     heard.length = 0
-    relay.hear({ kind: "ask" })
-    const late = new Crew()
+    for (const crew of [reader, trader]) crew.hear({ kind: "ask" })
+    // One thing from each: a second one would pass on what may be old by then.
+    expect(heard.map(({ kind }) => kind)).toEqual(["list", "word"])
     for (const news of heard) late.hear(news)
     expect(late.list).toEqual(list)
-    expect(late.claims()).toEqual(first.claims())
+    expect(late.claims()).toEqual(reader.claims())
   })
 
   it("says only what is new", () => {

@@ -113,6 +113,9 @@ importers:
       '@valkey/valkey-glide':
         specifier: 'catalog:'
         version: 2.7.0
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
       tsx:
         specifier: ^4.23.16
         version: 4.23.16
