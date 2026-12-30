@@ -267,7 +267,7 @@ export function readEdge(
 }
 
 /** A share as a person reads it: "82%". Nothing that is there is called 0%, and nothing that is short of all of it 100%. */
-const percent = (share: number): string => {
+export const sharePercent = (share: number): string => {
   const whole = Math.round(share * 100)
   if (whole <= 0) return "less than 1%"
   if (whole >= 100) return "more than 99%"
@@ -277,6 +277,10 @@ const percent = (share: number): string => {
 /**
  * What the edge following does right now, in one sentence.
  *
+ * The share holds the rule's own estimate beside the trades, so in between all
+ * and nothing the sentence names both. The trades alone are `made` and `expected`
+ * of the reading, and whoever shows the sentence shows those beside it.
+ *
  * @param follows Whether the stakes follow the share: the owner's setting, and only for a stake by the edge.
  */
 export function edgeSentence(reading: EdgeReading, follows: boolean): string {
@@ -285,11 +289,15 @@ export function edgeSentence(reading: EdgeReading, follows: boolean): string {
     return follows
       ? "No trade of this strategy has settled yet, so stakes are at 100%."
       : "No trade of this strategy has settled yet."
-  const arrived = measured >= 1 ? "all" : share <= 0 ? "none" : percent(share)
-  const found = `Trades brought in ${arrived} of the edge the rule expected`
+  const found =
+    measured >= 1
+      ? "Trades brought in all of the edge the rule expected"
+      : share <= 0
+        ? "Trades brought in none of the edge the rule expected"
+        : `The trades and the rule's own estimate together come to ${sharePercent(share)} of the edge the rule expected`
   if (!follows) return `${found}. Stakes do not follow it.`
   if (measured >= 1) return `${found}, so stakes are at 100%.`
   if (share <= 0)
     return `${found}, so the bot buys one contract on a signal until they do.`
-  return `${found}, so stakes are at ${percent(share)}.`
+  return `${found}, so stakes are at ${sharePercent(share)}.`
 }

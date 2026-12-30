@@ -840,6 +840,28 @@ describe("settings that work against each other", () => {
     expect(moneyWarnings(real, PAPER_LIMITS, WORTH)).toHaveLength(1)
   })
 
+  it("compare a trade with what the account is worth, also for real money", () => {
+    // Real money has no account value among its settings, so nothing is compared.
+    const real = money({
+      bankroll: 0,
+      sizing: { kind: "dollars", dollars: 5 * DOLLAR },
+    })
+    expect(moneyWarnings(real, PAPER_LIMITS)).toEqual([])
+    // The bot says that the account holds $1.
+    expect(moneyWarnings(real, PAPER_LIMITS, DOLLAR)).toEqual([
+      "One trade is larger than the whole account.",
+    ])
+    // What a real account starts with says nothing about an account of $1.
+    expect(moneyWarnings(REAL_MONEY, PAPER_LIMITS, DOLLAR)).toEqual([])
+    // A paper account that has grown is compared as it is now, not as it began.
+    const grown = money({
+      bankroll: 100 * DOLLAR,
+      sizing: { kind: "dollars", dollars: 150 * DOLLAR },
+    })
+    expect(moneyWarnings(grown, PAPER_LIMITS)).toHaveLength(1)
+    expect(moneyWarnings(grown, PAPER_LIMITS, 200 * DOLLAR)).toEqual([])
+  })
+
   it("name a limit of contracts that no trade can keep to", () => {
     const warning =
       "The limit for contracts per order is smaller than one trade."

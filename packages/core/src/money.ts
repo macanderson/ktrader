@@ -703,7 +703,7 @@ export function moneyWarnings(
   limits: RiskLimits,
   worth: Micros | null = money.bankroll > 0 ? money.bankroll : null
 ): string[] {
-  const { bankroll, sizing } = money
+  const { sizing } = money
   const { minTrade, maxTrade } =
     worth === null ? money : tradeBounds(money, worth)
   const inForce =
@@ -728,8 +728,8 @@ export function moneyWarnings(
     [inForce.maxDrawdown, "fall from the best point"],
   ]
   return [
-    // For real money nobody says here how much there is.
-    ...(bankroll > 0 && largest > bankroll
+    // Only where somebody knows how much there is. For real money that is the bot, once it has read the account.
+    ...(worth !== null && largest > worth
       ? ["One trade is larger than the whole account."]
       : []),
     ...(maxTrade !== null && largest > maxTrade

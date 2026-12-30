@@ -354,9 +354,9 @@ describe("the sentence about it", () => {
     expect(edgeSentence(read(0, 0), true)).toBe(
       "No trade of this strategy has settled yet, so stakes are at 100%."
     )
-    // 529 wins make 900 cents: (3,000 + 900) / 6,000 is 65%.
+    // 529 wins make 900 cents of the 3,000 that the rule expected. With the rule's own estimate, (3,000 + 900) / 6,000 is 65%.
     expect(edgeSentence(read(529, 471), true)).toBe(
-      "Trades brought in 65% of the edge the rule expected, so stakes are at 65%."
+      "The trades and the rule's own estimate together come to 65% of the edge the rule expected, so stakes are at 65%."
     )
     expect(edgeSentence(read(550, 450), true)).toBe(
       "Trades brought in all of the edge the rule expected, so stakes are at 100%."
@@ -375,7 +375,7 @@ describe("the sentence about it", () => {
     )
     expect(most.share).toBeLessThan(1)
     expect(edgeSentence(most, true)).toBe(
-      "Trades brought in more than 99% of the edge the rule expected, so stakes are at more than 99%."
+      "The trades and the rule's own estimate together come to more than 99% of the edge the rule expected, so stakes are at more than 99%."
     )
     // (3,000 - 2,996) / 6,000: 4 cents are left of 6,000.
     const least = readEdge(
@@ -385,7 +385,7 @@ describe("the sentence about it", () => {
     )
     expect(least.share).toBeGreaterThan(0)
     expect(edgeSentence(least, true)).toBe(
-      "Trades brought in less than 1% of the edge the rule expected, so stakes are at less than 1%."
+      "The trades and the rule's own estimate together come to less than 1% of the edge the rule expected, so stakes are at less than 1%."
     )
   })
 
@@ -394,7 +394,7 @@ describe("the sentence about it", () => {
       "No trade of this strategy has settled yet."
     )
     expect(edgeSentence(read(529, 471), false)).toBe(
-      "Trades brought in 65% of the edge the rule expected. Stakes do not follow it."
+      "The trades and the rule's own estimate together come to 65% of the edge the rule expected. Stakes do not follow it."
     )
     expect(edgeSentence(read(600, 400), false)).toBe(
       "Trades brought in all of the edge the rule expected. Stakes do not follow it."

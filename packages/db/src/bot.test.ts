@@ -536,7 +536,7 @@ describe("the bot's status", () => {
       made: 9_100_000,
       follows: true,
       sentence:
-        "Trades brought in 82% of the edge the rule expected, so stakes are at 82%.",
+        "The trades and the rule's own estimate together come to 82% of the edge the rule expected, so stakes are at 82%.",
     }
     const details = { shares: true, worth: 105_600_000, edge }
     await writeBotStatus(store, owner, { ...status, ...details })
