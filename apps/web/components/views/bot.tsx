@@ -71,6 +71,7 @@ import {
 import { paidDollars, signedPaidDollars } from "@/app/bot/small-money"
 import { NextTrades } from "@/app/bot/next-trade"
 import { nightFacts } from "@/app/bot/night-words"
+import { EndedPaperRuns, Verdicts } from "@/app/bot/paper-runs"
 import { ChangeStrategies } from "@/app/bot/plan-editor"
 import { PlanIndexes } from "@/app/bot/plan-indexes"
 import { PlanLegs } from "@/app/bot/plan-legs"
@@ -97,10 +98,9 @@ import {
   paperRunWords,
   priceWords,
   type Reported,
+  runFeesWords,
   strategyNow,
   updateCommand,
-  VERDICT_WORDS,
-  verdictWords,
   watchWords,
 } from "@/app/bot/words"
 import { Problems } from "@/components/held-back"
@@ -308,6 +308,7 @@ function HistoryTab({
         onRun={handlers.onRun}
         onDelete={handlers.onDeleteRun}
       />
+      <EndedPaperRuns status={reading.status} />
       <Profit orders={orders} failed={failed} />
       <div className={COLUMNS}>
         <div className="grid min-w-0 content-start gap-10">
@@ -457,7 +458,7 @@ function Status({
           label="This run"
           value={signedPaidDollars(runPnl(status))}
           direction={directionOf(runPnl(status))}
-          note={`Fees ${paidDollars(status.feesTotal)}`}
+          note={runFeesWords(status)}
         />
         <StatTile
           label="At risk"
@@ -1048,26 +1049,7 @@ function PaperRun({ reading }: { reading: BotReading }) {
             note="From its best point"
           />
         </StatRow>
-        {record && record.verdicts.length > 0 && (
-          <ol aria-label="Verdicts" className="grid gap-4 border-t pt-5">
-            {record.verdicts.map((verdict) => (
-              <li
-                key={`${verdict.ts} ${verdict.result}`}
-                className="grid gap-1"
-              >
-                <p className="font-medium">{VERDICT_WORDS[verdict.result]}</p>
-                {verdictWords(verdict).map((line) => (
-                  <p
-                    key={line}
-                    className="max-w-[62ch] text-ui text-muted-foreground tabular-nums"
-                  >
-                    {line}
-                  </p>
-                ))}
-              </li>
-            ))}
-          </ol>
-        )}
+        {record && <Verdicts verdicts={record.verdicts} />}
         <div className="grid max-w-[62ch] gap-2 text-ui text-muted-foreground">
           {paperRunWords(run, reading).map((line) => (
             <p key={line}>{line}</p>

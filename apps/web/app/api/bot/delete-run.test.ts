@@ -26,7 +26,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import { approve } from "../../../server/capabilities/approve"
 import { type Asker, invoke } from "../../../server/capabilities/invoke"
 import { botStatus, NOW, OWNER, testTools } from "../../../server/testing/tools"
-import { type BotTools, deleteRun, readHistory } from "./service"
+import { type BotTools, deleteRun, readBot, readHistory } from "./service"
 
 const HOUR = 3_600_000
 const ask = { check: false, run: null, before: null } as const
@@ -108,6 +108,41 @@ describe("deleting a run on paper", () => {
     expect(log.entries.map(({ seq }) => seq)).toEqual([4, 3])
     // The chain is as whole as before.
     expect(check).toMatchObject({ ok: true, count: LINES.length })
+  })
+
+  it("takes what the bot had counted of its paper account, and leaves other accounts", async () => {
+    const tools = bench()
+    const totals = {
+      orders: 1,
+      qty: 100,
+      days: 1,
+      pnl: 0,
+      perContract: 0,
+      margin: null,
+    }
+    const account = (openedTs: number, endedTs: number) => ({
+      openedTs,
+      endedTs,
+      totals,
+      fall: 0,
+      verdicts: [],
+    })
+    const first = account(NOW - 4 * HOUR, NOW - 2 * HOUR)
+    // Asked for while the first one still held something.
+    const second = account(NOW - 3 * HOUR, NOW)
+    await writeBotStatus(tools.store, OWNER, {
+      ...botStatus("paper"),
+      endedPaperRuns: [first, second],
+    })
+    await save("gone", { startedTs: NOW - 2.5 * HOUR, endedTs: NOW - 2 * HOUR })
+    await save("other", { startedTs: NOW - HOUR })
+    const shown = async () => {
+      const answer = await readBot(tools)
+      return answer.ok ? answer.value.status?.endedPaperRuns : null
+    }
+    expect(await shown()).toEqual([first, second])
+    await deleteRun(tools, { runId: "gone" })
+    expect(await shown()).toEqual([second])
   })
 
   it("refuses the run that is going on, and takes one that was cut off", async () => {

@@ -168,6 +168,7 @@ export {
   type DeletedRun,
   deletePaperRun,
   listDeletedRuns,
+  withoutDeleted,
   withoutRuns,
 } from "./deleted-runs"
 export {

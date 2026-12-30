@@ -178,6 +178,30 @@ describe("createBudget", () => {
     await budget.take(200)
     expect(time.slept).toEqual([])
   })
+
+  it("makes the next request wait for what one took beyond the bucket", async () => {
+    const time = clock()
+    const budget = createBudget({ capacity: 50, perSecond: 50, ...time })
+    await budget.take(200)
+    // 150 tokens are owed, and this one wants 50.
+    await budget.take(50)
+    expect(time.now()).toBe(4_000)
+  })
+
+  it("counts all of a request against what may go out at once, also when it is more", async () => {
+    const time = clock()
+    const budget = createBudget({
+      capacity: 600,
+      perSecond: 10,
+      burst: { capacity: 200, perSecond: 100 },
+      ...time,
+    })
+    await budget.take(500)
+    expect(time.now()).toBe(0)
+    // 300 more than may go out at once are gone, and this one wants 100. Both come in at 100 a second.
+    await budget.take(100)
+    expect(time.now()).toBe(4_000)
+  })
 })
 
 describe("wait", () => {

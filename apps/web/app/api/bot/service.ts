@@ -39,7 +39,6 @@ import {
   type RunMode,
   signalCosts,
   type SignalHead,
-  usesMoney,
 } from "@ktrader/core"
 import { PAPER_RUN_PLAN } from "@ktrader/core/go-live/paper-run"
 import { rulesOf, setProblem, someGrow } from "@ktrader/core/plan-legs"
@@ -52,7 +51,7 @@ import {
 import { moveProblem, withMove } from "@ktrader/core/release"
 import { engineGap } from "@ktrader/core/strategy/version"
 import { PRICE_ONE } from "@ktrader/core/units"
-import type { BotRun, Db, DocumentStore } from "@ktrader/db"
+import type { BotRun, Db, DeletedRun, DocumentStore } from "@ktrader/db"
 import {
   armBot,
   assignRule,
@@ -77,6 +76,7 @@ import {
   readBotStatus,
   readOwnTrades,
   readSignals,
+  withoutDeleted,
   withoutRuns,
   saveOwnTrade,
   setBotLimits,
@@ -123,7 +123,6 @@ import {
   choosesSale,
   keepsPaperRun,
   lostOrders,
-  paperRunOf,
   readingOf,
 } from "../../bot/reading"
 import { type BotOwner, type BotSide, MODES_OF, sideOf } from "../../bot/side"
@@ -229,6 +228,14 @@ export async function readBot(tools: BotTools): Promise<Answer<BotReading>> {
     logError("reading the bot's status", error)
     statusUnreachable = true
   }
+  if (status?.endedPaperRuns?.length)
+    status = {
+      ...status,
+      endedPaperRuns: withoutDeleted(
+        status.endedPaperRuns,
+        await readDeleted(tools)
+      ),
+    }
   return yes(
     readingOf({
       side: sideOf(viewer),
@@ -275,12 +282,14 @@ async function readCheck(
   return { ts: now, expected, ...check }
 }
 
-/** The ids of the deleted runs. None while the database does not answer. */
-async function readDeleted({ openDb, viewer }: BotTools): Promise<string[]> {
+/** None while the database does not answer. */
+async function readDeleted({
+  openDb,
+  viewer,
+}: BotTools): Promise<DeletedRun[]> {
   try {
     const db = await openDb()
-    const runs = db ? await listDeletedRuns(db, viewer) : []
-    return runs.map(({ runId }) => runId)
+    return db ? await listDeletedRuns(db, viewer) : []
   } catch (error) {
     logError("reading which runs were deleted", error)
     return []
@@ -307,7 +316,10 @@ async function readLog(
       readSignals(store, viewer, Math.max(1, from - LOG_LINES)),
       readDeleted(tools),
     ])
-    const entries = withoutRuns(lines, deleted).slice(-LOG_LINES)
+    const entries = withoutRuns(
+      lines,
+      deleted.map(({ runId }) => runId)
+    ).slice(-LOG_LINES)
     return {
       check: proof,
       log: {
@@ -924,31 +936,25 @@ async function carryOut(
       await stopBot(store, viewer, now, sells)
       break
     }
-    case "limits":
-      if (
-        paperRunOf({
-          control: await controlNow(store, viewer),
-          status: null,
-        }) !== null
-      )
-        throw new Refused("paper_run", PAPER_RUN_LIMITS_FIXED)
+    case "limits": {
       await mustKnowOpenLimits(tools, command.limits)
-      await setBotLimits(store, viewer, now, command.limits)
+      const isSet = await setBotLimits(store, viewer, now, command.limits)
+      if (!isSet) throw new Refused("paper_run", PAPER_RUN_LIMITS_FIXED)
       break
+    }
     case "money": {
       const { money, limits, newAccount } = command
-      if (!usesMoney(await controlNow(store, viewer)))
-        throw new Refused(
-          "not_paper",
-          "These settings are not used on the demo exchange, nor for a rule that is frozen as proof."
-        )
       const status = await readBotStatus(store, viewer)
       if (!knowsMoney(status)) throw new Refused("old_bot", OLD_BOT)
       // A bot from before there were shares takes commands that name one for damaged, and stays off.
       if (needsShares(money) && !knowsShares(status))
         throw new Refused("old_bot", OLD_FOR_SHARES)
       await mustKnowOpenLimits(tools, limits)
-      await setBotMoney(store, viewer, now, money, limits, newAccount)
+      if (!(await setBotMoney(store, viewer, now, money, limits, newAccount)))
+        throw new Refused(
+          "not_paper",
+          "These settings are not used on the demo exchange, nor for a rule that is frozen as proof."
+        )
       break
     }
     case "paper_run": {

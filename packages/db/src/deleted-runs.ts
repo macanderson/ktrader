@@ -7,9 +7,11 @@
  * row that says there was such a run and when it was deleted, and its lines in the signal
  * log. That log is one chain of hashes over all runs, and a line cannot go without breaking
  * the proof for the others. So `withoutRuns` leaves those lines out. Whoever reads the
- * log to show it, to count or to train on it has to go through it.
+ * log to show it, to count or to train on it has to go through it. The bot also keeps what
+ * each paper account had shown, and `withoutDeleted` is the same for that list.
  */
 import type { SignalEntry } from "@ktrader/core"
+import type { EndedPaperRun } from "@ktrader/core/go-live/ended-paper-runs"
 import { and, desc, eq } from "drizzle-orm"
 
 import { type Db, sqlState } from "./client"
@@ -91,4 +93,22 @@ export function withoutRuns(
     if (isGone) gone.add(seq)
     return !isGone
   })
+}
+
+/**
+ * The ended paper accounts that no deleted run was a part of. One account can have had
+ * several runs, after a pause or a restart. Its totals and verdicts are of all of them
+ * together and cannot be worked out again without one, so the whole entry goes.
+ */
+export function withoutDeleted(
+  ended: readonly EndedPaperRun[],
+  deleted: readonly Pick<DeletedRun, "startedTs">[]
+): EndedPaperRun[] {
+  // Oldest first: until the old account has ended, a run that starts is still of that one.
+  const spoiled = new Set(
+    deleted.map(({ startedTs }) =>
+      ended.find((one) => startedTs >= one.openedTs && startedTs < one.endedTs)
+    )
+  )
+  return ended.filter((one) => !spoiled.has(one))
 }

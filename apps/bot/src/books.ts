@@ -16,7 +16,7 @@ import type {
   SeenBook,
   SeenQuote,
 } from "@ktrader/core"
-import { CENT, PRICE_ONE } from "@ktrader/core"
+import { CENT, contractsText, PRICE_ONE } from "@ktrader/core"
 import type { Account } from "@ktrader/core/risk/account"
 import {
   applyFill,
@@ -437,7 +437,7 @@ export function positionMismatch(
     const own = account.positions[ticker]?.qty ?? 0
     const other = held.get(ticker) ?? 0
     if (own !== other)
-      return `On ${ticker} the exchange shows ${other / 100} contracts and the bot's books show ${own / 100}.`
+      return `On ${ticker} the exchange shows ${contractsText(other)} contracts and the bot's books show ${contractsText(own)}.`
   }
   return null
 }

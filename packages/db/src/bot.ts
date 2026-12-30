@@ -50,6 +50,7 @@ import {
   type StopReason,
   usesMoney,
 } from "@ktrader/core"
+import { readEndedPaperRuns } from "@ktrader/core/go-live/ended-paper-runs"
 import {
   hasOldLines,
   PAPER_RUN_LIMITS,
@@ -584,13 +585,40 @@ export const clearBotOrder = (
       : { clearedOrders: [...clearedOrders, clientId].slice(-MOST_CLEARED) }
   )
 
-/** New limits. The bot applies them at its next look. */
+/**
+ * Makes a change that the commands may not allow. `change` gives null for one that they
+ * do not: then nothing is written and the answer is false. Asked before the change, the
+ * commands could be others by the time it is written.
+ */
+async function changeIfAllowed(
+  store: DocumentStore,
+  owner: BotOwner,
+  now: number,
+  change: (current: BotControl) => Partial<BotControl> | null
+): Promise<boolean> {
+  let isAllowed = false
+  await changeBotControl(store, owner, now, (current) => {
+    const changes = change(current)
+    isAllowed = changes !== null
+    return changes
+  })
+  return isAllowed
+}
+
+/**
+ * New limits. The bot applies them at its next look.
+ *
+ * @returns False on the paper run, which keeps its own.
+ */
 export const setBotLimits = (
   store: DocumentStore,
   owner: BotOwner,
   now: number,
   limits: RiskLimits
-): Promise<void> => changeBotControl(store, owner, now, () => ({ limits }))
+): Promise<boolean> =>
+  changeIfAllowed(store, owner, now, (current) =>
+    paperRunStart(current) === null ? { limits } : null
+  )
 
 /** What the owner sets about the paper account. When the account was opened is written here, by the clock of the server. */
 export type MoneySettings = Omit<BotMoney, "openedTs">
@@ -602,6 +630,8 @@ export type MoneySettings = Omit<BotMoney, "openedTs">
  *
  * For real money the account is the one at Kalshi. There is none to open, and the
  * amount in the settings is left out.
+ *
+ * @returns False where they would size no trade (`usesMoney`), as on the paper run.
  */
 export const setBotMoney = (
   store: DocumentStore,
@@ -610,10 +640,12 @@ export const setBotMoney = (
   settings: MoneySettings,
   limits: RiskLimits,
   newAccount: boolean
-): Promise<void> =>
-  changeBotControl(store, owner, now, ({ money }) => {
+): Promise<boolean> =>
+  changeIfAllowed(store, owner, now, (current) => {
+    if (!usesMoney(current)) return null
     if (owner.side === "real")
       return { limits, money: { ...settings, bankroll: 0, openedTs: 0 } }
+    const { money } = current
     const { openedTs } = money ?? DEFAULT_MONEY
     const opens = opensAccount(money, settings, newAccount)
     return {
@@ -866,10 +898,12 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     nights,
     indexes,
     oldSizes,
+    endedPaperRuns,
     ...rest
   } = saved
   const report = readTurnReport(counts)
   const measured = readSpeedReport(speed)
+  const ended = readEndedPaperRuns(endedPaperRuns)
   return {
     ...rest,
     ...(turns !== undefined && listOf(isTurn)(turns) && { turns }),
@@ -884,6 +918,7 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     ...(recordOf(orNull(isMoment))(nights) && { nights }),
     ...(orNull(isText)(indexes) && { indexes }),
     ...(oldSizes === true && { oldSizes }),
+    ...(ended && { endedPaperRuns: ended }),
   }
 }
 
