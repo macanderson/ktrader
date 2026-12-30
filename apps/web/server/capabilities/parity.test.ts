@@ -27,7 +27,7 @@ const ROUTES: Record<string, CapabilityName[] | string> = {
   mcp: "It is the way in for other agents.",
   backtest: ["backtest_setup"],
   "backtest/rules": ["rule_commit"],
-  "backtest/runs": ["backtest_run", "backtest_look"],
+  "backtest/runs": ["backtest_run", "backtest_result", "backtest_look"],
   "backtest/runs/[run]/result":
     "The browser hands in a result it worked out. backtest_run works it out on the server.",
   "backtest/shards/[dataset]/[shard]":
