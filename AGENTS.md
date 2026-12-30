@@ -109,7 +109,8 @@ for real money and for paper alike.
 - A bot that runs keeps its version, its strategy, its settings and its run. It gets
   another one only when a person signed in to the web app chooses it there.
 - Only that person starts, stops or restarts a run, or changes a strategy. No agent,
-  deploy, migration, timer or script does it for them.
+  deploy, migration, timer or script does it for them. That person may also do it by hand
+  in a terminal with `pnpm bot:run` and `pnpm bot:update`. An agent never runs either.
 - A strategy version that was published never changes. A change is a new version.
 - What a running bot reads and writes stays readable for it: documents, tables, addresses
   and keys. Add first, move the bot by the owner's click, and remove only when no bot

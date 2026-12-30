@@ -198,6 +198,25 @@ sudo systemctl stop ktrader-bot-heartbeat.timer
 sudo systemctl start ktrader-bot-heartbeat.timer
 ```
 
+## Start and stop without the web app
+
+From your own computer, when the Bot page is down or when you prefer a terminal:
+
+```sh
+pnpm bot:run status
+pnpm bot:run start real          # until you stop it
+pnpm bot:run start paper 8       # for 8 hours
+pnpm bot:run stop real
+pnpm bot:run stop paper sell     # and sell what it holds. "hold" keeps it
+```
+
+It runs on the server, inside the version that trades, and makes the same change as the
+button on the Bot page. The strategy, the money settings, and the limits stay as they
+are: they are chosen in the web app. On the server itself it is `sudo ktrader-bot run`.
+The server gets both with the first move to a version that has them.
+
+`pnpm bot:update <commit>` moves both bots to another version the same way.
+
 ## Messages
 
 Once a minute the server reads what both bots say about themselves and compares it with
