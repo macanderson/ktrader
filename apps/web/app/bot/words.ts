@@ -48,12 +48,7 @@ import {
   versionName,
 } from "@ktrader/core/strategy/catalog"
 import type { EngineGap } from "@ktrader/core/strategy/version"
-import {
-  CONTRACT,
-  DOLLAR,
-  opposite,
-  qtyFromContracts,
-} from "@ktrader/core/units"
+import { DOLLAR, opposite, qtyFromContracts } from "@ktrader/core/units"
 import type { FeedState } from "@ktrader/ui/lib/contract"
 import {
   ago,
