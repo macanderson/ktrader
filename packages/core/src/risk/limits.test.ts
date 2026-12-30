@@ -748,6 +748,13 @@ describe("each limit", () => {
     expect(reasonFor({}, { spec })).toMatch(/fees .* not known/)
   })
 
+  it("does not buy where nobody knows which price decides the market, and still sells what is held there", () => {
+    const spec = market({ kind: "other" })
+    expect(reasonFor({}, { spec })).toMatch(/does not know which price decides/)
+    expect(reasonFor({}, { spec: market({ kind: "updown" }) })).toBeNull()
+    expect(reasonFor(SELL_ALL, { spec, account: HOLDING })).toBeNull()
+  })
+
   // One contract at 50¢: the price, the fee, which is usually 1.75¢, and a cent for rounding.
   describe.each([
     ["no fee", 0, 510_000],

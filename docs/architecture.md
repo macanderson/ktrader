@@ -113,10 +113,10 @@ recorded order books needs the index of the same second.
 **More coins.** The coins and their up-or-down series are data and nothing else: one
 row for a coin and one for a series in `packages/kalshi/src/coin-rows.ts` (nine
 coins, each with a 15-minute series: Bitcoin, Ether, Solana, XRP, Dogecoin,
-Hyperliquid, BNB, Zcash, and NEAR). A row has the id of the coin's official index,
-how many decimals a reading and a result have, and the series whose events draw the
-index of the past: the coin's hourly price levels, or its own 15-minute series where
-Kalshi lists no hourly contracts (Zcash and NEAR). Tickers, links, datasets, what
+Hyperliquid, BNB, Zcash, and NEAR). A row has the source and the id of the price that
+settles the coin's contracts, how many decimals a reading and a result have, and the
+series whose events draw the index of the past: the coin's hourly price levels, or its
+own 15-minute series where Kalshi lists no hourly contracts (Zcash and NEAR). Tickers, links, datasets, what
 the app learns, the archive and the live side follow from the rows, so another coin
 or a series of another length is a row and no code. A series' row also says whether
 a rule was tested on that series' own history (`tested`, read through
@@ -133,6 +133,29 @@ results and keeps its own weights (`trust/<series>.json`). A series without two
 weeks of results of its own has no weights. Its odds stay Kalshi's price, so a rule
 that buys on an edge of those odds buys nothing there. Nothing is borrowed from
 Bitcoin.
+
+**Prices that are no coin.** A row can also be a currency, a stock index, a yield, a
+metal or oil. It says what the price counts (`unit`), whether one reading or an average
+settles (`settlesOn`), what the exchanges call it or that they do not trade it
+(`pair: null`), and when it is made (`tradingHours`). None of them is followed yet. A
+row whose settling price nobody here reads stays a row (`isFollowed` in `coins.ts`).
+
+- **A market that no row knows** is of the kind `other` and about no coin (`coinOf` in
+  `pricing/volatility-coins.ts` gives null). It gets no odds and no order, and
+  `modelProblem(null)` says why. A saved market of any other kind that names no coin is
+  Bitcoin's: it is from before the coins, or from the market list, which leaves Bitcoin
+  out.
+- **Hours.** `packages/core/src/trading-hours.ts` knows the days of the week, the hours
+  and the holidays of a price, in New York time. `"always"` is a price that is made
+  around the clock. A closed night is no gap: the forecast of the swing goes on in the
+  morning where it stopped. The jump over the night is no move of a minute, so the first
+  minute of the morning is left out, also when it was measured: a source can repeat its
+  old price past the open (`pricing/volatility.ts`). The windows of `tickers.ts`, the
+  listing, the charts of the index, the past that is loaded, the history and nights jobs
+  and the health states ask the same hours, so nothing is waited for, reported missing or
+  called broken while a price is closed.
+- **Kalshi's exchanges.** Which of them a bot has to be on comes from the market
+  (`MarketSpec.shard`), never from its series or its coin.
 
 **The bot's desk.** The bot follows several series through one desk
 (`packages/live/src/live-desk.ts`): one hub and one engine for each series, behind
@@ -182,7 +205,7 @@ fetches a new version by itself when a merge changes the recorder, and starts it
    own for this, fitted on its own index (`pricing/volatility-coins.ts`). One engine
    follows one coin, and a coin without numbers gets no odds of our own: `modelProblem`
    there says so in a sentence, for the bot's log and for the page. A market of such a
-   coin waits for a reason of its own (`no_model`), which stands before every reason
+   coin, and one that nobody here knows, waits for a reason of its own (`no_model`), which stands before every reason
    that passes, so it never looks like an old price.
 2. `learning/trust.ts` starts from Kalshi's price and moves it part of the way towards
    those odds. How far is learned from results, anew every night and separately for five

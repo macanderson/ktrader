@@ -101,6 +101,7 @@ function connect(
     mode: "demo",
     credentials: exchange.credentials,
     hosts: exchange.hosts,
+    shard: 2,
     now: clock.now,
     timing: TIMING,
     ownGroups,
@@ -223,7 +224,13 @@ describe("real money", () => {
   const make = async (extra: Partial<GatewayOptions>) => {
     const { exchange } = await openExchange()
     const { credentials, hosts } = exchange
-    return new KalshiGateway({ mode: "demo", credentials, hosts, ...extra })
+    return new KalshiGateway({
+      mode: "demo",
+      credentials,
+      hosts,
+      shard: 2,
+      ...extra,
+    })
   }
 
   it("needs exactly allowLive: true", async () => {
