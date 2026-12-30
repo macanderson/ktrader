@@ -20,6 +20,7 @@ import {
   candidateSeriesOf,
   type CandidateWritten,
   readCandidateList,
+  type WaitingSeries,
   wouldWriteCandidateDown,
   writeCandidateDown,
 } from "@ktrader/live/candidate-store"
@@ -73,6 +74,16 @@ function told(entry: CandidateEntry) {
   }
 }
 
+/**
+ * The series that no candidate can name yet, each with the moment from which it can.
+ * Null while that day is not set (`WATCH_WAITS` in `@ktrader/live/gap-signs`).
+ */
+export const waitingTold = (waiting: readonly WaitingSeries[]) =>
+  waiting.map(({ series, until }) => ({
+    series,
+    openFrom: until !== null && Math.abs(until) <= LAST_DATE ? at(until) : null,
+  }))
+
 export const candidateReaders: Pick<Readers, "candidates_list"> = {
   candidates_list: async ({ before, most }, { tools }) => {
     const { entries, problem } = await readCandidateList(tools.store)
@@ -96,8 +107,7 @@ export const candidateReaders: Pick<Readers, "candidates_list"> = {
         above: candidateSeriesOf("above", now).open,
         range: candidateSeriesOf("range", now).open,
       },
-      // No candidate can name these yet: `CandidateSeries.waiting`.
-      waitingForATest: upOrDown.waiting,
+      waitingForATest: waitingTold(upOrDown.waiting),
       // Until candidates are replayed: `advanceStrategies` follows only the catalog.
       rounds:
         "No candidate has rounds yet. Its markets are counted from its entry on, once ktrader replays candidates.",

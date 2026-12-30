@@ -30,13 +30,14 @@ import { beforeEach, expect, it } from "vitest"
 import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 
 import { approve } from "./approve"
+import { waitingTold } from "./candidates"
 import { type Asker, forModel, invoke } from "./invoke"
 import { WITHOUT_ASKING } from "./may-call"
 import { plainRule } from "./plain"
 import { readApprovals } from "./store"
 
 const MINUTE = 60_000
-/** Bitcoin's 15-minute series, the first of all: set aside for a test, so no candidate can name it yet. */
+/** Bitcoin's 15-minute series, the first of all: the watch waits with it for a test, so no candidate can name it yet. */
 const [BITCOIN, ONE, OTHER] = seriesOfMarket("updown") as [
   string,
   string,
@@ -76,7 +77,7 @@ interface Listed {
   older: number | null
   problem: string | null
   replayedOn: Record<string, string[]>
-  waitingForATest: string[]
+  waitingForATest: { series: string; openFrom: string | null }[]
   rounds: string
 }
 
@@ -122,9 +123,26 @@ it("lists nothing before the first candidate, and names where a rule can be repl
       above: [],
       range: [],
     },
-    waitingForATest: [BITCOIN],
+    waitingForATest: [{ series: BITCOIN, openFrom: null }],
     rounds: expect.stringMatching(/No candidate has rounds yet/) as string,
   })
+})
+
+it("says from when a waiting series can be named, once that day is set", () => {
+  expect(
+    waitingTold([
+      { series: "ONE", until: null },
+      { series: "TWO", until: Date.UTC(2027, 0, 18) },
+      // No date holds it.
+      { series: "THREE", until: Infinity },
+      { series: "FOUR", until: Number.NaN },
+    ])
+  ).toEqual([
+    { series: "ONE", openFrom: null },
+    { series: "TWO", openFrom: "2027-01-18T00:00:00.000Z" },
+    { series: "THREE", openFrom: null },
+    { series: "FOUR", openFrom: null },
+  ])
 })
 
 it("only asks, and shows the owner everything that the entry will hold", async () => {
@@ -399,13 +417,13 @@ it("refuses before the owner is asked what could not be written down", async () 
       "bad_series",
       /Only a rule for up-or-down contracts/,
     ],
-    // Its markets are set aside for a test that has not run.
+    // The watch waits with its series for a test that has not run.
     [
       wish(LEARNED_ODDS, { series: [ONE, BITCOIN] }),
       400,
       "bad_series",
       new RegExp(
-        `^${BITCOIN} cannot be named yet: its markets are set aside for a test`
+        `^${BITCOIN} cannot be named yet\\. The watch judges nothing on its markets until a test of the strategy has run`
       ),
     ],
   ]

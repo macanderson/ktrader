@@ -2,8 +2,9 @@
  * The tests of the stored list of candidate rules, in these parts:
  *
  * 1. `readCandidateList`: an empty, a sound, an unreadable and a hand-changed list
- * 2. `writeCandidateDown`: two writers, a lost answer, each refusal, and which series
- *    a candidate may name
+ * 2. `writeCandidateDown`: two writers, a lost answer, each refusal, which series a
+ *    candidate may name, what a refusal says about a series that waits, and when
+ *    the door is asked during a write
  * 3. `wouldWriteCandidateDown`: the same answers, with nothing written
  * 4. the stored document: what it holds
  * 5. a list as it was stored when the form c1 was new: `fixtures/candidates-c1.txt`
@@ -40,7 +41,7 @@ const NOW = Date.UTC(2027, 0, 5, 12)
 const MINUTE = 60_000
 const NAME = "watch/candidates.json"
 
-/** Two series on which a candidate can be judged. Bitcoin's 15-minute series, the first of all, waits for a test. */
+/** Two series on which a candidate can be replayed. Bitcoin's 15-minute series, the first of all, waits for a test. */
 const [ONE, OTHER] = UPDOWN_SERIES.slice(1).map(({ series }) => series) as [
   string,
   string,
@@ -379,10 +380,10 @@ describe("writeCandidateDown", () => {
     expect(await stored(store)).toBeNull()
   })
 
-  it("takes only series on which a candidate can be judged", async () => {
+  it("takes only series on which a candidate can be replayed", async () => {
     const { open, waiting } = candidateSeriesOf("updown", NOW)
     // Every kept series of up-or-down contracts is open or waits.
-    expect([...open, ...waiting].sort()).toEqual(
+    expect([...open, ...waiting.map(({ series }) => series)].sort()).toEqual(
       [...seriesOfMarket("updown")].sort()
     )
     expect(open).toContain(ONE)
@@ -394,16 +395,23 @@ describe("writeCandidateDown", () => {
     )
     expect(answer.error).toBe("bad_series")
     expect(answer.problem).toBe(
-      `A rule of this kind can be judged on ${open.join(", ")}. no-such-series is not among them. Name only series from that list.`
+      `A rule of this kind can be replayed on ${open.join(", ")}. no-such-series is not among them. Name only series from that list.`
     )
 
     const two = await refusal(
       store,
       wish(FAVORITES, { series: ["no-such-series", "nor-this-one"] })
     )
-    expect(two.problem).toContain(
-      "no-such-series, nor-this-one are not among them"
+    expect(two.problem).toBe(
+      `A rule of this kind can be replayed on ${open.join(", ")}. no-such-series, nor-this-one are not among them. Name only series from that list.`
     )
+
+    // Named twice, told once.
+    const twice = await refusal(
+      store,
+      wish(FAVORITES, { series: ["no-such-series", ONE, "no-such-series"] })
+    )
+    expect(twice.problem).toBe(answer.problem)
 
     // A kind of market on which nothing is judged.
     const none = await writeCandidateDown(
@@ -442,16 +450,16 @@ describe("writeCandidateDown", () => {
     }
   })
 
-  it("takes no candidate for Bitcoin's 15-minute series while its markets are set aside for a test", async () => {
+  it("takes no candidate for Bitcoin's 15-minute series while the watch waits with it", async () => {
     // As the watch stands: `WATCH_WAITS` in gap-signs.ts has no day yet for the end of the wait.
     const { open, waiting } = candidateSeriesOf("updown", NOW)
     expect(
       waiting,
       "The series that the watch waits with changed (WATCH_WAITS in gap-signs.ts). Bring this test up to it."
-    ).toEqual([BITCOIN])
+    ).toEqual([{ series: BITCOIN, until: null }])
     expect(open).not.toContain(BITCOIN)
     // However late it is: only a first day opens it.
-    expect(candidateSeriesOf("updown", NOW * 2).waiting).toEqual([BITCOIN])
+    expect(candidateSeriesOf("updown", NOW * 2).waiting).toEqual(waiting)
 
     const alone = await refusal(
       blobLike(),
@@ -459,7 +467,7 @@ describe("writeCandidateDown", () => {
     )
     expect(alone.error).toBe("bad_series")
     expect(alone.problem).toBe(
-      `${BITCOIN} cannot be named yet: its markets are set aside for a test of the strategy, and no candidate is judged on them before that test has run. Name other series, or write this candidate down after the test.`
+      `${BITCOIN} cannot be named yet. The watch judges nothing on its markets until a test of the strategy has run, and the day on which that wait ends is not set yet. Name other series, or write this candidate down when the wait has ended.`
     )
 
     // Beside a series that is open: the whole candidate waits, and no part of it gets a place.
@@ -468,51 +476,41 @@ describe("writeCandidateDown", () => {
       wish(FAVORITES, { series: [ONE, BITCOIN] })
     )
     expect(beside.problem).toBe(alone.problem)
+    // Named twice, told once.
+    const twice = await refusal(
+      blobLike(),
+      wish(FAVORITES, { series: [BITCOIN, ONE, BITCOIN] })
+    )
+    expect(twice.problem).toBe(alone.problem)
 
-    // Beside one that nobody keeps: both are named.
+    // Beside one that nobody keeps: both are named, each in its own sentences.
     const both = await refusal(
       blobLike(),
       wish(FAVORITES, { series: [BITCOIN, "no-such-series"] })
     )
-    expect(both.problem).toContain("no-such-series is not among them.")
-    expect(both.problem).toContain(`${BITCOIN} cannot be named yet`)
+    expect(both.problem).toBe(
+      `A rule of this kind can be replayed on ${open.join(", ")}. no-such-series is not among them. Name only series from that list. ${alone.problem}`
+    )
   })
 
   it("opens a series at the moment at which the watch stops waiting with it, by the time of the entry", async () => {
-    const FIRST = NOW + 60 * MINUTE
+    const FIRST = Date.UTC(2027, 0, 18)
     // The watch waits with Bitcoin's until FIRST, with ONE without an end, and with no other.
     const waitsUntil = (series: string): number | null =>
       series === BITCOIN ? FIRST : series === ONE ? null : 0
     const door = (market: RuleMarket, ts: number) =>
       candidateSeriesOf(market, ts, waitsUntil)
 
-    expect(door("updown", FIRST - 1).waiting).toEqual([BITCOIN, ONE])
-    expect(door("updown", FIRST).waiting).toEqual([ONE])
+    expect(door("updown", FIRST - 1).waiting).toEqual([
+      { series: BITCOIN, until: FIRST },
+      { series: ONE, until: null },
+    ])
+    expect(door("updown", FIRST).waiting).toEqual([
+      { series: ONE, until: null },
+    ])
     expect(door("updown", FIRST).open.slice(0, 2)).toEqual([BITCOIN, OTHER])
     // Another kind of market has no series at all, whatever the watch waits with.
     expect(door("above", FIRST)).toEqual({ open: [], waiting: [] })
-
-    // Two that wait are named together, in the order of the wish.
-    const two = await writeCandidateDown(
-      blobLike(),
-      wish(FAVORITES, { series: [OTHER, ONE, BITCOIN] }),
-      at(FIRST - 1),
-      door
-    )
-    expect(two.ok ? "" : two.problem).toBe(
-      `${ONE}, ${BITCOIN} cannot be named yet: their markets are set aside for a test of the strategy, and no candidate is judged on them before that test has run. Name other series, or write this candidate down after the test.`
-    )
-
-    // While every series waits, the sentence still names what can be named: nothing.
-    const nothing = await writeCandidateDown(
-      blobLike(),
-      wish(FAVORITES, { series: ["no-such-series"] }),
-      at(FIRST),
-      () => ({ open: [], waiting: [ONE] })
-    )
-    expect(nothing.ok ? "" : nothing.problem).toBe(
-      "A rule of this kind can be judged on no series at the moment. no-such-series is not among them. Name only series from that list."
-    )
 
     const one = wish(FAVORITES, { series: [BITCOIN] })
     const store = blobLike()
@@ -533,6 +531,206 @@ describe("writeCandidateDown", () => {
       ts: FIRST,
       series: [BITCOIN],
     })
+  })
+
+  it("says from when a waiting series can be named, once that day is set", async () => {
+    const FIRST = Date.UTC(2027, 0, 18)
+    const LATER = Date.UTC(2027, 1, 3, 9, 30)
+    const waitsUntil = (series: string): number | null =>
+      series === BITCOIN
+        ? FIRST
+        : series === ONE
+          ? null
+          : series === OTHER
+            ? LATER
+            : 0
+    const door = (market: RuleMarket, ts: number) =>
+      candidateSeriesOf(market, ts, waitsUntil)
+    const problemOf = async (series: string[], seriesOf = door) => {
+      const answer = await writeCandidateDown(
+        blobLike(),
+        wish(FAVORITES, { series }),
+        at(FIRST - 1),
+        seriesOf
+      )
+      return answer.ok ? "It was written down." : answer.problem
+    }
+    const dated = (series: string, from: string): string =>
+      `${series} cannot be named before ${from}. Until then the watch judges nothing on its markets, because of a test of the strategy.`
+    const last =
+      "Name other series, or write this candidate down when the wait has ended."
+
+    expect(await problemOf([BITCOIN])).toBe(
+      `${dated(BITCOIN, "2027-01-18, 00:00 UTC")} ${last}`
+    )
+    // Each with its own day, to the minute.
+    expect(await problemOf([OTHER, BITCOIN])).toBe(
+      `${dated(OTHER, "2027-02-03, 09:30 UTC")} ${dated(BITCOIN, "2027-01-18, 00:00 UTC")} ${last}`
+    )
+    // Those without a day are named together and first, whatever the order of the wish.
+    expect(await problemOf([BITCOIN, ONE])).toBe(
+      `${ONE} cannot be named yet. The watch judges nothing on its markets until a test of the strategy has run, and the day on which that wait ends is not set yet. ${dated(BITCOIN, "2027-01-18, 00:00 UTC")} ${last}`
+    )
+    expect(
+      await problemOf([ONE, BITCOIN], (market, ts) =>
+        candidateSeriesOf(market, ts, (series) =>
+          series === ONE || series === BITCOIN ? null : 0
+        )
+      )
+    ).toBe(
+      `${ONE}, ${BITCOIN} cannot be named yet. The watch judges nothing on their markets until a test of the strategy has run, and the day on which that wait ends is not set yet. ${last}`
+    )
+    // A day that no date holds is told as a day that is not set.
+    expect(
+      await problemOf([BITCOIN], (market, ts) =>
+        candidateSeriesOf(market, ts, (series) =>
+          series === BITCOIN ? Infinity : 0
+        )
+      )
+    ).toBe(
+      `${BITCOIN} cannot be named yet. The watch judges nothing on its markets until a test of the strategy has run, and the day on which that wait ends is not set yet. ${last}`
+    )
+  })
+
+  it("says so when no series is open at all, and asks for no other series then", async () => {
+    const closed = () => ({
+      open: [],
+      waiting: [
+        { series: ONE, until: null },
+        { series: OTHER, until: Date.UTC(2027, 0, 18) },
+      ],
+    })
+    const problemOf = async (series: string[]) => {
+      const answer = await writeCandidateDown(
+        blobLike(),
+        wish(FAVORITES, { series }),
+        at(NOW),
+        closed
+      )
+      return answer.ok ? "It was written down." : answer.problem
+    }
+    const noneOpen =
+      "No series can be named for a rule of this kind at the moment: the watch waits with every one that ktrader keeps for it."
+
+    expect(await problemOf(["no-such-series"])).toBe(
+      `${noneOpen} no-such-series is not among them. Write this candidate down when the wait has ended, and name a series that ktrader keeps.`
+    )
+    expect(await problemOf([ONE])).toBe(
+      `${ONE} cannot be named yet. The watch judges nothing on its markets until a test of the strategy has run, and the day on which that wait ends is not set yet. Write this candidate down when the wait has ended.`
+    )
+    expect(await problemOf(["a", OTHER, "b"])).toBe(
+      `${noneOpen} a, b are not among them. ${OTHER} cannot be named before 2027-01-18, 00:00 UTC. Until then the watch judges nothing on its markets, because of a test of the strategy. Write this candidate down when the wait has ended.`
+    )
+  })
+
+  it("asks the door with each reading of the clock when another writer came first", async () => {
+    const inner = blobLike()
+    let isFirst = true
+    const store: DocumentStore = {
+      ...inner,
+      async compareAndSwap(name, body, expected) {
+        if (isFirst) {
+          isFirst = false
+          const other = await writeCandidateDown(
+            inner,
+            wish(LEARNED_ODDS),
+            at(NOW + 5)
+          )
+          if (!other.ok) throw new Error(other.problem)
+        }
+        return inner.compareAndSwap(name, body, expected)
+      },
+    }
+    const readings = [NOW, NOW + 10]
+    const asked: number[] = []
+    const written = await writeCandidateDown(
+      store,
+      wish(FAVORITES),
+      () => readings.shift() ?? NOW + 10,
+      (market, ts) => {
+        asked.push(ts)
+        return candidateSeriesOf(market, ts)
+      }
+    )
+
+    expect(written.ok ? written.entry.ts : written.problem).toBe(NOW + 10)
+    // Once for the entry that lost its place, and once for the one that was written.
+    expect(asked).toEqual([NOW, NOW + 10])
+  })
+
+  it("refuses an entry whose series waits at the time that it would get, whatever the door said before", async () => {
+    const FIRST = NOW + 60 * MINUTE
+    const door = (market: RuleMarket, ts: number) =>
+      candidateSeriesOf(market, ts, (series) =>
+        series === BITCOIN ? FIRST : 0
+      )
+    const inner = blobLike()
+    let isFirst = true
+    const store: DocumentStore = {
+      ...inner,
+      async compareAndSwap(name, body, expected) {
+        if (isFirst) {
+          isFirst = false
+          // Another writer is stored first, at a time before both readings below.
+          const other = await writeCandidateDown(
+            inner,
+            wish(LEARNED_ODDS),
+            at(FIRST - 2)
+          )
+          if (!other.ok) throw new Error(other.problem)
+        }
+        return inner.compareAndSwap(name, body, expected)
+      },
+    }
+    // A clock that steps back across the end of the wait between its two readings.
+    const readings = [FIRST, FIRST - 1]
+    const written = await writeCandidateDown(
+      store,
+      wish(FAVORITES, { series: [BITCOIN] }),
+      () => readings.shift() ?? FIRST - 1,
+      door
+    )
+
+    expect(written).toMatchObject({ ok: false, error: "bad_series" })
+    // Only the other writer's entry is there.
+    const { entries } = await readCandidateList(inner)
+    expect(entries.map(({ ts }) => ts)).toEqual([FIRST - 2])
+  })
+
+  it("tells a write that is stored as written, also when the door has closed since", async () => {
+    const inner = blobLike()
+    let lost = 0
+    const store: DocumentStore = {
+      ...inner,
+      // The write arrives, and its answer does not: it reads as "somebody else was first".
+      async compareAndSwap(name, body, expected) {
+        const etag = await inner.compareAndSwap(name, body, expected)
+        if (etag === null || lost > 0) return etag
+        lost++
+        return null
+      },
+    }
+    let calls = 0
+    const written = await writeCandidateDown(
+      store,
+      wish(FAVORITES),
+      at(NOW),
+      // Open at the first call, and waiting from the second one on.
+      (market, ts) =>
+        ++calls === 1
+          ? candidateSeriesOf(market, ts)
+          : { open: [], waiting: [{ series: ONE, until: null }] }
+    )
+
+    expect(lost).toBe(1)
+    expect(written.ok ? written.entry : written.problem).toMatchObject({
+      place: 1,
+      ts: NOW,
+      series: [ONE],
+    })
+    expect((await readCandidateList(inner)).entries).toHaveLength(1)
+    // The door was not asked about a write that is there already.
+    expect(calls).toBe(1)
   })
 
   it("keeps a claim as it was typed, whatever it is written in", async () => {

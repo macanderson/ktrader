@@ -260,11 +260,16 @@ How a new rule earns its place:
    left as it is. A candidate is a rule for up-or-down contracts, on series that are kept
    (`candidateSeriesOf`). The test has to know before a round opens how many orders the round can hold, because
    that says how far it can fall. For the price levels of an hour that depends on how many levels Kalshi lists,
-   and nothing reads that number yet, so such a rule is refused. A candidate is judged on every one of its
-   series from its entry on. So it cannot name a series that the watch waits with (`WATCH_WAITS` in
-   `gap-signs.ts`: Bitcoin's 15-minute series, until its test has run): it would hold an early place, with the
-   low bar of that place, and stand there without a round. The capability
-   `candidates_list` reads it. `candidate_write` writes an entry down, and it asks the owner each time like
+   and nothing reads that number yet, so such a rule is refused. A candidate cannot name a series that the
+   watch waits with (`WATCH_WAITS` in `gap-signs.ts`: Bitcoin's 15-minute series, until its test has run).
+   Nothing of the watch reads such a series before the end of its wait, so an entry taken earlier would count
+   from that day on, and that day is written only after the test: a line outside the entry, written later
+   than the entry, would say which finished rounds an entry counts. The bar is fair only while that is fixed
+   before the rounds. So every entry says it by its own time, the markets that open from then on, and a rule
+   for such a series is written down when the wait has ended. It then gets a later place, and a later place
+   has a higher bar. The capability
+   `candidates_list` reads the list, and names the series that wait with the day from which each can be named.
+   `candidate_write` writes an entry down, and it asks the owner each time like
    every capability that reaches something saved: an entry is never taken back, and every later candidate has
    to show more because of it.
 2. **Tested on data it has never seen.** A backtest on history is a screen, and each one is counted
@@ -276,7 +281,8 @@ How a new rule earns its place:
 3. **Replayed forward.** From its entry on, the candidate is replayed on every market that finishes, at one
    contract, beside the versions in the catalog. No bot is started for it, so no person has to start one.
    Its results are judged with the same kind of evidence, turned around: a bet that it earns more than its
-   line (`earnEvidence`). Only rounds after its entry count.
+   line (`earnEvidence`). Only rounds after its entry count. Whatever replays it asks `watchWaitsUntil` first
+   and reads no market of a series from before the end of its wait, as the job of the gap signs does.
 4. **Proposed.** When its wealth reaches its bar, the shepherd proposes it with its numbers, and the notice of
    CFTC Rule 4.41 beside them. A signed-in person assigns it, or does not.
 

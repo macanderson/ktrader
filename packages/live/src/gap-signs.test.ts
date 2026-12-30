@@ -9,6 +9,7 @@ import {
   GAP_SIGNS,
   gapSignUnreadDays,
   gapSignsDocument,
+  gapSignsOf,
   LINES_KEPT,
   readGapSigns,
   startSavedGapSign,
@@ -72,7 +73,7 @@ describe("GAP_SIGNS", () => {
   it("waits with Bitcoin's 15-minute series, with no day for the end yet, and with no other series", () => {
     expect(
       watchWaitsUntil(BITCOIN_15M.series),
-      "The wait ends only when the test of the strategy has run (WATCH_WAITS in gap-signs.ts). Then bring this test and the tests of the candidates' door in candidate-store.test.ts up to it."
+      "The wait ends only when the test of the strategy has run (WATCH_WAITS in gap-signs.ts). Then bring up to it: this test, the tests of the candidates' door in candidate-store.test.ts, and docs/shepherd.md, which says in sections 2 and 3 that Bitcoin's sign has no first day and that its series cannot be named."
     ).toBeNull()
     for (const { series } of UPDOWN_SERIES)
       if (series !== BITCOIN_15M.series)
@@ -82,11 +83,84 @@ describe("GAP_SIGNS", () => {
       expect(watchWaitsUntil(series), series).toBe(0)
   })
 
-  it("begins Bitcoin's sign on the day on which the watch stops waiting with its series", () => {
+  it("never ends the wait with Bitcoin's series before the day after its test is due", () => {
+    // The test of the strategy on Bitcoin's 15-minute weeks from 6 December 2026 is due
+    // on 17 January 2027 (jobs/seal.ts). Whatever is written at WATCH_WAITS: no day
+    // before the one after it, and never a row taken out, which reads as 0.
     const until = watchWaitsUntil(BITCOIN_15M.series)
-    expect(GAP_SIGNS[0]?.coin).toBe(BITCOIN_15M.coin.id)
-    expect(GAP_SIGNS[0]?.rule.firstPlace).toBe(
-      until === null ? null : until / DAY
+    const problem =
+      "WATCH_WAITS in gap-signs.ts may hold for Bitcoin's 15-minute series only null, or the midnight UTC after its test has run, in epoch milliseconds: 18 January 2027 at the earliest. Before that day the watch would read the weeks of that test."
+    expect(
+      until === null || (until >= Date.UTC(2027, 0, 18) && until % DAY === 0),
+      problem
+    ).toBe(true)
+  })
+
+  it("is what gapSignsOf makes of the waits as they stand", () => {
+    expect(GAP_SIGNS).toEqual(gapSignsOf())
+    expect(GAP_SIGNS).toEqual(gapSignsOf(watchWaitsUntil))
+  })
+})
+
+describe("gapSignsOf", () => {
+  const BITCOIN = BITCOIN_15M.series
+  const FIRST_DAY = Date.UTC(2026, 11, 30)
+  const firstDays = (waitsUntil: (series: string) => number | null) =>
+    gapSignsOf(waitsUntil).map(({ coin, rule }) => [
+      coin,
+      rule.firstPlace === null ? null : rule.firstPlace * DAY,
+    ])
+
+  it("begins a sign on the day on which the watch stops waiting with its series", () => {
+    const until = Date.UTC(2027, 0, 20)
+    expect(firstDays((series) => (series === BITCOIN ? until : 0))).toEqual([
+      ["BTC", until],
+      ["ETH", FIRST_DAY],
+      ["SOL", FIRST_DAY],
+      ["XRP", FIRST_DAY],
+    ])
+  })
+
+  it("has not begun the sign of a series while its wait has no end", () => {
+    expect(firstDays(() => null)).toEqual([
+      ["BTC", null],
+      ["ETH", null],
+      ["SOL", null],
+      ["XRP", null],
+    ])
+  })
+
+  it("begins no sign before the first day of the signs, whenever a wait ended", () => {
+    for (const until of [0, FIRST_DAY - DAY, FIRST_DAY])
+      expect(firstDays(() => until)[0], until.toString()).toEqual([
+        "BTC",
+        FIRST_DAY,
+      ])
+  })
+
+  it("begins on the first whole day after a wait that ends inside a day", () => {
+    const noon = Date.UTC(2027, 0, 20, 12)
+    expect(firstDays(() => noon)[0]).toEqual(["BTC", Date.UTC(2027, 0, 21)])
+    expect(firstDays(() => noon + 12 * 3_600_000)[0]).toEqual([
+      "BTC",
+      Date.UTC(2027, 0, 21),
+    ])
+  })
+
+  it("sets a sign the same, whenever it begins", () => {
+    const later = gapSignsOf(() => Date.UTC(2027, 0, 20))
+    expect(
+      later.map(({ dataset, coin, rule }) => ({
+        dataset,
+        coin,
+        rule: { ...rule, firstPlace: 0 },
+      }))
+    ).toEqual(
+      GAP_SIGNS.map(({ dataset, coin, rule }) => ({
+        dataset,
+        coin,
+        rule: { ...rule, firstPlace: 0 },
+      }))
     )
   })
 })
