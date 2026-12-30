@@ -74,10 +74,13 @@ async function reachedByKeyboard(numbers: Locator): Promise<void> {
   })
 }
 
+/** The card whose heading begins with `title`: "3." is not in "13. Favorites". */
 const card = (main: Locator, title: string): Locator =>
-  main
-    .getByRole("listitem")
-    .filter({ has: main.page().getByRole("heading", { name: title }) })
+  main.getByRole("listitem").filter({
+    has: main.page().getByRole("heading", {
+      name: new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`),
+    }),
+  })
 
 test.describe("Strategies", () => {
   test("shows what every strategy made, and which bot trades it", async ({
