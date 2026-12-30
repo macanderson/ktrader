@@ -22,6 +22,10 @@ import type { UpDownSeries } from "./coins"
 export type HourlySeries = "KXBTCD" | "KXBTC"
 export type BitcoinSeries = "KXBTC15M" | HourlySeries
 
+/** Whether a series is one of Bitcoin's hourly ladders. */
+export const isHourly = (series: string): series is HourlySeries =>
+  series === "KXBTCD" || series === "KXBTC"
+
 export const BITCOIN_SERIES: readonly BitcoinSeries[] = [
   "KXBTC15M",
   "KXBTCD",
