@@ -4,9 +4,10 @@
  *  2. "what a replay of a rule reads": `needsOf` held against the replay itself,
  *     `isLeftOutFor`, `isLeftOutOn`.
  *  3. "the most orders of a round": `mostOrdersOf`.
- *  4. "a day that cannot be judged": `seriesDayProblem`, and what `judgeDay` throws for.
- *  5. "one day of the judge": `judgeDay`, each rule of the file's head by itself.
- *  6. "the sample rules on fair markets, day by day": nothing earns a place by luck.
+ *  4. "the ideas of a list": `repeatsOf`.
+ *  5. "a day that cannot be judged": `seriesDayProblem`, and what `judgeDay` throws for.
+ *  6. "one day of the judge": `judgeDay`, each rule of the file's head by itself.
+ *  7. "the sample rules on fair markets, day by day": nothing earns a place by luck.
  */
 import { describe, expect, it } from "vitest"
 
@@ -466,6 +467,24 @@ describe("the most orders of a round", () => {
       ACCEPTED
     )
     expect(once?.earned).not.toBeNull()
+  })
+})
+
+describe("the ideas of a list", () => {
+  it("go by the signal of a rule and by its series, and by no other number of the rule", () => {
+    const edge = (minEdge: number): Rule =>
+      ruleWith({ entry: { kind: "edge", minEdge, odds: "model" } })
+    const isRepeat = repeatsOf([
+      plan(1, { rule: edge(5) }),
+      plan(2, { rule: edge(6), line: 100 }),
+      plan(3),
+      plan(4, { rule: edge(5), series: ["TWO"] }),
+    ])
+    expect([2, 3, 4].map((place) => isRepeat(place, 1))).toEqual([
+      true,
+      false,
+      false,
+    ])
   })
 })
 
@@ -933,7 +952,7 @@ describe("one day of the judge", () => {
     ])
   })
 
-  it("asks for the trust in the odds of the numbers that the rule goes by", () => {
+  it("asks for the trust in the odds of the numbers that the rule goes by, and for none when it reads none", () => {
     const asked: Numbers[] = []
     const trustIn: SeriesDay["trustIn"] = (numbers) => {
       asked.push(numbers)
@@ -942,9 +961,11 @@ describe("one day of the judge", () => {
     const byNightly = ruleWith({
       entry: { kind: "edge", minEdge: 5, odds: "blended", numbers: "nightly" },
     })
+    // The second rule buys at any odds. The job reads no trust for it, so to ask for one
+    // would stop the day (`readCandidateSeriesDay`).
     judgeList(
-      [candidate(1)],
-      [plan(1, { bodyHash: "nightly", rule: byNightly })],
+      [candidate(1), candidate(2)],
+      [plan(1, { bodyHash: "nightly", rule: byNightly }), plan(2)],
       [day("ONE", [market(0, "yes")], { trustIn })],
       ACCEPTED
     )
