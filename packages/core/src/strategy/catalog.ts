@@ -412,6 +412,8 @@ export interface SetupStrategy {
   coin: string
   /** Its share of the stake. 1 is all of it. */
   share: number
+  /** `share` is where its stake starts, and its own trades say where it goes (`PlanMarket.grows`). */
+  grows?: true
 }
 
 /** Strategies that start together in one new paper account. */
@@ -429,21 +431,21 @@ export interface StrategySetup {
 export const BEST_SETUPS: readonly StrategySetup[] = [
   {
     name: "Four coins, five strategies",
-    note: "Bitcoin with both rules, and Ether, Solana, and XRP with a quarter of a stake each. Each stake follows what that strategy earns, so money moves to what works.",
+    note: "Bitcoin with both rules, and Ether, Solana, and XRP. The parts that are less sure start small. Each one that earns what it promised grows to a whole stake, and one that does not shrinks to nothing.",
     strategies: [
       { versions: ["learned-odds@10"], coin: "BTC", share: 1 },
-      { versions: ["above-98@1"], coin: "BTC", share: 0.5 },
-      { versions: ["learned-odds@10"], coin: "ETH", share: 0.25 },
-      { versions: ["learned-odds@10"], coin: "SOL", share: 0.25 },
-      { versions: ["learned-odds@10"], coin: "XRP", share: 0.25 },
+      { versions: ["above-98@1"], coin: "BTC", share: 0.5, grows: true },
+      { versions: ["learned-odds@10"], coin: "ETH", share: 0.25, grows: true },
+      { versions: ["learned-odds@10"], coin: "SOL", share: 0.25, grows: true },
+      { versions: ["learned-odds@10"], coin: "XRP", share: 0.25, grows: true },
     ],
   },
   {
     name: "Bitcoin, both rules",
-    note: "The favorites with a whole stake, and the ones above 98¢ with half.",
+    note: "The favorites with a whole stake, and the ones above 98¢ with half to start. That half grows or shrinks with what it earns.",
     strategies: [
       { versions: ["learned-odds@10"], coin: "BTC", share: 1 },
-      { versions: ["above-98@1"], coin: "BTC", share: 0.5 },
+      { versions: ["above-98@1"], coin: "BTC", share: 0.5, grows: true },
     ],
   },
   {

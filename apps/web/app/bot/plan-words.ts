@@ -59,8 +59,10 @@ const sameMarkets = (
 ): boolean =>
   one.length === other.length &&
   one.every(
-    ({ series, share }, at) =>
-      other[at]?.series === series && other[at]?.share === share
+    ({ series, share, grows }, at) =>
+      other[at]?.series === series &&
+      other[at]?.share === share &&
+      other[at]?.grows === grows
   )
 
 /**
@@ -120,6 +122,10 @@ export function sentName(legs: readonly SetLeg[]): string {
 /** What to do about a bot from before there were plans of several strategies. */
 export const OLD_FOR_SETS =
   "The bot on your server is an older version that trades one strategy on Bitcoin with the whole stake. Update the bot on its server, then assign these strategies here."
+
+/** What to do about a bot from before there were parts that grow (`PlanMarket.grows`). */
+export const OLD_FOR_GROWTH =
+  'The bot on your server is an older version that cannot let a part of the stake grow. Press "Move both bots" on the Bot page first, then assign these strategies here.'
 
 /**
  * What a strategy made since its run started, after fees: "Made $1.23 after

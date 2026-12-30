@@ -2,8 +2,13 @@
  * The setups of the card "Our best setup" (`BEST_SETUPS` in the catalog) as plans of one
  * bot. The catalog names coins, and this finds their series. No markup.
  */
-import { type BotPlan, type BotStatusDetails, knowsSets } from "@ktrader/core"
-import { freeLegId, type PlanLeg } from "@ktrader/core/plan-legs"
+import {
+  type BotPlan,
+  type BotStatusDetails,
+  knowsGrowth,
+  knowsSets,
+} from "@ktrader/core"
+import { freeLegId, type PlanLeg, someGrow } from "@ktrader/core/plan-legs"
 import {
   bestFor,
   type CatalogVersion,
@@ -29,20 +34,22 @@ export interface SetupPlan {
 /** The plan that a setup makes for a bot. Null when that bot cannot trade it. */
 export function planOfSetup(
   { strategies }: Pick<StrategySetup, "strategies">,
-  status: Pick<BotStatusDetails, "engine" | "sets"> | null
+  status: Pick<BotStatusDetails, "engine" | "sets" | "grows"> | null
 ): SetupPlan | null {
   const legs: PlanLeg[] = []
   const better: CatalogVersion[] = []
-  for (const { versions, coin, share } of strategies) {
+  for (const { versions, coin, share, grows } of strategies) {
     const best = bestFor(status, versions)
     const series = seriesOf(coin)
     if (best === null || series === undefined) return null
     const id = freeLegId(legs, coin)
-    legs.push({ id, rule: best.version.rule, markets: [{ series, share }] })
+    const market = { series, share, ...(grows && share < 1 && { grows }) }
+    legs.push({ id, rule: best.version.rule, markets: [market] })
     if (best.better !== null) better.push(best.better)
   }
   const plan = planOfLegs(legs)
-  return plan.kind === "set" && !knowsSets(status)
-    ? null
-    : { legs, plan, better }
+  const isTooOld =
+    plan.kind === "set" &&
+    (!knowsSets(status) || (someGrow(legs) && !knowsGrowth(status)))
+  return isTooOld ? null : { legs, plan, better }
 }

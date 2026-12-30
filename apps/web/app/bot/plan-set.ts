@@ -102,7 +102,8 @@ export const isSetLegs = (value: unknown): value is SetLeg[] =>
           isRecord(market) &&
           isName(market.series, 64) &&
           typeof market.share === "number" &&
-          Number.isFinite(market.share)
+          Number.isFinite(market.share) &&
+          (market.grows === undefined || market.grows === true)
       )
   )
 
@@ -111,7 +112,11 @@ export const onlyLegs = (legs: readonly SetLeg[]): SetLeg[] =>
   legs.map(({ id, strategy, markets }) => ({
     id,
     strategy,
-    markets: markets.map(({ series, share }) => ({ series, share })),
+    markets: markets.map(({ series, share, grows }) => ({
+      series,
+      share,
+      ...(grows && { grows }),
+    })),
   }))
 
 /**
@@ -165,6 +170,8 @@ export interface EditMarket {
   was: number | null
   /** True for a share of an added line that is the owner's: another rule on the line does not change it. */
   isOwn?: true
+  /** `PlanMarket.grows`. Kept while the share is 100 or more, where it means nothing and is not sent. */
+  grows?: true
 }
 
 /** One strategy in the editor. */
@@ -196,10 +203,11 @@ export const editOf = (plan: BotPlan | null): EditLeg[] =>
     ({ id, rule, markets }) => ({
       id,
       strategy: strategyOf(rule),
-      markets: markets.map(({ series, share }) => ({
+      markets: markets.map(({ series, share, grows }) => ({
         series,
         percent: percentOf(share),
         was: share,
+        ...(grows && { grows }),
       })),
     })
   )
@@ -300,10 +308,9 @@ export function addLeg(
     seriesFor("updown")[0] ??
     ""
   const percent = before?.percent ?? 100
-  return [
-    ...legs,
-    { id: null, strategy, markets: [{ series, percent, was: null }] },
-  ]
+  const grows = before?.grows
+  const line = { series, percent, was: null, ...(grows && { grows }) }
+  return [...legs, { id: null, strategy, markets: [line] }]
 }
 
 /** The share that a rule's strategy starts with, in percent (`startShare` in the catalog). It is only where the form starts. */
@@ -347,6 +354,7 @@ export function withStrategy(
         percent: first?.percent ?? start,
         was: null,
         ...(isOwn && { isOwn }),
+        ...(first?.grows && { grows: first.grows }),
       },
     ],
   }
@@ -380,6 +388,21 @@ export const withPercent = (
       ? { ...market, percent, ...(market.was === null && { isOwn: true }) }
       : market
   ),
+})
+
+/** The strategy with a share that grows, or one that only falls, on one of its lines. */
+export const withGrows = (
+  leg: EditLeg,
+  line: number,
+  grows: boolean
+): EditLeg => ({
+  ...leg,
+  markets: leg.markets.map((market, at) => {
+    if (at !== line) return market
+    const rest = { ...market }
+    delete rest.grows
+    return grows ? { ...rest, grows } : rest
+  }),
 })
 
 /** What the editor's strategies come to. */
@@ -433,10 +456,10 @@ export function parseEdit(
       }
     const name = id ?? freeLegId(taken, hintOf(markets[0]?.series))
     if (id === null) taken.push({ id: name })
-    const sized = markets.map(({ series }, line) => ({
-      series,
-      share: sizes[index]?.[line] ?? 0,
-    }))
+    const sized = markets.map(({ series, grows }, line) => {
+      const share = sizes[index]?.[line] ?? 0
+      return { series, share, ...(grows && share < 1 && { grows }) }
+    })
     legs.push({ id: name, strategy, markets: sized })
     withRules.push({ id: name, rule, markets: sized })
   }

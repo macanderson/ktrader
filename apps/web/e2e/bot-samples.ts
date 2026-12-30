@@ -881,7 +881,12 @@ async function writeScene(
   }
   if (scene === "set") {
     // A bot that can trade several strategies was there first: the page asks before it assigns them.
-    const newest = { ...RUNNING, engine: ENGINE_VERSION, sets: true }
+    const newest = {
+      ...RUNNING,
+      engine: ENGINE_VERSION,
+      sets: true,
+      grows: true,
+    }
     await writeBotStatus(store, viewer, { ...newest, revision })
     clock.now = RUN_START - 40 * SECOND
     const assigned = await sendCommand(tools, {

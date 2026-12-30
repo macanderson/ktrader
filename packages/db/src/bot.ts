@@ -193,6 +193,8 @@ const isRulePlan = exactly<RulePlan>({
 export const isPlanMarket = exactly<PlanMarket>({
   series: isId,
   share: isNumber,
+  grows: (value): value is true | undefined =>
+    value === undefined || value === true,
 })
 
 /** The shape of a set. What makes no sense in it, such as a share of zero, is `planProblem`'s to say in words. */
@@ -848,6 +850,7 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     worth,
     edge,
     sets,
+    grows,
     legs,
     nights,
     indexes,
@@ -864,6 +867,7 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     ...(isInteger(worth) && { worth }),
     ...(orNull(isEdgeStatus)(edge) && { edge }),
     ...(sets === true && { sets }),
+    ...(grows === true && { grows }),
     ...(legs !== undefined && listOf(isLegStatus)(legs) && { legs }),
     ...(recordOf(orNull(isMoment))(nights) && { nights }),
     ...(orNull(isText)(indexes) && { indexes }),

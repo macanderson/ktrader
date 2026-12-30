@@ -346,6 +346,69 @@ describe("older trades", () => {
   })
 })
 
+describe("the share of a part that grows", () => {
+  const read = (wins: number, losses: number, from = 0.25, now = T0) =>
+    readEdge(tallyOf(wins, losses), now, DEFAULT_EDGE, from)
+
+  it("is where it began before the first trade has settled", () => {
+    expect(readEdge(undefined, T0, DEFAULT_EDGE, 0.25)).toMatchObject({
+      share: 0.25,
+      measured: 0.25,
+      orders: 0,
+    })
+  })
+
+  it("grows toward a whole stake while the trades bring in what was expected, and never past it", () => {
+    // 620 wins of 1,000 make the $20 expected: (0.25 x 20 + 20) / 40.
+    expect(read(620, 380).share).toBeCloseTo(0.625, 12)
+    expect(read(6_200, 3_800).share).toBeGreaterThan(0.9)
+    expect(read(6_200, 3_800).share).toBeLessThan(1)
+    expect(read(700, 300).share).toBe(1)
+  })
+
+  it("falls to nothing while they bring in nothing or lose", () => {
+    // 600 wins and 400 losses make nothing: (0.25 x 20 + 0) / 40.
+    expect(read(600, 400).share).toBeCloseTo(0.125, 12)
+    expect(read(6_000, 4_000).share).toBeLessThan(0.03)
+    expect(read(570, 430).share).toBe(0)
+  })
+
+  it("is the share of today with 1, and with anything that is no share below it", () => {
+    const tally = tallyOf(606, 394)
+    const today = readEdge(tally, T0, DEFAULT_EDGE)
+    for (const from of [1, 2, Number.NaN, -1])
+      expect(readEdge(tally, T0, DEFAULT_EDGE, from)).toEqual(today)
+  })
+
+  it("comes back to where it began as the trades fade", () => {
+    for (const [wins, losses] of [
+      [620, 380],
+      [570, 430],
+    ] as const) {
+      // The prior fades with the average order, not with the count, so old orders weigh ever less beside it.
+      const later = read(wins, losses, 0.25, T0 + 600 * DAY)
+      expect(later.share).toBeCloseTo(0.25, 2)
+    }
+  })
+
+  it("says where its stake is and where it began", () => {
+    const say = (wins: number, losses: number) =>
+      edgeSentence(read(wins, losses), true, 0.25)
+    expect(say(0, 0)).toBe(
+      "No trade of this strategy has settled yet, so stakes are at 25% of a whole stake."
+    )
+    expect(say(620, 380)).toBe(
+      "Its stakes are at 63% of a whole stake. They began at 25%."
+    )
+    expect(say(700, 300)).toBe(
+      "Its stakes are at a whole stake. They began at 25%."
+    )
+    expect(say(570, 430)).toBe(
+      "Its stakes fell to nothing. They began at 25%. The bot buys a hundredth of a contract on a signal until its trades earn them back."
+    )
+  })
+})
+
 describe("the sentence about it", () => {
   const read = (wins: number, losses: number) =>
     readEdge(tallyOf(wins, losses), T0, DEFAULT_EDGE)

@@ -904,6 +904,8 @@ export interface BotStatusDetails {
   edge?: EdgeStatus | null
   /** True for a bot that can trade a plan of several strategies. An older one takes commands with such a plan for damaged and stays off. */
   sets?: boolean
+  /** True for a bot that can read `grows` on a market of a set (`PlanMarket`). An older one takes a plan with it for damaged and stays off. */
+  grows?: boolean
   /** The engine that it has: `ENGINE_VERSION` of its code. A bot that leaves this out has the first one. It refuses a rule that needs a newer one, so the web app asks `engineGap` first. */
   engine?: number
   /** The strategies of the run on duty, where it trades several: what each one made and whether its edge holds. Left out for a run of one rule. */
@@ -967,6 +969,11 @@ export const knowsMoney = (
 export const knowsSets = (
   status: Pick<BotStatusDetails, "sets"> | null
 ): boolean => status === null || status.sets === true
+
+/** Whether a bot can trade a part that grows. Nobody has to read one while no bot has reported. */
+export const knowsGrowth = (
+  status: Pick<BotStatusDetails, "grows"> | null
+): boolean => status === null || status.grows === true
 
 /** Whether a bot can read limits that are not set and a permission without an end. */
 export const knowsOpenEnds = (

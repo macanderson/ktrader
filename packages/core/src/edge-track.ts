@@ -13,7 +13,13 @@
  *
  *     (prior + made) / (prior + expected)
  *
- * and the Kelly stake is multiplied by it, held between 0 and 1. The prior stands
+ * and the Kelly stake is multiplied by it, held between 0 and 1. A part of a set
+ * that grows (`PlanMarket.grows`) reads it as (prior x from + made) / (prior +
+ * expected), where `from` is the part of a stake that the tests vouch for. It
+ * starts there, grows to a whole stake while its trades bring in what the rule
+ * expects, and falls to nothing when they do not. With `from` 1 the two are one.
+ *
+ * The prior stands
  * for the tests: so many orders that brought in all of the edge the rule expects.
  * Without it a handful of trades would decide, because the result of one trade is
  * many times larger than its edge.
@@ -226,7 +232,7 @@ export function addTrade(
 
 /** What the tally says right now. */
 export interface EdgeReading {
-  /** What the Kelly stake is multiplied by: the measured share, held between 0 and 1. */
+  /** What the Kelly stake is multiplied by: the measured share, held between 0 and 1. For a part that grows it is the part of a whole stake. */
   share: number
   /** The share of the expected edge that arrived, with the prior counted in. It can be above 1 and below 0. */
   measured: number
@@ -243,7 +249,9 @@ export interface EdgeReading {
 /**
  * Reads the tally at `now`. Before the first settled trade, and for a rule that
  * expects no edge of its trades, there is nothing to measure against: the share
- * is 1 and the stakes are the rule's.
+ * is `from` and the stakes are as they began.
+ *
+ * @param from Below 1, the share of the stake that a growing part began with (`growsFrom`). One that is not a number of 0 to 1 counts as 1.
  */
 export function readEdge(
   tally: EdgeTally | undefined,
@@ -251,8 +259,10 @@ export function readEdge(
   {
     priorOrders,
     halfLifeDays,
-  }: Pick<EdgeFollowing, "priorOrders" | "halfLifeDays">
+  }: Pick<EdgeFollowing, "priorOrders" | "halfLifeDays">,
+  from = 1
 ): EdgeReading {
+  const start = from >= 0 && from < 1 ? from : 1
   const { orders, expected, made, expectedMoney, madeMoney, contracts } =
     fadeTally(tally ?? NO_TALLY, now, halfLifeDays)
   const counts = {
@@ -262,10 +272,10 @@ export function readEdge(
     made: Math.round(madeMoney),
   }
   if (!(orders > 0) || !(expected > 0))
-    return { share: 1, measured: 1, ...counts }
+    return { share: start, measured: start, ...counts }
   // So many orders at the edge that the rule expects of an order on average.
   const prior = Math.max(0, priorOrders) * (expected / orders)
-  const measured = (prior + made) / (prior + expected)
+  const measured = (prior * start + made) / (prior + expected)
   return { share: Math.min(1, Math.max(0, measured)), measured, ...counts }
 }
 
@@ -285,9 +295,15 @@ export const sharePercent = (share: number): string => {
  * of the reading, and whoever shows the sentence shows those beside it.
  *
  * @param follows Whether the stakes follow the share: the owner's setting, and only for a stake by the edge.
+ * @param from The same as `readEdge` took for this reading. Below 1 the sentence says where the stake is and where it began.
  */
-export function edgeSentence(reading: EdgeReading, follows: boolean): string {
+export function edgeSentence(
+  reading: EdgeReading,
+  follows: boolean,
+  from = 1
+): string {
   const { share, measured, orders } = reading
+  if (follows && from < 1) return grownSentence(share, orders, from)
   if (!(orders > 0))
     return follows
       ? "No trade of this strategy has settled yet, so stakes are at 100%."
@@ -303,4 +319,16 @@ export function edgeSentence(reading: EdgeReading, follows: boolean): string {
   if (share <= 0)
     return `${found}, so the bot buys a hundredth of a contract on a signal until they do.`
   return `${found}, so stakes are at ${sharePercent(share)}.`
+}
+
+/** `edgeSentence` for a part that grows, while the stakes follow. */
+function grownSentence(share: number, orders: number, from: number): string {
+  const began = sharePercent(from)
+  if (!(orders > 0))
+    return `No trade of this strategy has settled yet, so stakes are at ${began} of a whole stake.`
+  if (share <= 0)
+    return `Its stakes fell to nothing. They began at ${began}. The bot buys a hundredth of a contract on a signal until its trades earn them back.`
+  const now =
+    share >= 1 ? "a whole stake" : `${sharePercent(share)} of a whole stake`
+  return `Its stakes are at ${now}. They began at ${began}.`
 }

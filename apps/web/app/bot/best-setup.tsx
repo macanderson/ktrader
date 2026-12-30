@@ -68,7 +68,10 @@ function isFirstStart({ money, limits }: BotControl): boolean {
 const tradesOf = (plan: BotPlan): string =>
   legsOf(plan, DEFAULT_SERIES)
     .flatMap(({ rule, markets }) =>
-      markets.map(({ series, share }) => `${bodyHash(rule)} ${series} ${share}`)
+      markets.map(
+        ({ series, share, grows = false }) =>
+          `${bodyHash(rule)} ${series} ${share} ${grows}`
+      )
     )
     .sort()
     .join()
@@ -97,7 +100,8 @@ const runs = (
 function strategyLines(legs: readonly PlanLeg[]): string[] {
   const alike = new Map<string, PlanLeg[]>()
   for (const leg of legs) {
-    const key = `${bodyHash(leg.rule)} ${leg.markets[0]?.share}`
+    const [market] = leg.markets
+    const key = `${bodyHash(leg.rule)} ${market?.share} ${market?.grows}`
     alike.set(key, [...(alike.get(key) ?? []), leg])
   }
   return [...alike.values()].map((group) => {
@@ -106,7 +110,8 @@ function strategyLines(legs: readonly PlanLeg[]): string[] {
     const coins = coinsOf(group.flatMap(({ markets }) => markets))
     const share = shareWords(first.markets[0]?.share ?? 1)
     const each = group.length > 1 ? " each" : ""
-    return `${coins}, ${share} of the stake${each}: ${legName(first.rule)}`
+    const start = first.markets[0]?.grows ? " to start with" : ""
+    return `${coins}, ${share} of the stake${each}${start}: ${legName(first.rule)}`
   })
 }
 

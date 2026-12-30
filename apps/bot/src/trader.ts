@@ -116,6 +116,7 @@ import { openPaperRecord, summaryOf } from "@ktrader/core/go-live/paper-record"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import type { Engine, LiveView } from "@ktrader/core/live/engine"
 import {
+  growsFrom,
   legsKey,
   marketOf,
   orderPrefix,
@@ -128,6 +129,7 @@ import type {
   DefaultSeries,
   LegStatus,
   PlanLeg,
+  PlanMarket,
   TradedLeg,
 } from "@ktrader/core/plan-legs"
 import { numbersOf } from "@ktrader/core/pricing/nightly"
@@ -3074,13 +3076,21 @@ export class Trader {
    * What the settled trades of one strategy say right now. Read at the full hour,
    * so that the stakes and the status go by the same number and the status is not
    * written again for every second that an old trade fades.
+   *
+   * @param from Where the stake of a part that grows began (`growsFrom`).
    */
   private edgeOf(
     { edge }: Books,
     tally: string,
-    now: number
+    now: number,
+    from = 1
   ): ReturnType<typeof readEdge> {
-    return readEdge(edge.tallies[tally], now - (now % HOUR_MS), this.following)
+    return readEdge(
+      edge.tallies[tally],
+      now - (now % HOUR_MS),
+      this.following,
+      from
+    )
   }
 
   /**
@@ -3137,14 +3147,20 @@ export class Trader {
     return tally === null ? null : this.edgeWords(books, tally, now)
   }
 
-  private edgeWords(books: Books, tally: string, now: number): EdgeStatus {
+  private edgeWords(
+    books: Books,
+    tally: string,
+    now: number,
+    from = 1
+  ): EdgeStatus {
     const money = moneyOf(this.control)
     const { run } = books
     const sizes = run?.endedTs === null ? sizesOf(run) : NEW_RUN_SIZES
     const follows =
       money !== null && followsEdge(money) && sizes.followsEdge === true
-    const reading = this.edgeOf(books, tally, now)
-    return { ...reading, follows, sentence: edgeSentence(reading, follows) }
+    const reading = this.edgeOf(books, tally, now, from)
+    const sentence = edgeSentence(reading, follows, from)
+    return { ...reading, follows, sentence }
   }
 
   /** For the status: each strategy of the last run with what it made and how much of its edge arrived. */
@@ -3158,7 +3174,13 @@ export class Trader {
       edge:
         moneyOf(this.control) === null
           ? null
-          : this.edgeWords(books, tallyKey(run.mode, rule, id), now),
+          : this.edgeWords(
+              books,
+              tallyKey(run.mode, rule, id),
+              now,
+              // A strategy has one tally and one line: where its parts began at different shares, it tells of the first that grows.
+              markets.map(growsFrom).find((from) => from < 1)
+            ),
     }))
   }
 
@@ -3167,15 +3189,15 @@ export class Trader {
     return legsOfRun(run, this.options.series ?? {})
   }
 
-  /** Every market that a run trades, once for each of its strategies, with the share of the stake that the strategy gets there. */
+  /** Every market that a run trades, once for each of its strategies, with what the strategy names for it: its share of the stake, and whether that grows. */
   private tradedMarkets(
     run: TradedRun
-  ): { leg: TradedLeg; spec: MarketSpec; share: number }[] {
+  ): { leg: TradedLeg; spec: MarketSpec; market: PlanMarket }[] {
     const specs = [...this.specs.values()]
     return this.legsOf(run).flatMap((leg) =>
       specs.flatMap((spec) => {
         const market = marketOf(leg, spec)
-        return market === null ? [] : [{ leg, spec, share: market.share }]
+        return market === null ? [] : [{ leg, spec, market }]
       })
     )
   }
@@ -3236,16 +3258,27 @@ export class Trader {
   private stakeOf(
     { draft, now }: Look,
     run: TradedRun,
-    { leg, share, tally }: { leg: TradedLeg; share: number; tally: string },
+    {
+      leg,
+      market,
+      tally,
+    }: { leg: TradedLeg; market: PlanMarket; tally: string },
     view: MarketView,
     held: Position
   ): EntrySizer | undefined {
     const money = moneyOf(this.control)
     const sizes = sizesOf(run)
-    if (money === null) return shareSizer(ruleSizer(sizes), share)
+    if (money === null) return shareSizer(ruleSizer(sizes), market.share)
     const { ticker } = held
     const worth = accountValue(draft.account.cash, openPositions(draft.account))
-    const { share: edge } = this.edgeOf(draft, tally, now)
+    const from = growsFrom(market)
+    const read = this.edgeOf(draft, tally, now, from).share
+    const follows = followsEdge(money) && sizes.followsEdge === true
+    // What a part that grows reads is its share itself, so no edge comes off it a second time.
+    const { edge, share } =
+      from < 1
+        ? { edge: 1, share: follows ? read : market.share }
+        : { edge: read, share: market.share }
     if (leg.id !== null) {
       const others = openOrders(draft.ledger).filter(
         (one) => one.ticker === ticker && legOfOrder(run, one) !== leg.id
@@ -3277,7 +3310,7 @@ export class Trader {
     if (!run) return
     const money = moneyOf(this.control)
     const sizes = sizesOf(run)
-    for (const { leg, spec, share } of this.tradedMarkets(run)) {
+    for (const { leg, spec, market } of this.tradedMarkets(run)) {
       if (spec.status !== "open") continue
       if (now >= spec.closeTs) continue
       const { rule } = leg
@@ -3315,7 +3348,7 @@ export class Trader {
         }
         if (view.position.qty === 0) continue
       }
-      const wanted = this.stakeOf(look, run, { leg, share, tally }, view, held)
+      const wanted = this.stakeOf(look, run, { leg, market, tally }, view, held)
       // An order that buys at once asks for no more than the book offers at prices that the rule still buys at,
       // without what the orders before it will take. A run that counts keeps the size in its rule.
       const sizer =
@@ -4609,6 +4642,7 @@ export class Trader {
       openEnds: true,
       shares: true,
       sets: true,
+      grows: true,
       engine: ENGINE_VERSION,
       // The page puts them beside the profit as it was booked.
       limits: limitsBeside(bookedLosses(account, now), limits, lost),

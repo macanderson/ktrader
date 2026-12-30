@@ -31,6 +31,7 @@ import {
   knowsMoney,
   knowsShares,
   knowsOpenEnds,
+  knowsGrowth,
   knowsSets,
   planFor,
   planProblem,
@@ -41,7 +42,7 @@ import {
   usesMoney,
 } from "@ktrader/core"
 import { PAPER_RUN_PLAN } from "@ktrader/core/go-live/paper-run"
-import { rulesOf, setProblem } from "@ktrader/core/plan-legs"
+import { rulesOf, setProblem, someGrow } from "@ktrader/core/plan-legs"
 import {
   mergeTallies,
   orderStats,
@@ -113,7 +114,7 @@ import {
   planOfLegs,
   type SetLeg,
 } from "../../bot/plan-set"
-import { OLD_FOR_SETS } from "../../bot/plan-words"
+import { OLD_FOR_GROWTH, OLD_FOR_SETS } from "../../bot/plan-words"
 import {
   choosesSale,
   keepsPaperRun,
@@ -735,6 +736,8 @@ function mustKnowPlan(status: BotStatusDetails | null, plan: BotPlan): void {
   mustKnowRules(status, rulesOf(plan))
   if (plan.kind === "set" && !knowsSets(status))
     throw new Refused("old_bot", OLD_FOR_SETS)
+  if (plan.kind === "set" && someGrow(plan.legs) && !knowsGrowth(status))
+    throw new Refused("old_bot", OLD_FOR_GROWTH)
 }
 
 /** The rule that a command names. */
