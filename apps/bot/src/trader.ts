@@ -91,7 +91,9 @@ import {
   followsEdge,
   isOlder,
   isShortOfCash,
+  limitsBeside,
   limitsInForce,
+  lossesCounted,
   hasOldSizes,
   moneyOf,
   moneySizer,
@@ -111,7 +113,7 @@ import {
 } from "@ktrader/core"
 import { openPaperRecord, summaryOf } from "@ktrader/core/go-live/paper-record"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
-import type { Engine } from "@ktrader/core/live/engine"
+import type { Engine, LiveView } from "@ktrader/core/live/engine"
 import {
   legsKey,
   marketOf,
@@ -127,6 +129,8 @@ import type {
   PlanLeg,
   TradedLeg,
 } from "@ktrader/core/plan-legs"
+import { numbersOf } from "@ktrader/core/pricing/nightly"
+import type { Numbers } from "@ktrader/core/pricing/nightly"
 import {
   countSpeed,
   latenessOf,
@@ -139,7 +143,7 @@ import {
   turnReport,
 } from "@ktrader/core/records/turn-counts"
 import type { CountKey, TurnOutcome } from "@ktrader/core/records/turn-counts"
-import type { Account } from "@ktrader/core/risk/account"
+import type { Account, FeesOf } from "@ktrader/core/risk/account"
 import {
   drawdown,
   flatPosition,
@@ -155,6 +159,12 @@ import {
 import { fitOrder } from "@ktrader/core/risk/fit"
 import type { OrderContext } from "@ktrader/core/risk/limits"
 import { checkOrder, lossStop } from "@ktrader/core/risk/limits"
+import {
+  bookedLosses,
+  followMoney,
+  newRunBase,
+} from "@ktrader/core/risk/loss-base"
+import type { LostSoFar, OwnChange } from "@ktrader/core/risk/loss-base"
 import {
   canSettle,
   commandsOf,
@@ -232,9 +242,11 @@ import {
   sharedMarkets,
   shareFill,
   shareResult,
+  unbookedPart,
   withCash,
   withoutHandProfit,
   withPosition,
+  withUnbooked,
 } from "./books"
 import { CashWatch } from "./cash"
 import type { RunGain } from "./books"
@@ -244,6 +256,7 @@ import {
   leaveOut,
   noteBought,
   noteOpening,
+  noteRounding,
   noteUnbought,
   settleEdge,
 } from "./edge"
@@ -253,6 +266,7 @@ import {
   legOfOrder,
   legsOfRun,
   ordersOfLeg,
+  ownChange,
   partFill,
   partResult,
   roleOf,
@@ -265,6 +279,7 @@ import type { LegGain, LegGains, LegRun } from "./legs"
 import type { Level, Log, LogEvent } from "./log"
 import { reasonOf, sentence } from "./log"
 import { LogKeeper } from "./log-keeper"
+import { nightsProblem, onNight } from "./nights"
 import { recordWith } from "./paper-record"
 import {
   booksOf,
@@ -499,6 +514,8 @@ interface Look {
   taken: number
   held: { order: Order; since: number }[]
   limits: RiskLimits
+  /** What was lost so far, as each of these limits counts it. */
+  lost: LostSoFar
   sends: OrderRequest[]
   cancels: Order[]
   renews: { order: Order; expiresTs: number }[]
@@ -751,6 +768,9 @@ export class Trader {
   /** When the newest price was quoted. */
   private lastPriceTs: number | null = null
   private readonly results = new Map<string, Ending>()
+
+  /** For the status: by series, the night behind the odds of the strategies that go by the nightly numbers. */
+  private readonly nights = new Map<string, number | null>()
 
   /** When something was last asked for, so that it is not asked for at every look. */
   private readonly asked = new Map<string, number>()
@@ -1057,6 +1077,7 @@ export class Trader {
       taken: this.inbox.length,
       held: [...this.held],
       limits: this.control.limits,
+      lost: bookedLosses(this.saved.account, now),
       sends: [],
       cancels: [],
       renews: [],
@@ -1659,8 +1680,15 @@ export class Trader {
       held.length > 0 ||
       openOrders(draft.ledger).some(({ status }) => status !== "resting")
     if (!wasShort && (isBusy || isApart)) return
-    draft.account = withCash(draft.account, cash)
+    this.moveCash(look, cash)
     look.hasNews = true
+  }
+
+  /** Books that the account holds this much cash now. A loss that was booked before keeps its share of the money. */
+  private moveCash({ draft, now }: Look, cash: Micros): void {
+    const before = draft.account
+    draft.account = withCash(before, cash)
+    draft.lossBase = followMoney(draft.lossBase, before, draft.account, now)
   }
 
   /** Whether the books and the exchange hold something else on a market that the bot follows, and have not done so for long. */
@@ -1688,7 +1716,8 @@ export class Trader {
    * after a person traded there by hand. The run goes on. What the run's own
    * orders bought stays the run's, at the prices they paid, and is judged by the
    * result: the trade by hand changes what the account holds and its cash, and
-   * nothing of the strategy's record.
+   * nothing of the strategy's record. Contracts that an order of the bot bought
+   * and no fill told of are the run's too.
    */
   private takeByHand(look: Look, theirs: Position): void {
     const { draft, now } = look
@@ -1696,8 +1725,22 @@ export class Trader {
     const spec = draft.markets[ticker] ?? this.specs.get(ticker)
     if (!spec) return
     const mine = draft.account.positions[ticker]?.qty ?? 0
+    const difference = theirs.qty - mine
+    const own = unbookedPart(
+      draft,
+      ticker,
+      difference,
+      new Set(this.control.clearedOrders)
+    )
     draft.account = withPosition(draft.account, theirs)
     draft.markets = { ...draft.markets, [ticker]: spec }
+    if (own !== null && draft.run) {
+      draft.shares = withUnbooked(draft.shares, draft.run.id, ticker, own)
+      // Nobody knows what these contracts were expected to make, so the market is not measured.
+      draft.edge = leaveOut(draft.edge, ticker)
+      // Nobody noted which strategy they are of. They count to the run as a whole.
+      draft.parts = without(draft.parts, new Set([ticker]))
+    }
     draft.byHand = {
       ...draft.byHand,
       [ticker]: theirs.qty - heldByBot(draft.shares, ticker).qty,
@@ -1706,7 +1749,13 @@ export class Trader {
     this.bookedAt = now
     this.cash.want(now)
     look.hasNews = true
-    const words = `On ${ticker} the account holds ${contractsText(theirs.qty)} contracts and the bot's books held ${contractsText(mine)}: someone traded there by hand. The books now hold what the account holds, and the bot goes on.`
+    const why =
+      own === null
+        ? "someone traded there by hand"
+        : own.qty === difference
+          ? "an order of the bot traded more than the books knew"
+          : "an order of the bot traded more than the books knew, and someone traded there by hand"
+    const words = `On ${ticker} the account holds ${contractsText(theirs.qty)} contracts and the bot's books held ${contractsText(mine)}: ${why}. The books now hold what the account holds, and the bot goes on.`
     this.trace(look, "order", ticker, words)
     look.after.push(() => {
       this.say("info", "hand_trade", words)
@@ -1763,10 +1812,9 @@ export class Trader {
       const set = this.setOf(draft, runId)
       const leg = set === null ? null : legOfOrder(set, fill)
       const buyer = orderPrefix(runId, leg)
-      const hadTraded =
-        (leg === null ? draft.shares : draft.parts)[ticker]?.[buyer] !==
-        undefined
+      const held = boughtOn(draft, ticker)
       const { shares, gain } = shareFill(draft.shares, runId, fill, result)
+      const change = ownChange(draft.shares, shares, ticker)
       draft.shares = shares
       if (set !== null) {
         const booked = partFill(draft.parts, set, fill, result)
@@ -1775,12 +1823,18 @@ export class Trader {
       }
       // A fill after the result is not measured: the market has been counted.
       if (result === undefined)
-        draft.edge = noteBought(
-          draft.edge,
-          { ticker, runId: buyer, clientId, qty: fill.qty },
-          hadTraded
+        draft.edge = noteRounding(
+          noteBought(
+            draft.edge,
+            { ticker, runId: buyer, clientId, qty: fill.qty },
+            held[buyer] !== undefined
+          ),
+          fill,
+          this.feesOf(draft)(ticker) ?? spec.fees,
+          held,
+          boughtOn(draft, ticker)
         )
-      this.credit(look, before, [gain])
+      this.credit(look, before, [gain], change)
     }
     draft.ledger = noteFill(draft.ledger, fill)
     draft.fills = {
@@ -1835,7 +1889,12 @@ export class Trader {
    * Shares out what the account has just booked. A run that has ended gets its part
    * in its row. For the run on duty it is noted how much of it is not its own.
    */
-  private credit(look: Look, before: Account, gains: readonly RunGain[]): void {
+  private credit(
+    look: Look,
+    before: Account,
+    gains: readonly RunGain[],
+    change?: OwnChange
+  ): void {
     const { draft, now } = look
     // What the account booked and no order of the bot made came from a trade by hand. It is no profit and no loss of the strategy, so no limit counts it.
     if (draft.mode !== "paper") {
@@ -1850,6 +1909,7 @@ export class Trader {
         )
     }
     const { run, account } = draft
+    draft.lossBase = followMoney(draft.lossBase, before, account, now, change)
     if (run && !isPast(draft, run)) {
       const own = gains.find(({ runId }) => runId === run.id)
       const pnl = totalPnl(account) - totalPnl(before) - (own?.pnl ?? 0)
@@ -2183,7 +2243,7 @@ export class Trader {
     )
       this.takeCash(look, shown.cash, now, shown.positions)
     else if (shown.cash !== null && isClean(draft, look.held))
-      draft.account = withCash(draft.account, shown.cash)
+      this.moveCash(look, shown.cash)
     // At an exchange a person trades on the same account, also while the bot is not running. The lists that follow take what the account holds.
     if (shown.positions !== null && draft.mode === "paper")
       look.mismatch ??= positionMismatch(
@@ -2243,12 +2303,13 @@ export class Trader {
         this.following.halfLifeDays
       )
       const { shares, gains } = shareResult(draft.shares, ticker, result)
+      const change = ownChange(draft.shares, shares, ticker)
       draft.shares = shares
       draft.byHand = without(draft.byHand, new Set([ticker]))
       const parts = partResult(draft.parts, ticker, result)
       draft.parts = parts.parts
       this.creditLegs(look, parts.gains)
-      this.credit(look, before, gains)
+      this.credit(look, before, gains, change)
       this.countForRecord(look, ticker)
       draft.results = without(draft.results, new Set([ticker]))
       look.hasNews = true
@@ -2329,14 +2390,23 @@ export class Trader {
     this.line(look, { kind: "limits", ts: now, runId: run.id, limits })
   }
 
+  /** The limits in force at that moment, and what was lost so far as each of them counts it. */
+  private limitsOf(
+    { account, lossBase }: Books,
+    now: number
+  ): Pick<Look, "limits" | "lost"> {
+    const money = moneyOf(this.control)
+    const worth = accountWorth(account, now, lossBase)
+    return {
+      limits: limitsInForce(this.control.limits, money, worth),
+      lost: lossesCounted(account, money, worth, now),
+    }
+  }
+
   private decide(look: Look): void {
     // From here on the limits are the ones in force: a share of the account is the sum that it stands for after this look's news.
-    look.limits = limitsInForce(
-      this.control.limits,
-      moneyOf(this.control),
-      accountWorth(look.draft.account, look.now)
-    )
-    const { draft, now, limits } = look
+    Object.assign(look, this.limitsOf(look.draft, look.now))
+    const { draft, now, limits, lost } = look
     const { switches } = this.options
     const { control } = this
     const { run } = draft
@@ -2351,7 +2421,7 @@ export class Trader {
       const doubt = openOrders(draft.ledger).find((order) =>
         isHopeless(order, now, this.timing)
       )
-      const loss = lossStop(draft.account, limits, now)
+      const loss = lossStop(draft.account, limits, now, lost)
       if (!allowed.ok)
         return this.endRun(
           look,
@@ -2506,12 +2576,16 @@ export class Trader {
     }
     draft.run = run
     draft.counts = countRun(draft.counts ?? noCounts(now), run.id)
-    if (!goesOn) draft.account = newRunAccount(account, now)
+    if (!goesOn) {
+      draft.account = newRunAccount(account, now)
+      draft.lossBase = newRunBase(draft.lossBase, draft.account, now)
+    }
     // The rule starts over, and with the new run id so do the ids of its orders.
     draft.rules = {}
     draft.signals = { ...draft.signals, refused: {} }
     this.tracers.clear()
     this.unsold.clear()
+    this.nights.clear()
     this.alarm = null
     this.unmatched = null
     this.differedAt = null
@@ -2764,7 +2838,11 @@ export class Trader {
           this.shownApart.set(ticker, { qty, cost, from: list.from })
         continue
       }
-      this.takePosition(look, run, theirs)
+      if (draft.mode === "paper") this.takePosition(look, run, theirs)
+      else this.takeByHand(look, theirs)
+      look.after.push(() => {
+        this.shownApart.delete(ticker)
+      })
     }
     return (
       !isApart &&
@@ -2803,7 +2881,7 @@ export class Trader {
     return { tickers, isAll }
   }
 
-  /** The books take what the exchange holds on one market, and say so. */
+  /** The books take what the exchange holds on one market, and say so. For paper: nobody but the bot trades there, so all of it is the run's. */
   private takePosition(look: Look, run: TradedRun, theirs: Position): void {
     const { draft, now } = look
     const { ticker } = theirs
@@ -2827,7 +2905,6 @@ export class Trader {
     const words = `On ${ticker} the exchange holds ${contractsText(theirs.qty)} contracts and the bot's books held ${contractsText(mine)}. The books now hold what the exchange holds, at the cost the exchange names.`
     this.trace(look, "order", ticker, words, "warn", run.id)
     look.after.push(() => {
-      this.shownApart.delete(ticker)
       this.say("warn", "position_taken", words, run.id)
     })
   }
@@ -2887,6 +2964,7 @@ export class Trader {
   private takeBooks(look: Look, account: Account): void {
     const { draft, now } = look
     draft.account = account
+    draft.lossBase = null
     draft.ledger = {}
     draft.booked = {}
     draft.fills = {}
@@ -2918,12 +2996,17 @@ export class Trader {
 
   /* Orders */
 
+  /** What a market charges: by the newest list of markets, and by the books for one that is not in it. */
+  private feesOf({ markets }: Pick<Books, "markets">): FeesOf {
+    return (ticker) => (this.specs.get(ticker) ?? markets[ticker])?.fees
+  }
+
   private contextOf(
     look: Look,
     spec: MarketSpec,
     quoteAgeMs: number
   ): OrderContext {
-    const { draft, now, limits } = look
+    const { draft, now, limits, lost } = look
     const sentTimes = Object.values(draft.ledger)
       .map(({ order }) => order.createdTs)
       .filter((ts) => ts > now - 60_000)
@@ -2936,8 +3019,10 @@ export class Trader {
       // Less than the balance shows, right after the exchange refused an order that the balance pays for.
       account: account.cash > most ? withCash(account, most) : account,
       orders: openOrders(draft.ledger),
+      feesOf: this.feesOf(draft),
       sentTimes,
       limits,
+      lost,
     }
   }
 
@@ -3070,16 +3155,20 @@ export class Trader {
   /**
    * A market as a rule sees it. One strategy of several sees what it bought there
    * itself and its own orders: a rule sells what it finds, so it may only find its
-   * own. Without `leg` it is the whole account's.
+   * own. Without `leg` it is the whole account's. `numbers` are those that the rule
+   * asks for behind the odds.
    */
   private viewOf(
     { draft, now }: Look,
     spec: MarketSpec,
     run?: TradedRun,
-    leg: string | null = null
+    leg: string | null = null,
+    numbers?: Numbers
   ): MarketView | null {
-    const seen = this.options.engine.view(spec.ticker, now)
-    if (!seen) return null
+    const found = this.options.engine.view(spec.ticker, now, numbers)
+    if (!found) return null
+    if (numbers) this.nights.set(spec.seriesTicker, found.nightTs ?? null)
+    const seen = numbers ? onNight(found) : found
     const { ticker } = spec
     const orders = openOrders(draft.ledger)
     if (run && leg !== null)
@@ -3115,7 +3204,7 @@ export class Trader {
       const { rule } = leg
       // Each strategy is measured by itself, so one that loses its edge lowers its own stakes and no others.
       const tally = tallyKey(run.mode, rule, leg.id ?? undefined)
-      const view = this.viewOf(look, spec, run, leg.id)
+      const view = this.viewOf(look, spec, run, leg.id, numbersOf(rule))
       if (!view) continue
       const { ticker } = spec
       const memory = ruleKey(leg.id, ticker)
@@ -3252,8 +3341,9 @@ export class Trader {
         }
         const command = isSale ? this.sale(look, spec, fitted) : fitted
         if (command === null) continue
+        // Before hundredths, an order that the cash did not cover was refused. A run from then goes on that way.
         const afforded =
-          !opensNothing && isAlone
+          !opensNothing && isAlone && sizes.hundredths
             ? this.afford(look, view, command)
             : { command, short: null }
         const { request } = afforded.command
@@ -3780,7 +3870,7 @@ export class Trader {
 
   private signalLine(
     { draft, now }: Look,
-    view: MarketView,
+    view: MarketView & Pick<LiveView, "nightTs">,
     request: OrderRequest,
     leg: string | null
   ): Extract<SignalLine, { kind: "signal" }> {
@@ -3809,6 +3899,7 @@ export class Trader {
       blended: isKnown(view.blended) ? view.blended : null,
       index: view.past.index(0),
       ...lateness(view),
+      ...(view.nightTs != null && { nightTs: view.nightTs }),
       order: null,
       refused: null,
     }
@@ -4421,12 +4512,16 @@ export class Trader {
     const orders = openOrders(ledger)
     const [first] = signals.outbox
     const isActive = run?.endedTs === null
+    const { limits, lost } = this.limitsOf(saved, now)
+    const nights =
+      isActive && this.nights.size > 0 ? Object.fromEntries(this.nights) : null
     const commands =
       this.reading?.problem === "unreachable"
         ? "The commands cannot be read right now."
         : this.reading?.problem === "damaged"
           ? `${UNREAD_COMMANDS} Until then it goes by the last commands it could read, and it still obeys a stop.`
           : null
+    const exchange = isActive ? (this.venue?.gateway.problem ?? null) : null
     const problem =
       this.blocked ??
       this.closingOnly ??
@@ -4436,7 +4531,13 @@ export class Trader {
       (isActive ? this.positionsProblem : null) ??
       this.trouble ??
       commands ??
-      (isActive ? (this.venue?.gateway.problem ?? null) : null)
+      exchange ??
+      (nights && run
+        ? nightsProblem(
+            this.legsOf(run).map(({ rule }) => rule),
+            nights
+          )
+        : null)
     return {
       runId: run?.id ?? null,
       heartbeatTs: now,
@@ -4449,15 +4550,12 @@ export class Trader {
       shares: true,
       sets: true,
       engine: ENGINE_VERSION,
-      limits: limitsInForce(
-        this.control.limits,
-        moneyOf(this.control),
-        accountWorth(account, now)
-      ),
+      // The page puts them beside the profit as it was booked.
+      limits: limitsBeside(bookedLosses(account, now), limits, lost),
       worth: accountValue(account.cash, openPositions(account)),
       edge: this.edgeStatus(saved, now),
       cash: account.cash,
-      atRisk: totalRisk(openPositions(account), orders),
+      atRisk: totalRisk(openPositions(account), orders, this.feesOf(saved)),
       pnlToday: pnlOnDay(account, now),
       pnlTotal: totalPnl(account),
       pnlRun: run ? pnlOf(saved, run) : 0,
@@ -4469,10 +4567,11 @@ export class Trader {
       rule: run ? { checksum: run.checksum, counted: run.counted } : null,
       strategy: run ? bodyHash(run.rule) : null,
       ...(run?.legs && { legs: this.legsStatus(saved, run, now) }),
-      // The size in the rule trades in a run that counts, and that one never changed.
+      // A run that counts trades the size in its rule. A number of contracts there is the same in every version, as far as the cash covers it.
       ...(isActive &&
-        !run.counted &&
+        !(run.counted && run.rule.size.kind === "contracts") &&
         hasOldSizes(sizesOf(run)) && { oldSizes: true }),
+      ...(nights && { nights }),
       shift: saved.lease,
       // Only what has reached the log: a check of the log has to arrive here.
       signals: first ? { seq: first.seq - 1, hash: first.prev } : signals.head,

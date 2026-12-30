@@ -1,5 +1,6 @@
 import {
   DEFAULT_LIMITS,
+  MOST_QTY,
   SIGNAL_GENESIS,
   type SignalEntry,
   type SignalHead,
@@ -344,6 +345,22 @@ describe("the chain of the signal log", () => {
     expect(isSignalLine({ ...late, minuteAgeMs: 0.5 })).toBe(false)
   })
 
+  it("takes lines with and without the night behind the odds, and finds a changed one", () => {
+    const nightTs = Date.UTC(2026, 11, 28)
+    const usual = signal(1)
+    const nightly = { ...signal(2), nightTs }
+    const first = chainSignal(NO_SIGNALS, usual)
+    const second = chainSignal(first, nightly)
+    const entries = [first, second]
+    expect(checkSignals(entries, headOf(entries)).ok).toBe(true)
+    const other = { ...nightly, nightTs: nightTs - 86_400_000 }
+    expect(
+      checkSignals([first, { ...second, line: other }], headOf(entries))
+    ).toMatchObject({ ok: false, at: 2 })
+    expect(isSignalLine({ ...nightly, nightTs: "last night" })).toBe(false)
+    expect(isSignalLine({ ...nightly, nightTs: null })).toBe(false)
+  })
+
   it("finds a log that was written anew from some line on", () => {
     const entries = chain(8)
     // Everything from line 5 on is replaced by a chain that adds up.
@@ -384,7 +401,33 @@ describe("the chain of the signal log", () => {
   })
 })
 
+/** A line about an order, with another number of contracts in it. */
+const sized = (line: SignalLine, qty: number): SignalLine =>
+  JSON.parse(JSON.stringify(line), (key, value: unknown) =>
+    key === "qty" || key === "filledQty" ? qty : value
+  ) as SignalLine
+
 describe("the signal log in the store", () => {
+  it("holds an order as large as contracts can be counted, and what came of it", async () => {
+    const lines = [signal(1), ...others.slice(1, 3)]
+    const entries: SignalEntry[] = []
+    for (const line of lines)
+      entries.push(
+        chainSignal(entries.at(-1) ?? NO_SIGNALS, sized(line, MOST_QTY))
+      )
+    await appendSignals(store, owner, entries.slice(0, 2))
+    // The bot reads its own lines back before it adds one.
+    await appendSignals(store, owner, entries.slice(2))
+    expect(await readSignals(store, owner)).toEqual(entries)
+    expect(await checkSignalLog(store, owner, headOf(entries))).toMatchObject({
+      ok: true,
+      count: 3,
+    })
+    for (const wrong of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1])
+      for (const line of lines)
+        expect(isSignalLine(sized(line, wrong)), String(wrong)).toBe(false)
+  })
+
   it("is read back as it was written, across several files", async () => {
     const entries = chain(2 * SEGMENT + 7)
     await appendSignals(store, owner, entries.slice(0, 3))

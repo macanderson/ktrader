@@ -272,7 +272,7 @@ describe("the request for a run", () => {
       problemOf({ draft: withValue(settings.draft, "maxEntries", null) })
     ).toEqual({
       field: "rule",
-      text: "Has to be a whole number from 1 to 100.",
+      text: "Has to be a whole number of 1 or more.",
     })
     expect(problemOf({ account: { ...FIRST_ACCOUNT, start: null } })).toEqual({
       field: "account",
@@ -280,7 +280,10 @@ describe("the request for a run", () => {
     })
     expect(
       problemOf({ account: { ...FIRST_ACCOUNT, mostContracts: 0 } })
-    ).toEqual({ field: "account", text: "Enter a whole number, 1 or more." })
+    ).toEqual({ field: "account", text: "Enter at least 0.01." })
+    expect(
+      problemOf({ account: { ...FIRST_ACCOUNT, priorOrders: 0.5 } })
+    ).toEqual({ field: "account", text: "Enter a whole number, 0 or more." })
     expect(problemOf({ firstDay: "" })).toEqual({
       field: "firstDay",
       text: "Pick a day.",

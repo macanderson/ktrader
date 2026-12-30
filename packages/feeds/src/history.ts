@@ -56,38 +56,25 @@ export async function loadMinuteHistory({
   symbol = "BTC",
   fetch,
 }: HistoryOptions): Promise<MinuteHistory> {
-  const bitstampPair = `${symbol.toLowerCase()}usd`
   // Kraken answers to both names of Bitcoin's pair. This one is what was always asked for.
   const krakenPair = symbol === "BTC" ? "XBTUSD" : `${symbol}/USD`
   const to = Math.floor((now - PUBLISH_MS) / MINUTE) * MINUTE
   const from = to - (minutes - 1) * MINUTE
-  const read = async (url: string) =>
-    parseJson((await getText(url, { fetch })).body)
 
   const sources = [
     {
       id: "bitstamp-history",
       label: "Bitstamp price history",
-      load: async () => {
-        const pages = Array.from(
-          { length: Math.ceil(minutes / BITSTAMP_PAGE) },
-          (_, page) => {
-            const start = from / 1_000 - 60 + page * BITSTAMP_PAGE * 60
-            return read(
-              `https://www.bitstamp.net/api/v2/ohlc/${bitstampPair}/?step=60&limit=${BITSTAMP_PAGE}&start=${start}`
-            )
-          }
-        )
-        return (await Promise.all(pages)).flatMap(parseBitstampCandles)
-      },
+      load: () => loadBitstampCandles({ symbol, from, to, fetch }),
     },
     {
       id: "kraken-history",
       label: "Kraken price history",
       load: async () =>
         parseKrakenCandles(
-          await read(
-            `https://api.kraken.com/0/public/OHLC?pair=${krakenPair}&interval=1`
+          await readJson(
+            `https://api.kraken.com/0/public/OHLC?pair=${krakenPair}&interval=1`,
+            fetch
           )
         ),
     },
@@ -114,6 +101,44 @@ export async function loadMinuteHistory({
     ),
     statuses: loaded.map((one) => one.status),
   }
+}
+
+const readJson = async (url: string, fetch?: Fetch): Promise<unknown> =>
+  parseJson((await getText(url, { fetch })).body)
+
+export interface CandlesRequest extends Pick<
+  HistoryOptions,
+  "symbol" | "fetch"
+> {
+  /** The ends of the first and the last minute. */
+  from: number
+  to: number
+}
+
+/**
+ * Bitstamp's candles of the minutes that ended from `from` to `to`, as far back as
+ * you like. A page is always whole, so some later ones can follow. Fails when
+ * Bitstamp does not answer.
+ */
+export async function loadBitstampCandles({
+  symbol = "BTC",
+  from,
+  to,
+  fetch,
+}: CandlesRequest): Promise<Candle[]> {
+  const pair = `${symbol.toLowerCase()}usd`
+  const minutes = (to - from) / MINUTE + 1
+  const pages = Array.from(
+    { length: Math.ceil(minutes / BITSTAMP_PAGE) },
+    (_, page) => {
+      const start = from / 1_000 - 60 + page * BITSTAMP_PAGE * 60
+      return readJson(
+        `https://www.bitstamp.net/api/v2/ohlc/${pair}/?step=60&limit=${BITSTAMP_PAGE}&start=${start}`,
+        fetch
+      )
+    }
+  )
+  return (await Promise.all(pages)).flatMap(parseBitstampCandles)
 }
 
 /** One close for every minute from the first trade until the last minute any exchange knows about. */

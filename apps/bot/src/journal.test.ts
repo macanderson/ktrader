@@ -118,6 +118,7 @@ async function journalDesk(side: "demo" | "real") {
         open: (...about) =>
           guarded(open(...about), {
             mayOpen: () => journal.mayOpen(desk.owner),
+            mayClose: () => journal.mayClose(desk.owner),
             now: desk.clock.now,
           }),
       })
@@ -159,6 +160,10 @@ async function expectNothingLost(desk: Desk, next: Trader): Promise<void> {
     expect(positionOf(next, A)).toBe(2 * CONTRACT)
     expect(openOrders(next.state?.ledger ?? {})).toEqual([])
   })
+  // Only a process that trades could send it again.
+  await desk.until(async () => {
+    expect((await desk.status())?.state).toBe("running")
+  })
   desk.show(A, 45, 47)
   await desk.pass(400)
   expect(desk.created()).toHaveLength(1)
@@ -167,7 +172,6 @@ async function expectNothingLost(desk: Desk, next: Trader): Promise<void> {
   expect(heldByBot(next.state!.shares, A).qty).toBe(2 * CONTRACT)
   expect(next.state?.byHand).toEqual({})
   expect(next.state?.account.cash).toBe(desk.exchange.floor.account(0).cash)
-  expect((await desk.status())?.state).toBe("running")
   await desk.until(async () => {
     expect(await checkSignalLog(desk.store, desk.owner)).toMatchObject({
       ok: true,
@@ -216,7 +220,7 @@ describe("the last look at the lease", () => {
     reason: "A test.",
   }
 
-  it("lets nothing out that opens a position, and still lets one be closed", async () => {
+  it("opens with room on the lease, and closes only while the lease holds", async () => {
     const sent: string[] = []
     const gateway = {
       place(one: OrderRequest): Promise<Order> {
@@ -226,15 +230,22 @@ describe("the last look at the lease", () => {
       renew: () => Promise.resolve(),
     } as unknown as Venue["gateway"]
     let mayOpen = false
-    const venue = guarded({ gateway }, { mayOpen: () => mayOpen, now: () => 5 })
-    expect(await venue.gateway.place(request)).toMatchObject({
-      clientId: "r-A-1",
+    let mayClose = false
+    const venue = guarded(
+      { gateway },
+      { mayOpen: () => mayOpen, mayClose: () => mayClose, now: () => 5 }
+    )
+    const closing = { ...request, clientId: "r-A-2", reduceOnly: true }
+    const refused = {
       status: "rejected",
       filledQty: 0,
       error: expect.stringContaining("has not confirmed") as string,
-    })
+    }
+    expect(await venue.gateway.place(request)).toMatchObject(refused)
+    // A lease that ran out: somebody else may hold the books by now.
+    expect(await venue.gateway.place(closing)).toMatchObject(refused)
     expect(sent).toEqual([])
-    const closing = { ...request, clientId: "r-A-2", reduceOnly: true }
+    mayClose = true
     await expect(venue.gateway.place(closing)).rejects.toThrow()
     mayOpen = true
     await expect(venue.gateway.place(request)).rejects.toThrow()
@@ -253,7 +264,10 @@ describe("renewing an order", () => {
       },
     } as unknown as Venue["gateway"]
     let mayOpen = false
-    const venue = guarded({ gateway }, { mayOpen: () => mayOpen, now: () => 5 })
+    const venue = guarded(
+      { gateway },
+      { mayOpen: () => mayOpen, mayClose: () => true, now: () => 5 }
+    )
     const order = {} as Order
     await expect(venue.gateway.renew(order, 7)).rejects.toThrow(
       "has not confirmed"

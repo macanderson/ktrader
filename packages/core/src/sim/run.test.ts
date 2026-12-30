@@ -14,6 +14,7 @@ import {
   pnlOnDay,
   recordFill,
   recordResult,
+  STANDARD_FEES,
   totalPnl,
   totalRisk,
 } from "../risk/account"
@@ -147,7 +148,7 @@ function createRun(
     const orders = openOrders(saved.ledger).filter(
       ({ ticker }) => !account.results[ticker]
     )
-    const risk = totalRisk(openPositions(account), orders)
+    const risk = totalRisk(openPositions(account), orders, () => STANDARD_FEES)
     if (risk > limits.maxOpenLoss) return `${risk} at risk`
     if (risk - totalPnl(account) > limits.maxTotalLoss) return "total loss"
     if (-pnlOnDay(account, now) > limits.maxDailyLoss) return "daily loss"
@@ -155,7 +156,9 @@ function createRun(
     for (const position of Object.values(account.positions)) {
       const here = orders.filter(({ ticker }) => ticker === position.ticker)
       const worst =
-        marketRisk(position, here) + position.fees - position.realized
+        marketRisk(position, here, STANDARD_FEES) +
+        position.fees -
+        position.realized
       if (worst > limits.maxMarketLoss) return `${worst} at risk on one market`
     }
     const known = new Set(openOrders(saved.ledger).map((one) => one.clientId))

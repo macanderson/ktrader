@@ -14,7 +14,7 @@ import { PARTS } from "@ktrader/core/learning/trust"
 import { MIN_DAYS, MIN_TRADES } from "@ktrader/core/sim/stats"
 import type { Night, PartTrust } from "@ktrader/core/learning/trust"
 import type { Micros } from "@ktrader/core/units"
-import { coinOfTicker } from "@ktrader/kalshi/coins"
+import { BITCOIN, coinOfTicker } from "@ktrader/kalshi/coins"
 import { parseMarket } from "@ktrader/kalshi/tickers"
 import {
   dayOfYear,
@@ -103,17 +103,24 @@ export const predictedContract = (
     openTs: prediction.closeTs - QUARTER_HOUR,
   })
 
-/** A contract's name when only its ticker is known, as in the bot's records. */
+/**
+ * A contract's name when only its ticker is known, as in the bot's records. One on
+ * Bitcoin does not say so: the pages were made for it, and most of what they list is on it.
+ */
 export function tickerName(ticker: string): string {
   const market = parseMarket(ticker)
   if (!market) return ticker
   const { closeTs, strike: named } = market
+  const coin = coinOfTicker(ticker)
   // A ticker says no more than its coin, so a level has the decimals that the coin settles on.
-  const level = (value: number): string =>
-    strike(value, coinOfTicker(ticker)?.decimals)
+  const level = (value: number): string => strike(value, coin?.decimals)
   switch (named.kind) {
-    case "updown":
-      return timeRange(closeTs - QUARTER_HOUR, closeTs)
+    case "updown": {
+      const window = timeRange(closeTs - QUARTER_HOUR, closeTs)
+      return coin === null || coin === BITCOIN
+        ? window
+        : `${coin.name}, ${window}`
+    }
     case "above":
       return `${hourOfDay(closeTs)} above ${level(named.floor)}`
     case "range":

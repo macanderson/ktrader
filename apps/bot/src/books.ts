@@ -10,6 +10,8 @@ import type {
   Order,
   OrderRequest,
   Position,
+  Price,
+  Qty,
   Quote,
   SeenBook,
   SeenQuote,
@@ -25,6 +27,7 @@ import {
   settlePosition,
 } from "@ktrader/core/risk/account"
 import { newClientId } from "@ktrader/core/risk/order-machine"
+import type { OrderLedger } from "@ktrader/core/risk/order-machine"
 import { bestBid, onGrid, onYesScale } from "@ktrader/core/rules/side"
 import { newYorkDay } from "@ktrader/core/time"
 
@@ -149,6 +152,78 @@ export function shareResult(
     ),
   }
 }
+
+/** Contracts of the bot's orders that no fill reached the books for, below zero for sold ones, and the YES price that they traded at. */
+export interface Unbooked {
+  qty: Qty
+  price: Price
+}
+
+/**
+ * The bot's own part of a difference between what the exchange holds on a market
+ * and what the books hold. The exchange's totals of the bot's orders say how much
+ * they traded, bought less sold. What the shares lack of that is the bot's, and the
+ * rest of the difference is a person's trade by hand. An order that the owner
+ * cleared may have traded all of it: nobody knows what became of it. Null when the
+ * bot's orders explain nothing.
+ *
+ * @param difference What the exchange holds, less what the books hold.
+ * @param cleared The ids of the orders that the owner cleared.
+ */
+export function unbookedPart(
+  { ledger, shares }: { ledger: OrderLedger; shares: Shares },
+  ticker: string,
+  difference: Qty,
+  cleared: ReadonlySet<string>
+): Unbooked | null {
+  const orders = Object.values(ledger)
+    .map(({ order }) => order)
+    .filter((order) => order.ticker === ticker)
+  const traded = orders.reduce(
+    (sum, { book, clientId, qty, filledQty }) =>
+      sum +
+      (book === "bid" ? 1 : -1) * (cleared.has(clientId) ? qty : filledQty),
+    0
+  )
+  const own = Object.values(shares[ticker] ?? {})
+  const known = own.reduce((sum, { qty }) => sum + qty, 0)
+  const missing = traded - known
+  if (missing * difference <= 0) return null
+  const book = difference > 0 ? "bid" : "ask"
+  const last = orders.findLast((order) => order.book === book)
+  // Without such an order a fill was booked after all that this function had counted before. It goes back at what it cost.
+  const each = Math.round(
+    own.reduce((sum, { cost }) => sum + cost, 0) / Math.max(1, Math.abs(known))
+  )
+  const qty = Math.min(Math.abs(missing), Math.abs(difference))
+  return {
+    qty: difference > 0 ? qty : -qty,
+    price: last
+      ? Math.round(last.avgPrice ?? last.price)
+      : known > 0
+        ? each
+        : PRICE_ONE - each,
+  }
+}
+
+/** A run's own contracts with some that its orders traded and no fill reached the books for. Their fee is not known, so none is booked. */
+export const withUnbooked = (
+  shares: Shares,
+  runId: string,
+  ticker: string,
+  { qty, price }: Unbooked
+): Shares => ({
+  ...shares,
+  [ticker]: {
+    ...shares[ticker],
+    [runId]: applyFill(shares[ticker]?.[runId] ?? flatPosition(ticker), {
+      book: qty > 0 ? "bid" : "ask",
+      price,
+      qty: Math.abs(qty),
+      fee: 0,
+    }),
+  },
+})
 
 /** The markets on which some run still waits for a result, also when the runs together hold nothing. */
 export const sharedMarkets = (shares: Shares): string[] =>

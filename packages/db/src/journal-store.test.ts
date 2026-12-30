@@ -24,6 +24,7 @@ import {
   journalStore,
   type LostJournal,
   ROOM_MS,
+  FIRST_MOVE_MS,
 } from "./journal-store"
 import type { Viewer } from "./viewer"
 
@@ -539,10 +540,19 @@ describe("the death of a process", () => {
   })
 
   it("while the next one takes the lease: the one after it finds the same books", async () => {
-    const bot = start("a")
+    // The first process dies for good: what it still copies never arrives.
+    let isDead = false
+    const mortal: DocumentStore = {
+      ...remote.store,
+      compareAndSwap: (name, body, expected) =>
+        isDead
+          ? Promise.reject(new Error("No answer."))
+          : remote.store.compareAndSwap(name, body, expected),
+    }
+    const bot = start("a", { remote: mortal })
     await bot.take()
     await settle()
-    remote.trouble = "before"
+    isDead = true
     await bot.order(1)
     now += LEASE_MS + 1
     for (const trouble of ["before", "after"] as const) {
@@ -853,5 +863,105 @@ describe("a lease that names a later end, taken from a holder that was given up 
     expect(await next.take(true)).toBe(true)
     expect((await stored()).orders).toEqual(["found"])
     expect(asked).toMatchObject([{ leaseUntil: now }])
+  })
+})
+
+describe("a lease measured on a clock that was set back, or on a computer that slept", () => {
+  /** A process with a fresh lease, and both clocks in the test's hand. */
+  async function confirmed() {
+    let steady = 0
+    const bot = start("a", { monotonic: () => steady })
+    await bot.take()
+    await settle()
+    const may = (): [boolean, boolean] => [
+      bot.store.mayOpen(owner),
+      bot.store.mayClose(owner),
+    ]
+    expect(may()).toEqual([true, true])
+    return {
+      may,
+      pass: (steadyMs: number, wallMs: number) => {
+        steady += steadyMs
+        now += wallMs
+      },
+    }
+  }
+
+  it.each([
+    ["the wall clock went back an hour", LEASE_MS + 1, -3_600_000],
+    ["the steady clock stood still in a sleep", 0, LEASE_MS + 1],
+  ])("%s: nothing leaves after the lease", async (_name, steadyMs, wallMs) => {
+    const { may, pass } = await confirmed()
+    pass(steadyMs, wallMs)
+    expect(may()).toEqual([false, false])
+  })
+
+  it("with less than the room left it closes, and opens nothing", async () => {
+    const { may, pass } = await confirmed()
+    pass(LEASE_MS - 1_000, LEASE_MS - 1_000)
+    expect(may()).toEqual([false, true])
+  })
+})
+
+describe("the first move from a bot without a journal", () => {
+  /** Books as a bot without a journal left them: no mark, and the lease given up. */
+  const leftByPlainBot = async (): Promise<void> => {
+    const plain = new Process(start("old").store, "old")
+    await remote.store.compareAndSwap(STATE, plain.body(0), null)
+  }
+
+  /**
+   * This test's Blob store, which takes no write after `shut` and can still be
+   * read. It stays with this test: a copy that goes on trying reaches no other.
+   */
+  const shutting = (): { store: DocumentStore; shut: () => void } => {
+    const { store } = remote
+    let isShut = false
+    return {
+      store: {
+        ...store,
+        compareAndSwap: (name, body, expected) =>
+          isShut
+            ? Promise.reject(new Error("No answer."))
+            : store.compareAndSwap(name, body, expected),
+      },
+      shut: () => void (isShut = true),
+    }
+  }
+
+  /** The orders that the Blob store has when the save returns. */
+  async function copiedBySave(bot: Process, n: number): Promise<string[]> {
+    bot.decide(n)
+    expect(await bot.save()).toBe(true)
+    return (await stored()).orders
+  }
+
+  it("waits for the Blob store with every order, also after a restart, and no longer after ten minutes", async () => {
+    await leftByPlainBot()
+    const first = start("a")
+    await first.take()
+    expect(await copiedBySave(first, 1)).toContain("order-1")
+
+    now += LEASE_MS + 1
+    const door = shutting()
+    const second = start("b", { remote: door.store })
+    await second.take()
+    await settle()
+    expect(await copiedBySave(second, 2)).toContain("order-2")
+
+    now += FIRST_MOVE_MS
+    await second.save()
+    await settle()
+    door.shut()
+    expect(await copiedBySave(second, 3)).not.toContain("order-3")
+  })
+
+  it("does not wait on books that no older bot wrote", async () => {
+    const door = shutting()
+    const bot = start("a", { remote: door.store })
+    await bot.take()
+    await settle()
+    door.shut()
+    expect(await copiedBySave(bot, 1)).not.toContain("order-1")
   })
 })

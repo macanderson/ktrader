@@ -9,9 +9,13 @@ const WINDOW = 15 * MINUTE
 
 /**
  * Both sides cost 50 cents all the time, but up wins seven times out of ten. Our own
- * odds are what `ours` says.
+ * odds are what `ours` says. With `nightly` the nightly numbers gave those odds.
  */
-export function windowAt(closeTs: number, ours = 0.5): MarketBars {
+export function windowAt(
+  closeTs: number,
+  ours = 0.5,
+  nightly?: number
+): MarketBars {
   const column = (value: number): Uint16Array<ArrayBuffer> =>
     new Uint16Array(15).fill(value)
   const isUp = createRandom(closeTs / WINDOW).uniform() < 0.7
@@ -34,6 +38,13 @@ export function windowAt(closeTs: number, ours = 0.5): MarketBars {
     odds: column(ours * 10_000),
     expectedMove: 0.002,
     lastWindowSd: 0,
+    ...(nightly !== undefined && {
+      nightly: {
+        odds: column(nightly * 10_000),
+        expectedMove: 0.003,
+        lastWindowSd: 1,
+      },
+    }),
   }
 }
 
@@ -49,7 +60,13 @@ export function fakePast({
   missing = [],
   since = 0,
   ours,
-}: { missing?: readonly number[]; since?: number; ours?: number } = {}): {
+  nightly,
+}: {
+  missing?: readonly number[]
+  since?: number
+  ours?: number
+  nightly?: number
+} = {}): {
   load: BarsLoader
   asked: BarsRequest[]
 } {
@@ -60,7 +77,8 @@ export function fakePast({
     const from = Math.max(request.from, since)
     const first = Math.ceil(from / WINDOW) * WINDOW
     for (let closeTs = first; closeTs <= request.to; closeTs += WINDOW)
-      if (!missing.includes(closeTs)) bars.push(windowAt(closeTs, ours))
+      if (!missing.includes(closeTs))
+        bars.push(windowAt(closeTs, ours, nightly))
     return Promise.resolve(bars)
   }
   return { load, asked }

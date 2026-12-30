@@ -90,6 +90,12 @@ export type BotCommand =
    */
   | { kind: "assign"; strategy: string }
   /**
+   * Starts the paper bot over on one strategy, all as one change: a new paper account
+   * with the money and the limits of a first start, the strategy on duty, and the bot on
+   * until it is stopped. `strategy` names it as in `assign`. Not for real money.
+   */
+  | { kind: "start_over"; strategy: string }
+  /**
    * Switches the bot off. `sells` says whether it then sells what it holds. That
    * can be chosen on paper only. Without it the bot does what was set before.
    */

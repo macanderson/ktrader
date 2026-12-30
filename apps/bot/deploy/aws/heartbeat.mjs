@@ -25,14 +25,16 @@ import {
   readSignals,
 } from "@ktrader/db"
 
-import { seriesOfPlan } from "@ktrader/core/plan-legs"
+import { legsOf } from "@ktrader/core/plan-legs"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
+import { createNightlyReader } from "@ktrader/live/nightly-numbers"
 import { readLearning } from "@ktrader/live/trust"
 
 import { learnedNews, seriesLearned } from "../../src/inputs"
 import { newsFor, readMemory, SIDES } from "./messages.mjs"
 
 import { reasonOf } from "../../src/log"
+import { nightNews } from "../../src/nights"
 
 /**
  * @typedef {import("@ktrader/db").DocumentStore} DocumentStore
@@ -96,8 +98,9 @@ async function endOf(store, side, status, runId) {
 }
 
 /**
- * What is wrong with the learning that the bots trade by, in the bot's own words. Null
- * while no run is on, and when it cannot be read: then nobody can tell.
+ * What is wrong with the learning that the bots trade by, and with the nightly numbers
+ * where a strategy goes by them, in the bot's own words. Null while no run is on, and
+ * when it cannot be read: then nobody can tell.
  *
  * @param {DocumentStore} store
  * @param {Record<BotSide, BotStatus | null>} statuses
@@ -113,12 +116,19 @@ async function learningOf(store, statuses, now) {
         return (await readBotControl(store, { ...viewer, side })).control.plan
       })
     )
-    const traded = seriesLearned(
-      plans.flatMap((plan) => (plan ? seriesOfPlan(plan, DEFAULT_SERIES) : []))
+    const legs = plans.flatMap((plan) =>
+      plan ? legsOf(plan, DEFAULT_SERIES) : []
     )
-    if (traded.length === 0) return null
-    const learning = await readLearning(store, traded)
-    return { problem: learnedNews()(learning, traded, now) }
+    const usual = seriesLearned(legs)
+    const nightly = seriesLearned(legs, "nightly")
+    if (usual.length + nightly.length === 0) return null
+    const problems = [
+      usual.length > 0 &&
+        learnedNews()(await readLearning(store, usual), usual, now),
+      nightly.length > 0 &&
+        nightNews(await createNightlyReader(store)(), nightly, now),
+    ].filter(Boolean)
+    return { problem: problems.length === 0 ? null : problems.join(" ") }
   } catch (error) {
     process.stderr.write(`The learning could not be read: ${reasonOf(error)}\n`)
     return null

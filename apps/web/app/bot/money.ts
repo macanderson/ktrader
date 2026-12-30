@@ -29,7 +29,7 @@ import {
   REAL_MONEY,
   SHARE_NAMES,
 } from "@ktrader/core/money"
-import { CONTRACT, DOLLAR } from "@ktrader/core/units"
+import { CONTRACT, DOLLAR, MOST_CASH } from "@ktrader/core/units"
 import { cents, dollars, odds } from "@ktrader/ui/lib/format"
 
 import type { BotReading, MoneySettings } from "./api"
@@ -53,15 +53,13 @@ import {
 } from "./limits"
 import { paidDollars } from "./small-money"
 
-const MOST_DOLLARS = 1_000_000 * DOLLAR
-
 export const BANKROLL_FIELD: AmountField = {
   label: "Account value",
   unit: "$",
   hint: "What the paper account starts with. A new value opens a new account.",
   kind: "dollars",
   min: DOLLAR,
-  max: MOST_DOLLARS,
+  max: MOST_CASH,
 }
 /** The same with real money: the account is the one at Kalshi, and nothing is typed. */
 const NO_BANKROLL: AmountField = { ...BANKROLL_FIELD, min: 0, max: 0 }
@@ -71,7 +69,7 @@ export const MIN_TRADE_FIELD: AmountField = {
   hint: "A smaller trade is raised to this. 0 turns it off.",
   kind: "dollars",
   min: 0,
-  max: MOST_DOLLARS,
+  max: MOST_CASH,
 }
 export const MAX_TRADE_FIELD: AmountField = {
   label: "Largest trade",
@@ -79,7 +77,7 @@ export const MAX_TRADE_FIELD: AmountField = {
   hint: "A larger trade is cut to this. Leave it empty for no cap.",
   kind: "dollars",
   min: 10_000,
-  max: MOST_DOLLARS,
+  max: MOST_CASH,
 }
 
 export type SizingKind = MoneySizing["kind"]
@@ -115,16 +113,17 @@ export const SIZING_FIELDS: Record<
     hint: "With the fee.",
     kind: "dollars",
     min: 10_000,
-    max: MOST_DOLLARS,
+    max: MOST_CASH,
   },
   contracts: {
     choice: "The same number of contracts each time",
     label: "Contracts in each trade",
     unit: null,
-    hint: "Whole contracts, at least 1.",
+    hint: "Whole contracts, at least 1. The other ways to size a trade also buy a part of a contract.",
     kind: "count",
     min: 1,
-    max: 1_000_000,
+    // Every bot so far checks this number with `isCount` (packages/db/src/check.ts), and cannot read its commands above it.
+    max: 2_147_483_647,
   },
 }
 export const SIZING_KINDS = Object.keys(SIZING_FIELDS) as SizingKind[]
@@ -319,8 +318,8 @@ export interface NextTrade extends ExampleTrade {
 
 /**
  * What the next trade would be by these settings, at the account's size and at
- * ten and a hundred times that. The example is an order of `rule`, so it may pay
- * what that rule lets an order pay.
+ * ten and a hundred times that, as far as such an account can be counted. The
+ * example is an order of `rule`, so it may pay what that rule lets an order pay.
  *
  * @param edge The share of the expected edge that arrived, as the bot reports it. 1 while it reports none.
  */
@@ -332,12 +331,15 @@ export function nextTrades(
   edge = 1
 ): NextTrade[] {
   const example = exampleOf(rule)
-  return [1, 10, 100].map((times) => ({
-    worth: worth * times,
-    ...exampleTrade({ ...money, openedTs: 0 }, limits, worth * times, example, {
-      edge,
-    }),
-  }))
+  return [1, 10, 100]
+    .map((times) => worth * times)
+    .filter((then) => then <= MOST_CASH)
+    .map((then) => ({
+      worth: then,
+      ...exampleTrade({ ...money, openedTs: 0 }, limits, then, example, {
+        edge,
+      }),
+    }))
 }
 
 /** The example in one sentence: what is on offer, what the strategy thinks of it, and what the order may pay. */

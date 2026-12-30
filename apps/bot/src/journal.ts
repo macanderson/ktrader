@@ -116,18 +116,26 @@ const notSent = (request: OrderRequest, now: number): Order => ({
 /**
  * The same place to trade, with one more look at the lease right before an order
  * leaves. The books were saved under a lease that held, but an order can wait
- * after that. One that only closes a position is let through: the save before it
- * was made with enough time left.
+ * after that. One that only closes a position needs a lease that still holds: a
+ * process that stood still could otherwise sell what the next one bought.
  */
 export function guarded(
   venue: Venue,
-  { mayOpen, now }: { mayOpen: () => boolean; now: () => number }
+  {
+    mayOpen,
+    mayClose,
+    now,
+  }: {
+    mayOpen: () => boolean
+    mayClose: () => boolean
+    now: () => number
+  }
 ): Venue {
   const { gateway } = venue
   const place = gateway.place.bind(gateway)
   const renew = gateway.renew.bind(gateway)
   gateway.place = (request) =>
-    request.reduceOnly || mayOpen()
+    (request.reduceOnly ? mayClose() : mayOpen())
       ? place(request)
       : Promise.resolve(notSent(request, now()))
   gateway.renew = (order, expiresTs) =>

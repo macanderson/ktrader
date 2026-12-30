@@ -308,14 +308,21 @@ describe("the checksum of a rule", () => {
     )
     // The engine that every rule could always be traded with.
     expect(planProblem(planFor(EVERY_MINUTE), 1)).toBe(null)
-    // Odds from the numbers that are learned each night need the fourth engine.
+    // A size that the engines before the fourth cannot read.
+    const larger = ruleWith({ size: { kind: "dollars", dollars: 20_000 } })
+    expect(planProblem(planFor(larger))).toBe(null)
+    expect(planProblem(planFor(larger), 3)).toBe(
+      "This strategy needs engine 4, and this version has engine 3. Update the bot first."
+    )
+    // Odds from the numbers that are learned each night need the fifth engine.
     const nightly: Rule = {
       ...LEARNED_ODDS,
       entry: { kind: "edge", minEdge: 1, odds: "model", numbers: "nightly" },
     }
-    expect(planProblem(planFor(nightly), 4)).toBe(null)
-    expect(planProblem(planFor(nightly), 3)).toBe(
-      "This strategy needs engine 4, and this version has engine 3. Update the bot first."
+    expect(planProblem(planFor(nightly))).toBe(null)
+    expect(planProblem(planFor(nightly), 5)).toBe(null)
+    expect(planProblem(planFor(nightly), 4)).toBe(
+      "This strategy needs engine 5, and this version has engine 4. Update the bot first."
     )
     // One strategy of several is enough.
     const legs = [

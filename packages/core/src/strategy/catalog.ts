@@ -16,6 +16,7 @@ import {
 } from "../rules/learned-odds"
 import { toBody } from "./body"
 import { contentHash } from "./canonical"
+import { engineGap } from "./version"
 
 export interface CatalogVersion {
   /** `<strategy>@<n>`, for example `learned-odds@2`. Names this version everywhere. */
@@ -92,6 +93,13 @@ const bidFirst = (rule: Rule): Rule => ({
   order: { kind: "take", maxSlippage: 10, bidFirst: 5 },
 })
 
+/** The same rule on odds from the numbers that are learned again each night (pricing/nightly.ts). */
+function nightly(rule: Rule): Rule {
+  const { entry } = rule
+  if (entry.kind !== "edge") throw new Error("This rule reads no odds of ours.")
+  return { ...rule, entry: { ...entry, numbers: "nightly" } }
+}
+
 export const STRATEGIES: readonly CatalogStrategy[] = [
   strategy(
     {
@@ -145,6 +153,16 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         note: "The side that costs 70¢ or more, when it looks at least 0.5¢ too cheap after the fee. Waits at the best bid for 5 seconds first, then buys what is left for up to 10¢ more than the price it saw.",
         rule: bidFirst(withEdge(FAVORITES, 0.5)),
       },
+      {
+        name: "Favorites with nightly numbers, pays up to 10¢ more",
+        note: "The side that costs 70¢ or more, by odds whose numbers are learned again each night. Pays up to 10¢ more than the price it saw when the price has moved on the way. It pays what is offered.",
+        rule: nightly(FAVORITES_PAY_MORE),
+      },
+      {
+        name: "Favorites with nightly numbers, bid first",
+        note: "The side that costs 70¢ or more, by odds whose numbers are learned again each night. Waits at the best bid for 5 seconds first, then buys what is left for up to 10¢ more than it saw.",
+        rule: nightly(bidFirst(FAVORITES)),
+      },
     ]
   ),
   strategy(
@@ -176,6 +194,34 @@ export const findVersion = (id: string): CatalogVersion | null =>
 export function versionOf(rule: Rule): CatalogVersion | null {
   const hash = bodyHash(rule)
   return STRATEGY_VERSIONS.find((version) => version.hash === hash) ?? null
+}
+
+/**
+ * What the Bot page offers a paper bot as "Our best setup": ids of versions, best
+ * first, by what the tests made after fees. A better version goes to the front.
+ */
+export const BEST_VERSIONS: readonly string[] = [
+  "learned-odds@10",
+  "learned-odds@5",
+]
+
+export interface BestChoice {
+  /** The best version that the bot's engine can trade. */
+  version: CatalogVersion
+  /** The best of all, when only a newer bot can trade it. Null when it is `version`. */
+  better: CatalogVersion | null
+}
+
+/** The best version for a bot, by the engine in its status. Null when it can trade none of them. */
+export function bestFor(
+  status: { engine?: number } | null,
+  ids: readonly string[] = BEST_VERSIONS
+): BestChoice | null {
+  const versions = ids.flatMap((id) => findVersion(id) ?? [])
+  const [best] = versions
+  const version = versions.find(({ rule }) => engineGap(status, rule) === null)
+  if (best === undefined || version === undefined) return null
+  return { version, better: version === best ? null : best }
 }
 
 /** Null for an id that is not in the list. */

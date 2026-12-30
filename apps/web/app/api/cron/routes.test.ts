@@ -4,6 +4,7 @@ import type { HistoryDid } from "@ktrader/live/jobs/history"
 import type { ArchiveDid } from "@ktrader/live/jobs/archive"
 import type { MinuteDid } from "@ktrader/live/jobs/minute"
 import type { NewsDid } from "@ktrader/live/jobs/news"
+import type { NightsDid } from "@ktrader/live/jobs/nights"
 import { loadNews } from "@ktrader/live/jobs/readers"
 import type { JobReport } from "@ktrader/live/jobs/report"
 import type { RepairDid } from "@ktrader/live/jobs/repair"
@@ -36,6 +37,7 @@ const ROUTES: Record<string, () => Promise<{ GET: Handler }>> = {
   news: () => import("./news/route"),
   repair: () => import("./repair/route"),
   history: () => import("./history/route"),
+  nights: () => import("./nights/route"),
   archive: () => import("./archive/route"),
 }
 
@@ -233,7 +235,7 @@ describe("GET /api/cron/repair", () => {
   })
 })
 
-describe("GET /api/cron/history and /api/cron/archive", () => {
+describe("GET /api/cron/history, /api/cron/archive and /api/cron/nights", () => {
   it("leave the work for the next run when Kalshi cannot be reached", async () => {
     const store = blobLike()
     connect(store)
@@ -251,7 +253,13 @@ describe("GET /api/cron/history and /api/cron/archive", () => {
     expect(kept.report.left).toBe(
       "There are finished days left to save. The next run carries on."
     )
-    // Neither left the lease behind: the next job may read Kalshi at once.
+    const nights = await call<NightsDid>("nights")
+    expect(nights.status).toBe(500)
+    expect(nights.report.did).toMatchObject({ state: "behind", nights: {} })
+    expect(nights.report.left).toBe(
+      "There are nights left to learn. The next run carries on."
+    )
+    // None left the lease behind: the next job may read Kalshi at once.
     const lease = await store.read("jobs/leases/kalshi.json")
     expect(JSON.parse(new TextDecoder().decode(lease?.body))).toMatchObject({
       until: 0,
@@ -260,8 +268,8 @@ describe("GET /api/cron/history and /api/cron/archive", () => {
 
   it("do nothing without file storage", async () => {
     connect(memoryStore())
-    for (const job of ["history", "archive"]) {
-      const { report } = await call<HistoryDid | ArchiveDid>(job)
+    for (const job of ["history", "archive", "nights"]) {
+      const { report } = await call<HistoryDid | ArchiveDid | NightsDid>(job)
       expect(report.did.state).toBe("no_file_storage")
     }
     expect(offline).not.toHaveBeenCalled()

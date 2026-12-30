@@ -1,8 +1,14 @@
-import type { Position } from "@ktrader/core"
+import type { Fill, Position, Qty } from "@ktrader/core"
 import { CONTRACT, DEFAULT_EDGE, DOLLAR, readEdge } from "@ktrader/core"
+import {
+  applyFill,
+  feeOnFill,
+  flatPosition,
+  STANDARD_FEES,
+} from "@ktrader/core/risk/account"
 import { describe, expect, it } from "vitest"
 
-import type { UnboughtSignal } from "./edge"
+import type { EdgeBooks, HeldByRun, UnboughtSignal } from "./edge"
 import {
   edgeBooksOf,
   forgetEdge,
@@ -11,6 +17,7 @@ import {
   NO_EDGE,
   noteBought,
   noteOpening,
+  noteRounding,
   noteUnbought,
   settleEdge,
 } from "./edge"
@@ -72,6 +79,7 @@ describe("the edge that a rule expected of an order", () => {
         ids: ["r1-a"],
         qty: 10 * CONTRACT,
         expected: 30 * CENT,
+        rounding: 0,
         mixed: false,
       },
     })
@@ -225,6 +233,113 @@ describe("the edge that a rule expected of an order", () => {
   })
 })
 
+describe("what rounding takes from a fill", () => {
+  /** A trade at that price in cents, with the fee as the account books it: rounding is in it. */
+  const trade = (
+    book: Fill["book"],
+    cents: number,
+    qty: Qty,
+    clientId = "r1-a"
+  ): Fill => ({
+    id: `${clientId}-${book}`,
+    orderId: "o1",
+    clientId,
+    ticker: "TEST-1",
+    book,
+    price: cents * 100,
+    qty,
+    maker: false,
+    fee: feeOnFill(book, cents * 100, qty, STANDARD_FEES, "taker"),
+    ts: NOW,
+  })
+  /** The books and what the runs hold, after a run traded. */
+  const after = (
+    { books, held }: { books: EdgeBooks; held: HeldByRun },
+    fill: Fill,
+    runId = "r1"
+  ) => {
+    const from = held[runId]
+    const now = {
+      ...held,
+      [runId]: applyFill(from ?? flatPosition("TEST-1"), fill),
+    }
+    const bought = noteBought(books, { ...fill, runId }, from !== undefined)
+    return {
+      books: noteRounding(bought, fill, STANDARD_FEES, held, now),
+      held: now,
+    }
+  }
+  /** One order of the run that opens, with half a cent expected of a contract. */
+  const start = {
+    books: noteOpening(NO_EDGE, "r1-a", KEY, 0.5 * CENT),
+    held: {},
+  }
+
+  it("is left out of what a trade made, so a hundredth of a contract measures what a whole one does", () => {
+    // The account pays a whole cent for a hundredth of a contract at 99 cents, so a win brings it nothing.
+    expect(trade("bid", 99, 1).fee).toBe(100)
+    // The contract itself costs 99 cents and a fee of 0.0693 cents.
+    for (const qty of [1, 10, CONTRACT, 50 * CONTRACT])
+      for (const [result, made] of [
+        ["yes", 0.9307],
+        ["no", -99.0693],
+      ] as const) {
+        const { books, held } = after(start, trade("bid", 99, qty))
+        const tally = settle(books, held, result).tallies[KEY]
+        expect(tally?.made).toBeCloseTo(made * CENT, 4)
+        expect(tally?.expected).toBeCloseTo(0.5 * CENT, 4)
+      }
+  })
+
+  it("is left out of a sale before the close too", () => {
+    // Bought at 90 cents and sold at 95. The fees are 0.63 and 0.3325 cents, so a contract made 4.0375 cents.
+    const bought = after(start, trade("bid", 90, 1))
+    const { books, held } = after(bought, trade("ask", 95, 1, "r1x-b"))
+    expect(settle(books, held).tallies[KEY]).toMatchObject({
+      orders: 1,
+      contracts: 0.01,
+    })
+    expect(settle(books, held).tallies[KEY]?.made).toBeCloseTo(4.0375 * CENT, 4)
+    // The account itself paid 91 hundredths of a cent and got 94.
+    expect(held.r1?.realized).toBe(500)
+    expect(held.r1?.fees).toBe(200)
+  })
+
+  it("counts to each strategy that a sale of everything was shared out to", () => {
+    // Two strategies bought a hundredth of a contract each at 90 cents. Then one order sold both at 95.
+    let now: { books: EdgeBooks; held: HeldByRun } = start
+    now = {
+      ...now,
+      books: noteOpening(now.books, "r1-b", "paper:rule-b", 0.5 * CENT),
+    }
+    now = after(now, trade("bid", 90, 1), "r1-first")
+    now = after(now, trade("bid", 90, 1, "r1-b"), "r1-second")
+    const sale = trade("ask", 95, 2, "r1x-c")
+    // The fee of 0.665 cents a contract is 66.5 millionths of a dollar for both, and the balance gets 33.5 less than that leaves.
+    expect(sale.fee).toBe(100)
+    const half: Fill = { ...sale, qty: 1, fee: 50 }
+    const sold = Object.fromEntries(
+      Object.entries(now.held).map(([runId, position]) => [
+        runId,
+        applyFill(position, half),
+      ])
+    )
+    const books = noteRounding(now.books, sale, STANDARD_FEES, now.held, sold)
+    const { tallies } = settle(books, sold)
+    for (const key of [KEY, "paper:rule-b"])
+      expect(tallies[key]?.made).toBeCloseTo(4.0375 * CENT, 4)
+  })
+
+  it("changes nothing for a run that is not measured there, or that the fill did not touch", () => {
+    const { books, held } = after(start, trade("bid", 90, 1))
+    const other = trade("bid", 90, 1, "r2-a")
+    // The order of the second run was never noted.
+    expect(after({ books, held }, other, "r2").books).toEqual(books)
+    const elsewhere = { ...other, ticker: "TEST-2" }
+    expect(noteRounding(books, elsewhere, STANDARD_FEES, {}, {})).toBe(books)
+  })
+})
+
 describe("a signal that no order went out for", () => {
   it("counts as one contract at the price the rule saw, held to the result", () => {
     const books = noteUnbought(NO_EDGE, "TEST-1", unbought("turn-1"))
@@ -373,6 +488,58 @@ describe("the saved edge books", () => {
     books = noteBought(books, { ...fill("r1-b", 5), ticker: "TEST-2" }, false)
     books = noteUnbought(books, "TEST-3", unbought("turn-1"))
     expect(edgeBooksOf(JSON.parse(JSON.stringify(books)))).toEqual(books)
+  })
+
+  it("go on with what a bot from before rounding was told apart had measured", () => {
+    // Its tally has the orders of that time in it, less what rounding took from them.
+    const tally = {
+      ts: NOW,
+      orders: 10,
+      expected: 30 * CENT,
+      made: 25 * CENT,
+      expectedMoney: 30 * CENT,
+      madeMoney: 25 * CENT,
+      contracts: 10,
+    }
+    // It had bought a hundredth of a contract at 99 cents too, which waits for its result.
+    const old = {
+      key: KEY,
+      ids: ["r1-a"],
+      qty: 1,
+      expected: 50,
+      mixed: false,
+    }
+    let books = edgeBooksOf({
+      ...NO_EDGE,
+      tallies: { [KEY]: tally },
+      orders: { "r1-a": { key: KEY, edge: 0.5 * CENT } },
+      open: { "TEST-1": { r1: old } },
+    })
+    expect(books.tallies).toEqual({ [KEY]: tally })
+    expect(books.open["TEST-1"]?.r1).toEqual({ ...old, rounding: 0 })
+    // The rest of that order fills under the new bot: another hundredth, for a cent as well.
+    const first: Position = {
+      ticker: "TEST-1",
+      qty: 1,
+      cost: 9_900,
+      realized: 0,
+      fees: 100,
+    }
+    const both = { ...first, qty: 2, cost: 19_800, fees: 200 }
+    books = noteBought(books, fill("r1-a", 0.01), true)
+    books = noteRounding(
+      books,
+      { ticker: "TEST-1", price: 9_900, maker: false },
+      STANDARD_FEES,
+      { r1: first },
+      { r1: both }
+    )
+    // The two cost 2 cents and pay 2 cents. Of the second one 93.07 millionths of a dollar were rounding, which is 0.46535 cents for each contract of the two.
+    const { [KEY]: settled } = settle(books, { r1: both }).tallies
+    expect(settled?.orders).toBe(11)
+    expect(settled?.expected).toBeCloseTo(30.5 * CENT, 4)
+    expect(settled?.made).toBeCloseTo(25.46535 * CENT, 4)
+    expect(settled?.madeMoney).toBeCloseTo(25 * CENT + 93.07, 4)
   })
 
   it("start empty for a bot that saved none, and drop what cannot be read", () => {

@@ -33,6 +33,8 @@ was learned last.
 | `GET /api/jobs/health`                          | The scheduled jobs, the journal, the results                            | Answers `200` when all is well and `503` when somebody should look              |
 | `GET /api/recorder/health`                      | The recorder                                                            | Answers with what is wrong, one sentence each                                   |
 | The recorder's nightly check                    | The files of the day before                                             | Writes one line, and sends it when `RECORDER_NOTIFY_URL` is set                 |
+| The recorders of every market, once a minute    | Their own health pages                                                  | Tell AWS what the pages say                                                     |
+| The AWS alarms `ktrader-tape-<node>-silent`     | That sign of life, for each recorder                                    | Send an e-mail after five bad minutes in ten, and one when back                 |
 
 The two addresses answer to the owner's session, or to `Authorization: Bearer
 <CRON_SECRET>`. They only answer. The bot's server asks them once it has the address and
@@ -124,6 +126,10 @@ that is suddenly refused can be a wrong clock.
 6. What the bot holds pays out at its result whether the bot runs or not. To sell
    before that, use Kalshi's own page.
 
+**"Recorder a of every Kalshi market was not well for five of the last ten minutes"**
+
+"When a recorder is silent" in `terraform/README.md` has the steps.
+
 **"A scheduled job of the web app needs a look", or `/api/jobs/health` answers `503`**
 
 1. Read `problems` in the answer. Each sentence names one job or one thing.
@@ -147,6 +153,12 @@ server sends a message. The bot trades on with the weights that it has.
    runs of `/api/cron/minute` in Vercel's log.
 2. When the job runs again, the learning catches up by itself, day by day.
 3. "Gone or damaged": the job makes the document again from the last 45 days.
+4. "The nightly numbers": a strategy goes by numbers that the nights job makes ("The
+   nights job" in `docs/jobs.md`). "There are none yet": such a strategy buys nothing until
+   they are there. A coin that is new takes the job several runs. "Nights old": the bot
+   trades on with them. Look at `nights` in the answer of `/api/jobs/health`, and run
+   `/api/cron/nights` by hand, see "Settings" in `docs/jobs.md`. Each run goes on where the
+   last one stopped.
 
 **"The recorder needs a look", or `/api/recorder/health` names a problem**
 

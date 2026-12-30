@@ -158,3 +158,12 @@ func TestSettingsNameEverythingThatIsMissing(t *testing.T) {
 		}
 	}
 }
+
+func TestThePaidFeedIsLeftOutUnlessAskedFor(t *testing.T) {
+	for said, want := range map[string]bool{"": false, "false": false, "true": true} {
+		set, _ := readSettings(func(name string) string { return map[string]string{"TAPE_PYTH": said}[name] })
+		if set.pyth != want {
+			t.Errorf("TAPE_PYTH=%q records it: %t", said, set.pyth)
+		}
+	}
+}

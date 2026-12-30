@@ -49,6 +49,7 @@ import {
   applyFill,
   feeOnFill,
   flatPosition,
+  roundingIn,
   settlePosition,
 } from "../risk/account"
 import type { Rule } from "../rule"
@@ -133,6 +134,8 @@ export interface ReplaySteps {
    * trades once and whole, and one that missed is never here.
    */
   traded(): readonly string[]
+  /** What rounding took from all fills so far, in micro-dollars and no whole number: `roundingIn`. */
+  rounding(): number
   /** What happened so far. */
   result(): Replay
 }
@@ -179,6 +182,7 @@ interface Run {
   waiting: Waiting[]
   unfilled: number
   missed: number
+  rounding: number
   bids: FirstBids
 }
 
@@ -230,6 +234,7 @@ export function startReplay(
     waiting: [],
     unfilled: 0,
     missed: 0,
+    rounding: 0,
     bids: { sent: 0, filled: 0, unseen: 0 },
   }
   let sent = 0
@@ -460,6 +465,7 @@ export function startReplay(
     const { book, postOnly } = order
     traded.push(order.clientId)
     const fee = feeOnFill(book, price, qty, fees, postOnly ? "maker" : "taker")
+    run.rounding += roundingIn({ price, qty, maker: postOnly, fee }, fees)
     const held = leaves(book) ? Math.abs(run.position.qty) : 0
     const ending = held > 0 && held < qty ? held : qty
     const feeOfEnding = ending === qty ? fee : Math.round((fee * ending) / qty)
@@ -581,6 +587,7 @@ export function startReplay(
     position: () => run.position,
     entries,
     traded: () => traded,
+    rounding: () => run.rounding,
     result: () => ({
       trades,
       unfilled: run.unfilled,

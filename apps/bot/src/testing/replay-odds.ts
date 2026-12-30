@@ -10,8 +10,10 @@ import { combine, trustOn } from "@ktrader/core/learning/trust"
 import type { Night } from "@ktrader/core/learning/trust"
 import { createEngine } from "@ktrader/core/live/engine"
 import type { Engine } from "@ktrader/core/live/engine"
+import { marketsWith } from "@ktrader/core/pricing/nightly"
+import type { Numbers } from "@ktrader/core/pricing/nightly"
 
-import { MINUTE } from "./replay-markets"
+import { DAY, MINUTE } from "./replay-markets"
 
 /** A little more than the day of minutes that the engine needs before it has odds at all. */
 const MINUTES_BEFORE = 1_500
@@ -35,14 +37,19 @@ function oddsAt(
     : from + (to - from) * (passed - bar)
 }
 
-/** @param between What our odds do between two bars. */
+/**
+ * @param nights How far to trust our odds, for the numbers that the bot's rule asks for.
+ * @param between What our odds do between two bars.
+ */
 export function engineWithOdds(
   markets: readonly MarketBars[],
   nights: readonly Night[],
   now: number,
   between: "hold" | "line" = "hold"
 ): Pick<Engine, "push" | "view"> {
-  const byTicker = new Map(markets.map((market) => [market.ticker, market]))
+  const byTicker = (numbers: Numbers) =>
+    new Map(marketsWith(numbers, markets).map((one) => [one.ticker, one]))
+  const [fixed, nightly] = [byTicker(undefined), byTicker("nightly")]
   const minute = Math.floor(now / MINUTE) * MINUTE
   const price = markets[0]?.floorStrike ?? 50_000
   // One replay is about one coin. An engine of another coin has no odds for these markets.
@@ -61,9 +68,9 @@ export function engineWithOdds(
     push: (event) => {
       engine.push(event)
     },
-    view(ticker, at) {
-      const seen = engine.view(ticker, at)
-      const market = byTicker.get(ticker)
+    view(ticker, at, numbers) {
+      const seen = engine.view(ticker, at, numbers)
+      const market = (numbers === "nightly" ? nightly : fixed).get(ticker)
       if (!seen || !market) return seen
       const price = oddsAt(market, at, between)
       // Where the real engine has no odds, because the index is silent for example, there are none here either.
@@ -72,6 +79,8 @@ export function engineWithOdds(
       const implied = impliedOdds(seen)
       return {
         ...seen,
+        // The day of this moment has its night: without one a strategy that asks for it gets no odds.
+        nightTs: numbers === "nightly" ? Math.floor(at / DAY) * DAY : null,
         lastWindowSd: market.lastWindowSd,
         model,
         blended:

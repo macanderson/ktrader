@@ -22,6 +22,8 @@ import type { SpeedCounts } from "@ktrader/core/records/speed"
 import { readCounts } from "@ktrader/core/records/turn-counts"
 import type { TurnCounts } from "@ktrader/core/records/turn-counts"
 import { openPositions, totalPnl } from "@ktrader/core/risk/account"
+import { readLossBase } from "@ktrader/core/risk/loss-base"
+import type { LossBase } from "@ktrader/core/risk/loss-base"
 import type { BotHistory, BotSaved, SavedRun } from "@ktrader/db"
 
 import type { Shares } from "./books"
@@ -108,6 +110,8 @@ export interface Books extends Omit<BotSaved, "run" | "unsaved"> {
    * and the bot would take a person's contracts for its own and sell them.
    */
   byHand: Readonly<Record<string, Qty>>
+  /** What the losses are measured against once money was paid in or taken out. Null while the account alone says it. */
+  lossBase: LossBase | null
   /** The same for each strategy of a run that trades several: `legs.ts`. */
   parts: Parts
   /** By our own order id: the line of its signal in the log. Kept as long as the order, because a fill can come late. */
@@ -136,6 +140,7 @@ type Unread = Record<
   | "paperRecord"
   | "shares"
   | "byHand"
+  | "lossBase"
   | "parts"
   | "signalOf"
   | "groups"
@@ -321,6 +326,7 @@ export function booksOf(saved: BotSaved): { books: Books; lost: number } {
       paperRecord: isPaperRecord(more.paperRecord) ? more.paperRecord : null,
       shares,
       byHand,
+      lossBase: readLossBase(more.lossBase, saved.account),
       parts: partsOf(shares, more.parts),
       signalOf: signalLinesOf(saved, more.signalOf),
       groups: listOf(more.groups, isText),

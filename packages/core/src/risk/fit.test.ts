@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { PAPER_LIMITS } from "../money"
 import type { OrderRequest } from "../orders"
 import { OPEN, orderWith, viewWith } from "../sim/testing"
-import { CONTRACT, DOLLAR } from "../units"
+import { CONTRACT, DOLLAR, MOST_QTY } from "../units"
 import { openAccount, recordFill } from "./account"
 import { fitOrder } from "./fit"
 import { checkOrder } from "./limits"
@@ -57,6 +57,25 @@ describe("an order that has to fit the limits", () => {
     expect(checkOrder(sized(fitted.qty + 1), limited).ok).toBe(false)
   })
 
+  it.each([
+    // $9.99 by 50¢, by 51.75¢, and by 53.5¢. The other cent of the $10 is kept for rounding.
+    ["no fee", 0, 1_998],
+    ["the usual fee", 1, 1_930],
+    ["twice the usual fee", 2, 1_867],
+  ])(
+    "becomes what the cash pays for on a market with %s",
+    (_name, multiplier, qty) => {
+      const fitted = fitOrder(
+        order(100),
+        context({
+          spec: { ...spec, fees: { kind: "quadratic", multiplier } },
+          account: openAccount(10 * DOLLAR),
+        })
+      )
+      expect(fitted).toMatchObject({ ok: true, qty })
+    }
+  )
+
   it("is cut by nothing but the cash when no limit is an amount of money", () => {
     // 5,000 contracts at 50 cents cost $2,587.50 with the fee, and the account has $1,000.
     const fitted = fitOrder(order(5_000), context())
@@ -65,6 +84,21 @@ describe("an order that has to fit the limits", () => {
     expect(fitted.qty).toBe(193_234)
     const larger = { ...order(1), qty: fitted.qty + 1 }
     expect(checkOrder(larger, context()).ok).toBe(false)
+  })
+
+  it("is as large as a large account pays for", () => {
+    // A million dollars, less the cent for rounding, buy 1,932,367.13 contracts at 50 cents and the fee.
+    const rich = context({ account: openAccount(1_000_000 * DOLLAR) })
+    expect(fitOrder(order(2_000_000), rich)).toEqual({
+      ok: true,
+      qty: 193_236_713,
+      cut: "$1,000,000.00 in cash does not cover this order and the others that are open.",
+    })
+    const sized = (qty: number) => ({ ...order(1), qty })
+    // The most that the sizer asks for is cut to the same size.
+    expect(fitOrder(sized(MOST_QTY), rich)).toMatchObject({ qty: 193_236_713 })
+    expect(checkOrder(sized(193_236_713), rich).ok).toBe(true)
+    expect(checkOrder(sized(193_236_714), rich).ok).toBe(false)
   })
 
   it("names no limit when all that comes off is the money kept for rounding", () => {

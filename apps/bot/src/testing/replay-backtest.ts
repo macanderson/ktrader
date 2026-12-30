@@ -16,7 +16,7 @@ import { learnFrom, trustOn } from "@ktrader/core/learning/trust"
 import type { Night } from "@ktrader/core/learning/trust"
 import { STANDARD_FEES } from "@ktrader/core/risk/account"
 import { runAccount } from "@ktrader/core/sim/account"
-import { runBacktest } from "@ktrader/core/sim/backtest"
+import { marketsFor, runBacktest } from "@ktrader/core/sim/backtest"
 import { startReplay } from "@ktrader/core/sim/replay"
 import { FINE_TAILS, WHOLE_CENTS } from "@ktrader/core/ticks"
 
@@ -33,8 +33,10 @@ export interface SentOrder {
   qty: number
 }
 
-/** One buy, with what became of it. */
+/** One order that left, with what became of it. */
 export interface BuyOrder extends SentOrder {
+  /** Whether it sold what was held. */
+  isSale: boolean
   filledQty: number
   /** The average price of what filled, as a YES price. Null when nothing did. */
   filledAt: number | null
@@ -65,11 +67,11 @@ export function ordersOfBacktest(
     tried: 1,
     account: settings,
   })
-  const { nights } = learnFrom(null, all)
+  const { nights } = learnFrom(null, marketsFor(rule, all))
   const orders: BuyOrder[] = []
   const account = runAccount({
     rule,
-    markets: traded.filter(({ kind }) => kind === rule.market),
+    markets: marketsFor(rule, traded),
     from,
     to,
     settings,
@@ -94,6 +96,7 @@ export function ordersOfBacktest(
               book: order.book,
               price: order.price,
               qty,
+              isSale: false,
               filledQty: 0,
               filledAt: null,
               fee: 0,
@@ -121,6 +124,8 @@ export function ordersOfBacktest(
           const order = orders.findLast((one) => one.ticker === market.ticker)
           if (!order) return
           order.filledQty += qty
+          // A rule that buys in turns never sells. Any other one holds one side, and what makes that less is a sale.
+          order.isSale = rule.every === undefined && before.qty * change < 0
           order.filledAt = change > 0 ? paid : PRICE_ONE - paid
           order.fee += after.fees - before.fees
         },

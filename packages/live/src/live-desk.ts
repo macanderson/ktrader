@@ -36,9 +36,6 @@ import type { Hub, Listener } from "./hub"
 /** What is the same for every engine: what was learned, the news and the sizes. The minutes of a coin are its own. */
 export type SharedInputs = Omit<EngineInputs, "coin" | "closes">
 
-/** One contract as a trading rule sees it. */
-export type DeskView = ReturnType<Engine["view"]>
-
 export interface DeskOptions {
   /** Opens the hub of one series. The desk starts and stops it. */
   openHub(of: UpDownSeries): Hub
@@ -78,9 +75,9 @@ export interface Desk {
    * it. Null for a contract that no hub lists, and while its series has a
    * `problem`: nothing is traded on a price that nobody vouches for.
    */
-  view(ticker: string, now: number): DeskView
+  view: Engine["view"]
   /** The same whatever the series' problem. For a caller that reads `problem` itself, to go on selling what it holds. */
-  viewDespiteProblem(ticker: string, now: number): DeskView
+  viewDespiteProblem: Engine["view"]
   /** What the odds of one contract rest on. Null without odds of our own. */
   features(ticker: string, now: number): number[] | null
   /** Why nothing is opened on the contracts of a series right now, as one sentence. Null when nothing is in the way. */
@@ -290,14 +287,16 @@ export function createDesk(options: DeskOptions): Desk {
     addCloses(series, closes) {
       followingOf(series)?.engine.update({ closes })
     },
-    view(ticker, now) {
+    // Whatever the engine is asked goes on to it whole: TypeScript says nothing about an argument that gets lost here.
+    view(...asked) {
+      const [ticker, now] = asked
       const one = listing(ticker)
       return one && problemOf(one, now) === null
-        ? one.engine.view(ticker, now)
+        ? one.engine.view(...asked)
         : null
     },
-    viewDespiteProblem: (ticker, now) =>
-      listing(ticker)?.engine.view(ticker, now) ?? null,
+    viewDespiteProblem: (...asked) =>
+      listing(asked[0])?.engine.view(...asked) ?? null,
     features: (ticker, now) =>
       listing(ticker)?.engine.features(ticker, now) ?? null,
     problem(series, now) {

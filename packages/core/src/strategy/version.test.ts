@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import type { Rule } from "../rule"
 import { ruleWith } from "../sim/testing"
 import { toBody } from "./body"
 import { contentHash } from "./canonical"
@@ -39,14 +40,52 @@ describe("the engine that a rule needs", () => {
     expect(needed({ ...take, bidFirst: 5 })).toBeLessThanOrEqual(ENGINE_VERSION)
   })
 
-  it("is the fourth one for odds from the numbers that are learned each night, whatever the order", () => {
+  it("is the fourth one for a size that an older engine cannot read", () => {
+    const sized = (size: Rule["size"]) =>
+      engineNeeded({ entry: ALWAYS, order: take, size })
+    const kelly = { kind: "kelly", fraction: 0.5, bankroll: 100 } as const
+    // Where the older engines stop: 10,000 contracts, $10,000, and from 1% to 100% of the Kelly stake.
+    for (const size of [
+      { kind: "contracts", contracts: 10_000 },
+      { kind: "dollars", dollars: 10_000 },
+      { ...kelly, fraction: 1, cap: null },
+      { ...kelly, fraction: 0.01, cap: 10_000 },
+      { kind: "kelly", fraction: 1, maxDollars: 10_000 },
+    ] as const)
+      expect(sized(size)).toBe(1)
+    for (const size of [
+      { kind: "contracts", contracts: 10_001 },
+      { kind: "dollars", dollars: 10_000.01 },
+      { ...kelly, fraction: 1.01, cap: null },
+      { ...kelly, fraction: 0.009, cap: null },
+      { ...kelly, cap: 10_000.01 },
+      { ...kelly, bankroll: 10_000.01, cap: null },
+      { kind: "kelly", fraction: 1, maxDollars: 10_000.01 },
+    ] as const)
+      expect(sized(size)).toBe(4)
+    // They stop at 100 buys of one contract as well.
+    const often = (maxEntries: number) =>
+      engineNeeded({ entry: ALWAYS, order: take, maxEntries })
+    expect(often(100)).toBe(1)
+    expect(often(101)).toBe(4)
+    // The newest thing in a rule decides, and a body without a size asks for nothing.
+    const size = { kind: "contracts", contracts: 10_001 } as const
+    const order = { ...take, bidFirst: 5 }
+    expect(engineNeeded({ entry: ALWAYS, order, size })).toBe(4)
+    expect(engineNeeded({ entry: ALWAYS, order })).toBe(3)
+    expect(ENGINE_VERSION).toBeGreaterThanOrEqual(4)
+  })
+
+  it("is the fifth one for odds from the numbers that are learned each night, whatever the order", () => {
     const edge = { kind: "edge", minEdge: 1, odds: "model" } as const
     const nightly = { ...edge, numbers: "nightly" } as const
     expect(engineNeeded({ entry: edge, order: take })).toBe(1)
-    expect(engineNeeded({ entry: nightly, order: take })).toBe(4)
+    expect(engineNeeded({ entry: nightly, order: take })).toBe(5)
     expect(
       engineNeeded({ entry: nightly, order: { ...take, bidFirst: 5 } })
-    ).toBe(4)
+    ).toBe(5)
+    const size = { kind: "contracts", contracts: 10_001 } as const
+    expect(engineNeeded({ entry: nightly, order: take, size })).toBe(5)
     // A field that is there and not set is a field that is left out.
     expect(
       engineNeeded({ entry: { ...edge, numbers: undefined }, order: take })
@@ -59,10 +98,14 @@ describe("a bot's engine, against the rule that it is given", () => {
   const entry = { kind: "edge", minEdge: 1, odds: "model" } as const
   const plain = { entry, order: take }
   const upToEdge = { entry, order: { ...take, upTo: "edge" } } as const
+  const larger = {
+    ...plain,
+    size: { kind: "contracts", contracts: 20_000 },
+  } as const
   const bidsFirst = { entry, order: { ...take, maxSlippage: 10, bidFirst: 5 } }
 
   it("is new enough for every rule when it is the engine of this code", () => {
-    for (const rule of [plain, upToEdge, bidsFirst])
+    for (const rule of [plain, upToEdge, bidsFirst, larger])
       expect(engineGap({ engine: ENGINE_VERSION }, rule)).toBeNull()
   })
 
@@ -72,6 +115,8 @@ describe("a bot's engine, against the rule that it is given", () => {
     expect(engineGap({ engine: 2 }, upToEdge)).toBeNull()
     expect(engineGap({ engine: 2 }, bidsFirst)).toEqual({ needed: 3, has: 2 })
     expect(engineGap({ engine: 3 }, bidsFirst)).toBeNull()
+    expect(engineGap({ engine: 3 }, larger)).toEqual({ needed: 4, has: 3 })
+    expect(engineGap({ engine: 4 }, larger)).toBeNull()
   })
 
   it("is the first engine when the status does not say which", () => {

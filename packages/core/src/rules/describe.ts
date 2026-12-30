@@ -25,7 +25,7 @@ export function ruleInWords(rule: Rule): RuleWords {
   const { every, maxEntries } = rule
   const buys =
     every !== undefined
-      ? `Every ${time(every)}, ${maxEntries === 1 ? "once at most" : `up to ${maxEntries} times`}, buys`
+      ? `Every ${time(every)}, ${maxEntries === 1 ? "once at most" : `up to ${grouped(maxEntries)} times`}, buys`
       : order.kind === "take"
         ? "Buys"
         : "Waits to buy"
@@ -173,7 +173,9 @@ function sizePart(size: Rule["size"]): string {
     case "kelly": {
       const { bankroll, cap } = kellyMoney(size)
       const most = cap === null ? "" : `, at most ${dollars(cap)} an order`
-      return `${size.fraction} of the Kelly stake for a bankroll of ${dollars(bankroll)}${most}`
+      const { fraction } = size
+      const share = `${fraction} ${fraction > 1 ? "times" : "of"} the Kelly stake`
+      return `${share} for a bankroll of ${dollars(bankroll)}${most}`
     }
   }
 }
@@ -187,7 +189,7 @@ function oftenPart({ every, maxEntries, cooldown }: Rule): string {
   }
   return maxEntries === 1
     ? "Once per contract"
-    : `Up to ${maxEntries} times per contract, ${span(cooldown)} apart`
+    : `Up to ${grouped(maxEntries)} times per contract, ${span(cooldown)} apart`
 }
 
 /* The sentences */
@@ -280,11 +282,19 @@ function article(amount: number): string {
 
 const cents = (amount: number): string => counted(amount, "cent")
 
-/** "1 contract", but "2 contracts" and "0.5 contracts". */
-const counted = (count: number, thing: string): string =>
-  `${count} ${thing}${count === 1 ? "" : "s"}`
+const grouped = (count: number): string =>
+  count.toLocaleString("en-US", { maximumFractionDigits: 20 })
 
-const dollars = (amount: number): string => "$" + amount.toLocaleString("en-US")
+/** "1 contract", but "2,000 contracts" and "0.5 contracts". */
+const counted = (count: number, thing: string): string =>
+  `${grouped(count)} ${thing}${count === 1 ? "" : "s"}`
+
+/** "$1,000", and with its cents when it is no whole sum: "$1,234.50". */
+const dollars = (amount: number): string =>
+  "$" +
+  amount.toLocaleString("en-US", {
+    minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
+  })
 
 /** From hundredths of a percent, without the noise of binary fractions: 0.07%, not 0.07000000000000001%. */
 const percent = (bps: number): string => `${Number((bps / 100).toFixed(4))}%`

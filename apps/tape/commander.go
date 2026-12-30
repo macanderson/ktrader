@@ -45,8 +45,27 @@ func (c *commander) ask(cmd string, params map[string]any) (envelope, error) {
 	case <-late.C:
 		return envelope{}, fmt.Errorf("no answer to %s in %s", cmd, answerWithin)
 	case e := <-c.answers:
+		if e.Type != "error" || !passes(e.Msg.Code) {
+			c.l.mu.Lock()
+			c.l.patience.accepted()
+			c.l.mu.Unlock()
+		}
 		return e, nil
 	}
+}
+
+// wait is over when the next command may go out: after the usual time, and after the wait
+// that a refusal asked for. false: the connection ended first.
+func (c *commander) wait() bool {
+	for left := c.l.spacing; left > 0; {
+		if !sleep(c.ctx, left) {
+			return false
+		}
+		c.l.mu.Lock()
+		left = c.l.patience.left(time.Now())
+		c.l.mu.Unlock()
+	}
+	return true
 }
 
 func (c *commander) subscribeChannel(params map[string]any) error {
@@ -55,13 +74,12 @@ func (c *commander) subscribeChannel(params map[string]any) error {
 		if err != nil || e.Type != "error" {
 			return err
 		}
-		if e.Msg.Code != tooFast {
+		if !c.l.putOff(e, map[string]any{"channels": params["channels"]}) {
 			// One channel that this key may not read must not cost the others.
 			c.l.stats.channelsRefused.Add(1)
-			c.l.note("refused", map[string]any{"channels": params["channels"], "code": e.Msg.Code, "why": e.Msg.Text})
 			return nil
 		}
-		if !sleep(c.ctx, time.Second) {
+		if !c.wait() {
 			return c.ctx.Err()
 		}
 	}
@@ -104,18 +122,14 @@ func (c *commander) add() (bool, error) {
 		l.mu.Lock()
 		l.books.confirmed(batch)
 		l.mu.Unlock()
-	case e.Msg.Code == tooFast || e.Msg.Code == tookTooLong:
-		c.suspects = append(c.suspects, batch)
-		sleep(c.ctx, time.Second)
-	case len(batch) > 1:
-		// One bad market spoils its batch: halve until it stands alone.
-		half := len(batch) / 2
-		c.suspects = append(c.suspects, batch[half:], batch[:half])
 	default:
-		l.note("refused", map[string]any{"market": batch[0], "code": e.Msg.Code, "why": e.Msg.Text})
-		l.mu.Lock()
-		l.books.refuse(batch[0])
-		l.mu.Unlock()
+		next := l.heed(e, "add_markets", batch)
+		c.suspects = append(c.suspects, next...)
+		if len(next) == 0 {
+			l.mu.Lock()
+			l.books.refuse(batch[0])
+			l.mu.Unlock()
+		}
 	}
 	return true, nil
 }
@@ -141,20 +155,16 @@ func (c *commander) remove() (bool, error) {
 	if err != nil {
 		return true, err
 	}
-	if e.Type == "error" {
-		if e.Msg.Code == tooFast || e.Msg.Code == tookTooLong {
-			l.mu.Lock()
-			l.books.putBackEnded(batch)
-			l.mu.Unlock()
-		} else {
-			l.note("refused", map[string]any{"action": "delete_markets", "code": e.Msg.Code, "why": e.Msg.Text})
-		}
+	if e.Type == "error" && l.putOff(e, map[string]any{"action": "delete_markets", "markets": len(batch)}) {
+		l.mu.Lock()
+		l.books.putBackEnded(batch)
+		l.mu.Unlock()
 	}
 	return true, nil
 }
 
 // snapshot asks for one batch of books in full. Kalshi answers with the books themselves,
-// so there is nothing to wait for.
+// so there is nothing to wait for. `askAgain` takes a refusal.
 func (c *commander) snapshot() (bool, error) {
 	l := c.l
 	if c.sid == 0 {
@@ -163,13 +173,16 @@ func (c *commander) snapshot() (bool, error) {
 	var batch []string
 	l.mu.Lock()
 	for len(batch) == 0 && len(l.stale) > 0 {
-		n := min(batchSize, len(l.stale))
-		batch = l.books.subscribed(l.stale[:n])
-		l.stale = l.stale[n:]
+		last := len(l.stale) - 1
+		batch, l.stale = l.books.subscribed(l.stale[last]), l.stale[:last]
 	}
 	if len(batch) > 0 {
 		c.id++
-		l.asked[c.id] = batch
+		owed := make(map[string]struct{}, len(batch))
+		for _, ticker := range batch {
+			owed[ticker] = struct{}{}
+		}
+		l.asked[c.id] = owed
 	}
 	l.mu.Unlock()
 	if len(batch) == 0 {
@@ -196,7 +209,7 @@ func (l *line) command(ctx context.Context, conn *websocket.Conn, answers <-chan
 	// The jobs take turns, so that a stream of new markets cannot hold back the others.
 	jobs := []func() (bool, error){c.add, c.remove, c.snapshot}
 	turn := 0
-	for sleep(ctx, l.spacing) {
+	for c.wait() {
 		l.mu.Lock()
 		l.stats.want.Store(int64(len(l.books.want)))
 		l.stats.have.Store(int64(len(l.books.have)))

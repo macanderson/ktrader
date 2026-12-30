@@ -14,6 +14,7 @@ export const JOBS = [
   "history",
   "minute",
   "news",
+  "nights",
   "pack",
   "record",
   "repair",

@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest"
 
 import { probeAnswers, ruleChecksum } from "../bot"
+import { numbersOf } from "../pricing/nightly"
 import type { Rule } from "../rule"
 import { EVERY_MINUTE, LEARNED_ODDS } from "../rules/learned-odds"
 import { parseRule, ruleHash } from "../rules/schema"
 import {
+  BEST_VERSIONS,
+  bestFor,
   bodyHash,
   findStrategy,
   findVersion,
@@ -67,11 +70,28 @@ const PINS: [id: string, checksum: string, hash: string][] = [
     "b6ff2c2cd4867be39e98bf2c4fe611b7ab247ece7f1e5b7ab3828e0f0e2ebdb9",
   ],
   [
+    "learned-odds@10",
+    "r1-11860ca5926ef11b83518c5f69ac",
+    "2bfe5180137747a3beb37393322e02052ceff1a81027c0613b12825fd0d3639a",
+  ],
+  [
+    "learned-odds@11",
+    "r1-0984fd370b2cec0cbc4bb36fa077",
+    "c25a238a44cbd73f721ed6ced117c4c4b48d681be3e4cf4c9a5ed2bcf8cf3b77",
+  ],
+  [
     "patient-favorite@1",
     "r1-08edf12cac8474089108ecd39002",
     "7290aaab32c73bbb6f0539bfaf9b9cf6a8631f71a52a30e235c11cc57bee5f76",
   ],
 ]
+
+/** The versions that ask for the numbers of each night, by the one that is the same in all else. */
+const TWINS: Record<string, string> = {
+  "learned-odds@5": "learned-odds@10",
+  "learned-odds@6": "learned-odds@11",
+}
+const twins = Object.values(TWINS)
 
 describe("the list of strategies", () => {
   it("has a name of its own for every version", () => {
@@ -118,9 +138,9 @@ describe("the list of strategies", () => {
     ])
   })
 
-  it.each(STRATEGY_VERSIONS)(
+  it.each(STRATEGY_VERSIONS.filter(({ id }) => !twins.includes(id)))(
     "names $id the same with the numbers behind its odds left out or not set",
-    ({ rule, hash }) => {
+    ({ id, rule, hash }) => {
       const { entry } = rule
       expect(JSON.stringify(rule)).not.toContain("numbers")
       if (entry.kind !== "edge") return
@@ -132,9 +152,22 @@ describe("the list of strategies", () => {
       const nightly: Rule = { ...rule, entry: { ...entry, numbers: "nightly" } }
       expect(bodyHash(nightly)).not.toBe(hash)
       expect(ruleChecksum(nightly)).not.toBe(ruleChecksum(rule))
-      expect(versionOf(nightly)).toBeNull()
+      expect(versionOf(nightly)?.id).toBe(TWINS[id])
     }
   )
+
+  it("has the numbers of each night in two versions, which are twins of older ones in all else", () => {
+    const asking = STRATEGY_VERSIONS.filter(({ rule }) => numbersOf(rule))
+    expect(asking.map(({ id }) => id)).toEqual(twins)
+    for (const [older, twin] of Object.entries(TWINS)) {
+      const [{ rule: known }, { rule }] = [
+        findVersion(older)!,
+        findVersion(twin)!,
+      ]
+      const entry = { ...known.entry, numbers: "nightly" }
+      expect(rule).toEqual({ ...known, entry })
+    }
+  })
 
   it("says what each one bets on in one line and without promises", () => {
     for (const { note } of [...STRATEGIES, ...STRATEGY_VERSIONS]) {
@@ -164,16 +197,18 @@ describe("the list of strategies", () => {
     expect(rule(9)).toEqual({ ...favorites, entry: low, order: first })
   })
 
-  it("needs a newer engine only where a bid goes first", () => {
+  it("needs a newer engine only where a bid goes first or the numbers come from the night", () => {
     const newer = STRATEGY_VERSIONS.filter(({ rule }) => engineNeeded(rule) > 1)
-    expect(newer.map(({ id }) => id)).toEqual([
-      "learned-odds@6",
-      "learned-odds@9",
+    expect(newer.map(({ id, rule }) => [id, engineNeeded(rule)])).toEqual([
+      ["learned-odds@6", 3],
+      ["learned-odds@9", 3],
+      ["learned-odds@10", 5],
+      ["learned-odds@11", 5],
     ])
   })
 
   // Few of the made-up markets show a favorite, so these checksums rest on few orders. The engine's own tests say the rest.
-  it.each(["learned-odds@6", "learned-odds@9"])(
+  it.each(["learned-odds@6", "learned-odds@9", "learned-odds@11"])(
     "has a checksum from markets on which %s bids, and bids again a turn later",
     (id) => {
       const answers = probeAnswers(findVersion(id)!.rule)
@@ -212,5 +247,35 @@ describe("the version of a rule", () => {
     expect(versionName(findVersion("learned-odds@2")!)).toBe(
       "Learned odds 2: every minute"
     )
+  })
+})
+
+describe("the best setup", () => {
+  it("names versions of the catalog, each once", () => {
+    expect(BEST_VERSIONS.length).toBeGreaterThan(0)
+    expect(new Set(BEST_VERSIONS).size).toBe(BEST_VERSIONS.length)
+    for (const id of BEST_VERSIONS) expect(findVersion(id)?.id).toBe(id)
+  })
+
+  it("has a version for every bot, also for one of the first engine", () => {
+    for (const status of [null, {}, { engine: 1 }])
+      expect(bestFor(status)).not.toBeNull()
+  })
+
+  it("is the best that the bot's engine can trade, and names a better one that needs a newer bot", () => {
+    const first = findVersion("learned-odds@5")
+    const newer = STRATEGY_VERSIONS.find(({ rule }) => engineNeeded(rule) > 1)
+    if (!first || !newer) throw new Error("The catalog has no such versions.")
+    const ids = [newer.id, first.id]
+    const best = { version: newer, better: null }
+    expect(bestFor({}, ids)).toEqual({ version: first, better: newer })
+    expect(bestFor({ engine: engineNeeded(newer.rule) }, ids)).toEqual(best)
+    // No bot has reported, so none has to read the rule yet.
+    expect(bestFor(null, ids)).toEqual(best)
+    expect(bestFor({}, [newer.id])).toBeNull()
+    expect(bestFor({}, [first.id, newer.id])).toEqual({
+      version: first,
+      better: null,
+    })
   })
 })

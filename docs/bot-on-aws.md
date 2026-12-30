@@ -211,6 +211,8 @@ setting the bot saves in the Blob store first, as on any other computer.
 - The lease stays in the Blob store. The bot opens nothing new unless the store has
   confirmed a lease that holds for at least 35 seconds more. With less than that, every
   save waits for the store.
+- An order that only closes a position needs a confirmed lease that still holds. The time
+  is measured on a steady clock too, so setting the computer's clock back gains nothing.
 - When the store shows another holder, the bot stops opening and writes nothing there.
 - After a crash the next process reads the last holder's file, if that is newer than the
   copy. Both places, a and b, share the folder.
@@ -224,9 +226,8 @@ setting the bot saves in the Blob store first, as on any other computer.
   then the Blob store has everything. After a crash, first start a version that knows it
   once. An older one would not see what was not copied yet.
 - The server does not know this when it puts the version from before back by itself, after
-  a new one did not trade. That matters once, on the first move to a version with a
-  journal: if it is put back after a crash, look at Kalshi for orders that the Bot page
-  does not show.
+  a new one did not trade. That matters on the first move to a version with a journal. So
+  for ten minutes after it, every save waits for the Blob store, as without a journal.
 
 The bot looks at once when a price of a market it follows changes, at the exact end of
 each turn, and every quarter of a second in any case. For each order its log has one line

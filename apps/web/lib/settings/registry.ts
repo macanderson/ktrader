@@ -7,7 +7,7 @@
  * a domain. `docs/architecture.md`, "The settings area", has the steps.
  */
 import { KELLY_ONE, RISK_PROFILES } from "@ktrader/core/live/risk-profile"
-import { DOLLAR } from "@ktrader/core/units"
+import { DOLLAR, MOST_CASH } from "@ktrader/core/units"
 import type { LucideIcon } from "lucide-react"
 import { BellIcon, CircleUserIcon, SunMoonIcon, WalletIcon } from "lucide-react"
 
@@ -64,7 +64,8 @@ const LISTED = [
                 help: "The money you set aside for trading. Suggested sizes are a share of it. ktrader does not read your Kalshi balance.",
                 default: 100 * DOLLAR,
                 min: DOLLAR,
-                max: 10_000_000 * DOLLAR,
+                // Sums end only where they can no longer be counted to the cent.
+                max: MOST_CASH,
                 scope: "account",
                 needs: "live",
               },
@@ -88,7 +89,7 @@ const LISTED = [
                 help: "A larger trade is cut to this. Leave it empty for no cap.",
                 default: 0,
                 min: DOLLAR / 100,
-                max: 10_000_000 * DOLLAR,
+                max: MOST_CASH,
                 mayBeEmpty: true,
                 scope: "account",
                 needs: "live",

@@ -56,7 +56,7 @@ export interface PaperVerdict extends PaperTotals {
   fall: Micros
   /** The lines that it went by. */
   lines: { perContract: Micros; fall: Micros }
-  /** The orders since the verdict before, by themselves. */
+  /** The orders after the last verdict by orders, by themselves. A deep fall starts no new count. */
   since: PaperTotals
 }
 

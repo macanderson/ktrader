@@ -367,7 +367,7 @@ describe("what is held and what waits", () => {
     expect(held?.worth).toMatchObject({ side: "no", entry: 3_700, exit: 4_500 })
     expect(held?.worth.ifSold).toBeGreaterThan(0)
     expect(held && goalWords(held)).toBe(
-      "Pays $1 a contract if Bitcoin ends below $50,000."
+      "Pays $1 a contract if Bitcoin ends below $50,000.00."
     )
   })
 
@@ -387,10 +387,10 @@ describe("what is held and what waits", () => {
     expect(held && goalWords({ ...held, decimals: undefined })).toContain(
       "ends below $2.12."
     )
-    // The step below a round level is added back in the market's own decimals.
+    // A target is a price that was read, so nothing is added to one that ends in 99.
     expect(
       held && goalWords({ ...held, target: 1.9899, decimals: 4 })
-    ).toContain("ends below $1.99.")
+    ).toContain("ends below $1.9899.")
   })
 
   it("names no price for selling when the newest one is old", () => {

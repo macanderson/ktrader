@@ -28,12 +28,13 @@ import { createRandom } from "../math/random"
 import type { Random } from "../math/random"
 import type { CalendarEvent } from "../news"
 import type { BookSide } from "../orders"
+import { marketsWith, numbersOf } from "../pricing/nightly"
 import { feeOnFill } from "../risk/account"
 import type { Rule } from "../rule"
 import { newYorkDay } from "../time"
 import { CENT, PRICE_ONE } from "../units"
 import type { Micros, Price, Qty } from "../units"
-import { backtestProblem, replayRun, runSettings } from "./backtest"
+import { backtestProblem, marketsFor, replayRun, runSettings } from "./backtest"
 import type { BacktestInput, BacktestRun } from "./backtest"
 import { offeredAt } from "./gone"
 import { replayMarket, startReplay } from "./replay"
@@ -110,7 +111,7 @@ type Replay = (
 /** Everything of a run that does not depend on which markets are traded, and the run's own markets. */
 function replayOf(input: BacktestInput): { own: MarketBars[]; on: Replay } {
   const { rule, reaction, dataset, locked } = input
-  const known = input.markets.filter(({ kind }) => kind === rule.market)
+  const known = marketsFor(rule, input.markets)
   const own = known.filter(
     ({ closeTs }) => closeTs > dataset.lockedFrom === locked
   )
@@ -126,7 +127,8 @@ function replayOf(input: BacktestInput): { own: MarketBars[]; on: Replay } {
     null,
     usesBlendedOdds(rule) ? known : []
   ).nights
-  const on: Replay = (markets, missed) => {
+  const on: Replay = (others, missed) => {
+    const markets = marketsWith(numbersOf(rule), others)
     const news = rule.filters.skipNews
       ? eventsAround(input.calendar ?? [], markets)
       : []
@@ -429,8 +431,10 @@ export function withOldSignals(
         compare(a.floorStrike, b.floorStrike) || compare(a.ticker, b.ticker)
     )
 
-  return markets.map((market) => {
-    const place = moments.get(momentOf(market, 0))?.indexOf(market) ?? -1
+  return markets.map((one) => {
+    // Odds from other numbers would say what the market's own signal said that day.
+    const { nightly: _, ...market } = one
+    const place = moments.get(momentOf(market, 0))?.indexOf(one) ?? -1
     const then = moments.get(momentOf(market, days * DAY)) ?? []
     const old = then[Math.max(0, place) % Math.max(1, then.length)]
     const bars = market.odds.length
@@ -465,8 +469,10 @@ export function withOldSignals(
 /** With fewer days with a trade than this on one side, two stretches of time cannot be compared. */
 export const FEWEST_DAYS = 5
 
-/** Days since 1970 for a day like "2026-12-29". */
+/** Days since 1970 for a day like "2026-12-29", and back. */
 const dayNumber = (day: string): number => Date.parse(`${day}T00:00:00Z`) / DAY
+const dayNamed = (number: number): string =>
+  new Date(number * DAY).toISOString().slice(0, 10)
 
 /** One stretch of days against the one before it. Averages are per contract, in price units, after fees. */
 export interface Comparison {
@@ -616,30 +622,59 @@ export interface EdgePoint {
   pnl: Micros
 }
 
+/** The edge as it moved through the days of the data. */
+export interface EdgeOverTime {
+  /** Oldest first. `edgeOverTime` says which days have a point. */
+  points: EdgePoint[]
+  /** The point of the last day of the data. Null when that day has none. */
+  now: EdgePoint | null
+  /** The point where a contract made the most, the newest of them if there are several. */
+  best: EdgePoint | null
+}
+
 /**
- * The edge as it moved: for every day with a trade, what a contract made over the
- * `window` days that end with it. The first points have fewer days behind them,
- * and their margin says so.
+ * The edge as it moved: what a contract made over the `window` days that end with each
+ * day of the calendar. `data` is the first and the last day of the data, or else of
+ * the trades.
+ *
+ * A day has a point only when its whole window lies in the data and `FEWEST_DAYS` of
+ * those days have a trade. With fewer, one lucky day at the start would be the best
+ * that the rule ever was.
  */
 export function edgeOverTime(
   tallies: readonly DayTally[],
-  window = 30
-): EdgePoint[] {
+  window = 30,
+  data?: { from: string; until: string }
+): EdgeOverTime {
   const days = joinDays([], tallies)
   const numbers = days.map(({ day }) => dayNumber(day))
-  let from = 0
-  return days.map(({ day }, to) => {
-    while ((numbers[from] ?? 0) <= (numbers[to] ?? 0) - window) from++
-    const stats = summarizeDays(days.slice(from, to + 1))
-    return {
-      day,
+  const first = data ? dayNumber(data.from) : (numbers[0] ?? Infinity)
+  const last = data ? dayNumber(data.until) : (numbers.at(-1) ?? -Infinity)
+  const points: EdgePoint[] = []
+  let [from, to] = [0, 0]
+  for (let day = first + window - 1; day <= last; day++) {
+    while ((numbers[from] ?? Infinity) <= day - window) from++
+    while ((numbers[to] ?? Infinity) <= day) to++
+    if (to - from < FEWEST_DAYS) continue
+    const stats = summarizeDays(days.slice(from, to))
+    points.push({
+      day: dayNamed(day),
       net: stats.net,
       margin: stats.margin,
       trades: stats.trades,
       days: stats.days,
       pnl: stats.pnl,
-    }
-  })
+    })
+  }
+  const newest = points.at(-1)
+  return {
+    points,
+    now: newest && dayNumber(newest.day) === last ? newest : null,
+    best: points.reduce<EdgePoint | null>(
+      (best, one) => (best && best.net > one.net ? best : one),
+      null
+    ),
+  }
 }
 
 /** Whether the newest days made less than the days before them. */
@@ -857,9 +892,10 @@ export interface Checks {
   /**
    * The days in the window that the edge is followed over. Then what the window
    * made up to each day, and whether the newest window fell behind the days before it.
+   * `edge.now` and `fading.recent` are the same days, so they give the same numbers.
    */
   window: number
-  edge: EdgePoint[]
+  edge: EdgeOverTime
   fading: Fading
   /**
    * The same rule with every order later: what it made then, and the orders with no
@@ -887,12 +923,17 @@ export function runChecks(
     worseBy = CENT,
   }: CheckSettings = {}
 ): Checks {
-  const { markets, trades } = ownRun(input)
-  const known = input.markets.filter(({ kind }) => kind === input.rule.market)
+  const known = marketsFor(input.rule, input.markets)
+  // Every check trades these markets, the very same objects.
+  const run = { ...input, markets: known }
+  const { markets, trades } = ownRun(run)
   const days = tallyDays(trades)
   const end = markets.reduce((ts, one) => Math.max(ts, one.closeTs), 0)
-  const onOthers = readsSignals(input.rule) ? replayOf(input).on : null
-  const later = laterFills(input, laterMs)
+  const start = markets.reduce((ts, one) => Math.min(ts, one.closeTs), end)
+  // A market that closes at midnight belongs to the day before.
+  const data = { from: newYorkDay(start - 1), until: newYorkDay(end - 1) }
+  const onOthers = readsSignals(input.rule) ? replayOf(run).on : null
+  const later = laterFills(run, laterMs)
   return {
     real: summarize(trades),
     luck: luckOf(trades, createRandom(seed), runs, input.tried),
@@ -904,9 +945,8 @@ export function runChecks(
       })),
     months: walkForward(days, "month"),
     window,
-    edge: edgeOverTime(days, window),
-    // A market that closes at midnight belongs to the day before.
-    fading: fadingOf(days, window, newYorkDay(end - 1)),
+    edge: edgeOverTime(days, window, data),
+    fading: fadingOf(days, window, data.until),
     later: {
       ms: laterMs,
       stats: summarize(later.trades),

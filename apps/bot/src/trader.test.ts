@@ -10,7 +10,13 @@ import {
 } from "@ktrader/core"
 import { PAPER_RUN_PLAN } from "@ktrader/core/go-live/paper-run"
 import { openOrders } from "@ktrader/core/risk/order-machine"
-import { armBot, readBotControl, startPaperRun, stopBot } from "@ktrader/db"
+import {
+  armBot,
+  readBotControl,
+  startOver,
+  startPaperRun,
+  stopBot,
+} from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
 import { gainOfRun } from "./saved"
@@ -216,6 +222,32 @@ describe("the paper bot", () => {
         shift: { holder: "b" },
         cash: 5_000 * DOLLAR,
       })
+    })
+
+    it("starts over on another strategy in a new $100 account, once the old one holds nothing", async () => {
+      const { desk, trader } = await afterOneTurn(settings())
+      const other = ruleWith({ every: 60, maxEntries: 2 })
+      const openedTs = desk.now
+      // The one click on "Our best setup".
+      await startOver(desk.store, OWNER, openedTs, other)
+      await trade(desk, 10)
+      expect(await desk.status()).toMatchObject({
+        state: "starting",
+        rule: { checksum: ruleChecksum(TURNS) },
+        note: "The new paper account opens once everything the old one holds has its result.",
+      })
+      desk.list(market({ status: "settled", result: "yes" }))
+      await desk.run(10_000)
+      expect(await desk.status()).toMatchObject({
+        state: "running",
+        rule: { checksum: ruleChecksum(other), counted: false },
+        money: { ...DEFAULT_MONEY, openedTs },
+        limits: PAPER_LIMITS,
+        cash: 100 * DOLLAR,
+        pnlTotal: 0,
+        positions: [],
+      })
+      expect(trader.state?.paperOpenedTs).toBe(openedTs)
     })
 
     it("opens no new account while the bot is off", async () => {
