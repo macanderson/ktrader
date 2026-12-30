@@ -1,16 +1,37 @@
 /**
- * Whose bot, and which of the two: the one that trades paper money or the one that
- * trades real money. Every document of a bot is in the folder that is named here.
+ * Whose bot, and which one. Every document of a bot is in the folder that `botFolder` names.
+ *
+ * The two bots from before there was a list have no `botId`: the paper bot, which a plain
+ * viewer means, and the one with real money. The list of all of them is in `bot-list.ts`.
  */
 import type { BotSide } from "@ktrader/core"
+import type { ListedBot } from "@ktrader/core/bots/list"
 
 import type { Viewer } from "./viewer"
 
 export interface BotOwner extends Viewer {
-  /** Left out for the paper bot, so a plain viewer means that one. */
+  /** Whether it trades real money. Left out for paper. */
   readonly side?: BotSide
+  /** A bot that was made for the list. Left out for the two from before. */
+  readonly botId?: string
 }
 
-/** The paper bot was there first, so its documents are where they always were. */
-export const botFolder = ({ userId, side }: BotOwner): string =>
-  side === "real" ? `bot/${userId}/real/` : `bot/${userId}/`
+/** The two old bots keep the folders that they always had, so that a bot from before the list still finds its documents. */
+export const botFolder = ({ userId, side, botId }: BotOwner): string => {
+  if (botId !== undefined) return `bot/${userId}/bots/${botId}/`
+  return side === "real" ? `bot/${userId}/real/` : `bot/${userId}/`
+}
+
+/** The owner's bot on the list, for everything that takes a `BotOwner`. */
+export const ownerOfBot = (
+  viewer: Viewer,
+  { id, side }: Pick<ListedBot, "id" | "side">
+): BotOwner => ({
+  ...viewer,
+  ...(side === "real" && { side }),
+  ...(id !== "paper" && id !== "real" && { botId: id }),
+})
+
+/** The id on the list. */
+export const botIdOf = ({ side, botId }: BotOwner): string =>
+  botId ?? side ?? "paper"

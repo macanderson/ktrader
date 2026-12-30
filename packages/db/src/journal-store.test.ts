@@ -26,6 +26,7 @@ import {
   ROOM_MS,
   FIRST_MOVE_MS,
 } from "./journal-store"
+import { botFolder, type BotOwner } from "./bot-owner"
 import type { Viewer } from "./viewer"
 
 const owner: Viewer = { userId: "owner", role: "owner" }
@@ -117,8 +118,13 @@ class Process {
 
   constructor(
     readonly store: JournalStore,
-    readonly holder: string
+    readonly holder: string,
+    readonly whose: BotOwner = owner
   ) {}
+
+  private get state(): string {
+    return `${botFolder(this.whose)}state.json`
+  }
 
   body(leaseUntil = now + LEASE_MS): string {
     return JSON.stringify({
@@ -135,7 +141,7 @@ class Process {
 
   /** Takes the lease as `takeBotLease` does. False while somebody else holds it. */
   async take(isGivenUp = false): Promise<boolean> {
-    const found = await this.store.read(STATE)
+    const found = await this.store.read(this.state)
     if (found) {
       const saved = JSON.parse(text(found.body)) as {
         lease: { holder: string; leaseUntil: number }
@@ -151,7 +157,7 @@ class Process {
       this.orders = saved.orders
     }
     this.etag = await this.store.compareAndSwap(
-      STATE,
+      this.state,
       this.body(),
       found?.etag ?? null
     )
@@ -160,7 +166,7 @@ class Process {
 
   async save(leaseUntil?: number): Promise<boolean> {
     const etag = await this.store.compareAndSwap(
-      STATE,
+      this.state,
       this.body(leaseUntil),
       this.etag
     )
@@ -176,7 +182,7 @@ class Process {
   }
 
   async log(): Promise<void> {
-    await appendSignals(this.store, owner, this.outbox, this.tail)
+    await appendSignals(this.store, this.whose, this.outbox, this.tail)
     this.outbox = []
   }
 
@@ -333,6 +339,75 @@ describe("a save", () => {
       bytes("{1}")
     )
     expect(store.kind).toBe(remote.store.kind)
+  })
+})
+
+describe("several bots in one process", () => {
+  const eth: BotOwner = { ...owner, side: "real", botId: "b00001" }
+  const sol: BotOwner = { ...owner, side: "real", botId: "b00002" }
+
+  it("have books, a log and a lease of their own on the same disk", async () => {
+    const first = start("a")
+    const second = new Process(first.store, "a", eth)
+    await second.take()
+    expect(first.store.mayOpen(eth)).toBe(true)
+    for (const other of [owner, { ...owner, side: "real" as const }, sol])
+      expect(first.store.mayOpen(other)).toBe(false)
+    await first.take()
+    await second.order(1)
+    await first.order(1)
+    await first.order(2)
+    await settle()
+    expect(await readSignals(remote.store, eth)).toHaveLength(1)
+    expect(await readSignals(remote.store, owner)).toHaveLength(2)
+    expect(await readdir(join(folder, "bot/owner/bots/b00001"))).toEqual([
+      "books.a.json",
+    ])
+  })
+
+  it("lose a lease alone: the others trade on", async () => {
+    const bot = start("a")
+    const other = new Process(bot.store, "a", eth)
+    await bot.take()
+    await other.take()
+    await settle()
+    const name = `${botFolder(eth)}state.json`
+    const saved = await remote.store.read(name)
+    await remote.store.write(
+      name,
+      JSON.stringify({
+        ...(JSON.parse(text(saved!.body)) as object),
+        lease: { holder: "b", startedTs: 1, endsTs: null, leaseUntil: now + 1 },
+      })
+    )
+    await other.order(1)
+    await settle()
+    expect(bot.store.mayOpen(eth)).toBe(false)
+    expect(bot.store.mayOpen(owner)).toBe(true)
+  })
+
+  it("go on from the disk after a process died, each with what it saved last", async () => {
+    const bot = start("a")
+    const other = new Process(bot.store, "a", eth)
+    await other.take()
+    await settle()
+    // The copy to the shared store never arrives.
+    const open = remote.hold()
+    await other.order(1)
+    now += LEASE_MS + 1
+    const next = new Process(
+      journalStore({
+        remote: slowStore(remote.base).store,
+        folder,
+        now: () => now,
+      }),
+      "b",
+      eth
+    )
+    await next.take()
+    expect(next.orders).toEqual(["order-1"])
+    open()
+    await settle()
   })
 })
 
