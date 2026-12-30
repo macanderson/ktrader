@@ -13,7 +13,7 @@
  * Its name is part of the id of every order it sends, so an order tells by itself
  * which strategy made it.
  */
-import type { BotPlan } from "./bot"
+import type { BotPlan, EdgeStatus } from "./bot"
 import type { MarketSpec } from "./market"
 import type { Rule, RuleMarket } from "./rule"
 import { hashOf } from "./rules/hash"
@@ -21,6 +21,7 @@ import { parseRule } from "./rules/schema"
 import { entrySize } from "./rules/signal"
 import type { EntrySizer } from "./rules/signal"
 import { CONTRACT } from "./units"
+import type { Micros } from "./units"
 
 /** One series of contracts that a leg trades. */
 export interface PlanMarket {
@@ -102,12 +103,39 @@ const LEG_ID = /^[a-z0-9]{1,8}$/
 export const isLegId = (id: unknown): id is string =>
   typeof id === "string" && LEG_ID.test(id)
 
-/** The first name of the form "s1", "s2" and so on that no leg has yet. */
-export function freeLegId(legs: readonly Pick<PlanLeg, "id">[]): string {
+/**
+ * A name that no leg has yet. With a `hint`, such as the symbol of the coin it
+ * trades, the name says what the leg is: "eth", then "eth2". Without one, or with
+ * one that makes no name, it is "s1", "s2" and so on.
+ */
+export function freeLegId(
+  legs: readonly Pick<PlanLeg, "id">[],
+  hint = ""
+): string {
   const taken = new Set(legs.map(({ id }) => id))
-  let n = 1
-  while (taken.has(`s${n}`)) n++
-  return `s${n}`
+  // Room for a number behind it.
+  const word = hint
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "")
+    .slice(0, 6)
+  if (word !== "" && !taken.has(word)) return word
+  const stem = word === "" ? "s" : word
+  let n = word === "" ? 1 : 2
+  while (taken.has(`${stem}${n}`)) n++
+  return `${stem}${n}`
+}
+
+/** One strategy of a run that trades several, as the bot's status shows it. */
+export interface LegStatus {
+  id: string
+  /** What it trades, as `bodyHash` names its rule. */
+  strategy: string
+  markets: PlanMarket[]
+  /** What it made since the run started, after fees, and the fees in that. */
+  pnl: Micros
+  fees: Micros
+  /** How much of the edge that its rule expected its own trades brought in. Null while the size in the rule counts. */
+  edge: EdgeStatus | null
 }
 
 /** A ticker of a series as an exchange writes one: letters, digits and a few signs, without a blank. */

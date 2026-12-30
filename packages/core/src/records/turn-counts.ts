@@ -116,7 +116,8 @@ export interface WindowTally {
 export interface TurnCounts {
   /** When the counting began. */
   sinceTs: number
-  run: { id: string; tally: Tally } | null
+  /** `legs`: the same counts for each strategy of a run that trades several, by the strategy's id. */
+  run: { id: string; tally: Tally; legs?: Record<string, Tally> } | null
   /** Oldest first, one for each hour in which something was counted. */
   hours: { ts: number; tally: Tally }[]
   /** Newest close first. */
@@ -130,6 +131,8 @@ export interface TurnReport {
   /** The hour that is under way and the 23 before it. */
   day: Tally
   run: Tally
+  /** The run's counts for each of its strategies, by the strategy's id. Only for a run that trades several. */
+  legs?: Record<string, Tally>
   windows: WindowTally[]
 }
 
@@ -191,6 +194,23 @@ export function count(
   }
 }
 
+/** The same, counted for one strategy of the run as well. `leg` is its id, or null for a run of one rule. */
+export function countLeg(
+  counts: TurnCounts,
+  now: number,
+  at: { openTs: number; closeTs: number },
+  leg: string | null,
+  ...keys: CountKey[]
+): TurnCounts {
+  const all = count(counts, now, at, ...keys)
+  if (leg === null || all.run === null) return all
+  const { legs = {} } = all.run
+  return {
+    ...all,
+    run: { ...all.run, legs: { ...legs, [leg]: plus(legs[leg] ?? {}, keys) } },
+  }
+}
+
 const added = (tallies: readonly Tally[]): Tally => {
   const sum: Tally = {}
   for (const tally of tallies)
@@ -210,6 +230,7 @@ export function turnReport(counts: TurnCounts, now: number): TurnReport {
     today: added(tallies((ts) => newYorkDay(ts) === today)),
     day: added(tallies((ts) => ts >= last)),
     run: run?.tally ?? {},
+    ...(run?.legs && { legs: run.legs }),
     windows,
   }
 }
@@ -284,6 +305,14 @@ const tallyOf = (value: unknown): Tally =>
       )
     : {}
 
+/** The tallies of the strategies of a run. Null when there are none. */
+const legTalliesOf = (value: unknown): Record<string, Tally> | null =>
+  isRecord(value)
+    ? Object.fromEntries(
+        Object.entries(value).map(([leg, tally]) => [leg, tallyOf(tally)])
+      )
+    : null
+
 const windowsOf = (value: unknown): WindowTally[] =>
   (Array.isArray(value) ? value : []).flatMap((one: unknown) =>
     isRecord(one) && isTime(one.openTs) && isTime(one.closeTs)
@@ -301,11 +330,12 @@ const windowsOf = (value: unknown): WindowTally[] =>
 export function readCounts(value: unknown): TurnCounts | null {
   if (!isRecord(value) || !isTime(value.sinceTs)) return null
   const { sinceTs, run, hours, windows } = value
+  const legs = isRecord(run) ? legTalliesOf(run.legs) : null
   return {
     sinceTs,
     run:
       isRecord(run) && typeof run.id === "string"
-        ? { id: run.id, tally: tallyOf(run.tally) }
+        ? { id: run.id, tally: tallyOf(run.tally), ...(legs && { legs }) }
         : null,
     hours: (Array.isArray(hours) ? hours : []).flatMap((one: unknown) =>
       isRecord(one) && isTime(one.ts)
@@ -319,11 +349,13 @@ export function readCounts(value: unknown): TurnCounts | null {
 /** A report as a status holds it. Null when there is none. */
 export function readTurnReport(value: unknown): TurnReport | null {
   if (!isRecord(value) || !isTime(value.sinceTs)) return null
+  const legs = legTalliesOf(value.legs)
   return {
     sinceTs: value.sinceTs,
     today: tallyOf(value.today),
     day: tallyOf(value.day),
     run: tallyOf(value.run),
+    ...(legs && { legs }),
     windows: windowsOf(value.windows),
   }
 }

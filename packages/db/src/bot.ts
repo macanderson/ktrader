@@ -179,6 +179,12 @@ const isRulePlan = exactly<RulePlan>({
   checksum: orNull(isChecksum),
 })
 
+/** One series that a strategy trades, with its share of the stake. */
+export const isPlanMarket = exactly<PlanMarket>({
+  series: isId,
+  share: isNumber,
+})
+
 /** The shape of a set. What makes no sense in it, such as a share of zero, is `planProblem`'s to say in words. */
 const isSetPlan = exactly<SetPlan>({
   kind: oneOf({ set: true }),
@@ -186,7 +192,7 @@ const isSetPlan = exactly<SetPlan>({
     exactly<PlanLeg>({
       id: isLegId,
       rule: isRule,
-      markets: listOf(exactly<PlanMarket>({ series: isId, share: isNumber })),
+      markets: listOf(isPlanMarket),
     })
   ),
 })

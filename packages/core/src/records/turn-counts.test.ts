@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   count,
+  countLeg,
   countRun,
   noCounts,
   outcomeOf,
@@ -134,5 +135,54 @@ describe("the counts of turns", () => {
       readTurnReport({ sinceTs: 1, today: { fair: -1, later: 2, news: 3 } })
         ?.today
     ).toEqual({ news: 3 })
+  })
+
+  it("counts for each strategy of a run that trades several, next to the sums", () => {
+    let counts = countRun(noCounts(NOON), "r1")
+    counts = countLeg(counts, NOON, at(NOON), "btc", "bought", "ordered")
+    counts = countLeg(counts, NOON, at(NOON), "eth", "fair")
+    counts = countLeg(counts, NOON + MINUTE, at(NOON), "eth", "fair")
+    const report = turnReport(counts, NOON + MINUTE)
+    expect(report.run).toEqual({ bought: 1, ordered: 1, fair: 2 })
+    expect(report.day).toEqual({ bought: 1, ordered: 1, fair: 2 })
+    expect(report.legs).toEqual({
+      btc: { bought: 1, ordered: 1 },
+      eth: { fair: 2 },
+    })
+    // A new run starts the counts of its strategies over as well.
+    expect(turnReport(countRun(counts, "r2"), NOON).legs).toBeUndefined()
+  })
+
+  it("counts a run of one rule as before, with no strategy named", () => {
+    const start = countRun(noCounts(NOON), "r1")
+    const plain = count(start, NOON, at(NOON), "fair")
+    expect(countLeg(start, NOON, at(NOON), null, "fair")).toEqual(plain)
+    expect(turnReport(plain, NOON).legs).toBeUndefined()
+    // Without a run there is nothing to count a strategy to.
+    const none = countLeg(noCounts(NOON), NOON, at(NOON), "btc", "fair")
+    expect(none.run).toBeNull()
+    expect(turnReport(none, NOON).day).toEqual({ fair: 1 })
+  })
+
+  it("reads the counts of the strategies back, and leaves out what it does not know", () => {
+    const counts = countLeg(
+      countRun(noCounts(NOON), "r1"),
+      NOON,
+      at(NOON),
+      "btc",
+      "fair"
+    )
+    expect(readCounts(JSON.parse(JSON.stringify(counts)))).toEqual(counts)
+    const report = turnReport(counts, NOON)
+    expect(readTurnReport(JSON.parse(JSON.stringify(report)))).toEqual(report)
+    expect(
+      readCounts({
+        sinceTs: 1,
+        run: { id: "r1", tally: {}, legs: { btc: { fair: 2, odd: 1 } } },
+      })?.run
+    ).toEqual({ id: "r1", tally: {}, legs: { btc: { fair: 2 } } })
+    expect(
+      readCounts({ sinceTs: 1, run: { id: "r1", tally: {}, legs: 7 } })?.run
+    ).toEqual({ id: "r1", tally: {} })
   })
 })

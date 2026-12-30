@@ -34,6 +34,8 @@ import type {
   OrderLedger,
   TrackedOrder,
 } from "@ktrader/core/risk/order-machine"
+import { isLegId } from "@ktrader/core/plan-legs"
+import type { PlanLeg } from "@ktrader/core/plan-legs"
 import type { RuleState } from "@ktrader/core/sim/rule-engine"
 import { SCHEMA_VERSION } from "@ktrader/core/strategy/body"
 
@@ -43,6 +45,7 @@ import {
   isFill,
   isMode,
   isOrder,
+  isPlanMarket,
   isPosition,
   isSignalHead,
   isStopReason,
@@ -68,6 +71,14 @@ import {
 import { fromJson, isRule, withRuleOfToday, withStoredRule } from "./documents"
 import { type BotOwner, botFolder } from "./bot-owner"
 
+/** One strategy of a run that trades several, as it was when the run started. */
+export interface RunLeg extends PlanLeg {
+  /** What the bot's code called its rule at the start, as the run's own `checksum` does for a run of one rule. */
+  checksum: string
+  /** `behaviourChecksum` of the rule at the start. It notices more than `checksum` does. */
+  behaviour: string
+}
+
 /** One period of trading, from an arm to a stop. Its orders carry its id. */
 export interface SavedRun {
   id: string
@@ -82,6 +93,12 @@ export interface SavedRun {
   rule: Rule
   checksum: string
   counted: boolean
+  /**
+   * The strategies of a run that trades several, each on the series it names.
+   * Left out for a run of one rule. With them, `rule` and `checksum` are those of
+   * the first one, so that a reader from before still finds a rule there.
+   */
+  legs?: RunLeg[]
   /** What the books already held when the run started: what the day had brought, or all of the 90-day run that it goes on with. The run's own profit is their total less this. */
   carried: Micros
 }
@@ -267,6 +284,17 @@ const isSaved = shape<BotSaved>({
       rule: isRule,
       checksum: isChecksum,
       counted: isBoolean,
+      legs: orMissing(
+        listOf(
+          shape<RunLeg>({
+            id: isLegId,
+            rule: isRule,
+            markets: listOf(isPlanMarket),
+            checksum: isChecksum,
+            behaviour: isChecksum,
+          })
+        )
+      ),
       carried: isInteger,
     })
   ),
@@ -299,18 +327,37 @@ const isSaved = shape<BotSaved>({
   }),
 })
 
-/** The saved state with the rule of its run in the shape of today. The rest stays as it is. */
+/** A run with its rule, and the rule of each of its strategies, in the shape of today. */
+function runOfToday(run: unknown): unknown {
+  const today = withRuleOfToday(run)
+  return isRecord(today) && Array.isArray(today.legs)
+    ? { ...today, legs: today.legs.map(withRuleOfToday) }
+    : today
+}
+
+/** The way back: every rule of the run is written as it was in storage. */
+const runToStore = (run: SavedRun): unknown => ({
+  ...withStoredRule(run),
+  ...(run.legs && { legs: run.legs.map((leg) => withStoredRule(leg)) }),
+})
+
+/** The saved state with the rules of its run in the shape of today. The rest stays as it is. */
 const inShapeOfToday = (saved: unknown): unknown =>
   isRecord(saved) && "run" in saved
-    ? { ...saved, run: withRuleOfToday(saved.run) }
+    ? { ...saved, run: runOfToday(saved.run) }
     : saved
 
-/** Whether the rule of the run was written by a newer version, in a shape this one does not know. */
+const isNewer = (part: unknown): boolean =>
+  isRecord(part) &&
+  isRecord(part.rule) &&
+  Number(part.rule.schemaVersion) > SCHEMA_VERSION
+
+/** Whether a rule of the run was written by a newer version, in a shape this one does not know. */
 const isFromNewer = (saved: unknown): boolean =>
   isRecord(saved) &&
   isRecord(saved.run) &&
-  isRecord(saved.run.rule) &&
-  Number(saved.run.rule.schemaVersion) > SCHEMA_VERSION
+  (isNewer(saved.run) ||
+    (Array.isArray(saved.run.legs) && saved.run.legs.some(isNewer)))
 
 /** Moving these books away would lose what the bot holds, so nothing here says to. */
 const FROM_NEWER =
@@ -381,7 +428,7 @@ export async function replaceBotState(
 ): Promise<string | null> {
   const text = JSON.stringify({
     ...saved,
-    run: saved.run && withStoredRule(saved.run),
+    run: saved.run && runToStore(saved.run),
   })
   // A number that is not finite becomes null in JSON. Better to fail now than to find the books damaged later.
   const problem = problemWith(inShapeOfToday(JSON.parse(text)))

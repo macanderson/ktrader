@@ -215,6 +215,16 @@ describe("names of legs", () => {
     expect(freeLegId([{ id: "s2" }, { id: "s1" }])).toBe("s3")
   })
 
+  it("names a new leg after what it trades, where it is told", () => {
+    expect(freeLegId([], "ETH")).toBe("eth")
+    expect(freeLegId([{ id: "eth" }], "ETH")).toBe("eth2")
+    expect(freeLegId([{ id: "eth" }, { id: "eth2" }], "ETH")).toBe("eth3")
+    // A hint that is too long or has other signs still makes a name that fits into an order's id.
+    expect(freeLegId([], "Dogecoin 2.0")).toBe("dogeco")
+    expect(isLegId(freeLegId([{ id: "dogeco" }], "Dogecoin 2.0"))).toBe(true)
+    expect(freeLegId([{ id: "s1" }], "--")).toBe("s2")
+  })
+
   it("gives the same name to the same set, and another one to any change", () => {
     const legs = [leg(), leg({ id: "s2", rule: LEARNED_ODDS })]
     const again = JSON.parse(JSON.stringify(legs)) as PlanLeg[]

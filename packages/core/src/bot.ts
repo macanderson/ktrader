@@ -28,7 +28,7 @@ import type {
   StopReason,
 } from "./orders"
 import { rulesOf, setProblem } from "./plan-legs"
-import type { SetPlan } from "./plan-legs"
+import type { LegStatus, PlanMarket, SetPlan } from "./plan-legs"
 import type { Rule } from "./rule"
 import { EVERY_MINUTE } from "./rules/learned-odds"
 import { onYesScale } from "./rules/side"
@@ -798,6 +798,10 @@ export interface BotStatusDetails {
   worth?: Micros
   /** How much of the edge that the rule expected the trades of the strategy on duty brought in, and what that does to the stakes. Null while the size in the rule counts. */
   edge?: EdgeStatus | null
+  /** True for a bot that can trade a plan of several strategies. An older one takes commands with such a plan for damaged and stays off. */
+  sets?: boolean
+  /** The strategies of the run on duty, where it trades several: what each one made and whether its edge holds. Left out for a run of one rule. */
+  legs?: LegStatus[]
 }
 
 /** What the bot says about the edge following: `edge-track.ts`. */
@@ -840,6 +844,11 @@ export interface BotPrices {
 export const knowsMoney = (
   status: Pick<BotStatusDetails, "money"> | null
 ): boolean => status === null || status.money !== undefined
+
+/** Whether a bot can trade a plan of several strategies. Nobody has to read one while no bot has reported. */
+export const knowsSets = (
+  status: Pick<BotStatusDetails, "sets"> | null
+): boolean => status === null || status.sets === true
 
 /** Whether a bot can read limits that are not set and a permission without an end. */
 export const knowsOpenEnds = (
@@ -977,6 +986,8 @@ export type SignalLine =
       mode: RunMode
       rule: BotRule
       limits: RiskLimits
+      /** The strategies of a run that trades several: each one as the bot's code names its rule, and where it trades. Then `rule` is the first of them. */
+      legs?: { id: string; checksum: string; markets: PlanMarket[] }[]
     }
   /** The limits changed while the run was on. From this line on these are in force. */
   | { kind: "limits"; ts: number; runId: string; limits: RiskLimits }
@@ -985,6 +996,8 @@ export type SignalLine =
       kind: "signal"
       ts: number
       runId: string
+      /** The strategy that wants it, where the run trades several. */
+      leg?: string
       ticker: string
       closeTs: number
       side: Side

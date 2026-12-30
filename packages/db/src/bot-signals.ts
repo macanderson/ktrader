@@ -30,6 +30,7 @@ import {
   type SignalLine,
   signalText,
 } from "@ktrader/core"
+import { isLegId } from "@ktrader/core/plan-legs"
 
 import type { DocumentStore } from "./blob"
 import {
@@ -38,6 +39,7 @@ import {
   isLimits,
   isMode,
   isOrderStatus,
+  isPlanMarket,
   isStopReason,
 } from "./bot"
 import {
@@ -52,7 +54,9 @@ import {
   isOdds,
   isPrice,
   isText,
+  listOf,
   oneOf,
+  orMissing,
   orNull,
   shape,
 } from "./check"
@@ -125,11 +129,21 @@ export const isSignalLine = byKind<SignalLine>({
     mode: isMode,
     rule: shape<BotRule>({ checksum: isChecksum, counted: isBoolean }),
     limits: isLimits,
+    legs: orMissing(
+      listOf(
+        shape({
+          id: isLegId,
+          checksum: isChecksum,
+          markets: listOf(isPlanMarket),
+        })
+      )
+    ),
   },
   limits: { ts: isMoment, runId: isId, limits: isLimits },
   signal: {
     ts: isMoment,
     runId: isId,
+    leg: orMissing(isLegId),
     ticker: isId,
     closeTs: isMoment,
     side: oneOf({ yes: true, no: true }),

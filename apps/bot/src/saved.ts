@@ -19,6 +19,8 @@ import { openPositions, totalPnl } from "@ktrader/core/risk/account"
 import type { BotHistory, BotSaved, SavedRun } from "@ktrader/db"
 
 import type { Shares } from "./books"
+import { gainsOf, partsOf } from "./legs"
+import type { LegGains, Parts } from "./legs"
 import { edgeBooksOf } from "./edge"
 import type { EdgeBooks } from "./edge"
 
@@ -50,6 +52,8 @@ export interface TradedRun extends SavedRun {
   behaviour?: string
   /** True when it only ended because the owner chose something else to trade. Then the next run needs no new start. */
   isReplaced?: boolean
+  /** What each strategy of a run that trades several has made so far, after fees. By the strategy's id. */
+  gains?: LegGains
   /** Set when it ended over something the bot could not know, and not over money or by the owner's word. Then the next run needs no new start either, only books that agree with the exchange. */
   comeback?: Comeback
   /** For a run that the bot started by itself after such an end: how often it had read the exchange by then. When it ends the same way soon after, the count goes on from there, so the waits keep growing. */
@@ -61,6 +65,8 @@ export interface PastRun {
   row: RunRow
   /** True once the history has this row. Then it is kept for late news about its orders. */
   isSaved: boolean
+  /** What each of its strategies made, for a run that traded several. */
+  gains?: LegGains
 }
 
 /** A row that waits for the history, with the run it belongs to. */
@@ -85,6 +91,8 @@ export interface Books extends Omit<BotSaved, "run" | "unsaved"> {
   paperOpenedTs: number
   /** What each run has traded on the markets that have no result yet. */
   shares: Shares
+  /** The same for each strategy of a run that trades several: `legs.ts`. */
+  parts: Parts
   /** By our own order id: the line of its signal in the log. Kept as long as the order, because a fill can come late. */
   signalOf: Record<string, number>
   /** The ids of the order groups that this bot made at the exchange. It never touches another one. */
@@ -110,6 +118,7 @@ type Unread = Record<
   | "signalBreak"
   | "paperOpenedTs"
   | "shares"
+  | "parts"
   | "signalOf"
   | "groups"
   | "edge"
@@ -195,9 +204,14 @@ function signalLinesOf(
  * The last run as it was saved. A mark for the way back that cannot be read counts
  * as a new one: the bot reads the exchange at once.
  */
-function runOf(run: BotSaved["run"]): TradedRun | null {
-  const { comeback } = (run ?? {}) as { comeback?: unknown }
-  if (run === null || comeback === undefined) return run
+function runOf(saved: BotSaved["run"]): TradedRun | null {
+  if (saved === null) return null
+  // What the strategies of the run made is read with the same care: a number that is none would end up in the status.
+  const kept: unknown = (saved as TradedRun).gains
+  const run: TradedRun =
+    kept === undefined ? saved : { ...saved, gains: gainsOf(kept) ?? {} }
+  const { comeback } = run as { comeback?: unknown }
+  if (comeback === undefined) return run
   const { tries, nextTs } = isRecord(comeback) ? comeback : {}
   const isRead =
     typeof tries === "number" &&
@@ -218,14 +232,20 @@ function runOf(run: BotSaved["run"]): TradedRun | null {
  */
 export function booksOf(saved: BotSaved): { books: Books; lost: number } {
   const more = saved as BotSaved & Partial<Unread>
-  const pastRuns = listOf(more.pastRuns, isPastRun).map((past) => ({
-    ...past,
-    // An older bot did not note them.
-    row: {
-      ...past.row,
-      limitChanges: listOf(past.row.limitChanges, isLimitChange),
-    },
-  }))
+  const pastRuns = listOf(more.pastRuns, isPastRun).map(
+    ({ gains: kept, ...past }) => {
+      const gains = gainsOf(kept)
+      return {
+        ...past,
+        ...(gains && { gains }),
+        // An older bot did not note them.
+        row: {
+          ...past.row,
+          limitChanges: listOf(past.row.limitChanges, isLimitChange),
+        },
+      }
+    }
+  )
   const runIds = pastRuns.map(({ row }) => row.id)
   if (saved.run) runIds.unshift(saved.run.id)
   const known = <T extends { clientId: string; runId?: unknown }>(
@@ -240,6 +260,7 @@ export function booksOf(saved: BotSaved): { books: Books; lost: number } {
     })
   const { orders, fills } = saved.unsaved
   const unsaved = { orders: known(orders), fills: known(fills) }
+  const shares = sharesOf(saved, more.shares)
   return {
     books: {
       ...saved,
@@ -252,7 +273,8 @@ export function booksOf(saved: BotSaved): { books: Books; lost: number } {
       signalBreak: isSignalBreak(more.signalBreak) ? more.signalBreak : null,
       paperOpenedTs:
         typeof more.paperOpenedTs === "number" ? more.paperOpenedTs : 0,
-      shares: sharesOf(saved, more.shares),
+      shares,
+      parts: partsOf(shares, more.parts),
       signalOf: signalLinesOf(saved, more.signalOf),
       groups: listOf(more.groups, isText),
       edge: edgeBooksOf(more.edge),

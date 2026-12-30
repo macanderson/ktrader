@@ -1,4 +1,4 @@
-import { EVERY_MINUTE } from "@ktrader/core"
+import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import type { PlanLeg } from "@ktrader/core/plan-legs"
 import { STRATEGY_VERSIONS, versionName } from "@ktrader/core/strategy/catalog"
 import { describe, expect, it } from "vitest"

@@ -68,6 +68,7 @@ export {
   type LeaseAnswer,
   readBotState,
   replaceBotState,
+  type RunLeg,
   type SavedRun,
   type SavedSignals,
   type StateReading,
