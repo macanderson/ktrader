@@ -141,8 +141,8 @@ sudo git -C /opt/ktrader checkout --detach <commit>
 sudo bash /opt/ktrader/apps/bot/deploy/aws/ktrader-bot.sh install
 ```
 
-This does not restart the recorder. Both use the folder `/opt/ktrader`, so do not
-update the two at the same time.
+This does not restart the recorder. Both use the folder `/opt/ktrader`, so only one of
+the two changes its version at a time, and the other one waits.
 
 ### The alarm
 

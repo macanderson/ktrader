@@ -46,7 +46,9 @@ export async function codeOf({
     logLevel: "error",
   })
   const hash = createHash("sha256")
-  hash.update(`tsx ${require("tsx/package.json").version}, esbuild ${version}\n`)
+  hash.update(
+    `tsx ${require("tsx/package.json").version}, esbuild ${version}\n`
+  )
   for (const { contents } of outputFiles) hash.update(contents)
   for (const file of files)
     hash.update(

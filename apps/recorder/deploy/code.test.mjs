@@ -34,9 +34,9 @@ describe("the hash of what the recorder runs", () => {
 
   it("changes with a file that the program uses, and with how it is started", async () => {
     const before = await code()
-    expect(
-      await code({ "part.ts": "export const used = () => 3\n" })
-    ).not.toBe(before)
+    expect(await code({ "part.ts": "export const used = () => 3\n" })).not.toBe(
+      before
+    )
     expect(await code({ unit: "Restart=no\n" })).not.toBe(before)
   })
 
