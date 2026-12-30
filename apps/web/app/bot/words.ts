@@ -993,7 +993,7 @@ type Limits = BotReading["control"]["limits"]
 /** A loss limit within a sentence: a sum, or a share of the account. Null when it is not set. */
 function lossLimit(
   name: LossShare,
-  { shares = {} }: MoneySettings,
+  { shares = {} }: Pick<MoneySettings, "shares">,
   limits: Limits
 ): string | null {
   const share = shares[name]
@@ -1020,43 +1020,35 @@ export function lossWords(money: MoneySettings, limits: Limits): string {
 }
 
 /**
- * How each trade is sized, and what ends a day. Said before a start with real
- * money, and in the same words before one on paper that trades by the owner's
- * settings. The sizes are left out where the line about a first start says them,
- * and where the size in the rule trades.
+ * How each trade is sized, and what ends a day. Said before every start, in the
+ * same words on paper and with real money. The sizes are left out where the line
+ * about a first start says them, and where the size in the rule trades. Null where
+ * the start sets the limits: then the line about that start says them.
  */
 function stakeWords({
   control,
   status,
-}: Pick<BotReading, "control" | "status">): string {
-  const { money, limits } = settingsNow({ control })
-  const { maxOrderContracts } = limits
-  const size = tradesBySettings({ control, status })
-    ? `${sizeWords(money)} `
-    : ""
+}: Pick<BotReading, "control" | "status">): string | null {
+  const isFirst = control.money === null && hasDefaultLimits(control.limits)
+  const bySettings = usesMoney(control) && knowsMoney(status)
+  // `startMoneyWords` says the limits of a first start, `endsPaperRunWords` those after a paper run.
+  if ((bySettings && isFirst) || paperRunOf({ control, status }) !== null)
+    return null
+  // Settings that do not size the trades hold no loss limit either: a share of the account counts only with them.
+  const money = bySettings ? control.money : null
+  const { maxOrderContracts } = control.limits
+  const size = money === null ? "" : `${sizeWords(money)} `
   const order =
     maxOrderContracts === null
       ? ""
       : `An order is for ${contractWords(qtyFromContracts(maxOrderContracts))} at most. `
-  // A share of the account counts only where the trading settings do.
-  const dayLimit = usesMoney(control)
-    ? lossLimit("maxDailyLoss", money, limits)
-    : limits.maxDailyLoss === null
-      ? null
-      : dollars(limits.maxDailyLoss)
+  const dayLimit = lossLimit("maxDailyLoss", money ?? {}, control.limits)
   const day =
     dayLimit === null
       ? "There is no limit on what it may lose in a day."
       : `It stops for the day after losing ${dayLimit}.`
   return `${size}${order}${day}`
 }
-
-/** Whether the settings that the owner saved size the trades, and not the rule or what a first start sets. */
-const tradesBySettings = ({
-  control,
-  status,
-}: Pick<BotReading, "control" | "status">): boolean =>
-  usesMoney(control) && knowsMoney(status) && control.money !== null
 
 /** What each action will do, said before it is done. A paragraph each. */
 export function actionWords(
@@ -1079,9 +1071,7 @@ export function actionWords(
           control.mode === "live"
             ? `The bot buys and sells on your Kalshi account by itself, with real money. It trades ${named(startStrategyName(reading))}.`
             : `The bot trades ${named(startStrategyName(reading))} with ${MODE_MONEY[control.mode]}. No real money is involved.`,
-          control.mode === "live" || tradesBySettings(reading)
-            ? stakeWords(reading)
-            : null,
+          stakeWords(reading),
           endsPaperRunWords(reading),
           ...startMoneyWords(reading),
           reading.side === "real" && reading.status?.runId === null

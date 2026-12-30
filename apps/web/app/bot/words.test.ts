@@ -683,6 +683,7 @@ describe("the paper run", () => {
     expect(startStrategyName(now)).toBe(
       "Learned odds 5: favorites, pays up to 10¢ more"
     )
+    // The limits of the paper run end with it, so nothing about them comes first.
     expect(actionWords("arm", now, NOW)[1]).toContain(
       "This ends the paper run, which cannot be taken up again, and opens a new paper account with $100 and the standard trading settings."
     )
@@ -707,6 +708,10 @@ describe("whether a stop can be told to sell", () => {
       expect(choosesSale({ ...reading(), controlProblem })).toBe(false)
   })
 })
+
+/** What a start says of `DEFAULT_LIMITS`. */
+const STANDARD_LIMITS =
+  "An order is for 10 contracts at most. It stops for the day after losing $25.00."
 
 describe("what an action will do", () => {
   it("says that stop now ends the run and holds what is held", () => {
@@ -734,7 +739,8 @@ describe("what an action will do", () => {
   it("says what a start trades and with whose money, also without a choice", () => {
     const first =
       "The bot trades Learned odds 5: favorites, pays up to 10¢ more with paper money. No real money is involved."
-    expect(actionWords("arm", reading(), NOW)).toEqual([first])
+    // This bot trades the size in the rule, within the limits that are stored.
+    expect(actionWords("arm", reading(), NOW)).toEqual([first, STANDARD_LIMITS])
     expect(actionWords("arm", reading(null, { plan: null }), NOW)).toEqual([
       first,
       "There are no trading settings yet, so this start sets them. The edge picks the size of each trade, at 50% of the Kelly stake. The stake follows the edge that the bot's own trades bring in. There is no smallest and no largest trade. The limits change with them. There is no limit on a loss.",
@@ -744,6 +750,7 @@ describe("what an action will do", () => {
     const chosen = { ...defaultPlan(), rule: LEARNED_ODDS }
     expect(actionWords("arm", reading({}, { plan: chosen }), NOW)).toEqual([
       "The bot trades Learned odds 1: once a window with paper money. No real money is involved.",
+      STANDARD_LIMITS,
     ])
     expect(actionWords("arm", reading({}, { mode: "demo" }), NOW)[0]).toContain(
       "play money on Kalshi's demo exchange"
@@ -758,18 +765,20 @@ describe("what an action will do", () => {
     ])
     const chosen = { ...DEFAULT_LIMITS, maxOrderContracts: 100 }
     expect(line({ limits: chosen })).toEqual([
+      "An order is for 100 contracts at most. It stops for the day after losing $25.00.",
       "There are no trading settings yet, so this start sets them. The edge picks the size of each trade, at 50% of the Kelly stake. The stake follows the edge that the bot's own trades bring in. There is no smallest and no largest trade. The limits stay as they are.",
     ])
     // Settings that are there stay, so the start says what they do.
     expect(line({ money: DEFAULT_MONEY, limits: PAPER_LIMITS })).toEqual([
       "The edge picks the size of each trade, at 50% of the Kelly stake. The stake follows the edge that the bot's own trades bring in. There is no smallest and no largest trade. There is no limit on what it may lose in a day.",
     ])
-    expect(line({ mode: "demo" })).toEqual([])
-    // An older bot leaves the money settings out of its status.
-    expect(actionWords("arm", reading(), NOW)).toHaveLength(1)
+    expect(line({ mode: "demo" })).toEqual([STANDARD_LIMITS])
+    // An older bot leaves the money settings out of its status. Its start removes them, with every share of the account in them.
+    const shared = { ...DEFAULT_MONEY, shares: { maxDailyLoss: 0.2 } }
     expect(
-      actionWords("arm", reading({}, { money: DEFAULT_MONEY }), NOW).slice(1)
+      actionWords("arm", reading({}, { money: shared }), NOW).slice(1)
     ).toEqual([
+      STANDARD_LIMITS,
       "This version of the bot cannot read the trading settings, so this start removes them. Each trade then has the size in the rule.",
     ])
   })
@@ -966,6 +975,12 @@ describe("what an action will do", () => {
       REAL_START,
       "There is no limit on what it may lose in a day.",
     ])
+    // Its start sets no limits, so the ones that nobody chose stay.
+    const untouched = reading({ mode: "live" }, { mode: "live" })
+    expect(actionWords("arm", { ...untouched, side: "real" }, NOW)).toEqual([
+      REAL_START,
+      STANDARD_LIMITS,
+    ])
   })
 
   it("says what the trading settings change, and where the account is", () => {
@@ -1015,6 +1030,39 @@ describe("what an action will do", () => {
       const real = startReal(limits, money, { cash })
       expect(paper).toHaveLength(2)
       expect(paper.slice(1)).toEqual(real.slice(1))
+    }
+  })
+
+  it("says before a first start on paper what a first start with real money says", () => {
+    const first = `There are no trading settings yet, so this start sets them. ${BY_THE_EDGE} There is no smallest and no largest trade.`
+    const cases = [
+      // Limits that the owner set before the first start stay, and can end a day.
+      {
+        limits: { ...DEFAULT_LIMITS, maxOrderContracts: 100 },
+        says: [
+          "An order is for 100 contracts at most. It stops for the day after losing $25.00.",
+          `${first} The limits stay as they are.`,
+        ],
+      },
+      {
+        limits: PAPER_LIMITS,
+        says: [
+          "There is no limit on what it may lose in a day.",
+          `${first} The limits stay as they are.`,
+        ],
+      },
+      // The start sets both, and says so once.
+      {
+        limits: DEFAULT_LIMITS,
+        says: [
+          `${first} The limits change with them. There is no limit on a loss.`,
+        ],
+      },
+    ]
+    for (const { limits, says } of cases) {
+      const paper = reading({ money: null }, { money: null, limits })
+      expect(actionWords("arm", paper, NOW).slice(1)).toEqual(says)
+      expect(startReal(limits, null).slice(1)).toEqual(says)
     }
   })
 
