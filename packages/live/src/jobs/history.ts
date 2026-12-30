@@ -377,6 +377,11 @@ export async function runHistory(
         const dayEnd = from + DAY
         const unsettled = new Set<number>()
         const day = { series: plan.series, from: from + MINUTE, to: dayEnd }
+        // A weekend or a holiday of a price that has them: nothing is waited for, and nothing is missing.
+        if (eventsIn(day) === 0) {
+          await remember(plan, dayEnd)
+          continue
+        }
         const read = await reading(plan, () =>
           load(day, signal, (closeTs) => unsettled.add(closeTs))
         )

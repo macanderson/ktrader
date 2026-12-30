@@ -11,6 +11,8 @@ import { endingOf, PRICE_ONE } from "@ktrader/core"
 import { pastForecasts } from "@ktrader/core/pricing/past-forecasts"
 import type { PastForecasts } from "@ktrader/core/pricing/past-forecasts"
 import type { MinuteClose } from "@ktrader/core/pricing/volatility"
+import { tradingSince } from "@ktrader/core/trading-hours"
+import type { TradingHours } from "@ktrader/core/trading-hours"
 import { createIndexHistory } from "@ktrader/kalshi/chart"
 import {
   BITCOIN_15M,
@@ -18,10 +20,15 @@ import {
   UPDOWN_SERIES,
   upDownOf,
 } from "@ktrader/kalshi/coins"
-import type { Coin } from "@ktrader/kalshi/coins"
+import type { Coin, UpDownSeries } from "@ktrader/kalshi/coins"
 import type { Candle } from "@ktrader/kalshi/normalize"
 import type { KalshiRest, MarketFilter } from "@ktrader/kalshi/rest"
-import { formatMarket, nextEvents, windowMs } from "@ktrader/kalshi/tickers"
+import {
+  formatMarket,
+  nextEvents,
+  priceIsMade,
+  windowMs,
+} from "@ktrader/kalshi/tickers"
 
 import { withNightlyOdds } from "./nightly-odds"
 import type { NightsOf } from "./nights"
@@ -31,7 +38,7 @@ const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 /** What signals may look back on from the open. */
 const MINUTES_BEFORE = 30
-/** The forecast behind our odds needs a day, and Kalshi's weekly maintenance leaves a hole of two hours. */
+/** The forecast behind our odds needs a day of trading, and Kalshi's weekly maintenance leaves a hole of two hours. */
 const HOURS_BEFORE = 30
 /** What Kalshi sends at a time. */
 const CANDLES_AT_ONCE = 10_000
@@ -168,7 +175,12 @@ export function createBarsLoader(
     const groups = groupsIn(request)
     const [first, last] = [groups[0], groups.at(-1)]
     if (!first || !last) return []
-    const hours = Math.ceil((last.closeTs - first.openTs) / HOUR) + HOURS_BEFORE
+    const since = tradingSince(
+      coin.tradingHours,
+      first.openTs,
+      HOURS_BEFORE * HOUR
+    )
+    const hours = Math.ceil((last.closeTs - since) / HOUR)
     const marketsTs = await archiveEnd(signal)
     // Nobody wants the rest once a part has failed. Whoever reads next would stand in line
     // behind it, for four minutes after a day of the archive.
@@ -202,9 +214,10 @@ export function createBarsLoader(
       .filter(isTradable)
     const nights = (await nightsOf?.(coin.id, last.closeTs)) ?? []
     return withNightlyOdds(
-      withForecasts(bars, index.minutes),
+      withForecasts(bars, index.minutes, coin.tradingHours),
       index.minutes,
-      nights
+      nights,
+      coin.tradingHours
     )
   }
   return Object.assign(load, { archiveEnd })
@@ -345,13 +358,25 @@ function isPlainHour(closeTs: number): boolean {
   return next?.closeTs === closeTs && next.length === "hour"
 }
 
-/** How many events of a series close in a period, whether or not Kalshi has them. */
+/**
+ * How many events of a series close in a period, whether or not Kalshi has them. None
+ * does while the price behind the series is not made.
+ */
 export function eventsIn(request: BarsRequest): number {
-  const { series, from, to } = request
+  const upDown = upDownOf(request.series)
   // A group is one event of the hourly contracts, and many of the short ones.
-  if (series === HOURLY) return groupsIn(request).length
-  const step = stepOf(series)
-  return Math.max(0, Math.floor(to / step) - Math.ceil(from / step) + 1)
+  return upDown === null
+    ? groupsIn(request).length
+    : closesIn(request, upDown).length
+}
+
+/** When the windows of a series close in a period. The weekly maintenance is not left out: Kalshi answers nothing for those. */
+function closesIn({ from, to }: BarsRequest, of: UpDownSeries): number[] {
+  const step = windowMs(of)
+  const closes: number[] = []
+  for (let next = Math.ceil(from / step) * step; next <= to; next += step)
+    if (priceIsMade(next, of)) closes.push(next)
+  return closes
 }
 
 /** Whether a market was settled at a value between yes and no. */
@@ -379,7 +404,8 @@ function finished(spec: MarketSpec): Finished[] {
     : [{ ...spec, floorStrike, result }]
 }
 
-function groupsIn({ series, from, to }: BarsRequest): Group[] {
+function groupsIn(request: BarsRequest): Group[] {
+  const { series, from, to } = request
   const upDown = upDownOf(series)
   if (!upDown) {
     // The 5 PM events trade for a day or a week, which is another game.
@@ -394,18 +420,20 @@ function groupsIn({ series, from, to }: BarsRequest): Group[] {
   }
   const step = windowMs(upDown)
   const together = windowsTogether(upDown.minutes)
-  const groups: Group[] = []
-  let next = Math.ceil(from / step) * step
-  while (next <= to) {
-    const openTs = next - step
-    const tickers: string[] = []
-    for (; next <= to && tickers.length < together; next += step)
-      tickers.push(
-        formatMarket({ series, closeTs: next, strike: { kind: "updown" } })
-      )
-    groups.push({ filter: { tickers }, openTs, closeTs: next - step })
+  const runs: { openTs: number; closeTs: number; tickers: string[] }[] = []
+  for (const closeTs of closesIn(request, upDown)) {
+    const ticker = formatMarket({ series, closeTs, strike: { kind: "updown" } })
+    const run = runs.at(-1)
+    // A closed night ends a run, or its candles would be asked for along with the others.
+    if (run?.closeTs === closeTs - step && run.tickers.length < together) {
+      run.closeTs = closeTs
+      run.tickers.push(ticker)
+    } else runs.push({ openTs: closeTs - step, closeTs, tickers: [ticker] })
   }
-  return groups
+  return runs.map(({ tickers, ...times }) => ({
+    filter: { tickers },
+    ...times,
+  }))
 }
 
 /** Without what the page would have said about them at the time. */
@@ -466,9 +494,10 @@ const isTradable = ({ bid, ask }: PlainBars): boolean =>
 
 function withForecasts(
   bars: readonly PlainBars[],
-  minutes: readonly MinuteClose[]
+  minutes: readonly MinuteClose[],
+  tradingHours: TradingHours
 ): MarketBars[] {
-  const forecasts = pastForecasts(bars, minutes)
+  const forecasts = pastForecasts(bars, minutes, undefined, tradingHours)
   return bars.flatMap((one, i) => {
     const said = forecasts[i]
     return said ? [{ ...one, ...said }] : []

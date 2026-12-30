@@ -45,6 +45,7 @@ import { returnVariance } from "../pricing/volatility"
 import type { MinuteClose } from "../pricing/volatility"
 import { BITCOIN, coinOf, modelOf } from "../pricing/volatility-coins"
 import type { FeedHealth, FeedMode, LiveEvent } from "../stream"
+import type { TradingHours } from "../trading-hours"
 import { PRICE_ONE } from "../units"
 import type { Micros } from "../units"
 import { createAlertTracker } from "./alerts"
@@ -77,7 +78,9 @@ export interface EngineInputs {
    * `modelProblem` says that in words.
    */
   coin?: string
-  /** The coin at the end of every minute, oldest first. Odds need at least the last 24 hours. */
+  /** When the price of the coin is made: `tradingHours` of its row. Left out it is around the clock. Set once, like `coin`. */
+  tradingHours?: TradingHours
+  /** The coin at the end of every minute, oldest first. Odds need at least the last 24 hours of trading. */
   closes: readonly MinuteClose[]
   /** What results have taught about our own odds, by series. Without it only Kalshi's price counts. */
   learned: Readonly<Record<string, Learned>>
@@ -143,7 +146,7 @@ interface Assessment {
 export function createEngine(inputs: EngineInputs): Engine {
   let { learned, nightly, events, settings } = inputs
   const coin = inputs.coin ?? BITCOIN
-  const price = createCoinPrice(modelOf(coin))
+  const price = createCoinPrice(modelOf(coin), inputs.tradingHours)
   const trades = createTrades()
   const alerts = createAlertTracker()
 

@@ -216,9 +216,9 @@ export function createIndexDays(
 
     const began = from - TRADE_BEFORE_MS
     const spot =
-      newest === undefined
+      newest === undefined || coin.pair === null
         ? []
-        : await loadCandles({ symbol: coin.id, from: began, to }).then(
+        : await loadCandles({ symbol: coin.pair, from: began, to }).then(
             (candles) => mergeCandles([candles], began, to),
             (error: unknown) => {
               if (!isPatient) return []

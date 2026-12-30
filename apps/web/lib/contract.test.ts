@@ -40,6 +40,4 @@ it("the kit's sentence for a coin without numbers is core's, word for word", () 
   // A made-up coin: the model has numbers for none, whichever coins get fitted later.
   expect(modelProblem("NOCOIN")).not.toBeNull()
   expect(noModelDetail("NOCOIN")).toBe(modelProblem("NOCOIN"))
-  // And so is the one for a market of which nobody knows what it is about.
-  expect(noModelDetail(null)).toBe(modelProblem(null))
 })

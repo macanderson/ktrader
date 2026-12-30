@@ -1,3 +1,4 @@
+import { CLOSES_AT_NIGHT } from "@ktrader/core/testing/trading-hours"
 import { coinOf, COINS } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
@@ -52,6 +53,17 @@ describe("indexHealth", () => {
       "Without the official index, Ethereum's price is an estimate from Bitstamp."
     )
     expect(note([])).toBe(
+      "Without the official index there is no price of Ethereum."
+    )
+  })
+
+  it("says when a price that is not made around the clock comes back, and names no exchange for one that has no pair", () => {
+    const night = { ...ether, tradingHours: CLOSES_AT_NIGHT }
+    const evening = Date.parse("2027-01-08T16:00:00-05:00")
+    expect(indexHealth(null, evening, night).note).toBe(
+      "The price of Ethereum is not made now. It is made again on Monday at 9:30 AM New York time."
+    )
+    expect(indexHealth(null, evening - 1, { ...night, pair: null }).note).toBe(
       "Without the official index there is no price of Ethereum."
     )
   })

@@ -40,7 +40,9 @@ import {
   isHourly,
   nextEvents,
   parseMarket,
+  pauseOf,
 } from "@ktrader/kalshi/tickers"
+import type { Pause } from "@ktrader/kalshi/tickers"
 
 import { kindOf, tradeWords } from "../../lib/records"
 
@@ -130,8 +132,10 @@ export interface LiveView {
   calls: Decision[]
   /** Whether this browser reads prices of this contract by itself. */
   readsPrices: boolean
-  /** Null during Kalshi's weekly maintenance. */
+  /** Null while no contract trades: `pause` says why. */
   window: LiveWindow | null
+  /** Null while a contract trades, and for a series that nobody here knows. */
+  pause: Pause | null
   /** What its sides are called by: `callWord`. */
   kind: MarketKind
   /** The contract that the call, the numbers and the link are about. Of an hour it is the strike that the bot bought, or else the one that it looked at last. Null before its first look there. */
@@ -358,6 +362,7 @@ export function liveView({
   const { status } = reading
   const { rule, leg } = part
   const window = windowOf(part, now)
+  const of = upDownFor(part)
   // Practice prices, and those of the contract before, belong to another ticker.
   const here = window && current?.spec.ticker === window.market ? current : null
   const live = window && heard?.ticker === window.market ? heard : null
@@ -398,8 +403,9 @@ export function liveView({
     calls: parts
       .flatMap((one) => one.bought ?? [])
       .sort((a, b) => b.turn - a.turn),
-    readsPrices: !isLadder(rule) && upDownFor(part) === BITCOIN_15M,
+    readsPrices: !isLadder(rule) && of === BITCOIN_15M,
     window,
+    pause: window || !of ? null : pauseOf(now, of),
     kind: isLadder(rule) ? "above" : "updown",
     contract: isLadder(rule)
       ? (bought?.ticker ?? told?.ticker ?? null)

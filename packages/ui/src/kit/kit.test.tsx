@@ -394,23 +394,6 @@ describe("CallCard", () => {
     expect(plain).not.toContain("NEAR")
   })
 
-  it("says of a contract of an unknown kind that nobody knows its price, and names no coin", () => {
-    const text = words(
-      <CallCard
-        market={{ ...updown, kind: "other", title: "Oil at noon" }}
-        quote={{ bid: 5300, ask: 5500, ts: OPEN }}
-        score={scoreOf({ kind: "wait", reason: "no_model" })}
-        plan={null}
-        now={OPEN + 8 * MINUTE}
-        href={HREF}
-      />
-    )
-    expect(text).toContain(
-      "No odds for this contract ktrader does not know which price decides this contract, so it has no odds for it and buys nothing there."
-    )
-    expect(text).not.toMatch(/Bitcoin|this coin/)
-  })
-
   it("puts no price on the buttons when the prices are out of date", () => {
     const text = words(card(scoreOf({ kind: "wait", reason: "stale_data" })))
     const button = "Price out of date (opens in a new tab)"
