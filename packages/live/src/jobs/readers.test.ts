@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { PAST_SERIES } from "../bars"
 import { systemClock } from "../clock"
 import { fakePast } from "../testing/fake-past"
-import { runHistory } from "./history"
+import { DATASETS, runHistory } from "./history"
 import { runMinute } from "./minute"
 import { runNews } from "./news"
 import {
@@ -334,7 +334,10 @@ describe("the readers, after the jobs have run", () => {
 
   it("loadDatasets and loadArchive read what their jobs left", async () => {
     const datasets = await loadDatasets(store)
-    expect(datasets.map(({ manifest }) => manifest.info.id)).toEqual([
+    // In the order of the job's list: Bitcoin's two, then one for each other coin.
+    const ids = datasets.map(({ manifest }) => manifest.info.id)
+    expect(ids).toEqual(DATASETS.map(({ id }) => id))
+    expect(ids.slice(0, 5)).toEqual([
       "btc-15m",
       "btc-hourly",
       "eth-15m",
@@ -362,24 +365,19 @@ describe("the readers, after the jobs have run", () => {
       expect(through).toBeGreaterThan(START - 2 * 60 * MINUTE)
       expect(through).toBeLessThanOrEqual(END)
     }
-    expect(fresh.datasets).toEqual({
+    expect(fresh.datasets).toEqual(
+      Object.fromEntries(DATASETS.map(({ id }) => [id, Date.UTC(2026, 11, 28)]))
+    )
+    expect(fresh.datasets).toMatchObject({
       "btc-15m": Date.UTC(2026, 11, 28),
-      "btc-hourly": Date.UTC(2026, 11, 28),
-      "eth-15m": Date.UTC(2026, 11, 28),
-      "sol-15m": Date.UTC(2026, 11, 28),
       "xrp-15m": Date.UTC(2026, 11, 28),
+      "near-15m": Date.UTC(2026, 11, 28),
     })
     expect(fresh.archive).toEqual({})
 
     expect(await loadFreshness(blobLike())).toEqual({
       news: null,
-      learned: {
-        KXBTC15M: null,
-        KXBTCD: null,
-        KXETH15M: null,
-        KXSOL15M: null,
-        KXXRP15M: null,
-      },
+      learned: Object.fromEntries(PAST_SERIES.map((series) => [series, null])),
       datasets: {},
       archive: {},
     })

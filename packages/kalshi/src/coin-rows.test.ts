@@ -1,7 +1,8 @@
 /**
  * A new coin and a series of another length are one row each, and no code
  * changes. Here two rows are added that are not in the list: Bitcoin's
- * five-minute series, and a coin whose index only its own 15-minute events draw.
+ * five-minute series, and a made-up coin whose index only its own 15-minute
+ * events draw.
  */
 import { describe, expect, it, vi } from "vitest"
 
@@ -24,18 +25,18 @@ vi.mock("./coin-rows", async (original) => {
     COINS: [
       ...rows.COINS,
       {
-        id: "ZEC",
-        name: "Zcash",
-        index: "ZECUSD_RTI",
+        id: "ABC",
+        name: "Abc coin",
+        index: "ABCUSD_RTI",
         indexDecimals: 4,
         decimals: 4,
-        chart: "KXZEC15M",
+        chart: "KXABC15M",
       },
     ],
     UPDOWN_SERIES: [
       ...rows.UPDOWN_SERIES,
       { series: "KXBTC5M", coin: "BTC", minutes: 5, title: "BTC 5 min" },
-      { series: "KXZEC15M", coin: "ZEC", minutes: 15, title: "Zcash 15min" },
+      { series: "KXABC15M", coin: "ABC", minutes: 15, title: "Abc 15min" },
     ],
   }
 })
@@ -109,12 +110,19 @@ describe("a row for a series of five minutes", () => {
 
 describe("a row for another coin", () => {
   it("is followed with its own index, decimals and title", () => {
-    expect(coinOf("ZEC")).toMatchObject({ index: "ZECUSD_RTI", decimals: 4 })
-    expect(need("KXZEC15M")).toMatchObject({ dataset: "zec-15m" })
-    expect(parseMarket("KXZEC15M-27JAN051530-30")?.closeTs).toBe(
+    expect(coinOf("ABC")).toMatchObject({ index: "ABCUSD_RTI", decimals: 4 })
+    // A row without a mark is a series that no rule was tested on.
+    expect(need("KXABC15M")).toMatchObject({
+      dataset: "abc-15m",
+      tested: false,
+    })
+    expect(parseMarket("KXABC15M-27JAN051530-30")?.closeTs).toBe(
       at("2027-01-05T20:30:00Z")
     )
-    // Kalshi's title does not follow the others, so a link cannot be made from the symbol.
+    // A title need not follow the others, so a link is made from the title and never from the symbol.
+    expect(contractUrl({ ticker: "KXABC15M-27JAN051530-30" })).toContain(
+      "/kxabc15m/abc-15min/kxabc15m-27jan051530?"
+    )
     expect(contractUrl({ ticker: "KXZEC15M-27JAN051530-30" })).toContain(
       "/kxzec15m/zcash-15min/kxzec15m-27jan051530?"
     )
@@ -122,8 +130,8 @@ describe("a row for another coin", () => {
 
   it("takes the decimals of its results from the coin's row", () => {
     const market = {
-      ticker: "KXZEC15M-27JAN051530-30",
-      event_ticker: "KXZEC15M-27JAN051530",
+      ticker: "KXABC15M-27JAN051530-30",
+      event_ticker: "KXABC15M-27JAN051530",
       open_time: "2027-01-05T20:15:00Z",
       close_time: "2027-01-05T20:30:00Z",
       status: "active",
@@ -138,9 +146,9 @@ describe("a row for another coin", () => {
   })
 
   it("finds the charts of its index on its own 15-minute events, an hour on each", () => {
-    const zcash = coinOf("ZEC")
-    if (!zcash) throw new Error("ZEC is not in the list")
-    const plan = chartPlanOf(zcash)
+    const added = coinOf("ABC")
+    if (!added) throw new Error("ABC is not in the list")
+    const plan = chartPlanOf(added)
     expect(plan).toEqual({ span: HOUR, step: 15 * MINUTE })
     const now = at("2027-01-05T20:20:00Z")
     const [open = 0, ...closed] = chartsFor(now, 6, plan)

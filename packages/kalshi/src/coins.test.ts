@@ -1,3 +1,4 @@
+import { modelOf, modelProblem } from "@ktrader/core/pricing/volatility-coins"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -8,6 +9,7 @@ import {
   COINS,
   seriesOf,
   seriesWith,
+  TESTED_SERIES,
   UPDOWN_SERIES,
   upDownOf,
   upDownOfTicker,
@@ -25,21 +27,56 @@ describe("the coins that are followed", () => {
     })
   })
 
-  it("have Ether, Solana and XRP, each with its own index and its own decimals", () => {
+  it("have nine coins, each with its own index, its own decimals and its own dataset", () => {
     expect(
       UPDOWN_SERIES.map(({ series, coin, dataset }) => [
         series,
         coin.id,
         coin.index,
+        coin.indexDecimals,
         coin.decimals,
         dataset,
       ])
     ).toEqual([
-      ["KXBTC15M", "BTC", "BRTI", 2, "btc-15m"],
-      ["KXETH15M", "ETH", "ETHUSD_RTI", 2, "eth-15m"],
-      ["KXSOL15M", "SOL", "SOLUSD_RTI", 4, "sol-15m"],
-      ["KXXRP15M", "XRP", "XRPUSD_RTI", 4, "xrp-15m"],
+      ["KXBTC15M", "BTC", "BRTI", 2, 2, "btc-15m"],
+      ["KXETH15M", "ETH", "ETHUSD_RTI", 2, 2, "eth-15m"],
+      ["KXSOL15M", "SOL", "SOLUSD_RTI", 2, 4, "sol-15m"],
+      ["KXXRP15M", "XRP", "XRPUSD_RTI", 5, 4, "xrp-15m"],
+      ["KXDOGE15M", "DOGE", "DOGEUSD_RTI", 6, 7, "doge-15m"],
+      ["KXHYPE15M", "HYPE", "HYPEUSD_RTI", 4, 4, "hype-15m"],
+      ["KXBNB15M", "BNB", "BNBUSD_RTI", 3, 2, "bnb-15m"],
+      ["KXZEC15M", "ZEC", "ZECUSD_RTI", 4, 4, "zec-15m"],
+      ["KXNEAR15M", "NEAR", "NEARUSD_RTI", 4, 4, "near-15m"],
     ])
+  })
+
+  it("name the series that a rule was tested on, Bitcoin's first", () => {
+    expect(TESTED_SERIES.map(({ series }) => series)).toEqual([
+      "KXBTC15M",
+      "KXETH15M",
+      "KXSOL15M",
+      "KXXRP15M",
+    ])
+    expect(upDownOf("KXDOGE15M")?.tested).toBe(false)
+  })
+
+  it("have numbers in the price model for every coin of a tested series", () => {
+    for (const { coin } of TESTED_SERIES)
+      expect(modelOf(coin.id), coin.id).not.toBeNull()
+    // A coin without numbers gets no odds of our own, and the model says so in words that name it.
+    const without = COINS.filter(({ id }) => modelOf(id) === null)
+    expect(without.map(({ id }) => modelProblem(id)?.includes(id))).toEqual(
+      without.map(() => true)
+    )
+  })
+
+  it("read the index of a coin without hourly contracts from its own 15-minute events", () => {
+    const own = COINS.filter(({ chart }) => upDownOf(chart) !== null)
+    expect(own.map(({ id, chart }) => [id, chart])).toEqual([
+      ["ZEC", "KXZEC15M"],
+      ["NEAR", "KXNEAR15M"],
+    ])
+    for (const { id, chart } of own) expect(upDownOf(chart)?.coin.id).toBe(id)
   })
 
   it("never give two coins one symbol or one index, nor two series one name or one dataset", () => {

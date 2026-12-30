@@ -288,7 +288,8 @@ export async function readSetup(tools: BacktestTools): Promise<BacktestSetup> {
           )
         )
       )
-      setup.datasets = views.sort((a, b) => (a.info.id < b.info.id ? -1 : 1))
+      // In the reader's order: Bitcoin's datasets first, then the other coins. The page opens on the first.
+      setup.datasets = views
     } catch (error) {
       logError("reading the data for backtests", error)
       setup.problems.push(

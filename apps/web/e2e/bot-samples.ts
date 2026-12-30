@@ -61,7 +61,7 @@ import {
   writeBotStatus,
 } from "@ktrader/db"
 import { outcomes } from "@ktrader/db/schema"
-import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
+import { TESTED_SERIES } from "@ktrader/kalshi/coins"
 import { formatMarket } from "@ktrader/kalshi/tickers"
 import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
 
@@ -856,7 +856,7 @@ async function writeResults(
   const known = STRATEGY_VERSIONS.filter(
     ({ rule, id }) => rule.market === "updown" && id !== "learned-odds@3"
   )
-  for (const [place, { series }] of UPDOWN_SERIES.entries()) {
+  for (const [place, { series }] of TESTED_SERIES.entries()) {
     const days = place === 0 ? 45 : 14
     await saveStrategies(store, viewer, series, {
       through,

@@ -104,11 +104,18 @@ recorded order books needs the index of the same second.
 
 **More coins.** The coins and their up-or-down series are data and nothing else:
 one row for a coin and one for a series in `packages/kalshi/src/coin-rows.ts`
-(Bitcoin, Ether, Solana and XRP, each with a 15-minute series). A row has the id of
-the coin's official index, how many decimals a result has, and the series whose
-events draw the index of the past. Tickers, links, datasets, what the app learns,
-the archive and the live side follow from the rows, so another coin or a series of
-another length is a row and no code. A hub is about one series and its coin
+(nine coins, each with a 15-minute series: Bitcoin, Ether, Solana, XRP, Dogecoin,
+Hyperliquid, BNB, Zcash, and NEAR). A row has the id of the coin's official index,
+how many decimals a reading and a result have, and the series whose events draw the
+index of the past: the coin's hourly price levels, or its own 15-minute series
+where Kalshi lists no hourly contracts (Zcash and NEAR). Tickers, links, datasets,
+what the app learns, the archive and the live side follow from the rows, so another
+coin or a series of another length is a row and no code. A series' row also says
+whether a rule was tested on that series' own history (`tested`, read through
+`TESTED_SERIES`): those are the series to offer where a strategy is given a series
+to trade. Every series is heard, kept, and learned from either way, and a bot
+trades whatever series its owner's plan names. A row says nothing about what a rule
+earns on a coin. A hub is about one series and its coin
 (`createHub({ of })`): the coin's own index, its own contracts, and its own estimate
 from the exchanges' price of that coin. Bitcoin's hub also carries Bitcoin's hourly
 contracts. Each series learns from its own results and keeps its own weights

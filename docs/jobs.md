@@ -188,13 +188,21 @@ Bitcoin's two, and one for the up-or-down series of every other coin in the list
 coins (`packages/kalshi/src/coin-rows.ts`). A coin that is added there gets its
 dataset by itself.
 
-| Id           | Series     | Kind     | Title                  |
-| ------------ | ---------- | -------- | ---------------------- |
-| `btc-15m`    | `KXBTC15M` | `updown` | Bitcoin, 15 minutes    |
-| `btc-hourly` | `KXBTCD`   | `above`  | Bitcoin, hourly levels |
-| `eth-15m`    | `KXETH15M` | `updown` | Ethereum, 15 minutes   |
-| `sol-15m`    | `KXSOL15M` | `updown` | Solana, 15 minutes     |
-| `xrp-15m`    | `KXXRP15M` | `updown` | XRP, 15 minutes        |
+| Id           | Series      | Kind     | Title                   |
+| ------------ | ----------- | -------- | ----------------------- |
+| `btc-15m`    | `KXBTC15M`  | `updown` | Bitcoin, 15 minutes     |
+| `btc-hourly` | `KXBTCD`    | `above`  | Bitcoin, hourly levels  |
+| `eth-15m`    | `KXETH15M`  | `updown` | Ethereum, 15 minutes    |
+| `sol-15m`    | `KXSOL15M`  | `updown` | Solana, 15 minutes      |
+| `xrp-15m`    | `KXXRP15M`  | `updown` | XRP, 15 minutes         |
+| `doge-15m`   | `KXDOGE15M` | `updown` | Dogecoin, 15 minutes    |
+| `hype-15m`   | `KXHYPE15M` | `updown` | Hyperliquid, 15 minutes |
+| `bnb-15m`    | `KXBNB15M`  | `updown` | BNB, 15 minutes         |
+| `zec-15m`    | `KXZEC15M`  | `updown` | Zcash, 15 minutes       |
+| `near-15m`   | `KXNEAR15M` | `updown` | NEAR, 15 minutes        |
+
+The Backtest page lists them in this order (`readDatasets`), so it opens on
+Bitcoin's 15-minute contracts.
 
 A coin's contracts are priced with that coin's own index, and its strikes and
 results keep the decimals of the coin's row.
@@ -243,9 +251,12 @@ contracts that have a prediction in the database (see "What is stored where").
 `runArchive` in `jobs/archive.ts`. Kalshi keeps minute prices on its quick endpoints
 for about seven weeks. The archive saves them before that, for `ARCHIVE_SERIES`:
 Bitcoin's three (`KXBTC15M`, `KXBTCD`, `KXBTC`), then for every other coin in the
-list of coins its up-or-down series and its hourly price levels (`KXETH15M` and
-`KXETHD`, `KXSOL15M` and `KXSOLD`, `KXXRP15M` and `KXXRPD`), and `KXCRYPTOLEAD15M`.
-A coin that is added to the list is archived by itself.
+list of coins its up-or-down series and the series that draws its index. That is
+the coin's hourly price levels where Kalshi has them (`KXETH15M` and `KXETHD`,
+`KXSOL15M` and `KXSOLD`, `KXXRP15M` and `KXXRPD`, `KXDOGE15M` and `KXDOGED`,
+`KXHYPE15M` and `KXHYPED`, `KXBNB15M` and `KXBNBD`). Zcash and NEAR have none, so
+`KXZEC15M` and `KXNEAR15M` stand alone. `KXCRYPTOLEAD15M` is the last one. A coin
+that is added to the list is archived by itself.
 
 - One compressed document per series and UTC day, with every market that closed
   in it: strikes, result, the number it settled on, volume, and for every minute

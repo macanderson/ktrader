@@ -116,20 +116,28 @@ describe("runHistory", () => {
     })
 
     const manifests = await listDatasets(store)
-    const named = manifests.map(({ info }) => [info.id, info.kind, info.title])
+    // The page gets Bitcoin's two first, whatever the other coins are called, and opens on the first.
+    const named = (await readDatasets(store)).map(({ manifest: { info } }) => [
+      info.id,
+      info.kind,
+      info.title,
+    ])
     expect(named.slice(0, 2)).toEqual([
       ["btc-15m", "updown", "Bitcoin, 15 minutes"],
       ["btc-hourly", "above", "Bitcoin, hourly levels"],
     ])
+    expect(named.map(([id]) => id)).toEqual(IDS)
     // A coin's dataset is named after the coin and the length of its contracts.
     expect(named).toEqual(
       expect.arrayContaining([
         ["eth-15m", "updown", "Ethereum, 15 minutes"],
         ["sol-15m", "updown", "Solana, 15 minutes"],
         ["xrp-15m", "updown", "XRP, 15 minutes"],
+        ["bnb-15m", "updown", "BNB, 15 minutes"],
+        ["zec-15m", "updown", "Zcash, 15 minutes"],
       ])
     )
-    expect(named).toHaveLength(DATASETS.length)
+    expect(manifests).toHaveLength(DATASETS.length)
     const sourceOf = (id: string) =>
       manifests.find(({ info }) => info.id === id)?.info.source
     expect(sourceOf("btc-15m")).toContain("Bitcoin is Kalshi's chart")
@@ -160,8 +168,12 @@ describe("runHistory", () => {
       through: forEach(utc(11, 20)),
       lockedFrom: forEach(utc(10, 19)),
     })
+    // The same manifests, in the order of the job's list.
     expect(await readDatasets(store)).toEqual(
-      manifests.map((manifest) => ({ manifest, through: utc(11, 20) }))
+      IDS.map((id) => ({
+        manifest: manifests.find(({ info }) => info.id === id),
+        through: utc(11, 20),
+      }))
     )
   })
 
@@ -488,9 +500,9 @@ describe("runHistory", () => {
     expect(report.did.days["eth-15m"]).toBeUndefined()
     // The datasets after the one that failed are complete, and the run as a whole did not fail.
     expect(report.failed).toBeUndefined()
-    expect((await listDatasets(store)).map(({ info }) => info.id)).toEqual(
-      others
-    )
+    expect(
+      (await listDatasets(store)).map(({ info }) => info.id).sort()
+    ).toEqual([...others].sort())
     // Asked once, and left alone for the rest of the run.
     expect(refused).toBe(1)
     expect(await takeLease(store, KALSHI_LEASE, NOW, NOW + 1)).not.toBeNull()

@@ -20,6 +20,8 @@ export interface UpDownSeries {
   title: string
   /** The id of its dataset on the Backtest page: "eth-15m". Stored with every run, so it never changes. */
   dataset: string
+  /** Whether a rule was tested on this series' own history. */
+  tested: boolean
 }
 
 /** A row that cannot be used is a mistake in the list, and nothing may run on it. */
@@ -35,13 +37,24 @@ const BY_ID = new Map(COINS.map((one) => [one.id, one]))
 
 /** Every series of up-or-down contracts that is followed, Bitcoin's 15-minute one first. */
 export const UPDOWN_SERIES: readonly UpDownSeries[] = SERIES_ROWS.map(
-  ({ series, coin, minutes, title }) => ({
+  ({ series, coin, minutes, title, tested = false }) => ({
     series,
     coin: need(BY_ID.get(coin), `coin ${coin}, which ${series} names`),
     minutes,
     title,
     dataset: `${coin.toLowerCase()}-${minutes}m`,
+    tested,
   })
+)
+
+/**
+ * The series that a rule was tested on, Bitcoin's first: the ones to offer where
+ * a strategy is given a series to trade. The others are heard, kept and learned
+ * from until a test of their own has run. A bot trades whatever series its
+ * owner's plan names, tested or not.
+ */
+export const TESTED_SERIES: readonly UpDownSeries[] = UPDOWN_SERIES.filter(
+  ({ tested }) => tested
 )
 
 const BY_SERIES = new Map(UPDOWN_SERIES.map((one) => [one.series, one]))

@@ -13,6 +13,9 @@
  * `cfbenchmarks_value` channel, the decimals of a reading and the series that
  * draws the index from `GET /live_data/events/<event>`, and the decimals of a
  * result from the strikes and results of the series' settled markets.
+ *
+ * A row here says nothing about what a rule earns on a coin. What a rule made
+ * in its tests is on the pages that show results.
  */
 
 export interface Coin {
@@ -59,6 +62,12 @@ export interface UpDownSeries {
   minutes: number
   /** Kalshi's title of the series, which its links are made from. */
   title: string
+  /**
+   * True when a rule was tested on this series' own history. Left out: none
+   * was yet. Every series is heard, kept and learned from either way:
+   * `TESTED_SERIES` in `coins.ts` is the list for whoever offers series to trade.
+   */
+  tested?: boolean
 }
 
 /** Bitcoin first: it is the coin for whoever names none. */
@@ -97,12 +106,83 @@ export const COINS: readonly Coin[] = [
     decimals: 4,
     chart: "KXXRPD",
   },
+  {
+    id: "DOGE",
+    name: "Dogecoin",
+    index: "DOGEUSD_RTI",
+    indexDecimals: 6,
+    // Kalshi cuts the strike's number to six decimals: `specFrom` takes the full one.
+    decimals: 7,
+    chart: "KXDOGED",
+  },
+  {
+    id: "HYPE",
+    name: "Hyperliquid",
+    index: "HYPEUSD_RTI",
+    indexDecimals: 4,
+    decimals: 4,
+    chart: "KXHYPED",
+  },
+  {
+    id: "BNB",
+    name: "BNB",
+    index: "BNBUSD_RTI",
+    indexDecimals: 3,
+    decimals: 2,
+    chart: "KXBNBD",
+  },
+  // Kalshi lists no hourly contracts of Zcash or NEAR. Their own 15-minute events draw the index.
+  {
+    id: "ZEC",
+    name: "Zcash",
+    index: "ZECUSD_RTI",
+    indexDecimals: 4,
+    decimals: 4,
+    chart: "KXZEC15M",
+  },
+  {
+    id: "NEAR",
+    name: "NEAR",
+    index: "NEARUSD_RTI",
+    indexDecimals: 4,
+    decimals: 4,
+    chart: "KXNEAR15M",
+  },
 ]
 
 /** Bitcoin's 15-minute series first: it is the series for whoever names none. */
 export const UPDOWN_SERIES: readonly UpDownSeries[] = [
-  { series: "KXBTC15M", coin: "BTC", minutes: 15, title: "BTC 15 min" },
-  { series: "KXETH15M", coin: "ETH", minutes: 15, title: "ETH 15 min" },
-  { series: "KXSOL15M", coin: "SOL", minutes: 15, title: "SOL 15 min" },
-  { series: "KXXRP15M", coin: "XRP", minutes: 15, title: "XRP 15 min" },
+  {
+    series: "KXBTC15M",
+    coin: "BTC",
+    minutes: 15,
+    title: "BTC 15 min",
+    tested: true,
+  },
+  {
+    series: "KXETH15M",
+    coin: "ETH",
+    minutes: 15,
+    title: "ETH 15 min",
+    tested: true,
+  },
+  {
+    series: "KXSOL15M",
+    coin: "SOL",
+    minutes: 15,
+    title: "SOL 15 min",
+    tested: true,
+  },
+  {
+    series: "KXXRP15M",
+    coin: "XRP",
+    minutes: 15,
+    title: "XRP 15 min",
+    tested: true,
+  },
+  { series: "KXDOGE15M", coin: "DOGE", minutes: 15, title: "DOGE 15 min" },
+  { series: "KXHYPE15M", coin: "HYPE", minutes: 15, title: "HYPE 15 min" },
+  { series: "KXBNB15M", coin: "BNB", minutes: 15, title: "BNB 15 min" },
+  { series: "KXZEC15M", coin: "ZEC", minutes: 15, title: "Zcash 15min" },
+  { series: "KXNEAR15M", coin: "NEAR", minutes: 15, title: "NEAR 15m" },
 ]

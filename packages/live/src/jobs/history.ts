@@ -384,7 +384,17 @@ export interface DatasetReading {
   through: number | null
 }
 
-/** Every dataset there is, with how far it has come. For the Backtest page. */
+/** Where a dataset stands in `DATASETS`. One that the job does not build comes after them all. */
+const placeOf = (id: string): number => {
+  const at = DATASETS.findIndex((plan) => plan.id === id)
+  return at < 0 ? DATASETS.length : at
+}
+
+/**
+ * Every dataset there is, with how far it has come. For the Backtest page, in
+ * the order of `DATASETS`: Bitcoin's two first, so the page opens on Bitcoin
+ * whatever the other coins are called.
+ */
 export async function readDatasets(
   store: DocumentStore
 ): Promise<DatasetReading[]> {
@@ -392,8 +402,14 @@ export async function readDatasets(
     listDatasets(store),
     readHistoryState(store),
   ])
-  return manifests.map((manifest) => ({
-    manifest,
-    through: state.through[manifest.info.id] ?? null,
-  }))
+  return manifests
+    .map((manifest) => ({
+      manifest,
+      through: state.through[manifest.info.id] ?? null,
+    }))
+    .sort(
+      (a, b) =>
+        placeOf(a.manifest.info.id) - placeOf(b.manifest.info.id) ||
+        (a.manifest.info.id < b.manifest.info.id ? -1 : 1)
+    )
 }

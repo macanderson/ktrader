@@ -76,6 +76,21 @@ describe("seriesFollower", () => {
     expect(desk.names()).toEqual(["KXBTC15M"])
   })
 
+  it("says that a coin has no numbers in the price model when its series is first followed", () => {
+    const { follow, lines, reads } = setup()
+    follow(["KXETH15M"])
+    expect(lines).toEqual([])
+    follow(["KXETH15M", "KXZEC15M"])
+    expect(lines).toEqual([
+      "The price model has no numbers for ZEC yet, so ZEC gets no odds of our own. Fit them with research/model/export_coins.py.",
+    ])
+    // Once for a coin: the same list again, and a list that keeps the coin, say nothing more.
+    follow(["KXZEC15M", "KXETH15M"])
+    follow(["KXZEC15M"])
+    expect(lines).toHaveLength(1)
+    expect(reads()).toBe(2)
+  })
+
   it("says once which series nothing delivers, and what to do", () => {
     const { follow, lines, reads } = setup()
     follow(["KXBTCD", "KXETHD"])
