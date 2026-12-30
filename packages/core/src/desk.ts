@@ -10,7 +10,7 @@ import type { Book, Ending, IndexTick, MarketSpec, Quote, Side } from "./market"
 import type { CalendarEvent, NewsItem } from "./news"
 import type { FairValue, Score, Verdict } from "./score"
 import type { FeedHealth, FeedMode } from "./stream"
-import type { Price } from "./units"
+import type { Price, Qty } from "./units"
 
 export interface IndexView {
   ts: number
@@ -150,10 +150,10 @@ export interface Bucket {
 /** Quotes that contradict each other so much that buying all of them pays whatever happens. */
 export interface Lock {
   legs: { ticker: string; side: Side; price: Price }[]
-  /** Guaranteed profit per set after fees, in price units. */
+  /** Guaranteed profit per set after fees, in price units, when all that is on offer is bought at once. */
   profit: number
-  /** Sets available at these prices, in whole contracts. */
-  sets: number
+  /** Sets on offer at these prices. A set is one contract of each leg, and it is counted like contracts: 100 is one set. */
+  sets: Qty
 }
 
 export interface HourView {

@@ -337,7 +337,41 @@ describe("findLocks", () => {
       "yes above-50000 4000",
     ])
     // One of the two always pays: $1 less 40¢, 50¢ and the fees of 1.68¢ and 1.75¢.
-    expect(locks[0]).toMatchObject({ profit: 657, sets: 7 })
+    expect(locks[0]).toMatchObject({ profit: 657, sets: 700 })
+  })
+
+  it("counts a part of a set, with what rounding takes from an order that small", () => {
+    const profits = (contracts: number, bid: number) =>
+      findLocks(
+        [
+          quoted(above(50_000), 38, 40, contracts),
+          quoted(above(50_100), bid, bid + 2),
+        ],
+        NOW
+      ).map(({ profit, sets }) => [sets, profit])
+    // Half a set costs 20.84¢ and 25.875¢. The second is rounded up by 0.005¢, a hundredth of a cent for a whole set.
+    expect(profits(0.5, 50)).toEqual([[50, 656]])
+    // A hundredth costs 0.4168¢ and 0.5175¢, and 0.42¢ and 0.52¢ are paid: 57 more for a whole set.
+    expect(profits(0.01, 50)).toEqual([[1, 600]])
+    // NO for 56¢ leaves 59 of a whole set, 50 of a tenth, and nothing of a hundredth.
+    expect(profits(7, 44)).toEqual([[700, 59]])
+    expect(profits(0.1, 44)).toEqual([[10, 50]])
+    expect(profits(0.01, 44)).toEqual([])
+  })
+
+  it("looks further when rounding takes all that the smallest offer would make", () => {
+    const locks = findLocks(
+      [
+        quoted(above(49_900), 38, 40, 5),
+        quoted(above(50_000), 38, 40, 0.01),
+        quoted(above(50_100), 44, 46),
+      ],
+      NOW
+    )
+    expect(locks.map(legs)).toEqual([
+      ["no above-50100 5600", "yes above-49900 4000"],
+    ])
+    expect(locks[0]).toMatchObject({ profit: 59, sets: 500 })
   })
 
   it("finds nothing when the fees eat the difference", () => {
@@ -411,7 +445,9 @@ describe("findLocks", () => {
     const cheap = locks.filter(({ legs }) =>
       legs.some(({ ticker }) => ticker === "above-50000")
     )
-    expect(cheap.map(({ sets }) => sets).sort((a, b) => a - b)).toEqual([4, 6])
+    expect(cheap.map(({ sets }) => sets).sort((a, b) => a - b)).toEqual([
+      400, 600,
+    ])
     const worth = locks.map(({ profit, sets }) => profit * sets)
     expect(worth).toEqual([...worth].sort((a, b) => b - a))
   })
@@ -426,7 +462,8 @@ describe("findLocks", () => {
     expect(count(quoted(cheap, 38, 40, 10, NOW + 5_001))).toBe(0)
     expect(count(quoted({ ...cheap, status: "paused" }, 38, 40))).toBe(0)
     expect(count(quoted(cheap, 40, 40))).toBe(0)
-    expect(count(quoted(cheap, 38, 40, 0.99))).toBe(0)
+    expect(count(quoted(cheap, 38, 40, 0.99))).toBe(1)
+    expect(count(quoted(cheap, 38, 40, 0))).toBe(0)
     expect(count({ spec: cheap, quote: null })).toBe(0)
   })
 
@@ -481,8 +518,8 @@ describe("findLocks", () => {
       const locks = findLocks(rungs, NOW)
       const left = new Map(
         rungs.flatMap(({ spec, quote }) => [
-          [`yes ${spec.ticker}`, (quote?.askQty ?? 0) / 100],
-          [`no ${spec.ticker}`, (quote?.bidQty ?? 0) / 100],
+          [`yes ${spec.ticker}`, quote?.askQty ?? 0],
+          [`no ${spec.ticker}`, quote?.bidQty ?? 0],
         ])
       )
       for (const { legs, profit, sets } of locks) {

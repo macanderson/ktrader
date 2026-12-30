@@ -1,6 +1,7 @@
 "use client"
 
 import type { HourView, Lock } from "@ktrader/core"
+import { CONTRACT } from "@ktrader/core/units"
 import { contractUrl } from "@ktrader/kalshi/links"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
@@ -9,7 +10,12 @@ import { LandingChart } from "@ktrader/ui/kit/landing-chart"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { PickTable } from "@ktrader/ui/kit/pick-table"
 import { Segmented } from "@ktrader/ui/kit/segmented"
-import { cents, hourOfDay, signedCents } from "@ktrader/ui/lib/format"
+import {
+  cents,
+  contracts,
+  hourOfDay,
+  signedCents,
+} from "@ktrader/ui/lib/format"
 import { contractName, sideWord } from "@ktrader/ui/lib/words"
 import { ArrowUpRightIcon, LayersIcon } from "lucide-react"
 import * as React from "react"
@@ -247,7 +253,8 @@ function LockSet({
           {signedCents(lock.profit)} a set after fees
         </span>
         <span className="text-ui text-muted-foreground">
-          {lock.sets} {lock.sets === 1 ? "set" : "sets"} on offer
+          {contracts(lock.sets)} {lock.sets === CONTRACT ? "set" : "sets"} on
+          offer
         </span>
       </p>
       <ul className="mt-2 divide-y text-ui">

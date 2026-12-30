@@ -159,10 +159,15 @@ const FRESHNESS_MS = 5_000
 interface Road {
   from: number
   to: number
-  /** In price units. */
+  /** In price units, for one contract. */
   cost: number
-  /** The purchase this road stands for, and how many whole contracts are left. */
-  offer?: { leg: Lock["legs"][number]; left: number }
+  /** The purchase this road stands for, and how much of it is left. */
+  offer?: {
+    leg: Lock["legs"][number]
+    left: Qty
+    /** What each contract costs more than `cost` when only this much is bought: a part of a contract loses more to rounding. */
+    extra: (qty: Qty) => number
+  }
 }
 
 /**
@@ -212,12 +217,16 @@ function locksAmong(rungs: readonly Rung[], now: number): Lock[] {
     if (!trip) return locks
     const offers = trip.flatMap(({ offer }) => (offer ? [offer] : []))
     const sets = Math.min(...offers.map(({ left }) => left))
+    const profit = -sum(
+      trip.map(({ cost, offer }) => cost + (offer?.extra(sets) ?? 0))
+    )
+    // The rounding of so small an order takes all of it. Then the offer that is too small for this one counts as sold.
+    if (!(profit > 0)) {
+      for (const offer of offers) if (offer.left === sets) offer.left = 0
+      continue
+    }
     for (const offer of offers) offer.left -= sets
-    locks.push({
-      legs: offers.map(({ leg }) => leg),
-      profit: -sum(trip.map(({ cost }) => cost)),
-      sets,
-    })
+    locks.push({ legs: offers.map(({ leg }) => leg), profit, sets })
   }
 }
 
@@ -233,26 +242,38 @@ function offersOf({ spec, quote }: Rung, now: number): Road[] {
   const { from, to } = pays
   const offer = (side: Side, price: Price, qty: Qty): Road["offer"] => ({
     leg: { ticker: spec.ticker, side, price },
-    left: Math.floor(qty / CONTRACT),
+    left: qty,
+    extra: (bought) =>
+      Math.max(
+        0,
+        costOfEach(price, spec.fees, bought) - costOfEach(price, spec.fees)
+      ),
   })
   const roads: Road[] = []
   if (ask !== null) {
-    const cost = costOfOne(ask, spec.fees)
+    const cost = costOfEach(ask, spec.fees)
     roads.push({ from, to, cost, offer: offer("yes", ask, askQty) })
   }
   if (bid !== null) {
     const price = opposite(bid)
     // NO pays wherever YES does not: a dollar for certain, less what YES would have paid.
-    const cost = costOfOne(price, spec.fees) - PRICE_ONE
+    const cost = costOfEach(price, spec.fees) - PRICE_ONE
     roads.push({ from: to, to: from, cost, offer: offer("no", price, bidQty) })
   }
   return roads
 }
 
-/** What one contract takes out of the account, fee and rounding included, in price units. */
-const costOfOne = (price: Price, fees: FeeSchedule): number =>
-  -cashChange(price, CONTRACT, tradeFee(price, CONTRACT, fees, "taker"), -1) /
-  CONTRACT
+/**
+ * What each contract takes out of the account when `qty` is bought at once, fee and
+ * rounding included, in price units. The balance is rounded to a hundredth of a cent
+ * once for each order: that is a cent a contract for an order of a hundredth of one.
+ */
+const costOfEach = (
+  price: Price,
+  fees: FeeSchedule,
+  qty: Qty = CONTRACT
+): number =>
+  -cashChange(price, qty, tradeFee(price, qty, fees, "taker"), -1) / qty
 
 /** Bellman-Ford: when costs keep falling after as many rounds as there are strikes, they go around in a circle. */
 function roundTripBelowZero(
