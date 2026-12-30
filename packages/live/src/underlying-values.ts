@@ -87,7 +87,11 @@ export function emptyUnderlyingDay(
     id,
     day: dayNameOf(start),
     source,
-    closed: withoutSpans(tradingStretches(tradingHours, start, end), start, end),
+    closed: withoutSpans(
+      tradingStretches(tradingHours, start, end),
+      start,
+      end
+    ),
     events: [],
     without: [],
     seconds: [],
@@ -165,12 +169,15 @@ export function knownIn({ seconds, minutes }: UnderlyingDay): Span | null {
   ].flatMap(([run, everyMs]) =>
     run ? [run.from + everyMs, run.from + run.values.length * everyMs] : []
   )
-  return bounds.length === 0
-    ? null
-    : [Math.min(...bounds), Math.max(...bounds)]
+  return bounds.length === 0 ? null : [Math.min(...bounds), Math.max(...bounds)]
 }
 
-/** The day that begins at `start`. Null when nothing was saved. Fails when the document is damaged: what is in it must not be taken for nothing. */
+/** A document that cannot be read. What is in it must not be taken for nothing and written over. */
+export class DamagedDayError extends Error {
+  override readonly name = "DamagedDayError"
+}
+
+/** The day that begins at `start`. Null when nothing was saved. Fails with a `DamagedDayError` when the document is damaged. */
 export async function readUnderlyingDay(
   store: DocumentStore,
   id: string,
@@ -185,7 +192,7 @@ export async function readUnderlyingDay(
   } catch {
     // Said below, as for a document of the wrong shape.
   }
-  if (!isDay(saved) || saved.id !== id) throw new Error(`${name} is damaged.`)
+  if (!isDay(saved) || saved.id !== id) throw new DamagedDayError(`${name} is damaged.`)
   return saved
 }
 

@@ -25,6 +25,7 @@ import type { ChartEvent, ChartValues } from "@ktrader/kalshi/underlying-events"
 import { WireError } from "@ktrader/kalshi/wire"
 
 import {
+  DamagedDayError,
   dayNameOf,
   dayStartOf,
   emptyUnderlyingDay,
@@ -332,10 +333,11 @@ class Reading {
     event: ChartEvent
   ): Promise<"found" | "missing" | "failed"> {
     const { rest, clock } = this.request
-    const { ticker, fromTs, closeTs } = event
+    const { ticker, draws, fromTs, closeTs } = event
     const askedTs = clock.now()
     this.did.requests++
     let chart: ChartValues | null = null
+    let isUnreadable = false
     try {
       const body = await rest.read(EVENT_CHART, {
         params: { event_ticker: ticker },
@@ -349,8 +351,8 @@ class Reading {
       if (status === 429) this.state.pausedUntil = clock.now() + PAUSE_MS
       if (status !== 404 && !this.signal.aborted)
         this.did.problem ??= `${ticker}: ${sentenceOf(error)}`
-      // A chart that cannot be used is as good as none. Anything else is no answer.
-      if (status !== 404 && !(error instanceof WireError)) {
+      isUnreadable = error instanceof WireError
+      if (status !== 404 && !isUnreadable) {
         this.failures++
         return "failed"
       }
@@ -368,10 +370,13 @@ class Reading {
     )
     // Of a ticker that it does not know Kalshi draws another time of that day.
     const isFound = points.some(({ ts }) => ts >= fromTs && ts < closeTs)
+    // One that this code cannot read is asked for every day, until the code can.
     const isFinal =
       isFound ||
-      own.again[ticker] !== undefined ||
-      askedTs > closeTs + SETTLED_MS
+      (!isUnreadable &&
+        (own.again[ticker] !== undefined ||
+          askedTs > closeTs + SETTLED_MS ||
+          (row.isLiveOnly === true && draws === "seconds")))
     delete own.again[ticker]
     if (!isFinal) {
       own.again[ticker] = askedTs + MISSING_AGAIN_MS
@@ -410,7 +415,8 @@ class Reading {
         (await readUnderlyingDay(this.request.store, row.id, start)) ??
         emptyUnderlyingDay(row, start)
     } catch (error) {
-      this.did.problem ??= sentenceOf(error)
+      if (!(error instanceof DamagedDayError)) throw error
+      this.did.problem ??= error.message
     }
     this.days.set(start, day)
     return day

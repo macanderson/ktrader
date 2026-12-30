@@ -1,5 +1,5 @@
 /**
- * The bot loads nothing of the watch.
+ * The bot loads nothing of the watch, and nothing of the saved prices of the underlyings.
  *
  * The watch reads the app's own data for a lost edge. It tells, and stops nothing
  * (`docs/shepherd.md`, section 2): a job of the web app feeds it, and no bot runs its
@@ -11,9 +11,13 @@
  * is one edit away from a call. An import that it cannot follow fails as well, so
  * that no path is passed over in silence.
  *
+ * The prices of currencies, stock indices, yields, metals and oil are saved for studies
+ * (`docs/jobs.md`, "The underlying-values job"), so what is saved there or missing can
+ * change nothing that a bot does. The same walk shows it.
+ *
  * Letting a bot read the watch is a decision of the owner. Record it first
  * (`node scripts/adr.mjs new "Title"`), then change `WATCH` here in the same pull
- * request.
+ * request. The same goes for `SAVED_PRICES`.
  */
 import assert from "node:assert/strict"
 import { readdirSync, readFileSync, statSync } from "node:fs"
@@ -52,6 +56,15 @@ const USES_THE_WATCH = [
   "apps/web/server/capabilities/candidates.ts",
   "apps/web/server/capabilities/records.ts",
 ]
+
+/** The code that saves and reads the prices of the underlyings. */
+const SAVED_PRICES = [
+  /^packages\/live\/src\/underlying-values\.ts$/,
+  /^packages\/live\/src\/underlyings-kept\.ts$/,
+  /^packages\/live\/src\/jobs\/underlying-values\.ts$/,
+]
+/** The job that saves them. It shows that this walk can find them. */
+const SAVES_THE_PRICES = ["apps/web/app/api/cron/underlying-values/route.ts"]
 
 const CODE = /\.[cm]?[jt]sx?$/
 /** Files that only tests load. No process of the bot starts from one. */
@@ -186,9 +199,28 @@ describe("what the bot loads", () => {
       "No bot reads a document of the watch (docs/shepherd.md, section 2)."
     )
   })
+
+  it("has nothing of the saved prices of the underlyings in it", () => {
+    assert.deepEqual(
+      loaded
+        .filter((path) => SAVED_PRICES.some((part) => part.test(path)))
+        .map((path) => wayTo(bot.cameFrom, path)),
+      [],
+      "The saved prices of the underlyings are for studies, and no bot reads them. The header of .github/checks/bot-imports.test.mjs says how the rule is changed."
+    )
+  })
 })
 
 describe("the walk of this check", () => {
+  it("finds the saved prices of the underlyings from the job that saves them", () => {
+    const reached = [...loadedBy(SAVES_THE_PRICES).cameFrom.keys()]
+    for (const part of SAVED_PRICES)
+      assert.ok(
+        reached.some((path) => part.test(path)),
+        `${SAVES_THE_PRICES.join(", ")} does not lead to ${part} any more. Bring SAVED_PRICES and SAVES_THE_PRICES in .github/checks/bot-imports.test.mjs up to date.`
+      )
+  })
+
   it("finds the watch from the files of the web app that use it", () => {
     const { cameFrom } = loadedBy(USES_THE_WATCH)
     const reached = [...cameFrom.keys()]

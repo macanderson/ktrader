@@ -11,6 +11,7 @@
  * 7. /api/cron/candidates
  * 8. /api/cron/watch
  * 9. /api/cron/history, /api/cron/archive and /api/cron/nights
+ * 10. /api/cron/underlying-values
  *
  * A new route gets a line in `ROUTES` and a part of its own. When each route starts:
  * `vercel.test.ts`. What a job does: the test beside it in `packages/live/src/jobs`.
@@ -32,6 +33,7 @@ import type { RepairDid } from "@ktrader/live/jobs/repair"
 import type { ScoreStrategiesDid } from "@ktrader/live/jobs/score-strategies"
 import { ALWAYS, wish, writeDown } from "@ktrader/live/jobs/testing/candidates"
 import { blobLike } from "@ktrader/live/jobs/testing/market"
+import type { UnderlyingValuesDid } from "@ktrader/live/jobs/underlying-values"
 import type { WatchDid } from "@ktrader/live/jobs/watch"
 import { readCandidateTests } from "@ktrader/live/candidate-tests"
 import { readGapSigns } from "@ktrader/live/gap-signs"
@@ -71,6 +73,7 @@ const ROUTES: Record<string, () => Promise<{ GET: Handler }>> = {
   scores: () => import("./scores/route"),
   watch: () => import("./watch/route"),
   candidates: () => import("./candidates/route"),
+  "underlying-values": () => import("./underlying-values/route"),
 }
 
 /** Knows nothing but how to say hello. */
@@ -442,5 +445,24 @@ describe("GET /api/cron/history, /api/cron/archive and /api/cron/nights", () => 
       expect(report.did.state).toBe("no_file_storage")
     }
     expect(offline).not.toHaveBeenCalled()
+  })
+})
+
+describe("GET /api/cron/underlying-values", () => {
+  it("leaves the work for the next run when Kalshi cannot be reached", async () => {
+    const store = blobLike()
+    connect(store)
+    const { status, report } =
+      await call<UnderlyingValuesDid>("underlying-values")
+    expect(status).toBe(500)
+    expect(report.did).toMatchObject({ state: "behind", charts: 0 })
+    expect(report.failed).toBe(report.did.problem)
+    expect(report.left).toBe(
+      "There are days left to read. The next run carries on."
+    )
+    const lease = await store.read("jobs/leases/kalshi.json")
+    expect(JSON.parse(new TextDecoder().decode(lease?.body))).toMatchObject({
+      until: 0,
+    })
   })
 })

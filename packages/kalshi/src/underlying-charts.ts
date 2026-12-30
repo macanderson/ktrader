@@ -227,7 +227,6 @@ const hourly = (
   closes: readonly number[] = [360, 720, FIVE_PM, MIDNIGHT]
 ): MinuteCharts => ({ ticker, closes, spanMs: 6 * HOUR })
 
-
 const priced = (
   id: string,
   name: string,

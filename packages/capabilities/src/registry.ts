@@ -745,6 +745,14 @@ export const CAPABILITIES = {
     effect: "read",
     input: nothing,
   }),
+  underlying_values_list: capability({
+    title: "List the saved prices of the underlyings",
+    description:
+      "For which days the prices are saved that Kalshi settles its currency, index, yield, metal and oil contracts on. For each of them: who makes the price, whether it is kept by the second or by the minute, the first and the last day that was read, the days in between that may still get prices, the days on which its market was open and Kalshi had none, when its oldest and its newest saved price were known, and whether older days are still being read. Days are in UTC, and a day on which the market is closed counts as saved. It gives no prices. The scheduled job underlying-values saves them, and system_health says when one is too old.",
+    needs: "signed_in",
+    effect: "read",
+    input: nothing,
+  }),
   kalshi_check: capability({
     title: "Check the connection to Kalshi",
     description:
@@ -772,6 +780,7 @@ export const CAPABILITIES = {
         "scores",
         "watch",
         "candidates",
+        "underlying-values",
       ]),
     }),
   }),

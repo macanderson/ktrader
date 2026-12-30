@@ -180,6 +180,7 @@ describe("a chart", () => {
           timeseries: [
             { t: 1_000, v: 10.5 },
             { t: 2_000, v: 10.25 },
+            { t: 3_000, v: null },
           ],
         })
       )

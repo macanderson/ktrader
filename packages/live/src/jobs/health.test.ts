@@ -8,7 +8,8 @@
  *    read nothing
  * 4. the judge of the candidates: its three hours, a day that it has not taken, what
  *    it leaves out
- * 5. days that lack events, results that cannot be looked up, the journal, no file
+ * 5. the saved prices of the underlyings
+ * 6. days that lack events, results that cannot be looked up, the journal, no file
  *    storage
  */
 import type { MarketBars } from "@ktrader/core"
@@ -31,6 +32,7 @@ import { ONE } from "../testing/candidate-days"
 import { fakePast, windowAt } from "../testing/fake-past"
 import { dayOf, saveDays, signAfter, steady } from "../testing/gap-days"
 import { advanceTrust } from "../trust"
+import { saveUnderlyingsKept } from "../underlyings-kept"
 import { ARCHIVE_SERIES } from "./archive"
 import { jobsHealth, LATE_AFTER_MS } from "./health"
 import { DATASETS } from "./history"
@@ -558,6 +560,42 @@ describe("jobsHealth", () => {
       { series, who: "nightly", why: "no_nightly_odds", first: last - 2, last },
     ])
     expect(await look()).toMatchObject(well)
+  })
+
+  it("names the underlyings whose newest saved price is too old while their market is open", async () => {
+    const nothing = { seconds: [], minutes: [] }
+    const keptUntil = (newestTs: number | null) => ({
+      from: "2026-12-21",
+      to: "2026-12-28",
+      open: {},
+      again: {},
+      empty: [],
+      missed: nothing,
+      ends: { seconds: null, minutes: null },
+      firstTs: newestTs,
+      newestTs,
+    })
+    const FRIDAY = Date.UTC(2026, 11, 18)
+    await saveUnderlyingsKept(store, {
+      pausedUntil: 0,
+      kept: {
+        // Stocks have only traded for two and a half hours since Christmas Eve.
+        INX: keptUntil(Date.UTC(2026, 11, 24, 18)),
+        GOLD: keptUntil(NOW - 5 * HOUR),
+      },
+    })
+    expect((await look()).ok).toBe(true)
+
+    await saveUnderlyingsKept(store, {
+      pausedUntil: 0,
+      kept: { INX: keptUntil(FRIDAY), GOLD: keptUntil(null) },
+    })
+    const health = await look()
+    expect(health.ok).toBe(false)
+    expect(health.late).toEqual(["underlying-values"])
+    expect(health.problems).toEqual([
+      "The newest saved prices are too old while the market is open: S&P 500 (2026-12-18 00:00 UTC), Gold (none yet).",
+    ])
   })
 
   it("lists the days of a dataset that lack events, and raises no alarm", async () => {

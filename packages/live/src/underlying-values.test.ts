@@ -84,14 +84,12 @@ describe("a day", () => {
     const seconds = drawn(TUESDAY, SECOND, Array<number>(60).fill(5))
     const minutes = drawn(TUESDAY, MINUTE, [5, 6])
     const empty = emptyUnderlyingDay(GOLD, TUESDAY)
-    const one = withUnderlyingValues(
-      withUnderlyingValues(empty, [seconds]),
-      [minutes]
-    )
-    const other = withUnderlyingValues(
-      withUnderlyingValues(empty, [minutes]),
-      [seconds]
-    )
+    const one = withUnderlyingValues(withUnderlyingValues(empty, [seconds]), [
+      minutes,
+    ])
+    const other = withUnderlyingValues(withUnderlyingValues(empty, [minutes]), [
+      seconds,
+    ])
     expect(one.minutes).toEqual([{ from: TUESDAY + MINUTE, values: [6] }])
     expect(other).toEqual(one)
   })

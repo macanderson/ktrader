@@ -45,6 +45,8 @@ const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
   "app/api/cron/scores/route.ts": () => import("./scores/route"),
   "app/api/cron/watch/route.ts": () => import("./watch/route"),
   "app/api/cron/candidates/route.ts": () => import("./candidates/route"),
+  "app/api/cron/underlying-values/route.ts": () =>
+    import("./underlying-values/route"),
 }
 
 describe("vercel.json", () => {
@@ -126,6 +128,14 @@ describe("vercel.json", () => {
     expect(others).toContain(55)
     expect(minutesOf(judge?.schedule ?? "")).toEqual([19, 49])
     for (const minute of [19, 49]) expect(others).not.toContain(minute)
+  })
+
+  it("saves the prices of the underlyings twice an hour, once the charts of the full hour are whole", () => {
+    // Some charts only show the hour before the request, so a second run in the hour has to overlap with it.
+    const underlyings = settings.crons.find(({ path }) =>
+      path.endsWith("/underlying-values")
+    )
+    expect(underlyings?.schedule).toBe("8,38 * * * *")
   })
 
   it("looks for missing results a minute after the journal is copied", () => {

@@ -22,11 +22,13 @@ import {
   spaceInWords,
 } from "@ktrader/db/journal"
 import type { JournalSpace } from "@ktrader/db/journal"
+import { UNDERLYING_CHARTS } from "@ktrader/kalshi/underlying-charts"
 
 import { GAP_IN_WORDS, LEFT_OUT_IN_WORDS } from "../candidate-gaps"
 import { dateOf } from "../candidate-tests"
 import { GAP_SIGNS, gapSignUnreadDays, readGapSigns } from "../gap-signs"
 import { readScores, readSetScores } from "../scores"
+import { lateUnderlyings, readUnderlyingsKept } from "../underlyings-kept"
 import { ARCHIVE_SERIES } from "./archive"
 import { readCandidatesDue } from "./candidates"
 import { DATASETS, newestDay, newestFullDay } from "./history"
@@ -406,6 +408,21 @@ export async function jobsHealth({
       `The signs of the watch for ${silent.unread.join(", ")} read nothing on their last ${WATCH_UNREAD_DAYS.toString()} days, so they cannot ring. Too few of the saved markets carry our odds, or the series had no market.`
     )
   for (const why of await silentJudge(store, now)) markLate("candidates", why)
+  const unsaved = lateUnderlyings(
+    await readUnderlyingsKept(store),
+    UNDERLYING_CHARTS,
+    now
+  )
+  if (unsaved.length > 0)
+    markLate(
+      "underlying-values",
+      `The newest saved prices are too old while the market is open: ${unsaved
+        .map(
+          ({ row, newestTs }) =>
+            `${row.name} (${newestTs === null ? "none yet" : when(newestTs)})`
+        )
+        .join(", ")}.`
+    )
 
   if (hasDatabase && now - (journal.copiedTs ?? 0) > COPY_LATE_MS)
     markLate(

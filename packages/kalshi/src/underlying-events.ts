@@ -6,7 +6,14 @@ import { fromNewYork, newYork } from "@ktrader/core"
 import { tradingStretches } from "@ktrader/core/trading-hours"
 
 import type { UnderlyingChart } from "./underlying-charts"
-import { asRow, readNumber, readRows, readText, WireError } from "./wire"
+import {
+  asRow,
+  optional,
+  readNumber,
+  readRows,
+  readText,
+  WireError,
+} from "./wire"
 import type { Row } from "./wire"
 
 const SECOND = 1_000
@@ -118,10 +125,7 @@ function wallClock(midnight: number, minute: number): number {
  * close first. None for a day without trading. A chart of minutes can cover two days or
  * a week, and is then on the list of each.
  */
-export function chartEventsOf(
-  row: UnderlyingChart,
-  day: number
-): ChartEvent[] {
+export function chartEventsOf(row: UnderlyingChart, day: number): ChartEvent[] {
   const open = tradingStretches(row.tradingHours, day, day + DAY)
   if (open.length === 0) return []
   const step = row.isLiveOnly ? HOUR / 2 : HOUR
@@ -155,11 +159,12 @@ export function readUnderlyingChart(body: Row): ChartValues | null {
   return {
     id: readText(details, "asset"),
     everyMs,
-    points: readRows(details, "timeseries").map((row) => {
-      const point = { ts: readNumber(row, "t"), value: readNumber(row, "v") }
-      if (point.ts % everyMs !== 0)
-        throw new WireError(`Kalshi drew a value at ${point.ts.toString()}`)
-      return point
+    points: readRows(details, "timeseries").flatMap((row) => {
+      const ts = readNumber(row, "t")
+      if (ts % everyMs !== 0)
+        throw new WireError(`Kalshi drew a value at ${ts.toString()}`)
+      const value = optional(readNumber, row, "v")
+      return value === null ? [] : [{ ts, value }]
     }),
   }
 }

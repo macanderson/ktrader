@@ -283,7 +283,8 @@ describe("what Kalshi does not have or refuses", () => {
   const missing = new KalshiError("not found", 404, "not_found")
 
   it("asks for a missing chart once more a day later, and never again", async () => {
-    const instead = (ticker: string) => (ticker === isGold ? missing : undefined)
+    const instead = (ticker: string) =>
+      ticker === isGold ? missing : undefined
     const count = async (hours: number) => {
       vi.setSystemTime(NOW + hours * HOUR)
       const { asked } = await run({ instead }, { rows: [GOLD] })
@@ -331,23 +332,48 @@ describe("what Kalshi does not have or refuses", () => {
     expect((await kept("GOLD"))?.again).toHaveProperty(isGold)
   })
 
-  it("refuses the chart of something else, says so and goes on", async () => {
-    const { report } = await run(
-      {
-        instead: (ticker) =>
-          ticker === isGold
-            ? {
-                live_data: {
-                  details: { asset: "SILVER", interval: "1s", timeseries: [] },
-                },
-              }
-            : undefined,
-      },
-      { rows: [GOLD] }
-    )
+  it("refuses the chart of something else, says so, goes on, and asks again every day", async () => {
+    const instead = (ticker: string) =>
+      ticker === isGold
+        ? {
+            live_data: {
+              details: { asset: "SILVER", interval: "1s", timeseries: [] },
+            },
+          }
+        : undefined
+    const { report } = await run({ instead }, { rows: [GOLD] })
     expect(report.did.problem).toContain("SILVER instead of GOLD")
     expect(report.failed).toBeUndefined()
     expect(report.did.charts).toBeGreaterThan(20)
+    for (const days of [1, 2, 3]) {
+      vi.setSystemTime(NOW + days * DAY + HOUR)
+      expect((await run({ instead }, { rows: [GOLD] })).asked).toContain(isGold)
+    }
+    expect((await day("GOLD", utc(12, 29)))?.without).toEqual([])
+    // Once the code can read it, it is there.
+    vi.setSystemTime(NOW + 5 * DAY)
+    await run({}, { rows: [GOLD] })
+    expect((await day("GOLD", utc(12, 29)))?.events).toContain(isGold)
+  })
+
+  it("asks only once for a chart of seconds that nobody can draw any more", async () => {
+    vi.setSystemTime(utc(12, 29, 21, 8))
+    const first = await run({}, { rows: [NASDAQ] })
+    expect((await day("NDQ", utc(12, 29)))?.without).toContain(
+      "KXNDQ15M-26DEC291200"
+    )
+    vi.setSystemTime(utc(12, 30, 22, 8))
+    const second = await run({}, { rows: [NASDAQ] })
+    expect(first.asked).toContain("KXNDQ15M-26DEC291200")
+    expect(second.asked).not.toContain("KXNDQ15M-26DEC291200")
+  })
+
+  it("keeps the seconds of the Nasdaq whole when a run comes later than the one before", async () => {
+    for (const minutes of [0, 34, 66, 60 + 38]) {
+      vi.setSystemTime(NOW + minutes * MINUTE)
+      await run({}, { rows: [NASDAQ] })
+    }
+    expect((await day("NDQ", utc(12, 29)))?.seconds).toHaveLength(1)
   })
 
   it("leaves Kalshi alone for a while after it asked for fewer requests", async () => {
