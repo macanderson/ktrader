@@ -33,11 +33,15 @@ import { indexesSent } from "@ktrader/live/health"
 import type { MinuteHistory } from "@ktrader/live/history"
 import type { Hub } from "@ktrader/live/hub"
 import { readNewsDocument } from "@ktrader/live/jobs/news"
+import { readRun } from "@ktrader/live/jobs/runs"
+import type { SelfLearningOrder } from "@ktrader/live/jobs/self-learning"
 import { createDesk } from "@ktrader/live/live-desk"
 import { createNightlyReader } from "@ktrader/live/nightly-numbers"
+import type { NightlyReading } from "@ktrader/live/nightly-numbers"
 import { hubBudget, parseKey } from "@ktrader/live/open-hub"
 import type { OpenHubOptions, ReadKey } from "@ktrader/live/open-hub"
 import { readLearning } from "@ktrader/live/trust"
+import type { Learning } from "@ktrader/live/trust"
 
 import { ActivityLog } from "./activity"
 import { kalshiClock } from "./clock"
@@ -63,6 +67,8 @@ import { OrderTimes, timesWords } from "./order-times"
 import { openRestartPlace } from "./restart-place"
 import { resultFinder } from "./result"
 import type { Books } from "./saved"
+import { createSelfLearning, learnedSoFar } from "./self-learning"
+import type { SelfLearningProcess } from "./self-learning-process"
 import { Trader } from "./trader"
 import type { TraceLine, TraderOptions } from "./trader"
 import { venueOpener } from "./venues"
@@ -108,6 +114,8 @@ export interface BotClients {
   passed?: () => number
   /** Where the signals to stop arrive: the process itself. */
   signals: Pick<NodeJS.EventEmitter, "on">
+  /** Starts a process that learns once in place of the web app: see `self-learning.ts`. Without it this bot never does. */
+  startSelfLearning?: (order: SelfLearningOrder) => SelfLearningProcess
   /** Takes one line of the log. Standard output unless told otherwise. */
   write?: (line: string) => void
 }
@@ -316,8 +324,18 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
       coinNews.set(name, known)
       return known
     }
+    const { startSelfLearning } = clients
+    const selfLearning =
+      startSelfLearning &&
+      createSelfLearning({
+        clock,
+        log,
+        start: startSelfLearning,
+        readRun: (job) => readRun(store, job),
+      })
     const refresh = async (): Promise<void> => {
       const now = clock.now()
+      const got: { learning?: Learning; nightly?: NightlyReading } = {}
       const read = async (
         tell: (problem: string | null, now: number) => void,
         part: Promise<string | null>
@@ -341,6 +359,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
         read(
           tellOfInputs.learned,
           readLearning(store).then((learning) => {
+            got.learning = learning
             desk.update({ learned: learning.learned })
             return learnedProblem(learning, traded(), now)
           })
@@ -350,6 +369,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
           tellOfInputs.nightly,
           readNightly().then(
             (reading) => {
+              got.nightly = reading
               desk.update({ nightly: reading.numbers })
               return nightNews(reading, traded("nightly"), now)
             },
@@ -368,6 +388,16 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
           })
         ),
       ])
+      // By Kalshi's time only: a computer whose clock is wrong would find everything late.
+      if (got.learning && got.nightly && clock.measure.ahead() !== null)
+        selfLearning?.look(
+          now,
+          learnedSoFar(got.learning, got.nightly, {
+            usual: traded(),
+            nightly: traded("nightly"),
+            nights: traded("nightly"),
+          })
+        )
       // Nothing is opened on a coin whose official index is away. Bitcoin never has this problem: see the desk.
       for (const { series, coin } of desk.followed())
         tellOf(`${coin.name}'s official index`)(desk.problem(series, now), now)
@@ -465,6 +495,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
           event: "bot_told_to_stop",
         })
         for (const { trader } of bots) trader.leave()
+        selfLearning?.stop()
       })
     clients.signals.on("unhandledRejection", (error) => {
       log(
@@ -541,6 +572,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
 
     // One look after the other. Neither bot waits for the other.
     await Promise.all(loops.map(({ loop }) => loop.run()))
+    selfLearning?.stop()
     stopRefreshing()
     stopAsking()
     leave()

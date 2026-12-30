@@ -25,7 +25,7 @@ type Nights = NonNullable<BotStatusDetails["nights"]>
 export const onNight = (seen: LiveView): LiveView =>
   seen.nightTs == null ? { ...seen, model: null, blended: null } : seen
 
-const listed = (names: readonly string[]): string =>
+export const listed = (names: readonly string[]): string =>
   names.length < 3
     ? names.join(" and ")
     : `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`

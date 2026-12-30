@@ -26,7 +26,7 @@ export function seriesLearned(
   return PAST_SERIES.filter((one) => traded.includes(one))
 }
 
-const minuteOf = (ts: number): string =>
+export const minuteOf = (ts: number): string =>
   `${new Date(ts).toISOString().slice(0, 16).replace("T", " ")} UTC`
 
 /** One sentence for each `traded` series whose learning has stopped. */

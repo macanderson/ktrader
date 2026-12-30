@@ -1,6 +1,7 @@
 /**
  * When each scheduled job last ran, and when it last did what it is there for.
- * `/api/jobs/health` reads it. One small document per job, so that two jobs that
+ * `/api/jobs/health` reads it, and a bot that learned in place of two of them
+ * (`apps/bot/src/self-learning.ts`). One small document per job, so that two jobs that
  * end together do not get in each other's way.
  */
 import type { DocumentStore } from "@ktrader/db"
@@ -56,14 +57,18 @@ export const saveRun = (
     failed,
   }))
 
+/** How one job last did. Null when it has not ended a run yet. */
+export const readRun = async (
+  store: DocumentStore,
+  job: JobName
+): Promise<JobRun | null> => (await documentOf(job).load(store)).value
+
 /** How every job last did. Null for one that has not ended a run yet. */
 export async function readRuns(
   store: DocumentStore
 ): Promise<Record<JobName, JobRun | null>> {
   const found = await Promise.all(
-    JOBS.map(
-      async (job) => [job, (await documentOf(job).load(store)).value] as const
-    )
+    JOBS.map(async (job) => [job, await readRun(store, job)] as const)
   )
   return Object.fromEntries(found) as Record<JobName, JobRun | null>
 }
