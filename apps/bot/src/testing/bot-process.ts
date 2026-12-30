@@ -5,11 +5,11 @@
  */
 import { EventEmitter } from "node:events"
 
-import type { BotControl, LiveEvent, Rule } from "@ktrader/core"
+import type { BotControl, LiveEvent, MarketSpec, Rule } from "@ktrader/core"
 import { CONTRACT } from "@ktrader/core"
 import type { DocumentStore } from "@ktrader/db"
 import { changeBotControl, memoryStore, readBotState } from "@ktrader/db"
-import { upDownOf } from "@ktrader/kalshi/coins"
+import { coinOfTicker } from "@ktrader/kalshi/coins"
 import { StepClock } from "@ktrader/kalshi/testing/step-clock"
 import type { OpenHubOptions } from "@ktrader/live/open-hub"
 
@@ -18,13 +18,27 @@ import { runBot } from "../start"
 import type { BotClients } from "../start"
 import { LIMITS, market, OPEN, OWNER, ruleWith } from "./bench"
 
-const START = OPEN + 60_000
+export const START = OPEN + 60_000
 export const TICKER = "TEST-1"
-const LOOK_MS = 250
+/** Fresh prices come this often. */
+export const LOOK_MS = 250
+/** The strike of every coin but Bitcoin, and what its index says at first. */
+const OTHER_PRICE = 3_000
 export const [BITCOIN, ETHER] = ["KXBTC15M", "KXETH15M"] as const
 /** The one market that the made-up hub of a series lists. */
 export const tickerOf = (series: string): string =>
   series === BITCOIN ? TICKER : `${series}-1`
+
+/** The market of a series as the stream lists it. Bitcoin's names no coin, as at Kalshi. */
+export function marketOf(series: string): MarketSpec {
+  const named = { ticker: tickerOf(series), seriesTicker: series }
+  const coin = coinOfTicker(series)
+  return market(
+    series === BITCOIN
+      ? named
+      : { ...named, coin: coin?.id, floorStrike: OTHER_PRICE }
+  )
+}
 
 /** Bids next to the best bid and waits there. */
 export const WAITS = ruleWith({
@@ -64,8 +78,8 @@ export function processWith(env: Env, changes: Partial<BotClients> = {}) {
   }
   const hub = hubFor(BITCOIN)
   const seen = { databases: 0, minutes: 0 }
-  /** Whether the official index of the other coins arrives. */
-  const index = { isAway: false }
+  /** The official index of the other coins: whether it arrives, and what it says. */
+  const index = { isAway: false, price: OTHER_PRICE }
 
   const prices = (series: string): LiveEvent[] => {
     const ts = step.now()
@@ -90,8 +104,13 @@ export function processWith(env: Env, changes: Partial<BotClients> = {}) {
         : [
             {
               type: "index",
-              coin: upDownOf(series)!.coin.id,
-              tick: { ts, provenTs: ts, value: 3_000, source: "official" },
+              coin: coinOfTicker(series)?.id,
+              tick: {
+                ts,
+                provenTs: ts,
+                value: index.price,
+                source: "official",
+              },
             } as const,
           ]),
     ]
@@ -109,7 +128,7 @@ export function processWith(env: Env, changes: Partial<BotClients> = {}) {
       const one = hubFor(series)
       const markets: LiveEvent = {
         type: "markets",
-        markets: [market({ ticker: tickerOf(series), seriesTicker: series })],
+        markets: [marketOf(series)],
       }
       return {
         start() {
