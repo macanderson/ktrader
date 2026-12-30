@@ -8,7 +8,14 @@
  * rule may only see, and sell, what it bought.
  */
 import { PRICE_ONE } from "@ktrader/core"
-import type { Fill, Micros, Order, OrderRequest, Position } from "@ktrader/core"
+import type {
+  Ending,
+  Fill,
+  Micros,
+  Order,
+  OrderRequest,
+  Position,
+} from "@ktrader/core"
 import { legIdOf, legsOf, orderPrefix } from "@ktrader/core/plan-legs"
 import type { DefaultSeries, TradedLeg } from "@ktrader/core/plan-legs"
 import { flatPosition } from "@ktrader/core/risk/account"
@@ -173,7 +180,7 @@ export function partFill(
   parts: Parts,
   run: LegRun,
   fill: Fill,
-  result: "yes" | "no" | undefined
+  result: Ending | undefined
 ): PartsBooked {
   const { legs } = run
   if (legs === undefined || !isOrderOf(run.id, fill.clientId))
@@ -222,7 +229,7 @@ export function partFill(
 export function partResult(
   parts: Parts,
   ticker: string,
-  result: "yes" | "no"
+  result: Ending
 ): {
   parts: Parts
   gains: (PartsBooked["gains"][number] & { runId: string })[]

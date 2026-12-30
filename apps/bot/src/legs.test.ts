@@ -626,6 +626,11 @@ describe("what each strategy holds", () => {
       { runId: "r1", leg: "a", pnl: DOLLAR, fees: 0 },
       { runId: "r1", leg: "b", pnl: -0.5 * DOLLAR, fees: 0 },
     ])
+    // Settled at 40 cents, YES loses 10 cents on each of two and NO makes 10.
+    expect(partResult(parts, "BTC15-1", 4_000).gains).toEqual([
+      { runId: "r1", leg: "a", pnl: -0.2 * DOLLAR, fees: 0 },
+      { runId: "r1", leg: "b", pnl: 0.1 * DOLLAR, fees: 0 },
+    ])
   })
 
   const held = (
