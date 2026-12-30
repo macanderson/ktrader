@@ -130,7 +130,7 @@ describe("ladderHours", () => {
   it("keeps nothing of the memory of the saved day that its levels came from", () => {
     const held = hours.flatMap(({ strikes }) =>
       strikes.flatMap((strike) =>
-        Object.values(strike).filter(ArrayBuffer.isView)
+        Object.values(strike).filter((column) => ArrayBuffer.isView(column))
       )
     )
     // Four strikes an hour with eight columns each.
