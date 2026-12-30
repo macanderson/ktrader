@@ -205,7 +205,8 @@ is in the server's environment only, never in the repository.
 `runHistory` in `jobs/history.ts`. It builds the datasets a backtest can run on:
 Bitcoin's two, and one for the up-or-down series of every other coin in the list of
 coins (`packages/kalshi/src/coin-rows.ts`). A coin that is added there gets its
-dataset by itself.
+dataset by itself. A day on which a price is never made (`tradingHours` of its row) is
+passed over: it is neither empty nor missing.
 
 | Id           | Series      | Kind     | Title                   |
 | ------------ | ----------- | -------- | ----------------------- |
