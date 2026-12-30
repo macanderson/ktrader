@@ -820,6 +820,9 @@ describe("what an action will do", () => {
     ).toBe(
       "Each trade is for 20 contracts. An order is for 20 contracts at most. There is no limit on what it may lose in a day."
     )
+    expect(
+      startReal({ ...REAL_LIMITS, maxOrderContracts: 0.29 }, twenty)[1]
+    ).toContain("An order is for 0.29 contracts at most.")
     // Where the stake does not follow the measured edge, nothing says that it does.
     const fixed = { ...REAL_MONEY, edge: { ...DEFAULT_EDGE, follows: false } }
     expect(startReal(REAL_LIMITS, fixed)[1]).toBe(

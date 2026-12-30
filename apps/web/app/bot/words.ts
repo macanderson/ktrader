@@ -48,7 +48,12 @@ import {
   versionName,
 } from "@ktrader/core/strategy/catalog"
 import type { EngineGap } from "@ktrader/core/strategy/version"
-import { CONTRACT, DOLLAR, opposite } from "@ktrader/core/units"
+import {
+  CONTRACT,
+  DOLLAR,
+  opposite,
+  qtyFromContracts,
+} from "@ktrader/core/units"
 import type { FeedState } from "@ktrader/ui/lib/contract"
 import {
   ago,
@@ -899,7 +904,7 @@ function stakeWords({
   const order =
     maxOrderContracts === null
       ? ""
-      : `An order is for ${contractWords(maxOrderContracts * CONTRACT)} at most. `
+      : `An order is for ${contractWords(qtyFromContracts(maxOrderContracts))} at most. `
   // A share of the account counts only where the trading settings do.
   const dayLimit = usesMoney(control)
     ? lossLimit("maxDailyLoss", money, limits)
@@ -1188,7 +1193,7 @@ export function commandWords({ command, outcome }: CommandEntry): LogWords {
       case "paper_run":
         return command.starts ? "Start the paper run" : "End the paper run"
       case "size":
-        return `Change the order size to ${contractWords(command.contracts * CONTRACT)}`
+        return `Change the order size to ${contractWords(qtyFromContracts(command.contracts))}`
       case "clear":
         return "Clear a lost order"
       case "move":
