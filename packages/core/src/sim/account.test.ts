@@ -911,6 +911,15 @@ describe("an account that trades a rule", () => {
         end: 5_000 * DOLLAR + won(3_000.01),
         beyondOffer: 1,
       })
+      // 0.29 times 100 is a little less than 29 to a computer. An order for 0.29 is still no larger than an offer of 0.29.
+      const part = money(
+        { kind: "contracts", contracts: 0.29 },
+        { usualOffer: 0.29 }
+      )
+      expect(trade(BUY, [calm()], part)).toMatchObject({
+        end: 100 * DOLLAR + won(0.29),
+        beyondOffer: 0,
+      })
     })
 
     it("counts nothing when the settings say so", () => {
@@ -1270,6 +1279,49 @@ describe("markets that are open at the same time", () => {
     expect(yes.fees).toBe(fees)
     expect(no.fees).toBe(fees)
     expect(yes.end - no.end).toBe(9_660_000)
+  })
+})
+
+describe("a rule that buys only in the last minute of a market", () => {
+  const lastMinute = ruleWith({ filters: { secondsLeft: { min: 0, max: 60 } } })
+  const all = money({ kind: "percent", percent: 100 })
+  /** One market after the other. Each opens at the moment the one before it closes. */
+  const inARow = (results: readonly ("yes" | "no")[]): MarketBars[] =>
+    results.map((result, i) =>
+      calm({ ticker: `TEST-${i}`, openTs: OPEN + i * 15 * MINUTE, result })
+    )
+
+  it("has the money of each market again for the next one", () => {
+    // $100 buy 193.21 contracts a minute before the close. They win, and the $193.2238 buy 373.36 in the last
+    // minute of the next market. Those lose. The cent that was kept for rounding buys 0.01, which wins, and
+    // the 1.48¢ of then buy 0.02, which lose.
+    const markets = inARow(["yes", "no", "yes", "no"])
+    expect(trade(lastMinute, markets, all)).toMatchObject({
+      end: 100 * DOLLAR + won(193.21) - paid(373.36) + won(0.01) - paid(0.02),
+      trades: 4,
+      skipped: 0,
+      missed: 0,
+    })
+  })
+
+  it("buys nothing where its order would arrive at the close, and holds no money for it", () => {
+    const late = { reaction: { kind: "hand", delayMs: MINUTE } } as const
+    const result = trade(lastMinute, inARow(["yes", "yes"]), all, late)
+    expect(result).toMatchObject({
+      end: 100 * DOLLAR,
+      trades: 0,
+      skipped: 0,
+      unstaked: 0,
+      missed: 0,
+    })
+    // One moment earlier it arrives, and all of the money is there both times.
+    const inTime = { reaction: { kind: "hand", delayMs: MINUTE - 1 } } as const
+    expect(trade(lastMinute, inARow(["yes", "no"]), all, inTime)).toMatchObject(
+      {
+        end: 100 * DOLLAR + won(193.21) - paid(373.36),
+        trades: 2,
+      }
+    )
   })
 })
 

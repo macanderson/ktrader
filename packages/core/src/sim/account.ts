@@ -403,7 +403,7 @@ export function runAccount(input: AccountInput): AccountResult {
       ? MOST_QTY
       : Math.min(qtyFromContracts(settings.mostContracts), MOST_QTY)
   /** An order of more than this is more than the best price usually offers. */
-  const offered = usualOffer === null ? Infinity : usualOffer * CONTRACT
+  const offered = usualOffer === null ? Infinity : qtyFromContracts(usualOffer)
   const inTurns = input.rule.every !== undefined
 
   /** The account, with every market counted as of its last step. */
