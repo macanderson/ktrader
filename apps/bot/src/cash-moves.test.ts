@@ -2,8 +2,9 @@ import { DOLLAR } from "@ktrader/core"
 import type { CashPlace, CashTransfer } from "@ktrader/core"
 import { describe, expect, it } from "vitest"
 
-import { CashMoves, hearLists, nextMove, NO_MOVES } from "./cash-moves"
-import type { CashBooks, CashLists } from "./cash-moves"
+import { hearLists, nextMove, NO_MOVES } from "./cash-lists"
+import type { CashBooks, CashLists } from "./cash-lists"
+import { CashMoves } from "./cash-moves"
 
 /** The exchange of the bot's markets, and the one where money is paid in. */
 const HERE = 2

@@ -280,8 +280,9 @@ import {
   withUnbooked,
 } from "./books"
 import { CashWatch } from "./cash"
-import { CashMoves, cashWords, exchangeName, NO_MOVES } from "./cash-moves"
-import type { OpenMove } from "./cash-moves"
+import { cashWords, exchangeName, NO_MOVES } from "./cash-lists"
+import type { OpenMove } from "./cash-lists"
+import { CashMoves } from "./cash-moves"
 import { CLOCK_GAP_MS } from "./clock"
 import type { RunGain } from "./books"
 import {

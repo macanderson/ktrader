@@ -30,7 +30,7 @@ import type { BotHistory, BotSaved, SavedRun } from "@ktrader/db"
 import { CRYPTO_SHARD } from "@ktrader/kalshi/portfolio"
 
 import type { Shares } from "./books"
-import type { CashBooks } from "./cash-moves"
+import type { CashBooks } from "./cash-lists"
 import { gainsOf, isOrderOf, partsOf } from "./legs"
 import type { LegGains, Parts } from "./legs"
 import { edgeBooksOf } from "./edge"
