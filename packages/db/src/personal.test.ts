@@ -497,6 +497,17 @@ describe("the bot's record", () => {
       1
     )
     expect(await personal.listTradeTallies(db, first, "demo")).toEqual([])
+    const only = await personal.listTradeTallies(
+      db,
+      first,
+      "paper",
+      10,
+      new Map(),
+      "run-2"
+    )
+    expect(only.map(({ runId, ticker }) => [runId, ticker])).toEqual([
+      ["run-2", "WON"],
+    ])
   })
 
   it("adds the fills up for each strategy of a set, as the ids of its orders name it", async () => {

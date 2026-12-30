@@ -4,6 +4,7 @@ import {
   choiceIn,
   choiceKey,
   choiceOf,
+  choiceProblem,
   choiceWords,
   EVERY_CONTRACT,
   isChosen,
@@ -41,7 +42,7 @@ describe("which contracts a choice means", () => {
   })
 
   it("can be a series that is not in the list, by its ticker", () => {
-    expect(chosen({ class: "other" })).toEqual([WEATHER])
+    expect(chosen({ class: "unknown" })).toEqual([WEATHER])
     expect(chosen({ asset: "KXHIGHNY" })).toEqual([WEATHER])
   })
 
@@ -51,7 +52,9 @@ describe("which contracts a choice means", () => {
       "KXEURUSDAH",
     ])
     expect(
-      seriesChosen(choiceOf({ asset: "BTC,KXHIGHNY", kind: "above-60,other" }))
+      seriesChosen(
+        choiceOf({ asset: "BTC,KXHIGHNY", kind: "above-60,unknown" })
+      )
     ).toEqual(["KXBTCD", "KXHIGHNY"])
   })
 
@@ -85,22 +88,43 @@ describe("a choice in an address", () => {
   })
 })
 
+describe("a choice that a program asks for", () => {
+  it.each([
+    {},
+    { class: "crypto,currencies", asset: "", kind: ["updown-15"] },
+    { class: "unknown", asset: "BTC,KXHIGHNY", kind: "unknown" },
+  ])("is taken when each id names something: %j", (params) => {
+    expect(choiceProblem(params)).toBeNull()
+  })
+
+  it("is refused with the ids there are, and never read as every contract", () => {
+    expect(choiceProblem({ class: "crypto,metals" })).toBe(
+      'There is no class "metals". These are: crypto, currencies, stock-indexes, commodities, interest-rates, unknown.'
+    )
+    expect(choiceProblem({ asset: "Bitcoin" })).toMatch(
+      /^There is no asset "Bitcoin"\. These are: BTC, ETH, .* A series that is not in the list is chosen by its ticker\.$/
+    )
+    expect(choiceProblem({ kind: "updown" })).toMatch(/updown-15, above-60/)
+    expect(choiceProblem({ asset: "<b>" })).toMatch(/no asset "<b>"/)
+  })
+})
+
 describe("what can be chosen", () => {
   it("is what the contracts have, once each and in the order of the list", () => {
     const { class: classes, asset, kind } = optionsAmong(ALL, EVERY_CONTRACT)
-    expect(names(classes)).toEqual(["Crypto", "Currencies", "Other"])
+    expect(names(classes)).toEqual(["Crypto", "Currencies", "Unknown"])
     expect(names(asset)).toEqual(["Bitcoin", "Ethereum", "Euro", "KXHIGHNY"])
     expect(names(kind)).toEqual([
       "15-minute up or down",
       "Hourly levels",
-      "Other",
+      "Unknown",
     ])
   })
 
   it("is the assets and kinds of the chosen classes, and what is chosen already", () => {
     const choice = choiceOf({ class: "currencies", asset: "GOLD" })
     const options = optionsAmong(ALL, choice)
-    expect(names(options.class)).toEqual(["Crypto", "Currencies", "Other"])
+    expect(names(options.class)).toEqual(["Crypto", "Currencies", "Unknown"])
     expect(names(options.asset)).toEqual(["Euro", "Gold"])
     expect(names(options.kind)).toEqual(["15-minute up or down"])
   })

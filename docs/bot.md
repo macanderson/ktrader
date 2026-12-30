@@ -678,7 +678,16 @@ the migration; `packages/db/scripts/README.md` has the commands to do it by hand
 losses of the average size to cancel out. The panel "Runs" lists the 20 newest runs with their
 markets, orders, contracts and profit in dollars. Profit and orders below it are those of the
 run that is chosen there. The newest 5,000 lines are read, one for
-each market of a run.
+each strategy of a run on each market.
+
+**One kind of contract, or several.** `class`, `asset` and `kind` in `GET /api/bot/history` choose
+contracts (`packages/kalshi/src/contract-choice.ts`), and `bot_history` and `bot_status` take the
+same. Orders, record, runs, curve, signals and noted prices are then about those contracts alone,
+and `record.every` has the sums of all beside them. `record.all.parts` has a row for each strategy
+on each series (`packages/core/src/strategy/traded-parts.ts`). They add up to the whole: what no
+strategy or no list explains has a row too. The bot writes its profit curve down for all contracts
+together, so the curve of a choice is made of its results (`records/profit-curve.ts`), and an open
+position is in it only once its market has ended.
 
 **Deleting a run.** A run on paper that has ended can be deleted there, for example when a
 mistake in the code made its numbers wrong. It goes whole: the run, its orders, its fills

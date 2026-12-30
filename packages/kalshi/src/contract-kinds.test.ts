@@ -46,12 +46,12 @@ describe("what the contracts of a series are", () => {
     ])
   })
 
-  it("keeps the ticker of a series that is not in the list, in a class of its own", () => {
+  it("calls a series that is not in the list unknown, and keeps its ticker", () => {
     expect(factsOf("KXHIGHNY-27JAN05-B53.5")).toEqual({
       series: "KXHIGHNY",
-      class: { id: "other", name: "Other" },
+      class: { id: "unknown", name: "Unknown" },
       asset: { id: "KXHIGHNY", name: "KXHIGHNY" },
-      kind: { id: "other", name: "Other" },
+      kind: { id: "unknown", name: "Unknown" },
     })
     expect(placeOf("KXHIGHNY")).toBe(SERIES_FACTS.length)
     expect(placeOf("KXBTC15M-27JAN051530-30")).toBe(0)

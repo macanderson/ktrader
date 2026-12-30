@@ -7,7 +7,7 @@
  * Nothing chosen is everything. Two assets are the contracts of either, and an
  * asset with a kind are the contracts that are both.
  */
-import { factsOf, placeOf, SERIES_FACTS } from "./contract-kinds"
+import { factsOf, placeOf, SERIES_FACTS, UNKNOWN } from "./contract-kinds"
 import type { Named, SeriesFacts } from "./contract-kinds"
 
 /** What contracts are chosen by. It is also the name of the parameter in an address. */
@@ -34,6 +34,8 @@ const fits = (
 export const isChosen = (choice: ContractChoice, ticker: string): boolean =>
   FACETS.every((facet) => fits(choice, factsOf(ticker), facet))
 
+const LISTED_ASSETS = new Set(SERIES_FACTS.map(({ asset }) => asset.id))
+
 /**
  * The tickers of the chosen series, for whoever asks a table that names the series of
  * every row: those of the list, and one that is not in it when it was chosen by its
@@ -44,7 +46,7 @@ export const seriesChosen = (choice: ContractChoice): string[] => [
     isChosen(choice, series) ? [series] : []
   ),
   ...choice.asset.filter(
-    (id) => placeOf(id) === SERIES_FACTS.length && isChosen(choice, id)
+    (id) => !LISTED_ASSETS.has(id) && isChosen(choice, id)
   ),
 ]
 
@@ -58,14 +60,43 @@ export type ChoiceParams = Partial<
   Record<Facet, string | readonly string[] | null>
 >
 
+/** Every id that is asked for, once, whether it can be one or not. */
+const asked = (params: ChoiceParams, facet: Facet): string[] => [
+  ...new Set([params[facet] ?? []].flat().flatMap((one) => one.split(","))),
+]
+
 /** The choice that these parameters name. What cannot be an id is left out. */
 export function choiceOf(params: ChoiceParams): ContractChoice {
   const read = (facet: Facet): string[] =>
-    [...new Set([params[facet] ?? []].flat().flatMap((one) => one.split(",")))]
+    asked(params, facet)
       .filter((id) => ID.test(id))
       .sort()
       .slice(0, MOST_IDS)
   return { class: read("class"), asset: read("asset"), kind: read("kind") }
+}
+
+/** Every ticker of a series at Kalshi begins like this. */
+const SERIES_TICKER = /^KX[A-Z0-9]{1,38}$/
+
+/**
+ * What is wrong with these parameters, in one sentence that names the ids there are. Null
+ * when each names something. For whoever answers a program: an id that nothing has would
+ * read as "no trades there", and one that `choiceOf` drops as every contract.
+ */
+export function choiceProblem(params: ChoiceParams): string | null {
+  for (const facet of FACETS) {
+    const known = new Set(SERIES_FACTS.map((one) => one[facet].id))
+    if (facet !== "asset") known.add(UNKNOWN.id)
+    const wrong = asked(params, facet).find(
+      (id) =>
+        id !== "" &&
+        !known.has(id) &&
+        !(facet === "asset" && SERIES_TICKER.test(id))
+    )
+    if (wrong !== undefined)
+      return `There is no ${facet} "${wrong.slice(0, 40)}". These are: ${[...known].join(", ")}.${facet === "asset" ? " A series that is not in the list is chosen by its ticker." : ""}`
+  }
+  return null
 }
 
 /** The choice of an address. */

@@ -466,6 +466,7 @@ describe("the page's side of the bot", () => {
           fillRate: 1,
         },
         recent: [trade],
+        parts: [],
       }
       return {
         ...history(ask),
@@ -474,6 +475,7 @@ describe("the page's side of the bot", () => {
           mode: "paper",
           all: view,
           run: null,
+          every: { all: view, run: null },
           runs: [],
           isCut: false,
         },

@@ -582,13 +582,16 @@ async function withPayouts<T extends TradeTally>(
  * 5,000. Postgres adds the fills up, so that only one line a market is sent.
  * For a market that was settled between yes and no the result is what one YES
  * contract paid. `noted` are the payouts that are not in the database yet.
+ *
+ * @param only The id of the one run to read. Left out, every run in this mode.
  */
 export async function listTradeTallies(
   db: Db,
   { userId }: Viewer,
   mode: RunMode,
   limit = 5_000,
-  noted: ReadonlyMap<string, Price> = new Map()
+  noted: ReadonlyMap<string, Price> = new Map(),
+  only?: string
 ): Promise<RunTally[]> {
   const { ticker, runId } = botFills
   const columns = tallyColumns()
@@ -600,7 +603,13 @@ export async function listTradeTallies(
       and(eq(botRuns.userId, botFills.userId), eq(botRuns.id, runId))
     )
     .leftJoin(outcomes, eq(outcomes.ticker, ticker))
-    .where(and(eq(botFills.userId, userId), eq(botRuns.mode, mode)))
+    .where(
+      and(
+        eq(botFills.userId, userId),
+        eq(botRuns.mode, mode),
+        only === undefined ? undefined : eq(runId, only)
+      )
+    )
     .groupBy(runId, ticker, outcomes.result)
     .orderBy(desc(columns.ts), desc(ticker), desc(runId))
     .limit(pageSize(limit, 5_000))

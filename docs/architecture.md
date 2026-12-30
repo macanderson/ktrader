@@ -122,7 +122,18 @@ a rule was tested on that series' own history (`tested`, read through
 `TESTED_SERIES`): those are the series to offer where a strategy is given a series
 to trade. Every series is heard, kept, and learned from either way, and a bot trades
 whatever series its owner's plan names. A row says nothing about what a rule earns
-on a coin. A hub is about one series and its coin (`createHub({ of })`): the coin's
+on a coin.
+
+**Kinds of contract.** The same file says for every series what it is about: its asset, the
+class of that asset (crypto, currencies, stock indexes, commodities, interest rates), and
+what its contracts ask and for how long. A new kind is one row there. `contract-kinds.ts` beside it turns
+a market into those three facts, and `contract-choice.ts` is the one way to choose contracts by
+them: in the address of a page, in `GET /api/bot/history` and in the capabilities. Within a
+facet any of the chosen ids will do, and the facets narrow each other. A series without a row is
+"Unknown" and keeps its ticker as its asset, so it counts in the whole and never as Bitcoin. A row
+of an asset that is no coin names contracts and does no more: nothing reads their prices.
+
+A hub is about one series and its coin (`createHub({ of })`): the coin's
 own index, its own contracts, and its own estimate from the exchanges' price of that
 coin. Bitcoin's hub also carries Bitcoin's hourly contracts. Whoever builds an
 engine for a hub takes the coin from the hub (`hub.of`), as the minute job does. A
