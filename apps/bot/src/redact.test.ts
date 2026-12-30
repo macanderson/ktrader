@@ -138,6 +138,18 @@ describe("the output of the process", () => {
     expect(stdout).not.toMatch(HIDDEN)
   })
 
+  it("still says the reason when the error behind it cannot be read", () => {
+    const { stdout } = crashWith(
+      `throw new Error("Lost", { cause: Object.create(null) })`
+    )
+    expect(JSON.parse(stdout)).toMatchObject({
+      message: "The bot crashed: Lost.",
+      detail: expect.stringContaining(
+        "Caused by: Something that cannot be read"
+      ) as string,
+    })
+  })
+
   it("uses the other output when the first takes nothing", () => {
     const readOnly = openSync(devNull, "r")
     try {
