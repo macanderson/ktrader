@@ -510,9 +510,9 @@ export class Connection {
     return { ms: Math.max(least, Math.min(most, 0)), doubt: most - least }
   }
 
-  /** The same when it says something. Null when the clocks may agree and may also be far apart. */
+  /** The same when it says something. Null when the clocks may agree and may also be far apart, and as long as it rests on dates that one wrong message could have given. */
   private clearGap(): { ms: number; doubt: number } | null {
-    const gap = this.gap()
+    const gap = this.agreed >= AGREED ? this.gap() : null
     const isDoubtful =
       !gap || (gap.doubt > DOUBT_MS && Math.abs(gap.ms) < 2 * DOUBT_MS)
     return isDoubtful ? null : gap
@@ -846,8 +846,8 @@ export class Connection {
       const agreed = early > ODD_MS || late > ODD_MS ? 0 : this.agreed
       this.forgetGap()
       this.agreed = agreed
-      // It was worked out from a date in the future.
-      if (late > ODD_MS) this.pongTs = null
+      // Both were in the future.
+      if (late > ODD_MS) this.pongTs = this.sentTs = null
     }
     this.agreed += 1
     this.odd = 0
@@ -866,7 +866,7 @@ export class Connection {
         !this.mostAhead || most <= this.mostAhead.ms + drift(this.mostAhead)
       if (isPossible && isCloser) this.mostAhead = { ms: most, ts: heardTs }
     }
-    const gap = this.agreed >= AGREED ? this.clearGap() : null
+    const gap = this.clearGap()
     if (gap) this.options.measure?.set(gap.ms, gap.doubt)
     this.prove(sentTs, heardTs)
     return true
@@ -953,7 +953,8 @@ export class Connection {
     if (sentTs !== null && this.compareClocks(sentTs, this.heard)) {
       // Until now the only clock was ours, and what it said does not compare.
       if (this.sentTs === null) this.pongTs = null
-      this.sentTs = sentTs
+      // One that waited at Kalshi is news all the same. With its own date it would count as older than what is here.
+      this.sentTs = Math.max(sentTs, this.sentTs ?? -Infinity)
     }
     const owner = [...this.subscriptions.values()].find(
       ({ sid, command, strays }) =>

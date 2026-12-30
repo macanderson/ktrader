@@ -1386,6 +1386,15 @@ computer whose clock is hours off too. While the two clocks are half a second or
 apart, `status.clockGapMs`, the Bot page, the live log (`clock`) and the server's
 `health.json` say so. Nobody has to do anything about it.
 
+**A price with a wrong date.** Each price has two times: the one Kalshi gives it, and the
+latest moment by our own clock at which it was surely right (`ts` and `provenTs` in
+`packages/core/src/market.ts`). A price that was right later and has a far earlier date
+shows that the date before it was wrong (`isMisdated`). The hub then forgets every price
+and book and greets its listeners again, so the bot, the jobs and the pages go on with the
+right ones at once, and do not wait until the wrong date has passed. A reading of the
+official index that claims to be newer than the message that brought it takes the time of
+that message.
+
 **A bot whose time is set back.** Without a key, or when Kalshi said nothing in those 5
 seconds, the bot goes by the computer's clock until it knows better. When that clock is set
 back, or the first measurement shows that it ran ahead, every wait moves back with it:

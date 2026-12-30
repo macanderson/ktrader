@@ -514,7 +514,8 @@ describe("Connection", () => {
       running.push(exchange, connection)
       connection.start()
       // The first signature is turned down, and that answer says what time it is.
-      await eventually(() => expect(connection.isOpen).toBe(true))
+      await eventually(() => expect(news.heard).toEqual(["open "]))
+      for (let n = 0; n < 3; n++) exchange.announce({ event_type: "created" })
       await eventually(() => expect(connection.clockGapMs).not.toBeNull())
       expect(connection.clockGapMs).toBeCloseTo(-offMs, -3)
       // From then on it is known from the messages.
@@ -1020,6 +1021,10 @@ describe("Connection, message by message", () => {
         line.pong()
         wait(60)
         say(40, gapMs)
+        say(40, gapMs)
+        // Two messages can have a wrong date.
+        expect(connection.clockGapMs).toBeNull()
+        say(40, gapMs)
         const least = connection.clockGapMs ?? NaN
         expect(Math.abs(least)).toBeLessThanOrEqual(Math.abs(gapMs))
         expect(Math.abs(least - gapMs)).toBeLessThanOrEqual(60)
@@ -1333,7 +1338,7 @@ describe("Connection, message by message", () => {
       connection.ping()
       line.pong()
       expect(connection.provenTs).toBe(NOON + 100 - 3_000)
-      say()
+      for (let n = 0; n < 3; n++) say()
       expect(connection.clockGapMs).toBe(3_000)
 
       // Set forward again: too old for a moment, never too young.
@@ -1343,7 +1348,7 @@ describe("Connection, message by message", () => {
       expect(connection.provenTs).toBeLessThanOrEqual(NOON + 200)
       connection.ping()
       line.pong()
-      say()
+      for (let n = 0; n < 3; n++) say()
       expect(connection.provenTs).toBe(NOON + 200)
       expect(connection.clockGapMs).toBe(0)
     })
