@@ -142,7 +142,7 @@ sets how rare a false alarm has to be. Nobody sets a threshold in cents, counts 
 | Results              | What a contract made after fees, minus its line                                   | `shortfallEvidence`               | The edge is gone. Slow: the result of a contract is far larger than its edge                                                   |
 | The price afterwards | The price some minutes after an order, minus what was paid                        | `shortfallEvidence`               | The market no longer moves our way. Much less noise, so much sooner. Silent for an edge that the market only pays at the close |
 | Our odds             | Our odds and the market's price at each decision, with the result                 | `oddsEvidence`                    | The market forecasts better than the model, on every market, traded or not                                                     |
-| Chances              | Signals a day, and the gap between our odds and the price                         | `rankAmong`, then `shiftEvidence` | The market has closed the gap. No result is needed, so days                                                                    |
+| Chances              | Signals a day, and the gap between our odds and the price                         | `addSignDay`                      | The market has closed the gap. No result is needed, so days                                                                    |
 | Orders               | Cost above the price seen, the share that fills, the age of the price at decision | `rankAmong`, then `shiftEvidence` | The way we trade got worse                                                                                                     |
 | Inputs               | Gaps and delays of each price source and of Kalshi's stream                       | `rankAmong`, then `shiftEvidence` | What the model reads has changed                                                                                               |
 
@@ -159,6 +159,13 @@ Rules that every use of the watch keeps:
 - **A rank compares a day only with days it could change places with.** `rankAmong` keeps its promise when
   that holds, and a season breaks it: a busy autumn makes every quiet spring day look like a fall. So such a
   sign ranks within days of the same kind, such as quiet, middle and wild, and the kinds are fixed first.
+- **A sign that is fed once a day and has to forget is `addSignDay` in `day-sign.ts`.** It reads a day against
+  the days of its own kind in a window before it, not against every day so far, so a level that moves slowly
+  for a reason that is no loss does not end in an alarm. The window has two prices, and the header of that
+  file says both: the promise of the run length is proven for a place among all values and only counted for a
+  window, and what the sign sees depends on its gap, the days right before a day that its window leaves out.
+  A gap is chosen on real days, by a rule that was written down first. Made-up days look better with a gap
+  whatever it costs, because they cannot show a level that moves for a reason that is no loss.
 - **`roundsToSee` says how long a drop takes to show.** A page that shows a level shows that number beside it.
 - **`refused` is watched too.** A detector that is fed nothing usable is silent, and silence is not good news.
 
