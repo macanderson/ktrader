@@ -11,6 +11,7 @@ import {
 } from "@ktrader/core/strategy/compare"
 import { PRICE_ONE } from "@ktrader/core/units"
 import {
+  became,
   betweenEach,
   dayOfYear,
   eachDollars,
@@ -102,6 +103,15 @@ export function backtestWords(
       ? "no trades"
       : `${perContract(stats.net)} after fees, ${stats.days < 2 ? "from one day only" : betweenEach(stats.net, stats.margin)}`
   return `${counted(count, "backtest")}, the newest on ${dayOfYear(ts)}: ${result}.`
+}
+
+/** What a sum of money became in the newest backtest. Null when that run did not work it out. */
+export function moneyWords(
+  backtested: StrategyRow["backtested"]
+): string | null {
+  if (backtested === null || backtested.account === null) return null
+  const { start, end, days } = backtested.account
+  return `${became(start, end)} in ${counted(Math.round(days), "day")}`
 }
 
 /** One bot against the test. */

@@ -35,6 +35,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import type { BotTools } from "../api/bot/service"
 import type { BotSide } from "../bot/side"
+import { recordEnd, recordStart } from "../../lib/backtest/server/record"
 import {
   readStrategiesPage,
   readStrategyResult,
@@ -295,6 +296,37 @@ describe("the Strategies page", () => {
       row: { ref: "trial:asked" },
     })
     expect(await readStrategyResult(tools, { hash: bodyHash(OWN) })).toBeNull()
+  })
+
+  it("knows from the record of runs what a sum became, and how often the rule traded", async () => {
+    const who = { userId: "money", role: "owner" } as const
+    const { db } = test
+    const store = blobStore()
+    const tools = toolsFor("money", store, () => Promise.resolve(db))
+    const { stats, verdict, ...started } = trial({
+      id: "money",
+      ts: NOW,
+      rule: EVERY_MINUTE,
+    })
+    const account = { start: 100_000_000, end: 124_000_000, days: 10 }
+    await recordStart(store, who, started.datasetId, {
+      ...started,
+      ruleHash: "hash",
+      from: NOW - 10 * DAY,
+      to: NOW,
+      end: null,
+    })
+    await recordEnd(store, who, started.datasetId, "money", {
+      ...{ kind: "result", ts: NOW, stats, verdict },
+      account,
+    })
+    await recordTrial(db, who, { ...started, stats, verdict })
+    const found = await readStrategyResult(tools, { bot: "paper" })
+    expect(found?.row.backtested).toMatchObject({
+      id: "money",
+      account,
+      tradesADay: stats.trades / 10,
+    })
   })
 
   it("says that the paper bot is on the 90-day run", async () => {

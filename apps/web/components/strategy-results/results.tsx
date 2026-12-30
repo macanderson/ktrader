@@ -23,6 +23,7 @@ import {
   comparedSide,
   compareWords,
   comparisonOf,
+  moneyWords,
   testAddress,
   testOf,
   testWords,
@@ -112,6 +113,7 @@ export function StrategyResults({
   const test = testOf(row)
   const about = side ?? comparedSide(row)
   const backtests = backtestWords(row.backtested)
+  const money = moneyWords(row.backtested)
   const columns: Column[] = [
     {
       name: "Test",
@@ -132,7 +134,17 @@ export function StrategyResults({
             "@4xl/results:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] @4xl/results:grid-rows-[auto_1fr]"
         )}
       >
-        <p className="max-w-[75ch]">{testWords(row)}</p>
+        <div className="grid max-w-[75ch] content-start gap-1.5">
+          {money !== null && (
+            <p>
+              <span className="text-lg headline">{money}</span>{" "}
+              <span className="text-ui text-muted-foreground">
+                in the newest backtest, with the trade size picked there
+              </span>
+            </p>
+          )}
+          <p>{testWords(row)}</p>
+        </div>
         {hasNumbers && (
           <div className="overflow-x-auto border-y @4xl/results:row-span-2">
             <table className="w-full text-ui">

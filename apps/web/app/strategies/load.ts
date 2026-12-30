@@ -28,6 +28,7 @@ import { readStrategies } from "@ktrader/live/strategies"
 import { type BotTools, MOST_TRADES, readBot } from "../api/bot/service"
 import { type BotSide, MODES_OF } from "../bot/side"
 import type { BotReading } from "../bot/api"
+import type { RunMoney } from "../../lib/backtest/api"
 import { readRecord } from "../../lib/backtest/server/record"
 import { logError } from "../../server/log"
 import { NEWEST_TRIALS, type StrategyRef } from "./names"
@@ -51,6 +52,8 @@ export interface Backtested {
   stats: BacktestStats
   /** How often it traded on the days of that test. Null when those days are not known. */
   tradesADay: number | null
+  /** What a sum of money became in it. Null for a run from before that was worked out. */
+  account: RunMoney | null
 }
 
 export interface Traded extends Pick<
@@ -160,7 +163,16 @@ async function readDatabase({
       hash,
       known
         ? { ...known, count: known.count + 1 }
-        : { count: 1, id, datasetId, ts, rule, stats, tradesADay: null }
+        : {
+            count: 1,
+            id,
+            datasetId,
+            ts,
+            rule,
+            stats,
+            tradesADay: null,
+            account: null,
+          }
     )
   }
   return { saved, backtests, runs: { paper, real } }
@@ -193,6 +205,7 @@ async function withRecord(
           ? {
               ...one,
               tradesADay: tradesADay(one.stats.trades, run.from, run.to),
+              account: (run.end?.kind === "result" && run.end.account) || null,
             }
           : one,
       ]

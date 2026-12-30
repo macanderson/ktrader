@@ -10,6 +10,7 @@ import {
   comparedSide,
   compareWords,
   comparisonOf,
+  moneyWords,
   testAddress,
   testOf,
   testWords,
@@ -75,6 +76,7 @@ const backtested = (
   rule: EVERY_MINUTE,
   stats: stats(more),
   tradesADay: null,
+  account: null,
 })
 
 const sentence = (one: StrategyRow): string => {
@@ -136,6 +138,15 @@ describe("what the tests say", () => {
     )
     expect(backtestWords(null)).toBeNull()
   })
+})
+
+it("says what a sum of money became, when the run worked it out", () => {
+  const account = { start: 100 * DOLLAR, end: 1_240 * DOLLAR, days: 180 }
+  expect(moneyWords({ ...backtested(), account })).toBe(
+    "$100 became $1,240 in 180 days"
+  )
+  expect(moneyWords(backtested())).toBeNull()
+  expect(moneyWords(null)).toBeNull()
 })
 
 describe("the bots against the test", () => {
