@@ -122,7 +122,7 @@ What the review found: ${findings === null ? "the review did not end. Review the
 1. Fix every finding, or answer it on the pull request with the reason why it is none. Push, and wait until all checks are green again.
 2. When a pull request is up to date with main, has all checks green on its last commit and no open thread, merge it (squash, with the head commit pinned). When main moved, merge main in and wait again.
 3. Update the notes of this lane on the branch handoff of macanderson/ktrader-data: the first word of "Status:" is done when it is.
-4. Give the lane back: \`${P} done ${lane.id} "what came out"\` when nothing is left that an agent can do, else \`${P} free ${lane.id} "what is missing, and why"\`. When \`done\` is refused, it says which work is left: finish that, and add \`--drop\` only for what you have read and nobody needs.`,
+4. Give the lane back: \`${P} done ${lane.id} "what came out"\` when nothing is left that an agent can do, else \`${P} free ${lane.id} "what is missing, and why"\`. When \`done\` is refused, it says which work is left: finish that, and add \`--drop\` only for what you have read and nobody needs. Then delete the folders that it names.`,
       { label: `land ${lane.id}`, phase: "Land", schema: LANDED }
     )
     return {

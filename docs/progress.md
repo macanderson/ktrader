@@ -62,6 +62,9 @@ Without it `start` fails and says so.
   somebody else claimed it since. Then it puts each saved part back below `~/ktrader-work`:
   a folder with its unsaved files unsaved again, a merge as a merge, a branch as a branch, a
   stash as a stash. `BRIEF.md` there says where all of it is, and what could not be put back.
+- `~/ktrader-work/.shared` has the history of each repository once per machine, and the
+  clones of all lanes borrow from it. Never delete it while a lane is open there. A checkout
+  of ktrader-data has 3 GB, so delete the folder of a lane when `done` says so.
 - Taking a lane again brings only what others saved in it since, into a new folder.
 - What a session does in the folders of a lane belongs to the lane, not to the session: its
   save shows it there, and whoever has the lane next gets it.
