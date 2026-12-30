@@ -66,7 +66,7 @@ describe("the bot's live log of its turns", () => {
     await desk.arm(TURNS)
     await pass(60, false)
     expect(of("minute")).toEqual([
-      "14 min left. Turn missed. There was no price.",
+      "14 min left. Turn missed. A price was missing.",
     ])
   })
 

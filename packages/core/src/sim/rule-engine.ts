@@ -245,7 +245,7 @@ const mayEnter = (filters: Filters, view: MarketView, ts: number): boolean =>
   whyKeptOut(filters, view, ts) === null
 
 /** The first filter that keeps the rule out, with the time taken as `ts`. Null when none does. */
-function whyKeptOut(
+export function whyKeptOut(
   filters: Filters,
   view: MarketView,
   ts: number

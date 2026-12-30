@@ -16,7 +16,7 @@ import { onGrid, onYesScale } from "../rules/side"
 import { CONTRACT, PRICE_ONE, priceFromCents } from "../units"
 import type { Price, Qty } from "../units"
 import { judgeTurn } from "./rule-engine"
-import type { Turn } from "./rule-engine"
+import type { KeptOut, Turn } from "./rule-engine"
 
 /** One side of the contract as its buyer sees it. */
 export interface SideReading {
@@ -171,7 +171,7 @@ export const emptyTurn = (
   spec: MarketSpec,
   turn: number,
   ts: number,
-  why: "paused" | "missed"
+  why: KeptOut | "paused" | "missed"
 ): TurnReading => ({
   ...nameOf(spec),
   turn,

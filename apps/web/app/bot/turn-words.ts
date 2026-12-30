@@ -26,7 +26,7 @@ const REASONS: Record<Reason, string> = {
     "there were no odds, as when the price of the coin is too old or missing",
   no_strike:
     "the hourly levels around the strike of the 15-minute window were not known",
-  no_price: "the contract had no price",
+  no_price: "a price of the contract was missing",
   old_price: "the contract's price was too old",
   open_order: "an earlier order was still open",
   not_seen: "the bot could not look in time",

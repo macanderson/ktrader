@@ -276,8 +276,8 @@ describe("the strike of the 15-minute window", () => {
     desk.list(windowAt(CLOSE, null), ...hourAt())
     await until(desk, QUARTER + 130_000, ONE)
     expect(sentBy(desk, trader)).toEqual([])
-    // At the start of the quarter, and at the end of its first two minutes.
-    expect((await countsOf(desk))?.run).toEqual({ no_strike: 3 })
+    // The start of the quarter is too early for the rule in any case. Then the end of its first two minutes.
+    expect((await countsOf(desk))?.run).toEqual({ early: 1, no_strike: 2 })
     expect(lines).toContain(
       "14 min left. Turn missed. The hourly levels around the strike of the 15-minute window are not known."
     )
@@ -293,7 +293,7 @@ describe("the strike of the 15-minute window", () => {
     desk.list(windowAt(CLOSE, 51_000), ...hourAt())
     await until(desk, QUARTER + 130_000, ONE)
     expect(sentBy(desk, trader)).toEqual([])
-    expect((await countsOf(desk))?.run).toEqual({ no_strike: 3 })
+    expect((await countsOf(desk))?.run).toEqual({ early: 1, no_strike: 2 })
   })
 
   it("is the one of the window that closes with the hour, not of another", async () => {

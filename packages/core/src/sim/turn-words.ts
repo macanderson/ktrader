@@ -4,7 +4,7 @@
  * that decide.
  */
 import type { MarketView } from "../engine"
-import { paidFor } from "../market"
+import { impliedOdds, paidFor } from "../market"
 import type { Ending, MarketSpec, Side } from "../market"
 import { contractsText } from "../orders"
 import type { Fill, OrderRequest, Position } from "../orders"
@@ -13,7 +13,8 @@ import type { Rule } from "../rule"
 import { edgeAt, entryPrice, isEdgeTooLarge } from "../rules/signal"
 import { onYesScale } from "../rules/side"
 import { CENT, DOLLAR } from "../units"
-import type { RuleState, Turn } from "./rule-engine"
+import { whyKeptOut } from "./rule-engine"
+import type { KeptOut, RuleState, Turn } from "./rule-engine"
 import { isTooLarge } from "./turn-reading"
 import type { TurnReading } from "./turn-reading"
 
@@ -119,7 +120,7 @@ export function turnWords(
 const UNDECIDED: Record<Undecided, string> = {
   open_order: "An earlier order was still open.",
   most_buys: "The rule has bought as often as it may in this window.",
-  no_price: "There was no price.",
+  no_price: "A price was missing.",
   old_price: "The price was too old.",
   no_odds: "There were no odds.",
   no_strike:
@@ -130,18 +131,44 @@ const UNDECIDED: Record<Undecided, string> = {
 
 export const undecidedWords = (why: Undecided): string => UNDECIDED[why]
 
-/** Why a turn is not decided yet, going by one look at it. */
+/**
+ * Why a turn is not decided yet, going by one look at it.
+ *
+ * A filter that keeps the rule out goes before whatever is missing: with odds and a
+ * price the rule would have bought nothing either, so no purchase was lost.
+ *
+ * @param waitsFor What the bot itself waits for before it lets the rule decide. The prices of `view` do not count then.
+ */
 export function whyUndecided(
-  { entry, maxEntries }: Rule,
+  { entry, filters, maxEntries }: Rule,
   { entries }: RuleState,
-  { orders, bid, ask, ...view }: MarketView
-): Undecided {
-  if (orders.length > 0) return "open_order"
-  if (entries >= maxEntries) return "most_buys"
-  if (bid === null && ask === null) return "no_price"
-  if (entry.kind === "edge" && view[entry.odds] === null) return "no_odds"
-  return "not_seen"
+  view: MarketView,
+  turn: number,
+  waitsFor: Undecided | null = null
+): Undecided | KeptOut {
+  const { orders, bid, ask } = view
+  if (waitsFor === null) {
+    if (orders.length > 0) return "open_order"
+    if (entries >= maxEntries) return "most_buys"
+  }
+  const isPriced = waitsFor === null && (bid !== null || ask !== null)
+  const keptOut = whyKeptOut(filters, view, turn)
+  if (keptOut !== null && (isPriced || keptOut !== "spread")) return keptOut
+  if (waitsFor !== null) return waitsFor
+  if (!isPriced) return "no_price"
+  if (entry.kind !== "edge" || view[entry.odds] !== null) return "not_seen"
+  // The blend needs both prices, close together. Without them the odds are gone though the price of the coin is fine.
+  if (entry.odds === "blended" && impliedOdds(view) === null)
+    return bid === null || ask === null ? "no_price" : "spread"
+  return "no_odds"
 }
+
+/** A turn that nobody decided, in which a filter kept the rule out anyway. */
+export const keptOutWords = (
+  spec: MarketSpec,
+  turn: number,
+  why: KeptOut
+): string => `${minutesLeft(spec, turn)}. No trade: ${WHY[why]}.`
 
 /** A turn that is left out because the rule bought a short while ago. */
 export const pausedWords = (spec: MarketSpec, turn: number): string =>

@@ -6,10 +6,11 @@ import { turnPause } from "@ktrader/core/rule"
 import { marketKey } from "@ktrader/core/rules/ladder"
 import type { EntrySizer } from "@ktrader/core/rules/signal"
 import { judgeTurn, sinceTurn, TURN_MS } from "@ktrader/core/sim/rule-engine"
-import type { RuleState } from "@ktrader/core/sim/rule-engine"
+import type { KeptOut, RuleState } from "@ktrader/core/sim/rule-engine"
 import { emptyTurn, turnReading } from "@ktrader/core/sim/turn-reading"
 import type { TurnReading } from "@ktrader/core/sim/turn-reading"
 import {
+  keptOutWords,
   missedWords,
   pausedWords,
   turnWords,
@@ -21,7 +22,7 @@ interface Seen {
   turn: number
   isTold: boolean
   /** Why it was not decided, going by the last look in time. */
-  why: Undecided
+  why: Undecided | KeptOut
 }
 
 /** One turn, for the live log and for the status. */
@@ -35,6 +36,13 @@ export interface ToldTurn {
 /** Markets that are remembered. Old ones are long closed. */
 const MOST_MARKETS = 100
 const NOT_SEEN = "The bot could not see the market at that moment."
+
+const isKeptOut = (why: Undecided | KeptOut | null): why is KeptOut =>
+  why === "early" ||
+  why === "late" ||
+  why === "news" ||
+  why === "spread" ||
+  why === "hours"
 
 export class TurnTracer {
   /** By `marketKey`. */
@@ -65,7 +73,7 @@ export class TurnTracer {
     const market = marketKey(rule, spec)
     const late = sinceTurn(rule.every * 1_000, spec.closeTs, ts)
     const turn = ts - late
-    const note = (isTold: boolean, why: Undecided = "not_seen"): void => {
+    const note = (isTold: boolean, why: Seen["why"] = "not_seen"): void => {
       this.seen.delete(market)
       this.seen.set(market, { turn, isTold, why })
       const [oldest] = this.seen.keys()
@@ -100,11 +108,17 @@ export class TurnTracer {
       return null
     }
     if (late <= TURN_MS) {
-      note(false, waitsFor ?? whyUndecided(rule, after, view))
+      note(false, whyUndecided(rule, after, view, turn, waitsFor))
       return null
     }
     note(true)
     const why = last?.turn === turn ? last.why : null
+    if (isKeptOut(why))
+      return {
+        words: keptOutWords(spec, turn, why),
+        reading: emptyTurn(spec, turn, ts, why),
+        outcome: why,
+      }
     return {
       words: missedWords(
         spec,

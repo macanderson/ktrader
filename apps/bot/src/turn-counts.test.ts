@@ -67,6 +67,29 @@ describe("the counts of turns in the bot's status", () => {
     expect(await run()).toEqual({ no_odds: 1 })
   })
 
+  it("counts what keeps the rule out anyway before the odds that are missing", async () => {
+    const { desk, run } = counted()
+    await desk.arm({ ...BY_EDGE, filters: { ...BY_EDGE.filters, maxSpread: 3 } })
+    const pass = async (seconds: number, bid: number, ask: number) => {
+      for (let passed = 0; passed < seconds; passed += 1) {
+        desk.quote(TICKER, bid, ask)
+        await desk.run(1_000)
+      }
+    }
+    // There are no odds in any turn. In the first the gap between the prices keeps the rule out anyway.
+    await pass(60, 30, 50)
+    expect(await run()).toEqual({ spread: 1 })
+    await pass(60, 48, 50)
+    expect(await run()).toEqual({ spread: 1, no_odds: 1 })
+    // Twelve minutes on, the last turn has less time left than the rule wants.
+    await pass(720, 48, 50)
+    expect(await run()).toEqual({ spread: 1, no_odds: 12, late: 1 })
+    expect((await desk.status())?.turns?.at(-1)).toMatchObject({
+      why: "late",
+      sides: [],
+    })
+  })
+
   it("counts an order that a limit refused as no buy", async () => {
     const { desk, pass, run } = counted()
     await desk.arm(TURNS, { limits: { ...LIMITS, maxMarketLoss: 1_200_000 } })
