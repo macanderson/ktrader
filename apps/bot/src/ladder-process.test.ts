@@ -3,7 +3,7 @@
  * hourly levels above 98¢: from the nights in the store and the prices in the stream to
  * the order on paper. The odds here are the engine's own.
  */
-import type { LiveEvent, MarketSpec } from "@ktrader/core"
+import type { BotControl, LiveEvent } from "@ktrader/core"
 import { CONTRACT } from "@ktrader/core"
 import { openPositions } from "@ktrader/core/risk/account"
 import { readBotStatus } from "@ktrader/db"
@@ -11,7 +11,7 @@ import { leaveNights } from "@ktrader/live/testing/nights"
 import { expect, it } from "vitest"
 
 import { LIMITS, OPEN, OWNER } from "./testing/bench"
-import { processWith, START } from "./testing/bot-process"
+import { processWith, sharedStore, START } from "./testing/bot-process"
 import {
   DULL_LADDER,
   hourAt,
@@ -34,8 +34,20 @@ const closes = Array.from({ length: 1_500 }, (_, i) => ({
 /** YES at 99 cents, two strikes below the price: nearly sure to win. Its odds are the engine's, so none are set here. */
 const OFFERS: Ladder = { ...DULL_LADDER, 49_900: { ask: 99, odds: NaN } }
 
+const MARKETS = [
+  windowAt(CLOSE, PRICE),
+  ...hourAt(CLOSE, { seriesTicker: SERIES }),
+]
+const PLAN: Partial<BotControl> = {
+  plan: {
+    kind: "set",
+    legs: [{ ...ladderLeg(), markets: [{ series: SERIES, share: 1 }] }],
+  },
+  limits: { ...LIMITS, maxQuoteAgeMs: 5_000 },
+}
+
 /** The process, and the one stream that it opens. As at Kalshi, Bitcoin's stream lists its 15-minute window and its hourly levels. */
-function started(markets: readonly MarketSpec[]) {
+function started(store = sharedStore()) {
   const listeners = new Set<(event: LiveEvent) => void>()
   const opened: (string | undefined)[] = []
   const events = (ts: number): LiveEvent[] => [
@@ -65,11 +77,12 @@ function started(markets: readonly MarketSpec[]) {
               now: START,
               lifetimeMs: 3_600_000,
             },
-            { type: "markets", markets: [...markets] },
+            { type: "markets", markets: MARKETS },
           ],
         }
       },
-    }
+    },
+    { store }
   )
   /** Lets time pass with fresh prices four times a second. */
   const run = async (ms: number): Promise<void> => {
@@ -80,23 +93,25 @@ function started(markets: readonly MarketSpec[]) {
       await bot.wait(250)
     }
   }
-  return { bot, opened, run }
+  /** What the log says about the nights, and whether it got better. */
+  const told = (): string[] =>
+    bot.lines.flatMap(({ message }) =>
+      message.startsWith("The nightly numbers") ? [message] : []
+    )
+  return { bot, opened, run, told }
 }
 
+const NO_NIGHT = "There are no nightly numbers for Bitcoin yet"
+
 it("buys by the odds of the night alone, and gets the 15-minute window that the plan does not name", async () => {
-  const hour = hourAt(CLOSE, { seriesTicker: SERIES })
-  const { bot, opened, run } = started([windowAt(CLOSE, PRICE), ...hour])
+  const { bot, opened, run, told } = started()
   const seen = async () => ({
     held: openPositions((await bot.state())!.account).map(
       ({ ticker, qty }) => [ticker, qty] as const
     ),
     status: await readBotStatus(bot.store, OWNER),
   })
-  const leg = { ...ladderLeg(), markets: [{ series: SERIES, share: 1 }] }
-  await bot.arm({
-    plan: { kind: "set", legs: [leg] },
-    limits: { ...LIMITS, maxQuoteAgeMs: 5_000 },
-  })
+  await bot.arm(PLAN)
   await run(70_000)
   const before = await seen()
   expect(before.held).toEqual([])
@@ -105,10 +120,9 @@ it("buys by the odds of the night alone, and gets the 15-minute window that the 
     nights: { [SERIES]: null },
     // At the end of the first minute, when the process starts, and at the end of the second.
     counts: { run: { no_odds: 2 } },
-    problem: expect.stringContaining(
-      "There are no nightly numbers for Bitcoin yet"
-    ) as string,
+    problem: expect.stringContaining(NO_NIGHT) as string,
   })
+  expect(told()).toEqual([expect.stringContaining(NO_NIGHT)])
 
   // One night of Bitcoin, and nothing that was ever learned about the hourly levels.
   const midnight = Date.UTC(2026, 11, 28)
@@ -121,7 +135,22 @@ it("buys by the odds of the night alone, and gets the 15-minute window that the 
     problem: null,
     counts: { run: { bought: 1, markets: 1 } },
   })
+  expect(told().slice(1)).toEqual(["The nightly numbers can be read again."])
   // The plan names the hourly series alone. One stream brings both.
   expect(opened).toEqual(["KXBTC15M"])
   expect(JSON.stringify(bot.lines)).not.toContain("cannot follow")
+}, 60_000)
+
+it("says in its log when the nights cannot be read", async () => {
+  const whole = sharedStore()
+  const { bot, run, told } = started({
+    ...whole,
+    read: (name) =>
+      name === "jobs/nights.json"
+        ? Promise.reject(new Error("The store does not answer."))
+        : whole.read(name),
+  })
+  await bot.arm(PLAN)
+  await run(70_000)
+  expect(told()).toEqual(["The nightly numbers: The store does not answer."])
 }, 60_000)

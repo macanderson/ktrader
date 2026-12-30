@@ -2,13 +2,16 @@
  * Made-up hours for tests of a ladder rule in the bot: the strikes of an event and the
  * 15-minute window that closes with it. Nothing in the app imports this.
  */
-import type { LiveEvent, MarketSpec } from "@ktrader/core"
+import type { LiveEvent, MarketSpec, Rule } from "@ktrader/core"
 import { CONTRACT } from "@ktrader/core"
 import type { PlanLeg } from "@ktrader/core/plan-legs"
+import { openPositions } from "@ktrader/core/risk/account"
 import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { market, OPEN } from "@ktrader/core/sim/testing"
 import { WHOLE_CENTS } from "@ktrader/core/ticks"
 
+import type { Trader, TraderOptions } from "../trader"
+import { bench } from "./bench"
 import type { Bench } from "./bench"
 
 export const MINUTE = 60_000
@@ -154,3 +157,54 @@ export const ladderLeg = (id = "hour", share = 1): PlanLeg => ({
   rule: LADDER_ABOVE_98,
   markets: [{ series: HOURLY, share }],
 })
+
+/** Two strikes that the rule buys. The one at 49,900 has more left after its price. */
+export const TWO: Ladder = {
+  ...DULL_LADDER,
+  49_900: { ask: 99, odds: 99.8 },
+  50_000: { ask: 99, odds: 99.5 },
+}
+/** One that it buys. */
+export const ONE: Ladder = { ...DULL_LADDER, 50_000: { ask: 99, odds: 99.5 } }
+
+/** A bot on paper that has traded this rule since a minute before the last quarter of the first hour, and what its live log says. */
+export async function ladderBot(
+  changes: Parameters<Bench["arm"]>[1] = {},
+  {
+    rule = LADDER_ABOVE_98,
+    start = QUARTER - MINUTE,
+    options = {},
+  }: { rule?: Rule; start?: number; options?: Partial<TraderOptions> } = {}
+): Promise<{ desk: Bench; trader: Trader; lines: string[] }> {
+  const desk = bench(start)
+  const lines: string[] = []
+  const trader = desk.trader("a", {
+    series: SERIES,
+    trace: ({ text }) => lines.push(text),
+    ...options,
+  })
+  desk.list(windowAt(), ...hourAt())
+  await desk.arm(rule, { armedUntil: desk.now + 100 * HOUR, ...changes })
+  return { desk, trader, lines }
+}
+
+/** The orders that left, each without its run: the strategy, the market and the number. */
+export const sentBy = (desk: Bench, trader: Trader): string[] => {
+  const { run, pastRuns = [] } = trader.state ?? {}
+  const runs = [...pastRuns.map(({ row }) => row.id), run?.id ?? ""]
+  return desk.sends.map(({ clientId }) => {
+    const id = runs.find((one) => clientId.startsWith(`${one}-`)) ?? ""
+    return clientId.slice(id.length + 1)
+  })
+}
+
+/** What the account holds, in contracts of YES by market. */
+export const heldOn = (trader: Trader): Record<string, number> =>
+  Object.fromEntries(
+    openPositions(trader.state!.account).map(({ ticker, qty }) => [
+      ticker,
+      qty / CONTRACT,
+    ])
+  )
+
+export const countsOf = async (desk: Bench) => (await desk.status())?.counts
