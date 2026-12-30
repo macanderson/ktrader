@@ -80,7 +80,10 @@ export function kalshiBookkeeper(
 
 export interface RecoveryOptions {
   /** The account that these books trade on, or one sentence that says why it cannot be asked. */
-  bookkeeper: (mode: "demo" | "live") => Promise<OrderBookkeeper | string>
+  bookkeeper: (
+    mode: "demo" | "live",
+    books: Books
+  ) => Promise<OrderBookkeeper | string>
   log: Log
 }
 
@@ -103,7 +106,7 @@ export function bookRecovery({ bookkeeper, log }: RecoveryOptions) {
       )
       return text
     }
-    const exchange = await bookkeeper(saved.mode)
+    const exchange = await bookkeeper(saved.mode, booksOf(saved).books)
     if (typeof exchange === "string")
       throw new Error(
         `The disk of the last process is not here, and the exchange cannot be asked what it sent. ${exchange}`

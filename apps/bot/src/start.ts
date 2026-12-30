@@ -62,6 +62,7 @@ import { nightNews } from "./nights"
 import { OrderTimes, timesWords } from "./order-times"
 import { openRestartPlace } from "./restart-place"
 import { resultFinder } from "./result"
+import { kalshiAccountOf } from "./saved"
 import type { Books } from "./saved"
 import { Trader } from "./trader"
 import type { TraceLine, TraderOptions } from "./trader"
@@ -208,7 +209,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
       log: toOutput,
       recover: bookRecovery({
         log: toOutput,
-        async bookkeeper(mode) {
+        async bookkeeper(mode, books) {
           const now = (): number => clock.now()
           if (mode === "demo") {
             const { credentials } = await findKey(env, viewer, "demo")
@@ -221,7 +222,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
                 tradeKey.credentials,
                 LIVE_HOSTS,
                 now,
-                switches.tradeSubaccount
+                kalshiAccountOf(books, switches)
               )
             : tradeKey.why
         },

@@ -24,6 +24,7 @@ import { NOON, testClock, windowSpec } from "@ktrader/kalshi/testing/markets"
 import { MockExchange } from "@ktrader/kalshi/testing/mock-exchange"
 import type { Trouble } from "@ktrader/kalshi/testing/mock-exchange"
 
+import type { VenueSwitches } from "../config"
 import type { Trader, TraderOptions } from "../trader"
 import { venueOpener } from "../venues"
 import { fedWith, NO_TRADE_KEY, OWNER, plainEngine } from "./bench"
@@ -200,9 +201,12 @@ export async function setUp(side: "demo" | "real" = "demo") {
       tell([{ type: "markets", markets: specs }])
     },
     /** Opens the stand-in exchange for a process, for a test that puts something in between. */
-    openFor: (holder: string): TraderOptions["open"] =>
+    openFor: (
+      holder: string,
+      switches: VenueSwitches = { allowDemo: !isReal }
+    ): TraderOptions["open"] =>
       venueOpener({
-        switches: { allowDemo: !isReal },
+        switches,
         holder,
         demoKey: exchange.credentials,
         tradeKey: isReal ? { credentials: exchange.credentials } : NO_TRADE_KEY,
@@ -214,7 +218,7 @@ export async function setUp(side: "demo" | "real" = "demo") {
       }),
     /** A process with a trader in it. Its gateway talks to the stand-in exchange only. */
     trader(holder: string, options: Partial<TraderOptions> = {}): Trader {
-      const switches = { allowDemo: !isReal }
+      const { switches = { allowDemo: !isReal } } = options
       const made = plainEngine()
       const { engine } = made
       engines.push(made)
@@ -228,7 +232,7 @@ export async function setUp(side: "demo" | "real" = "demo") {
         paperCash: 1_000 * DOLLAR,
         shiftEndsTs: null,
         timing: TIMING,
-        open: setting.openFor(holder),
+        open: setting.openFor(holder, switches),
         ...options,
       })
       traders.push(trader)

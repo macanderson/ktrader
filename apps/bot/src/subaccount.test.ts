@@ -15,7 +15,6 @@ import { readConfig } from "./config"
 import {
   A,
   first,
-  GATEWAY_TIMING,
   positionOf,
   setUp,
   stopAll,
@@ -35,7 +34,6 @@ import {
 } from "./testing/shared-account"
 import type { Desk } from "./testing/shared-account"
 import type { Trader } from "./trader"
-import { venueOpener } from "./venues"
 
 afterEach(stopAll)
 
@@ -48,23 +46,12 @@ async function openDesk(
   setting: string
 ): Promise<{ desk: Desk; trader: Trader }> {
   const desk = await setUp("real")
-  const { exchange, clock } = desk
+  const { exchange } = desk
   exchange.floor.open(dollars(500))
   exchange.floor.openSubaccount(OWN, dollars(100))
   exchange.lockedTo = lockedTo
-  const trader = desk.trader("a", {
-    open: venueOpener({
-      switches: readConfig({ KALSHI_TRADE_SUBACCOUNT: setting }).switches,
-      holder: "a",
-      demoKey: null,
-      tradeKey: { credentials: exchange.credentials },
-      gateway: {
-        hosts: exchange.hosts,
-        timing: GATEWAY_TIMING,
-        now: clock.now,
-      },
-    }),
-  })
+  const { switches } = readConfig({ KALSHI_TRADE_SUBACCOUNT: setting })
+  const trader = desk.trader("a", { switches })
   return { desk, trader }
 }
 
@@ -204,11 +191,11 @@ describe("a setting that does not fit the key", () => {
   it.each([
     {
       setting: "4",
-      says: "KALSHI_TRADE_SUBACCOUNT is 4, but the trading key is locked to subaccount 3: set it to 3, or use a key for subaccount 4.",
+      says: "The trading key can use subaccount 3, and not subaccount 4. Pick an account that it can use on the Bot page, or use a key for subaccount 4.",
     },
     {
       setting: "",
-      says: "KALSHI_TRADE_SUBACCOUNT is not set, but the trading key is locked to subaccount 3: set it to 3, or use a key for the main account.",
+      says: "The trading key can use subaccount 3, and not the main account. Pick an account that it can use on the Bot page, or use a key for the main account.",
     },
   ])("stops the start with $setting and says so", async ({ setting, says }) => {
     const { desk } = await openDesk(OWN, setting)

@@ -14,6 +14,7 @@
  * books are in `bot-state.ts`, the signal log is in `bot-signals.ts`.
  */
 import {
+  type BotAccounts,
   type BotControl,
   type BotMoney,
   type BotPlan,
@@ -30,6 +31,8 @@ import {
   type EdgeStatus,
   type Fill,
   hasDefaultLimits,
+  isSubaccount,
+  type KalshiAccount,
   type MoneyShares,
   type MoneySizing,
   type Order,
@@ -303,6 +306,7 @@ const isControl = exactly<StoredControl>({
   armedUntil: orNull(isMoment),
   flattenOnStop: isBoolean,
   clearedOrders: listOf(isId),
+  subaccount: orMissing(isSubaccount),
   lost: orMissing(
     listOf(oneOf<OwnChoice>({ plan: true, money: true, limits: true }))
   ),
@@ -655,6 +659,21 @@ export const setBotMoney = (
   })
 
 /**
+ * Picks the account at Kalshi that real money trades in. The bot goes there at its next
+ * look, once nothing of its own is left in the one before. Only for a bot that
+ * `knowsAccounts`.
+ */
+export const setKalshiAccount = (
+  store: DocumentStore,
+  owner: BotOwner,
+  now: number,
+  subaccount: number
+): Promise<void> =>
+  changeBotControl(store, owner, now, (current) =>
+    current.subaccount === subaccount ? null : { subaccount }
+  )
+
+/**
  * Starts the bot on the paper run. A run that is under way goes on as it is, unless
  * it began with the lines of before. `isNew` begins one in any case: its frozen plan,
  * its limits and a new paper account, as one change. It has no end of its own.
@@ -880,6 +899,14 @@ const isTurn = shape<BotTurn>({
   minuteAgeMs: orMissing(isInteger),
 })
 
+const isBotAccounts = shape<BotAccounts>({
+  used: isSubaccount,
+  usable: orNull(
+    listOf(shape<KalshiAccount>({ subaccount: isSubaccount, cash: isInteger }))
+  ),
+  isBound: isBoolean,
+})
+
 /**
  * The page draws the turns and their counts as they are, so ones that it cannot read are left out.
  * That is no reason to do without the rest of the status.
@@ -900,6 +927,7 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     indexes,
     oldSizes,
     endedPaperRuns,
+    accounts,
     ...rest
   } = saved
   const report = readTurnReport(counts)
@@ -920,6 +948,7 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     ...(orNull(isText)(indexes) && { indexes }),
     ...(oldSizes === true && { oldSizes }),
     ...(ended && { endedPaperRuns: ended }),
+    ...(isBotAccounts(accounts) && { accounts }),
   }
 }
 
