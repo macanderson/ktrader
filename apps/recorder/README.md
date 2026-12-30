@@ -49,8 +49,8 @@ every stream costs there: see `docs/recorder-on-vercel.md`.
 
 `MORE_FAMILIES` in `src/families.ts` are short markets that people trade too. They
 are recorded only where `RECORDER_FAMILIES` names them, because each one costs
-storage every month and the bots use the same disk. "What it costs" in
-`docs/recorder-on-aws.md` says what to measure and what waits for the owner's yes.
+storage every month and the bots use the same disk. "More families on the server" in
+`docs/recorder-on-aws.md` has the steps, and one of them waits for the owner's yes.
 
 | Families                                                                                 | What they are                                 |
 | ---------------------------------------------------------------------------------------- | --------------------------------------------- |
