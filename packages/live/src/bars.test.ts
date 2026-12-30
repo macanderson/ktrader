@@ -461,17 +461,14 @@ describe("the odds of the nightly numbers", () => {
     }
     const { shards, added } = await add()
     expect(added).toBe(1)
-    const [saved] = await Array.fromAsync(
-      savedDays(store, { ...manifest, shards })
-    )
-    expect(saved?.through).toBe(MIDNIGHT)
-    expect(saved?.bars).toEqual(
-      await createBarsLoader(
-        rest,
-        createNightsOf(() => store)
-      )(day)
-    )
-    expect(saved?.bars.every(({ nightly }) => nightly)).toBe(true)
+    const bars = await createBarsLoader(
+      rest,
+      createNightsOf(() => store)
+    )(day)
+    expect(bars.every(({ nightly }) => nightly)).toBe(true)
+    for await (const saved of savedDays(store, { ...manifest, shards }))
+      expect(saved).toEqual({ bars, through: MIDNIGHT })
+    expect.assertions(4)
   })
 })
 
