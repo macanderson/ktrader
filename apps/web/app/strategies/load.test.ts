@@ -1,15 +1,23 @@
-import { DEFAULT_LIMITS, planFor, type Rule } from "@ktrader/core"
+import {
+  DEFAULT_LIMITS,
+  planFor,
+  REAL_LIMITS,
+  REAL_MONEY,
+  type Rule,
+} from "@ktrader/core"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import { PRICE_ONE } from "@ktrader/core/units"
 import { findVersion, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import {
   assignRule,
+  botFolder,
   type Db,
   type DocumentStore,
   memoryStore,
   recordTrial,
   saveBotHistory,
   saveRule,
+  setBotMoney,
   startPaperRun,
 } from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
@@ -173,6 +181,25 @@ describe("the Strategies page", () => {
     const tools = toolsFor("proof", store, () => Promise.resolve(null))
     await startPaperRun(store, tools.paper.viewer, NOW, true)
     expect((await readStrategiesPage(tools)).isPaperRun).toBe(true)
+  })
+
+  it("shows nothing as assigned while the owner's choice is lost, so that it can be assigned again", async () => {
+    const store = blobStore()
+    const tools = toolsFor("lost", store, () => Promise.resolve(null))
+    const { viewer } = tools.real
+    await store.write(`${botFolder(viewer)}control.json`, "{ not json")
+    // The size and the limits are back, the strategy is not.
+    const { bankroll, sizing, minTrade, maxTrade } = REAL_MONEY
+    const money = { bankroll, sizing, minTrade, maxTrade }
+    await setBotMoney(store, viewer, NOW, money, REAL_LIMITS, false)
+    const assigned = async () =>
+      (await readStrategiesPage(tools)).strategies
+        .flatMap(({ rows }) => rows)
+        .filter((row) => row.assigned.includes("real"))
+        .map(({ ref }) => ref)
+    expect(await assigned()).toEqual([])
+    await assignRule(store, viewer, NOW, EVERY_MINUTE)
+    expect(await assigned()).toEqual(["version:learned-odds@2"])
   })
 
   it("shows the strategies when nothing answers, and says what is missing", async () => {

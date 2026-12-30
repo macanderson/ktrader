@@ -9,8 +9,9 @@
  *   Only the bot writes it.
  *
  * The bot never takes a command from a browser. A damaged or missing control
- * document means "off". The bot's own books are in `bot-state.ts`, the signal
- * log is in `bot-signals.ts`.
+ * document means "off". What the owner had chosen in a damaged one stays marked as
+ * lost until it is saved again, and no start goes ahead without it. The bot's own
+ * books are in `bot-state.ts`, the signal log is in `bot-signals.ts`.
  */
 import {
   type BotControl,
@@ -31,6 +32,7 @@ import {
   type Order,
   type OrderStatus,
   opensAccount,
+  type OwnChoice,
   PAPER_LIMITS,
   planFor,
   type Position,
@@ -68,6 +70,7 @@ import {
   isText,
   listOf,
   oneOf,
+  orMissing,
   orNull,
   shape,
 } from "./check"
@@ -202,7 +205,15 @@ export const isMoney = exactly<BotMoney>({
   maxTrade: orNull(isCash),
 })
 
-const isControl = exactly<BotControl>({
+/** Everything that the owner chooses. */
+const OWN_CHOICES: readonly OwnChoice[] = ["plan", "money", "limits"]
+
+/** The commands as they are stored: with what a damaged document lost, while some of it is still missing. */
+interface StoredControl extends BotControl {
+  lost?: OwnChoice[]
+}
+
+const isControl = exactly<StoredControl>({
   revision: isInteger,
   updatedTs: isMoment,
   enabled: isBoolean,
@@ -214,6 +225,9 @@ const isControl = exactly<BotControl>({
   armedUntil: orNull(isMoment),
   flattenOnStop: isBoolean,
   clearedOrders: listOf(isId),
+  lost: orMissing(
+    listOf(oneOf<OwnChoice>({ plan: true, money: true, limits: true }))
+  ),
 })
 
 /** A new one every time: nobody can turn "off" into something else by changing what they were given. */
@@ -240,7 +254,7 @@ const isOldPicker = (plan: unknown): boolean =>
   Object.keys(plan).length === 1
 
 /** An older document has no list of cleared orders and no money settings. Those are the parts that may be missing. Its rule may be in an older shape. */
-const parseControl = (saved: unknown): BotControl | null => {
+const parseControl = (saved: unknown): StoredControl | null => {
   const whole: unknown =
     typeof saved === "object" && saved !== null
       ? {
@@ -258,19 +272,22 @@ const parseControl = (saved: unknown): BotControl | null => {
 /**
  * A bot from before there were money settings refuses a document that names them,
  * even as null, and then stops. So they are only there when there are some.
+ * The same goes for what is lost, and until all of it is back the bot is off anyway.
  */
-const writeControl = ({ money, ...rest }: BotControl): unknown => {
+const writeControl = ({ money, ...rest }: StoredControl): unknown => {
   const plan = rest.plan && withStoredRule(rest.plan)
   return { ...rest, plan, ...(money !== null && { money }) }
 }
 
-const controlOf = (owner: BotOwner): JsonDocument<BotControl> =>
+const controlOf = (owner: BotOwner): JsonDocument<StoredControl> =>
   jsonDocument(`${botFolder(owner)}control.json`, parseControl, writeControl)
 
 export interface ControlReading {
   /** Whenever there is a problem this says "off", without a plan. */
   control: BotControl
   problem: "missing" | "damaged" | "unreachable" | null
+  /** What the owner chose, a damaged document lost and nobody has saved again. Left out when that is nothing. */
+  lost?: readonly OwnChoice[]
 }
 
 /**
@@ -284,11 +301,13 @@ export async function readBotControl(
 ): Promise<ControlReading> {
   try {
     const { value, etag } = await controlOf(owner).load(store)
-    if (value) return { control: value, problem: null }
-    return {
-      control: off(owner),
-      problem: etag === null ? "missing" : "damaged",
+    if (value) {
+      const { lost, ...control } = value
+      return { control, problem: null, ...(lost && { lost }) }
     }
+    return etag === null
+      ? { control: off(owner), problem: "missing" }
+      : { control: off(owner), problem: "damaged", lost: OWN_CHOICES }
   } catch (error) {
     onError?.(error)
     return { control: off(owner), problem: "unreachable" }
@@ -299,27 +318,44 @@ export async function readBotControl(
  * The page and the bot both change this document, and neither may undo what the
  * other just did. So `change` gets the newest version, may be asked again when
  * that changes in between, and returns null to leave it alone. Starts from "off"
- * when there is no usable document.
+ * when there is no usable document. What a damaged one lost stays marked as `lost`
+ * until a change sets it.
  */
 export async function changeBotControl(
   store: DocumentStore,
   owner: BotOwner,
   now: number,
   change: (
-    current: BotControl
+    current: BotControl,
+    lost: readonly OwnChoice[]
   ) => Partial<Omit<BotControl, "revision" | "updatedTs">> | null
 ): Promise<void> {
-  await updateDocument(store, controlOf(owner), (saved) => {
-    const current = saved ?? off(owner)
-    const changes = change(current)
+  await updateDocument(store, controlOf(owner), (saved, isDamaged) => {
+    const before: StoredControl = saved ?? off(owner)
+    const { lost = isDamaged ? OWN_CHOICES : [], ...current } = before
+    const changes = change(current, lost)
     if (!changes) return null
     // Never repeats, not even after a damaged document made the count start over.
     const revision = Math.max(current.revision + 1, now)
-    return { ...current, ...changes, revision, updatedTs: now }
+    const missing = lost.filter((choice) => !(choice in changes))
+    return {
+      ...current,
+      ...changes,
+      revision,
+      updatedTs: now,
+      ...(missing.length > 0 && { lost: missing }),
+    }
   })
 }
 
 /* The commands. Each is one change of the control document, safe to send twice. */
+
+/** What of `lost` a start needs. A bot that cannot read money settings trades the size in the rule. */
+export const neededOf = (
+  lost: readonly OwnChoice[],
+  withMoney: boolean
+): readonly OwnChoice[] =>
+  withMoney ? lost : lost.filter((choice) => choice !== "money")
 
 /**
  * Starts the bot: gives it permission to trade and switches it on, for `forMs` from
@@ -334,36 +370,47 @@ export async function changeBotControl(
  * On paper, whether a stop also sells is chosen at each stop, so a start goes back to holding.
  * Otherwise a loss limit or the end of the permission would sell much later, too.
  *
+ * What the owner chose is never replaced by the standard settings: while a damaged
+ * document has lost some of it, nothing starts and nothing is written.
+ *
  * @param withMoney False for a bot that cannot read money settings (`knowsMoney`).
  * Settings that are there go, or that bot could not read the start either.
+ * @returns What the owner has to save again before a start. Empty when the bot was started.
  */
-export const armBot = (
+export async function armBot(
   store: DocumentStore,
   owner: BotOwner,
   now: number,
   forMs: number | null,
   withMoney = true
-): Promise<void> =>
-  changeBotControl(store, owner, now, (current) => ({
-    enabled: true,
-    armedTs: now,
-    armedUntil: forMs === null ? null : now + forMs,
-    ...(current.mode === "paper" && { flattenOnStop: false }),
-    ...(current.plan === null && { plan: defaultPlan() }),
-    ...(paperRunStart(current) !== null && {
-      plan: defaultPlan(),
-      limits: PAPER_LIMITS,
-      money: { ...DEFAULT_MONEY, openedTs: now },
-    }),
-    ...(!withMoney && { money: null }),
-    ...(withMoney &&
-      current.money === null &&
-      current.mode === "paper" &&
-      usesMoney(current) && {
-        money: DEFAULT_MONEY,
-        ...(hasDefaultLimits(current.limits) && { limits: PAPER_LIMITS }),
+): Promise<readonly OwnChoice[]> {
+  let missing: readonly OwnChoice[] = []
+  await changeBotControl(store, owner, now, (current, lost) => {
+    missing = neededOf(lost, withMoney)
+    if (missing.length > 0) return null
+    return {
+      enabled: true,
+      armedTs: now,
+      armedUntil: forMs === null ? null : now + forMs,
+      ...(current.mode === "paper" && { flattenOnStop: false }),
+      ...(current.plan === null && { plan: defaultPlan() }),
+      ...(paperRunStart(current) !== null && {
+        plan: defaultPlan(),
+        limits: PAPER_LIMITS,
+        money: { ...DEFAULT_MONEY, openedTs: now },
       }),
-  }))
+      ...(!withMoney && { money: null }),
+      ...(withMoney &&
+        current.money === null &&
+        current.mode === "paper" &&
+        usesMoney(current) && {
+          money: DEFAULT_MONEY,
+          ...(hasDefaultLimits(current.limits) && { limits: PAPER_LIMITS }),
+        }),
+    }
+  })
+  return missing
+}
 
 /**
  * Stop now: the bot cancels every order and, if `flattenOnStop` is set, sells what it holds.

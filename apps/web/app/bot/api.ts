@@ -16,6 +16,7 @@ import type {
   LimitChange,
   Micros,
   Order,
+  OwnChoice,
   Permission,
   RiskLimits,
   Rule,
@@ -164,6 +165,8 @@ export interface BotReading {
   /** What the owner wants. Reads as "off" whenever `controlProblem` is set. */
   control: BotControl
   controlProblem: "missing" | "damaged" | "unreachable" | null
+  /** What a damaged document lost and the owner has to save again before a start. Empty or left out when that is nothing. */
+  lost?: readonly OwnChoice[]
   /** The bot's last status. Null when it never wrote one, or when it could not be read. */
   status: (BotStatus & BotStatusDetails) | null
   /** True when file storage did not answer for the status. */
@@ -317,6 +320,7 @@ export type RefusalReason =
   | "bad_plan"
   | "bad_limits"
   | "bad_money"
+  | "lost_settings"
   | "old_bot"
   | "no_bot"
   | "not_paper"
