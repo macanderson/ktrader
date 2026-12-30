@@ -39,9 +39,13 @@ export const legsOfRun = (
 ): readonly TradedLeg[] =>
   legs ?? legsOf({ kind: "rule", rule, counted, checksum: null }, defaults)
 
+/** True for a sale of everything on a market that this run made after a stop. */
+const isAfterStop = (runId: string, clientId: string): boolean =>
+  clientId.startsWith(`${runId}x-`)
+
 /** True for an order of this run: one of its rule or of a leg, or a sale that the run made after a stop. */
 export const isOrderOf = (runId: string, clientId: string): boolean =>
-  clientId.startsWith(`${runId}-`) || clientId.startsWith(`${runId}x-`)
+  clientId.startsWith(`${runId}-`) || isAfterStop(runId, clientId)
 
 /** The leg of a run that sent an order. Null for a run of one rule, and for an order that no leg of the run sent. */
 export function legOfOrder(
@@ -232,15 +236,53 @@ function holdersOf(parts: Parts, run: LegRun, fill: Fill): string[] {
     .map(({ key }) => key)
 }
 
+/** The fee of a part of a fill. */
+const feeOf = (part: number, { fee, qty }: Pick<Fill, "fee" | "qty">): Micros =>
+  Math.round((fee * part) / qty)
+
+/**
+ * Takes a sale of a whole run from the parts that hold that side, one after the
+ * other, each with its part of the fee.
+ *
+ * @param sold How much of the fill the parts are asked for. What they do not hold of it was nobody's: a trade that a person made by hand.
+ */
+function takeFromParts(
+  parts: Parts,
+  run: LegRun,
+  fill: Fill,
+  sold: number,
+  result: Ending | undefined
+): PartsBooked {
+  let booked: PartsBooked = { parts, gains: [] }
+  let left = sold
+  let feeLeft = feeOf(sold, fill)
+  for (const key of holdersOf(parts, run, fill)) {
+    const held = Math.abs(booked.parts[fill.ticker]?.[key]?.qty ?? 0)
+    const qty = Math.min(left, held)
+    if (qty === 0) continue
+    // Whoever takes the last of the sale takes what rounding left of the fee. No part pays more than is left of it.
+    const fee = qty === left ? feeLeft : Math.min(feeLeft, feeOf(qty, fill))
+    left -= qty
+    feeLeft -= fee
+    const { shares, gain } = shareFill(
+      booked.parts,
+      key,
+      { ...fill, qty, fee },
+      result
+    )
+    booked = { parts: shares, gains: [...booked.gains, gainOfKey(key, gain)] }
+  }
+  return booked
+}
+
 /**
  * Counts a fill of a run that trades several strategies to the leg that sent
  * its order. A sale that the run made of everything the account holds on a
  * market, after a stop, is shared out among all who hold that side: what a leg
  * holds counts whichever run bought it, so each part gets smaller by what was
- * sold of it, and a leg that holds nothing any more buys there again. What the
- * sale took beyond the parts was nobody's: a trade that a person made by hand.
+ * sold of it, and a leg that holds nothing any more buys there again.
  * A fill of any other order is no leg's: one of another run, or a trade by hand.
- * It changes no part.
+ * It changes no part. For a run of one rule, see `partSale`.
  *
  * @param result The market's, when that is booked already.
  */
@@ -253,34 +295,39 @@ export function partFill(
   if (run.legs === undefined || !isOrderOf(run.id, fill.clientId))
     return { parts, gains: [] }
   const own = legOfOrder(run, fill)
-  if (own !== null) {
-    const key = orderPrefix(run.id, own)
-    const { shares, gain } = shareFill(parts, key, fill, result)
-    return { parts: shares, gains: [gainOfKey(key, gain)] }
-  }
-  let booked: PartsBooked = { parts, gains: [] }
-  let left = fill.qty
-  let feeLeft = fill.fee
-  for (const key of holdersOf(parts, run, fill)) {
-    const held = Math.abs(booked.parts[fill.ticker]?.[key]?.qty ?? 0)
-    const qty = Math.min(left, held)
-    if (qty === 0) continue
-    // Whoever takes the last of the sale takes what rounding left of the fee. No part pays more than is left of it.
-    const fee =
-      qty === left
-        ? feeLeft
-        : Math.min(feeLeft, Math.round((fill.fee * qty) / fill.qty))
-    left -= qty
-    feeLeft -= fee
-    const { shares, gain } = shareFill(
-      booked.parts,
-      key,
-      { ...fill, qty, fee },
-      result
-    )
-    booked = { parts: shares, gains: [...booked.gains, gainOfKey(key, gain)] }
-  }
-  return booked
+  if (own === null) return takeFromParts(parts, run, fill, fill.qty, result)
+  const key = orderPrefix(run.id, own)
+  const { shares, gain } = shareFill(parts, key, fill, result)
+  return { parts: shares, gains: [gainOfKey(key, gain)] }
+}
+
+/**
+ * Counts a fill of a run of one rule to the legs of the runs before it. Such a run
+ * goes on with everything that the bot bought on a market, so its sale can take
+ * what a leg bought there. The leg then holds nothing there any more, and buys
+ * again when a plan with it comes back. What the run bought itself goes first.
+ *
+ * Only a sale counts. A rule that buys in turns never sells, except after a stop:
+ * when it buys the other side of what a leg holds, both wait for the result, each
+ * with what it bought.
+ *
+ * @param held What the bot held on the market before this fill, and what this run bought of that.
+ * @param result The market's, when that is booked already.
+ */
+export function partSale(
+  parts: Parts,
+  { id, every }: { id: string } & Pick<Rule, "every">,
+  fill: Fill,
+  { byBot, byRun }: { byBot: Position; byRun: Position },
+  result: Ending | undefined
+): PartsBooked {
+  const isSale = every === undefined || isAfterStop(id, fill.clientId)
+  const onSide = ({ qty }: Position): number =>
+    Math.max(0, fill.book === "ask" ? qty : -qty)
+  const sold = isSale ? Math.min(fill.qty, onSide(byBot)) - onSide(byRun) : 0
+  return sold > 0
+    ? takeFromParts(parts, { id }, fill, sold, result)
+    : { parts, gains: [] }
 }
 
 /** Counts the result of a market to every leg that traded there, of whichever run. */

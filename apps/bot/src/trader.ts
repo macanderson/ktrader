@@ -270,6 +270,7 @@ import {
   ownChange,
   partFill,
   partResult,
+  partSale,
   roleOf,
   sellable,
   together,
@@ -1830,14 +1831,24 @@ export class Trader {
       const leg = set === null ? null : legOfOrder(set, fill)
       const buyer = orderPrefix(runId, leg)
       const held = boughtOn(draft, ticker)
+      const booked =
+        set === null
+          ? partSale(
+              draft.parts,
+              { id: runId, every: this.everyOf(draft, runId) },
+              fill,
+              {
+                byBot: heldByBot(draft.shares, ticker),
+                byRun: draft.shares[ticker]?.[runId] ?? flatPosition(ticker),
+              },
+              result
+            )
+          : partFill(draft.parts, set, fill, result)
+      draft.parts = booked.parts
+      this.creditLegs(look, booked.gains)
       const { shares, gain } = shareFill(draft.shares, runId, fill, result)
       const change = ownChange(draft.shares, shares, ticker)
       draft.shares = shares
-      if (set !== null) {
-        const booked = partFill(draft.parts, set, fill, result)
-        draft.parts = booked.parts
-        this.creditLegs(look, booked.gains)
-      }
       // A fill after the result is not measured: the market has been counted.
       if (result === undefined)
         draft.edge = noteRounding(
@@ -1959,6 +1970,14 @@ export class Trader {
     if (run?.id === runId) return run.legs ? run : null
     const plan: unknown = pastRuns.find(({ row }) => row.id === runId)?.row.plan
     return isSetPlan(plan) ? { id: runId, legs: plan.legs } : null
+  }
+
+  /** The seconds between two purchases of a run of one rule. Undefined when the rule also sells. A damaged document may have left its plan in any shape. */
+  private everyOf({ run, pastRuns }: Books, runId: string): Rule["every"] {
+    if (run?.id === runId) return run.rule.every
+    const plan: { kind?: unknown; rule?: Pick<Rule, "every"> } | undefined =
+      pastRuns.find(({ row }) => row.id === runId)?.row.plan
+    return plan?.rule?.every
   }
 
   /**
