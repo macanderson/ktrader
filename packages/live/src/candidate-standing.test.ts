@@ -713,6 +713,43 @@ describe("the tests of a list", () => {
     expect(JSON.parse(JSON.stringify(standing))).toEqual(standing)
   })
 
+  it("counts every candidate that earned its place, and the ideas among them for a bar", async () => {
+    const entries = await listOf([
+      wish(ALWAYS),
+      wish(ALWAYS_NO),
+      wish(BY_TRUST),
+    ])
+    const earned = (place: number, isNew: boolean) => ({
+      last: momentOf(2, 8 * WINDOW),
+      test: testWith(400, 24),
+      earned: {
+        ts: momentOf(2, 8 * WINDOW),
+        found: 0,
+        isNew,
+        wealth: 400,
+        bar: candidateBar(place, 0, ACCEPTED),
+      },
+    })
+    const record = {
+      ...startCandidateTests(),
+      through: momentOf(3),
+      // The second is the first in other words, and both earned their place.
+      judged: entries.slice(0, 2).map((entry, at) => ({
+        ...startJudgedCandidate(entry, null),
+        ...earned(entry.place, at === 0),
+      })),
+    }
+
+    const standing = candidateTestsStanding(
+      { entries, problem: null },
+      { record, problem: null }
+    )
+
+    expect(standing.problem).toBeNull()
+    expect(standing.found).toBe(2)
+    expect(standing.tests?.[2]?.needs).toBe(candidateBar(3, 1, ACCEPTED))
+  })
+
   it("shows no test, and says why, when the stored tests cannot be used", async () => {
     const store = blobLike()
     await writeDown(store, momentOf(0), wish(ALWAYS))

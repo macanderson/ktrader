@@ -72,8 +72,9 @@ describe("keepNewsDays", () => {
     await keepNewsDays(store, at(6), [cpi, event("fed", at(19))])
     // The first one is over, so the calendar does not name it any more.
     await keepNewsDays(store, at(18), [event("fed", at(19))])
-    // Another run began before that, and was slower.
+    // Another run began before that or in the same moment, and was slower.
     await keepNewsDays(store, at(17), [])
+    await keepNewsDays(store, at(18), [])
     expect(await readingsOf(store)).toEqual([
       [at(-6), ["cpi"]],
       [at(6), ["cpi", "fed"]],

@@ -767,6 +767,28 @@ describe("runCandidates: a part that is not at hand", () => {
     expect(record?.judged).toEqual(judgedByHand(entries, taken(whole, [])))
   })
 
+  it("begins a wait of its own beside one that was written down for another day", async () => {
+    const { store } = await prepared(daysWithout(9, [1]))
+    await judge(store, momentOf(1, SOON))
+    const { record: before } = await readCandidateTests(store)
+    // As a version of the code leaves it that came to a later day next.
+    await store.write(
+      TESTS_DOCUMENT,
+      JSON.stringify({
+        ...before,
+        waits: { day: placeAt(5), since: momentOf(6) },
+      })
+    )
+
+    const report = await judge(store, momentOf(20))
+
+    expect(report.did).toEqual(waiting(0, waitsWith(1)))
+    expect((await readCandidateTests(store)).record?.waits).toEqual({
+      day: placeAt(1),
+      since: momentOf(20),
+    })
+  })
+
   it("keeps the days that follow in the same gap, and waits half a day for each of them without failing", async () => {
     const missing = [1, 2, 3, 4, 5, 6, 7, 8]
     const days = daysWithout(9, missing)
@@ -1059,6 +1081,34 @@ describe("runCandidates: a part that is not at hand", () => {
       // run that first asked.
       expect((await judge(store, momentOf(9, SOON + 12 * HOUR))).failed).toBe(
         `The judge of the candidates waits with 2026-12-22 for ${SERIES}: its markets have no odds of the nightly numbers. From 2027-01-05, 00:05 UTC on it takes the day without the rules that read it.`
+      )
+    })
+
+    it("fails for a part that is late, also while the one that it names is not late yet", async () => {
+      // Both are missing for the first time, so the day waits for both until the same
+      // moment. Nothing is wrong with a saved day that comes more than a day late.
+      const [first, last] =
+        ONE.series < OTHER.series ? [ONE, OTHER] : [OTHER, ONE]
+      const store = blobLike()
+      await saveDays(store, first.id, days, { through: 1 })
+      await saveDays(store, last.id, daysWithout(9, [1]))
+      await writeDown(
+        store,
+        momentOf(0),
+        wish(ALWAYS, { series: [first.series] })
+      )
+      await writeDown(
+        store,
+        momentOf(0),
+        wish(BY_NIGHTLY, { series: [last.series] })
+      )
+      expect(await judge(store, momentOf(2, SOON))).not.toHaveProperty("failed")
+
+      const report = await judge(store, momentOf(2, SOON + 12 * HOUR))
+
+      expect(report.did.waitsFor).toEqual(waitsWith(1, "no_days", first.series))
+      expect(report.failed).toBe(
+        `The judge of the candidates waits with 2026-12-21 for ${last.series}: its markets have no odds of the nightly numbers. From 2026-12-29, 00:05 UTC on it takes the day without the rules that read it.`
       )
     })
 
@@ -1750,8 +1800,9 @@ describe("runCandidates: its time, and other runs", () => {
     // Exactly twice the time of a day is left after the second day, so a third begins.
     expect(await daysIn(57 * SECOND, 57 * SECOND)).toBe(3)
     expect(await daysIn(57 * SECOND + 1, 57 * SECOND + 1)).toBe(2)
-    // The longest day of the run counts, and not the last one.
-    expect(await daysIn(100 * SECOND, 10 * SECOND)).toBe(1)
+    // The longest day of the run counts, and not the last one: 175 seconds are left after
+    // the second day.
+    expect(await daysIn(90 * SECOND, 10 * SECOND)).toBe(2)
     expect(await daysIn(80 * SECOND, 10 * SECOND)).toBe(5)
   })
 
