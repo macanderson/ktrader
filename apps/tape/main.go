@@ -2,8 +2,8 @@
 // format, the settings and the limits.
 //
 // Map: kalshi.go REST, signing. track.go wanted and confirmed markets, holes. line.go one
-// connection. segment.go files on disk. store.go the bucket. report.go health. main.go
-// joins them.
+// connection and what it reads. commander.go what it asks for. segment.go files on disk.
+// store.go the bucket. report.go health. main.go joins them.
 package main
 
 import (

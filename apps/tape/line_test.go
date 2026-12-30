@@ -1,4 +1,4 @@
-// The connection, the REST lists and the bucket, each against a stand-in on this machine.
+// The connection against a stand-in for Kalshi on this machine.
 package main
 
 import (
@@ -7,19 +7,14 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/coder/websocket"
 )
 
@@ -316,87 +311,5 @@ func TestEveryChannelAndEveryBookHasAConnection(t *testing.T) {
 	life(news)
 	if _, follows := of.books.want["A"]; follows {
 		t.Fatal("an ended market is still followed")
-	}
-}
-
-func TestListsEveryPage(t *testing.T) {
-	var asked []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		asked = append(asked, r.URL.Query().Get("cursor")+"/"+r.URL.Query().Get("mve_filter"))
-		if r.URL.Query().Get("cursor") == "" {
-			fmt.Fprint(w, `{"markets":[{"ticker":"A"}],"cursor":"two"}`)
-			return
-		}
-		fmt.Fprint(w, `{"markets":[{"ticker":"B"}],"cursor":""}`)
-	}))
-	defer server.Close()
-	kalshi := rest{client: server.Client(), url: server.URL, pace: &pacer{every: time.Millisecond}}
-	var got []string
-	err := kalshi.listMarkets(context.Background(), "only", func(page []market) {
-		for _, m := range page {
-			got = append(got, m.Ticker)
-		}
-	})
-	if err != nil || !slices.Equal(got, []string{"A", "B"}) || !slices.Equal(asked, []string{"/only", "two/only"}) {
-		t.Fatalf("got %v, asked %v, %v", got, asked, err)
-	}
-}
-
-func TestAllListsShareOnePace(t *testing.T) {
-	p := &pacer{every: time.Hour}
-	if !p.wait(context.Background()) {
-		t.Fatal("the first turn waits")
-	}
-	ended, cancel := context.WithCancel(context.Background())
-	cancel()
-	for range 2 {
-		if p.wait(ended) {
-			t.Fatal("a second turn came at once")
-		}
-	}
-	if ahead := time.Until(p.next); ahead < 2*time.Hour {
-		t.Fatalf("turns do not queue: %s", ahead)
-	}
-}
-
-func TestAFileLeavesTheDiskOnlyWhenTheBucketHasIt(t *testing.T) {
-	var refuse = true
-	var keys, bodies []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		if refuse {
-			w.WriteHeader(http.StatusForbidden)
-			return
-		}
-		keys, bodies = append(keys, r.URL.Path), append(bodies, string(body))
-	}))
-	defer server.Close()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "date=x", "file.tsv.zst")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("recorded"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	client := s3.New(s3.Options{Region: "us-east-2", BaseEndpoint: aws.String(server.URL), UsePathStyle: true,
-		Credentials: aws.AnonymousCredentials{}, RetryMaxAttempts: 1})
-	bucket := &store{client: client, bucket: "b", prefix: "tape/v1/node=a/", dir: dir, queue: make(chan string, 1)}
-
-	if err := bucket.send(context.Background(), path); err == nil {
-		t.Fatal("a refusal is no error")
-	}
-	if _, err := os.Stat(path); err != nil {
-		t.Fatal("removed without the bucket having it")
-	}
-	refuse = false
-	if err := bucket.send(context.Background(), path); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatal("still on the disk")
-	}
-	if !slices.Equal(keys, []string{"/b/tape/v1/node=a/date=x/file.tsv.zst"}) || !strings.Contains(bodies[0], "recorded") {
-		t.Fatalf("sent %v %q", keys, bodies)
 	}
 }
