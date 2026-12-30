@@ -321,7 +321,7 @@ function Status({
           <Badge variant="outline" className="h-6 px-2.5">
             {MODE_WORDS[control.mode]}
           </Badge>
-          <p className="headline mt-5 flex items-center gap-4 text-[clamp(2.25rem,8vw,3.5rem)] leading-none">
+          <p className="mt-5 flex items-center gap-4 text-[clamp(2.25rem,8vw,3.5rem)] headline leading-none">
             <FeedDot state="connecting" className="size-4 border-[3px]" />
             No bot yet
           </p>
@@ -369,7 +369,7 @@ function Status({
       <div className="grid gap-x-10 gap-y-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]">
         <div className="grid min-w-0 content-start gap-3">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <p className="headline flex items-center gap-3 text-3xl leading-none">
+            <p className="flex items-center gap-3 text-3xl headline leading-none">
               <FeedDot state={dot} className="size-3.5 border-[3px]" />
               {word}
             </p>
