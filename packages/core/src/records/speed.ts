@@ -140,7 +140,9 @@ export function speedReport(counts: SpeedCounts, now: number): SpeedReport {
   const hours = counts.hours.filter(({ ts }) => ts >= first)
   const day: SpeedReport["day"] = {}
   for (const key of SPEED_KEYS) {
-    const sum = sumUp(hours.flatMap(({ steps }) => steps[key] ?? []))
+    const sum = sumUp(
+      hours.flatMap(({ steps }) => (steps[key] ? [steps[key]] : []))
+    )
     if (sum !== null) day[key] = sum
   }
   return { sinceTs: counts.sinceTs, day }

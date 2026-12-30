@@ -258,6 +258,9 @@ late as well. The minute job is late in Kalshi's maintenance every Thursday from
 When the recorder records for good on the same server, the server asks it directly. That
 works without the two parameters and while the web app is down. Its trial is not watched.
 What the last round said is in `/var/lib/ktrader-bot/health.json`, without the secret.
+Under `speed` the file also has how late the numbers of each bot's turns were, for the last
+24 hours: `real` and `paper`, null for a bot that has not measured anything. The times are
+in milliseconds, and "How fast it is" in docs/bot.md explains them.
 
 ## New versions
 
