@@ -125,13 +125,24 @@ const isLevels: Check<[number, number][]> = (
 
 const isBook = shape<SeenBook>({ ts: isMoment, bids: isLevels, asks: isLevels })
 
+/**
+ * Hundredths of a contract, as far as counting is exact, like the order itself: the bot
+ * saves the line before it sends the order, and what cannot be saved is never sent.
+ *
+ * Before engine 4 this ended at 21,474,836 contracts, so no older bot has written a line
+ * with more. A web app or a bot from then calls one damaged. It can meet one only when
+ * somebody goes back to it after such an order.
+ */
+const isQty: Check<number> = (value): value is number =>
+  isInteger(value) && value >= 0
+
 const isSent = shape<
   NonNullable<Extract<SignalLine, { kind: "signal" }>["order"]>
 >({
   clientId: isId,
   book: oneOf({ bid: true, ask: true }),
   price: isPrice,
-  qty: isCount,
+  qty: isQty,
   expiresTs: orNull(isMoment),
 })
 
@@ -176,7 +187,7 @@ export const isSignalLine = byKind<SignalLine>({
     signal: isCount,
     clientId: isId,
     price: isPrice,
-    qty: isCount,
+    qty: isQty,
     fee: isInteger,
     maker: isBoolean,
     fillTs: isMoment,
@@ -186,7 +197,7 @@ export const isSignalLine = byKind<SignalLine>({
     signal: isCount,
     clientId: isId,
     status: isOrderStatus,
-    filledQty: isCount,
+    filledQty: isQty,
     error: orNull(isText),
   },
   quote: {
