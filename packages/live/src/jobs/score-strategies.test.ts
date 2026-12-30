@@ -1,3 +1,4 @@
+import type { KnownEvent } from "@ktrader/core"
 import { BOT_REACTION } from "@ktrader/core"
 import { DEFAULT_ACCOUNT, runMoneyOf } from "@ktrader/core/account"
 import { runBacktest } from "@ktrader/core/sim/backtest"
@@ -117,9 +118,9 @@ describe("runScoreStrategies", () => {
   })
 
   it("stays out around news on the days that know theirs, as the bot did", async () => {
-    const tradesWith = async (...events: Parameters<typeof publish>[3][]) => {
+    const tradesWith = async (events?: Record<number, KnownEvent[]>) => {
       const store = blobLike()
-      await publish(store, BTC, usual(3), ...events)
+      await publish(store, BTC, usual(3), events)
       await run(store, { catalog: [BOLD, ALWAYS] })
       const lines = await linesOf(store)
       return [BOLD, ALWAYS].map(({ hash }) => {

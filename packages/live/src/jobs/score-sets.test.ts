@@ -1,4 +1,4 @@
-import type { MarketBars } from "@ktrader/core"
+import type { KnownEvent, MarketBars } from "@ktrader/core"
 import { BOT_REACTION } from "@ktrader/core"
 import { DEFAULT_ACCOUNT, runMoneyOf } from "@ktrader/core/account"
 import type { PlanMarket } from "@ktrader/core/plan-legs"
@@ -177,9 +177,9 @@ describe("the sets of the scores job", () => {
       setOf("Two coins", [strategy, BITCOIN], [strategy, ETHER])
     const [bold, careful] = [pairOf(BOLD), pairOf(ALWAYS)]
     /** What each set ended with. Ether's days never know their news. */
-    const endsWith = async (...events: Parameters<typeof publish>[3][]) => {
+    const endsWith = async (events?: Record<number, KnownEvent[]>) => {
       const store = blobLike()
-      await publish(store, BTC, usual(DAYS), ...events)
+      await publish(store, BTC, usual(DAYS), events)
       await publish(store, ETH, etherDays(0, DAYS))
       await run(store, { sets: [bold, careful] })
       const lines = await linesOf(store)
@@ -193,24 +193,32 @@ describe("the sets of the scores job", () => {
     expect(await endsWith()).toEqual([all, all])
     expect(await endsWith({ [DAYS - 2]: [] })).toEqual([all, all])
 
+    const news = [newsOn(DAYS - 2, 3)]
+    const [from, to] = [BEGIN + (DAYS - 2) * DAY, BEGIN + (DAYS - 1) * DAY]
+    const about = { version: "any", lockedFrom: Infinity }
     const { account } = runSetBacktest({
       parts: [
-        { share: 1, markets: usual(DAYS).flat(), events: [newsOn(DAYS - 2, 3)] },
-        { share: 0.25, grows: true, markets: etherDays(0, DAYS).flat() },
-      ].map(({ events, ...part }, i) => ({
-        ...part,
-        rule: ALWAYS.rule,
-        dataset: { id: `part-${i}`, version: "any", lockedFrom: Infinity },
-        ...(events && {
-          calendar: [{ from: BEGIN + (DAYS - 2) * DAY, to: BEGIN + (DAYS - 1) * DAY, events }],
-        }),
-      })),
+        {
+          rule: ALWAYS.rule,
+          share: 1,
+          dataset: { id: "btc-15m", ...about },
+          markets: usual(DAYS).flat(),
+          calendar: [{ from, to, events: news }],
+        },
+        {
+          rule: ALWAYS.rule,
+          share: 0.25,
+          grows: true,
+          dataset: { id: "eth-15m", ...about },
+          markets: etherDays(0, DAYS).flat(),
+        },
+      ],
       reaction: BOT_REACTION,
       locked: false,
       account: DEFAULT_ACCOUNT,
     })
     expect(account.end).not.toBe(all)
-    expect(await endsWith({ [DAYS - 2]: [newsOn(DAYS - 2, 3)] })).toEqual([all, account.end])
+    expect(await endsWith({ [DAYS - 2]: news })).toEqual([all, account.end])
   })
 
   it("write one document and the lease of the job, and nothing that a bot reads", async () => {

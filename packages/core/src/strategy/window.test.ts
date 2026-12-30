@@ -114,7 +114,9 @@ describe("playWindow", () => {
     ]
     const boughtBy = (isQuiet: (ts: number) => boolean) => {
       const { trades } = playWindow(quiet(50), rules, noTrust, isQuiet)
-      return rules.map(({ id }) => trades.get(id)?.map(({ entryTs }) => entryTs))
+      return rules.map(({ id }) =>
+        trades.get(id)?.map(({ entryTs }) => entryTs)
+      )
     }
     const at = (minute: number): number =>
       OPEN + minute * MINUTE + BOT_REACTION.delayMs

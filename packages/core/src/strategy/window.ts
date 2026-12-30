@@ -97,6 +97,7 @@ export function playEvent(
     for (const [ruleId, made] of other.trades)
       trades.set(ruleId, [...(trades.get(ruleId) ?? []), ...made])
   for (const { id, rule } of rules)
-    if (isLadder(rule)) trades.set(id, tradesOf(rule, markets, trustIn, isQuiet))
+    if (isLadder(rule))
+      trades.set(id, tradesOf(rule, markets, trustIn, isQuiet))
   return { ...first, trades }
 }

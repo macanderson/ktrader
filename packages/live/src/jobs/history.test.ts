@@ -337,7 +337,8 @@ describe("runHistory", () => {
           store,
           clock: clockAt(now),
           deadline: now + MINUTE,
-          pollNews: () => Promise.resolve({ items: [], statuses: [], state: {} }),
+          pollNews: () =>
+            Promise.resolve({ items: [], statuses: [], state: {} }),
           loadCalendar: () =>
             Promise.resolve({ events: calendars[i] ?? [], statuses: [] }),
         })
@@ -345,7 +346,11 @@ describe("runHistory", () => {
       return store
     }
     /** A rule that buys in every window, on the newest days of what the history job saved. */
-    const testOn = async (store: DocumentStore, days: number, skipNews = true) => {
+    const testOn = async (
+      store: DocumentStore,
+      days: number,
+      skipNews = true
+    ) => {
       const saved = await loadDataset(store, "btc-15m")
       const shards = saved?.shards.slice(-days) ?? []
       const markets = await Promise.all(
