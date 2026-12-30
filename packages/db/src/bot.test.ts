@@ -140,6 +140,7 @@ describe("the bot's control document", () => {
       expect(await readBotControl(store, owner), text).toEqual({
         control: off,
         problem: "damaged",
+        lost,
       })
     }
     // A set and a rule in one plan is neither.
