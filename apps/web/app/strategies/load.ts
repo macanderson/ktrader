@@ -10,7 +10,7 @@
 import type { BacktestStats, BotPlan, Rule } from "@ktrader/core"
 import { defaultPlan, isBotSilent, knowsSets } from "@ktrader/core"
 import type { RunMoney } from "@ktrader/core/account"
-import { growsFrom, rulesOf } from "@ktrader/core/plan-legs"
+import { growsFrom, legsOf, rulesOf } from "@ktrader/core/plan-legs"
 import { summarizeDays } from "@ktrader/core/sim/stats"
 import {
   type CatalogVersion,
@@ -30,7 +30,7 @@ import {
   type RunsOfStrategy,
   tradesADay,
 } from "@ktrader/core/strategy/results"
-import { legRuns } from "@ktrader/core/strategy/run-legs"
+import { legRuns, type LegTally } from "@ktrader/core/strategy/run-legs"
 import {
   listLegTallies,
   listRules,
@@ -41,6 +41,7 @@ import {
 } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db"
 import { seriesOf } from "@ktrader/kalshi/coins"
+import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import { PAST_SERIES } from "@ktrader/live/bars"
 import { DATASETS } from "@ktrader/live/jobs/history"
 import {
@@ -195,12 +196,15 @@ interface FromDatabase {
   saved: { id: string; name: string; rule: Rule }[]
   backtests: Map<string, Backtested>
   runs: Record<BotSide, Runs[]>
+  /** Every fill of each bot, also those of a run whose strategy nobody can name. */
+  fills: Record<BotSide, LegTally[]>
 }
 
 const NOTHING: FromDatabase = {
   saved: [],
   backtests: new Map(),
   runs: { paper: [], real: [] },
+  fills: { paper: [], real: [] },
 }
 
 async function readDatabase(
@@ -213,7 +217,9 @@ async function readDatabase(
     logError("reading what markets paid", error)
     return undefined
   })
-  const runsOf = async (side: BotSide): Promise<Runs[]> => {
+  const runsOf = async (
+    side: BotSide
+  ): Promise<{ runs: Runs[]; fills: LegTally[] }> => {
     const modes = MODES_OF[side]
     const [{ rows }, filled] = await Promise.all([
       listRuns(db, viewer, { limit: NEWEST, modes }),
@@ -223,10 +229,11 @@ async function readDatabase(
         )
       ),
     ])
+    const fills = filled.flat()
     // Every trade stands under the strategy that made it, also in a run of several.
-    const { runs, tallies } = legRuns(rows, filled.flat())
+    const { runs, tallies } = legRuns(rows, fills)
     const parts = liveByPart(runs, tallies, seriesOf)
-    return runsByStrategy(runs, tallies).map((one) => {
+    const byStrategy = runsByStrategy(runs, tallies).map((one) => {
       const on = rows
         .filter(({ plan }) => hashesOf(plan).includes(one.hash))
         .reduce(
@@ -250,6 +257,7 @@ async function readDatabase(
         traded: new Map(Array.from(parts.get(one.hash) ?? [], traded)),
       }
     })
+    return { runs: byStrategy, fills }
   }
   const [saved, trials, paper, real] = await Promise.all([
     listRules(db, viewer),
@@ -280,7 +288,12 @@ async function readDatabase(
           }
     )
   }
-  return { saved, backtests, runs: { paper, real } }
+  return {
+    saved,
+    backtests,
+    runs: { paper: paper.runs, real: real.runs },
+    fills: { paper: paper.fills, real: real.fills },
+  }
 }
 
 /** The same backtests with what only the record of runs in file storage knows. */
@@ -446,16 +459,62 @@ const inOrder = (series: readonly string[]): string[] => {
   return [...new Set(series)].sort((a, b) => place(a) - place(b))
 }
 
+/** The plan of the next start of a bot, or of the run it is on. Null while nobody can tell. */
+const assignedPlan = (reading: BotReading | null): BotPlan | null =>
+  reading === null ||
+  reading.lost?.includes("plan") ||
+  reading.controlProblem === "damaged" ||
+  reading.controlProblem === "unreachable"
+    ? null
+    : (reading.control.plan ?? defaultPlan())
+
 /** What the next start of a bot trades, or the run it is on: one strategy, or a set of them. Null while nobody can tell. */
 function assignedHashes(reading: BotReading | null): (string | null)[] | null {
-  if (
-    reading === null ||
-    reading.lost?.includes("plan") ||
-    reading.controlProblem === "damaged" ||
-    reading.controlProblem === "unreachable"
+  const plan = assignedPlan(reading)
+  return plan && hashesOf(plan)
+}
+
+/** One strategy on one series that a bot trades, or will from its next start on. */
+export interface OnDuty {
+  /** `bodyHash` of its rule. */
+  hash: string
+  series: string
+  /** Whether the run under way trades it. */
+  isRunning: boolean
+}
+
+/** Everything that a bot trades or will trade, in the order of its plan. A strategy that only the run under way has comes last. */
+function onDutyOf(reading: BotReading | null): OnDuty[] {
+  const plan = assignedPlan(reading)
+  const status = runningStatus(reading)
+  const planned = (plan ? legsOf(plan, DEFAULT_SERIES) : []).flatMap(
+    ({ rule, markets }) => {
+      const hash = hashOf(rule)
+      return hash === null
+        ? []
+        : markets.map(({ series }) => ({ hash, series }))
+    }
   )
-    return null
-  return hashesOf(reading.control.plan ?? defaultPlan())
+  const legs = status?.legs?.flatMap(({ strategy, markets }) =>
+    markets.map(({ series }) => ({ hash: strategy, series }))
+  )
+  // A run of one rule names its strategy, and an older bot not even that. It trades what is assigned then.
+  const running =
+    legs ??
+    (status === null
+      ? []
+      : planned.filter(
+          ({ hash }) => !status.strategy || status.strategy === hash
+        ))
+  const isSame = (a: { hash: string; series: string }, b: typeof a): boolean =>
+    a.hash === b.hash && a.series === b.series
+  const all = [...planned, ...running]
+  return all
+    .filter((one, at) => all.findIndex((other) => isSame(one, other)) === at)
+    .map((one) => ({
+      ...one,
+      isRunning: running.some((other) => isSame(one, other)),
+    }))
 }
 
 /** A bot that nobody chose a strategy for has none to keep: its first start would take the default one. */
@@ -515,11 +574,19 @@ export interface StrategyResult {
   problems: string[]
 }
 
-interface Everything extends StrategiesRead {
+export interface Everything extends StrategiesRead {
   /** Every row by the `bodyHash` of its rule. A rule that is listed twice has its first row here. */
   byHash: Map<string, StrategyRow>
   /** What each bot trades, or will from its next start on. */
   assigned: Record<BotSide, (string | null)[] | null>
+  /** The same, contract type by contract type. */
+  onDuty: Record<BotSide, OnDuty[]>
+  /** Every fill of each bot. */
+  fills: Record<BotSide, LegTally[]>
+  /** What each bot says. Null when it may not be read. */
+  readings: Record<BotSide, BotReading | null>
+  /** The moment that all of this is about. */
+  now: number
 }
 
 export async function readStrategiesPage(
@@ -575,8 +642,8 @@ export async function readStrategyResults(
   })
 }
 
-/** `real` and `paper` are the tools of the two bots of one owner. */
-async function readEverything(
+/** What the pages take their parts from. `real` and `paper` are the tools of the two bots of one owner. */
+export async function readEverything(
   bots: Record<BotSide, BotTools>
 ): Promise<Everything> {
   const problems: string[] = []
@@ -747,5 +814,9 @@ async function readEverything(
     problems: [...new Set(problems)],
     byHash,
     assigned,
+    onDuty: { paper: onDutyOf(readings.paper), real: onDutyOf(readings.real) },
+    fills: found.fills,
+    readings,
+    now,
   }
 }
