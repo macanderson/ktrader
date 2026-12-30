@@ -21,6 +21,7 @@ import {
   ownContracts,
   PLENTY,
   running,
+  seconds,
   sent,
   settled,
   started,
@@ -205,7 +206,7 @@ describe("a person trades by hand", () => {
     const [bid] = floor.resting(A)
     floor.cancel(bid?.orderId ?? "")
     // The five seconds of the bid pass.
-    desk.clock.jump(6_000)
+    await seconds(desk, 6)
     desk.show(A, 86, 88, PLENTY)
     await desk.until(() => {
       expect(positionOf(trader, A)).toBe(10 * CONTRACT)
@@ -219,7 +220,7 @@ describe("a person trades by hand", () => {
     const { desk, trader } = await started(dollars(100), TEN)
     const { floor } = desk.exchange
     floor.setBook(A, { bid: [[8_600, ALL]], ask: [[8_800, ALL]] })
-    const hers = floor.place({
+    const byHandOrder = floor.place({
       clientId: "",
       ticker: A,
       book: "bid",
@@ -242,7 +243,7 @@ describe("a person trades by hand", () => {
       expect(positionOf(next, A)).toBe(10 * CONTRACT)
     })
     expect(floor.resting(A).map(({ orderId }) => orderId)).toEqual([
-      hers.orderId,
+      byHandOrder.orderId,
     ])
   })
 })

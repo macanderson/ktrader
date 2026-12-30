@@ -94,19 +94,29 @@ export async function running(desk: Desk): Promise<void> {
  * records again.
  */
 export async function toTurn(desk: Desk, minutesLeft: number): Promise<void> {
-  const { clock, exchange } = desk
-  const jumpTo = (ts: number) => clock.jump(ts - clock.now())
+  const { clock } = desk
   const turnTs = first.closeTs - minutesLeft * 60_000
+  await jump(desk, turnTs - 3_000 - clock.now())
+  clock.jump(turnTs + 200 - clock.now())
+}
+
+/** Moves the clock ahead, and waits until the gateway has read the exchange's records again. */
+async function jump({ clock, exchange, until }: Desk, ms: number) {
   const readings = () =>
     exchange.requests.filter(
       ({ call }) => call === "GET /exchange/user_data_timestamp"
     ).length
-  jumpTo(turnTs - 3_000)
+  clock.jump(ms)
   const before = readings()
-  await desk.until(() => {
+  await until(() => {
     expect(readings()).toBeGreaterThanOrEqual(before + 2)
   })
-  jumpTo(turnTs + 200)
+}
+
+/** Lets so many seconds of the test's clock pass while the gateway keeps up. It trusts nothing older than five seconds, so no step is longer than three. */
+export async function seconds(desk: Desk, n: number): Promise<void> {
+  for (let left = n; left > 0; left -= 3)
+    await jump(desk, Math.min(3, left) * 1_000)
 }
 
 /** The turn with so many minutes left, with these prices in cents on the first market and plenty on offer. */
