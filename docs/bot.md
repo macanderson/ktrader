@@ -386,7 +386,7 @@ The fields the page needs most. `BotStatus` in `packages/core/src/bot.ts` has al
 | `stopReason`                                                      | Why the last run ended. Null while it runs                                                             |
 | `problem`                                                         | Why no new position would be opened right now, although the bot may trade. Null when fine              |
 | `revision`                                                        | The revision of the commands it has read. Behind the page's: the command has not arrived               |
-| `turns`                                                           | Its newest decisions as numbers, bought or not. Missing from an older bot                              |
+| `turns`                                                           | Its newest decisions as numbers, bought or not. In a set each names its strategy (`leg`)               |
 | `counts`                                                          | How often it looked and what came of it. See "The count of turns". Missing from an older bot           |
 | `speed`                                                           | How late the numbers of its turns were. See "How fast it is". Missing from an older bot                |
 | `mode`                                                            | Where it trades: `live` for real money, `paper` or `demo`                                              |
@@ -537,6 +537,13 @@ trades. A panel names the version and shows its test beside what the bots made w
 coin by coin, with links to its backtest and to the Strategies page. The page asks
 `GET /api/strategies/results` again every five minutes.
 
+**A bot that trades several strategies shows one of them at a time.** The Live tab opens
+with a card for each strategy on each of its coins (`partsNow` in
+`apps/web/app/bot/live.ts`): what it did on the contract that trades now. The card that is
+pressed is the one that the call and the decisions below are about. This browser reads
+Bitcoin's prices alone. For another coin the page shows the numbers that the bot saw at its
+last turn, with their time.
+
 **Two answers stand side by side on the Live tab.** The big words follow the
 bot's rule on the prices that this browser reads, a few times a second
 (`readingNow` in `packages/core/src/sim/turn-reading.ts`). They say "Buy" only
@@ -547,8 +554,10 @@ minute, on its own prices and inside its limits.
 **The bot's decisions** come from two places, joined by `decisionsOf` in
 `packages/core/src/records/decisions.ts`. `status.turns` has each of the last
 turns as numbers, with the reason where nothing was bought. The signal log has
-the buys and what was filled. A bot from before `status.turns` tells only what it
-buys, and the page then shows the command that updates it.
+the buys and what was filled. Two strategies of a set can decide on the same contract at the
+same moment, so both sources name the strategy, and each strategy keeps its last turns
+whatever the others decide (`withTurn` in `packages/core/src/bot.ts`). A bot from before
+`status.turns` tells only what it buys, and the page then shows the command that updates it.
 
 **Looks and buys** answers why the bot trades or does not, from `status.counts`: how many
 looks it took, how many bought, what became of the orders, and every reason with its

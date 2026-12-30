@@ -1401,10 +1401,7 @@ test.describe("Bot", () => {
     const decided = panel(main, "Every decision on this Ethereum contract")
     await expect(decided.getByText("Bought", { exact: true })).toHaveCount(1)
     await expect(decided.getByText("No buy", { exact: true })).toHaveCount(2)
-    await page.screenshot({
-      path: test.info().outputPath("set-live.png"),
-      fullPage: true,
-    })
+    await looksRight(page, "bot-set-live")
     await show(main, "Setup")
     const strategies = panel(main, "Strategies")
     const cards = strategies.getByRole("listitem")
