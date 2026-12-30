@@ -316,6 +316,12 @@ describe("tradeHash", () => {
       { entry: { ...EDGE, minEdge: 0.5, maxEdge: 1.01 } },
     ],
     [
+      // It changes no trade of a backtest. The bot's trades are measured under this name too, and those come later.
+      "a turn that waits for its minute",
+      { every: 60, entry: EDGE },
+      { every: 60, entry: { ...EDGE, waitsForMinute: true } },
+    ],
+    [
       "a bid that goes first",
       { ...TURNS, order: { kind: "take", maxSlippage: 10 } },
       { ...TURNS, order: { kind: "take", maxSlippage: 10, bidFirst: 5 } },

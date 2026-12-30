@@ -1,3 +1,4 @@
+import type { Rule } from "@ktrader/core"
 import { describe, expect, it } from "vitest"
 
 import { bench, LIMITS, market, OPEN, ruleWith } from "./testing/bench"
@@ -152,6 +153,75 @@ describe("a turn that something is in the way of", () => {
     await pass(60)
     expect(desk.sends).toHaveLength(2)
     expect((await desk.status())?.positions).toEqual([])
+  })
+})
+
+describe("a turn and the reading of the index that ends its minute", () => {
+  const WAITS = ruleWith({
+    ...BY_EDGE,
+    entry: {
+      kind: "edge",
+      odds: "blended",
+      minEdge: 1,
+      waitsForMinute: true,
+    },
+  })
+
+  /** A paper bot that has looked at the exact start of its first turn, by odds that lack the minute that ends there. */
+  async function atTurn(rule: Rule, odds: number) {
+    const { desk, run } = counted()
+    let writes = 0
+    for (const name of ["write", "compareAndSwap"] as const) {
+      const write = desk.store[name].bind(desk.store) as (
+        ...of: unknown[]
+      ) => Promise<never>
+      desk.store[name] = (...of: unknown[]) => {
+        writes += 1
+        return write(...of)
+      }
+    }
+    desk.setLate({ minuteTs: OPEN })
+    desk.setOdds(TICKER, odds)
+    await desk.arm(rule)
+    for (let passed = 0; passed < 30; passed++) {
+      desk.quote(TICKER, 48, 50)
+      await desk.run(1_000)
+    }
+    expect(desk.now).toBe(OPEN + 60_000)
+    return { desk, run, writes: () => writes }
+  }
+
+  it("waits for it when the rule asks for that, and decides by the odds that have the minute", async () => {
+    const { desk, run } = await atTurn(WAITS, 0.49)
+    desk.setOdds(TICKER, 0.6)
+    desk.setLate({ minuteTs: OPEN + 60_000 })
+    await desk.run(500)
+    expect(desk.sends).toHaveLength(1)
+    await desk.run(500)
+    expect(await run()).toMatchObject({ bought: 1, filled: 1 })
+    expect(await run()).not.toHaveProperty("fair")
+  })
+
+  it("decides without it after a second", async () => {
+    const { desk } = await atTurn(WAITS, 0.6)
+    await desk.run(500)
+    expect(desk.sends).toHaveLength(0)
+    await desk.run(500)
+    expect(desk.sends).toHaveLength(1)
+  })
+
+  it("does not wait when the rule does not ask for it", async () => {
+    expect((await atTurn(BY_EDGE, 0.6)).desk.sends).toHaveLength(1)
+  })
+
+  it("writes nothing more into the store because of the wait", async () => {
+    const written = async (rule: Rule): Promise<number> => {
+      const { desk, writes } = await atTurn(rule, 0.6)
+      await desk.run(20_000)
+      expect(desk.sends).toHaveLength(1)
+      return writes()
+    }
+    expect(await written(WAITS)).toBe(await written(BY_EDGE))
   })
 })
 

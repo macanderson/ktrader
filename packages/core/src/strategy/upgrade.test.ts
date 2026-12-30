@@ -61,6 +61,18 @@ describe("readBody", () => {
         },
       },
     },
+    {
+      id: "waits-for-the-minute",
+      rule: {
+        ...EVERY_MINUTE,
+        entry: {
+          kind: "edge",
+          minEdge: 1,
+          odds: "blended",
+          waitsForMinute: true,
+        },
+      },
+    },
   ] as const
 
   it.each([
@@ -163,6 +175,14 @@ describe("readBody", () => {
         entry: { kind: "edge", minEdge: 1, maxEdge: "2", odds: "model" },
       },
       "entry.maxEdge",
+    ],
+    [
+      "a word for waiting for the minute",
+      {
+        ...body,
+        entry: { kind: "edge", minEdge: 1, odds: "model", waitsForMinute: "1" },
+      },
+      "entry.waitsForMinute",
     ],
     [
       "numbers that nobody knows",

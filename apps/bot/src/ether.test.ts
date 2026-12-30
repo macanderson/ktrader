@@ -45,15 +45,16 @@ function closesUntil(now: number): MinuteClose[] {
   return closes
 }
 
-/** The process, and the coins whose last hours it asked for. */
-function onOtherCoins() {
+/** The process, and the coins whose last hours it asked for. With `known`, no later minute than that comes from there. */
+function onOtherCoins(known = Infinity) {
   const asked = new Set<string | undefined>()
   const bot = processWith(
     {},
     {
       readMinutes(now, coin) {
         asked.add(coin?.id)
-        const closes = coin?.id === "ETH" ? closesUntil(now) : []
+        const closes =
+          coin?.id === "ETH" ? closesUntil(Math.min(now, known)) : []
         return Promise.resolve({ closes })
       },
     }
@@ -123,6 +124,30 @@ it("buys an Ether contract on the odds of Ether's own numbers", async () => {
   const state = await bot.state()
   expect(Object.keys(state?.account.positions ?? {})).toEqual([TICKER])
 })
+
+it.each([
+  ["waits for the minute", { waitsForMinute: true } as const, 0],
+  // As every rule did that there was before one could wait.
+  ["does not wait", {}, MINUTE],
+])(
+  "decides each turn of a rule that %s by odds that are as old as that",
+  async (_what, waits, ageMs) => {
+    // Only a reading of the index can end a minute here. The process looks at the exact turn, and that reading comes right after its look.
+    const { bot } = onOtherCoins(START)
+    const rule = ruleWith({
+      ...EVERY_MINUTE,
+      entry: { kind: "edge", minEdge: 1, odds: "model", ...waits },
+    })
+    await bot.arm({ plan: onEther(rule) })
+    await bot.run(3 * MINUTE)
+    const turns = (await readBotStatus(bot.store, OWNER))?.turns ?? []
+    expect(turns.length).toBeGreaterThan(2)
+    for (const { minuteAgeMs = NaN } of turns.slice(-2)) {
+      expect(minuteAgeMs).toBeGreaterThan(ageMs - 1_000)
+      expect(minuteAgeMs).toBeLessThan(ageMs + 1_000)
+    }
+  }
+)
 
 it("goes by what was learned about Ether, and never by what was learned about Bitcoin", async () => {
   const { bot } = onOtherCoins()

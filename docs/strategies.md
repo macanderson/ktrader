@@ -100,8 +100,9 @@ when a rule can ask for something that an older engine would leave out or cannot
 engine 2 knows an order that pays up to the edge, engine 3 an order that bids first, engine
 4 a size of any height and any number of buys per contract, engine 5 odds from the
 numbers that are learned again each night, engine 6 the market `ladder`, an hour of price
-levels, and engine 7 a first bid that stands one price step below the offer and a rule with
-a highest edge. `engineNeeded` says which engine a rule needs.
+levels, engine 7 a first bid that stands one price step below the offer and a rule with
+a highest edge, and engine 8 a turn that waits for its minute. `engineNeeded` says which
+engine a rule needs.
 
 A bot checks its commands with the schema of its own code. With one number or field in the
 rule that this schema does not take, the bot can read none of its commands: it goes on by
