@@ -576,8 +576,8 @@ export interface StakeCase {
   kelly: number
   /** What is held on the same side of the same contract already, at cost. Null when nothing is. */
   held: Micros | null
-  /** What the strategy that asks bought of that. Left out, all of it. */
-  own?: Micros
+  /** What the strategy that asks bought of that. Null when it bought nothing. Left out, all of it. */
+  own?: Micros | null
 }
 
 /**
@@ -589,12 +589,14 @@ export interface StakeCase {
  *
  * The strategy has already decided to buy, so a stake below the owner's smallest
  * trade is raised to it. A stake that is too small for a hundredth buys one, when
- * nothing is held on that side yet: so the account trades for as long as its cash
- * pays for a hundredth, and so does one strategy's part of it. Two stakes can be
- * nothing at all: one by the edge when the odds do not beat the price, and a sum
- * of money that the owner set and that does not pay for a hundredth. That sum is
- * the owner's number. When the two bounds leave nothing between them, the upper
- * one holds.
+ * the strategy holds nothing on that side yet: so the account trades for as long as
+ * its cash pays for a hundredth, and so does one strategy's part of it. What others
+ * hold there does not matter for that while they left room in the whole stake. A
+ * part that fell to nothing is measured with that hundredth, and without it the
+ * part could not come back. Two stakes can be nothing at all: one by the edge when
+ * the odds do not beat the price, and a sum of money that the owner set and that
+ * does not pay for a hundredth. That sum is the owner's number. When the two bounds
+ * leave nothing between them, the upper one holds.
  *
  * The largest trade is the most that a trade may cost. An order may pay more than
  * the price the rule saw, so the largest trade is counted at the most the order
@@ -617,7 +619,7 @@ export interface StakeCase {
 export function stakeQty(
   money: BotMoney,
   worth: Micros,
-  { each, eachAtMost = each, kelly, held, own = held ?? 0 }: StakeCase,
+  { each, eachAtMost = each, kelly, held, own = held }: StakeCase,
   { edge = 1, share = 1 }: StakeShares = {},
   sizes: SizeChoices = NEW_RUN_SIZES
 ): Qty {
@@ -631,6 +633,8 @@ export function stakeQty(
   let wanted: Qty
   /** Whether the settings ask for a trade at all. */
   let asks = true
+  /** Whether a hundredth of a contract would be the strategy's first on that side, and the others left room for it. */
+  let isFirst = own === null
   switch (sizing.kind) {
     case "contracts":
       wanted = Math.floor(sizing.contracts * CONTRACT * part + 1e-9)
@@ -646,15 +650,18 @@ export function stakeQty(
       const arrived =
         sizes.followsEdge && followsEdge(money) ? Math.min(1, partOf(edge)) : 1
       asks = kelly > 0
-      const stake = kelly * sizing.fraction * worth * arrived
+      const byOdds = kelly * sizing.fraction * worth
+      const stake = byOdds * arrived
+      const whole = Math.max(1, part)
       wanted = buys(
-        Math.min(stake * part - own, stake * Math.max(1, part) - (held ?? 0))
+        Math.min(stake * part - (own ?? 0), stake * whole - (held ?? 0))
       )
+      isFirst &&= held === null || buys(byOdds * whole - held) >= 1
       break
     }
   }
   const least = Math.max(
-    sizes.hundredths && asks && held === null ? 1 : 0,
+    sizes.hundredths && asks && isFirst ? 1 : 0,
     Math.ceil((minTrade * CONTRACT) / each / step - 1e-9) * step
   )
   const most =
@@ -720,7 +727,7 @@ export const moneySizer =
         kelly: kellyShare(rule, side, price, view),
         // The account can be flat where the strategy is not: someone else holds the other side.
         held: all ?? (own === null ? null : 0),
-        own: own ?? 0,
+        own,
       },
       shares,
       sizes

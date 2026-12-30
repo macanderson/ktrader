@@ -214,10 +214,10 @@ them at any time.
 **An order is sized to the hundredth of a contract.** Kalshi takes orders down to 0.01
 contract. The stake is divided by what a hundredth costs with its fee, and rounded down
 (`stakeQty`). So an account of $1 stakes the same part of itself as one of $10,000, and one
-loss does not end it. A stake that is too small for a hundredth buys one, when nothing is
-held on that side and the cash pays for it. A hundredth costs less than a cent, so the bot
-trades for as long as there is about a cent in the account. A sum in each trade that does
-not pay for a hundredth buys nothing. A size in contracts is the number that the owner
+loss does not end it. A stake that is too small for a hundredth buys one, when the strategy
+holds nothing on that side and the cash pays for it. A hundredth costs less than a cent, so
+the bot trades for as long as there is about a cent in the account. A sum in each trade that
+does not pay for a hundredth buys nothing. A size in contracts is the number that the owner
 typed.
 
 The numbers of this example are made up. YES is on offer at 80¢, which is 81.12¢ with the
@@ -317,7 +317,9 @@ edge by the share that arrived (`packages/core/src/edge-track.ts`):
   1,000.
 - **The bot never stops itself over it.** At a share of 0 it still buys a hundredth of a
   contract on every signal. Such an order counts as much as a large one, so the share comes
-  back once the edge does. It also comes back with time, as the old orders fade.
+  back once the edge does. It also comes back with time, as the old orders fade. In a set it
+  buys that hundredth also where another strategy holds the same side, unless the others used
+  up the whole stake there.
 - **A signal without an order counts too**, when it was a loss limit, the smallest trade, or
   the cash that kept the order from leaving: as one contract at the price the rule saw, held
   to the result. A signal that failed for another reason, such as an old price, does not

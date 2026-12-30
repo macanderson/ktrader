@@ -24,6 +24,7 @@ const HALF_KELLY: BotMoney = {
 /** What a strategy buys of YES, in contracts. `own` is what it holds itself in dollars, and `held` what the account holds on YES. */
 const buys = ({
   share = 1,
+  edge = 1,
   own = 0,
   held = null as number | null,
   no = null as number | null,
@@ -31,6 +32,7 @@ const buys = ({
 }): number =>
   moneySizer(money, 1_000 * DOLLAR, {
     share,
+    edge,
     held: {
       yes: held === null ? null : held * DOLLAR,
       no: no === null ? null : no * DOLLAR,
@@ -85,10 +87,17 @@ describe("the stake of a strategy where others hold the same side", () => {
     expect(buys({ no: 50 })).toBe(165.2)
   })
 
-  it("buys a hundredth of a contract only where nobody holds that side", () => {
+  it("is a hundredth of a contract at least, also where others hold that side, so that a part at nothing is still measured", () => {
     expect(buys({ share: 0.00001 })).toBe(0.01)
-    expect(buys({ share: 0.00001, held: 1 })).toBe(0)
+    expect(buys({ share: 0, held: 50 })).toBe(0.01)
+    // A whole part whose trades brought in none of the edge.
+    expect(buys({ edge: 0, held: 50 })).toBe(0.01)
+    // One for a result: not again while the strategy holds it.
+    expect(buys({ share: 0, own: 0.005, held: 50 })).toBe(0)
     expect(buys({ share: 0.00001, own: 1 })).toBe(0)
+    // Not where the others used up the whole stake of $85.49.
+    expect(buys({ share: 0, held: 85.49 })).toBe(0)
+    expect(buys({ edge: 0, held: 90 })).toBe(0)
   })
 
   it("is the size of one trade where the owner's settings name that", () => {

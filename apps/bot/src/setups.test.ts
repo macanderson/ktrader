@@ -222,6 +222,36 @@ describe("five strategies that start with one press", () => {
     expect(bought(n)[1]).toBeGreaterThan(1)
   })
 
+  it("buy that hundredth also where another strategy holds the same side of the market", async () => {
+    const { desk, trader } = await started({ money: AT_ONCE })
+    const [series = ""] = SERIES
+    const { ticker } = windowOf(series, 1)
+    const above = KEYS[IDS.indexOf("btc2")] ?? ""
+    const boughtBy = (id: string): number => {
+      const parts = Object.entries(trader.state?.parts[ticker] ?? {})
+      return parts.find(([key]) => key.endsWith(`-${id}`))?.[1].qty ?? 0
+    }
+    /** Bitcoin at 98.6¢ and almost certain, at the end of a minute. Only the strategy for above 98¢ buys that. */
+    const climbs = async (n: number): Promise<void> => {
+      while (desk.now % 60_000 !== 0) await desk.run(500)
+      const one = windowOf(series, n)
+      desk.list(one)
+      desk.setNight(one.ticker, { nightTs: OPEN - 60_000, model: 0.9999 })
+      desk.quote(one.ticker, 98.5, 98.6, 50_000)
+      await desk.run(4_000)
+    }
+    await climbs(0)
+    await settles(desk, 0, ["no"])
+    expect(trader.state?.edge.tallies[above]?.made).toBeLessThan(0)
+    // The favorite is bought first, and a minute later the other strategy has its signal.
+    await shows(desk, 1)
+    expect(boughtBy("btc")).toBeGreaterThan(CONTRACT)
+    await climbs(1)
+    expect(boughtBy("btc2")).toBe(1)
+    await settles(desk, 1, ["yes", "yes", "yes", "yes"])
+    expect(trader.state?.edge.tallies[above]?.orders).toBeCloseTo(2, 1)
+  })
+
   it("measure on while no order can leave, each by its own results", async () => {
     // A hundredth of a contract at 85¢ can already lose more than this.
     const limits = { ...PAPER_LIMITS, maxMarketLoss: 0.005 * DOLLAR }
