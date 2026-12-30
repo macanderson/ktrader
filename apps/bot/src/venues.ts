@@ -2,11 +2,11 @@
  * Where the bot can trade: on paper, with real money on Kalshi, or on Kalshi's
  * demo exchange.
  */
-import type { BotSwitches } from "@ktrader/core"
 import { KalshiGateway } from "@ktrader/kalshi/gateway"
 import type { GatewayOptions } from "@ktrader/kalshi/gateway"
 import type { KalshiCredentials } from "@ktrader/kalshi/sign"
 
+import type { VenueSwitches } from "./config"
 import { createPaperGateway } from "./paper-gateway"
 import type { TraderOptions, Venue } from "./trader"
 
@@ -14,7 +14,7 @@ export type TradeKey =
   { credentials: KalshiCredentials } | { credentials: null; why: string }
 
 export interface VenueOptions {
-  switches: BotSwitches
+  switches: VenueSwitches
   /** Names this process. Paper fills carry it, so that no id comes twice. */
   holder: string
   /** The key for the demo exchange. Null when none is set. */
@@ -36,7 +36,7 @@ export function venueOpener(options: VenueOptions): TraderOptions["open"] {
   const atKalshi = (
     exchange: Pick<
       GatewayOptions,
-      "mode" | "allowLive" | "credentials" | "ownGroups"
+      "mode" | "allowLive" | "credentials" | "ownGroups" | "subaccount"
     >
   ): Venue => ({
     gateway: new KalshiGateway({ ...options.gateway, ...exchange }),
@@ -83,7 +83,13 @@ export function venueOpener(options: VenueOptions): TraderOptions["open"] {
           )
         if (tradeKey.credentials === null) throw new Error(tradeKey.why)
         const { credentials } = tradeKey
-        return atKalshi({ mode, allowLive: true, credentials, ownGroups })
+        return atKalshi({
+          mode,
+          allowLive: true,
+          credentials,
+          ownGroups,
+          subaccount: switches.tradeSubaccount,
+        })
       }
     }
   }
