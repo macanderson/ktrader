@@ -4,9 +4,54 @@
  * quote the address or the key it failed with.
  */
 
-/** The text without a key, a token or an address that has a login in it. */
-export const redact = (text: string): string =>
-  text
+/** Settings whose values nobody may see, by the end of their names. */
+const SECRET_NAMES = /(?:_KEY|_KEY_ID|_TOKEN|_SECRET|PASSWORD|DATABASE_URL)$/
+/** Shorter values are not secrets, and would be found in ordinary words. */
+const SHORTEST_SECRET = 8
+
+/** The passwords in an address, before its host or after its question mark, as written and as meant. */
+function passwordsIn(value: string): string[] {
+  const address = URL.parse(value)
+  if (!address) return []
+  const written = [
+    address.password,
+    /[?&]password=([^&#]*)/i.exec(value)?.[1] ?? "",
+  ]
+  return written.flatMap((password) => {
+    try {
+      return [password, decodeURIComponent(password)]
+    } catch {
+      return [password]
+    }
+  })
+}
+
+/** Everything in the bot's own settings that a text may not hold, the longest first. */
+function secretsIn(env: Readonly<Record<string, string | undefined>>) {
+  return Object.entries(env)
+    .flatMap(([name, value]) =>
+      value && SECRET_NAMES.test(name)
+        ? // A key that spans lines can turn up one line at a time.
+          [value, ...value.split(/\r?\n|\\n/), ...passwordsIn(value)]
+        : []
+    )
+    .map((secret) => secret.trim())
+    .filter(
+      (secret) =>
+        secret.length >= SHORTEST_SECRET && !/^-----[^\n]*-----$/.test(secret)
+    )
+    .sort((a, b) => b.length - a.length)
+}
+
+/**
+ * The text without a key, a token or an address that has a login in it. Known
+ * shapes go first, then whatever is left of the bot's own settings.
+ */
+export function redact(
+  text: string,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): string {
+  const shaped = text
     .replaceAll("\0", "")
     .replace(/-----BEGIN[\s\S]*?(?:-----END[^-]*-----|$)/g, "[a key was here]")
     // The login ends at the last @, because a password can hold one that nobody escaped.
@@ -15,3 +60,8 @@ export const redact = (text: string): string =>
       "[an address was here]"
     )
     .replace(/\b(?:vercel_blob|npg|napi)_\w+/g, "[a token was here]")
+  return secretsIn(env).reduce(
+    (clean, secret) => clean.replaceAll(secret, "[a secret was here]"),
+    shaped
+  )
+}

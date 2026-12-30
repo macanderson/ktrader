@@ -75,16 +75,36 @@ export const familyOf = (ticker: string): string =>
   ticker.split("-", 1)[0] ?? ""
 
 const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+/** Kalshi does not keep to the second. */
+const MAINTENANCE_SLACK = 5 * MINUTE
 
 /**
  * Kalshi's weekly maintenance: Thursdays from 3:00 to 5:00 AM in New York. The
  * exchange is down then, so a lost connection is no fault of ours. Five minutes
- * on each side, because Kalshi does not keep to the second.
+ * on each side.
  */
 export function inMaintenance(ts: number): boolean {
-  const slack = 5 * MINUTE
-  return [ts - slack, ts, ts + slack].some((moment) => {
+  return [ts - MAINTENANCE_SLACK, ts, ts + MAINTENANCE_SLACK].some((moment) => {
     const { weekday, hour } = newYork(moment)
     return weekday === 4 && hour >= 3 && hour < 5
   })
+}
+
+/** The same times as stretches, for every maintenance that begins between two moments. */
+export function maintenanceBetween(
+  from: number,
+  to: number
+): { start: number; end: number }[] {
+  const windows: { start: number; end: number }[] = []
+  // New York is whole hours from UTC, so the maintenance begins on a full hour.
+  for (let ts = Math.ceil(from / HOUR) * HOUR; ts < to; ts += HOUR) {
+    const { weekday, hour } = newYork(ts)
+    if (weekday === 4 && hour === 3)
+      windows.push({
+        start: ts - MAINTENANCE_SLACK,
+        end: ts + 2 * HOUR + MAINTENANCE_SLACK,
+      })
+  }
+  return windows
 }
