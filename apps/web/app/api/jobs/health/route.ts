@@ -1,4 +1,4 @@
-import { getDocuments } from "@ktrader/db"
+import { getDocuments, getViewer } from "@ktrader/db"
 import { connection } from "next/server"
 
 import { requireOwnerOrJob } from "../../../owner"
@@ -8,6 +8,7 @@ export const maxDuration = 30
 
 const health = createHealth({
   store: getDocuments,
+  viewer: getViewer,
   env: process.env,
   now: () => Date.now(),
 })

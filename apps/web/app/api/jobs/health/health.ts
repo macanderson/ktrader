@@ -1,5 +1,4 @@
-import type { DocumentStore } from "@ktrader/db"
-import { getViewer } from "@ktrader/db"
+import type { DocumentStore, Viewer } from "@ktrader/db"
 import { jobsHealth } from "@ktrader/live/jobs/health"
 import { sentenceOf } from "@ktrader/live/jobs/learn"
 
@@ -7,6 +6,8 @@ import { answer } from "../../cron/cron"
 
 export interface HealthOptions {
   store: () => DocumentStore
+  /** Whose scores are looked at. The route hands it in, because it asks who is there. */
+  viewer: () => Promise<Viewer>
   env: Readonly<Record<string, string | undefined>>
   now: () => number
 }
@@ -22,7 +23,7 @@ export function createHealth(options: HealthOptions): () => Promise<Response> {
       const health = await jobsHealth({
         store: options.store(),
         now: options.now(),
-        viewer: await getViewer(),
+        viewer: await options.viewer(),
         hasDatabase: Boolean(options.env.DATABASE_URL),
       })
       return answer(health, health.ok ? 200 : 503)
