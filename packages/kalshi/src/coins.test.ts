@@ -1,0 +1,103 @@
+import { describe, expect, it } from "vitest"
+
+import {
+  BITCOIN,
+  BITCOIN_15M,
+  coinOf,
+  coinOfTicker,
+  COINS,
+  seriesOf,
+  seriesWith,
+  UPDOWN_SERIES,
+  upDownOf,
+  upDownOfTicker,
+} from "./coins"
+
+describe("the coins that are followed", () => {
+  it("start with Bitcoin, which is the coin for whoever names none", () => {
+    expect(COINS[0]).toBe(BITCOIN)
+    expect(UPDOWN_SERIES[0]).toBe(BITCOIN_15M)
+    expect(BITCOIN_15M).toMatchObject({
+      series: "KXBTC15M",
+      coin: BITCOIN,
+      minutes: 15,
+      dataset: "btc-15m",
+    })
+  })
+
+  it("have Ether, Solana and XRP, each with its own index and its own decimals", () => {
+    expect(
+      UPDOWN_SERIES.map(({ series, coin, dataset }) => [
+        series,
+        coin.id,
+        coin.index,
+        coin.decimals,
+        dataset,
+      ])
+    ).toEqual([
+      ["KXBTC15M", "BTC", "BRTI", 2, "btc-15m"],
+      ["KXETH15M", "ETH", "ETHUSD_RTI", 2, "eth-15m"],
+      ["KXSOL15M", "SOL", "SOLUSD_RTI", 4, "sol-15m"],
+      ["KXXRP15M", "XRP", "XRPUSD_RTI", 4, "xrp-15m"],
+    ])
+  })
+
+  it("never give two coins one symbol or one index, nor two series one name or one dataset", () => {
+    const once = (values: string[]): boolean =>
+      new Set(values).size === values.length
+    expect(once(COINS.map(({ id }) => id))).toBe(true)
+    expect(once(COINS.map(({ index }) => index))).toBe(true)
+    expect(once(UPDOWN_SERIES.map(({ series }) => series))).toBe(true)
+    expect(once(UPDOWN_SERIES.map(({ dataset }) => dataset))).toBe(true)
+  })
+
+  it("have facts that can be used as they are", () => {
+    for (const { id, indexDecimals, decimals, chart } of COINS) {
+      expect(id).toMatch(/^[A-Z0-9]+$/)
+      expect(Number.isInteger(indexDecimals) && indexDecimals >= 0).toBe(true)
+      expect(Number.isInteger(decimals) && decimals >= 0).toBe(true)
+      expect(chart).toMatch(/^KX[A-Z0-9]+$/)
+    }
+    for (const { series, minutes, title } of UPDOWN_SERIES) {
+      expect(series).toMatch(/^KX[A-Z0-9]+$/)
+      // A contract closes on every multiple of its length, so the lengths have to fill an hour.
+      expect(60 % minutes).toBe(0)
+      expect(title).not.toBe("")
+    }
+  })
+})
+
+describe("finding a coin and a series", () => {
+  it("knows a coin by its symbol and a series by its ticker", () => {
+    expect(coinOf("SOL")?.name).toBe("Solana")
+    expect(coinOf("sol")).toBeNull()
+    expect(coinOf("GOLD")).toBeNull()
+    expect(upDownOf("KXXRP15M")?.coin.id).toBe("XRP")
+    expect(upDownOf("KXBTCD")).toBeNull()
+    expect(upDownOf("KXGOLD15M")).toBeNull()
+  })
+
+  it("reads the series off a series, an event or a market ticker", () => {
+    expect(seriesOf("KXETH15M")).toBe("KXETH15M")
+    expect(seriesOf("KXETH15M-27JAN051530")).toBe("KXETH15M")
+    expect(seriesOf("KXBTCD-27JAN0515-T50199.99")).toBe("KXBTCD")
+    expect(upDownOfTicker("KXETH15M-27JAN051530-30")?.dataset).toBe("eth-15m")
+    expect(upDownOfTicker("KXBTCD-27JAN0515-T50199.99")).toBeNull()
+  })
+
+  it("counts Bitcoin's hourly ladders as Bitcoin's", () => {
+    expect(coinOfTicker("KXBTCD-27JAN0515-T50199.99")).toBe(BITCOIN)
+    expect(coinOfTicker("KXBTC-27JAN0515-B50150")).toBe(BITCOIN)
+    expect(coinOfTicker("KXBTC15M-27JAN051530-30")).toBe(BITCOIN)
+    expect(coinOfTicker("KXXRP15M-27JAN051530-30")?.id).toBe("XRP")
+    // Another coin's hourly series draws its index, but its contracts are not followed.
+    expect(coinOfTicker("KXETHD-27JAN0515-T3000")).toBeNull()
+    expect(coinOfTicker("KXGOLD15M-27JAN051530-30")).toBeNull()
+  })
+
+  it("sends Bitcoin's hourly ladders along with its 15-minute contracts only", () => {
+    expect(seriesWith(BITCOIN_15M)).toEqual(["KXBTC15M", "KXBTCD", "KXBTC"])
+    const ether = upDownOf("KXETH15M")
+    expect(ether && seriesWith(ether)).toEqual(["KXETH15M"])
+  })
+})

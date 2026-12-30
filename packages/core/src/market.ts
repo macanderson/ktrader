@@ -55,6 +55,11 @@ export interface MarketSpec {
    * and XRP have 4: at such prices a whole cent is more than a usual move.
    */
   decimals?: number
+  /**
+   * The coin the market is about, by its symbol: "ETH". Left out it is Bitcoin. The
+   * price model has numbers of its own for every coin.
+   */
+  coin?: string
   bands: PriceBand[]
   fees: FeeSchedule
   /** Kalshi's exchange shard, needed to route an order. */

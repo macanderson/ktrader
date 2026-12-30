@@ -48,7 +48,7 @@ import { Portfolio } from "./portfolio"
 import { isOk, KalshiError, KalshiRest, worthRetrying } from "./rest"
 import { authHeaders } from "./sign"
 import type { KalshiCredentials } from "./sign"
-import { parseMarket } from "./tickers"
+import { closeOf } from "./tickers"
 import { asRow, optional, readQty, readText, WireError } from "./wire"
 import type { Row } from "./wire"
 
@@ -886,7 +886,7 @@ export class KalshiGateway implements OrderGateway {
       0
     )
     // After the result is in, Kalshi keeps the fills and drops the position.
-    const isOver = asOf > (parseMarket(ticker)?.closeTs ?? Infinity)
+    const isOver = asOf > (closeOf(ticker) ?? Infinity)
     return position ? position.qty === held : held === 0 || isOver
   }
 

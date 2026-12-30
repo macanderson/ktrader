@@ -17,6 +17,7 @@ import type {
   Quote,
 } from "@ktrader/core"
 
+import { BITCOIN, coinOfTicker, UPDOWN_SERIES } from "./coins"
 import {
   asRow,
   optional,
@@ -78,8 +79,11 @@ export function eventFeesFrom(event: Row): FeeSchedule | null {
     : feesFrom(kind, readNumber(event, "fee_multiplier_override"))
 }
 
+/** What the contracts of a series are. Up or down for every coin and every length of window. */
 const KINDS: Record<string, MarketKind> = {
-  KXBTC15M: "updown",
+  ...Object.fromEntries(
+    UPDOWN_SERIES.map(({ series }): [string, MarketKind] => [series, "updown"])
+  ),
   KXBTCD: "above",
   KXBTC: "range",
 }
@@ -109,6 +113,8 @@ export function specFrom(value: unknown, context: MarketContext): MarketSpec {
   const eventTicker = readText(row, "event_ticker")
   const series = context.seriesTicker ?? eventTicker.replace(/-.*$/, "")
   const kind = KINDS[series] ?? "other"
+  const coin = coinOfTicker(series)
+  const decimals = coin?.decimals ?? CENTS
   const label = optional(readText, row, "yes_sub_title") ?? ticker
   const result = row.result
   const settledAt = Number(optional(readText, row, "expiration_value") ?? NaN)
@@ -121,7 +127,7 @@ export function specFrom(value: unknown, context: MarketContext): MarketSpec {
     label: kind === "updown" ? "Up" : label,
     openTs: readTime(row, "open_time"),
     closeTs: readTime(row, "close_time"),
-    floorStrike: floorFrom(row, kind),
+    floorStrike: floorFrom(row, kind, decimals),
     capStrike: capFrom(row, kind),
     floorInclusive: row.strike_type !== "greater",
     bands: bandsFrom(row),
@@ -131,14 +137,26 @@ export function specFrom(value: unknown, context: MarketContext): MarketSpec {
     status: STATUSES[readText(row, "status")] ?? "paused",
     result: result === "yes" || result === "no" ? result : null,
     settledAt: Number.isFinite(settledAt) ? settledAt : null,
+    // Left out for a result in whole cents, which is what a market without it means.
+    ...(decimals !== CENTS && { decimals }),
+    // Left out for Bitcoin, which is what a market without it means.
+    ...(coin && coin !== BITCOIN && { coin: coin.id }),
   }
 }
 
+/** The decimals of a result in whole cents. */
+const CENTS = 2
+
+/** How many decimals of a dollar the results of a series have. Whole cents for a series whose coin is not known. */
+const decimalsOf = (series: string): number =>
+  coinOfTicker(series)?.decimals ?? CENTS
+
 /**
- * How far the strike in words may be from the number and still say the same.
- * The words are rounded to a cent, and until April 2026 they could be a cent low.
+ * How far the strike in words may be from the number and still say the same: one
+ * and a half steps of the last decimal of a result. The words are rounded to
+ * that decimal, and until April 2026 they could be a step low.
  */
-const WORDS_ROUNDING = 0.015
+const wordsRounding = (decimals: number): number => 1.5 / 10 ** decimals
 
 /**
  * Kalshi says the strike of a 15-minute contract twice: as a number, and in
@@ -154,12 +172,16 @@ const WORDS_ROUNDING = 0.015
  * The words of other markets name a range or a rung, not one strike. There the
  * number stands alone.
  */
-function floorFrom(row: Row, kind: MarketKind): number | null {
+function floorFrom(
+  row: Row,
+  kind: MarketKind,
+  decimals: number
+): number | null {
   const floor = optional(readNumber, row, "floor_strike")
   if (kind !== "updown") return floor
   const words = amountIn(optional(readText, row, "yes_sub_title") ?? "")
   if (floor === null || words === null) return floor ?? words
-  return Math.abs(floor - words) > WORDS_ROUNDING ? words : floor
+  return Math.abs(floor - words) > wordsRounding(decimals) ? words : floor
 }
 
 /** The one dollar amount in a text. Null when it names none, more than one, or zero. */
@@ -339,7 +361,7 @@ function lifecycleChange(row: Row): Partial<MarketSpec> | null {
 function strikeChange(row: Row): Partial<MarketSpec> | null {
   const series = readText(row, "market_ticker").replace(/-.*$/, "")
   const kind = KINDS[series] ?? "other"
-  const floor = floorFrom(row, kind)
+  const floor = floorFrom(row, kind, decimalsOf(series))
   const cap = capFrom(row, kind)
   const label = optional(readText, row, "yes_sub_title")
   const change: Partial<MarketSpec> = {

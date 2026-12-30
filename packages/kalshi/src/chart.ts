@@ -1,14 +1,17 @@
 /**
- * The official Bitcoin index of the last day, from the chart that Kalshi draws on
- * the page of every hourly event. Reading it is documented and needs no key.
+ * The official index of a coin over the last day, from the chart that Kalshi
+ * draws on the page of an event. Reading it is documented and needs no key.
  *
- * A chart covers the three hours up to the event's close, or up to now while it
- * is still open. It has one point a second: the average of the last 60 readings,
+ * The chart of an hourly event covers the three hours up to the event's close,
+ * or up to now while it is still open. That of a shorter contract covers one
+ * hour. Either has one point a second: the average of the last 60 readings,
  * which is also the number these contracts settle on.
  */
 import { minutesFromReadings, readingsFromAverage } from "@ktrader/core"
 import type { IndexMinute } from "@ktrader/core"
 
+import { BITCOIN, upDownOf } from "./coins"
+import type { Coin } from "./coins"
 import type { KalshiRest } from "./rest"
 import { formatEvent } from "./tickers"
 import { asRow, optional, readNumber, readRows, type Row } from "./wire"
@@ -16,13 +19,27 @@ import { asRow, optional, readNumber, readRows, type Row } from "./wire"
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
-const CHART = 3 * HOUR
 /** The readings behind an average cannot be told apart with less than this. */
 const SHORTEST = HOUR / SECOND
 
 const READINGS = 60
-/** An average is the mean of 60 prices in whole cents, so this many times its value is a whole number. */
-const WHOLE = READINGS * 100
+
+/** How the charts of one series lie in time. */
+export interface ChartPlan {
+  /** How much time one chart covers, up to the close of its event. */
+  span: number
+  /** How far apart the events of the series close. */
+  step: number
+}
+
+/** Bitcoin's, and that of every coin whose index an hourly series draws. */
+const HOURLY: ChartPlan = { span: 3 * HOUR, step: HOUR }
+
+/** Where the charts of a coin's index are. */
+export function chartPlanOf({ chart }: Pick<Coin, "chart">): ChartPlan {
+  const minutes = upDownOf(chart)?.minutes
+  return minutes === undefined ? HOURLY : { span: HOUR, step: minutes * MINUTE }
+}
 
 /** One value a second without a hole. The first one was known at `ts`. */
 export interface Stretch {
@@ -30,8 +47,19 @@ export interface Stretch {
   values: readonly number[]
 }
 
-/** The settlement average as a chart shows it, oldest first. */
-export function averagesFrom(details: Row): Stretch[] {
+/**
+ * The settlement average as a chart shows it, oldest first.
+ *
+ * @param decimals How many decimals one reading of the index has: 2 for Bitcoin.
+ */
+export function averagesFrom(
+  details: Row,
+  decimals = BITCOIN.indexDecimals
+): Stretch[] {
+  // An average is the mean of 60 readings, so this many times its value is a whole number.
+  const whole = READINGS * 10 ** decimals
+  const isPartial = (average: number): boolean =>
+    Math.abs(average * whole - Math.round(average * whole)) > 1e-3
   const closeTs = optional(readNumber, details, "maturity_ts_ms") ?? Infinity
   const stretches: { ts: number; values: number[] }[] = []
   let expected = NaN
@@ -53,20 +81,18 @@ export function averagesFrom(details: Row): Stretch[] {
   })
 }
 
-const isPartial = (average: number): boolean =>
-  Math.abs(average * WHOLE - Math.round(average * WHOLE)) > 1e-3
-
 /** The index itself from one event's chart. Empty when there is no chart. */
 async function readChart(
   rest: Pick<KalshiRest, "read">,
-  eventTicker: string
+  eventTicker: string,
+  decimals: number
 ): Promise<Stretch[]> {
   const body = await rest.read("/live_data/events/{event_ticker}", {
     params: { event_ticker: eventTicker },
   })
   if (!body.live_data) return []
   const details = asRow(asRow(body.live_data, "live_data").details, "details")
-  return averagesFrom(details)
+  return averagesFrom(details, decimals)
     .filter(({ values }) => values.length >= SHORTEST)
     .map(({ ts, values }) => ({
       ts,
@@ -89,11 +115,15 @@ function join(stretches: readonly Stretch[]): Stretch[] {
 }
 
 /** When the events close whose charts together cover the `hours` before `now`. The first one is still open. */
-export function chartsFor(now: number, hours: number): number[] {
-  const closes = [Math.floor(now / HOUR) * HOUR + HOUR]
+export function chartsFor(
+  now: number,
+  hours: number,
+  { span, step }: ChartPlan = HOURLY
+): number[] {
+  const closes = [Math.floor(now / step) * step + step]
   // Always the same hours of the day, so that a chart read once can be used for as long as it is needed.
-  let closeTs = Math.floor(now / CHART) * CHART
-  for (; closeTs > now - hours * HOUR; closeTs -= CHART) closes.push(closeTs)
+  let closeTs = Math.floor(now / span) * span
+  for (; closeTs > now - hours * HOUR; closeTs -= span) closes.push(closeTs)
   return closes
 }
 
@@ -104,17 +134,23 @@ export interface IndexHistory {
   failed: number
 }
 
-/** Reads the `hours` of the index up to `now`. Keep the result: it remembers charts that no longer change. */
+/**
+ * Reads the `hours` of a coin's index up to `now`: Bitcoin's unless another coin
+ * is named. Keep the result: it remembers charts that no longer change.
+ */
 export function createIndexHistory(
-  rest: Pick<KalshiRest, "read">
+  rest: Pick<KalshiRest, "read">,
+  coin: Coin = BITCOIN
 ): (now: number, hours: number) => Promise<IndexHistory> {
+  const plan = chartPlanOf(coin)
   let finished = new Map<number, Stretch[]>()
 
   return async (now, hours) => {
     const charts = await Promise.all(
-      chartsFor(now, hours).map(async (closeTs) => {
-        const event = formatEvent("KXBTCD", closeTs)
-        const known = finished.get(closeTs) ?? readChart(rest, event)
+      chartsFor(now, hours, plan).map(async (closeTs) => {
+        const event = formatEvent(coin.chart, closeTs)
+        const known =
+          finished.get(closeTs) ?? readChart(rest, event, coin.indexDecimals)
         return {
           closeTs,
           index: await Promise.resolve(known).catch(() => null),

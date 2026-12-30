@@ -1,0 +1,95 @@
+/**
+ * The coins ktrader follows, and their series of contracts that ask whether a
+ * coin ends a stretch of minutes at or above where it began. Safe in the browser.
+ *
+ * This file is data and nothing else. Tickers, datasets, what the app learns,
+ * live prices and what a bot may trade all follow from it. To follow another
+ * coin, add its row to `COINS` and the row of its series to `UPDOWN_SERIES`. A
+ * series of another length, such as five minutes, is one more row of
+ * `UPDOWN_SERIES`. `coins.ts` has the questions that the rest of the code asks.
+ *
+ * Every fact is Kalshi's own and was read there: a series and its title from
+ * `GET /series/<ticker>`, the id of an index from the documentation of the
+ * `cfbenchmarks_value` channel, the decimals of a reading and the series that
+ * draws the index from `GET /live_data/events/<event>`, and the decimals of a
+ * result from the strikes and results of the series' settled markets.
+ */
+
+export interface Coin {
+  /** The symbol as Kalshi writes it in a series: "ETH". */
+  id: string
+  /** What a person reads: "Ethereum". */
+  name: string
+  /** The id of its official index on Kalshi's `cfbenchmarks_value` channel. */
+  index: string
+  /** How many decimals one reading of that index has. */
+  indexDecimals: number
+  /**
+   * How many decimals of a dollar Kalshi rounds the average of 60 readings to
+   * before it becomes a strike or a result. More than a reading has for a coin
+   * that costs little: there a whole cent is more than a usual move.
+   */
+  decimals: number
+  /**
+   * The series whose events draw the index, which is where the index of the past
+   * comes from. An hourly series draws three hours on each event, a series of
+   * shorter contracts one hour. Hourly is the cheaper one to read.
+   */
+  chart: string
+}
+
+/** One series of contracts on whether a coin ends a window at or above where it began. */
+export interface UpDownSeries {
+  /** Kalshi's ticker of the series: "KXETH15M". */
+  series: string
+  /** `Coin.id` of the coin it is about. */
+  coin: string
+  /** How long one contract trades. Contracts close on every multiple of it. */
+  minutes: number
+  /** Kalshi's title of the series, which its links are made from. */
+  title: string
+}
+
+/** Bitcoin first: it is the coin for whoever names none. */
+export const COINS: readonly Coin[] = [
+  {
+    id: "BTC",
+    name: "Bitcoin",
+    index: "BRTI",
+    indexDecimals: 2,
+    decimals: 2,
+    chart: "KXBTCD",
+  },
+  {
+    id: "ETH",
+    name: "Ethereum",
+    index: "ETHUSD_RTI",
+    indexDecimals: 2,
+    decimals: 2,
+    chart: "KXETHD",
+  },
+  {
+    id: "SOL",
+    name: "Solana",
+    index: "SOLUSD_RTI",
+    indexDecimals: 2,
+    decimals: 4,
+    chart: "KXSOLD",
+  },
+  {
+    id: "XRP",
+    name: "XRP",
+    index: "XRPUSD_RTI",
+    indexDecimals: 5,
+    decimals: 4,
+    chart: "KXXRPD",
+  },
+]
+
+/** Bitcoin's 15-minute series first: it is the series for whoever names none. */
+export const UPDOWN_SERIES: readonly UpDownSeries[] = [
+  { series: "KXBTC15M", coin: "BTC", minutes: 15, title: "BTC 15 min" },
+  { series: "KXETH15M", coin: "ETH", minutes: 15, title: "ETH 15 min" },
+  { series: "KXSOL15M", coin: "SOL", minutes: 15, title: "SOL 15 min" },
+  { series: "KXXRP15M", coin: "XRP", minutes: 15, title: "XRP 15 min" },
+]

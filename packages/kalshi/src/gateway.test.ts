@@ -1,6 +1,7 @@
 import type { BookSide, Fill, Order, OrderRequest } from "@ktrader/core"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { upDownOf } from "./coins"
 import { KalshiGateway } from "./gateway"
 import type { GatewayOptions } from "./gateway"
 import { LIVE_HOSTS } from "./hosts"
@@ -185,7 +186,12 @@ const inSeconds = (now: number, seconds: number): number =>
 /** An order placed by hand, on Kalshi's own page. */
 const byHand = (
   exchange: MockExchange,
-  change: { book?: BookSide; price?: number; qty?: number } = {}
+  change: {
+    ticker?: string
+    book?: BookSide
+    price?: number
+    qty?: number
+  } = {}
 ) =>
   exchange.floor.place({
     clientId: "",
@@ -1122,6 +1128,47 @@ describe("a lost answer", () => {
     })
     expect(halts).toEqual([])
   })
+
+  it.each([
+    ["another coin", "KXETH15M", 900_000],
+    // Not a series that is followed: its ticker alone says when it is over.
+    ["a series without a row", "KXDOGE15M", 900_000],
+  ])(
+    "is certain after the result of a contract of %s",
+    async (_, series, length) => {
+      const { gateway, exchange, clock, request, latest, halts } = await setUp()
+      const closeTs = NOON + length
+      const followed = upDownOf(series)
+      const spec = followed
+        ? windowSpec(NOON, {}, followed)
+        : windowSpec(NOON, {
+            ticker: `${series}-27JAN051215-15`,
+            eventTicker: `${series}-27JAN051215`,
+            seriesTicker: series,
+          })
+      const { ticker } = spec
+      expect(ticker).toBe(`${series}-27JAN051215-15`)
+      exchange.floor.addMarket(spec)
+      exchange.floor.setBook(ticker, {
+        bid: [[4_500, 1_000]],
+        ask: [[4_700, 500]],
+      })
+      byHand(exchange, { ticker, price: 4_700, qty: 200 })
+      clock.jump(closeTs - 30_000 - clock.now())
+      exchange.trouble(CREATE, { kind: "request lost" })
+      const lost = await gateway.place(request({ ticker }))
+      exchange.floor.settle(ticker, "yes")
+      clock.jump(closeTs - 5_000 - clock.now())
+      await comparedAgain(exchange)
+      // The fills still say two contracts, and before the close a missing position explains nothing.
+      expect(latest(lost.clientId)?.status).toBe("unknown")
+      clock.jump(closeTs + 1 - clock.now())
+      await eventually(() => {
+        expect(latest(lost.clientId)?.status).toBe("rejected")
+      })
+      expect(halts).toEqual([])
+    }
+  )
 
   it("waits for the signature to run out when an order cannot expire", async () => {
     const { gateway, exchange, clock, entry, exit, latest } = await setUp()

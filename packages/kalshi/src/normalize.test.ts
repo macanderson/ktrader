@@ -140,6 +140,73 @@ describe("specFrom", () => {
     expect(specFrom(market, { fees }).floorStrike).toBeNull()
   })
 
+  /** Shaped like Kalshi's XRP markets, with invented numbers. */
+  const cheap = {
+    ...window,
+    ticker: "KXXRP15M-27JAN051530-30",
+    event_ticker: "KXXRP15M-27JAN051530",
+    title: "XRP price up in next 15 mins?",
+    yes_sub_title: "Target Price: $0.7514",
+    floor_strike: 0.7514,
+  }
+
+  it("reads the up-or-down contract of another coin, with its coin and the decimals its result has", () => {
+    expect(specFrom(cheap, { fees })).toMatchObject({
+      seriesTicker: "KXXRP15M",
+      kind: "updown",
+      label: "Up",
+      floorStrike: 0.7514,
+      coin: "XRP",
+      decimals: 4,
+    })
+    const solana = {
+      ...window,
+      ticker: "KXSOL15M-27JAN051530-30",
+      event_ticker: "KXSOL15M-27JAN051530",
+      yes_sub_title: "Target Price: $59.5608",
+      floor_strike: 59.5608,
+    }
+    expect(specFrom(solana, { fees })).toMatchObject({
+      kind: "updown",
+      floorStrike: 59.5608,
+      coin: "SOL",
+      decimals: 4,
+    })
+    // Ether settles in whole cents like Bitcoin, which is what a market that does not say means.
+    const ether = {
+      ...window,
+      ticker: "KXETH15M-27JAN051530-30",
+      event_ticker: "KXETH15M-27JAN051530",
+    }
+    expect(specFrom(ether, { fees })).toMatchObject({
+      kind: "updown",
+      coin: "ETH",
+    })
+    expect(specFrom(ether, { fees })).not.toHaveProperty("decimals")
+    // A market that names no coin is Bitcoin's: its specs stay as they were stored.
+    expect(specFrom(window, { fees })).not.toHaveProperty("decimals")
+    expect(specFrom(window, { fees })).not.toHaveProperty("coin")
+    expect(specFrom(bucket, { fees })).not.toHaveProperty("coin")
+  })
+
+  it.each([
+    ["two steps of its last decimal off", 0.7516],
+    ["a cent off", 0.7614],
+    ["10,000 times too large", 7_514],
+  ])("takes a cheap coin's strike in words when the number is %s", (_, n) => {
+    const market = { ...cheap, floor_strike: n }
+    expect(specFrom(market, { fees }).floorStrike).toBe(0.7514)
+  })
+
+  it.each([
+    ["is one step above the words", 0.7515, "Target Price: $0.7514"],
+    ["is one step below the words", 0.7513, "Target Price: $0.7514"],
+    ["has fewer digits than the words", 0.751, "Target Price: $0.7510"],
+  ])("keeps a cheap coin's number when it %s", (_, n, yes_sub_title) => {
+    const market = { ...cheap, floor_strike: n, yes_sub_title }
+    expect(specFrom(market, { fees }).floorStrike).toBe(n)
+  })
+
   it("keeps the number of a market whose words name a rung, not one strike", () => {
     const rung = {
       ...bucket,

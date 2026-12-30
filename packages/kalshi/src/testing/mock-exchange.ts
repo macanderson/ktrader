@@ -98,6 +98,8 @@ interface Channel {
   /** Empty means every market, except for order books. */
   markets: Set<string>
   yesPrices: boolean
+  /** The indexes asked for on the index channel. */
+  indexes: Set<string>
 }
 
 interface Client {
@@ -285,18 +287,24 @@ export class MockExchange {
     }
   }
 
-  /** A reading of the Bitcoin index, or of another coin's when `id` names it. */
-  index(value: number, ts = this.now(), id = "BRTI"): void {
-    this.publish("cfbenchmarks_value", "cfbenchmarks_value", {
+  /**
+   * A reading of the Bitcoin index, or of another coin's when `id` names it. Like
+   * Kalshi, it goes only to those who asked for that index.
+   */
+  index(value: number, ts = this.now(), id = "BRTI", decimals = 2): void {
+    const msg = {
       index_id: id,
       received_at: new Date(this.now()).toISOString(),
       data: JSON.stringify({
         type: "value",
         id,
         time: ts,
-        value: value.toFixed(2),
+        value: value.toFixed(decimals),
       }),
-    })
+    }
+    for (const client of this.clients)
+      if (client.channels.get("cfbenchmarks_value")?.indexes.has(id))
+        this.deliver(client, "cfbenchmarks_value", "cfbenchmarks_value", msg)
   }
 
   /** News about a market, in Kalshi's words: { event_type: "metadata_updated", market_ticker, ... }. */
@@ -869,6 +877,9 @@ export class MockExchange {
         seq: 0,
         markets: new Set(tickers),
         yesPrices: params.use_yes_price === true,
+        indexes: new Set(
+          (optional(readList, params, "index_ids") ?? []) as string[]
+        ),
       }
       client.channels.set(name, channel)
       const msg = { channel: name, sid: channel.sid }
