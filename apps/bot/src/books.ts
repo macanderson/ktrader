@@ -14,7 +14,7 @@ import type {
   SeenQuote,
   Side,
 } from "@ktrader/core"
-import { CENT } from "@ktrader/core"
+import { CENT, PRICE_ONE } from "@ktrader/core"
 import type { Account } from "@ktrader/core/risk/account"
 import {
   applyFill,
@@ -212,6 +212,45 @@ export function forgetMarkets(
     ),
     fillIds: account.fillIds.filter((id) => !fillIds.has(id)),
   }
+}
+
+/**
+ * The books with what the exchange holds on one market, at the cost the exchange
+ * names. Nobody knows the trades in between, so no profit and no fee is booked
+ * for them: what the market has made so far stays, and the cash moves by the
+ * cost alone. The cash itself is put right from the exchange's once nothing is
+ * open.
+ */
+export function withPosition(
+  account: Account,
+  theirs: Pick<Position, "ticker" | "qty" | "cost">
+): Account {
+  const { ticker, qty } = theirs
+  const mine = account.positions[ticker] ?? flatPosition(ticker)
+  // A contract costs a dollar at most, and nothing held costs nothing.
+  const most = Math.abs(qty) * PRICE_ONE
+  const cost = qty === 0 ? 0 : Math.min(most, Math.max(0, theirs.cost))
+  const position: Position = { ...mine, qty, cost }
+  return {
+    ...account,
+    cash: account.cash - (cost - mine.cost),
+    positions: { ...account.positions, [ticker]: position },
+    // The market starts over from here: the fills before do not lead to this position.
+    trades: { ...account.trades, [ticker]: { base: position, fills: [] } },
+  }
+}
+
+/** What the exchange holds on a market where the books hold something else. Flat where it holds nothing. */
+export function differences(
+  account: Account,
+  theirs: readonly Position[],
+  tickers: Iterable<string>
+): Position[] {
+  const held = new Map(theirs.map((position) => [position.ticker, position]))
+  return [...tickers].flatMap((ticker) => {
+    const other = held.get(ticker) ?? flatPosition(ticker)
+    return (account.positions[ticker]?.qty ?? 0) === other.qty ? [] : [other]
+  })
 }
 
 /** A quote as the signal log keeps it. */

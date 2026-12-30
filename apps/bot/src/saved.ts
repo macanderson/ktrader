@@ -24,6 +24,18 @@ import type { EdgeBooks } from "./edge"
 
 export type RunRow = BotHistory["run"]
 
+/**
+ * How the bot goes on after a run that ended over something it could not know.
+ * It reads the exchange again until the books and the exchange agree, and then
+ * starts the next run by itself.
+ */
+export interface Comeback {
+  /** How often it has read the exchange again so far. */
+  tries: number
+  /** When it does so next. */
+  nextTs: number
+}
+
 /** A run as this bot starts it. */
 export interface TradedRun extends SavedRun {
   /** The limits it started with: a share of the account as the sum that it stood for then. Changes that the owner makes later do not change them. */
@@ -38,6 +50,10 @@ export interface TradedRun extends SavedRun {
   behaviour?: string
   /** True when it only ended because the owner chose something else to trade. Then the next run needs no new start. */
   isReplaced?: boolean
+  /** Set when it ended over something the bot could not know, and not over money or by the owner's word. Then the next run needs no new start either, only books that agree with the exchange. */
+  comeback?: Comeback
+  /** For a run that the bot started by itself after such an end: how often it had read the exchange by then. When it ends the same way soon after, the count goes on from there, so the waits keep growing. */
+  cameBackAfter?: number
 }
 
 /** An earlier run that the history has not heard the last of. */
@@ -176,6 +192,26 @@ function signalLinesOf(
 }
 
 /**
+ * The last run as it was saved. A mark for the way back that cannot be read counts
+ * as a new one: the bot reads the exchange at once.
+ */
+function runOf(run: BotSaved["run"]): TradedRun | null {
+  const { comeback } = (run ?? {}) as { comeback?: unknown }
+  if (run === null || comeback === undefined) return run
+  const { tries, nextTs } = isRecord(comeback) ? comeback : {}
+  const isRead =
+    typeof tries === "number" &&
+    Number.isSafeInteger(tries) &&
+    tries >= 0 &&
+    typeof nextTs === "number" &&
+    Number.isFinite(nextTs)
+  return {
+    ...run,
+    comeback: isRead ? { tries, nextTs } : { tries: 0, nextTs: 0 },
+  }
+}
+
+/**
  * A state document as it was read, with everything the trader needs. A row that
  * an older bot saved names no run; its order's id does. One that belongs to no
  * run in the document cannot be saved anywhere: it is counted in `lost`.
@@ -207,6 +243,7 @@ export function booksOf(saved: BotSaved): { books: Books; lost: number } {
   return {
     books: {
       ...saved,
+      run: runOf(saved.run),
       unsaved,
       pastRuns,
       equity: listOf(more.equity, isPoint).filter(({ runId }) =>

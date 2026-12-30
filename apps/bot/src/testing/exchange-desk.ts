@@ -63,6 +63,8 @@ const TIMING: TraderOptions["timing"] = {
   recheckMs: 100,
   leaveMs: 1_500,
   venueRetryMs: 50,
+  comebackMs: 50,
+  comebackMaxMs: 400,
 }
 export const LIMITS = {
   ...DEFAULT_LIMITS,

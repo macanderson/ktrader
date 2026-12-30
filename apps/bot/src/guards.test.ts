@@ -13,6 +13,7 @@ import {
   clearBotOrder,
   readBotControl,
   readBotState,
+  stopBot,
 } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
@@ -25,7 +26,7 @@ import {
   ruleWith,
 } from "./testing/bench"
 import type { Bench } from "./testing/bench"
-import type { TraderOptions } from "./trader"
+import type { Trader, TraderOptions } from "./trader"
 import { venueOpener } from "./venues"
 
 const TICKER = "TEST-1"
@@ -214,7 +215,7 @@ describe("a restart on paper", () => {
 })
 
 describe("an order that nobody can find", () => {
-  it("counts as open, holds the rule still, and ends the run after two minutes", async () => {
+  it("counts as open, holds the rule still, ends the run after two minutes, and the bot goes on by itself", async () => {
     const desk = bench()
     const open = venueOpener({
       switches: { allowDemo: false },
@@ -253,23 +254,35 @@ describe("an order that nobody can find", () => {
     expect(asked).toHaveLength(1)
     expect((await desk.status())?.state).toBe("running")
 
-    // Two minutes after its last chance to trade, the bot stops and calls the owner.
-    await desk.run(120_000)
-    expect(trader.state?.run).toMatchObject({ stopReason: "unknown_order" })
+    // Two minutes after its last chance to trade the run ends. The owner did not stop it, so the bot stays switched on.
+    const first = trader.state?.run?.id
+    while (trader.state?.run?.endedTs === null) await desk.run(500)
+    expect(trader.state?.run).toMatchObject({
+      id: first,
+      stopReason: "unknown_order",
+    })
+    await desk.run(1_000)
     const status = await desk.status()
     expect(status).toMatchObject({
-      state: "halted",
+      state: "starting",
       stopReason: "unknown_order",
     })
     expect(status?.note).toContain("TEST-1")
-    // The order stays in the books as open: only the owner can say what became of it.
+    expect(status?.note).toContain("goes on by itself")
+    // Until the exchange has been read again the order stays in the books as open.
     expect(status?.openOrders).toMatchObject([{ status: "unknown" }])
-    desk.quote("TEST-2", 30, 40)
-    await desk.run(20_000)
     expect(asked).toHaveLength(1)
-    expect((await readBotControl(desk.store, OWNER)).control.enabled).toBe(
-      false
-    )
+    expect((await readBotControl(desk.store, OWNER)).control.enabled).toBe(true)
+
+    // A place to trade that starts anew says what became of the order. Then the next run starts by itself and trades.
+    await desk.run(20_000)
+    expect(trader.state?.run).toMatchObject({ endedTs: null })
+    expect(trader.state?.run?.id).not.toBe(first)
+    expect((await desk.status())?.openOrders).toEqual([])
+    desk.quote("TEST-2", 30, 40)
+    await desk.run(8_000)
+    expect(asked).toHaveLength(2)
+    expect((await readBotControl(desk.store, OWNER)).control.enabled).toBe(true)
   })
 })
 
@@ -308,24 +321,36 @@ describe("clearing an order that nobody can find", () => {
     return { options, asked, line }
   }
 
-  it("lets the bot be armed again, which it cannot be before", async () => {
+  /** Lets time pass, with prices, until the run has ended. */
+  async function untilEnded(desk: Bench, trader: Trader): Promise<void> {
+    while (trader.state?.run?.endedTs === null) await trade(desk, 1_000)
+  }
+
+  it("ends the order of a bot that its owner has stopped, and the next start trades", async () => {
     const desk = bench()
     const { options, asked, line } = lossy()
-    const trader = desk.trader("a", options)
+    // This one waits a minute before it reads the exchange again, so that the owner's stop comes first.
+    const trader = desk.trader("a", {
+      ...options,
+      timing: { comebackMs: 60_000 },
+    })
     desk.list(market())
     desk.quote(TICKER, 48, 50)
     await desk.arm(TAKE)
-    await trade(desk, 160_000)
+    await trade(desk, 8_000)
+    await untilEnded(desk, trader)
     expect(trader.state?.run).toMatchObject({ stopReason: "unknown_order" })
+    // The owner stops the bot before it has read the exchange again. From then on it does nothing by itself.
+    await stopBot(desk.store, OWNER, desk.now)
+    await trade(desk, 60_000)
     const [lost] = (await ordersOf(desk)) ?? []
     expect(lost).toMatchObject({ status: "unknown", clientId: asked[0] })
-    line.isDown = false
-
-    // Armed again with the order still in the books, the new run ends at once and sends nothing.
-    await desk.arm(TAKE)
-    await trade(desk, 8_000)
-    expect(trader.state?.run).toMatchObject({ stopReason: "unknown_order" })
+    expect(await desk.status()).toMatchObject({
+      state: "halted",
+      stopReason: "unknown_order",
+    })
     expect(asked).toHaveLength(1)
+    line.isDown = false
 
     await clearBotOrder(desk.store, OWNER, desk.now, asked[0] ?? "")
     await trade(desk, 8_000)
@@ -367,13 +392,26 @@ describe("clearing an order that nobody can find", () => {
     expect((await desk.status())?.state).toBe("running")
     expect(await ordersOf(desk)).toMatchObject([{ status: "unknown" }])
     expect(trader.state?.ledger["no-such-order"]).toBe(undefined)
-    // Once it is hopeless the run ends over it all the same. Only then is it cleared.
-    await trade(desk, 120_000)
-    expect(trader.state?.run).toMatchObject({ stopReason: "unknown_order" })
+    // Once it is hopeless the run ends over it all the same. Only then is it cleared, as the owner asked.
+    const first = trader.state?.run?.id
+    await untilEnded(desk, trader)
+    expect(trader.state?.run).toMatchObject({
+      id: first,
+      stopReason: "unknown_order",
+    })
+    await trade(desk, 2_000)
     expect(await ordersOf(desk)).toEqual([])
+    const lines = (await desk.signals()).map((entry) => entry.line)
+    const ends = lines.filter((one) => one.kind === "order")
+    expect(ends).toMatchObject([{ clientId: asked[0], status: "rejected" }])
+    expect(ends[0]?.error).toContain("The owner cleared it")
+    // And the bot goes on by itself.
+    await trade(desk, 20_000)
+    expect(trader.state?.run?.id).not.toBe(first)
+    expect(asked).toHaveLength(2)
   })
 
-  it("lets the next process start when the exchange cannot say what became of it", async () => {
+  it("is not needed for the next process to start when the exchange cannot say what became of it", async () => {
     const desk = bench()
     const { options, asked, line } = lossy()
     const old = desk.trader("a", options)
@@ -382,6 +420,7 @@ describe("clearing an order that nobody can find", () => {
     await desk.arm(TAKE)
     await trade(desk, 20_000)
     expect(await ordersOf(desk)).toMatchObject([{ status: "unknown" }])
+    const first = old.state?.run?.id
     desk.kill(old)
     line.isDown = false
 
@@ -399,16 +438,25 @@ describe("clearing an order that nobody can find", () => {
       },
     })
     desk.list(market())
-    await trade(desk, 160_000)
+    await trade(desk, 200_000)
     expect(next.isHolding).toBe(true)
-    expect(next.state?.run).toMatchObject({ stopReason: "unknown_order" })
-    await clearBotOrder(desk.store, OWNER, desk.now, asked[0] ?? "")
-    await trade(desk, 40_000)
-    await desk.arm(TAKE)
-    await trade(desk, 10_000)
+    // The run ended over the order. No start could say what became of it, so the bot went by what the exchange holds, and started the next run by itself.
+    const lines = (await desk.signals()).map((entry) => entry.line)
+    expect(lines.filter((one) => one.kind === "stop")).toMatchObject([
+      { runId: first, reason: "unknown_order" },
+    ])
+    const ends = lines.filter((one) => one.kind === "order")
+    expect(ends[0]).toMatchObject({
+      clientId: asked[0],
+      status: "rejected",
+      filledQty: 0,
+    })
+    expect(ends[0]?.error).toContain("Nobody could find out what became of it")
+    expect(next.state?.run?.id).not.toBe(first)
     expect((await desk.status())?.state).toBe("running")
     expect(await ordersOf(desk)).toEqual([])
     expect(asked).toHaveLength(2)
+    expect((await readBotControl(desk.store, OWNER)).control.enabled).toBe(true)
   })
 })
 
@@ -654,26 +702,39 @@ describe("the signal log", () => {
     expect(check.ok).toBe(false)
   })
 
-  it("stops the run when the log was changed under the bot, sells, and begins a new log", async () => {
+  it("ends the run when the log was changed under the bot, begins a new log, and goes on by itself", async () => {
     const { desk, trader, entries } = await tradedDay()
     await desk.control({ flattenOnStop: true })
+    const first = trader.state?.run?.id
     await rewrite(desk.store, (lines) => lines.slice(0, -1))
     // A minute after the signal the bot adds the price of that moment. The line does not follow what is there.
     desk.quote(TICKER, 49, 51)
-    await desk.run(70_000)
-    expect(trader.state?.run).toMatchObject({ stopReason: "too_many_errors" })
+    while (trader.state?.run?.endedTs === null) await desk.run(500)
+    expect(trader.state?.run).toMatchObject({
+      id: first,
+      stopReason: "too_many_errors",
+    })
     expect(trader.state?.run?.note).toContain(
       "The signal log already has another line"
     )
-    expect((await desk.status())?.state).toBe("halted")
-    desk.quote(TICKER, 49, 51)
-    await desk.run(8_000)
-    // What was held is sold, whatever became of the log.
-    expect((await desk.status())?.positions).toEqual([])
-    expect(desk.sends.at(-1)?.reduceOnly).toBe(true)
-    // The same arm does not start another run.
+    await desk.run(1_000)
+    const waiting = await desk.status()
+    expect(waiting).toMatchObject({
+      state: "starting",
+      stopReason: "too_many_errors",
+    })
+    expect(waiting?.note).toContain("goes on by itself")
+
+    // The owner did not stop the bot. It keeps what it holds, and the next run starts by itself in the new log.
+    desk.list(market(), market({ ticker: "TEST-2" }))
     await desk.run(20_000)
-    expect(desk.sends).toHaveLength(2)
+    expect(trader.state?.run).toMatchObject({ endedTs: null })
+    expect(trader.state?.run?.id).not.toBe(first)
+    expect((await desk.status())?.positions).toMatchObject([
+      { ticker: TICKER, qty: CONTRACT },
+    ])
+    expect(desk.sends).toHaveLength(1)
+    expect((await readBotControl(desk.store, OWNER)).control.enabled).toBe(true)
 
     // The old lines are kept as they were found, and the new log says where the old one ended.
     const { documents } = await desk.store.list("bot/owner/", null)
@@ -685,24 +746,23 @@ describe("the signal log", () => {
     )
     const lines = await desk.signals()
     const last = entries.at(-1)
-    expect(lines.map(({ line }) => line.kind)).toEqual(["quote", "stop"])
+    expect(lines.map(({ line }) => line.kind)).toEqual(["quote", "stop", "run"])
     expect(lines[0]?.line).toMatchObject({
       signal: 0,
       oldSignal: 2,
       previous: { seq: last?.seq, hash: last?.hash },
     })
+    expect(lines[1]?.line).toMatchObject({ runId: first })
+    expect(lines[2]?.line).toMatchObject({ runId: trader.state?.run?.id })
     expect(await desk.checkLog(trader)).toMatchObject({ ok: true })
 
-    // And the owner can arm it again.
-    await desk.arm(TAKE)
-    desk.list(market(), market({ ticker: "TEST-2" }))
-    // The commands are read every five seconds, and a price that old is too old.
-    await desk.run(6_000)
+    // And it trades again, into the new log.
     desk.quote("TEST-2", 48, 50)
     await desk.run(4_000)
     expect((await desk.status())?.state).toBe("running")
-    expect(desk.sends).toHaveLength(3)
+    expect(desk.sends).toHaveLength(2)
     expect(desk.sends.at(-1)?.logged).toBe(true)
+    expect(desk.sends.at(-1)?.reduceOnly).toBe(false)
     expect(await desk.checkLog(trader)).toMatchObject({ ok: true })
   })
 
