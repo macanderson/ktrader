@@ -200,7 +200,10 @@ export function versionOf(rule: Rule): CatalogVersion | null {
  * What the Bot page offers a paper bot as "Our best setup": ids of versions, best
  * first, by what the tests made after fees. A better version goes to the front.
  */
-export const BEST_VERSIONS: readonly string[] = ["learned-odds@5"]
+export const BEST_VERSIONS: readonly string[] = [
+  "learned-odds@10",
+  "learned-odds@5",
+]
 
 export interface BestChoice {
   /** The best version that the bot's engine can trade. */
