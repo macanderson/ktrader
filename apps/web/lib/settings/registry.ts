@@ -8,6 +8,12 @@
  */
 import { KELLY_ONE, RISK_PROFILES } from "@ktrader/core/live/risk-profile"
 import { DOLLAR, MOST_CASH } from "@ktrader/core/units"
+import type { FalseAlarmChoice } from "@ktrader/core/watch/false-alarms"
+import {
+  FALSE_ALARMS_KEY,
+  TELLS_DOUBT_KEY,
+  USUAL_FALSE_ALARMS,
+} from "@ktrader/core/watch/false-alarms"
 import type { LucideIcon } from "lucide-react"
 import { BellIcon, CircleUserIcon, SunMoonIcon, WalletIcon } from "lucide-react"
 
@@ -110,7 +116,7 @@ const LISTED = [
         slug: "alerts",
         title: "Alerts",
         description:
-          "What ktrader does when a call, a scheduled event, big news or a result comes in.",
+          "What ktrader does when a call, a scheduled event, big news or a result comes in, and when an edge fades.",
         icon: BellIcon,
         sections: [
           {
@@ -152,6 +158,60 @@ const LISTED = [
                 default: false,
                 scope: "device",
                 needs: "live",
+              },
+            ],
+          },
+          {
+            title: "When an edge fades",
+            fields: [
+              {
+                type: "choice",
+                key: FALSE_ALARMS_KEY,
+                label: "False alarms",
+                help: "The watch looks for signs that a bot has lost its edge, and mails you when it finds one. Some alarms come by chance. This is how many all signs together may give. They follow your choice from their next look, within half an hour.",
+                default: USUAL_FALSE_ALARMS,
+                options: [
+                  {
+                    value: "every_two_years",
+                    label: "One in two years",
+                    detail: "An alarm almost always means something. A lost edge is noticed late.",
+                  },
+                  {
+                    value: "yearly",
+                    label: "One a year",
+                    detail: "Where the watch starts.",
+                  },
+                  {
+                    value: "twice_a_year",
+                    label: "Two a year",
+                    detail: "A lost edge is noticed a little sooner.",
+                  },
+                  {
+                    value: "every_three_months",
+                    label: "Four a year",
+                    detail: "Sooner still, with a false alarm every three months.",
+                  },
+                  {
+                    value: "monthly",
+                    label: "Twelve a year",
+                    detail: "Soonest, with a false alarm every month.",
+                  },
+                ] satisfies readonly {
+                  value: FalseAlarmChoice
+                  label: string
+                  detail: string
+                }[],
+                scope: "account",
+                needs: "journal",
+              },
+              {
+                type: "switch",
+                key: TELLS_DOUBT_KEY,
+                label: "Mail when a sign is in doubt",
+                help: "A sign is in doubt before it gives an alarm. By chance that comes up to ten times as often as an alarm.",
+                default: false,
+                scope: "account",
+                needs: "journal",
               },
             ],
           },

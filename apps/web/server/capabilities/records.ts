@@ -352,7 +352,7 @@ export const recordReaders: Pick<
           bankrollDollars: inDollars(bankroll),
         }),
       },
-      note: "A setting that is not listed has its default: a bankroll of $1,000 and standard sizes.",
+      note: "A setting that is not listed has its default: a bankroll of $1,000 and standard sizes, one false alarm of the watch a year and no mail when a sign is only in doubt.",
     })
   },
 

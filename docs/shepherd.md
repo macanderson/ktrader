@@ -18,7 +18,8 @@ possible, and this document is the design that each of them is built against:
 | The list of capabilities, its runner, and the doors       | `docs/agent.md`                                                                       |
 | Mandates that a person gives, and the trail               | no code yet                                                                           |
 | The list of candidate rules, its judge and what they tell | `packages/live/src/candidate-store.ts`, `jobs/candidates.ts`, `candidate-standing.ts` |
-| The watch on a running bot, the shepherd                  | no code yet                                                                           |
+| The signs that read a running bot                         | `packages/live/src/result-signs.ts`, `jobs/watch-results.ts`                          |
+| The shepherd                                              | no code yet                                                                           |
 
 This repository is public. A weakness that is still open, a result of a private test and a number worked out
 from Kalshi's data do not belong in this file.
@@ -206,16 +207,35 @@ Rules that every use of the watch keeps:
   on 17 January 2027 (`packages/live/src/jobs/seal.ts`), and nothing that the watch shows is to move the rule
   before it. The sign's first day is the day after that test has run: one line at `WATCH_WAITS` in `gap-signs.ts`,
   which also opens the series for candidate rules (section 3).
-- **An alarm of a gap sign is written down, and nothing tells the owner of one yet.** The record is
-  `SavedGapSign.alarms` in `watch/gap-signs.json`. What tells the owner reads it there and keeps a mark of its
-  own for what it told: the report of a run is a log, and it can miss an alarm or name one twice.
+- **Two signs read each running bot: its results and its odds.** `packages/core/src/watch/result-sign.ts` says
+  what a round gives each of them, and `packages/live/src/result-signs.ts` keeps their state. There is one
+  detector for each bot, strategy (`bodyHash` of its rule) and series, so a change of the strategy begins a new
+  one. The series comes from the lines of the signal log, so a sign works for every kind of contract that a bot
+  trades. A strategy that sells before the result has no sign on results, and one that buys by no odds of ours
+  has none on its odds. The first signal of a round counts for the odds, with the odds and the prices that the
+  log wrote down before the result was known.
+- **A round goes to these signs when nothing more will be known of it:** its orders are over and Kalshi has given
+  every result, or a day has passed. Until then it holds back the later rounds of its own stream, so the
+  order is the order of the closes. `watchWaitsUntil` holds for them as well: of Bitcoin's 15-minute windows they
+  take nothing before the test of January 2027. Lines of a deleted run count nowhere, and a stream that
+  had taken some begins again at zero.
+- **The owner's one number is how many false alarms a year the watch may give** (`false-alarms.ts` in the core).
+  Alarm rates add up, so it is divided among all detectors: one for each gap sign, and one for each sign of
+  each stream that had a round in the last 30 days. A stream more or a new choice moves the lines of all the
+  others from the next look on, and never the evidence that they have. What the job last went by is in
+  `watch/state.json`, so the pages and the capabilities show the lines that count.
+- **What the owner has to hear of is `news` in `watch/state.json`** (`watchNews` in
+  `packages/live/src/watch-state.ts`). It follows from the alarms that the signs keep in their documents and
+  from no report of a run, which can miss one or name one twice. `GET /api/jobs/health` passes it on for a week without
+  calling it a fault, and the bots' server sends each one once ("Messages" in `docs/bot-on-aws.md`).
 - **No bot runs the watch or reads what it stores.** The watch tells, and what follows an alarm is the owner's
   setting. `.github/checks/bot-imports.test.mjs` walks every import from the bot's files through the packages
   and fails when one arrives at a file of the watch, with the way it took. The watch's documents all lie under
   `watch/` in the store, and the same check fails when a file that the bot loads names one. A new file or
   document of the watch goes into `WATCH` there.
-- **How the signs stand is read with the capability `watch_read`**, by the agent, MCP, the command line and
-  HTTP alike. `readWatchStanding` in `packages/live/src/gap-sign-standing.ts` says for each sign whether it has
+- **How the signs stand is on the Bot page, and is read with the capability `watch_read`** by the agent, MCP, the
+  command line and HTTP alike. For the signs that read a bot, `resultSigns` says how far each is on its way, its
+  newest rounds, and about how many rounds a lost edge takes to show. `readWatchStanding` in `packages/live/src/gap-sign-standing.ts` says for each sign whether it has
   begun, fills its past or watches, how far its level is on its way to the alarm, whether it is in doubt, on
   which days it rang, what its newest days measured and how many of them in a row had no reading. It reads only
   what the watch job stored, and it says so when that cannot be read. A sign starts again at zero on the day it rings, so the days of its alarms are part
@@ -237,7 +257,8 @@ Rules that every use of the watch keeps:
 
 Two levels come from one detector with two run lengths: "in doubt" and "faded". "In doubt" is the detector
 read with a run length `DOUBT_TIMES_SHORTER` times shorter (`isInDoubt` in `e-detector.ts`), so chance crosses
-its line at most that many times as often: it is a mark to look at, and no message. What follows either one is a
+its line at most that many times as often: it is a mark to look at, and sends a message only when the owner
+wants that (`TELLS_DOUBT_KEY`). What follows either one is a
 setting of the owner, as every limit is (ADR 0002): by default the watch tells, and it stops nothing. The owner
 can set that a strategy opens nothing new once its alarm has rung. That is the owner's standing order, carried
 out by the bot, and no act of an agent.

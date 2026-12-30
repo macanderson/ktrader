@@ -56,7 +56,7 @@
  * @property {number} healthTs The round that was looked at last.
  * @property {Doubt} jobs
  * @property {Doubt} recorder
- * @property {string[]} heard Which news of the watch the owner was told of, by id, while the web app still names it.
+ * @property {string[]} heard Which news of the watch the owner was told of, by id: the newest `HEARD`.
  * @property {boolean} isLearningOld Whether the owner was told that the learning is old or gone.
  * @property {Partial<Record<BotSide, SideMemory>>} bots
  * @property {ServerFacts | null} server
@@ -479,6 +479,9 @@ function newsOfHealth(what, { wrong, says }, { last, told }, ts) {
   }
 }
 
+/** More than the web app ever names at once (`NEWS_KEPT` in packages/live/src/watch-state.ts). */
+const HEARD = 60
+
 /**
  * What the watch of the web app has to tell: signs that an edge is gone. The web app says
  * what is news and in which words (`WatchNews` in packages/live/src/watch-state.ts).
@@ -508,7 +511,8 @@ function newsOfWatch({ body }, heard) {
       : []
   })
   return {
-    heard: all.map(({ id }) => id),
+    // An answer that lacks one for once does not bring it a second time.
+    heard: [...new Set([...heard, ...all.map(({ id }) => id)])].slice(-HEARD),
     messages: all.filter(({ id }) => !heard.includes(id)),
   }
 }

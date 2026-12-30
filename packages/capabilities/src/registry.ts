@@ -11,6 +11,7 @@ import {
   MOST_CANDIDATE_SERIES,
   MOST_CLAIM_LENGTH,
 } from "@ktrader/core/watch/candidate-list"
+import { FALSE_ALARM_CHOICES } from "@ktrader/core/watch/false-alarms"
 import { z } from "zod"
 
 import {
@@ -315,7 +316,7 @@ export const CAPABILITIES = {
   watch_read: capability({
     title: "Read the watch",
     description:
-      "How each sign of the watch stands. A sign reads one series day by day: how far our own odds lay from Kalshi's prices, against its own recent days of the same kind. It rings when that gap has closed in a way that chance rarely gives. That hints that the market has caught up with us, and it proves nothing. Says for each sign whether it watches yet, how far its level is on its way to the alarm, whether it is in doubt, on which days it rang and what its newest days measured. system_health says whether the job that feeds the signs runs.",
+      "How each sign of the watch stands. signs: one for each 15-minute series, day by day. It measures how far our own odds lay from Kalshi's prices, against its own recent days of the same kind, and rings when that gap has closed. resultSigns: two for each strategy of a bot on each series, round by round. A round is every market of the series that closed together. The sign results rings when the orders lose money, and the sign odds when Kalshi's price tells the results better than the odds that the strategy trades on. All ring only when chance rarely explains it: falseAlarmsAYear is how many false alarms a year they may give together, and settings_save changes it. An alarm hints at a lost edge and proves nothing, and it stops no bot. Says for each sign whether it watches yet, how far its level is on its way to the alarm, whether it is in doubt, when it rang and what it read last. system_health says whether the job that feeds the signs runs.",
     needs: "journal",
     effect: "read",
     input: z.strictObject({
@@ -325,7 +326,7 @@ export const CAPABILITIES = {
         // `LINES_KEPT` in packages/live/src/gap-signs.ts: the days that the watch keeps for each sign.
         .max(120)
         .default(7)
-        .describe("How many of each sign's newest days to tell."),
+        .describe("How many of each sign's newest days or rounds to tell."),
     }),
   }),
 
@@ -709,7 +710,7 @@ export const CAPABILITIES = {
   settings_read: capability({
     title: "Read your settings",
     description:
-      "The settings kept in the account: the bankroll and how careful suggestions are.",
+      "The settings kept in the account: the bankroll, how careful suggestions are, and how many false alarms a year the watch may give.",
     needs: "signed_in",
     effect: "read",
     input: nothing,
@@ -717,17 +718,23 @@ export const CAPABILITIES = {
   settings_save: capability({
     title: "Change your settings",
     description:
-      "Changes the bankroll that suggestions are sized for, or how careful they are.",
+      "Changes the bankroll that suggestions are sized for, how careful they are, how many false alarms a year all signs of the watch together may give, or whether a sign that is only in doubt sends a mail too. The watch goes by it from its next look, within half an hour.",
     needs: "signed_in",
     effect: "setting",
     input: z
       .strictObject({
         bankrollDollars: z.number().positive().max(10_000_000).optional(),
         risk: z.enum(["careful", "standard"]).optional(),
+        falseAlarms: z
+          .enum(FALSE_ALARM_CHOICES)
+          .optional()
+          .describe(
+            "How often all signs of the watch together may ring by chance."
+          ),
+        mailWhenInDoubt: z.boolean().optional(),
       })
       .refine(
-        ({ bankrollDollars, risk }) =>
-          bankrollDollars !== undefined || risk !== undefined,
+        (given) => Object.values(given).some((one) => one !== undefined),
         "Give at least one setting."
       ),
   }),

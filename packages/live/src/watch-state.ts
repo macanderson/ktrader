@@ -37,7 +37,11 @@ import { UPDOWN_SERIES, upDownOf } from "@ktrader/kalshi/coins"
 
 import { GAP_SIGNS, readGapSigns } from "./gap-signs"
 import type { GapSignsRecord } from "./gap-signs"
-import { readResultSigns } from "./result-signs"
+import {
+  readResultSigns,
+  resultSignDocuments,
+  withoutRunsOf,
+} from "./result-signs"
 import type { ResultRecords, StreamId } from "./result-signs"
 
 const DAY = 86_400_000
@@ -94,6 +98,12 @@ export function seriesWords(series: string): string {
     ? `${known.coin.name}'s ${known.minutes}-minute windows`
     : `the contracts ${series}`
 }
+
+/** The same for a gap sign, by the dataset that it reads. */
+export const gapSignWords = (dataset: string): string =>
+  seriesWords(
+    UPDOWN_SERIES.find((one) => one.dataset === dataset)?.series ?? dataset
+  )
 
 /** A strategy in words, by the id of its version. */
 export function strategyWords(version: string | null): string {
@@ -164,8 +174,7 @@ export function watchNews(
   for (const [dataset, { alarms, doubts = [] }] of Object.entries(
     gaps?.signs ?? {}
   )) {
-    const series = UPDOWN_SERIES.find((one) => one.dataset === dataset)?.series
-    const seen = `Our odds lie closer to Kalshi's price than on days of the same kind in the weeks before. (${seriesWords(series ?? dataset)})`
+    const seen = `Our odds lie closer to Kalshi's price than on days of the same kind in the weeks before. (${gapSignWords(dataset)})`
     const endOf = (place: number): number => (place + 1) * DAY
     add("faded", alarms.map(endOf), ["gap", dataset], seen)
     add("doubt", doubts.map(endOf), ["gap", dataset], seen)
@@ -218,4 +227,28 @@ export async function readWatchNews(
 ): Promise<WatchNews[]> {
   const { value } = await watchStateDocument.load(store)
   return (value?.news ?? []).filter(({ ts }) => ts > now - NEWS_LASTS_MS)
+}
+
+/**
+ * Takes a run that a person deleted out of the signs, and out of what the owner hears of.
+ * The watch job does the same by the list of deleted runs, but only once a new round has
+ * closed (`feedResults` in jobs/watch-results.ts).
+ */
+export async function forgetRun(
+  store: DocumentStore,
+  runId: string
+): Promise<void> {
+  for (const sign of RESULT_SIGNS)
+    await updateDocument(store, resultSignDocuments[sign], (saved) => {
+      const held = Object.entries(saved?.streams ?? {})
+      return saved && held.some(([, { runs }]) => runs.includes(runId))
+        ? {
+            ...saved,
+            streams: Object.fromEntries(
+              held.map(([key, stream]) => [key, withoutRunsOf(stream, [runId])])
+            ),
+          }
+        : null
+    })
+  await saveWatchState(store, null)
 }

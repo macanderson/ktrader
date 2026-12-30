@@ -5,6 +5,10 @@
  * itself. `run` goes through the same services as the pages.
  */
 import { CENT, DOLLAR } from "@ktrader/core/units"
+import {
+  FALSE_ALARMS_KEY,
+  TELLS_DOUBT_KEY,
+} from "@ktrader/core/watch/false-alarms"
 import { deleteRule } from "@ktrader/db"
 import { parseMarket } from "@ktrader/kalshi/tickers"
 import { dollars } from "@ktrader/ui/lib/format"
@@ -138,10 +142,10 @@ export const changes: Omit<Changes, "candidate_write"> = {
   },
 
   settings_save: {
-    prepare: ({ bankrollDollars, risk }) =>
+    prepare: ({ bankrollDollars, risk, falseAlarms, mailWhenInDoubt }) =>
       Promise.resolve(
         plan(
-          "Change your settings. Suggested sizes follow them.",
+          "Change your settings. Suggested sizes and the watch follow them.",
           ...(bankrollDollars === undefined
             ? []
             : [
@@ -152,10 +156,24 @@ export const changes: Omit<Changes, "candidate_write"> = {
               ]),
           ...(risk === undefined
             ? []
-            : [detail("Size", risk === "careful" ? "Careful" : "Standard")])
+            : [detail("Size", risk === "careful" ? "Careful" : "Standard")]),
+          ...(falseAlarms === undefined
+            ? []
+            : [detail("False alarms", falseAlarms.replaceAll("_", " "))]),
+          ...(mailWhenInDoubt === undefined
+            ? []
+            : [
+                detail(
+                  "Mail when a sign is in doubt",
+                  mailWhenInDoubt ? "Yes" : "No"
+                ),
+              ])
         )
       ),
-    async run({ bankrollDollars, risk }, { tools, viewer }) {
+    async run(
+      { bankrollDollars, risk, falseAlarms, mailWhenInDoubt },
+      { tools, viewer }
+    ) {
       const answer = await saveAccount(
         { ...tools, viewer },
         {
@@ -164,6 +182,12 @@ export const changes: Omit<Changes, "candidate_write"> = {
               bankroll: Math.round(bankrollDollars * DOLLAR),
             }),
             ...(risk !== undefined && { risk }),
+            ...(falseAlarms !== undefined && {
+              [FALSE_ALARMS_KEY]: falseAlarms,
+            }),
+            ...(mailWhenInDoubt !== undefined && {
+              [TELLS_DOUBT_KEY]: mailWhenInDoubt,
+            }),
           },
         }
       )

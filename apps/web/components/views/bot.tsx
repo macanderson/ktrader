@@ -53,6 +53,7 @@ import {
 import type {
   BotHistory,
   BotReading,
+  BotWatch,
   CommandList,
   LogCheck,
   OrderHistory,
@@ -114,6 +115,7 @@ import {
   type SaveOwnPrice,
 } from "@/components/views/bot-live"
 import { BotRecord, Runs } from "@/components/views/bot-record"
+import { WatchPanel } from "@/components/views/bot-watch"
 import type { DeleteRunHandler } from "@/components/views/delete-run"
 import { RowsSkeleton } from "@/components/views/now"
 import { sideOn, tickerName, tradeWords } from "@/lib/records"
@@ -129,6 +131,8 @@ export interface BotData {
   check: LogCheck | null
   /** What the nightly tests made of our setups. Null when they could not be read. */
   setupTests: SetupTests | null
+  /** How the signs of the watch stand for this bot. Null when they could not be read. */
+  watch: BotWatch | null
 }
 
 /** What the page can be asked to do. The view itself changes nothing. */
@@ -262,6 +266,7 @@ export function BotView({
             <div className={COLUMNS}>
               <div className="grid min-w-0 content-start gap-10">
                 <MeasuredEdge reading={reading} />
+                <WatchPanel watch={data.watch} />
                 <Strategy reading={reading} onCommand={onCommand} />
               </div>
               <div className="grid min-w-0 content-start gap-10">

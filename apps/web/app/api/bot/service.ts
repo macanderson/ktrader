@@ -88,6 +88,7 @@ import {
 import { isCommit, isStrategyPicks } from "@ktrader/db/bot-release"
 import { isId, isPrice } from "@ktrader/db/check"
 import { parseMarket } from "@ktrader/kalshi/tickers"
+import { forgetRun } from "@ktrader/live/watch-state"
 
 import type {
   Accounts,
@@ -646,11 +647,17 @@ export async function deleteRun(
     const db = await tools.openDb()
     // A second request can have been faster. Then the run is gone as well.
     if (db) await deletePaperRun(db, tools.viewer, found.value.id)
-    return yes({ runId: found.value.id })
   } catch (error) {
     logError("deleting a run", error)
     return DATABASE_DOWN
   }
+  try {
+    await forgetRun(tools.store, found.value.id)
+  } catch (error) {
+    // The run is gone all the same, and the watch job forgets it with the next round.
+    logError("taking a deleted run out of the watch", error)
+  }
+  return yes({ runId: found.value.id })
 }
 
 /** The shortest permission that can be asked for. */

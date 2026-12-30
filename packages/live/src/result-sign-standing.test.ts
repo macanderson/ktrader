@@ -47,6 +47,7 @@ const stream = (
 describe("resultSignStanding", () => {
   it("tells a sign in plain words, with how long it takes to see a lost edge", () => {
     expect(resultSignStanding("odds", stream(), YEARS, 1)).toEqual({
+      stream: streamKey(stream()),
       sign: "odds",
       bot: "paper",
       strategy: expect.stringMatching(/^Learned odds \d+: /),

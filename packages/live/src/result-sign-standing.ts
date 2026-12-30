@@ -14,11 +14,13 @@ import { RESULT_SIGNS, soonest } from "@ktrader/core/watch/result-sign"
 import type { ResultSignName } from "@ktrader/core/watch/result-sign"
 
 import { watchWaitsUntil } from "./gap-signs"
-import { roundMs, streamRunLength } from "./result-signs"
+import { roundMs, streamKey, streamRunLength } from "./result-signs"
 import type { ResultRecords, SavedResultStream } from "./result-signs"
 import { seriesWords, strategyWords } from "./watch-state"
 
 export interface ResultSignStanding {
+  /** One bot's strategy on one series: the same for both signs of it. `streamKey`. */
+  stream: string
   /**
    * - `results`: what each order made after its fee, against nothing.
    * - `odds`: the odds that the strategy trades on, against Kalshi's price.
@@ -81,6 +83,7 @@ export function resultSignStanding(
   const { side, series, version, has, state } = stream
   const runLength = streamRunLength(series, years)
   return {
+    stream: streamKey(stream),
     sign,
     bot: side,
     strategy: strategyWords(version),

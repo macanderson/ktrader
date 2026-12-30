@@ -1,8 +1,15 @@
 /** `watch_read` as the agent, MCP, the command line and HTTP get it. */
+import { watchChoiceOf } from "@ktrader/core/watch/false-alarms"
+import { startResultSign } from "@ktrader/core/watch/result-sign"
+import { readSettings } from "@ktrader/db"
+import { ensureSchema } from "@ktrader/db/client"
+import { openTestDatabase } from "@ktrader/db/testing/database"
 import { gapSignStandings } from "@ktrader/live/gap-sign-standing"
 import type { WatchStanding } from "@ktrader/live/gap-sign-standing"
 import { gapSignsDocument, LINES_KEPT } from "@ktrader/live/gap-signs"
 import type { GapSignsRecord } from "@ktrader/live/gap-signs"
+import { resultSignDocuments, streamKey } from "@ktrader/live/result-signs"
+import type { SavedResultStream } from "@ktrader/live/result-signs"
 import { planOf, signAfter, steady } from "@ktrader/live/testing/gap-days"
 import { beforeEach, expect, it } from "vitest"
 
@@ -17,6 +24,14 @@ const RECORD: GapSignsRecord = {
     "eth-15m": signAfter(planOf("eth-15m", 20), steady(9)),
     "sol-15m": signAfter(planOf("sol-15m"), steady(LINES_KEPT + 3)),
   },
+}
+
+/** What it answers beside the gap signs while no bot has traded a round. */
+const NO_ROUNDS = {
+  falseAlarmsAYear: 1,
+  dividedAmong: 4,
+  resultSigns: [],
+  problems: [],
 }
 
 let tools: TestTools
@@ -41,8 +56,8 @@ it("tells how every sign of the watch stands, with a week of its days", async ()
   await gapSignsDocument.save(tools.store, RECORD)
   const outcome = await asked({})
   expect(outcome.value).toEqual({
+    ...NO_ROUNDS,
     signs: gapSignStandings(RECORD, 7),
-    problems: [],
   })
   const { signs } = await read({})
   expect(
@@ -59,8 +74,8 @@ it("tells how every sign of the watch stands, with a week of its days", async ()
 it("tells as many days as are asked for, and no more than the watch keeps", async () => {
   await gapSignsDocument.save(tools.store, RECORD)
   expect(await read({ days: 0 })).toEqual({
+    ...NO_ROUNDS,
     signs: gapSignStandings(RECORD, 0),
-    problems: [],
   })
   const all = await read({ days: LINES_KEPT })
   expect(all.signs.map(({ days }) => days.length)).toEqual([
@@ -77,14 +92,64 @@ it("tells as many days as are asked for, and no more than the watch keeps", asyn
 
 it("answers before the first day is in, and says so when the saved signs cannot be read", async () => {
   expect(await read({})).toEqual({
+    ...NO_ROUNDS,
     signs: gapSignStandings(null, 7),
-    problems: [],
   })
   await tools.store.write("watch/gap-signs.json", "{")
   const { signs, problems } = await read({})
   expect(problems).toHaveLength(1)
   expect(problems[0]).toMatch(/could not be read/)
   expect(signs).toEqual(gapSignStandings(null, 7))
+})
+
+it("tells the signs that read a bot, with as many of their rounds", async () => {
+  const closed = Date.UTC(2027, 0, 4, 12)
+  const stream: SavedResultStream = {
+    side: "paper",
+    series: "KXETH15M",
+    hash: "a".repeat(64),
+    version: null,
+    has: true,
+    state: { ...startResultSign(), lastTs: closed, counted: 9 },
+    rounds: Array.from({ length: 9 }, (_, i) => ({
+      ts: closed - (8 - i) * 900_000,
+      share: 0,
+      counted: true,
+      measure: null,
+    })),
+    rang: [],
+    doubted: [],
+    runs: ["run-1"],
+  }
+  await resultSignDocuments.odds.save(tools.store, {
+    read: {},
+    streams: { [streamKey(stream)]: stream },
+  })
+  const { resultSigns } = await read({ days: 3 })
+  expect(resultSigns).toMatchObject([
+    { sign: "odds", bot: "paper", series: "KXETH15M", roundsCounted: 9 },
+  ])
+  expect(resultSigns[0]?.rounds).toHaveLength(3)
+})
+
+it("goes by the number of false alarms that settings_save writes", async () => {
+  const test = await openTestDatabase()
+  try {
+    await ensureSchema(test.db)
+    asker.tools = { ...tools, openDb: () => Promise.resolve(test.db) }
+    const answer = await invoke(
+      "settings_save",
+      { falseAlarms: "monthly", mailWhenInDoubt: true },
+      asker
+    )
+    expect(answer).toMatchObject({ ok: true, value: { kind: "done" } })
+    expect(watchChoiceOf(await readSettings(test.db, OWNER))).toEqual({
+      falseAlarmsAYear: 12,
+      tellsDoubt: true,
+    })
+  } finally {
+    await test.close()
+  }
 })
 
 it("is for an account that may read the journal, and needs no asking", async () => {

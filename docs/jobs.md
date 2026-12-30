@@ -15,7 +15,7 @@ only check the secret, call the job, log one line and answer with its report.
 | `/api/cron/pack`       | at 10 past every hour | 800 s | Joins the shifts' parts into hourly files, in two stores |
 | `/api/cron/repair`     | at 16 past every hour | 120 s | Finds contracts that never got a result                  |
 | `/api/cron/scores`     | at 27 and 57 past     | 800 s | Tests every strategy, and our setups, on the saved days  |
-| `/api/cron/watch`      | at 12 and 42 past     | 800 s | Gives the signs of the watch the days saved since        |
+| `/api/cron/watch`      | at 4 and 34 past      | 800 s | Gives the signs of the watch the bots' rounds and days   |
 | `/api/cron/candidates` | at 19 and 49 past     | 800 s | Judges the candidate rules on the days saved since       |
 
 The schedules and limits are in `apps/web/vercel.json`. A test
@@ -105,9 +105,10 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   more than its four tries (`BULK_PATIENCE`), about two minutes. An outage lasts longer than
   that, so it has no more than the four. When a part of a day still fails, its other requests are
   called off (`createBarsLoader`), so that the next one to read does not stand in line behind them.
-- **Neon.** Only two jobs touch Neon. The minute job does it through `flushJournal`,
+- **Neon.** Only three jobs touch Neon. The minute job does it through `flushJournal`,
   which does something once per quarter of an hour. The repair job runs a minute
-  after that, once an hour, while Neon is still awake.
+  after that, once an hour, and the watch job four minutes after, twice an hour, while
+  Neon is still awake. The watch asks it only when a round of a bot has closed since.
 - **Waiting for a result.** Three hours, everywhere: `RESULT_WAIT_MS` in
   `packages/live/src/bars.ts`. Kalshi's weekly maintenance takes two. Learning waits
   that long for a market that Kalshi lists without a result, and one hour for one
@@ -355,10 +356,25 @@ sentence that says why, in place of numbers.
 
 ## The watch job
 
-`runWatch` in `jobs/watch.ts`. It gives each gap sign of the watch the UTC days that the
+`runWatch` in `jobs/watch.ts`. It feeds two kinds of sign, first the ones that read the bots
+and then the gap signs. It changes nothing that a bot reads, and an alarm stops nothing.
+
+**The signs that read the bots** (`feedResults` in `jobs/watch-results.ts`):
+
+- **What it reads.** Each bot's signal log from the line that the last run came to, the rules
+  of its runs from Neon, and from Kalshi how the markets ended. A run without a closed round
+  that is new asks neither. `result-signs.ts` says when a round is taken, and once.
+- **All or nothing.** When Neon or Kalshi does not answer, no round is taken and the run has
+  failed: the next one finds the same rounds. Without a database the report names it in
+  `missing`, and that is no failure.
+- **The documents follow from the log.** When one is lost, or the log no longer goes on from
+  the line that the document names, the log is read again from its first line.
+- **`watch/state.json`** is written at the end of every run that changes it: the owner's number
+  of false alarms, how many signs share it, and what the owner has to hear of.
+
+**The gap signs.** It gives each one the UTC days that the
 history job has saved since the sign's last one, oldest first, and writes the signs down in
-`watch/gap-signs.json`. It asks Kalshi for nothing, it changes nothing that a bot reads, and
-an alarm stops nothing.
+`watch/gap-signs.json`. It asks Kalshi for nothing here.
 
 - **The signs** are `GAP_SIGNS` in `gap-signs.ts`, each with every one of its numbers and the
   first day that it scores. A sign without a first day takes no day, and nothing of its series
@@ -372,9 +388,8 @@ an alarm stops nothing.
   every saved day again and come to the same signs.
 - **The record of the alarms is `SavedGapSign.alarms` in the document.** `rang` in the report
   is the log of one run and no record: a run that is cut off after a write names nothing, and
-  a lost document has its old alarms named again when its days are read anew. Nothing tells
-  the owner of an alarm yet. Whatever does reads the document, and keeps a mark of its own
-  for what it told.
+  a lost document has its old alarms named again when its days are read anew. The owner hears
+  of an alarm through `news` in `watch/state.json`, which is made from the documents.
 - **A run that could not feed a sign has failed,** also when it fed the others: every sign
   is what the job is there for. Its series stops for this run, the others go on, and the
   sentence names the dataset. `/api/jobs/health` names the job when that has lasted three
@@ -572,6 +587,8 @@ interface JobsHealth {
 - The minute job is late as well when a finished event has waited more than two hours
   for a result, because the lookups fail or because Kalshi has none. An event is given
   up after three, so while no results come in there is always one that says so.
+- `news` is what the watch has to tell the owner: an edge that may have faded is no fault of a
+  job, so it does not change `ok`. Each stays for a week, and the bots' server sends it once.
 - A day with missing events is listed in `incompleteDays` and does not change `ok`:
   nothing brings the events back, and an alarm that never ends would hide the next one.
 - `ok` is also false once the database holds 70% of what the journal may fill.
@@ -615,7 +632,9 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `jobs/runs/<job>.json`                      | every job         | `JobRun`: `{ lastTs, goodTs, failed }`                                                                                               |
 | `jobs/leases/kalshi.json`                   | bulk readers      | `{ holder, until }`: who reads Kalshi's past right now                                                                               |
 | `watch/gap-signs.json`                      | watch             | `GapSignsRecord`: by dataset, the sign's state, its newest days and the days it rang on                                              |
-| `jobs/leases/watch.json`                    | watch             | `{ holder, until }`: which run feeds the gap signs right now                                                                         |
+| `watch/results.json`, `watch/odds.json`     | watch             | `ResultSignsRecord`: how far each bot's log is read, and by bot, series and strategy the sign's state and its newest rounds          |
+| `watch/state.json`                          | watch             | `WatchState`: the owner's number of false alarms, how many signs share it, and what the owner has to hear of                         |
+| `jobs/leases/watch.json`                    | watch             | `{ holder, until }`: which run feeds the signs right now                                                                             |
 | `watch/candidates.json`                     | `candidate_write` | `{ entries }`: the list of candidate rules (`CandidateEntry`). Only added to                                                         |
 | `watch/candidate-tests.json`                | candidates        | `CandidateTestsRecord`: the test of each candidate, the day up to which they are judged, and the days on which a series was left out |
 | `jobs/leases/candidates.json`               | candidates        | `{ holder, until }`: which run judges the candidates right now                                                                       |

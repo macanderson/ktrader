@@ -371,6 +371,8 @@ describe("what the watch has to tell", () => {
       },
     ])
     expect(round(well(FADED))).toEqual([])
+    // One answer without it is no reason to send it a second time.
+    expect(round(well())).toEqual([])
     const doubt = { ...FADED, id: "doubt-1", title: "a sign is in doubt" }
     expect(subjects(round(well(FADED, doubt)))).toEqual([
       "ktrader: a sign is in doubt",

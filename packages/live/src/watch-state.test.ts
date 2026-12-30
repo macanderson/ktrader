@@ -1,8 +1,12 @@
+import { startResultSign } from "@ktrader/core/watch/result-sign"
 import { memoryStore } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
 import { gapSignsDocument, startSavedGapSign } from "./gap-signs"
+import { resultSignDocuments, streamKey } from "./result-signs"
+import type { SavedResultStream } from "./result-signs"
 import {
+  forgetRun,
   NEWS_KEPT,
   readWatchNews,
   saveWatchState,
@@ -45,6 +49,41 @@ describe("watchNews", () => {
     const news = watchNews(gaps({ alarms }), none, false)
     expect(news.map(({ ts }) => ts / DAY - 1)).toEqual(alarms.slice(3))
   })
+})
+
+it("forgetRun begins a stream of a deleted run again, and takes its alarm back", async () => {
+  const store = memoryStore()
+  const stream: SavedResultStream = {
+    side: "paper",
+    series: "KXETH15M",
+    hash: "a".repeat(64),
+    version: null,
+    has: true,
+    state: { ...startResultSign(), lastTs: PLACE * DAY, counted: 4, alarms: 1 },
+    rounds: [],
+    rang: [PLACE * DAY],
+    doubted: [],
+    runs: ["gone"],
+  }
+  const other = { ...stream, series: "KXSOL15M", runs: ["other"] }
+  const streams = { [streamKey(stream)]: stream, [streamKey(other)]: other }
+  await resultSignDocuments.results.save(store, { read: {}, streams })
+  await saveWatchState(store, null)
+  await forgetRun(store, "gone")
+  const { value } = await resultSignDocuments.results.load(store)
+  expect(value?.streams).toEqual({
+    ...streams,
+    [streamKey(stream)]: {
+      ...stream,
+      state: { ...startResultSign(), lastTs: PLACE * DAY },
+      rang: [],
+      runs: [],
+    },
+  })
+  const news = await readWatchNews(store, PLACE * DAY)
+  expect(news.map(({ id }) => id)).toEqual([
+    expect.stringContaining("KXSOL15M"),
+  ])
 })
 
 describe("saveWatchState", () => {

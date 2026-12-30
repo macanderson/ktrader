@@ -222,6 +222,45 @@ export type SetupTest =
 /** By the `key` of a setup's plan (`planOfSetup`). A setup that no night has tested is not in it. */
 export type SetupTests = Readonly<Record<string, SetupTest>>
 
+/** One sign of the watch, for one strategy on one series or for one series. `watch-words.ts` says it in words. */
+export interface WatchedSign {
+  /** `cannot`: the strategy cannot have this sign. `learning`: it does not know yet what is usual. */
+  stage: "waits" | "cannot" | "learning" | "watching"
+  /** How far the evidence has come on its way to an alarm, from 0 to 1. After an alarm it begins at 0 again. */
+  wayToAlarm: number
+  inDoubt: boolean
+  /** When it last rang, if that was less than a month ago. */
+  rangAt: number | null
+  /** Rounds or days that it has counted. */
+  read: number
+  /** Rounds or days that it could not use. */
+  refused: number
+}
+
+/** A strategy of the bot on the contracts of one series, with its two signs. */
+export interface WatchedStrategy {
+  key: string
+  strategy: string
+  contracts: string
+  results: WatchedSign
+  odds: WatchedSign
+  /** After about how many rounds with a trade a lost edge gives an alarm. Null when nobody can say. */
+  roundsToSee: number | null
+}
+
+/** The signs of the watch for one bot: what it traded in the last month, and the series that everybody trades. */
+export interface BotWatch {
+  /** How many false alarms a year all signs together may give, and how many signs share that. */
+  falseAlarmsAYear: number
+  dividedAmong: number
+  strategies: WatchedStrategy[]
+  gaps: { series: string; contracts: string; sign: WatchedSign }[]
+  /** Contracts that the bot trades and the watch does not read yet. */
+  waits: string[]
+  /** What could not be read, one sentence each. */
+  problems: string[]
+}
+
 /** The chain check of the signal log, and when it was made. */
 export interface LogCheck {
   ts: number

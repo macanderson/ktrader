@@ -12,7 +12,8 @@ import { formatMarket } from "@ktrader/kalshi/tickers"
 const MINUTE = 60_000
 const QUARTER = 15 * MINUTE
 
-export const OWNER: Viewer = { userId: "u", role: "owner" }
+/** Who the web app takes everybody for: `getViewer`. */
+export const OWNER: Viewer = { userId: "owner", role: "owner" }
 /** The first round that counts closes a quarter of an hour after `FIRST_ROUND_TS`. */
 export const closeAt = (n: number): number =>
   Date.UTC(2026, 11, 31) + n * QUARTER
