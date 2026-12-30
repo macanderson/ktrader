@@ -5,6 +5,7 @@
  */
 import { DOLLAR } from "@ktrader/core"
 import { getViewer, stopBot } from "@ktrader/db"
+import { leaveNightlyTrust, leaveNights } from "@ktrader/live/testing/nights"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -21,6 +22,7 @@ import { news } from "./heartbeat.mjs"
 
 const TICKER = "TEST-1"
 const MINUTE = 60_000
+const DAY = 24 * 60 * MINUTE
 
 /** A paper bot of the bot's own code, and a server that looks at it as the real one does. */
 async function owner(options = {}) {
@@ -172,6 +174,37 @@ describe("the messages about a status that the bot wrote", () => {
     await stopBot(desk.store, OWNER, desk.now)
     await desk.run(10_000)
     await leaveLearning(desk.store, 0)
+    expect(await look()).toEqual([])
+  })
+
+  it("tell when a strategy lacks the nightly numbers that it goes by, and when they are there", async () => {
+    const { desk, look } = await owner()
+    const midnight = Math.floor(desk.now / DAY) * DAY
+    // An old night is no news to a bot whose strategies go by the usual numbers.
+    await leaveNights(desk.store, "BTC", [midnight - 5 * DAY])
+    await leaveNightlyTrust(desk.store, "KXBTC15M", desk.now)
+    expect(await look()).toEqual([])
+
+    const entry = { kind: "edge", minEdge: 5, odds: "blended" }
+    await desk.arm(ruleWith({ entry: { ...entry, numbers: "nightly" } }), {
+      armedUntil: null,
+    })
+    await desk.run(10_000)
+    const [old, ...rest] = await look()
+    expect(rest).toEqual([])
+    expect(old?.subject).toBe(
+      "ktrader: what the bots have learned is old or gone"
+    )
+    expect(old?.text).toContain(
+      "The nightly numbers for Bitcoin are 5 nights old"
+    )
+    expect(await look()).toEqual([])
+    await leaveNights(desk.store, "BTC", [midnight])
+    expect((await look()).map(({ subject }) => subject)).toEqual([
+      "ktrader: the learning is up to date again",
+    ])
+    // The usual learning is nothing that this strategy goes by.
+    await leaveLearning(desk.store, desk.now - 3 * DAY)
     expect(await look()).toEqual([])
   })
 

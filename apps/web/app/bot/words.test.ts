@@ -195,6 +195,21 @@ describe("the headline", () => {
     expect(said({}).lines).not.toContain(OLD_SIZES)
   })
 
+  it("says which coins have no nightly numbers yet, and not beside a problem that holds up everything", () => {
+    const nights = { KXBTC15M: NOW - HOUR, KXETH15M: null }
+    const without =
+      "There are no nightly numbers for Ethereum yet, so a strategy that goes by them buys nothing there."
+    expect(said({ nights }).lines.slice(1)).toEqual([
+      "Trading on paper money.",
+      without,
+    ])
+    const problem = "No prices have arrived for 20 seconds."
+    expect(said({ nights, problem }).lines.slice(1)).toEqual([
+      "Trading on paper money.",
+      `It opens nothing new right now. ${problem}`,
+    ])
+  })
+
   it("says plainly that a silent bot is not running, whatever it said last", () => {
     const quiet = said({}, {}, NOW + 2 * MINUTE)
     expect(quiet).toMatchObject({

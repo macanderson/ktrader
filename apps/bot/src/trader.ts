@@ -113,7 +113,7 @@ import {
 } from "@ktrader/core"
 import { openPaperRecord, summaryOf } from "@ktrader/core/go-live/paper-record"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
-import type { Engine } from "@ktrader/core/live/engine"
+import type { Engine, LiveView } from "@ktrader/core/live/engine"
 import {
   legsKey,
   marketOf,
@@ -129,6 +129,8 @@ import type {
   PlanLeg,
   TradedLeg,
 } from "@ktrader/core/plan-legs"
+import { numbersOf } from "@ktrader/core/pricing/nightly"
+import type { Numbers } from "@ktrader/core/pricing/nightly"
 import {
   countSpeed,
   latenessOf,
@@ -276,6 +278,7 @@ import type { LegGain, LegGains, LegRun } from "./legs"
 import type { Level, Log, LogEvent } from "./log"
 import { reasonOf, sentence } from "./log"
 import { LogKeeper } from "./log-keeper"
+import { nightsProblem, onNight } from "./nights"
 import { recordWith } from "./paper-record"
 import {
   booksOf,
@@ -764,6 +767,9 @@ export class Trader {
   /** When the newest price was quoted. */
   private lastPriceTs: number | null = null
   private readonly results = new Map<string, Ending>()
+
+  /** For the status: by series, the night behind the odds of the strategies that go by the nightly numbers. */
+  private readonly nights = new Map<string, number | null>()
 
   /** When something was last asked for, so that it is not asked for at every look. */
   private readonly asked = new Map<string, number>()
@@ -2571,6 +2577,7 @@ export class Trader {
     draft.signals = { ...draft.signals, refused: {} }
     this.tracers.clear()
     this.unsold.clear()
+    this.nights.clear()
     this.alarm = null
     this.unmatched = null
     this.differedAt = null
@@ -3140,16 +3147,20 @@ export class Trader {
   /**
    * A market as a rule sees it. One strategy of several sees what it bought there
    * itself and its own orders: a rule sells what it finds, so it may only find its
-   * own. Without `leg` it is the whole account's.
+   * own. Without `leg` it is the whole account's. `numbers` are those that the rule
+   * asks for behind the odds.
    */
   private viewOf(
     { draft, now }: Look,
     spec: MarketSpec,
     run?: TradedRun,
-    leg: string | null = null
+    leg: string | null = null,
+    numbers?: Numbers
   ): MarketView | null {
-    const seen = this.options.engine.view(spec.ticker, now)
-    if (!seen) return null
+    const found = this.options.engine.view(spec.ticker, now, numbers)
+    if (!found) return null
+    if (numbers) this.nights.set(spec.seriesTicker, found.nightTs ?? null)
+    const seen = numbers ? onNight(found) : found
     const { ticker } = spec
     const orders = openOrders(draft.ledger)
     if (run && leg !== null)
@@ -3185,7 +3196,7 @@ export class Trader {
       const { rule } = leg
       // Each strategy is measured by itself, so one that loses its edge lowers its own stakes and no others.
       const tally = tallyKey(run.mode, rule, leg.id ?? undefined)
-      const view = this.viewOf(look, spec, run, leg.id)
+      const view = this.viewOf(look, spec, run, leg.id, numbersOf(rule))
       if (!view) continue
       const { ticker } = spec
       const memory = ruleKey(leg.id, ticker)
@@ -3851,7 +3862,7 @@ export class Trader {
 
   private signalLine(
     { draft, now }: Look,
-    view: MarketView,
+    view: MarketView & Pick<LiveView, "nightTs">,
     request: OrderRequest,
     leg: string | null
   ): Extract<SignalLine, { kind: "signal" }> {
@@ -3880,6 +3891,7 @@ export class Trader {
       blended: isKnown(view.blended) ? view.blended : null,
       index: view.past.index(0),
       ...lateness(view),
+      ...(view.nightTs != null && { nightTs: view.nightTs }),
       order: null,
       refused: null,
     }
@@ -4493,6 +4505,8 @@ export class Trader {
     const [first] = signals.outbox
     const isActive = run?.endedTs === null
     const { limits, lost } = this.limitsOf(saved, now)
+    const nights =
+      isActive && this.nights.size > 0 ? Object.fromEntries(this.nights) : null
     const commands =
       this.reading?.problem === "unreachable"
         ? "The commands cannot be read right now."
@@ -4508,7 +4522,13 @@ export class Trader {
       (isActive ? this.positionsProblem : null) ??
       this.trouble ??
       commands ??
-      (isActive ? (this.venue?.gateway.problem ?? null) : null)
+      (isActive ? (this.venue?.gateway.problem ?? null) : null) ??
+      (nights && run
+        ? nightsProblem(
+            this.legsOf(run).map(({ rule }) => rule),
+            nights
+          )
+        : null)
     return {
       runId: run?.id ?? null,
       heartbeatTs: now,
@@ -4542,6 +4562,7 @@ export class Trader {
       ...(isActive &&
         !(run.counted && run.rule.size.kind === "contracts") &&
         hasOldSizes(sizesOf(run)) && { oldSizes: true }),
+      ...(nights && { nights }),
       shift: saved.lease,
       // Only what has reached the log: a check of the log has to arrive here.
       signals: first ? { seq: first.seq - 1, hash: first.prev } : signals.head,

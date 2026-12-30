@@ -92,6 +92,13 @@ const bidFirst = (rule: Rule): Rule => ({
   order: { kind: "take", maxSlippage: 10, bidFirst: 5 },
 })
 
+/** The same rule on odds from the numbers that are learned again each night (pricing/nightly.ts). */
+function nightly(rule: Rule): Rule {
+  const { entry } = rule
+  if (entry.kind !== "edge") throw new Error("This rule reads no odds of ours.")
+  return { ...rule, entry: { ...entry, numbers: "nightly" } }
+}
+
 export const STRATEGIES: readonly CatalogStrategy[] = [
   strategy(
     {
@@ -144,6 +151,16 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "Favorites with edges above 0.5¢, bid first",
         note: "The side that costs 70¢ or more, when it looks at least 0.5¢ too cheap after the fee. Waits at the best bid for 5 seconds first, then buys what is left for up to 10¢ more than the price it saw.",
         rule: bidFirst(withEdge(FAVORITES, 0.5)),
+      },
+      {
+        name: "Favorites with nightly numbers, pays up to 10¢ more",
+        note: "The side that costs 70¢ or more, by odds whose numbers are learned again each night. Pays up to 10¢ more than the price it saw when the price has moved on the way. It pays what is offered.",
+        rule: nightly(FAVORITES_PAY_MORE),
+      },
+      {
+        name: "Favorites with nightly numbers, bid first",
+        note: "The side that costs 70¢ or more, by odds whose numbers are learned again each night. Waits at the best bid for 5 seconds first, then buys what is left for up to 10¢ more than it saw.",
+        rule: nightly(bidFirst(FAVORITES)),
       },
     ]
   ),

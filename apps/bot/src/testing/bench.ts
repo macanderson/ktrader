@@ -17,7 +17,7 @@ import {
   quoteAge,
   ruleChecksum,
 } from "@ktrader/core"
-import type { Engine } from "@ktrader/core/live/engine"
+import type { Engine, LiveView } from "@ktrader/core/live/engine"
 import type { Account } from "@ktrader/core/risk/account"
 import { market, OPEN, ruleWith } from "@ktrader/core/sim/testing"
 import type { DocumentStore, Viewer } from "@ktrader/db"
@@ -48,8 +48,13 @@ export const LIMITS: RiskLimits = {
   minSecondsToClose: 5,
 }
 
-type View = Omit<MarketView, "position" | "orders">
 type Lateness = Pick<MarketView, "indexDelayMs" | "minuteAgeMs">
+
+/** The odds of YES by the numbers of a night, for the rules that ask for them (`entry.numbers`). */
+export interface NightOdds {
+  nightTs: number
+  model: number
+}
 
 /**
  * Stands in for the live engine: it shows a rule the prices it was told, as old
@@ -65,6 +70,7 @@ export function plainEngine() {
   const middles = new Map<string, { ts: number; mid: number }[]>()
   const indexes: { ts: number; value: number }[] = []
   const odds = new Map<string, { model: number; blended: number }>()
+  const nights = new Map<string, NightOdds>()
   let late: Lateness = {}
   const engine: Pick<Engine, "push" | "view"> = {
     push(event) {
@@ -82,11 +88,15 @@ export function plainEngine() {
           middles.set(quote.ticker, history)
         }
     },
-    view(ticker, now): View | null {
+    view(ticker, now, numbers): LiveView | null {
       const spec = specs.get(ticker)
       if (!spec) return null
       const quote = quotes.get(ticker)
-      const known = odds.get(ticker)
+      const night = numbers === "nightly" ? nights.get(ticker) : undefined
+      // The usual odds stand in where there is no night, as in the real engine.
+      const known = night
+        ? { model: night.model, blended: night.model }
+        : odds.get(ticker)
       const before = <T extends { ts: number }>(all: T[], ts: number) =>
         all.findLast((one) => one.ts <= ts)
       return {
@@ -99,6 +109,7 @@ export function plainEngine() {
         quoteAgeMs: quote ? quoteAge(quote, now) : Infinity,
         model: known?.model ?? null,
         blended: known?.blended ?? null,
+        nightTs: night?.nightTs ?? null,
         lastWindowSd: null,
         newsWindow: false,
         ...late,
@@ -116,6 +127,11 @@ export function plainEngine() {
     /** Sets the odds of YES that a rule sees on one market. */
     setOdds: (ticker: string, model: number, blended = model): void => {
       odds.set(ticker, { model, blended })
+    },
+    /** Sets what a rule sees that asks for the nightly numbers. Null for a market without a night. */
+    setNight: (ticker: string, night: NightOdds | null): void => {
+      if (night) nights.set(ticker, night)
+      else nights.delete(ticker)
     },
     /** Sets how late the numbers are that a rule sees from now on. */
     setLate: (numbers: Lateness): void => {
@@ -160,6 +176,8 @@ export interface Bench {
     leased: boolean
   }[]
   setOdds(ticker: string, model: number, blended?: number): void
+  /** What a rule sees that asks for the nightly numbers. Null for a market without a night. */
+  setNight(ticker: string, night: NightOdds | null): void
   /** How late the numbers are that a rule sees from now on. */
   setLate(numbers: Lateness): void
   /** A trader on this store. Everything a test does not set is as a paper bot has it. */
@@ -188,7 +206,7 @@ export interface Bench {
 
 export function bench(start = OPEN + 60_000): Bench {
   const store = memoryStore()
-  const { engine, setOdds, setLate } = plainEngine()
+  const { engine, setOdds, setNight, setLate } = plainEngine()
   const traders: Trader[] = []
   const gateways: PaperGateway[] = []
   const trail: string[] = []
@@ -278,6 +296,7 @@ export function bench(start = OPEN + 60_000): Bench {
     trail,
     sends,
     setOdds,
+    setNight,
     setLate,
     trader(holder, options = {}) {
       const trader = fedWith(engine, {

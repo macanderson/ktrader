@@ -10,35 +10,55 @@
 import type { MarketBars } from "@ktrader/core"
 import { createEngine } from "@ktrader/core/live/engine"
 import { createRandom } from "@ktrader/core/math/random"
+import type { ModelNight } from "@ktrader/core/pricing/nightly"
 import { pastForecasts } from "@ktrader/core/pricing/past-forecasts"
 import type { MinuteClose } from "@ktrader/core/pricing/volatility"
+import { BITCOIN_MODEL } from "@ktrader/core/pricing/volatility-coins"
 import { squaredMoves } from "@ktrader/core/readings"
-import { expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
-import { specOf } from "./testing/replay-feed"
+import { seriesOf, specOf } from "./testing/replay-feed"
 import { DAY, MINUTE, SECOND } from "./testing/replay-markets"
 
-const START = Date.UTC(2026, 10, 2)
-const FROM = START - 2 * DAY
+const MIDNIGHT = Date.UTC(2026, 10, 2)
+/** The minutes that are known before the first window opens. */
+const BEFORE = 2 * DAY
 const WINDOWS = 48
 const WINDOW = 15 * MINUTE
 
-/** Bitcoin by the second. The first second of a minute repeats the last one, so that only the measure of the minutes can differ. */
-function madeUpPrices(seed: number): (ts: number) => number {
+/** Made-up numbers of a night. `more` makes the price livelier in the whole forecast, and one hour in two livelier still. */
+const nightOf = (ts: number, more: number): ModelNight => ({
+  ts,
+  hours: BITCOIN_MODEL.hours.map((hour, i) => hour * (i % 2 ? 1 + more : 1)),
+  minutes: BITCOIN_MODEL.minutes,
+  horizons: BITCOIN_MODEL.horizons.map((horizon) => ({
+    ...horizon,
+    weights: horizon.weights.map((weight, i) => weight + (i ? 0 : more)),
+  })),
+})
+/** Two nights in a row, with numbers far enough apart to tell which one gave the odds. */
+const NIGHTS = [nightOf(MIDNIGHT - DAY, 0.6), nightOf(MIDNIGHT, -0.4)]
+
+/** Bitcoin by the second, `length` milliseconds long. The first second of a minute repeats the last one, so that only the measure of the minutes can differ. */
+function madeUpPrices(
+  seed: number,
+  from: number,
+  length: number
+): (ts: number) => number {
   const random = createRandom(seed)
   const normal = (): number =>
     Math.sqrt(-2 * Math.log(1 - random.uniform())) *
     Math.cos(2 * Math.PI * random.uniform())
   const prices = [60_000]
   let liveliness = 1
-  for (let i = 1; i <= (START - FROM + WINDOWS * WINDOW) / SECOND; i++) {
+  for (let i = 1; i <= length / SECOND; i++) {
     const last = prices[i - 1] ?? 0
     if (i % 60 === 1) {
       liveliness = Math.exp(0.8 * Math.log(liveliness) + 0.5 * normal())
       prices.push(last)
     } else prices.push(last * Math.exp(0.000_06 * liveliness * normal()))
   }
-  return (ts) => prices[Math.round((ts - FROM) / SECOND)] ?? NaN
+  return (ts) => prices[Math.round((ts - from) / SECOND)] ?? NaN
 }
 
 /** Distance between the two odds at each full minute, in points, smallest first. */
@@ -50,13 +70,26 @@ function distances(
    */
   told: "moves" | "late" | "closes",
   /** How long after the minute the bot looks. */
-  lookMs: number
+  lookMs: number,
+  {
+    opens = MIDNIGHT,
+    tested: testedOn,
+    live: liveOn = testedOn,
+  }: {
+    /** When the first window opens. */
+    opens?: number
+    /** The nights that the backtest goes by, and those that the bot does. Left out, both go by the fixed numbers. */
+    tested?: readonly ModelNight[]
+    live?: readonly ModelNight[]
+  } = {}
 ): number[] {
-  const priceAt = madeUpPrices(1)
+  const from = opens - BEFORE
+  const length = BEFORE + WINDOWS * WINDOW
+  const priceAt = madeUpPrices(1, from, length)
   const minutes = Array.from(
-    { length: (START - FROM + WINDOWS * WINDOW) / MINUTE },
+    { length: length / MINUTE },
     (_, i): MinuteClose => {
-      const ts = FROM + (i + 1) * MINUTE
+      const ts = from + (i + 1) * MINUTE
       const moved = squaredMoves(
         [60, 45, 30, 15, 0].map((ago) => priceAt(ts - ago * SECOND))
       )
@@ -68,7 +101,7 @@ function distances(
     }
   )
   const markets = Array.from({ length: WINDOWS }, (_, w): MarketBars => {
-    const openTs = START + w * WINDOW
+    const openTs = opens + w * WINDOW
     const side = new Uint16Array(15).fill(5_000)
     return {
       ticker: `TEST-${w}`,
@@ -97,13 +130,24 @@ function distances(
     markets,
     told === "late"
       ? minutes.map((one) => ({ ...one, ts: one.ts + 1 }))
-      : minutes
+      : minutes,
+    testedOn
   )
+  // How far the odds are trusted plays no part here. The engine only goes by a night when it knows that.
+  const unknown = { first: 0, day: 0, before: [], today: [] }
   const engine = createEngine({
-    closes: minutes.filter(({ ts }) => ts <= START),
+    closes: minutes.filter(({ ts }) => ts <= opens),
     learned: {},
     events: [],
     settings: { bankroll: 1_000_000_000, risk: "standard" },
+    ...(liveOn && {
+      nightly: {
+        nights: { BTC: liveOn },
+        learned: Object.fromEntries(
+          markets.map((market) => [seriesOf(market), unknown])
+        ),
+      },
+    }),
   })
   const found: number[] = []
   markets.forEach((market, w) => {
@@ -122,7 +166,8 @@ function distances(
       const bar = Math.floor((ts - market.openTs) / MINUTE) - 1
       const into = ts % MINUTE
       if (bar < 0 || into !== lookMs - (lookMs % SECOND)) continue
-      const live = engine.view(ticker, ts + (lookMs % SECOND))?.model
+      const at = ts + (lookMs % SECOND)
+      const live = engine.view(ticker, at, liveOn && "nightly")?.model
       const past = tested[w]?.odds[bar]
       if (live == null || past == null) throw new Error("There are no odds.")
       found.push(Math.abs(live * 100 - past / 100))
@@ -148,6 +193,32 @@ it.each([
   },
   LONG
 )
+
+describe("with the numbers of each night, from the evening to the morning", () => {
+  const opens = MIDNIGHT - (WINDOWS / 2) * WINDOW
+
+  it(
+    "gives the odds of a backtest on both sides of midnight",
+    () => {
+      const found = distances("moves", 90, { opens, tested: NIGHTS })
+      expect(found).toHaveLength(WINDOWS * 14)
+      expect(found.at(-1)).toBeLessThan(0.3)
+    },
+    LONG
+  )
+
+  it(
+    "goes on with the night before until the new one is there, where a backtest has it at once",
+    () => {
+      const known = { opens, tested: NIGHTS, live: NIGHTS.slice(0, 1) }
+      const found = distances("moves", 90, known)
+      // Half of the windows open before midnight. There the two are the same.
+      expect(found[(WINDOWS / 2) * 14 - 1]).toBeLessThan(0.3)
+      expect(found.at(-1)).toBeGreaterThan(5)
+    },
+    LONG
+  )
+})
 
 it(
   "would differ from a backtest that lacks the minute which has just ended",

@@ -581,6 +581,18 @@ describe("the bot's status", () => {
     expect(await readBotStatus(store, owner)).toEqual(status)
   })
 
+  it("keeps the night behind the odds of each series, and does without them when they are damaged", async () => {
+    const store = memoryStore()
+    const nights = { KXBTC15M: Date.UTC(2026, 11, 30), KXETH15M: null }
+    await writeBotStatus(store, owner, { ...status, nights })
+    expect(await readBotStatus(store, owner)).toEqual({ ...status, nights })
+    for (const broken of [[], "last night", { KXBTC15M: "today" }, null]) {
+      const saved = { ...status, nights: broken }
+      await store.write("bot/owner/status.json", JSON.stringify(saved))
+      expect(await readBotStatus(store, owner)).toEqual(status)
+    }
+  })
+
   it("keeps what Kalshi says about the official indexes, and does without it when it is no text", async () => {
     const store = memoryStore()
     for (const indexes of [

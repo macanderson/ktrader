@@ -22,7 +22,10 @@ import {
 } from "@ktrader/db/check"
 import type { Check } from "@ktrader/db/check"
 
-/** More than any rule that is replayed needs. */
+import { midnightBefore } from "./nightly-odds"
+
+const DAY = 86_400_000
+/** More than any rule that is replayed needs: the odds of older days are saved with their markets. */
 const NIGHTS = 200
 
 export interface CoinNights {
@@ -78,6 +81,28 @@ export const readNights = async (
   coin: string
 ): Promise<CoinNights | null> => (await documentOf(coin).load(store)).value
 
+/** The nights of a coin until its night just before `closeTs`, or as far as they go, oldest first. Null when it has none. */
+export type NightsOf = (
+  coin: string,
+  closeTs: number
+) => Promise<readonly ModelNight[] | null>
+
+/**
+ * The nights for whoever prices past markets. Keep the function: a night never changes,
+ * so a coin's document is read again only when it lacked the night that is wanted.
+ */
+export function createNightsOf(open: () => DocumentStore): NightsOf {
+  const known = new Map<string, CoinNights>()
+  return async (coin, closeTs) => {
+    const before = known.get(coin)
+    if (before && before.through >= midnightBefore(closeTs))
+      return before.nights
+    const saved = await readNights(open(), coin)
+    if (saved) known.set(coin, saved)
+    return saved?.nights ?? null
+  }
+}
+
 /** Adds the nights that are not there yet. One that is there stays as it is. */
 export async function addNights(
   store: DocumentStore,
@@ -127,3 +152,12 @@ export const rememberNights = (
     nights: { ...saved?.nights, ...nights },
     stuck: { ...saved?.stuck, ...stuck },
   }))
+
+/** The midnight at which the newest night of a coin stops to hold. 0 when it has none. */
+export const nightsHoldUntil = (
+  { nights }: Pick<NightsState, "nights">,
+  coin: string
+): number => {
+  const newest = nights[coin]
+  return newest === undefined ? 0 : newest + DAY
+}

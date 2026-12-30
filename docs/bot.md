@@ -376,6 +376,15 @@ The fields the page needs most. `BotStatus` in `packages/core/src/bot.ts` has al
 | `openEnds`                                                        | True for a bot that knows limits that are off and a permission without an end                          |
 | `shift`                                                           | `{holder, startedTs, endsTs, leaseUntil}` of the process that trades                                   |
 | `signals`                                                         | `{seq, hash}`: the end of the signal log as far as it is in the store                                  |
+| `nights`                                                          | By series, for strategies that go by the nightly numbers: midnight UTC of the night in use. Null: none |
+
+**Strategies that go by the nightly numbers** (`entry.numbers`). Where there is no night
+yet, or nothing was learned from its odds, such a strategy has no odds: it buys nothing,
+takes back the bids that wait, and still sells at its prices. `nights` names the series
+with null, and `problem` says so when no strategy of the run can buy. The others go on.
+When the newest night is more than a day and a half old, the bot trades on with it, writes
+its age into its log once an hour, and the server sends a message
+(`docs/operations.md`). Each signal line names its night, `nightTs`.
 
 **The count of turns.** `counts` (`packages/core/src/records/turn-counts.ts`) has one
 number for each thing that can come of a turn: bought, or the reason why not. The

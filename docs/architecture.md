@@ -181,6 +181,20 @@ fetches a new version by itself when a merge changes the recorder, and starts it
 2. `learning/trust.ts` starts from Kalshi's price and moves it part of the way towards
    those odds. How far is learned from results, anew every night and separately for five
    parts of a contract's life. Where past results do not support our odds, the price stays.
+
+   **Numbers that are learned every night.** A rule can ask for odds from other numbers
+   than the fixed ones: `entry.numbers: "nightly"`. The formulas are the same.
+   `learnNights` (`pricing/nightly.ts`) learns the numbers of one day from the 77 days
+   before it, and nothing later. Trust belongs to the odds that it was learned on, so
+   these odds have a trust of their own for each series. The engine knows both kinds at
+   the same time, and `view` gives each rule the odds that it asks for (`numbersOf`).
+   Until a coin has a night, and its series a trust in the odds that it gives, the fixed
+   ones stand in, and `nightTs` of the view is null. A new night reaches the bot some
+   minutes after midnight UTC, and until then the one before holds. A past market carries
+   both kinds of odds (`MarketBars.nightly`), and whoever tests a rule takes the right
+   ones with `marketsWith`: there nothing stands in, so without a night such a rule buys
+   nothing.
+
 3. `decide.ts` subtracts the fee and the spread. The answer is `trade` only when
    the remaining edge is larger than its own uncertainty. Otherwise it is `wait`,
    with the reason.
@@ -446,6 +460,18 @@ goes along, so on every day it knows only what was known then.
 A new store starts learning 45 days back, so it knows less than a rule that was tested on
 months of prices. `trust/earlier/<series>.json` closes that gap: it holds what the days
 before had taught, worked out by a study, and `advanceTrust` adds it once.
+
+**From the index to a trade by the nightly numbers.** The nights job reads each coin's
+index and keeps the nights (`docs/jobs.md`, "The nights job"). The odds that they give
+have a trust of their own, `trust/nightly/<series>.json`, and earlier days of their own,
+`trust/nightly/earlier/<series>.json`. The history job begins it from the saved days, once
+those carry such odds, and learning goes on from there. Bot and server read both through
+`createNightlyReader` (`packages/live/src/nightly-numbers.ts`): first the small
+`jobs/nights.json`, and the nights themselves only when there is a new one. Every signal
+line names the night behind its odds (`nightTs`). Without a night, or without a trust in
+its odds, the fixed numbers would stand in, on which no such rule was tested. So the bot
+takes the odds away (`apps/bot/src/nights.ts`), and the rule buys nothing until they are
+there. With a night that is old the bot trades on.
 
 The app runs without either store: predictions are then kept in memory and the
 page says they are not being saved.
