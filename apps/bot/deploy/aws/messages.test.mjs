@@ -341,6 +341,80 @@ describe("the health of the jobs and the recorder", () => {
   })
 })
 
+describe("what the web app has to tell", () => {
+  const day = (id) => ({
+    ...{ id: `books-real-${id}`, ts: 1 },
+    title: "the books of the bot with real money differ from Kalshi's",
+    text: `What ktrader booked on ${id} differs.`,
+  })
+  const [FIRST, SECOND] = [day("2026-12-26"), day("2026-12-27")]
+  /** Rounds five minutes apart, each with what the web app says is news. */
+  function rounds() {
+    const { look } = owner()
+    let ts = NOW
+    return (body, status = 200) => {
+      ts += 5 * MINUTE
+      const health = { ts, jobs: { status, body }, recorder: null }
+      return [1, 2, 3].flatMap(() => look({ health }))
+    }
+  }
+  const well = (...news) => ({ ok: true, late: [], problems: [], news })
+
+  it("is sent at once and once, and a second one also while the first one stands", () => {
+    const round = rounds()
+    expect(round(well())).toEqual([])
+    expect(round(well(FIRST))).toEqual([
+      {
+        id: `web-${FIRST.id}`,
+        subject: `ktrader: ${FIRST.title}`,
+        text: FIRST.text,
+      },
+    ])
+    expect(round(well(FIRST))).toEqual([])
+    expect(round(well(FIRST, SECOND)).map(({ text }) => text)).toEqual([
+      SECOND.text,
+    ])
+    expect(round(well(FIRST, SECOND))).toEqual([])
+  })
+
+  it("is never called over when the web app no longer names it, and not sent again", () => {
+    const round = rounds()
+    round(well(FIRST))
+    for (let count = 0; count < 5; count++) expect(round(well())).toEqual([])
+    expect(round(well(FIRST))).toEqual([])
+  })
+
+  it("hides no fault of a job, and is none itself", () => {
+    const round = rounds()
+    const late = {
+      ...well(FIRST),
+      ok: false,
+      late: ["news"],
+      problems: ["The news job is late."],
+    }
+    expect(subjects(round(late))).toEqual([`ktrader: ${FIRST.title}`])
+    expect(subjects(round(late))).toEqual([
+      "ktrader: a scheduled job of the web app needs a look",
+    ])
+    expect(subjects(round(well(FIRST)))).toEqual([
+      "ktrader: the scheduled jobs are well again",
+    ])
+  })
+
+  it("takes an answer of an older web app and a memory of an older server", () => {
+    const round = rounds()
+    expect(round({ ok: true, late: [], problems: [] })).toEqual([])
+    expect(round(null, 0)).toEqual([])
+    expect(readMemory('{"healthTs":1}').heard).toEqual([])
+  })
+
+  it("leaves out what it cannot read, and cleans an id for the name of a file", () => {
+    const round = rounds()
+    expect(round(well(null, "x", { id: 4 }, { ...FIRST, text: 1 }))).toEqual([])
+    expect(round(well({ ...FIRST, id: "a b/c" }))[0]?.id).toBe("web-a-b-c")
+  })
+})
+
 describe("the learning that the bots trade by", () => {
   it("is told once when it is old, and once when it is fresh again", () => {
     const { look } = owner()
