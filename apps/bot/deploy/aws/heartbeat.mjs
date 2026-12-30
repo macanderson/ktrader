@@ -91,11 +91,11 @@ async function endOf(store, side, status, runId) {
 /**
  * @param {DocumentStore} store
  * @param {Record<BotSide, BotStatus | null>} statuses
- * @param {string} input `{ memory, server }` as JSON. `memory` is what this answered the last time, as text.
+ * @param {string} input `{ memory, server, health }` as JSON. `memory` is what this answered the last time, as text.
  * @param {number} now
  */
 export async function news(store, statuses, input, now) {
-  const { memory: saved, server } = JSON.parse(input)
+  const { memory: saved, server, health } = JSON.parse(input)
   const memory = readMemory(saved)
   const viewer = await getViewer()
   /** @type {import("./messages.mjs").Facts["bots"]} */
@@ -123,7 +123,7 @@ export async function news(store, statuses, input, now) {
     }
   }
   const release = await readBotRelease(store, viewer)
-  return newsFor(memory, { now, bots, server, release })
+  return newsFor(memory, { now, bots, server, release, health })
 }
 
 /** @param {string[]} args */

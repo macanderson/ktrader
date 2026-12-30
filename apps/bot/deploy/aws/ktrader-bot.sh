@@ -152,17 +152,66 @@ heartbeat() {
       --namespace ktrader/bot --metric-name Heartbeat --value 1 || code=1
   fi
   tell_owner "$news" || say "a message could not be sent. It is tried again in a minute." >&2
+  # Last, because an address can take its time. The next look reads the answers.
+  ask_health || say "the health of the jobs and the recorder could not be asked for." >&2
   return "$code"
 }
 
 # What only the server knows, and what the owner was told already.
 server_facts() {
-  local restarts
+  local restarts health=/dev/null
   restarts=$(systemctl show --property NRestarts --value "ktrader-bot@$1" || true)
   [[ $restarts =~ ^[0-9]+$ ]] || restarts=0
+  # Written in one step, so it is whole or not there.
+  [[ -e $MESSAGES/health.json ]] && health=$MESSAGES/health.json
   jq -n --arg boot "$(cat /proc/sys/kernel/random/boot_id)" --arg place "$1" \
     --argjson restarts "$restarts" --arg memory "$(cat "$MESSAGES/memory.json" 2>/dev/null || true)" \
-    '{memory: $memory, server: {boot: $boot, place: $place, restarts: $restarts}}'
+    --slurpfile health "$health" \
+    '{memory: $memory, health: ($health[0] // null), server: {boot: $boot, place: $place, restarts: $restarts}}'
+}
+
+# Asks one health address and prints its status and what the owner may have to hear of.
+# Status 0 stands for no answer. The rest are the settings of curl.
+health_of() {
+  local answer body
+  answer=$(curl --silent --max-time 10 --max-filesize 2000000 --write-out '\n%{http_code}' "$@") || answer=$'\n0'
+  body=$(jq -c '{ok, late, problems, recording, server: (.server | if . then {ok} else null end)}' \
+    <<<"${answer%$'\n'*}" 2>/dev/null) || body=null
+  jq -n --argjson status "$((10#${answer##*$'\n'}))" --argjson body "${body:-null}" '{status: $status, body: $body}'
+}
+
+# Asks a health address of the web app. The secret goes through the input and never into
+# the list of processes, and curl follows no address that the answer names.
+web_health() {
+  printf 'Authorization: Bearer %s' "$2" | health_of --proto '=https' --header @- "$1"
+}
+
+# Every five minutes: how the scheduled jobs and the recorder are doing. Without the address
+# of the web app and the secret of its jobs in Parameter Store nobody asks the web app.
+ask_health() {
+  local address secret jobs=null recorder=null
+  [[ -z $(find "$MESSAGES/health.json" -mmin -4.5 2>/dev/null) ]] || return 0
+  address=$(optional_parameter WEB_ADDRESS) && secret=$(optional_parameter JOBS_SECRET) || return 1
+  address=${address%/}
+  if [[ -n $address && $address != https://* ]]; then
+    say "WEB_ADDRESS in Parameter Store has to begin with https://, so the web app is not asked." >&2
+    address=""
+  fi
+  if [[ -n $address && -n $secret ]]; then
+    jobs=$(web_health "$address/api/jobs/health" "$secret") || return 1
+  fi
+  # A recorder that records for good on this server is asked itself. Its trial is not.
+  if grep -qs '^RECORDER_DATA_DIR=.*/live$' /etc/ktrader/mode.env; then
+    recorder=$(health_of http://127.0.0.1:8787/health) || return 1
+  elif [[ $jobs != null ]]; then
+    recorder=$(web_health "$address/api/recorder/health" "$secret") || return 1
+    # Without an answer nobody knows. The message about the jobs says that the web app is away.
+    [[ $(jq .status <<<"$recorder") != 0 ]] || recorder=null
+  fi
+  mkdir -p "$MESSAGES" || return 1
+  jq -n --argjson ts "$(date +%s)000" --argjson jobs "$jobs" --argjson recorder "$recorder" \
+    '{ts: $ts, jobs: $jobs, recorder: $recorder}' >"$MESSAGES/health.part" || return 1
+  mv "$MESSAGES/health.part" "$MESSAGES/health.json"
 }
 
 # Where messages go: the topic that the stack has made. Empty while the stack is older
@@ -170,7 +219,11 @@ server_facts() {
 # throw away what is sent before then.
 open_topic() {
   local topic count
-  topic=$(optional_parameter ALARM_TOPIC) || return 1
+  # Each stack names its own, so that both can live in one account. Only the recorder's has a bucket.
+  topic=$(
+    [[ -z ${BUCKET:-} ]] || PARAMETERS=/ktrader/recorder
+    optional_parameter ALARM_TOPIC
+  ) || return 1
   [[ -n $topic ]] || return 0
   count=$(aws sns get-topic-attributes --region "$REGION" --topic-arn "$topic" \
     --query Attributes.SubscriptionsConfirmed --output text) || return 1

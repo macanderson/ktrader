@@ -22,20 +22,21 @@ was learned last.
 
 ## What watches what
 
-| Watcher                                         | What it looks at                                                        | What it does                                                       |
-| ----------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| systemd on the server                           | The processes of the bot and the recorder                               | Starts them again 10 seconds after any end but exit code 78        |
-| The bot's sign of life, once a minute           | The age of the status of both bots in the store                         | Tells AWS only while both are fresh                                |
-| The messages of the bot's server, once a minute | What both bots say about their run, their permission, and why they halt | Sends an e-mail for each new event, one message each               |
-| The AWS alarm `NoHeartbeat`                     | The sign of life                                                        | Sends an e-mail after five minutes without one, and one when back  |
-| The bot itself                                  | Its lease, its orders, its positions, the prices                        | See "When something fails"                                         |
-| `GET /api/jobs/health`                          | The scheduled jobs, the journal, the results                            | Answers `200` when all is well and `503` when somebody should look |
-| `GET /api/recorder/health`                      | The recorder                                                            | Answers with what is wrong, one sentence each                      |
-| The recorder's nightly check                    | The files of the day before                                             | Writes one line, and sends it when `RECORDER_NOTIFY_URL` is set    |
+| Watcher                                         | What it looks at                                                        | What it does                                                                    |
+| ----------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| systemd on the server                           | The processes of the bot and the recorder                               | Starts them again 10 seconds after any end but exit code 78                     |
+| The bot's sign of life, once a minute           | The age of the status of both bots in the store                         | Tells AWS only while both are fresh                                             |
+| The messages of the bot's server, once a minute | What both bots say about their run, their permission, and why they halt | Sends an e-mail for each new event, one message each                            |
+| The AWS alarm `NoHeartbeat`                     | The sign of life                                                        | Sends an e-mail after five minutes without one, and one when back               |
+| The bot itself                                  | Its lease, its orders, its positions, the prices                        | See "When something fails"                                                      |
+| The same server, every five minutes             | `/api/jobs/health` and the recorder's health                            | Sends an e-mail when two rounds in a row show trouble, and one when all is well |
+| `GET /api/jobs/health`                          | The scheduled jobs, the journal, the results                            | Answers `200` when all is well and `503` when somebody should look              |
+| `GET /api/recorder/health`                      | The recorder                                                            | Answers with what is wrong, one sentence each                                   |
+| The recorder's nightly check                    | The files of the day before                                             | Writes one line, and sends it when `RECORDER_NOTIFY_URL` is set                 |
 
 The two addresses answer to the owner's session, or to `Authorization: Bearer
-<CRON_SECRET>`. A monitor outside Vercel can ask them every few minutes. They only
-answer: whoever asks has to send the message.
+<CRON_SECRET>`. They only answer. The bot's server asks them once it has the address and
+the secret: "The jobs and the recorder" in `docs/bot-on-aws.md`.
 
 The e-mails of the alarm and of the messages go to `AlarmEmail`, a setting of the stack. AWS sends a link
 to a new address first, and nothing arrives until somebody has opened it. "The alarm"
@@ -122,7 +123,7 @@ that is suddenly refused can be a wrong clock.
 6. What the bot holds pays out at its result whether the bot runs or not. To sell
    before that, use Kalshi's own page.
 
-**`/api/jobs/health` answers `503`**
+**"A scheduled job of the web app needs a look", or `/api/jobs/health` answers `503`**
 
 1. Read `problems` in the answer. Each sentence names one job or one thing.
 2. `The minute job is late` on a Thursday morning in New York: wait until after 5:00 AM.
@@ -132,7 +133,7 @@ that is suddenly refused can be a wrong clock.
    what is wrong.
 5. The database fills up: see "What is stored where" in `docs/jobs.md`.
 
-**`/api/recorder/health` names a problem**
+**"The recorder needs a look", or `/api/recorder/health` names a problem**
 
 1. On the server, run `sudo ktrader-recorder health`, then
    `journalctl -u ktrader-recorder -n 50`.

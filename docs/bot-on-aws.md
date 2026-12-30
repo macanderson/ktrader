@@ -195,21 +195,26 @@ Once a minute the server reads what both bots say about themselves and compares 
 the minute before. It sends an e-mail to `AlarmEmail` for each thing that is new, one for
 each event. Each message names the bot, the one with real money or the one on paper.
 
-| Subject                                      | What it means                                                                                                                       | What to do                                                                                          |
-| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| has ended its run                            | The run ended and you did not stop it. The message has the bot's reason                                                             | Start the bot again on the Bot page. After an error it may go on by itself, and the message says so |
-| trades again                                 | The bot started its next run by itself, or it had halted and goes on                                                                | Nothing                                                                                             |
-| ended a run and trades again                 | Both of these within one minute                                                                                                     | Nothing                                                                                             |
-| opens no new trades                          | The bot has halted in the middle of a run, or it cannot read its books. The message has the reason                                  | Look at the Bot page                                                                                |
-| has paused for the day                       | The loss of the day reached your limit. It goes on by itself after midnight in New York. This comes once a day at most              | Nothing                                                                                             |
-| may trade for less than a day                | The permission to trade ends soon. One that lasts until you stop the bot has no end, and no such message                            | Start the bot again on the Bot page to let it go on                                                 |
-| may no longer trade                          | The permission has ended                                                                                                            | Start the bot again on the Bot page                                                                 |
-| the bots were started again                  | The process ended without being told to, and the server started it again. If it keeps ending, the next one comes after a quiet hour | Nothing. If it repeats, `sudo ktrader-bot status`                                                   |
-| the bot's server has started again           | The whole server has started again, and the bots with it                                                                            | Nothing                                                                                             |
-| a new version of the bot is ready            | See "New versions". The message lists what changed                                                                                  | Press "Move both bots" on the Bot page when you want it                                             |
-| the bots were not moved to the other version | A move did not work. The message says why                                                                                           | Try it again on the Bot page                                                                        |
-| ALARM: ... `NoHeartbeat` ...                 | From AWS itself: one of the two bots has been silent for five minutes, or the server is gone                                        | "What to do when an alarm goes off" in `docs/operations.md`                                         |
-| OK: ... `NoHeartbeat` ...                    | From AWS itself: both show signs of life again                                                                                      | Nothing                                                                                             |
+| Subject                                                       | What it means                                                                                                                       | What to do                                                                                          |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| has ended its run                                             | The run ended and you did not stop it. The message has the bot's reason                                                             | Start the bot again on the Bot page. After an error it may go on by itself, and the message says so |
+| trades again                                                  | The bot started its next run by itself, or it had halted and goes on                                                                | Nothing                                                                                             |
+| has not come back yet                                         | The bot has tried for ten minutes to put the end of its run right, and goes on trying. The message has the reason                   | Look at the Bot page and at Kalshi's status page                                                    |
+| keeps ending its runs                                         | It ended over an error again within an hour. This one message stands for all that follow, until a run has lasted an hour            | Look at the Bot page. The reason in the message comes back each time                                |
+| ended a run and trades again                                  | Both of these within one minute                                                                                                     | Nothing                                                                                             |
+| opens no new trades                                           | The bot has halted in the middle of a run, or it cannot read its books. The message has the reason                                  | Look at the Bot page                                                                                |
+| has paused for the day                                        | The loss of the day reached your limit. It goes on by itself after midnight in New York. This comes once a day at most              | Nothing                                                                                             |
+| may trade for less than a day                                 | The permission to trade ends soon. One that lasts until you stop the bot has no end, and no such message                            | Start the bot again on the Bot page to let it go on                                                 |
+| may no longer trade                                           | The permission has ended                                                                                                            | Start the bot again on the Bot page                                                                 |
+| the bots were started again                                   | The process ended without being told to, and the server started it again. If it keeps ending, the next one comes after a quiet hour | Nothing. If it repeats, `sudo ktrader-bot status`                                                   |
+| the bot's server has started again                            | The whole server has started again, and the bots with it                                                                            | Nothing                                                                                             |
+| a new version of the bot is ready                             | See "New versions". The message lists what changed                                                                                  | Press "Move both bots" on the Bot page when you want it                                             |
+| the bots were not moved to the other version                  | A move did not work. The message says why                                                                                           | Try it again on the Bot page                                                                        |
+| a scheduled job of the web app needs a look                   | A job is late, the database fills up, or the web app does not answer. See "The jobs and the recorder"                               | "What to do when an alarm goes off" in `docs/operations.md`                                         |
+| the recorder needs a look                                     | It records nothing, or it names a problem                                                                                           | The same place                                                                                      |
+| the scheduled jobs are well again, the recorder is well again | What the last message about it named is over                                                                                        | Nothing                                                                                             |
+| ALARM: ... `NoHeartbeat` ...                                  | From AWS itself: one of the two bots has been silent for five minutes, or the server is gone                                        | "What to do when an alarm goes off" in `docs/operations.md`                                         |
+| OK: ... `NoHeartbeat` ...                                     | From AWS itself: both show signs of life again                                                                                      | Nothing                                                                                             |
 
 Your own stop, another strategy, and a new paper account send no message.
 
@@ -222,6 +227,30 @@ A version from before there were messages sends none, also after a way back to i
 alarm works with every version.
 
 `journalctl -u ktrader-bot-heartbeat -n 20` shows what was sent.
+
+### The jobs and the recorder
+
+Every five minutes the server also asks the web app how its scheduled jobs and the
+recorder are doing (`/api/jobs/health` and `/api/recorder/health`). It needs two more
+parameters for that, made like the keys above:
+
+| Name                       | Value                                                          |
+| -------------------------- | -------------------------------------------------------------- |
+| `/ktrader/bot/WEB_ADDRESS` | The address of the web app, beginning with `https://`          |
+| `/ktrader/bot/JOBS_SECRET` | The value of `CRON_SECRET` in the web app's settings on Vercel |
+
+While one of them is missing, nobody asks the web app, and that is no error. No restart is
+needed: the next round reads them. After a change of `CRON_SECRET`, change `JOBS_SECRET`
+too. The bots do not need the web app, and nothing of this touches their trading.
+
+A message comes when two rounds in a row show the same trouble, so after five to ten
+minutes. A deployment does not send one. It comes once, and again only when another job is
+late as well. The minute job is late in Kalshi's maintenance every Thursday from 3:00 to
+5:00 AM in New York, and that sends none.
+
+When the recorder records for good on the same server, the server asks it directly. That
+works without the two parameters and while the web app is down. Its trial is not watched.
+What the last round said is in `/var/lib/ktrader-bot/health.json`, without the secret.
 
 ## New versions
 

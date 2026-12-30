@@ -248,12 +248,13 @@ Resources:
               - sns:GetTopicAttributes
             Resource: !Ref Alarms
 
-  # The server finds the topic here, beside the bot's keys, which it may read already.
+  # The server finds the topic here, beside the recorder's keys, which it may read already.
+  # The bot's own stack has a name of its own for it, so both can live in one account.
   AlarmTopic:
     Type: AWS::SSM::Parameter
     Condition: HasAlarm
     Properties:
-      Name: /ktrader/bot/ALARM_TOPIC
+      Name: /ktrader/recorder/ALARM_TOPIC
       Description: Where the bot's server sends its messages to the owner
       Type: String
       Value: !Ref Alarms

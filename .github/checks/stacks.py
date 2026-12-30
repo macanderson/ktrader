@@ -114,20 +114,24 @@ class HeartbeatAlarm(unittest.TestCase):
 
     def test_the_server_can_send_to_the_topic_of_the_alarm_and_to_no_other(self):
         script = (ROOT / "apps/bot/deploy/aws/ktrader-bot.sh").read_text()
-        for template, alarm in self.alarms():
+        for app, (template, alarm) in zip(RUNS_ON, self.alarms(), strict=True):
             resources = template["Resources"]
             topic = alarm["AlarmActions"][0]
             (rule,) = resources["Messages"]["Properties"]["PolicyDocument"]["Statement"]
             self.assertEqual(rule["Resource"], topic)
             self.assertEqual(set(rule["Action"]), {"sns:Publish", "sns:GetTopicAttributes"})
             self.assertEqual(resources["Messages"]["Properties"]["Roles"], [{"Ref": "Role"}])
-            # The script finds the topic under this name.
+            # The script finds the topic under this name. Both stacks can live in one account.
             place = resources["AlarmTopic"]["Properties"]
             self.assertEqual(place["Value"], topic)
-            self.assertEqual(place["Name"], "/ktrader/bot/ALARM_TOPIC")
+            self.assertEqual(place["Name"], f"/ktrader/{app}/ALARM_TOPIC")
             for name in ("Messages", "AlarmTopic"):
                 self.assertEqual(resources[name].get("Condition"), resources["Alarms"].get("Condition"))
         self.assertIn("optional_parameter ALARM_TOPIC", script)
+        # The script knows the recorder's server by its bucket.
+        for app in RUNS_ON:
+            first = stack(app)["Resources"]["Server"]["Properties"]["UserData"]["Fn::Base64"]["Sub"]
+            self.assertEqual("BUCKET=" in first, app == "recorder")
 
 
 if __name__ == "__main__":

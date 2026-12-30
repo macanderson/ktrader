@@ -913,13 +913,17 @@ test.describe("Bot", () => {
     await show(main, "History")
     const record = panel(main, "Trade record")
     await expect(record).toContainText("Win rate100.0%")
+    // Every run is in the list, with its orders and markets counted apart.
+    await expect(panel(main, "Runs")).toContainText("5 sent")
     await expect(record).toContainText("1 win, 100.0%")
     // Five contracts at 54 cents, with a fee of 9 cents.
     await expect(record).toContainText("+$2.21")
-    await expect(record).toContainText("1 waiting for a result")
-    await expect(record).toContainText("Sent5")
+    await expect(record).toContainText(
+      "Markets with a result. 1 more waiting for one"
+    )
+    await expect(record).toContainText("Orders sent5")
     await record.getByRole("button", { name: "Newest run" }).click()
-    await expect(record).toContainText("Sent5")
+    await expect(record).toContainText("Orders sent5")
   })
 
   test("starts the 90-day run from the same button, after saying what that does", async ({
@@ -1091,6 +1095,9 @@ test.describe("Bot", () => {
       const status = panel(main, "Bot status")
       await expect(status).toContainText(word)
       await expect(status).toContainText(says)
+      await expect(panel(main, "Looks and buys")).toContainText(
+        name === "bot" ? "1,248 looks, 37 buys." : "Nothing counted yet"
+      )
       await looksRight(page, `kit-${name}`)
       await show(main, "History")
       await expect(panel(main, "Signal log")).toContainText(
@@ -1110,6 +1117,16 @@ test.describe("Bot", () => {
       )
       await stop.getByRole("button", { name: "Not now" }).click()
       await expect(stop).toHaveCount(0)
+      // The button is inside the panel on a phone too, so nobody has to scroll sideways for it.
+      const runs = panel(main, "Runs")
+      const right = async (item: Locator): Promise<number> => {
+        const box = await item.boundingBox()
+        if (!box) throw new Error("It is not on the page.")
+        return box.x + box.width
+      }
+      expect(
+        await right(runs.getByRole("button", { name: /^Show the run of/ }))
+      ).toBeLessThanOrEqual((await right(runs)) + 1)
       await looksRight(page, `kit-${name}-history`)
       await show(main, "Setup")
       await looksRight(page, `kit-${name}-setup`)

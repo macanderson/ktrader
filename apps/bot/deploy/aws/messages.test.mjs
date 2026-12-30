@@ -147,6 +147,200 @@ describe("a run that the bot started by itself", () => {
   })
 })
 
+describe("an end that the bot cannot put right", () => {
+  it("is told once when the bot is not back after ten minutes", () => {
+    const { paper } = owner()
+    paper()
+    paper(DIFFERS)
+    expect(paper(DIFFERS, {}, 9 * MINUTE)).toEqual([])
+    const [late, ...rest] = paper(DIFFERS)
+    expect(rest).toEqual([])
+    expect(late?.subject).toBe("ktrader: the paper bot has not come back yet")
+    expect(late?.text).toContain(DIFFERS.note)
+    expect(paper(DIFFERS, {}, HOUR)).toEqual([])
+    expect(subjects(paper({ runId: "r2" }))).toEqual([
+      "ktrader: the paper bot trades again",
+    ])
+  })
+
+  it("is told once more when it repeats, and then only when a run lasts", () => {
+    const { paper } = owner()
+    paper()
+    expect(paper(DIFFERS)).toHaveLength(1)
+    expect(paper({ runId: "r2" })).toHaveLength(1)
+    expect(subjects(paper({ ...DIFFERS, runId: "r2" }))).toEqual([
+      "ktrader: the paper bot keeps ending its runs",
+    ])
+    for (const [run, next] of [
+      ["r3", "r4"],
+      ["r4", "r5"],
+    ]) {
+      expect(paper({ runId: run })).toEqual([])
+      expect(paper({ ...DIFFERS, runId: run })).toEqual([])
+      // This one fell between two looks.
+      const before = { reason: "too_many_errors", note: "Stopped." }
+      expect(paper({ runId: next }, { before })).toEqual([])
+    }
+    expect(paper({ runId: "r5" }, {}, 50 * MINUTE)).toEqual([])
+    expect(subjects(paper({ runId: "r5" }, {}, 10 * MINUTE))).toEqual([
+      "ktrader: the paper bot trades again",
+    ])
+    expect(paper({ ...DIFFERS, runId: "r5" }, {}, 2 * HOUR)).toHaveLength(1)
+  })
+
+  it("does not hide the end over a loss", () => {
+    const { paper } = owner()
+    paper()
+    paper(DIFFERS)
+    paper({ runId: "r2" })
+    paper({ ...DIFFERS, runId: "r2" })
+    paper({ runId: "r3" })
+    expect(subjects(paper({ ...LOST, runId: "r3" }))).toEqual([
+      "ktrader: the paper bot has ended its run",
+    ])
+  })
+})
+
+describe("the health of the jobs and the recorder", () => {
+  const WELL = {
+    jobs: { status: 200, body: { ok: true, late: [], problems: [] } },
+    recorder: { status: 200, body: { recording: true, server: { ok: true } } },
+  }
+  const late = (...names) => ({
+    status: 503,
+    body: {
+      ok: false,
+      late: names,
+      problems: names.map((name) => `The ${name} job is late.`),
+    },
+  })
+  /** Rounds five minutes apart. The server looks five times at each. */
+  function rounds(start) {
+    const { look } = owner(start)
+    let ts = start ?? NOW
+    return (changes = {}) => {
+      ts += 5 * MINUTE
+      const health = { ts, ...WELL, ...changes }
+      return [1, 2, 3, 4, 5].flatMap(() => look({ health }))
+    }
+  }
+  const quiet = { status: 0, body: null }
+
+  it("is told when a job is late in two rounds, once, and when all is well", () => {
+    const round = rounds()
+    expect(round()).toEqual([])
+    expect(round({ jobs: late("news") })).toEqual([])
+    const [message, ...rest] = round({ jobs: late("news") })
+    expect(rest).toEqual([])
+    expect(message?.subject).toBe(
+      "ktrader: a scheduled job of the web app needs a look"
+    )
+    expect(message?.text).toContain("The news job is late.")
+    expect(round({ jobs: late("news") })).toEqual([])
+    expect(subjects(round())).toEqual([
+      "ktrader: the scheduled jobs are well again",
+    ])
+    expect(round()).toEqual([])
+  })
+
+  it("is not told over one bad round, such as a deployment", () => {
+    const round = rounds()
+    expect(round({ jobs: quiet })).toEqual([])
+    expect(round()).toEqual([])
+    expect(round({ jobs: quiet })).toEqual([])
+  })
+
+  it("is told again when another job is late as well", () => {
+    const round = rounds()
+    round({ jobs: late("news") })
+    round({ jobs: late("news") })
+    round({ jobs: late("news", "archive") })
+    expect(round({ jobs: late("news", "archive") })).toHaveLength(1)
+    expect(round({ jobs: late("news", "archive") })).toEqual([])
+  })
+
+  it("is told when nothing is late and the jobs are not well all the same", () => {
+    const round = rounds()
+    const full = {
+      status: 503,
+      body: { ok: false, late: [], problems: ["The database is 80% full."] },
+    }
+    round({ jobs: full })
+    expect(round({ jobs: full })[0]?.text).toContain("80% full")
+  })
+
+  it("does not call the minute job late in Kalshi's weekly maintenance", () => {
+    // Thursday, 3:00 AM in New York.
+    const round = rounds(Date.UTC(2026, 11, 31, 8))
+    for (let ts = 0; ts < 2 * HOUR; ts += 5 * MINUTE)
+      expect(round({ jobs: late("minute") })).toEqual([])
+    expect(round()).toEqual([])
+    const other = rounds(Date.UTC(2026, 11, 31, 8))
+    other({ jobs: late("minute", "news") })
+    expect(other({ jobs: late("minute", "news") })).toHaveLength(1)
+  })
+
+  it("names the setting when the web app refuses the secret or is not there", () => {
+    const refused = { status: 401, body: null }
+    const round = rounds()
+    round({ jobs: refused, recorder: refused })
+    const messages = round({ jobs: refused, recorder: refused })
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.text).toContain("JOBS_SECRET")
+    const other = rounds()
+    other({ jobs: quiet, recorder: null })
+    const [away, ...rest] = other({ jobs: quiet, recorder: null })
+    expect(rest).toEqual([])
+    expect(away?.text).toContain("WEB_ADDRESS")
+  })
+
+  it("is told when the recorder on a server is not well, and when it is again", () => {
+    const round = rounds()
+    const recorder = {
+      status: 200,
+      body: {
+        recording: true,
+        problems: ["No prices are arriving from kraken BTC."],
+        server: { ok: false },
+      },
+    }
+    round({ recorder })
+    const [message] = round({ recorder })
+    expect(message?.subject).toBe("ktrader: the recorder needs a look")
+    expect(message?.text).toContain("from kraken BTC")
+    expect(subjects(round())).toEqual(["ktrader: the recorder is well again"])
+  })
+
+  it("is told when no shift records, and not over an old problem of one", () => {
+    const shifts = (recording) => ({
+      recorder: {
+        status: 200,
+        body: { recording, problems: ["A shift was late."], server: null },
+      },
+    })
+    const round = rounds()
+    round(shifts(true))
+    expect(round(shifts(true))).toEqual([])
+    round(shifts(false))
+    expect(round(shifts(false))).toHaveLength(1)
+  })
+
+  it("is told when the recorder on this server does not answer", () => {
+    const round = rounds()
+    round({ jobs: null, recorder: quiet })
+    expect(round({ jobs: null, recorder: quiet })[0]?.text).toContain(
+      "does not answer"
+    )
+  })
+
+  it("says nothing while nobody asks", () => {
+    const round = rounds()
+    round({ jobs: null, recorder: null })
+    expect(round({ jobs: null, recorder: null })).toEqual([])
+    expect(owner().look({ health: null })).toEqual([])
+  })
+})
+
 describe("a bot that halts", () => {
   const BLOCKED = { state: "halted", note: "The books cannot be read." }
 

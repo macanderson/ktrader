@@ -25,6 +25,9 @@
  * @property {string | null} runId The newest run that was seen.
  * @property {string | null} endedRun The run whose end the owner was told of, until a run is on again.
  * @property {number} endedTs When the owner was told of it.
+ * @property {string | null} late The run whose end the bot has not put right in ten minutes, once the owner was told.
+ * @property {number} errorTs When a run last ended over something the bot could not know.
+ * @property {boolean} isUnsteady Whether the owner was told that such ends repeat.
  * @property {string | null} halted Why the bot stood still when the owner was told of it.
  * @property {string | null} pausedDay The day in New York whose loss the owner was told of.
  * @property {number | null} ending The end of the permission that the owner was told of beforehand.
@@ -35,7 +38,23 @@
  * @property {string} place
  * @property {number} restarts How often systemd has started the bot again after an end that nobody asked for.
  *
+ * @typedef {object} HealthAnswer What one health address said.
+ * @property {number} status The HTTP status, and 0 when nobody answered.
+ * @property {{ ok?: unknown, late?: unknown, problems?: unknown, recording?: unknown, server?: { ok?: unknown } | null } | null} body
+ *
+ * @typedef {object} Health The answers of one round. Null for one that was not asked.
+ * @property {number} ts
+ * @property {HealthAnswer | null} jobs
+ * @property {HealthAnswer | null} recorder From the web app, or from the recorder itself when it runs on this server.
+ *
+ * @typedef {object} Doubt
+ * @property {string[]} last What was wrong in the round before.
+ * @property {string[]} told What the owner was told of, until all is well.
+ *
  * @typedef {object} Memory
+ * @property {number} healthTs The round that was looked at last.
+ * @property {Doubt} jobs
+ * @property {Doubt} recorder
  * @property {Partial<Record<BotSide, SideMemory>>} bots
  * @property {ServerFacts | null} server
  * @property {number} restartedTs When the bot was last started again by itself.
@@ -52,11 +71,14 @@
  * @property {Partial<Record<BotSide, SideFacts>>} bots
  * @property {ServerFacts | null} server
  * @property {BotRelease | null} release
+ * @property {Health | null} [health]
  */
 import { DAY_PAUSE } from "@ktrader/core/bot"
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
+/** The bot tries to put an end right again and again. After this long it needs a look. */
+const COMEBACK_LATE_MS = 10 * 60_000
 
 /** @type {readonly BotSide[]} */
 export const SIDES = ["real", "paper"]
@@ -73,6 +95,9 @@ const KNOWLEDGE_STOPS = [
 
 /** @type {Memory} */
 const NOTHING = {
+  healthTs: 0,
+  jobs: { last: [], told: [] },
+  recorder: { last: [], told: [] },
   bots: {},
   server: null,
   restartedTs: 0,
@@ -84,6 +109,9 @@ const NEW_SIDE = {
   runId: null,
   endedRun: null,
   endedTs: 0,
+  late: null,
+  errorTs: 0,
+  isUnsteady: false,
   halted: null,
   pausedDay: null,
   ending: null,
@@ -121,8 +149,11 @@ const START = "It trades again once you start it on the Bot page."
 /** @param {string} reason */
 const nextAfter = (reason) =>
   KNOWLEDGE_STOPS.includes(reason)
-    ? "The bot may put this right and go on by itself. Another message says so when it does. If none comes within ten minutes, look at the Bot page."
+    ? "The bot tries to put this right and goes on by itself. Another message says so when it does, or when it has not managed it after ten minutes."
     : START
+
+const REPEATS =
+  "The bot goes on by itself each time, and the reason comes back. The next message comes once a run has gone on for an hour, or when the bot does not get back at all."
 
 /**
  * @param {BotSide} side
@@ -148,11 +179,31 @@ function newsOfBot(side, { status, before, startedTs }, memory, now) {
   const endedByItself =
     runId !== null && stopReason !== null && !OWNER_STOPS.includes(stopReason)
   const next = { ...memory, runId }
+  /**
+   * Notes an end over something the bot could not know. True when it was not the first
+   * within an hour: then one message stands for all of them.
+   *
+   * @param {string} run
+   * @param {string} reason
+   * @param {string} words
+   */
+  const repeats = (run, reason, words) => {
+    if (!KNOWLEDGE_STOPS.includes(reason)) return false
+    const isRepeated = now - memory.errorTs < HOUR
+    next.errorTs = now
+    if (isRepeated && !memory.isUnsteady)
+      say(`repeats-${run}`, "keeps ending its runs", [words, REPEATS, PAGE])
+    next.isUnsteady = isRepeated || memory.isUnsteady
+    return next.isUnsteady
+  }
 
   if (isOn && memory.runId !== null && memory.runId !== runId) {
     // The end that the owner was told of is over. Whoever pressed Start knows it already.
     const isOwners = startedTs !== null && startedTs > memory.endedTs
-    if (memory.endedRun !== null && !isOwners)
+    if (memory.endedRun !== null && isOwners) {
+      next.isUnsteady = false
+      next.errorTs = 0
+    } else if (memory.endedRun !== null && !memory.isUnsteady)
       say(`goes-on-${runId}`, "trades again", [
         `${name} started its next run by itself after the last one had ended. You do not have to do anything.`,
       ])
@@ -161,11 +212,20 @@ function newsOfBot(side, { status, before, startedTs }, memory, now) {
       memory.endedRun === null &&
       before &&
       !OWNER_STOPS.includes(before.reason)
-    )
-      say(`ended-${memory.runId}`, "ended a run and trades again", [
-        `The last run of ${name.replace("The", "the")} ended by itself. The bot said: ${before.note}`,
-        "Its next run is on already. You do not have to do anything.",
-      ])
+    ) {
+      const words = `The last run of ${name.replace("The", "the")} ended by itself. The bot said: ${before.note}`
+      if (!repeats(memory.runId, before.reason, words))
+        say(`ended-${memory.runId}`, "ended a run and trades again", [
+          words,
+          "Its next run is on already. You do not have to do anything.",
+        ])
+    }
+  }
+  if (isOn && next.isUnsteady && now - next.errorTs >= HOUR) {
+    next.isUnsteady = false
+    say(`steady-${runId}`, "trades again", [
+      `The run of ${name.replace("The", "the")} has gone on for an hour. You do not have to do anything.`,
+    ])
   }
   if (isOn) {
     next.endedRun = null
@@ -177,21 +237,35 @@ function newsOfBot(side, { status, before, startedTs }, memory, now) {
   if (endedByItself && memory.endedRun !== runId) {
     const ranOut =
       stopReason === "expired" && armedUntil !== null && armedUntil <= now
-    say(
-      `ended-${runId}`,
-      ranOut ? "may no longer trade" : "has ended its run",
-      [
-        ranOut
-          ? `The permission of ${name.replace("The", "the")} to trade ended on ${moment(armedUntil)}, so its run has ended.`
-          : `The run of ${name.replace("The", "the")} ended by itself. The bot said: ${note}`,
-        nextAfter(stopReason),
-        PAGE,
-      ]
-    )
+    const words = ranOut
+      ? `The permission of ${name.replace("The", "the")} to trade ended on ${moment(armedUntil)}, so its run has ended.`
+      : `The run of ${name.replace("The", "the")} ended by itself. The bot said: ${note}`
+    if (!repeats(runId, stopReason, words))
+      say(
+        `ended-${runId}`,
+        ranOut ? "may no longer trade" : "has ended its run",
+        [words, nextAfter(stopReason), PAGE]
+      )
     next.endedRun = runId
     next.endedTs = now
     // The bot goes on saying the same words, and they are told now.
     next.halted = note
+  }
+
+  if (
+    endedByItself &&
+    state === "starting" &&
+    KNOWLEDGE_STOPS.includes(stopReason) &&
+    memory.endedRun === runId &&
+    memory.late !== runId &&
+    now - memory.endedTs >= COMEBACK_LATE_MS
+  ) {
+    next.late = runId
+    say(`late-${runId}`, "has not come back yet", [
+      `${name} tries to put the end of its run right and has not managed it for ten minutes. It says: ${note}`,
+      "It goes on trying. Another message comes when it trades again.",
+      PAGE,
+    ])
   }
 
   const isPaused = state === "halted" && note === DAY_PAUSE
@@ -253,6 +327,137 @@ function newsOfBot(side, { status, before, startedTs }, memory, now) {
   return { memory: next, messages }
 }
 
+/** @param {unknown} value @returns {string[]} */
+const texts = (value) =>
+  Array.isArray(value) ? value.filter((one) => typeof one === "string") : []
+
+/**
+ * Kalshi's weekly maintenance, and the minutes in which the job of every minute catches
+ * up. It is late then every week, and that is normal.
+ *
+ * @param {number} ts
+ */
+function inMaintenance(ts) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    weekday: "short",
+    hour: "numeric",
+    minute: "numeric",
+    hourCycle: "h23",
+  }).formatToParts(ts)
+  /** @param {string} type */
+  const of = (type) => parts.find((part) => part.type === type)?.value
+  const minutes = Number(of("hour")) * 60 + Number(of("minute"))
+  return of("weekday") === "Thu" && minutes >= 180 && minutes < 320
+}
+
+/**
+ * What is wrong by the answer about the jobs, as names that stay the same while it lasts.
+ * Empty when all is well, and null when this answer cannot say.
+ *
+ * @param {HealthAnswer} answer
+ * @param {number} ts
+ * @returns {{ wrong: string[], says: string[] } | null}
+ */
+function jobsWrong({ status, body }, ts) {
+  if (status === 401 || status === 403)
+    return {
+      wrong: ["refused"],
+      says: [
+        "The web app does not accept the secret of the jobs, so nobody can tell how they are doing. JOBS_SECRET in Parameter Store has to be the same as CRON_SECRET in Vercel's settings.",
+      ],
+    }
+  if (typeof body?.ok !== "boolean")
+    return {
+      wrong: ["away"],
+      says: [
+        `The web app does not answer as it should${status === 0 ? "" : ` (status ${status.toString()})`}, so nobody can tell how the jobs are doing. The bots do not need it to trade. If it works in your browser, look at WEB_ADDRESS in Parameter Store.`,
+      ],
+    }
+  if (body.ok) return { wrong: [], says: [] }
+  const late = texts(body.late)
+  if (late.join() === "minute" && inMaintenance(ts)) return null
+  return {
+    wrong: late.length > 0 ? late : ["other"],
+    says: texts(body.problems),
+  }
+}
+
+/** The same for the recorder. @param {HealthAnswer} answer @returns {{ wrong: string[], says: string[] } | null} */
+function recorderWrong({ status, body }) {
+  // Asked on this server, no answer means that it is down.
+  if (body === null && status === 0)
+    return {
+      wrong: ["recorder"],
+      says: ["The recorder on the server does not answer."],
+    }
+  if (typeof body?.recording !== "boolean") return null
+  // The web app has the word of a recorder on a server in `server`. The shifts on Vercel
+  // also name old and small problems, so for them only the recording itself counts.
+  const isOk = body.server ? body.server.ok : body.ok
+  return body.recording && isOk !== false
+    ? { wrong: [], says: [] }
+    : { wrong: ["recorder"], says: texts(body.problems) }
+}
+
+const HEALTH_NAMES = {
+  jobs: {
+    bad: "ktrader: a scheduled job of the web app needs a look",
+    good: "ktrader: the scheduled jobs are well again",
+    more: "The bots go on with what was learned last.",
+  },
+  recorder: {
+    bad: "ktrader: the recorder needs a look",
+    good: "ktrader: the recorder is well again",
+    more: "The bots do not need it to trade.",
+  },
+}
+
+/**
+ * Tells what was wrong in two rounds in a row. A deployment or a restart ends one round
+ * badly and is no news.
+ *
+ * @param {"jobs" | "recorder"} what
+ * @param {{ wrong: string[], says: string[] }} found
+ * @param {Doubt} memory
+ * @param {number} ts
+ * @returns {{ memory: Doubt, messages: Message[] }}
+ */
+function newsOfHealth(what, { wrong, says }, { last, told }, ts) {
+  const { bad, good, more } = HEALTH_NAMES[what]
+  if (wrong.length === 0)
+    return {
+      memory: { last: [], told: [] },
+      messages:
+        told.length === 0
+          ? []
+          : [
+              {
+                id: `${what}-well-${ts}`,
+                subject: good,
+                text: "What the last message about this named is over. You do not have to do anything.",
+              },
+            ],
+    }
+  const fresh = wrong.filter((one) => last.includes(one) && !told.includes(one))
+  return {
+    memory: { last: wrong, told: [...told, ...fresh] },
+    messages:
+      fresh.length === 0
+        ? []
+        : [
+            {
+              id: `${what}-${ts}`,
+              subject: bad,
+              text: [
+                says.length > 0 ? says.join("\n") : "It does not say why.",
+                `${more} "What to do when an alarm goes off" in docs/operations.md has the steps. Another message comes when all is well again.`,
+              ].join("\n\n"),
+            },
+          ],
+  }
+}
+
 /**
  * The messages for what is new since `memory`, and what to remember for the next look.
  * Without a memory it tells what stands still now, and nothing about what is over.
@@ -261,7 +466,7 @@ function newsOfBot(side, { status, before, startedTs }, memory, now) {
  * @param {Facts} facts
  * @returns {{ memory: Memory, messages: Message[] }}
  */
-export function newsFor(memory, { now, bots, server, release }) {
+export function newsFor(memory, { now, bots, server, release, health }) {
   /** @type {Memory} */
   const next = { ...memory, bots: { ...memory.bots } }
   /** @type {Message[]} */
@@ -295,9 +500,29 @@ export function newsFor(memory, { now, bots, server, release }) {
   for (const side of SIDES) {
     const facts = bots[side]
     if (!facts) continue
-    const news = newsOfBot(side, facts, memory.bots[side] ?? NEW_SIDE, now)
+    const news = newsOfBot(
+      side,
+      facts,
+      { ...NEW_SIDE, ...memory.bots[side] },
+      now
+    )
     next.bots[side] = news.memory
     messages.push(...news.messages)
+  }
+
+  if (health && health.ts !== memory.healthTs) {
+    next.healthTs = health.ts
+    const found = {
+      jobs: health.jobs && jobsWrong(health.jobs, health.ts),
+      recorder: health.recorder && recorderWrong(health.recorder),
+    }
+    for (const what of /** @type {const} */ (["jobs", "recorder"])) {
+      const one = found[what]
+      if (!one) continue
+      const news = newsOfHealth(what, one, memory[what], health.ts)
+      next[what] = news.memory
+      messages.push(...news.messages)
+    }
   }
 
   if (release) {

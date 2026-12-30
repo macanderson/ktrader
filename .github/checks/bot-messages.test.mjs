@@ -13,6 +13,8 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -42,8 +44,13 @@ all=$*
 case "$1 $2" in
 "ssm get-parameter")
   [[ ! -e $FOLDER/away ]] || { echo "Could not connect" >&2; exit 255; }
-  [[ $all == */ktrader/bot/ALARM_TOPIC* && ! -e $FOLDER/old-stack ]] || { echo "ParameterNotFound" >&2; exit 254; }
-  echo the-topic ;;
+  while [[ $1 != --name ]]; do shift; done
+  case $2 in
+  "$(cat "$FOLDER/stack")/ALARM_TOPIC") [[ -e $FOLDER/old-stack ]] || { echo the-topic; exit; } ;;
+  /ktrader/bot/WEB_ADDRESS) [[ ! -e $FOLDER/address ]] || { cat "$FOLDER/address"; exit; } ;;
+  /ktrader/bot/JOBS_SECRET) [[ ! -e $FOLDER/secret ]] || { cat "$FOLDER/secret"; exit; } ;;
+  esac
+  echo "ParameterNotFound" >&2; exit 254 ;;
 "sns get-topic-attributes") if [[ -e $FOLDER/unconfirmed ]]; then echo 0; else echo 1; fi ;;
 "sns publish")
   while (($#)); do
@@ -56,6 +63,19 @@ case "$1 $2" in
   [[ ! -e $FOLDER/no-metric ]] || exit 255
   echo "metric" >>"$FOLDER/calls" ;;
 esac`
+/** Answers with the file that is named like the last part of the address, and as a dead address without it. */
+const CURL = `#!/bin/bash
+header=""
+for one; do [[ $one != @- ]] || header=$(cat); done
+echo "curl $*" >>"$FOLDER/calls"
+echo "$header" >>"$FOLDER/headers"
+case "\${*: -1}" in
+*/api/jobs/health) name=jobs ;;
+*/api/recorder/health) name=web-recorder ;;
+http://127.0.0.1:8787/health) name=own-recorder ;;
+esac
+[[ -e $FOLDER/$name ]] || { printf '\\n000'; exit 7; }
+cat "$FOLDER/$name"`
 const SYSTEMCTL = `#!/bin/bash
 [[ $* != *NRestarts* ]] || echo 4`
 
@@ -65,6 +85,7 @@ beforeEach(() => {
   for (const [name, text] of Object.entries({
     docker: DOCKER,
     aws: AWS,
+    curl: CURL,
     systemctl: SYSTEMCTL,
   })) {
     writeFileSync(join(at("bin"), name), `${text}\n`)
@@ -74,9 +95,13 @@ beforeEach(() => {
   // The one change to the script: the settings of the server are in the folder.
   const script = read("apps/bot/deploy/aws/ktrader-bot.sh")
   assert.ok(script.includes("/etc/ktrader/aws.conf"))
+  assert.ok(script.includes("/etc/ktrader/mode.env"))
+  writeFileSync(at("stack"), "/ktrader/bot")
   writeFileSync(
     at("ktrader-bot.sh"),
-    script.replaceAll("/etc/ktrader/aws.conf", at("aws.conf"))
+    script
+      .replaceAll("/etc/ktrader/aws.conf", at("aws.conf"))
+      .replaceAll("/etc/ktrader/mode.env", at("mode.env"))
   )
   answer([])
 })
@@ -197,6 +222,166 @@ describe("the messages of the bot's server", () => {
     const { status, stderr } = run("message")
     assert.notEqual(status, 0)
     assert.match(stderr, /open the link that AWS sends/)
+  })
+})
+
+describe("the health of the jobs and the recorder", () => {
+  const SECRET = "only-the-jobs-know"
+  const asked = () => calls().filter((line) => line.startsWith("curl "))
+  const health = () => JSON.parse(readFileSync(at("state/health.json"), "utf8"))
+  const says = (name, status, body) =>
+    writeFileSync(at(name), `${body}\n${status}`)
+  function setUp() {
+    writeFileSync(at("address"), "https://web.example/")
+    writeFileSync(at("secret"), SECRET)
+    says(
+      "jobs",
+      503,
+      '{"ok":false,"late":["news"],"problems":["Late."],"jobs":{}}'
+    )
+    says(
+      "web-recorder",
+      200,
+      '{"recording":true,"server":{"ok":true,"index":{}}}'
+    )
+  }
+  /** The last answers are from ten minutes ago. */
+  const wait = () => {
+    const then = new Date(Date.now() - 600_000)
+    utimesSync(at("state/health.json"), then, then)
+  }
+
+  it("is asked for with the secret of the jobs, and the next look hears of it", () => {
+    setUp()
+    const { status, stdout, stderr } = run()
+    assert.equal(status, 0, stdout + stderr)
+    assert.equal(input().health, null)
+    assert.deepEqual(
+      asked().map((line) => line.split(" ").at(-1)),
+      [
+        "https://web.example/api/jobs/health",
+        "https://web.example/api/recorder/health",
+      ]
+    )
+    assert.equal(
+      readFileSync(at("headers"), "utf8"),
+      `Authorization: Bearer ${SECRET}\n`.repeat(2)
+    )
+    run()
+    const { ts, jobs, recorder } = input().health
+    assert.ok(Math.abs(ts - Date.now()) < 60_000)
+    assert.equal(jobs.status, 503)
+    assert.deepEqual(jobs.body.late, ["news"])
+    assert.deepEqual(recorder, {
+      status: 200,
+      body: {
+        ok: null,
+        late: null,
+        problems: null,
+        recording: true,
+        server: { ok: true },
+      },
+    })
+  })
+
+  it("keeps the secret out of the log, the list of processes and the disk", () => {
+    setUp()
+    const { stdout, stderr } = run()
+    const seen = [stdout, stderr, ...calls()]
+    for (const name of readdirSync(at("state"), { recursive: true }))
+      if (!statSync(at(`state/${name}`)).isDirectory())
+        seen.push(readFileSync(at(`state/${name}`), "utf8"))
+    assert.ok(!seen.join("\n").includes(SECRET))
+  })
+
+  it("is asked for every five minutes and not at every look", () => {
+    setUp()
+    run()
+    run()
+    assert.deepEqual(asked(), [])
+    wait()
+    run()
+    assert.equal(asked().length, 2)
+  })
+
+  for (const missing of ["address", "secret"])
+    it(`is not asked for without the ${missing}, and that is no error`, () => {
+      setUp()
+      rmSync(at(missing))
+      const { status, stderr } = run()
+      assert.equal(status, 0)
+      assert.equal(stderr, "")
+      assert.deepEqual(asked(), [])
+      const { jobs, recorder } = health()
+      assert.deepEqual([jobs, recorder], [null, null])
+    })
+
+  it("never sends the secret over a line that anybody can read", () => {
+    setUp()
+    writeFileSync(at("address"), "http://web.example")
+    const { status, stderr } = run()
+    assert.equal(status, 0)
+    assert.match(stderr, /has to begin with https/)
+    assert.deepEqual(asked(), [])
+  })
+
+  it("does not take an address that is down for a recorder that is down", () => {
+    setUp()
+    rmSync(at("jobs"))
+    rmSync(at("web-recorder"))
+    assert.equal(run().status, 0)
+    assert.ok(calls().includes("metric"))
+    const { jobs, recorder } = health()
+    assert.deepEqual(jobs, { status: 0, body: null })
+    assert.equal(recorder, null)
+  })
+
+  it("gets along with an answer that is no JSON", () => {
+    setUp()
+    says("jobs", 502, "<html>\nBad gateway</html>")
+    assert.equal(run().status, 0)
+    assert.deepEqual(health().jobs, { status: 502, body: null })
+  })
+
+  it("asks a live recorder on the same server itself, without the web app", () => {
+    says(
+      "own-recorder",
+      503,
+      '{"ok":false,"recording":false,"problems":["Full."]}'
+    )
+    writeFileSync(
+      at("mode.env"),
+      "AWS_REGION=x\nRECORDER_DATA_DIR=/var/lib/ktrader-recorder/live\n"
+    )
+    assert.equal(run().status, 0)
+    assert.deepEqual(health().recorder.body.problems, ["Full."])
+    assert.equal(health().jobs, null)
+    // A trial is no recording that anybody misses.
+    writeFileSync(
+      at("mode.env"),
+      "RECORDER_DATA_DIR=/var/lib/ktrader-recorder/trial\n"
+    )
+    wait()
+    run()
+    assert.deepEqual(asked(), [])
+  })
+
+  it("still sends the sign of life and the messages when AWS names no setting", () => {
+    flag("away")
+    const { status, stderr } = run()
+    assert.equal(status, 0)
+    assert.ok(calls().includes("metric"))
+    assert.match(stderr, /could not be asked for/)
+  })
+})
+
+describe("two stacks in one account", () => {
+  it("each have a topic of their own", () => {
+    writeFileSync(at("aws.conf"), "BUCKET=recordings\nREGION=us-east-2\n")
+    writeFileSync(at("stack"), "/ktrader/recorder")
+    answer([message("one")])
+    assert.equal(run().status, 0)
+    assert.equal(sent().length, 1)
   })
 })
 
