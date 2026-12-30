@@ -495,20 +495,29 @@ function sizeProblem(
     : null
 }
 
+/**
+ * Why nothing is bought at a price of this age, by the owner's limit. Null when it is
+ * fresh enough. `checkOrder` asks this only of an order that adds contracts. A buy of
+ * the other side can set off what is held and add none, and the check cannot tell it
+ * from a sale. Whoever sends a buy that may do that asks here too.
+ */
+export const oldPriceProblem = (
+  quoteAgeMs: number | null,
+  { maxQuoteAgeMs }: Pick<RiskLimits, "maxQuoteAgeMs">
+): string | null =>
+  quoteAgeMs !== null && maxQuoteAgeMs !== null && quoteAgeMs > maxQuoteAgeMs
+    ? `The last price is ${(quoteAgeMs / 1_000).toFixed(1)} seconds old. The limit is ${maxQuoteAgeMs / 1_000}.`
+    : null
+
 /** Too late or too often. */
 function paceProblem(
   request: OrderRequest,
   { now, spec, quoteAgeMs, orders, sentTimes }: OrderContext,
   limits: RiskLimits
 ): string | null {
-  const { maxQuoteAgeMs, maxOpenOrders } = limits
-  const { maxOrdersPerMinute, minSecondsToClose } = limits
-  if (
-    quoteAgeMs !== null &&
-    maxQuoteAgeMs !== null &&
-    quoteAgeMs > maxQuoteAgeMs
-  )
-    return `The last price is ${(quoteAgeMs / 1_000).toFixed(1)} seconds old. The limit is ${maxQuoteAgeMs / 1_000}.`
+  const { maxOpenOrders, maxOrdersPerMinute, minSecondsToClose } = limits
+  const oldPrice = oldPriceProblem(quoteAgeMs, limits)
+  if (oldPrice !== null) return oldPrice
   // It can fill until it expires, so its last moment has to keep the distance too.
   const lastFill = request.expiresTs ?? now
   if (

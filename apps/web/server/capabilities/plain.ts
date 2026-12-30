@@ -359,6 +359,7 @@ export function plainReading(
       worthDollars: inDollars(status.worth ?? null),
       limitsInForce: plainLimits(status.limits),
       profitOfTheRunDollars: inDollars(status.pnlRun ?? null),
+      feesOfTheRunDollars: inDollars(status.feesRun ?? null),
       cannotSell: status.unsold ?? null,
       noPricesSince: at(status.quietSinceTs),
       officialIndex: status.indexes ?? null,
@@ -391,6 +392,14 @@ export function plainReading(
             verdicts: status.paperRecord.verdicts,
           }
         : null,
+      endedPaperRuns:
+        status.endedPaperRuns?.map((one) => ({
+          since: at(one.openedTs),
+          until: at(one.endedTs),
+          totals: one.totals,
+          largestFallDollars: inDollars(one.fall),
+          verdicts: one.verdicts,
+        })) ?? null,
       atRiskDollars: inDollars(status.atRisk),
       profitTodayDollars: inDollars(status.pnlToday),
       profitTotalDollars: inDollars(status.pnlTotal),

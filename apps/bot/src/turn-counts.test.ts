@@ -126,6 +126,33 @@ describe("a turn that something is in the way of", () => {
     expect(desk.sends).toHaveLength(0)
     expect(await run()).toEqual({ old_price: 1 })
   })
+
+  it("buys no other side at a price that is too old, though that only sets off what it holds", async () => {
+    const { desk, pass, run } = counted()
+    const other = market({ ticker: "TEST-2" })
+    desk.list(market(), other)
+    await desk.arm(BY_EDGE)
+    desk.setOdds(TICKER, 0.7)
+    await pass(40)
+    expect(desk.sends).toHaveLength(1)
+    desk.setOdds(TICKER, 0.2)
+    // The exchange goes on about the other market, so this price alone grows old.
+    for (let passed = 0; passed < 60; passed += 1) {
+      desk.quote(other.ticker, 48, 50)
+      await desk.run(1_000)
+    }
+    expect(desk.sends).toHaveLength(1)
+    expect(await run()).toMatchObject({ bought: 1, filled: 1, old_price: 1 })
+    expect((await desk.signals()).at(-1)?.line).toMatchObject({
+      side: "no",
+      order: null,
+      refused: "The last price is 55.0 seconds old. The limit is 5.",
+    })
+    // At a fresh price it does.
+    await pass(60)
+    expect(desk.sends).toHaveLength(2)
+    expect((await desk.status())?.positions).toEqual([])
+  })
 })
 
 describe("an order that does not go out", () => {

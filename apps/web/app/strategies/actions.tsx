@@ -1,6 +1,5 @@
 "use client"
 
-import { DEFAULT_MONEY } from "@ktrader/core/money"
 import { Badge } from "@ktrader/ui/components/badge"
 import { Button, buttonVariants } from "@ktrader/ui/components/button"
 import {
@@ -11,7 +10,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@ktrader/ui/components/dialog"
-import { dollars } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
 import { CheckIcon } from "lucide-react"
 import Link from "next/link"
@@ -97,18 +95,18 @@ interface Asks {
 }
 
 /** What `asksFirst` goes by. */
-type Before = Pick<StrategiesRead, "isPaperRun" | "strategiesOn" | "canAdd">
+type Before = Pick<StrategiesRead, "paperRunEnds" | "strategiesOn" | "canAdd">
 
 /** Null when nothing ends that somebody chose, and for an older bot that trades one strategy at a time. */
 function asksFirst(
   side: BotSide,
-  { isPaperRun, strategiesOn, canAdd }: Before
+  { paperRunEnds, strategiesOn, canAdd }: Before
 ): Asks | null {
-  if (side === "paper" && isPaperRun)
+  if (side === "paper" && paperRunEnds !== null)
     return {
       side,
       title: "End the paper run?",
-      text: `The paper bot is on the paper run, which trades one frozen rule. Another strategy ends that run, which cannot be taken up again, and opens a new paper account with ${dollars(DEFAULT_MONEY.bankroll, 0)}. The trade record stays.`,
+      text: `The paper bot is on the paper run, which trades one frozen rule. ${paperRunEnds}`,
       yes: "End the run and assign",
       canAdd: false,
     }
@@ -135,7 +133,7 @@ export function AssignButtons({
   strategy,
   label,
   assigned,
-  isPaperRun,
+  paperRunEnds,
   strategiesOn,
   canAdd,
   onAssigned,
@@ -171,7 +169,7 @@ export function AssignButtons({
               onClick={() => {
                 forget()
                 const first = asksFirst(side, {
-                  isPaperRun,
+                  paperRunEnds,
                   strategiesOn,
                   canAdd,
                 })

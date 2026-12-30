@@ -242,6 +242,9 @@ test.describe("Strategies", () => {
     await button.click()
     const dialog = page.getByRole("dialog")
     await expect(dialog).toContainText("End the paper run?")
+    await expect(dialog).toContainText(
+      "The result of the run and the trade record stay under History."
+    )
     await dialog.getByRole("button", { name: "Not now" }).click()
     await expect(dialog).toBeHidden()
     await button.click()

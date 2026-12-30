@@ -1219,6 +1219,26 @@ test.describe("Bot", () => {
     await expect(status).toContainText("The paper run is waiting")
   })
 
+  test("lists what the paper runs before this one had shown", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "proof")
+    const main = await open(page)
+    await show(main, "History")
+    const ended = panel(main, "Paper runs that ended")
+    await expect(ended).toContainText(
+      "+$600.00 after fees. 1,200 orders on 120 days."
+    )
+    const verdicts = ended.getByRole("list", { name: "Verdicts" })
+    await expect(verdicts.getByRole("listitem")).toHaveCount(1)
+    await expect(verdicts).toContainText("Missed")
+    await looksRight(page, "bot-ended-paper-runs")
+    await ended.screenshot({
+      path: `${SCREENS}/${test.info().project.name}/bot-ended-paper-runs-panel.png`,
+    })
+  })
+
   test("moves both bots to a new version after saying what is in it", async ({
     page,
     context,
