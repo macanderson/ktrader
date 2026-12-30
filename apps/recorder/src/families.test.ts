@@ -13,6 +13,7 @@ import {
   isTooLong,
   KRAKEN_SYMBOLS,
   maintenanceBetween,
+  rests,
 } from "./families"
 
 describe("what is recorded", () => {
@@ -30,6 +31,8 @@ describe("what is recorded", () => {
       "KXZEC15M",
       "KXBNB15M",
       "KXNEAR15M",
+      "KXETHD",
+      "KXSOLD",
       "KXGOLD15M",
       "KXSILVER15M",
       "KXWTI15M",
@@ -49,8 +52,6 @@ describe("what is recorded", () => {
       "KX5YRRATE15M",
       "KX10YRRATE15M",
       "KX30YRRATE15M",
-      "KXETHD",
-      "KXSOLD",
       "KXGOLDH",
       "KXINXU",
     ])
@@ -59,6 +60,17 @@ describe("what is recorded", () => {
   it("is only the six families of the brief in a shift on Vercel, where each one costs", () => {
     expect(FIRST_FAMILIES).toEqual(FAMILIES.slice(0, 6))
     expect(FIRST_FAMILIES.at(-1)).toBe("KXCRYPTOLEAD15M")
+  })
+
+  it("rests at times, unless it is on a coin", () => {
+    const open = FAMILIES.filter((family) => !rests(family))
+    expect(open.slice(0, 6)).toEqual(FIRST_FAMILIES)
+    expect(open.at(-1)).toBe("KXSOLD")
+    expect(open).toHaveLength(14)
+    expect(rests("KXGOLD15M")).toBe(true)
+    expect(rests("KXINXU")).toBe(true)
+    // A name that nobody listed gets no excuse.
+    expect(rests("KXWRONG")).toBe(false)
   })
 
   it("has an index name and a pair on both exchanges for every coin", () => {

@@ -26,6 +26,7 @@ import {
   isLadder,
   isTooLong,
   maintenanceBetween,
+  rests,
   SPOT_STREAM,
 } from "./families"
 import {
@@ -491,7 +492,9 @@ async function checkFamily(
     (entry) => entry.hour !== undefined && hourStart(entry.hour) < to
   )
 
-  const isKnown = listed.length > 0 || (await tradedBefore(options, family))
+  const isKnown =
+    listed.length > 0 ||
+    (rests(family) && (await tradedBefore(options, family)))
   if (!isKnown)
     findings.push({
       stream: family,
@@ -585,7 +588,10 @@ async function checkFamily(
       text: `${plural(wrong.length, "recorded result")} differ from the official one`,
       details: wrong.map(({ ticker }) => ticker),
     })
-  return { findings, rested: isKnown && active.length === 0 }
+  return {
+    findings,
+    rested: rests(family) && isKnown && active.length === 0,
+  }
 }
 
 function indexFindings(

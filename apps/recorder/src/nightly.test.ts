@@ -562,6 +562,24 @@ describe("what the line says is missing", () => {
     )
   })
 
+  it("does not call it a rest when a family on a coin had no market", async () => {
+    const { report } = await check({
+      rest: ({ markets }) =>
+        markets.set(FAMILY, [
+          {
+            ticker: `${FAMILY}-BEFORE`,
+            openTs: T - HOUR,
+            closeTs: T - 45 * MINUTE,
+            trades: [],
+          },
+        ]),
+    })
+    expect(report.line).toContain(
+      "KXBTC15M: Kalshi lists no contracts of this family (check its name)"
+    )
+    expect(report.notes).toEqual([])
+  })
+
   it("still counts a market that was missed on a day on which the family traded", async () => {
     const GOLD = "KXGOLD15M"
     const { report } = await check({

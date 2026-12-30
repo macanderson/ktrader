@@ -14,24 +14,8 @@ export const FIRST_FAMILIES = [
   "KXCRYPTOLEAD15M",
 ] as const
 
-/**
- * What the recorder on its server records: every short contract that people
- * trade and a bot may trade one day, because past order books cannot be had
- * later. One file per family and hour. The past index of a coin can be had from
- * Kalshi, so only the coins below have theirs recorded. The prices behind
- * metals, energy, currencies, stock indexes and yields are not recorded.
- *
- * All but the coins rest at night, at weekends or on holidays. A family without
- * an open market is no fault: its file for the hour is empty, no gap stays open
- * and the nightly line names it under "Expected".
- *
- * Left out, because this server is shared with the bots: hourly ladders that
- * hardly trade, such as those on yields, currencies, silver and oil, the hourly
- * ranges of a coin, whose rungs its ladder has already, and `KXNASDAQ100U`,
- * which has thousands of contracts open at once. `apps/tape` stores every market. New
- * names go to the end: after a lost connection the lists are read in this order.
- */
-export const FAMILIES = [
+/** Families on coins, which trade at all hours. A day without a market of theirs is a fault. */
+const ALWAYS_OPEN = [
   ...FIRST_FAMILIES,
   "KXBTC5M",
   "KXDOGE15M",
@@ -39,6 +23,16 @@ export const FAMILIES = [
   "KXZEC15M",
   "KXBNB15M",
   "KXNEAR15M",
+  "KXETHD",
+  "KXSOLD",
+] as const
+
+/**
+ * Families that rest at night, at weekends or on holidays. One without an open
+ * market is no fault then: its file for the hour is empty, no gap stays open and
+ * the nightly line names it under "Expected".
+ */
+const RESTING = [
   "KXGOLD15M",
   "KXSILVER15M",
   "KXWTI15M",
@@ -58,11 +52,28 @@ export const FAMILIES = [
   "KX5YRRATE15M",
   "KX10YRRATE15M",
   "KX30YRRATE15M",
-  "KXETHD",
-  "KXSOLD",
   "KXGOLDH",
   "KXINXU",
 ] as const
+
+/**
+ * What the recorder on its server records: every short contract that people
+ * trade and a bot may trade one day, because past order books cannot be had
+ * later. One file per family and hour. The past index of a coin can be had from
+ * Kalshi, so only the coins below have theirs recorded. The prices behind the
+ * resting families are not recorded.
+ *
+ * Left out, because this server is shared with the bots: hourly ladders that
+ * hardly trade, such as those on yields, currencies, silver and oil, the hourly
+ * ranges of a coin, whose rungs its ladder has already, and `KXNASDAQ100U`,
+ * which has thousands of contracts open at once. `apps/tape` stores every
+ * market. After a lost connection the lists are read in this order.
+ */
+export const FAMILIES = [...ALWAYS_OPEN, ...RESTING] as const
+
+/** Whether a family has days without a market. */
+export const rests = (family: string): boolean =>
+  RESTING.some((one) => one === family)
 
 /** The coins whose official index and exchange prices are recorded. */
 export const COINS = ["BTC", "ETH", "SOL", "XRP"] as const

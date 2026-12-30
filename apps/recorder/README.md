@@ -579,11 +579,11 @@ that could not be checked. Look at each one on the first day.
    candle covers the minute that ends at its end time, and that block trades
    count the same way in both. A market whose volume differs is then checked
    trade by trade, so a wrong assumption costs requests, not truth.
-10. **The rate budget.** The nightly check for all families needs well over a
-    thousand requests. It runs at 30 tokens a second at most, together with the
-    lists of markets, so it can take more than an hour. Watch the first night for
-    "429" in the log. After a lost connection every family's list is read in the
-    order of `FAMILIES`, so the gap of the last one ends minutes after the first.
+10. **The rate budget.** The nightly check for all families needs many hundred
+    requests. It runs at 30 tokens a second at most, together with the lists of
+    markets, so it can take an hour. Watch the first night for "429" in the log.
+    After a lost connection every family's list is read in the order of
+    `FAMILIES`, so the gap of the last one ends minutes after that of the first.
 11. **Kraken and Bitstamp for the other coins.** The symbols are `ETH/USD`,
     `SOL/USD` and `XRP/USD` on Kraken and the channels `order_book_ethusd`,
     `order_book_solusd` and `order_book_xrpusd` (and `live_trades_...`) on
