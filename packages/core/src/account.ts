@@ -93,7 +93,7 @@ export interface AccountResult {
   trades: number
   /**
    * Orders cut down to `mostContracts`, and trades left out because the cash at
-   * hand did not pay for one contract. A rule that looks again and again counts
+   * hand did not pay for a hundredth of one. A rule that looks again and again counts
    * once until it gets in. A rule that buys in turns counts every turn. An order
    * is in one of these counts at most: left out, or else cut to the cash, or else
    * cut to the bound. An order that was cut counts once it trades: one that went
@@ -101,12 +101,16 @@ export interface AccountResult {
    */
   capped: number
   skipped: number
-  /** Orders made smaller because the cash at hand did not pay for all of the stake. Missing in results from before it was counted. */
+  /**
+   * Orders made smaller because the cash at hand did not pay for all of the stake.
+   * One that only made room for rounding, two cents at most, is not counted. Missing
+   * in results from before it was counted.
+   */
   trimmed?: number
   /**
    * Trades left out because the settings gave them no stake: a Kelly stake where
-   * the odds do not beat the price, or a sum that does not pay for one contract.
-   * Counted like `skipped`. Missing in results from before it was counted: those
+   * the odds do not beat the price, or a sum that does not pay for a hundredth of a
+   * contract. Counted like `skipped`. Missing in results from before it was counted: those
    * have them in `skipped`.
    */
   unstaked?: number

@@ -13,7 +13,9 @@
  * - An order never opens more than the largest order, when its owner set one, and
  *   never costs more than the cash at hand, at its own limit and with its fee. Cash
  *   that another order out there may still need is not at hand. What the cash does
- *   not cover is cut off, and an order that cannot pay for one contract is not sent.
+ *   not cover is cut off, to the hundredth of a contract, and an order that cannot
+ *   pay for a hundredth is not sent. The cash is counted as the bot's last check
+ *   counts it, so both of them cut an order to the same size.
  * - The data does not say how many contracts the best price offered. So no order
  *   is cut there, and the result counts the orders that were larger than the best
  *   price usually offers.
@@ -23,9 +25,9 @@
  * The range says what the same days could have brought in another order. A day is
  * not played again as a growth factor: a day that doubled a small account does not
  * double a large one whose orders stop at the largest order, and it does nothing
- * for one that cannot pay for a contract. So every order is written down with the
- * way its size answers to the size of the account, and a day that is drawn again
- * trades the sizes that the same settings give it there, in whole contracts.
+ * for one that cannot pay for a hundredth of a contract. So every order is written
+ * down with the way its size answers to the size of the account, and a day that is
+ * drawn again trades the sizes that the same settings give it there, to the hundredth.
  */
 import { USUAL_OFFER } from "../account"
 import type {
@@ -35,14 +37,14 @@ import type {
   AccountSettings,
 } from "../account"
 import type { BacktestTrade, MarketBars } from "../backtest"
-import { tradeFee } from "../fees"
+import { feePerContract, tradeFee } from "../fees"
 import type { FeeSchedule, Side } from "../market"
 import { createRandom } from "../math/random"
 import type { Random } from "../math/random"
 import { DEFAULT_MONEY, moneySizer } from "../money"
 import type { BotMoney } from "../money"
 import type { Order, OrderRequest, Position } from "../orders"
-import { flatPosition } from "../risk/account"
+import { flatPosition, ROUNDING } from "../risk/account"
 import type { Rule } from "../rule"
 import type { EntrySizer } from "../rules/signal"
 import { newYorkDay, newYorkDayStart } from "../time"
@@ -50,8 +52,15 @@ import { CONTRACT, PRICE_ONE } from "../units"
 import type { Micros, Qty } from "../units"
 import type { ReplaySettings, ReplaySteps } from "./replay"
 
-/** A balance moves in steps of a hundredth of a cent, so a fill can cost that much more than its price and its fee. */
-const ROUNDING: Micros = 100
+/**
+ * A balance moves in steps of a hundredth of a cent, so a fill can cost that much more
+ * than its price and its fee. An order can fill in as many pieces as it has hundredths
+ * of a contract. The bot keeps room for all of them, up to `ROUNDING`, and so does the
+ * account here, although an order of a backtest fills in one piece.
+ */
+const ROUNDING_OF_A_FILL: Micros = 100
+/** An order that got smaller by no more than this made room for rounding. Neither the bot nor the account here calls it cut. */
+const FOR_ROUNDING: Micros = 2 * ROUNDING
 const HOUR = 3_600_000
 /** Days are drawn again in runs of a week, so that a weekend stays next to its Friday. */
 export const DAYS_IN_A_ROW = 7
@@ -76,13 +85,13 @@ const SAME = SCALE_POWERS * SCALE_STEPS
 /** The sizer is asked about accounts this many times as large, to see how its answer grows. */
 const FINE = 1_024
 const VAST = 2 ** 40
-/** A size this close below a whole contract is that contract: the sizer counts the same way. */
+/** A size this close below a hundredth of a contract is that hundredth: the sizer counts the same way. */
 const NEARLY = 1e-9
 /**
- * A day that buys fewer contracts than this in an account is counted there contract
- * by contract. A day that buys more is read from the sizes worked out ahead of time.
+ * A day that buys less than this in an account is counted there hundredth by
+ * hundredth. A day that buys more is read from the sizes worked out ahead of time.
  */
-const COUNTED = 1_024
+const COUNTED: Qty = 1_024
 
 type Hooks = Required<Pick<ReplaySettings, "sizeOf" | "fit">>
 
@@ -141,26 +150,14 @@ function sizeIn(sizing: BotMoney["sizing"]): number {
 type Priced = Pick<OrderRequest, "book" | "price" | "postOnly">
 
 /** What the side that an order buys pays for one contract. */
-const paidBy = ({ book, price }: Priced): number =>
+const paidBy = ({ book, price }: Pick<Priced, "book" | "price">): number =>
   book === "bid" ? price : PRICE_ONE - price
-
-const feeOf = (
-  order: Priced,
-  price: number,
-  qty: Qty,
-  fees: FeeSchedule
-): Micros => tradeFee(price, qty, fees, order.postOnly ? "maker" : "taker")
 
 /** What `qty` of an order costs at its own price, with its fee. */
 function stakeOf(order: Priced, qty: Qty, fees: FeeSchedule): Micros {
   const paid = paidBy(order)
-  return paid * qty + feeOf(order, paid, qty, fees)
-}
-
-/** What an order brings in at its own price, after its fee, for the `qty` of it that closes what is held. */
-function proceedsOf(order: Priced, qty: Qty, fees: FeeSchedule): Micros {
-  const got = PRICE_ONE - paidBy(order)
-  return got * qty - feeOf(order, got, qty, fees)
+  const liquidity = order.postOnly ? "maker" : "taker"
+  return paid * qty + tradeFee(paid, qty, fees, liquidity)
 }
 
 /** Whether an order works against what is held, so that it frees money before it costs any. */
@@ -169,28 +166,77 @@ const closes = (
   { qty }: Pick<Position, "qty">
 ): boolean => (book === "ask" ? qty > 0 : qty < 0)
 
-/** The cash that the orders that are out may still need. What only closes a position needs none. */
-function setAside(
-  entries: readonly Order[],
-  held: Position,
+/** The side that an order buys. */
+const sideOf = ({ book }: Pick<OrderRequest, "book">): Side =>
+  book === "bid" ? "yes" : "no"
+
+/**
+ * How much of an order sets off what is held, after the orders that are out already.
+ * The rest opens a position.
+ */
+function closingOf(
+  order: Pick<OrderRequest, "book" | "qty">,
+  held: Pick<Position, "qty">,
+  entries: readonly Order[]
+): Qty {
+  if (!closes(order, held)) return 0
+  let left = Math.abs(held.qty)
+  for (const { book, qty } of entries) if (book === order.book) left -= qty
+  return Math.min(order.qty, Math.max(0, left))
+}
+
+/**
+ * The cash that the orders of one market have to find for each side, as `marketRisk`
+ * counts it for the bot. An order counts at its own price, with the fee of one that
+ * trades at once, also when it waits, and with room for rounding. A contract that it
+ * sets off brings in its dollar, so a side can need less than nothing.
+ */
+function needsOf(
+  orders: readonly Order[],
+  { qty: held }: Pick<Position, "qty">,
   fees: FeeSchedule
-): Micros {
-  let sum = 0
-  for (const order of entries) {
-    const closing = closes(order, held) ? Math.abs(held.qty) : 0
-    if (order.qty > closing)
-      sum += stakeOf(order, order.qty - closing, fees) + ROUNDING
+): Record<Side, Micros> {
+  const needs = {
+    yes: Math.min(0, held) * PRICE_ONE,
+    no: Math.min(0, -held) * PRICE_ONE,
   }
-  return sum
+  for (const order of orders) {
+    const [paid, { qty }] = [paidBy(order), order]
+    const room = Math.min(ROUNDING, qty * ROUNDING_OF_A_FILL)
+    needs[sideOf(order)] +=
+      paid * qty + tradeFee(paid, qty, fees, "taker") + room
+  }
+  return needs
+}
+
+/** What one market needs: only one of the two results comes, so it is the side that needs more. */
+const cashFor = ({ yes, no }: Record<Side, Micros>): Micros =>
+  Math.max(0, yes, no)
+
+/**
+ * How large an order this much money pays for, counted as in `needsOf`. Not a whole
+ * number: the part after the point is money that pays for no other hundredth.
+ */
+function paidForBy(
+  money: Micros,
+  order: Pick<OrderRequest, "book" | "price">,
+  fees: FeeSchedule
+): number {
+  const paid = paidBy(order)
+  const each = paid + feePerContract(paid, fees, "taker")
+  return Math.max(
+    0,
+    (money - ROUNDING) / each,
+    money / (each + ROUNDING_OF_A_FILL)
+  )
 }
 
 /** Above this size the fee of one order can no longer be worked out exactly. */
 const mostPriced = ({ multiplier }: FeeSchedule): Qty =>
   Math.floor(
     Number.MAX_SAFE_INTEGER /
-      (7 * Math.max(1, multiplier) * (PRICE_ONE / 2) ** 2) /
-      CONTRACT
-  ) * CONTRACT
+      (7 * Math.max(1, multiplier) * (PRICE_ONE / 2) ** 2)
+  )
 
 /** What became of an order that the money made smaller: cut to the largest order, or to the cash at hand. */
 type Cut = "capped" | "trimmed" | null
@@ -324,7 +370,7 @@ export function runAccount(input: AccountInput): AccountResult {
   const moves: Move[] = []
   const trades: BacktestTrade[] = []
 
-  /** A trade that is not made: the settings gave it no stake, or the cash does not pay for one contract. */
+  /** A trade that is not made: the settings gave it no stake, or the cash does not pay for a hundredth of a contract. */
   const leaveOut = (share: Share, why: "no stake" | "no cash"): void => {
     // The rule asks again at every look, or for the rest of a turn whose bid was refused. That is still one trade.
     if (share.isRefused) return
@@ -392,13 +438,11 @@ export function runAccount(input: AccountInput): AccountResult {
       return 0
     },
     fit(order, ts, held, entries) {
-      const closing = closes(order, held)
-        ? Math.min(order.qty, Math.abs(held.qty))
-        : 0
+      const closing = closingOf(order, held, entries)
       const freed = Math.min(closing, priced)
       const asked = order.qty - closing
       if (asked <= 0) return freed
-      const side = order.book === "bid" ? "yes" : "no"
+      const side = sideOf(order)
       const answer = share.answers[side] ?? {
         qty: order.qty,
         growth: () => ({ raw: 0, least: order.qty, most: Infinity }),
@@ -408,14 +452,11 @@ export function runAccount(input: AccountInput): AccountResult {
       const bound = Math.min(most, priced - freed)
       const wanted = Math.min(asked, bound)
       const mine = held.realized - held.fees - held.cost
-      const needed = aside - share.aside + setAside(entries, held, fees)
-      const back = freed > 0 ? proceedsOf(order, freed, fees) : 0
-      const free = cash - share.cash + mine - needed + back - ROUNDING
-      // The fee of many contracts is never more than that many fees of one, so this many can be paid for.
-      const payable =
-        Math.max(0, free / stakeOf(order, CONTRACT, fees)) * CONTRACT
-      const paysFor = Math.floor(payable / CONTRACT) * CONTRACT
-      const bought = Math.min(wanted, paysFor)
+      const elsewhere = aside - share.aside
+      const needed = needsOf(entries, held, fees)[side]
+      const free = cash - share.cash + mine - elsewhere - needed
+      const payable = Math.max(0, paidForBy(free, order, fees) - freed)
+      const bought = Math.min(wanted, Math.floor(payable + NEARLY))
       if (bought <= 0) {
         // What the bid of a turn left. The bid bought the rest of it, so the turn is no trade that was left out.
         if (order.qty < answer.qty) return freed
@@ -425,7 +466,11 @@ export function runAccount(input: AccountInput): AccountResult {
       }
       share.isRefused = false
       const cut: Cut =
-        bought < wanted ? "trimmed" : wanted < asked ? "capped" : null
+        paidBy(order) * (wanted - bought) > FOR_ROUNDING
+          ? "trimmed"
+          : wanted < asked
+            ? "capped"
+            : null
       // How much of the size this order opens. The rest sets off what is held, or the bid of the turn has bought it.
       const part = asked / answer.qty
       const sized: Sized = {
@@ -477,7 +522,7 @@ export function runAccount(input: AccountInput): AccountResult {
       return
     countTraded(seat)
     const mine = position.realized - position.fees
-    const needs = setAside(entries, position, fees)
+    const needs = cashFor(needsOf(entries, position, fees))
     if (mine !== share.worth) moves.push({ ts, worth: mine - share.worth })
     cash += mine - position.cost - share.cash
     worth += mine - share.worth
@@ -710,8 +755,8 @@ export function drawDays(count: number, random: Random): number[] {
 
 /**
  * How the size of one order answers to the size of the account. All of it counts
- * contracts the way a `Qty` does, for the account as it was, and none of it need
- * be a whole contract. In an account `scale` times as large the sizer wants `raw`
+ * hundredths of a contract, as a `Qty` does, for the account as it was, and none of
+ * it need be a whole number. In an account `scale` times as large the sizer wants `raw`
  * times `scale`, kept between `least` and `most`. A size that is fixed has no
  * `raw`, and its `least` is that size. The order then stops at `cap`, the largest
  * order, and at what the cash pays for, which grows with the account.
@@ -727,27 +772,27 @@ export interface Scaling {
 type Growth = Pick<Scaling, "raw" | "least" | "most">
 
 /**
- * How large an order would have been in an account `scale` times as large: whole
- * contracts, as the bot buys them, and none where that is less than one.
+ * How large an order would have been in an account `scale` times as large: to the
+ * hundredth of a contract, as the bot buys them, and none where it is less than one.
  */
 export function sizeAt(
   { raw, least, most, cap, cash }: Scaling,
   scale: number
 ): Qty {
   const size = Math.min(cap, cash * scale, most, Math.max(least, raw * scale))
-  return Math.floor(size / CONTRACT + NEARLY) * CONTRACT
+  return Math.floor(size + NEARLY)
 }
 
 /**
- * The smallest account, as a multiple of the one that was, in which the order has
- * this many whole contracts. Infinity when it never has that many. It says the same
- * as `sizeAt`, asked the other way round.
+ * The smallest account, as a multiple of the one that was, in which the order is
+ * this large. Infinity when it never is. It says the same as `sizeAt`, asked the
+ * other way round.
  */
 export function scaleFor(
   { raw, least, most, cap, cash }: Scaling,
-  contracts: number
+  qty: Qty
 ): number {
-  const size = (contracts - NEARLY) * CONTRACT
+  const size = qty - NEARLY
   if (size > cap || size > most) return Infinity
   // The cash has to pay for it, and the sizer has to ask for it.
   return Math.max(size / cash, least >= size ? 0 : size / raw)
@@ -766,9 +811,9 @@ export type DayOutcome = (worth: number) => number
 interface Day {
   /** Its profit in an account of each of the sizes in `SCALES`. */
   profits: Float64Array
-  /** The contracts it buys in each of them. */
+  /** How much it buys in each of them. */
   bought: Float64Array
-  /** Its orders that have a size: what each made for one contract, and how its size grows. */
+  /** Its orders that have a size: what each made for a hundredth of a contract, and how its size grows. */
   orders: [made: number, scaling: Scaling][]
 }
 
@@ -778,16 +823,15 @@ interface Day {
  *
  * A market's profit is shared among the orders that opened its positions, by what
  * they cost. In another account each order has the size that the same settings
- * give it there, in whole contracts, and it makes that much more or less. The
- * whole day is taken as that many times larger or smaller, from its first trade
- * to its last.
+ * give it there, to the hundredth of a contract, and it makes that much more or
+ * less. The whole day is taken as that many times larger or smaller, from its first
+ * trade to its last.
  *
- * Where the day buys fewer than `COUNTED` contracts, every one of them is counted:
- * an account that cannot pay for a contract does not trade, and one that can pay
- * for one buys all of it. Where the day buys more, its profit is read from a row of
- * account sizes that were worked out ahead of time, on the straight line between
- * the two nearest. That is at most one contract for each order off, a little more
- * right where an order reaches a bound.
+ * Where the day buys less than `COUNTED`, every hundredth of a contract is counted:
+ * an account that cannot pay for one does not trade. Where the day buys more, its
+ * profit is read from a row of account sizes that were worked out ahead of time, on
+ * the straight line between the two nearest. That is at most a hundredth of a
+ * contract for each order off, a little more right where an order reaches a bound.
  */
 export function dayBook(days: number): {
   /** A market that began on `day` and made `profit` in all, with the orders that opened its positions. */
@@ -816,7 +860,7 @@ export function dayBook(days: number): {
           continue
         }
         const each = share / was
-        one.orders.push([each * CONTRACT, scaling])
+        one.orders.push([each, scaling])
         for (let i = 0; i < profits.length; i++) {
           const size = sizeAt(scaling, SCALES[i] ?? 1)
           profits[i] = (profits[i] ?? 0) + each * size
@@ -843,15 +887,14 @@ export function dayBook(days: number): {
 function profitIn({ profits, bought, orders }: Day): (scale: number) => number {
   const last = profits.length - 1
   const [smallest, least] = [SCALES[0] ?? 1, profits[0] ?? 0]
-  // From this size of account on the day buys so much that one contract hardly counts.
-  const large = bought.findIndex((qty) => qty >= COUNTED * CONTRACT)
+  // From this size of account on the day buys so much that a hundredth of a contract hardly counts.
+  const large = bought.findIndex((qty) => qty >= COUNTED)
   const limit = SCALES[large < 0 ? last : large] ?? 1
-  // Below it: the account in which each contract of the day is first bought, and what the contract makes.
+  // Below it: the account in which each hundredth of the day is first bought, and what that hundredth makes.
   const steps: [scale: number, made: number][] = []
   for (const [made, scaling] of orders) {
-    const held = sizeAt(scaling, smallest) / CONTRACT
-    for (let contracts = held + 1; ; contracts++) {
-      const scale = scaleFor(scaling, contracts)
+    for (let qty = sizeAt(scaling, smallest) + 1; ; qty++) {
+      const scale = scaleFor(scaling, qty)
       if (!(scale < limit)) break
       steps.push([scale, made])
     }
