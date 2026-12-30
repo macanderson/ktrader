@@ -19,6 +19,7 @@ import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
 import type { BarsLoader } from "./bars"
+import { type CalendarLog, NEWS_MEMORY } from "./calendar-log"
 import type { FollowedVersion } from "./strategies"
 import { advanceStrategies, readStrategies, seriesOfMarket } from "./strategies"
 import { fakePast, windowAt } from "./testing/fake-past"
@@ -222,6 +223,39 @@ describe("advanceStrategies", () => {
     )
     expect(trades.length).toBeGreaterThan(2_000)
     expect(version?.days).toEqual(tallyDays(trades))
+  })
+
+  it("stays out around news as far back as anybody wrote down when it was due", async () => {
+    const careful = versionOf(ruleWith({ filters: { skipNews: true } }))
+    const since = CLOSE - 10 * DAY
+    const quietFor = (from: number, hours: number) => ({
+      id: `news-${from}`,
+      quietFrom: from,
+      quietTo: from + hours * HOUR,
+      knownFrom: since,
+    })
+    const calendarLog: CalendarLog = {
+      since,
+      events: [
+        quietFor(CLOSE - 5 * DAY, 2),
+        // The calendar got this one an hour late, so the bot was still in the market then.
+        { ...quietFor(CLOSE - 3 * DAY, 2), knownFrom: CLOSE - 3 * DAY + HOUR },
+        // Its quiet time reaches back to before the log: only the windows after that know it.
+        quietFor(since - HOUR, 2),
+      ],
+    }
+    const store = memoryStore()
+    await store.write(NEWS_MEMORY, JSON.stringify({ calendarLog }))
+    const { load } = fakePast()
+    await catchUp(store, load, NOW, [UP, careful])
+    expect((await statsOf(store, UP))?.trades).toBe(45 * 96)
+    expect((await statsOf(store, careful))?.trades).toBe(45 * 96 - 8 - 4 - 4)
+
+    // Without a log it trades as it always did.
+    const unknown = memoryStore()
+    await catchUp(unknown, load, NOW, [UP, careful])
+    const [up, same] = (await read(unknown))?.versions ?? []
+    expect(same?.days).toEqual(up?.days)
   })
 
   it("does not get ahead of what is known about our odds", async () => {

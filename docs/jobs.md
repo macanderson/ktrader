@@ -194,6 +194,12 @@ A run has failed when every source of headlines that has been asked failed the l
 time. The page still gets the dates and which sources are away. One source that
 answers makes it a good run, and `failing` in the report names the others.
 
+The job also keeps what the bots' calendar held in the last sixty days
+(`calendar-log.ts`): every event with the time from which the calendar had it, and the
+time at which it was gone again when an office moved it. The write that changes the
+calendar changes this log too. A test on past days needs both times, or it would know of an
+event before the bot did.
+
 The Bureau of Labor Statistics (BLS) refuses a reader that does not say how to
 reach its owner. `SOURCE_CONTACT` is an email address that goes to www.bls.gov
 with every request, and to no other site. Without it BLS answers 403: its reports
@@ -247,6 +253,10 @@ results keep the decimals of the coin's row.
   the data. The manifest keeps the number of them with the day (`missingEvents`), the
   report adds them up as `unsettled`, and the Backtest page shows them. A day from before
   this was counted has no number, which is not the same as zero.
+- **Scheduled news.** A day is saved with the scheduled news that touches it, out of the
+  calendar log of the news job. The manifest keeps it with the day (`events`), so the shard
+  and the version of the dataset stay as they are. A day that began before the log has no
+  `events`, which is not the same as an empty list.
 - **Empty days.** When nothing at all comes back for a day, it stays open and every run
   asks again. The state of the report is `waiting` then. Once the next day is due, 27
   hours after the day ended, it is given up. The manifest lists it under `emptyDays`,
@@ -601,7 +611,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `strategies/<userId>/scores/<id>.json`      | scores            | What each version made on the saved days of a dataset (`ScoresRecord`)                                                               |
 | `strategies/<userId>/scores/sets.json`      | scores            | What each set of strategies made in one account (`SetScoresRecord`)                                                                  |
 | `news/latest.json`                          | news              | `NewsDocument`: `{ ts, events, items, sources }`. A minute old at most                                                               |
-| `jobs/news.json`                            | news              | What the poller remembers between runs                                                                                               |
+| `jobs/news.json`                            | news              | What the poller remembers between runs, and the calendar of the last sixty days (`readCalendarLog`)                                  |
 | `datasets/manifests/<id>.json`              | history           | `DatasetManifest`: `{ info, shards, emptyDays, retired }`                                                                            |
 | `datasets/shards/<id>/<hash>.bin`           | history           | One day of markets, packed (`unpackBars`). Never changes: a day that gets something later is a new file                              |
 | `jobs/history.json`                         | history           | `HistoryState`: `{ through, lockedFrom, nightly, strikes }` by dataset                                                               |

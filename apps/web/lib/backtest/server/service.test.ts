@@ -9,6 +9,7 @@ import type { Db, DocumentStore, Viewer } from "@ktrader/db"
 import {
   commitRule,
   listTrials,
+  loadDataset,
   memoryStore,
   publishDataset,
   recordTrial,
@@ -285,6 +286,31 @@ describe("an open run", () => {
     const { datasets } = await readSetup(tools)
     expect(datasets[0]).toMatchObject({ tries: 2 })
     expect(datasets[0]?.runs.map(({ id }) => id)).toEqual(["run-2", "run-1"])
+  })
+
+  it("hands out each day with its scheduled news, and says nothing for a day that does not know it", async () => {
+    const tools = await desk()
+    const { info, shards } = (await loadDataset(tools.store, SAMPLE_DATASET))!
+    const event = {
+      id: "test",
+      quietFrom: FIRST_DAY,
+      quietTo: FIRST_DAY + 60 * MINUTE,
+      knownFrom: FIRST_DAY - DAY,
+    }
+    const events = [[event], []]
+    await publishDataset(
+      tools.store,
+      info,
+      shards.map((shard, at) =>
+        events[at] ? { ...shard, events: events[at] } : shard
+      )
+    )
+    const { days } = ticketOf(await startRun(tools, openStart()))
+    expect(days.map((day) => day.events)).toEqual([
+      [event],
+      [],
+      ...days.slice(2).map(() => undefined),
+    ])
   })
 
   it("writes down which events its days lack, and no others", async () => {

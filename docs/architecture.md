@@ -252,6 +252,15 @@ result. When that report gets lost, the run counts, and the page says so. A look
 locked weeks is different: it is used up when its run starts, because by then the
 locked days can be loaded.
 
+**Scheduled news.** A rule with `skipNews` stays out in a test when the bot did. The news job
+writes down since when the bots' calendar had each event (`packages/live/src/calendar-log.ts`),
+the history job copies the events of a day to that day (`events` in the manifest), and
+`wasQuiet` in `packages/core/src/live/calendar.ts` counts an event only from the moment on at
+which it was known. The Backtest page, the scores job, the robustness checks and the record of
+the strategies all go by it. A day from before this was written down has no `events`. That
+means that nobody knows, not that nothing was due: the rule trades all day, and the result
+names the filter in `ignored`.
+
 **How orders fill.** The replay (`packages/core/src/sim/replay.ts`) goes through a market bar
 by bar. The rule decides at the end of a bar and knows nothing newer. An order that trades at
 once meets the last price that the bars show by the moment it is priced, and that is at least

@@ -32,12 +32,14 @@ import { blobLike } from "./testing/market"
 import {
   ALWAYS,
   BEGIN,
+  BOLD,
   BTC,
   clockAt,
   DAY,
   ETH,
   HOURLY,
   MINUTE,
+  newsOn,
   NIGHTLY,
   NOW,
   OWNER,
@@ -166,6 +168,49 @@ describe("the sets of the scores job", () => {
     })
     expect(expected.account.trades).toBeGreaterThan(0)
     expect(expected.account.kScores?.profit).toBeGreaterThanOrEqual(1)
+  })
+
+  it("stay out around the news of the days that know theirs, each coin for itself", async () => {
+    // Our odds earn no trust in the first two weeks, and until then the account buys nothing.
+    const DAYS = 20
+    const pairOf = (strategy: ScoredStrategy) =>
+      setOf("Two coins", [strategy, BITCOIN], [strategy, ETHER])
+    const [bold, careful] = [pairOf(BOLD), pairOf(ALWAYS)]
+    /** What each set ended with. Ether's days never know their news. */
+    const endsWith = async (...events: Parameters<typeof publish>[3][]) => {
+      const store = blobLike()
+      await publish(store, BTC, usual(DAYS), ...events)
+      await publish(store, ETH, etherDays(0, DAYS))
+      await run(store, { sets: [bold, careful] })
+      const lines = await linesOf(store)
+      return [bold, careful].map((set) => {
+        const line = lines[keyOfSet(set)]
+        return line && "account" in line ? line.account.end : null
+      })
+    }
+    const [all] = await endsWith()
+    expect(all).toEqual(expect.any(Number))
+    expect(await endsWith()).toEqual([all, all])
+    expect(await endsWith({ [DAYS - 2]: [] })).toEqual([all, all])
+
+    const { account } = runSetBacktest({
+      parts: [
+        { share: 1, markets: usual(DAYS).flat(), events: [newsOn(DAYS - 2, 3)] },
+        { share: 0.25, grows: true, markets: etherDays(0, DAYS).flat() },
+      ].map(({ events, ...part }, i) => ({
+        ...part,
+        rule: ALWAYS.rule,
+        dataset: { id: `part-${i}`, version: "any", lockedFrom: Infinity },
+        ...(events && {
+          calendar: [{ from: BEGIN + (DAYS - 2) * DAY, to: BEGIN + (DAYS - 1) * DAY, events }],
+        }),
+      })),
+      reaction: BOT_REACTION,
+      locked: false,
+      account: DEFAULT_ACCOUNT,
+    })
+    expect(account.end).not.toBe(all)
+    expect(await endsWith({ [DAYS - 2]: [newsOn(DAYS - 2, 3)] })).toEqual([all, account.end])
   })
 
   it("write one document and the lease of the job, and nothing that a bot reads", async () => {

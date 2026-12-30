@@ -21,6 +21,7 @@ import { blobLike } from "./testing/market"
 import {
   ALWAYS,
   BEGIN,
+  BOLD,
   BTC,
   clockAt,
   DAY,
@@ -28,6 +29,7 @@ import {
   ETH,
   HOURLY,
   MINUTE,
+  newsOn,
   NIGHTLY,
   NOW,
   OWNER,
@@ -112,6 +114,28 @@ describe("runScoreStrategies", () => {
       from: BEGIN,
       through: BEGIN + 45 * DAY,
     })
+  })
+
+  it("stays out around news on the days that know theirs, as the bot did", async () => {
+    const tradesWith = async (...events: Parameters<typeof publish>[3][]) => {
+      const store = blobLike()
+      await publish(store, BTC, usual(3), ...events)
+      await run(store, { catalog: [BOLD, ALWAYS] })
+      const lines = await linesOf(store)
+      return [BOLD, ALWAYS].map(({ hash }) => {
+        const line = lines[hash]
+        return line && !("problem" in line) ? line.stats.trades : null
+      })
+    }
+    const [all] = await tradesWith()
+    expect(all).toBeGreaterThan(0)
+    // No day knows its news, or the day that does had none.
+    expect(await tradesWith()).toEqual([all, all])
+    expect(await tradesWith({ 1: [] })).toEqual([all, all])
+    expect(await tradesWith({ 1: [newsOn(1, 3)] })).toEqual([
+      all,
+      (all ?? 0) - 3 * 4,
+    ])
   })
 
   it("tests again when the dataset has a new day, and not before", async () => {
