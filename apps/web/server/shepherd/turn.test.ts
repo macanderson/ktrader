@@ -1,0 +1,260 @@
+import { fakeEngine, type FakeEngine } from "@ktrader/agent/testing/engine"
+import { fakeOpenRouter } from "@ktrader/agent/testing/openrouter"
+import type { Said } from "@ktrader/agent/testing/openrouter"
+import { openRouter } from "@ktrader/agent/openrouter"
+import { connectStella } from "@ktrader/agent/stella"
+import { readBotControl, writeBotStatus } from "@ktrader/db"
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
+
+import type { Asker } from "../capabilities/invoke"
+import { readApprovals } from "../capabilities/store"
+import {
+  botStatus,
+  NOW,
+  OWNER,
+  type TestTools,
+  testTools,
+} from "../testing/tools"
+
+import { INSTRUCTIONS } from "./instructions"
+import type { ShepherdWake } from "./store"
+import { type Limits, think, thinkWith, wakingMessage } from "./turn"
+
+const MINUTE = 60_000
+const REAL = { ...OWNER, side: "real" } as const
+const PAPER = { ...OWNER, side: "paper" } as const
+
+const WAKE: ShepherdWake = {
+  id: "wake-1",
+  startedTs: NOW,
+  endedTs: null,
+  why: {
+    day: "2026-12-28",
+    alarms: [
+      {
+        id: "a",
+        ts: NOW - MINUTE,
+        title: "an edge may have faded",
+        text: "It.",
+      },
+    ],
+  },
+  tries: 1,
+  brief: [
+    { capability: "watch_read", input: { days: 7 }, ok: true, text: "{signs}" },
+    { capability: "system_health", input: {}, ok: false, text: "No answer." },
+  ],
+  asked: [],
+  report: null,
+  problem: null,
+  costUsd: 0,
+  models: [],
+}
+
+let engine: FakeEngine
+let tools: TestTools
+let asker: Asker
+beforeAll(async () => {
+  engine = await fakeEngine()
+})
+afterAll(() => engine.close())
+beforeEach(async () => {
+  vi.spyOn(console, "error").mockImplementation(() => undefined)
+  tools = testTools()
+  await writeBotStatus(tools.store, REAL, botStatus("live"))
+  await writeBotStatus(tools.store, PAPER, botStatus("paper"))
+  asker = { viewer: OWNER, tools, via: "shepherd", conversation: WAKE.id }
+})
+
+/** Lets a model that answers as told think about `WAKE`. */
+async function thought(
+  answers: (Said | ((count: number) => Said))[],
+  limits: Partial<Limits> = {}
+) {
+  const router = fakeOpenRouter((_, count) => {
+    const answer = answers[count - 1] ?? { status: 503 }
+    return typeof answer === "function" ? answer(count) : answer
+  })
+  const made = await thinkWith({
+    stella: connectStella(engine),
+    ask: openRouter({ key: "key", fetch: router.fetch }),
+    offers: () =>
+      Promise.resolve([
+        { id: "maker/large", grade: 3, price: null, context: null },
+      ]),
+  })(WAKE, asker, {
+    limitUsd: 2,
+    reportFromTs: NOW + 10 * MINUTE,
+    signal: new AbortController().signal,
+    ...limits,
+  })
+  return { ...made, router }
+}
+const START_PAPER: Said = {
+  calls: [{ name: "bot_start", input: { side: "paper", minutes: null } }],
+}
+
+describe("the message that wakes it", () => {
+  it("says why, what time it is, how long it has and what the brief found", () => {
+    const text = wakingMessage(
+      WAKE,
+      { limitUsd: 2, reportFromTs: NOW + 10 * MINUTE },
+      NOW + 30_000
+    )
+    expect(text).toContain(
+      "You wake for the day and for an alarm of the watch."
+    )
+    expect(text).toContain("Monday, December 28, 2026 at 2:22 PM in New York")
+    expect(text).toContain("about 9 minutes and $2")
+    expect(text).toContain("an edge may have faded. It.")
+    expect(text).toContain('## watch_read {"days":7}\n{signs}')
+    expect(text).toContain(
+      "## system_health {}\nIt could not be read. No answer."
+    )
+    expect(text).not.toContain("try")
+  })
+
+  it("tells a later try what became of the first one", () => {
+    const text = wakingMessage(
+      { ...WAKE, tries: 2, why: { day: null, alarms: WAKE.why.alarms } },
+      { limitUsd: 2, reportFromTs: NOW },
+      NOW
+    )
+    expect(text).toContain("You wake for an alarm of the watch.")
+    expect(text).toContain("This is try 2")
+  })
+})
+
+describe("what a model makes of a wake", () => {
+  it("is its last answer, after what it asked for and changed", async () => {
+    const made = await thought([
+      { calls: [{ name: "bot_status", input: { side: "paper" } }], cost: 0.25 },
+      { ...START_PAPER, cost: 0.25 },
+      { text: "Money: nothing yet.", cost: 0.25 },
+    ])
+    expect(made).toMatchObject({
+      report: "Money: nothing yet.",
+      problem: null,
+      asked: [
+        { capability: "bot_status", input: { side: "paper" }, ok: true },
+        { capability: "bot_start", ok: true },
+      ],
+      costUsd: 0.75,
+      models: ["maker/large"],
+    })
+    expect((await readBotControl(tools.store, PAPER)).control.enabled).toBe(
+      true
+    )
+    // Each change is an act of its own, and says who made it and in which wake.
+    expect(await readApprovals(tools.store, OWNER)).toMatchObject([
+      {
+        capability: "bot_start",
+        via: "shepherd",
+        conversation: WAKE.id,
+        state: "done",
+      },
+    ])
+    const [first] = made.router.asked[0]?.messages ?? []
+    expect(first).toMatchObject({ role: "system" })
+    expect(JSON.stringify(first)).toContain(INSTRUCTIONS.slice(0, 60))
+  })
+
+  it("cannot give the bot with real money a strategy that is not one of our best", async () => {
+    const made = await thought([
+      {
+        calls: [
+          {
+            name: "bot_assign_strategy",
+            input: { side: "real", strategy: "version:learned-odds@1" },
+          },
+        ],
+      },
+      { text: "It was refused." },
+    ])
+    expect(made.asked).toMatchObject([
+      { capability: "bot_assign_strategy", ok: false },
+    ])
+    expect(JSON.stringify(made.router.asked[1]?.messages)).toContain(
+      "not one of our best strategies"
+    )
+    expect(await readApprovals(tools.store, OWNER)).toEqual([])
+  })
+
+  it("is written while there is time: from then on no tool runs", async () => {
+    const made = await thought(
+      [START_PAPER, { text: "Money: I had no time to look." }],
+      { reportFromTs: NOW }
+    )
+    expect(made.report).toBe("Money: I had no time to look.")
+    expect(made.asked).toEqual([])
+    expect((await readBotControl(tools.store, PAPER)).control.enabled).toBe(
+      false
+    )
+    expect(JSON.stringify(made.router.asked[1]?.messages)).toContain(
+      "Write your report now."
+    )
+  })
+})
+
+describe("a wake without a report", () => {
+  const NONE = { report: null, asked: expect.any(Array) as unknown[] }
+
+  it("is not tried again once it has spent its limit", async () => {
+    const LOOK = {
+      calls: [{ name: "watch_read", input: {} }],
+      cost: 0.6,
+    }
+    const made = await thought([LOOK, LOOK, { text: "Never asked for." }], {
+      limitUsd: 1,
+    })
+    expect(made).toMatchObject({ ...NONE, costUsd: 1.2 })
+    expect(made.problem?.again).toBe(false)
+    expect(made.problem?.text).toContain("SHEPHERD_WAKE_LIMIT_USD")
+  })
+
+  it("is tried again when no model answers or it says nothing, and keeps what it cost", async () => {
+    const down = await thought([
+      { calls: [{ name: "watch_read", input: {} }], cost: 0.1 },
+    ])
+    expect(down).toMatchObject({ ...NONE, costUsd: 0.1 })
+    expect(down.problem).toMatchObject({ again: true })
+    expect(down.asked).toHaveLength(1)
+    const silent = await thought([{ text: " " }])
+    expect(silent).toMatchObject({ ...NONE, problem: { again: true } })
+  })
+
+  it("is tried again when the time is over", async () => {
+    const gone = new AbortController()
+    const made = await thought(
+      [
+        () => {
+          gone.abort()
+          return { text: "Too late." }
+        },
+      ],
+      { signal: gone.signal }
+    )
+    expect(made).toMatchObject({
+      ...NONE,
+      problem: { text: expect.stringContaining("ran out of time") as string },
+    })
+  })
+
+  it("says what is missing while the agent has no key", async () => {
+    const made = await think(WAKE, asker, {
+      limitUsd: 2,
+      reportFromTs: NOW + MINUTE,
+      signal: new AbortController().signal,
+    })
+    expect(made.report).toBeNull()
+    expect(made.problem?.text).toContain("OPENROUTER_API_KEY")
+  })
+})

@@ -5,9 +5,9 @@
  */
 import {
   type ApprovalCard,
-  type Approval,
   ask,
   cardOf,
+  type WayIn,
 } from "@ktrader/capabilities/approval"
 import { type Chart, chartSummary } from "@ktrader/capabilities/chart"
 import { inputProblems } from "@ktrader/capabilities/capability"
@@ -28,8 +28,8 @@ import { agentProblem } from "./may-call"
 import { changeApprovals, fileOld } from "./store"
 
 export interface Asker extends Context {
-  via: Approval["via"]
-  /** The conversation in the app. Null for the other ways. */
+  via: WayIn
+  /** The conversation in the app, or the wake of the shepherd. Null for the other ways. */
   conversation: string | null
 }
 

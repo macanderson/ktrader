@@ -27,6 +27,9 @@ export const FILED_AT_ONCE = 10
 /** A request about several strategies has four lines for each (`planDetails` in the web app), and some about the whole. */
 const MOST_DETAILS = 5 * MOST_STRATEGIES + 50
 
+/** Where an agent comes in. `shepherd` is the one that wakes by itself (`apps/web/server/shepherd`). */
+export type WayIn = "app" | "mcp" | "cli" | "http" | "shepherd"
+
 const text = z.string().max(4_000)
 /** One line can name all strategies of a bot with all of their markets. */
 const value = z.string().max(100_000)
@@ -42,8 +45,9 @@ const approval = z.strictObject({
   summary: text,
   /** What it rests on. When any of this has changed by the time it runs, it does not happen. */
   details: z.array(z.strictObject({ label: text, value })).max(MOST_DETAILS),
-  via: z.enum(["app", "mcp", "cli", "http"]),
-  /** The conversation in the app that it came from. Null for the other ways. */
+  /** A `WayIn`. Any word is good here, as with the name: an older app has to read what a newer one wrote. */
+  via: z.string().min(1).max(40),
+  /** The conversation in the app, or the wake of the shepherd, that it came from. Null for the other ways. */
   conversation: z.string().max(100).nullable(),
   askedTs: moment,
   state: z.enum([
@@ -85,10 +89,9 @@ export type Asked = Pick<
   | "input"
   | "summary"
   | "details"
-  | "via"
   | "conversation"
   | "askedTs"
->
+> & { via: WayIn }
 
 /** Adds a change. Two at once are two acts, also about the same thing: one can be the stop of a bot. */
 export function ask(approvals: Approvals, asked: Asked): Approvals {

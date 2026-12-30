@@ -1,0 +1,224 @@
+import { writeBotStatus } from "@ktrader/db"
+import { systemClock } from "@ktrader/live/clock"
+import { gapSignsDocument } from "@ktrader/live/gap-signs"
+import { takeLease } from "@ktrader/live/jobs/lease"
+import { planOf, signAfter, steady } from "@ktrader/live/testing/gap-days"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+import { botStatus, OWNER, type TestTools, testTools } from "../testing/tools"
+
+import { runShepherd } from "./job"
+import { readShepherdState, readWakes } from "./store"
+import { type Think, type Thought } from "./turn"
+import { CUT_OFF, NEVER_AWAKE, TRY_AGAIN_MS } from "./wake"
+
+const HOUR = 3_600_000
+const DAY = 24 * HOUR
+/** Two hours after a day began to wake it. */
+const AFTERNOON = Date.UTC(2026, 11, 31, 14)
+
+const GOOD: Thought = {
+  report: "Money: 12 dollars.",
+  problem: null,
+  asked: [{ capability: "bot_history", input: { side: "real" }, ok: true }],
+  costUsd: 0.4,
+  models: ["maker/large"],
+}
+const DOWN: Thought = {
+  ...GOOD,
+  report: null,
+  problem: { text: "No model could answer.", again: true },
+}
+
+let tools: TestTools
+let think: ReturnType<typeof vi.fn<Think>>
+beforeEach(async () => {
+  vi.spyOn(console, "error").mockImplementation(() => undefined)
+  const made = testTools()
+  tools = { ...made, env: { SHEPHERD_WAKE_LIMIT_USD: "2" } }
+  tools.clock.now = AFTERNOON
+  await writeBotStatus(
+    tools.store,
+    { ...OWNER, side: "real" },
+    botStatus("live")
+  )
+  think = vi.fn<Think>().mockResolvedValue(GOOD)
+})
+
+const run = (now = tools.clock.now) => {
+  tools.clock.now = now
+  return runShepherd(
+    {
+      store: tools.store,
+      clock: { ...systemClock, now: tools.now },
+      deadline: now + 800_000,
+    },
+    {
+      viewer: () => Promise.resolve(OWNER),
+      tools: () => tools,
+      think,
+    }
+  )
+}
+const wakes = async () =>
+  (await readWakes(tools.store, OWNER, { before: null, most: 20 })).wakes.map(
+    ({ wake }) => wake
+  )
+const ring = (day: number) =>
+  gapSignsDocument.save(tools.store, {
+    signs: {
+      "eth-15m": {
+        ...signAfter(planOf("eth-15m"), steady(3)),
+        alarms: [Math.floor(day / DAY)],
+      },
+    },
+  })
+
+describe("a day", () => {
+  it("wakes it once, and keeps what it knew, what it did and its report", async () => {
+    const first = await run()
+    expect(first).toMatchObject({
+      job: "shepherd",
+      did: { wake: { day: "2026-12-31", alarms: [], tries: 1, costUsd: 0.4 } },
+      left: null,
+    })
+    expect(first.failed).toBeUndefined()
+    const [wake] = await wakes()
+    expect(wake).toMatchObject({
+      id: first.did.wake?.id,
+      startedTs: AFTERNOON,
+      endedTs: AFTERNOON,
+      why: { day: "2026-12-31", alarms: [] },
+      ...GOOD,
+    })
+    expect(wake?.brief.map(({ capability, ok }) => [capability, ok])).toEqual([
+      ["accounts_read", true],
+      ["bot_status", true],
+      ["bot_status", true],
+      ["strategies_list", true],
+      ["watch_read", true],
+      ["candidates_list", true],
+      ["system_health", true],
+      ["approvals_list", true],
+    ])
+
+    const second = await run(AFTERNOON + HOUR)
+    expect(second.did.wake).toBeNull()
+    expect(second.failed).toBeUndefined()
+    await run(AFTERNOON + DAY)
+    expect(think).toHaveBeenCalledTimes(2)
+    expect(await wakes()).toHaveLength(2)
+  })
+
+  it("gives the model the brief, the limit and its time, and asks as the shepherd", async () => {
+    await run()
+    const [wake, asker, limits] = think.mock.calls[0] ?? []
+    expect(wake?.brief.length).toBeGreaterThan(0)
+    expect(asker).toMatchObject({ via: "shepherd", conversation: wake?.id })
+    expect(limits?.limitUsd).toBe(2)
+    // Time for one long answer before the last writes, and for those before the function ends.
+    expect(limits?.reportFromTs).toBe(AFTERNOON + 650_000)
+  })
+})
+
+describe("an alarm of the watch", () => {
+  it("wakes it once more, whatever the day did", async () => {
+    await run()
+    await ring(AFTERNOON - DAY)
+    const report = await run(AFTERNOON + HOUR)
+    expect(report.did.wake).toMatchObject({
+      day: null,
+      alarms: [expect.stringMatching(/^faded-gap-eth-15m-\d+$/)],
+    })
+    expect((await run(AFTERNOON + 2 * HOUR)).did.wake).toBeNull()
+    expect(think).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe("a wake that comes to no report", () => {
+  it("keeps the brief, fails the job until one ends well, and is tried again after an hour", async () => {
+    think.mockResolvedValueOnce(DOWN)
+    expect((await run()).failed).toBe(DOWN.problem?.text)
+    const [wake] = await wakes()
+    expect(wake).toMatchObject({
+      report: null,
+      problem: DOWN.problem?.text,
+      costUsd: 0.4,
+    })
+    expect(wake?.brief).not.toEqual([])
+
+    const between = await run(AFTERNOON + TRY_AGAIN_MS - 1)
+    expect(between.did.wake).toBeNull()
+    expect(between.failed).toBe(DOWN.problem?.text)
+
+    const again = await run(AFTERNOON + TRY_AGAIN_MS)
+    expect(again.did.wake?.tries).toBe(2)
+    expect(again.failed).toBeUndefined()
+    expect((await run(AFTERNOON + 2 * HOUR)).failed).toBeUndefined()
+  })
+
+  it("counts as cut off when the run died, and is tried again", async () => {
+    think.mockRejectedValueOnce(new Error("the process died"))
+    await expect(run()).rejects.toThrow("the process died")
+    expect((await wakes())[0]).toMatchObject({ endedTs: null, report: null })
+    expect((await run(AFTERNOON + HOUR / 2)).failed).toBe(CUT_OFF)
+    expect((await run(AFTERNOON + HOUR)).did.wake?.tries).toBe(2)
+  })
+})
+
+it("goes on without a part of the brief that could not be read, and says which", async () => {
+  tools = { ...tools, bot: () => Promise.reject(new Error("no answer")) }
+  expect((await run()).failed).toBeUndefined()
+  const [wake] = await wakes()
+  const missing = wake?.brief.filter(({ ok }) => !ok) ?? []
+  expect(missing.map(({ capability }) => capability)).toContain("bot_status")
+  expect(missing[0]?.text).toBe("The storage or Kalshi did not answer.")
+  expect(wake?.brief.some(({ ok }) => ok)).toBe(true)
+  expect(think).toHaveBeenCalledTimes(1)
+})
+
+describe("the shepherd sleeps", () => {
+  it("until its limit is set, and says how", async () => {
+    tools = { ...tools, env: {} }
+    const report = await run()
+    expect(report.left).toContain("SHEPHERD_WAKE_LIMIT_USD")
+    expect(report.failed).toBeUndefined()
+    expect(await readShepherdState(tools.store, OWNER)).toEqual(NEVER_AWAKE)
+    expect(think).not.toHaveBeenCalled()
+  })
+
+  it("while its limit makes no sense, and fails", async () => {
+    tools = { ...tools, env: { SHEPHERD_WAKE_LIMIT_USD: "a lot" } }
+    expect((await run()).failed).toContain("SHEPHERD_WAKE_LIMIT_USD")
+    expect(think).not.toHaveBeenCalled()
+  })
+
+  it("while another run is awake", async () => {
+    await takeLease(tools.store, "shepherd", AFTERNOON, AFTERNOON + HOUR)
+    expect(await run()).toMatchObject({
+      did: { wake: null },
+      left: "Another run is awake.",
+    })
+    expect(think).not.toHaveBeenCalled()
+  })
+
+  it("without file storage, where every run would be the first of the day", async () => {
+    tools = { ...tools, store: { ...tools.store, kind: "memory" } }
+    expect(await run()).toMatchObject({
+      did: { wake: null },
+      missing: ["file_storage"],
+    })
+    expect(think).not.toHaveBeenCalled()
+  })
+})
+
+it("stores no secret of the deployment, whoever names it", async () => {
+  vi.stubEnv("STELLA_TOKEN", "a-made-up-token-for-the-engine")
+  think.mockResolvedValue({
+    ...GOOD,
+    report: "Bearer a-made-up-token-for-the-engine",
+  })
+  await run()
+  expect((await wakes())[0]?.report).toBe("Bearer [hidden]")
+  vi.unstubAllEnvs()
+})

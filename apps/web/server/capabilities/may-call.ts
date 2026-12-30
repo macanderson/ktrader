@@ -5,7 +5,7 @@
  */
 import { CAPABILITIES } from "@ktrader/capabilities/registry"
 import type { CapabilityName } from "@ktrader/capabilities/registry"
-import type { ApprovalCard } from "@ktrader/capabilities/approval"
+import type { WayIn } from "@ktrader/capabilities/approval"
 import { callProblem, type Capability } from "@ktrader/core/platform/capability"
 import type { Viewer } from "@ktrader/db"
 
@@ -28,7 +28,7 @@ export const declared = (name: CapabilityName): Capability => {
 export function agentProblem(
   name: CapabilityName,
   input: Readonly<Record<string, unknown>>,
-  { viewer, via }: { viewer: Viewer; via: ApprovalCard["via"] }
+  { viewer, via }: { viewer: Viewer; via: WayIn }
 ): Answer<never> | null {
   const capability = declared(name)
   const problem = callProblem(
