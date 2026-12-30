@@ -353,6 +353,17 @@ describe("the comparison with the exchange", () => {
       "On TEST-1 the exchange shows 1 contracts and the bot's books show 0."
     )
   })
+
+  it("writes the contracts as every other sentence does", () => {
+    const parts = openAccount(0, {
+      positions: {
+        [TICKER]: { ticker: TICKER, qty: 1_650, cost: 0, realized: 0, fees: 0 },
+      },
+    })
+    expect(positionMismatch(parts, theirs(1_114_400), [TICKER])).toBe(
+      "On TEST-1 the exchange shows 11,144 contracts and the bot's books show 16.50."
+    )
+  })
 })
 
 describe("whose contracts they are that the books do not have", () => {

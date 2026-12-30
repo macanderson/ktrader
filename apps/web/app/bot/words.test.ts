@@ -56,6 +56,7 @@ import {
   paperRunWords,
   readingProblems,
   type Reported,
+  runFeesWords,
   runningWords,
   SIDE_WORDS,
   spanWords,
@@ -371,6 +372,24 @@ describe("the line that says what the bot is doing", () => {
   })
 })
 
+describe("the fees below the profit of this run", () => {
+  const fees = (status: Partial<BotStatus & BotStatusDetails> = {}) =>
+    runFeesWords({ ...STATUS, ...status })
+  /** Of the paper run, the only one that counts. */
+  const rule = { checksum: "r1-0f3a9c2d41b7", counted: true }
+
+  it("are the fees of this run alone", () => {
+    expect(fees({ feesRun: 70_000, rule })).toBe("Fees $0.07")
+    // Right after a start that goes on with the paper run.
+    expect(fees({ feesRun: 0, rule })).toBe("Fees $0.00")
+  })
+
+  it("say what they are of where an older bot knows only all of them", () => {
+    expect(fees({ rule })).toBe("Fees $0.61 since the paper run began")
+    expect(fees()).toBe("Fees $0.61")
+  })
+})
+
 describe("the two buttons", () => {
   const buttons = (now: BotReading, at = NOW) => ({
     start: canStart(now, at),
@@ -499,7 +518,7 @@ describe("the paper run", () => {
     control: Partial<BotControl> = {}
   ) => {
     const now = reading(
-      {
+      status && {
         paperOpenedTs: START,
         paperRecord: record,
         pnlTotal: 310 * DOLLAR,
@@ -560,8 +579,8 @@ describe("the paper run", () => {
     expect(words(before)[1]).toBe(
       "Its paper account opens once everything the old one holds has its result."
     )
-    expect(words({ pnlTotal: -9_950 * DOLLAR })[1]).toContain(
-      "Only $50.00 is left in its paper account"
+    expect(words({ pnlTotal: -9_950 * DOLLAR })[1]).toBe(
+      "Only $50.00 is left in its paper account, so an order that costs more can no longer go out in full. For a new account, start the bot on a strategy and then on the paper run again."
     )
     expect(words({}, OLD)[0]).toContain("began with the lines of before")
   })
@@ -613,8 +632,30 @@ describe("the paper run", () => {
     expect(line({ state: "off" }, { enabled: false })).toBe(
       "The paper run is waiting until you start the bot. 1,240 of 2,500 orders for the next verdict."
     )
-    expect(line({ paperRecord: null })).toContain(
-      "No order has its result yet."
+    // Its account is not open yet, so there is nothing to count.
+    expect(line({ paperOpenedTs: 0, paperRecord: null })).toBe(
+      "On the paper run, with paper money. No order has its result yet."
+    )
+  })
+
+  it("does not say that there is no result where nobody knows", () => {
+    // Without a status, as while file storage does not answer.
+    const { now, run } = begun(null)
+    expect(run).toMatchObject({ isOpen: null, profit: 0, record: null })
+    const goesOn =
+      "The bot goes on with the paper run in the same paper account."
+    expect(actionWords("paper_run", now, NOW)[0]).toBe(goesOn)
+    const unknown =
+      "How the run stands is not known, because there is no status from the bot."
+    expect(words(null)).toEqual([PAPER_RUN_TERMS, unknown])
+    expect(words(null, { armedUntil: 0 })).toEqual([
+      PAPER_RUN_TERMS,
+      unknown,
+      "The bot is stopped. The run goes on when you start it again.",
+    ])
+    // The bot does not count a run with the lines of before.
+    expect(runningWords(begun({ paperRecord: null }, OLD).now)).toBe(
+      "On the paper run, with paper money."
     )
   })
 
@@ -642,8 +683,8 @@ describe("the paper run", () => {
     expect(startStrategyName(now)).toBe(
       "Learned odds 5: favorites, pays up to 10¢ more"
     )
-    expect(actionWords("arm", now, NOW)[1]).toBe(
-      "This ends the paper run, which cannot be taken up again, and opens a new paper account with $100. The trade record stays."
+    expect(actionWords("arm", now, NOW)[1]).toContain(
+      "This ends the paper run, which cannot be taken up again, and opens a new paper account with $100 and the standard trading settings."
     )
     expect(actionWords("stop", now, NOW)).toContain(
       "The next start can go on with the paper run."

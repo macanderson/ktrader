@@ -13,6 +13,7 @@ import {
   ruleChecksum,
   SIGNAL_GENESIS,
 } from "@ktrader/core"
+import type { EndedPaperRun } from "@ktrader/core/go-live/ended-paper-runs"
 import {
   PAPER_RUN_LIMITS,
   PAPER_RUN_PLAN,
@@ -555,6 +556,39 @@ describe("the bot's status", () => {
     }
   })
 
+  it("keeps what the ended paper runs have shown, and does without one that is damaged", async () => {
+    const run: EndedPaperRun = {
+      openedTs: NOW - 3_600_000,
+      endedTs: NOW,
+      totals: {
+        orders: 3,
+        qty: 30_000,
+        days: 1,
+        pnl: 1_250_000,
+        perContract: 4_167,
+        margin: null,
+      },
+      fall: 0,
+      verdicts: [],
+    }
+    for (const endedPaperRuns of [[], [run]]) {
+      await writeBotStatus(store, owner, { ...status, endedPaperRuns })
+      expect(await readBotStatus(store, owner)).toEqual({
+        ...status,
+        endedPaperRuns,
+      })
+    }
+    const damaged = { ...status, endedPaperRuns: [{ ...run, totals: 3 }, run] }
+    await store.write("bot/owner/status.json", JSON.stringify(damaged))
+    expect(await readBotStatus(store, owner)).toEqual({
+      ...status,
+      endedPaperRuns: [run],
+    })
+    const none = { ...status, endedPaperRuns: "none" }
+    await store.write("bot/owner/status.json", JSON.stringify(none))
+    expect(await readBotStatus(store, owner)).toEqual(status)
+  })
+
   it("keeps the bot's newest turns, and does without them when one is damaged", async () => {
     const turn: BotTurn = {
       ...emptyTurn(
@@ -1049,10 +1083,23 @@ describe("the commands", () => {
     expect(paperRunStart(await read())).toBe(NOW)
   })
 
+  it("leave the limits and the money of a paper run alone, and say so", async () => {
+    const settings = { ...DEFAULT_MONEY, bankroll: 5_000_000_000 }
+    const setAll = async (now: number) => [
+      await setBotLimits(store, owner, now, DEFAULT_LIMITS),
+      await setBotMoney(store, owner, now, settings, DEFAULT_LIMITS, true),
+    ]
+    expect(await setAll(NOW)).toEqual([true, true])
+    await startPaperRun(store, owner, NOW + 1, true)
+    const before = await read()
+    expect(await setAll(NOW + 2)).toEqual([false, false])
+    expect(await read()).toEqual(before)
+  })
+
   it("begin a new paper run in place of one with the lines of before", async () => {
     await startPaperRun(store, owner, NOW, true)
     const old = { ...PAPER_RUN_LIMITS, maxDrawdown: 3_609_000_000 }
-    await setBotLimits(store, owner, NOW + 1, old)
+    await changeBotControl(store, owner, NOW + 1, () => ({ limits: old }))
     await startPaperRun(store, owner, NOW + 2, false)
     expect(paperRunStart(await read())).toBe(NOW + 2)
     expect((await read()).limits).toEqual(PAPER_RUN_LIMITS)
