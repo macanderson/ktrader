@@ -4,6 +4,7 @@ import type { Rule } from "../rule"
 import { ruleWith } from "../sim/testing"
 import { createRandom } from "../testing/random"
 import { MOST_DOLLARS } from "../units"
+import { LADDER_ABOVE_98 } from "./ladder-above-98"
 import { parseRule, ruleHash } from "./schema"
 
 /** The fields that something is wrong with. */
@@ -486,6 +487,65 @@ describe("parseRule", () => {
     expect(messages({ every: 60, order: { ...TAKE, bidFirst: 50 } })).toEqual([
       "The wait at the bid has to end 15 seconds before the next turn, so that what is left can still be bought. Here that is 45 seconds at most.",
     ])
+  })
+
+  describe("a rule for the ladder of an hour", () => {
+    const messages = (change: object): string[] => {
+      const parsed = parseRule({ ...LADDER_ABOVE_98, ...change })
+      return parsed.ok
+        ? []
+        : parsed.problems.map(({ field, message }) => `${field}: ${message}`)
+    }
+
+    it("is good when it buys in turns in the last quarter of the hour, by ktrader's own odds", () => {
+      expect(parseRule(JSON.parse(JSON.stringify(LADDER_ABOVE_98)))).toEqual({
+        ok: true,
+        rule: LADDER_ABOVE_98,
+      })
+      const { filters } = LADDER_ABOVE_98
+      expect(
+        messages({
+          filters: { ...filters, secondsLeft: { min: 0, max: 900 } },
+          order: { ...TAKE, maxSlippage: 1 },
+          maxEntries: 5,
+        })
+      ).toEqual([])
+    })
+
+    it("cannot begin before that quarter", () => {
+      const secondsLeft = { min: 120, max: 901 }
+      const filters = { ...LADDER_ABOVE_98.filters, secondsLeft }
+      expect(messages({ filters })).toEqual([
+        "filters.secondsLeft.max: A rule for all levels of an hour buys only in the last 900 seconds of the hour.",
+      ])
+    })
+
+    it("needs ktrader's own odds to pick a level", () => {
+      const why =
+        "A rule for all levels of an hour picks the level by ktrader's own odds. Choose the signal that those odds beat the price."
+      const order = { ...TAKE }
+      expect(messages({ entry: { ...EDGE, odds: "blended" } })).toEqual([
+        `entry.odds: ${why}`,
+      ])
+      expect(
+        messages({ entry: { kind: "leader", pick: "leader" }, order })
+      ).toEqual([`entry.kind: ${why}`])
+    })
+
+    it("has to buy in turns, at once, and until the result", () => {
+      expect(messages({ every: undefined })).toEqual([
+        "every: A rule for all levels of an hour buys in turns. Say how often it looks.",
+      ])
+      expect(messages({ order: { ...TAKE, bidFirst: 5 } })).toEqual([
+        "order.bidFirst: A rule for all levels of an hour buys at once. Leave this out.",
+      ])
+      // What holds for every rule that buys in turns.
+      const fields = (change: object) =>
+        wrongWith({ ...LADDER_ABOVE_98, ...change })
+      const { exit } = LADDER_ABOVE_98
+      expect(fields({ order: WAIT })).toEqual(["every"])
+      expect(fields({ exit: { ...exit, target: 0.5 } })).toEqual(["every"])
+    })
   })
 
   it("lists everything that is wrong at once", () => {

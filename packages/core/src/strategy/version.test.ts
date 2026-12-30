@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { Rule } from "../rule"
+import { LADDER_ABOVE_98 } from "../rules/ladder-above-98"
 import { ruleWith } from "../sim/testing"
 import { toBody } from "./body"
 import { contentHash } from "./canonical"
@@ -90,6 +91,22 @@ describe("the engine that a rule needs", () => {
     expect(
       engineNeeded({ entry: { ...edge, numbers: undefined }, order: take })
     ).toBe(1)
+  })
+
+  it("is the sixth one for all strikes of an hour as one market, whatever else it asks for", () => {
+    const edge = { kind: "edge", minEdge: 1, odds: "model" } as const
+    const of = (market: Rule["market"]) =>
+      engineNeeded({ market, entry: edge, order: take })
+    expect(of("ladder")).toBe(6)
+    // An older engine trades each of these as it always did.
+    for (const market of ["updown", "above", "range"] as const)
+      expect(of(market)).toBe(1)
+    expect(engineNeeded(LADDER_ABOVE_98)).toBe(6)
+    expect(engineGap({ engine: 5 }, LADDER_ABOVE_98)).toEqual({
+      needed: 6,
+      has: 5,
+    })
+    expect(engineGap({ engine: 6 }, LADDER_ABOVE_98)).toBeNull()
   })
 })
 

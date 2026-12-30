@@ -13,6 +13,7 @@ import type { Rule, RuleMarket } from "../rule"
 import { ABOVE_98 } from "../rules/above-98"
 import { FAVORITES, FAVORITES_PAY_MORE } from "../rules/favorites"
 import { IDEAS } from "../rules/ideas"
+import { LADDER_ABOVE_98 } from "../rules/ladder-above-98"
 import {
   EVERY_MINUTE,
   LEARNED_ODDS,
@@ -374,6 +375,22 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "Once a window",
         note: "Looks at the end of every minute, buys the first time the odds are good enough, and holds to the result. Pays more than the price it saw only while the edge is still there.",
         rule: ABOVE_98,
+      },
+    ]
+  ),
+  strategy(
+    {
+      id: "ladder-above-98",
+      name: "Hourly levels above 98¢",
+      startShare: 0.25,
+      waitsForMinute: false,
+      note: "Buys the side of an hourly Bitcoin level that costs more than 98¢ when ktrader's own odds rate it above its price. It wins almost every time, a cent or less. One loss takes back about a hundred wins.",
+    },
+    [
+      {
+        name: "Once an hour",
+        note: "Looks at four levels every minute in the last quarter of the hour. The first time one is good enough, it buys the best and holds to the result. Pays more only while the edge is still there.",
+        rule: LADDER_ABOVE_98,
       },
     ]
   ),
