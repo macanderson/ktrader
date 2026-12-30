@@ -36,6 +36,7 @@ import {
   signalText,
 } from "@ktrader/core"
 import { isLegId } from "@ktrader/core/plan-legs"
+import type { OrderSpeed } from "@ktrader/core/records/speed"
 
 import type { DocumentStore } from "./blob"
 import {
@@ -166,6 +167,9 @@ export const isSignalLine = byKind<SignalLine>({
     model: orNull(isOdds),
     blended: orNull(isOdds),
     index: orNull(isNumber),
+    indexDelayMs: orMissing(isInteger),
+    minuteAgeMs: orMissing(isInteger),
+    priceAgeMs: orMissing(isCount),
     order: orNull(isSent),
     refused: orNull(isText),
   },
@@ -186,6 +190,13 @@ export const isSignalLine = byKind<SignalLine>({
     status: isOrderStatus,
     filledQty: isCount,
     error: orNull(isText),
+    speed: orMissing(
+      shape<OrderSpeed>({
+        writeMs: orMissing(isCount),
+        sendMs: orMissing(isCount),
+        answerMs: orMissing(isCount),
+      })
+    ),
   },
   quote: {
     ts: isMoment,

@@ -63,6 +63,7 @@ import type {
   PlanMarket,
   SetPlan,
 } from "@ktrader/core/plan-legs"
+import { readSpeedReport } from "@ktrader/core/records/speed"
 import { readTurnReport } from "@ktrader/core/records/turn-counts"
 
 import type { DocumentStore } from "./blob"
@@ -812,12 +813,14 @@ const isTurn = shape<BotTurn>({
  */
 function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
   if (!isReport(saved)) return null
-  const { turns, counts, worth, edge, sets, legs, ...rest } = saved
+  const { turns, counts, speed, worth, edge, sets, legs, ...rest } = saved
   const report = readTurnReport(counts)
+  const measured = readSpeedReport(speed)
   return {
     ...rest,
     ...(turns !== undefined && listOf(isTurn)(turns) && { turns }),
     ...(report && { counts: report }),
+    ...(measured && { speed: measured }),
     ...(isInteger(worth) && { worth }),
     ...(orNull(isEdgeStatus)(edge) && { edge }),
     ...(sets === true && { sets }),

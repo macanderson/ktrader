@@ -1391,6 +1391,68 @@ describe("one contract for a trading rule", () => {
     }
   )
 
+  describe("how late it is", () => {
+    /** Dated `gap` seconds later by Kalshi's side than by our clock. The proof leaves 0.3 seconds of doubt, for the index and for the price alike. */
+    const dated = (seconds: number, gap: number) => ({
+      ts: at(seconds + gap),
+      provenTs: at(seconds - 0.3),
+    })
+    const reading = (seconds: number, gap: number): LiveEvent => ({
+      type: "index",
+      tick: { ...dated(seconds, gap), value: 50_000, source: "official" },
+    })
+    const priced = (seconds: number, gap: number, ask = 61): LiveEvent =>
+      quote(seconds + gap, 60, ask, { provenTs: dated(seconds, gap).provenTs })
+    const late = (engine: Engine, seconds: number) => {
+      const view = engine.view(window.ticker, at(seconds))
+      return [view?.indexDelayMs, view?.priceAgeMs]
+    }
+
+    it.each([
+      ["right", 0],
+      ["5 seconds ahead of Kalshi's", -5],
+      ["5 seconds behind Kalshi's", 5],
+    ])("measures the same when our clock is %s", (_way, gap) => {
+      const engine = start(proven)
+      play(engine, hello(180), markets(window))
+      play(engine, reading(200, gap), priced(200.5, gap))
+      expect(late(engine, 200.6)).toEqual([500, 400])
+      // A price that is only confirmed has not changed, and the next reading is late.
+      play(engine, priced(202.2, gap))
+      expect(late(engine, 202.4)).toEqual([2_200, 2_200])
+      play(engine, reading(203, gap), priced(202.9, gap, 62))
+      expect(late(engine, 203)).toEqual([-100, 400])
+    })
+
+    it("tells whether the minute that just ended is in the forecast", () => {
+      const engine = start(proven)
+      play(engine, hello(100), markets(window), priced(100, 0))
+      play(engine, ...range(100, 180).map((s) => reading(s, 0)))
+      const age = (seconds: number) =>
+        engine.view(window.ticker, at(seconds))?.minuteAgeMs
+      // The reading of the full minute does not end it. The first one after it does.
+      expect(age(180)).toBe(60_000)
+      play(engine, reading(181, 0))
+      expect(age(181)).toBe(1_000)
+    })
+
+    it("says nothing without odds, without a price, or while nothing is proven", () => {
+      const engine = start(proven)
+      play(engine, hello(180), markets(window))
+      expect(late(engine, 181)).toEqual([null, null])
+      play(engine, reading(200, 0))
+      expect(late(engine, 200)).toEqual([null, null])
+      play(engine, quote(200, 60, 61, { provenTs: 0 }))
+      expect(late(engine, 200)).toEqual([null, null])
+      play(engine, priced(201, 0, 62))
+      expect(late(engine, 201)).toEqual([1_000, 300])
+      const last = reading(200, 0)
+      if (last.type !== "index") throw new Error("not a reading")
+      play(engine, { ...last, tick: { ...last.tick, provenTs: 0 } })
+      expect(late(engine, 201)).toEqual([null, 300])
+    })
+  })
+
   it("forgets our own estimates when the clock that dated them was set back", () => {
     const engine = start()
     const estimate = (seconds: number, provenTs?: number): LiveEvent => ({
