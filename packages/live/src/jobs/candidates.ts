@@ -132,10 +132,13 @@ function nextPlaceOf(
 async function standingOf(
   store: DocumentStore
 ): Promise<Standing | { problem: string }> {
-  const [list, tests] = await Promise.all([
-    readCandidateList(store),
-    readCandidateTests(store),
-  ])
+  // The tests first, and the list when they have come. The list only grows, so a list
+  // that is read later holds every entry that the tests were kept for, also when a
+  // candidate was written down and another run met it in between. Read together, the
+  // list can be the older of the two, and this run would then fail on tests that are
+  // not those of its list.
+  const tests = await readCandidateTests(store)
+  const list = await readCandidateList(store)
   const record = tests.record ?? startCandidateTests()
   const problem =
     list.problem ??

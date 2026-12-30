@@ -1390,6 +1390,51 @@ describe("runCandidates: its time, and other runs", () => {
     expect(await stored(plain, TESTS_DOCUMENT)).toBe(whole)
   })
 
+  it("is not thrown by a candidate that was written down, and met by another run, while it read", async () => {
+    const plain = await fiveDays()
+    const itsTwo = [LIST_DOCUMENT, TESTS_DOCUMENT]
+    let first: string | null = null
+    let isOver = false
+    let left: string | null = null
+    let hasEnded = (): void => undefined
+    const ended = new Promise<void>((resolve) => {
+      hasEnded = resolve
+    })
+    // Between the two documents that this run reads to see where the judge stands, a
+    // second candidate is written down and another run takes all five days with it.
+    // Whichever document is read second is read after all of that.
+    const between: DocumentStore = {
+      ...plain,
+      async read(name) {
+        if (isOver || !itsTwo.includes(name)) return plain.read(name)
+        if (first === null) {
+          first = name
+          const found = await plain.read(name)
+          await writeDown(plain, momentOf(0, HOUR), wish(ALWAYS_NO))
+          expect((await judge(plain, NOW)).did).toEqual(tookDays(5))
+          left = await stored(plain, TESTS_DOCUMENT)
+          hasEnded()
+          return found
+        }
+        if (name !== first) {
+          await ended
+          isOver = true
+        }
+        return plain.read(name)
+      },
+    }
+
+    const report = await judge(between, NOW)
+
+    expect(isOver).toBe(true)
+    expect(report).not.toHaveProperty("failed")
+    expect(report.did).toEqual(tookDays(0))
+    const { record } = await readCandidateTests(plain)
+    expect(record?.judged.map(({ place }) => place)).toEqual([1, 2])
+    expect(left).not.toBeNull()
+    expect(await stored(plain, TESTS_DOCUMENT)).toBe(left)
+  })
+
   it("gives the lease back, so the next run can start at once", async () => {
     const store = blobLike()
     await saveDays(store, ONE.id, FIVE, { through: 2 })
