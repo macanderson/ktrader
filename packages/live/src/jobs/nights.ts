@@ -67,8 +67,12 @@ export interface NightsRequest extends JobTools {
   /** `createIndexDays` of a coin, a new one for each run: it keeps charts in memory. */
   openIndex: (coin: Coin) => ReadIndexDay
   coins?: readonly Coin[]
-  /** Whether it waits for its turn while another job reads Kalshi's past. The bot's server looks again later instead (`self-learning.ts`). */
-  waitsForTurn?: boolean
+  /**
+   * Set by the bot's server when it makes the nights in place of the web app
+   * (`self-learning.ts`). The note of the nights then says so. And it does not wait for its
+   * turn while another job reads Kalshi's past: it looks again later.
+   */
+  isStandIn?: boolean
 }
 
 export interface NightsDid {
@@ -99,7 +103,7 @@ export async function runNights(
   request: NightsRequest
 ): Promise<JobReport<NightsDid>> {
   const { store, clock, openIndex, coins = NIGHTLY_COINS } = request
-  const { waitsForTurn = true } = request
+  const { isStandIn = false } = request
   const startedTs = clock.now()
   const end = request.deadline - END_MARGIN_MS
   /** The midnight that has just passed. */
@@ -135,9 +139,9 @@ export async function runNights(
         work.push(await workFor(store, coin, newest))
     if (work.some(({ missing }) => missing.length > 0)) {
       const [job, until] = [KALSHI_LEASE, end + LEASE_MARGIN_MS]
-      lease = waitsForTurn
-        ? await waitForLease({ store, job, clock, until, signal })
-        : await takeLease(store, job, clock.now(), until)
+      lease = isStandIn
+        ? await takeLease(store, job, clock.now(), until)
+        : await waitForLease({ store, job, clock, until, signal })
       if (!lease) did.state = "busy"
     }
     const turnEnd = Math.min(end - LONGEST_STEP_MS, clock.now() + TURN_MS)
@@ -175,7 +179,7 @@ export async function runNights(
       if (one.state !== "open" || one.missing.length > 0) return
       const added = await learnCoin(store, one, newest)
       if (added > 0) did.nights[id] = added
-      await rememberNights(store, { nights: { [id]: newest } })
+      await rememberNights(store, { nights: { [id]: newest } }, isStandIn)
       one.state = "learned"
       await removeIndexDays(
         store,

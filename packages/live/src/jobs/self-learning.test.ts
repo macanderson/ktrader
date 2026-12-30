@@ -123,6 +123,27 @@ async function textsIn(store: DocumentStore): Promise<Record<string, string>> {
   return texts
 }
 
+/** Both documents of trust and the note of the nights: all that says who has learned it. */
+const SIGNED = [
+  `trust/${WINDOWS}.json`,
+  `trust/nightly/${WINDOWS}.json`,
+  "jobs/nights.json",
+]
+
+/**
+ * The same without the word of who has learned it. To the letter, so a bot of any version
+ * that reads what a job has written reads this.
+ */
+const unsigned = (texts: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(texts).map(([name, text]) => {
+      if (!SIGNED.includes(name)) return [name, text]
+      const saved = JSON.parse(text) as Record<string, unknown>
+      delete saved.standInFrom
+      return [name, JSON.stringify(saved)]
+    })
+  )
+
 async function copyOf(store: DocumentStore): Promise<DocumentStore> {
   const copy = blobLike()
   for (const [name, text] of Object.entries(await textsIn(store)))
@@ -163,6 +184,14 @@ async function jobs(store: DocumentStore, now: number): Promise<void> {
   const until = now + 280 * SECOND
   await learn({ store, load: past().load, viewer, clock, until })
 }
+
+/** How far the web app had come where the bot's server has learned last. */
+const standInFromIn = async (store: DocumentStore) => ({
+  usual: (await readTrust(store, WINDOWS))?.standInFrom,
+  nightly: (await readTrust(store, WINDOWS, "nightly"))?.standInFrom,
+  night: (await readNightsState(store)).standInFrom?.BTC,
+})
+const BY_THE_APP = { usual: undefined, nightly: undefined, night: undefined }
 
 const throughOf = async (store: DocumentStore) => ({
   usual: (await readTrust(store, WINDOWS))?.through,
@@ -210,7 +239,8 @@ describe("a turn of learning by the bot's server", () => {
     ])
 
     await jobs(theirs, NOW)
-    const [ours, whole] = [await textsIn(store), await textsIn(theirs)]
+    const texts = await textsIn(store)
+    const [ours, whole] = [unsigned(texts), await textsIn(theirs)]
     const changed = Object.keys(ours).filter(
       (name) => ours[name] !== before[name]
     )
@@ -221,8 +251,13 @@ describe("a turn of learning by the bot's server", () => {
       `trust/${WINDOWS}.json`,
       `trust/nightly/${WINDOWS}.json`,
     ])
-    // To the letter, so a bot of any version that reads the one reads the other.
     for (const name of changed) expect(ours[name]).toBe(whole[name])
+    expect(await standInFromIn(theirs)).toEqual(BY_THE_APP)
+    expect(await standInFromIn(store)).toEqual({
+      usual: STOPPED,
+      nightly: STOPPED,
+      night: MIDNIGHT - DAY,
+    })
     // Nothing was lost on the way either: the job drops the days that nobody needs.
     expect(Object.keys(before).filter((name) => !(name in ours))).toEqual(
       Object.keys(before).filter((name) => !(name in whole))
@@ -258,9 +293,80 @@ describe("a turn of learning by the bot's server", () => {
       // Whoever was sent away comes back on its next run and finds what is left.
       await turn()
       await jobs(store, NOW)
-      const texts = await textsIn(store)
-      expect(texts).toEqual(expected)
+      expect(unsigned(await textsIn(store))).toEqual(expected)
     }
+  })
+
+  it("says that the web app does not learn, whatever its jobs say, until they learn the same by themselves", async () => {
+    const store = await left()
+    const turn = (now: number) =>
+      runSelfLearning({
+        store,
+        clock: clockAt(now),
+        order: orderAt(now),
+        load: past().load,
+        openIndex: index().openIndex,
+      })
+    // Kalshi refuses the web app's address. Both jobs run all the same, and nights that are there leave nothing to do.
+    const refused = new Error("Kalshi answered 403.")
+    const jobsFail = async (now: number) => {
+      const { did, failed } = await runNights({
+        store,
+        clock: clockAt(now),
+        openIndex: () => () => Promise.reject(refused),
+        deadline: now + 800 * SECOND,
+        coins: [BITCOIN],
+      })
+      const { problem } = await learn({
+        store,
+        load: () => Promise.reject(refused),
+        viewer,
+        clock: clockAt(now),
+        until: now + 280 * SECOND,
+      })
+      return { state: did.state, failed, problem }
+    }
+    expect(await jobsFail(NOW)).toMatchObject({ state: "behind" })
+    for (const days of [0, 1]) {
+      const now = NOW + days * DAY
+      expect(await turn(now)).toMatchObject({ state: "up_to_date" })
+      const run = await jobsFail(now + MINUTE)
+      expect(run).toMatchObject({ state: "up_to_date", failed: undefined })
+      expect(await standInFromIn(store)).toEqual({
+        usual: STOPPED,
+        nightly: STOPPED,
+        night: MIDNIGHT - DAY,
+      })
+    }
+    // The minute job is well again. The next midnight shows the same of the nights job.
+    await jobs(store, NOW + DAY + HOUR)
+    expect(await standInFromIn(store)).toEqual({
+      ...BY_THE_APP,
+      night: MIDNIGHT - DAY,
+    })
+    await jobs(store, NOW + 2 * DAY)
+    expect(await standInFromIn(store)).toEqual(BY_THE_APP)
+    // A night that the server makes later begins anew.
+    await turn(NOW + 3 * DAY)
+    expect((await standInFromIn(store)).night).toBe(MIDNIGHT + 2 * DAY)
+  })
+
+  it("counts from now where what was learned is lost", async () => {
+    const store = await left()
+    await store.write(`trust/${WINDOWS}.json`, "{")
+    await store.write("jobs/nights.json", "{")
+    await runSelfLearning({
+      store,
+      clock: clockAt(NOW),
+      order: orderAt(NOW, { nightly: [] }),
+      load: past().load,
+      openIndex: index().openIndex,
+    })
+    // The trust begins again 45 days back. Nobody has failed to learn for so long.
+    expect(await standInFromIn(store)).toMatchObject({
+      usual: NOW,
+      night: MIDNIGHT,
+    })
   })
 
   it("asks Kalshi for nothing when the jobs have been faster", async () => {
@@ -410,7 +516,11 @@ describe("a turn of learning by the bot's server", () => {
         nights: {},
       },
     })
-    const [ours, whole] = [await textsIn(start), await textsIn(theirs)]
+    const { standInFrom } = (await readTrust(start, WINDOWS, "nightly")) ?? {}
+    // The last of the saved days. From there on it has learned by itself.
+    expect(standInFrom).toBe(MIDNIGHT)
+    const ours = unsigned(await textsIn(start))
+    const whole = await textsIn(theirs)
     const name = `trust/nightly/${WINDOWS}.json`
     expect(ours[name]).toBe(whole[name])
     // The dataset is the history job's to change.

@@ -60,7 +60,10 @@ export function nightsProblem(
  * @param nightAlone Where the night is all that a strategy needs (`seriesOnNight`).
  */
 export function nightNews(
-  { numbers: { nights, learned }, through }: NightlyReading,
+  {
+    numbers: { nights, learned },
+    through,
+  }: Pick<NightlyReading, "numbers" | "through">,
   traded: readonly string[],
   now: number,
   nightAlone: readonly string[] = []

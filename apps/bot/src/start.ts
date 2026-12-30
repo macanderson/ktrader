@@ -33,7 +33,6 @@ import { indexesSent } from "@ktrader/live/health"
 import type { MinuteHistory } from "@ktrader/live/history"
 import type { Hub } from "@ktrader/live/hub"
 import { readNewsDocument } from "@ktrader/live/jobs/news"
-import { readRun } from "@ktrader/live/jobs/runs"
 import type { SelfLearningOrder } from "@ktrader/live/jobs/self-learning"
 import { createDesk } from "@ktrader/live/live-desk"
 import { createNightlyReader } from "@ktrader/live/nightly-numbers"
@@ -67,7 +66,11 @@ import { OrderTimes, timesWords } from "./order-times"
 import { openRestartPlace } from "./restart-place"
 import { resultFinder } from "./result"
 import type { Books } from "./saved"
-import { createSelfLearning, learnedSoFar } from "./self-learning"
+import {
+  createSelfLearning,
+  learnedSoFar,
+  standInFromOf,
+} from "./self-learning"
 import type { SelfLearningProcess } from "./self-learning-process"
 import { Trader } from "./trader"
 import type { TraceLine, TraderOptions } from "./trader"
@@ -333,7 +336,6 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
         clock,
         log,
         start: startSelfLearning,
-        readRun: (job) => readRun(store, job),
       })
     const refresh = async (): Promise<void> => {
       const now = clock.now()
@@ -394,7 +396,8 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
       if (got.learning && got.nightly && clock.measure.ahead() !== null)
         selfLearning?.look(
           now,
-          learnedSoFar(got.learning, got.nightly, books().flatMap(legsTraded))
+          learnedSoFar(got.learning, got.nightly, books().flatMap(legsTraded)),
+          standInFromOf(got.learning, got.nightly)
         )
       // Nothing is opened on a coin whose official index is away. Bitcoin never has this problem: see the desk.
       for (const { series, coin } of desk.followed())

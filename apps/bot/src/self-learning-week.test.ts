@@ -21,7 +21,11 @@ import {
 import { readLearning } from "@ktrader/live/trust"
 import { expect, it } from "vitest"
 
-import { createSelfLearning, learnedSoFar } from "./self-learning"
+import {
+  createSelfLearning,
+  learnedSoFar,
+  standInFromOf,
+} from "./self-learning"
 import { sharedStore } from "./testing/bot-process"
 import { leaveLearning } from "./testing/learning"
 
@@ -71,9 +75,13 @@ async function jobsRun(store: DocumentStore, clock: Clock): Promise<void> {
 
 const documents = async (store: DocumentStore): Promise<string[]> =>
   Promise.all(
-    [`trust/${WINDOWS}`, `trust/nightly/${WINDOWS}`, "model/nights/BTC"].map(
-      async (name) =>
-        new TextDecoder().decode((await store.read(`${name}.json`))?.body)
+    [
+      `trust/${WINDOWS}`,
+      `trust/nightly/${WINDOWS}`,
+      "model/nights/BTC",
+      "jobs/nights",
+    ].map(async (name) =>
+      new TextDecoder().decode((await store.read(`${name}.json`))?.body)
     )
   )
 
@@ -95,22 +103,19 @@ it("stays up to date for a week without the web app, and leaves what its jobs wo
       turn = ended
       return { ended, end: () => undefined, kill: () => undefined }
     },
-    readRun: () => Promise.reject(new Error("No job has left a note.")),
   })
   const readNightly = createNightlyReader(store)
   const oldest = { usual: 0, nightly: 0, nights: 0 }
   while (step.now() < WEEK_LATER) {
     step.runUntil(step.now() + MINUTE)
     const now = step.now()
-    const soFar = learnedSoFar(
-      await readLearning(store, [WINDOWS]),
-      await readNightly(),
-      LEGS
-    )
+    const known = await readLearning(store, [WINDOWS])
+    const reading = await readNightly()
+    const soFar = learnedSoFar(known, reading, LEGS)
     for (const side of ["usual", "nightly", "nights"] as const)
       for (const at of Object.values(soFar[side]))
         oldest[side] = Math.max(oldest[side], (now - (at ?? 0)) / HOUR)
-    learning.look(now, soFar)
+    learning.look(now, soFar, standInFromOf(known, reading))
     await turn
   }
   // One turn every four hours and a quarter: a window closes, and then its lesson is four hours late.
@@ -127,9 +132,28 @@ it("stays up to date for a week without the web app, and leaves what its jobs wo
     true
   )
 
+  // All of it says until when the web app has learned by itself.
+  const standInFrom = async () =>
+    standInFromOf(await readLearning(store, [WINDOWS]), await readNightly())
+  const night = Math.floor(STOPPED / DAY) * DAY
+  expect(await standInFrom()).toEqual({
+    usual: { [WINDOWS]: STOPPED },
+    nightly: { [WINDOWS]: STOPPED },
+    nights: { BTC: night },
+  })
+
   // The jobs come back. They find the same as if the bot's server had done nothing, only less to do.
   expect(await documents(store)).not.toEqual(await documents(untouched))
   await jobsRun(store, clock)
+  // The night of today is there already, so nobody knows yet whether the nights job works.
+  expect(await standInFrom()).toEqual({
+    usual: {},
+    nightly: {},
+    nights: { BTC: night },
+  })
+  step.runUntil(Math.ceil(WEEK_LATER / DAY) * DAY + 10 * MINUTE)
+  await jobsRun(store, clock)
   await jobsRun(untouched, clock)
   expect(await documents(store)).toEqual(await documents(untouched))
+  expect(await standInFrom()).toEqual({ usual: {}, nightly: {}, nights: {} })
 })

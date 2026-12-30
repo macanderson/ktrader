@@ -421,7 +421,7 @@ describe("runNights", () => {
       openIndex,
       coins: ETHER,
       deadline: NOW + 800 * SECOND,
-      waitsForTurn: false,
+      isStandIn: true,
     }
     // The clock never moves, so a run that waited would never end.
     expect((await runNights(request)).did.state).toBe("busy")

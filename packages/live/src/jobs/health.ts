@@ -3,7 +3,8 @@
  * `/api/jobs/health`, which somebody outside Vercel can ask every few minutes.
  *
  * A job is late in two ways. No run of it ended well for too long, or its runs end
- * well and what they are there for falls behind all the same.
+ * well and what they are there for falls behind all the same. What the bot's server
+ * learned in place of a job counts as behind (`standInFrom` of `Freshness`).
  *
  * Its parts, in this order:
  *  1. The limits: `LATE_AFTER_MS` for a job without a good run, then one for each
@@ -99,6 +100,11 @@ const RESULTS_LATE_MS = 2 * HOUR
 const DAYS_LATE_MS = 12 * HOUR
 /** A night's numbers are there minutes after its midnight, and hold until the next one. */
 const NIGHT_LATE_MS = 27 * HOUR
+/**
+ * The same where the bot's server has made the nights in place of the job: two of them. The
+ * job cannot make up for the first one, so only the next midnight shows whether it works.
+ */
+const NIGHT_LEFT_MS = NIGHT_LATE_MS + DAY
 
 export interface JobHealth extends JobRun {
   lateAfterMs: number
@@ -330,13 +336,17 @@ export async function jobsHealth({
     })
   ) as Record<JobName, JobHealth | null>
 
+  // A bot's server can learn in place of a job. Then its work is done, and the job is late all the same.
+  const { standInFrom } = freshness
   for (const [series, through] of Object.entries(freshness.learned))
-    if (now - (through ?? 0) > LEARNING_LATE_MS)
+    if (now - (standInFrom.learned[series] ?? through ?? 0) > LEARNING_LATE_MS)
       markLate(
         "minute",
         through === null
           ? `Nothing has been learned from ${series} yet.`
-          : `Learning from ${series} has only come to ${when(through)}.`
+          : now - through > LEARNING_LATE_MS
+            ? `Learning from ${series} has only come to ${when(through)}.`
+            : `The minute job has learned nothing from ${series} since ${when(standInFrom.learned[series] ?? through)}. The bot's server does it.`
       )
   // Counted from Kalshi's first answer without a result. While it has not answered
   // at all, from the moment the event was first due.
@@ -366,6 +376,16 @@ export async function jobsHealth({
     markLate(
       "nights",
       `The nightly numbers of ${old.map(({ name }) => name).join(", ")} are old. The oldest are from ${when(Math.min(...old.map(({ id }) => freshness.nights[id] ?? now)))}.`
+    )
+  const left = NIGHTLY_COINS.filter(
+    (coin) =>
+      !old.includes(coin) &&
+      now - (standInFrom.nights[coin.id] ?? now) > NIGHT_LEFT_MS
+  )
+  if (left.length > 0)
+    markLate(
+      "nights",
+      `The nights job has made no nightly numbers for ${left.map(({ name }) => name).join(", ")} since those of ${when(Math.max(...left.map(({ id }) => standInFrom.nights[id] ?? now)))}. The bot's server does it. Only the next midnight UTC shows whether the job works again.`
     )
   const archived = newestFullDay(now - DAYS_LATE_MS)
   const behind = ARCHIVE_SERIES.filter(

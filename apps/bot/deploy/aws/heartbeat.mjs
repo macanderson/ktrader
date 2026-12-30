@@ -26,22 +26,18 @@ import {
 } from "@ktrader/db"
 
 import { legsOf } from "@ktrader/core/plan-legs"
+import { coinOf } from "@ktrader/kalshi/coins"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
-import { learnedTs, readRun } from "@ktrader/live/jobs/runs"
+import { PAST_SERIES } from "@ktrader/live/bars"
 import { createNightlyReader } from "@ktrader/live/nightly-numbers"
 import { readLearning } from "@ktrader/live/trust"
 
-import {
-  learnedNews,
-  LEARNING_OLD_MS,
-  minuteOf,
-  seriesLearned,
-  seriesOnNight,
-} from "../../src/inputs"
+import { learnedNews, seriesLearned, seriesOnNight } from "../../src/inputs"
 import { newsFor, readMemory, SIDES } from "./messages.mjs"
 
 import { reasonOf } from "../../src/log"
 import { nightNews } from "../../src/nights"
+import { keyOf, learnedSoFar, standInFromOf } from "../../src/self-learning"
 
 /**
  * @typedef {import("@ktrader/db").DocumentStore} DocumentStore
@@ -104,40 +100,28 @@ async function endOf(store, side, status, runId) {
   return null
 }
 
-/**
- * The jobs of the web app that have not learned for as long as it takes to call learning
- * old, in a sentence each. Null when there is none. A job without a note is not named:
- * nobody can tell since when.
- *
- * @param {DocumentStore} store
- * @param {readonly import("@ktrader/live/jobs/runs").LearningJob[]} jobs
- * @param {number} now
- */
-async function idleJobs(store, jobs, now) {
-  const says = await Promise.all(
-    jobs.map(async (job) => {
-      const ts = learnedTs(job, await readRun(store, job))
-      return ts !== null && now - ts > LEARNING_OLD_MS
-        ? [
-            `The web app's ${job} job has not done its work since ${minuteOf(ts)}.`,
-          ]
-        : []
-    })
-  )
-  return says.flat().join(" ") || null
+/** The job of the web app that each side of the learning comes from. */
+const JOB_OF = { usual: "minute", nightly: "minute", nights: "nights" }
+/** A reading of the nightly numbers for bots that do not go by them. */
+const NO_NIGHTS = {
+  numbers: { nights: {}, learned: {} },
+  through: {},
+  standInFrom: { nightly: {}, nights: {} },
 }
 
 /**
  * What is wrong with the learning that the bots trade by, and with the nightly numbers
- * where a strategy goes by them, in the bot's own words, and which jobs of the web app
- * leave it to the bot's server. Null while no run is on, and when it cannot be read: then
- * nobody can tell.
+ * where a strategy goes by them, in the bot's own words. And what the bot's server learned
+ * last because the web app does not. Null while no run is on, and when it cannot be read:
+ * then nobody can tell.
  *
  * @param {DocumentStore} store
  * @param {Record<BotSide, BotStatus | null>} statuses
+ * @param {readonly string[]} told What the owner was told that the server learns, by `keyOf`. It is looked up also when no bot trades it any more.
  * @param {number} now
+ * @returns {Promise<import("./messages.mjs").Learning | null>}
  */
-async function learningOf(store, statuses, now) {
+async function learningOf(store, statuses, told, now) {
   const viewer = await getViewer()
   try {
     const plans = await Promise.all(
@@ -155,21 +139,32 @@ async function learningOf(store, statuses, now) {
     const nightAlone = seriesOnNight(legs)
     const goesByNights = nightly.length + nightAlone.length > 0
     if (usual.length === 0 && !goesByNights) return null
+    const toldUsual = PAST_SERIES.filter((one) =>
+      told.includes(keyOf("usual", one))
+    )
+    const [learning, reading] = await Promise.all([
+      readLearning(store, [...new Set([...usual, ...toldUsual])]),
+      goesByNights || told.length > toldUsual.length
+        ? createNightlyReader(store)()
+        : NO_NIGHTS,
+    ])
     const problems = [
-      usual.length > 0 &&
-        learnedNews()(await readLearning(store, usual), usual, now),
-      goesByNights &&
-        nightNews(await createNightlyReader(store)(), nightly, now, nightAlone),
+      usual.length > 0 && learnedNews()(learning, usual, now),
+      goesByNights && nightNews(reading, nightly, now, nightAlone),
     ].filter(Boolean)
+    const traded = learnedSoFar(learning, reading, legs)
+    const standInFrom = standInFromOf(learning, reading)
     return {
       problem: problems.length === 0 ? null : problems.join(" "),
-      idle: await idleJobs(
-        store,
-        [
-          ...(usual.length + nightly.length > 0 ? ["minute"] : []),
-          ...(goesByNights ? ["nights"] : []),
-        ],
-        now
+      standIn: Object.entries(standInFrom).flatMap(([side, from]) =>
+        Object.entries(from).flatMap(([name, ts]) => {
+          const key = keyOf(side, name)
+          const isTraded = name in traded[side]
+          if (!isTraded && !told.includes(key)) return []
+          const job = JOB_OF[side]
+          const coin = side === "nights" ? coinOf(name)?.name : null
+          return [{ key, job, name: coin ?? name, ts, isTraded }]
+        })
       ),
     }
   } catch (error) {
@@ -213,7 +208,8 @@ export async function news(store, statuses, input, now) {
     }
   }
   const release = await readBotRelease(store, viewer)
-  const learning = await learningOf(store, statuses, now)
+  const told = memory.standsIn.map(({ key }) => key)
+  const learning = await learningOf(store, statuses, told, now)
   return newsFor(memory, { now, bots, server, release, health, learning })
 }
 

@@ -2,7 +2,6 @@
 import type { BookLevel, BotControl, MarketSpec, Rule } from "@ktrader/core"
 import { CONTRACT } from "@ktrader/core"
 import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
-import { saveRun } from "@ktrader/live/jobs/runs"
 import type { SelfLearningOrder } from "@ktrader/live/jobs/self-learning"
 import { leaveNightlyTrust, leaveNights } from "@ktrader/live/testing/nights"
 import { describe, expect, it } from "vitest"
@@ -209,6 +208,7 @@ describe("a bot that learns in place of the web app", () => {
 
   it("learns until the web app's minute job is back, and says both", async () => {
     let starts = 0
+    const stopped = START - 2 * DAY
     const bot = processWith(
       {},
       {
@@ -216,7 +216,13 @@ describe("a bot that learns in place of the web app", () => {
           starts++
           const moved = { usual: { [BITCOIN]: now }, nightly: {}, nights: {} }
           return {
-            ended: leaveLearning(bot.store, now).then(() => ({
+            ended: leaveLearning(
+              bot.store,
+              now,
+              undefined,
+              BITCOIN,
+              stopped
+            ).then(() => ({
               report: { state: "up_to_date", problem: null, moved },
               detail: "",
             })),
@@ -226,7 +232,7 @@ describe("a bot that learns in place of the web app", () => {
         },
       }
     )
-    await leaveLearning(bot.store, START - 2 * DAY)
+    await leaveLearning(bot.store, stopped)
     await bot.arm({ armedUntil: START + DAY })
     await wait(bot, 6 * HOUR)
     expect(starts).toBe(2)
@@ -240,12 +246,11 @@ describe("a bot that learns in place of the web app", () => {
     ])
     for (let passed = 0; passed < 5 * HOUR; passed += WINDOW_MS) {
       await leaveLearning(bot.store, bot.now())
-      await saveRun(bot.store, "minute", { ts: bot.now(), failed: null })
       await wait(bot, WINDOW_MS)
     }
     expect(starts).toBe(2)
     expect(told().slice(2)).toEqual([
-      "The web app's scheduled jobs learn again. The bot's server has stopped doing it.",
+      "The web app's scheduled jobs learn again what the bots trade by. The bot's server has stopped doing it.",
     ])
   })
 

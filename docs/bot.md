@@ -884,7 +884,12 @@ series and coins that this bot trades. A turn takes 400 seconds at most. The nex
 two minutes later while there is more to learn, a quarter of an hour later when something
 went wrong or the lease was taken, and otherwise when something is four hours late again.
 `apps/bot/src/self-learning.ts` decides when, by what the bot reads every minute anyway:
-while the jobs work, nothing more is read and nothing starts.
+nothing more is read, and while the jobs work nothing starts.
+
+What the process has learned says so: `standInFrom` in `trust/` and in `jobs/nights.json` is how
+far the web app had come before. The next lesson of a job takes it away. The log of the bot, the
+messages to the owner and `/api/jobs/health` go by that, and not by how the runs of the jobs
+ended: a run that found the work done ends as well as one that did it.
 
 The process (`self-learning-process.ts`) is given the file store's token and no other
 secret. It is last in line for the processor and the first to go when the container's memory
@@ -892,8 +897,8 @@ runs out. It reads Kalshi's public API from the bot's address at the pace of the
 of what Kalshi allows an address. Orders are counted by account, so it takes no room from
 them. The bot ends it when a turn takes too long, and it ends with the bot. Whatever happens
 to it, the bot trades on with what was learned last and says so in its log, once an hour at
-most. It takes the lease of the jobs and writes what they would have written: nothing is
-learned twice, and a version of the bot from before there was such a process reads it like
+most. It takes the lease of the jobs and writes what they would have written, but for
+`standInFrom`: nothing is learned twice, and a version of the bot from before there was such a process reads it like
 the rest.
 
 ## The signal log

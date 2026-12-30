@@ -65,7 +65,7 @@ export const oldLearning = (
  * an edge that slips. It is a report, and the bot trades on.
  */
 export function learnedNews(): (
-  read: Learning,
+  read: Pick<Learning, "learned" | "through">,
   traded: readonly string[],
   now: number
 ) => string | null {

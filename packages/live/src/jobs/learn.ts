@@ -58,6 +58,8 @@ export interface LearnTrustRequest extends LearnTools {
     /** By the odds of the nightly numbers. */
     nightly: readonly PastSeries[]
   }
+  /** Set by the bot's server when it learns in place of the web app. The trust then says so (`standInFrom` in `trust.ts`). */
+  isStandIn?: boolean
 }
 
 export interface LearnReport {
@@ -162,6 +164,7 @@ export async function learn(
   /** Asked anew each time: the time runs out while a step reads. */
   const isOver = (): boolean => signal.aborted
   const now = (): number => clock.now()
+  const isStandIn = "trustOnly" in request && request.isStandIn === true
   let nights: NightsState | null = null
   /** The sides of a series that this run learns: the usual odds, those of the nightly numbers, or both. */
   const sidesOf = (series: PastSeries): readonly Numbers[] =>
@@ -185,8 +188,16 @@ export async function learn(
           : Infinity
         const ts = (): number => Math.min(now(), until)
         if (until === 0) continue
-        if (await advanceTrust(store, series, load, ts(), signal, numbers))
-          isBehind = true
+        const trust = advanceTrust(
+          store,
+          series,
+          load,
+          ts(),
+          signal,
+          numbers,
+          isStandIn
+        )
+        if (await trust) isBehind = true
         if ("trustOnly" in request) continue
         const strategies = advanceStrategies(
           store,

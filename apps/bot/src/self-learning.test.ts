@@ -3,9 +3,9 @@ import type { Numbers } from "@ktrader/core/pricing/nightly"
 import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { ruleWith } from "@ktrader/core/sim/testing"
 import { StepClock } from "@ktrader/kalshi/testing/step-clock"
-import type { JobRun } from "@ktrader/live/jobs/runs"
 import type {
   SelfLearningOrder,
+  SelfLearningProgress,
   SelfLearningReport,
 } from "@ktrader/live/jobs/self-learning"
 import { describe, expect, it } from "vitest"
@@ -21,7 +21,7 @@ import {
   PAUSE_MS,
   TURN_MS,
 } from "./self-learning"
-import type { LearnedSoFar } from "./self-learning"
+import type { LearnedSoFar, StandInFrom } from "./self-learning"
 import type { SelfLearningEnd } from "./self-learning-process"
 
 const MINUTE = 60_000
@@ -31,6 +31,11 @@ const MIDNIGHT = Date.UTC(2026, 11, 29)
 const [WINDOWS, HOURS, ETHER] = ["KXBTC15M", "KXBTCD", "KXETH15M"]
 /** The first look comes a minute after the start of a bot. */
 const FOUND_LATE_MS = MINUTE + FIRST_WAIT_MS + MINUTE
+const JOBS_ARE_BACK = {
+  level: "info",
+  message:
+    "The web app's scheduled jobs learn again what the bots trade by. The bot's server has stopped doing it.",
+}
 
 interface Turn {
   order: SelfLearningOrder
@@ -40,15 +45,14 @@ interface Turn {
   finish: (end: Partial<SelfLearningReport> | null, detail?: string) => void
 }
 
-/** A bot at `start` that looks once a minute. A test changes `soFar` and `runs`, and ends the turns. */
+/** A bot at `start` that looks once a minute. A test changes `soFar`, by hand or with `learns` and `jobLearns`, and ends the turns. */
 function botAt(start: number, soFar: Partial<LearnedSoFar>) {
   const clock = new StepClock(start)
   const lines: { level: string; message: string; detail?: string }[] = []
   const turns: Turn[] = []
-  const asked: string[] = []
   const state = {
-    soFar: { usual: {}, nightly: {}, nights: {}, ...soFar },
-    runs: {} as Record<string, JobRun | null>,
+    soFar: { usual: {}, nightly: {}, nights: {}, ...soFar } as LearnedSoFar,
+    standInFrom: { usual: {}, nightly: {}, nights: {} } as StandInFrom,
     /** What starting a process throws. */
     failure: null as Error | null,
   }
@@ -84,25 +88,51 @@ function botAt(start: number, soFar: Partial<LearnedSoFar>) {
         kill: () => told.push({ what: "kill", ts: clock.now() }),
       }
     },
-    readRun(job) {
-      asked.push(job)
-      return Promise.resolve(state.runs[job] ?? null)
-    },
   })
+  /** What `runSelfLearning` leaves when it moves these things, or a job of the web app when that does. */
+  const move = (
+    moved: Partial<SelfLearningProgress>,
+    isStandIn: boolean
+  ): SelfLearningProgress => {
+    const all = { usual: {}, nightly: {}, nights: {}, ...moved }
+    const { soFar: before, standInFrom } = state
+    const from = (side: keyof StandInFrom): Record<string, number> => {
+      const next = new Map(Object.entries(standInFrom[side]))
+      for (const [name, ts] of Object.entries(all[side]))
+        if (isStandIn)
+          next.set(name, next.get(name) ?? before[side][name] ?? ts)
+        else next.delete(name)
+      return Object.fromEntries(next)
+    }
+    state.standInFrom = {
+      usual: from("usual"),
+      nightly: from("nightly"),
+      nights: from("nights"),
+    }
+    state.soFar = {
+      usual: { ...before.usual, ...all.usual },
+      nightly: { ...before.nightly, ...all.nightly },
+      nights: { ...before.nights, ...all.nights },
+    }
+    return all
+  }
   const settle = () => new Promise((done) => setImmediate(done))
   return Object.assign(state, {
     clock,
     lines,
     turns,
-    asked,
     learning,
     settle,
+    /** The bot's server learns this. Answers with what its report then says was moved. */
+    learns: (moved: Partial<SelfLearningProgress>) => move(moved, true),
+    /** A job of the web app does. */
+    jobLearns: (moved: Partial<SelfLearningProgress>) => move(moved, false),
     /** Lets time pass, with a look every minute. Whoever changes `soFar` in `each` is one of the jobs. */
     async pass(ms: number, each?: () => void): Promise<void> {
       for (const until = clock.now() + ms; clock.now() < until;) {
         clock.runUntil(Math.min(until, clock.now() + MINUTE))
         each?.()
-        learning.look(clock.now(), state.soFar)
+        learning.look(clock.now(), state.soFar, state.standInFrom)
         await settle()
       }
     },
@@ -120,7 +150,7 @@ const windowAt = (ts: number): number =>
   Math.floor(ts / (15 * MINUTE)) * 15 * MINUTE
 
 describe("when the bot's server learns by itself", () => {
-  it("starts nothing and asks for nothing more while the jobs work", async () => {
+  it("starts nothing while the jobs work", async () => {
     const bot = botAt(MIDNIGHT, {
       usual: { [WINDOWS]: MIDNIGHT, [HOURS]: MIDNIGHT },
       nightly: { [WINDOWS]: MIDNIGHT },
@@ -140,7 +170,6 @@ describe("when the bot's server learns by itself", () => {
       }
     })
     expect(bot.turns).toEqual([])
-    expect(bot.asked).toEqual([])
     expect(bot.lines).toEqual([])
   })
 
@@ -167,7 +196,6 @@ describe("when the bot's server learns by itself", () => {
     // One turn at a time.
     await bot.pass(5 * MINUTE)
     expect(bot.turns).toHaveLength(1)
-    expect(bot.asked).toEqual([])
   })
 
   it("gives the jobs a quarter of an hour when it finds something old at its start", async () => {
@@ -209,12 +237,8 @@ describe("when the bot's server learns by itself", () => {
     for (const days of [2, 1]) {
       expect(bot.turns).toHaveLength(3 - days)
       await bot.pass(6 * MINUTE)
-      const ts = MIDNIGHT - days * DAY
-      bot.soFar = { ...bot.soFar, usual: { [WINDOWS]: ts } }
-      bot.turn().finish({
-        state: "behind",
-        moved: { usual: { [WINDOWS]: ts }, nightly: {}, nights: {} },
-      })
+      const usual = { [WINDOWS]: MIDNIGHT - days * DAY }
+      bot.turn().finish({ state: "behind", moved: bot.learns({ usual }) })
       await bot.pass(PAUSE_MS - MINUTE)
       expect(bot.turns).toHaveLength(3 - days)
       await bot.pass(2 * MINUTE)
@@ -234,67 +258,93 @@ describe("when the bot's server learns by itself", () => {
   it("stops when the jobs are back, and says so once", async () => {
     const bot = botAt(MIDNIGHT, { usual: { [WINDOWS]: MIDNIGHT - 3 * DAY } })
     await bot.pass(FOUND_LATE_MS)
-    const learnUntil = (ts: number) => {
-      bot.soFar = { ...bot.soFar, usual: { [WINDOWS]: ts } }
-      return { usual: { [WINDOWS]: ts }, nightly: {}, nights: {} }
-    }
-    bot
-      .turn()
-      .finish({ state: "behind", moved: learnUntil(MIDNIGHT - 2 * DAY) })
+    bot.turn().finish({
+      state: "behind",
+      moved: bot.learns({ usual: { [WINDOWS]: MIDNIGHT - 2 * DAY } }),
+    })
     await bot.pass(MINUTE)
-    // The job died before that turn. Another bot's turn can move things too.
-    bot.runs.minute = {
-      lastTs: MIDNIGHT - DAY,
-      goodTs: MIDNIGHT - DAY,
-      failed: null,
-    }
+    // Another bot's server can go on with it too, and that is no sign of the jobs.
+    bot.learns({ usual: { [WINDOWS]: MIDNIGHT - 1.5 * DAY } })
     await bot.pass(MINUTE)
-    learnUntil(MIDNIGHT - 1.5 * DAY)
-    await bot.pass(MINUTE)
-    expect(bot.asked).toEqual(["minute"])
     expect(bot.lines).toHaveLength(1)
-    // It is far behind still, but somebody works on it, whatever else goes wrong there.
-    bot.runs.minute = {
-      lastTs: bot.clock.now(),
-      goodTs: MIDNIGHT - DAY,
-      failed: "The journal could not be copied into the database.",
-    }
-    learnUntil(MIDNIGHT - DAY)
+    // It is far behind still, but somebody works on it.
+    bot.jobLearns({ usual: { [WINDOWS]: MIDNIGHT - DAY } })
     await bot.pass(3 * HOUR)
     expect(bot.turns).toHaveLength(1)
-    expect(bot.lines.slice(1)).toEqual([
-      {
-        level: "info",
-        message:
-          "The web app's scheduled jobs learn again. The bot's server has stopped doing it.",
-      },
-    ])
-    await bot.pass(LATE_MS, () => learnUntil(windowAt(bot.clock.now())))
+    expect(bot.lines.slice(1)).toEqual([JOBS_ARE_BACK])
+    await bot.pass(LATE_MS, () =>
+      bot.jobLearns({ usual: { [WINDOWS]: windowAt(bot.clock.now()) } })
+    )
     expect(bot.turns).toHaveLength(1)
     expect(bot.lines).toHaveLength(2)
-    expect(bot.asked).toEqual(["minute", "minute"])
   })
 
-  it("asks after the nights job by its note, because a night comes only once a day", async () => {
-    const bot = botAt(MIDNIGHT + 12 * HOUR, { nights: { BTC: MIDNIGHT - DAY } })
-    await bot.pass(FOUND_LATE_MS)
-    expect(bot.asked).toEqual([])
-    bot.soFar = { ...bot.soFar, nights: { BTC: MIDNIGHT } }
-    bot.turn().finish({
-      moved: { usual: {}, nightly: {}, nights: { BTC: MIDNIGHT } },
+  it("does not take the jobs for well because all is learned", async () => {
+    // Every run of the minute job fails to learn. The nights job finds the night of the bot's server and has nothing to do, day after day.
+    const bot = botAt(MIDNIGHT + 12 * HOUR, {
+      usual: { [WINDOWS]: MIDNIGHT },
+      nights: { BTC: MIDNIGHT - DAY },
     })
-    await bot.pass(3 * MINUTE)
-    expect(bot.asked).toEqual(["nights", "nights"])
-    bot.runs.nights = {
-      lastTs: bot.clock.now(),
-      goodTs: bot.clock.now(),
-      failed: null,
-    }
-    await bot.pass(3 * MINUTE)
-    expect(bot.asked).toHaveLength(3)
-    expect(bot.lines.at(-1)?.message).toMatch(
-      /^The web app's scheduled jobs learn again/
-    )
+    let ends = 0
+    await bot.pass(3 * DAY, () => {
+      if (bot.turns.length === ends) return
+      ends = bot.turns.length
+      const now = bot.clock.now()
+      const { usual, nights } = bot.turn().order
+      const moved = bot.learns({
+        ...(usual.length > 0 && { usual: { [WINDOWS]: windowAt(now) } }),
+        ...(nights.length > 0 && {
+          nights: { BTC: Math.floor(now / DAY) * DAY },
+        }),
+      })
+      bot.turn().finish({ moved })
+    })
+    expect(ends).toBeGreaterThan(15)
+    expect(bot.lines[0]?.level).toBe("warn")
+    expect(bot.lines).not.toContainEqual(JOBS_ARE_BACK)
+    // One of the two is well again. The other one is not.
+    bot.jobLearns({ usual: { [WINDOWS]: windowAt(bot.clock.now()) } })
+    await bot.pass(5 * MINUTE)
+    expect(bot.lines).not.toContainEqual(JOBS_ARE_BACK)
+    bot.jobLearns({ nights: { BTC: MIDNIGHT + 4 * DAY } })
+    await bot.pass(5 * MINUTE)
+    expect(bot.lines.at(-1)).toEqual(JOBS_ARE_BACK)
+  })
+
+  it("says nothing about the jobs when the bot trades something else by now, or nothing can be read", async () => {
+    const bot = botAt(MIDNIGHT + 12 * HOUR, {
+      usual: { [WINDOWS]: MIDNIGHT + 12 * HOUR },
+      nights: { BTC: MIDNIGHT - DAY },
+    })
+    await bot.pass(FOUND_LATE_MS)
+    bot.turn().finish({ moved: bot.learns({ nights: { BTC: MIDNIGHT } }) })
+    await bot.pass(MINUTE)
+    expect(bot.lines).toHaveLength(1)
+    // The document is damaged, and with it the word of who made the night.
+    const { soFar, standInFrom } = bot
+    bot.soFar = { ...soFar, nights: { BTC: null } }
+    bot.standInFrom = { usual: {}, nightly: {}, nights: {} }
+    await bot.pass(MINUTE)
+    bot.standInFrom = standInFrom
+    // A plan without the nightly numbers. The nights job is as dead as before.
+    bot.soFar = { ...soFar, nights: {} }
+    await bot.pass(HOUR)
+    expect(bot.lines).toHaveLength(1)
+  })
+
+  it("does not go by a reading that began before its turn had ended", async () => {
+    const bot = botAt(MIDNIGHT, { usual: { [WINDOWS]: MIDNIGHT - 3 * DAY } })
+    await bot.pass(FOUND_LATE_MS)
+    const began = bot.clock.now() + MINUTE / 2
+    const { soFar, standInFrom } = bot
+    bot.clock.runUntil(began + MINUTE)
+    bot.turn().finish({
+      moved: bot.learns({ usual: { [WINDOWS]: MIDNIGHT } }),
+    })
+    await bot.settle()
+    bot.learning.look(began, soFar, standInFrom)
+    await bot.pass(5 * MINUTE)
+    expect(bot.lines).toHaveLength(1)
   })
 
   it("forgets what the bot no longer trades", async () => {
@@ -421,7 +471,7 @@ describe("what the owner reads", () => {
     bot
       .turn()
       .finish(
-        { state: "behind", moved: { usual, nightly, nights } },
+        { state: "behind", moved: bot.learns({ usual, nightly, nights }) },
         "what it used"
       )
     await bot.settle()
@@ -439,11 +489,7 @@ describe("what the owner reads", () => {
       bot.turn().finish({
         state: "behind",
         problem: "KXETH15M: Kalshi answered 503.",
-        moved: {
-          usual: { [ETHER]: MIDNIGHT - days * DAY },
-          nightly: {},
-          nights: {},
-        },
+        moved: bot.learns({ usual: { [ETHER]: MIDNIGHT - days * DAY } }),
       })
       await bot.settle()
     }

@@ -6,17 +6,16 @@
  * nothing new has come for hours, this starts a process that makes up for both, for what
  * this bot trades and nothing else, one turn at a time (`self-learning-process.ts`).
  *
- * It goes by what the bot reads every minute anyway. So while the jobs work, nothing more
- * is read and nothing starts. Whatever becomes of the process, the bot only hears of it
- * here, and trades on.
+ * It goes by what the bot reads every minute anyway. So nothing more is read, and while the
+ * jobs work nothing starts. What the process has learned says so in what is read
+ * (`StandInFrom`), until the web app learns it again: that is how this knows that the jobs
+ * are back. Whatever becomes of the process, the bot only hears of it here, and trades on.
  */
 import type { TradedLeg } from "@ktrader/core/plan-legs"
 import { numbersOf } from "@ktrader/core/pricing/nightly"
 import { COINS, coinOfTicker } from "@ktrader/kalshi/coins"
 import { stepOf } from "@ktrader/live/bars"
 import type { Clock } from "@ktrader/live/clock"
-import { learnedTs } from "@ktrader/live/jobs/runs"
-import type { JobRun, LearningJob } from "@ktrader/live/jobs/runs"
 import type {
   SelfLearningOrder,
   SelfLearningProgress,
@@ -55,15 +54,20 @@ export const LONG_PAUSE_MS = 15 * MINUTE
 
 type Side = keyof SelfLearningProgress
 const SIDES = ["usual", "nightly", "nights"] as const
-/** The job of the web app that each side comes from. */
-const JOB_OF: Record<Side, LearningJob> = {
-  usual: "minute",
-  nightly: "minute",
-  nights: "nights",
-}
 
 /** How far all has come that the bot trades by: by series, and the newest night by coin. Null where there is nothing yet. */
 export type LearnedSoFar = Record<Side, Record<string, number | null>>
+
+/** The same for all that the bot's server has learned last, whoever trades it: how far the web app had come before. */
+export type StandInFrom = Record<Side, Record<string, number>>
+
+export const standInFromOf = (
+  { standInFrom: usual }: Pick<Learning, "standInFrom">,
+  { standInFrom }: Pick<NightlyReading, "standInFrom">
+): StandInFrom => ({ usual, ...standInFrom })
+
+/** One thing that is learned, for a list of them: "usual KXBTC15M", "nights BTC". */
+export const keyOf = (side: Side, name: string): string => `${side} ${name}`
 
 /**
  * How far that has come for what a bot trades. A strategy by the nightly numbers needs the
@@ -71,7 +75,7 @@ export type LearnedSoFar = Record<Side, Record<string, number | null>>
  */
 export const learnedSoFar = (
   learning: Pick<Learning, "through">,
-  { numbers, through }: NightlyReading,
+  { numbers, through }: Pick<NightlyReading, "numbers" | "through">,
   legs: readonly TradedLeg[]
 ): LearnedSoFar => {
   const coins = legs
@@ -102,13 +106,11 @@ export interface SelfLearningOptions {
   clock: Pick<Clock, "now" | "after">
   log: Log
   start: (order: SelfLearningOrder) => SelfLearningProcess
-  /** How a job of the web app did last. Only asked while the bot stands in for it. */
-  readRun: (job: LearningJob) => Promise<JobRun | null>
 }
 
 export interface SelfLearning {
   /** Once a minute, with a reading that began at `now`. Never throws, and waits for nothing. */
-  look(now: number, soFar: LearnedSoFar): void
+  look(now: number, soFar: LearnedSoFar, standInFrom: StandInFrom): void
   /** Nothing starts any more, and a process that runs is told to end. */
   stop(): void
 }
@@ -152,7 +154,6 @@ export function createSelfLearning({
   clock,
   log,
   start,
-  readRun,
 }: SelfLearningOptions): SelfLearning {
   let things = new Map<string, Thing>()
   /** When the reading of the last look began. */
@@ -161,8 +162,8 @@ export function createSelfLearning({
   /** When the last turn ended, and when the next one may begin. */
   let [endedTs, nextTs] = [-Infinity, -Infinity]
   let hasStopped = false
-  /** The jobs in whose place something was learned, each since when. */
-  const standsIn = new Map<LearningJob, number>()
+  /** What was learned in place of the web app and not by the web app since, by `keyOf`. */
+  const standsIn = new Set<string>()
   const told = { done: -Infinity, problem: -Infinity }
   const onceAnHour = (what: keyof typeof told, tell: () => void): void => {
     if (clock.now() - told[what] < HOUR) return
@@ -170,22 +171,32 @@ export function createSelfLearning({
     tell()
   }
 
-  const askAfter = async (job: LearningJob, sinceTs: number): Promise<void> => {
-    const run = await readRun(job).catch(() => null)
-    const isBack = (learnedTs(job, run) ?? 0) > sinceTs
-    if (!isBack || standsIn.get(job) !== sinceTs) return
-    standsIn.delete(job)
-    if (standsIn.size === 0)
+  /** Says once that the web app has learned all of it again that this has learned in its place. */
+  const hearJobs = (standInFrom: StandInFrom): void => {
+    let isBack = false
+    for (const key of standsIn) {
+      const thing = things.get(key)
+      // What the bot no longer trades says nothing about the jobs.
+      if (!thing) standsIn.delete(key)
+      // While there is nothing to read, nobody can tell who learns it.
+      else if (
+        thing.at !== null &&
+        standInFrom[thing.side][thing.name] === undefined
+      ) {
+        standsIn.delete(key)
+        isBack = true
+      }
+    }
+    if (isBack && standsIn.size === 0)
       log(
         "info",
-        "The web app's scheduled jobs learn again. The bot's server has stopped doing it.",
+        "The web app's scheduled jobs learn again what the bots trade by. The bot's server has stopped doing it.",
         { event: "self_learning" }
       )
   }
 
   const hearEnd = (
     keys: readonly string[],
-    startedTs: number,
     wasTooLong: boolean,
     { report, detail }: SelfLearningEnd
   ): void => {
@@ -213,8 +224,8 @@ export function createSelfLearning({
     if (report && done) {
       const isFirst = standsIn.size === 0
       for (const side of SIDES)
-        if (Object.keys(report.moved[side]).length > 0)
-          standsIn.set(JOB_OF[side], standsIn.get(JOB_OF[side]) ?? startedTs)
+        for (const name of Object.keys(report.moved[side]))
+          standsIn.add(keyOf(side, name))
       if (isFirst) {
         told.done = endedTs
         log(
@@ -260,7 +271,7 @@ export function createSelfLearning({
     try {
       process = start(order)
     } catch (error) {
-      hearEnd(keys, now, false, { report: null, detail: reasonOf(error) })
+      hearEnd(keys, false, { report: null, detail: reasonOf(error) })
       return
     }
     running = process
@@ -274,32 +285,28 @@ export function createSelfLearning({
     ]
     void process.ended.then((end) => {
       for (const cancel of timers) cancel()
-      hearEnd(keys, now, wasTooLong, end)
+      hearEnd(keys, wasTooLong, end)
     })
   }
 
   return {
-    look(now, soFar) {
+    look(now, soFar, standInFrom) {
       if (hasStopped || now <= lookedTs) return
       // What has moved since the look before may be the work of a turn that ran since then.
       const isOwnWork = running !== null || endedTs >= lookedTs
       lookedTs = now
       const before = things
       things = new Map()
-      const isBack = new Set<LearningJob>()
       for (const side of SIDES)
         for (const [name, at] of Object.entries(soFar[side])) {
-          const key = `${side} ${name}`
+          const key = keyOf(side, name)
           const known = before.get(key)
           const thing = { side, name, at }
           const quietTs = quietSince(thing, known, now, isOwnWork)
           things.set(key, { ...thing, quietTs })
-          if (known && known.at !== at && !isOwnWork) isBack.add(JOB_OF[side])
         }
-      if (things.size === 0) standsIn.clear()
-      for (const [job, sinceTs] of standsIn)
-        // A night comes once a day. So the note of the nights job has to do for it.
-        if (job === "nights" || isBack.has(job)) void askAfter(job, sinceTs)
+      // A reading from before the end of a turn does not have all that it has learned.
+      if (now > endedTs) hearJobs(standInFrom)
       const isLate = [...things.values()].some(
         ({ quietTs }) => now - quietTs > LATE_MS
       )

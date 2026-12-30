@@ -10,6 +10,11 @@
  * the same lease. So the jobs, two bots, and this can meet at any moment and count nothing
  * twice, and a job that comes back goes on where this has stopped. What only the pages need
  * is left to the jobs: the results of strategies, the datasets, and the archive.
+ *
+ * Only one thing differs: what this has learned says so (`standInFrom` in `trust.ts` and
+ * `nights.ts`), until a job of the web app has learned the same thing again. That is how
+ * the bot, its messages, and `jobsHealth` tell whether those jobs learn. The notes of their
+ * runs cannot: a run ends well when there was nothing left to do.
  */
 import type { DocumentStore } from "@ktrader/db"
 import { loadDataset } from "@ktrader/db"
@@ -130,7 +135,7 @@ export async function runSelfLearning(
       signal,
       coins: NIGHTLY_COINS.filter(({ id }) => nights.includes(id)),
       deadline: until,
-      waitsForTurn: false,
+      isStandIn: true,
     })
     if (did.state === "busy") return reportOf("busy")
     if (did.state !== "up_to_date") isBehind = true
@@ -150,6 +155,7 @@ export async function runSelfLearning(
     until: until - END_MARGIN_MS,
     signal,
     trustOnly: { usual, nightly },
+    isStandIn: true,
   })
   if (problem !== null) problems.push(problem)
   if (state === "busy") return reportOf("busy")
@@ -216,7 +222,12 @@ async function beginMissing({
     signal?.aborted === true || clock.now() > until - END_MARGIN_MS
   try {
     for (const series of missing)
-      await beginNightlyTrust(store, series, daysOf(store, series, isOver))
+      await beginNightlyTrust(
+        store,
+        series,
+        daysOf(store, series, isOver),
+        true
+      )
     return "done"
   } finally {
     await lease.release().catch(() => undefined)

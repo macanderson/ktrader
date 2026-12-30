@@ -220,7 +220,7 @@ describe("the news about the nightly numbers", () => {
   const read = (
     nights: Record<string, number>,
     lessons: Record<string, number>
-  ): NightlyReading => {
+  ): Pick<NightlyReading, "numbers" | "through"> => {
     const each = <A, B>(
       all: Record<string, A>,
       of: (one: A, key: string) => B

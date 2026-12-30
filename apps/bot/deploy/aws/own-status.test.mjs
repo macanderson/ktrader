@@ -210,66 +210,90 @@ describe("the messages about a status that the bot wrote", () => {
     expect(await look()).toEqual([])
   })
 
-  it("tell which job of the web app the bot's server stands in for, and that it works again", async () => {
+  /** An hour some hours ago, by a bot's desk. */
+  const before = (desk, hours) => desk.now - hours * 60 * MINUTE
+  const subjectsOf = (messages) => messages.map(({ subject }) => subject)
+  const TOLD = "ktrader: the bot's server learns in place of the web app"
+  const BACK = "ktrader: the web app learns again"
+  const nightly = () => {
+    const entry = { kind: "edge", minEdge: 5, odds: "blended" }
+    return ruleWith({ entry: { ...entry, numbers: "nightly" } })
+  }
+
+  it("tell that the bot's server learns when the minute job runs and learns nothing, and that the job learns again", async () => {
     const { desk, look } = await owner()
-    const ran = (job, hoursAgo, failed = null) =>
-      saveRun(desk.store, job, {
-        ts: desk.now - hoursAgo * 60 * MINUTE,
-        failed,
-      })
-    await ran("minute", 36)
-    // No strategy goes by the nightly numbers.
-    await ran("nights", 900)
+    const byServer = (hours) =>
+      leaveLearning(
+        desk.store,
+        desk.now,
+        undefined,
+        "KXBTC15M",
+        before(desk, hours)
+      )
+    // Kalshi refuses the web app's address. The job runs every minute all the same.
+    await saveRun(desk.store, "minute", {
+      ts: desk.now,
+      failed: "No odds were written down for this minute.",
+    })
+    await byServer(36)
     expect(await look()).toEqual([])
-    await ran("minute", 37)
+    await byServer(37)
     const [message, ...rest] = await look()
     expect(rest).toEqual([])
-    expect(message?.subject).toBe(
-      "ktrader: the bot's server learns in place of the web app"
-    )
+    expect(message?.subject).toBe(TOLD)
     expect(message?.text).toMatch(
-      /^The web app's minute job has not done its work since 20\S+ \S+ UTC\.\n/
+      /^The web app's minute job has learned nothing about KXBTC15M since 20\S+ \S+ UTC\.\n/
     )
-    // It learns also in a run that fails at something else.
-    await ran("minute", 0, "The journal could not be copied into the database.")
-    expect((await look()).map(({ subject }) => subject)).toEqual([
-      "ktrader: the web app learns again",
-    ])
+    // A run that ends well has learned nothing when there was nothing left to learn.
+    await saveRun(desk.store, "minute", { ts: desk.now, failed: null })
+    expect(await look()).toEqual([])
+    await leaveLearning(desk.store, desk.now)
+    expect(subjectsOf(await look())).toEqual([BACK])
+  })
 
+  it("tell that the bot's server makes the nights when the nights job finds nothing to do", async () => {
+    const { desk, look } = await owner()
     const midnight = Math.floor(desk.now / DAY) * DAY
-    await leaveNights(desk.store, "BTC", [midnight])
+    await leaveNights(desk.store, "BTC", [midnight - 3 * DAY])
+    await leaveNights(desk.store, "BTC", [midnight], true)
     await leaveNightlyTrust(desk.store, "KXBTC15M", desk.now)
-    const entry = { kind: "edge", minEdge: 5, odds: "blended" }
-    await desk.arm(ruleWith({ entry: { ...entry, numbers: "nightly" } }), {
-      armedUntil: null,
-    })
+    // No strategy goes by the nightly numbers.
+    expect(await look()).toEqual([])
+    await desk.arm(nightly(), { armedUntil: null })
     await desk.run(10_000)
-    // The nights job runs and makes no night.
-    await ran("nights", 0, "Kalshi answered 503.")
-    expect((await look()).map(({ text }) => text)).toEqual([
-      expect.stringMatching(/^The web app's nights job has not done its work/),
-    ])
-    await ran("nights", 0)
-    expect((await look()).map(({ subject }) => subject)).toEqual([
-      "ktrader: the web app learns again",
+    await saveRun(desk.store, "nights", { ts: desk.now, failed: null })
+    const [message, ...rest] = await look()
+    expect(rest).toEqual([])
+    expect(message?.subject).toBe(TOLD)
+    expect(message?.text).toMatch(
+      /^The web app's nights job has made no nightly numbers for Bitcoin since those of 20\S+ 00:00 UTC\.\n/
+    )
+    // The minute job goes on with the odds of that night by itself.
+    await leaveNightlyTrust(desk.store, "KXBTC15M", desk.now)
+    expect(await look()).toEqual([])
+
+    // The owner takes a strategy by the usual odds. Nobody has looked at the nights job.
+    await desk.arm(ruleWith(), { armedUntil: null })
+    await desk.run(10_000)
+    expect(await look()).toEqual([])
+    // Somebody has, and the job makes the next night.
+    await leaveNights(desk.store, "BTC", [midnight + DAY])
+    expect(await look()).toMatchObject([
+      {
+        subject: BACK,
+        text: expect.stringMatching(/^The web app's nights job does its work/),
+      },
     ])
   })
 
   it("tell only of the nights where a ladder rule trades, which goes by nothing else", async () => {
     const { desk, look } = await owner()
     const midnight = Math.floor(desk.now / DAY) * DAY
-    const ran = (job, hoursAgo) =>
-      saveRun(desk.store, job, {
-        ts: desk.now - hoursAgo * 60 * MINUTE,
-        failed: null,
-      })
     await desk.arm(LADDER_ABOVE_98, { armedUntil: null })
     await desk.run(10_000)
     expect(await desk.status()).toMatchObject({ stopReason: null })
     // Nobody learns how far to trust any odds. This rule goes by its own alone.
     await leaveLearning(desk.store, 0)
-    await ran("minute", 900)
-    await ran("nights", 0)
     await leaveNights(desk.store, "BTC", [midnight - 5 * DAY])
     expect(await look()).toMatchObject([
       {
@@ -280,15 +304,17 @@ describe("the messages about a status that the bot wrote", () => {
       },
     ])
     await leaveNights(desk.store, "BTC", [midnight])
-    expect((await look()).map(({ subject }) => subject)).toEqual([
+    expect(subjectsOf(await look())).toEqual([
       "ktrader: the learning is up to date again",
     ])
-    await ran("nights", 37)
+    // This night is the work of the bot's server, and the web app has made none for three days.
+    await leaveNights(desk.store, "BTC", [midnight - 3 * DAY])
+    await leaveNights(desk.store, "BTC", [midnight], true)
     expect(await look()).toMatchObject([
       {
-        subject: "ktrader: the bot's server learns in place of the web app",
+        subject: TOLD,
         text: expect.stringMatching(
-          /^The web app's nights job has not done its work since 20\S+ \S+ UTC\.\n/
+          /^The web app's nights job has made no nightly numbers for Bitcoin since those of 20\S+ 00:00 UTC\.\n/
         ),
       },
     ])

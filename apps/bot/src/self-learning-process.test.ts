@@ -226,14 +226,13 @@ describe("the process that learns in place of the web app", () => {
         ended = process.ended
         return process
       },
-      readRun: () => Promise.resolve(null),
     })
     const look = (): void =>
-      learning.look(step.now(), {
-        usual: { KXBTC15M: MIDNIGHT - DAY },
-        nightly: {},
-        nights: {},
-      })
+      learning.look(
+        step.now(),
+        { usual: { KXBTC15M: MIDNIGHT - DAY }, nightly: {}, nights: {} },
+        { usual: {}, nightly: {}, nights: {} }
+      )
     look()
     step.runUntil(NOW + FIRST_WAIT_MS + MINUTE)
     look()

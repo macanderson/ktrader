@@ -24,6 +24,11 @@ export interface NightlyReading {
   numbers: NightlyNumbers
   /** By series, the moment up to which was learned from what had closed. */
   through: Learning["through"]
+  /**
+   * What the bot's server made last in place of the web app, and how far that had come
+   * before: the trust in these odds by series, and the nights by coin.
+   */
+  standInFrom: Record<"nightly" | "nights", Record<string, number>>
 }
 
 /** Keep the function: it reads the nights of a coin again only when there is a new one, and goes on with those it has when they are lost. */
@@ -37,7 +42,7 @@ export function createNightlyReader(
     if (saved) nights.set(coin, saved.nights.slice(-NIGHTS))
   }
   return async () => {
-    const [state, { learned, through }] = await Promise.all([
+    const [state, { learned, through, standInFrom }] = await Promise.all([
       readNightsState(store),
       readLearning(store, PAST_SERIES, "nightly"),
     ])
@@ -46,6 +51,10 @@ export function createNightlyReader(
         refresh(coin, newest)
       )
     )
-    return { numbers: { nights: Object.fromEntries(nights), learned }, through }
+    return {
+      numbers: { nights: Object.fromEntries(nights), learned },
+      through,
+      standInFrom: { nightly: standInFrom, nights: state.standInFrom ?? {} },
+    }
   }
 }
