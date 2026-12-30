@@ -1021,8 +1021,9 @@ export function lossWords(money: MoneySettings, limits: Limits): string {
 
 /**
  * How each trade is sized, and what ends a day. Said before a start with real
- * money. The sizes are left out where the line about a first start says them, and
- * where the size in the rule trades.
+ * money, and in the same words before one on paper that trades by the owner's
+ * settings. The sizes are left out where the line about a first start says them,
+ * and where the size in the rule trades.
  */
 function stakeWords({
   control,
@@ -1030,10 +1031,9 @@ function stakeWords({
 }: Pick<BotReading, "control" | "status">): string {
   const { money, limits } = settingsNow({ control })
   const { maxOrderContracts } = limits
-  const size =
-    usesMoney(control) && knowsMoney(status) && control.money !== null
-      ? `${sizeWords(money)} `
-      : ""
+  const size = tradesBySettings({ control, status })
+    ? `${sizeWords(money)} `
+    : ""
   const order =
     maxOrderContracts === null
       ? ""
@@ -1050,6 +1050,13 @@ function stakeWords({
       : `It stops for the day after losing ${dayLimit}.`
   return `${size}${order}${day}`
 }
+
+/** Whether the settings that the owner saved size the trades, and not the rule or what a first start sets. */
+const tradesBySettings = ({
+  control,
+  status,
+}: Pick<BotReading, "control" | "status">): boolean =>
+  usesMoney(control) && knowsMoney(status) && control.money !== null
 
 /** What each action will do, said before it is done. A paragraph each. */
 export function actionWords(
@@ -1072,7 +1079,9 @@ export function actionWords(
           control.mode === "live"
             ? `The bot buys and sells on your Kalshi account by itself, with real money. It trades ${named(startStrategyName(reading))}.`
             : `The bot trades ${named(startStrategyName(reading))} with ${MODE_MONEY[control.mode]}. No real money is involved.`,
-          control.mode === "live" ? stakeWords(reading) : null,
+          control.mode === "live" || tradesBySettings(reading)
+            ? stakeWords(reading)
+            : null,
           endsPaperRunWords(reading),
           ...startMoneyWords(reading),
           reading.side === "real" && reading.status?.runId === null
@@ -1123,9 +1132,7 @@ export function actionWords(
       case "money":
         return [
           "The strategy decides what to buy and when. You decide everything about the money, and the bot goes by these settings alone.",
-          control.mode === "live"
-            ? "The account is the one at Kalshi. New settings apply from the bot's next look, also to a run that is under way."
-            : null,
+          `${control.mode === "live" ? "The account is the one at Kalshi. " : ""}New settings apply from the bot's next look, also to a run that is under way.`,
           knowsOpenEnds(reading.status)
             ? "Leave a limit empty for no limit."
             : null,

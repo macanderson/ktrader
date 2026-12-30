@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { CONTRACT, DOLLAR } from "@ktrader/core"
+import { CONTRACT, DEFAULT_MONEY } from "@ktrader/core"
 import { openPositions } from "@ktrader/core/risk/account"
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import type { BotOwner, DocumentStore } from "@ktrader/db"
@@ -103,6 +103,7 @@ const until = async (
 
 describe("the start", () => {
   it("trades on paper with the prices of the real exchange", async () => {
+    // An older version read its paper money from the environment. Only the Bot page sets it now.
     const bot = await trading({ BOT_PAPER_CASH: "250" })
     expect(bot.code).toBeNull()
     expect(bot.hub.isRunning).toBe(true)
@@ -117,7 +118,7 @@ describe("the start", () => {
     const state = await bot.state()
     expect(state).toMatchObject({
       mode: "paper",
-      account: { start: 250 * DOLLAR },
+      account: { start: DEFAULT_MONEY.bankroll },
     })
     expect(await readBotStatus(bot.store, OWNER)).toMatchObject({
       state: "running",
@@ -650,11 +651,11 @@ describe("a refusal to start", () => {
 
   it("names every setting that is wrong", async () => {
     const { bot, words } = await refused({
-      BOT_PAPER_CASH: "a lot",
+      BOT_ALLOW_DEMO: "maybe",
       BOT_SHIFT_MINUTES: "-5",
     })
     expect(bot.code).toBe(EXIT.wrongSettings)
-    expect(words).toContain("BOT_PAPER_CASH")
+    expect(words).toContain("BOT_ALLOW_DEMO")
     expect(words).toContain("BOT_SHIFT_MINUTES")
     expect(bot.hubs).toEqual([])
   })

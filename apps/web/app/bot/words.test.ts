@@ -760,7 +760,10 @@ describe("what an action will do", () => {
     expect(line({ limits: chosen })).toEqual([
       "There are no trading settings yet, so this start sets them. The edge picks the size of each trade, at 50% of the Kelly stake. The stake follows the edge that the bot's own trades bring in. There is no smallest and no largest trade. The limits stay as they are.",
     ])
-    expect(line({ money: DEFAULT_MONEY, limits: PAPER_LIMITS })).toEqual([])
+    // Settings that are there stay, so the start says what they do.
+    expect(line({ money: DEFAULT_MONEY, limits: PAPER_LIMITS })).toEqual([
+      "The edge picks the size of each trade, at 50% of the Kelly stake. The stake follows the edge that the bot's own trades bring in. There is no smallest and no largest trade. There is no limit on what it may lose in a day.",
+    ])
     expect(line({ mode: "demo" })).toEqual([])
     // An older bot leaves the money settings out of its status.
     expect(actionWords("arm", reading(), NOW)).toHaveLength(1)
@@ -777,15 +780,20 @@ describe("what an action will do", () => {
     const money = { ...DEFAULT_MONEY, minTrade: 10_000_000 }
     expect(
       actionWords("arm", reading({ money }, { money, limits }), NOW).slice(1)
-    ).toEqual(["The limit for contracts per order is smaller than one trade."])
+    ).toEqual([
+      "The edge picks the size of each trade, at 50% of the Kelly stake. The stake follows the edge that the bot's own trades bring in. A trade is $10.00 at least. An order is for 10 contracts at most. There is no limit on what it may lose in a day.",
+      "The limit for contracts per order is smaller than one trade.",
+    ])
     // What a new account starts with says nothing of the kind.
     expect(
       actionWords(
         "arm",
         reading({ money: DEFAULT_MONEY }, { money: DEFAULT_MONEY, limits }),
         NOW
-      )
-    ).toHaveLength(1)
+      ).slice(1)
+    ).toEqual([
+      "The edge picks the size of each trade, at 50% of the Kelly stake. The stake follows the edge that the bot's own trades bring in. There is no smallest and no largest trade. An order is for 10 contracts at most. There is no limit on what it may lose in a day.",
+    ])
   })
 
   it("holds a trade against what the account is worth now, not against what it began with", () => {
@@ -795,11 +803,13 @@ describe("what an action will do", () => {
       ...DEFAULT_MONEY,
       sizing: { kind: "dollars", dollars: 150_000_000 },
     } as const
+    const size =
+      "Each trade is for $150.00. There is no limit on what it may lose in a day."
     const control = { money, limits: PAPER_LIMITS }
     const start = (cash: number) =>
       actionWords("arm", reading({ money, cash }, control), NOW).slice(1)
-    expect(start(100_000_000)).toEqual([larger])
-    expect(start(200_000_000)).toEqual([])
+    expect(start(100_000_000)).toEqual([size, larger])
+    expect(start(200_000_000)).toEqual([size])
     // Before the bot has said anything, the account is worth what it starts with.
     expect(actionWords("arm", reading(null, control), NOW)).toContain(larger)
   })
@@ -967,9 +977,45 @@ describe("what an action will do", () => {
       "The account is the one at Kalshi. New settings apply from the bot's next look, also to a run that is under way.",
       "Leave a limit empty for no limit.",
     ])
-    expect(settings(today)).toHaveLength(2)
+    // On paper only the account is another one.
+    expect(settings(today)).toEqual([
+      "The strategy decides what to buy and when. You decide everything about the money, and the bot goes by these settings alone.",
+      "New settings apply from the bot's next look, also to a run that is under way.",
+      "Leave a limit empty for no limit.",
+    ])
     // An older bot cannot read an empty limit.
-    expect(settings({ money: null })).toHaveLength(1)
+    expect(settings({ money: null })).toHaveLength(2)
+  })
+
+  it("says before a start on paper what the same settings do, in the words of a start with real money", () => {
+    const five = { kind: "dollars", dollars: 5_000_000 } as const
+    const cases = [
+      { money: REAL_MONEY, limits: REAL_LIMITS },
+      {
+        money: { ...REAL_MONEY, sizing: five, maxTrade: 25_000_000 },
+        limits: { ...REAL_LIMITS, maxOrderContracts: 10 },
+      },
+      {
+        money: { ...REAL_MONEY, shares: { maxTrade: 0.1, maxDailyLoss: 0.2 } },
+        limits: REAL_LIMITS,
+      },
+      {
+        money: REAL_MONEY,
+        limits: { ...REAL_LIMITS, maxDailyLoss: 60_000_000 },
+      },
+    ]
+    const cash = 100_000_000
+    for (const { money, limits } of cases) {
+      const own = { ...money, bankroll: cash }
+      const paper = actionWords(
+        "arm",
+        reading({ money: own, cash }, { money: own, limits }),
+        NOW
+      )
+      const real = startReal(limits, money, { cash })
+      expect(paper).toHaveLength(2)
+      expect(paper.slice(1)).toEqual(real.slice(1))
+    }
   })
 
   it("says whose money each of the two bots trades", () => {

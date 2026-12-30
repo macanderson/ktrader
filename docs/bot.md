@@ -67,7 +67,6 @@ start without the Blob store or without a Kalshi key.
 | `KALSHI_TRADE_SUBACCOUNT`                             | none    | 0 to 63. The Kalshi subaccount that real money trades in            |
 | `BOT_ALLOW_DEMO`                                      | off     | `true` connects this process to the demo exchange, and to that only |
 | `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY`   | none    | The key for the demo exchange                                       |
-| `BOT_PAPER_CASH`                                      | 100     | Dollars that paper books start with before there are money settings |
 | `BOT_SHIFT_MINUTES`                                   | none    | 1 to 1440. The process hands over after this long                   |
 | `DATABASE_URL`                                        | none    | With it, runs, orders, fills and the equity curve go to the journal |
 
@@ -715,12 +714,12 @@ and trade size".
 | Loss on one market, and on everything that is open       | off               | off                      |
 | Loss in one day (New York time)                          | off               | off                      |
 | Loss of the run, and fall from the best point            | off               | off                      |
-| Orders in a minute, and orders that are open at one time | 60 and 20         | off                      |
+| Orders in a minute, and orders that are open at one time | off               | off                      |
 | Age of the price, and time left before the close         | 5 seconds each    | 5 seconds each           |
 
 The first start writes these (`PAPER_LIMITS`, `REAL_LIMITS`). What is on at first is about
-sound orders and not about money: how old a price may be, how close to the close the bot
-still buys, and how many orders it sends.
+sound orders and not about money: how old a price may be, and how close to the close the
+bot still buys.
 
 `checkOrder` counts orders that wait and orders whose fate is unknown at their full size.
 It counts the most that an order can lose: the price that the order names, the fee that the
