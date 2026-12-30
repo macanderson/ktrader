@@ -47,6 +47,8 @@ const text = (body: Uint8Array): string => new TextDecoder().decode(body)
 /** The shared store, with a door that a test can close: then nothing is answered. */
 interface Remote {
   store: DocumentStore
+  /** The documents behind the door. A new door to them has none of this one's trouble. */
+  base: DocumentStore
   /** What reached it, in order. */
   trail: string[]
   /** Nothing is answered from now on, until the function that comes back is called. */
@@ -58,7 +60,23 @@ interface Remote {
 function slowStore(store: DocumentStore = memoryStore()): Remote {
   let door = Promise.resolve()
   const made: Remote = {
-    store,
+    base: store,
+    store: {
+      ...store,
+      async compareAndSwap(name, body, expected) {
+        await door
+        if (made.trouble === "before") throw new Error("No answer.")
+        const etag = await store.compareAndSwap(name, body, expected)
+        if (etag !== null) made.trail.push(name)
+        if (made.trouble === "after") throw new Error("The answer got lost.")
+        return etag
+      },
+      async read(name) {
+        await door
+        if (made.trouble !== "none") throw new Error("No answer.")
+        return store.read(name)
+      },
+    },
     trail: [],
     trouble: "none",
     hold() {
@@ -68,21 +86,6 @@ function slowStore(store: DocumentStore = memoryStore()): Remote {
       })
       return open
     },
-  }
-  const swap = store.compareAndSwap.bind(store)
-  store.compareAndSwap = async (name, body, expected) => {
-    await door
-    if (made.trouble === "before") throw new Error("No answer.")
-    const etag = await swap(name, body, expected)
-    if (etag !== null) made.trail.push(name)
-    if (made.trouble === "after") throw new Error("The answer got lost.")
-    return etag
-  }
-  const read = store.read.bind(store)
-  store.read = async (name) => {
-    await door
-    if (made.trouble !== "none") throw new Error("No answer.")
-    return read(name)
   }
   return made
 }
@@ -480,7 +483,7 @@ describe("the death of a process", () => {
     await bot.order(1)
     await bot.order(2)
     // Dead. The shared store never heard of either.
-    remote = slowStore(remote.store)
+    remote = slowStore(remote.base)
     expect((await stored()).orders).toEqual([])
     const next = await nextOnThisDisk()
     expect(next.orders).toEqual(["order-1", "order-2"])
@@ -583,7 +586,7 @@ describe("a machine without the old disk", () => {
     remote.trouble = "before"
     now += 5
     await bot.order(1)
-    remote = slowStore(remote.store)
+    remote = slowStore(remote.base)
     now += LEASE_MS + 1
     const asked: LostJournal[] = []
     const next = await elsewhere((books, lost) => {

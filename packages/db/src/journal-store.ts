@@ -282,6 +282,8 @@ class BotJournal {
     if (held) return { body: toBytes(held.own), etag: localTag(held.seq) }
     const found = await this.options.remote.read(this.stateName)
     const state = found && parse(found.body)
+    // With no books there is nothing left to have lost, and a new chain begins where the log ends.
+    if (!found) this.isLost = false
     // Whoever reads it says what is wrong with it.
     if (!found || !state) return found
     const text = await this.newest(found.etag, state)
@@ -616,6 +618,9 @@ class BotJournal {
   async readLog(first: number): Promise<StoredDocument | null> {
     const { held } = this
     const { remote } = this.options
+    // The Blob store may lack lines that this process saved on its disk only. Read
+    // without them, its log would look damaged, and the trader would put it aside.
+    if (!held && this.isLost) throw new Error(LOST)
     if (!held || held.isBroken) return remote.read(this.logName(first))
     // Only the file that is written to is kept here.
     if (first < firstOf(held.recent.at(-1)?.seq ?? 1)) {
