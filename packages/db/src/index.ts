@@ -118,6 +118,7 @@ export {
   type TierDay,
 } from "./journal-queries"
 export type { LeftOut } from "./left-out"
+export { type JournalFiles, journalFiles } from "./journal-files"
 export {
   type JournalOptions,
   type JournalStore,

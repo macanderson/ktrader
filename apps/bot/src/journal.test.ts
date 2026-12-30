@@ -11,7 +11,7 @@ import type { Order, OrderRequest } from "@ktrader/core"
 import { CONTRACT } from "@ktrader/core"
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import type { DocumentStore, JournalStore } from "@ktrader/db"
-import { checkSignalLog, journalStore } from "@ktrader/db"
+import { checkSignalLog, journalFiles, journalStore } from "@ktrader/db"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { ConfigError } from "./config"
@@ -461,4 +461,43 @@ describe("BOT_JOURNAL_DIR", () => {
     const good = join(folder, "new")
     expect(await openJournal({ BOT_JOURNAL_DIR: good }, about)).not.toBeNull()
   })
+
+  it.each(["ENOSPC", "EROFS", "EIO"])(
+    "does not keep the bot from starting while its disk fails with %s: the books go to the Blob store at once",
+    async (code) => {
+      const { store, clock, owner } = await setUp()
+      const files = journalFiles(folder)
+      const said: string[] = []
+      let isBroken = true
+      const journal = await openJournal(
+        { BOT_JOURNAL_DIR: folder },
+        {
+          remote: store,
+          now: clock.now,
+          log: (_level, _message, { event }) => void said.push(event),
+          files: {
+            ...files,
+            write: (name, text) =>
+              isBroken
+                ? Promise.reject(Object.assign(new Error(code), { code }))
+                : files.write(name, text),
+          },
+        }
+      )
+      const name = `bot/${owner.userId}/state.json`
+      const books = JSON.stringify({
+        lease: { holder: "a", leaseUntil: clock.now() + LEASE_MS },
+        mode: "paper",
+        run: null,
+        signals: { head: { seq: 0, hash: "none" }, outbox: [] },
+      })
+      const etag = await journal?.compareAndSwap(name, books, null)
+      const { body } = (await store.read(name))!
+      expect(new TextDecoder().decode(body)).toContain(`"holder":"a"`)
+      expect(said).toEqual(["journal_disk_failed"])
+      isBroken = false
+      await journal?.compareAndSwap(name, books, etag ?? null)
+      expect(said).toEqual(["journal_disk_failed", "journal_disk_back"])
+    }
+  )
 })

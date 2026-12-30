@@ -1205,6 +1205,95 @@ describe("Connection, message by message", () => {
       })
     })
 
+    describe("on a line that begins while messages wait at Kalshi", () => {
+      const WAITS = 5_000
+
+      /** The caller knows Kalshi's time, which is ours, and believes nothing else. */
+      function waiting() {
+        const clock = new StepClock(NOON)
+        const line = new ScriptLine()
+        const said: number[] = []
+        const connection = new Connection({
+          url: "wss://script.test",
+          credentials: { keyId: "script", privateKey: KEY },
+          channels: [],
+          now: clock.now,
+          measure: {
+            base: clock.now,
+            ahead: () => 0,
+            set: (ms) => said.push(ms),
+          },
+          random: () => 1,
+          dial: line.dial,
+          timers: clock.timers,
+          timing: { ...QUICK, ...TIMING },
+        })
+        connection.start()
+        line.open()
+        const wait = (ms: number): void => {
+          clock.runUntil(clock.now() + ms)
+        }
+        /** Two pings with their answers, and at the end of the second a message that has waited for so long. */
+        const second = (waitedMs: number): void => {
+          for (const [untilNext, untilAnswer] of [
+            [890, 60],
+            [10, 40],
+          ] as const) {
+            connection.ping()
+            wait(untilAnswer)
+            line.pong()
+            wait(untilNext)
+          }
+          const sending_ts_ms = clock.now() - 30 - waitedMs
+          line.hear({ type: "hello", msg: {}, sending_ts_ms })
+        }
+        const ageMs = (): number => clock.now() - (connection.provenTs ?? 0)
+        return { clock, line, connection, said, wait, second, ageMs }
+      }
+
+      it("dates them by what is known, and not by how the clocks seem to differ", () => {
+        const { clock, connection, said, second, ageMs } = waiting()
+        for (let n = 0; n < 8; n++) {
+          second(WAITS)
+          expect(ageMs()).toBeGreaterThanOrEqual(WAITS + 30)
+          expect(ageMs()).toBeLessThanOrEqual(WAITS + 150)
+          const leftTs = clock.now() - 30 - WAITS
+          expect(connection.dated(leftTs)).toBeLessThanOrEqual(leftTs)
+          expect(connection.delayMs).toBe(WAITS + 30)
+        }
+        // It looks as if Kalshi's clock were behind. The caller knows better, so for it nothing is off.
+        expect(Math.max(...said)).toBeLessThan(-WAITS + 200)
+        expect(connection.clockGapMs).toBe(0)
+      })
+
+      it("does not let an answer that went past them vouch for what still waits", () => {
+        const { line, connection, wait, second, ageMs } = waiting()
+        for (let n = 0; n < 3; n++) second(WAITS)
+        for (let n = 0; n < 4; n++) {
+          wait(1_000)
+          connection.ping()
+          wait(60)
+          line.pong()
+          expect(ageMs()).toBe(WAITS + 90)
+        }
+      })
+
+      it("is right again with the first messages that did not wait, and stays on that line", () => {
+        const { line, second, ageMs } = waiting()
+        for (let n = 0; n < 20; n++) second(WAITS)
+        for (let n = 0; n < 3; n++) second(0)
+        expect(ageMs()).toBeLessThanOrEqual(120)
+        for (let n = 0; n < 60; n++) second(0)
+        expect(line.dialed).toBe(1)
+      })
+
+      it("is given up like any other on which all of them are late, because the next one may be better", () => {
+        const { line, second } = waiting()
+        for (let n = 0; n < 32; n++) second(WAITS)
+        expect(line.dialed).toBe(2)
+      })
+    })
+
     it("does not say that the clocks agree when nobody can tell", () => {
       const { connection, wait, say } = opened()
       wait(9_000)
