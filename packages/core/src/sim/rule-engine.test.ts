@@ -1546,6 +1546,26 @@ describe("bidding first", () => {
     expect(state).toEqual(whole.state)
   })
 
+  it("does not bid twice for a turn when the clock goes back over its start, and buys what the bid left", () => {
+    const bidding = play(BID_FIRST, [{ after: 61 }]).state
+    const start = withoutFuture(BID_FIRST, bidding, viewWith({ ts: at(57) }))
+    const waits = { orders: [bid({ expiresTs: at(67) })] }
+    const { did } = play(
+      BID_FIRST,
+      [
+        { after: 57, ...waits },
+        { after: 62, ...waits },
+        { after: 66, ...waits },
+        { after: 67 },
+        { after: 68, position: held(1) },
+        { after: 100, position: held(1) },
+        { after: 120, position: held(1) },
+      ],
+      start
+    )
+    expect(count(did)).toEqual([0, 0, 1, 1, 0, 0, 1])
+  })
+
   it("leaves everything alone once the market is closed", () => {
     const { last } = play(BID_FIRST, [{}, { ts: CLOSE, orders: [bid()] }])
     expect(last).toEqual([])
@@ -1580,6 +1600,25 @@ describe("a clock that ran ahead and was put right", () => {
       expect(when).toEqual(turns)
       // Left as it was, it would have bought nothing in these five minutes.
       expect(play(rule, looks, ahead).did.flat()).toEqual([])
+    }
+  )
+
+  it.each([3, 5, 20, 59])(
+    "does not buy a turn twice when the clock goes back over its start by %i seconds right after it",
+    (back) => {
+      for (const cooldown of [0, 150]) {
+        const rule = { ...TURNS, cooldown }
+        const bought = play(rule, [{ after: 61 }]).state
+        expect(bought).toMatchObject({ entries: 1 })
+        const from = 62 - back
+        const start = withoutFuture(rule, bought, view(from))
+        const looks = Array.from({ length: 300 - from }, (_, n) => ({
+          after: n + from,
+        }))
+        const { did } = play(rule, looks, start)
+        const when = did.flatMap((one, n) => (one.length > 0 ? [n + from] : []))
+        expect(when).toEqual(cooldown === 0 ? [120, 180, 240] : [240])
+      }
     }
   )
 

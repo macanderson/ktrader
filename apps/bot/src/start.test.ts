@@ -793,7 +793,8 @@ describe("a process that a service starts in the place of the last one", () => {
         two.events().filter((event) => event === "lease_taken").length === 2,
       () => two.run(LOOK_MS)
     )
-    expect(two.now() - START).toBeLessThan(5_000)
+    // Not by the made-up time: that runs on while the process waits for the disk.
+    expect(two.events()).not.toContain("lease_waiting")
     // Both see a price to buy at.
     for (const bot of [one, two]) bot.shown.ask = 5_000
     await until(

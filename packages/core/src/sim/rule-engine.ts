@@ -780,6 +780,9 @@ const wholeSecond = (ts: number): number => Math.floor(ts / 1_000) * 1_000
  * did then counts as done now, so a turn that bought does not buy again. The same object
  * when nothing is wrong. Whoever calls it keeps the answer: worked out anew at every look,
  * the pause would move on with the clock.
+ *
+ * A clock that goes back by less than a turn can bring the start of the last turn round
+ * again. That turn stays decided: its times are left alone although they lie ahead.
  */
 export function withoutFuture(
   rule: Rule,
@@ -787,26 +790,30 @@ export function withoutFuture(
   { spec, ts }: Pick<MarketView, "spec" | "ts">
 ): RuleState {
   const { every, cooldown } = rule
-  // The longest pause that the rule can have begun by now.
-  const latest =
+  const everyMs = (every ?? 0) * 1_000
+  const turn =
+    every === undefined ? ts : ts - sinceTurn(everyMs, spec.closeTs, ts)
+  const pause =
     every === undefined
-      ? ts + Math.max(cooldown * 1_000, BUY_AGAIN_MS)
-      : ts -
-        sinceTurn(every * 1_000, spec.closeTs, ts) +
-        turnPause(every, cooldown) * 1_000
+      ? Math.max(cooldown * 1_000, BUY_AGAIN_MS)
+      : turnPause(every, cooldown) * 1_000
+  /** The latest moment that a rule in turns can have begun the turn that comes next. */
+  const latestTry = every === undefined ? ts : turn + everyMs + TURN_MS
   const { pausedUntil, attempt, trade, canceled } = state
-  const times = [
-    attempt?.ts ?? 0,
+  const isPauseRight = pausedUntil <= turn + everyMs + pause
+  const isAttemptRight = attempt === null || attempt.ts <= latestTry
+  const others = [
     trade?.since ?? 0,
     trade?.triedTs ?? 0,
     ...Object.values(canceled),
   ]
-  if (pausedUntil <= latest && times.every((at) => at <= ts)) return state
+  if (isPauseRight && isAttemptRight && others.every((at) => at <= ts))
+    return state
   const past = (at: number): number => Math.min(at, ts)
   return {
     ...state,
-    pausedUntil: Math.min(pausedUntil, latest),
-    attempt: attempt && { ...attempt, ts: past(attempt.ts) },
+    pausedUntil: isPauseRight ? pausedUntil : turn + pause,
+    attempt: isAttemptRight ? attempt : { ...attempt, ts },
     trade: trade && {
       ...trade,
       since: past(trade.since),
