@@ -10,6 +10,7 @@
     "BETTER_AUTH_*",
     "CONTRACT_PACKAGES",
     "ENGINE_*",
+    "ANTHROPIC_API_KEY",
     "OPENROUTER_API_KEY",
     "OTEL_*",
     "SHEPHERD_*",

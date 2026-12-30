@@ -237,6 +237,7 @@ async function predict(
   const { coin } = hub.of ?? BITCOIN_15M
   const engine = createEngine({
     coin: coin.id,
+    tradingHours: coin.tradingHours,
     closes: [],
     learned: {},
     events: [],

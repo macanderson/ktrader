@@ -28,12 +28,21 @@ const UPDOWN: MarketKind = "updown"
 const windowName = ({ kind }: Pick<LiveView, "kind">): string =>
   kind === UPDOWN ? "contract" : "hour"
 
+/** Why nothing trades. A series without a row has no pause of its own. */
+function pauseWords({ part, pause }: Pick<LiveView, "part" | "pause">): string {
+  if (pause === null) return "ktrader does not know these contracts"
+  const name = coinOfTicker(part.series)?.name
+  return pause.why === "closed" && name !== undefined
+    ? `${name} is closed now`
+    : "Kalshi is closed for maintenance"
+}
+
 /** Beside the time that is left: what trades until then. */
-export function windowWords({
-  window,
-  kind,
-}: Pick<LiveView, "window" | "kind">): string {
-  if (window === null) return "Kalshi is closed for maintenance"
+export function windowWords(
+  view: Pick<LiveView, "window" | "pause" | "part" | "kind">
+): string {
+  const { window, kind } = view
+  if (window === null) return pauseWords(view)
   const { openTs, closeTs } = window
   return kind === UPDOWN
     ? `Contract ${timeRange(openTs, closeTs)}`
@@ -153,7 +162,10 @@ export function decisionWords(decision: Decision): string {
 /** What the bot has done about this contract so far, and why there is nothing if there is nothing. */
 export function botWords(view: LiveView): string {
   const { last, bought, isDeciding, window } = view
-  if (window === null) return "Kalshi is closed for its weekly maintenance."
+  if (window === null)
+    return view.pause?.why === "maintenance"
+      ? "Kalshi is closed for its weekly maintenance."
+      : `${pauseWords(view)}.`
   // A buy stays the news of the contract, whatever the bot passed on since.
   const told = bought ?? last
   if (told !== null) return decisionWords(told)

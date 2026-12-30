@@ -53,6 +53,7 @@ export function startSession(options: SessionOptions): Session {
 
   const engine = createEngine({
     coin: of.coin.id,
+    tradingHours: of.coin.tradingHours,
     closes: [],
     learned: {},
     events: [],

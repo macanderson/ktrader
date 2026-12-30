@@ -29,7 +29,7 @@ customers' bots.
 | `packages/core`                 | The engine's math. Pure and deterministic: odds, fees, signals, flow, learning, rules, simulator, limits. `src/platform`: shared types, access, prices, profit share, allocation |
 | `packages/contracts`            | The registry and loader of contract types, with one sample contract type and one sample strategy                                                                                 |
 | `packages/capabilities`         | What the backend can do, one contract each, for the agent, MCP, the CLI and HTTP. The log of changes. `docs/agent.md`                                                            |
-| `packages/agent`                | One turn of the in-app agent: Stella, OpenRouter, the choice of model                                                                                                            |
+| `packages/agent`                | One turn of the in-app agent: Stella, and the model of one provider                                                                                                              |
 | `packages/kalshi`               | Kalshi wire types and parsers, tickers, deep links, signing, REST and socket clients, order gateway                                                                              |
 | `packages/feeds`                | Exchange adapters, the index estimate, news and calendar sources                                                                                                                 |
 | `packages/live`                 | The hub that joins Kalshi and the exchanges into one stream of `LiveEvent`s                                                                                                      |
@@ -151,7 +151,8 @@ cannot show it, do not merge.
   rule into the prompt of every agent you start.
 - **Secrets.** Never commit keys, `.env` files or anything under `data/`. The
   repository is public. ktrader's own API keys are read from server-side
-  environment variables only. A customer's Kalshi key is kept encrypted through
+  environment variables only. One exception: the key of the agent's model provider can also be
+  saved in the app, locked by `apps/web/server/agent/key.ts`. A customer's Kalshi key is kept encrypted through
   `packages/vault`: the web app may encrypt it, only `apps/bot` may decrypt it. No
   key is ever sent to a browser or written to a log.
 - **Public files.** Never put customers' data, AWS account numbers, prices before

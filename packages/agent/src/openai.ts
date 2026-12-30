@@ -1,56 +1,46 @@
 /**
- * One streamed answer from one model on OpenRouter, in Stella's words.
- *
- * Only providers that do not keep or train on what they are sent may answer
- * (`data_collection`), and only those that know tools (`require_parameters`).
+ * A model behind the API that OpenAI made and most providers speak: OpenRouter, OpenAI
+ * itself and many more. They differ in a few fields, and `fieldsFor` has all of those.
  */
+import {
+  type AskModel,
+  type ModelAnswer,
+  ModelError,
+  refusalKind,
+  SILENCE_MS,
+  toolWords,
+  waitFrom,
+} from "./answer"
+import { isOpenAi, isOpenRouter, type Provider } from "./provider"
 import { saidWithout } from "./refusal"
 import { readEvents } from "./sse"
-import type { CompletionRequest, CompletionResult, ToolCall } from "./wire"
+import type { CompletionRequest, ToolCall } from "./wire"
 
-/** The model did not answer, or not with something that can be used. Another one may. */
-export class ModelError extends Error {
-  override readonly name = "ModelError"
-  constructor(
-    message: string,
-    readonly kind:
-      | "key" // The key is refused or has no credit left. No other model helps.
-      | "down" // This model cannot answer now.
-      | "unfit" = "down", // It answered and the answer makes no sense.
-    /** What the failed answer cost. */
-    readonly cost = 0
-  ) {
-    super(message)
-  }
+/** What a model thought. Some need it back with the tool calls that followed it. */
+interface Thoughts {
+  /** OpenRouter's way. */
+  reasoning_details: Record<string, unknown>[]
+  /** The way of DeepSeek and others. */
+  reasoning_content: string
 }
 
-/** A thought that some models need to get back with the tool calls that followed it. */
-type Thoughts = Record<string, unknown>[]
-
-export interface AskModel {
-  (
-    model: string,
-    request: CompletionRequest,
-    on: { text: (piece: string) => void; signal: AbortSignal }
-  ): Promise<CompletionResult>
-}
-
-/** No model may think longer than this before its first word, or between two. */
-const SILENCE_MS = 45_000
-
-export function openRouter({
-  key,
-  fetch: send = fetch,
-  silenceMs = SILENCE_MS,
-}: {
+interface Asked extends Pick<Provider, "endpoint" | "model" | "effort"> {
   key: string
   fetch?: typeof fetch
   silenceMs?: number
-}): AskModel {
-  // For the length of a turn: by the id of the first tool call, and who thought it.
-  const kept = new Map<string, { model: string; thoughts: Thoughts }>()
+}
 
-  return async (model, request, { text: onText, signal }) => {
+export function askOpenAi({
+  key,
+  fetch: send = fetch,
+  silenceMs = SILENCE_MS,
+  ...provider
+}: Asked): AskModel {
+  const { endpoint, model } = provider
+  // For the length of a turn: by the id of the first tool call.
+  const kept = new Map<string, Thoughts>()
+
+  return async (request, { text: onText, signal }) => {
     const silence = new AbortController()
     let timer = setTimeout(() => silence.abort(), silenceMs)
     const heard = (): void => {
@@ -58,38 +48,34 @@ export function openRouter({
       timer = setTimeout(() => silence.abort(), silenceMs)
     }
     try {
-      const answer = await send(
-        "https://openrouter.ai/api/v1/chat/completions",
-        {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${key}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
-            model,
-            stream: true,
-            usage: { include: true },
-            provider: { data_collection: "deny", require_parameters: true },
-            max_tokens: request.max_output_tokens ?? 4_000,
-            messages: messagesFor(model, request, kept),
-            ...(request.tools?.length && {
-              tools: request.tools.map(
-                ({ name, description, input_schema }) => ({
-                  type: "function",
-                  function: { name, description, parameters: input_schema },
-                })
-              ),
-            }),
+      const answer = await send(`${endpoint}/chat/completions`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${key}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          stream: true,
+          ...fieldsFor(provider, request.max_output_tokens ?? 4_000),
+          messages: messagesFor(request, kept, isOpenRouter(provider)),
+          ...(request.tools?.length && {
+            tools: request.tools.map(({ name, description, input_schema }) => ({
+              type: "function",
+              function: { name, description, parameters: input_schema },
+            })),
           }),
-          signal: AbortSignal.any([signal, silence.signal]),
-        }
-      )
+        }),
+        // An address that sends the request on could send the key along.
+        redirect: "error",
+        signal: AbortSignal.any([signal, silence.signal]),
+      })
       if (!answer.ok || !answer.body) {
         const said = await answer.text().catch(() => "")
         throw new ModelError(
-          `${model} answered ${answer.status}: ${saidWithout(key, said)}`,
-          answer.status === 401 || answer.status === 402 ? "key" : "down"
+          `${model} answered ${answer.status}: ${saidWithout(key, wordsIn(said))}`,
+          refusalKind(answer.status),
+          { waitMs: waitFrom(answer.headers) }
         )
       }
       return await readAnswer(answer.body, model, { key, onText, heard, kept })
@@ -107,13 +93,46 @@ export function openRouter({
   }
 }
 
+/** What is said differently from provider to provider. */
+function fieldsFor(
+  provider: Pick<Provider, "endpoint" | "effort">,
+  most: number
+): object {
+  const { effort } = provider
+  if (isOpenRouter(provider))
+    return {
+      max_tokens: most,
+      usage: { include: true },
+      // Only providers that do not keep or train on what they are sent, and that know tools.
+      provider: { data_collection: "deny", require_parameters: true },
+      ...(effort !== null && { reasoning: { effort } }),
+    }
+  return {
+    // OpenAI's thinking models refuse the older name, and most others know only that one.
+    [isOpenAi(provider) ? "max_completion_tokens" : "max_tokens"]: most,
+    stream_options: { include_usage: true },
+    ...(effort !== null && { reasoning_effort: effort }),
+  }
+}
+
+/** The sentence in a refusal, or all of it when it has another shape. */
+function wordsIn(said: string): string {
+  try {
+    const { error } = JSON.parse(said) as { error?: { message?: unknown } }
+    return typeof error?.message === "string" ? error.message : said
+  } catch {
+    return said
+  }
+}
+
 interface Chunk {
   error?: { message?: string; code?: unknown }
   choices?: {
     finish_reason?: string | null
     delta?: {
       content?: string | null
-      reasoning_details?: Thoughts | null
+      reasoning_details?: Thoughts["reasoning_details"] | null
+      reasoning_content?: string | null
       tool_calls?:
         | {
             index?: number
@@ -143,14 +162,14 @@ async function readAnswer(
     key: string
     onText: (piece: string) => void
     heard: () => void
-    kept: Map<string, { model: string; thoughts: Thoughts }>
+    kept: Map<string, Thoughts>
   }
-): Promise<CompletionResult> {
+): Promise<ModelAnswer> {
   let text = ""
   let finish: string | null = null
   let usage: Chunk["usage"] = null
   const calls = new Map<number, { id: string; name: string; json: string }>()
-  const thoughts: Thoughts = []
+  const thoughts: Thoughts = { reasoning_details: [], reasoning_content: "" }
 
   for await (const { data } of readEvents(body)) {
     heard()
@@ -167,12 +186,15 @@ async function readAnswer(
       content,
       tool_calls: pieces,
       reasoning_details: more,
+      reasoning_content: thought,
     } = choice?.delta ?? {}
     if (content) {
       text += content
       onText(content)
     }
-    for (const piece of more ?? []) addThought(thoughts, piece)
+    for (const piece of more ?? [])
+      addThought(thoughts.reasoning_details, piece)
+    thoughts.reasoning_content += thought ?? ""
     for (const piece of pieces ?? []) {
       const at = piece.index ?? 0
       const call = calls.get(at) ?? { id: "", name: "", json: "" }
@@ -183,22 +205,28 @@ async function readAnswer(
     }
   }
 
-  const cost = usage?.cost ?? 0
-  if (finish === null) throw new ModelError(`${model} broke off.`, "down", cost)
+  const cost = usage?.cost ?? null
+  if (finish === null)
+    throw new ModelError(`${model} broke off.`, "down", { cost })
+  // The input of a call that was cut off can look whole, and none at all is read as {} below.
+  if (calls.size > 0 && (finish === "length" || finish === "content_filter"))
+    throw new ModelError(
+      `${model} broke off in the middle of a tool call.`,
+      "unfit",
+      { cost }
+    )
   const made = [...calls.values()].map(({ id, name, json }): ToolCall => {
     const input = objectFrom(json)
     if (!id || !name || input === null)
-      throw new ModelError(
-        `${model} called a tool in a broken way.`,
-        "unfit",
-        cost
-      )
+      throw new ModelError(`${model} called a tool in a broken way.`, "unfit", {
+        cost,
+      })
     return { call_id: id, name, input }
   })
   if (text.trim() === "" && made.length === 0)
-    throw new ModelError(`${model} said nothing.`, "unfit", cost)
+    throw new ModelError(`${model} said nothing.`, "unfit", { cost })
   const [first] = made
-  if (first && thoughts.length > 0) kept.set(first.call_id, { model, thoughts })
+  if (first) kept.set(first.call_id, thoughts)
 
   const all = usage?.prompt_tokens ?? 0
   const cached = Math.min(usage?.prompt_tokens_details?.cached_tokens ?? 0, all)
@@ -212,7 +240,7 @@ async function readAnswer(
           ? finish
           : "stop",
     model,
-    cost_usd: cost,
+    costUsd: cost,
     usage: {
       input_tokens: all - cached,
       output_tokens: usage?.completion_tokens ?? 0,
@@ -236,7 +264,10 @@ function objectFrom(json: string): object | null {
 }
 
 /** A thought arrives in pieces that share an index. They go back in one. */
-function addThought(all: Thoughts, piece: Record<string, unknown>): void {
+function addThought(
+  all: Thoughts["reasoning_details"],
+  piece: Record<string, unknown>
+): void {
   const last = all.at(-1)
   if (!last || last.index !== piece.index || last.type !== piece.type) {
     all.push({ ...piece })
@@ -252,9 +283,10 @@ function addThought(all: Thoughts, piece: Record<string, unknown>): void {
 }
 
 function messagesFor(
-  model: string,
   { messages }: CompletionRequest,
-  kept: ReadonlyMap<string, { model: string; thoughts: Thoughts }>
+  kept: ReadonlyMap<string, Thoughts>,
+  /** The rules and the tools in front of them are the same in every turn. Only OpenRouter is told so. */
+  marksCache: boolean
 ): object[] {
   return messages.flatMap((message): object[] => {
     const {
@@ -267,13 +299,9 @@ function messagesFor(
       return (results ?? []).map(({ call_id, output }) => ({
         role,
         tool_call_id: call_id,
-        content:
-          "ok" in output
-            ? output.ok.content
-            : `Failed: ${output.error.message}`,
+        content: toolWords(output),
       }))
-    // The rules and the tools in front of them are the same in every turn, so they are cached.
-    if (role === "system")
+    if (role === "system" && marksCache)
       return [
         {
           role,
@@ -287,7 +315,8 @@ function messagesFor(
         },
       ]
     if (role === "assistant" && calls?.length) {
-      const memory = kept.get(calls[0]?.call_id ?? "")
+      const { reasoning_details: details = [], reasoning_content: thought } =
+        kept.get(calls[0]?.call_id ?? "") ?? {}
       return [
         {
           role,
@@ -297,10 +326,8 @@ function messagesFor(
             type: "function",
             function: { name, arguments: JSON.stringify(input) },
           })),
-          // Another model cannot read them.
-          ...(memory?.model === model && {
-            reasoning_details: memory.thoughts,
-          }),
+          ...(details.length > 0 && { reasoning_details: details }),
+          ...(thought && { reasoning_content: thought }),
         },
       ]
     }
