@@ -8,6 +8,7 @@ import { watchExchanges } from "@ktrader/feeds/exchanges/watch"
 import type { ExchangeWatch } from "@ktrader/feeds/exchanges/watch"
 import { createIndexEstimator } from "@ktrader/feeds/index-estimate"
 import type { IndexReading } from "@ktrader/feeds/index-estimate"
+import { BITCOIN_15M } from "@ktrader/kalshi/coins"
 import { createClock } from "./clock"
 import type { Intake, Source } from "./source"
 import { createStartLoader, SIGNED_OUT_STATUS } from "./start-data"
@@ -85,8 +86,10 @@ export function createLiveSource(
         estimator.addOfficial(event.tick, Date.now())
     }
     if (event.type === "markets")
-      for (const { kind, closeTs, settledAt } of event.markets)
-        if (kind === "updown" && settledAt !== null)
+      // The exchanges are watched for Bitcoin. Only what its own windows settled on says
+      // where its index was: another coin's window closes at the same minute.
+      for (const { seriesTicker, closeTs, settledAt } of event.markets)
+        if (seriesTicker === BITCOIN_15M.series && settledAt !== null)
           estimator.addSettlement(closeTs, settledAt)
     if (event.type === "health") server = event.feeds
     else engine.push(event)

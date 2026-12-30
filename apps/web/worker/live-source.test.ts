@@ -291,6 +291,39 @@ describe("the exchanges", () => {
     expect(index?.value).toBe(50_005)
     expect(feeds.at(-1)?.id).toBe("price-check")
   })
+
+  it("learn where the index was from Bitcoin's own results, and from no other coin's", async () => {
+    // The last minute of the window, and a few seconds before it.
+    const { closeTs } = window
+    vi.setSystemTime(closeTs - 65 * SECOND)
+    const { say, prices, wait } = connect()
+    say(hello(), markets(window))
+    // All through that minute the exchanges show $10 more than the index.
+    while (Date.now() <= closeTs) {
+      prices(50_005, 50_015)
+      await wait(SECOND)
+    }
+    expect((await wait(0)).index).toMatchObject({
+      value: 50_010,
+      source: "estimate",
+    })
+
+    // The windows of two coins close at the same time, and Ether's result comes first in the list.
+    const settled = { status: "settled", result: "yes" } as const
+    const ether = market({
+      ...settled,
+      ticker: "KXETH15M-26DEC281015-15",
+      coin: "ETH",
+      floorStrike: 3_000,
+      settledAt: 3_001.5,
+    })
+    say(markets(ether, { ...window, ...settled, settledAt: 50_000 }))
+    prices(50_005, 50_015)
+    // Half of the first difference is believed: $5 of the $10.
+    const { index } = await wait(SECOND)
+    expect(index?.source).toBe("estimate")
+    expect(index?.value).toBeCloseTo(50_005, 1)
+  })
 })
 
 it("closes every connection, and starts over with fresh data", async () => {
