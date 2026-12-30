@@ -4,6 +4,7 @@ import {
   DEFAULT_LIMITS,
   DEFAULT_MONEY,
   defaultPlan,
+  PAPER_LIMITS,
   planFor,
   type Order,
   REAL_LIMITS,
@@ -18,8 +19,8 @@ import {
 } from "@ktrader/core/go-live/paper-run"
 import type { BotRelease } from "@ktrader/core/release"
 import { LEARNED_ODDS } from "@ktrader/core/rules/learned-odds"
-import { findVersion } from "@ktrader/core/strategy/catalog"
-import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
+import { findVersion, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import { ENGINE_VERSION, engineNeeded } from "@ktrader/core/strategy/version"
 import {
   appendSignals,
   chainSignal,
@@ -162,6 +163,11 @@ const REAL_BOT = {
 /** A bot that says which paper account it trades with, as the paper run needs. */
 const TODAY = { ...REPORT, paperOpenedTs: 0, paperRecord: null }
 const START: BotCommand = { kind: "paper_run", starts: true }
+/** The button of "Our best setup". */
+const OVER = {
+  kind: "start_over",
+  strategy: "version:learned-odds@5",
+} as const satisfies BotCommand
 
 const COMMANDS: BotCommand[] = [
   { kind: "arm", forMs: 4 * HOUR },
@@ -1044,6 +1050,93 @@ describe("a command", () => {
       expect(
         await sendCommand(tools, { kind: "paper_run", starts })
       ).toMatchObject({ ok: false, status: 400 })
+  })
+
+  it("starts over on one strategy in a new $100 account, also from the paper run", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, { ...TODAY, openEnds: true })
+    valueOf(await sendCommand(tools, START))
+    tools.clock.now += MINUTE
+    const { reading } = valueOf(await sendCommand(tools, OVER))
+    expect(reading.permission.ok).toBe(true)
+    expect(reading.control).toMatchObject({
+      enabled: true,
+      armedTs: tools.clock.now,
+      armedUntil: null,
+      mode: "paper",
+      plan: { rule: findVersion("learned-odds@5")?.rule, counted: false },
+      limits: PAPER_LIMITS,
+      money: { ...DEFAULT_MONEY, openedTs: tools.clock.now },
+    })
+    expect((await entriesOf(tools)).map(({ command }) => command)).toEqual([
+      OVER,
+      START,
+    ])
+  })
+
+  it("starts over with commands that were damaged, since it sets all of them", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, { ...TODAY, openEnds: true })
+    await tools.store.write("bot/owner/control.json", "{")
+    const { reading } = valueOf(await sendCommand(tools, OVER))
+    expect(reading).toMatchObject({
+      controlProblem: null,
+      permission: { ok: true },
+      control: { money: { bankroll: DEFAULT_MONEY.bankroll } },
+    })
+  })
+
+  it("changes nothing when it cannot start over", async () => {
+    const newer = STRATEGY_VERSIONS.find(({ rule }) => engineNeeded(rule) > 1)
+    const cases: [object, BotCommand, string, string][] = [
+      [STATUS, OVER, "old_bot", "ignores trading settings"],
+      [TODAY, OVER, "old_bot", "an end to its permission"],
+      [
+        { ...TODAY, openEnds: true },
+        { ...OVER, strategy: `version:${newer?.id}` },
+        "old_bot",
+        "Update the bot first",
+      ],
+      [
+        { ...TODAY, openEnds: true },
+        { ...OVER, strategy: "version:gone@1" },
+        "no_such_strategy",
+        "not there any more",
+      ],
+    ]
+    for (const [status, command, reason, error] of cases) {
+      const tools = bench()
+      await writeBotStatus(tools.store, owner, { ...STATUS, ...status })
+      const before = await readBotControl(tools.store, owner)
+      expect(await sendCommand(tools, command)).toMatchObject({
+        ok: false,
+        refusal: { reason, error: expect.stringContaining(error) },
+      })
+      expect(await readBotControl(tools.store, owner)).toEqual(before)
+    }
+  })
+
+  it("starts over with paper money only", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, { ...TODAY, openEnds: true })
+    await setBotPlan(tools.store, owner, NOW, {
+      mode: "demo",
+      plan: defaultPlan(),
+      flattenOnStop: false,
+    })
+    expect(await sendCommand(tools, OVER)).toMatchObject({
+      ok: false,
+      status: 409,
+      refusal: { reason: "not_paper" },
+    })
+    // The account of the bot with real money is the one at Kalshi.
+    expect(await sendCommand(bench(REAL), OVER)).toMatchObject({
+      ok: false,
+      status: 400,
+    })
+    expect(
+      await sendCommand(bench(), { kind: "start_over", strategy: "mine" })
+    ).toMatchObject({ ok: false, status: 400 })
   })
 
   it("no longer takes a bare number of contracts, nor a disarm", async () => {

@@ -16,6 +16,7 @@ import {
 } from "../rules/learned-odds"
 import { toBody } from "./body"
 import { contentHash } from "./canonical"
+import { engineGap } from "./version"
 
 export interface CatalogVersion {
   /** `<strategy>@<n>`, for example `learned-odds@2`. Names this version everywhere. */
@@ -176,6 +177,31 @@ export const findVersion = (id: string): CatalogVersion | null =>
 export function versionOf(rule: Rule): CatalogVersion | null {
   const hash = bodyHash(rule)
   return STRATEGY_VERSIONS.find((version) => version.hash === hash) ?? null
+}
+
+/**
+ * What the Bot page offers a paper bot as "Our best setup": ids of versions, best
+ * first, by what the tests made after fees. A better version goes to the front.
+ */
+export const BEST_VERSIONS: readonly string[] = ["learned-odds@5"]
+
+export interface BestChoice {
+  /** The best version that the bot's engine can trade. */
+  version: CatalogVersion
+  /** The best of all, when only a newer bot can trade it. Null when it is `version`. */
+  better: CatalogVersion | null
+}
+
+/** The best version for a bot, by the engine in its status. Null when it can trade none of them. */
+export function bestFor(
+  status: { engine?: number } | null,
+  ids: readonly string[] = BEST_VERSIONS
+): BestChoice | null {
+  const versions = ids.flatMap((id) => findVersion(id) ?? [])
+  const [best] = versions
+  const version = versions.find(({ rule }) => engineGap(status, rule) === null)
+  if (best === undefined || version === undefined) return null
+  return { version, better: version === best ? null : best }
 }
 
 /** Null for an id that is not in the list. */

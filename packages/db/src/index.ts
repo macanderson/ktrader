@@ -41,6 +41,7 @@ export {
   setBotLimits,
   setBotMoney,
   setBotPlan,
+  startOver,
   startPaperRun,
   stopBot,
   writeBotStatus,

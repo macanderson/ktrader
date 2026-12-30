@@ -638,6 +638,29 @@ export const startPaperRun = (
   }))
 
 /**
+ * Starts the paper bot over on one rule, as one change: a new paper account with the
+ * money and the limits of a first start, the rule on duty, and the switch on until the
+ * owner stops it. A run that is under way ends, a paper run too. It sets everything that
+ * a damaged document can lose, so it also starts a bot whose settings are gone.
+ */
+export const startOver = (
+  store: DocumentStore,
+  owner: BotOwner,
+  now: number,
+  rule: Rule
+): Promise<void> =>
+  changeBotControl(store, owner, now, () => ({
+    enabled: true,
+    armedTs: now,
+    armedUntil: null,
+    flattenOnStop: false,
+    mode: "paper",
+    plan: planFor(rule),
+    limits: PAPER_LIMITS,
+    money: { ...DEFAULT_MONEY, openedTs: now },
+  }))
+
+/**
  * Puts a strategy version, or a rule of the owner's own, on duty. A bot that may trade
  * goes on with it by itself: it ends the run of the old rule and starts one for the new
  * rule at its next look. A bot that is off trades it from the next start on.

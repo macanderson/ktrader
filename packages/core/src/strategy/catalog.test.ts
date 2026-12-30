@@ -5,6 +5,8 @@ import type { Rule } from "../rule"
 import { EVERY_MINUTE, LEARNED_ODDS } from "../rules/learned-odds"
 import { parseRule, ruleHash } from "../rules/schema"
 import {
+  BEST_VERSIONS,
+  bestFor,
   bodyHash,
   findStrategy,
   findVersion,
@@ -212,5 +214,35 @@ describe("the version of a rule", () => {
     expect(versionName(findVersion("learned-odds@2")!)).toBe(
       "Learned odds 2: every minute"
     )
+  })
+})
+
+describe("the best setup", () => {
+  it("names versions of the catalog, each once", () => {
+    expect(BEST_VERSIONS.length).toBeGreaterThan(0)
+    expect(new Set(BEST_VERSIONS).size).toBe(BEST_VERSIONS.length)
+    for (const id of BEST_VERSIONS) expect(findVersion(id)?.id).toBe(id)
+  })
+
+  it("has a version for every bot, also for one of the first engine", () => {
+    for (const status of [null, {}, { engine: 1 }])
+      expect(bestFor(status)).not.toBeNull()
+  })
+
+  it("is the best that the bot's engine can trade, and names a better one that needs a newer bot", () => {
+    const first = findVersion("learned-odds@5")
+    const newer = STRATEGY_VERSIONS.find(({ rule }) => engineNeeded(rule) > 1)
+    if (!first || !newer) throw new Error("The catalog has no such versions.")
+    const ids = [newer.id, first.id]
+    const best = { version: newer, better: null }
+    expect(bestFor({}, ids)).toEqual({ version: first, better: newer })
+    expect(bestFor({ engine: engineNeeded(newer.rule) }, ids)).toEqual(best)
+    // No bot has reported, so none has to read the rule yet.
+    expect(bestFor(null, ids)).toEqual(best)
+    expect(bestFor({}, [newer.id])).toBeNull()
+    expect(bestFor({}, [first.id, newer.id])).toEqual({
+      version: first,
+      better: null,
+    })
   })
 })

@@ -133,18 +133,24 @@ The Bot page and the Strategies page call these functions of `@ktrader/db`. Each
 changes `control.json` of the bot whose owner it gets (`BotOwner`, with `side: "real"` or
 `"paper"`) and raises its `revision`.
 
-| Function                                                       | What it does                                                                                                                |
-| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `armBot(store, owner, now, forMs, withMoney)`                  | Starts the bot on the strategy it is assigned, until `now + forMs`, or until its owner stops it with null. Ends a paper run |
-| `stopBot(store, owner, now, sells)`                            | Switches the bot off (`enabled: false`). The run ends as `stopped_by_owner`, and what waits is canceled                     |
-| `assignRule(store, owner, now, rule)`                          | Another strategy. A bot that is on changes over at its next look. Ends a paper run                                          |
-| `setBotLimits(store, owner, now, limits)`                      | New limits. They apply at the next look, also to a run that is under way                                                    |
-| `setBotMoney(store, owner, now, settings, limits, newAccount)` | The size of the trades and the limits, and on paper the account, as one change. See "Money and trade size"                  |
-| `startPaperRun(store, owner, now, isNew, forMs)`               | Starts the paper bot on the paper run, or lets it go on. See "The paper run"                                                |
-| `clearBotOrder(store, owner, now, clientId)`                   | Gives an order without an answer up for lost. See "Orders"                                                                  |
-| `setBotPlan(store, owner, now, {mode, plan, flattenOnStop})`   | The rule, where to trade it, and whether a stop also sells. No page calls it. It is for the demo exchange                   |
-| `readBotControl(store, owner)`                                 | The commands as the bot reads them. A missing or damaged document reads as off                                              |
-| `readBotStatus(store, owner)`                                  | The bot's last status. Null when it never wrote one                                                                         |
+| Function                                                       | What it does                                                                                                                                                                          |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `armBot(store, owner, now, forMs, withMoney)`                  | Starts the bot on the strategy it is assigned, until `now + forMs`, or until its owner stops it with null. Ends a paper run                                                           |
+| `stopBot(store, owner, now, sells)`                            | Switches the bot off (`enabled: false`). The run ends as `stopped_by_owner`, and what waits is canceled                                                                               |
+| `assignRule(store, owner, now, rule)`                          | Another strategy. A bot that is on changes over at its next look. Ends a paper run                                                                                                    |
+| `startOver(store, owner, now, rule)`                           | Paper only, as one change: a new account with `DEFAULT_MONEY` and `PAPER_LIMITS`, the rule on duty, and the bot on until its owner stops it. Ends the run that is on, a paper run too |
+| `setBotLimits(store, owner, now, limits)`                      | New limits. They apply at the next look, also to a run that is under way                                                                                                              |
+| `setBotMoney(store, owner, now, settings, limits, newAccount)` | The size of the trades and the limits, and on paper the account, as one change. See "Money and trade size"                                                                            |
+| `startPaperRun(store, owner, now, isNew, forMs)`               | Starts the paper bot on the paper run, or lets it go on. See "The paper run"                                                                                                          |
+| `clearBotOrder(store, owner, now, clientId)`                   | Gives an order without an answer up for lost. See "Orders"                                                                                                                            |
+| `setBotPlan(store, owner, now, {mode, plan, flattenOnStop})`   | The rule, where to trade it, and whether a stop also sells. No page calls it. It is for the demo exchange                                                                             |
+| `readBotControl(store, owner)`                                 | The commands as the bot reads them. A missing or damaged document reads as off                                                                                                        |
+| `readBotStatus(store, owner)`                                  | The bot's last status. Null when it never wrote one                                                                                                                                   |
+
+The card "Our best setup" on the paper side of the Bot page (`apps/web/app/bot/best-setup.tsx`)
+sends `startOver` with one click. Its strategy is the first of `BEST_VERSIONS` in
+`packages/core/src/strategy/catalog.ts` that the bot's engine can trade (`bestFor`). The card is
+gone while the bot runs exactly that. To offer a better strategy, put its id first in that list.
 
 After the owner's stop the bot holds its positions to the result, unless `flattenOnStop` is set.
 It trades again only after a new start.
