@@ -72,10 +72,11 @@ const LISTED = [
                 type: "percent",
                 key: "risk",
                 label: "Share of the Kelly stake",
-                help: "The Kelly stake grows with the edge: the better the odds against the price, the bigger the bet. 100% swings the hardest.",
+                help: "The Kelly stake grows with the edge: the better the odds against the price, the bigger the bet. 100% is the whole Kelly stake, and 50% is half of it.",
                 default: KELLY_ONE / 2,
                 min: 1,
-                max: KELLY_ONE,
+                // Any share above nothing. No suggestion costs more than the bankroll, and that is the only bound.
+                max: Number.MAX_SAFE_INTEGER,
                 names: RISK_PROFILES,
                 scope: "account",
                 needs: "live",

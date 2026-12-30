@@ -23,12 +23,12 @@ const problemsOf = (changes: Partial<AccountDraft>) => {
 }
 
 describe("the money of a run", () => {
-  it("opens with a hundred dollars, half of the Kelly stake and 2,000 contracts", () => {
+  it("opens with a hundred dollars, half of the Kelly stake and no largest order", () => {
     expect(FIRST_ACCOUNT).toMatchObject({
       start: 100,
       sizing: "kelly",
       amounts: { kelly: 50 },
-      mostContracts: 2_000,
+      mostContracts: null,
     })
     expect(accountOf(FIRST_ACCOUNT)).toEqual(DEFAULT_ACCOUNT)
   })
@@ -77,10 +77,8 @@ describe("the money of a run", () => {
       mostContracts: "Enter a whole number, 1 or more.",
     })
     expect(problemsOf({ start: 0 })?.start).toBe("Enter at least $0.01.")
-    const amounts = { ...FIRST_ACCOUNT.amounts, kelly: 101, contracts: 0 }
-    expect(problemsOf({ amounts })?.amount).toBe(
-      "Enter more than 0% and up to 100%."
-    )
+    const amounts = { ...FIRST_ACCOUNT.amounts, kelly: 0, contracts: 0 }
+    expect(problemsOf({ amounts })?.amount).toBe("Enter more than 0%.")
     expect(problemsOf({ amounts, sizing: "contracts" })?.amount).toBe(
       "Enter a whole number, 1 or more."
     )
@@ -88,11 +86,52 @@ describe("the money of a run", () => {
     expect(problemsOf({ amounts, sizing: "percent" })).toBeNull()
   })
 
+  it("takes any share of the Kelly stake above nothing, also more than the whole of it", () => {
+    const kelly = (amount: number) => ({
+      ...FIRST_ACCOUNT,
+      sizing: "kelly" as const,
+      amounts: { ...FIRST_ACCOUNT.amounts, kelly: amount },
+    })
+    expect(accountOf(kelly(100)).money.sizing).toEqual({
+      kind: "kelly",
+      fraction: 1,
+    })
+    expect(accountOf(kelly(250)).money.sizing).toEqual({
+      kind: "kelly",
+      fraction: 2.5,
+    })
+    expect(accountOf(kelly(0.5)).money.sizing).toEqual({
+      kind: "kelly",
+      fraction: 0.005,
+    })
+    // The form shows such a run again as it was typed.
+    expect(accountDraft(accountOf(kelly(250))).amounts.kelly).toBe(250)
+    for (const none of [0, -50, Infinity])
+      expect(problemsOf(kelly(none))?.amount).toBe("Enter more than 0%.")
+  })
+
+  it("takes a share of the account up to all of it", () => {
+    const share = (amount: number) => ({
+      ...FIRST_ACCOUNT,
+      sizing: "percent" as const,
+      amounts: { ...FIRST_ACCOUNT.amounts, percent: amount },
+    })
+    expect(accountOf(share(100)).money.sizing).toEqual({
+      kind: "percent",
+      percent: 100,
+    })
+    // No trade can cost more than the account holds.
+    for (const wrong of [0, 100.01, 250])
+      expect(problemsOf(share(wrong))?.amount).toBe(
+        "Enter more than 0% and up to 100%."
+      )
+  })
+
   it("knows when another run would make the same money", () => {
     const same = accountOf(FIRST_ACCOUNT)
     expect(sameAccount(DEFAULT_ACCOUNT, same)).toBe(true)
     expect(sameAccount(same, { ...same, start: 500 * DOLLAR })).toBe(false)
-    expect(sameAccount(same, { ...same, mostContracts: null })).toBe(false)
+    expect(sameAccount(same, { ...same, mostContracts: 2_000 })).toBe(false)
     const other = accountOf({ ...FIRST_ACCOUNT, sizing: "percent" })
     expect(sameAccount(same, other)).toBe(false)
   })

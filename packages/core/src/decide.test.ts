@@ -406,15 +406,22 @@ describe("how much to buy", () => {
   /** Money for a trade at 50¢ and a fee of 1.75¢ that is worth 56¢: the Kelly stake is 8.81% of the bankroll. */
   const all = { quote: { ...quoteOf(4_900, 5_000), askQty: 5_000_000 } }
 
-  it("is any share of the Kelly stake, up to the whole of it", () => {
+  it("is any share of the Kelly stake, also more than the whole of it", () => {
     const kelly = (0.56 - 0.5175) / (1 - 0.5175)
-    for (const kellyShare of [0.0123, 0.1, 0.5, 0.75, 1])
+    for (const kellyShare of [0.0123, 0.1, 0.5, 0.75, 1, 1.5, 2.5])
       expect(trade({ ...all, kellyShare }).contracts, `${kellyShare}`).toBe(
         Math.floor((kellyShare * kelly * 10_000) / 0.5175)
       )
     expect(trade({ ...all, kellyShare: undefined }).contracts).toBe(
       trade({ ...all, kellyShare: 1 }).contracts
     )
+  })
+
+  it("spends all the money that is left when the share asks for more", () => {
+    // Twenty times the Kelly stake of 8.81% is more than the bankroll of $10,000.
+    const most = Math.floor(10_000 / 0.5175)
+    expect(trade({ ...all, kellyShare: 20 }).contracts).toBe(most)
+    expect(trade({ ...all, kellyShare: 1_000 }).contracts).toBe(most)
   })
 
   it("follows the edge at every price, with no ceiling of its own", () => {

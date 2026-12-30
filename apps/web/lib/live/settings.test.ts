@@ -70,7 +70,7 @@ describe("readSettings", () => {
       { risk: "bold" },
       { risk: "toString" },
       { risk: 0 },
-      { risk: 10_001 },
+      { risk: -5_000 },
       { risk: 12.5 },
       { maxTrade: -10_000 },
       { maxTrade: 9_999 },
@@ -87,6 +87,11 @@ describe("readSettings", () => {
       })
     }
   })
+})
+
+it("keeps a share above the whole Kelly stake", () => {
+  for (const risk of [10_001, 25_000, 1_000_000])
+    expect(readSettings(JSON.stringify({ risk })).risk).toBe(risk)
 })
 
 describe("createSettingsStore", () => {

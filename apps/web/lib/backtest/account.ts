@@ -92,6 +92,13 @@ function contractsProblem(amount: number | null): string | null {
     : "Enter a whole number, 1 or more."
 }
 
+/** A share of the Kelly stake: any share above nothing. More than 100% bets more than the whole stake. */
+function kellyProblem(amount: number | null): string | null {
+  if (amount === null) return NO_NUMBER
+  return amount > 0 && Number.isFinite(amount) ? null : "Enter more than 0%."
+}
+
+/** A share of the account in each trade. No trade can cost more than the account holds. */
 function shareProblem(amount: number | null): string | null {
   if (amount === null) return NO_NUMBER
   return amount > 0 && amount <= 100
@@ -103,7 +110,7 @@ const AMOUNT_PROBLEMS: Record<
   SizingKind,
   (amount: number | null) => string | null
 > = {
-  kelly: shareProblem,
+  kelly: kellyProblem,
   percent: shareProblem,
   dollars: dollarsProblem,
   contracts: contractsProblem,
