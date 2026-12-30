@@ -772,6 +772,29 @@ describe("the lock", () => {
     expect(setup.datasets[0]?.tested).toHaveLength(1)
   })
 
+  it("gives no second look to a rule that only waits for its minute, whichever of the two looked first", async () => {
+    // Only the bot waits. In every backtest the two make the same trades.
+    const entry = { kind: "edge", minEdge: 1, odds: "model" } as const
+    const plain = ruleWith({ every: 60, entry })
+    const waits = ruleWith({
+      every: 60,
+      entry: { ...entry, waitsForMinute: true },
+    })
+    for (const [one, twin] of [
+      [plain, waits],
+      [waits, plain],
+    ] as const) {
+      const tools = await desk()
+      const first = await committed(tools, one)
+      expect(reasonOf(await startRun(tools, lockedStart(first)))).toBe("ok")
+      const second = await committed(tools, twin)
+      expect(reasonOf(await startRun(tools, lockedStart(second)))).toBe(
+        "already_looked"
+      )
+      expect((await readSetup(tools)).datasets[0]?.tested).toHaveLength(1)
+    }
+  })
+
   it("keeps a look spent that was written down under another hash", async () => {
     const tools = await desk()
     const first = await committed(tools)

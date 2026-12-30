@@ -164,6 +164,7 @@ const shape = z.looseObject({
       maxEdge: number.optional(),
       odds: z.enum(["blended", "model"]),
       numbers: z.literal("nightly").optional(),
+      waitsForMinute: z.literal(true).optional(),
     }),
     z.looseObject({
       kind: z.literal("price_move"),

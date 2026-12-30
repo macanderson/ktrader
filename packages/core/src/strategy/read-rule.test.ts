@@ -34,6 +34,18 @@ const NEWER = [
       },
     },
   },
+  {
+    id: "waits-for-the-minute",
+    rule: {
+      ...EVERY_MINUTE,
+      entry: {
+        kind: "edge",
+        minEdge: 1,
+        odds: "blended",
+        waitsForMinute: true,
+      },
+    },
+  },
 ] as const
 
 describe("readRule", () => {
