@@ -371,6 +371,28 @@ describe("what is held and what waits", () => {
     )
   })
 
+  it("says a target with the decimals of its own market", () => {
+    const reading = readingWith({ positions: [position] })
+    // A coin that costs little settles on four decimals, and its market says so.
+    const cheap = { ...spec, floorStrike: 2.1234, decimals: 4 }
+    const view = viewWith({
+      reading,
+      current: { spec: cheap, quote: quote(NOW, 5_300, 5_500) },
+    })
+    expect(view).toMatchObject({ target: 2.1234, decimals: 4 })
+    const [held] = view.holdings
+    expect(held).toMatchObject({ target: 2.1234, decimals: 4 })
+    expect(held && goalWords(held)).toContain("ends below $2.1234.")
+    // Two decimals would say another level than the one that decides.
+    expect(held && goalWords({ ...held, decimals: undefined })).toContain(
+      "ends below $2.12."
+    )
+    // The step below a round level is added back in the market's own decimals.
+    expect(
+      held && goalWords({ ...held, target: 1.9899, decimals: 4 })
+    ).toContain("ends below $1.99.")
+  })
+
   it("names no price for selling when the newest one is old", () => {
     const reading = readingWith({ positions: [position] })
     const current = { spec, quote: quote(NOW - 11 * SECOND, 5_300, 5_500) }

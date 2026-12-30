@@ -304,7 +304,8 @@ function BotCall({
   onOwnPrice: SaveOwnPrice
 }) {
   const view = useLiveView()
-  const { window, live, isOld, bought, own, target, isOtherRule } = view
+  const { window, live, isOld, bought, own, target, decimals, isOtherRule } =
+    view
   const side = sideOfInterest(view)
   const seen = live?.sides.find((each) => each.side === side) ?? null
   const word = side === null ? null : callWord("updown", side)
@@ -315,7 +316,7 @@ function BotCall({
       description={
         window === null
           ? "No contract trades right now"
-          : `${timeRange(window.openTs, window.closeTs)}${target === null ? "" : `, UP wins at ${strike(target)} or above`}`
+          : `${timeRange(window.openTs, window.closeTs)}${target === null ? "" : `, UP wins at ${strike(target, decimals)} or above`}`
       }
     >
       <div className={cn(CARD, "@container/call grid gap-6 p-5 md:p-7")}>
