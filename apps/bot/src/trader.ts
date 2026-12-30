@@ -618,6 +618,9 @@ const newsOf = (status: BotStatus & BotStatusDetails): string =>
     prices: status.prices && { source: status.prices.source },
   })
 
+/** How often the bot asks for the cash on Kalshi's other exchanges. Nothing is decided by it: it stands on the Bot page. */
+const ELSEWHERE_MS = 60_000
+
 const dollarWords = (micros: Micros): string =>
   `$${(micros / DOLLAR).toFixed(2)}`
 
@@ -789,6 +792,8 @@ export class Trader {
   private bookedAt = -Infinity
   /** When the cash at the exchange is asked for, and what a refusal for lack of money said about it. */
   private cash = new CashWatch()
+  /** Cash of the account on Kalshi's other exchanges, for the status alone. Null until the exchange has said. */
+  private cashElsewhere: Micros | null = null
   /** Since when the books and the exchange hold something else on a market the bot follows. Null while they agree. */
   private apartSince: number | null = null
   /** By order that a turn sent: the rule's memory of its market before that turn, so that a refusal for lack of money gives the turn back. */
@@ -1335,6 +1340,7 @@ export class Trader {
     this.venue?.gateway.stop()
     this.venue = null
     this.cash = new CashWatch()
+    this.cashElsewhere = null
     this.fresh = null
     this.venueState = "none"
     this.venueProblem = why
@@ -4369,6 +4375,7 @@ export class Trader {
     const venue = this.venue
     const isOpen = this.venueState === "ready" || this.venueState === "watching"
     if (!isOpen || !venue) return
+    const { gateway } = venue
     if (this.isCashDue(draft, now)) {
       if (this.isAskingPositions) {
         this.cash.miss()
@@ -4377,7 +4384,6 @@ export class Trader {
       this.cash.ask(now)
       const ask = ++this.positionAsk
       this.isAskingPositions = true
-      const { gateway } = venue
       // On paper the gateway's books are these books, so there is no other cash to ask for.
       const cash =
         draft.mode === "paper"
@@ -4401,6 +4407,14 @@ export class Trader {
         }
       )
     }
+    if (gateway.cashElsewhere && this.isDue("elsewhere", now, ELSEWHERE_MS))
+      gateway.cashElsewhere().then(
+        (cash) => {
+          if (this.venue === venue) this.cashElsewhere = cash
+        },
+        // The last number stays. Nothing is decided by it, and the next question is a minute away.
+        () => undefined
+      )
     const { findResult } = this.options
     if (!findResult) return
     // Also where two runs hold opposite sides, so that the account holds nothing: each of them needs the result.
@@ -4657,6 +4671,7 @@ export class Trader {
       // The page puts them beside the profit as it was booked.
       limits: limitsBeside(bookedLosses(account, now), limits, lost),
       worth: accountValue(account.cash, openPositions(account)),
+      ...(this.cashElsewhere && { cashElsewhere: this.cashElsewhere }),
       edge: this.edgeStatus(saved, now),
       cash: account.cash,
       atRisk: totalRisk(openPositions(account), orders, this.feesOf(saved)),

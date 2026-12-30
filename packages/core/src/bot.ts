@@ -900,6 +900,8 @@ export interface BotStatusDetails {
   shares?: boolean
   /** What the account is worth right now: its cash, and what is open at what it cost. Stakes and shares of the account are worked out from it. */
   worth?: Micros
+  /** Cash of the account that is not in `cash`, because Kalshi keeps it on another of its exchanges, where the bot cannot use it. Left out while there is none or nobody could ask. */
+  cashElsewhere?: Micros
   /** How much of the edge that the rule expected the trades of the strategy on duty brought in, and what that does to the stakes. Without a run it is about the strategy that is assigned. Null when there is none, and for several strategies at once: each has its own in `legs`. */
   edge?: EdgeStatus | null
   /** True for a bot that can trade a plan of several strategies. An older one takes commands with such a plan for damaged and stays off. */

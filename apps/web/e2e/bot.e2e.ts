@@ -654,6 +654,14 @@ test.describe("Bot", () => {
       "The bot trades the setup with the trading settings of this page, which stay as they are."
     )
     await expect(best).toContainText("It begins when you start the bot.")
+    // Kalshi keeps some of the cash where the bot cannot use it.
+    const status = panel(main, "Bot status")
+    await expect(status).toContainText(
+      "Another $25.00 is in your Kalshi account, outside the part for crypto. The bot can't use it there."
+    )
+    await expect(
+      status.getByRole("link", { name: "Move it on Kalshi" })
+    ).toHaveAttribute("href", "https://kalshi.com/account/exchange-indexes")
     await looksRight(page, "bot-real-setups")
     await best
       .getByRole("button", { name: /: Four coins, five strategies$/ })
@@ -664,7 +672,7 @@ test.describe("Bot", () => {
     await expect(main).toContainText(
       "5 strategies are assigned. The next start trades them."
     )
-    await expect(panel(main, "Bot status")).toContainText("Nothing trades now.")
+    await expect(status).toContainText("Nothing trades now.")
     await expect(
       main.getByRole("button", { name: "Start the bot" })
     ).toBeVisible()
