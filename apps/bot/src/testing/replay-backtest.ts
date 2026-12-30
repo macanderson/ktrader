@@ -1,0 +1,95 @@
+/**
+ * The orders of a backtest. `runBacktest` only tells its trades, and there every buy of
+ * a window is part of one trade. So this runs the same account over the same markets
+ * and writes down each order as it goes out. That it is the same run is proven by its
+ * result, which has to be the one of `runBacktest` to the last micro-dollar.
+ */
+import type {
+  AccountResult,
+  AccountSettings,
+  BacktestResult,
+  MarketBars,
+  Rule,
+} from "@ktrader/core"
+import { BOT_REACTION } from "@ktrader/core"
+import { learnFrom, trustOn } from "@ktrader/core/learning/trust"
+import type { Night } from "@ktrader/core/learning/trust"
+import { STANDARD_FEES } from "@ktrader/core/risk/account"
+import { runAccount } from "@ktrader/core/sim/account"
+import { runBacktest } from "@ktrader/core/sim/backtest"
+import { startReplay } from "@ktrader/core/sim/replay"
+import { FINE_TAILS, WHOLE_CENTS } from "@ktrader/core/ticks"
+
+import type { Days } from "./replay-markets"
+
+/** One order to get in, from either side. */
+export interface SentOrder {
+  ticker: string
+  /** When it was decided. */
+  ts: number
+  book: "bid" | "ask"
+  /** Its limit, as a YES price. */
+  price: number
+  qty: number
+}
+
+export interface BacktestOrders {
+  orders: SentOrder[]
+  nights: Night[]
+  result: BacktestResult
+  account: AccountResult
+}
+
+export function ordersOfBacktest(
+  { all, traded }: Days,
+  rule: Rule,
+  settings: AccountSettings
+): BacktestOrders {
+  const from = traded[0]?.openTs ?? 0
+  const to = traded.at(-1)?.closeTs ?? 0
+  const result = runBacktest({
+    rule,
+    reaction: BOT_REACTION,
+    // The days before the traded one only teach. Markets that close after this are the ones that count.
+    dataset: { id: "made-up", version: "1", lockedFrom: from },
+    markets: all,
+    locked: true,
+    tried: 1,
+    account: settings,
+  })
+  const { nights } = learnFrom(null, all)
+  const orders: SentOrder[] = []
+  const account = runAccount({
+    rule,
+    markets: traded.filter(({ kind }) => kind === rule.market),
+    from,
+    to,
+    settings,
+    fees: STANDARD_FEES,
+    seed: 1,
+    start: (market: MarketBars, { sizeOf, fit }) =>
+      startReplay(market, {
+        rule,
+        delayMs: BOT_REACTION.delayMs,
+        fees: STANDARD_FEES,
+        bands: market.kind === "updown" ? FINE_TAILS : WHOLE_CENTS,
+        trust: trustOn(nights, market.openTs),
+        isQuiet: () => false,
+        sizeOf,
+        fit(order, ts, held, entries) {
+          const qty = fit(order, ts, held, entries)
+          // The account is asked once more when an order arrives. By then it has an id.
+          if (qty > 0 && !("clientId" in order))
+            orders.push({
+              ticker: market.ticker,
+              ts,
+              book: order.book,
+              price: order.price,
+              qty,
+            })
+          return qty
+        },
+      }),
+  })
+  return { orders, nights, result, account }
+}

@@ -1,0 +1,296 @@
+/**
+ * Runs the real trader on paper over a day of made-up events, the way `start.ts` runs
+ * it: one look after the other, a quarter of a second apart, and a look that takes long
+ * delays the next one. Time only moves when this moves it.
+ */
+import type {
+  AccountSettings,
+  Fill,
+  LiveEvent,
+  MarketBars,
+  Order,
+  RiskLimits,
+  Rule,
+} from "@ktrader/core"
+import type { Night } from "@ktrader/core/learning/trust"
+import type { Tally } from "@ktrader/core/records/turn-counts"
+import { sinceTurn } from "@ktrader/core/sim/rule-engine"
+import type { DocumentStore } from "@ktrader/db"
+import { changeBotControl, memoryStore } from "@ktrader/db"
+
+import { createPaperGateway } from "../paper-gateway"
+import { Trader } from "../trader"
+import type { TraderOptions } from "../trader"
+import { OWNER } from "./bench"
+import type { SentOrder } from "./replay-backtest"
+import type { Arrival } from "./replay-feed"
+import { MINUTE, SECOND } from "./replay-markets"
+import { engineWithOdds } from "./replay-odds"
+
+/** As in `start.ts`. */
+const LOOK_EVERY_MS = 250
+/** Far from a turn nothing can happen that the bot decides on, so it looks less often there. That keeps a day short. */
+const QUIET_LOOK_MS = 5 * SECOND
+const BUSY_BEFORE = 12 * SECOND
+const BUSY_AFTER = 8 * SECOND
+
+/** One buy of the bot, with what became of it. */
+export interface BotOrder extends SentOrder {
+  clientId: string
+  /** When it left for the exchange. */
+  sentTs: number
+  /** How long after its turn it was decided. */
+  lateMs: number
+  filledQty: number
+  /** The average price of what filled, as a YES price. */
+  filledAt: number | null
+}
+
+/** A process that ends and one that takes its place. */
+export interface Restart {
+  at: number
+  /** `handover`: the old one is told to stop, as by an update. `crash`: it is gone without a word. */
+  kind: "handover" | "crash"
+  /** From the end of the old process to the first look of the new one. */
+  downMs: number
+}
+
+export interface BotRun {
+  arrivals: readonly Arrival[]
+  /** Where the odds come from. */
+  markets: readonly MarketBars[]
+  nights: readonly Night[]
+  rule: Rule
+  settings: AccountSettings
+  limits?: Partial<RiskLimits>
+  /** How long after a full quarter of a second its looks come. A look never falls on the turn itself. */
+  phaseMs?: number
+  /** How far the bot's own clock is ahead of the true time. */
+  clockAheadMs?: number
+  /** Every look is asked for twice in the same moment. */
+  looksTwice?: boolean
+  restart?: Restart
+  /** Puts something between the bot and its documents, for example a delay. */
+  storeOf?: (store: DocumentStore) => DocumentStore
+  /** For a store that takes its time: moves the timers of the test by so many milliseconds. */
+  passTime?: (ms: number) => Promise<void>
+  engineOf?: (now: number) => ReturnType<typeof engineWithOdds>
+}
+
+export interface BotResult {
+  orders: BotOrder[]
+  /** What the account is worth when everything has its result. */
+  end: number
+  /** The bot's own count of the run. */
+  counts: Tally
+  trader: Trader
+}
+
+const NO_LIMITS: RiskLimits = {
+  maxOrderContracts: null,
+  maxMarketLoss: null,
+  maxOpenLoss: null,
+  maxDailyLoss: null,
+  maxTotalLoss: null,
+  maxDrawdown: null,
+  maxOrdersPerMinute: null,
+  maxOpenOrders: null,
+  // The two technical ones, as every bot has them.
+  maxQuoteAgeMs: 5_000,
+  minSecondsToClose: 5,
+}
+
+const settle = (): Promise<void> => new Promise((done) => setImmediate(done))
+
+export async function runBot(run: BotRun): Promise<BotResult> {
+  const { arrivals, markets, nights, rule, settings, restart } = run
+  const { phaseMs = 90, clockAheadMs = 0, passTime } = run
+  const [first, last] = [arrivals[0], arrivals.at(-1)]
+  if (!first || !last) throw new Error("There is nothing to run the bot on.")
+  const documents = memoryStore()
+  const store = run.storeOf?.(documents) ?? documents
+  /** What the clock on the bot's computer says at the true time `ts`. */
+  const clockAt = (ts: number): number => ts + clockAheadMs
+
+  const orders = new Map<string, BotOrder>()
+  let clock = first.at
+  let processes = 0
+  let heard = 0
+  /** What a new process is told when it connects: the list, and the newest price of every contract. */
+  const shown = new Map<string, LiveEvent>()
+
+  const open =
+    (holder: string): TraderOptions["open"] =>
+    (_mode, account, now) => {
+      const gateway = createPaperGateway({ account, id: holder, now })
+      const place = gateway.place.bind(gateway)
+      gateway.place = (request) => {
+        const market = markets.find(({ ticker }) => ticker === request.ticker)
+        const decided = decidedAt(request.clientId) ?? clock
+        const late = sinceTurn(MINUTE, market?.closeTs ?? 0, decided)
+        orders.set(request.clientId, {
+          clientId: request.clientId,
+          ticker: request.ticker,
+          ts: decided - late,
+          sentTs: clock,
+          lateMs: late,
+          book: request.book,
+          price: request.price,
+          qty: request.qty,
+          filledQty: 0,
+          filledAt: null,
+        })
+        return place(request)
+      }
+      gateway.onFill(({ clientId, price, qty }: Fill) => {
+        const order = orders.get(clientId)
+        if (!order) return
+        const before = (order.filledAt ?? 0) * order.filledQty
+        order.filledQty += qty
+        order.filledAt = (before + price * qty) / order.filledQty
+      })
+      return {
+        gateway,
+        quietSinceTs: () => gateway.quietSinceTs,
+        hear: (event, at) => {
+          gateway.hear(event, at)
+        },
+        advance: (at) => {
+          gateway.advance(at)
+        },
+      }
+    }
+
+  const start = () => {
+    const holder = `process-${++processes}`
+    const engine =
+      run.engineOf?.(clock) ?? engineWithOdds(markets, nights, clock)
+    const trader = new Trader({
+      store,
+      viewer: OWNER,
+      holder,
+      switches: { allowDemo: false },
+      paperCash: settings.start,
+      shiftEndsTs: null,
+      engine,
+      open: open(holder),
+    })
+    const hear = (event: LiveEvent): void => {
+      engine.push(event)
+      trader.hear(event, clockAt(clock))
+    }
+    for (const event of shown.values()) hear(event)
+    return { trader, hear }
+  }
+
+  let bot: ReturnType<typeof start> | null = start()
+  /** When this order was written into the books, in true time. */
+  const decidedAt = (clientId: string): number | null => {
+    const order: Order | undefined = bot?.trader.state?.ledger[clientId]?.order
+    return order ? order.createdTs - clockAheadMs : null
+  }
+
+  await changeBotControl(documents, OWNER, clockAt(clock), () => ({
+    enabled: true,
+    mode: "paper",
+    plan: { kind: "rule", rule, counted: false, checksum: null },
+    limits: { ...NO_LIMITS, ...run.limits },
+    money: { ...settings.money, bankroll: settings.start, openedTs: 0 },
+    armedTs: clockAt(clock),
+    armedUntil: null,
+    flattenOnStop: false,
+  }))
+
+  /** Goes on to `ts` and hands over everything that arrives until then. */
+  const goTo = (ts: number): void => {
+    for (let next = arrivals[heard]; next && next.at <= ts;) {
+      clock = Math.max(clock, next.at)
+      const { event } = next
+      const about =
+        event.type === "quotes" || event.type === "book" ? "price" : ""
+      if (event.type === "markets" || about) {
+        const key =
+          event.type === "book" ? `book ${event.book.ticker}` : event.type
+        shown.delete(key)
+        shown.set(key, event)
+      }
+      bot?.hear(event)
+      next = arrivals[++heard]
+    }
+    clock = Math.max(clock, ts)
+  }
+
+  /** One look, and all the time that it takes. */
+  const look = async (trader: Trader): Promise<void> => {
+    let isDone = false
+    const looks = [trader.look(clockAt(clock))]
+    if (run.looksTwice) looks.push(trader.look(clockAt(clock)))
+    const all = Promise.all(looks).then(() => {
+      isDone = true
+    })
+    if (!passTime) return all
+    await settle()
+    while (!isDone) {
+      goTo(clock + 10)
+      await passTime(10)
+      await settle()
+    }
+  }
+
+  const isBusy = (ts: number): boolean => {
+    const into = ((ts % MINUTE) + MINUTE) % MINUTE
+    return into <= BUSY_AFTER || into >= MINUTE - BUSY_BEFORE
+  }
+  const end = last.at + 10 * SECOND
+  let next = first.at + phaseMs
+  let waits = restart
+  let returnsAt = Infinity
+  while (next <= end) {
+    goTo(next)
+    if (waits && clock >= waits.at) {
+      if (waits.kind === "handover" && bot) {
+        bot.trader.leave()
+        while (!bot.trader.isGone) {
+          await look(bot.trader)
+          await settle()
+          goTo(clock + LOOK_EVERY_MS)
+        }
+      }
+      bot = null
+      returnsAt = clock + waits.downMs
+      waits = undefined
+    }
+    if (bot === null && clock >= returnsAt) bot = start()
+    const started = clock
+    if (bot) {
+      await look(bot.trader)
+      // Answers of the gateway arrive between two looks.
+      await settle()
+      // Another look in the same moment, once the first one is over.
+      if (run.looksTwice) await look(bot.trader)
+    }
+    const isNear = isBusy(started) || (waits && waits.at - started < MINUTE)
+    next = Math.max(
+      clock,
+      started + (isNear || !bot ? LOOK_EVERY_MS : QUIET_LOOK_MS)
+    )
+    if (passTime && clock < next) {
+      const passed = next - clock
+      goTo(next)
+      await passTime(passed)
+    }
+  }
+  if (!bot) throw new Error("The bot never came back.")
+  const { trader } = bot
+  const { state } = trader
+  if (!state) throw new Error("The bot has no books.")
+  return {
+    orders: [...orders.values()],
+    end: Object.values(state.account.positions).reduce(
+      (sum, { cost }) => sum + cost,
+      state.account.cash
+    ),
+    counts: trader.status?.counts?.run ?? {},
+    trader,
+  }
+}

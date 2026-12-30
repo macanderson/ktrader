@@ -1,0 +1,71 @@
+/**
+ * Made-up markets for the tests that hold the bot against the backtest: Bitcoin
+ * walks at random, a contract costs what its chance is worth, and odds of ours know
+ * a little of the result, so that a rule finds something to buy. The same seed gives
+ * the same days, and none of it is market data.
+ */
+import type { MarketBars } from "@ktrader/core"
+import { createRandom } from "@ktrader/core/math/random"
+import { fairMarkets, OPEN } from "@ktrader/core/sim/testing"
+
+export const SECOND = 1_000
+export const MINUTE = 60 * SECOND
+export const DAY = 24 * 60 * MINUTE
+/** Midnight UTC of the day that is traded. The days before it only teach how far our odds can be trusted. */
+export const TRADED_DAY = Math.floor(OPEN / DAY) * DAY
+/** The trust in our odds starts after two weeks with results. */
+const DAYS_BEFORE = 15
+
+export interface Days {
+  /** Every market, those of the days before included. This is what a backtest gets. */
+  all: MarketBars[]
+  /** The markets that are traded, the first to open first. */
+  traded: MarketBars[]
+}
+
+export interface DaysOptions {
+  seed: number
+  /** How many of the traded day's windows there are, from midnight on. All 96 unless said otherwise. */
+  windows?: number
+  /** How far our odds lean from the price toward the result they expect: 0.15 is a seventh of the way. */
+  lean?: number
+  /** How often they expect the right one. */
+  right?: number
+}
+
+const PER_DAY = 96
+
+/** Fifteen days of 15-minute windows to learn from, and one that is traded. */
+export function madeUpDays({
+  seed,
+  windows = PER_DAY,
+  lean = 0.15,
+  right = 0.65,
+}: DaysOptions): Days {
+  const random = createRandom(seed + 1_000)
+  const before = DAYS_BEFORE * PER_DAY
+  const first = TRADED_DAY - DAYS_BEFORE * DAY
+  const all = fairMarkets({
+    seed,
+    count: before + windows,
+    bars: 15,
+    stepMs: MINUTE,
+  }).map((market, number): MarketBars => {
+    const openTs = first + number * 15 * MINUTE
+    const isRight = random.uniform() < right
+    const target = (market.result === "yes") === isRight ? 9_900 : 100
+    return {
+      ...market,
+      openTs,
+      closeTs: openTs + 15 * MINUTE,
+      odds: market.odds.map((_, bar) => {
+        // The backtest has no odds at the close itself.
+        if (bar === market.odds.length - 1) return 0
+        const middle =
+          ((market.bid[bar] ?? 0) + (market.ask[bar] || 10_000)) / 2
+        return Math.round(middle + lean * (target - middle))
+      }),
+    }
+  })
+  return { all, traded: all.slice(before) }
+}
