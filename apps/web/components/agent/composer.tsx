@@ -1,0 +1,151 @@
+"use client"
+
+/** Where a message to the agent is written, with the model and the effort that answer it. */
+import { Button } from "@ktrader/ui/components/button"
+import { Textarea } from "@ktrader/ui/components/textarea"
+import { InlineSelect } from "@ktrader/ui/kit/field"
+import { ArrowUpIcon, SquareIcon } from "lucide-react"
+import * as React from "react"
+
+import { LONGEST_MESSAGE } from "@/lib/agent/conversation"
+import {
+  type AgentSettingsShown,
+  EFFORT_NAMES,
+  panelChoice,
+  type Picked,
+} from "@/lib/agent/provider"
+
+export function Composer({
+  settings,
+  picked,
+  onPick,
+  isBusy,
+  onSend,
+  onStop,
+}: {
+  /** Null until the server has answered. */
+  settings: AgentSettingsShown | null
+  picked: Picked
+  onPick: (picked: Picked) => void
+  isBusy: boolean
+  onSend: (text: string) => void
+  onStop: () => void
+}) {
+  const [draft, setDraft] = React.useState("")
+  function send(): void {
+    if (draft.trim() === "" || isBusy) return
+    onSend(draft)
+    setDraft("")
+  }
+  return (
+    <form
+      className="border-t p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+      onSubmit={(event) => {
+        event.preventDefault()
+        send()
+      }}
+    >
+      <div className="rounded-xl border border-input transition-colors has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:ring-3 has-[textarea:focus-visible]:ring-ring/50 dark:bg-input/30">
+        <Textarea
+          aria-label="Message to the agent"
+          placeholder="Ask or tell it something"
+          value={draft}
+          maxLength={LONGEST_MESSAGE}
+          rows={1}
+          className="max-h-40 min-h-11 resize-none border-0 bg-transparent px-3 pt-2.5 shadow-none focus-visible:border-0 focus-visible:ring-0 dark:bg-transparent"
+          onChange={({ target }) => setDraft(target.value)}
+          onKeyDown={(event) => {
+            // Enter also ends a word in an input method for other scripts.
+            if (
+              event.key !== "Enter" ||
+              event.shiftKey ||
+              event.nativeEvent.isComposing
+            )
+              return
+            event.preventDefault()
+            send()
+          }}
+        />
+        <div className="flex items-center gap-1 p-1.5 pt-0">
+          <div className="flex min-w-0 flex-1 items-center gap-1">
+            {settings && (
+              <Answering
+                settings={settings}
+                picked={picked}
+                onPick={onPick}
+                isBusy={isBusy}
+              />
+            )}
+          </div>
+          {isBusy ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              aria-label="Stop"
+              className="touch-target"
+              onClick={onStop}
+            >
+              <SquareIcon aria-hidden="true" />
+            </Button>
+          ) : (
+            <Button
+              type="submit"
+              size="icon"
+              aria-label="Send"
+              className="touch-target"
+              disabled={draft.trim() === ""}
+            >
+              <ArrowUpIcon aria-hidden="true" />
+            </Button>
+          )}
+        </div>
+      </div>
+    </form>
+  )
+}
+
+/** Two lists at Anthropic. Any other provider has one model and one effort, which are only named. */
+function Answering({
+  settings,
+  picked,
+  onPick,
+  isBusy,
+}: {
+  settings: AgentSettingsShown
+  picked: Picked
+  onPick: (picked: Picked) => void
+  isBusy: boolean
+}) {
+  const choice = panelChoice(settings, picked)
+  if (!choice) {
+    const { model, effort } = settings.providers[settings.used]
+    return (
+      <p className="truncate px-1.5 text-xs text-muted-foreground">
+        {model}
+        {effort !== null && `, ${EFFORT_NAMES[effort].toLowerCase()} effort`}
+      </p>
+    )
+  }
+  return (
+    <>
+      <InlineSelect
+        label="Model"
+        value={choice.model}
+        choices={choice.models}
+        disabled={isBusy}
+        onChange={(model) => onPick({ ...picked, model })}
+      />
+      {choice.effort !== null && (
+        <InlineSelect
+          label="Effort"
+          className="shrink-0"
+          value={choice.effort}
+          choices={choice.efforts}
+          disabled={isBusy}
+          onChange={(effort) => onPick({ ...picked, effort })}
+        />
+      )}
+    </>
+  )
+}

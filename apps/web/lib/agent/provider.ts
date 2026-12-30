@@ -2,9 +2,17 @@
  * Which model answers for the agent, as the pages see it and as they ask for a change. The
  * key itself goes to the server once, when it is entered, and never comes back.
  */
-import type { Claude } from "@ktrader/agent/claude"
+import {
+  type Claude,
+  claudeFor,
+  effortFor,
+  type Family,
+  newestClaudes,
+  newestOf,
+} from "@ktrader/agent/claude"
 import {
   type Effort,
+  isAnthropic,
   isApi,
   isEffort,
   type Provider,
@@ -71,6 +79,92 @@ export interface TestShown {
 
 export const isProviderId = (value: unknown): value is ProviderId =>
   PROVIDER_IDS.some((id) => id === value)
+
+/** One line of a list to pick from, as `SelectField` and `InlineSelect` take it. */
+interface Option<T extends string = string> {
+  value: T
+  label: string
+  group?: string
+}
+
+const FAMILY_NAMES: Record<Family, string> = {
+  opus: "Opus",
+  sonnet: "Sonnet",
+  haiku: "Haiku",
+  fable: "Fable",
+}
+
+/** Anthropic's models for the settings: the newest of a family, whichever it is, or one version for good. */
+export function modelOptions(
+  claudes: readonly Claude[],
+  saved: string
+): Option[] {
+  const options: Option[] = [
+    ...newestClaudes(claudes).map(({ family, claude }) => ({
+      value: newestOf(family),
+      label: `Newest ${FAMILY_NAMES[family]}, now ${claude.name}`,
+      group: "Always the newest",
+    })),
+    ...claudes.map(({ id, name }) => ({
+      value: id,
+      label: name,
+      group: "One version",
+    })),
+  ]
+  return options.some(({ value }) => value === saved)
+    ? options
+    : [...options, { value: saved, label: saved, group: "One version" }]
+}
+
+/** What was picked below the message. It belongs to the conversation. */
+export interface Picked {
+  model?: string
+  effort?: Effort
+}
+
+export interface PanelChoice {
+  model: string
+  models: Option[]
+  /** Null for a model that takes none. */
+  effort: Effort | null
+  efforts: Option<Effort>[]
+}
+
+const short = (name: string): string => name.replace(/^Claude /, "")
+
+/** The two lists below the message, or null for a provider with its one model. */
+export function panelChoice(
+  { used, providers, claudes }: AgentSettingsShown,
+  picked: Picked
+): PanelChoice | null {
+  const provider = providers[used]
+  if (!isAnthropic(provider)) return null
+  const newest = newestClaudes(claudes)
+  const claude = claudeFor(picked.model ?? provider.model, claudes)
+  const older = claudes.filter(
+    ({ id }) => !newest.some((one) => one.claude.id === id)
+  )
+  const isListed = claudes.some(({ id }) => id === claude.id)
+  return {
+    model: claude.id,
+    models: [
+      ...newest.map(({ claude: { id, name } }) => ({
+        value: id,
+        label: short(name),
+      })),
+      ...[...older, ...(isListed ? [] : [claude])].map(({ id, name }) => ({
+        value: id,
+        label: short(name),
+        group: "Older versions",
+      })),
+    ],
+    effort: effortFor(claude, picked.effort ?? provider.effort),
+    efforts: claude.efforts.map((effort) => ({
+      value: effort,
+      label: EFFORT_NAMES[effort],
+    })),
+  }
+}
 
 /** The shape alone. The server says in words what is wrong with an address, a model or a key. */
 export const isAgentSettingsAsked = (
