@@ -604,7 +604,7 @@ describe("a plan of several strategies", () => {
     ])
   })
 
-  it("counts what the account holds and no strategy bought as bought already", async () => {
+  it("buys its hundredth also where the account holds what no strategy bought, and leaves that out of the records", async () => {
     const desk = bench()
     const trader = desk.trader("a", { series: SERIES })
     const second = market({ ticker: "BTC15-2", seriesTicker: "BTC15" })
@@ -631,15 +631,19 @@ describe("a plan of several strategies", () => {
     await pass(desk, 20_000, prices[0]!)
     const run = trader.state?.run
     expect(run?.legs).toHaveLength(1)
-    // A stake that is too small for a hundredth buys nothing where the account holds that side.
-    expect(placed(desk)).toHaveLength(1)
-    // Where nothing is held, it buys one hundredth.
+    // Its stake is too small for a hundredth. It buys one, so that it is measured here too, and only once.
+    const first = `${run?.id}-btc-BTC15-1-1`
+    expect(placed(desk).slice(1)).toEqual([first])
     desk.list(bitcoin, second)
     await pass(desk, 6_000, ...prices)
-    expect(placed(desk).slice(1)).toEqual([`${run?.id}-btc-BTC15-2-1`])
-    expect(trader.state?.account.positions[second.ticker]?.qty).toBe(1)
-    // What no strategy bought is in no strategy's record.
-    expect(Object.keys(trader.state?.parts ?? {})).toEqual([second.ticker])
+    expect(placed(desk).slice(1)).toEqual([first, `${run?.id}-btc-BTC15-2-1`])
+    const { account, parts } = trader.state!
+    expect(account.positions[second.ticker]?.qty).toBe(1)
+    // The contract of the run before is in the account, and in no strategy's record.
+    expect(account.positions[bitcoin.ticker]?.qty).toBe(CONTRACT + 1)
+    expect(
+      Object.values(parts[bitcoin.ticker] ?? {}).map(({ qty }) => qty)
+    ).toEqual([1])
   })
 
   it("keeps what each strategy holds over a restart", async () => {
