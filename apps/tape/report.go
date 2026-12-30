@@ -12,6 +12,10 @@ import (
 	"time"
 )
 
+// Files wait longer than this only when the bucket refuses them or cannot be reached. The
+// disk holds about a day of them.
+const bucketWithin = 10 * time.Minute
+
 type lineReport struct {
 	Name      string `json:"name"`
 	Connected bool   `json:"connected"`
@@ -27,11 +31,15 @@ type lineReport struct {
 	LagMs     int64  `json:"lagMs"`
 	LagMaxMs  int64  `json:"lagMaxMs"`
 	QuietMs   int64  `json:"quietMs"`
+	// Kalshi does not give this line its channel.
+	ChannelRefused bool `json:"channelRefused,omitempty"`
 }
 
 type health struct {
 	OK       bool         `json:"ok"`
 	Problems []string     `json:"problems"`
+	Missing  []string     `json:"missing"`
+	Refused  int64        `json:"refused"`
 	Node     string       `json:"node"`
 	Started  time.Time    `json:"started"`
 	Markets  int64        `json:"markets"`
@@ -49,7 +57,7 @@ type health struct {
 
 func look(set settings, started time.Time, lines []*line, bucket *store) health {
 	h := health{Node: set.node, Started: started, Waiting: bucket.waiting.Load(),
-		Sent: bucket.sent.Load(), Stored: bucket.bytes.Load(), Problems: []string{}}
+		Sent: bucket.sent.Load(), Stored: bucket.bytes.Load(), Problems: []string{}, Missing: []string{}}
 	for _, l := range lines {
 		s := &l.stats
 		r := lineReport{Name: l.name, Connected: s.connected.Load(), Want: s.want.Load(), Have: s.have.Load(),
@@ -58,21 +66,36 @@ func look(set settings, started time.Time, lines []*line, bucket *store) health 
 		if n := s.lagCount.Load(); n > 0 {
 			r.LagMs = s.lagSum.Load() / n
 		}
-		if heard := s.heard.Load(); heard > 0 {
-			r.QuietMs = time.Since(time.Unix(0, heard)).Milliseconds()
+		// A line that never had a frame has been quiet since the start.
+		heard := started
+		if at := s.heard.Load(); at > 0 {
+			heard = time.Unix(0, at)
 		}
+		r.QuietMs = time.Since(heard).Milliseconds()
 		if !r.Connected {
 			h.Problems = append(h.Problems, l.name+" is not connected")
 		}
-		if s.channelsRefused.Load() > 0 {
-			h.Problems = append(h.Problems, l.name+" was refused by Kalshi")
+		r.ChannelRefused = s.channelsRefused.Load() > 0
+		l.mu.Lock()
+		refusals := l.patience.refusals
+		l.mu.Unlock()
+		if refusals > 0 {
+			h.Problems = append(h.Problems, fmt.Sprintf("%s waits: Kalshi did not take %d commands in a row", l.name, refusals))
 		}
 		h.Markets += r.Have
 		h.Wanted += r.Want
+		h.Refused += r.Refused
 		h.Frames += r.Frames
 		h.Bytes += r.Bytes
 		h.Missed += r.Missed
 		h.Lines = append(h.Lines, r)
+	}
+	last := started
+	if took := bucket.took.Load(); took > 0 {
+		last = time.Unix(0, took)
+	}
+	if since := time.Since(last); h.Waiting > 0 && since > bucketWithin {
+		h.Problems = append(h.Problems, fmt.Sprintf("the bucket has taken no file for %d minutes, and %d wait", int(since.Minutes()), h.Waiting))
 	}
 	var disk syscall.Statfs_t
 	if err := syscall.Statfs(set.dir, &disk); err == nil && disk.Blocks > 0 {
@@ -84,6 +107,8 @@ func look(set settings, started time.Time, lines []*line, bucket *store) health 
 	var memory runtime.MemStats
 	runtime.ReadMemStats(&memory)
 	h.HeapMB = memory.HeapAlloc >> 20
+	h.Problems = append(h.Problems, stalls(time.Now(), started, h)...)
+	h.Missing = append(h.Missing, refusals(h)...)
 	h.OK = len(h.Problems) == 0
 	return h
 }
@@ -91,14 +116,20 @@ func look(set settings, started time.Time, lines []*line, bucket *store) health 
 func report(ctx context.Context, set settings, lines []*line, bucket *store) {
 	started := time.Now().UTC()
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
-		h := look(set, started, lines, bucket)
-		w.Header().Set("Content-Type", "application/json")
-		if !h.OK {
-			w.WriteHeader(http.StatusServiceUnavailable)
-		}
-		_ = json.NewEncoder(w).Encode(h)
-	})
+	// Two pages, one for each alarm: is anything being recorded that should be, and does
+	// Kalshi give everything.
+	page := func(path string, well func(health) bool) {
+		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, _ *http.Request) {
+			h := look(set, started, lines, bucket)
+			w.Header().Set("Content-Type", "application/json")
+			if !well(h) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}
+			_ = json.NewEncoder(w).Encode(h)
+		})
+	}
+	page("/health", func(h health) bool { return h.OK })
+	page("/health/complete", func(h health) bool { return len(h.Missing) == 0 })
 	server := &http.Server{Addr: fmt.Sprintf("127.0.0.1:%d", set.port), Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := server.ListenAndServe(); err != nil && ctx.Err() == nil {
@@ -109,6 +140,6 @@ func report(ctx context.Context, set settings, lines []*line, bucket *store) {
 	for sleep(ctx, time.Minute) {
 		h := look(set, started, lines, bucket)
 		log.Printf("ok=%t markets=%d/%d frames=%d bytes=%d missed=%d stored=%d waiting=%d free=%.0f%% heap=%dMB %v",
-			h.OK, h.Markets, h.Wanted, h.Frames, h.Bytes, h.Missed, h.Stored, h.Waiting, h.FreePct, h.HeapMB, h.Problems)
+			h.OK, h.Markets, h.Wanted, h.Frames, h.Bytes, h.Missed, h.Stored, h.Waiting, h.FreePct, h.HeapMB, append(h.Problems, h.Missing...))
 	}
 }
