@@ -10,8 +10,8 @@ import {
   eachDollars,
   percent,
   rangeEach,
+  signedDollars,
   signedEachDollars,
-  signedPlainDollars,
 } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
 import type { Route } from "next"
@@ -75,7 +75,7 @@ const COLUMNS: {
   {
     name: "Profit in all",
     cell: ({ stats: { pnl } }) => (
-      <Made amount={pnl} words={signedPlainDollars(pnl)} />
+      <Made amount={pnl} words={signedDollars(pnl)} />
     ),
   },
   {
