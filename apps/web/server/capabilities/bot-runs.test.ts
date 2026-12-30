@@ -2,7 +2,6 @@
 import type { BotControl } from "@ktrader/core"
 import { PAPER_RUN, PAPER_RUN_LIMITS } from "@ktrader/core/go-live/paper-run"
 import { DEFAULT_MONEY, PAPER_LIMITS } from "@ktrader/core/money"
-import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import {
   changeBotControl,
   readBotControl,
@@ -32,7 +31,7 @@ import { type Asker, invoke } from "./invoke"
 import { limitNow } from "./plain"
 
 const PAPER = { ...OWNER, side: "paper" } as const
-const STRATEGY = `version:${STRATEGY_VERSIONS.at(-1)?.id}`
+const STRATEGY = "version:learned-odds@5"
 
 let tools: TestTools
 let asker: Asker
