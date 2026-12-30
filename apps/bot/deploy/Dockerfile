@@ -23,6 +23,8 @@ COPY . .
 # not stay in the image.
 RUN pnpm install --frozen-lockfile --prod --filter "bot..." \
   && rm -rf "$(pnpm store path)" /root/.cache
+# The program as one file, so that each of its threads needs a third of the memory: src/main.ts.
+RUN node apps/bot/deploy/bundle.mjs
 
 # In production the bot refuses to start without the Blob store and a Kalshi key.
 ENV NODE_ENV=production

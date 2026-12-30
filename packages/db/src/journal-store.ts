@@ -78,7 +78,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 import type { SignalEntry } from "@ktrader/core"
 
 import type { DocumentStore, StoredDocument } from "./blob"
-import type { BotOwner } from "./bot-owner"
+import { type BotOwner, botFolder } from "./bot-owner"
 import {
   appendSignals,
   isSignalEntry,
@@ -291,7 +291,7 @@ const isBehind = (held: Held): boolean =>
   (held.conflict === null && held.lines.length > 0)
 
 const DOCUMENT =
-  /^(bot\/([^/]+)\/(real\/)?)(?:state\.json|signals\/(\d{10})\.jsonl)$/
+  /^(bot\/([^/]+)\/(?:(real)\/|bots\/([^/]+)\/)?)(?:state\.json|signals\/(\d{10})\.jsonl)$/
 
 /** The books of one bot. */
 class BotJournal {
@@ -857,24 +857,33 @@ class BotJournal {
 export function journalStore(options: JournalOptions): JournalStore {
   const { remote } = options
   const journals = new Map<string, BotJournal>()
-  const ownerOf = (userId: string, isReal: boolean): BotOwner => ({
+  const ownerOf = (
+    userId: string,
+    isReal: boolean,
+    botId: string | undefined
+  ): BotOwner => ({
     userId,
     role: "owner",
     ...(isReal && { side: "real" as const }),
+    ...(botId !== undefined && { botId }),
   })
   const find = (
     name: string
   ): { journal: BotJournal; first: number | null } | null => {
-    const [, folder, userId, real, first] = DOCUMENT.exec(name) ?? []
+    const [, folder, userId, real, botId, first] = DOCUMENT.exec(name) ?? []
     if (folder === undefined || userId === undefined) return null
     const journal =
       journals.get(folder) ??
-      new BotJournal(options, ownerOf(userId, real !== undefined), folder)
+      new BotJournal(
+        options,
+        ownerOf(userId, real !== undefined, botId),
+        folder
+      )
     journals.set(folder, journal)
     return { journal, first: first === undefined ? null : Number(first) }
   }
-  const of = ({ userId, side }: BotOwner): BotJournal | undefined =>
-    journals.get(`bot/${userId}/${side === "real" ? "real/" : ""}`)
+  const of = (owner: BotOwner): BotJournal | undefined =>
+    journals.get(botFolder(owner))
   return {
     kind: remote.kind,
     mayOpen: (owner) => of(owner)?.mayOpen ?? false,

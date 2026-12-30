@@ -1,7 +1,7 @@
 /**
  * Says whether the bots show a sign of life, and what the owner has to hear about.
  * `ktrader-bot heartbeat` runs this once a minute in a container of its own, next to the
- * bots', and tells AWS only when both are alive.
+ * bots', and tells AWS only when all that it watches are alive (`watchedBots`).
  *
  * It asks the store where the bots leave their status, as the Bot page does. So it also
  * notices a bot whose process runs but that hangs or can no longer save.
@@ -10,15 +10,18 @@
  * messages as one line of JSON: see `messages.mjs`. The server sends them. This has no
  * access to AWS. The same line says how fast the bots are, for the server's health file.
  *
- * Ends with 0 when both bots are alive, and with 1 when one is silent or nobody can tell.
+ * Ends with 0 when they are alive, and with 1 when one is silent or nobody can tell.
  */
 import process from "node:process"
 import { text } from "node:stream/consumers"
 
 import { isBotSilent } from "@ktrader/core/bot"
+import { OLD_BOTS, withRealMoney } from "@ktrader/core/bots/list"
 import {
   getViewer,
   openDocuments,
+  ownerOfBot,
+  readBotList,
   readBotControl,
   readBotRelease,
   readBotStatus,
@@ -31,45 +34,69 @@ import { createNightlyReader } from "@ktrader/live/nightly-numbers"
 import { readLearning } from "@ktrader/live/trust"
 
 import { learnedNews, seriesLearned } from "../../src/inputs"
-import { newsFor, readMemory, SIDES } from "./messages.mjs"
+import { NAMES, newsFor, readMemory } from "./messages.mjs"
 
 import { reasonOf } from "../../src/log"
 import { nightNews } from "../../src/nights"
 
 /**
  * @typedef {import("@ktrader/db").DocumentStore} DocumentStore
- * @typedef {import("@ktrader/core/bot").BotSide} BotSide
+ * @typedef {import("@ktrader/core/bots/list").ListedBot} ListedBot
  * @typedef {import("@ktrader/core/bot").BotStatus} BotStatus
+ * @typedef {Record<string, BotStatus | null>} Statuses What each watched bot says of itself, by its id.
  */
 
-const NAMES = { real: "The bot with real money", paper: "The paper bot" }
+/** @param {ListedBot} bot */
+const nameOf = ({ id, name }) => NAMES[id] ?? `The bot "${name}"`
 /** As many of the newest lines of the signal log as are searched for the end of a run. */
 const LINES = 200
 
-/** @param {DocumentStore} store @returns {Promise<Record<BotSide, BotStatus | null>>} */
-async function readStatuses(store) {
+/**
+ * The bots that the owner hears of: the two that are always there, and every other one
+ * with real money. The many paper bots of the list show on their pages how they are.
+ *
+ * @param {DocumentStore} store
+ * @returns {Promise<ListedBot[]>}
+ */
+export async function watchedBots(store) {
+  const list = await readBotList(store, await getViewer())
+  // A list that is damaged must not hide the bots that everybody knows.
+  const bots = list?.bots ?? OLD_BOTS
+  return [
+    ...withRealMoney(bots),
+    ...bots.filter(({ id, archivedTs }) => id === "paper" && !archivedTs),
+  ]
+}
+
+/** @param {DocumentStore} store @param {readonly ListedBot[]} bots @returns {Promise<Statuses>} */
+async function readStatuses(store, bots) {
   const viewer = await getViewer()
-  const [real, paper] = await Promise.all(
-    SIDES.map((side) => readBotStatus(store, { ...viewer, side }))
+  return Object.fromEntries(
+    await Promise.all(
+      bots.map(async (bot) => [
+        bot.id,
+        (await readBotStatus(store, ownerOfBot(viewer, bot))) ?? null,
+      ])
+    )
   )
-  return { real: real ?? null, paper: paper ?? null }
 }
 
 /**
- * Both bots run in one process, but each looks and saves for itself, so each can hang alone.
- * One that has left no status is only missed when it is the paper bot: a version from
- * before there was a bot with real money writes none for that one.
+ * All bots run in one process, but each looks and saves for itself, so each can hang alone.
+ * One that has left no status is only missed when it is the paper bot: a version that does
+ * not know a bot writes none for it.
  *
- * @param {Record<BotSide, BotStatus | null>} statuses
+ * @param {Statuses} statuses
  * @param {number} now
+ * @param {readonly ListedBot[]} bots
  * @returns {{ isAlive: boolean, says: string }}
  */
-export function signOfLife(statuses, now) {
-  const answers = SIDES.flatMap((side) => {
-    const status = statuses[side]
-    const name = NAMES[side]
+export function signOfLife(statuses, now, bots = OLD_BOTS) {
+  const answers = bots.flatMap((bot) => {
+    const status = statuses[bot.id]
+    const name = nameOf(bot)
     if (!status)
-      return side === "real"
+      return bot.id !== "paper"
         ? []
         : [{ isAlive: false, says: `${name} has left no status.` }]
     const seconds = Math.round((now - status.heartbeatTs) / 1_000)
@@ -86,11 +113,12 @@ export function signOfLife(statuses, now) {
   }
 }
 
-/** How a run ended, from the newest lines of the signal log. @param {DocumentStore} store @param {BotSide} side @param {BotStatus} status @param {string} runId */
-async function endOf(store, side, status, runId) {
-  const bot = { ...(await getViewer()), side }
+/** How a run ended, from the newest lines of the signal log. @param {DocumentStore} store @param {ListedBot} bot @param {BotStatus} status @param {string} runId */
+async function endOf(store, bot, status, runId) {
+  const owner = ownerOfBot(await getViewer(), bot)
   const { seq } = status.signals
-  const lines = await readSignals(store, bot, Math.max(1, seq - LINES + 1), seq)
+  const from = Math.max(1, seq - LINES + 1)
+  const lines = await readSignals(store, owner, from, seq)
   for (const { line } of lines.toReversed())
     if (line.kind === "stop" && line.runId === runId)
       return { reason: line.reason, note: line.note }
@@ -103,17 +131,19 @@ async function endOf(store, side, status, runId) {
  * when it cannot be read: then nobody can tell.
  *
  * @param {DocumentStore} store
- * @param {Record<BotSide, BotStatus | null>} statuses
+ * @param {Statuses} statuses
+ * @param {readonly ListedBot[]} bots
  * @param {number} now
  */
-async function learningOf(store, statuses, now) {
+async function learningOf(store, statuses, bots, now) {
   const viewer = await getViewer()
   try {
     const plans = await Promise.all(
-      SIDES.map(async (side) => {
-        const status = statuses[side]
+      bots.map(async (bot) => {
+        const status = statuses[bot.id]
         if (!status?.runId || status.stopReason !== null) return null
-        return (await readBotControl(store, { ...viewer, side })).control.plan
+        const owner = ownerOfBot(viewer, bot)
+        return (await readBotControl(store, owner)).control.plan
       })
     )
     const legs = plans.flatMap((plan) =>
@@ -137,20 +167,22 @@ async function learningOf(store, statuses, now) {
 
 /**
  * @param {DocumentStore} store
- * @param {Record<BotSide, BotStatus | null>} statuses
+ * @param {Statuses} statuses
  * @param {string} input `{ memory, server, health }` as JSON. `memory` is what this answered the last time, as text.
  * @param {number} now
+ * @param {readonly ListedBot[]} listed
  */
-export async function news(store, statuses, input, now) {
+export async function news(store, statuses, input, now, listed = OLD_BOTS) {
   const { memory: saved, server, health } = JSON.parse(input)
   const memory = readMemory(saved)
   const viewer = await getViewer()
   /** @type {import("./messages.mjs").Facts["bots"]} */
   const bots = {}
-  for (const side of SIDES) {
-    const status = statuses[side]
+  for (const bot of listed) {
+    const { id } = bot
+    const status = statuses[id]
     if (!status) continue
-    const last = memory.bots[side]
+    const last = memory.bots[id]
     // Only when another run is on than at the last look. That is rare.
     const isNext =
       last !== undefined &&
@@ -158,25 +190,26 @@ export async function news(store, statuses, input, now) {
       last.runId !== status.runId &&
       status.stopReason === null
     const { control, problem } = isNext
-      ? await readBotControl(store, { ...viewer, side })
+      ? await readBotControl(store, ownerOfBot(viewer, bot))
       : { control: null, problem: null }
-    bots[side] = {
+    bots[id] = {
+      name: nameOf(bot),
       status,
       before:
         isNext && last.endedRun === null
-          ? await endOf(store, side, status, last.runId)
+          ? await endOf(store, bot, status, last.runId)
           : null,
       startedTs: problem === null ? (control?.armedTs ?? null) : null,
     }
   }
   const release = await readBotRelease(store, viewer)
-  const learning = await learningOf(store, statuses, now)
+  const learning = await learningOf(store, statuses, listed, now)
   return newsFor(memory, { now, bots, server, release, health, learning })
 }
 
 /**
- * How late the numbers of each bot's turns were, for the server's health file. Null for
- * a bot that has not measured anything.
+ * How late the numbers of each bot's turns were, for the server's health file: the two
+ * that are always there. Null for a bot that has not measured anything.
  *
  * @param {Awaited<ReturnType<typeof readStatuses>>} statuses
  */
@@ -187,7 +220,7 @@ export const speedOf = ({ real, paper }) => ({
 
 /**
  * How far Kalshi's clock is ahead of the server's, in milliseconds, for the server's
- * health file. Null while they agree. Both bots run in one process, so either can say it.
+ * health file. Null while they agree. All bots run in one process, so either can say it.
  *
  * @param {Awaited<ReturnType<typeof readStatuses>>} statuses
  */
@@ -200,14 +233,16 @@ async function run([command]) {
   if (store.kind === "memory")
     throw new Error("BLOB_READ_WRITE_TOKEN is not set.")
   const now = Date.now()
-  const statuses = await readStatuses(store)
-  const { isAlive, says } = signOfLife(statuses, now)
+  const bots = await watchedBots(store)
+  const statuses = await readStatuses(store, bots)
+  const { isAlive, says } = signOfLife(statuses, now, bots)
   process.stderr.write(`${says}\n`)
   process.exitCode = isAlive ? 0 : 1
   if (command !== "messages") return
   // What goes wrong here says nothing about the bots, so it does not count as silence.
   try {
-    const answer = await news(store, statuses, await text(process.stdin), now)
+    const input = await text(process.stdin)
+    const answer = await news(store, statuses, input, now, bots)
     const speed = speedOf(statuses)
     const clockGapMs = clockGapOf(statuses)
     process.stdout.write(

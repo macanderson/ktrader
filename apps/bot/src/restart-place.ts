@@ -41,11 +41,18 @@ export interface RestartPlace {
 const linesOf = (text: string): string[] =>
   text.split("\n").filter((line) => line !== "")
 
-/** Notes that this process runs in the place now. Null without a place or a journal, and when it cannot be noted: then the process waits for every lease. */
+/**
+ * Notes that this process runs in the place now. Null without a place or a journal, and
+ * when it cannot be noted: then the process waits for every lease.
+ *
+ * @param isNoted For the other threads of a process that has its line already: the first
+ * thread wrote it before it started them.
+ */
 export async function openRestartPlace(
   env: Env,
   holder: string,
-  log: Log
+  log: Log,
+  isNoted = false
 ): Promise<RestartPlace | null> {
   const name = env.BOT_PLACE?.trim() ?? ""
   if (name === "") return null
@@ -58,7 +65,7 @@ export async function openRestartPlace(
   const path = join(folder, `place.${name}`)
   try {
     // Begins with a new line, because the line before can have been cut off.
-    await appendFile(path, `\n${holder}\n`, { mode: 0o600 })
+    if (!isNoted) await appendFile(path, `\n${holder}\n`, { mode: 0o600 })
     const lines = linesOf(await readFile(path, "utf8"))
     const own = lines.indexOf(holder)
     if (own === -1) throw new Error("The line that was added is not there.")

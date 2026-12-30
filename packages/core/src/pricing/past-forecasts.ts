@@ -5,6 +5,8 @@
  */
 import type { MarketBars } from "../backtest"
 import type { MarketSpec } from "../market"
+import { isTradingMinute } from "../trading-hours"
+import type { TradingHours } from "../trading-hours"
 import { PRICE_ONE } from "../units"
 import type { Price } from "../units"
 import { fairValue } from "./fair-value"
@@ -13,7 +15,7 @@ import {
   addMinute,
   createVolatility,
   HISTORY_MINUTES,
-  LONGEST_GAP,
+  isOutdated,
   moveBefore,
   returnVariance,
 } from "./volatility"
@@ -55,11 +57,15 @@ interface Moment {
  *
  * With `nights` (oldest first) every moment is judged with the numbers of its own
  * night instead of the coin's fixed ones. Before the first of them there are none.
+ *
+ * `tradingHours` are the coin's: `minutes` that are no trading time are not looked at, as
+ * a live price never keeps them (`createCoinPrice`).
  */
 export function pastForecasts(
   markets: readonly PastMarket[],
   minutes: readonly MinuteClose[],
-  nights?: readonly ModelNight[]
+  nights?: readonly ModelNight[],
+  tradingHours: TradingHours = "always"
 ): PastForecasts[] {
   const forecasts = markets.map(({ index }): PastForecasts => ({
     odds: new Uint16Array(index.length),
@@ -70,8 +76,9 @@ export function pastForecasts(
   const coin = markets[0] && coinOf(markets[0])
   const model = coin === undefined ? null : modelOf(coin)
   if (!model) return forecasts
-  const volatilityAt = replayVolatility(minutes, model, nights)
-  const closes = new Map(minutes.map(({ ts, close }) => [ts, close]))
+  const traded = minutes.filter(({ ts }) => isTradingMinute(tradingHours, ts))
+  const volatilityAt = replayVolatility(traded, model, nights, tradingHours)
+  const closes = new Map(traded.map(({ ts, close }) => [ts, close]))
   const closeAt = (ts: number): number | undefined => closes.get(ts)
 
   const moments = markets.flatMap(
@@ -115,13 +122,12 @@ export function pastForecasts(
 const toPrice = (odds: number): Price =>
   Math.min(PRICE_ONE - 1, Math.max(1, Math.round(odds * PRICE_ONE)))
 
-const MINUTE = 60_000
-
 /** The forecast as it was at `ts`, null when it was out of date. Ask in order of time. */
 function replayVolatility(
   minutes: readonly MinuteClose[],
   model: CoinModel,
-  nights?: readonly ModelNight[]
+  nights: readonly ModelNight[] | undefined,
+  tradingHours: TradingHours
 ): (ts: number) => Volatility | null {
   let known = 0
   let volatility: Volatility | null = null
@@ -147,9 +153,9 @@ function replayVolatility(
     if (numbers && (known > before || isNew))
       volatility ??= createVolatility(
         minutes.slice(Math.max(0, known - 2 * HISTORY_MINUTES), known),
-        numbers
+        numbers,
+        tradingHours
       )
-    const oldest = ts - (LONGEST_GAP + 1) * MINUTE
-    return volatility && volatility.last.ts >= oldest ? volatility : null
+    return volatility && !isOutdated(volatility, ts) ? volatility : null
   }
 }

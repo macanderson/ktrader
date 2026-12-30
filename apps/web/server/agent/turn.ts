@@ -2,9 +2,8 @@
  * One message of the owner. The model answers it, with tools that read everything and
  * change what they are told to at once.
  */
-import { gradeFor, type Offer } from "@ktrader/agent/models"
-import type { AskModel } from "@ktrader/agent/openrouter"
-import { ModelError } from "@ktrader/agent/openrouter"
+import { type AskModel, ModelError } from "@ktrader/agent/answer"
+import type { Provider } from "@ktrader/agent/provider"
 import { type Stella, StellaError } from "@ktrader/agent/stella"
 import { runTurn, type Tool, type ToolAnswer } from "@ktrader/agent/turn"
 import type { Message } from "@ktrader/agent/wire"
@@ -18,14 +17,16 @@ import {
 import type { Context } from "../capabilities/handler"
 import { forModel, invoke } from "../capabilities/invoke"
 import { logError } from "../log"
+import { toJson } from "../secrets"
 
 import type { Said, TurnAsked, TurnSent } from "../../lib/agent/conversation"
 import { PROMPT } from "./prompt"
 
 export interface Parts {
   stella: Stella
+  /** Asks the model of `provider`. Made anew for each message. */
   ask: AskModel
-  offers(): Promise<readonly Offer[]>
+  provider: Provider
   limitUsd: number
   send(event: TurnSent): void
   signal: AbortSignal
@@ -53,10 +54,14 @@ const NEW_YORK = new Intl.DateTimeFormat("en-US", {
   timeStyle: "short",
 })
 
+/** One event of the stream that the page reads. It can hold the words of a provider's error. */
+export const eventLine = (event: TurnSent): string =>
+  `data: ${toJson(event)}\n\n`
+
 export async function answerMessage(
   asked: TurnAsked,
   context: Context,
-  { stella, ask, offers, limitUsd, send, signal }: Parts
+  { stella, ask, provider, limitUsd, send, signal }: Parts
 ): Promise<void> {
   const asker = {
     ...context,
@@ -67,12 +72,7 @@ export async function answerMessage(
   async function callTool(name: string, input: unknown): Promise<ToolAnswer> {
     try {
       const answer = await invoke(name, input, asker)
-      if (!answer.ok)
-        return {
-          ok: false,
-          text: answer.refusal.error,
-          misused: answer.refusal.reason === "bad_input",
-        }
+      if (!answer.ok) return { ok: false, text: answer.refusal.error }
       const outcome = answer.value
       if (outcome.approval)
         send({ type: "approval", approval: outcome.approval })
@@ -92,8 +92,7 @@ export async function answerMessage(
     const end = await runTurn({
       stella,
       ask,
-      offers: await offers(),
-      grade: gradeFor(asked.message),
+      provider,
       messages: [
         { role: "system", content: PROMPT },
         ...asked.history.map(messageOf),

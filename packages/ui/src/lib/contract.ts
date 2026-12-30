@@ -26,7 +26,7 @@ export interface MarketName {
   capStrike: number | null
   /** How many decimals of a dollar the market settles on. Left out it is 2. */
   decimals?: number
-  /** The coin the market is about, by its symbol: "ETH". Left out it is Bitcoin. */
+  /** The coin the market is about, by its symbol: "ETH". Left out it is Bitcoin, or nobody knows it when the kind is "other". */
   coin?: string
 }
 

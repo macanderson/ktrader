@@ -14,6 +14,7 @@ import {
   upDownOf,
   upDownOfTicker,
 } from "./coins"
+import { SERIES } from "./tickers"
 
 describe("the coins that are followed", () => {
   it("start with Bitcoin, which is the coin for whoever names none", () => {
@@ -47,6 +48,50 @@ describe("the coins that are followed", () => {
       ["KXBNB15M", "BNB", "BNBUSD_RTI", 3, 2, "bnb-15m"],
       ["KXZEC15M", "ZEC", "ZECUSD_RTI", 4, 4, "zec-15m"],
       ["KXNEAR15M", "NEAR", "NEARUSD_RTI", 4, 4, "near-15m"],
+    ])
+  })
+
+  it("are all made around the clock and settle in dollars on the average that is read here", () => {
+    const facts = COINS.map(
+      ({ unit, source, settlesOn, tradingHours, pair, exchanges, ...one }) => [
+        one.id,
+        one.name,
+        one.chart,
+        one.estimateChecked ?? false,
+        { unit, source, settlesOn, tradingHours, pair, exchanges },
+      ]
+    )
+    const like = (pair: string) => ({
+      unit: "dollars",
+      source: "cfbenchmarks",
+      settlesOn: "average",
+      tradingHours: "always",
+      pair,
+      exchanges: undefined,
+    })
+    expect(facts).toEqual([
+      ["BTC", "Bitcoin", "KXBTCD", true, like("BTC")],
+      ["ETH", "Ethereum", "KXETHD", false, like("ETH")],
+      ["SOL", "Solana", "KXSOLD", false, like("SOL")],
+      ["XRP", "XRP", "KXXRPD", false, like("XRP")],
+      ["DOGE", "Dogecoin", "KXDOGED", false, like("DOGE")],
+      ["HYPE", "Hyperliquid", "KXHYPED", false, like("HYPE")],
+      ["BNB", "BNB", "KXBNBD", false, like("BNB")],
+      ["ZEC", "Zcash", "KXZEC15M", false, like("ZEC")],
+      ["NEAR", "NEAR", "KXNEAR15M", false, like("NEAR")],
+    ])
+    expect(SERIES).toEqual([
+      "KXBTC15M",
+      "KXBTCD",
+      "KXBTC",
+      "KXETH15M",
+      "KXSOL15M",
+      "KXXRP15M",
+      "KXDOGE15M",
+      "KXHYPE15M",
+      "KXBNB15M",
+      "KXZEC15M",
+      "KXNEAR15M",
     ])
   })
 

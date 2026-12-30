@@ -120,6 +120,11 @@ it("sends a history that the server takes, however long the talk was", () => {
   expect(JSON.stringify(historyOf(thread)).length).toBeLessThan(600_000)
 })
 
+it("keeps what was picked for a conversation", () => {
+  const thread = { ...EMPTY, picked: { model: "claude-opus-5-6" } }
+  expect(parseThread(JSON.stringify(thread))).toEqual(thread)
+})
+
 it("starts anew when what was stored is not a conversation", () => {
   expect(parseThread(JSON.stringify(EMPTY))).toEqual(EMPTY)
   for (const text of [null, "", "{", "[]", '{"id":1}'])

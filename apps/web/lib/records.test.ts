@@ -6,6 +6,7 @@ import {
   dayAndTime,
   heldBackWords,
   isKalshi,
+  kindOf,
   levelOf,
   pickWords,
   predictedContract,
@@ -143,6 +144,11 @@ describe("names of contracts", () => {
 
   it("leaves a ticker it does not know as it is", () => {
     expect(tickerName("KXETHD-26DEC0915-T3000")).toBe("KXETHD-26DEC0915-T3000")
+    // It would read as a window on Bitcoin, whose name is left out.
+    expect(tickerName("KXOIL15M-26DEC091500-00")).toBe(
+      "KXOIL15M-26DEC091500-00"
+    )
+    expect(kindOf("KXOIL15M-26DEC091500-00")).toBe("other")
   })
 
   it("tells the price of an hourly level alone, and of nothing else", () => {

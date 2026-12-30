@@ -8,13 +8,15 @@
  */
 import type { SourceStatus } from "@ktrader/core"
 import type { MinuteClose } from "@ktrader/core/pricing/volatility"
+import { tradingSince } from "@ktrader/core/trading-hours"
 import { loadMinuteHistory } from "@ktrader/feeds/history"
 import { createIndexHistory } from "@ktrader/kalshi/chart"
 import { BITCOIN } from "@ktrader/kalshi/coins"
 import type { Coin } from "@ktrader/kalshi/coins"
 import type { KalshiRest } from "@ktrader/kalshi/rest"
 
-/** The forecast looks back a day. The rest is for a chart that comes late. */
+const HOUR = 3_600_000
+/** The forecast looks back a day of trading. The rest is for a chart that comes late. */
 const HOURS = 26
 
 export interface MinuteHistory {
@@ -44,18 +46,34 @@ export function createMinuteHistory(
   coin: Coin = BITCOIN
 ): (now: number) => Promise<MinuteHistory> {
   const readIndex = createIndexHistory(rest, coin)
+  const { pair, tradingHours } = coin
+
+  /** The exchanges send two days unless asked for more, which a price with closed nights needs. */
+  const readExchanges = async (
+    now: number,
+    hours: number
+  ): ReturnType<typeof loadMinuteHistory> =>
+    pair === null
+      ? { closes: [], statuses: [] }
+      : loadExchanges({
+          now,
+          ...(coin !== BITCOIN && { symbol: pair }),
+          ...(tradingHours !== "always" && { minutes: hours * 60 }),
+        })
 
   return async (now) => {
+    const since = tradingSince(tradingHours, now, HOURS * HOUR)
+    const hours = Math.ceil((now - since) / HOUR)
     const [exchanges, official] = await Promise.all([
-      loadExchanges({ now, ...(coin !== BITCOIN && { symbol: coin.id }) }),
-      readIndex(now, HOURS),
+      readExchanges(now, hours),
+      readIndex(now, hours),
     ])
     const minutes = new Map<number, MinuteClose>()
     for (const { ts, close } of exchanges.closes) minutes.set(ts, { ts, close })
     for (const minute of official.minutes) minutes.set(minute.ts, minute)
     const status: SourceStatus = {
       id: "index-history",
-      label: `Official index, last ${HOURS} hours`,
+      label: `Official index, last ${hours} hours`,
       okTs: official.minutes.length > 0 ? now : null,
       error:
         official.failed > 0
