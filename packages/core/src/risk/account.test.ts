@@ -100,6 +100,47 @@ describe("one position", () => {
     expect(totalPnl(lost)).toBe(-4_168_000)
   })
 
+  it("pays a market that was settled at $0.40 to both sides", () => {
+    const yes = recordResult(
+      booked([trade("bid", 45, 10)]),
+      "TEST-1",
+      4_000,
+      OPEN
+    )
+    // 10 contracts paid $0.40 each: $4.00 back for the $4.50 they had cost.
+    expect(yes.cash).toBe(95_326_700 + 4_000_000)
+    expect(totalPnl(yes)).toBe(-500_000 - 173_300)
+    expect(pnlOnDay(yes, OPEN)).toBe(totalPnl(yes))
+    expect(openPositions(yes)).toEqual([])
+    expectToAddUp(yes)
+
+    const no = recordResult(
+      booked([trade("ask", 60, 10)]),
+      "TEST-1",
+      4_000,
+      OPEN
+    )
+    // The other side got $0.60 each: $6.00 back for $4.00.
+    expect(totalPnl(no)).toBe(2_000_000 - 168_000)
+    expect(openPositions(no)).toEqual([])
+    expectToAddUp(no)
+    // A second result changes nothing.
+    expect(recordResult(no, "TEST-1", "yes", OPEN)).toBe(no)
+  })
+
+  it("puts a fill in its place that is reported after a result in between", () => {
+    const [first, late] = [trade("bid", 45, 10), trade("bid", 47, 2)]
+    const inOrder = recordResult(booked([first, late]), "TEST-1", 4_000, OPEN)
+    const lateNews = recordFill(
+      recordResult(booked([first]), "TEST-1", 4_000, OPEN),
+      late
+    )
+    expect(lateNews.cash).toBe(inOrder.cash)
+    expect(lateNews.days).toEqual(inOrder.days)
+    expect(openPositions(lateNews)).toEqual([])
+    expectToAddUp(lateNews)
+  })
+
   it("takes contracts out at their average cost and loses nothing to rounding", () => {
     const held = [trade("bid", 45, 5), trade("bid", 47, 2)].reduce(
       applyFill,

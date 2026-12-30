@@ -5,12 +5,13 @@
  * behind or ahead when the two lie further apart than both margins together allow.
  */
 import type { BacktestStats, BacktestTrade } from "../backtest"
+import { paidFor } from "../market"
+import type { Side } from "../market"
 import { mergeTallies, tradeOf } from "../records/bot-trades"
 import type { BotTrade, TradeTally } from "../records/bot-trades"
 import type { Rule } from "../rule"
 import { parseRule } from "../rules/schema"
 import { summarize } from "../sim/stats"
-import { PRICE_ONE } from "../units"
 import { bodyHash } from "./catalog"
 
 /** With fewer trades or days than this on either side, the averages say nothing yet. */
@@ -79,19 +80,23 @@ const asTested = ({
   fees,
   pnl,
   result,
-}: Settled): BacktestTrade => ({
-  ticker,
-  side: side === "both" ? result : side,
-  entryTs: ts,
-  entryPrice: price,
-  exitTs: ts,
-  exitPrice: side === "both" || side === result ? PRICE_ONE : 0,
-  exit: "result",
-  qty,
-  fees,
-  pnl,
-  waited: false,
-})
+}: Settled): BacktestTrade => {
+  // Of a trade on both sides the one that won is shown, and YES where neither did.
+  const shown: Side = side !== "both" ? side : result === "no" ? "no" : "yes"
+  return {
+    ticker,
+    side: shown,
+    entryTs: ts,
+    entryPrice: price,
+    exitTs: ts,
+    exitPrice: paidFor(shown, result),
+    exit: "result",
+    qty,
+    fees,
+    pnl,
+    waited: false,
+  }
+}
 
 /** The same numbers for a bot's trades as for a test. Trades without a result are left out. */
 export const liveStats = (tallies: readonly TradeTally[]): BacktestStats =>

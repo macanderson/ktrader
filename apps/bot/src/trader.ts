@@ -49,6 +49,7 @@ import type {
   BotTurn,
   EdgeFollowing,
   EdgeStatus,
+  Ending,
   Fill,
   LiveEvent,
   MarketSpec,
@@ -58,6 +59,7 @@ import type {
   OrderGateway,
   OrderRequest,
   Position,
+  Price,
   Quote,
   RiskLimits,
   RunMode,
@@ -79,6 +81,8 @@ import {
   DOLLAR,
   edgeFollowing,
   edgeSentence,
+  endingAt,
+  endingOf,
   expectedEdge,
   followsEdge,
   isOlder,
@@ -342,8 +346,11 @@ export interface TraderOptions {
     now: number,
     ownGroups: Set<string>
   ): Venue
-  /** Looks up the result of a market that the stream no longer lists. Null when there is none yet. */
-  findResult?: (spec: MarketSpec) => Promise<Side | null>
+  /**
+   * Looks up what one YES contract paid on a market that the stream no longer lists:
+   * $1 for yes, nothing for no, or a value in between. Null when there is no result yet.
+   */
+  findResult?: (spec: MarketSpec) => Promise<Price | null>
   /** For tests: what this code calls a rule, in the way of the frozen name. */
   checksumLike?: typeof checksumLike
   /** Writes the history to Postgres. Left out, there is none. */
@@ -653,7 +660,7 @@ export class Trader {
   private readonly books = new Map<string, Book>()
   /** When the newest price was quoted. */
   private lastPriceTs: number | null = null
-  private readonly results = new Map<string, Side>()
+  private readonly results = new Map<string, Ending>()
 
   /** When something was last asked for, so that it is not asked for at every look. */
   private readonly asked = new Map<string, number>()
@@ -754,8 +761,10 @@ export class Trader {
         return
       case "markets":
         this.specs = new Map(event.markets.map((spec) => [spec.ticker, spec]))
-        for (const { ticker, result } of event.markets)
-          if (result !== null) this.results.set(ticker, result)
+        for (const spec of event.markets) {
+          const ending = endingOf(spec)
+          if (ending !== null) this.results.set(spec.ticker, ending)
+        }
         return
       case "quotes":
         for (const quote of event.quotes) {
@@ -3383,8 +3392,8 @@ export class Trader {
       if (draft.results[ticker] || this.results.has(ticker)) continue
       if (!this.isDue(`result:${ticker}`, now, this.timing.resultMs)) continue
       findResult(spec).then(
-        (result) => {
-          if (result !== null) this.results.set(ticker, result)
+        (payout) => {
+          if (payout !== null) this.results.set(ticker, endingAt(payout))
         },
         () => {
           // Asked again at the next turn.

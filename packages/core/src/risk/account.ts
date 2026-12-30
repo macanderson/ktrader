@@ -11,7 +11,8 @@
  */
 import { cashChange, tradeFee } from "../fees"
 import type { Liquidity } from "../fees"
-import type { FeeSchedule, Side } from "../market"
+import { paidFor } from "../market"
+import type { Ending, FeeSchedule } from "../market"
 import type { BookSide, Fill, Order, Position } from "../orders"
 import { newYorkDay } from "../time"
 import { PRICE_ONE } from "../units"
@@ -82,10 +83,14 @@ export function applyFill(
   }
 }
 
-/** The position after the result: a winning contract pays one dollar, the other side nothing. There is no fee. */
-export function settlePosition(position: Position, result: Side): Position {
-  const won = result === "yes" ? position.qty > 0 : position.qty < 0
-  const payout = won ? Math.abs(position.qty) * PRICE_ONE : 0
+/**
+ * The position after the result: a winning contract pays one dollar, the other side
+ * nothing. When the exchange settled at a value in between, a YES contract pays that
+ * value and a NO contract one dollar less it. There is no fee.
+ */
+export function settlePosition(position: Position, result: Ending): Position {
+  const side = position.qty > 0 ? "yes" : "no"
+  const payout = Math.abs(position.qty) * paidFor(side, result)
   return {
     ...position,
     qty: 0,
@@ -123,7 +128,7 @@ export interface Account {
   readonly cash: Micros
   /** Every market traded so far, by ticker. Finished ones stay, with nothing open. */
   readonly positions: Readonly<Record<string, Position>>
-  readonly results: Readonly<Record<string, Side>>
+  readonly results: Readonly<Record<string, Ending>>
   /** What each market held when its result was booked, and when that was. A fill that is reported later starts from there. */
   readonly settled: Readonly<Record<string, SettledMarket>>
   /** By market: the fills that made its position. Books that were saved before these were kept do not have them. */
@@ -175,7 +180,7 @@ const byTrading = (a: KeptFill, b: KeptFill): number =>
 /** Plays the fills of one market, and then its result if there is one. */
 function play(
   { base, fills }: MarketTrades,
-  result: Side | undefined,
+  result: Ending | undefined,
   resultTs: number
 ): { held: Position; after: Position; days: ReadonlyMap<string, Micros> } {
   const days = new Map<string, Micros>()
@@ -284,7 +289,7 @@ export function recordFill(account: Account, fill: Fill): Account {
 export function recordResult(
   account: Account,
   ticker: string,
-  result: Side,
+  result: Ending,
   ts: number
 ): Account {
   if (account.results[ticker]) return account

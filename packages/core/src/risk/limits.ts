@@ -13,7 +13,8 @@
  * The owner sets the limits, and one that is null does not apply. Whatever is missing or
  * makes no sense counts as a no.
  */
-import type { FeeSchedule, MarketSpec, PriceBand, Side } from "../market"
+import { isEnding } from "../market"
+import type { FeeSchedule, MarketSpec, PriceBand } from "../market"
 import type {
   BookSide,
   OrderRequest,
@@ -209,7 +210,6 @@ const isOneOf =
     typeof value === "string" && Object.hasOwn(words, value)
 
 const isBookSide = isOneOf<BookSide>({ bid: true, ask: true })
-const isSide = isOneOf<Side>({ yes: true, no: true })
 const isTimeInForce = isOneOf<OrderRequest["tif"]>({ ioc: true, gtc: true })
 const isOrderStatus = isOneOf<OrderStatus>({
   pending: true,
@@ -272,7 +272,7 @@ function isSoundAccount(account: Unchecked<Account>): boolean {
     // Every result was booked at some moment, and nothing was booked without one.
     Object.keys(settled).length === Object.keys(results).length &&
     Object.entries(results).every(
-      ([ticker, side]) => isSide(side) && isSoundSettled(settled[ticker])
+      ([ticker, ending]) => isEnding(ending) && isSoundSettled(settled[ticker])
     ) &&
     // Books that were saved before the fills were kept do not have them.
     (trades === undefined ||

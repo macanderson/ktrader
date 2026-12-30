@@ -27,7 +27,13 @@ import { BITCOIN, BITCOIN_15M, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import type { UpDownSeries } from "@ktrader/kalshi/coins"
 
 import type { BarsLoader, PastSeries } from "../bars"
-import { eventsIn, goOnFrom, RESULT_WAIT_MS, startFor } from "../bars"
+import {
+  countBetween,
+  eventsIn,
+  goOnFrom,
+  RESULT_WAIT_MS,
+  startFor,
+} from "../bars"
 import { KALSHI_LEASE, waitForLease } from "./lease"
 import type { Lease } from "./lease"
 import { sentenceOf } from "./learn"
@@ -166,6 +172,8 @@ export interface HistoryDid {
   markets: number
   /** Events that are missing from those days, because Kalshi still had no result for them. */
   unsettled: number
+  /** Markets in those days that were settled at a value between yes and no. A backtest counts what they paid. */
+  between: number
   /** Datasets whose locked weeks moved on. */
   relocked: string[]
   problem: string | null
@@ -182,6 +190,7 @@ export async function runHistory(
     days: {},
     markets: 0,
     unsettled: 0,
+    between: 0,
     relocked: [],
     problem: null,
   }
@@ -303,6 +312,7 @@ export async function runHistory(
             emptyDays
           )
           did.markets += bars.length
+          did.between += countBetween(bars)
         } else if (shards.length > 0)
           // Before the first day with markets there is no dataset yet, so nothing is missing from it.
           await publish(plan, shards, [

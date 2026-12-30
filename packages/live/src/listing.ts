@@ -3,6 +3,7 @@
  * strikes and results that become known later. The live feed announces most
  * changes sooner, but it never repeats what a dropped connection missed.
  */
+import { endingOf } from "@ktrader/core"
 import type { MarketSpec, MarketStatus } from "@ktrader/core"
 import { BITCOIN_15M, seriesWith, upDownOf } from "@ktrader/kalshi/coins"
 import type { UpDownSeries } from "@ktrader/kalshi/coins"
@@ -82,11 +83,13 @@ export function nextRead(
   const wait = ({ after, every }: typeof STRIKE, from: number): number =>
     Math.max(from + after, lastRead + every)
   if (now >= closeTs) {
+    // One that was settled between yes and no names no average, so none is waited for.
     const isSettled = contracts.every(
-      ({ result, settledAt }) => result !== null && settledAt !== null
+      ({ result, payout, settledAt }) =>
+        payout !== undefined || (result !== null && settledAt !== null)
     )
     if (isSettled) return Infinity
-    if (contracts.some(({ result }) => result !== null))
+    if (contracts.some((spec) => endingOf(spec) !== null))
       return lastRead + AVERAGE_EVERY
     return wait(upDownOf(series) ? WINDOW_RESULT : HOURLY_RESULT, closeTs)
   }
@@ -248,13 +251,16 @@ function merge(
   const current = { ...read, status: statusAt(read, now) }
   if (!known) return current
   const isStale = isOver(known.status) && !isOver(read.status)
+  const result = read.result ?? known.result
+  const payout = read.payout ?? known.payout
   const merged: MarketSpec = {
     ...current,
     floorStrike: read.floorStrike ?? known.floorStrike,
     capStrike: read.capStrike ?? known.capStrike,
-    result: read.result ?? known.result,
+    result,
     settledAt: read.settledAt ?? known.settledAt,
     status: isStale ? known.status : current.status,
+    ...(payout !== undefined && { payout }),
   }
   // The same object means "nothing new" to everyone downstream.
   return JSON.stringify(merged) === JSON.stringify(known) ? known : merged

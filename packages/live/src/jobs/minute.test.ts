@@ -133,6 +133,7 @@ describe("runMinute", { timeout: 60_000 }, () => {
       outcomes: 1,
       tapes: 1,
       waiting: 0,
+      between: 0,
       gaveUp: 0,
       problem: null,
     })
@@ -188,6 +189,7 @@ describe("runMinute", { timeout: 60_000 }, () => {
       outcomes: 1,
       tapes: 0,
       waiting: 1,
+      between: 0,
       gaveUp: 0,
       problem: null,
     })
@@ -227,6 +229,7 @@ describe("runMinute", { timeout: 60_000 }, () => {
     expect(again.did.learning).toEqual({
       steps: 0,
       state: "up_to_date",
+      between: 0,
       problem: null,
     })
   })
@@ -429,6 +432,7 @@ describe("runMinute", { timeout: 60_000 }, () => {
     expect(report.did.learning).toEqual({
       steps: 0,
       state: "behind",
+      between: 0,
       problem: null,
     })
     expect(report.left).toContain(

@@ -3,9 +3,10 @@
  * money and order groups, following Kalshi's documented rules. No network. Our
  * own orders stand last in the queue at their price, so tests never fill too easily.
  */
-import { isValidPrice, PRICE_ONE, tradeFee } from "@ktrader/core"
+import { isValidPrice, paidFor, PRICE_ONE, tradeFee } from "@ktrader/core"
 import type {
   BookSide,
+  Ending,
   MarketSpec,
   Micros,
   Position,
@@ -270,15 +271,22 @@ export class MemoryExchange {
     this.print(ticker, taker, price, qty, true)
   }
 
-  settle(ticker: string, result: Side): void {
+  /** A number settles the market at that value between yes and no: what one YES contract pays. */
+  settle(ticker: string, result: Ending): void {
     const market = this.markets.get(ticker)
     if (!market) throw new Error(`No market named ${ticker}`)
     for (const order of this.resting(ticker)) this.drop(order)
-    this.markets.set(ticker, { ...market, status: "settled", result })
+    this.markets.set(ticker, {
+      ...market,
+      status: "settled",
+      ...(typeof result === "number"
+        ? { result: null, payout: result }
+        : { result }),
+    })
     const position = this.positions.get(ticker)
     if (!position) return
-    const won = position.qty > 0 === (result === "yes")
-    if (won) this.cash += Math.abs(position.qty) * PRICE_ONE
+    this.cash +=
+      Math.abs(position.qty) * paidFor(position.qty > 0 ? "yes" : "no", result)
     this.positions.delete(ticker)
     this.remember()
   }

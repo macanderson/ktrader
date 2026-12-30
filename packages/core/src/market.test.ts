@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest"
-import { impliedOdds, isOlder, isSamePrice, quoteAge } from "./market"
+import {
+  endingAt,
+  endingOf,
+  endingProblem,
+  impliedOdds,
+  isEnding,
+  isOlder,
+  isSamePrice,
+  paidFor,
+  payoutOf,
+  quoteAge,
+} from "./market"
 import type { Quote } from "./market"
 
 describe("impliedOdds", () => {
@@ -72,5 +83,43 @@ describe("the age of a price", () => {
     // One of each: Kalshi's clock is 5 seconds behind, and its price is the newer one.
     expect(isOlder(at(NOW - 5_000, NOW), at(NOW - 100))).toBe(false)
     expect(isOlder(at(NOW - 100), at(NOW - 5_000, NOW))).toBe(true)
+  })
+})
+
+describe("how a market ended", () => {
+  it("reads a side, a value in between, and nothing yet", () => {
+    expect(endingOf({ result: "yes" })).toBe("yes")
+    expect(endingOf({ result: "no" })).toBe("no")
+    expect(endingOf({ result: null })).toBeNull()
+    expect(endingOf({ result: null, payout: 4_000 })).toBe(4_000)
+    // A value at either end is a side, so that the books hold one name for one thing.
+    expect(endingOf({ result: null, payout: 0 })).toBe("no")
+    expect(endingOf({ result: null, payout: 10_000 })).toBe("yes")
+  })
+
+  it.each([
+    ["yes", 10_000, 0],
+    ["no", 0, 10_000],
+    [4_000, 4_000, 6_000],
+  ] as const)("pays both sides one dollar together: %s", (ending, yes, no) => {
+    expect(paidFor("yes", ending)).toBe(yes)
+    expect(paidFor("no", ending)).toBe(no)
+    expect(endingAt(payoutOf(ending))).toBe(ending)
+  })
+
+  it("knows an ending from a file", () => {
+    expect(["yes", "no", 1, 9_999].every(isEnding)).toBe(true)
+    for (const value of [0, 10_000, 0.4, -1, NaN, "scalar", null, undefined])
+      expect(isEnding(value)).toBe(false)
+  })
+
+  it("says when a decided market does not say what it paid", () => {
+    const spec = { ticker: "TEST-1", result: null }
+    expect(endingProblem({ ...spec, status: "closed" })).toBeNull()
+    expect(endingProblem({ ...spec, status: "settled", payout: 0 })).toBeNull()
+    for (const status of ["determined", "settled"] as const)
+      expect(endingProblem({ ...spec, status })).toContain(
+        "Kalshi has decided TEST-1 and does not say what a contract pays"
+      )
   })
 })

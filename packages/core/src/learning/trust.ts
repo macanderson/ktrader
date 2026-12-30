@@ -206,11 +206,16 @@ function evidenceOf(event: readonly MarketBars[]): Evidence[] {
   })
 }
 
-/** Null when there was no price to learn from, or no odds of our own. */
+/**
+ * Null when there was no price to learn from, or no odds of our own. Also for a market
+ * that was settled between yes and no: neither side was right, so it says nothing about
+ * who had the better odds.
+ */
 function lookAt(
   { bid, ask, odds, result }: MarketBars,
   look: number
 ): { market: number; gap: number; won: number } | null {
+  if (typeof result === "number") return null
   const bar = Math.round((look / LOOKS) * odds.length) - 1
   const best = { bid: bid[bar] || null, ask: ask[bar] || null }
   const market = impliedOdds(best)

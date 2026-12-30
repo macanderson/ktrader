@@ -257,6 +257,25 @@ describe("runHistory", () => {
     expect(report.failed).toBeUndefined()
   })
 
+  it("adds a market that was settled between yes and no, and says how many there were", async () => {
+    const { load } = past()
+    const store = blobLike()
+    const odd: BarsLoader = async (request, signal, onWaiting) => {
+      const bars = await load(request, signal, onWaiting)
+      return request.series === "KXBTC15M" && request.to === utc(11, 20)
+        ? bars.map((one, i) => (i === 3 ? { ...one, result: 4_000 } : one))
+        : bars
+    }
+    const report = await run(store, odd, clockAt(NOW))
+    expect(report.did).toMatchObject({ unsettled: 0, between: 1 })
+    const manifest = await loadDataset(store, "btc-15m")
+    if (!manifest) throw new Error("The dataset was not saved.")
+    const last = manifest.shards.at(-1)
+    const packed = last && (await readShard(store, manifest, last))
+    const saved = unpackBars(packed ?? new Uint8Array())
+    expect(saved.map(({ result }) => result).filter(Number)).toEqual([4_000])
+  })
+
   /** `past`, but the 15-minute day that ends at `dayEnd` has nothing to give. */
   const pastWithout = (dayEnd: number) => {
     const { load, asked } = past()

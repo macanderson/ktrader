@@ -6,6 +6,7 @@
 import type {
   BotControl,
   BotMoney,
+  Ending,
   LiveEvent,
   MarketSpec,
   Rule,
@@ -167,11 +168,15 @@ export async function setUp(side: "demo" | "real" = "demo") {
       for (const one of engines) one.setOdds(ticker, model)
     },
     /** The exchange decides a market, and the stream says so. */
-    settle(ticker: string, result: "yes" | "no"): void {
+    settle(ticker: string, result: Ending): void {
       exchange.settle(ticker, result)
       specs = specs.map((spec) =>
         spec.ticker === ticker
-          ? { ...spec, status: "determined", result }
+          ? {
+              ...spec,
+              status: "determined",
+              ...(typeof result === "number" ? { payout: result } : { result }),
+            }
           : spec
       )
       tell([{ type: "markets", markets: specs }])

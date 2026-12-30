@@ -16,7 +16,7 @@ import type {
   Side,
   TierResult,
 } from "@ktrader/core"
-import { CONTRACT } from "@ktrader/core"
+import { CONTRACT, endingOf, endingProblem } from "@ktrader/core"
 import { createOrderGrouper } from "@ktrader/core/flow/parents"
 import { tierResults } from "@ktrader/core/flow/results"
 import {
@@ -122,6 +122,12 @@ export interface ResultsReport {
   tapes: number
   /** Events that still wait for a result, an average or their trades. */
   waiting: number
+  /**
+   * Contracts that were settled at a value between yes and no. They are done with, and
+   * they get no line in the journal: it scores odds against what was right, and here
+   * neither side was. The bot's books and the backtests count their money.
+   */
+  between: number
   /** Contracts whose result is no longer waited for. The repair job asks once more. */
   gaveUp: number
   problem: string | null
@@ -266,6 +272,7 @@ export async function collectResults(
     outcomes: 0,
     tapes: 0,
     waiting: 0,
+    between: 0,
     gaveUp: 0,
     problem: null,
   }
@@ -299,8 +306,15 @@ export async function collectResults(
 
         for (const ticker of event.open) {
           const row = byTicker.get(ticker)
-          const outcome = row && outcomeOf(row, now)
-          if (!row || !outcome) continue
+          if (!row) continue
+          const outcome = outcomeOf(row, now)
+          if (!outcome) {
+            report.problem ??= endingProblem(row.spec)
+            if (endingOf(row.spec) === null) continue
+            report.between += 1
+            facts.resolved.set(ticker, { average: false, tape: false })
+            continue
+          }
           rows.outcomes.push(outcome)
           const tape = row.volume > 0
           if (tape) tapes.push(ticker)

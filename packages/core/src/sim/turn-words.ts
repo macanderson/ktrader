@@ -4,13 +4,14 @@
  * that decide.
  */
 import type { MarketView } from "../engine"
-import type { MarketSpec, Side } from "../market"
+import { paidFor } from "../market"
+import type { Ending, MarketSpec, Side } from "../market"
 import type { Fill, OrderRequest, Position } from "../orders"
 import type { Undecided } from "../records/turn-counts"
 import type { Rule } from "../rule"
 import { edgeAt, entryPrice } from "../rules/signal"
 import { onYesScale } from "../rules/side"
-import { CENT, CONTRACT, DOLLAR, PRICE_ONE } from "../units"
+import { CENT, CONTRACT, DOLLAR } from "../units"
 import type { RuleState, Turn } from "./rule-engine"
 import type { TurnReading } from "./turn-reading"
 
@@ -173,16 +174,23 @@ export const refusedWords = (
 const heldName = (spec: Kind, qty: number): string =>
   `${amount(Math.abs(qty))} ${sideName(spec, qty > 0 ? "yes" : "no")}`
 
-/** "Settled: UP. Held 2 DOWN, lost $0.92 before fees." */
+/**
+ * "Settled: UP. Held 2 DOWN, lost $0.92 before fees." For a market that was settled
+ * at a value in between: "Settled between: UP pays 40.0¢, DOWN pays 60.0¢."
+ */
 export function settledWords(
   spec: Kind,
-  result: Side,
+  result: Ending,
   { qty, cost }: Pick<Position, "qty" | "cost">
 ): string {
-  const settled = `Settled: ${sideName(spec, result)}.`
+  const pays = (side: Side): string =>
+    `${sideName(spec, side)} pays ${cents(paidFor(side, result))}`
+  const settled =
+    typeof result === "number"
+      ? `Settled between: ${pays("yes")}, ${pays("no")}.`
+      : `Settled: ${sideName(spec, result)}.`
   if (qty === 0) return `${settled} Nothing was held.`
-  const won = qty > 0 === (result === "yes")
-  const profit = (won ? Math.abs(qty) * PRICE_ONE : 0) - cost
+  const profit = Math.abs(qty) * paidFor(qty > 0 ? "yes" : "no", result) - cost
   const change = `${profit < 0 ? "lost" : "made"} $${(Math.abs(profit) / DOLLAR).toFixed(2)}`
   return `${settled} Held ${heldName(spec, qty)}, ${change} before fees.`
 }

@@ -4,6 +4,7 @@
  */
 import type {
   Book,
+  Ending,
   Fill,
   MarketView,
   Order,
@@ -12,7 +13,6 @@ import type {
   Quote,
   SeenBook,
   SeenQuote,
-  Side,
 } from "@ktrader/core"
 import { CENT, PRICE_ONE } from "@ktrader/core"
 import type { Account } from "@ktrader/core/risk/account"
@@ -90,8 +90,8 @@ export function remainderFills(
  *
  * So a run gets the result of what it bought, whichever run is on by then. When a
  * later run sells what an earlier one bought, the later one gets the price of its
- * sale and the earlier one the result, as in the trade record: of a contract and
- * its opposite exactly one pays, so the two add up to what the account made.
+ * sale and the earlier one the result, as in the trade record: a contract and its
+ * opposite pay one dollar together, so the two add up to what the account made.
  *
  * The account replays the fills of a market in the order in which they traded. A
  * share takes them as they are heard. When one comes late, the profit that a run
@@ -119,7 +119,7 @@ export function shareFill(
   shares: Shares,
   runId: string,
   fill: Fill,
-  result: Side | undefined
+  result: Ending | undefined
 ): { shares: Shares; gain: RunGain } {
   const runs = shares[fill.ticker]
   const before = runs?.[runId] ?? flatPosition(fill.ticker)
@@ -139,7 +139,7 @@ export function shareFill(
 export function shareResult(
   shares: Shares,
   ticker: string,
-  result: Side
+  result: Ending
 ): { shares: Shares; gains: RunGain[] } {
   const { [ticker]: runs = {}, ...rest } = shares
   return {

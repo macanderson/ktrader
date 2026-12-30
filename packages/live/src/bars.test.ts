@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   beginningOf,
+  countBetween,
   createBarsLoader,
   eventsIn,
   goOnFrom,
@@ -133,6 +134,19 @@ function kalshi({
 const lastWindow = { series: "KXBTC15M", from: CLOSE, to: CLOSE } as const
 
 describe("createBarsLoader", () => {
+  it("keeps a market that was settled between yes and no, with what it paid", async () => {
+    const { rest } = kalshi({
+      change: (spec) => ({ spec: { ...spec, result: null, payout: 4_000 } }),
+    })
+    const waiting: number[] = []
+    const bars = await createBarsLoader(rest)(lastWindow, undefined, (ts) =>
+      waiting.push(ts)
+    )
+    expect(bars.map(({ result }) => result)).toEqual([4_000])
+    expect(waiting).toEqual([])
+    expect(countBetween(bars)).toBe(1)
+  })
+
   it("puts prices, the index and our odds side by side", async () => {
     const { rest } = kalshi()
     const [bars, ...others] = await createBarsLoader(rest)(lastWindow)

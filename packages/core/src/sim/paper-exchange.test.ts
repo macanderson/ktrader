@@ -608,6 +608,18 @@ describe("the result", () => {
     expect(paper.account().cash).toBe(100 * DOLLAR + pnl)
   })
 
+  it("pays what a contract is worth in a market that was settled between yes and no", () => {
+    const { paper, order } = open()
+    order({ contracts: 10 })
+    const odd = market({ status: "settled", payout: 4_000 })
+    const pnl = 4_000_000 - 5_000_000 - 175_000
+    expect(
+      paper.push({ type: "markets", markets: [odd] }, CLOSE + 1_000)
+    ).toEqual([{ type: "settled", ts: CLOSE + 1_000, ticker: "TEST-1", pnl }])
+    expect(paper.account().cash).toBe(100 * DOLLAR + pnl)
+    expect(paper.account().positions["TEST-1"]).toMatchObject({ qty: 0 })
+  })
+
   it("can be told from outside when the stream has lost it", () => {
     const { paper, order } = open()
     order({ contracts: 10 })

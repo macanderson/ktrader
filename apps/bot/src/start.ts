@@ -9,7 +9,7 @@
  */
 import { randomUUID } from "node:crypto"
 
-import type { LiveEvent, MarketSpec, Side } from "@ktrader/core"
+import type { LiveEvent } from "@ktrader/core"
 import { DOLLAR } from "@ktrader/core"
 import { createEngine } from "@ktrader/core/live/engine"
 import { environmentVault, getViewer, saveBotHistory } from "@ktrader/db"
@@ -40,6 +40,7 @@ import { inputNews, learnedNews, seriesLearned } from "./inputs"
 import { legsOfRun } from "./legs"
 import { clockNews, jsonLog, priceNews, reasonOf, sentence } from "./log"
 import type { Log } from "./log"
+import { resultFinder } from "./result"
 import { Trader } from "./trader"
 import type { TraceLine } from "./trader"
 import { venueOpener } from "./venues"
@@ -260,11 +261,9 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
       ])
     }
 
-    const findResult = async (spec: MarketSpec): Promise<Side | null> => {
-      const event = await clients.rest.event(spec.eventTicker)
-      const found = event.markets.find((row) => row.spec.ticker === spec.ticker)
-      return found?.spec.result ?? null
-    }
+    const findResult = resultFinder(clients.rest, (problem) =>
+      log("warn", problem, { event: "result_without_value" })
+    )
     const tradeKey = await findTradeKey(env, viewer)
     const saveHistory = async (history: BotHistory): Promise<void> => {
       const db = await clients.getDb()

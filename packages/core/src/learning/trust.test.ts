@@ -317,6 +317,12 @@ describe("what counts as one result", () => {
       expect(withRow(row)).not.toEqual(empty)
   })
 
+  it("learns nothing from a market that was settled between yes and no", () => {
+    const day = still(OPEN, 50, 80)
+    const odd = still(OPEN + 15 * MINUTE, 50, 80, 4_000)
+    expect(learnedFrom(day, odd)).toEqual(learnedFrom(day))
+  })
+
   it("takes no gap for larger than it can be", () => {
     // From 50% that is up to 88%.
     expect(learnedFrom(still(OPEN, 49.5, 99))).toEqual(

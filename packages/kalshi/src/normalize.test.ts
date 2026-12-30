@@ -1,3 +1,4 @@
+import { endingProblem } from "@ktrader/core"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -451,6 +452,55 @@ describe("specFrom", () => {
     })
   })
 
+  it.each([
+    ["a value in between", "0.4000", 4_000],
+    ["a value with fewer decimals", "0.4", 4_000],
+    ["a value finer than a price, rounded", "0.008150", 82],
+    ["nothing", "0.0000", 0],
+    ["the whole dollar", "1.0000", 10_000],
+  ])(
+    "reads what a contract pays for a scalar result: %s",
+    (_, value, payout) => {
+      const odd = {
+        ...window,
+        status: "finalized",
+        result: "scalar",
+        settlement_value_dollars: value,
+        // It could be the value again. It is never taken for a price of the coin.
+        expiration_value: "0.40",
+      }
+      const spec = specFrom(odd, { fees })
+      expect(spec).toMatchObject({ result: null, payout, settledAt: null })
+      expect(endingProblem(spec)).toBeNull()
+    }
+  )
+
+  it.each([undefined, null, "", "-0.1", "1.0001", "40", "0.4 dollars", 0.4])(
+    "says that a scalar result with the value %j cannot be used",
+    (value) => {
+      const odd = {
+        ...window,
+        status: "determined",
+        result: "scalar",
+        settlement_value_dollars: value,
+      }
+      const spec = specFrom(odd, { fees })
+      expect(spec.result).toBeNull()
+      expect(spec).not.toHaveProperty("payout")
+      expect(endingProblem(spec)).toBe(
+        `Kalshi has decided ${spec.ticker} and does not say what a contract pays, or names a value that is not between $0 and $1.`
+      )
+    }
+  )
+
+  it("leaves the payout out for yes, for no and before there is a result", () => {
+    for (const result of ["yes", "no", "", undefined]) {
+      const market = { ...window, result, settlement_value_dollars: "1.0000" }
+      expect(specFrom(market, { fees })).not.toHaveProperty("payout")
+    }
+    expect(endingProblem(specFrom(window, { fees }))).toBeNull()
+  })
+
   it("takes what the market does not say from its event", () => {
     const context = { fees, seriesTicker: "KXBTC", eventTitle: "Bitcoin?" }
     const spec = specFrom(
@@ -738,7 +788,16 @@ describe("marketChangeFrom", () => {
       { status: "determined", result: "yes" },
     ],
     [
-      "a result that is neither yes nor no",
+      "a result between yes and no",
+      {
+        event_type: "determined",
+        result: "scalar",
+        settlement_value: "0.4000",
+      },
+      { status: "determined", result: null, payout: 4_000 },
+    ],
+    [
+      "a result between yes and no without its value",
       { event_type: "determined", result: "scalar" },
       { status: "determined", result: null },
     ],

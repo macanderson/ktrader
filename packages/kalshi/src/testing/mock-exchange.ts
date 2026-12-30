@@ -17,8 +17,14 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import type { Duplex } from "node:stream"
 
-import { formatPriceWire, formatQtyWire, PRICE_ONE } from "@ktrader/core"
-import type { BookSide, MarketSpec, Micros, Price, Side } from "@ktrader/core"
+import {
+  endingOf,
+  formatPriceWire,
+  formatQtyWire,
+  payoutOf,
+  PRICE_ONE,
+} from "@ktrader/core"
+import type { BookSide, Ending, MarketSpec, Micros, Price } from "@ktrader/core"
 import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
 
@@ -312,10 +318,15 @@ export class MockExchange {
     this.publish("market_lifecycle_v2", type, msg)
   }
 
-  settle(ticker: string, result: Side): void {
+  /** A number settles the market at that value between yes and no: what one YES contract pays. */
+  settle(ticker: string, result: Ending): void {
     this.floor.settle(ticker, result)
-    const news = { market_ticker: ticker, result }
-    this.announce({ event_type: "determined", ...news })
+    const news = { market_ticker: ticker, result: resultWire(result) }
+    this.announce({
+      event_type: "determined",
+      ...news,
+      settlement_value: formatPriceWire(payoutOf(result)),
+    })
     // Kalshi sends an empty book and then drops the market from the channel without a word.
     for (const client of this.clients) {
       const channel = client.channels.get("orderbook_delta")
@@ -737,6 +748,7 @@ export class MockExchange {
 
   private marketRow(spec: MarketSpec): Row {
     const now = this.now()
+    const ending = endingOf(spec)
     const strike = spec.floorStrike
     const status =
       spec.status === "settled"
@@ -769,7 +781,10 @@ export class MockExchange {
         end: formatPriceWire(to),
         step: formatPriceWire(step),
       })),
-      result: spec.result ?? "",
+      result: ending === null ? "" : resultWire(ending),
+      ...(ending !== null && {
+        settlement_value_dollars: formatPriceWire(payoutOf(ending)),
+      }),
     }
   }
 
@@ -1055,6 +1070,10 @@ export class MockExchange {
       }
   }
 }
+
+/** What Kalshi calls the result of a market that paid this. */
+const resultWire = (ending: Ending): string =>
+  typeof ending === "number" ? "scalar" : ending
 
 /** Kalshi keeps the Bitcoin markets on this one. */
 const SHARD = 2

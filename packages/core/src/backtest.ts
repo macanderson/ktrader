@@ -1,6 +1,6 @@
 /** Historical data, runs and results. */
 import type { AccountResult } from "./account"
-import type { MarketKind, Side } from "./market"
+import type { Ending, MarketKind, Side } from "./market"
 import type { CalendarEvent } from "./news"
 import type { Reaction, Rule } from "./rule"
 import type { Micros, Price, Qty } from "./units"
@@ -17,7 +17,12 @@ export interface MarketBars {
   closeTs: number
   floorStrike: number
   capStrike: number | null
-  result: Side
+  /**
+   * How the market ended. A number is what one YES contract paid where the exchange
+   * settled at a value in between. A backtest counts that money. Learning leaves such
+   * a market out, because neither side was right.
+   */
+  result: Ending
   /** `MarketSpec.decimals`: how many decimals of a dollar the result has. Left out it is 2. */
   decimals?: number
   /** `MarketSpec.coin`: the coin the market is about. Left out it is Bitcoin. */

@@ -11,7 +11,7 @@
  */
 import { gunzipSync, gzipSync } from "node:zlib"
 
-import type { MarketKind, Side } from "@ktrader/core"
+import type { MarketKind, Price, Side } from "@ktrader/core"
 import { CONTRACT } from "@ktrader/core"
 import type { DocumentStore } from "@ktrader/db"
 import { jsonDocument, updateDocument } from "@ktrader/db"
@@ -25,6 +25,7 @@ import {
   isText,
   listOf,
   oneOf,
+  orMissing,
   orNull,
   recordOf,
   shape,
@@ -100,6 +101,8 @@ export interface ArchivedMarket {
   capStrike: number | null
   /** Null when Kalshi never said. */
   result: Side | null
+  /** What one YES contract paid where the market was settled between yes and no. Left out for every other one, as in `MarketSpec`. */
+  payout?: Price
   /** The number the market settled on. */
   settledAt: number | null
   /** Whole contracts. */
@@ -172,6 +175,7 @@ const isDay = shape<ArchiveDay>({
       floorStrike: orNull(isNumber),
       capStrike: orNull(isNumber),
       result: orNull(oneOf<Side>({ yes: true, no: true })),
+      payout: orMissing(isPrice),
       settledAt: orNull(isNumber),
       volume: isAmount,
       openInterest: isAmount,
@@ -446,6 +450,7 @@ function archived(row: MarketRow, candles: readonly Candle[]): ArchivedMarket {
     floorStrike: spec.floorStrike,
     capStrike: spec.capStrike,
     result: spec.result,
+    ...(spec.payout !== undefined && { payout: spec.payout }),
     settledAt: spec.settledAt,
     volume: row.volume / CONTRACT,
     openInterest: row.openInterest / CONTRACT,

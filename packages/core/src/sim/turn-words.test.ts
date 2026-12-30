@@ -189,6 +189,13 @@ describe("what the live log says about an order", () => {
       "Settled: UP. Nothing was held."
     )
     expect(heldOverWords(spec, -100)).toContain("starts with 1 DOWN")
+    // 2 UP had cost $1.08 and pay $0.80. 1 DOWN had cost $0.46 and pays $0.60.
+    expect(settledWords(spec, 4_000, up)).toBe(
+      "Settled between: UP pays 40.0¢, DOWN pays 60.0¢. Held 2 UP, lost $0.28 before fees."
+    )
+    expect(settledWords(spec, 4_000, down)).toBe(
+      "Settled between: UP pays 40.0¢, DOWN pays 60.0¢. Held 1 DOWN, made $0.14 before fees."
+    )
   })
 
   it("speaks of YES and NO where the contract is not about up or down", () => {

@@ -98,12 +98,15 @@ describe("one contract of a signal that no order went out for", () => {
     // It pays a dollar when YES wins, and nothing when NO does.
     expect(unboughtMade(contract, "yes", "yes")).toBe(482_500)
     expect(unboughtMade(contract, "yes", "no")).toBe(-517_500)
+    // Settled at $0.40: that much back for the $0.5175 it would have cost.
+    expect(unboughtMade(contract, "yes", 4_000)).toBe(-117_500)
     // NO at 52 cents with a fee of 1.7472.
     const no = unboughtContract(ruleWith(), "no", view)
     expect(no).toEqual({ expected: -137_472, cost: 537_472 })
     if (no === null) throw new Error("There is no contract.")
     expect(unboughtMade(no, "no", "no")).toBe(462_528)
     expect(unboughtMade(no, "no", "yes")).toBe(-537_472)
+    expect(unboughtMade(no, "no", 4_000)).toBe(62_528)
   })
 
   it("is not counted where nobody can say what an order would have made", () => {

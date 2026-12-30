@@ -51,6 +51,17 @@ const WIN = 482_500
 const LOSS = -517_500
 
 describe("runBacktest", () => {
+  it("counts the money of a market that was settled at $0.40", () => {
+    const odd = daily.map((one, day) =>
+      day === 0 ? { ...one, result: 4_000 } : one
+    )
+    const pnlOf = (markets: readonly MarketBars[]): number =>
+      test(ruleWith(), markets).all.pnl
+    // The first market paid nothing before. Now each contract gets 40¢ back.
+    expect(pnlOf(odd) - pnlOf(daily)).toBe(400_000)
+    expect(test(ruleWith(), odd).all.trades).toBe(daily.length)
+  })
+
   it("adds up every market", () => {
     const result = test(ruleWith(), daily)
     expect(result).toMatchObject({

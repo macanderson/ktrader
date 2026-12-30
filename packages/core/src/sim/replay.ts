@@ -28,7 +28,7 @@ import type { BacktestTrade, ExitReason, MarketBars } from "../backtest"
 import type { Lookback, MarketView } from "../engine"
 import { combine } from "../learning/trust"
 import type { Trust } from "../learning/trust"
-import { impliedOdds } from "../market"
+import { impliedOdds, paidFor } from "../market"
 import type { FeeSchedule, MarketSpec, PriceBand, Side } from "../market"
 import type { BookSide, Order, OrderRequest, Position } from "../orders"
 import {
@@ -471,8 +471,9 @@ export function startReplay(
     isOver = true
     if (!run.trade) return
     const { qty } = run.position
-    if (qty > 0 === (result === "yes"))
-      run.trade.received += Math.abs(qty) * PRICE_ONE
+    // A market that was settled between yes and no pays each side its part, as the exchange does.
+    run.trade.received +=
+      Math.abs(qty) * paidFor(qty > 0 ? "yes" : "no", result)
     run.position = settlePosition(run.position, result)
     finish(run.trade, closeTs, "result")
   }

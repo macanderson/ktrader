@@ -202,6 +202,7 @@ export async function runMinute(
         outcomes: 0,
         tapes: 0,
         waiting: 0,
+        between: 0,
         gaveUp: 0,
         problem: null,
       },

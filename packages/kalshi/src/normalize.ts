@@ -2,7 +2,7 @@
  * Turns Kalshi's payloads into the types the rest of ktrader uses: integer
  * units, YES prices, epoch milliseconds. Safe in the browser.
  */
-import { PRICE_ONE, WHOLE_CENTS } from "@ktrader/core"
+import { DOLLAR, PRICE_ONE, WHOLE_CENTS } from "@ktrader/core"
 import type {
   Book,
   FeeSchedule,
@@ -23,6 +23,7 @@ import {
   optional,
   parseJson,
   readLevels,
+  readMoney,
   readNumber,
   readPrice,
   readQty,
@@ -116,8 +117,12 @@ export function specFrom(value: unknown, context: MarketContext): MarketSpec {
   const coin = coinOfTicker(series)
   const decimals = decimalsFrom(row, series)
   const label = optional(readText, row, "yes_sub_title") ?? ticker
-  const result = row.result
-  const settledAt = Number(optional(readText, row, "expiration_value") ?? NaN)
+  const ending = endingFrom(row, "settlement_value_dollars")
+  // Nobody says what this number means for a market that was settled at a value of its own. It must not pass for an index.
+  const settledAt =
+    row.result === "scalar"
+      ? NaN
+      : Number(optional(readText, row, "expiration_value") ?? NaN)
   return {
     ticker,
     eventTicker,
@@ -135,13 +140,36 @@ export function specFrom(value: unknown, context: MarketContext): MarketSpec {
     shard: optional(readNumber, row, "exchange_index") ?? 0,
     // A status Kalshi has not told us about is not one to trade in.
     status: STATUSES[readText(row, "status")] ?? "paused",
-    result: result === "yes" || result === "no" ? result : null,
+    ...ending,
     settledAt: Number.isFinite(settledAt) ? settledAt : null,
     // Left out for a result in whole cents, which is what a market without it means.
     ...(decimals !== CENTS && { decimals }),
     // Left out for Bitcoin, which is what a market without it means.
     ...(coin && coin !== BITCOIN && { coin: coin.id }),
   }
+}
+
+/**
+ * How Kalshi says a market ended. `scalar` means that it was settled at a value
+ * between yes and no: `field` then holds what one YES contract pays, in dollars,
+ * with up to six decimals. It is rounded to the 1/10,000 dollar that prices are
+ * counted in. A value that is missing or not between $0 and $1 is left out, and
+ * `endingProblem` says so for a market that is decided.
+ */
+function endingFrom(
+  row: Row,
+  field: string
+): Pick<MarketSpec, "result" | "payout"> {
+  if (row.result === "yes" || row.result === "no") return { result: row.result }
+  if (row.result !== "scalar") return { result: null }
+  const value = row[field]
+  const money =
+    typeof value === "string" && /^\d+(\.\d{1,6})?$/.test(value)
+      ? readMoney(row, field)
+      : NaN
+  return money >= 0 && money <= DOLLAR
+    ? { result: null, payout: Math.round((money * PRICE_ONE) / DOLLAR) }
+    : { result: null }
 }
 
 /** The decimals of a result in whole cents. */
@@ -408,7 +436,7 @@ function lifecycleChange(row: Row): Partial<MarketSpec> | null {
     case "determined":
       return {
         status: "determined",
-        result: row.result === "yes" || row.result === "no" ? row.result : null,
+        ...endingFrom(row, "settlement_value"),
       }
     case "settled":
       return { status: "settled" }

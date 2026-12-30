@@ -22,6 +22,7 @@
  */
 import type {
   EdgeTally,
+  Ending,
   Micros,
   Position,
   Qty,
@@ -150,7 +151,7 @@ export function settleEdge(
   books: EdgeBooks,
   ticker: string,
   positions: Readonly<Record<string, Position>>,
-  result: Side | null,
+  result: Ending | null,
   now: number,
   halfLifeDays: number
 ): EdgeBooks {

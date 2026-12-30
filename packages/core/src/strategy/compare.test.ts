@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import type { Ending } from "../market"
 import type { TradeTally } from "../records/bot-trades"
 import { EVERY_MINUTE, LEARNED_ODDS } from "../rules/learned-odds"
 import { CENT, CONTRACT, DOLLAR } from "../units"
@@ -26,7 +27,7 @@ const average = (
 /** Contracts of YES at 60¢ with one cent of fees each. */
 const tally = (
   ticker: string,
-  result: "yes" | "no" | null,
+  result: Ending | null,
   more: Partial<TradeTally> = {}
 ): TradeTally => ({
   ticker,
@@ -121,6 +122,21 @@ describe("the average of a bot's trades", () => {
       }),
     ])
     expect(stats).toMatchObject({ trades: 1, pnl: DOLLAR / 10, net: 5 * CENT })
+  })
+
+  it("counts what a market paid that was settled between yes and no", () => {
+    // YES at 60¢ with a fee of 1¢ got 40¢.
+    const stats = liveStats([tally("ONE", 40 * CENT)])
+    expect(stats).toMatchObject({ trades: 1, net: -21 * CENT, winRate: 0 })
+    // Both sides of it still bring a dollar together.
+    const both = liveStats([
+      tally("ONE", 40 * CENT, {
+        noQty: CONTRACT,
+        noValue: 70 * CENT * CONTRACT,
+        fees: 0,
+      }),
+    ])
+    expect(both).toMatchObject({ trades: 1, pnl: DOLLAR / 10 })
   })
 
   it("has no trades before the first result", () => {

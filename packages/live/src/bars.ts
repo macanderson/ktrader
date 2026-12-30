@@ -5,8 +5,8 @@
  * coin's index from Kalshi's chart of it, and our own odds are worked out again
  * as they were then.
  */
-import type { MarketBars, MarketSpec, Price, Side } from "@ktrader/core"
-import { PRICE_ONE } from "@ktrader/core"
+import type { MarketBars, MarketSpec, Price } from "@ktrader/core"
+import { endingOf, PRICE_ONE } from "@ktrader/core"
 import { pastForecasts } from "@ktrader/core/pricing/past-forecasts"
 import type { PastForecasts } from "@ktrader/core/pricing/past-forecasts"
 import type { MinuteClose } from "@ktrader/core/pricing/volatility"
@@ -130,15 +130,16 @@ export function createBarsLoader(rest: BarsRest): BarsLoader {
     onWaiting?: (closeTs: number) => void
   ): Promise<{ spec: Finished; candles: Candle[] }[]> {
     const rows = await rest.markets({ ...filter, archive }, signal)
-    for (const { spec } of rows) if (!spec.result) onWaiting?.(spec.closeTs)
+    for (const { spec } of rows)
+      if (endingOf(spec) === null) onWaiting?.(spec.closeTs)
     // All price levels of an hour or none: half of them would be another hour.
     const open = new Set(
-      rows.flatMap(({ spec }) => (spec.result ? [] : [spec.eventTicker]))
+      rows.flatMap(({ spec }) =>
+        endingOf(spec) === null ? [spec.eventTicker] : []
+      )
     )
     const specs = rows.flatMap(({ spec, volume }) =>
-      volume > 0 && isFinished(spec) && !open.has(spec.eventTicker)
-        ? [spec]
-        : []
+      volume > 0 && !open.has(spec.eventTicker) ? finished(spec) : []
     )
     const candles = await rest.candles(
       specs.map(({ ticker }) => ticker),
@@ -327,10 +328,26 @@ export function eventsIn(request: BarsRequest): number {
   return Math.max(0, Math.floor(to / step) - Math.ceil(from / step) + 1)
 }
 
-type Finished = MarketSpec & { floorStrike: number; result: Side }
+/** How many of these markets were settled at a value between yes and no. */
+export const countBetween = (
+  markets: readonly Pick<MarketBars, "result">[]
+): number => markets.filter(({ result }) => typeof result === "number").length
 
-const isFinished = (spec: MarketSpec): spec is Finished =>
-  spec.floorStrike !== null && spec.result !== null
+type Finished = Omit<MarketSpec, "floorStrike" | "result"> &
+  Pick<MarketBars, "floorStrike" | "result">
+
+/**
+ * The market once it can be used, or nothing. One that was settled between yes and no
+ * stays in: a rule that held it got that value, and a backtest that left it out would
+ * hide what it made there. Learning leaves it out by itself.
+ */
+function finished(spec: MarketSpec): Finished[] {
+  const { floorStrike } = spec
+  const result = endingOf(spec)
+  return floorStrike === null || result === null
+    ? []
+    : [{ ...spec, floorStrike, result }]
+}
 
 function groupsIn({ series, from, to }: BarsRequest): Group[] {
   const upDown = upDownOf(series)

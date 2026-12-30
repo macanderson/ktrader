@@ -11,8 +11,10 @@
  * Books that cannot be read are never repaired by guessing. `readBotState` says
  * what is wrong, and the bot stays off until the owner has looked.
  */
+import { isEnding } from "@ktrader/core"
 import type {
   BotShift,
+  Ending,
   Fill,
   MarketSpec,
   Micros,
@@ -148,7 +150,7 @@ export interface BotSaved {
   /** Every market the account has a position on or the ledger an order, so that its result is found even after it is no longer listed. */
   markets: Record<string, MarketSpec>
   /** Results that wait for the last order of their market, with the time they were heard. */
-  results: Record<string, { result: Side; ts: number }>
+  results: Record<string, { result: Ending; ts: number }>
   signals: SavedSignals
   /** What still has to go into the history in Postgres: the last word on every order that changed, and every new fill. Stays empty when the bot runs without a database. */
   unsaved: { orders: Order[]; fills: Fill[] }
@@ -160,7 +162,7 @@ const isAccount = shape<Account>({
   start: isInteger,
   cash: isInteger,
   positions: recordOf(isPosition),
-  results: recordOf(isSide),
+  results: recordOf(isEnding),
   settled: recordOf(
     shape<SettledMarket>({ ts: isMoment, qty: isInteger, cost: isInteger })
   ),
@@ -256,6 +258,7 @@ const isSpec = shape<MarketSpec>({
     settled: true,
   }),
   result: orNull(isSide),
+  payout: orMissing(isPrice),
   settledAt: orNull(isNumber),
 })
 
@@ -304,7 +307,7 @@ const isSaved = shape<BotSaved>({
   fills: recordOf(listOf(isId)),
   rules: recordOf(isRuleState),
   markets: recordOf(isSpec),
-  results: recordOf(shape({ result: isSide, ts: isMoment })),
+  results: recordOf(shape({ result: isEnding, ts: isMoment })),
   signals: shape<SavedSignals>({
     head: isSignalHead,
     outbox: listOf(isSignalEntry),

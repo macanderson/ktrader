@@ -26,7 +26,8 @@
  * The sums are measures, not money on the books, so they are not whole numbers.
  */
 import type { MarketView } from "./engine"
-import type { Side } from "./market"
+import { paidFor } from "./market"
+import type { Ending, Side } from "./market"
 import type { RunMode } from "./orders"
 import type { Rule } from "./rule"
 import { edgeAt, entryCost, entryPrice } from "./rules/signal"
@@ -132,8 +133,8 @@ export function unboughtContract(
 export const unboughtMade = (
   { cost }: Pick<UnboughtContract, "cost">,
   side: Side,
-  result: Side
-): Micros => (side === result ? DOLLAR : 0) - cost
+  result: Ending
+): Micros => paidFor(side, result) * (DOLLAR / PRICE_ONE) - cost
 
 export interface EdgeTally {
   /** When the sums were last faded. 0 before the first trade. */

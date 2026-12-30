@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import type { Side } from "../market"
+import type { Ending } from "../market"
 import type { Fill } from "../orders"
 import {
   openAccount,
@@ -22,7 +22,7 @@ import {
 const tally = (
   ticker: string,
   ts: number,
-  result: Side | null,
+  result: Ending | null,
   changes: Partial<TradeTally> = {}
 ): TradeTally => ({
   ticker,
@@ -59,6 +59,15 @@ describe("one trade", () => {
     expect(tradeOf(tally("A", 1, null)).pnl).toBeNull()
   })
 
+  it("brings its part in a market that was settled at $0.40", () => {
+    // Ten YES for $5.00 pay $4.00. Ten NO for $3.00 pay $6.00. The fee is 20 cents.
+    expect(tradeOf(tally("A", 1, 4_000))).toMatchObject({
+      result: 4_000,
+      pnl: -1_200_000,
+    })
+    expect(tradeOf(tally("A", 1, 4_000, NO_ONLY)).pnl).toBe(2_800_000)
+  })
+
   it("counts a sale of YES as a purchase of NO at the other price", () => {
     expect(tradeOf(tally("A", 1, "no", NO_ONLY))).toMatchObject({
       side: "no",
@@ -72,7 +81,8 @@ describe("one trade", () => {
     const random = createRandom(7)
     const below = (limit: number) => Math.floor(random.uniform() * limit)
     for (let round = 0; round < 200; round++) {
-      const result: Side = below(2) === 0 ? "yes" : "no"
+      const result: Ending =
+        below(3) === 0 ? 1 + below(9_999) : below(2) === 0 ? "yes" : "no"
       const fills = Array.from({ length: 1 + below(8) }, (_, n): Fill => ({
         id: `f${n}`,
         orderId: "o",

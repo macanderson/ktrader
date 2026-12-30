@@ -68,6 +68,7 @@ describe("learn", () => {
     expect(await learn({ ...request, until: NOW + 11 * MINUTE })).toEqual({
       steps: 0,
       state: "up_to_date",
+      between: 0,
       problem: null,
     })
     expect(asked).toEqual([])
@@ -77,6 +78,28 @@ describe("learn", () => {
     expect(
       await takeLease(store, KALSHI_LEASE, clock.now(), clock.now() + 1)
     ).not.toBeNull()
+  })
+
+  it("says how many markets were settled between yes and no", async () => {
+    const past = fakePast()
+    const { asked } = past
+    const odd: BarsLoader = async (request, signal) => {
+      const bars = await past.load(request, signal)
+      return asked.length === 1
+        ? bars.map((one, i) => (i < 2 ? { ...one, result: 4_000 } : one))
+        : bars
+    }
+    const clock = clockAt(NOW)
+    const until = NOW + 10 * MINUTE
+    const report = await learn({
+      store: blobLike(),
+      load: odd,
+      viewer,
+      clock,
+      until,
+    })
+    // The strategies read the same markets again, and each counts once.
+    expect(report).toMatchObject({ state: "up_to_date", between: 2 })
   })
 
   it("starts another day only when there is time to finish it", async () => {
@@ -94,7 +117,12 @@ describe("learn", () => {
       clock,
       until: NOW + 250 * SECOND,
     })
-    expect(report).toEqual({ steps: 1, state: "behind", problem: null })
+    expect(report).toEqual({
+      steps: 1,
+      state: "behind",
+      between: 0,
+      problem: null,
+    })
     expect(past.asked).toHaveLength(1)
   })
 
@@ -220,6 +248,7 @@ describe("learn", () => {
     expect(await learn(request)).toEqual({
       steps: 0,
       state: "busy",
+      between: 0,
       problem: null,
     })
     expect(asked).toEqual([])
@@ -241,6 +270,7 @@ describe("learn", () => {
     expect(report).toEqual({
       steps: 0,
       state: "no_file_storage",
+      between: 0,
       problem: null,
     })
     expect(asked).toEqual([])
@@ -259,6 +289,7 @@ describe("learn", () => {
     expect(report).toEqual({
       steps: 0,
       state: "behind",
+      between: 0,
       problem: "Kalshi answered 503.",
     })
     expect(await takeLease(store, KALSHI_LEASE, NOW, NOW + 1)).not.toBeNull()
@@ -279,6 +310,11 @@ describe("learn", () => {
       clock: clockAt(NOW),
       until: NOW + 30,
     })
-    expect(report).toEqual({ steps: 0, state: "behind", problem: null })
+    expect(report).toEqual({
+      steps: 0,
+      state: "behind",
+      between: 0,
+      problem: null,
+    })
   })
 })

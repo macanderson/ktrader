@@ -96,6 +96,12 @@ describe("nextRead", () => {
     expect(at({ ...determined, settledAt: 2 }, now, now)).toBe(Infinity)
   })
 
+  it("waits for no average after a contract was settled between yes and no", () => {
+    const closed = NOON + 15 * MINUTE
+    const odd = { floorStrike: 1, status: "determined", payout: 4_000 } as const
+    expect(at(odd, closed + 3 * SECOND, closed + 3 * SECOND)).toBe(Infinity)
+  })
+
   it("leaves hourly contracts alone until their results are due", () => {
     const [hourly] = hourSpecs({ closeTs: NOON + HOUR })
     if (!hourly) throw new Error("no contract")

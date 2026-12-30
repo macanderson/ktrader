@@ -148,6 +148,25 @@ describe("one trade, worked out by hand", () => {
       },
     ],
     [
+      "gets $0.40 for YES in a market that was settled there",
+      ruleWith(),
+      minutes({}, { result: 4_000 }),
+      { exit: "result", exitPrice: 4_000, fees: 17_500, pnl: -117_500 },
+    ],
+    [
+      "gets $0.60 for NO in that market",
+      ruleWith({ entry: NO }),
+      minutes({}, { result: 4_000 }),
+      {
+        side: "no",
+        exit: "result",
+        entryPrice: 5_200,
+        exitPrice: 6_000,
+        fees: 17_500,
+        pnl: 62_500,
+      },
+    ],
+    [
       "sells YES at its target, for free, once a trade was above it",
       ruleWith({ exit: { target: 4 } }),
       minutes({ 2: [52, 54, 50, 54], 3: [50, 52, 50, 55] }),

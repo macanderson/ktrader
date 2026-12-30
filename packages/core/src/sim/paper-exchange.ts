@@ -14,7 +14,8 @@
  */
 import type { BotEvent } from "../bot"
 import type { Liquidity } from "../fees"
-import type { BookLevel, MarketSpec, Print, Side } from "../market"
+import { endingOf } from "../market"
+import type { BookLevel, Ending, MarketSpec, Print, Side } from "../market"
 import type { BookSide, Fill, Order, OrderRequest } from "../orders"
 import {
   feeOnFill,
@@ -44,7 +45,7 @@ export interface PaperExchange {
   /** Moves the expiry of a waiting order, which keeps its place in the queue. */
   renew(clientId: string, expiresTs: number, now: number): void
   /** Pays out a market whose result did not come through the stream. */
-  settle(ticker: string, result: Side, now: number): PaperEvent[]
+  settle(ticker: string, result: Ending, now: number): PaperEvent[]
   /** Every order that may still trade. */
   openOrders(): Order[]
   account(): Account
@@ -361,11 +362,12 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
               status: "canceled",
               error: `The market is ${spec.status}.`,
             })
-      if (spec.result !== null) payOut(spec.ticker, spec.result)
+      const ending = endingOf(spec)
+      if (ending !== null) payOut(spec.ticker, ending)
     }
   }
 
-  function payOut(ticker: string, result: Side): void {
+  function payOut(ticker: string, result: Ending): void {
     if (account.results[ticker]) return
     const held = account.positions[ticker]?.qty ?? 0
     account = recordResult(account, ticker, result, clock)

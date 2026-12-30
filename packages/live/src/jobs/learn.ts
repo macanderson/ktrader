@@ -8,7 +8,7 @@ import type { DocumentStore } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db/viewer"
 
 import type { BarsLoader, BarsRequest } from "../bars"
-import { PAST_SERIES } from "../bars"
+import { countBetween, PAST_SERIES } from "../bars"
 import type { Clock } from "../clock"
 import { advanceStrategies } from "../strategies"
 import { advanceTrust } from "../trust"
@@ -49,6 +49,12 @@ export interface LearnReport {
     | "busy"
     /** Without the Blob store there is nowhere to keep what was learned. */
     | "no_file_storage"
+  /**
+   * Markets among those read that were settled at a value between yes and no. The
+   * trust learns nothing from them, because neither side was right. The strategies
+   * count the money they paid.
+   */
+  between: number
   /** What went wrong, as one sentence. The next run tries again. */
   problem: string | null
 }
@@ -81,7 +87,7 @@ function rememberLast(load: BarsLoader): BarsLoader {
 export async function learn(request: LearnRequest): Promise<LearnReport> {
   const { store, viewer, clock, until } = request
   if (store.kind === "memory")
-    return { steps: 0, state: "no_file_storage", problem: null }
+    return { steps: 0, state: "no_file_storage", between: 0, problem: null }
 
   // Most minutes there is nothing new, and then nothing is written at all:
   // the lease is only taken when something has to be read from Kalshi.
@@ -99,11 +105,19 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
     )
     if (!reading.lease) throw new Busy()
   }
+  const report: LearnReport = {
+    steps: 0,
+    state: "up_to_date",
+    between: 0,
+    problem: null,
+  }
   const { archiveEnd } = request.load
   const load: BarsLoader = Object.assign(
     rememberLast(async (bars, signal, onWaiting) => {
       await takeTurn()
-      return request.load(bars, signal, onWaiting)
+      const found = await request.load(bars, signal, onWaiting)
+      report.between += countBetween(found)
+      return found
     }),
     archiveEnd && {
       archiveEnd: async (signal?: AbortSignal) => {
@@ -123,7 +137,6 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
       isBehind
     )
   })
-  const report: LearnReport = { steps: 0, state: "up_to_date", problem: null }
   try {
     for (let moved = true; moved;) {
       moved = false
