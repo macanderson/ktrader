@@ -65,22 +65,37 @@ describe("deleting a run on paper", () => {
     now: () => NOW,
     newId: () => "id",
   })
+  const runOf = (id: string, changes: Partial<BotRun> = {}): BotRun => ({
+    id,
+    mode: "paper",
+    plan: defaultPlan(),
+    limits: DEFAULT_LIMITS,
+    limitChanges: [],
+    startedTs: NOW - HOUR,
+    updatedTs: NOW,
+    endedTs: NOW,
+    stopReason: null,
+    pnl: 0,
+    fees: 0,
+    ...changes,
+  })
+  const agent = (): Asker => {
+    const tools = testTools()
+    const openDb = () => Promise.resolve(database.db)
+    return {
+      viewer: OWNER,
+      tools: {
+        ...tools,
+        openDb,
+        bot: async (side) => ({ ...(await tools.bot(side)), openDb }),
+      },
+      via: "mcp",
+      conversation: null,
+    }
+  }
   const save = (id: string, changes: Partial<BotRun> = {}) =>
     saveBotHistory(database.db, OWNER, {
-      run: {
-        id,
-        mode: "paper",
-        plan: defaultPlan(),
-        limits: DEFAULT_LIMITS,
-        limitChanges: [],
-        startedTs: NOW - HOUR,
-        updatedTs: NOW,
-        endedTs: NOW,
-        stopReason: null,
-        pnl: 0,
-        fees: 0,
-        ...changes,
-      },
+      run: runOf(id, changes),
       equity: [{ ts: NOW, pnl: 0 }],
     })
   const historyOf = async (tools: BotTools, check: false | "all" = false) => {
@@ -145,6 +160,108 @@ describe("deleting a run on paper", () => {
     expect(log.entries.map(({ seq }) => seq)).toEqual([4, 3])
     // The chain is as whole as before.
     expect(check).toMatchObject({ ok: true, count: LINES.length })
+  })
+
+  it("pages past the lines of a deleted run to the older ones of another", async () => {
+    const tools = bench()
+    const entries: SignalEntry[] = []
+    for (let n = 1; n <= 7; n++) {
+      const { seq, hash } = entries.at(-1) ?? NO_SIGNALS
+      const line = stop(n >= 3 && n <= 6 ? "gone" : "other")
+      entries.push(chainSignal({ seq, hash }, line))
+    }
+    await appendSignals(tools.store, OWNER, entries)
+    await writeBotStatus(tools.store, OWNER, {
+      ...botStatus("paper"),
+      signals: { seq: 7, hash: entries.at(-1)?.hash ?? "" },
+    })
+    await save("gone")
+    await deleteRun(tools, { runId: "gone" })
+    const pages: number[][] = []
+    let beforeLine: number | null = null
+    do {
+      const answer = await readHistory(tools, { ...ask, beforeLine, most: 2 })
+      if (!answer.ok || answer.value.log.state !== "ready")
+        throw new Error("The log was not read.")
+      pages.push(answer.value.log.entries.map(({ seq }) => seq))
+      beforeLine = answer.value.log.older ?? null
+    } while (beforeLine !== null)
+    expect(pages).toEqual([[7], [], [2], [1]])
+  })
+
+  it("pages through every order of a run for an agent, each once", async () => {
+    await saveBotHistory(database.db, OWNER, {
+      orders: Array.from({ length: 130 }, (_, n) => ({
+        clientId: `many-${String(n).padStart(4, "0")}`,
+        orderId: `paper-${n}`,
+        ticker: "TEST",
+        book: "bid" as const,
+        price: 5_400,
+        qty: 100,
+        tif: "ioc" as const,
+        postOnly: false,
+        reduceOnly: false,
+        expiresTs: NOW,
+        reason: "",
+        status: "canceled" as const,
+        filledQty: 0,
+        avgPrice: 0,
+        fees: 0,
+        // Three at the same moment.
+        createdTs: NOW - HOUR + Math.floor(n / 3),
+        updatedTs: NOW,
+        error: null,
+      })),
+      run: runOf("many"),
+    })
+    const seen: string[] = []
+    let before: string | null = null
+    do {
+      const answer = await invoke(
+        "bot_history",
+        { side: "paper", run: "many", before },
+        agent()
+      )
+      if (!answer.ok || answer.value.kind !== "done")
+        throw new Error("The history was not read.")
+      const { orders } = answer.value.value as {
+        orders: { orders: { clientId: string }[]; older: string | null }
+      }
+      expect(orders.orders.length).toBeLessThanOrEqual(40)
+      seen.push(...orders.orders.map(({ clientId }) => clientId))
+      before = orders.older
+    } while (before !== null)
+    expect(seen).toHaveLength(130)
+    expect(new Set(seen).size).toBe(130)
+  })
+
+  it("pages through every line of the log for an agent, each once", async () => {
+    const asker = agent()
+    const entries: SignalEntry[] = []
+    for (let n = 1; n <= 90; n++) {
+      const { seq, hash } = entries.at(-1) ?? NO_SIGNALS
+      entries.push(chainSignal({ seq, hash }, stop("other")))
+    }
+    await appendSignals(asker.tools.store, OWNER, entries)
+    const seen: number[] = []
+    let beforeLine: number | null = null
+    do {
+      const answer = await invoke(
+        "bot_history",
+        { side: "paper", beforeLine },
+        asker
+      )
+      if (!answer.ok || answer.value.kind !== "done")
+        throw new Error("The history was not read.")
+      const { signals, olderLine } = answer.value.value as {
+        signals: { line: number }[]
+        olderLine: number | null
+      }
+      expect(signals.length).toBeLessThanOrEqual(40)
+      seen.push(...signals.map(({ line }) => line))
+      beforeLine = olderLine
+    } while (beforeLine !== null)
+    expect(seen).toEqual(entries.map(({ seq }) => seq).reverse())
   })
 
   it("takes what the bot had counted of its paper account, and leaves other accounts", async () => {
@@ -230,21 +347,9 @@ describe("deleting a run on paper", () => {
   })
 
   it("happens at once for an agent", async () => {
-    const tools = testTools()
-    const openDb = () => Promise.resolve(database.db)
-    const asker: Asker = {
-      viewer: OWNER,
-      tools: {
-        ...tools,
-        openDb,
-        bot: async (side) => ({ ...(await tools.bot(side)), openDb }),
-      },
-      via: "mcp",
-      conversation: null,
-    }
     await save("gone")
     expect(
-      await invoke("bot_run_delete", { runId: "gone" }, asker)
+      await invoke("bot_run_delete", { runId: "gone" }, agent())
     ).toMatchObject({ ok: true, value: { kind: "done" } })
     expect(await getRun(database.db, OWNER, "gone")).toBeNull()
   })

@@ -28,6 +28,9 @@ const (
 	restURL    = "https://external-api-read.kalshi.com/trade-api/v2"
 	socketURL  = "wss://external-api-ws.kalshi.com/trade-api/ws/v2"
 	socketPath = "/trade-api/ws/v2"
+	// The perpetual futures are an exchange of their own. Kalshi calls it "margin".
+	perpsURL  = "wss://external-api-margin-ws.kalshi.com/trade-api/ws/v2/margin"
+	perpsPath = "/trade-api/ws/v2/margin"
 )
 
 type credentials struct {
@@ -121,12 +124,13 @@ type rest struct {
 	pace   *pacer
 }
 
-// listMarkets hands every open market to `each`, a page at a time. `mve` is Kalshi's
-// `mve_filter`: "exclude" for regular markets, "only" for combos.
-func (r rest) listMarkets(ctx context.Context, mve string, each func([]market)) error {
+// listMarkets hands every market to `each`, a page at a time. `status` is "open", or
+// "unopened" for those that were made and do not trade yet: the news names a market only when
+// it is made. `mve` is Kalshi's `mve_filter`: "exclude" for regular markets, "only" for combos.
+func (r rest) listMarkets(ctx context.Context, status, mve string, each func([]market)) error {
 	cursor := ""
 	for {
-		q := url.Values{"status": {"open"}, "limit": {"1000"}, "mve_filter": {mve}}
+		q := url.Values{"status": {status}, "limit": {"1000"}, "mve_filter": {mve}}
 		if cursor != "" {
 			q.Set("cursor", cursor)
 		}
@@ -143,6 +147,15 @@ func (r rest) listMarkets(ctx context.Context, mve string, each func([]market)) 
 		}
 		cursor = page.Cursor
 	}
+}
+
+// listPerps gives every perpetual future. Kalshi answers with all of them at once.
+func (r rest) listPerps(ctx context.Context) ([]market, error) {
+	var page struct {
+		Markets []market `json:"markets"`
+	}
+	err := r.getJSON(ctx, r.url+"/margin/markets", &page)
+	return page.Markets, err
 }
 
 func (r rest) getJSON(ctx context.Context, address string, into any) error {

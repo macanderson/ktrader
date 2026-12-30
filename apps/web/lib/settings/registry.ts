@@ -15,7 +15,13 @@ import {
   USUAL_FALSE_ALARMS,
 } from "@ktrader/core/watch/false-alarms"
 import type { LucideIcon } from "lucide-react"
-import { BellIcon, CircleUserIcon, SunMoonIcon, WalletIcon } from "lucide-react"
+import {
+  BellIcon,
+  CircleUserIcon,
+  MessageSquareTextIcon,
+  SunMoonIcon,
+  WalletIcon,
+} from "lucide-react"
 
 import type {
   ChoiceField,
@@ -261,6 +267,28 @@ const LISTED = [
                 label: "Name",
                 help: "Shown in the menu at the top of every page.",
                 shows: "name",
+                needs: null,
+              },
+            ],
+          },
+        ],
+      },
+      {
+        slug: "agent",
+        title: "Agent",
+        description:
+          "Which model answers when you talk to ktrader, and the key that pays for it.",
+        icon: MessageSquareTextIcon,
+        sections: [
+          {
+            title: "Provider and model",
+            fields: [
+              {
+                type: "custom",
+                key: "agent-provider",
+                label: "Provider",
+                help: "The key is encrypted before it is saved.",
+                control: "agent_provider",
                 needs: null,
               },
             ],

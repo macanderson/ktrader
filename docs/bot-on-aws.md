@@ -18,7 +18,7 @@ nothing more: see "On the recorder's server".
 
 ## How it is set up
 
-- Each of the two bots is off until it is started on the Bot page.
+- Each bot is off until it is started on the Bot page.
 - The lease in the Blob store decides who trades. A second copy, wherever it
   runs, waits. Only a process that the service starts in the place of a dead one goes on
   at once: see "When the bot is gone".
@@ -29,7 +29,7 @@ nothing more: see "On the recorder's server".
 - The container cannot get the server's AWS role. On a server of its own that
   role cannot read the recorder's keys. On the recorder's server it can read both
   and nothing else.
-- When one of the two bots shows no sign of life for five minutes, AWS sends an e-mail,
+- When the paper bot or one with real money shows no sign of life for five minutes, AWS sends an e-mail,
   and another one when it is back. The server itself sends one when a bot ends its run,
   halts, or starts again by itself: see "Messages".
 - The newest books are on the server's encrypted disk for a moment before they are in
@@ -270,9 +270,11 @@ The server gets both with the first move to a version that has them.
 
 ## Messages
 
-Once a minute the server reads what both bots say about themselves and compares it with
+Once a minute the server reads what the bots say about themselves and compares it with
 the minute before. It sends an e-mail to `AlarmEmail` for each thing that is new, one for
-each event. Each message names the bot, the one with real money or the one on paper.
+each event. It watches the two bots that are always there and every other one with real
+money (`watchedBots` in `apps/bot/deploy/aws/heartbeat.mjs`). The other paper bots send no
+messages: the Bot page shows how they are. Each message names the bot.
 
 | Subject                                                       | What it means                                                                                                                          | What to do                                                                                          |
 | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
@@ -297,7 +299,7 @@ each event. Each message names the bot, the one with real money or the one on pa
 | a sign of the watch is in doubt                               | The same sign, earlier and less sure. Only when you chose that in the settings                                                         | Nothing yet                                                                                         |
 | what the bots have learned is old or gone                     | Nothing was learned for a day and a half about contracts that a bot trades. The bot trades on with the old weights. Needs no parameter | "What to do when an alarm goes off" in `docs/operations.md`                                         |
 | the learning is up to date again                              | The learning has caught up                                                                                                             | Nothing                                                                                             |
-| ALARM: ... `NoHeartbeat` ...                                  | From AWS itself: one of the two bots has been silent for five minutes, or the server is gone                                           | "What to do when an alarm goes off" in `docs/operations.md`                                         |
+| ALARM: ... `NoHeartbeat` ...                                  | From AWS itself: one of these bots has been silent for five minutes, or the server is gone                                             | "What to do when an alarm goes off" in `docs/operations.md`                                         |
 | OK: ... `NoHeartbeat` ...                                     | From AWS itself: both show signs of life again                                                                                         | Nothing                                                                                             |
 
 Your own stop, another strategy, and a new paper account send no message.

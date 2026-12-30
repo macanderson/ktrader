@@ -8,7 +8,6 @@
  *
  * Nothing here reads a clock or a store, and nothing here changes what a bot does.
  *
- * @typedef {import("@ktrader/core/bot").BotSide} BotSide
  * @typedef {import("@ktrader/core/bot").BotStatus} BotStatus
  * @typedef {import("@ktrader/core/release").BotRelease} BotRelease
  *
@@ -58,7 +57,7 @@
  * @property {Doubt} recorder
  * @property {string[]} heard Which news of the watch the owner was told of, by id: the newest `HEARD`.
  * @property {boolean} isLearningOld Whether the owner was told that the learning is old or gone.
- * @property {Partial<Record<BotSide, SideMemory>>} bots
+ * @property {Record<string, SideMemory>} bots By the ids of the bots (`@ktrader/core/bots/list`).
  * @property {ServerFacts | null} server
  * @property {number} restartedTs When the bot was last started again by itself.
  * @property {string | null} ready The version that the owner was told of.
@@ -68,10 +67,11 @@
  * @property {BotStatus} status
  * @property {Ending | null} before How the run that was seen last ended, when another one is on now. Null when nobody can tell.
  * @property {number | null} startedTs When the owner last pressed Start. Null when nobody can tell.
+ * @property {string} [name] What the messages call the bot. Left out for the two in `NAMES`.
  *
  * @typedef {object} Facts
  * @property {number} now
- * @property {Partial<Record<BotSide, SideFacts>>} bots
+ * @property {Record<string, SideFacts>} bots By their ids.
  * @property {ServerFacts | null} server
  * @property {BotRelease | null} release
  * @property {Health | null} [health]
@@ -85,9 +85,11 @@ const DAY = 24 * HOUR
 /** The bot tries to put an end right again and again. After this long it needs a look. */
 const COMEBACK_LATE_MS = 10 * 60_000
 
-/** @type {readonly BotSide[]} */
-export const SIDES = ["real", "paper"]
-const NAMES = { real: "The bot with real money", paper: "The paper bot" }
+/** The two bots that are always there. A bot of the list is called by its own name. @type {Record<string, string>} */
+export const NAMES = {
+  real: "The bot with real money",
+  paper: "The paper bot",
+}
 
 /** The owner's own stop, and an end that belongs to a change the owner made. @type {readonly string[]} */
 const OWNER_STOPS = ["stopped_by_owner", "shutdown"]
@@ -167,20 +169,20 @@ const REPEATS =
   "The bot goes on by itself each time, and the reason comes back. The next message comes once a run has gone on for an hour, or when the bot does not get back at all."
 
 /**
- * @param {BotSide} side
+ * @param {string} id
  * @param {SideFacts} facts
  * @param {SideMemory} memory
  * @param {number} now
  * @returns {{ memory: SideMemory, messages: Message[] }}
  */
-function newsOfBot(side, { status, before, startedTs }, memory, now) {
-  const name = NAMES[side]
+function newsOfBot(id, { status, before, startedTs, ...facts }, memory, now) {
+  const name = facts.name ?? NAMES[id] ?? "The bot"
   /** @type {Message[]} */
   const messages = []
-  /** @type {(id: string, title: string, lines: string[]) => void} */
-  const say = (id, title, lines) => {
+  /** @type {(about: string, title: string, lines: string[]) => void} */
+  const say = (about, title, lines) => {
     messages.push({
-      id: `${side}-${id}`.replaceAll(/[^\w.-]/g, "-"),
+      id: `${id}-${about}`.replaceAll(/[^\w.-]/g, "-"),
       subject: `ktrader: ${name.replace("The", "the")} ${title}`,
       text: lines.filter(Boolean).join("\n\n"),
     })
@@ -553,22 +555,15 @@ export function newsFor(
       messages.push({
         id: `restart-${now}`,
         subject: "ktrader: the bots were started again",
-        text: 'The process that runs both bots ended without being told to, and the server started it again. The bots go on with the same books. You do not have to do anything.\n\nIf it keeps ending, no other message like this comes until it has run for an hour. "sudo ktrader-bot status" on the server shows its last lines.',
+        text: 'The process that runs the bots ended without being told to, and the server started it again. The bots go on with the same books. You do not have to do anything.\n\nIf it keeps ending, no other message like this comes until it has run for an hour. "sudo ktrader-bot status" on the server shows its last lines.',
       })
     if (isRestart) next.restartedTs = now
     next.server = server
   }
 
-  for (const side of SIDES) {
-    const facts = bots[side]
-    if (!facts) continue
-    const news = newsOfBot(
-      side,
-      facts,
-      { ...NEW_SIDE, ...memory.bots[side] },
-      now
-    )
-    next.bots[side] = news.memory
+  for (const [id, facts] of Object.entries(bots)) {
+    const news = newsOfBot(id, facts, { ...NEW_SIDE, ...memory.bots[id] }, now)
+    next.bots[id] = news.memory
     messages.push(...news.messages)
   }
 

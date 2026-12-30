@@ -272,6 +272,10 @@ export interface HistoryRequest {
   run: string | null
   /** `older` of the answer before, for the next page of orders. */
   before: string | null
+  /** `older` of the signal log in the answer before. Left out for its newest lines. */
+  beforeLine?: number | null
+  /** How many orders and lines one answer has. Left out for as many as the page shows. */
+  most?: number
 }
 
 async function readCheck(
@@ -300,7 +304,7 @@ async function readDeleted({
 
 async function readLog(
   tools: BotTools,
-  check: HistoryRequest["check"],
+  { check, beforeLine = null, most }: HistoryRequest,
   now: number
 ): Promise<Pick<BotHistory, "check" | "log">> {
   const { store, viewer } = tools
@@ -310,24 +314,45 @@ async function readLog(
       ? await readCheck(tools, expected, check === "all", now)
       : null
     // The newest lines, wherever the chain says it ends.
-    const end = Math.max(expected?.seq ?? 0, proof?.head.seq ?? 0)
-    const from = end === 0 ? 1 : Math.max(1, end - LOG_LINES + 1)
+    const end =
+      beforeLine === null
+        ? Math.max(expected?.seq ?? 0, proof?.head.seq ?? 0)
+        : beforeLine - 1
+    const from = end <= 0 ? 1 : Math.max(1, end - (most ?? LOG_LINES) + 1)
     // Lines of a deleted run stay in the log for its proof, and nobody sees them. The
     // lines before the page have the signals that the first ones on it are about.
     const [lines, deleted] = await Promise.all([
-      readSignals(store, viewer, Math.max(1, from - LOG_LINES)),
+      // An older page also needs the lines after it: they say what its last signals cost.
+      readSignals(
+        store,
+        viewer,
+        Math.max(1, from - LOG_LINES),
+        beforeLine === null ? undefined : end + LOG_LINES
+      ),
       readDeleted(tools),
     ])
-    const entries = withoutRuns(
+    const known = withoutRuns(
       lines,
       deleted.map(({ runId }) => runId)
-    ).slice(-LOG_LINES)
+    )
+    const isPaged = most !== undefined || beforeLine !== null
+    const size = most ?? LOG_LINES
+    const entries = (
+      isPaged
+        ? known.filter(
+            ({ seq }) => seq >= from && (beforeLine === null || seq <= end)
+          )
+        : known
+    ).slice(-size)
+    // A page that lost lines to a deleted run is shorter, or empty, and still leads to the next one.
+    const oldest = (entries.length === size && entries[0]?.seq) || from
     return {
       check: proof,
       log: {
         state: "ready",
         entries: [...entries].reverse(),
-        costs: signalCosts(entries),
+        costs: signalCosts(isPaged ? known : entries),
+        ...(isPaged && { older: oldest > 1 ? oldest : null }),
       },
     }
   } catch (error) {
@@ -346,7 +371,7 @@ const unread =
 
 async function readOrders(
   { openDb, viewer, store }: BotTools,
-  { run, before }: HistoryRequest
+  { run, before, most = ORDERS_AT_ONCE }: HistoryRequest
 ): Promise<OrderHistory> {
   try {
     const db = await openDb()
@@ -399,7 +424,7 @@ async function readOrders(
       }
     const orders = await listOrders(db, viewer, runId, {
       cursor: before,
-      limit: ORDERS_AT_ONCE,
+      limit: most,
     })
     // The curve belongs to the run, not to a page of its orders.
     const equity = before === null ? await listEquity(db, viewer, runId) : []
@@ -525,7 +550,7 @@ export async function readHistory(
   if (tools.store.kind === "memory") return NO_FILE_STORAGE
   const now = tools.now()
   const [log, orders, record, commands, own] = await Promise.all([
-    readLog(tools, request.check, now),
+    readLog(tools, request, now),
     readOrders(tools, request),
     request.before === null ? readRecord(tools) : null,
     listCommands(tools),

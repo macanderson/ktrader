@@ -422,6 +422,23 @@ describe("another coin", () => {
     expect(engine.features(unknown.ticker, at(200))).toBeNull()
   })
 
+  it("has no odds for a market of an unknown kind, however good the price of Bitcoin is", () => {
+    const unknown = market({ ticker: "KXOIL-26DEC2815-B71", kind: "other" })
+    const engine = start(proven)
+    play(
+      engine,
+      hello(200),
+      markets(window, unknown),
+      tick(200, 50_300),
+      quote(200, 60, 61),
+      quote(200, 60, 61, { ticker: unknown.ticker })
+    )
+    const { desk } = engine.read(at(200))
+    expect(current(desk).score.verdict.kind).toBe("trade")
+    expect(engine.view(unknown.ticker, at(200))).toMatchObject({ model: null })
+    expect(engine.features(unknown.ticker, at(200))).toBeNull()
+  })
+
   it("drops a reading of another coin's index, and takes its own", () => {
     // Bitcoin's engine hears a reading that says it is Ether's.
     const bitcoins = start()

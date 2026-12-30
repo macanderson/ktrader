@@ -42,6 +42,8 @@ type line struct {
 	name  string
 	creds credentials
 	url   string
+	// What the signature covers. It belongs to `url`.
+	path string
 	// Every line of a machine opens its connections through this one gate.
 	gate *pacer
 	// The wait between two order book commands.
@@ -77,7 +79,7 @@ type lineStats struct {
 }
 
 func newLine(name string, creds credentials, gate *pacer) *line {
-	return &line{name: name, creds: creds, url: socketURL, gate: gate, spacing: commandSpacing,
+	return &line{name: name, creds: creds, url: socketURL, path: socketPath, gate: gate, spacing: commandSpacing,
 		pause: time.Second, part: rand.Float64,
 		frames: make(chan frame, queueLength), books: newBooks(), asked: map[int64]map[string]struct{}{}}
 }
@@ -103,6 +105,20 @@ func (l *line) forget(ticker string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.books.drop(ticker)
+}
+
+// keepOnly follows these markets and no others.
+func (l *line) keepOnly(tickers []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for ticker := range l.books.want {
+		if !slices.Contains(tickers, ticker) {
+			l.books.drop(ticker)
+		}
+	}
+	for _, ticker := range tickers {
+		l.books.add(ticker)
+	}
 }
 
 // refresh asks for every book in full, so that each hour can be read without the one before.
@@ -140,7 +156,7 @@ func (l *line) run(ctx context.Context) {
 func (l *line) connect(parent context.Context) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	headers, err := l.creds.headers(socketPath, time.Now())
+	headers, err := l.creds.headers(l.path, time.Now())
 	if err != nil {
 		return err
 	}

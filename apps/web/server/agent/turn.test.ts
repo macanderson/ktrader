@@ -1,8 +1,8 @@
-import type { Said as Answer } from "@ktrader/agent/testing/openrouter"
-import { fakeOpenRouter } from "@ktrader/agent/testing/openrouter"
-import { type FakeEngine, fakeEngine } from "@ktrader/agent/testing/engine"
-import { openRouter } from "@ktrader/agent/openrouter"
+import { askModel } from "@ktrader/agent/ask"
 import { connectStella } from "@ktrader/agent/stella"
+import { type FakeEngine, fakeEngine } from "@ktrader/agent/testing/engine"
+import { fakeOpenAi, type Said as Answer } from "@ktrader/agent/testing/openai"
+import { AT_OPENROUTER } from "@ktrader/agent/testing/provider"
 import type { ApprovalCard } from "@ktrader/capabilities/approval"
 import { readBotControl, readOwnTrades, writeBotStatus } from "@ktrader/db"
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest"
@@ -30,20 +30,19 @@ const isOn = async (): Promise<boolean> =>
 
 /** Sends one message, with a model that answers as told. */
 async function say(message: string, answers: Answer[], history: Said[] = []) {
-  const router = fakeOpenRouter(
-    (_, count) => answers[count - 1] ?? { text: "" }
-  )
+  const router = fakeOpenAi((_, count) => answers[count - 1] ?? { text: "" })
   const sent: TurnSent[] = []
   await answerMessage(
     { conversation: "talk", message, history },
     { viewer: OWNER, tools },
     {
       stella: connectStella(engine),
-      ask: openRouter({ key: "key", fetch: router.fetch }),
-      offers: () =>
-        Promise.resolve([
-          { id: "maker/small", grade: 1, price: null, context: null },
-        ]),
+      ask: askModel({
+        provider: AT_OPENROUTER,
+        key: "key",
+        fetch: router.fetch,
+      }),
+      provider: AT_OPENROUTER,
       limitUsd: 1,
       send: (event) => sent.push(event),
       signal: new AbortController().signal,
@@ -148,8 +147,8 @@ it("says why when the agent's server cannot be reached", async () => {
     { viewer: OWNER, tools },
     {
       stella: connectStella({ url: "http://127.0.0.1:1", token: "x" }),
-      ask: openRouter({ key: "key" }),
-      offers: () => Promise.resolve([]),
+      ask: askModel({ provider: AT_OPENROUTER, key: "key" }),
+      provider: AT_OPENROUTER,
       limitUsd: 1,
       send: (event) => sent.push(event),
       signal: new AbortController().signal,

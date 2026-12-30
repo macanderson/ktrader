@@ -16,12 +16,14 @@ export const EXCHANGES: readonly Exchange[] = [kraken, bitstamp]
 /**
  * The same exchanges for the dollar pair of a coin, named by its symbol: "ETH".
  * Both list the pair of every coin that is followed today. `only` names the
- * exchanges to use when one of them does not list a coin.
+ * exchanges to use when one of them does not list a coin. None for null: what
+ * has no such pair (`Coin.pair`) has no price here but its index.
  */
 export function exchangesFor(
-  symbol: string,
+  symbol: string | null,
   only?: readonly string[]
 ): readonly Exchange[] {
+  if (symbol === null) return []
   const all =
     symbol === "BTC"
       ? EXCHANGES

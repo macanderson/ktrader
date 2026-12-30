@@ -11,7 +11,7 @@
 import type { Settling } from "../desk"
 import type { IndexTick } from "../market"
 import {
-  LONGEST_GAP,
+  isOutdated,
   modelBehind,
   returnVariance,
   settlementVariance,
@@ -125,7 +125,7 @@ export function forecastAverage(
   const { latest, closeTs } = window
   if (!latest) return null
   const { ts, value, provenTs } = latest
-  if (ts - volatility.last.ts > (LONGEST_GAP + 1) * MINUTE) return null
+  if (isOutdated(volatility, ts)) return null
 
   const elapsed = secondsIn(window, ts)
   let mean = value

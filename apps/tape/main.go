@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +25,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
+// perpsBooks is the line with the order books of the perpetual futures.
+const perpsBooks = "perps-books"
+
 // badSettings is sysexits' EX_CONFIG. systemd does not start the process again after it.
 const badSettings = 78
 
@@ -31,7 +35,7 @@ type settings struct {
 	creds                     credentials
 	bucket, region, node, dir string
 	books                     int
-	combos, pyth              bool
+	combos, pyth, perps       bool
 	indexes                   []string
 	port                      int
 }
@@ -58,9 +62,10 @@ func readSettings(env func(string) string) (settings, error) {
 	}
 	s := settings{
 		bucket: need("TAPE_BUCKET"), region: need("AWS_REGION"), node: need("TAPE_NODE"), dir: need("TAPE_DIR"),
-		books: number("TAPE_BOOK_CONNECTIONS", 16, 1, 60), port: number("TAPE_HEALTH_PORT", 8788, 1, 65535),
+		books: number("TAPE_BOOK_CONNECTIONS", 32, 1, 60), port: number("TAPE_HEALTH_PORT", 8788, 1, 65535),
 		// The Pyth feed costs money, so nobody gets it by leaving the setting out.
 		combos: env("TAPE_COMBOS") != "false", pyth: env("TAPE_PYTH") == "true",
+		perps: env("TAPE_PERPS") != "false",
 	}
 	for _, id := range strings.Split(env("TAPE_INDEX_IDS"), ",") {
 		if id = strings.TrimSpace(id); id != "" {
@@ -140,8 +145,15 @@ func record(set settings) error {
 	for mve, every := range lists {
 		go keepListing(ctx, kalshi, mve, every, of)
 	}
+	holders := books
+	for _, l := range lines {
+		if l.name == perpsBooks {
+			go keepListingPerps(ctx, kalshi, 10*time.Minute, l)
+			holders = append(slices.Clone(books), l)
+		}
+	}
 	go everyHour(ctx, func() {
-		for _, l := range books {
+		for _, l := range holders {
 			l.refresh()
 		}
 	})
@@ -202,6 +214,17 @@ func plan(set settings) (lines, books []*line) {
 	if set.pyth {
 		single("pyth", "pyth_value", map[string]any{"underlying_tickers": []string{"all"}})
 	}
+	if set.perps {
+		perps := single("perps", "trade", nil)
+		for _, channel := range []string{"ticker", "market_lifecycle_v2", "auction", "exchange_status", "corporate_actions"} {
+			perps.channels = append(perps.channels, map[string]any{"channels": []string{channel}})
+		}
+		holder := newLine(perpsBooks, set.creds, gate)
+		lines = append(lines, holder)
+		for _, l := range []*line{perps, holder} {
+			l.url, l.path = perpsURL, perpsPath
+		}
+	}
 	return append(lines, books...), books
 }
 
@@ -236,15 +259,38 @@ func drain(frames <-chan frame, w *tapeWriter) error {
 // a list that is cut short must not stop a recording.
 func keepListing(ctx context.Context, kalshi rest, mve string, every time.Duration, of func(string) *line) {
 	for {
-		count := 0
-		began := time.Now()
-		err := kalshi.listMarkets(ctx, mve, func(page []market) {
-			count += len(page)
-			for _, m := range page {
-				of(m.Ticker).follow(m.Ticker)
+		// Those that do not trade yet too: a window that is first asked for by the list after
+		// its opening has lost up to `every` of its book.
+		for _, status := range []string{"open", "unopened"} {
+			count := 0
+			began := time.Now()
+			err := kalshi.listMarkets(ctx, status, mve, func(page []market) {
+				count += len(page)
+				for _, m := range page {
+					of(m.Ticker).follow(m.Ticker)
+				}
+			})
+			log.Printf("list %s %s: %d markets in %s, problem: %v", mve, status, count, time.Since(began).Round(time.Second), err)
+		}
+		if !sleep(ctx, every) {
+			return
+		}
+	}
+}
+
+// keepListingPerps finds new perpetual futures. Their news does not name them. One that has
+// ended is taken out by its absence: Kalshi gives this list whole or not at all.
+func keepListingPerps(ctx context.Context, kalshi rest, every time.Duration, l *line) {
+	for {
+		found, err := kalshi.listPerps(ctx)
+		log.Printf("list perps: %d markets, problem: %v", len(found), err)
+		if err == nil && len(found) > 0 {
+			tickers := make([]string, len(found))
+			for i, m := range found {
+				tickers[i] = m.Ticker
 			}
-		})
-		log.Printf("list %s: %d markets in %s, problem: %v", mve, count, time.Since(began).Round(time.Second), err)
+			l.keepOnly(tickers)
+		}
 		if !sleep(ctx, every) {
 			return
 		}
