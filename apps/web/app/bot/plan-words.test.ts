@@ -1,4 +1,4 @@
-import type { BotPlan } from "@ktrader/core"
+import type { BotControl, BotPlan } from "@ktrader/core"
 import { DEFAULT_LIMITS, planFor } from "@ktrader/core"
 import {
   PAPER_RUN_LIMITS,
@@ -254,65 +254,72 @@ describe("what a strategy made", () => {
 })
 
 describe("what a change of the strategies will do", () => {
+  const RULE_SIZE = "the size that is written in the rule"
+  const SETTINGS = "your trading settings"
+  const ONE_STAKE = "share one stake there"
+
   it("says where the share is taken from, and when the bot changes over", () => {
-    const withSettings = planEditWords({
-      usesSettings: true,
-      trades: true,
-      paperRunAccount: null,
-    })
-    expect(withSettings).toEqual([
-      "Each strategy trades one coin with its own orders, and the page shows for each what it made and how much of its edge arrived.",
-      "The share is taken of what your trading settings stake on one trade: at 50% a trade is half as large. Trades are whole contracts, so a share that gives less than one buys nothing.",
-      "Every strategy is sized from the whole account, so the shares can add up to more or less than 100%.",
+    expect(
+      planEditWords({ sizedBy: "edge", trades: true, paperRunAccount: null })
+    ).toEqual([
+      "Each strategy trades one coin with its own orders. The page shows what each one made and how much of its edge arrived.",
+      "The share is taken of what your trading settings stake on one trade: at 50% a trade is half as large. The shares can add up to more or less than 100%.",
+      "Strategies that buy the same side of one market share one stake there, because one result pays or takes them all.",
       "The bot changes over within seconds. Each strategy goes on with what it holds, and what a removed strategy holds stays open until its result.",
     ])
     const byRule = planEditWords({
-      usesSettings: false,
+      sizedBy: "rule",
       trades: false,
       paperRunAccount: null,
     })
-    expect(byRule[1]).toContain("the size that is written in the rule")
-    expect(byRule[3]).toBe("The next start trades them.")
+    expect(byRule).toHaveLength(3)
+    expect(byRule[1]).toContain(RULE_SIZE)
+    expect(byRule[2]).toBe("The next start trades them.")
   })
 
-  it("reads off the bot what the share is taken of and whether it trades now", () => {
+  it("says that strategies share one stake only where the bot sizes by the edge", () => {
+    // A fixed size is for each order, so what others hold does not count.
+    const fixed = planEditWords({
+      sizedBy: "settings",
+      trades: true,
+      paperRunAccount: null,
+    }).join(" ")
+    expect(fixed).toContain(SETTINGS)
+    expect(fixed).not.toContain(ONE_STAKE)
+  })
+
+  it("reads off the bot what sizes a trade and whether it trades now", () => {
     const plan: BotPlan = { kind: "set", legs: [leg("btc", "KXBTC15M")] }
     // No trading settings, and no permission: the size in the rule counts, and a start comes first.
-    const off = planEditLines(reading(plan, {}), NOW)
-    expect(off[1]).toContain("the size that is written in the rule")
+    const off = planEditLines(reading(plan, {}))
+    expect(off[1]).toContain(RULE_SIZE)
     expect(off.at(-1)).toBe("The next start trades them.")
-    // With trading settings and a permission that holds.
     const from = reading(plan, { permission: { ok: true } })
-    const on = planEditLines(
-      { ...from, control: { ...from.control, money: DEFAULT_MONEY } },
-      NOW
-    )
-    expect(on[1]).toContain("your trading settings")
+    const lines = (control: Partial<BotControl>): string[] =>
+      planEditLines({ ...from, control: { ...from.control, ...control } })
+    // With trading settings and a permission that holds.
+    const on = lines({
+      money: { ...DEFAULT_MONEY, sizing: { kind: "kelly", fraction: 0.5 } },
+    })
+    expect(on[1]).toContain(SETTINGS)
+    expect(on[2]).toContain(ONE_STAKE)
     expect(on.at(-1)).toContain("The bot changes over within seconds.")
+    const fixed = lines({
+      money: { ...DEFAULT_MONEY, sizing: { kind: "percent", percent: 5 } },
+    })
+    expect(fixed[1]).toContain(SETTINGS)
+    expect(fixed.join(" ")).not.toContain(ONE_STAKE)
     // The demo exchange never uses them.
-    expect(
-      planEditLines(
-        {
-          ...from,
-          control: { ...from.control, mode: "demo", money: DEFAULT_MONEY },
-        },
-        NOW
-      )[1]
-    ).toContain("the size that is written in the rule")
-    // The paper run ends with the change, and the account that opens then has trading settings.
-    const run = planEditLines(
-      {
-        ...from,
-        control: {
-          ...from.control,
-          plan: PAPER_RUN_PLAN,
-          limits: PAPER_RUN_LIMITS,
-          money: paperRunMoney(NOW - 86_400_000),
-        },
-      },
-      NOW
+    expect(lines({ mode: "demo", money: DEFAULT_MONEY })[1]).toContain(
+      RULE_SIZE
     )
-    expect(run[1]).toContain("your trading settings")
+    // The paper run ends with the change, and the account that opens then has trading settings.
+    const run = lines({
+      plan: PAPER_RUN_PLAN,
+      limits: PAPER_RUN_LIMITS,
+      money: paperRunMoney(NOW - 86_400_000),
+    })
+    expect(run[1]).toContain(SETTINGS)
     expect(run.at(-1)).toBe(
       `This ends the paper run, which cannot be taken up again, and opens a new paper account with ${dollars(DEFAULT_MONEY.bankroll, 0)}. The trade record stays.`
     )
@@ -321,7 +328,7 @@ describe("what a change of the strategies will do", () => {
   it("says that the paper run ends with it, and what the new account starts with", () => {
     expect(
       planEditWords({
-        usesSettings: true,
+        sizedBy: "edge",
         trades: true,
         paperRunAccount: 100_000_000,
       }).at(-1)

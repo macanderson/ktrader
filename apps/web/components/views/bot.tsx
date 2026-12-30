@@ -251,7 +251,7 @@ export function BotView({
             <div className={COLUMNS}>
               <div className="grid min-w-0 content-start gap-10">
                 <MeasuredEdge reading={reading} />
-                <Strategy {...told} />
+                <Strategy reading={reading} onCommand={onCommand} />
               </div>
               <div className="grid min-w-0 content-start gap-10">
                 <Stops reading={reading} now={now} />
@@ -1228,11 +1228,9 @@ function Limits({
 /** What this bot trades: one strategy version, or several side by side, each on its coin with its share of the stake. */
 function Strategy({
   reading,
-  now,
   onCommand,
 }: {
   reading: BotReading
-  now: number
   onCommand: SendCommand
 }) {
   const { control, controlProblem, status, checksum, planProblem } = reading
@@ -1266,7 +1264,7 @@ function Strategy({
   const action = canChange ? (
     <ChangeStrategies
       plan={plan}
-      lines={planEditLines(reading, now)}
+      lines={planEditLines(reading)}
       onCommand={onCommand}
     />
   ) : (

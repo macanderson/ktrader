@@ -4,6 +4,7 @@
  * and what a change of the plan will do. No markup.
  */
 import type { Micros, Rule } from "@ktrader/core"
+import { moneyOf } from "@ktrader/core/bot"
 import { DEFAULT_MONEY } from "@ktrader/core/money"
 import type { LegStatus, PlanLeg, PlanMarket } from "@ktrader/core/plan-legs"
 import {
@@ -133,21 +134,25 @@ export function madeWords(pnl: Micros, fees: Micros): string {
 
 /** What a change of the bot's strategies will do, said before it is done. A paragraph each. */
 export function planEditWords({
-  usesSettings,
+  sizedBy,
   trades,
   paperRunAccount,
 }: {
-  /** Whether the owner's trading settings size the trades. Else the size is the one in each rule. */
-  usesSettings: boolean
+  /** What sizes a trade before its share is taken: the owner's stake by the edge, another of the owner's sizes, or the size in each rule. */
+  sizedBy: "edge" | "settings" | "rule"
   /** Whether the bot may trade right now. */
   trades: boolean
   /** What a new paper account starts with when this ends the paper run. Null when no such run is on. */
   paperRunAccount: Micros | null
 }): string[] {
   return [
-    "Each strategy trades one coin with its own orders, and the page shows for each what it made and how much of its edge arrived.",
-    `The share is taken of ${usesSettings ? "what your trading settings stake on one trade" : "the size that is written in the rule"}: at 50% a trade is half as large. Trades are whole contracts, so a share that gives less than one buys nothing.`,
-    "Every strategy is sized from the whole account, so the shares can add up to more or less than 100%.",
+    "Each strategy trades one coin with its own orders. The page shows what each one made and how much of its edge arrived.",
+    `The share is taken of ${sizedBy === "rule" ? "the size that is written in the rule" : "what your trading settings stake on one trade"}: at 50% a trade is half as large. The shares can add up to more or less than 100%.`,
+    ...(sizedBy === "edge"
+      ? [
+          "Strategies that buy the same side of one market share one stake there, because one result pays or takes them all.",
+        ]
+      : []),
     trades
       ? "The bot changes over within seconds. Each strategy goes on with what it holds, and what a removed strategy holds stays open until its result."
       : "The next start trades them.",
@@ -161,15 +166,19 @@ export function planEditWords({
 
 /** The same for the bot as the page reads it. */
 export function planEditLines(
-  reading: Pick<BotReading, "control" | "status" | "permission">,
-  now: number
+  reading: Pick<BotReading, "control" | "status" | "permission">
 ): string[] {
   const { control, permission } = reading
-  const endsRun = paperRunOf(reading, now) !== null
+  const endsRun = paperRunOf(reading) !== null
+  // The account that opens when the paper run ends has the settings that a new account starts with.
+  const money = endsRun ? DEFAULT_MONEY : moneyOf(control)
   return planEditWords({
-    // The account that opens when the paper run ends has trading settings.
-    usesSettings:
-      control.mode !== "demo" && (endsRun || control.money !== null),
+    sizedBy:
+      money === null
+        ? "rule"
+        : money.sizing.kind === "kelly"
+          ? "edge"
+          : "settings",
     trades: permission.ok,
     paperRunAccount: endsRun ? DEFAULT_MONEY.bankroll : null,
   })
