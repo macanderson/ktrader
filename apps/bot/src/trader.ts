@@ -267,6 +267,7 @@ import type { LegGain, LegGains, LegRun } from "./legs"
 import type { Level, Log, LogEvent } from "./log"
 import { reasonOf, sentence } from "./log"
 import { LogKeeper } from "./log-keeper"
+import { nightsProblem, onNight } from "./nights"
 import { recordWith } from "./paper-record"
 import {
   booksOf,
@@ -753,6 +754,9 @@ export class Trader {
   /** When the newest price was quoted. */
   private lastPriceTs: number | null = null
   private readonly results = new Map<string, Ending>()
+
+  /** For the status: by series, the night behind the odds of the strategies that go by the nightly numbers. */
+  private readonly nights = new Map<string, number | null>()
 
   /** When something was last asked for, so that it is not asked for at every look. */
   private readonly asked = new Map<string, number>()
@@ -2514,6 +2518,7 @@ export class Trader {
     draft.signals = { ...draft.signals, refused: {} }
     this.tracers.clear()
     this.unsold.clear()
+    this.nights.clear()
     this.alarm = null
     this.unmatched = null
     this.differedAt = null
@@ -3082,8 +3087,10 @@ export class Trader {
     leg: string | null = null,
     numbers?: Numbers
   ): MarketView | null {
-    const seen = this.options.engine.view(spec.ticker, now, numbers)
-    if (!seen) return null
+    const found = this.options.engine.view(spec.ticker, now, numbers)
+    if (!found) return null
+    if (numbers) this.nights.set(spec.seriesTicker, found.nightTs ?? null)
+    const seen = numbers ? onNight(found) : found
     const { ticker } = spec
     const orders = openOrders(draft.ledger)
     if (run && leg !== null)
@@ -4425,6 +4432,8 @@ export class Trader {
     const orders = openOrders(ledger)
     const [first] = signals.outbox
     const isActive = run?.endedTs === null
+    const nights =
+      isActive && this.nights.size > 0 ? Object.fromEntries(this.nights) : null
     const commands =
       this.reading?.problem === "unreachable"
         ? "The commands cannot be read right now."
@@ -4440,7 +4449,13 @@ export class Trader {
       (isActive ? this.positionsProblem : null) ??
       this.trouble ??
       commands ??
-      (isActive ? (this.venue?.gateway.problem ?? null) : null)
+      (isActive ? (this.venue?.gateway.problem ?? null) : null) ??
+      (nights && run
+        ? nightsProblem(
+            this.legsOf(run).map(({ rule }) => rule),
+            nights
+          )
+        : null)
     return {
       runId: run?.id ?? null,
       heartbeatTs: now,
@@ -4477,6 +4492,7 @@ export class Trader {
       ...(isActive &&
         !run.counted &&
         hasOldSizes(sizesOf(run)) && { oldSizes: true }),
+      ...(nights && { nights }),
       shift: saved.lease,
       // Only what has reached the log: a check of the log has to arrive here.
       signals: first ? { seq: first.seq - 1, hash: first.prev } : signals.head,

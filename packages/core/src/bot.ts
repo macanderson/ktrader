@@ -852,6 +852,13 @@ export interface BotStatusDetails {
   legs?: LegStatus[]
   /** True while the run on duty sizes its orders the way of the older bot that started it: `SizeChoices`. The owner's next start takes the new way. */
   oldSizes?: boolean
+  /**
+   * For each series that a strategy of the run on duty trades by the nightly numbers
+   * (`entry.numbers`): midnight UTC of the night that its odds rest on. Null where there
+   * is none, and then that strategy buys nothing there. Left out when no strategy of the
+   * run goes by them.
+   */
+  nights?: Readonly<Record<string, number | null>>
 }
 
 /** What the bot says about the edge following: `edge-track.ts`. */

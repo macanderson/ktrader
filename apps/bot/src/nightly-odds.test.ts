@@ -4,10 +4,9 @@
  * are is tested in `packages/core/src/live/engine.test.ts`.
  */
 import { CONTRACT } from "@ktrader/core"
-import type { Engine } from "@ktrader/core/live/engine"
 import { expect, it } from "vitest"
 
-import { bench, market, plainEngine, ruleWith } from "./testing/bench"
+import { bench, market, OPEN, ruleWith } from "./testing/bench"
 
 const edge = { kind: "edge", minEdge: 5, odds: "blended" } as const
 const usual = ruleWith({ entry: edge })
@@ -19,27 +18,15 @@ const ether = market({ ticker: "ETH15-1", seriesTicker: "ETH15" })
 /** A bench whose engine puts YES at 90% by the numbers of the night, and at 10% by the usual ones. */
 function deskOfBoth() {
   const desk = bench()
-  const { engine: known } = plainEngine()
-  const engine: Pick<Engine, "push" | "view"> = {
-    push: known.push,
-    view(ticker, now, numbers) {
-      const seen = known.view(ticker, now)
-      const odds = numbers === "nightly" ? 0.9 : 0.1
-      return seen && { ...seen, model: odds, blended: odds }
-    },
-  }
   const trader = desk.trader("a", {
-    engine,
     series: { updown: "BTC15", above: "BTCHOUR" },
   })
-  const hear = trader.hear.bind(trader)
-  trader.hear = (event, now) => {
-    known.push(event)
-    hear(event, now)
-  }
   desk.list(bitcoin, ether)
-  desk.quote(bitcoin.ticker, 48, 50)
-  desk.quote(ether.ticker, 48, 50)
+  for (const { ticker } of [bitcoin, ether]) {
+    desk.setOdds(ticker, 0.1)
+    desk.setNight(ticker, { nightTs: OPEN - 60_000, model: 0.9 })
+    desk.quote(ticker, 48, 50)
+  }
   /** Contracts of YES that the bot holds on each market. Minus means NO. */
   const held = () =>
     [bitcoin, ether].map(
