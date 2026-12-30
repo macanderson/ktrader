@@ -1,4 +1,4 @@
-/** Where the requests for approval are kept: one document for each account in file storage. */
+/** Where the log of what agents changed is kept: one document for each account in file storage. */
 import {
   type Approval,
   type Approvals,
@@ -13,10 +13,10 @@ const documentOf = (viewer: Viewer) =>
 
 const damaged = (viewer: Viewer): Error =>
   new Error(
-    `The list of approvals cannot be read. Repair ${nameOf(viewer)} in file storage, or move it away.`
+    `The list of changes cannot be read. Repair ${nameOf(viewer)} in file storage, or move it away.`
   )
 
-/** Rejects when the store does not answer or the list is damaged: nobody should approve on a guess. */
+/** Rejects when the store does not answer or the list is damaged: then no change can be written down, and none is made. */
 export async function readApprovals(
   store: DocumentStore,
   viewer: Viewer

@@ -1,7 +1,7 @@
 {
   "name": "@ktrader/capabilities",
   "version": "0.0.0",
-  "description": "Everything ktrader's backend can do, once: the contracts that the agent, MCP, the CLI and HTTP share, and the rules of an approval",
+  "description": "Everything ktrader's backend can do, once: the contracts that the agent, MCP, the CLI and HTTP share, and the log of what agents changed",
   "type": "module",
   "private": true,
   "sideEffects": false,

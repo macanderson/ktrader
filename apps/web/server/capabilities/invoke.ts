@@ -1,8 +1,7 @@
 /**
  * The one way in for the agent, MCP, the CLI and any other program: checks the name, the
- * account and the input, and answers. Every change is written down first. One that needs
- * the owner's yes then waits, and only `approve.ts` carries it out: `boundary.test.ts` sees
- * to it that no program's way in imports that. Every other change happens here, at once.
+ * account and the input, and answers. A change is written down first and then made, at
+ * once: nothing waits for a yes.
  */
 import {
   type ApprovalCard,
@@ -16,7 +15,6 @@ import {
   CAPABILITIES,
   isCapabilityName,
   isChange,
-  needsYes,
 } from "@ktrader/capabilities/registry"
 
 import type { Answer } from "../http"
@@ -34,11 +32,12 @@ export interface Asker extends Context {
   conversation: string | null
 }
 
-export type Outcome =
-  /** `approval` is the entry of a change that was made at once. */
-  | { kind: "done"; value: unknown; approval?: ApprovalCard }
-  /** Written down for the owner. Nothing has happened. */
-  | { kind: "asked"; approval: ApprovalCard }
+export interface Outcome {
+  kind: "done"
+  value: unknown
+  /** The entry of a change. */
+  approval?: ApprovalCard
+}
 
 export async function invoke(
   name: string,
@@ -57,12 +56,11 @@ export async function invoke(
   const read = input.safeParse(sent ?? {})
   if (!read.success) return no(400, "bad_input", inputProblems(read.error))
 
-  const refused = agentProblem(name, read.data as Record<string, unknown>, {
-    viewer: asker.viewer,
-    via: asker.via,
-    now: asker.tools.now(),
-    asking: needsYes(name),
-  })
+  const refused = agentProblem(
+    name,
+    read.data as Record<string, unknown>,
+    asker
+  )
   if (refused) return refused
 
   // The type of each input belongs to its handler, and the lookup by name loses that.
@@ -82,9 +80,8 @@ export async function invoke(
     )
   const askedTs = asker.tools.now()
   const id = asker.tools.newId()
-  let made: Approval | undefined
-  await changeApprovals(asker.tools.store, asker.viewer, (approvals) => {
-    const next = ask(approvals, {
+  await changeApprovals(asker.tools.store, asker.viewer, (approvals) =>
+    ask(approvals, {
       id,
       capability: name,
       input: read.data as Record<string, unknown>,
@@ -93,31 +90,8 @@ export async function invoke(
       conversation: asker.conversation,
       askedTs,
     })
-    made = next.find((one) => one.id === id)
-    return next
-  })
-  if (!made) throw new Error("A change was not written down.")
-  if (needsYes(name))
-    return yes({ kind: "asked", approval: cardOf(made, askedTs) })
-  return makeIt(id, asker)
-}
-
-/** Makes a change that needs no yes. */
-async function makeIt(id: string, asker: Asker): Promise<Answer<Outcome>> {
-  const { viewer, via, tools } = asker
-  const one = await carry(
-    id,
-    {
-      by: null,
-      problemOf: (name, input) => {
-        const now = tools.now()
-        const asks = { viewer, via, now, asking: false }
-        const refused = agentProblem(name, input, asks)
-        return refused && !refused.ok ? refused.refusal.error : null
-      },
-    },
-    asker
   )
+  const one = await carry(id, asker)
   const { state, outcome, summary, details } = one ?? {}
   if (!one || state !== "done")
     return no(
@@ -129,7 +103,7 @@ async function makeIt(id: string, asker: Asker): Promise<Answer<Outcome>> {
   return yes({
     kind: "done",
     value: { done: outcome, summary, details },
-    approval: cardOf(one, tools.now()),
+    approval: cardOf(one, asker.tools.now()),
   })
 }
 
@@ -140,22 +114,7 @@ const isChart = (name: string, value: unknown): value is Chart =>
   name === "chart_draw" && typeof value === "object"
 
 /** An outcome as a model reads it. */
-export function forModel(name: string, outcome: Outcome): string {
-  if (outcome.kind === "asked") {
-    const { title, summary, details, via } = outcome.approval
-    return JSON.stringify({
-      state: "waiting for the owner",
-      done: "Nothing yet. Only the owner can approve this.",
-      asked: title,
-      summary,
-      details,
-      next:
-        via === "app"
-          ? "The owner sees a card with these details. Ask in one sentence whether to go ahead, and end your turn."
-          : "Tell the owner to open the agent in ktrader, in the browser, and to approve it there within 10 minutes.",
-    })
-  }
-  const { value } = outcome
+export function forModel(name: string, { value }: Outcome): string {
   const text = JSON.stringify(
     isChart(name, value) ? chartSummary(value) : value
   )
