@@ -923,6 +923,7 @@ describe("runChecks", () => {
       "2027-02",
     ])
     expect(checks.months.holds).toBe("yes")
+    expect(checks.window).toBe(30)
     expect(checks.edge).toEqual(edgeOverTime(days))
     expect(checks.edge).toHaveLength(checks.real.days)
     // The last window closes on 15 February at 18:39 in New York.
@@ -936,6 +937,7 @@ describe("runChecks", () => {
       window: 10,
     })
     const days = tallyDays(trades)
+    expect(short.window).toBe(10)
     expect(short.edge).toEqual(edgeOverTime(days, 10))
     expect(short.fading).toEqual(fadingOf(days, 10, "2027-02-15"))
   })

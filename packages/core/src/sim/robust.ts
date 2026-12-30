@@ -692,7 +692,11 @@ export interface Checks {
   oldSignals: OldSignals[] | null
   /** Month by month. */
   months: WalkForward
-  /** What a contract made over the days up to each day, and whether the newest days fell behind. */
+  /**
+   * The days in the window that the edge is followed over. Then what the window
+   * made up to each day, and whether the newest window fell behind the days before it.
+   */
+  window: number
   edge: EdgePoint[]
   fading: Fading
   /** The same rule with every fill later, and the same trades with every fill worse. */
@@ -737,6 +741,7 @@ export function runChecks(
         }))
       : null,
     months: walkForward(days, "month"),
+    window,
     edge: edgeOverTime(days, window),
     // A market that closes at midnight belongs to the day before.
     fading: fadingOf(days, window, newYorkDay(end - 1)),
