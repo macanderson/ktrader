@@ -193,6 +193,26 @@ describe("the record", () => {
     expect(stats.neededWinRate).toBeCloseTo(5.2 / (5.2 + 5.466667), 6)
   })
 
+  it("has a profit factor from the first win on, and it survives JSON", () => {
+    const factor = (...results: Ending[]) => {
+      const stats = tradeStats(
+        results.map((result, n) => tradeOf(tally(`T${n}`, n, result)))
+      )
+      const { won, profitFactor } = JSON.parse(
+        JSON.stringify(stats)
+      ) as typeof stats
+      return { won, profitFactor }
+    }
+    expect(factor("yes", "yes")).toEqual({
+      won: 9.6 * DOLLAR,
+      profitFactor: "endless",
+    })
+    expect(factor("no")).toEqual({ won: 0, profitFactor: 0 })
+    // Settled at 52 cents, ten contracts pay back their $5.00 and the fee: nothing won, nothing lost.
+    expect(factor(5_200)).toEqual({ won: 0, profitFactor: null })
+    expect(factor("yes", "no").profitFactor).toBeCloseTo(4.8 / 5.2, 9)
+  })
+
   it("adds the orders of several runs up", () => {
     const run = {
       sent: 4,
