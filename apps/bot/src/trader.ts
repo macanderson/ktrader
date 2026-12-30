@@ -260,6 +260,7 @@ import { booksOf, gainOfRun, runIdOf, usefulRuns } from "./saved"
 import type { Books, Comeback, RunRow, TradedRun } from "./saved"
 import { newChain, oldSignalsFolder, putSignalsAside } from "./signal-chain"
 import { TurnTracer } from "./turn-trace"
+import type { ToldTurn } from "./turn-trace"
 
 /** Somewhere to trade, as the trader needs it. */
 export interface Venue {
@@ -354,6 +355,7 @@ const LAST_TRY_MS = TURN_MS - 1_000
 
 /** Why something that is held cannot be sold when the other side of the market is empty. */
 const NOBODY_BIDS = "Nobody bids for it right now."
+const NO_PRICES = "The bot hears no prices of this market right now."
 
 /** After this many position checks in a row without an answer, nothing new is opened. */
 const MOST_MISSED_CHECKS = 3
@@ -373,8 +375,18 @@ export interface TraderOptions {
   paperCash: Micros
   /** When this shift hands over. Null for a process that runs until it is told to leave. */
   shiftEndsTs: number | null
-  /** The engine that turns the stream into what a rule sees. Whoever starts the traders feeds it, once for all of them. */
+  /**
+   * The engine that turns the stream into what a rule sees. Whoever starts the
+   * traders feeds it, once for all of them. It shows every contract that it hears
+   * prices of, also while its series has a `seriesProblem`.
+   */
   engine: Pick<Engine, "view">
+  /**
+   * Why nothing may be opened on the contracts of a series right now, as one
+   * sentence: nobody vouches for the price of its coin. What is held there can
+   * still be sold. Null when nothing is in the way. Left out, nothing ever is.
+   */
+  seriesProblem?: (series: string, now: number) => string | null
   /**
    * The series that a plan trades when it names none, for each kind of market.
    * Left out, a plan with one rule trades every market of its kind that it is shown.
@@ -2881,11 +2893,32 @@ export class Trader {
         leg.id === null
           ? view.position
           : (draft.account.positions[ticker] ?? flatPosition(ticker))
-      if (this.closingOnly !== null) {
+      const before = draft.rules[memory] ?? NEW_RULE_STATE
+      // Nobody vouches for the price of this coin right now. What is held there can still be sold.
+      const isBlind =
+        (this.options.seriesProblem?.(spec.seriesTicker, now) ?? null) !== null
+      const mayOpen = this.closingOnly === null && !isBlind
+      if (!mayOpen) {
         this.cancelOpening(look, view, rule, held)
+        // A rule that buys in turns never sells. Its turn stays open until it is too late for it.
+        if (isBlind && rule.every !== undefined) {
+          const missed =
+            this.closingOnly === null
+              ? this.tracer(leg.id).look(
+                  rule,
+                  before,
+                  before,
+                  view,
+                  undefined,
+                  "no_odds"
+                )
+              : null
+          const outcome = this.tell(look, view, missed)
+          if (outcome !== null) this.count(look, spec, leg.id, outcome)
+          continue
+        }
         if (view.position.qty === 0) continue
       }
-      const before = draft.rules[memory] ?? NEW_RULE_STATE
       // The stake is the owner's, times the share that this strategy gets on this market.
       const stake =
         money === null
@@ -2925,30 +2958,17 @@ export class Trader {
       const seen = isWaiting ? { ...view, bid: null, ask: null } : view
       const step = stepRule(rule, before, seen, sizer)
       // A run that may only close buys in no turn, so there is no decision to tell.
-      const told =
-        this.closingOnly === null
-          ? this.tracer(leg.id).look(
-              rule,
-              before,
-              step.state,
-              seen,
-              sizer,
-              isWaiting ? waitsFor : null
-            )
-          : null
-      let outcome: TurnOutcome | null = told?.outcome ?? null
-      if (told !== null) {
-        this.trace(look, "minute", ticker, told.words)
-        look.after.push(() => {
-          this.decided = withTurn(this.decided, {
-            ...told.reading,
-            refused: null,
-            ...lateness(view),
-          })
-        })
-        if (told.reading.sides.length > 0)
-          draft.speed = countSpeed(draft.speed, now, latenessOf(view))
-      }
+      const told = mayOpen
+        ? this.tracer(leg.id).look(
+            rule,
+            before,
+            step.state,
+            seen,
+            sizer,
+            isWaiting ? waitsFor : null
+          )
+        : null
+      let outcome = this.tell(look, view, told)
       if (step.state !== before)
         draft.rules = { ...draft.rules, [memory]: step.state }
       const { trade } = step.state
@@ -2978,7 +2998,7 @@ export class Trader {
           held
         )
         const opensNothing = isSale || isClosing
-        if (this.closingOnly !== null && !opensNothing) continue
+        if (!mayOpen && !opensNothing) continue
         const fitted =
           money !== null && !opensNothing && isAlone
             ? this.fit(look, view, planned, money, leg)
@@ -3045,6 +3065,27 @@ export class Trader {
       }
       if (outcome !== null) this.count(look, spec, leg.id, outcome)
     }
+  }
+
+  /** Tells what became of a turn, in the live log and on the page. Gives back what it counts as. */
+  private tell(
+    look: Look,
+    view: MarketView,
+    told: ToldTurn | null
+  ): TurnOutcome | null {
+    if (told === null) return null
+    const { draft, now } = look
+    this.trace(look, "minute", view.spec.ticker, told.words)
+    look.after.push(() => {
+      this.decided = withTurn(this.decided, {
+        ...told.reading,
+        refused: null,
+        ...lateness(view),
+      })
+    })
+    if (told.reading.sides.length > 0)
+      draft.speed = countSpeed(draft.speed, now, latenessOf(view))
+    return told.outcome
   }
 
   /**
@@ -3226,14 +3267,19 @@ export class Trader {
       return
     for (const position of openPositions(draft.account)) {
       const { ticker } = position
-      const spec = this.specs.get(ticker)
+      // The books know a market that the stream has not listed yet, or no longer lists.
+      const spec = this.specs.get(ticker) ?? draft.markets[ticker]
       if (!spec || spec.status !== "open" || now >= spec.closeTs) continue
       if (openOrders(draft.ledger).some((one) => one.ticker === ticker))
         continue
       if (!this.isDue(`flatten:${ticker}`, now, AGAIN_MS)) continue
-      const view = this.viewOf(look, spec)
-      const request = view && flattenRequest(run.id, view, position)
-      if (!view || !request) {
+      const view = this.specs.has(ticker) ? this.viewOf(look, spec) : null
+      if (!view) {
+        this.keep(look, spec, NO_PRICES)
+        continue
+      }
+      const request = flattenRequest(run.id, view, position)
+      if (!request) {
         this.keep(look, spec, NOBODY_BIDS)
         continue
       }

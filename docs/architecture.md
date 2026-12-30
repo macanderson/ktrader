@@ -143,9 +143,12 @@ Bitcoin's estimate from the exchanges was checked against what its contracts
 settled on, so Bitcoin is traded on it while the official index is away. No other
 coin's estimate was checked (`estimateChecked` in the coin's row). Such a coin is
 traded on its official index alone: its engine never hears the estimate, and while
-the index has not come for five seconds the desk gives no view of the coin's
-contracts and one sentence that says why (`desk.problem`). So nothing is bought on
-a price that nobody vouches for.
+the index has not come for five seconds the bot opens nothing on the coin's
+contracts and cancels the bids that wait there. `desk.problem` says why in one
+sentence. So nothing is bought on a price that nobody vouches for. What the bot
+holds there it still sells, by the strategy's exit plan or after a stop, because the
+contract's own price comes from Kalshi's order book. A turn that passes meanwhile is
+counted as a turn without odds.
 
 Which indexes a key gets is Kalshi's to say. Ten seconds after its start the bot asks
 once (`askIndexList` in `packages/kalshi/src/index-list.ts`, Kalshi's documented action

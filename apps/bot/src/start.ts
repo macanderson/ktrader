@@ -277,7 +277,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
           })
         ),
       ])
-      // A coin whose official index is away is not traded. Bitcoin never has this problem: see the desk.
+      // Nothing is opened on a coin whose official index is away. Bitcoin never has this problem: see the desk.
       for (const { series, coin } of desk.followed())
         tellOf(`${coin.name}'s official index`)(desk.problem(series, now), now)
     }
@@ -319,7 +319,9 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
         paperCash: config.paperCash,
         shiftEndsTs:
           config.shiftMs === null ? null : startedTs + config.shiftMs,
-        engine: desk,
+        // The trader sees every contract that is listed, and asks for itself whether it may open anything there: what it holds it sells either way.
+        engine: { view: (ticker, now) => desk.viewDespiteProblem(ticker, now) },
+        seriesProblem: (series, now) => desk.problem(series, now),
         // A plan with one rule stays on Bitcoin, whatever other coins this process follows.
         series: DEFAULT_SERIES,
         open: venueOpener({

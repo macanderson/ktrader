@@ -78,6 +78,8 @@ function processWith(env: Env, changes: Partial<BotClients> = {}) {
   }
   const hub = hubFor(BITCOIN)
   const seen = { databases: 0, minutes: 0 }
+  /** Whether the official index of the other coins arrives. */
+  const index = { isAway: false }
 
   const prices = (series: string): LiveEvent[] => {
     const ts = step.now()
@@ -97,7 +99,7 @@ function processWith(env: Env, changes: Partial<BotClients> = {}) {
       { type: "quotes", quotes: [quote] },
       { type: "book", book: { ticker, ts, bids: [bid], asks: [ask] } },
       // A coin other than Bitcoin is traded on its official index only.
-      ...(series === BITCOIN
+      ...(series === BITCOIN || index.isAway
         ? []
         : [
             {
@@ -178,6 +180,7 @@ function processWith(env: Env, changes: Partial<BotClients> = {}) {
     lines,
     hubs,
     hub,
+    index,
     seen,
     ended,
     settle,
@@ -383,6 +386,33 @@ describe("the start", () => {
     expect(openOrders(sold!.ledger)).toEqual([])
     // Nothing is held there any more and nothing waits, so nobody needs that coin's prices.
     expect(bot.followed()).toEqual([BITCOIN])
+  })
+
+  it("opens nothing on a coin whose official index is away, and still sells what it holds there", async () => {
+    const plan = onEther(ruleWith())
+    const bot = processWith({})
+    bot.index.isAway = true
+    await bot.arm({ plan, flattenOnStop: true })
+    await bot.run(10_000)
+    const before = await bot.state()
+    expect(before?.run?.endedTs).toBeNull()
+    expect(bot.followed()).toEqual([BITCOIN, ETHER])
+    expect(before?.ledger).toEqual({})
+    // The index comes, and the bot buys.
+    bot.index.isAway = false
+    await bot.run(5_000)
+    const held = await bot.state()
+    expect(openPositions(held!.account)).toMatchObject([
+      { ticker: tickerOf(ETHER), qty: CONTRACT },
+    ])
+    // It goes away again, and five seconds later the desk says so. Then the owner stops the bot.
+    bot.index.isAway = true
+    await bot.run(10_000)
+    await bot.arm({ enabled: false, plan, flattenOnStop: true })
+    await bot.run(15_000)
+    const sold = await bot.state()
+    expect(sold?.run?.endedTs).not.toBeNull()
+    expect(openPositions(sold!.account)).toEqual([])
   })
 
   it("reads Bitcoin's last hours at the start and every minute", async () => {
