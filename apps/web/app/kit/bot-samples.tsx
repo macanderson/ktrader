@@ -8,15 +8,19 @@ import type {
   BotControl,
   BotStatus,
   BotTurn,
+  EdgeStatus,
   EquityPoint,
   Order,
   SignalEntry,
   SignalLine,
 } from "@ktrader/core"
 import {
+  DEFAULT_EDGE,
   DEFAULT_LIMITS,
   DEFAULT_MONEY,
+  edgeSentence,
   planFor,
+  readEdge,
   ruleChecksum,
   SIGNAL_GENESIS,
   signalCosts,
@@ -183,6 +187,30 @@ const TURNS: BotTurn[] = (
     refused: left === 12 ? HELD_BACK : null,
   }
 })
+
+/**
+ * What the sample bot measured of its strategy. The numbers are made up: 200
+ * settled orders of 5 contracts each made $10.00, where the strategy expected
+ * $40.00 of them.
+ */
+const MEASURED = readEdge(
+  {
+    ts: SAMPLE_NOW,
+    orders: 200,
+    contracts: 1_000,
+    expected: 8_000_000,
+    made: 2_000_000,
+    expectedMoney: 40_000_000,
+    madeMoney: 10_000_000,
+  },
+  SAMPLE_NOW,
+  DEFAULT_EDGE
+)
+const SAMPLE_EDGE: EdgeStatus = {
+  ...MEASURED,
+  follows: true,
+  sentence: edgeSentence(MEASURED, true),
+}
 
 /** The sample's owner bought by hand as well, a little later. */
 const OWN: OwnTrade[] = [
@@ -461,6 +489,9 @@ function botSample({
       ...(turns.length > 0 && { counts: COUNTS }),
       signals: head,
       money: DEFAULT_MONEY,
+      // The bot reads shares of the account, and says what it measured of its strategy.
+      shares: true,
+      edge: SAMPLE_EDGE,
       paperOpenedTs: 0,
       prices: { source: "kalshi", lastTs: status.heartbeatTs - SECOND },
     },

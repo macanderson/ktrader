@@ -16,7 +16,7 @@ import { createEngine } from "@ktrader/core/live/engine"
 import type { Engine, EngineSettings } from "@ktrader/core/live/engine"
 import { buildPrediction } from "@ktrader/core/records/prediction"
 import type { Db, FlushReport, Minute } from "@ktrader/db"
-import { flushJournal, recordMinute } from "@ktrader/db"
+import { flushJournal, notePayouts, recordMinute } from "@ktrader/db"
 import { isNearlyFull, spaceInWords } from "@ktrader/db/journal"
 import type { Viewer } from "@ktrader/db/viewer"
 
@@ -150,9 +150,12 @@ export async function runMinute(
     null
   )
 
-  // Only what is in the journal may be forgotten as waiting.
+  // Only what is written down may be forgotten as waiting.
   if (results && (await record(results.rows)))
-    await attempt(results.commit(), undefined)
+    await attempt(
+      notePayouts(store, results.payouts).then(() => results.commit()),
+      undefined
+    )
 
   let journal: FlushReport | null = null
   let copyFailed = false

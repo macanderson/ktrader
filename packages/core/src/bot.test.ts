@@ -14,6 +14,7 @@ import {
   knowsOpenEnds,
   moneyOf,
   permission,
+  planFor,
   planProblem,
   probeAnswers,
   ruleChecksum,
@@ -293,6 +294,35 @@ describe("the checksum of a rule", () => {
     expect(
       answers.filter(([, held, later]) => buys(held) && buys(later)).length
     ).toBeGreaterThan(20)
+  })
+
+  it("lets no plan pass that needs a newer engine than the code that would trade it", () => {
+    const bidsFirst = ruleWith({
+      every: 60,
+      order: { kind: "take", maxSlippage: 10, bidFirst: 5 },
+    })
+    expect(planProblem(planFor(bidsFirst))).toBe(null)
+    expect(planProblem(planFor(bidsFirst), 3)).toBe(null)
+    expect(planProblem(planFor(bidsFirst), 2)).toBe(
+      "This strategy needs engine 3, and this version has engine 2. Update the bot first."
+    )
+    // The engine that every rule could always be traded with.
+    expect(planProblem(planFor(EVERY_MINUTE), 1)).toBe(null)
+    // Odds from the numbers that are learned each night need the fourth engine.
+    const nightly: Rule = {
+      ...LEARNED_ODDS,
+      entry: { kind: "edge", minEdge: 1, odds: "model", numbers: "nightly" },
+    }
+    expect(planProblem(planFor(nightly), 4)).toBe(null)
+    expect(planProblem(planFor(nightly), 3)).toBe(
+      "This strategy needs engine 4, and this version has engine 3. Update the bot first."
+    )
+    // One strategy of several is enough.
+    const legs = [
+      { id: "a", rule: EVERY_MINUTE, markets: [{ series: "A", share: 1 }] },
+      { id: "b", rule: bidsFirst, markets: [{ series: "B", share: 1 }] },
+    ]
+    expect(planProblem({ kind: "set", legs }, 2)).toContain("needs engine 3")
   })
 
   it("lets a counted plan pass only with the checksum of its own rule", () => {

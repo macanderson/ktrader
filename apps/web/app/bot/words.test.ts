@@ -3,12 +3,16 @@ import {
   type BotStatus,
   type BotStatusDetails,
   DAY_PAUSE,
+  DEFAULT_EDGE,
   DEFAULT_LIMITS,
   DEFAULT_MONEY,
   defaultPlan,
   type OwnChoice,
+  type EdgeStatus,
   PAPER_LIMITS,
   planFor,
+  REAL_LIMITS,
+  REAL_MONEY,
   type SignalCost,
   type SignalEntry,
   type SignalLine,
@@ -32,13 +36,16 @@ import {
   canStop,
   checkWords,
   commandWords,
+  edgeWords,
   headline,
   isBehind,
   limitChangeWords,
+  limitLine,
   logWords,
   lostWords,
   mustStartWait,
   noBotForReal,
+  OLD_FOR_EDGE,
   PAPER_RUN_TERMS,
   paperRunWords,
   readingProblems,
@@ -550,7 +557,7 @@ describe("the 90-day paper run", () => {
       "Learned odds 5: favorites, pays up to 10¢ more"
     )
     expect(actionWords("arm", now, NOW)[1]).toBe(
-      "This ends the 90-day run, which cannot be taken up again, and opens a new paper account with $1,000. The trade record stays."
+      "This ends the 90-day run, which cannot be taken up again, and opens a new paper account with $100. The trade record stays."
     )
     expect(actionWords("stop", now, NOW)).toContain(
       "The days of the 90-day run go on. The next start can go on with it."
@@ -603,7 +610,7 @@ describe("what an action will do", () => {
     expect(actionWords("arm", reading(), NOW)).toEqual([first])
     expect(actionWords("arm", reading(null, { plan: null }), NOW)).toEqual([
       first,
-      "There are no trading settings yet, so this start sets them: $10.00 to $250.00 a trade. The limits change with them, to a loss of $250.00 on one market, $500.00 on everything open and $500.00 in a day.",
+      "There are no trading settings yet, so this start sets them. The edge picks the size of each trade, at 50% of the Kelly stake. The stake follows the edge that the bot's own trades bring in. There is no smallest and no largest trade. The limits change with them. There is no limit on a loss.",
       "No bot has reported yet. The start waits in file storage, and a bot that reads it while it lasts begins to trade.",
     ])
     // Whatever was assigned stays: a start never puts another rule on duty.
@@ -619,11 +626,12 @@ describe("what an action will do", () => {
   it("says what the first start sets, once, and only to a bot that reads it", () => {
     const line = (control: Partial<BotControl>, status = { money: null }) =>
       actionWords("arm", reading(status, control), NOW).slice(1)
-    expect(line({})).toHaveLength(1)
-    expect(line({})[0]).toContain("$10.00 to $250.00 a trade")
+    expect(line({})).toEqual([
+      "There are no trading settings yet, so this start sets them. The edge picks the size of each trade, at 50% of the Kelly stake. The stake follows the edge that the bot's own trades bring in. There is no smallest and no largest trade. The limits change with them. There is no limit on a loss.",
+    ])
     const chosen = { ...DEFAULT_LIMITS, maxOrderContracts: 100 }
     expect(line({ limits: chosen })).toEqual([
-      "There are no trading settings yet, so this start sets them: $10.00 to $250.00 a trade. The limits stay as they are.",
+      "There are no trading settings yet, so this start sets them. The edge picks the size of each trade, at 50% of the Kelly stake. The stake follows the edge that the bot's own trades bring in. There is no smallest and no largest trade. The limits stay as they are.",
     ])
     expect(line({ money: DEFAULT_MONEY, limits: PAPER_LIMITS })).toEqual([])
     expect(line({ mode: "demo" })).toEqual([])
@@ -636,15 +644,37 @@ describe("what an action will do", () => {
     ])
   })
 
-  it("warns before a start when a limit is smaller than one trade", () => {
+  it("says before a start when a limit is smaller than one trade", () => {
+    // Ten contracts cost less than a smallest trade of $10 at any price.
     const limits = { ...PAPER_LIMITS, maxOrderContracts: 10 }
+    const money = { ...DEFAULT_MONEY, minTrade: 10_000_000 }
+    expect(
+      actionWords("arm", reading({ money }, { money, limits }), NOW).slice(1)
+    ).toEqual(["The limit for contracts per order is smaller than one trade."])
+    // What a new account starts with says nothing of the kind.
     expect(
       actionWords(
         "arm",
         reading({ money: DEFAULT_MONEY }, { money: DEFAULT_MONEY, limits }),
         NOW
-      ).slice(1)
-    ).toEqual(["The limit for contracts per order is smaller than one trade."])
+      )
+    ).toHaveLength(1)
+  })
+
+  it("holds a trade against what the account is worth now, not against what it began with", () => {
+    const larger = "One trade is larger than the whole account."
+    // $150 in each trade, in a paper account that began with $100.
+    const money = {
+      ...DEFAULT_MONEY,
+      sizing: { kind: "dollars", dollars: 150_000_000 },
+    } as const
+    const control = { money, limits: PAPER_LIMITS }
+    const start = (cash: number) =>
+      actionWords("arm", reading({ money, cash }, control), NOW).slice(1)
+    expect(start(100_000_000)).toEqual([larger])
+    expect(start(200_000_000)).toEqual([])
+    // Before the bot has said anything, the account is worth what it starts with.
+    expect(actionWords("arm", reading(null, control), NOW)).toContain(larger)
   })
 
   it("says what clearing an order does, and where to look first", () => {
@@ -691,25 +721,111 @@ describe("what an action will do", () => {
     )
   })
 
-  it("says before a start with real money what can be lost", () => {
-    const arm = (limits: BotControl["limits"]) => {
-      const armed = reading({ mode: "live" }, { mode: "live", limits })
-      return actionWords("arm", armed, NOW)
-    }
+  /** A start with real money, by a bot that reads the trading settings. */
+  const startReal = (
+    limits: BotControl["limits"],
+    money: BotControl["money"] = REAL_MONEY,
+    status: Partial<BotStatus> = {}
+  ): string[] =>
+    actionWords(
+      "arm",
+      {
+        ...reading(
+          { mode: "live", money, ...status },
+          { mode: "live", limits, money }
+        ),
+        side: "real",
+      },
+      NOW
+    )
+  const REAL_START =
+    "The bot buys and sells on your Kalshi account by itself, with real money. It trades Learned odds 5: favorites, pays up to 10¢ more."
+  const BY_THE_EDGE =
+    "The edge picks the size of each trade, at 50% of the Kelly stake. The stake follows the edge that the bot's own trades bring in."
+
+  it("says before a start with real money how each trade is sized and what ends a day", () => {
     const set = {
       ...DEFAULT_LIMITS,
       maxOrderContracts: 10,
       maxDailyLoss: 60_000_000,
     }
-    expect(arm(set)[0]).toContain("with real money")
-    expect(arm(set)[0]).toContain("you can lose what it pays")
-    expect(arm(set)[1]).toBe(
-      "Each trade is for 10 contracts. An order is for 10 contracts at most. It stops for the day after losing $60.00."
+    // It says what the settings do, and nothing else.
+    expect(startReal(set)).toEqual([
+      REAL_START,
+      `${BY_THE_EDGE} There is no smallest and no largest trade. An order is for 10 contracts at most. It stops for the day after losing $60.00.`,
+    ])
+    expect(startReal(REAL_LIMITS)[1]).toBe(
+      `${BY_THE_EDGE} There is no smallest and no largest trade. There is no limit on what it may lose in a day.`
     )
-    const off = { ...set, maxOrderContracts: null, maxDailyLoss: null }
-    expect(arm(off)[1]).toBe(
-      "Each trade is for 10 contracts. An order has no largest size. There is no limit on what it may lose in a day."
+    const ten = {
+      ...REAL_MONEY,
+      sizing: { kind: "contracts", contracts: 10 },
+      maxTrade: 25_000_000,
+    } as const
+    expect(startReal(set, ten)[1]).toBe(
+      "Each trade is for 10 contracts. A trade is $25.00 at most. An order is for 10 contracts at most. It stops for the day after losing $60.00."
     )
+    // Amounts that are shares of the account are said as shares.
+    const shared = {
+      ...REAL_MONEY,
+      shares: { maxTrade: 0.1, maxDailyLoss: 0.2 },
+    }
+    expect(startReal(REAL_LIMITS, shared)[1]).toBe(
+      `${BY_THE_EDGE} A trade is 10% of the account at most. It stops for the day after losing 20% of the account when the day began.`
+    )
+    // A size that is the same each time needs no word about bounds that are not there.
+    const twenty = {
+      ...REAL_MONEY,
+      sizing: { kind: "contracts", contracts: 20 },
+    } as const
+    expect(
+      startReal({ ...REAL_LIMITS, maxOrderContracts: 20 }, twenty)[1]
+    ).toBe(
+      "Each trade is for 20 contracts. An order is for 20 contracts at most. There is no limit on what it may lose in a day."
+    )
+    // Where the stake does not follow the measured edge, nothing says that it does.
+    const fixed = { ...REAL_MONEY, edge: { ...DEFAULT_EDGE, follows: false } }
+    expect(startReal(REAL_LIMITS, fixed)[1]).toBe(
+      "The edge picks the size of each trade, at 50% of the Kelly stake. There is no smallest and no largest trade. There is no limit on what it may lose in a day."
+    )
+  })
+
+  it("starts a real account that holds $1 with what a new account starts with, and with no line about a problem", () => {
+    for (const cash of [1_000_000, 0, 250_000_000_000])
+      expect(startReal(REAL_LIMITS, REAL_MONEY, { cash })).toEqual([
+        REAL_START,
+        `${BY_THE_EDGE} There is no smallest and no largest trade. There is no limit on what it may lose in a day.`,
+      ])
+    // A sum that the account does not hold is said, once the bot has read what is there.
+    const five = {
+      ...REAL_MONEY,
+      sizing: { kind: "dollars", dollars: 5_000_000 },
+    } as const
+    const larger = "One trade is larger than the whole account."
+    expect(startReal(REAL_LIMITS, five, { cash: 1_000_000 })).toContain(larger)
+    expect(startReal(REAL_LIMITS, five, { cash: 5_000_000 })).not.toContain(
+      larger
+    )
+    // An account that the bot has not read yet looks empty, and nothing is said about it.
+    expect(startReal(REAL_LIMITS, five, { cash: 0 })).not.toContain(larger)
+  })
+
+  it("says what a start with real money sets when there are no trading settings", () => {
+    // Commands from before real money had settings, or after an older bot's start took them out.
+    expect(startReal(REAL_LIMITS, null)).toEqual([
+      REAL_START,
+      "There is no limit on what it may lose in a day.",
+      `${BY_THE_EDGE.replace("The edge", "There are no trading settings yet, so this start sets them. The edge")} There is no smallest and no largest trade. The limits stay as they are.`,
+    ])
+    // A bot that cannot read trading settings trades the size in the rule, so no size is named.
+    const older = reading(
+      { mode: "live" },
+      { mode: "live", limits: REAL_LIMITS }
+    )
+    expect(actionWords("arm", { ...older, side: "real" }, NOW)).toEqual([
+      REAL_START,
+      "There is no limit on what it may lose in a day.",
+    ])
   })
 
   it("says what the trading settings change, and where the account is", () => {
@@ -1149,6 +1265,227 @@ describe("what was asked for and what the bot goes by", () => {
   })
 })
 
+describe("a limit as the Setup tab lists it", () => {
+  const field = (key: string) => {
+    const found = LIMIT_FIELDS.find((one) => one.key === key)
+    if (!found) throw new Error("There is no such limit.")
+    return found
+  }
+  const daily = field("maxDailyLoss")
+  const most = field("maxOrderContracts")
+  const limited = (changes: Partial<BotControl["limits"]>) => ({
+    ...PAPER_LIMITS,
+    ...changes,
+  })
+
+  it("is the sum the bot goes by, with what was asked for when that differs", () => {
+    const set = limited({ maxDailyLoss: 60_000_000, maxOrderContracts: 100 })
+    const same = reading({ limits: set }, { limits: set })
+    expect(limitLine(same, daily)).toEqual({ value: "$60.00", note: null })
+    expect(limitLine(same, most)).toEqual({ value: "100", note: null })
+    const stricter = reading(
+      { limits: limited({ maxOrderContracts: 10 }) },
+      { limits: set }
+    )
+    expect(limitLine(stricter, most)).toEqual({
+      value: "10",
+      note: "You asked for 100. The bot's server allows 10",
+    })
+    const open = reading({ limits: PAPER_LIMITS }, { limits: PAPER_LIMITS })
+    expect(limitLine(open, daily)).toEqual({ value: "No limit", note: null })
+  })
+
+  it("is the sum that a share of the account comes to right now, with the share below it", () => {
+    const money = { ...DEFAULT_MONEY, shares: { maxDailyLoss: 0.2 } }
+    const control = { money, limits: PAPER_LIMITS }
+    // The bot worked it out: 20% of the $100 that the account was worth when the day began.
+    const worked = reading(
+      { money, limits: limited({ maxDailyLoss: 20_000_000 }) },
+      control
+    )
+    expect(limitLine(worked, daily)).toEqual({
+      value: "$20.00",
+      note: "20% of the account when the day began",
+    })
+    // The other limits are no shares.
+    expect(limitLine(worked, field("maxDrawdown"))).toEqual({
+      value: "No limit",
+      note: null,
+    })
+    // Until the bot has worked it out, the share itself is what there is to say.
+    expect(limitLine(reading(null, control), daily)).toEqual({
+      value: "20% of the account when the day began",
+      note: null,
+    })
+  })
+
+  it("says what the bot goes by until it has read a share, and the share as what was asked for", () => {
+    const money = { ...DEFAULT_MONEY, shares: { maxDailyLoss: 0.2 } }
+    // The settings are newer than the bot's last word.
+    const control = { money, limits: PAPER_LIMITS, revision: NOW }
+    const before = (maxDailyLoss: number | null) =>
+      limitLine(
+        reading({ money, limits: limited({ maxDailyLoss }) }, control),
+        daily
+      )
+    expect(before(500_000_000)).toEqual({
+      value: "$500.00",
+      note: "You asked for 20% of the account when the day began",
+    })
+    expect(before(null)).toEqual({
+      value: "No limit",
+      note: "You asked for 20% of the account when the day began",
+    })
+  })
+
+  it("is no share where the size in the rule trades", () => {
+    const money = { ...DEFAULT_MONEY, shares: { maxDailyLoss: 0.2 } }
+    const demo = reading(null, { mode: "demo", money, limits: PAPER_LIMITS })
+    expect(limitLine(demo, daily)).toEqual({ value: "No limit", note: null })
+  })
+})
+
+describe("the measured edge on the Setup tab", () => {
+  const sentence =
+    "The trades and the rule's own estimate together come to 65% of the edge the rule expected, so stakes are at 65%."
+  // Made-up numbers: 1,000 settled orders that made $9.00 of the $30.00 the strategy expected.
+  const edge: EdgeStatus = {
+    share: 0.65,
+    measured: 0.3,
+    orders: 1_000,
+    contracts: 1_000,
+    expected: 30_000_000,
+    made: 9_000_000,
+    follows: true,
+    sentence,
+  }
+  const SETTING =
+    "The strategy's own estimate counts for 1,000 settled orders, and a result counts half after 30 days."
+  const words = (
+    status: Partial<BotStatus & BotStatusDetails> | null,
+    control: Partial<BotControl> = {}
+  ) =>
+    edgeWords(
+      reading(status === null ? null : { shares: true, ...status }, {
+        money: DEFAULT_MONEY,
+        limits: PAPER_LIMITS,
+        ...control,
+      })
+    )
+
+  it("shows what the trades made, what the strategy expected, and the settled orders behind it", () => {
+    expect(words({ edge })).toEqual({
+      figures: [
+        {
+          label: "Trades made",
+          value: "+$9.00",
+          note: "The strategy expected $30.00",
+          amount: 9_000_000,
+        },
+        {
+          label: "Settled orders",
+          value: "1,000",
+          note: "Older ones count less",
+        },
+        {
+          label: "Stakes are at",
+          value: "65%",
+          note: "Of the size by your settings",
+        },
+      ],
+      lines: [sentence, SETTING],
+    })
+  })
+
+  it("says a loss with its sign, and a share at either end in words", () => {
+    const lost = words({
+      edge: { ...edge, share: 0, measured: -0.2, made: -6_000_000 },
+    })
+    expect(lost?.figures[0]).toMatchObject({
+      value: "−$6.00",
+      amount: -6_000_000,
+    })
+    // With none of the edge the bot still buys one contract on a signal.
+    expect(lost?.figures[2]).toEqual({
+      label: "Stakes are at",
+      value: "1 contract",
+      note: "On each signal",
+    })
+    const stakes = (share: number) =>
+      words({ edge: { ...edge, share, measured: share } })?.figures[2]?.value
+    expect(stakes(1)).toBe("100%")
+    // Close to an end is not the end.
+    expect(stakes(0.999)).toBe("more than 99%")
+    expect(stakes(0.001)).toBe("less than 1%")
+    // Orders fade, so there can be less than one of them.
+    const faded = words({ edge: { ...edge, orders: 0.25 } })
+    expect(faded?.figures[1]?.value).toBe("Less than 1")
+    expect(words({ edge: { ...edge, orders: 12.6 } })?.figures[1]?.value).toBe(
+      "13"
+    )
+  })
+
+  it("says how the stake follows it, by the owner's setting", () => {
+    const own = {
+      ...DEFAULT_MONEY,
+      edge: { follows: true, priorOrders: 1, halfLifeDays: 1 },
+    }
+    expect(words({ edge }, { money: own })?.lines[1]).toBe(
+      "The strategy's own estimate counts for 1 settled order, and a result counts half after 1 day."
+    )
+    const off = {
+      ...DEFAULT_MONEY,
+      edge: { ...DEFAULT_EDGE, follows: false },
+    }
+    const apart = { ...edge, follows: false, sentence: "Said by the bot." }
+    expect(words({ edge: apart }, { money: off })).toMatchObject({
+      figures: [
+        {},
+        {},
+        {
+          label: "Stakes are at",
+          value: "100%",
+          note: "They do not follow the measured edge",
+        },
+      ],
+      lines: [
+        "Said by the bot.",
+        "Stakes do not follow the measured edge. The bot measures it all the same, so you can see how the strategy does.",
+      ],
+    })
+    const fixed = {
+      ...DEFAULT_MONEY,
+      sizing: { kind: "contracts", contracts: 5 },
+    } as const
+    expect(words({ edge: apart }, { money: fixed })?.lines[1]).toBe(
+      "Only a size by the edge follows the measured edge. Your trades have the size you set."
+    )
+  })
+
+  it("says so while the bot has measured nothing", () => {
+    const nothing = {
+      figures: [],
+      lines: [
+        "The bot says what it measured once it trades a strategy.",
+        SETTING,
+      ],
+    }
+    expect(words(null)).toEqual(nothing)
+    expect(words({ edge: null })).toEqual(nothing)
+    expect(words({})).toEqual(nothing)
+  })
+
+  it("says that an older bot does not measure it", () => {
+    expect(
+      edgeWords(reading({ money: DEFAULT_MONEY }, { money: DEFAULT_MONEY }))
+    ).toEqual({ figures: [], lines: [OLD_FOR_EDGE] })
+  })
+
+  it("is not there where the size in the rule trades", () => {
+    expect(words({ edge }, { mode: "demo" })).toBeNull()
+  })
+})
+
 describe("where the prices come from", () => {
   const words = (
     prices: NonNullable<BotStatusDetails["prices"]> | undefined,
@@ -1230,7 +1567,7 @@ describe("a line of the list of commands", () => {
       "Change trading settings"
     )
     expect(commandWords(entry({ ...set, newAccount: true }, null)).title).toBe(
-      "Open a new paper account with $1,000.00"
+      "Open a new paper account with $100.00"
     )
     expect(commandWords(entry({ kind: "stop", sells: true }, null)).title).toBe(
       "Stop, asked to sell what it holds"

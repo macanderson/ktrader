@@ -60,6 +60,7 @@ import {
   type JsonDocument,
   updateDocument,
 } from "./documents"
+import { copyPayouts } from "./payouts"
 import { chunks, incoming, ROWS_AT_ONCE } from "./rows"
 import {
   newsItems,
@@ -693,6 +694,7 @@ export async function flushJournal(
       // This took so long that the next run has started. It carries on from here.
       if (version === null) return { ...report, status: "done" }
     }
+    await copyPayouts(store, db)
   } else
     await progress.replace(
       store,

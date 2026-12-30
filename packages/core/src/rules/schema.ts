@@ -34,6 +34,9 @@ const entry = z.discriminatedUnion("kind", [
     kind: z.literal("edge"),
     minEdge: between(0, 50),
     odds: z.enum(["blended", "model"]),
+    numbers: z
+      .literal("nightly", 'Has to be "nightly", or left out.')
+      .optional(),
   }),
   z.strictObject({
     kind: z.literal("price_move"),

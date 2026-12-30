@@ -15,7 +15,7 @@ import type {
   SizeTier,
   StopReason,
 } from "@ktrader/ui/lib/contract"
-import { hourOfDay, strike, timeRange } from "@ktrader/ui/lib/format"
+import { dollars, hourOfDay, strike, timeRange } from "@ktrader/ui/lib/format"
 
 export interface Words {
   /** A few words, for a heading. */
@@ -212,6 +212,13 @@ export function callWord(
   if (kind !== "updown") return sideWord(side)
   return side === "yes" ? "UP" : "DOWN"
 }
+
+/**
+ * What a market paid that was settled between yes and no: "$0.40 for each YES
+ * contract". `yes` is the page's word for that side of the market.
+ */
+export const payoutWords = (payout: number, yes: string): string =>
+  `${dollars(payout * 100, payout % 100 === 0 ? 2 : 4)} for each ${yes} contract`
 
 /** A side in running text: "up" and "down" for the 15-minute contract, "YES" and "NO" for the others. */
 export const sideName = (kind: MarketKind, side: Side): string =>

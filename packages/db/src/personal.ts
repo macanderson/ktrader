@@ -16,12 +16,14 @@ import type {
   Fill,
   Micros,
   Order,
+  Price,
   RiskLimits,
   Rule,
   RunMode,
   StopReason,
   TrialRecord,
 } from "@ktrader/core"
+import { endingAt } from "@ktrader/core"
 import type { OrderTally, TradeTally } from "@ktrader/core/records/bot-trades"
 import { ruleHash as hashOf } from "@ktrader/core/rules/schema"
 import { newRuleToStore, readRule } from "@ktrader/core/strategy/upgrade"
@@ -48,6 +50,7 @@ import {
   pageSize,
   toPage,
 } from "./paging"
+import { payoutsOf } from "./payouts"
 import { chunks, incoming, omit, ROWS_AT_ONCE } from "./rows"
 import {
   alerts,
@@ -507,12 +510,15 @@ export type RunTally = TradeTally & { runId: string }
  * Every market that the owner's runs in this mode traded, a line for each run,
  * with the result of the market once the journal has it. Newest first, up to
  * 5,000. Postgres adds the fills up, so that only one line a market is sent.
+ * For a market that was settled between yes and no the result is what one YES
+ * contract paid. `noted` are the payouts that are not in the database yet.
  */
 export async function listTradeTallies(
   db: Db,
   { userId }: Viewer,
   mode: RunMode,
-  limit = 5_000
+  limit = 5_000,
+  noted: ReadonlyMap<string, Price> = new Map()
 ): Promise<RunTally[]> {
   const { book, price, qty, fee, ts, ticker, runId } = botFills
   const total = (value: SQL, side: BookSide) =>
@@ -521,7 +527,7 @@ export async function listTradeTallies(
     )
   const value = sql`${price}::bigint * ${qty}`
   const last = sql`max(${ts})`.mapWith(ts)
-  return db
+  const tallies = await db
     .select({
       runId,
       ticker,
@@ -543,6 +549,17 @@ export async function listTradeTallies(
     .groupBy(runId, ticker, outcomes.result)
     .orderBy(desc(last), desc(ticker), desc(runId))
     .limit(pageSize(limit, 5_000))
+  // Few markets have no result, so only those are looked up.
+  const open = new Set(
+    tallies.flatMap((one) => (one.result === null ? [one.ticker] : []))
+  )
+  const paid = await payoutsOf(db, [...open])
+  return tallies.map((one) => {
+    const payout = noted.get(one.ticker) ?? paid.get(one.ticker)
+    return one.result === null && payout !== undefined
+      ? { ...one, result: endingAt(payout) }
+      : one
+  })
 }
 
 /** What became of the orders of every run in this mode, a line for each run. */

@@ -8,12 +8,19 @@ import {
 } from "@ktrader/core/risk/account"
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import type { BotHistory } from "@ktrader/db"
-import { botFolder, readBotControl, readBotState, stopBot } from "@ktrader/db"
+import {
+  botFolder,
+  memoryStore,
+  readBotControl,
+  readBotState,
+  stopBot,
+} from "@ktrader/db"
 import { NOON, windowSpec } from "@ktrader/kalshi/testing/markets"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { withPosition } from "./books"
 import { booksOf } from "./saved"
+import { oldSignalsFolder, putSignalsAside } from "./signal-chain"
 import {
   bench,
   market,
@@ -652,6 +659,34 @@ describe("an order whose answer never came", () => {
       line.kind === "order" ? [line] : []
     )
 
+  it("is said in the live log with its reason when the order could not even be sent", async () => {
+    const desk = bench()
+    const open = paperOpener()
+    const said: string[] = []
+    const trader = desk.trader("a", {
+      open(...args) {
+        const venue = open(...args)
+        venue.gateway.place = () =>
+          Promise.reject(new Error("The key could not sign"))
+        return venue
+      },
+      log: (_level, text, fields) => {
+        if (fields.event === "order_not_sent") said.push(text)
+      },
+    })
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(ruleWith())
+    await desk.run(8_000)
+    expect(said).toEqual([
+      "An order on TEST-1 could not be sent. The key could not sign. The exchange is asked whether it arrived.",
+    ])
+    // Whether it left is not known, so the order stays in the books until the exchange has answered.
+    expect(openOrders(trader.state?.ledger ?? {})).toMatchObject([
+      { ticker: TICKER, status: "unknown" },
+    ])
+  })
+
   it("is not given up before the exchange has been read, so a fill of the meantime still reaches the books", async () => {
     const { desk, trader, spec, asked, first } = await withLostOrder({
       // The first try cannot reach the exchange at all.
@@ -896,6 +931,166 @@ describe("a clock that is set back", () => {
     await desk.run(600_000)
     expect(trader.isHolding).toBe(true)
     expect(next.isHolding).toBe(false)
+  })
+})
+
+describe("a signal log that is put aside", () => {
+  const LOG = `${botFolder(OWNER)}signals/`
+  const text = (body: Uint8Array | undefined): string =>
+    new TextDecoder().decode(body)
+
+  /**
+   * A bot whose signal log lost its last line behind its back, so that the next
+   * line does not follow. The store holds every write into a folder of old logs
+   * back until `release` is called.
+   */
+  const withChangedLog = async () => {
+    const desk = bench()
+    const trader = desk.trader("a")
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(ruleWith())
+    await desk.run(40_000)
+    expect(desk.sends).toHaveLength(1)
+    const { documents } = await desk.store.list(LOG, null)
+    const name = documents[0]?.name ?? ""
+    const found = await desk.store.read(name)
+    if (!found) throw new Error("There is no signal log.")
+    const lines = text(found.body).trimEnd().split("\n")
+    await desk.store.write(name, `${lines.slice(0, -1).join("\n")}\n`)
+
+    let release = (): void => undefined
+    const gate = new Promise<void>((done) => {
+      release = done
+    })
+    const isOld = (name: string): boolean => /\/signals-\d+\//.test(name)
+    const write = desk.store.write.bind(desk.store)
+    const swap = desk.store.compareAndSwap.bind(desk.store)
+    desk.store.write = async (name, body) => {
+      if (isOld(name)) await gate
+      return write(name, body)
+    }
+    desk.store.compareAndSwap = async (name, body, expected) => {
+      if (isOld(name)) await gate
+      return swap(name, body, expected)
+    }
+    /** Lets `ms` pass. False when the looks did not come to an end, because one of them waits for the store. */
+    const passes = async (ms: number): Promise<boolean> => {
+      const looks = { areDone: false }
+      const running = desk.run(ms).then(() => {
+        looks.areDone = true
+      })
+      // Turns of the event loop, not time, and far more of them than the looks need.
+      const most = 1_000 + 2_000 * (ms / 500)
+      for (let turn = 0; turn < most && !looks.areDone; turn += 1)
+        await new Promise((done) => setImmediate(done))
+      if (looks.areDone) return true
+      release()
+      await running
+      return false
+    }
+    return { desk, trader, release, passes, first: trader.state?.run?.id }
+  }
+
+  it("does not hold up the looks while its files are copied", async () => {
+    const { desk, trader, release, passes, first } = await withChangedLog()
+    // A minute after the signal the bot adds the price of that moment, and the line does not follow what is there.
+    desk.quote(TICKER, 49, 51)
+    expect(await passes(120_000)).toBe(true)
+    // The copy still waits for the store. The bot has looked all the while.
+    expect(trader.state?.signalBreak).not.toBeNull()
+    expect(trader.state?.run).toMatchObject({
+      id: first,
+      stopReason: "too_many_errors",
+    })
+    const status = await desk.status()
+    expect(status?.state).toBe("starting")
+    expect(desk.now - (status?.heartbeatTs ?? 0)).toBeLessThan(35_000)
+    expect(status?.note).toContain(
+      "Before that it puts the old signal log aside, which can take some minutes."
+    )
+    const { saved } = await readBotState(desk.store, OWNER)
+    expect(saved?.lease.leaseUntil).toBeGreaterThan(desk.now)
+
+    // The store lets the copy through. The new log begins, and the next run starts by itself.
+    release()
+    desk.list(market(), market({ ticker: "TEST-2" }))
+    await desk.run(30_000)
+    expect(trader.state?.signalBreak).toBeNull()
+    expect(trader.state?.run).toMatchObject({ endedTs: null })
+    expect(trader.state?.run?.id).not.toBe(first)
+    expect(await desk.checkLog(trader)).toMatchObject({ ok: true })
+  })
+
+  it("hears a stop of the owner while its files are copied", async () => {
+    const { desk, trader, passes } = await withChangedLog()
+    desk.quote(TICKER, 49, 51)
+    expect(await passes(60_000)).toBe(true)
+    expect(trader.state?.signalBreak).not.toBeNull()
+    await stopBot(desk.store, OWNER, desk.now)
+    expect(await passes(20_000)).toBe(true)
+    // The bot had ended the run itself, so the status keeps that reason and says why nothing follows.
+    const stopped = await desk.status()
+    expect(stopped).toMatchObject({
+      state: "halted",
+      stopReason: "too_many_errors",
+    })
+    expect(stopped?.note).toContain("The bot is switched off.")
+  })
+
+  /** A store with three files of a log, and the name of each. */
+  const withFiles = async () => {
+    const store = memoryStore()
+    const names = ["a.jsonl", "b.jsonl", "c.jsonl"]
+    for (const name of names) await store.write(LOG + name, `old ${name}`)
+    const namesIn = async (folder: string): Promise<string[]> =>
+      (await store.list(folder, null)).documents.map(({ name }) =>
+        name.slice(folder.length)
+      )
+    return { store, names, namesIn, old: oldSignalsFolder(OWNER, 7) }
+  }
+
+  it("moves one file after the other, and stops at the next one when the lease is gone", async () => {
+    const { store, names, namesIn, old } = await withFiles()
+    let asked = 0
+    // The lease is lost once the first file has gone.
+    const isDone = await putSignalsAside(store, OWNER, 7, () => {
+      asked += 1
+      return asked <= 2
+    })
+    expect(isDone).toBe(false)
+    expect(await namesIn(old)).toEqual(["a.jsonl"])
+    expect(await namesIn(LOG)).toEqual(["b.jsonl", "c.jsonl"])
+    // The next try goes on where this one stopped.
+    expect(await putSignalsAside(store, OWNER, 7)).toBe(true)
+    expect(await namesIn(old)).toEqual(names)
+    expect(await namesIn(LOG)).toEqual([])
+    for (const name of names)
+      expect(text((await store.read(old + name))?.body)).toBe(`old ${name}`)
+  })
+
+  it("never writes over a copy: a file with other bytes goes beside it", async () => {
+    const { store, namesIn, old } = await withFiles()
+    expect(await putSignalsAside(store, OWNER, 7)).toBe(true)
+    // A file of the same name turns up, as the first file of a new log would.
+    await store.write(`${LOG}a.jsonl`, "new a.jsonl")
+    expect(await putSignalsAside(store, OWNER, 7)).toBe(true)
+    expect(await namesIn(LOG)).toEqual([])
+    expect(await namesIn(old)).toEqual([
+      "a.jsonl",
+      "a.jsonl.2",
+      "b.jsonl",
+      "c.jsonl",
+    ])
+    expect(text((await store.read(`${old}a.jsonl`))?.body)).toBe("old a.jsonl")
+    expect(text((await store.read(`${old}a.jsonl.2`))?.body)).toBe(
+      "new a.jsonl"
+    )
+    // The same file once more, after a try that copied it and did not get to remove it.
+    await store.write(`${LOG}a.jsonl`, "new a.jsonl")
+    expect(await putSignalsAside(store, OWNER, 7)).toBe(true)
+    expect(await namesIn(old)).toHaveLength(4)
+    expect(await namesIn(LOG)).toEqual([])
   })
 })
 

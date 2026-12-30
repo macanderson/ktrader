@@ -358,6 +358,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `journal/<yyyy-mm-dd>/<hh-mm>.json`    | minute, news | `Minute` (`@ktrader/db`): the rows of one minute. Kept 8 hours         |
 | `journal-archive/<day>/<hh>.json.gz`   | minute       | Every minute of one hour, gzip (`readArchivedHour`). Kept for good     |
 | `journal-progress.json`                | minute       | Which minutes are in Neon, and how full it is (`readJournalState`)     |
+| `journal-payouts.json`                 | minute       | What markets paid that settled between yes and no, until Neon has it   |
 | `journal-damaged/<day>/<hh-mm>.json`   | minute       | Minutes that could not be copied. Removed after 30 days                |
 | `jobs/minute.json`                     | minute       | `ResultsState`: events waiting for a result, and order sizes by series |
 | `jobs/tapes/<ticker>/<to>-<from>.json` | minute       | Trades of a contract that is not counted yet. Removed once it is       |
@@ -378,13 +379,14 @@ Private Blob store. Every document is JSON unless said otherwise.
 Neon Postgres, schema `ktrader`. Rows arrive with `flushJournal`, so they are up to
 a quarter of an hour behind the Blob store.
 
-| Table          | Rows                                            |
-| -------------- | ----------------------------------------------- |
-| `predictions`  | The predictions that a page reads. Never edited |
-| `outcomes`     | One per finished contract                       |
-| `tier_results` | One per finished contract and size class        |
-| `whale_orders` | Orders of the two biggest size classes          |
-| `news_items`   | Headlines, once each                            |
+| Table            | Rows                                            |
+| ---------------- | ----------------------------------------------- |
+| `predictions`    | The predictions that a page reads. Never edited |
+| `outcomes`       | One per finished contract that ended yes or no  |
+| `market_payouts` | One per contract that was settled in between    |
+| `tier_results`   | One per finished contract and size class        |
+| `whale_orders`   | Orders of the two biggest size classes          |
+| `news_items`     | Headlines, once each                            |
 
 The minute job writes about 51 predictions a minute: the window, and 25 levels
 and 25 ranges of the hour that is open. That is about 73,000 a day, too many for the

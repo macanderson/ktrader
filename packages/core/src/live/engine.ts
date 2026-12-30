@@ -24,7 +24,13 @@ import type { ParentOrder } from "../flow"
 import { buildFeatures } from "../learning/features"
 import { combine, trustAt } from "../learning/trust"
 import type { Learned } from "../learning/trust"
-import { confirmedTs, impliedOdds, isOlder, quoteAge } from "../market"
+import {
+  confirmedTs,
+  endingOf,
+  impliedOdds,
+  isOlder,
+  quoteAge,
+} from "../market"
 import type { Book, IndexTick, MarketSpec, Quote, Side } from "../market"
 import type { CalendarEvent } from "../news"
 import { planOf } from "../plan"
@@ -200,9 +206,11 @@ export function createEngine(inputs: EngineInputs): Engine {
   }
 
   function follow(markets: readonly MarketSpec[]): void {
-    for (const spec of markets)
-      if (spec.result !== null && specs.get(spec.ticker)?.result === null)
+    for (const spec of markets) {
+      const before = specs.get(spec.ticker)
+      if (before && endingOf(before) === null && endingOf(spec) !== null)
         settled.push(spec)
+    }
     specs = new Map(markets.map((spec) => [spec.ticker, spec]))
     for (const map of [quotes, books, middles, sides])
       for (const ticker of map.keys())

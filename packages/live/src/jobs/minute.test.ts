@@ -1,5 +1,5 @@
 import { FEATURES } from "@ktrader/core/learning/features"
-import { memoryStore, readMinutes } from "@ktrader/db"
+import { memoryStore, notedPayouts, readMinutes } from "@ktrader/db"
 import type { Db, DocumentStore } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db/viewer"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -122,6 +122,33 @@ describe("runMinute", { timeout: 60_000 }, () => {
     await run(store, market, START + 30 * SECOND)
     expect((await store.list("journal/")).documents).toEqual(version)
     expect(market.hubsRunning()).toBe(0)
+  })
+
+  it("notes what a contract paid that was settled between yes and no", async () => {
+    const store = blobLike()
+    const market = fakeMarket()
+    await run(store, market, START)
+    const { rest } = market
+    const report = await run(store, market, CLOSE, {
+      rest: {
+        ...rest,
+        event: async (ticker, signal) => {
+          const answer = await rest.event(ticker, signal)
+          return {
+            ...answer,
+            markets: answer.markets.map((row) =>
+              row.spec.ticker === WINDOW
+                ? { ...row, spec: { ...row.spec, result: null, payout: 4_000 } }
+                : row
+            ),
+          }
+        },
+      },
+    })
+    expect(report.did.results).toMatchObject({ outcomes: 0, between: 1 })
+    expect(await notedPayouts(store)).toEqual(new Map([[WINDOW, 4_000]]))
+    const { events } = await readResultsState(store)
+    expect(events.flatMap(({ open }) => open)).not.toContain(WINDOW)
   })
 
   it("looks up the result and the trades once a contract has finished", async () => {

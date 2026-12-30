@@ -159,6 +159,31 @@ export function edgeLimit(
   return null
 }
 
+/**
+ * The most that an order which buys at once may pay for `side` when `price` is on
+ * offer, on that side's own scale: so many cents more than `price`, or up to the
+ * edge, and never more than the price filter allows. Null for an order that waits,
+ * and when the market takes no such price.
+ */
+export function takeLimit(
+  rule: Rule,
+  side: Side,
+  price: Price,
+  view: MarketView
+): Price | null {
+  const { order, filters } = rule
+  if (order.kind !== "take") return null
+  const worst =
+    order.upTo === "edge"
+      ? // What is offered now has the edge, so the limit is never below it.
+        Math.max(price, edgeLimit(rule, side, view) ?? price)
+      : Math.min(
+          price + priceFromCents(order.maxSlippage),
+          priceFromCents(filters.price.max)
+        )
+  return onGrid(side, worst, "down", view)
+}
+
 const entryFee = (
   order: Rule["order"],
   price: Price,

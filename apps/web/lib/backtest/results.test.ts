@@ -134,11 +134,15 @@ describe("what the account could not buy", () => {
   })
 
   it("names the trades that were cut and the trades that were left out", () => {
-    expect(limitsWords(account({ capped: 312, skipped: 4 }))).toEqual([
-      "312 of 900 trades were cut to 2,000 contracts, the largest order in the settings.",
-      "4 trades were left out, because the account did not have the money for one contract.",
-    ])
-    expect(limitsWords(account({ capped: 1, skipped: 1 }))).toEqual([
+    // No order has a largest size unless the owner sets one.
+    const settings = { ...DEFAULT_ACCOUNT, mostContracts: 2_000 }
+    expect(limitsWords(account({ settings, capped: 312, skipped: 4 }))).toEqual(
+      [
+        "312 of 900 trades were cut to 2,000 contracts, the largest order in the settings.",
+        "4 trades were left out, because the account did not have the money for one contract.",
+      ]
+    )
+    expect(limitsWords(account({ settings, capped: 1, skipped: 1 }))).toEqual([
       "1 of 900 trades was cut to 2,000 contracts, the largest order in the settings.",
       "1 trade was left out, because the account did not have the money for one contract.",
     ])

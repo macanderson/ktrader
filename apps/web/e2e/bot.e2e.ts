@@ -552,6 +552,19 @@ test.describe("Bot", () => {
     const settings = panel(main, "Trading settings")
     await expect(settings).toContainText("Trade size10Contracts each time")
     await expect(settings).not.toContainText("Account started with")
+    // What the next trade would be, at what the account at Kalshi holds and as it grows.
+    await expect(settings).toContainText("The next trade with these settings")
+    await expect(settings).toContainText("The account now, $412.38")
+    await expect(settings).toContainText("Ten times that, $4,123.80")
+    await expect(settings).toContainText("A hundred times that, $41,238.00")
+    await expect(settings).toContainText("10 contracts for")
+    const measured = panel(main, "Measured edge")
+    await expect(measured).toContainText(
+      "The bot says what it measured once it trades a strategy."
+    )
+    await expect(measured).toContainText(
+      "Only a size by the edge follows the measured edge. Your trades have the size you set."
+    )
     await settings.getByRole("button", { name: "Change settings" }).click()
     const form = page.getByRole("dialog", { name: "Change trading settings" })
     await expect(form).toContainText("The account is the one at Kalshi.")
@@ -585,7 +598,6 @@ test.describe("Bot", () => {
     await expect(start).toContainText(
       "The bot buys and sells on your Kalshi account by itself, with real money."
     )
-    await expect(start).toContainText("you can lose what it pays.")
     await expect(start).toContainText(
       "Each trade is for 20 contracts. An order is for 20 contracts at most. There is no limit on what it may lose in a day."
     )
@@ -859,23 +871,60 @@ test.describe("Bot", () => {
     const settings = panel(main, "Trading settings")
     await expect(settings).toContainText("Account started with$1,000.00")
     await expect(settings).toContainText("50% of the Kelly stake")
+    await expect(settings).toContainText("The account now, $995.75")
+    await expect(settings).toContainText("Ten times that, $9,957.50")
+    // What the strategy's own trades made, and what that does to the stakes.
+    const measured = panel(main, "Measured edge")
+    await expect(measured).toContainText("Trades made")
+    await expect(measured).toContainText("+$10.00")
+    await expect(measured).toContainText("The strategy expected $40.00")
+    await expect(measured).toContainText(
+      "Settled orders200Older ones count less"
+    )
+    await expect(measured).toContainText(
+      "Stakes are at88%Of the size by your settings"
+    )
+    await expect(measured).toContainText(
+      "The trades and the rule's own estimate together come to 88% of the edge the rule expected, so stakes are at 88%."
+    )
+    await expect(measured).toContainText(
+      "The strategy's own estimate counts for 1,000 settled orders, and a result counts half after 30 days."
+    )
     // On paper the limits are part of the settings.
     await expect(
       main.getByRole("button", { name: "Change limits" })
     ).toHaveCount(0)
     await settings.getByRole("button", { name: "Change settings" }).click()
     const form = page.getByRole("dialog", { name: "Change trading settings" })
+    // A size by the edge follows the measured edge, and the form says how.
+    await expect(
+      form.getByRole("switch", {
+        name: "Let the stake follow the measured edge",
+      })
+    ).toBeChecked()
+    await expect(
+      form.getByLabel("Orders that the strategy's estimate counts for")
+    ).toHaveValue("1000")
+    await expect(
+      form.getByLabel("Days until a result counts half")
+    ).toHaveValue("30")
+    await expect(form).toContainText("The next trade with these settings")
+    expect(await accessibilityProblems(page)).toEqual([])
     await form.getByLabel("Account value, in dollars").fill("5000")
+    // A preset fills in shares of the account, which grow and shrink with it.
     await form.getByRole("button", { name: "All in" }).click()
-    const largest = form.getByLabel("Largest trade, in dollars")
-    await expect(largest).toHaveValue("5000")
-    await expect(form.getByLabel("Loss in a day, in dollars")).toHaveValue(
-      "5000"
-    )
+    const largest = form.getByLabel("Largest trade, in dollars or percent")
+    await expect(largest).toHaveValue("100%")
+    await expect(
+      form.getByLabel("Loss in a day, in dollars or percent")
+    ).toHaveValue("100%")
+    await expect(form).toContainText("The new account, $5,000.00")
     await form
       .getByLabel("How the bot picks the size")
       .selectOption({ label: "The same money each time" })
     await form.getByLabel("Money in each trade, in dollars").fill("250")
+    // A sum is typed without a percent sign.
+    await largest.fill("5000")
     await form.getByLabel("Smallest trade, in dollars").fill("6000")
     await form.getByRole("button", { name: "Save settings" }).click()
     await expect(form).toContainText(
@@ -883,7 +932,7 @@ test.describe("Bot", () => {
     )
     await expect(largest).toHaveAttribute("aria-invalid", "true")
     expect(await accessibilityProblems(page)).toEqual([])
-    await form.getByLabel("Smallest trade, in dollars").fill("50")
+    await form.getByLabel("Smallest trade, in dollars").fill("1%")
     await expect(form).toContainText("This opens a new account with $5000.")
     await page.screenshot({
       path: `${SCREENS}/${test.info().project.name}/bot-settings.png`,
@@ -892,6 +941,12 @@ test.describe("Bot", () => {
     await expect(form).toHaveCount(0)
     await expect(settings).toContainText("Account started with$5,000.00")
     await expect(settings).toContainText("Trade size$250.00The same each time")
+    await expect(settings).toContainText("Smallest trade1%Of the account")
+    await expect(settings).toContainText("Largest trade$5,000.00")
+    // The bot has not read the share yet, so its own sum is still the one from before.
+    await expect(panel(main, "Limits")).toContainText(
+      "You asked for 100% of the account when the day began"
+    )
     // A bot that is started goes on with the new account by itself.
     await expect(settings).toContainText(
       "The trading settings are saved. The bot uses them within seconds."

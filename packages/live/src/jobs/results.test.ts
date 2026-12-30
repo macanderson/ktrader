@@ -526,8 +526,21 @@ describe("collectResults", () => {
     const market = fakeMarket()
     await look(store, market.rest, [predicted()])
     vi.setSystemTime(CLOSE + MINUTE)
-    const { rows, report } = await look(store, settledOddly(market, 4_000))
+    const { rows, payouts, report } = await look(
+      store,
+      settledOddly(market, 4_000)
+    )
     expect(rows).toEqual({ outcomes: [], tierResults: [], whaleOrders: [] })
+    expect(payouts).toEqual([
+      {
+        ticker: WINDOW,
+        eventTicker: EVENT,
+        seriesTicker: "KXBTC15M",
+        closeTs: CLOSE,
+        payout: 4_000,
+        settledTs: CLOSE + MINUTE,
+      },
+    ])
     expect(report).toMatchObject({
       outcomes: 0,
       waiting: 0,

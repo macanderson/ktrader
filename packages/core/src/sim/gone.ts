@@ -7,14 +7,14 @@
  * Bars have one price each. An order that trades at once arrives a moment after
  * the rule decided, far less than a bar later, so no bar shows the price it finds.
  * On the order book a price that is on its way has often moved a step by then. An
- * order with room for that step still fills and pays what is there. An order at the
- * very price it saw does not fill once that price is gone.
+ * order with room for that step still fills. An order at the very price it saw does
+ * not fill once that price is gone.
  *
- * Bars show that a price moved, not when. Left to itself the replay lets no order
- * miss for a price inside a bar, so an order misses less often there than at the
- * exchange. This is the other end: every move away by the next bar counts as one
- * that came before the order. That is the hard case, and live part of these orders
- * still fill.
+ * Bars show that a price moved, not when. Left to itself the replay lets an order
+ * meet the last price the bars show, as if every move came after the order, so an
+ * order misses less often there than at the exchange. This is the other end: every
+ * move away by the next bar counts as one that came before the order. That is the
+ * hard case, and live part of these orders still fill.
  */
 import type { MarketBars } from "../backtest"
 import type { BookSide } from "../orders"

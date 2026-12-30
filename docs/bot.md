@@ -219,13 +219,20 @@ rule's size also trades while `money` is null.
 
 **An older bot.** A bot from before there were money settings, or from before a limit
 could be switched off, takes a document that has them for a damaged one and goes off. A
-bot says in its status what it knows (`money`, `openEnds`). For an older one the page
-writes nothing it cannot read, and shows the command that brings the bot to the commit
-the web app itself runs. An older web app reads newer documents and a newer list of
+bot says in its status what it knows (`money`, `openEnds`, and its `engine`). For an older
+one the page writes nothing it cannot read, and shows the command that brings the bot to
+the commit the web app itself runs. A strategy that needs a newer engine than the bot has
+is not assigned to it, and the bot is not started on one: the page says "Update the bot
+first", and `docs/strategies.md` says which engine a rule needs. An older web app reads newer documents and a newer list of
 commands as damaged too. So going back, put the bot back first and the web app after it.
 
 `maxTrade` counts the price at the moment of the order. A rule with `maxSlippage` may
 pay up to that much more for each contract. The limits count the highest price.
+
+After the stake comes the book. An order that buys at once never asks for more contracts
+than the book offers at prices that the rule still buys at, so a large stake does not walk
+up the book. "Size and the book" in `docs/strategies.md` says how. A run that counts as
+proof keeps the size in its rule.
 
 A bot that reads a new account and a new start at once ends the run and does not start
 another, because a start has to be newer than the end of the last run. So while a run
@@ -425,7 +432,12 @@ contract market, however many orders and runs went into it. The database adds up
 the fills of each market (`listTradeTallies`) and joins the result from the
 journal. `packages/core/src/records/bot-trades.ts` works out every figure from
 that, after fees. A trade without a result counts as waiting and is in no other
-figure. The break-even win rate is the share of trades that has to win for wins and
+figure. What a market paid that was settled between yes and no is not in the journal,
+which scores odds against the side that was right. The minute job notes it in
+`journal-payouts.json`, and it goes into the table `market_payouts` with the next copy
+of the journal (`packages/db/src/payouts.ts`). The record reads both, so it is right
+before migration `0011_market_payouts` is applied and after it. A merge to `main` applies
+the migration; `packages/db/scripts/README.md` has the commands to do it by hand. The break-even win rate is the share of trades that has to win for wins and
 losses of the average size to cancel out. The panel "Runs" lists the 20 newest runs with their
 markets, orders, contracts and profit in dollars. Profit and orders below it are those of the
 run that is chosen there. The newest 5,000 lines are read, one for
@@ -514,9 +526,9 @@ than the best bid. Without it positions are held to the result.
 - Kalshi can settle a market at a value between yes and no (`result: scalar`). Then
   each YES contract gets that value and each NO contract gets $1 less it, in the
   books, the limits, the edge tally and the backtests. Learning leaves such a market
-  out, because neither side was right. It gets no line in the journal either, so the
-  trade record on the Bot page counts its trade as waiting. If Kalshi names no value,
-  the log says so and the position stays until it does.
+  out, because neither side was right. The trade record shows the trade as settled at
+  that value. If Kalshi names no value, the log says so and the position stays until it
+  does.
 - An order without an answer for 15 seconds is `unknown`. If its fate is still
   unknown two minutes after its last chance to trade, the run ends
   (`unknown_order`). The order stays in the books as open, and the bot stays
@@ -1063,6 +1075,20 @@ The live log gets one line, `clock_set_back`. A process that waits for another o
 does not go by the end that the lease names alone: a lease that nobody has renewed for a
 whole lease time, 90 seconds, has no holder any more, and the waiting process takes it
 (`lease_abandoned`). So a lease that a wrong clock dated hours ahead costs 90 seconds.
+
+**A signal log with a line of somebody else.** Nothing may be added to such a log, so the
+run ends and the old files go into a folder of their own, `signals-<time>/`. After years
+there are many files, and moving them takes minutes. The bot does it beside its looks: it
+goes on reading its commands, renewing its lease and writing its status, and the status says
+`Before that it puts the old signal log aside, which can take some minutes.` Each file goes
+only once a copy with its bytes is there, a copy is never written over, and the work stops
+at the next file when the process no longer holds the lease. Then the new log begins and the
+next run starts by itself.
+
+**A result from months ago.** A bot that was off for a long time can hold a position
+whose market Kalshi has moved into its archive. The event then still answers, without its
+markets. The bot asks the archive in that case (`resultFinder` in `apps/bot/src/result.ts`)
+and books the result as any other.
 
 **A pause of the exchange.** Kalshi pauses trading at set hours. Orders are turned down
 then. That ends no run and counts as no error, and the bot trades again by itself when

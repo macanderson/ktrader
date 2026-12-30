@@ -117,7 +117,10 @@ describe("a big order", () => {
 })
 
 describe("a result", () => {
-  const settled = (result: "yes" | "no", call: "yes" | "no" | null) => {
+  const settled = (
+    result: "yes" | "no" | number,
+    call: "yes" | "no" | null
+  ) => {
     const { sort, title } = line({
       ...base,
       kind: "settled",
@@ -140,6 +143,17 @@ describe("a result", () => {
     expect(settled("yes", null)).toEqual([
       "window",
       "Ended UP, no call was made",
+    ])
+  })
+
+  it("says what each contract paid when neither side was right", () => {
+    expect(settled(4_000, null)).toEqual([
+      "window",
+      "Settled at $0.40 for each UP contract",
+    ])
+    expect(settled(4_000, "yes")).toEqual([
+      "window",
+      "Settled at $0.40 for each UP contract, the call was neither right nor wrong",
     ])
   })
 })

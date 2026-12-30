@@ -13,6 +13,7 @@ import {
   callWord,
   contractName,
   KIND_WORDS,
+  payoutWords,
   sideWord,
   TIER_WORDS,
 } from "@ktrader/ui/lib/words"
@@ -74,6 +75,13 @@ export function alertLine(alert: Alert): AlertLine {
       }
     case "settled": {
       const { spec, result, call } = alert
+      if (typeof result === "number")
+        return {
+          sort: "window",
+          title: `Settled at ${payoutWords(result, callWord(spec.kind, "yes"))}${call === null ? "" : ", the call was neither right nor wrong"}`,
+          detail: contractName(spec),
+          link: { to: "page", href: "/journal" },
+        }
       const verdict =
         call === null
           ? "no call was made"

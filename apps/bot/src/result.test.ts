@@ -15,7 +15,9 @@ describe("the lookup of a result", () => {
       ],
     }
     const event = vi.fn(() => Promise.resolve(answer))
-    const find = resultFinder({ event } as never, tell)
+    // The archive holds nothing that the event does not list.
+    const markets = vi.fn(() => Promise.resolve([]))
+    const find = resultFinder({ event, markets } as never, tell)
     return { find: () => find(market()), tell, event }
   }
 
@@ -45,5 +47,51 @@ describe("the lookup of a result", () => {
   it("waits when Kalshi does not list the market", async () => {
     const { find } = finder({ ticker: "SOMETHING-ELSE" })
     expect(await find()).toBeNull()
+  })
+
+  /** Kalshi some months later: the event still answers, without its markets. They are in the archive. */
+  function archived(changes: Partial<MarketSpec> | null) {
+    const tell = vi.fn<(problem: string) => void>()
+    const event = vi.fn(() => Promise.resolve({ title: "", markets: [] }))
+    const markets = vi.fn(() =>
+      Promise.resolve([
+        { spec: market({ ticker: "OTHER", result: "yes" }) },
+        ...(changes ? [{ spec: market(changes) }] : []),
+      ])
+    )
+    const find = resultFinder({ event, markets } as never, tell)
+    return { find: () => find(market()), tell, event, markets }
+  }
+
+  it.each<[string, Partial<MarketSpec>, number]>([
+    ["yes", { status: "settled", result: "yes" }, 10_000],
+    ["no", { status: "settled", result: "no" }, 0],
+    ["a value in between", { status: "settled", payout: 4_000 }, 4_000],
+  ])(
+    "looks in the archive when the event no longer lists the market: %s",
+    async (_, spec, payout) => {
+      const { find, markets } = archived(spec)
+      expect(await find()).toBe(payout)
+      expect(markets.mock.calls).toEqual([
+        [{ eventTicker: "TEST", archive: true }],
+      ])
+    }
+  )
+
+  it("does not ask the archive while the event lists the market", async () => {
+    const tell = vi.fn<(problem: string) => void>()
+    const event = vi.fn(() =>
+      Promise.resolve({ title: "", markets: [{ spec: market() }] })
+    )
+    const markets = vi.fn(() => Promise.resolve([]))
+    const find = resultFinder({ event, markets } as never, tell)
+    expect(await find(market())).toBeNull()
+    expect(markets).not.toHaveBeenCalled()
+  })
+
+  it("waits when the archive does not list the market either", async () => {
+    const { find, markets } = archived(null)
+    expect(await find()).toBeNull()
+    expect(markets).toHaveBeenCalledTimes(1)
   })
 })
