@@ -512,7 +512,7 @@ describe("our best setup with real money", () => {
     ].map(([, label, text]) => [label, text])
     expect(buttons).toEqual(
       [BOTH, ALONE, FOUR_COINS].map(({ name }) => [
-        `Trade ${name} with real money`,
+        `Trade this setup with real money: ${name}`,
         "Trade this setup",
       ])
     )

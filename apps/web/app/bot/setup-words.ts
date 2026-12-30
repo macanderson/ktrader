@@ -56,7 +56,7 @@ export interface SetupButton {
   text: string
   /** While its command is on the way. */
   sending: string
-  /** For a screen reader, which hears the button without the setup above it. */
+  /** For a screen reader, which hears the button without the setup above it. It holds `text`, because who steers by voice says what is on the button. */
   label: (setup: string) => string
   /** The title over what it does. */
   does: string
@@ -76,7 +76,7 @@ export const SETUP_BUTTONS: Record<BotSide, SetupButton> = {
   real: {
     text: "Trade this setup",
     sending: "Assigning",
-    label: (setup) => `Trade ${setup} with real money`,
+    label: (setup) => `Trade this setup with real money: ${setup}`,
     does: "What the button does",
     then: "trade it",
   },

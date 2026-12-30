@@ -640,7 +640,7 @@ test.describe("Bot", () => {
     const main = await openReal(page)
     const best = panel(main, "Our best setup")
     const setups = best.getByRole("button", {
-      name: /^Trade .+ with real money$/,
+      name: /^Trade this setup with real money: .+$/,
     })
     await expect(setups).toHaveCount(3)
     await expect(setups.first()).toHaveText("Trade this setup")
@@ -648,7 +648,7 @@ test.describe("Bot", () => {
     await expect(best.getByRole("group", { name: "K scores" })).toHaveCount(3)
     await expect(setups.first()).toHaveAttribute(
       "aria-label",
-      "Trade Bitcoin, both rules with real money"
+      "Trade this setup with real money: Bitcoin, both rules"
     )
     await expect(best).toContainText(
       "The bot trades the setup with the trading settings of this page, which stay as they are."
@@ -656,7 +656,7 @@ test.describe("Bot", () => {
     await expect(best).toContainText("It begins when you start the bot.")
     await looksRight(page, "bot-real-setups")
     await best
-      .getByRole("button", { name: "Trade Four coins, five strategies" })
+      .getByRole("button", { name: /: Four coins, five strategies$/ })
       .click()
 
     // The bot has it, so the card makes room. Nothing is started.
