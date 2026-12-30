@@ -354,7 +354,10 @@ jobs:
             test "$code" = 78
             grep -q "$1" out.txt
           }
-          echo "BOT_PAPER_CASH=1000" > bot.env
+          # A wrong value is named only when the file is read and the bot still has this setting.
+          echo "BOT_SHIFT_MINUTES=soon" > bot.env
+          refuses BOT_SHIFT_MINUTES
+          echo "BOT_SHIFT_MINUTES=60" > bot.env
           refuses BLOB_READ_WRITE_TOKEN
           echo "BLOB_READ_WRITE_TOKEN=not-a-real-token" >> bot.env
           refuses KALSHI_PRIVATE_KEY

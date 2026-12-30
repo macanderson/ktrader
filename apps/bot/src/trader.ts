@@ -122,6 +122,7 @@ import { withEnded } from "@ktrader/core/go-live/ended-paper-runs"
 import { openPaperRecord, summaryOf } from "@ktrader/core/go-live/paper-record"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import type { Engine, LiveView } from "@ktrader/core/live/engine"
+import { waitForMinute } from "@ktrader/core/live/minute-wait"
 import {
   growsFrom,
   legsKey,
@@ -3688,11 +3689,17 @@ export class Trader {
         now - bidOver < LAST_TRY_MS
       )
         continue
+      const turn = turnOf(rule, spec, now)
+      // The reading of the index that ends the minute comes a moment after the turn. Only a rule that asks for it waits: the order goes out later.
+      const isMinuteDue =
+        turn !== null &&
+        rule.entry.kind === "edge" &&
+        rule.entry.waitsForMinute === true &&
+        waitForMinute(view, turn) !== null
       const isWaiting =
-        waitsFor !== null &&
-        rule.every !== undefined &&
-        sinceTurn(rule.every * 1_000, spec.closeTs, now) < LAST_TRY_MS
-      // Without a price the rule leaves its turn open. Decided now, the turn would be used up by an order that cannot go.
+        isMinuteDue ||
+        (waitsFor !== null && turn !== null && now - turn < LAST_TRY_MS)
+      // Without a price the rule leaves its turn open. Decided now, the turn would be used up by an order that cannot go, or by odds without their newest minute.
       const seen = isWaiting ? { ...view, bid: null, ask: null } : view
       const step = stepRule(rule, before, seen, sizer)
       // A run that may only close buys in no turn, so there is no decision to tell.
@@ -3703,7 +3710,7 @@ export class Trader {
             step.state,
             seen,
             sizer,
-            isWaiting ? waitsFor : null
+            isWaiting ? (waitsFor ?? "not_seen") : null
           )
         : null
       let outcome = this.tell(look, view, leg, told)
@@ -3793,7 +3800,6 @@ export class Trader {
         draft.markets = { ...draft.markets, [ticker]: spec }
         if (!request.reduceOnly) {
           // A rule without turns tries again by itself after a short pause.
-          const turn = turnOf(rule, spec, now)
           if (turn !== null)
             this.tries.set(request.clientId, { memory, before, turn })
           this.signal(look, view, request, leg.id)
@@ -3824,7 +3830,7 @@ export class Trader {
         look.sends.push(request)
       }
       // A turn that was given back after a refusal for lack of money is counted already.
-      const isAgain = this.againAt.get(memory) === turnOf(rule, spec, now)
+      const isAgain = this.againAt.get(memory) === turn
       if (outcome !== null && !isAgain)
         this.count(look, window, leg.id, outcome)
     }

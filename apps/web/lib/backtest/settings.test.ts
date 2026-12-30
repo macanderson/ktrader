@@ -2,7 +2,7 @@ import { BOT_REACTION, HAND_REACTION } from "@ktrader/core"
 import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import { contractKind } from "@ktrader/core/rule"
 import { ruleHash } from "@ktrader/core/rules/schema"
-import { tradeHash } from "@ktrader/core/rules/trade-hash"
+import { backtestHash } from "@ktrader/core/rules/trade-hash"
 import { STRATEGY_VERSIONS, versionName } from "@ktrader/core/strategy/catalog"
 import { describe, expect, it } from "vitest"
 
@@ -319,7 +319,7 @@ describe("the request for a run", () => {
 
 describe("the way to the locked weeks", () => {
   /** As the server names it on data without news. */
-  const name = tradeHash(favorites.rule, ["skipNews"])
+  const name = backtestHash(favorites.rule, ["skipNews"])
   const look: RunView = {
     id: "look",
     ts: 9,
@@ -377,7 +377,7 @@ describe("the way to the locked weeks", () => {
     const committed = saved("a", { ...favorites.rule, maxEntries: 1 }, 5)
     const twin = { ...committed.rule, cooldown: 600 }
     const data = dataset("updown", {
-      tested: [tradeHash(committed.rule, ["skipNews"])],
+      tested: [backtestHash(committed.rule, ["skipNews"])],
       looks: [{ ...look, rule: committed.rule, ruleHash: "from-before" }],
     })
     expect(lockSteps(data, [committed], twin)).toMatchObject({
@@ -395,6 +395,30 @@ describe("the way to the locked weeks", () => {
       committed: null,
       look: { id: "look" },
     })
+  })
+
+  it("takes a rule that waits for its minute for one that does not, except for the commitment", () => {
+    // No backtest waits, so the run and the look count for both. The bot does wait.
+    const entry = { kind: "edge", minEdge: 1, odds: "model" } as const
+    const plain = { ...favorites.rule, every: 60, entry }
+    const waits = {
+      ...plain,
+      entry: { ...entry, waitsForMinute: true },
+    } as const
+    for (const [first, twin] of [
+      [plain, waits],
+      [waits, plain],
+    ] as const) {
+      const data = dataset("updown", {
+        tested: [backtestHash(first, ["skipNews"])],
+        looks: [{ ...look, rule: first }],
+      })
+      expect(lockSteps(data, [saved("a", first, 5)], twin)).toMatchObject({
+        tested: true,
+        committed: null,
+        look: { id: "look" },
+      })
+    }
   })
 
   it("counts no locked days when the data ends before the lock", () => {

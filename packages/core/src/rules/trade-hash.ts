@@ -1,9 +1,13 @@
 /**
- * A name for what a rule trades, rather than for how it was typed.
+ * Two names for what a rule trades, rather than for how it was typed.
+ *
+ * - `tradeHash`: what the bot trades. The measured edge of a rule goes by it.
+ * - `backtestHash`: what a test on saved data trades. The one look at the locked weeks
+ *   goes by it. It leaves out what only the bot can do.
  *
  * A rule gets one look at the locked weeks. A change that moves no trade must not
  * buy a second one, so numbers are rounded to the unit the engine uses, and a
- * setting without effect gets a fixed value, before the name is made.
+ * setting without effect gets a fixed value, before a name is made.
  */
 import type { IgnoredInput } from "../backtest"
 import type {
@@ -28,20 +32,42 @@ const share = (value: number): number => Math.round(value * 10_000) / 10_000
 const micros = (value: number): number =>
   Math.round(value * 1_000_000) / 1_000_000
 
+/** Rules with the same name trade alike, in the bot and in every backtest. */
+export const tradeHash = (rule: Rule): string => hashOf(plainRule(rule))
+
 /**
- * Rules with the same name trade alike. `ignored` names what the data cannot
- * answer for: rules that differ in nothing else are the same rule there.
+ * Rules with the same name make the same trades in a backtest. The bot can still tell
+ * them apart. `ignored` names what the data cannot answer for: rules that differ in
+ * nothing else are the same rule there.
  */
-export const tradeHash = (
+export const backtestHash = (
   rule: Rule,
   ignored: readonly IgnoredInput[] = []
-): string => hashOf(plainRule(rule, ignored))
+): string => hashOf(plainRule(asTested(rule, ignored)))
+
+/** The rule without what no backtest does (`waitsForMinute`), and without what this data cannot answer for. */
+function asTested(rule: Rule, ignored: readonly IgnoredInput[]): Rule {
+  const { entry, filters } = rule
+  return {
+    ...rule,
+    entry: entry.kind === "edge" ? withoutWait(entry) : entry,
+    filters: {
+      ...filters,
+      skipNews: filters.skipNews && !ignored.includes("skipNews"),
+    },
+  }
+}
+
+/** Saved data has the minute at every turn, so nothing there waits for it. */
+function withoutWait({
+  waitsForMinute: _,
+  ...entry
+}: Extract<Entry, { kind: "edge" }>): Entry {
+  return entry
+}
 
 /** The rule with everything taken out that moves no trade. Exported for its test. */
-export function plainRule(
-  rule: Rule,
-  ignored: readonly IgnoredInput[] = []
-): Rule {
+export function plainRule(rule: Rule): Rule {
   const filters = plainFilters(rule.filters)
   const exit = plainExit(rule.exit, filters)
   const turns = plainTurns(rule, filters)
@@ -50,10 +76,6 @@ export function plainRule(
     ...rule,
     ...turns,
     entry: plainEntry(rule.entry),
-    filters: {
-      ...turns.filters,
-      skipNews: filters.skipNews && !ignored.includes("skipNews"),
-    },
     order: plainOrder(rule.order, filters),
     exit,
     size: plainSize(rule.size),
