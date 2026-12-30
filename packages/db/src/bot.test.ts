@@ -1049,10 +1049,23 @@ describe("the commands", () => {
     expect(paperRunStart(await read())).toBe(NOW)
   })
 
+  it("leave the limits and the money of a paper run alone, and say so", async () => {
+    const settings = { ...DEFAULT_MONEY, bankroll: 5_000_000_000 }
+    const setAll = async (now: number) => [
+      await setBotLimits(store, owner, now, DEFAULT_LIMITS),
+      await setBotMoney(store, owner, now, settings, DEFAULT_LIMITS, true),
+    ]
+    expect(await setAll(NOW)).toEqual([true, true])
+    await startPaperRun(store, owner, NOW + 1, true)
+    const before = await read()
+    expect(await setAll(NOW + 2)).toEqual([false, false])
+    expect(await read()).toEqual(before)
+  })
+
   it("begin a new paper run in place of one with the lines of before", async () => {
     await startPaperRun(store, owner, NOW, true)
     const old = { ...PAPER_RUN_LIMITS, maxDrawdown: 3_609_000_000 }
-    await setBotLimits(store, owner, NOW + 1, old)
+    await changeBotControl(store, owner, NOW + 1, () => ({ limits: old }))
     await startPaperRun(store, owner, NOW + 2, false)
     expect(paperRunStart(await read())).toBe(NOW + 2)
     expect((await read()).limits).toEqual(PAPER_RUN_LIMITS)
