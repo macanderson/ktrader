@@ -5,27 +5,49 @@
  * Percentages are typed with up to two digits after the point and checked in
  * hundredths of a percent, so nothing is lost between the form and the bot.
  */
-import type { BotControl, RiskLimits } from "@ktrader/core"
+import type { BotControl, Micros, RiskLimits, Rule } from "@ktrader/core"
 import { hasDefaultLimits } from "@ktrader/core/bot"
-import type { BotMoney, MoneyPreset, MoneySizing } from "@ktrader/core/money"
+import type {
+  BotMoney,
+  ExampleTrade,
+  MoneyPreset,
+  MoneyShares,
+  MoneySizing,
+  ShareName,
+} from "@ktrader/core/money"
 import {
+  accountValue,
   DEFAULT_MONEY,
+  edgeFollowing,
+  exampleOf,
+  exampleTrade,
+  followsEdge,
   moneyPreset,
   PAPER_LIMITS,
   REAL_MONEY,
+  SHARE_NAMES,
 } from "@ktrader/core/money"
 import { DOLLAR } from "@ktrader/core/units"
-import { dollars } from "@ktrader/ui/lib/format"
+import { cents, dollars, odds } from "@ktrader/ui/lib/format"
 
-import type { MoneySettings } from "./api"
+import type { BotReading, MoneySettings } from "./api"
+
+export type { MoneySettings } from "./api"
 import {
   type AmountField,
+  isShareText,
+  LIMIT_FIELDS,
   limitProblem,
   limitText,
   limitTexts,
   type LimitTexts,
   parseLimit,
   parseLimits,
+  parseShare,
+  shareProblem,
+  shareText,
+  shareWords,
+  SUMS_ONLY,
 } from "./limits"
 
 const MOST_DOLLARS = 1_000_000 * DOLLAR
@@ -68,10 +90,11 @@ export const SIZING_FIELDS: Record<
     choice: "By the edge: the bot picks each size",
     label: "Share of the Kelly stake",
     unit: "%",
-    hint: "The Kelly stake grows with the edge: the better the odds against the price, the bigger the bet. 100% swings the hardest.",
+    hint: "The Kelly stake grows with the edge: the better the odds against the price, the bigger the bet. 100% is the whole Kelly stake, and 50% is half of it.",
     kind: "percent",
     min: 1,
-    max: 10_000,
+    // Any share above nothing. No trade can cost more than the cash in the account, and that is the only bound.
+    max: Number.MAX_SAFE_INTEGER,
   },
   percent: {
     choice: "A share of the account",
@@ -103,11 +126,34 @@ export const SIZING_FIELDS: Record<
 }
 export const SIZING_KINDS = Object.keys(SIZING_FIELDS) as SizingKind[]
 
+/** How the stakes follow the measured edge: the two numbers of `EdgeFollowing`. */
+export const PRIOR_ORDERS_FIELD: AmountField = {
+  label: "Orders that the strategy's estimate counts for",
+  unit: null,
+  hint: "The bot starts from the edge that the strategy expects. That estimate weighs as much as this many settled orders. A larger number moves the stakes more slowly.",
+  kind: "count",
+  min: 0,
+  max: 1_000_000,
+}
+export const HALF_LIFE_FIELD: AmountField = {
+  label: "Days until a result counts half",
+  unit: null,
+  hint: "Older results fade, so the measure follows what the market does now.",
+  kind: "count",
+  min: 1,
+  max: 36_500,
+}
+
 export const PRESET_NAMES: readonly { name: MoneyPreset; label: string }[] = [
+  { name: "no_limits", label: "No limits" },
   { name: "steady", label: "Steady" },
   { name: "bold", label: "Bold" },
   { name: "all_in", label: "All in" },
 ]
+
+/** What the presets set, said below their buttons. */
+export const PRESET_WORDS =
+  "No limits is what a new account starts with: half of the Kelly stake, no smallest and no largest trade, and no loss limit. Steady sets a quarter of the Kelly stake, a largest trade of 10% of the account, and a loss limit of 20% a day. Bold sets half of the Kelly stake, a largest trade of 25%, and a loss limit of 50% a day. All in sets the whole Kelly stake, and a trade and a loss up to the whole account."
 
 /** The number of a sizing in the unit of its field. */
 function amountOf(sizing: MoneySizing): number {
@@ -185,16 +231,131 @@ export function settingsNow({
   }
 }
 
+/** The smallest and the largest trade as one sentence: sums, shares of the account, or none. */
+export function boundsSentence({
+  minTrade,
+  maxTrade,
+  shares = {},
+}: Pick<BotMoney, "minTrade" | "maxTrade" | "shares">): string {
+  const least =
+    shares.minTrade !== undefined
+      ? shareWords("minTrade", shares.minTrade)
+      : minTrade > 0
+        ? dollars(minTrade)
+        : null
+  const most =
+    shares.maxTrade !== undefined
+      ? shareWords("maxTrade", shares.maxTrade)
+      : maxTrade !== null
+        ? dollars(maxTrade)
+        : null
+  if (least === null)
+    return most === null
+      ? "There is no smallest and no largest trade."
+      : `A trade is ${most} at most.`
+  return most === null
+    ? `A trade is ${least} at least.`
+    : `A trade is ${least} at least and ${most} at most.`
+}
+
+/** What the settings do with the edge that the trades brought in, as a sentence. Empty where no stake follows it. */
+export const followsSentence = (
+  money: Pick<BotMoney, "sizing" | "edge">
+): string =>
+  followsEdge(money)
+    ? "The stake follows the edge that the bot's own trades bring in."
+    : ""
+
+/** A bound of a trade as a short value with a line below it: "$250.00", "10%" and "Of the account", or `none`. */
+export function boundWords(
+  name: "minTrade" | "maxTrade",
+  { minTrade, maxTrade, shares = {} }: MoneySettings,
+  none: string
+): { value: string; note?: string } {
+  const share = shares[name]
+  if (share !== undefined)
+    return { value: shareText(share), note: "Of the account" }
+  const sum = name === "minTrade" ? minTrade : maxTrade
+  return { value: sum === null || sum === 0 ? none : dollars(sum) }
+}
+
+/**
+ * What the account behind the page is worth: its cash and what is open at cost,
+ * by the bot's last word. Before the bot has said anything, a paper account is
+ * worth what it starts with. Null for real money that the bot has not read yet.
+ */
+export function worthOf({
+  side,
+  status,
+  control,
+}: Pick<BotReading, "side" | "status" | "control">): Micros | null {
+  if (status) return accountValue(status.cash, status.positions)
+  return side === "paper" ? settingsNow({ control }).money.bankroll : null
+}
+
+/** One line of the example: an account of some size, and what the settings make of the example there. */
+export interface NextTrade extends ExampleTrade {
+  worth: Micros
+}
+
+/**
+ * What the next trade would be by these settings, at the account's size and at
+ * ten and a hundred times that. The example is an order of `rule`, so it may pay
+ * what that rule lets an order pay.
+ *
+ * @param edge The share of the expected edge that arrived, as the bot reports it. 1 while it reports none.
+ */
+export function nextTrades(
+  money: MoneySettings,
+  limits: RiskLimits,
+  worth: Micros,
+  rule: Rule,
+  edge = 1
+): NextTrade[] {
+  const example = exampleOf(rule)
+  return [1, 10, 100].map((times) => ({
+    worth: worth * times,
+    ...exampleTrade({ ...money, openedTs: 0 }, limits, worth * times, example, {
+      edge,
+    }),
+  }))
+}
+
+/** The example in one sentence: what is on offer, what the strategy thinks of it, and what the order may pay. */
+export function exampleWords(rule: Rule): string {
+  const { price, odds: chance, atMost = price } = exampleOf(rule)
+  const pays =
+    atMost > price ? ` The order may pay up to ${cents(atMost)}.` : ""
+  return `The numbers of this example are made up: YES is offered at ${cents(price)}, and the strategy puts it at ${odds(chance)}.${pays}`
+}
+
+/** A line of the example in words: "12 contracts for $9.73", or that no order would leave. */
+export const nextTradeWords = ({ contracts, cost }: ExampleTrade): string =>
+  contracts === 0
+    ? "No trade"
+    : `${contracts.toLocaleString("en-US")} ${contracts === 1 ? "contract" : "contracts"} for ${dollars(cost)}`
+
+/** Whether these settings hold something that only a bot from the time of shares can read. */
+export const needsShares = (
+  money: Pick<BotMoney, "shares" | "edge">
+): boolean => money.shares !== undefined || money.edge !== undefined
+
 /** Everything in the form of the trading settings, as typed. */
 export interface MoneyTexts {
   bankroll: string
   sizing: SizingKind
   /** What was typed for each way to size, so that a look at another one loses nothing. */
   amounts: Record<SizingKind, string>
+  /** A sum, "25", or a share of the account, "2%". */
   minTrade: string
-  /** Empty for no cap. */
+  /** Empty for no cap. A sum or a share of the account. */
   maxTrade: string
+  /** Each loss limit is a sum or a share of the account as well. */
   limits: LimitTexts
+  /** Whether a stake by the edge follows the edge that the trades brought in. */
+  follows: boolean
+  priorOrders: string
+  halfLifeDays: string
 }
 
 /** What the fields say when another way to size is picked for the first time. */
@@ -205,44 +366,84 @@ const FIRST_AMOUNTS: Record<SizingKind, string> = {
   contracts: "100",
 }
 
-export const moneyTexts = (
+export function moneyTexts(
   money: MoneySettings,
   limits: RiskLimits
-): MoneyTexts => ({
-  bankroll: limitText(BANKROLL_FIELD, money.bankroll),
-  sizing: money.sizing.kind,
-  amounts: {
-    ...FIRST_AMOUNTS,
-    [money.sizing.kind]: limitText(
-      SIZING_FIELDS[money.sizing.kind],
-      amountOf(money.sizing)
-    ),
-  },
-  minTrade: limitText(MIN_TRADE_FIELD, money.minTrade),
-  maxTrade:
-    money.maxTrade === null ? "" : limitText(MAX_TRADE_FIELD, money.maxTrade),
-  limits: limitTexts(limits),
-})
+): MoneyTexts {
+  const { shares = {} } = money
+  const edge = edgeFollowing(money)
+  return {
+    bankroll: limitText(BANKROLL_FIELD, money.bankroll),
+    sizing: money.sizing.kind,
+    amounts: {
+      ...FIRST_AMOUNTS,
+      [money.sizing.kind]: limitText(
+        SIZING_FIELDS[money.sizing.kind],
+        amountOf(money.sizing)
+      ),
+    },
+    minTrade:
+      shares.minTrade === undefined
+        ? limitText(MIN_TRADE_FIELD, money.minTrade)
+        : shareText(shares.minTrade),
+    maxTrade:
+      shares.maxTrade !== undefined
+        ? shareText(shares.maxTrade)
+        : money.maxTrade === null
+          ? ""
+          : limitText(MAX_TRADE_FIELD, money.maxTrade),
+    limits: limitTexts(limits, shares),
+    follows: edge.follows,
+    priorOrders: limitText(PRIOR_ORDERS_FIELD, edge.priorOrders),
+    halfLifeDays: limitText(HALF_LIFE_FIELD, edge.halfLifeDays),
+  }
+}
 
-/** The form filled in by a preset, for the account value that is typed in it. Null while that is no amount. */
+/** What a form of the trading settings may leave out, and what the bot behind it can read. */
+export interface MoneyRules {
+  /** False for real money: its account is the one at Kalshi, so its value is no setting. */
+  hasAccount?: boolean
+  /** Whether an empty limit means no limit. A bot that is too old cannot read that. */
+  mayBeOff?: boolean
+  /** Whether an amount may be a share of the account, and whether the edge following is a setting. A bot that is too old reads neither. */
+  mayBeShare?: boolean
+}
+
+/**
+ * The form filled in by a preset. Its amounts are shares of the account for a
+ * bot that reads shares. For an older one they are sums, worked out for the
+ * account value that is typed.
+ *
+ * Null while a sum is asked for and the account value in the form is no amount.
+ */
 export function presetTexts(
   name: MoneyPreset,
   texts: MoneyTexts,
-  limits: RiskLimits
+  limits: RiskLimits,
+  { hasAccount = true, mayBeShare = true }: MoneyRules = {}
 ): MoneyTexts | null {
-  const bankroll = parseLimit(BANKROLL_FIELD, texts.bankroll)
-  if ("problem" in bankroll) return null
+  const bankroll = hasAccount
+    ? parseLimit(BANKROLL_FIELD, texts.bankroll)
+    : { value: 0 }
+  // Shares need no account value, so a field that is still wrong there does not stand in the way.
+  if ("problem" in bankroll && !mayBeShare) return null
   // What was typed for the limits that a preset leaves alone stays.
-  const typed = parseLimits(texts.limits)
+  const typed = parseLimits(texts.limits, true, mayBeShare)
   const preset = moneyPreset(
     name,
-    bankroll.value,
-    typed.ok ? typed.limits : limits
+    "value" in bankroll ? bankroll.value : 0,
+    typed.ok ? typed.limits : limits,
+    mayBeShare ? "shares" : "sums"
   )
   const filled = moneyTexts(preset.money, preset.limits)
   return {
     ...filled,
+    // A preset says nothing about the account, the other ways to size, or the edge following.
+    bankroll: texts.bankroll,
     amounts: { ...texts.amounts, kelly: filled.amounts.kelly },
+    follows: texts.follows,
+    priorOrders: texts.priorOrders,
+    halfLifeDays: texts.halfLifeDays,
   }
 }
 
@@ -251,23 +452,40 @@ export interface MoneyProblems {
   amount?: string
   minTrade?: string
   maxTrade?: string
+  priorOrders?: string
+  halfLifeDays?: string
   limits: Partial<Record<keyof RiskLimits, string>>
 }
 
 const CROSSED = "The largest trade is below the smallest one."
 
-/** What a form of the trading settings may leave out. */
-export interface MoneyRules {
-  /** False for real money: its account is the one at Kalshi, so its value is no setting. */
-  hasAccount?: boolean
-  /** Whether an empty limit means no limit. A bot that is too old cannot read that. */
-  mayBeOff?: boolean
-}
+type Bound = { value: number | null } | { share: number } | { problem: string }
+
+/** A bound of a trade as typed: a sum, or a share of the account with a percent sign. */
+const parseBound = (
+  field: AmountField,
+  typed: string,
+  mayBeShare: boolean
+): Bound =>
+  !isShareText(typed)
+    ? parseLimit(field, typed)
+    : mayBeShare
+      ? parseShare(typed)
+      : { problem: SUMS_ONLY }
+
+/** Whether the largest trade is below the smallest one. A sum and a share cannot be compared without the account, so they never are. */
+const isCrossed = (least: Bound, most: Bound): boolean =>
+  ("value" in least &&
+    "value" in most &&
+    least.value !== null &&
+    most.value !== null &&
+    most.value < least.value) ||
+  ("share" in least && "share" in most && most.share < least.share)
 
 /** The form as settings, or what is wrong with each field that is wrong. */
 export function parseMoney(
   texts: MoneyTexts,
-  { hasAccount = true, mayBeOff = true }: MoneyRules = {}
+  { hasAccount = true, mayBeOff = true, mayBeShare = true }: MoneyRules = {}
 ):
   | { ok: true; money: MoneySettings; limits: RiskLimits }
   | { ok: false; problems: MoneyProblems } {
@@ -278,35 +496,55 @@ export function parseMoney(
     SIZING_FIELDS[texts.sizing],
     texts.amounts[texts.sizing]
   )
-  const minTrade = parseLimit(MIN_TRADE_FIELD, texts.minTrade)
-  const maxTrade =
+  const minTrade = parseBound(MIN_TRADE_FIELD, texts.minTrade, mayBeShare)
+  const maxTrade: Bound =
     texts.maxTrade.trim() === ""
       ? { value: null }
-      : parseLimit(MAX_TRADE_FIELD, texts.maxTrade)
-  const limits = parseLimits(texts.limits, mayBeOff)
-  const isCrossed =
-    "value" in minTrade &&
-    "value" in maxTrade &&
-    maxTrade.value !== null &&
-    maxTrade.value < minTrade.value
+      : parseBound(MAX_TRADE_FIELD, texts.maxTrade, mayBeShare)
+  const limits = parseLimits(texts.limits, mayBeOff, mayBeShare)
+  // An older bot has no such setting, so nothing is read and nothing is sent.
+  const priorOrders = mayBeShare
+    ? parseLimit(PRIOR_ORDERS_FIELD, texts.priorOrders)
+    : { value: 0 }
+  const halfLifeDays = mayBeShare
+    ? parseLimit(HALF_LIFE_FIELD, texts.halfLifeDays)
+    : { value: 0 }
+  const crossed = isCrossed(minTrade, maxTrade)
   if (
     "value" in bankroll &&
     "value" in amount &&
-    "value" in minTrade &&
-    "value" in maxTrade &&
-    !isCrossed &&
+    !("problem" in minTrade) &&
+    !("problem" in maxTrade) &&
+    "value" in priorOrders &&
+    "value" in halfLifeDays &&
+    !crossed &&
     limits.ok
-  )
+  ) {
+    const shares: MoneyShares = {
+      ...("share" in minTrade && { minTrade: minTrade.share }),
+      ...("share" in maxTrade && { maxTrade: maxTrade.share }),
+      ...limits.shares,
+    }
     return {
       ok: true,
       money: {
         bankroll: bankroll.value,
         sizing: sizingOf(texts.sizing, amount.value),
-        minTrade: minTrade.value,
-        maxTrade: maxTrade.value,
+        // A share takes the place of the sum of the same name, so that sum is not set.
+        minTrade: "value" in minTrade ? (minTrade.value ?? 0) : 0,
+        maxTrade: "value" in maxTrade ? maxTrade.value : null,
+        ...(Object.keys(shares).length > 0 && { shares }),
+        ...(mayBeShare && {
+          edge: {
+            follows: texts.follows,
+            priorOrders: priorOrders.value,
+            halfLifeDays: halfLifeDays.value,
+          },
+        }),
       },
       limits: limits.limits,
     }
+  }
   return {
     ok: false,
     problems: {
@@ -314,7 +552,11 @@ export function parseMoney(
       ...("problem" in amount && { amount: amount.problem }),
       ...("problem" in minTrade && { minTrade: minTrade.problem }),
       ...("problem" in maxTrade && { maxTrade: maxTrade.problem }),
-      ...(isCrossed && { maxTrade: CROSSED }),
+      ...(crossed && { maxTrade: CROSSED }),
+      ...("problem" in priorOrders && { priorOrders: priorOrders.problem }),
+      ...("problem" in halfLifeDays && {
+        halfLifeDays: halfLifeDays.problem,
+      }),
       limits: limits.ok ? {} : limits.problems,
     },
   }
@@ -335,6 +577,56 @@ const SIZING_KEYS: Record<SizingKind, string> = {
   contracts: "contracts",
 }
 
+/** The names of the amounts that can be shares, as the form calls them. */
+const SHARE_LABELS: Record<ShareName, string> = {
+  minTrade: MIN_TRADE_FIELD.label,
+  maxTrade: MAX_TRADE_FIELD.label,
+  ...(Object.fromEntries(
+    LIMIT_FIELDS.map(({ key, label }) => [key, label])
+  ) as Record<Exclude<ShareName, "minTrade" | "maxTrade">, string>),
+}
+
+/** Why something is no set of shares of the account. Null when it is one. */
+function sharesProblem(value: unknown): string | null {
+  if (!isRecord(value)) return "The shares of the account are damaged."
+  for (const [name, share] of Object.entries(value)) {
+    const known = SHARE_NAMES.find((one) => one === name)
+    if (known === undefined)
+      return `"${name}" is no amount that can be a share of the account.`
+    const problem = shareProblem(share)
+    if (problem !== null) return `${SHARE_LABELS[known]}: ${problem}`
+  }
+  const { minTrade, maxTrade } = value
+  return typeof minTrade === "number" &&
+    typeof maxTrade === "number" &&
+    maxTrade < minTrade
+    ? CROSSED
+    : null
+}
+
+/** Why something is no setting for the edge following. Null when it is one. */
+function edgeProblem(value: unknown): string | null {
+  if (
+    !isRecord(value) ||
+    !hasOnly(value, ["follows", "priorOrders", "halfLifeDays"]) ||
+    typeof value.follows !== "boolean"
+  )
+    return "The setting for the measured edge is incomplete."
+  const given: [AmountField, unknown][] = [
+    [PRIOR_ORDERS_FIELD, value.priorOrders],
+    [HALF_LIFE_FIELD, value.halfLifeDays],
+  ]
+  for (const [field, amount] of given) {
+    const problem = limitProblem(field, amount)
+    if (problem !== null) return `${field.label}: ${problem}`
+  }
+  return null
+}
+
+/** What every set of money settings holds, and what one for a newer bot may hold as well. */
+const MONEY_KEYS = ["bankroll", "sizing", "minTrade", "maxTrade"]
+const NEWER_KEYS = ["shares", "edge"]
+
 /**
  * Why something that arrived over the network is no money settings: every
  * setting and nothing else, each within its bounds. Null when it is.
@@ -345,10 +637,13 @@ export function moneyProblem(value: unknown, hasAccount = true): string | null {
   const broken = "The money settings are incomplete."
   if (
     !isRecord(value) ||
-    !hasOnly(value, ["bankroll", "sizing", "minTrade", "maxTrade"])
+    !MONEY_KEYS.every((key) => Object.hasOwn(value, key)) ||
+    !Object.keys(value).every(
+      (key) => MONEY_KEYS.includes(key) || NEWER_KEYS.includes(key)
+    )
   )
     return broken
-  const { bankroll, sizing, minTrade, maxTrade } = value
+  const { bankroll, sizing, minTrade, maxTrade, shares, edge } = value
   if (!isRecord(sizing)) return broken
   const kind = SIZING_KINDS.find((one) => one === sizing.kind)
   if (kind === undefined || !hasOnly(sizing, ["kind", SIZING_KEYS[kind]]))
@@ -366,7 +661,10 @@ export function moneyProblem(value: unknown, hasAccount = true): string | null {
     const problem = limitProblem(field, amount)
     if (problem !== null) return `${field.label}: ${problem}`
   }
-  return maxTrade !== null && (maxTrade as number) < (minTrade as number)
-    ? CROSSED
-    : null
+  if (maxTrade !== null && (maxTrade as number) < (minTrade as number))
+    return CROSSED
+  return (
+    (shares === undefined ? null : sharesProblem(shares)) ??
+    (edge === undefined ? null : edgeProblem(edge))
+  )
 }
