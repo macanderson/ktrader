@@ -1054,6 +1054,7 @@ const sampleAccount = ((): AccountResult => {
     days: 88,
     tradingDays: 86,
     trades: 1271,
+    orders: 1271,
     capped: 0,
     skipped: 13,
     fees: dollars(96.4),

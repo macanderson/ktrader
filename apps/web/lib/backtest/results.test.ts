@@ -33,6 +33,7 @@ const account = (changes: Partial<AccountResult> = {}): AccountResult => ({
   days: 60,
   tradingDays: 58,
   trades: 900,
+  orders: 900,
   capped: 0,
   skipped: 0,
   fees: 40 * DOLLAR,
@@ -138,23 +139,23 @@ describe("what the account could not buy", () => {
     expect(limitsWords(account())).toEqual([])
   })
 
-  it("names the trades that were cut and the trades that were left out", () => {
+  it("names the orders that were cut and the orders that were left out", () => {
     // No order has a largest size unless the owner sets one.
     const settings = { ...DEFAULT_ACCOUNT, mostContracts: 2_000 }
     expect(limitsWords(account({ settings, capped: 312, skipped: 4 }))).toEqual(
       [
-        "312 of 900 trades were cut to 2,000 contracts, the largest order in the settings.",
-        "4 trades were left out, because the account did not have the money for a hundredth of a contract.",
+        "312 of 900 orders were cut to 2,000 contracts, the largest order in the settings.",
+        "4 orders were left out, because the account did not have the money for a hundredth of a contract.",
       ]
     )
     expect(limitsWords(account({ settings, capped: 1, skipped: 1 }))).toEqual([
-      "1 of 900 trades was cut to 2,000 contracts, the largest order in the settings.",
-      "1 trade was left out, because the account did not have the money for a hundredth of a contract.",
+      "1 of 900 orders was cut to 2,000 contracts, the largest order in the settings.",
+      "1 order was left out, because the account did not have the money for a hundredth of a contract.",
     ])
     // A largest order can be a part of a contract.
     const small = { ...DEFAULT_ACCOUNT, mostContracts: 0.5 }
     expect(limitsWords(account({ settings: small, capped: 2 }))).toEqual([
-      "2 of 900 trades were cut to 0.50 contracts, the largest order in the settings.",
+      "2 of 900 orders were cut to 0.50 contracts, the largest order in the settings.",
     ])
   })
 
@@ -167,65 +168,66 @@ describe("what the account could not buy", () => {
     const words = (skipped: number) =>
       limitsWords(account({ settings, skipped }))
     expect(words(4)).toEqual([
-      "4 trades were left out, because what was left of them was less than the smallest trade in the settings.",
+      "4 orders were left out, because what was left of them was less than the smallest trade in the settings.",
     ])
     expect(words(1)).toEqual([
-      "1 trade was left out, because what was left of it was less than the smallest trade in the settings.",
+      "1 order was left out, because what was left of it was less than the smallest trade in the settings.",
     ])
   })
 
-  it("names the trades that were larger than the best price usually offers", () => {
+  it("names the orders that were larger than the best price usually offers", () => {
     const settings = { ...DEFAULT_ACCOUNT, usualOffer: 2_000 }
     const words = (beyondOffer: number) =>
       limitsWords(account({ settings, beyondOffer }))
     expect(words(0)).toEqual([])
     expect(words(214)).toEqual([
-      "214 of 900 trades (24%) were larger than the 2,000 contracts that the best price usually offers. This result fills them whole at one price. At the exchange the part above that costs more or does not fill.",
+      "214 of 900 orders (24%) were larger than the 2,000 contracts that the best price usually offers. This result fills them whole at one price. At the exchange the part above that costs more or does not fill.",
     ])
     expect(words(1)).toEqual([
-      "1 of 900 trades (less than 1%) was larger than the 2,000 contracts that the best price usually offers. This result fills it whole at one price. At the exchange the part above that costs more or does not fill.",
+      "1 of 900 orders (less than 1%) was larger than the 2,000 contracts that the best price usually offers. This result fills it whole at one price. At the exchange the part above that costs more or does not fill.",
     ])
-    expect(words(899)[0]).toContain("899 of 900 trades (more than 99%) were")
-    expect(words(900)[0]).toContain("900 of 900 trades (100%) were")
+    expect(words(899)[0]).toContain("899 of 900 orders (more than 99%) were")
+    expect(words(900)[0]).toContain("900 of 900 orders (100%) were")
     // Nothing was counted: the settings ask for no count, or the result is from before there was one.
     const uncounted = { ...DEFAULT_ACCOUNT, usualOffer: null }
     expect(limitsWords(account({ settings: uncounted }))).toEqual([])
     expect(limitsWords(account({ beyondOffer: undefined }))).toEqual([])
   })
 
-  it("speaks of large orders for a large account, and not for a small one", () => {
+  /** What the engine makes of a strategy and that many dollars, on made-up days. */
+  const traded = (id: string, dollars: number): AccountResult => {
     const firstDay = Date.UTC(2026, 8, 7)
-    const markets = madeUpDays({
-      firstDay,
-      days: 20,
-      perDay: 32,
-      knowing: 0.2,
-    }).flat()
-    const [first] = STRATEGY_VERSIONS
-    if (!first) throw new Error("the catalog is empty")
-    const with$ = (dollars: number): AccountResult => {
-      const { account: result } = runBacktest({
-        rule: first.rule,
-        reaction: BOT_REACTION,
-        dataset: {
-          id: "made-up",
-          version: "1",
-          lockedFrom: firstDay + 90 * DAY,
-        },
-        markets,
-        locked: false,
-        tried: 1,
-        account: { ...DEFAULT_ACCOUNT, start: dollars * DOLLAR },
-      })
-      if (!result) throw new Error("the run had no account")
-      return result
-    }
-    const small = with$(10)
+    const version = STRATEGY_VERSIONS.find((one) => one.id === id)
+    if (!version) throw new Error(`the strategy ${id} is gone`)
+    const { account: result } = runBacktest({
+      rule: version.rule,
+      reaction: BOT_REACTION,
+      dataset: {
+        id: "made-up",
+        version: "1",
+        lockedFrom: firstDay + 90 * DAY,
+      },
+      markets: madeUpDays({
+        firstDay,
+        days: 20,
+        perDay: 32,
+        knowing: 0.2,
+      }).flat(),
+      locked: false,
+      tried: 1,
+      account: { ...DEFAULT_ACCOUNT, start: dollars * DOLLAR },
+    })
+    if (!result) throw new Error("the run had no account")
+    return result
+  }
+
+  it("speaks of large orders for a large account, and not for a small one", () => {
+    const small = traded("learned-odds@1", 10)
     expect(small.trades).toBeGreaterThan(50)
     expect(limitsWords(small)).toEqual([])
 
-    const large = with$(1_000_000)
-    const share = `${large.beyondOffer} of ${large.trades} trades`
+    const large = traded("learned-odds@1", 1_000_000)
+    const share = `${large.beyondOffer} of ${large.orders} orders`
     expect(large.beyondOffer).toBeGreaterThan(50)
     expect(limitsWords(large)).toEqual([
       expect.stringMatching(
@@ -236,15 +238,63 @@ describe("what the account could not buy", () => {
     ])
   })
 
-  it("names the trades that the cash made smaller", () => {
-    expect(limitsWords(account({ trimmed: 40 }))).toEqual([
-      "40 of 900 trades were made smaller, because the account did not have the money for all of the stake.",
+  it("never names a part that is larger than its whole for a strategy that buys in turns", () => {
+    const large = traded("learned-odds@2", 1_000_000)
+    const { orders = 0, beyondOffer = 0, trades } = large
+    // More orders were too large than there were trades, and once the page set the one against the other.
+    expect(beyondOffer).toBeGreaterThan(trades)
+    expect(orders).toBeGreaterThanOrEqual(beyondOffer)
+    const said = (count: number): string => count.toLocaleString("en-US")
+    const [words = ""] = limitsWords(large)
+    expect(words).toContain(
+      `${said(beyondOffer)} of ${said(orders)} orders in ${said(trades)} trades (`
+    )
+    const share = Number(/\((?:more than )?(\d+)%\)/.exec(words)?.[1])
+    expect(share).toBeGreaterThan(0)
+    expect(share).toBeLessThanOrEqual(100)
+  })
+
+  it("sets orders against orders for a rule that buys in turns, and names its trades", () => {
+    const settings = {
+      ...DEFAULT_ACCOUNT,
+      mostContracts: 9_000,
+      usualOffer: 2_000,
+    }
+    const turns = { settings, trades: 1_245, orders: 9_870 }
+    const counts = { capped: 40, trimmed: 7, beyondOffer: 6_648 }
+    expect(limitsWords(account({ ...turns, ...counts }))).toEqual([
+      "40 of 9,870 orders in 1,245 trades were cut to 9,000 contracts, the largest order in the settings.",
+      "7 of 9,870 orders in 1,245 trades were made smaller, because the account did not have the money for all of the stake.",
+      expect.stringMatching(
+        /^6,648 of 9,870 orders in 1,245 trades \(67%\) were larger than the 2,000 contracts that/
+      ),
     ])
   })
 
-  it("says why a trade had no size at all", () => {
+  it("names no whole for a result from before the orders were counted", () => {
+    const settings = {
+      ...DEFAULT_ACCOUNT,
+      mostContracts: 9_000,
+      usualOffer: 2_000,
+    }
+    const old = { settings, orders: undefined, capped: 40, beyondOffer: 1 }
+    expect(limitsWords(account(old))).toEqual([
+      "40 orders were cut to 9,000 contracts, the largest order in the settings.",
+      expect.stringMatching(
+        /^1 order was larger than the 2,000 contracts that the best price usually offers\. This result fills it whole/
+      ),
+    ])
+  })
+
+  it("names the orders that the cash made smaller", () => {
+    expect(limitsWords(account({ trimmed: 40 }))).toEqual([
+      "40 of 900 orders were made smaller, because the account did not have the money for all of the stake.",
+    ])
+  })
+
+  it("says why an order had no size at all", () => {
     expect(limitsWords(account({ unstaked: 5 }))).toEqual([
-      "5 trades were left out, because the odds did not beat the price with its fee, and then a size by the edge is nothing.",
+      "5 orders were left out, because the odds did not beat the price with its fee, and then a size by the edge is nothing.",
     ])
     const sizing = { kind: "dollars", dollars: 2_000 } as const
     const settings = {
@@ -252,7 +302,7 @@ describe("what the account could not buy", () => {
       money: { ...DEFAULT_ACCOUNT.money, sizing },
     }
     expect(limitsWords(account({ settings, unstaked: 1 }))).toEqual([
-      "1 trade was left out, because the money in each trade does not pay for a hundredth of a contract.",
+      "1 order was left out, because the money in each trade does not pay for a hundredth of a contract.",
     ])
   })
 

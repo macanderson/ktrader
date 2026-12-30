@@ -120,40 +120,51 @@ export function rangeWords(
 }
 
 /**
- * How the trades of the account differ from what the rule asked for or from what
+ * How the orders of the account differ from what the rule asked for or from what
  * the exchange would have filled, a sentence for each kind: cut, made smaller,
- * larger than the best price usually offers, left out, and too late. A count that a
- * result from before does not have is not mentioned.
+ * larger than the best price usually offers, left out, and too late. All of them
+ * count orders. A rule that buys in turns has several to a trade, so none of them is
+ * a part of `trades`. A count that a result from before does not have is not mentioned.
  */
 export function limitsWords({
+  trades,
+  orders,
   capped,
   trimmed = 0,
   skipped,
   unstaked = 0,
   beyondOffer = 0,
   missed = 0,
-  trades,
   settings: { mostContracts, usualOffer, money },
 }: AccountResult): string[] {
-  const ofAll = (count: number): string =>
-    `${count.toLocaleString("en-US")} of ${counted(trades, "trade", "trades")}`
   const were = (count: number): string => (count === 1 ? "was" : "were")
+  /** "312 of 900 orders". Without the whole for a result from before it was counted. */
+  const some = (count: number): string => {
+    if (orders === undefined) return counted(count, "order", "orders")
+    // Beside this the page says how many trades there were, and nowhere how many orders.
+    const within =
+      orders > trades ? ` in ${counted(trades, "trade", "trades")}` : ""
+    return `${count.toLocaleString("en-US")} of ${counted(orders, "order", "orders")}${within}`
+  }
   const leftOut = (count: number, why: string): string =>
-    `${counted(count, "trade", "trades")} ${were(count)} left out, because ${why}.`
+    `${counted(count, "order", "orders")} ${were(count)} left out, because ${why}.`
   const words: string[] = []
   if (capped > 0 && mostContracts !== null)
     words.push(
-      `${ofAll(capped)} ${were(capped)} cut to ${contracts(mostContracts)}, the largest order in the settings.`
+      `${some(capped)} ${were(capped)} cut to ${contracts(mostContracts)}, the largest order in the settings.`
     )
   if (trimmed > 0)
     words.push(
-      `${ofAll(trimmed)} ${were(trimmed)} made smaller, because the account did not have the money for all of the stake.`
+      `${some(trimmed)} ${were(trimmed)} made smaller, because the account did not have the money for all of the stake.`
     )
   // The engine cuts nothing here, because the data does not say how much was on offer (`AccountResult.beyondOffer`).
-  if (beyondOffer > 0 && typeof usualOffer === "number")
+  if (beyondOffer > 0 && typeof usualOffer === "number") {
+    const share =
+      orders === undefined ? "" : ` (${partOf(beyondOffer, orders)})`
     words.push(
-      `${ofAll(beyondOffer)} (${partOf(beyondOffer, trades)}) ${were(beyondOffer)} larger than the ${contracts(usualOffer)} that the best price usually offers. This result fills ${beyondOffer === 1 ? "it" : "them"} whole at one price. At the exchange the part above that costs more or does not fill.`
+      `${some(beyondOffer)}${share} ${were(beyondOffer)} larger than the ${contracts(usualOffer)} that the best price usually offers. This result fills ${beyondOffer === 1 ? "it" : "them"} whole at one price. At the exchange the part above that costs more or does not fill.`
     )
+  }
   if (skipped > 0)
     words.push(
       leftOut(
