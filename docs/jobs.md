@@ -230,6 +230,13 @@ headlines go into the journal first (`recordMinute`, so they reach Neon with the
 next flush). Then the page's document is replaced. When nothing changed, nothing is
 written.
 
+Whenever it has asked the offices, it also writes down what the calendar said of today
+and tomorrow (`keepNewsDays` in `news-days.ts`): one document a day, with every reading
+that said something new. The page's document holds the newest reading alone, so without
+these nobody could say of a finished day when a rule that skips news stayed out. A day
+that cannot be written fails the run and holds up nothing else: the page's document, which
+a bot goes by, is written all the same, and the next run asks the offices again.
+
 A run has failed when every source of headlines that has been asked failed the last
 time. The page still gets the dates and which sources are away. One source that
 answers makes it a good run, and `failing` in the report names the others.
@@ -441,26 +448,32 @@ what a candidate is, what a round is and what an earned place shows.
   A day is written down before the next is read. A run takes the days that are left one
   after the other, for as long as its time lasts.
 - **The tests follow from the list and from what was at hand for each day.** The same
-  list, the same saved days and, for the rules that read them, the same nightly odds and
-  the same trust, with the same parts left out, give the same document, byte for byte. When
-  it is lost, the next runs start every candidate again at its entry and read what the store
-  holds then.
+  list, the same saved days and, for the rules that read them, the same nightly odds, the
+  same trust and the same calendar, with the same parts left out, give the same document,
+  byte for byte. When it is lost, the next runs start every candidate again at its entry and
+  read what the store holds then. So they do when a version of ktrader counts rounds in
+  another way or with another accepted share (`JUDGE_FORM`, `CANDIDATES_ACCEPTED`): no saved
+  day is ever deleted, so every test can be made again.
 - **A document that cannot be used is never written over.** The run fails with a sentence
   that says why, and nobody is judged until that is put right: the stored tests cannot be
-  read, they were kept in another form or with another accepted share (`JUDGE_FORM`,
-  `CANDIDATES_ACCEPTED`), they are not those of the list (`judgedListProblem`), the list has
-  a problem of its own, or it holds a rule that this version cannot read.
+  read, they are not those of the list (`judgedListProblem`), the list has a problem of its
+  own, or it holds a rule that this version cannot read.
 - **What a day needs of a series** is decided from what the store holds, before a market of
   the day is replayed (`readCandidateSeriesDay` in `jobs/candidate-series-day.ts`), and only
   for what a rule of the list reads: its saved day, the odds of the nightly numbers in every
-  market of it, and the trust that our odds had at the open of every market. A series that
-  the watch waits with (`watchWaitsUntil`) is never read.
-- **A part that can still come is waited for.** For twelve hours after the end of the day
-  the run says nothing (`CANDIDATE_GRACE_MS`): the saved days, the nightly odds and the trust
-  come within hours. After that every run fails and names the part, until a week after the
-  end of the day (`CANDIDATE_PATIENCE_MS`). A part that was already left out the day before
-  is waited for twelve hours only: what has been missing for a week does not hold every
-  candidate up for another week each day.
+  market of it, the trust that our odds had at the open of every market, and when news was
+  due on the day. A day of a series from before the first one that counts
+  (`seriesCountsFrom`) is never read.
+- **A part that can still come is waited for,** from the moment at which a run first asked
+  for the day (`waits` in the document). After a long stop the jobs before this one catch up
+  too, and a wait that counted from the end of the day would then be over before it began. For
+  twelve hours the run says nothing (`CANDIDATE_GRACE_MS`), and for a day of a series that
+  has not come longer, because the history job asks for a day without markets for more than a
+  day (`EMPTY_WAIT_MS`). After that every run fails and names the part, for a week in all
+  (`CANDIDATE_PATIENCE_MS`). A part that the day before waited for in vain is waited for until
+  twelve hours after the end of the day: what has been missing for a week does not hold every
+  candidate up for another week each day. While it stays missing, every day is taken twelve
+  hours late for all candidates.
 - **Then the day is taken without the candidates that read the part**, and the gap is
   written down with its series, its reason and its days (`CandidateGap`). A candidate with
   one such series takes no round on that day, in none of its series: a round without one of
@@ -473,7 +486,8 @@ what a candidate is, what a round is and what an earned place shows.
   ("What a round cannot hold" below).
 - **A place that is earned** stays in the candidate's test with its moment and its numbers
   (`CandidateEarned`), and the test goes on. A test that a round ended (`CandidateStop`)
-  keeps its numbers and takes no round any more. `found` and `stopped` in the report are the
+  keeps its numbers and takes no round any more, and a place that it had earned proves
+  nothing from then on. `found` and `stopped` in the report are the
   log of one run and no record. No message tells the owner of either: `candidates_list`
   shows them (`candidate-standing.ts`).
 - **One day has to fit into one run.** Candidates with one rule share its replay (what one
@@ -481,11 +495,16 @@ what a candidate is, what a round is and what an earned place shows.
   that breaks it, so the work of a day and the document grow with the list, and the record
   of the gaps grows by one line for each stretch of days.
 - **What a round cannot hold.** A market that had no result when its day was saved is in no
-  round. A day that the history job is past and that has no file is a day without markets,
-  so a list of saved days that was lost reads as days without markets, as for the watch job.
-  The trust keeps its newest nights only, so a judge that is far behind, or a trust that was
-  lost and learned again, leaves the rules that read it out of the days whose nights are
-  gone.
+  round. The trust keeps its newest nights only, so a judge that is far behind leaves the
+  rules that read it out of the days whose nights are gone. A trust that was lost and learned
+  again gives other nights than the odds had on the day, and nothing can tell the two apart.
+- **A saved day that is gone or damaged** is a part that can still come (`lost_days`): the
+  list of saved days does not name it as a day without markets, a file of it cannot be read,
+  or its markets do not follow one another for the time that the series trades
+  (`seriesDayProblem`). Taken for a quiet day it would be a round that nobody saw, and a
+  damaged market could end a test for good.
+- **A rule that skips news** takes rounds from the first day on whose calendar was kept
+  (`no_calendar`). A day from before that never gets one.
 
 ## The repair job
 
@@ -607,11 +626,12 @@ interface JobsHealth {
 - The candidates job is late as well when its runs end well and it judges nothing
   (`silentJudge` in `jobs/health.ts`). The check asks the judge itself which day is next
   (`readCandidatesDue`), and names that day once it ended more than eight days ago: longer
-  than the judge ever waits for a part, and a run that waits fails long before. A part of a
-  series that the judge leaves out right now is named too, with its reason and whose rounds
-  it takes, for thirty days from its first day. A series can end for good, and an alarm that
-  never ends would hide the next one. After that `candidates_list` goes on saying for each
-  candidate what it is left out for. A series that the watch waits with is no alarm.
+  than a judge that never stopped waits for a part, and a run that waits fails long before. A
+  part that the judge leaves out right now and that could have come is named too, with its
+  reason and whose rounds it takes, for thirty days from its first day. A series can end for
+  good, and an alarm that never ends would hide the next one. After that `candidates_list`
+  goes on saying for each candidate what it is left out for. What cannot come is no alarm: a
+  day that is set aside for a test, or one whose calendar nobody kept.
 - The minute job is late as well when a finished event has waited more than two hours
   for a result, because the lookups fail or because Kalshi has none. An event is given
   up after three, so while no results come in there is always one that says so.
@@ -645,6 +665,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `strategies/<userId>/scores/sets.json`      | scores                   | What each set of strategies made in one account (`SetScoresRecord`)                                                                  |
 | `news/latest.json`                          | news                     | `NewsDocument`: `{ ts, events, items, sources }`. A minute old at most                                                               |
 | `jobs/news.json`                            | news                     | What the poller remembers between runs                                                                                               |
+| `news/days/<yyyy-mm-dd>.json`               | news                     | `NewsDay`: `{ readings: { ts, events }[] }`, what the calendar said of the day and from when. Never removed                          |
 | `datasets/manifests/<id>.json`              | history                  | `DatasetManifest`: `{ info, shards, emptyDays, retired }`                                                                            |
 | `datasets/shards/<id>/<hash>.bin`           | history                  | One day of markets, packed (`unpackBars`). Never changes: a day that gets something later is a new file                              |
 | `jobs/history.json`                         | history                  | `HistoryState`: `{ through, lockedFrom, nightly, strikes }` by dataset                                                               |

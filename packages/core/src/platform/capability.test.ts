@@ -60,6 +60,12 @@ describe("what an agent may do", () => {
   })
 })
 
+it("keeps the lock shut for a caller of a kind that is not known", () => {
+  const one = capability("money")
+  const stranger = { ...AGENT, kind: "service" } as unknown as Caller
+  expect(callProblem(stranger, one, call(one))?.code).toBe("person_required")
+})
+
 it("lets a signed-in person do everything", () => {
   for (const effect of CAPABILITY_EFFECTS) {
     const one = capability(effect)

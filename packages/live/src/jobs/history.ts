@@ -77,7 +77,7 @@ const LOCKED_WEEKS = 4
  * How long after its end a day without a single market is asked for again. By then
  * the next day is due, so an outage at Kalshi never holds up the days after it.
  */
-const EMPTY_WAIT_MS = RESULT_WAIT_MS + DAY
+export const EMPTY_WAIT_MS = RESULT_WAIT_MS + DAY
 
 export interface DatasetPlan extends Pick<
   DatasetInfo,
