@@ -1,14 +1,16 @@
 /**
  * Every strategy that ktrader trades, with all of its versions.
  *
- * A strategy stays here while its tests made money, or while it has not been tested.
- * One that only lost is deleted. A version is never edited: another rule is another
- * version, at the end of the list. So a result always belongs to exactly one rule.
+ * A strategy stays here whatever its tests say. The K Profit Score and the K Safety
+ * Score (`sim/k-scores.ts`) tell its owner how it did, and the owner decides. A
+ * version is never edited: another rule is another version, at the end of its
+ * strategy's list. So a result always belongs to exactly one rule.
  *
  * No result is written down here. The app works them out and keeps them private.
  */
 import type { Rule, RuleMarket } from "../rule"
 import { FAVORITES, FAVORITES_PAY_MORE } from "../rules/favorites"
+import { IDEAS } from "../rules/ideas"
 import {
   EVERY_MINUTE,
   LEARNED_ODDS,
@@ -35,7 +37,7 @@ export interface CatalogVersion {
 export interface CatalogStrategy {
   id: string
   name: string
-  /** What it bets on, and what speaks against it. */
+  /** What it bets on. */
   note: string
   /** Oldest first. */
   versions: readonly CatalogVersion[]
@@ -176,6 +178,160 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "First version",
         note: "Waits at the best bid for 60 seconds at a time.",
         rule: PATIENT_FAVORITE,
+      },
+    ]
+  ),
+  strategy(
+    {
+      id: "late-favorite",
+      name: "Late favorite",
+      note: "Bets that the side ahead late in a window stays ahead.",
+    },
+    [
+      {
+        name: "First version",
+        note: "Buys the side ahead at 70¢ to 90¢ with two to five minutes left, then takes 4¢ or stops at 6¢.",
+        rule: IDEAS["late-favorite"],
+      },
+    ]
+  ),
+  strategy(
+    {
+      id: "first-to-30",
+      name: "First to 30¢",
+      note: "Bets that the side that falls to 30¢ first comes back to 40¢.",
+    },
+    [
+      {
+        name: "First version",
+        note: "Buys the side behind at 20¢ to 30¢ and sells it 10¢ higher, or holds it to the result.",
+        rule: IDEAS["first-to-30"],
+      },
+    ]
+  ),
+  strategy(
+    {
+      id: "snap-back",
+      name: "Snap back",
+      note: "Bets that a sudden move of the contract went too far.",
+    },
+    [
+      {
+        name: "First version",
+        note: "Buys against a move of 8¢ in a minute, then takes 5¢ or stops at 5¢.",
+        rule: IDEAS["snap-back"],
+      },
+    ]
+  ),
+  strategy(
+    {
+      id: "follow-bitcoin",
+      name: "Follow the price",
+      note: "Bets that the contract follows a quick move of the coin a moment later.",
+    },
+    [
+      {
+        name: "First version",
+        note: "Buys with a move of the coin's price within ten seconds, then takes 6¢ or stops at 4¢.",
+        rule: IDEAS["follow-bitcoin"],
+      },
+    ]
+  ),
+  strategy(
+    {
+      id: "after-a-big-window",
+      name: "After a big window",
+      note: "Bets that part of a large move comes back in the next window.",
+    },
+    [
+      {
+        name: "First version",
+        note: "Buys against the last window's large move as the next one opens, then takes 10¢ or stops at 10¢.",
+        rule: IDEAS["after-a-big-window"],
+      },
+    ]
+  ),
+  strategy(
+    {
+      id: "big-orders",
+      name: "Follow big orders",
+      note: "Bets that whoever buys large knows something.",
+    },
+    [
+      {
+        name: "First version",
+        note: "Buys the side that large orders bought in the last minute, then takes 5¢ or stops at 5¢.",
+        rule: IDEAS["big-orders"],
+      },
+    ]
+  ),
+  strategy(
+    {
+      id: "both-sides",
+      name: "Quote both sides",
+      note: "Bets that bids on both sides both fill and earn the gap between them.",
+    },
+    [
+      {
+        name: "First version",
+        note: "Waits at the best bid of both sides, then takes 2¢ or stops at 4¢.",
+        rule: IDEAS["both-sides"],
+      },
+    ]
+  ),
+  strategy(
+    {
+      id: "early-dip",
+      name: "Early dip under 10¢",
+      note: "Bets that a side at 10¢ or less early in a window bounces.",
+    },
+    [
+      {
+        name: "First version",
+        note: "Buys it in the first five minutes and sells it 6¢ higher, or holds it to the result.",
+        rule: IDEAS["early-dip"],
+      },
+    ]
+  ),
+  strategy(
+    {
+      id: "early-drop",
+      name: "Early dip after a fast drop",
+      note: "Bets that a side that fell very fast to 10¢ or less bounces.",
+    },
+    [
+      {
+        name: "First version",
+        note: "Buys it after a fall of 15¢ in a minute early in a window and sells it 6¢ higher.",
+        rule: IDEAS["early-drop"],
+      },
+    ]
+  ),
+  strategy(
+    {
+      id: "long-shot",
+      name: "Hourly long shot",
+      note: "Bets that a cheap price level comes true more often than its price says.",
+    },
+    [
+      {
+        name: "First version",
+        note: "Waits at the best bid for a side at 10¢ to 30¢ and holds it to the result.",
+        rule: IDEAS["long-shot"],
+      },
+    ]
+  ),
+  strategy(
+    {
+      id: "hourly-learned-odds",
+      name: "Hourly learned odds",
+      note: "Bets on price levels that look cheap by our odds, as far as those odds were right before.",
+    },
+    [
+      {
+        name: "First version",
+        note: "Buys a level that looks 1¢ too cheap after the fee and holds it to the result.",
+        rule: IDEAS["hourly-learned-odds"],
       },
     ]
   ),

@@ -147,13 +147,16 @@ export const removeIndexDay = (
   to: number
 ): Promise<void> => store.remove([nameOf(coin, to)])
 
-/** Removes the days that ended before `before`, and says how many. */
+/** Removes the days that ended before `before` and that nobody needs any more, and says how many. */
 export async function removeIndexDays(
   store: DocumentStore,
   coin: string,
-  before: number
+  before: number,
+  isNeeded: (to: number) => boolean = () => false
 ): Promise<number> {
-  const old = (await listIndexDays(store, coin)).filter((to) => to < before)
+  const old = (await listIndexDays(store, coin)).filter(
+    (to) => to < before && !isNeeded(to)
+  )
   await store.remove(old.map((to) => nameOf(coin, to)))
   return old.length
 }
@@ -169,15 +172,21 @@ export type ReadIndexDay = (
   isPatient: boolean
 ) => Promise<IndexDay | null>
 
-/** What `rest` reads, with nothing in the place of an event that Kalshi never had: that is a hole, and asking again does not fill it. */
-const withoutUnknown = (
+/** The answer, or `nothing` where Kalshi never had what was asked for: that is a hole, and asking again does not fill it. */
+export const orNothing = <Answer>(
+  answer: Promise<Answer>,
+  nothing: Answer
+): Promise<Answer> =>
+  answer.catch((error: unknown) => {
+    if (error instanceof KalshiError && error.status === 404) return nothing
+    throw error
+  })
+
+/** What `rest` reads, with nothing in the place of an event that Kalshi never had. */
+export const withoutUnknown = (
   rest: Pick<KalshiRest, "read">
 ): Pick<KalshiRest, "read"> => ({
-  read: (path, call) =>
-    rest.read(path, call).catch((error: unknown) => {
-      if (error instanceof KalshiError && error.status === 404) return {}
-      throw error
-    }),
+  read: (path, call) => orNothing(rest.read(path, call), {}),
 })
 
 /**

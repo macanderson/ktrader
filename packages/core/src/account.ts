@@ -82,6 +82,33 @@ export interface AccountRange {
 }
 
 /**
+ * The K Profit Score and the K Safety Score of one test with an account, with
+ * what they are read from. `sim/k-scores.ts` works them out and says how. Sums
+ * are what the account ended with, shares are from 0 to 1.
+ */
+export interface KScores {
+  /** From 1 to 100: 1 when the middle replay won nothing, 50 for ten times the start, 100 for a hundred times. */
+  profit: number
+  /** From 1 to 100: higher when more replays ended above the start and they fell less on the way. */
+  safety: number
+  /** How long each replay is. */
+  days: number
+  /** How many replays. */
+  paths: number
+  start: Micros
+  /** 5 of 100 replays ended at or below this, half at or below `middle`, 95 at or below `high`. */
+  low: Micros
+  middle: Micros
+  high: Micros
+  /** The share of replays that ended above the start. */
+  profitable: number
+  /** The share of replays in which 99 of every 100 dollars of the start were gone at the end of some day. */
+  dead: number
+  /** The deepest fall from a high, from day to day, as a share of that high: the middle one of all replays. */
+  fall: number
+}
+
+/**
  * How the stakes of a run followed the edge that its own trades brought in. The run
  * keeps the same tally as the bot, and reads it at every full hour: `edge-track.ts`.
  */
@@ -166,4 +193,6 @@ export interface AccountResult {
   curve: { ts: number; worth: Micros }[]
   /** Null while there are too few days to draw again. */
   range: AccountRange | null
+  /** Null like `range`. Missing in results from before it was worked out. */
+  kScores?: KScores | null
 }

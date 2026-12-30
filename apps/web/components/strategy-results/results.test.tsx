@@ -93,3 +93,52 @@ it("says every profit in dollars and cents, so that the numbers of a column line
 it("names the box of the numbers for whoever reaches it by keyboard", () => {
   expect(html).toContain('aria-label="Results of Learned odds 2: every minute"')
 })
+
+it("shows the two scores of the newest backtest, with words for a screen reader", () => {
+  const shown = renderToStaticMarkup(
+    <StrategyResults
+      row={{
+        ...row,
+        backtested: {
+          count: 1,
+          id: "run-1",
+          datasetId: "test",
+          series: null,
+          market: null,
+          ts: Date.UTC(2026, 11, 28),
+          rule: EVERY_MINUTE,
+          stats: stats(440, 2 * DOLLAR),
+          tradesADay: null,
+          account: {
+            start: 100 * DOLLAR,
+            end: 140 * DOLLAR,
+            days: 45,
+            kScores: {
+              profit: 62,
+              safety: 48,
+              days: 90,
+              paths: 2_000,
+              start: 100 * DOLLAR,
+              low: DOLLAR,
+              middle: 1_740 * DOLLAR,
+              high: 2_000 * DOLLAR,
+              profitable: 0.91,
+              dead: 0,
+              fall: 0.47,
+            },
+          },
+        },
+      }}
+      title="Every minute"
+    />
+  )
+  expect(shown).toContain("K Profit Score")
+  expect(shown).toContain("K Safety Score")
+  expect(shown).toMatch(/62<span class="sr-only"> out of 100</)
+  expect(shown).toContain("$100 became $1,740 in 90 days")
+})
+
+it("shows no scores for a strategy whose runs worked none out", () => {
+  expect(html).not.toContain("K Profit Score")
+  expect(html).toContain("K scores: not tested yet.")
+})
