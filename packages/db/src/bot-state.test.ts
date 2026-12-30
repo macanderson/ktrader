@@ -1,6 +1,7 @@
 import { CONTRACT, DOLLAR } from "@ktrader/core"
 import { openAccount, recordFill } from "@ktrader/core/risk/account"
 import { noteFill, startOrder } from "@ktrader/core/risk/order-machine"
+import { market } from "@ktrader/core/sim/testing"
 import { beforeEach, describe, expect, it } from "vitest"
 
 import { type DocumentStore, memoryStore } from "./blob"
@@ -94,6 +95,38 @@ function busy(): Omit<BotSaved, "lease"> {
 let store: DocumentStore
 beforeEach(() => {
   store = memoryStore()
+})
+
+describe("a market that was settled between yes and no", () => {
+  const between = (paid: number): Omit<BotSaved, "lease"> => {
+    const books = busy()
+    return {
+      ...books,
+      account: { ...books.account, results: { [TICKER]: paid } },
+      markets: {
+        [TICKER]: market({ ticker: TICKER, status: "settled", payout: paid }),
+      },
+      results: { [TICKER]: { result: paid, ts: NOW } },
+    }
+  }
+  const saveAndRead = async (books: Omit<BotSaved, "lease">) => {
+    await takeBotLease(store, owner, shift("a"), NOW, LEASE_MS, () => books)
+    return readBotState(store, owner)
+  }
+
+  it("comes back from the store with what it paid", async () => {
+    const { saved } = await saveAndRead(between(4_000))
+    expect(saved).toMatchObject(between(4_000))
+  })
+
+  it.each([0, 10_000, 4_000.5])(
+    "is not saved with %s: that is no value between them",
+    async (paid) => {
+      await expect(saveAndRead(between(paid))).rejects.toThrow(
+        "Refused to save"
+      )
+    }
+  )
 })
 
 describe("the bot's lease", () => {

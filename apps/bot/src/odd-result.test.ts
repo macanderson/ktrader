@@ -25,6 +25,14 @@ const LEADER = ruleWith({
 
 type Desk = Awaited<ReturnType<typeof setUp>>
 
+/**
+ * Kalshi tells the balance in steps of 1/10,000 dollar, and the books take it over
+ * while nothing is open. So the two may be less than one step apart.
+ */
+function same(books: number | undefined, exchange: number): void {
+  expect(Math.abs((books ?? NaN) - exchange)).toBeLessThan(100)
+}
+
 const cashOf = (trader: Trader): number => trader.state?.account.cash ?? NaN
 
 async function holds(desk: Desk, trader: Trader, ticker: string, qty: number) {
@@ -32,7 +40,7 @@ async function holds(desk: Desk, trader: Trader, ticker: string, qty: number) {
     expect(desk.held(ticker)).toBe(qty * CONTRACT)
     expect(positionOf(trader, ticker)).toBe(qty * CONTRACT)
     expect(openOrders(trader.state?.ledger ?? {})).toEqual([])
-    expect(cashOf(trader)).toBe(desk.exchange.floor.account(0).cash)
+    same(cashOf(trader), desk.exchange.floor.account(0).cash)
   })
 }
 
@@ -42,7 +50,7 @@ async function isSettled(desk: Desk, trader: Trader, cash: number) {
     expect(openPositions(trader.state!.account)).toEqual([])
     expect(trader.state?.account.results).toEqual({ [A]: FORTY_CENTS })
   })
-  expect(cashOf(trader)).toBe(cash)
+  same(cashOf(trader), cash)
   expect(desk.exchange.floor.account(0).cash).toBe(cash)
   expect(desk.held(A)).toBe(0)
 }
@@ -74,7 +82,7 @@ describe("a market that is settled at $0.40", () => {
       const trader = desk.trader("a")
       await desk.arm(LEADER)
       await holds(desk, trader, A, qty)
-      const before = cashOf(trader)
+      const before = desk.exchange.floor.account(0).cash
 
       desk.settle(A, FORTY_CENTS)
       await isSettled(desk, trader, before + 10 * CONTRACT * paid)
@@ -88,7 +96,7 @@ describe("a market that is settled at $0.40", () => {
     const old = desk.trader("a")
     await desk.arm(LEADER)
     await holds(desk, old, A, 10)
-    const before = cashOf(old)
+    const before = desk.exchange.floor.account(0).cash
     desk.kill(old)
     desk.settle(A, FORTY_CENTS)
 
@@ -108,7 +116,7 @@ describe("a market that is settled at $0.40", () => {
     const trader = desk.trader("a", { findResult: resultFinder(rest, tell) })
     await desk.arm(LEADER)
     await holds(desk, trader, A, 10)
-    const before = cashOf(trader)
+    const before = desk.exchange.floor.account(0).cash
 
     // The exchange settles it, and nobody tells the bot.
     desk.exchange.settle(A, FORTY_CENTS)

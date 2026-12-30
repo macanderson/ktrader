@@ -495,6 +495,12 @@ than the best bid. Without it positions are held to the result.
   reported twice is booked once.
 - A result is booked only when `canSettle` says that no order of that market
   can still trade.
+- Kalshi can settle a market at a value between yes and no (`result: scalar`). Then
+  each YES contract gets that value and each NO contract gets $1 less it, in the
+  books, the limits, the edge tally and the backtests. Learning leaves such a market
+  out, because neither side was right. It gets no line in the journal either, so the
+  trade record on the Bot page counts its trade as waiting. If Kalshi names no value,
+  the log says so and the position stays until it does.
 - An order without an answer for 15 seconds is `unknown`. If its fate is still
   unknown two minutes after its last chance to trade, the run ends
   (`unknown_order`) and the status says `halted`. The order stays in the books
