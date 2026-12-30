@@ -6,8 +6,13 @@
  *
  * `apps/bot/src/running-bot.compat.test.ts` is about the time after the move.
  */
-import { knowsOpenEnds, knowsShares } from "@ktrader/core"
-import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import {
+  behaviourChecksum,
+  knowsOpenEnds,
+  knowsShares,
+  ruleChecksum,
+} from "@ktrader/core"
+import { findVersion, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { engineNeeded } from "@ktrader/core/strategy/version"
 import { type DocumentStore, memoryStore } from "@ktrader/db"
 import {
@@ -92,6 +97,59 @@ async function formAsItOpens(tools: BotTools): Promise<BotCommand> {
     newAccount: false,
   }
 }
+
+/**
+ * Every version that the bot of 29 December 2026 can run, with the names that its own
+ * code gave: the hash that finds the version, and the two checksums that a run freezes
+ * at its start. A bot that meets other names for its own rule opens nothing more.
+ * `size-choices.test.ts` in `packages/core` has the same for rules of the owner's own
+ * that name their size in dollars or by Kelly: no version of the catalog does.
+ */
+const PUBLISHED: [id: string, hash: string, r1: string, r2: string][] = [
+  [
+    "learned-odds@1",
+    "96b946ffb3614b3db074536458454aa884fe0c2bca418c8a92e3245a29a1e984",
+    "r1-1b6d588ca912fe0f84f8644cd82d",
+    "r2-04c7d0bc0ab7890c60e148f3b7d5",
+  ],
+  [
+    "learned-odds@2",
+    "dc1abd46d44b5c7924a3f9269522153af750e3fa049a53223a7e572102f9fe18",
+    "r1-0847eec978deb71d3b1611a67156",
+    "r2-0cd07d82d526bb1366f9138b49d0",
+  ],
+  [
+    "learned-odds@3",
+    "6db706d8e986381b0986fe110af362b986afdbfbbb518c39e4c602747e516b68",
+    "r1-1283cd2029a5481415563c7d9019",
+    "r2-0885ace610b3a319de4af6233935",
+  ],
+  [
+    "learned-odds@4",
+    "03c805ae7066ae932ea7ff731b77930e91137ec1a15d55e26d51beab657da2b4",
+    "r1-0777cd13f675da1e3104c1d205a5",
+    "r2-1724da593b413819f51f21781cef",
+  ],
+  [
+    "patient-favorite@1",
+    "7290aaab32c73bbb6f0539bfaf9b9cf6a8631f71a52a30e235c11cc57bee5f76",
+    "r1-08edf12cac8474089108ecd39002",
+    "r2-06d720c7d176e818357c6196a2d2",
+  ],
+]
+
+it.each(PUBLISHED)(
+  "keeps %s as it was published, under the names that a run froze with it",
+  (id, hash, r1, r2) => {
+    const version = findVersion(id)
+    if (version === null) throw new Error(`${id} is gone from the catalog.`)
+    expect([
+      version.hash,
+      ruleChecksum(version.rule),
+      behaviourChecksum(version.rule),
+    ]).toEqual([hash, r1, r2])
+  }
+)
 
 describe.each(["paper", "real"] as const)(
   "beside a bot of 29 December 2026 that runs, on the %s side, the web app",
