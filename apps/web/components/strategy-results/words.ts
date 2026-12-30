@@ -33,8 +33,8 @@ export const BOT_NAMES: Record<BotSide, string> = {
 const counted = (count: number, one: string, many = `${one}s`): string =>
   `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`
 
-export const K_PROFIT = "K Profit"
-export const K_SAFETY = "K Safety"
+export const K_PROFIT = "K Profit Score"
+export const K_SAFETY = "K Safety Score"
 
 /** What the two scores of a test are read from, in one line each. */
 export function kScoreWords({

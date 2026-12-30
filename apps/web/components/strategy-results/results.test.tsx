@@ -132,13 +132,13 @@ it("shows the two scores of the newest backtest, with words for a screen reader"
       title="Every minute"
     />
   )
-  expect(shown).toContain("K Profit")
-  expect(shown).toContain("K Safety")
+  expect(shown).toContain("K Profit Score")
+  expect(shown).toContain("K Safety Score")
   expect(shown).toMatch(/62<span class="sr-only"> out of 100</)
   expect(shown).toContain("$100 became $1,740 in 90 days")
 })
 
 it("shows no scores for a strategy whose runs worked none out", () => {
-  expect(html).not.toContain("K Profit")
+  expect(html).not.toContain("K Profit Score")
   expect(html).toContain("K scores: not tested yet.")
 })

@@ -165,9 +165,9 @@ works them out, from the same test with an account as the rest of the result: 2,
 replays of 90 days, each drawn from the test's days drawn again, so that a short test gives
 replays that lie far apart.
 
-- **K Profit** is what the middle replay made of the start: 1 for nothing, 50 for ten times
+- **The K Profit Score** is what the middle replay made of the start: 1 for nothing, 50 for ten times
   the start, 100 for a hundred times or more.
-- **K Safety** is the share of replays that ended above the start, lowered by how far the
+- **The K Safety Score** is the share of replays that ended above the start, lowered by how far the
   middle replay fell from a high on the way.
 
 A run of the Backtest page with too few days to draw again has none, and neither has a run

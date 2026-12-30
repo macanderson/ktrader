@@ -5,7 +5,7 @@
  *
  * Each replay first draws the test's days again, as if the test had fallen on
  * other weeks, and then draws `KSCORE_DAYS` days out of those. So a short test
- * gives replays that lie far apart, and a lower K Safety. A replay falls from day
+ * gives replays that lie far apart, and a lower K Safety Score. A replay falls from day
  * to day: what an account lost and won back within one day does not show.
  */
 import type { KScores } from "../account"

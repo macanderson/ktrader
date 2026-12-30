@@ -33,7 +33,7 @@ export function EveryStrategy({ lines }: { lines: readonly RankedLine[] }) {
   return (
     <Panel
       title="Every strategy, best first"
-      description="Both scores run from 1 to 100, higher is better. K Profit says how much its test made of the money. K Safety says how surely, and with how small a fall. Each comes from the newest backtest."
+      description="Both scores run from 1 to 100, higher is better. The K Profit Score says how much its test made of the money. The K Safety Score says how surely, and with how small a fall. Each comes from the newest backtest."
     >
       <ScrollBox label="Every strategy, best first" className="border-y">
         <table className="w-full text-ui">

@@ -54,7 +54,10 @@ describe("the result of a backtest", () => {
   it("shows both scores above the money", () => {
     const text = words(sampleBacktest)
     const money = text.indexOf("$212")
-    for (const score of ["K Profit 17 out of 100", "K Safety 73 out of 100"]) {
+    for (const score of [
+      "K Profit Score 17 out of 100",
+      "K Safety Score 73 out of 100",
+    ]) {
       expect(text).toContain(score)
       expect(text.indexOf(score)).toBeLessThan(money)
     }
@@ -66,7 +69,7 @@ describe("the result of a backtest", () => {
       account: { ...account, kScores: undefined },
     })
     expect(text).toContain("$100 became")
-    expect(text).not.toContain("K Profit")
+    expect(text).not.toContain("K Profit Score")
   })
 
   it("has no plus-minus sign and no give or take", () => {
