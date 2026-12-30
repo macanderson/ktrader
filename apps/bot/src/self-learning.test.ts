@@ -249,11 +249,11 @@ describe("when the bot's server learns by itself", () => {
     await bot.pass(MINUTE)
     expect(bot.asked).toEqual(["minute"])
     expect(bot.lines).toHaveLength(1)
-    // It is far behind still, but somebody works on it.
+    // It is far behind still, but somebody works on it, whatever else goes wrong there.
     bot.runs.minute = {
       lastTs: bot.clock.now(),
-      goodTs: bot.clock.now(),
-      failed: null,
+      goodTs: MIDNIGHT - DAY,
+      failed: "The journal could not be copied into the database.",
     }
     learnUntil(MIDNIGHT - DAY)
     await bot.pass(3 * HOUR)

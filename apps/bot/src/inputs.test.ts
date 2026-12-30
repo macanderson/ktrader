@@ -49,8 +49,9 @@ describe("what was learned", () => {
     expect(problemOf(read({ A: 1, B: 1 }), ["A"], NOW)).toBe(null)
     expect(problemOf(read({ A: 36, B: 1 }), ["A"], NOW)).toBe(null)
     const old = problemOf(read({ A: 37, B: 1 }), ["A"], NOW)
-    expect(old).toContain("learned about A since 2026-12-28 23:00 UTC")
-    expect(old).toContain("Look at the web app's scheduled jobs")
+    expect(old).toBe(
+      "Nothing new was learned about A since 2026-12-28 23:00 UTC. The web app's minute job does the learning, and the bot's server does it when that job is hours late. Until one of them has caught up, the bot trades on with the old weights. Look at the web app's scheduled jobs."
+    )
     // The same words as long as it lasts.
     const later = { ...read({ A: 37, B: 1 }) }
     expect(problemOf(later, ["A"], NOW + HOUR)).toBe(old)

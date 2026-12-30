@@ -5,6 +5,7 @@
  */
 import { DOLLAR } from "@ktrader/core"
 import { getViewer, stopBot } from "@ktrader/db"
+import { saveRun } from "@ktrader/live/jobs/runs"
 import { leaveNightlyTrust, leaveNights } from "@ktrader/live/testing/nights"
 import { describe, expect, it } from "vitest"
 
@@ -206,6 +207,51 @@ describe("the messages about a status that the bot wrote", () => {
     // The usual learning is nothing that this strategy goes by.
     await leaveLearning(desk.store, desk.now - 3 * DAY)
     expect(await look()).toEqual([])
+  })
+
+  it("tell which job of the web app the bot's server stands in for, and that it works again", async () => {
+    const { desk, look } = await owner()
+    const ran = (job, hoursAgo, failed = null) =>
+      saveRun(desk.store, job, {
+        ts: desk.now - hoursAgo * 60 * MINUTE,
+        failed,
+      })
+    await ran("minute", 36)
+    // No strategy goes by the nightly numbers.
+    await ran("nights", 900)
+    expect(await look()).toEqual([])
+    await ran("minute", 37)
+    const [message, ...rest] = await look()
+    expect(rest).toEqual([])
+    expect(message?.subject).toBe(
+      "ktrader: the bot's server learns in place of the web app"
+    )
+    expect(message?.text).toMatch(
+      /^The web app's minute job has not done its work since 20\S+ \S+ UTC\.\n/
+    )
+    // It learns also in a run that fails at something else.
+    await ran("minute", 0, "The journal could not be copied into the database.")
+    expect((await look()).map(({ subject }) => subject)).toEqual([
+      "ktrader: the web app learns again",
+    ])
+
+    const midnight = Math.floor(desk.now / DAY) * DAY
+    await leaveNights(desk.store, "BTC", [midnight])
+    await leaveNightlyTrust(desk.store, "KXBTC15M", desk.now)
+    const entry = { kind: "edge", minEdge: 5, odds: "blended" }
+    await desk.arm(ruleWith({ entry: { ...entry, numbers: "nightly" } }), {
+      armedUntil: null,
+    })
+    await desk.run(10_000)
+    // The nights job runs and makes no night.
+    await ran("nights", 0, "Kalshi answered 503.")
+    expect((await look()).map(({ text }) => text)).toEqual([
+      expect.stringMatching(/^The web app's nights job has not done its work/),
+    ])
+    await ran("nights", 0)
+    expect((await look()).map(({ subject }) => subject)).toEqual([
+      "ktrader: the web app learns again",
+    ])
   })
 
   it("say nothing about the owner's own stop", async () => {

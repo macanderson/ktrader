@@ -85,7 +85,7 @@ describe("a strategy that goes by the nightly numbers", () => {
     expect(without.state).toBe("running")
     expect(without.nights).toEqual({ KXBTC15M: null })
     expect(without.problem).toBe(
-      "There are no nightly numbers for Bitcoin yet, and a strategy that goes by them buys nothing without them. Look at the web app's scheduled jobs: the nights job makes them, and the minute job learns how far to trust them."
+      "There are no nightly numbers for Bitcoin yet, and a strategy that goes by them buys nothing without them. The web app's nights job makes them, and its minute job learns how far to trust them. The bot's server does it when they are hours late. Look at the web app's scheduled jobs."
     )
 
     bot.night(TONIGHT)
@@ -261,7 +261,7 @@ describe("the news about the nightly numbers", () => {
       nightNews(read({ BTC: TONIGHT - ago * DAY }, lessons), [BITCOIN], now)
     expect(day(1, NOW)).toBeNull()
     expect(day(1, TONIGHT + 13 * HOUR)).toBe(
-      "The nightly numbers for Bitcoin are one night old: the newest are of 2026-12-27. The bot trades on with them. Look at the web app's scheduled jobs: the nights job makes new ones."
+      "The nightly numbers for Bitcoin are one night old: the newest are of 2026-12-27. The bot trades on with them. The web app's nights job makes new ones, and the bot's server does it when that job is hours late. Look at the web app's scheduled jobs."
     )
     expect(day(9, NOW)).toContain("are 9 nights old")
   })

@@ -13,7 +13,8 @@
 import { COINS, coinOfTicker } from "@ktrader/kalshi/coins"
 import { stepOf } from "@ktrader/live/bars"
 import type { Clock } from "@ktrader/live/clock"
-import type { JobRun } from "@ktrader/live/jobs/runs"
+import { learnedTs } from "@ktrader/live/jobs/runs"
+import type { JobRun, LearningJob } from "@ktrader/live/jobs/runs"
 import type {
   SelfLearningOrder,
   SelfLearningProgress,
@@ -53,8 +54,11 @@ export const LONG_PAUSE_MS = 15 * MINUTE
 type Side = keyof SelfLearningProgress
 const SIDES = ["usual", "nightly", "nights"] as const
 /** The job of the web app that each side comes from. */
-const JOB_OF = { usual: "minute", nightly: "minute", nights: "nights" } as const
-type Job = (typeof JOB_OF)[Side]
+const JOB_OF: Record<Side, LearningJob> = {
+  usual: "minute",
+  nightly: "minute",
+  nights: "nights",
+}
 
 /** How far all has come that the bot trades by: by series, and the newest night by coin. Null where there is nothing yet. */
 export type LearnedSoFar = Record<Side, Record<string, number | null>>
@@ -96,7 +100,7 @@ export interface SelfLearningOptions {
   log: Log
   start: (order: SelfLearningOrder) => SelfLearningProcess
   /** How a job of the web app did last. Only asked while the bot stands in for it. */
-  readRun: (job: Job) => Promise<JobRun | null>
+  readRun: (job: LearningJob) => Promise<JobRun | null>
 }
 
 export interface SelfLearning {
@@ -155,7 +159,7 @@ export function createSelfLearning({
   let [endedTs, nextTs] = [-Infinity, -Infinity]
   let hasStopped = false
   /** The jobs in whose place something was learned, each since when. */
-  const standsIn = new Map<Job, number>()
+  const standsIn = new Map<LearningJob, number>()
   const told = { done: -Infinity, problem: -Infinity }
   const onceAnHour = (what: keyof typeof told, tell: () => void): void => {
     if (clock.now() - told[what] < HOUR) return
@@ -163,9 +167,9 @@ export function createSelfLearning({
     tell()
   }
 
-  const askAfter = async (job: Job, sinceTs: number): Promise<void> => {
+  const askAfter = async (job: LearningJob, sinceTs: number): Promise<void> => {
     const run = await readRun(job).catch(() => null)
-    const isBack = run?.goodTs != null && run.goodTs > sinceTs
+    const isBack = (learnedTs(job, run) ?? 0) > sinceTs
     if (!isBack || standsIn.get(job) !== sinceTs) return
     standsIn.delete(job)
     if (standsIn.size === 0)
@@ -279,7 +283,7 @@ export function createSelfLearning({
       lookedTs = now
       const before = things
       things = new Map()
-      const isBack = new Set<Job>()
+      const isBack = new Set<LearningJob>()
       for (const side of SIDES)
         for (const [name, at] of Object.entries(soFar[side])) {
           const key = `${side} ${name}`

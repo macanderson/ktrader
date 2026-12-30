@@ -35,7 +35,7 @@ const coinsOf = (series: readonly string[]): string =>
   listed([...new Set(series.map((one) => coinOfTicker(one)?.name ?? one))])
 
 const noNights = (series: readonly string[]): string =>
-  `There are no nightly numbers for ${coinsOf(series)} yet, and a strategy that goes by them buys nothing without them. Look at the web app's scheduled jobs: the nights job makes them, and the minute job learns how far to trust them.`
+  `There are no nightly numbers for ${coinsOf(series)} yet, and a strategy that goes by them buys nothing without them. The web app's nights job makes them, and its minute job learns how far to trust them. The bot's server does it when they are hours late. Look at the web app's scheduled jobs.`
 
 /** Why nothing at all is bought: every strategy of the run goes by the nightly numbers, and none of its coins has any. Null when that is not so. */
 export function nightsProblem(
@@ -72,7 +72,7 @@ export function nightNews(
     const age = Math.floor((now - ts) / DAY_MS)
     return now - ts > LEARNING_OLD_MS
       ? [
-          `The nightly numbers for ${coinsOf([series])} are ${age === 1 ? "one night" : `${age} nights`} old: the newest are of ${new Date(ts).toISOString().slice(0, 10)}. The bot trades on with them. Look at the web app's scheduled jobs: the nights job makes new ones.`,
+          `The nightly numbers for ${coinsOf([series])} are ${age === 1 ? "one night" : `${age} nights`} old: the newest are of ${new Date(ts).toISOString().slice(0, 10)}. The bot trades on with them. The web app's nights job makes new ones, and the bot's server does it when that job is hours late. Look at the web app's scheduled jobs.`,
         ]
       : []
   })

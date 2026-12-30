@@ -57,11 +57,16 @@
  * @property {Doubt} jobs
  * @property {Doubt} recorder
  * @property {boolean} isLearningOld Whether the owner was told that the learning is old or gone.
+ * @property {boolean} isStandingIn Whether the owner was told that the bot's server learns in place of the web app.
  * @property {Partial<Record<BotSide, SideMemory>>} bots
  * @property {ServerFacts | null} server
  * @property {number} restartedTs When the bot was last started again by itself.
  * @property {string | null} ready The version that the owner was told of.
  * @property {string | null} failedMove
+ *
+ * @typedef {object} Learning What the bots trade by.
+ * @property {string | null} problem What is wrong with it. Null when it is up to date.
+ * @property {string | null} idle The jobs of the web app that should learn it and have not for a day and a half, in a sentence. Null when all do.
  *
  * @typedef {object} SideFacts
  * @property {BotStatus} status
@@ -74,7 +79,7 @@
  * @property {ServerFacts | null} server
  * @property {BotRelease | null} release
  * @property {Health | null} [health]
- * @property {{ problem: string | null } | null} [learning] What is wrong with the learning that the bots trade by. Null when no bot trades or nobody can tell.
+ * @property {Learning | null} [learning] Null when no bot trades or nobody can tell.
  */
 import { DAY_PAUSE } from "@ktrader/core/bot"
 import { DOLLAR } from "@ktrader/core/units"
@@ -103,6 +108,7 @@ const NOTHING = {
   jobs: { last: [], told: [] },
   recorder: { last: [], told: [] },
   isLearningOld: false,
+  isStandingIn: false,
   bots: {},
   server: null,
   restartedTs: 0,
@@ -423,7 +429,7 @@ const HEALTH_NAMES = {
   jobs: {
     bad: "ktrader: a scheduled job of the web app needs a look",
     good: "ktrader: the scheduled jobs are well again",
-    more: "The bots go on with what was learned last.",
+    more: "The bots trade on. When nothing new has been learned for hours, the bot's server learns by itself.",
   },
   recorder: {
     bad: "ktrader: the recorder needs a look",
@@ -474,6 +480,59 @@ function newsOfHealth(what, { wrong, says }, { last, told }, ts) {
               ].join("\n\n"),
             },
           ],
+  }
+}
+
+/**
+ * One message at most. Learning that is up to date while the web app does not learn is the
+ * work of the bot's server (`apps/bot/src/self-learning.ts`).
+ *
+ * @param {Learning} learning
+ * @param {Pick<Memory, "isLearningOld" | "isStandingIn">} memory
+ * @param {number} now
+ * @returns {{ memory: Pick<Memory, "isLearningOld" | "isStandingIn">, messages: Message[] }}
+ */
+function newsOfLearning(
+  { problem, idle },
+  { isLearningOld, isStandingIn },
+  now
+) {
+  const isOld = problem !== null
+  // While nobody learns, the server does not stand in. What was told of it stands.
+  const standsIn = isOld ? isStandingIn : Boolean(idle)
+  /** @type {(id: string, subject: string, text: string) => Message[]} */
+  const say = (id, subject, text) => [
+    { id: `learning-${id}-${now}`, subject: `ktrader: ${subject}`, text },
+  ]
+  /** @type {Message[]} */
+  let messages = []
+  if (isOld && !isLearningOld)
+    messages = say(
+      "old",
+      "what the bots have learned is old or gone",
+      `${problem}\n\nAnother message comes when the learning is up to date again.`
+    )
+  else if (standsIn && !isStandingIn)
+    messages = say(
+      "by-itself",
+      "the bot's server learns in place of the web app",
+      `${idle}\n\nThe bot's server has taken over the learning for what the bots trade, so they go by new numbers. The pages of the web app get no new results until its scheduled jobs work again.\n\n"What to do when an alarm goes off" in docs/operations.md has the steps. Another message comes when the web app learns again.`
+    )
+  else if (isLearningOld && !isOld)
+    messages = say(
+      "fresh",
+      "the learning is up to date again",
+      "The bots trade by what was learned from the newest results. You do not have to do anything."
+    )
+  else if (isStandingIn && !standsIn)
+    messages = say(
+      "by-the-web-app",
+      "the web app learns again",
+      "Its scheduled jobs work again, and the bot's server has stopped learning in their place. You do not have to do anything."
+    )
+  return {
+    memory: { isLearningOld: isOld, isStandingIn: standsIn },
+    messages,
   }
 }
 
@@ -548,19 +607,9 @@ export function newsFor(
   }
 
   if (learning) {
-    next.isLearningOld = learning.problem !== null
-    if (learning.problem !== null && !memory.isLearningOld)
-      messages.push({
-        id: `learning-old-${now}`,
-        subject: "ktrader: what the bots have learned is old or gone",
-        text: `${learning.problem}\n\nAnother message comes when the learning is up to date again.`,
-      })
-    if (learning.problem === null && memory.isLearningOld)
-      messages.push({
-        id: `learning-fresh-${now}`,
-        subject: "ktrader: the learning is up to date again",
-        text: "The bots trade by what was learned from the newest results. You do not have to do anything.",
-      })
+    const news = newsOfLearning(learning, memory, now)
+    Object.assign(next, news.memory)
+    messages.push(...news.messages)
   }
 
   if (release) {

@@ -63,6 +63,19 @@ export const readRun = async (
   job: JobName
 ): Promise<JobRun | null> => (await documentOf(job).load(store)).value
 
+/** The jobs that learn what a bot trades by, so those that its server stands in for. */
+export type LearningJob = "minute" | "nights"
+
+/**
+ * When one of them last did its part of the learning, as far as its note says. The minute
+ * job learns also in a run that fails at something else (`runMinute`). Null when nobody can
+ * tell.
+ */
+export const learnedTs = (
+  job: LearningJob,
+  run: JobRun | null
+): number | null => (job === "minute" ? run?.lastTs : run?.goodTs) ?? null
+
 /** How every job last did. Null for one that has not ended a run yet. */
 export async function readRuns(
   store: DocumentStore

@@ -27,10 +27,16 @@ import {
 
 import { legsOf } from "@ktrader/core/plan-legs"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
+import { learnedTs, readRun } from "@ktrader/live/jobs/runs"
 import { createNightlyReader } from "@ktrader/live/nightly-numbers"
 import { readLearning } from "@ktrader/live/trust"
 
-import { learnedNews, seriesLearned } from "../../src/inputs"
+import {
+  learnedNews,
+  LEARNING_OLD_MS,
+  minuteOf,
+  seriesLearned,
+} from "../../src/inputs"
 import { newsFor, readMemory, SIDES } from "./messages.mjs"
 
 import { reasonOf } from "../../src/log"
@@ -98,9 +104,33 @@ async function endOf(store, side, status, runId) {
 }
 
 /**
+ * The jobs of the web app that have not learned for as long as it takes to call learning
+ * old, in a sentence each. Null when there is none. A job without a note is not named:
+ * nobody can tell since when.
+ *
+ * @param {DocumentStore} store
+ * @param {readonly import("@ktrader/live/jobs/runs").LearningJob[]} jobs
+ * @param {number} now
+ */
+async function idleJobs(store, jobs, now) {
+  const says = await Promise.all(
+    jobs.map(async (job) => {
+      const ts = learnedTs(job, await readRun(store, job))
+      return ts !== null && now - ts > LEARNING_OLD_MS
+        ? [
+            `The web app's ${job} job has not done its work since ${minuteOf(ts)}.`,
+          ]
+        : []
+    })
+  )
+  return says.flat().join(" ") || null
+}
+
+/**
  * What is wrong with the learning that the bots trade by, and with the nightly numbers
- * where a strategy goes by them, in the bot's own words. Null while no run is on, and
- * when it cannot be read: then nobody can tell.
+ * where a strategy goes by them, in the bot's own words, and which jobs of the web app
+ * leave it to the bot's server. Null while no run is on, and when it cannot be read: then
+ * nobody can tell.
  *
  * @param {DocumentStore} store
  * @param {Record<BotSide, BotStatus | null>} statuses
@@ -128,7 +158,14 @@ async function learningOf(store, statuses, now) {
       nightly.length > 0 &&
         nightNews(await createNightlyReader(store)(), nightly, now),
     ].filter(Boolean)
-    return { problem: problems.length === 0 ? null : problems.join(" ") }
+    return {
+      problem: problems.length === 0 ? null : problems.join(" "),
+      idle: await idleJobs(
+        store,
+        nightly.length > 0 ? ["minute", "nights"] : ["minute"],
+        now
+      ),
+    }
   } catch (error) {
     process.stderr.write(`The learning could not be read: ${reasonOf(error)}\n`)
     return null
