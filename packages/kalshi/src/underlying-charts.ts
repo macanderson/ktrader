@@ -42,7 +42,7 @@ export interface UnderlyingChart extends Pick<Coin, "name" | "source"> {
   tradingHours: Timetable
   /** Its 15-minute series: each chart draws one value a second for the hour up to the close. Null: Kalshi has no such charts. */
   seconds: string | null
-  /** The charts of seconds end when they are asked for, and an older one is empty. So what nobody reads within the hour is gone. */
+  /** The charts of seconds show the hour before the request, and nothing once the market has closed. So what nobody reads by then is gone. */
   isLiveOnly?: true
   minutes: MinuteCharts
   /** For how long after the market closes its closing value is still worked out. Contracts on the close settle on it. */

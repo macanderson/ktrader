@@ -67,7 +67,7 @@ describe("the events of a day", () => {
       }
   })
 
-  it("asks twice an hour for charts that only show the hour before the request", () => {
+  it("asks twice an hour for charts that only show the hour before the request, and before the market closes", () => {
     const day = tickers("NDQ", utc(12, 29), "seconds")
     expect(day).toHaveLength(13)
     expect(day.slice(0, 2)).toEqual([
@@ -75,6 +75,10 @@ describe("the events of a day", () => {
       "KXNDQ15M-26DEC291530",
     ])
     expect(day.at(-1)).toBe("KXNDQ15M-26DEC291000")
+    const last = chartEventsOf(rowOf("NDQ"), utc(12, 29)).find(
+      ({ ticker }) => ticker === day[0]
+    )
+    expect(last?.readyTs).toBe(utc(12, 29, 20, 50))
   })
 
   it("ends with the last contracts of a day that is cut short", () => {
@@ -125,6 +129,7 @@ describe("the events of a day", () => {
       draws: "minutes",
       fromTs: utc(8, 10, 21),
       closeTs: utc(8, 11, 21),
+      readyTs: utc(8, 11, 21, 6),
     })
   })
 

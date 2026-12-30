@@ -32,7 +32,14 @@ export interface ChartEvent {
   /** Its chart covers the time from here to its close. */
   fromTs: number
   closeTs: number
+  /** When to ask for its chart. */
+  readyTs: number
 }
+
+/** How long after its close a chart is whole. An index is worked out for a few minutes more. */
+const WHOLE_AFTER_MS = 6 * MINUTE
+/** A chart that is only drawn while the market is open has to be asked for before the close. */
+const LIVE_BEFORE_MS = 10 * MINUTE
 
 const two = (value: number): string => String(value).padStart(2, "0")
 
@@ -56,10 +63,11 @@ type Open = ReturnType<typeof tradingStretches>
  */
 function secondEvents(
   series: string,
-  step: number,
+  isLiveOnly: boolean,
   day: number,
   open: Open
 ): ChartEvent[] {
+  const step = isLiveOnly ? HOUR / 2 : HOUR
   const events: ChartEvent[] = []
   for (let part = day; part < day + DAY; part += step) {
     const closeTs = Math.max(
@@ -74,6 +82,7 @@ function secondEvents(
       draws: "seconds",
       fromTs: closeTs - HOUR,
       closeTs,
+      readyTs: closeTs + (isLiveOnly ? -LIVE_BEFORE_MS : WHOLE_AFTER_MS),
     })
   }
   return events
@@ -106,7 +115,13 @@ function minuteEvents(
       if (!open.some(([start, end]) => start < closeTs && end > fromTs))
         continue
       const ticker = tickerOf(minutes.ticker, closeTs)
-      events.set(ticker, { ticker, draws: "minutes", fromTs, closeTs })
+      events.set(ticker, {
+        ticker,
+        draws: "minutes",
+        fromTs,
+        closeTs,
+        readyTs: closeTs + WHOLE_AFTER_MS,
+      })
     }
   }
   return [...events.values()]
@@ -128,9 +143,9 @@ function wallClock(midnight: number, minute: number): number {
 export function chartEventsOf(row: UnderlyingChart, day: number): ChartEvent[] {
   const open = tradingStretches(row.tradingHours, day, day + DAY)
   if (open.length === 0) return []
-  const step = row.isLiveOnly ? HOUR / 2 : HOUR
+  const { seconds, isLiveOnly = false } = row
   return [
-    ...(row.seconds === null ? [] : secondEvents(row.seconds, step, day, open)),
+    ...(seconds === null ? [] : secondEvents(seconds, isLiveOnly, day, open)),
     ...minuteEvents(row, day, open),
   ].sort((a, b) => b.closeTs - a.closeTs)
 }

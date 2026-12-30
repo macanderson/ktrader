@@ -13,7 +13,7 @@
     { "path": "/api/cron/scores", "schedule": "27,57 * * * *" },
     { "path": "/api/cron/watch", "schedule": "12,42 * * * *" },
     { "path": "/api/cron/candidates", "schedule": "19,49 * * * *" },
-    { "path": "/api/cron/underlying-values", "schedule": "8,38 * * * *" }
+    { "path": "/api/cron/underlying-values", "schedule": "26,56 * * * *" }
   ],
   "functions": {
     "app/api/stream/route.ts": {

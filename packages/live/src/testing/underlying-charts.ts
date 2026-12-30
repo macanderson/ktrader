@@ -2,6 +2,7 @@
  * Charts as Kalshi draws them of the events of an underlying, with made-up prices. For
  * the tests of `jobs/underlying-values.ts` and of whoever reads what it saved.
  */
+import { isTrading } from "@ktrader/core/trading-hours"
 import { KalshiError } from "@ktrader/kalshi/rest"
 import type { KalshiRest } from "@ktrader/kalshi/rest"
 import { UNDERLYING_CHARTS } from "@ktrader/kalshi/underlying-charts"
@@ -71,13 +72,11 @@ export function fakeCharts({
         const { row, event } = found
         const everyMs = event.draws === "seconds" ? SECOND : MINUTE
         const length = event.closeTs - event.fromTs
-        const isPast = Math.floor(now() / DAY) > Math.floor(event.closeTs / DAY)
-        // A chart that only shows the hour before the request is empty a day later.
-        const to = row.isLiveOnly && everyMs === SECOND ? now() : event.closeTs
-        const from =
-          row.isLiveOnly && everyMs === SECOND && isPast
-            ? to
-            : Math.max(to - length, since)
+        // A chart that only shows the hour before the request is empty once the market has closed.
+        const isLive = row.isLiveOnly && everyMs === SECOND
+        const isEmpty = isLive && !isTrading(row.tradingHours, now())
+        const to = isLive ? now() : event.closeTs
+        const from = isEmpty ? to : Math.max(to - length, since)
         const timeseries: { t: number; v: number }[] = []
         for (
           let t = Math.ceil(from / everyMs) * everyMs;

@@ -368,6 +368,22 @@ describe("what Kalshi does not have or refuses", () => {
     expect(second.asked).not.toContain("KXNDQ15M-26DEC291200")
   })
 
+  it("asks before the close for seconds that are gone after it", async () => {
+    vi.setSystemTime(utc(12, 29, 20, 56))
+    await run({}, { rows: [NASDAQ] })
+    const before = await day("NDQ", utc(12, 29))
+    expect(before?.events).toContain("KXNDQ15M-26DEC291600")
+    expect(before?.seconds[0]?.values).toHaveLength(3_600)
+    // The day's chart brings the last four minutes.
+    vi.setSystemTime(utc(12, 29, 21, 26))
+    const { asked } = await run({}, { rows: [NASDAQ] })
+    expect(asked).toEqual(["KXNASDAQ100-26DEC29H1600"])
+    expect((await day("NDQ", utc(12, 29)))?.minutes.at(-1)).toMatchObject({
+      from: utc(12, 29, 20, 56),
+      values: { length: 4 },
+    })
+  })
+
   it("keeps the seconds of the Nasdaq whole when a run comes later than the one before", async () => {
     for (const minutes of [0, 34, 66, 60 + 38]) {
       vi.setSystemTime(NOW + minutes * MINUTE)

@@ -17,7 +17,7 @@ only check the secret, call the job, log one line and answer with its report.
 | `/api/cron/scores`            | at 27 and 57 past     | 800 s | Tests every strategy, and our setups, on the saved days  |
 | `/api/cron/watch`             | at 12 and 42 past     | 800 s | Gives the signs of the watch the days saved since        |
 | `/api/cron/candidates`        | at 19 and 49 past     | 800 s | Judges the candidate rules on the days saved since       |
-| `/api/cron/underlying-values` | at 8 and 38 past      | 800 s | Saves the prices of Kalshi's other underlyings           |
+| `/api/cron/underlying-values` | at 26 and 56 past     | 800 s | Saves the prices of Kalshi's other underlyings           |
 
 The schedules and limits are in `apps/web/vercel.json`. A test
 (`apps/web/app/api/cron/vercel.test.ts`) fails when that file and the routes disagree.
@@ -94,8 +94,8 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   clients (`packages/live/src/jobs/kalshi.ts`): one for bulk reading at 20 tokens a
   second, one for the few quick reads at 10. With the recorder's shifts at 8 that is 38, below
   the 40 a second the project allows itself. Learning, the datasets, the archive, the
-  nights and the prices of the underlyings share one lease, `jobs/leases/kalshi.json`, so only one of them reads in
-  bulk at a time. All but learning wait up to five minutes for their
+  nights and the prices of the underlyings share one lease, `jobs/leases/kalshi.json`,
+  so only one of them reads in bulk at a time. All but learning wait up to five minutes for their
   turn, and say in the lease that somebody waits. Learning then starts no new step,
   so they get in between two steps. A job whose turn did not come reports `busy` and
   tries again on its next run. A lease runs out by itself soon after its job's time
@@ -544,8 +544,8 @@ keeps them. This job saves them, so that a later study of such contracts has the
   one that no contract settles on, so those values are left out, and the time is written
   down as closed. Open time without a value is a gap. A closing value that is worked out
   after the close is kept (`closingMs`). A holiday that a row does not know is read like any day.
-- **The newest first, then back.** A chart is asked for six minutes after its event closed. When
-  nothing is due the job goes back day by day, the newest day of all underlyings first, until
+- **The newest first, then back.** A chart is asked for six minutes after its event closed
+  (`readyTs`; the exception is below). When nothing is due the job goes back day by day, the newest day of all underlyings first, until
   five trading days in a row had no chart. `jobs/underlying-values.json` remembers how far it
   came, which days may still get values and which events were missing. When it is lost the
   days are gone through again: what they hold is not asked for again.
@@ -554,8 +554,10 @@ keeps them. This job saves them, so that a later study of such contracts has the
   its close is asked for only once. One that the code cannot read is asked for every day,
   until the code can: the report names it in `problem`.
 - **Charts that nobody can read later.** The seconds of the Nasdaq 100 (`isLiveOnly`) are
-  drawn for the hour before the request only. They are asked for in every run, so two runs in a
-  row that fail leave a gap that only the minutes fill.
+  drawn for the hour before the request, and no more once the market has closed. So every run
+  asks for them while it is open, the last one four minutes before the close: that is why the
+  job starts at 26 and 56 past. When that last run fails, or any two in a row, only the
+  minutes fill the gap.
 - **What it asks of Kalshi.** It reads at the pace of the bulk readers, under their lease, for
   300 requests or four minutes in a run. An hour of trading brings about 25 new charts. Three
   answers in a row that fail end the run. When Kalshi asks for fewer requests, nothing is read for

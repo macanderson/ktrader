@@ -70,11 +70,19 @@ it("tells which days of an underlying are saved, and none of its prices", async 
     name: "Gold",
     source: "pyth",
     every: "second",
-    firstDay: "2026-12-18",
+    firstDay: "2026-12-17",
     lastDay: "2026-12-28",
-    // Those of this week whose missing charts are asked for once more tomorrow, and today.
-    openDays: ["2026-12-22", "2026-12-23", "2026-12-28"],
-    daysWithoutPrices: ["2026-12-18", "2026-12-20", "2026-12-21"],
+    // Those of the last seven days whose missing charts are asked for once more tomorrow,
+    // Sunday evening, which is also in the chart of Monday, and Monday, which goes on.
+    openDays: [
+      "2026-12-20",
+      "2026-12-21",
+      "2026-12-22",
+      "2026-12-23",
+      "2026-12-27",
+      "2026-12-28",
+    ],
+    daysWithoutPrices: ["2026-12-17", "2026-12-18"],
     oldestPrice: "2026-12-24T00:00:01.000Z",
     newestPrice: "2026-12-28T19:00:00.000Z",
     isGoingBack: false,

@@ -56,8 +56,6 @@ const DAY = 24 * HOUR
 const MOST_REQUESTS = 300
 /** Nobody else reads Kalshi's past meanwhile, and a job that waits for its turn gives up after five minutes. */
 const TURN_MS = 240 * SECOND
-/** How long after its close a chart is asked for. An index is worked out for a few minutes more. */
-const WHOLE_AFTER_MS = 6 * MINUTE
 /** When to ask a second time for a chart that was missing, and for one that Kalshi could not answer for. */
 const MISSING_AGAIN_MS = DAY
 const FAILED_AGAIN_MS = 20 * MINUTE
@@ -266,6 +264,14 @@ class Reading {
     }
     if (dueTs === Infinity) delete own.open[name]
     else own.open[name] = dueTs
+    const saved = this.days.get(day)
+    const isEmpty =
+      dueTs === Infinity &&
+      saved &&
+      knownIn(saved) === null &&
+      chartEventsOf(row, day).length > 0
+    const others = own.empty.filter((other) => other !== name)
+    own.empty = isEmpty ? [...others, name].sort() : others
   }
 
   /** From when on the day has something to ask for. Infinity when it is finished. */
@@ -286,12 +292,12 @@ class Reading {
     const waiting = { seconds: 0, minutes: 0 }
     let nextTs = Infinity
     for (const event of all) {
-      const { ticker, draws, closeTs } = event
+      const { ticker, draws, readyTs } = event
       if (name < (own.ends[draws] ?? "")) continue
       if (saved.events.includes(ticker)) found[draws]++
       else if (saved.without.includes(ticker)) missing[draws]++
       else {
-        let dueTs = own.again[ticker] ?? closeTs + WHOLE_AFTER_MS
+        let dueTs = own.again[ticker] ?? readyTs
         if (dueTs > clock.now()) {
           if (own.again[ticker] === undefined) waiting[draws]++
           else missing[draws]++
@@ -308,12 +314,6 @@ class Reading {
       }
     }
 
-    const isEmpty =
-      all.length > 0 &&
-      found.seconds + found.minutes === 0 &&
-      nextTs === Infinity
-    const others = own.empty.filter((other) => other !== name)
-    own.empty = isEmpty ? [...others, name].sort() : others
     if (name === own.from)
       for (const draws of DRAWS) {
         if (found[draws] > 0) own.missed[draws] = []
@@ -430,6 +430,7 @@ class Reading {
       const day = charts ? withUnderlyingValues(before, charts) : before
       if (charts) {
         await saveUnderlyingDay(this.request.store, day)
+        this.days.set(start, day)
         this.did.days++
       }
       const known = knownIn(day)
