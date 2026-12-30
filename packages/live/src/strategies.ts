@@ -13,7 +13,6 @@
 import type { MarketBars, RuleMarket } from "@ktrader/core"
 import { newYorkDay } from "@ktrader/core"
 import { trustOn } from "@ktrader/core/learning/trust"
-import { wasQuiet } from "@ktrader/core/live/calendar"
 import { type Numbers, numbersOf } from "@ktrader/core/pricing/nightly"
 import { isLadder } from "@ktrader/core/rules/ladder"
 import { withWindowStrikes } from "@ktrader/core/sim/ladder-hour"
@@ -50,7 +49,8 @@ import {
   RESULT_WAIT_MS,
   stepOf,
 } from "./bars"
-import { eventsBetween, readCalendarLog } from "./calendar-log"
+import { dayOfClose } from "./jobs/saved-days"
+import { type QuietTimes, readQuietTimes } from "./news-days"
 import { readTrust, type TrustState } from "./trust"
 
 /** Raise this when the same prices would lead to other results than before. */
@@ -194,17 +194,19 @@ export async function advanceStrategies(
   if (!next) return false
 
   const rules = followed.map(({ hash, rule }) => ({ id: hash, rule }))
-  const calendarLog = await readCalendarLog(store)
+  /** By UTC day. A day that nobody kept has none, and then no version stays out. */
+  const quietTimes = new Map<number, QuietTimes | undefined>()
   const traded = new Map<string, DayTally[]>()
   for (const markets of byClose(next.bars)) {
     const { openTs, closeTs } = markets[0] ?? { openTs: 0, closeTs: 0 }
-    // From before the log nobody knows when news was due, and no version stays out.
-    const events = eventsBetween(calendarLog, openTs, closeTs) ?? []
+    const day = dayOfClose(closeTs)
+    if (!quietTimes.has(day))
+      quietTimes.set(day, (await readQuietTimes(store, day)) ?? undefined)
     const window = playEvent(
       markets,
       rules,
       () => trustOn(trust.nights, openTs),
-      (ts) => wasQuiet(events, ts)
+      quietTimes.get(day)
     )
     if (!window) continue
     for (const [hash, trades] of window.trades)

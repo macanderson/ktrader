@@ -86,10 +86,11 @@ export function playWindow(
 export function playEvent(
   markets: readonly MarketBars[],
   rules: readonly NamedRule[],
-  trustIn: TrustIn
+  trustIn: TrustIn,
+  isQuiet: IsQuiet = NEVER_QUIET
 ): PastWindow | null {
   const [first, ...others] = markets.map((one) =>
-    playWindow(one, rules, trustIn)
+    playWindow(one, rules, trustIn, isQuiet)
   )
   if (!first) return null
   const trades = new Map<string, readonly BacktestTrade[]>(first.trades)
@@ -98,6 +99,6 @@ export function playEvent(
       trades.set(ruleId, [...(trades.get(ruleId) ?? []), ...made])
   for (const { id, rule } of rules)
     if (isLadder(rule))
-      trades.set(id, tradesOf(rule, markets, trustIn, NEVER_QUIET))
+      trades.set(id, tradesOf(rule, markets, trustIn, isQuiet))
   return { ...first, trades }
 }

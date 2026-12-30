@@ -1,8 +1,14 @@
 import type { CalendarEvent } from "@ktrader/core"
+import { wasQuiet } from "@ktrader/core/live/calendar"
 import { describe, expect, it } from "vitest"
 
 import { blobLike } from "./jobs/testing/market"
-import { keepNewsDays, newsDayDocument, readQuietTimes } from "./news-days"
+import {
+  keepNewsDays,
+  newsDayDocument,
+  readKnownEvents,
+  readQuietTimes,
+} from "./news-days"
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -137,5 +143,77 @@ describe("readQuietTimes", () => {
     expect(await readQuietTimes(store, PLACE)).toBeNull()
     // The day after it is known all the same.
     expect(await readQuietTimes(store, PLACE + 1)).not.toBeNull()
+  })
+})
+
+describe("readKnownEvents", () => {
+  const at = (hours: number): number => MIDNIGHT + hours * HOUR
+  const known = ({ id, quietFrom, quietTo }: CalendarEvent) => ({
+    id,
+    quietFrom,
+    quietTo,
+  })
+  const [cpi, fed, talk] = [
+    event("cpi", at(13)),
+    event("fed", at(19)),
+    event("talk", at(12)),
+  ]
+
+  it("says since when the calendar had each event, and until when one that did not stay", async () => {
+    const store = blobLike()
+    await keepNewsDays(store, at(-6), [cpi, fed])
+    await keepNewsDays(store, at(6), [cpi, fed, talk])
+    // In its quiet time the office moved the first one, and the second was away for an hour.
+    const moved = event("cpi", at(15))
+    await keepNewsDays(store, cpi.ts, [moved])
+    await keepNewsDays(store, cpi.ts + HOUR, [moved, fed])
+    expect(await readKnownEvents(store, PLACE)).toEqual([
+      { ...known(cpi), knownFrom: at(-6), knownTo: cpi.ts },
+      { ...known(fed), knownFrom: at(-6), knownTo: cpi.ts },
+      // It was over when the calendar did not name it any more.
+      { ...known(talk), knownFrom: at(6) },
+      { ...known(moved), knownFrom: cpi.ts },
+      { ...known(fed), knownFrom: cpi.ts + HOUR },
+    ])
+  })
+
+  it("is quiet in a test at the moments at which a bot was", async () => {
+    const store = blobLike()
+    // Quiet over the midnights at both ends. The second one is called off a day later.
+    const night = { ...event("night", at(0)), quietTo: at(2) }
+    const end = { ...event("end", at(24)), quietFrom: at(23), quietTo: at(26) }
+    await keepNewsDays(store, at(-6), [night, cpi])
+    await keepNewsDays(store, at(1), [cpi, talk, end])
+    await keepNewsDays(store, at(12) + 10 * MINUTE, [fed, end])
+    await keepNewsDays(store, at(18), [fed, end, cpi])
+    await keepNewsDays(store, at(25), [])
+    for (const place of [PLACE, PLACE + 1]) {
+      const events = await readKnownEvents(store, place)
+      const isQuiet = await readQuietTimes(store, place)
+      if (!events || !isQuiet) throw new Error("The day was kept.")
+      const moments = Array.from(
+        { length: (24 * HOUR) / MINUTE },
+        (_, i) => place * DAY + i * MINUTE
+      )
+      const quiet = moments.filter(isQuiet)
+      expect(quiet.length).toBeGreaterThan(0)
+      expect(moments.filter((ts) => wasQuiet(events, ts))).toEqual(quiet)
+    }
+    // Both days in one test: what the first one says of the last event ends with it.
+    const both = (
+      await Promise.all(
+        [PLACE, PLACE + 1].map((place) => readKnownEvents(store, place))
+      )
+    ).flatMap((events) => events ?? [])
+    expect(wasQuiet(both, at(25) - 1)).toBe(true)
+    expect(wasQuiet(both, at(25))).toBe(false)
+  })
+
+  it("tells a day without news from one that nobody kept", async () => {
+    const store = blobLike()
+    await keepNewsDays(store, MIDNIGHT + 1, [cpi])
+    expect(await readKnownEvents(store, PLACE)).toBeNull()
+    expect(await readKnownEvents(store, PLACE + 1)).toEqual([])
+    expect(await readKnownEvents(store, PLACE + 2)).toBeNull()
   })
 })

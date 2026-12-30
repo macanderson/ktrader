@@ -1,4 +1,4 @@
-import type { MarketBars, Rule } from "@ktrader/core"
+import type { CalendarEvent, MarketBars, Rule } from "@ktrader/core"
 import { BOT_REACTION } from "@ktrader/core"
 import { learnFrom, trustOn } from "@ktrader/core/learning/trust"
 import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
@@ -19,7 +19,7 @@ import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
 import type { BarsLoader } from "./bars"
-import { type CalendarLog, NEWS_MEMORY } from "./calendar-log"
+import { keepNewsDays } from "./news-days"
 import type { FollowedVersion } from "./strategies"
 import { advanceStrategies, readStrategies, seriesOfMarket } from "./strategies"
 import { fakePast, windowAt } from "./testing/fake-past"
@@ -225,33 +225,33 @@ describe("advanceStrategies", () => {
     expect(version?.days).toEqual(tallyDays(trades))
   })
 
-  it("stays out around news as far back as anybody wrote down when it was due", async () => {
+  it("stays out around news on the days whose calendar was kept, as the bot did", async () => {
     const careful = versionOf(ruleWith({ filters: { skipNews: true } }))
-    const since = CLOSE - 10 * DAY
-    const quietFor = (from: number, hours: number) => ({
-      id: `news-${from}`,
-      quietFrom: from,
-      quietTo: from + hours * HOUR,
-      knownFrom: since,
+    const newsAt = (ts: number): CalendarEvent => ({
+      id: `news-${ts}`,
+      ts,
+      title: "A made-up number",
+      source: "Test",
+      url: null,
+      impact: 3,
+      topic: "inflation",
+      quietFrom: ts - HOUR,
+      quietTo: ts + HOUR,
+      exact: true,
     })
-    const calendarLog: CalendarLog = {
-      since,
-      events: [
-        quietFor(CLOSE - 5 * DAY, 2),
-        // The calendar got this one an hour late, so the bot was still in the market then.
-        { ...quietFor(CLOSE - 3 * DAY, 2), knownFrom: CLOSE - 3 * DAY + HOUR },
-        // Its quiet time reaches back to before the log: only the windows after that know it.
-        quietFor(since - HOUR, 2),
-      ],
-    }
     const store = memoryStore()
-    await store.write(NEWS_MEMORY, JSON.stringify({ calendarLog }))
+    const midnight = Date.UTC(2026, 11, 20)
+    await keepNewsDays(store, midnight - HOUR, [newsAt(midnight + 10 * HOUR)])
+    // The calendar got the second one late, so the bot was still in the market before that.
+    await keepNewsDays(store, midnight + 15 * HOUR, [
+      newsAt(midnight + 15 * HOUR),
+    ])
     const { load } = fakePast()
     await catchUp(store, load, NOW, [UP, careful])
     expect((await statsOf(store, UP))?.trades).toBe(45 * 96)
-    expect((await statsOf(store, careful))?.trades).toBe(45 * 96 - 8 - 4 - 4)
+    expect((await statsOf(store, careful))?.trades).toBe(45 * 96 - 8 - 4)
 
-    // Without a log it trades as it always did.
+    // Where nobody kept a day it trades as it always did.
     const unknown = memoryStore()
     await catchUp(unknown, load, NOW, [UP, careful])
     const [up, same] = (await read(unknown))?.versions ?? []

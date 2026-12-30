@@ -42,17 +42,17 @@ export interface CalendarEvent {
 }
 
 /**
- * A scheduled event as the calendar of the live engine had it, for tests on past days:
- * what keeps a rule out, and since when that was known. The id says what it was. An
- * event that left the calendar and came back can be listed once for each time.
+ * A scheduled event for a test on a past day: when it keeps a rule out, and between which
+ * moments the calendar of the bots is known to have had it. The id says what it was. An
+ * event that left the calendar and came back is there once for each time.
  */
 export interface KnownEvent extends Pick<
   CalendarEvent,
   "id" | "quietFrom" | "quietTo"
 > {
-  /** Epoch ms: since when the calendar had it. Nothing that happens before may use it. */
+  /** Epoch ms. A look before this moment may not use it. */
   knownFrom: number
-  /** Since when the calendar did not have it any more. Missing when it stayed until its quiet time was over. */
+  /** From this moment on it is not known to be there. Missing when it stayed until its quiet time was over. */
   knownTo?: number
 }
 

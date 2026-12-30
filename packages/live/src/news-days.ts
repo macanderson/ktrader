@@ -7,11 +7,17 @@
  *
  * The news job writes the documents of today and tomorrow whenever it has asked the
  * offices for their dates, which is every six hours at least (`jobs/news.ts`), so a day
- * is there before it begins. The judge of the candidates reads them
- * (`jobs/candidates.ts`). A day from before they were kept never gets one: what a bot
+ * is there before it begins. The judge of the candidates (`jobs/candidates.ts`) and the
+ * record of the strategies (`strategies.ts`) read them, and the history job copies what
+ * they say to each day that it saves, for the backtests (`jobs/history.ts`). A day from before they were kept never gets one: what a bot
  * knew on it is gone.
  */
-import type { CalendarEvent, Impact, NewsTopic } from "@ktrader/core"
+import type {
+  CalendarEvent,
+  Impact,
+  KnownEvent,
+  NewsTopic,
+} from "@ktrader/core"
 import { isQuiet } from "@ktrader/core/live/calendar"
 import type { DocumentStore, JsonDocument } from "@ktrader/db"
 import { jsonDocument, updateDocument } from "@ktrader/db"
@@ -114,16 +120,59 @@ export async function keepNewsDays(
 export type QuietTimes = (ts: number) => boolean
 
 /**
- * The quiet times of the UTC day `place`. Null when nobody kept them: without a reading
+ * The readings of the UTC day `place`. Null when nobody kept them: without a reading
  * from before the day began, nobody knows what a bot went by in its first hours.
  */
+async function readReadings(
+  store: DocumentStore,
+  place: number
+): Promise<NewsReading[] | null> {
+  const { value } = await newsDayDocument(place).load(store)
+  const readings = value?.readings ?? []
+  return readings.some(({ ts }) => ts <= place * DAY) ? readings : null
+}
+
+/** The quiet times of the UTC day `place`. Null when nobody kept them. */
 export async function readQuietTimes(
   store: DocumentStore,
   place: number
 ): Promise<QuietTimes | null> {
-  const { value } = await newsDayDocument(place).load(store)
-  const readings = value?.readings ?? []
-  if (!readings.some(({ ts }) => ts <= place * DAY)) return null
-  return (ts) =>
-    isQuiet(readings.findLast((one) => one.ts <= ts)?.events ?? [], ts)
+  const readings = await readReadings(store, place)
+  return (
+    readings &&
+    ((ts) =>
+      isQuiet(readings.findLast((one) => one.ts <= ts)?.events ?? [], ts))
+  )
+}
+
+/**
+ * The same as a list of events, for the saved day of a dataset: at every moment of the
+ * UTC day `place`, `wasQuiet` of the core says of them what `readQuietTimes` says. Null
+ * when nobody kept the day.
+ */
+export async function readKnownEvents(
+  store: DocumentStore,
+  place: number
+): Promise<KnownEvent[] | null> {
+  const readings = await readReadings(store, place)
+  if (!readings) return null
+  const found: Required<KnownEvent>[] = []
+  for (const [i, { ts, events }] of readings.entries()) {
+    // The document of a day says nothing of the day after it. That one has its own.
+    const until = readings[i + 1]?.ts ?? (place + 1) * DAY
+    for (const { id, quietFrom, quietTo } of events) {
+      const before = found.find(
+        (one) =>
+          one.knownTo === ts &&
+          one.id === id &&
+          one.quietFrom === quietFrom &&
+          one.quietTo === quietTo
+      )
+      if (before) before.knownTo = until
+      else found.push({ id, quietFrom, quietTo, knownFrom: ts, knownTo: until })
+    }
+  }
+  return found.map(({ knownTo, ...event }) =>
+    knownTo < event.quietTo ? { ...event, knownTo } : event
+  )
 }
