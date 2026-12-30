@@ -18,6 +18,7 @@ import {
 import type { Context } from "../capabilities/handler"
 import { forModel, invoke } from "../capabilities/invoke"
 import { logError } from "../log"
+import { toJson } from "../secrets"
 
 import type { Said, TurnAsked, TurnSent } from "../../lib/agent/conversation"
 import { PROMPT } from "./prompt"
@@ -52,6 +53,10 @@ const NEW_YORK = new Intl.DateTimeFormat("en-US", {
   dateStyle: "full",
   timeStyle: "short",
 })
+
+/** One event of the stream that the page reads. It can hold the words of a provider's error. */
+export const eventLine = (event: TurnSent): string =>
+  `data: ${toJson(event)}\n\n`
 
 export async function answerMessage(
   asked: TurnAsked,

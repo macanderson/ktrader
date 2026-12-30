@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest"
 
 import type { Clock } from "../clock"
 import { systemClock } from "../clock"
+import { newsDayDocument, readQuietTimes } from "../news-days"
 import { readNewsDocument, runNews } from "./news"
 import type { NewsRequest } from "./news"
 import { blobLike } from "./testing/market"
@@ -153,6 +154,65 @@ describe("runNews", () => {
       id: "bls",
       error: "The office did not answer.",
     })
+  })
+
+  it("keeps what the calendar says of today and tomorrow whenever it asked the offices", async () => {
+    const store = blobLike()
+    const today = Math.floor(NOW / (24 * HOUR))
+    let due = [event("cpi", NOW + 9 * HOUR)]
+    const { request } = sources(
+      () => [],
+      () => due
+    )
+    const readings = async (place: number) =>
+      (await newsDayDocument(place).load(store)).value?.readings.map(
+        ({ ts, events }) => [ts, events.map(({ id }) => id)]
+      )
+    await runNews({ store, ...at(NOW), ...request })
+    // The event is at five past two of the night that follows.
+    expect(await readings(today)).toEqual([[NOW, []]])
+    expect(await readings(today + 1)).toEqual([[NOW, ["cpi"]]])
+
+    // Nobody asked the offices an hour later, so nothing is known of a change.
+    due = []
+    await runNews({ store, ...at(NOW + HOUR), ...request })
+    expect(await readings(today + 1)).toEqual([[NOW, ["cpi"]]])
+    await runNews({ store, ...at(NOW + 6 * HOUR), ...request })
+    expect(await readings(today + 1)).toEqual([
+      [NOW, ["cpi"]],
+      [NOW + 6 * HOUR, []],
+    ])
+    expect(await readQuietTimes(store, today + 1)).not.toBeNull()
+  })
+
+  it("saves the news that a bot goes by also when it could not keep the days, says so, and asks the offices again", async () => {
+    const plain = blobLike()
+    const cpi = event("cpi", NOW + HOUR)
+    const { request, asked } = sources(
+      () => [],
+      () => [cpi]
+    )
+    const refusing: DocumentStore = {
+      ...plain,
+      compareAndSwap: (name, ...rest) =>
+        name.startsWith("news/days/")
+          ? Promise.reject(new Error("The store refused."))
+          : plain.compareAndSwap(name, ...rest),
+    }
+    const first = await runNews({ store: refusing, ...at(NOW), ...request })
+    expect(first.failed).toBe(
+      "What the calendar says of today and tomorrow was not kept. The store refused."
+    )
+    expect(first.did.saved).toBe(true)
+    expect((await readNewsDocument(plain))?.events).toEqual([cpi])
+
+    const next = { store: plain, ...at(NOW + MINUTE), ...request }
+    expect((await runNews(next)).failed).toBeUndefined()
+    expect(asked.calendar).toBe(2)
+    const tomorrow = Math.floor(NOW / (24 * HOUR)) + 1
+    expect(await readQuietTimes(plain, tomorrow)).not.toBeNull()
+    await runNews({ store: plain, ...at(NOW + 2 * MINUTE), ...request })
+    expect(asked.calendar).toBe(2)
   })
 
   it("writes a headline into the journal once", async () => {
