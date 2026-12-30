@@ -87,8 +87,20 @@ export type OrderStyle =
    * have run away by then, and the signal is not looked at again. The signal and
    * the filters are judged at the price on offer, so the bid can be a step below
    * the lowest price of the filter. Only a rule that buys in turns can have it.
+   *
+   * With `bidAt: "below_offer"` that first bid stands at the highest price below the
+   * offer that the market takes, whatever others bid. Where the best bid is there
+   * already, the two are the same. Where it is lower, or where nobody bids at all, the
+   * bid stands alone and is the first in its line. Only an order with `bidFirst` can
+   * have it. Left out, the bid stands at the best bid.
    */
-  | { kind: "take"; maxSlippage: number; upTo?: "edge"; bidFirst?: number }
+  | {
+      kind: "take"
+      maxSlippage: number
+      upTo?: "edge"
+      bidFirst?: number
+      bidAt?: "below_offer"
+    }
   /** Leave an order waiting `offset` cents better than the best bid for that side. No fee on the Bitcoin series, but it may never fill. */
   | {
       kind: "wait"

@@ -22,6 +22,18 @@ const NEWER = [
       order: { kind: "take", maxSlippage: 10, bidFirst: 5 },
     },
   },
+  {
+    id: "bid-below-the-offer",
+    rule: {
+      ...EVERY_MINUTE,
+      order: {
+        kind: "take",
+        maxSlippage: 10,
+        bidFirst: 5,
+        bidAt: "below_offer",
+      },
+    },
+  },
 ] as const
 
 describe("readRule", () => {
@@ -67,6 +79,14 @@ describe("readRule", () => {
       "a bid that goes first without turns",
       { ...rule, order: { kind: "take", maxSlippage: 0, bidFirst: 5 } },
       "order.bidFirst",
+    ],
+    [
+      "a place for a bid that is not sent",
+      {
+        ...rule,
+        order: { kind: "take", maxSlippage: 0, bidAt: "below_offer" },
+      },
+      "order.bidAt",
     ],
   ])("refuses %s", (_name, stored, field) => {
     const read = readRule(stored)

@@ -117,6 +117,12 @@ const biddingFirst = (seconds: number, changes: Partial<Rule> = {}): Rule => ({
   order: { kind: "take", maxSlippage: 10, bidFirst: seconds },
   ...changes,
 })
+const BELOW_OFFER = {
+  kind: "take",
+  maxSlippage: 10,
+  bidFirst: 5,
+  bidAt: "below_offer",
+} as const
 const WAIT = {
   kind: "wait",
   offset: 0,
@@ -1416,6 +1422,94 @@ describe("a turn that bids first", () => {
       bought += without.trades.length
     }
     expect(bought).toBeGreaterThan(100)
+  })
+
+  describe("with its bid one price step below the offer", () => {
+    const below = biddingFirst(5, { maxEntries: 1, order: BELOW_OFFER })
+
+    /** 48 to 50 cents in bars of a second without a trade, except for the ones given by number. */
+    const quiet = (special: Record<number, Row> = {}): MarketBars =>
+      barsFrom(
+        Array.from({ length: 900 }, (_, bar): Row => special[bar] ?? [48, 50]),
+        { stepMs: 1_000 }
+      )
+
+    it("makes the same money on bars of a minute as without the bid, also where the gap is wide", () => {
+      const markets = fairMarkets({
+        seed: 43,
+        count: 200,
+        bars: 15,
+        stepMs: 60_000,
+        spread: 3,
+      }).map(withOdds)
+      const trust = trusting(1)
+      const entry = { kind: "edge", minEdge: 1, odds: "blended" } as const
+      const money = (bars: MarketBars, rule: Rule) =>
+        replay(bars, rule, { trust }).trades.map(
+          ({ side, entryPrice, qty, fees, pnl }) => [
+            side,
+            entryPrice,
+            qty,
+            fees,
+            pnl,
+          ]
+        )
+      let bought = 0
+      for (const bars of markets) {
+        const plain = money(bars, { ...TURNS, entry })
+        expect(money(bars, { ...TURNS, entry, order: BELOW_OFFER })).toEqual(
+          plain
+        )
+        bought += plain.length
+      }
+      expect(bought).toBeGreaterThan(50)
+    })
+
+    it("buys at that price when a trade goes through it, where a bid at the best bid gets nothing", () => {
+      // The trade at 48 cents in the third second is below 49, and not below 48.
+      const bars = quiet({ 62: [48, 50, 48, 50] })
+      expect(replay(bars, below)).toMatchObject({
+        trades: [
+          {
+            entryTs: TURN + 3_000,
+            entryPrice: 4_900,
+            fees: 0,
+            waited: true,
+          },
+        ],
+        bids: { sent: 1, filled: 1, unseen: 0 },
+      })
+      expect(replay(bars, once)).toMatchObject({
+        trades: [{ entryPrice: 5_000, waited: false }],
+        bids: { sent: 1, filled: 0, unseen: 0 },
+      })
+    })
+
+    it("buys at once after the wait when nobody trades through it", () => {
+      expect(replay(quiet(), below)).toMatchObject({
+        trades: [{ entryPrice: 5_000, entryTs: TURN + 5_000 + 2 * BOT }],
+        missed: 0,
+        bids: { sent: 1, filled: 0, unseen: 0 },
+      })
+    })
+
+    it("stands alone when nobody bids", () => {
+      const nobody: Row = [0, 50]
+      const bars = quiet({
+        59: nobody,
+        60: nobody,
+        61: nobody,
+        62: [48, 50, 48, 50],
+      })
+      const wide = { filters: { ...below.filters, maxSpread: 100 } }
+      expect(replay(bars, { ...below, ...wide })).toMatchObject({
+        trades: [{ entryPrice: 4_900, waited: true }],
+      })
+      expect(replay(bars, { ...once, ...wide })).toMatchObject({
+        trades: [{ entryPrice: 5_000, waited: false }],
+        bids: { sent: 0 },
+      })
+    })
   })
 
   it("buys at its bid in a bar that ended while it waited, and sends nothing after it", () => {

@@ -144,9 +144,15 @@ function entryPart(entry: Entry): string {
   }
 }
 
+/** Where the bid that goes first stands. The Backtest page says it in the same words. */
+export const bidPlace = (
+  bidAt: Extract<OrderStyle, { kind: "take" }>["bidAt"]
+): string =>
+  bidAt === "below_offer" ? "one price step below the offer" : "at the best bid"
+
 function orderPart(order: OrderStyle): string {
   if (order.kind === "take") {
-    const { bidFirst, maxSlippage, upTo } = order
+    const { bidAt, bidFirst, maxSlippage, upTo } = order
     if (bidFirst === undefined)
       return upTo === "edge"
         ? "At once, up to the highest price that still leaves the edge it needs after the fee"
@@ -156,7 +162,7 @@ function orderPart(order: OrderStyle): string {
       upTo === "edge"
         ? "up to the highest price that left the edge it needs at the start"
         : `up to ${maxSlippage}¢ above the price it saw at the start`
-    return `Waits at the best bid for ${span(bidFirst)} first, then buys what is left at once, ${limit}`
+    return `Waits ${bidPlace(bidAt)} for ${span(bidFirst)} first, then buys what is left at once, ${limit}`
   }
   const pulled =
     order.cancelOnMove === null
@@ -246,7 +252,7 @@ function entryWords(entry: Entry, market: RuleMarket): string {
  */
 function orderWords(order: OrderStyle): string {
   if (order.kind !== "take") return ""
-  const { bidFirst, maxSlippage, upTo } = order
+  const { bidAt, bidFirst, maxSlippage, upTo } = order
   if (bidFirst === undefined) {
     if (upTo === "edge")
       return " Pays more when the price has moved, as long as that edge is left."
@@ -261,7 +267,7 @@ function orderWords(order: OrderStyle): string {
       : maxSlippage > 0
         ? `for up to ${cents(maxSlippage)} more than the price it saw at the start`
         : "for no more than the price it saw at the start"
-  return ` Waits at the best bid for ${time(bidFirst)} first, then buys what is left at once, ${limit}.`
+  return ` Waits ${bidPlace(bidAt)} for ${time(bidFirst)} first, then buys what is left at once, ${limit}.`
 }
 
 function exitWords(exit: ExitPlan): string {

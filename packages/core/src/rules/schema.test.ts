@@ -79,6 +79,14 @@ describe("parseRule", () => {
     ["order.bidFirst", { order: { ...TAKE, bidFirst: 5 } }],
     ["order.bidFirst", { every: 60, order: { ...TAKE, bidFirst: 46 } }],
     ["order.bidFirst", { every: 30, order: { ...TAKE, bidFirst: 16 } }],
+    // Where the first bid stands says nothing without one.
+    ["order.bidAt", { order: { ...TAKE, bidAt: "below_offer" } }],
+    ["order.bidAt", { every: 60, order: { ...TAKE, bidAt: "below_offer" } }],
+    [
+      "order.bidAt",
+      { every: 60, order: { ...TAKE, bidFirst: 5, bidAt: "best_bid" } },
+    ],
+    ["order", { order: { ...WAIT, bidAt: "below_offer" } }],
     ["size.contracts", { size: { kind: "contracts", contracts: 1.5 } }],
     ["size.contracts", { size: { kind: "contracts", contracts: 0 } }],
     ["size.dollars", { size: { kind: "dollars", dollars: Infinity } }],
@@ -466,6 +474,10 @@ describe("parseRule", () => {
         entry: EDGE,
         order: { ...TAKE, upTo: "edge", bidFirst: 5 },
       }),
+      ruleWith({
+        every: 60,
+        order: { ...TAKE, bidFirst: 5, bidAt: "below_offer" },
+      }),
       ruleWith({ every: 60, order: { kind: "take", maxSlippage: 10 } }),
       ruleWith({ exit: { stop: 9.9, target: 89.9, after: 899 } }),
       ruleWith({
@@ -486,6 +498,11 @@ describe("parseRule", () => {
     ])
     expect(messages({ every: 60, order: { ...TAKE, bidFirst: 50 } })).toEqual([
       "The wait at the bid has to end 15 seconds before the next turn, so that what is left can still be bought. Here that is 45 seconds at most.",
+    ])
+    expect(
+      messages({ every: 60, order: { ...TAKE, bidAt: "below_offer" } })
+    ).toEqual([
+      "This says where the first bid stands, and the rule sends none. Say for how many seconds it bids first, or leave this out.",
     ])
   })
 

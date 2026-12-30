@@ -98,6 +98,7 @@ it(
 describe.each([
   { id: "learned-odds@6", turns: 28, bidsFilled: 13 },
   { id: "learned-odds@9", turns: 38, bidsFilled: 15 },
+  { id: "learned-odds@12", turns: 31, bidsFilled: 10 },
 ])("with $id, which bids first", ({ id, turns, bidsFilled }) => {
   /** What was bought in each turn, by the bid and by the order after it together. */
   const boughtIn = (orders: readonly BuyOrder[]): Map<string, number> => {

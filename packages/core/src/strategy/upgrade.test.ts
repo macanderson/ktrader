@@ -49,6 +49,18 @@ describe("readBody", () => {
         order: { kind: "take", maxSlippage: 10, bidFirst: 5 },
       },
     },
+    {
+      id: "bid-below-the-offer",
+      rule: {
+        ...EVERY_MINUTE,
+        order: {
+          kind: "take",
+          maxSlippage: 10,
+          bidFirst: 5,
+          bidAt: "below_offer",
+        },
+      },
+    },
   ] as const
 
   it.each([
@@ -110,6 +122,14 @@ describe("readBody", () => {
       "a word for the seconds at the bid",
       { ...body, order: { kind: "take", maxSlippage: 0, bidFirst: "5" } },
       "order.bidFirst",
+    ],
+    [
+      "a place for the bid that nobody knows",
+      {
+        ...body,
+        order: { kind: "take", maxSlippage: 0, bidFirst: 5, bidAt: "ask" },
+      },
+      "order.bidAt",
     ],
     [
       "a limit that nobody knows",

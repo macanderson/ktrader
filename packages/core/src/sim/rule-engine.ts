@@ -23,6 +23,7 @@ import {
   entryPrice,
   entrySignal,
   entrySize,
+  priceBelowOffer,
   riseInBps,
   takeLimit,
   waitingPrice,
@@ -122,6 +123,7 @@ const ENTRY_WORDS: Record<Entry["kind"], string> = {
 
 /** Added to the reason of the two orders of a turn that bids first. */
 const BID_FIRST_WORDS = "It waits at the best bid first."
+const BID_BELOW_OFFER_WORDS = "It waits one price step below the offer first."
 const AFTER_BID_WORDS = "This is what the bid did not buy."
 const BID_OVER_WORDS = "The wait at the bid is over."
 const NOT_AT_ONCE_WORDS = "It did not trade at once."
@@ -325,7 +327,7 @@ function takeNow(
   return { side, request: null, why: isPriceRight ? "size" : "price" }
 }
 
-/** How long a rule waits at the best bid before it buys at once. Null for a rule that does not. */
+/** How long a rule waits at its bid before it buys at once. Null for a rule that does not. */
 const bidTime = ({ order }: Rule): number | null =>
   order.kind === "take" && order.bidFirst !== undefined
     ? order.bidFirst * 1_000
@@ -348,8 +350,13 @@ export function bidOverTs(
 
 /**
  * The bid that goes first, in place of `take`: as many contracts, at the best bid
- * for that side, for as long as the rule waits there. Null for a rule that does
- * not bid first, and when nobody bids for that side: then it buys at once.
+ * for that side or one price step below its offer (`bidAt`), for as long as the rule
+ * waits there. Null for a rule that does not bid first, and when there is no such
+ * price: when nobody bids for that side, or when no price is below the offer. Then it
+ * buys at once.
+ *
+ * It never bids more than `take` would pay: the limit of `take` is never below the
+ * offer that the turn saw, and the bid is always below it.
  */
 function bidInstead(
   rule: Rule,
@@ -360,7 +367,11 @@ function bidInstead(
   const wait = bidTime(rule)
   if (wait === null) return null
   const { ts, spec } = view
-  const price = waitingPrice(side, view)
+  const isBelowOffer =
+    rule.order.kind === "take" && rule.order.bidAt === "below_offer"
+  const price = isBelowOffer
+    ? priceBelowOffer(side, view)
+    : waitingPrice(side, view)
   // Rounded up, so that the exchange keeps it for all of its time. The rule pulls it then.
   const expiresTs = wholeSecond(Math.min(ts + wait + 999, spec.closeTs))
   if (price === null || expiresTs <= ts) return null
@@ -369,7 +380,7 @@ function bidInstead(
     price: onYesScale(side, price),
     postOnly: true,
     expiresTs,
-    reason: `${take.reason} ${BID_FIRST_WORDS}`,
+    reason: `${take.reason} ${isBelowOffer ? BID_BELOW_OFFER_WORDS : BID_FIRST_WORDS}`,
   }
 }
 

@@ -263,14 +263,15 @@ the bot or by hand. On bars of a second it meets the price of the bar that has e
 and it can miss. Bars show that a price moved, not when, so this is the kind end. The hard end
 is a setting of the replay, and the checks below run it.
 
-**A turn that bids first.** Its bid waits at the best bid for a few seconds, and what the bid
-did not buy is bought at once. The replay asks the rule again at the moment the bid is over,
-inside a bar too, as the bot does. The bid fills at its price when a trade went through it in a
-bar that ended while the bid waited and that the bid was there for most of. What comes later
-may not decide whether the rest is bought. So on bars of a minute no bid of a few seconds
-fills. Such a rule then makes what the same rule makes without the bid, and what a filled bid
-saves is not in the result. `bids` in the result counts the bids, those that filled, and those
-that no bar could show. To see what bidding first is worth, test it on bars of a second.
+**A turn that bids first.** Its bid waits for a few seconds, at the best bid or one price step
+below the offer (`order.bidAt`), and what the bid did not buy is bought at once. The replay
+asks the rule again at the moment the bid is over, inside a bar too, as the bot does. The bid
+fills at its price when a trade went through it in a bar that ended while the bid waited and
+that the bid was there for most of. What comes later may not decide whether the rest is bought.
+So on bars of a minute no bid of a few seconds fills. Such a rule then makes what the same rule
+makes without the bid, and what a filled bid saves is not in the result. `bids` in the result
+counts the bids, those that filled, and those that no bar could show. To see what bidding first
+is worth, test it on bars of a second.
 
 **In dollars.** The page asks for a sum to start with, the size of a trade and the largest
 order in contracts. The defaults are $100, half of the Kelly stake and no largest order.

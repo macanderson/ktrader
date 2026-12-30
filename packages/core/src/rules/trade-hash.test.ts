@@ -315,6 +315,19 @@ describe("tradeHash", () => {
       { ...TURNS, order: { kind: "take", maxSlippage: 10, bidFirst: 5 } },
       { ...TURNS, order: { kind: "take", maxSlippage: 10, bidFirst: 6 } },
     ],
+    [
+      "where the bid stands",
+      { ...TURNS, order: { kind: "take", maxSlippage: 10, bidFirst: 5 } },
+      {
+        ...TURNS,
+        order: {
+          kind: "take",
+          maxSlippage: 10,
+          bidFirst: 5,
+          bidAt: "below_offer",
+        },
+      },
+    ],
     ["the cap", { size: kelly({}) }, { size: kelly({ cap: 6 }) }],
     ["the bankroll", { size: kelly({}) }, { size: kelly({ bankroll: 90 }) }],
     [

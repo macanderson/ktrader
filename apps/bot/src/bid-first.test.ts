@@ -136,3 +136,103 @@ describe("what the bid of a turn left", () => {
     })
   })
 })
+
+describe("a bid that stands one price step below the offer", () => {
+  /** Two contracts a turn, for 5 seconds at one step below the offer, then at once for up to 10 cents more. */
+  const BELOW = ruleWith({
+    every: 60,
+    maxEntries: 13,
+    size: { kind: "contracts", contracts: 2 },
+    order: {
+      kind: "take",
+      maxSlippage: 10,
+      bidFirst: 5,
+      bidAt: "below_offer",
+    },
+  })
+  /** The prices of the turn: a bid of 49 cents stands alone between them. */
+  const WIDE = [46, 50] as const
+
+  async function goOnAt(
+    desk: Bench,
+    seconds: number,
+    [low, high]: readonly [number, number] = WIDE
+  ): Promise<void> {
+    for (let left = seconds * 2; left > 0; left--) {
+      desk.quote(T, low, high)
+      await desk.run(500)
+    }
+  }
+  /** A paper bot whose bid of 49 cents has just gone out. */
+  async function bidding(
+    optionsAt: (now: number) => Partial<TraderOptions> = () => ({})
+  ): Promise<{ desk: Bench; trader: Trader; bid: Order }> {
+    const desk = bench()
+    const trader = desk.trader("a", optionsAt(desk.now))
+    desk.list(market())
+    desk.quote(T, ...WIDE)
+    await desk.arm(BELOW)
+    for (let i = 0; i < 120 && ordersOf(trader).length === 0; i++)
+      await goOnAt(desk, 0.5)
+    const [bid] = ordersOf(trader)
+    if (!bid) throw new Error("No bid went out.")
+    expect(bid).toMatchObject({ price: 4_900, qty: 200, postOnly: true })
+    return { desk, trader, bid }
+  }
+  /** Somebody sells YES at 49 cents. */
+  const sell = (desk: Bench, contracts: number): void =>
+    desk.feed({
+      type: "prints",
+      prints: [
+        {
+          id: `sale-${desk.now}`,
+          ticker: T,
+          ts: desk.now,
+          price: 4_900,
+          qty: contracts * 100,
+          taker: "no",
+          block: false,
+        },
+      ],
+    })
+
+  it("is first in its line on paper, and what it did not buy is bought at once", async () => {
+    const { desk, trader, bid } = await bidding()
+    await goOnAt(desk, 2)
+    // Nobody else bids 49 cents, so the first contract sold there is the bot's.
+    sell(desk, 1)
+    await goOnAt(desk, 8)
+    expect(ordersOf(trader)).toMatchObject([
+      { clientId: bid.clientId, filledQty: 100, avgPrice: 4_900, fees: 0 },
+      { price: 6_000, qty: 100, filledQty: 100, avgPrice: 5_000 },
+    ])
+    expect(restOf(trader, bid)[0]?.after).toBeGreaterThanOrEqual(5)
+    expect(trader.state?.rules[T]).toMatchObject({ attempt: null, entries: 1 })
+    expect(trader.state?.account.positions[T]).toMatchObject({ qty: 200 })
+  })
+
+  it("is over on paper when it bought everything", async () => {
+    const { desk, trader } = await bidding()
+    await goOnAt(desk, 2)
+    sell(desk, 2)
+    await goOnAt(desk, 8)
+    expect(ordersOf(trader)).toMatchObject([{ filledQty: 200, fees: 0 }])
+    expect(trader.state?.rules[T]).toMatchObject({ attempt: null, entries: 1 })
+  })
+
+  it("is followed by the rest of its turn in the next process, when that one is there in time", async () => {
+    // The first process hands over two seconds after its start, while the bid is out.
+    const { desk, trader, bid } = await bidding((now) => ({
+      shiftEndsTs: now + 2_000,
+    }))
+    const next = desk.trader("b")
+    desk.list(market())
+    await goOnAt(desk, 12)
+    expect(trader.isGone).toBe(true)
+    const [first, ...rest] = ordersOf(next)
+    expect(first).toMatchObject({ clientId: bid.clientId, price: 4_900 })
+    expect(rest).toMatchObject([{ price: 6_000, postOnly: false }])
+    expect((first?.filledQty ?? 0) + (rest[0]?.filledQty ?? 0)).toBe(200)
+    expect(next.state?.rules[T]).toMatchObject({ attempt: null, entries: 1 })
+  })
+})

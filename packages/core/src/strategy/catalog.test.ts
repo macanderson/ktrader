@@ -103,6 +103,12 @@ const PINS: [id: string, r1: string, r2: string, hash: string][] = [
     "c25a238a44cbd73f721ed6ced117c4c4b48d681be3e4cf4c9a5ed2bcf8cf3b77",
   ],
   [
+    "learned-odds@12",
+    "r1-1a438066f8c56b04adb3f656fa23",
+    "r2-11f0b74cd4ef4000af02f0b03ab2",
+    "854f2781331361659542ae1a5b22dd83fdbe032356a463f408d3b2aa17626116",
+  ],
+  [
     "patient-favorite@1",
     "r1-08edf12cac8474089108ecd39002",
     "r2-06d720c7d176e818357c6196a2d2",
@@ -181,6 +187,12 @@ const PINS: [id: string, r1: string, r2: string, hash: string][] = [
     "f5bf2b3ff1443d81738552a0f16a6c36f68de76c444f04876687318e67cafaab",
   ],
   [
+    "above-98@2",
+    "r1-169338f46902671eadafbd57ed10",
+    "r2-09e927738887411217109bac097b",
+    "29905ae7c0dc81262fc291fd57372c101ba012e62ac753fcf816bd3fcac735da",
+  ],
+  [
     "ladder-above-98@1",
     "r1-1921933fa58b0713bcd3b31891ad",
     "r2-0b80e548d2c7b612d98a7ef9cc45",
@@ -195,7 +207,12 @@ const TWINS: Record<string, string> = {
 }
 const twins = Object.values(TWINS)
 /** Versions that were only ever tested on the numbers of each night. No version has their rule with the fixed ones. */
-const NIGHTLY_ONLY = ["above-98@1", "ladder-above-98@1"]
+const NIGHTLY_ONLY = [
+  "learned-odds@12",
+  "above-98@1",
+  "above-98@2",
+  "ladder-above-98@1",
+]
 
 describe("the list of strategies", () => {
   it("has a name of its own for every version", () => {
@@ -230,6 +247,7 @@ describe("the list of strategies", () => {
       )
     ).toEqual([
       ["above-98@1", "r3-1151d1440f0e7e02256927775e6c"],
+      ["above-98@2", "r3-08fa854eb6557e0dab7d248a01d6"],
       ["ladder-above-98@1", "r3-1cdd1d5e83e19414e7b7bf26957c"],
     ])
   })
@@ -388,6 +406,29 @@ describe("the list of strategies", () => {
     expect(rule(9)).toEqual({ ...favorites, entry: low, order: first })
   })
 
+  it("puts the first bid of the newest favorites just below the offer, and changes nothing else", () => {
+    const rule = (id: string): Rule => findVersion(id)!.rule
+    const bid = { bidFirst: 5, bidAt: "below_offer" }
+    const learned = rule("learned-odds@10")
+    expect(rule("learned-odds@12")).toEqual({
+      ...learned,
+      order: { kind: "take", maxSlippage: 10, ...bid },
+    })
+    const above = rule("above-98@1")
+    expect(rule("above-98@2")).toEqual({
+      ...above,
+      order: { kind: "take", maxSlippage: 0, upTo: "edge", ...bid },
+    })
+    // The field is written only where it is set. So no older version has another name than before.
+    const naming = STRATEGY_VERSIONS.filter((version) =>
+      JSON.stringify(version.rule).includes("bidAt")
+    )
+    expect(naming.map(({ id }) => id)).toEqual([
+      "learned-odds@12",
+      "above-98@2",
+    ])
+  })
+
   it("needs a newer engine only where a bid goes first, the numbers come from the night, or an hour is one market", () => {
     const newer = STRATEGY_VERSIONS.filter(({ rule }) => engineNeeded(rule) > 1)
     expect(newer.map(({ id, rule }) => [id, engineNeeded(rule)])).toEqual([
@@ -395,13 +436,20 @@ describe("the list of strategies", () => {
       ["learned-odds@9", 3],
       ["learned-odds@10", 5],
       ["learned-odds@11", 5],
+      ["learned-odds@12", 7],
       ["above-98@1", 5],
+      ["above-98@2", 7],
       ["ladder-above-98@1", 6],
     ])
   })
 
   // Few of the made-up markets show a favorite, so these checksums rest on few orders. The engine's own tests say the rest.
-  it.each(["learned-odds@6", "learned-odds@9", "learned-odds@11"])(
+  it.each([
+    "learned-odds@6",
+    "learned-odds@9",
+    "learned-odds@11",
+    "learned-odds@12",
+  ])(
     "has a checksum from markets on which %s bids, and bids again a turn later",
     (id) => {
       const answers = probeAnswers(findVersion(id)!.rule)

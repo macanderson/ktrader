@@ -13,6 +13,7 @@ import type {
 } from "@ktrader/core"
 import { sharePercent } from "@ktrader/core/edge-track"
 import { contractsText } from "@ktrader/core/orders"
+import { bidPlace } from "@ktrader/core/rules/describe"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { tradeHash } from "@ktrader/core/rules/trade-hash"
 import type { CatalogVersion } from "@ktrader/core/strategy/catalog"
@@ -220,8 +221,8 @@ export function bidsWords({
 }: Pick<BacktestResult, "rule" | "bids">): string | null {
   if (!bids || bids.sent === 0) return null
   const { sent, filled, unseen } = bids
-  const seconds = order.kind === "take" ? (order.bidFirst ?? 0) : 0
-  const waits = `Each turn first waits at the best bid for ${counted(seconds, "second", "seconds")}, and then buys the rest at once.`
+  const { bidFirst: seconds = 0, bidAt } = order.kind === "take" ? order : {}
+  const waits = `Each turn first waits ${bidPlace(bidAt)} for ${counted(seconds, "second", "seconds")}, and then buys the rest at once.`
   if (unseen === sent)
     return `${waits} The prices in this data are too far apart to show whether such a bid filled, so the test counts every one as not filled. What a filled bid saves is not in this result.`
   const some =

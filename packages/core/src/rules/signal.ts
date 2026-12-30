@@ -105,6 +105,15 @@ export function waitingPrice(
   return onGrid(side, Math.min(wanted, highest), "down", view)
 }
 
+/**
+ * The highest price of `side` that the market takes below the cheapest offer, whatever
+ * others bid. Null when nobody offers, and when the offer is the lowest price there is.
+ */
+export function priceBelowOffer(side: Side, view: MarketView): Price | null {
+  const offer = bestOffer(side, view)
+  return offer === null ? null : onGrid(side, offer - 1, "down", view)
+}
+
 /** Odds minus price and fee, in price units. Null when either is unknown. */
 export function edgeAt(
   { order }: Rule,
