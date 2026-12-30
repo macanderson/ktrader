@@ -2,7 +2,7 @@ import type { MinuteHistory } from "@ktrader/feeds/history"
 import { coinOf } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
-import { createMinuteHistory } from "./history"
+import { createMinuteHistories, createMinuteHistory } from "./history"
 import { fakeCharts } from "./testing/fake-charts"
 
 const MINUTE = 60_000
@@ -104,6 +104,37 @@ describe("createMinuteHistory", () => {
       }
     )(NOW)
     expect(asked).toEqual([{ now: NOW }])
+  })
+
+  it("keeps one reader for each coin, which remembers that coin's charts", async () => {
+    const xrp = coinOf("XRP")
+    if (!xrp) throw new Error("XRP is not listed")
+    const charts: string[] = []
+    const official = fakeCharts(NOW, () => 0.75141, undefined, 5)
+    const read = createMinuteHistories(
+      {
+        read: (path, options) => {
+          charts.push(options?.params?.event_ticker ?? "")
+          return official.read(path, options)
+        },
+      },
+      () => Promise.resolve(exchanges)
+    )
+    const seriesAsked = () =>
+      new Set(charts.map((event) => event.split("-")[0]))
+    await read(NOW, xrp)
+    const first = charts.length
+    expect(seriesAsked()).toEqual(new Set(["KXXRPD"]))
+    // Bitcoin's when no coin is named.
+    await read(NOW)
+    expect(seriesAsked()).toEqual(new Set(["KXXRPD", "KXBTCD"]))
+    // The hours that are over are not read a second time.
+    const before = charts.length
+    await read(NOW, xrp)
+    expect(charts.length - before).toBeLessThan(first)
+    expect(
+      charts.slice(before).every((event) => event.startsWith("KXXRPD-"))
+    ).toBe(true)
   })
 
   it("does without Kalshi", async () => {

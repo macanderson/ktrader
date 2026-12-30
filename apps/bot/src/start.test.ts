@@ -271,6 +271,28 @@ describe("the start", () => {
     expect(JSON.stringify(answer)).toContain("KALSHI_TRADE_PRIVATE_KEY")
   })
 
+  it("follows Bitcoin's 15-minute contracts alone until something names more", async () => {
+    const coins: (string | undefined)[] = []
+    const bot = processWith(
+      {},
+      {
+        readMinutes(_now, coin) {
+          coins.push(coin?.id)
+          return Promise.resolve({ closes: [] })
+        },
+      }
+    )
+    await bot.run(61_000)
+    // One hub, for the series that a plan of one rule trades.
+    expect(bot.hubs.map(({ of }) => of?.series)).toEqual(["KXBTC15M"])
+    // It spends from the allowance of requests that every hub of this key shares.
+    expect(bot.hubs[0]?.budget).toBeDefined()
+    // Only that coin's last hours are read, at the start and a minute later.
+    expect(coins).toEqual(["BTC", "BTC"])
+    // Bitcoin is traded with and without its official index, so the bot has nothing to say about that.
+    expect(JSON.stringify(bot.lines)).not.toContain("official index")
+  })
+
   it("reads Bitcoin's last hours at the start and every minute", async () => {
     const bot = processWith({})
     await bot.settle()

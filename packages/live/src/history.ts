@@ -23,6 +23,20 @@ export interface MinuteHistory {
   statuses: SourceStatus[]
 }
 
+/** The last hours of any coin, Bitcoin's unless another is named. Keep the result: it keeps one reader for each coin. */
+export function createMinuteHistories(
+  rest: Pick<KalshiRest, "read">,
+  loadExchanges: typeof loadMinuteHistory = loadMinuteHistory
+): (now: number, coin?: Coin) => Promise<MinuteHistory> {
+  const readers = new Map<string, (now: number) => Promise<MinuteHistory>>()
+  return (now, coin = BITCOIN) => {
+    const read =
+      readers.get(coin.id) ?? createMinuteHistory(rest, loadExchanges, coin)
+    readers.set(coin.id, read)
+    return read(now)
+  }
+}
+
 /** Keep the result: it remembers the charts that no longer change. */
 export function createMinuteHistory(
   rest: Pick<KalshiRest, "read">,

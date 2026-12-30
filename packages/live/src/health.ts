@@ -1,6 +1,7 @@
 /** How each source is doing, in words for the page. */
 import { newYork } from "@ktrader/core"
 import type { FeedHealth } from "@ktrader/core"
+import { exchangesFor } from "@ktrader/feeds/exchanges/watch"
 import { BITCOIN, BITCOIN_15M } from "@ktrader/kalshi/coins"
 import type { Coin, UpDownSeries } from "@ktrader/kalshi/coins"
 import { KalshiError } from "@ktrader/kalshi/rest"
@@ -16,8 +17,8 @@ export const explain = (error: unknown): string =>
 
 /** Polling is late by design. Without an answer for this long it is broken. */
 const POLL_SILENCE = 15_000
-/** The index comes once a second. */
-const INDEX_SILENCE = 5_000
+/** The index comes once a second. After this long without it, it is away. */
+export const INDEX_SILENCE = 5_000
 
 interface Reads {
   /** When Kalshi last answered with something useful. */
@@ -77,6 +78,20 @@ export function pollHealth(
   }
 }
 
+/** "Kraken and Bitstamp", "Kraken", or "A, B, and C". */
+const listed = (names: readonly string[]): string =>
+  names.length < 3
+    ? names.join(" and ")
+    : `${names.slice(0, -1).join(", ")}, and ${names.at(-1) ?? ""}`
+
+/** What stands in for a coin's official index while it is away: the exchanges that the coin's row names. */
+function standIn(coin: Coin): string {
+  const names = exchangesFor(coin.id, coin.exchanges).map(({ label }) => label)
+  return names.length === 0
+    ? `Without the official index there is no price of ${coin.name}.`
+    : `Without the official index, ${coin.name}'s price is an estimate from ${listed(names)}.`
+}
+
 /**
  * @param index Null when there is no live feed, which is the only place it comes from.
  * @param coin The coin whose index it is.
@@ -88,7 +103,7 @@ export function indexHealth(
 ): FeedHealth {
   const { lastTs = null, delayMs = null, problem = null } = index ?? {}
   const isFresh = lastTs !== null && now - lastTs < INDEX_SILENCE
-  const missing = `Without the official index, ${coin.name}'s price is an estimate from Kraken and Bitstamp.`
+  const missing = standIn(coin)
   return {
     id: "index",
     label: "Official index",

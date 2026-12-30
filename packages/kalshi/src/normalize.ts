@@ -133,7 +133,7 @@ export function specFrom(value: unknown, context: MarketContext): MarketSpec {
     openTs: readTime(row, "open_time"),
     closeTs: readTime(row, "close_time"),
     floorStrike: floorFrom(row, kind, decimals),
-    capStrike: capFrom(row, kind),
+    capStrike: capFrom(row, kind, decimals),
     floorInclusive: strikeTypeOf(row) !== "greater",
     bands: bandsFrom(row),
     fees: context.fees,
@@ -284,16 +284,17 @@ function amountIn(words: string): number | null {
 }
 
 /**
- * Every Bitcoin bucket includes its upper edge except the lowest one, which pays
- * strictly below it. The index settles in whole cents, so taking one cent off
- * says the same thing and leaves a single rule.
+ * Every bucket includes its upper edge except the lowest one, which pays strictly
+ * below it. A result has `decimals` decimals, so taking one step of the last one
+ * off says the same thing and leaves a single rule.
  */
-function capFrom(row: Row, kind: MarketKind): number | null {
+function capFrom(row: Row, kind: MarketKind, decimals: number): number | null {
   const cap =
     customAmount(row, "cap_strike") ?? optional(readNumber, row, "cap_strike")
-  return cap !== null && kind === "range" && row.strike_type === "less"
-    ? cap - 0.01
-    : cap
+  if (cap === null || kind !== "range" || strikeTypeOf(row) !== "less")
+    return cap
+  const steps = 10 ** decimals
+  return Math.round(cap * steps - 1) / steps
 }
 
 function bandsFrom(row: Row): PriceBand[] {
@@ -453,8 +454,9 @@ function lifecycleChange(row: Row): Partial<MarketSpec> | null {
 function strikeChange(row: Row): Partial<MarketSpec> | null {
   const series = readText(row, "market_ticker").replace(/-.*$/, "")
   const kind = KINDS[series] ?? "other"
-  const floor = floorFrom(row, kind, decimalsFrom(row, series))
-  const cap = capFrom(row, kind)
+  const decimals = decimalsFrom(row, series)
+  const floor = floorFrom(row, kind, decimals)
+  const cap = capFrom(row, kind, decimals)
   const label = optional(readText, row, "yes_sub_title")
   const change: Partial<MarketSpec> = {
     ...(floor !== null && { floorStrike: floor }),

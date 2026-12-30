@@ -8,7 +8,7 @@
  */
 import { getDb, openDocuments } from "@ktrader/db"
 import { systemClock } from "@ktrader/live/clock"
-import { createMinuteHistory } from "@ktrader/live/history"
+import { createMinuteHistories } from "@ktrader/live/history"
 import { quickRest } from "@ktrader/live/jobs/kalshi"
 import { openHub } from "@ktrader/live/open-hub"
 
@@ -22,7 +22,7 @@ process.exit(
     getDb,
     openHub,
     rest,
-    readMinutes: createMinuteHistory(rest),
+    readMinutes: createMinuteHistories(rest),
     clock: systemClock,
     signals: process,
   })

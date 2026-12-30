@@ -11,7 +11,6 @@ import { randomUUID } from "node:crypto"
 
 import type { LiveEvent } from "@ktrader/core"
 import { DOLLAR } from "@ktrader/core"
-import { createEngine } from "@ktrader/core/live/engine"
 import { environmentVault, getViewer, saveBotHistory } from "@ktrader/db"
 import type {
   BotHistory,
@@ -22,6 +21,7 @@ import type {
   Viewer,
 } from "@ktrader/db"
 import { watchExchanges } from "@ktrader/feeds/exchanges/watch"
+import type { Coin } from "@ktrader/kalshi/coins"
 import { DEMO_HOSTS } from "@ktrader/kalshi/hosts"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import type { KalshiRest } from "@ktrader/kalshi/rest"
@@ -29,7 +29,8 @@ import type { Clock } from "@ktrader/live/clock"
 import type { MinuteHistory } from "@ktrader/live/history"
 import type { Hub } from "@ktrader/live/hub"
 import { readNewsDocument } from "@ktrader/live/jobs/news"
-import { parseKey } from "@ktrader/live/open-hub"
+import { createDesk } from "@ktrader/live/live-desk"
+import { hubBudget, parseKey } from "@ktrader/live/open-hub"
 import type { OpenHubOptions, ReadKey } from "@ktrader/live/open-hub"
 import { readLearning } from "@ktrader/live/trust"
 
@@ -69,8 +70,8 @@ export interface BotClients {
   openHub(options: OpenHubOptions): Hub
   /** Public reads of the real exchange, for results that the stream no longer shows. */
   rest: Pick<KalshiRest, "event">
-  /** Bitcoin's last hours. */
-  readMinutes(now: number): Promise<Pick<MinuteHistory, "closes">>
+  /** The last hours of a coin. Bitcoin's unless another coin is named. */
+  readMinutes(now: number, coin?: Coin): Promise<Pick<MinuteHistory, "closes">>
   clock: Clock
   /** Where the signals to stop arrive: the process itself. */
   signals: Pick<NodeJS.EventEmitter, "on">
@@ -194,22 +195,28 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
         "Without a key, prices are read once a second. When Kalshi answers slowly they are too old for the limits, and orders are refused.",
         { event: "prices" }
       )
-    const hub = clients.openHub({
-      ...key,
-      watchExchanges,
-      ...(switches.allowDemo && { hosts: DEMO_HOSTS }),
-    })
-
-    const engine = createEngine({
-      closes: [],
-      learned: {},
-      events: [],
-      // The engine sizes hand trades with these. The bot's sizes come from its rule and its limits.
-      settings: { bankroll: config.paperCash, risk: "standard" },
+    // One hub and one engine for every series that is followed: Bitcoin's 15-minute
+    // contracts, and what `desk.follow` names. All hubs share the key's allowance of requests.
+    const budget = hubBudget(() => clock.now())
+    const desk = createDesk({
+      clock,
+      openHub: (of) =>
+        clients.openHub({
+          ...key,
+          watchExchanges,
+          of,
+          budget,
+          ...(switches.allowDemo && { hosts: DEMO_HOSTS }),
+        }),
+      inputs: {
+        learned: {},
+        events: [],
+        // The engine sizes hand trades with these. The bot's sizes come from its rule and its limits.
+        settings: { bankroll: config.paperCash, risk: "standard" },
+      },
     })
     const learnedProblem = learnedNews()
     const tellOfInputs = {
-      closes: inputNews(log, "Bitcoin's last hours"),
       learned: inputNews(log, "What the app has learned"),
       news: inputNews(log, "The news calendar"),
     }
@@ -225,6 +232,13 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
             : []
         })
       )
+    /** One for each thing that a coin's odds need, so that each says once when it fails and when it is back. */
+    const coinNews = new Map<string, ReturnType<typeof inputNews>>()
+    const tellOf = (name: string): ReturnType<typeof inputNews> => {
+      const known = coinNews.get(name) ?? inputNews(log, name)
+      coinNews.set(name, known)
+      return known
+    }
     const refresh = async (): Promise<void> => {
       const now = clock.now()
       const read = async (
@@ -237,28 +251,34 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
         )
       }
       await Promise.all([
-        read(
-          tellOfInputs.closes,
-          clients.readMinutes(now).then(({ closes }) => {
-            if (closes.length > 0) engine.update({ closes })
-            return null
-          })
+        // Each coin's odds rest on its own last hours, and each series on what was learned about it.
+        ...desk.followed().map(({ series, coin }) =>
+          read(
+            tellOf(`${coin.name}'s last hours`),
+            clients.readMinutes(now, coin).then(({ closes }) => {
+              if (closes.length > 0) desk.addCloses(series, closes)
+              return null
+            })
+          )
         ),
         read(
           tellOfInputs.learned,
           readLearning(store).then((learning) => {
-            engine.update({ learned: learning.learned })
+            desk.update({ learned: learning.learned })
             return learnedProblem(learning, traded(), now)
           })
         ),
         read(
           tellOfInputs.news,
           readNewsDocument(store).then((news) => {
-            engine.update({ events: news?.events ?? [] })
+            desk.update({ events: news?.events ?? [] })
             return null
           })
         ),
       ])
+      // A coin whose official index is away is not traded. Bitcoin never has this problem: see the desk.
+      for (const { series, coin } of desk.followed())
+        tellOf(`${coin.name}'s official index`)(desk.problem(series, now), now)
     }
 
     const findResult = resultFinder(clients.rest, (problem) =>
@@ -280,7 +300,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
         paperCash: config.paperCash,
         shiftEndsTs:
           config.shiftMs === null ? null : startedTs + config.shiftMs,
-        engine,
+        engine: desk,
         // A plan with one rule stays on Bitcoin, whatever other coins this process follows.
         series: DEFAULT_SERIES,
         open: venueOpener({
@@ -324,12 +344,11 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
     const hear = (event: LiveEvent): void => {
       tellOfPrices(event)
       tellOfClock(event)
-      engine.push(event)
       for (const { trader } of bots) trader.hear(event, clock.now())
     }
-    hub.snapshot().forEach(hear)
-    const leave = hub.on(hear)
-    hub.start()
+    desk.snapshot().forEach(hear)
+    const leave = desk.on(hear)
+    desk.start()
     await refresh()
     const stopRefreshing = clock.every(MINUTE, () => void refresh())
 
@@ -355,7 +374,7 @@ export async function runBot(env: Env, clients: BotClients): Promise<number> {
     await Promise.all(bots.map(({ trader, page }) => trade(trader, page)))
     stopRefreshing()
     leave()
-    hub.stop()
+    desk.stop()
     return EXIT.done
   }
 

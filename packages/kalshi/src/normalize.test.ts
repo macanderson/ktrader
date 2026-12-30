@@ -333,6 +333,36 @@ describe("specFrom", () => {
     })
   })
 
+  it("stops the lowest bucket just short of its cap when Kalshi names its rule under the full strike", () => {
+    const lowest = {
+      ...bucket,
+      strike_type: "custom",
+      floor_strike: undefined,
+      cap_strike: undefined,
+      custom_strike: { cap_strike: "39200", strike_type: "less" },
+    }
+    expect(specFrom(lowest, { fees })).toMatchObject({
+      kind: "range",
+      floorStrike: null,
+      capStrike: 39_199.99,
+    })
+    // One step of the result's last decimal, whatever the coin costs.
+    const fine = {
+      ...lowest,
+      custom_strike: { ...lowest.custom_strike, round_digits: "4" },
+    }
+    expect(specFrom(fine, { fees }).capStrike).toBe(39_199.9999)
+    // The same rule for a strike that changes while the market runs.
+    expect(
+      marketChangeFrom({
+        event_type: "metadata_updated",
+        market_ticker: lowest.ticker,
+        strike_type: "custom",
+        custom_strike: { cap_strike: "39200", strike_type: "less" },
+      })?.change
+    ).toMatchObject({ capStrike: 39_199.99 })
+  })
+
   it("keeps the number of a market whose words name a rung, not one strike", () => {
     const rung = {
       ...bucket,
