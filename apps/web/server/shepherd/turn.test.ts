@@ -1,8 +1,13 @@
 import { askModel } from "@ktrader/agent/ask"
 import { connectStella } from "@ktrader/agent/stella"
 import { fakeEngine, type FakeEngine } from "@ktrader/agent/testing/engine"
-import { fakeOpenAi, type Said } from "@ktrader/agent/testing/openai"
+import {
+  type AskedOfOpenAi,
+  fakeOpenAi,
+  type Said,
+} from "@ktrader/agent/testing/openai"
 import { AT_OPENROUTER } from "@ktrader/agent/testing/provider"
+import { MOST_STEPS } from "@ktrader/agent/turn"
 import { isCapabilityName } from "@ktrader/capabilities/registry"
 import { readBotControl, writeBotStatus } from "@ktrader/db"
 import {
@@ -27,7 +32,7 @@ import {
 
 import { INSTRUCTIONS } from "./instructions"
 import type { ShepherdWake } from "./store"
-import { type Limits, think, thinkWith, wakingMessage } from "./turn"
+import { type Limits, ROUNDS, think, thinkWith, wakingMessage } from "./turn"
 
 const MINUTE = 60_000
 const REAL = { ...OWNER, side: "real" } as const
@@ -75,14 +80,18 @@ beforeEach(async () => {
   asker = { viewer: OWNER, tools, via: "shepherd", conversation: WAKE.id }
 })
 
-/** Lets a model that answers as told think about `WAKE`. */
+type Answering = (asked: AskedOfOpenAi) => Said
+/** Lets a model think about `WAKE`: one answer after the other, or each by what it was asked. */
 async function thought(
-  answers: (Said | ((count: number) => Said))[],
+  answers: (Said | Answering)[] | Answering,
   limits: Partial<Limits> = {}
 ) {
-  const router = fakeOpenAi((_, count) => {
-    const answer = answers[count - 1] ?? { status: 503 }
-    return typeof answer === "function" ? answer(count) : answer
+  const router = fakeOpenAi((asked, count) => {
+    const answer =
+      typeof answers === "function"
+        ? answers
+        : (answers[count - 1] ?? { status: 503 })
+    return typeof answer === "function" ? answer(asked) : answer
   })
   const provider = AT_OPENROUTER
   const made = await thinkWith({
@@ -100,6 +109,14 @@ async function thought(
 const START_PAPER: Said = {
   calls: [{ name: "bot_start", input: { side: "paper", minutes: null } }],
 }
+const LOOK: Said = { calls: [{ name: "watch_read", input: {} }] }
+/** A model that always wants to see more, and writes its report only when a tool says that it is due. */
+const curious =
+  (cost: number): Answering =>
+  ({ messages }) =>
+    JSON.stringify(messages.at(-1)).includes("Write your report now.")
+      ? { text: "Money: enough seen.", cost }
+      : { ...LOOK, cost }
 
 describe("what it is told about its job", () => {
   it("names only tools that it has", () => {
@@ -120,7 +137,7 @@ describe("the message that wakes it", () => {
       "You wake for the day and for an alarm of the watch."
     )
     expect(text).toContain("Monday, December 28, 2026 at 2:22 PM in New York")
-    expect(text).toContain("about 9 minutes and $2")
+    expect(text).toContain(`about 9 minutes, $2 and ${ROUNDS} rounds of calls`)
     expect(text).toContain("an edge may have faded. It.")
     expect(text).toContain('## watch_read {"days":7}\n{signs}')
     expect(text).toContain(
@@ -206,8 +223,29 @@ describe("what a model makes of a wake", () => {
       false
     )
     expect(JSON.stringify(made.router.asked[1]?.messages)).toContain(
-      "Write your report now."
+      "The time of this wake is nearly used up"
     )
+  })
+
+  it("is written while there is money, also by a model that always wants to see more", async () => {
+    const made = await thought(curious(0.2), { limitUsd: 1 })
+    expect(made).toMatchObject({
+      report: "Money: enough seen.",
+      problem: null,
+    })
+    // 0.2, 0.4 and 0.6 of the dollar let it look. The fourth answer does not, and the fifth is the report.
+    expect(made.asked).toHaveLength(3)
+    expect(made.costUsd).toBeCloseTo(1)
+  })
+
+  it("is written before the turn runs out of answers", async () => {
+    const made = await thought(curious(0))
+    expect(made).toMatchObject({
+      report: "Money: enough seen.",
+      problem: null,
+    })
+    expect(made.asked).toHaveLength(ROUNDS)
+    expect(made.router.asked.length).toBeLessThan(MOST_STEPS)
   })
 })
 
@@ -215,11 +253,8 @@ describe("a wake without a report", () => {
   const NONE = { report: null, asked: expect.any(Array) as unknown[] }
 
   it("is not tried again once it has spent its limit", async () => {
-    const LOOK = {
-      calls: [{ name: "watch_read", input: {} }],
-      cost: 0.6,
-    }
-    const made = await thought([LOOK, LOOK, { text: "Never asked for." }], {
+    const dear = { ...LOOK, cost: 0.6 }
+    const made = await thought([dear, dear, { text: "Never asked for." }], {
       limitUsd: 1,
     })
     expect(made).toMatchObject({ ...NONE, costUsd: 1.2 })
@@ -228,9 +263,7 @@ describe("a wake without a report", () => {
   })
 
   it("is tried again when no model answers or it says nothing, and keeps what it cost", async () => {
-    const down = await thought([
-      { calls: [{ name: "watch_read", input: {} }], cost: 0.1 },
-    ])
+    const down = await thought([{ ...LOOK, cost: 0.1 }])
     expect(down).toMatchObject({ ...NONE, costUsd: 0.1 })
     expect(down.problem).toMatchObject({ again: true })
     expect(down.asked).toHaveLength(1)
@@ -239,14 +272,13 @@ describe("a wake without a report", () => {
   })
 
   it("counts an answer that could not be used, and says nothing of the cost when the provider does not", async () => {
-    const LOOK = { name: "watch_read", input: {} }
     const broken = await thought([
-      { calls: [{ ...LOOK, input: '{"days":' }], cost: 0.1 },
-      { calls: [LOOK], cost: 0.1 },
+      { calls: [{ name: "watch_read", input: '{"days":' }], cost: 0.1 },
+      { ...LOOK, cost: 0.1 },
     ])
     expect(broken.costUsd).toBeCloseTo(0.2)
     const untold = await thought([
-      { calls: [LOOK], cost: 0.1 },
+      { ...LOOK, cost: 0.1 },
       { text: "Money: nothing yet.", cost: null },
     ])
     expect(untold).toMatchObject({

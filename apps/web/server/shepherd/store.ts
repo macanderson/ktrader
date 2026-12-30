@@ -61,8 +61,10 @@ export interface ShepherdWake {
   report: string | null
   /** Why it did not end well. Null when it did, and while it goes on. */
   problem: string | null
-  /** What the models took. An answer that was cut off is not in it: nobody tells its price. */
-  /** Null when the provider does not say what an answer costs. */
+  /**
+   * What the models took. Null when nobody knows: while it goes on, for one that was cut off,
+   * and when an answer came without its price.
+   */
   costUsd: number | null
   models: string[]
 }

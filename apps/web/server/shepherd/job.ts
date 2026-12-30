@@ -142,7 +142,7 @@ async function wakeUp(
     asked: [],
     report: null,
     problem: null,
-    costUsd: 0,
+    costUsd: null,
     models: [],
   }
   await saveWake(store, viewer, wake)

@@ -62,7 +62,8 @@ export interface TurnParts {
   limitUsd: number
 }
 
-const MOST_STEPS = 24
+/** The most answers of the model in one turn. A turn that needs more ends without a reply. */
+export const MOST_STEPS = 24
 /** What a model writes in one answer. Thinking counts as well, so one that is told to think gets more. */
 const MOST_OUTPUT = { thinking: 16_000, plain: 6_000 }
 /** How often the model is asked for one answer. */

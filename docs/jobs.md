@@ -487,8 +487,8 @@ the web app because the shepherd works through the capabilities, and those live 
 - **The switch is `SHEPHERD_WAKE_LIMIT_USD`,** the most that one wake may cost. Without it every run
   is a good one and says how to switch the shepherd on. A value that is no sum of dollars fails.
 - **The model, its effort and its key are those of the agent in the app** (`docs/agent.md`, "Which
-  model answers"). The limit cannot count what has no known price. Then the most steps of a turn
-  (`MOST_STEPS` in `packages/agent/src/turn.ts`) and the time end a wake.
+  model answers"). The limit cannot count what has no known price. Then the time and the number of
+  calls end a wake.
 - **A reason to wake it** is a day, from noon UTC on, or an alarm of the watch, for a week after the
   day that brought it. One wake takes all the reasons that there are. A new alarm does not wait for
   the next try of another reason.
@@ -499,9 +499,11 @@ the web app because the shepherd works through the capabilities, and those live 
 - **What is stored, and when.** That a wake has begun, before anything is read: the next run sees
   one that was cut off. What it knew, before a model is asked. Its report, before its reasons count
   as over. Without the Blob store nothing would remember that a day had its wake, so no model is asked.
-- **It ends in time.** Two minutes before its last writes every tool answers that the report is due,
-  and at the last writes the model is cut off, whatever a tool is still at. A backtest that it
-  started with `asJob` goes on until the function ends, and the next wake can read it.
+- **It ends with its report.** When its time, its money or its number of calls is nearly used up,
+  every tool answers that the report is due (`scarce` in `turn.ts`): two minutes before its last
+  writes, at three quarters of the limit, or after `ROUNDS` rounds of calls. At the last writes the model
+  is cut off, whatever a tool is still at. A backtest that it started with `asJob` goes on until the
+  function ends, and the next wake can read it.
 
 ## The repair job
 

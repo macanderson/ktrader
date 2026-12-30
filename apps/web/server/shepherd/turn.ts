@@ -6,7 +6,12 @@ import { type AskModel, ModelError } from "@ktrader/agent/answer"
 import { askModel } from "@ktrader/agent/ask"
 import type { Provider } from "@ktrader/agent/provider"
 import { connectStella, type Stella, StellaError } from "@ktrader/agent/stella"
-import { runTurn, type Tool, type ToolAnswer } from "@ktrader/agent/turn"
+import {
+  MOST_STEPS,
+  runTurn,
+  type Tool,
+  type ToolAnswer,
+} from "@ktrader/agent/turn"
 import { listAll } from "@ktrader/capabilities/registry"
 
 import { connectAgent } from "../agent/provider"
@@ -37,7 +42,7 @@ export interface Thought {
 
 export interface Limits {
   limitUsd: number
-  /** From then on it only writes its report. */
+  /** From then on only the report is left to write. */
   reportFromTs: number
   /** Ends it, whatever it is at. */
   signal: AbortSignal
@@ -67,8 +72,15 @@ const TOOLS: readonly Tool[] = listAll()
     readOnly: effect === "read",
   }))
 
-const TIME_IS_UP =
-  "The time of this wake is nearly over, so nothing more is read or changed. Write your report now."
+/**
+ * From this share of its money on, only the report is left to write. A wake that ends without
+ * one has cost as much and told nobody anything, and one long answer costs less than the rest.
+ */
+const REPORT_FROM_SHARE = 0.75
+/** The answers at the end of a turn that are for the report. The first may still ask for a tool, and one is spare. */
+const REPORT_ANSWERS = 3
+/** So many times in a wake the model can ask for tools, for as many at once as it wants. */
+export const ROUNDS = MOST_STEPS - REPORT_ANSWERS
 
 const NEW_YORK = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/New_York",
@@ -99,7 +111,7 @@ export function wakingMessage(
           `This is try ${tries}: the last one came to no report. approvals_list says what it had changed by then.`,
         ]
       : []),
-    `You have about ${minutes} minutes and $${limitUsd} for this wake.`,
+    `You have about ${minutes} minutes, $${limitUsd} and ${ROUNDS} rounds of calls for this wake. When one of them is nearly used up, every tool answers that your report is due.`,
     ...alarms.map(
       ({ ts, title, text }) =>
         `\nAlarm, ${NEW_YORK.format(ts)}: ${title}. ${text}`
@@ -117,7 +129,7 @@ export const thinkWith =
   async (wake, asker, limits) => {
     const { limitUsd, reportFromTs, signal } = limits
     const asked: AskedTool[] = []
-    let hasAnswered = false
+    let answers = 0
     // Counted here as well, because a turn that fails does not say what it has spent.
     let spentUsd = 0
     let isPriced = true
@@ -129,14 +141,28 @@ export const thinkWith =
       ...rest,
       asked,
       costUsd: isPriced ? spentUsd : null,
-      models: hasAnswered ? [provider.model] : [],
+      models: answers > 0 ? [provider.model] : [],
     })
     const failed = (text: string, again = true): Thought =>
       over({ report: null, problem: { text, again } })
 
+    /** What is nearly used up. Null while there is enough of everything. */
+    const scarce = (): string | null =>
+      asker.tools.now() >= reportFromTs
+        ? "The time"
+        : spentUsd >= limitUsd * REPORT_FROM_SHARE
+          ? "The money"
+          : answers > ROUNDS
+            ? "The number of calls"
+            : null
+
     async function callTool(name: string, input: unknown): Promise<ToolAnswer> {
-      if (asker.tools.now() >= reportFromTs)
-        return { ok: false, text: TIME_IS_UP }
+      const used = scarce()
+      if (used !== null)
+        return {
+          ok: false,
+          text: `${used} of this wake is nearly used up, so nothing more is read or changed. Write your report now.`,
+        }
       const one: AskedTool = { capability: name, input, ok: false }
       asked.push(one)
       const told = await askCapability(name, input, asker)
@@ -151,7 +177,7 @@ export const thinkWith =
           try {
             const answer = await ask(request, on)
             pay(answer.costUsd)
-            hasAnswered = true
+            answers++
             return answer
           } catch (error) {
             if (error instanceof ModelError) pay(error.cost)

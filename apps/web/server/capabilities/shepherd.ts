@@ -63,7 +63,7 @@ const plainWake = (
       outcome: one.outcome,
     })),
   questions: wake.asked.length,
-  /** Null when the provider does not say what its answers cost. */
+  /** Null when nobody knows, as for a wake that was cut off. */
   costDollars:
     wake.costUsd === null ? null : Math.round(wake.costUsd * 100) / 100,
   models: wake.models,

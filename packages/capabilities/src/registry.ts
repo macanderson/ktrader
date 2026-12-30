@@ -400,7 +400,7 @@ export const CAPABILITIES = {
   shepherd_read: capability({
     title: "Read the shepherd's reports",
     description:
-      "What the shepherd did. It is the agent that looks after ktrader by itself: it wakes once a day and at every alarm of the watch, changes what has to change and writes a report. Answers with whether it is on, when the next day wakes it, and its newest wakes: what woke it, its report, every change that it made and what it cost, null when the provider of its model does not say that. Give wake to read one wake whole, with all that it knew when it began and every question it asked.",
+      "What the shepherd did. It is the agent that looks after ktrader by itself: it wakes once a day and at every alarm of the watch, changes what has to change and writes a report. Answers with whether it is on, when the next day wakes it, and its newest wakes: what woke it, its report, every change that it made and what it cost, null when nobody knows. Give wake to read one wake whole, with all that it knew when it began and every question it asked.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
