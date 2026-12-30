@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto"
+
 import type { MarketBars } from "@ktrader/core"
 import { createRandom } from "@ktrader/core/testing/random"
 import { expect, it } from "vitest"
@@ -50,6 +52,31 @@ it("gives back exactly what was packed", () => {
   expect(unpackBars(packBars([]))).toEqual([])
 })
 
+/** The odds that the nightly numbers gave, for some of the markets. */
+const nightly = markets.map((one, i): MarketBars =>
+  i % 2 === 1
+    ? one
+    : {
+        ...one,
+        nightly: {
+          odds: one.odds.map((odds) => (odds * 7) % 10_000),
+          expectedMove: one.expectedMove && one.expectedMove * 1.1,
+          lastWindowSd: null,
+        },
+      }
+)
+
+it("keeps the odds of the nightly numbers beside the others", () => {
+  expect(unpackBars(packBars(nightly))).toEqual(nightly)
+})
+
+it("packs markets without nightly odds as it always has", () => {
+  const packed = packBars(markets)
+  expect(new TextDecoder().decode(packed.subarray(0, 4))).toBe("KTB2")
+  expect(createHash("sha256").update(packed).digest("hex")).toBe(AS_ALWAYS)
+  expect(new TextDecoder().decode(packBars(nightly).subarray(0, 4))).toBe("KTB3")
+})
+
 it("does not care where in memory the file landed", () => {
   const packed = packBars(markets)
   for (const shift of [1, 4, 8]) {
@@ -58,6 +85,8 @@ it("does not care where in memory the file landed", () => {
     const file = elsewhere.subarray(shift, shift + packed.length)
     expect(unpackBars(file)).toEqual(markets)
   }
+  const file = Buffer.concat([Buffer.alloc(3), packBars(nightly)]).subarray(3)
+  expect(unpackBars(file)).toEqual(nightly)
 })
 
 it("keeps the numbers of a market apart from those of its neighbours", () => {
@@ -69,8 +98,16 @@ it("keeps the numbers of a market apart from those of its neighbours", () => {
 it("refuses what it cannot pack or unpack", () => {
   const uneven = { ...market("A", 5, 0), low: new Uint16Array(4) }
   expect(() => packBars([uneven])).toThrow("different lengths")
+  const short = {
+    ...market("A", 5, 0),
+    nightly: { ...market("A", 4, 0), odds: new Uint16Array(4) },
+  }
+  expect(() => packBars([short])).toThrow("different lengths")
 
   const packed = packBars(markets)
+  const more = packBars(nightly)
+  expect(() => unpackBars(more.slice(0, -1))).toThrow()
+  expect(() => unpackBars(Uint8Array.from([...more, 0]))).toThrow()
   for (const damaged of [
     new Uint8Array(0),
     new TextEncoder().encode("<!doctype html><title>Not found</title>"),

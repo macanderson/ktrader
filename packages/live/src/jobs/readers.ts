@@ -58,6 +58,7 @@ import type { ArchiveDay, ArchiveState } from "./archive"
 import { readDatasets, readHistoryState } from "./history"
 import type { DatasetReading } from "./history"
 import { readNewsDocument } from "./news"
+import { readNightsState } from "./nights"
 import type { NewsPage } from "./news"
 import { isSealedMarket, sealedFrom, sealedSeries } from "./seal"
 
@@ -382,16 +383,19 @@ export interface Freshness {
   news: number | null
   /** By series: what closed by then has been learned from. */
   learned: Record<string, number | null>
+  /** By coin: midnight of the newest night whose numbers are there. */
+  nights: Record<string, number>
   /** By dataset: every day that ended by then is in. */
   datasets: Record<string, number>
   /** By series: every day that ended by then is in the archive. */
   archive: Record<string, number>
 }
 
-/** One look at how far every job has come, for `/api/jobs/health`. Five small reads from file storage. */
+/** One look at how far every job has come, for `/api/jobs/health`. A few small reads from file storage. */
 export async function loadFreshness(store: DocumentStore): Promise<Freshness> {
-  const [news, history, archive, ...trust] = await Promise.all([
+  const [news, nights, history, archive, ...trust] = await Promise.all([
     readNewsDocument(store),
+    readNightsState(store),
     readHistoryState(store),
     readArchiveState(store),
     ...PAST_SERIES.map((series) => readTrust(store, series)),
@@ -401,6 +405,7 @@ export async function loadFreshness(store: DocumentStore): Promise<Freshness> {
     learned: Object.fromEntries(
       PAST_SERIES.map((series, i) => [series, trust[i]?.through ?? null])
     ),
+    nights: nights.nights,
     datasets: history.through,
     archive: archive.through,
   }

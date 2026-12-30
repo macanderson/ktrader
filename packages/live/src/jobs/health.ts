@@ -16,6 +16,7 @@ import type { JournalSpace } from "@ktrader/db/journal"
 
 import { ARCHIVE_SERIES } from "./archive"
 import { DATASETS, newestDay, newestFullDay } from "./history"
+import { NIGHTLY_COINS } from "./nights"
 import { loadFreshness } from "./readers"
 import type { Freshness } from "./readers"
 import type { Missing } from "./report"
@@ -37,6 +38,7 @@ export const LATE_AFTER_MS: Readonly<Record<JobName, number>> = {
   record: 30 * MINUTE,
   history: HOUR,
   pack: 2 * HOUR + 30 * MINUTE,
+  nights: 3 * HOUR,
   repair: 3 * HOUR,
   archive: 3 * HOUR,
 }
@@ -52,6 +54,8 @@ const LEARNING_LATE_MS = 6 * HOUR
 const RESULTS_LATE_MS = 2 * HOUR
 /** A day of hourly contracts takes a run of its own, and the bulk readers take turns. */
 const DAYS_LATE_MS = 12 * HOUR
+/** A night's numbers are there minutes after its midnight, and hold until the next one. */
+const NIGHT_LATE_MS = 27 * HOUR
 
 export interface JobHealth extends JobRun {
   lateAfterMs: number
@@ -197,6 +201,15 @@ export async function jobsHealth({
       (freshness.datasets[plan.id] ?? 0) < newestDay(plan, now - DAYS_LATE_MS)
     )
       markLate("history", `The dataset ${plan.id} is missing finished days.`)
+  // A coin that is new has no night for some hours, and that is no fault.
+  const old = NIGHTLY_COINS.filter(
+    ({ id }) => now - (freshness.nights[id] ?? now) > NIGHT_LATE_MS
+  )
+  if (old.length > 0)
+    markLate(
+      "nights",
+      `The nightly numbers of ${old.map(({ name }) => name).join(", ")} are old. The oldest are from ${when(Math.min(...old.map(({ id }) => freshness.nights[id] ?? now)))}.`
+    )
   const archived = newestFullDay(now - DAYS_LATE_MS)
   const behind = ARCHIVE_SERIES.filter(
     (series) => (freshness.archive[series] ?? 0) < archived
