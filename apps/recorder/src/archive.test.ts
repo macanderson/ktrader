@@ -2,6 +2,7 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -277,6 +278,40 @@ describe("from a finished hour to two copies", () => {
     })
     expect(existsSync(join(dir, NAME))).toBe(false)
     await next.stop()
+  })
+
+  it("restores the list of a day that a power cut left empty, and copies what still waits", async () => {
+    const { open, hour, primary, second, dir, logs } = setup()
+    const first = await open()
+    first.add(hour("KXBTC15M"))
+    await first.settled()
+    // The next hour is compressed while both stores are down.
+    primary.down = second.down = true
+    first.add(hour())
+    await first.settled()
+    await first.stop()
+    const local = join(dir, manifestName("2026-12-28"))
+    const before = parseManifest(readFileSync(local))
+    expect(before.files).toHaveLength(2)
+    writeFileSync(local, "")
+
+    primary.down = second.down = false
+    const next = await open()
+    await next.settled()
+    const after = await manifestIn(primary)
+    const names = (all: typeof before.files) =>
+      all.map(({ name, sha256, stats }) => ({ name, sha256, stats }))
+    expect(names(after?.files ?? [])).toEqual(names(before.files))
+    expect(after?.files.map(({ copies }) => copies)).toEqual([
+      { primary: true, second: true },
+      { primary: true, second: true },
+    ])
+    expect(await primary.read(NAME)).not.toBeNull()
+    expect(await second.read(NAME)).not.toBeNull()
+    expect(existsSync(join(dir, NAME))).toBe(false)
+    expect(logs.some(({ message }) => message.includes("2026-12-28"))).toBe(
+      true
+    )
   })
 
   it("clears away half-written files of a process that died", async () => {
