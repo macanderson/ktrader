@@ -160,6 +160,20 @@ export interface MockPayment {
   createdTs: number
 }
 
+/** What a subaccount held when a market was settled, and what it got for it. */
+export interface MockSettlement {
+  ticker: string
+  shard: number
+  subaccount: number
+  result: Ending
+  /** Below zero for contracts of NO. */
+  qty: Qty
+  cost: Micros
+  paid: Micros
+  fees: Micros
+  ts: number
+}
+
 type Levels = Map<Price, Qty>
 
 export class MemoryExchange {
@@ -174,6 +188,7 @@ export class MemoryExchange {
   transferring: MockTransfer["status"] = "complete"
   readonly transfers: MockTransfer[] = []
   readonly payments: MockPayment[] = []
+  readonly settlements: MockSettlement[] = []
 
   private readonly others = new Map<string, Record<BookSide, Levels>>()
   private readonly orders = new Map<string, MockOrder>()
@@ -435,12 +450,18 @@ export class MemoryExchange {
         ? { result: null, payout: result }
         : { result }),
     })
-    for (const wallet of this.wallets.values()) {
+    for (const [subaccount, wallet] of this.wallets) {
       const position = wallet.positions.get(ticker)
       if (!position) continue
-      const { qty } = position
+      const { qty, cost, fees } = position
       const paid = Math.abs(qty) * paidFor(qty > 0 ? "yes" : "no", result)
       add(wallet, market.shard, paid)
+      const { shard } = market
+      const ts = this.now()
+      this.settlements.push({
+        ...{ ticker, shard, subaccount, result },
+        ...{ qty, cost, paid, fees, ts },
+      })
       wallet.positions.delete(ticker)
       this.remember()
     }

@@ -55,6 +55,7 @@ import type {
   MockGroup,
   MockOrder,
   MockPayment,
+  MockSettlement,
   MockTransfer,
 } from "./memory-exchange"
 
@@ -645,6 +646,20 @@ export class MockExchange {
           .reverse()
           .map(fillRow)
         return ok(page("fills", rows, query))
+      }
+      case "GET /portfolio/settlements": {
+        const from = Number(query.get("min_ts") ?? 0) * 1_000
+        const to = Number(query.get("max_ts") ?? Infinity) * 1_000 + 999
+        const rows = floor.settlements
+          .filter(
+            ({ ts, subaccount }) =>
+              ts >= from &&
+              ts <= to &&
+              (named === null || subaccount === named)
+          )
+          .reverse()
+          .map(settlementRow)
+        return ok(page("settlements", rows, query))
       }
       case "POST /portfolio/events/orders":
         return ok(this.create(body, own), 201)
@@ -1288,6 +1303,24 @@ const fillRow = (fill: MockFill): Row => ({
   created_time: new Date(fill.ts).toISOString(),
   subaccount_number: fill.order.subaccount,
 })
+
+const settlementRow = (one: MockSettlement): Row => {
+  const { ticker, shard, result, qty, cost, paid, fees, ts } = one
+  return {
+    ticker,
+    exchange_index: shard,
+    market_result: resultWire(result),
+    yes_count_fp: formatQtyWire(Math.max(0, qty)),
+    yes_total_cost_dollars: money(qty > 0 ? cost : 0),
+    no_count_fp: formatQtyWire(Math.max(0, -qty)),
+    no_total_cost_dollars: money(qty < 0 ? cost : 0),
+    revenue: Math.round(paid / 10_000),
+    revenue_dollars: money(paid),
+    settled_time: new Date(ts).toISOString(),
+    fee_cost: money(fees),
+    value_dollars: formatPriceWire(payoutOf(result)),
+  }
+}
 
 const fillMessage = (fill: MockFill): Row => ({
   trade_id: fill.id,
