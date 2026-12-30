@@ -640,6 +640,18 @@ releases)
   take_turn now || exit 0
   releases
   ;;
+run)
+  shift
+  now=$(place)
+  # In the version that trades, so it writes only what that bot reads.
+  docker run --rm --name ktrader-bot-run \
+    --read-only --tmpfs /tmp \
+    --cap-drop ALL --security-opt no-new-privileges \
+    --memory 256m --cpu-shares 128 --log-driver none \
+    --mount "type=bind,source=/run/ktrader/bot-$now.env,target=/run/ktrader/bot.env,readonly" \
+    "ktrader-bot:$now" \
+    node --env-file=/run/ktrader/bot.env --import tsx src/run-command.ts "$@"
+  ;;
 secrets)
   [[ ${2:-} == [ab] ]] || fail "say which place: a or b."
   # shellcheck source=/dev/null
@@ -675,6 +687,9 @@ ktrader-bot stop               end it cleanly until "start" or until the server 
                                After five minutes AWS sends the message that it is silent
 ktrader-bot start              start it again
 ktrader-bot restart            end it cleanly and start it with changed keys
+ktrader-bot run status         what both bots are set to, and whether they run
+ktrader-bot run start paper|real [hours]
+ktrader-bot run stop paper|real [sell|hold]
 ktrader-bot message            send the owner a message, to see that it arrives
 ktrader-bot update <commit>    run another commit of main. The old version trades until the new one is ready
 journalctl -fu 'ktrader-bot@*'  what it says
