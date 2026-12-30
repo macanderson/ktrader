@@ -53,3 +53,6 @@ yarn-error.log*
 .terraform/
 *.tfplan
 *.tfstate*
+
+# The bot as one file. Only its image builds it: apps/bot/deploy/bundle.mjs.
+apps/bot/bundle/process.mjs
