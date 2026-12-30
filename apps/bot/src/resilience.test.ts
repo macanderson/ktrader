@@ -659,6 +659,34 @@ describe("an order whose answer never came", () => {
       line.kind === "order" ? [line] : []
     )
 
+  it("is said in the live log with its reason when the order could not even be sent", async () => {
+    const desk = bench()
+    const open = paperOpener()
+    const said: string[] = []
+    const trader = desk.trader("a", {
+      open(...args) {
+        const venue = open(...args)
+        venue.gateway.place = () =>
+          Promise.reject(new Error("The key could not sign"))
+        return venue
+      },
+      log: (_level, text, fields) => {
+        if (fields.event === "order_not_sent") said.push(text)
+      },
+    })
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(ruleWith())
+    await desk.run(8_000)
+    expect(said).toEqual([
+      "An order on TEST-1 could not be sent. The key could not sign. The exchange is asked whether it arrived.",
+    ])
+    // Whether it left is not known, so the order stays in the books until the exchange has answered.
+    expect(openOrders(trader.state?.ledger ?? {})).toMatchObject([
+      { ticker: TICKER, status: "unknown" },
+    ])
+  })
+
   it("is not given up before the exchange has been read, so a fill of the meantime still reaches the books", async () => {
     const { desk, trader, spec, asked, first } = await withLostOrder({
       // The first try cannot reach the exchange at all.
@@ -948,17 +976,17 @@ describe("a signal log that is put aside", () => {
     }
     /** Lets `ms` pass. False when the looks did not come to an end, because one of them waits for the store. */
     const passes = async (ms: number): Promise<boolean> => {
-      let isDone = false
-      const looks = desk.run(ms).then(() => {
-        isDone = true
+      const looks = { areDone: false }
+      const running = desk.run(ms).then(() => {
+        looks.areDone = true
       })
       // Turns of the event loop, not time, and far more of them than the looks need.
       const most = 1_000 + 2_000 * (ms / 500)
-      for (let turn = 0; turn < most && !isDone; turn += 1)
+      for (let turn = 0; turn < most && !looks.areDone; turn += 1)
         await new Promise((done) => setImmediate(done))
-      if (isDone) return true
+      if (looks.areDone) return true
       release()
-      await looks
+      await running
       return false
     }
     return { desk, trader, release, passes, first: trader.state?.run?.id }

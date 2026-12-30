@@ -391,7 +391,14 @@ export class KalshiGateway implements OrderGateway {
     // From here on the market counts as taken. A stopped group turns everything away, and closing has to stay possible.
     this.log.sent(record)
     const groupId = this.halted === null ? this.groupId : null
-    const answer = await this.portfolio.create(request, groupId)
+    const answer = await this.portfolio
+      .create(request, groupId)
+      .catch((error: unknown) => {
+        // The request could not be made, for example because the key did not sign. Whether anything left is not judged here: it is an order without an answer, and the regular lookup settles it. Left as it was, its market would stay taken for good.
+        this.log.lose(record, this.now())
+        this.log.doubt(record)
+        throw error
+      })
     const verdict = verdictOn(answer, clientId)
     switch (verdict.kind) {
       case "accepted":

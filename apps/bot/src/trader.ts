@@ -3301,7 +3301,13 @@ export class Trader {
     this.unsent = this.unsent.filter(({ request }) => !isWanted(request))
     for (const { request, since } of going) {
       this.tellSent(request)
-      gateway.place(request).then(tell, () => {
+      gateway.place(request).then(tell, (error: unknown) => {
+        if (this.isDue("send failed", since, 60_000))
+          this.say(
+            "error",
+            "order_not_sent",
+            `An order on ${request.ticker} could not be sent. ${sentence(reasonOf(error))} The exchange is asked whether it arrived.`
+          )
         // It may have left or not. Only the exchange can say.
         tell({
           ...request,
