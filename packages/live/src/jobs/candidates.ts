@@ -15,7 +15,7 @@
  * written down (`candidateDayWaitsFor`).
  *
  * One day has to fit into one run: the replay of one rule in one 15-minute market
- * takes about a ten-thousandth of a second of processor time.
+ * takes about a hundred-thousandth of a second of processor time.
  *
  * It tells and stops nothing, changes nothing that a bot reads, and writes nothing but
  * its own document and its lease.
