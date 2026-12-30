@@ -225,6 +225,41 @@ for (const { name, path, loading } of PAGES) {
   })
 }
 
+// The test above sees a column that is too narrow only when the prices happen to need the room.
+test("the pick table has room for the longest text of each column", async ({
+  page,
+}) => {
+  await openPractice(page, "/markets")
+  await expect(page.locator("[data-reserved]").first()).toBeVisible()
+  const tooNarrow = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("[data-reserved]")].flatMap(
+      (cell) => {
+        const longest = cell.dataset.reserved ?? ""
+        const copy = cell.cloneNode() as HTMLElement
+        // In a call the text is bold, and after a side come the dot and the longest odds.
+        const isSide =
+          longest === "UP" || longest === "DOWN" || longest === "YES"
+        copy.classList.add(isSide ? "font-medium" : "font-semibold")
+        if (isSide) {
+          const dot = cell.firstElementChild?.cloneNode() ?? ""
+          const side = document.createElement("span")
+          side.textContent = longest
+          copy.append(dot, side, ">99.9%*")
+        } else copy.textContent = longest
+        cell.after(copy)
+        const reserved = parseFloat(getComputedStyle(copy).minWidth)
+        copy.style.minWidth = "0"
+        const needed = copy.getBoundingClientRect().width
+        copy.remove()
+        return needed > reserved
+          ? [`${longest}: needs ${needed}px, has ${reserved}px`]
+          : []
+      }
+    )
+  )
+  expect(tooNarrow).toEqual([])
+})
+
 /** Seconds later the made-up price passes a level while a set of contradicting prices arrives. */
 const PASSES_A_LEVEL = Date.UTC(2026, 11, 30, 3, 59, 20)
 
