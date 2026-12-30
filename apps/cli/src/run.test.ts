@@ -127,6 +127,20 @@ describe("ktrader", () => {
     expect(err).toContain("network\nsecret")
   })
 
+  it("says so when Vercel's own login stands before the site, and takes its secret", async () => {
+    const { code, asked, err } = await type(
+      ["news_read"],
+      { "/api/capabilities": [401, { protection: {}, message: "Protected" }] },
+      { ...SETTINGS, VERCEL_AUTOMATION_BYPASS_SECRET: "bypass" }
+    )
+    expect(code).toBe(EXIT.failed)
+    expect(err).toContain("Protection Bypass for Automation")
+    expect(asked[0]?.init.headers).toMatchObject({
+      Authorization: "Bearer token",
+      "x-vercel-protection-bypass": "bypass",
+    })
+  })
+
   it("starts from a fresh checkout, with nothing installed", async () => {
     const folder = await mkdtemp(path.join(tmpdir(), "ktrader-cli-"))
     try {
