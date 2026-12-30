@@ -19,7 +19,7 @@ import type { HeldBack } from "@/lib/records"
 import { logError } from "@/server/log"
 
 import type { JournalRequest, Show } from "./address"
-import { quarterOf, type Sources } from "./sources"
+import { type Permanent, quarterOf, type Sources } from "./sources"
 
 export interface JournalRead {
   /** Null when there is not one prediction to show. */
@@ -47,6 +47,8 @@ export const DATABASE_PROBLEM =
   "The permanent journal did not answer, so scores and older predictions are missing. Load the page again in a minute. If it stays like this, check the database of this deployment."
 export const STORAGE_PROBLEM =
   "File storage did not answer, so the newest minutes are missing. Load the page again in a minute."
+export const OLD_DAYS_PROBLEM =
+  "File storage did not answer, and predictions this old are kept there. Load the page again in a minute."
 
 const isShown = (show: Show, { prediction }: JournalLine): boolean => {
   if (show === "calls") return prediction.verdict.kind === "trade"
@@ -63,13 +65,13 @@ export type ReadDatabase = (
 
 /** Straight from Postgres. Null when no database is connected. */
 export async function journalFromDatabase(
-  openDb: Sources["openDb"],
+  { openDb, store }: Permanent,
   quarter: number,
   { show, before }: JournalRequest
 ): Promise<JournalPage | null> {
   const db = await openDb()
   if (!db) return null
-  return loadJournal(db, quarter, {
+  return loadJournal(db, store, quarter, {
     entries: {
       limit: MOST,
       cursor: before,
@@ -83,7 +85,7 @@ export async function readJournal(
   sources: Sources,
   request: JournalRequest,
   fromDatabase: ReadDatabase = (quarter, asked) =>
-    journalFromDatabase(sources.openDb, quarter, asked)
+    journalFromDatabase(sources, quarter, asked)
 ): Promise<JournalRead> {
   const { now, store } = sources
   const problems: string[] = []
@@ -91,6 +93,7 @@ export async function readJournal(
     problems.push(DATABASE_PROBLEM)
     return null
   })
+  if (page?.oldDaysMissing) problems.push(OLD_DAYS_PROBLEM)
   // In the permanent journal every minute is a page of its own, so the list of
   // all of them is not mixed with file storage: it would not fit together.
   const wantsRecent =

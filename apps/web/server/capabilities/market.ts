@@ -228,7 +228,7 @@ export const marketReaders: Pick<
   async flow_history(_, { tools }) {
     const read = await flowHistoryReading(async () => {
       const db = await tools.openDb()
-      return db && readFlowHistory(db, quarterOf(tools.now()))
+      return db && readFlowHistory(db, tools.store, quarterOf(tools.now()))
     })
     if (read.state === "missing")
       return no(503, "no_database", "No database is connected.")

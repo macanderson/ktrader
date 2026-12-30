@@ -7,7 +7,7 @@
  * by the moment that is passed in. Nothing here reads a clock.
  */
 import type { ParentOrder } from "@ktrader/core"
-import type { Db, TierDay, TierTotal } from "@ktrader/db"
+import type { Db, DocumentStore, TierDay, TierTotal } from "@ktrader/db"
 import { loadFlowHistory } from "@ktrader/live/jobs/readers"
 
 const QUARTER = 15 * 60_000
@@ -43,9 +43,10 @@ export const quarterOf = (now: number): number =>
 /** The history as it may be shown at `now`. Rejects when the database cannot be reached. */
 export async function readFlowHistory(
   db: Db,
+  store: DocumentStore,
   now: number
 ): Promise<FlowHistoryData> {
-  const { from, totals, days, whales } = await loadFlowHistory(db, now)
+  const { from, totals, days, whales } = await loadFlowHistory(db, store, now)
   return {
     ts: now,
     from,

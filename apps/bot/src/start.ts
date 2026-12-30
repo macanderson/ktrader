@@ -631,6 +631,7 @@ export async function runBot(
             hasNewCommands: (revision) => crew.hasNewCommands(bot.id, revision),
           }),
         clockGapMs: () => clock.gapMs(),
+        pings: () => ({ sinceTs: startedTs, ...clock.measure.pings }),
         log: calmly(logTo([page], prefix), () => clock.now()),
         trace: traceTo(page, prefix),
       })

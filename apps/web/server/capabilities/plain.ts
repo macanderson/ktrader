@@ -431,6 +431,15 @@ export function plainReading(
       cannotSell: status.unsold ?? null,
       noPricesSince: at(status.quietSinceTs),
       officialIndex: status.indexes ?? null,
+      pingsToKalshi: status.pings
+        ? {
+            since: at(status.pings.sinceTs),
+            sent: status.pings.sent,
+            answered: status.pings.answered,
+            slowestAnswerMs: status.pings.slowestMs,
+            connectionsOpened: status.pings.opened,
+          }
+        : null,
       measuredEdge: status.edge?.sentence ?? null,
       nightlyNumbers: nightFacts(status, reading.now),
       noNightlyNumbers: withoutNightWords(status),

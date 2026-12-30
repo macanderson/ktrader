@@ -1,4 +1,10 @@
-import { type Db, memoryStore, notePayouts } from "@ktrader/db"
+import {
+  type Db,
+  type DocumentStore,
+  memoryStore,
+  notePayouts,
+} from "@ktrader/db"
+import { packedDays } from "@ktrader/db/schema"
 import { beforeAll, describe, expect, it } from "vitest"
 
 import { sampleSources } from "../../e2e/journal-lab-samples"
@@ -7,6 +13,7 @@ import { journalPath, journalRequest } from "./address"
 import {
   DATABASE_PROBLEM,
   type JournalRead,
+  OLD_DAYS_PROBLEM,
   readJournal,
   STORAGE_PROBLEM,
 } from "./load"
@@ -254,6 +261,64 @@ describe("a journal that cannot be read", () => {
     expect(nothing.data).toBeNull()
     expect(nothing.problems).toEqual([DATABASE_PROBLEM, STORAGE_PROBLEM])
     expect(JSON.stringify(nothing)).not.toContain("stand-in does not answer")
+  })
+})
+
+describe("a journal while file storage is down", () => {
+  let store: DocumentStore
+  beforeAll(async () => {
+    store = (await sampleSources("failed")).store
+  })
+
+  it("lacks the newest minutes and nothing that the database has", async () => {
+    for (const show of ["scored", "calls", "all"]) {
+      const request = journalRequest({ show })
+      const healthy = await readJournal(opened, request)
+      const read = await readJournal({ ...opened, store }, request)
+      expect(read.problems).toEqual(show === "all" ? [] : [STORAGE_PROBLEM])
+      expect(read.from).toBe("database")
+      expect(read.data?.score).not.toBeNull()
+      expect({ ...read.data, entries: [] }).toEqual({
+        ...healthy.data,
+        entries: [],
+      })
+      const listed = entriesOf(read)
+      expect(listed.length).toBeGreaterThan(show === "calls" ? 10 : 199)
+      expect(entriesOf(healthy).slice(-listed.length)).toEqual(listed)
+      expect(read.older).toBe(healthy.older)
+    }
+  })
+
+  it("lacks a list of old days that are packed, and blames file storage and not the database", async () => {
+    const day = Date.UTC(2026, 11, 5)
+    const request = journalRequest({
+      show: "all",
+      // The place in the list where that day ends.
+      before: Buffer.from(`${day + 1_440 * MINUTE}:A`).toString("base64url"),
+    })
+    const healthy = await readJournal(opened, request)
+    expect(entriesOf(healthy).length).toBeGreaterThan(0)
+
+    const db = (await opened.openDb())!
+    await db.insert(packedDays).values({ day })
+    try {
+      const read = await readJournal({ ...opened, store }, request)
+      expect(read.problems).toEqual([OLD_DAYS_PROBLEM])
+      expect(read.data).toEqual({ ...healthy.data, entries: [] })
+      expect(read.data?.score).not.toBeNull()
+      expect(read.older).toBeNull()
+      // The newest page does not reach that far.
+      expect(
+        (
+          await readJournal(
+            { ...opened, store },
+            journalRequest({ show: "all" })
+          )
+        ).problems
+      ).toEqual([])
+    } finally {
+      await db.delete(packedDays)
+    }
   })
 })
 
