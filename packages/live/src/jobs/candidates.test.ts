@@ -31,7 +31,7 @@ import { describe, expect, it } from "vitest"
 import type { BarsLoader } from "../bars"
 import { readCandidateList } from "../candidate-store"
 import { CANDIDATES_ACCEPTED, readCandidateTests } from "../candidate-tests"
-import type { CandidateGapReason } from "../candidate-tests"
+import type { CandidateGapReason } from "../candidate-gaps"
 import { rememberNights } from "../nights"
 import {
   coinOf,

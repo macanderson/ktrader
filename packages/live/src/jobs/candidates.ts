@@ -38,20 +38,22 @@ import {
   CANDIDATE_GRACE_MS,
   candidateDayWaitsFor,
   candidatePartWaitsUntil,
+  GAP_IN_WORDS,
+  ongoingCandidateGaps,
+} from "../candidate-gaps"
+import {
   candidateTestsDocument,
   candidateTestsListProblem,
   dateOf,
-  GAP_IN_WORDS,
-  ongoingCandidateGaps,
   readCandidateTests,
   startCandidateTests,
 } from "../candidate-tests"
 import type {
   CandidateGap,
   CandidateGapReason,
-  CandidateTestsRecord,
   LackingPart,
-} from "../candidate-tests"
+} from "../candidate-gaps"
+import type { CandidateTestsRecord } from "../candidate-tests"
 import { readNightsState } from "../nights"
 import { readCandidateSeriesDay } from "./candidate-series-day"
 import { readHistoryState } from "./history"

@@ -23,7 +23,8 @@ import {
 } from "@ktrader/db/journal"
 import type { JournalSpace } from "@ktrader/db/journal"
 
-import { dateOf, GAP_IN_WORDS, LEFT_OUT_IN_WORDS } from "../candidate-tests"
+import { GAP_IN_WORDS, LEFT_OUT_IN_WORDS } from "../candidate-gaps"
+import { dateOf } from "../candidate-tests"
 import { GAP_SIGNS, gapSignUnreadDays, readGapSigns } from "../gap-signs"
 import { readScores, readSetScores } from "../scores"
 import { ARCHIVE_SERIES } from "./archive"

@@ -23,7 +23,7 @@ import type { DocumentStore } from "@ktrader/db"
 import { loadDataset, readShard, unpackBars } from "@ktrader/db"
 import { coinOfTicker } from "@ktrader/kalshi/coins"
 
-import type { CandidateGapReason, LackingPart } from "../candidate-tests"
+import type { CandidateGapReason, LackingPart } from "../candidate-gaps"
 import { watchWaitsUntil } from "../gap-signs"
 import { keptTrustOn, readTrust } from "../trust"
 import type { TrustState } from "../trust"

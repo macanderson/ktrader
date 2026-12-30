@@ -23,7 +23,7 @@ import { beforeEach, describe, expect, it } from "vitest"
 
 import { PAST_SERIES } from "../bars"
 import { candidateTestsDocument, startCandidateTests } from "../candidate-tests"
-import type { CandidateGap } from "../candidate-tests"
+import type { CandidateGap } from "../candidate-gaps"
 import { systemClock } from "../clock"
 import { GAP_SIGNS, gapSignsDocument } from "../gap-signs"
 import { scoresDocument, setScoresDocument } from "../scores"

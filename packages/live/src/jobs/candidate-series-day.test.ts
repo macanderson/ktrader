@@ -16,7 +16,7 @@ import { BITCOIN_15M } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
 import { PAST_SERIES } from "../bars"
-import type { LackingPart } from "../candidate-tests"
+import type { LackingPart } from "../candidate-gaps"
 import { readNightsState, rememberNights } from "../nights"
 import {
   coinOf,

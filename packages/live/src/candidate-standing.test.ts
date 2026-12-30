@@ -26,14 +26,14 @@ import {
 } from "./candidate-standing"
 import type { CandidateTestTold } from "./candidate-standing"
 import { readCandidateList } from "./candidate-store"
+import { GAP_IN_WORDS } from "./candidate-gaps"
 import {
   CANDIDATES_ACCEPTED,
   candidateTestsDocument,
-  GAP_IN_WORDS,
   readCandidateTests,
   startCandidateTests,
 } from "./candidate-tests"
-import type { CandidateGap } from "./candidate-tests"
+import type { CandidateGap } from "./candidate-gaps"
 import {
   ALWAYS,
   ALWAYS_NO,

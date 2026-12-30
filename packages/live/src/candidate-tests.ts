@@ -1,6 +1,7 @@
 /**
  * The tests of the candidate rules as they stand between two days of the judge
- * (`jobs/candidates.ts`): the document, and the record of what was left out and why.
+ * (`jobs/candidates.ts`): the document. What was left out of a day and why, and how long
+ * a day waits, is in candidate-gaps.ts.
  *
  * "watch/candidate-tests.json" holds one `JudgedCandidate` for each entry of the list
  * that the judge has met (`@ktrader/core/watch/candidate-judge`), the day up to which
@@ -12,19 +13,8 @@
  * so. If the document is lost, the judge starts every candidate again at its entry and
  * reads the saved days from there. A document that is there and cannot be used is
  * never written over: the judge stops and says so.
- *
- * Why a day is ever taken without something. The judge takes the days in their order,
- * for all candidates at once (`judgeMoment`), so one part that never comes would hold
- * up every candidate for good. So a part that is not at hand is waited for
- * (`candidateDayWaitsFor`), and then the day is taken without the candidates that
- * read it (`isLeftOutOn` in `@ktrader/core/watch/candidate-day`). That is decided from
- * what the store holds, before a market of the day is replayed.
  */
-import type {
-  CandidatePlan,
-  LeftOutFor,
-} from "@ktrader/core/watch/candidate-day"
-import { isLeftOutFor, needsOf } from "@ktrader/core/watch/candidate-day"
+import type { LeftOutFor } from "@ktrader/core/watch/candidate-day"
 import type { CandidateTest } from "@ktrader/core/watch/candidate"
 import {
   JUDGE_FORM,
@@ -53,8 +43,9 @@ import {
   orNull,
 } from "@ktrader/db/check"
 
-const HOUR = 3_600_000
-const DAY = 24 * HOUR
+import type { CandidateGap, CandidateGapReason } from "./candidate-gaps"
+
+const DAY = 86_400_000
 
 /** A UTC day of the judge, counted in days since 1970, as its date: "2026-12-30". */
 export const dateOf = (place: number): string =>
@@ -67,65 +58,6 @@ export const dateOf = (place: number): string =>
  * numbers are never mixed: the judge stops when this one changes.
  */
 export const CANDIDATES_ACCEPTED = 0.1
-
-/** How long after its end a day waits for a part that is not at hand and can still come. */
-export const CANDIDATE_PATIENCE_MS = 7 * DAY
-/**
- * The same for a part that was left out the day before, for the same reason: what has
- * been missing for a week does not hold every candidate up for another week each day.
- * Also how long after its end a day waits without a word: the saved days, the nightly
- * odds and the trust come within hours.
- */
-export const CANDIDATE_GRACE_MS = 12 * HOUR
-
-/**
- * Why the markets of a series were left out on a day:
- *  - `watch_waits`: the watch waits with the series, because its markets are set aside
- *    for a test (`watchWaitsUntil`). Nothing of them is read.
- *  - `no_days`: the saved day of the series did not come, or cannot be read.
- *  - `no_nightly_odds`: a market of the day has no odds of the nightly numbers.
- *  - `no_trust`: the trust in our odds does not reach the day, or no longer keeps it.
- */
-export type CandidateGapReason =
-  "watch_waits" | "no_days" | "no_nightly_odds" | "no_trust"
-
-/** What a reason means, as the end of a sentence about a series. */
-export const GAP_IN_WORDS: Readonly<Record<CandidateGapReason, string>> = {
-  watch_waits: "its markets are set aside for a test",
-  no_days: "its saved day did not come or cannot be read",
-  no_nightly_odds: "its markets have no odds of the nightly numbers",
-  no_trust:
-    "the trust in our odds does not reach its day or no longer keeps it",
-}
-
-/** Whose rounds a part takes away (`LeftOutFor`), as a sentence about its series. */
-export const LEFT_OUT_IN_WORDS: Readonly<Record<LeftOutFor, string>> = {
-  every: "No candidate on it takes a round.",
-  nightly: "The candidates on it that go by the nightly numbers take no round.",
-  fixed_trust:
-    "The candidates on it that read the trust in the odds of the fixed numbers take no round.",
-  nightly_trust:
-    "The candidates on it that read the trust in the odds of the nightly numbers take no round.",
-}
-
-/** Days in a row on which the markets of one series were left out for some rules, for one reason. */
-export interface CandidateGap {
-  series: string
-  who: LeftOutFor
-  why: CandidateGapReason
-  /** The first and the last of the UTC days, in days since 1970. */
-  first: number
-  last: number
-}
-
-/** What is not at hand of one series on one day. */
-export interface LackingPart extends Pick<
-  CandidateGap,
-  "series" | "who" | "why"
-> {
-  /** Whether it can still come. The judge then waits for it before it takes the day without. */
-  canCome: boolean
-}
 
 export interface CandidateTestsRecord {
   /** `JUDGE_FORM`: how the rounds were counted. */
@@ -288,116 +220,4 @@ export async function readCandidateTests(
   return problem === null
     ? { record: value, etag, problem }
     : { record: null, etag, problem: `${problem} ${NOT_WRITTEN_OVER}` }
-}
-
-type Part = Pick<CandidateGap, "series" | "who" | "why">
-
-const isSamePart = (a: Part, b: Part): boolean =>
-  a.series === b.series && a.who === b.who && a.why === b.why
-
-/** Whether this part was left out on the UTC day `place`, for this reason. */
-export const wasLeftOutOn = (
-  gaps: readonly CandidateGap[],
-  place: number,
-  part: Part
-): boolean =>
-  gaps.some(
-    (gap) => isSamePart(gap, part) && gap.first <= place && place <= gap.last
-  )
-
-/**
- * The gaps with what was left out on the UTC day `place`. A part that was left out the
- * day before for the same reason goes on in its gap, so a part that is missing for
- * years is one line.
- */
-export function addCandidateGaps(
-  gaps: readonly CandidateGap[],
-  place: number,
-  parts: readonly Part[]
-): CandidateGap[] {
-  const next = [...gaps]
-  for (const { series, who, why } of parts) {
-    const part = { series, who, why }
-    if (wasLeftOutOn(next, place, part)) continue
-    const at = next.findLastIndex(
-      (gap) => isSamePart(gap, part) && gap.last === place - 1
-    )
-    const before = next[at]
-    if (before) next[at] = { ...before, last: place }
-    else next.push({ ...part, first: place, last: place })
-  }
-  return next
-}
-
-/** Until when the UTC day `place` waits for a part that can still come. From then on the day is taken without it. */
-export const candidatePartWaitsUntil = (
-  part: Part,
-  gaps: readonly CandidateGap[],
-  place: number
-): number =>
-  (place + 1) * DAY +
-  (wasLeftOutOn(gaps, place - 1, part)
-    ? CANDIDATE_GRACE_MS
-    : CANDIDATE_PATIENCE_MS)
-
-/**
- * The part that the UTC day `place` still waits for at `now`. Null when the day can be
- * taken: with everything at hand, or without what did not come in time.
- */
-export const candidateDayWaitsFor = (
-  lacking: readonly LackingPart[],
-  gaps: readonly CandidateGap[],
-  place: number,
-  now: number
-): LackingPart | null =>
-  lacking.find(
-    (part) => part.canCome && now < candidatePartWaitsUntil(part, gaps, place)
-  ) ?? null
-
-/**
- * The gaps that go on at the last day that the judge took, without the series that the
- * watch waits with. Somebody should look: the candidates that read them take no round.
- */
-export const ongoingCandidateGaps = ({
-  through,
-  gaps,
-}: Pick<CandidateTestsRecord, "through" | "gaps">): CandidateGap[] =>
-  through === null
-    ? []
-    : gaps.filter(
-        ({ why, last }) => why !== "watch_waits" && (last + 1) * DAY === through
-      )
-
-/**
- * The UTC days from `first` to `last`, both included and in days since 1970, on which
- * a candidate took no round because one of its series was left out for its rule.
- */
-export function daysLeftOutOf(
-  gaps: readonly CandidateGap[],
-  { rule, series }: Pick<CandidatePlan, "rule" | "series">,
-  first: number,
-  last: number
-): number {
-  const needs = needsOf(rule)
-  // Gaps of several series can share days, and a gap can last for years: count the
-  // days that their stretches cover together, not each day.
-  const stretches = gaps
-    .filter(
-      (gap) => series.includes(gap.series) && isLeftOutFor([gap.who], needs)
-    )
-    .map((gap) => ({
-      from: Math.max(first, gap.first),
-      to: Math.min(last, gap.last),
-    }))
-    .filter(({ from, to }) => from <= to)
-    .sort((a, b) => a.from - b.from)
-  let days = 0
-  let counted = -Infinity
-  for (const { from, to } of stretches) {
-    const begin = Math.max(from, counted + 1)
-    if (begin > to) continue
-    days += to - begin + 1
-    counted = to
-  }
-  return days
 }

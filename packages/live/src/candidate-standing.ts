@@ -29,17 +29,16 @@ import type { DocumentStore } from "@ktrader/db"
 
 import { readCandidateList } from "./candidate-store"
 import type { CandidateListRead } from "./candidate-store"
+import { daysLeftOutOf, GAP_IN_WORDS } from "./candidate-gaps"
 import {
   CANDIDATES_ACCEPTED,
   candidateTestsListProblem,
   dateOf,
-  daysLeftOutOf,
-  GAP_IN_WORDS,
   readCandidateTests,
   startCandidateTests,
 } from "./candidate-tests"
+import type { CandidateGapReason } from "./candidate-gaps"
 import type {
-  CandidateGapReason,
   CandidateTestsRead,
   CandidateTestsRecord,
 } from "./candidate-tests"
