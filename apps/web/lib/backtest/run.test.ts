@@ -1,6 +1,7 @@
 import type { BacktestResult, CalendarEvent, MarketBars } from "@ktrader/core"
 import { BOT_REACTION } from "@ktrader/core"
 import { ruleHash } from "@ktrader/core/rules/schema"
+import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import { runBacktest } from "@ktrader/core/sim/backtest"
 import { ruleWith } from "@ktrader/core/sim/testing"
 import { errorsForTries, triesBar } from "@ktrader/core/tries"
@@ -95,10 +96,11 @@ function loader(fail: (day: DayView) => string | null = () => null) {
 
 async function run(
   ticket: RunTicket,
-  load = loader()
+  load = loader(),
+  account = DEFAULT_ACCOUNT
 ): Promise<{ posted: FromWorker[]; load: ReturnType<typeof loader> }> {
   const posted: FromWorker[] = []
-  await runTicket(ticket, {
+  await runTicket(ticket, account, {
     loadDay: (day) => load.loadDay(day),
     post: (message) => posted.push(structuredClone(message)),
   })
@@ -150,6 +152,7 @@ describe("runTicket", () => {
       markets,
       locked: false,
       tried: 4,
+      account: DEFAULT_ACCOUNT,
     })
     const result = resultOf(posted)
     expect(result.all.trades).toBe(42)
@@ -253,7 +256,7 @@ describe("runTicket", () => {
 
   it("gives up on a day that arrives damaged", async () => {
     const posted: FromWorker[] = []
-    await runTicket(ticketFor(OPEN), {
+    await runTicket(ticketFor(OPEN), DEFAULT_ACCOUNT, {
       loadDay: () => Promise.resolve(new Uint8Array(64)),
       post: (message) => posted.push(message),
     })

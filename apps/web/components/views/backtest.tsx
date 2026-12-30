@@ -19,32 +19,43 @@ import {
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { EquityChart } from "@ktrader/ui/kit/equity-chart"
 import { Panel } from "@ktrader/ui/kit/panel"
-import { ReasonText } from "@ktrader/ui/kit/reason-text"
 import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
 import {
+  betweenEach,
   cents,
   centsValue,
   dayOfYear,
   decimal,
   delay,
-  dollars,
+  eachDollars,
   fullDate,
   percent,
-  signedCents,
-  signedCentsValue,
+  perContract,
+  rangeEach,
   signedDollars,
+  signedEachDollars,
   timeOfDay,
 } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
 import { BACKTEST_WORDS, sideWord } from "@ktrader/ui/lib/words"
 import { HistoryIcon } from "lucide-react"
 
+import {
+  MoneyHero,
+  MoneyNotes,
+  MoneyOverTime,
+  MoneyTiles,
+  monthName,
+  StrategyHeading,
+} from "@/app/backtest/money-result"
 import { type Column, DataTable } from "@/components/data-table"
 import { PageHeader } from "@/components/page-header"
 import { RowsSkeleton } from "@/components/views/now"
 import { ignoredWords } from "@/lib/backtest/calendar"
 import type { MissingEvents } from "@/lib/backtest/api"
 import { missingCount, missingWords } from "@/lib/backtest/missing"
+import type { StrategyName } from "@/lib/backtest/results"
+import { moneyMeaning, strategyOf, triesWords } from "@/lib/backtest/results"
 import { tickerName } from "@/lib/records"
 
 export interface BacktestData {
@@ -53,6 +64,8 @@ export interface BacktestData {
     days?: string
   }
   result: BacktestResult
+  /** Which strategy the result belongs to. Worked out from the rule alone when it is left out. */
+  strategy?: StrategyName
   /** The events that the days of the run lack. */
   missing?: MissingEvents
   /** Every rule tried on this dataset, newest first. */
@@ -110,6 +123,8 @@ export function BacktestView({
   draft,
   lock,
   runs,
+  strategyLinks,
+  checks,
 }: {
   data: BacktestData | null
   /** What this deployment is missing, beside the empty page. */
@@ -124,6 +139,10 @@ export function BacktestView({
   lock?: React.ReactNode
   /** The runs so far. Without them, `data.trials` are listed. */
   runs?: TriedRuns
+  /** Buttons and links beside the name of the strategy that the result belongs to. */
+  strategyLinks?: React.ReactNode
+  /** Harder tests of the same result. They stand right below the money. */
+  checks?: React.ReactNode
 }) {
   const tried: TriedRuns = runs ?? {
     list: (data?.trials ?? []).map(({ stats, verdict, ...trial }) => ({
@@ -164,23 +183,35 @@ export function BacktestView({
       </div>
     )
   const { dataset, result, missing, bar } = data
+  const { account } = result
   const traded = result.all.trades > 0
+  const period = `${dataset.title}, ${dataset.days ?? `${fullDate(dataset.from)} to ${fullDate(dataset.to)}`}`
   return (
     <div className="grid gap-10">
       {controls}
-      {traded && <Verdict result={result} missing={missing} bar={bar} />}
+      {traded && (
+        <Verdict
+          result={result}
+          strategy={data.strategy ?? strategyOf(result.rule)}
+          links={strategyLinks}
+          missing={missing}
+        />
+      )}
       <div className={cn(COLUMNS, "xl:grid-rows-[auto_1fr]")}>
         {traded ? (
           <div className="grid min-w-0 content-start gap-10">
-            <Panel
-              title="Profit over time, after fees"
-              description={`${dataset.title}, ${dataset.days ?? `${fullDate(dataset.from)} to ${fullDate(dataset.to)}`}`}
-            >
-              <div className="grid items-start gap-x-8 gap-y-5 @3xl/panel:grid-cols-[minmax(0,1fr)_17rem]">
-                <EquityChart points={result.equity} table={false} />
-                <EquityTable points={result.equity} />
-              </div>
-            </Panel>
+            {account ? (
+              <MoneyOverTime account={account} period={period} />
+            ) : (
+              <Panel title="Profit over time, after fees" description={period}>
+                <div className="grid items-start gap-x-8 gap-y-5 @3xl/panel:grid-cols-[minmax(0,1fr)_17rem]">
+                  <EquityChart points={result.equity} table={false} />
+                  <EquityTable points={result.equity} />
+                </div>
+              </Panel>
+            )}
+            {checks}
+            <OneContract result={result} bar={bar} />
             <Breakdown result={result} />
           </div>
         ) : (
@@ -267,78 +298,39 @@ function NeverTraded({
 const counted = (count: number, one: string, many: string): string =>
   `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`
 
-/** How many runs came before this one, and what that many ask of it. */
-function triesWords({ all }: BacktestResult, bar: TriesBar): string {
-  const { tries, errors, margin, clears } = bar
-  const before =
-    tries === 1
-      ? "No run came before this one."
-      : `${counted(tries - 1, "run", "runs")} came before this one.`
-  const asked = `After ${counted(tries, "try", "tries")} a result has to beat zero by ${decimal(errors, 2)} standard errors`
-  if (margin === null)
-    return `${before} ${asked}, and a single day cannot say how much that is.`
-  return `${before} ${asked}: ${cents(margin, 2)} a contract here. This one ${clears ? "does" : all.net > 0 ? "does not" : "lost money"}.`
-}
-
+/** The answer: which strategy, what the money became and how sure that is. */
 function Verdict({
   result,
+  strategy,
+  links,
   missing,
-  bar,
 }: {
   result: BacktestResult
+  strategy: StrategyName
+  links?: React.ReactNode
   missing?: MissingEvents
-  bar?: TriesBar
 }) {
-  const { all, verdict, tried, neededT, reaction, locked, unfilled } = result
-  // Green would promise more than a lucky run can keep.
-  const direction =
-    verdict === "promising" || verdict === "loses" ? directionOf(all.net) : null
+  const { all, account, verdict, locked } = result
+  const isSure = verdict === "promising" || verdict === "loses"
   return (
     <section
       aria-label="Result"
       className="relative isolate grid gap-x-12 gap-y-7 overflow-hidden rounded-xl border bg-card p-5 md:p-7 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]"
     >
       <CroppedMark className="-top-[42%] -right-[8%] h-[180%] text-muted" />
-      <div>
-        <p className="eyebrow text-sm">Made per contract, after fees</p>
-        <p
-          className={cn(
-            "mt-4 flex items-baseline gap-2.5 text-[clamp(3rem,14cqi,5rem)] leading-none display",
-            direction && DIRECTION_TEXT[direction]
-          )}
-        >
-          {direction && (
-            <DirectionMark direction={direction} className="size-[0.4em]" />
-          )}
-          <span>
-            {signedCentsValue(all.net, 2)}
-            <span className="text-[0.6em]">¢</span>
-          </span>
-        </p>
-        <p className="mt-3 text-muted-foreground">
-          {hasMargin(all)
-            ? `Give or take ${cents(all.margin, 2)}, going by ${all.days} days`
-            : "From a single day, so it can be far off"}
-        </p>
-        {bar && bar.margin !== null && (
-          <p className="mt-1 text-ui text-muted-foreground">
-            Has to beat {cents(bar.margin, 2)} after{" "}
-            {counted(bar.tries, "try", "tries")}
-          </p>
-        )}
-      </div>
+      <StrategyHeading strategy={strategy} links={links} />
+      {account ? (
+        <MoneyHero account={account} isSure={isSure} />
+      ) : (
+        <ContractHero all={all} isSure={isSure} />
+      )}
       <div className="grid content-between gap-7">
         <div>
-          <ReasonText
-            about="backtest"
-            reason={verdict}
-            className="max-w-[60ch] [&>p:first-child]:text-xl [&>p:first-child]:tracking-tight"
-          />
+          <p className="text-xl font-semibold tracking-tight">
+            {BACKTEST_WORDS[verdict].title}
+          </p>
+          <p className="mt-1 max-w-[60ch]">{moneyMeaning(result)}</p>
           <p className="mt-2 max-w-[60ch] text-ui text-muted-foreground">
-            Evidence score {decimal(all.t, 1)}.{" "}
-            {bar
-              ? triesWords(result, bar)
-              : `After trying ${counted(tried, "rule", "rules")}, anything under ${decimal(neededT, 1)} can be luck.`}{" "}
             {locked
               ? "This was the one look at the locked weeks."
               : "The newest weeks are locked and not part of this."}
@@ -351,43 +343,97 @@ function Verdict({
             )
           )}
         </div>
-        <StatRow>
-          <StatTile
-            label="Total"
-            value={signedDollars(all.pnl)}
-            direction={directionOf(all.pnl)}
-            note={`Fees ${dollars(all.fees)}`}
-          />
-          <StatTile
-            label="Trades"
-            value={all.trades.toLocaleString("en-US")}
-            note={`On ${all.days} ${all.days === 1 ? "day" : "days"}${unfilled > 0 ? `, ${unfilled.toLocaleString("en-US")} orders never filled` : ""}`}
-          />
-          <StatTile
-            label="Won"
-            value={percent(all.winRate)}
-            note={`Paid ${cents(all.avgPaid)} on average`}
-          />
-          <StatTile
-            label="Worst drop"
-            value={signedDollars(-all.maxDrawdown)}
-            note={
-              <>
-                Worst day{" "}
-                <span className="whitespace-nowrap">
-                  {signedDollars(all.worstDay)}
-                </span>
-              </>
-            }
-          />
-          <StatTile
-            label="Delay"
-            value={delay(reaction.delayMs)}
-            note="Between the signal and the order"
-          />
-        </StatRow>
+        {account && account.trades > 0 && <MoneyTiles account={account} />}
       </div>
+      {account && (
+        <div className="border-t pt-5 lg:col-span-full">
+          <MoneyNotes account={account} />
+        </div>
+      )}
     </section>
+  )
+}
+
+/** For a result without an account: what one contract made. */
+function ContractHero({
+  all,
+  isSure,
+}: {
+  all: BacktestStats
+  /** Whether the number may carry its colour. Green would promise more than a lucky run can keep. */
+  isSure: boolean
+}) {
+  const direction = isSure ? directionOf(all.net) : null
+  return (
+    <div>
+      <p className="eyebrow text-sm">Made on one contract, after fees</p>
+      <p
+        className={cn(
+          "mt-4 flex items-baseline gap-2.5 text-[clamp(2.75rem,13cqi,4.5rem)] leading-none display",
+          direction && DIRECTION_TEXT[direction]
+        )}
+      >
+        {direction && (
+          <DirectionMark direction={direction} className="size-[0.4em]" />
+        )}
+        <span>{signedEachDollars(all.net)}</span>
+      </p>
+      <p className="mt-3 text-muted-foreground">
+        {hasMargin(all)
+          ? `Going by ${all.days} days, the average lies ${betweenEach(all.net, all.margin)}, 95% sure`
+          : "From a single day, so it can be far off"}
+      </p>
+    </div>
+  )
+}
+
+/** The rule on one contract at a time: the numbers that do not depend on the money. */
+function OneContract({
+  result,
+  bar,
+}: {
+  result: BacktestResult
+  bar?: TriesBar
+}) {
+  const { all, reaction, tried, neededT, unfilled } = result
+  return (
+    <Panel
+      title="On one contract"
+      description="The same whatever you start with, so rules can be compared by it"
+    >
+      <StatRow>
+        <StatTile
+          label="Made each"
+          value={signedEachDollars(all.net)}
+          direction={directionOf(all.net)}
+          note={
+            hasMargin(all)
+              ? `95% sure: ${rangeEach(all.net, all.margin)}`
+              : "One day only, so it can be far off"
+          }
+        />
+        <StatTile
+          label="Won"
+          value={percent(all.winRate)}
+          note={`Paid ${eachDollars(all.avgPaid)} on average`}
+        />
+        <StatTile
+          label="Trades"
+          value={all.trades.toLocaleString("en-US")}
+          note={`On ${counted(all.days, "day", "days")}${unfilled > 0 ? `, ${counted(unfilled, "order", "orders")} never filled` : ""}`}
+        />
+        <StatTile
+          label="Delay"
+          value={delay(reaction.delayMs)}
+          note="Between the signal and the order"
+        />
+      </StatRow>
+      <p className="mt-5 max-w-[70ch] text-ui text-muted-foreground">
+        {bar
+          ? triesWords(all, bar)
+          : `Evidence score ${decimal(all.t, 1)}. After trying ${counted(tried, "rule", "rules")}, anything under ${decimal(neededT, 1)} can be luck.`}
+      </p>
+    </Panel>
   )
 }
 
@@ -399,11 +445,6 @@ interface Slice {
   stats: BacktestStats
 }
 
-/** "2026-10" as "Oct 2026", without a time zone moving it into another month. */
-const monthName = (month: string): string => {
-  const [year = 0, number = 1] = month.split("-").map(Number)
-  return `${dayOfYear(Date.UTC(year, number - 1, 15)).slice(0, 3)} ${year}`
-}
 const minutes = (seconds: number) => Math.round((seconds / 60) * 10) / 10
 
 function Breakdown({ result }: { result: BacktestResult }) {
@@ -440,7 +481,7 @@ function Breakdown({ result }: { result: BacktestResult }) {
   return (
     <Panel
       title="Does it hold up?"
-      description="A real edge shows in most slices, not in one"
+      description="A real edge shows in most slices, not in one. The small numbers are where the average can lie, 95% sure."
     >
       <div className="grid gap-x-10 gap-y-8 @2xl/panel:grid-cols-2">
         {groups.map(({ title, slices }) => (
@@ -467,7 +508,7 @@ const SLICE_COLUMNS: Column<Slice>[] = [
     cell: ({ stats }) => stats.trades.toLocaleString("en-US"),
   },
   {
-    head: "Each",
+    head: "Made each",
     numeric: true,
     cell: ({ stats }) =>
       stats.trades === 0 ? (
@@ -480,10 +521,12 @@ const SLICE_COLUMNS: Column<Slice>[] = [
               DIRECTION_TEXT[directionOf(stats.net)]
             )}
           >
-            {signedCents(stats.net, 2)}
-          </span>{" "}
-          <span className="text-muted-foreground">
-            {hasMargin(stats) ? `± ${centsValue(stats.margin, 2)}` : "one day"}
+            {signedEachDollars(stats.net)}
+          </span>
+          <span className="block text-xs text-muted-foreground">
+            {hasMargin(stats)
+              ? rangeEach(stats.net, stats.margin)
+              : "One day only"}
           </span>
         </span>
       ),
@@ -497,7 +540,7 @@ function Trades({ result: { trades, all } }: { result: BacktestResult }) {
       title="Trades"
       description={
         latest.length > 0
-          ? `The last ${latest.length} of ${all.trades.toLocaleString("en-US")}`
+          ? `The last ${latest.length} of ${all.trades.toLocaleString("en-US")}, at the size in the rule`
           : undefined
       }
     >
@@ -616,7 +659,7 @@ function Trials({ trials }: { trials: readonly TriedRun[] }) {
               ? "No result"
               : outcome.stats.trades === 0
                 ? "No trades"
-                : signedCents(outcome.stats.net, 2)}
+                : perContract(outcome.stats.net)}
           </p>
         </li>
       ))}

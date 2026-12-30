@@ -36,3 +36,20 @@ describe("EquityChart beside a table of its own", () => {
     expect(beside).toContain("Profit of the test")
   })
 })
+
+describe("EquityChart of an account", () => {
+  it("says what the account was worth, without a sign", () => {
+    const markup = renderToStaticMarkup(
+      <EquityChart
+        points={points}
+        start={100_000_000}
+        label="What the account was worth"
+      />
+    )
+    // Thirty cents up on a hundred dollars, and five cents down on the way.
+    expect(markup).toContain("$100.30")
+    expect(markup).toContain("$99.95")
+    expect(markup).toContain("Worth")
+    expect(markup).not.toContain("+$")
+  })
+})

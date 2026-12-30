@@ -2,7 +2,7 @@
  * What the form on the Backtest page holds: the data, the rule, the days and
  * the reaction time. Pure, so that what the page sends to the server is tested.
  */
-import type { Reaction, Rule } from "@ktrader/core"
+import type { AccountSettings, Reaction, Rule } from "@ktrader/core"
 import { BOT_REACTION, HAND_REACTION } from "@ktrader/core"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { withBankroll } from "@ktrader/core/rules/size"
@@ -11,6 +11,8 @@ import { STRATEGY_VERSIONS, versionName } from "@ktrader/core/strategy/catalog"
 
 import type { DatasetView, RunView, SavedRuleView, StartRequest } from "./api"
 import { missingIn } from "./calendar"
+import type { AccountDraft } from "./account"
+import { checkAccount, FIRST_ACCOUNT } from "./account"
 import { checkDraft, lockedDays, openDays, periodOf } from "./draft"
 import type { Draft } from "./draft"
 
@@ -23,6 +25,8 @@ export interface Settings {
   firstDay: string
   lastDay: string
   reaction: Reaction["kind"]
+  /** What the account starts with, and how its trades are sized. */
+  account: AccountDraft
 }
 
 /** The choice that says: the rule is no longer the one that was picked. */
@@ -90,7 +94,19 @@ export function settingsFor(
     draft: first.rule,
     ...days(dataset),
     reaction: "bot",
+    account: FIRST_ACCOUNT,
   }
+}
+
+/** Another set of data to test on. What was typed about the money and the orders stays. */
+export function withDataset(
+  settings: Settings,
+  dataset: DatasetView,
+  rules: readonly SavedRuleView[]
+): Settings {
+  const fresh = settingsFor(dataset, rules)
+  const { reaction, account } = settings
+  return fresh ? { ...fresh, reaction, account } : settings
 }
 
 /** Another rule to start from. What was typed over the old one is gone. */
@@ -118,18 +134,29 @@ export function sourceOf(
 export type RunProblem =
   | { field: "rule"; text: string }
   | { field: "firstDay" | "lastDay"; text: string }
+  | { field: "account"; text: string }
 
 /** Why the form cannot start a run yet, or the request that starts one. */
 export function openRequest(
   settings: Settings,
   dataset: DatasetView
-): { ok: true; request: StartRequest } | { ok: false; problem: RunProblem } {
+):
+  | { ok: true; request: StartRequest; account: AccountSettings }
+  | { ok: false; problem: RunProblem } {
   const { firstDay, lastDay, draft } = settings
   const no = (problem: RunProblem) => ({ ok: false as const, problem })
   const { rule, problems } = checkDraft(draft)
   if (!rule) {
     const [text = "It is not a valid rule."] = problems.values()
     return no({ field: "rule", text })
+  }
+  const money = checkAccount(settings.account)
+  if (!money.ok) {
+    const { start, amount, mostContracts } = money.problems
+    return no({
+      field: "account",
+      text: start ?? amount ?? mostContracts ?? "Check the money settings.",
+    })
   }
   if (firstDay === "") return no({ field: "firstDay", text: "Pick a day." })
   if (lastDay === "") return no({ field: "lastDay", text: "Pick a day." })
@@ -154,6 +181,7 @@ export function openRequest(
       from: period.from,
       to: period.to,
     },
+    account: money.account,
   }
 }
 

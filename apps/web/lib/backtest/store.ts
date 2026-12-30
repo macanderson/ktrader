@@ -5,7 +5,7 @@
  * The page stays usable all the while. A run is stopped by ending its worker:
  * the replay itself is one call that cannot be interrupted from the inside.
  */
-import type { BacktestResult } from "@ktrader/core"
+import type { AccountSettings, BacktestResult } from "@ktrader/core"
 import type { TriesBar } from "@ktrader/core/tries"
 
 import type {
@@ -51,8 +51,10 @@ export type Progress =
       total: number
       days: number
       ofDays: number
+      /** The last result is worked out again with other money. */
+      isRecount: boolean
     }
-  | { phase: "running"; ticket: RunTicket }
+  | { phase: "running"; ticket: RunTicket; isRecount: boolean }
 
 export interface Outcome {
   ticket: RunTicket
@@ -70,6 +72,8 @@ export interface Note {
   lookUsed: boolean
   /** Whether the run counts as a try. Null while the server has not answered. True when it did not confirm the end. */
   isTry: boolean | null
+  /** It was the last result with other money. That run counts as before, and its result still stands. */
+  isRecount?: true
 }
 
 export interface BenchState {
@@ -84,7 +88,14 @@ export interface Bench {
   get(): BenchState
   subscribe(listener: () => void): () => void
   /** Asks the server for a run and starts it. Does nothing while one is under way. */
-  start(request: StartRequest): Promise<void>
+  start(request: StartRequest, account: AccountSettings): Promise<void>
+  /**
+   * Replays the rule of the last result with other money. The rule and the days
+   * stay the same, and so does what the rule makes on one contract, so this is no
+   * new try and the server is not told. Not for a look at the locked weeks: the
+   * server hands out their days once.
+   */
+  recount(account: AccountSettings): void
   /** Ends the run that is under way. It showed no result, so it is no try. A look at the locked weeks is used up all the same. */
   stop(): void
   /** Sends the last result again after the server did not take it. */
@@ -108,8 +119,16 @@ const BROKE_OFF = "The run broke off inside the browser. Start it again."
 export const STOPPED = "Stopped before it finished."
 
 /** What the page says about a run without a result: what happened, whether it counts, and whether a look is gone. */
-export function noteWords({ kind, text, lookUsed, isTry }: Note): string {
+export function noteWords({
+  kind,
+  text,
+  lookUsed,
+  isTry,
+  isRecount,
+}: Note): string {
   const words: string[] = kind === "stopped" ? [] : [text]
+  if (isRecount)
+    return [...words, "The result below is the one from before."].join(" ")
   if (kind !== "refused")
     words.push(
       isTry === null
@@ -223,7 +242,13 @@ export function createBench({
 
   /** A run that ends without a result. */
   function giveUp(ticket: RunTicket, kind: Note["kind"], text: string): void {
+    const { progress } = state
     endWorker()
+    if ("isRecount" in progress && progress.isRecount)
+      return set({
+        progress: { phase: "idle" },
+        note: { kind, text, lookUsed: false, isTry: true, isRecount: true },
+      })
     const note: Note = {
       kind,
       text,
@@ -257,29 +282,80 @@ export function createBench({
       (progress.phase === "loading" || progress.phase === "running") &&
       progress.ticket.run.id === message.runId
     if (!isCurrent) return
+    const { isRecount } = progress
     switch (message.type) {
       case "loading": {
         const { loaded, total, days, ofDays } = message
         return set({
-          progress: { phase: "loading", ticket, loaded, total, days, ofDays },
+          progress: {
+            phase: "loading",
+            ticket,
+            loaded,
+            total,
+            days,
+            ofDays,
+            isRecount,
+          },
         })
       }
       case "running":
-        return set({ progress: { phase: "running", ticket } })
+        return set({ progress: { phase: "running", ticket, isRecount } })
       case "failed":
         return giveUp(ticket, "failed", message.problem)
       case "done": {
         endWorker()
-        const outcome: Outcome = {
-          ticket,
-          result: message.result,
-          bar: message.bar,
-          saved: "saving",
-        }
+        const { result, bar } = message
+        const before = state.outcome
+        // The server has this run already, or is being told about it.
+        if (isRecount && before)
+          return set({
+            progress: { phase: "idle" },
+            outcome: { ...before, result, bar },
+            note: null,
+          })
+        const outcome: Outcome = { ticket, result, bar, saved: "saving" }
         set({ progress: { phase: "idle" }, outcome, note: null })
         void save(outcome)
       }
     }
+  }
+
+  /** Starts a worker on a run that the server has said yes to. */
+  function launch(
+    ticket: RunTicket,
+    account: AccountSettings,
+    isRecount: boolean
+  ): void {
+    set({
+      progress: {
+        phase: "loading",
+        ticket,
+        loaded: 0,
+        total: ticket.days.reduce((sum, day) => sum + day.bytes, 0),
+        days: 0,
+        ofDays: ticket.days.length,
+        isRecount,
+      },
+    })
+    let started: WorkerLike
+    try {
+      started = createWorker()
+    } catch {
+      return giveUp(ticket, "failed", NO_WORKER)
+    }
+    worker = started
+    started.onmessage = ({ data }: MessageEvent<FromWorker>) =>
+      receive(ticket, data)
+    started.onerror = () => {
+      if (worker === started) giveUp(ticket, "failed", BROKE_OFF)
+    }
+    const message: ToWorker = {
+      type: "run",
+      origin: origin(),
+      ticket,
+      account,
+    }
+    started.postMessage(message)
   }
 
   return {
@@ -291,7 +367,7 @@ export function createBench({
       }
     },
 
-    async start(request) {
+    async start(request, account) {
       if (phase() !== "idle") return
       const mine = ++asked
       set({
@@ -330,31 +406,14 @@ export function createBench({
         void reportNoResult(ticket, STOPPED, note)
         return
       }
-      const total = ticket.days.reduce((sum, day) => sum + day.bytes, 0)
-      set({
-        progress: {
-          phase: "loading",
-          ticket,
-          loaded: 0,
-          total,
-          days: 0,
-          ofDays: ticket.days.length,
-        },
-      })
-      let started: WorkerLike
-      try {
-        started = createWorker()
-      } catch {
-        return giveUp(ticket, "failed", NO_WORKER)
-      }
-      worker = started
-      started.onmessage = ({ data }: MessageEvent<FromWorker>) =>
-        receive(ticket, data)
-      started.onerror = () => {
-        if (worker === started) giveUp(ticket, "failed", BROKE_OFF)
-      }
-      const message: ToWorker = { type: "run", origin: origin(), ticket }
-      started.postMessage(message)
+      launch(ticket, account, false)
+    },
+
+    recount(account) {
+      const { outcome } = state
+      if (phase() !== "idle" || !outcome || outcome.ticket.run.locked) return
+      set({ note: null })
+      launch(outcome.ticket, account, true)
     },
 
     stop() {

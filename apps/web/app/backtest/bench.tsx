@@ -1,11 +1,17 @@
 "use client"
 
+import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import { describeRule } from "@ktrader/core/rules/describe"
 import * as React from "react"
 
 import type { BacktestData, TriedRuns } from "@/components/views/backtest"
 import { BacktestView } from "@/components/views/backtest"
-import type { BacktestSetup, DatasetView } from "@/lib/backtest/api"
+import { checkAccount, sameAccount } from "@/lib/backtest/account"
+import type {
+  BacktestSetup,
+  DatasetView,
+  SavedRuleView,
+} from "@/lib/backtest/api"
 import { createApi } from "@/lib/backtest/client"
 import { checkDraft, daysWords } from "@/lib/backtest/draft"
 import type { Settings } from "@/lib/backtest/settings"
@@ -19,6 +25,7 @@ import {
 } from "@/lib/backtest/settings"
 import type { Outcome } from "@/lib/backtest/store"
 import { createBench } from "@/lib/backtest/store"
+import { strategyOf } from "@/lib/backtest/results"
 import { ownerFetch } from "@/lib/owner/leave"
 
 import { Controls } from "./controls"
@@ -58,7 +65,10 @@ const tried = ({ runs, tries }: DatasetView): TriedRuns => ({
 })
 
 /** The last result, as the view shows it. */
-function dataOf({ ticket, result, bar }: Outcome): BacktestData {
+function dataOf(
+  { ticket, result, bar }: Outcome,
+  rules: readonly SavedRuleView[]
+): BacktestData {
   const { dataset, days, run } = ticket
   const traded = days.filter(({ locked }) => locked === run.locked)
   const [first, last] = [traded[0]?.day, traded.at(-1)?.day]
@@ -73,6 +83,7 @@ function dataOf({ ticket, result, bar }: Outcome): BacktestData {
           : undefined,
     },
     result,
+    strategy: strategyOf(run.rule, rules),
     missing: run.missing,
     trials: [],
     bar,
@@ -133,9 +144,16 @@ export function Bench({
     ({ value }) => value === sourceOf(settings, choices)
   )
   const { outcome, progress } = state
+  const used = outcome?.result.account?.settings
+  const canRecount =
+    made.ok &&
+    outcome !== null &&
+    !outcome.ticket.run.locked &&
+    used !== undefined &&
+    !sameAccount(used, made.account)
   return (
     <BacktestView
-      data={outcome ? dataOf(outcome) : null}
+      data={outcome ? dataOf(outcome, rules) : null}
       empty={
         dataset.damaged
           ? {
@@ -169,8 +187,9 @@ export function Bench({
             saved={outcome?.saved ?? null}
             runRow={runRow}
             onRun={() => {
-              if (made.ok) void bench.start(made.request)
+              if (made.ok) void bench.start(made.request, made.account)
             }}
+            onRecount={canRecount ? () => bench.recount(made.account) : null}
             onStop={bench.stop}
             onSaveAgain={() => void bench.saveAgain()}
           />
@@ -190,12 +209,17 @@ export function Bench({
               : Promise.resolve("The rule in the settings cannot run yet.")
           }
           onLook={(ruleId) => {
-            void bench.start({
-              datasetId: dataset.info.id,
-              locked: true,
-              ruleId,
-              reaction: REACTIONS[settings.reaction],
-            })
+            const money = checkAccount(settings.account)
+            void bench.start(
+              {
+                datasetId: dataset.info.id,
+                locked: true,
+                ruleId,
+                reaction: REACTIONS[settings.reaction],
+              },
+              // The look is there once, so a number that is half typed does not cost its money result.
+              money.ok ? money.account : DEFAULT_ACCOUNT
+            )
             // The look is asked for further down the page. Its progress, its Stop button and a refusal are up here.
             runRow.current?.scrollIntoView({ block: "start" })
           }}

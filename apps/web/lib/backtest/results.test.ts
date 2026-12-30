@@ -1,0 +1,247 @@
+import type { AccountResult, BacktestStats } from "@ktrader/core"
+import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
+import { summarize } from "@ktrader/core/sim/stats"
+import { ruleWith } from "@ktrader/core/sim/testing"
+import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import { DOLLAR } from "@ktrader/core/units"
+import { describe, expect, it } from "vitest"
+
+import {
+  limitsWords,
+  moneyMeaning,
+  monthlyProfit,
+  profitOf,
+  rangeWords,
+  sizingWords,
+  strategyOf,
+  tradesADay,
+  triesWords,
+} from "./results"
+
+const account = (changes: Partial<AccountResult> = {}): AccountResult => ({
+  settings: DEFAULT_ACCOUNT,
+  end: 1_240 * DOLLAR,
+  lowest: 80 * DOLLAR,
+  highest: 1_300 * DOLLAR,
+  worstFall: 90 * DOLLAR,
+  worstFallShare: 0.2,
+  days: 60,
+  tradingDays: 58,
+  trades: 900,
+  capped: 0,
+  skipped: 0,
+  fees: 40 * DOLLAR,
+  monthlyGrowth: 2.52,
+  byMonth: [],
+  curve: [],
+  range: null,
+  ...changes,
+})
+const stats = (changes: Partial<BacktestStats> = {}): BacktestStats => ({
+  ...summarize([]),
+  trades: 900,
+  days: 58,
+  net: 230,
+  margin: 110,
+  ...changes,
+})
+
+describe("the strategy a result belongs to", () => {
+  const second = STRATEGY_VERSIONS.find(({ id }) => id === "learned-odds@2")
+  if (!second) throw new Error("the strategy is gone")
+
+  it("is named with its version, whatever the size of its trades", () => {
+    const named = { title: "Learned odds, version 2", note: "Every minute" }
+    expect(strategyOf(second.rule)).toEqual({ ...named, version: second })
+    const larger = {
+      ...second.rule,
+      size: { kind: "contracts", contracts: 77 },
+    } as const
+    expect(strategyOf(larger)).toMatchObject(named)
+  })
+
+  it("is the owner's own rule by its name, or a rule that nobody saved", () => {
+    const rule = ruleWith({ cooldown: 45 })
+    const saved = [
+      { name: "Another", rule: ruleWith({ cooldown: 50 }) },
+      { name: "Yes in the morning", rule },
+    ]
+    expect(strategyOf(rule, saved)).toEqual({
+      title: "Yes in the morning",
+      note: "Your own rule",
+      version: null,
+    })
+    expect(strategyOf(rule)).toMatchObject({
+      title: "A rule of your own",
+      version: null,
+    })
+  })
+})
+
+describe("the money it made", () => {
+  it("is what it ended with less what it started with, a month being 30 days", () => {
+    expect(profitOf(account())).toBe(1_140 * DOLLAR)
+    expect(monthlyProfit(account())).toBe(570 * DOLLAR)
+    expect(monthlyProfit(account({ end: 40 * DOLLAR }))).toBe(-30 * DOLLAR)
+    expect(monthlyProfit(account({ monthlyGrowth: null }))).toBeNull()
+    expect(monthlyProfit(account({ days: 0 }))).toBeNull()
+  })
+
+  it("says how often it trades", () => {
+    expect(tradesADay(900, 60)).toBe("15 a day")
+    expect(tradesADay(75, 60)).toBe("1.3 a day")
+    expect(tradesADay(24, 60)).toBe("0.4 a day")
+    expect(tradesADay(90_000, 60)).toBe("1,500 a day")
+    expect(tradesADay(5, 0)).toBeNull()
+  })
+})
+
+describe("how sure the end is", () => {
+  const range = {
+    paths: 2_000,
+    low: 64_200_000,
+    middle: 1_100 * DOLLAR,
+    high: 3_400 * DOLLAR,
+    profitable: 0.931,
+  }
+
+  it("is said with the days drawn again", () => {
+    expect(rangeWords(range, 58)).toBe(
+      "We drew the days of this test again 2,000 times. In 9 of 10 reshuffled histories it ended between $64.20 and $3,400, and in the middle one at $1,100. It made money in 93 of 100."
+    )
+  })
+
+  it("says all or none only when it was all or none", () => {
+    const last = (profitable: number) =>
+      rangeWords({ ...range, profitable }, 58)
+        .split(" in ")
+        .at(-1)
+    expect(last(1)).toBe("100 of 100.")
+    expect(last(0.9985)).toBe("more than 99 of 100.")
+    expect(last(0.002)).toBe("fewer than 1 of 100.")
+    expect(last(0)).toBe("0 of 100.")
+  })
+
+  it("says so when there are too few days", () => {
+    expect(rangeWords(null, 1)).toMatch(/^It traded on 1 day, too few/)
+    expect(rangeWords(null, 12)).toMatch(/^It traded on 12 days, too few/)
+  })
+})
+
+describe("what the account could not buy", () => {
+  it("is not mentioned when there was nothing", () => {
+    expect(limitsWords(account())).toEqual([])
+  })
+
+  it("names the trades that were cut and the trades that were left out", () => {
+    expect(limitsWords(account({ capped: 312, skipped: 4 }))).toEqual([
+      "312 of 900 trades were cut to 2,000 contracts, the largest order in the settings.",
+      "4 trades were left out, because the account did not have the money for one contract.",
+    ])
+    expect(limitsWords(account({ capped: 1, skipped: 1 }))).toEqual([
+      "1 of 900 trades was cut to 2,000 contracts, the largest order in the settings.",
+      "1 trade was left out, because the account did not have the money for one contract.",
+    ])
+  })
+})
+
+it("puts the size of a trade into words", () => {
+  const words = (sizing: AccountResult["settings"]["money"]["sizing"]) =>
+    sizingWords({
+      ...DEFAULT_ACCOUNT,
+      money: { ...DEFAULT_ACCOUNT.money, sizing },
+    })
+  expect(words({ kind: "kelly", fraction: 0.5 })).toBe(
+    "half of the Kelly stake"
+  )
+  expect(words({ kind: "kelly", fraction: 0.25 })).toBe(
+    "25% of the Kelly stake"
+  )
+  expect(words({ kind: "kelly", fraction: 0.125 })).toBe(
+    "12.5% of the Kelly stake"
+  )
+  expect(words({ kind: "percent", percent: 7.5 })).toBe("7.5% of the account")
+  expect(words({ kind: "dollars", dollars: 5 * DOLLAR })).toBe("$5")
+  expect(words({ kind: "contracts", contracts: 1 })).toBe("1 contract")
+})
+
+describe("what the verdict means for money", () => {
+  const up = account()
+  const down = account({ end: 65 * DOLLAR })
+  const meaning = (
+    verdict: Parameters<typeof moneyMeaning>[0]["verdict"],
+    money?: AccountResult,
+    net = 230
+  ) => moneyMeaning({ verdict, account: money, all: stats({ net }), tried: 14 })
+
+  it("is one sentence for each verdict of a rule that made money", () => {
+    expect(meaning("promising", up)).toBe(
+      "It made $1,140 on $100, more than luck explains after 14 tries."
+    )
+    expect(meaning("could_be_luck", up)).toBe(
+      "It made $1,140 on $100, and luck alone could explain that."
+    )
+    expect(meaning("too_few", up)).toBe(
+      "It made $1,140 on $100 on 58 days with a trade, too few to expect the same again."
+    )
+  })
+
+  it("says what a loss was", () => {
+    expect(meaning("loses", down, -560)).toBe(
+      "It lost $35 of $100. On average each contract lost $0.056 after fees."
+    )
+    expect(meaning("loses", account({ end: 100 * DOLLAR }), -560)).toMatch(
+      /^It ended with the \$100 it started with\./
+    )
+  })
+
+  it("says so when the account and the average contract disagree", () => {
+    expect(meaning("loses", up, -10)).toBe(
+      "The average contract lost money, and the account still ended $1,140 up, so the profit comes from how the trades were sized."
+    )
+    for (const verdict of ["promising", "could_be_luck"] as const)
+      expect(meaning(verdict, down)).toBe(
+        "It lost $35 of $100, although the average contract made money, so the loss comes from how the trades were sized."
+      )
+  })
+
+  it("goes by one contract when no account traded", () => {
+    expect(meaning("promising")).toBe(
+      "On average it made $0.023 a contract, more than luck explains after 14 tries."
+    )
+    expect(meaning("loses", undefined, -560)).toBe(
+      "On average it lost $0.056 a contract after fees."
+    )
+    expect(meaning("could_be_luck", account({ trades: 0 }))).toBe(
+      "On average it made $0.023 a contract, and luck alone could explain that."
+    )
+    expect(meaning("too_few")).toMatch(/on 58 days, too few/)
+  })
+})
+
+describe("what the runs before ask of a result", () => {
+  const bar = { tries: 2, errors: 2.24, margin: 246, clears: true }
+
+  it("is a profit on one contract, in dollars", () => {
+    expect(triesWords({ net: 300 }, bar)).toBe(
+      "1 run came before this one. After 2 tries, a result has to make $0.025 a contract to be more than luck. This one does."
+    )
+    expect(triesWords({ net: 100 }, { ...bar, clears: false })).toMatch(
+      /This one does not\.$/
+    )
+    expect(triesWords({ net: -100 }, { ...bar, clears: false })).toMatch(
+      /This one lost money\.$/
+    )
+  })
+
+  it("cannot be said after a single day", () => {
+    expect(
+      triesWords(
+        { net: 100 },
+        { tries: 1, errors: 1.96, margin: null, clears: false }
+      )
+    ).toBe(
+      "No run came before this one. A single day cannot say how much could be luck."
+    )
+  })
+})

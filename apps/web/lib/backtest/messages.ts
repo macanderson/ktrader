@@ -1,5 +1,5 @@
 /** What the Backtest page and its worker say to each other. */
-import type { BacktestResult } from "@ktrader/core"
+import type { AccountSettings, BacktestResult } from "@ktrader/core"
 import type { TriesBar } from "@ktrader/core/tries"
 
 import type { RunTicket } from "./api"
@@ -11,6 +11,8 @@ export interface ToWorker {
   origin: string
   /** The server's yes to this run: the rule, the count of tries and the days to load. */
   ticket: RunTicket
+  /** The money the rule trades with, next to the test of one contract at a time. */
+  account: AccountSettings
 }
 
 export type FromWorker =

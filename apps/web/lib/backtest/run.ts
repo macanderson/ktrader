@@ -3,7 +3,7 @@
  * a few at a time, replays the rule with `runBacktest` and works out what the
  * tries so far ask of the result. Every number is the engine's.
  */
-import type { BacktestResult, MarketBars } from "@ktrader/core"
+import type { AccountSettings, BacktestResult, MarketBars } from "@ktrader/core"
 import { runBacktest } from "@ktrader/core/sim/backtest"
 import { triesBar, verdictAfterTries } from "@ktrader/core/tries"
 import { unpackBars } from "@ktrader/db/bars"
@@ -35,6 +35,7 @@ function unpack(packed: Uint8Array): MarketBars[] {
 /** Never rejects: whatever goes wrong is posted as `failed`. */
 export async function runTicket(
   ticket: RunTicket,
+  account: AccountSettings,
   { loadDay, post }: RunTools
 ): Promise<void> {
   const { run, days, dataset, tried } = ticket
@@ -96,6 +97,7 @@ export async function runTicket(
       calendar: calendarOf(days),
       locked: run.locked,
       tried,
+      account,
     })
   } catch (error) {
     return post({

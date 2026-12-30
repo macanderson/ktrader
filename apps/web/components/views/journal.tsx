@@ -25,7 +25,9 @@ import {
   decimal,
   odds,
   percent,
+  rangeEach,
   signedCents,
+  signedEachDollars,
   signedCompactDollars,
   signedDecimal,
   timeOfDay,
@@ -252,7 +254,7 @@ function TrackRecord({ score }: { score: ScoreLine }) {
           note={
             verdict === "early"
               ? "Two days are needed to tell skill from luck"
-              : `Give or take ${decimal(score.margin, 4)}. Below zero is better`
+              : `95% sure: ${signedDecimal(score.versusMarket - score.margin, 4)} to ${signedDecimal(score.versusMarket + score.margin, 4)}. Below zero is better`
           }
         />
       </StatRow>
@@ -306,14 +308,14 @@ function Picks({
 const rightRange = ({ low, high, days }: PickLine): string | null =>
   days < 2 ? null : `${percent(low)} to ${percent(high)}`
 
-/** "3.1¢" each way. One day has no margin. */
-const madeMargin = ({ margin }: PickBuying): string | null =>
-  margin === null ? null : cents(margin, 1)
+/** Where the average can lie, as "$0.012 to $0.034". One day cannot say. */
+const madeRange = ({ made, margin }: PickBuying): string | null =>
+  made === null || margin === null ? null : rangeEach(made, margin)
 
 function PickNumbers({ line }: { line: PickLine }) {
   const { buying } = line
   const range = rightRange(line)
-  const margin = madeMargin(buying)
+  const made = madeRange(buying)
   return (
     <StatRow>
       <StatTile
@@ -337,12 +339,12 @@ function PickNumbers({ line }: { line: PickLine }) {
       />
       <StatTile
         label="Made each"
-        value={buying.made === null ? null : signedCents(buying.made)}
+        value={buying.made === null ? null : signedEachDollars(buying.made)}
         note={
           buying.made === null
             ? "Nothing was on offer at the price"
-            : margin
-              ? `After the fee. Give or take ${margin}`
+            : made
+              ? `One contract, after the fee. 95% sure: ${made}`
               : "After the fee. One day has no margin of error"
         }
       />
@@ -418,11 +420,10 @@ function PickLines({ lines }: { lines: readonly PickLine[] }) {
           numeric: true,
           cell: ({ buying }) => {
             if (buying.made === null) return "–"
-            const margin = madeMargin(buying)
             return (
               <WithMargin
-                value={signedCents(buying.made)}
-                margin={margin && `± ${margin}`}
+                value={signedEachDollars(buying.made)}
+                margin={madeRange(buying)}
               />
             )
           },
