@@ -17,7 +17,14 @@ import {
 import type { OrderGroup } from "./order-wire"
 import { isOk, KalshiError, worthRetrying } from "./rest"
 import type { Answer, Call, KalshiRest } from "./rest"
-import { asRow, readMoney, readText, readTime } from "./wire"
+import {
+  asRow,
+  readMoney,
+  readNumber,
+  readRows,
+  readText,
+  readTime,
+} from "./wire"
 import type { Row } from "./wire"
 
 export class Portfolio {
@@ -109,6 +116,14 @@ export class Portfolio {
       query: this.place,
     })
     return readMoney(body, "balance_dollars")
+  }
+
+  /** The subaccounts that the key may use. A key that is locked to one is shown only that one. */
+  async subaccounts(): Promise<number[]> {
+    const body = await this.rest.read("/portfolio/subaccounts/balances")
+    const rows = readRows(body, "subaccount_balances")
+    // Kalshi has a row for each exchange that a subaccount is on.
+    return [...new Set(rows.map((row) => readNumber(row, "subaccount_number")))]
   }
 
   /** Up to when the lists above are complete, by Kalshi's own clock and in its own words approximately. */

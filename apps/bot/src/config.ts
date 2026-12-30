@@ -7,9 +7,15 @@ import { DEFAULT_MONEY, DOLLAR } from "@ktrader/core"
 
 export type Env = Readonly<Record<string, string | undefined>>
 
+/** What decides where an order goes. */
+export interface VenueSwitches extends BotSwitches {
+  /** The Kalshi subaccount that real money trades in. Left out, it is the main account. */
+  tradeSubaccount?: number
+}
+
 export interface Config {
-  /** Whether this process is connected to the demo exchange in place of the real one. */
-  switches: BotSwitches
+  /** Whether this process is connected to the demo exchange in place of the real one, and in which subaccount real money trades. */
+  switches: VenueSwitches
   /** Paper money that new paper books start with. */
   paperCash: Micros
   /** How long this process trades before it hands over. Null: until it is told to stop. */
@@ -55,7 +61,12 @@ export function readConfig(env: Env): Config {
     return fallback
   }
 
-  const switches = { allowDemo: isOn("BOT_ALLOW_DEMO") }
+  const switches: VenueSwitches = {
+    allowDemo: isOn("BOT_ALLOW_DEMO"),
+    ...(text("KALSHI_TRADE_SUBACCOUNT") !== "" && {
+      tradeSubaccount: whole("KALSHI_TRADE_SUBACCOUNT", 0, 0, 63),
+    }),
+  }
   // The same sum that a new paper account gets with its first money settings.
   const paperCash =
     whole("BOT_PAPER_CASH", DEFAULT_MONEY.bankroll / DOLLAR, 1, 1_000_000) *
