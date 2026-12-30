@@ -1200,8 +1200,10 @@ all three are in `accountProblem` (`apps/web/app/bot/kalshi-account.ts`).
   When the one that it is told to trade in is not among them, the bot does not start, and the
   Bot page says so. It asks again by itself, so another choice there or a change at Kalshi is
   enough. Another key or setting needs a restart.
-- **An older version of the bot** takes commands that name an account for damaged ones and
-  trades nothing. So the page offers the choice only to a bot whose status has `accounts`.
+- **An older version of the bot** takes commands that name an account for damaged ones, and
+  looks for its contracts in the account of its server. So the page offers the choice only to a
+  bot whose status has `accounts`. A bot that is moved back to such a version after a choice
+  trades nothing until it is moved to a newer one, and its contracts have to end before.
 - **The demo exchange** always uses the main account of the demo key.
 
 You make the subaccount yourself. Neither the bot nor the web app does any of these steps.
