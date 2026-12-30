@@ -16,7 +16,7 @@ import { learnFrom, trustOn } from "@ktrader/core/learning/trust"
 import type { Night } from "@ktrader/core/learning/trust"
 import { STANDARD_FEES } from "@ktrader/core/risk/account"
 import { runAccount } from "@ktrader/core/sim/account"
-import { runBacktest } from "@ktrader/core/sim/backtest"
+import { marketsFor, runBacktest } from "@ktrader/core/sim/backtest"
 import { startReplay } from "@ktrader/core/sim/replay"
 import { FINE_TAILS, WHOLE_CENTS } from "@ktrader/core/ticks"
 
@@ -65,11 +65,11 @@ export function ordersOfBacktest(
     tried: 1,
     account: settings,
   })
-  const { nights } = learnFrom(null, all)
+  const { nights } = learnFrom(null, marketsFor(rule, all))
   const orders: BuyOrder[] = []
   const account = runAccount({
     rule,
-    markets: traded.filter(({ kind }) => kind === rule.market),
+    markets: marketsFor(rule, traded),
     from,
     to,
     settings,

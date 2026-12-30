@@ -679,16 +679,18 @@ describe("the strategies that buy in turns", () => {
     if (!version) throw new Error(`No version is called ${name}.`)
     return version.rule
   }
-  /** Four windows a day in which up costs 80¢. It wins nineteen times out of twenty, and our own odds say so. */
+  /** Four windows a day in which up costs 80¢. It wins nineteen times out of twenty, and our own odds say so, whatever numbers they come from. */
   const markets = (() => {
     const random = createRandom(6)
+    const odds = new Uint16Array(15).fill(9_500)
     return Array.from({ length: 40 * 4 }, (_, i) =>
       barsFrom(
         Array.from({ length: 15 }, () => [79, 80] as const),
         {
           ticker: `TEST-${i}`,
           openTs: OPEN - (OPEN % DAY) + (i * DAY) / 4,
-          odds: new Uint16Array(15).fill(9_500),
+          odds,
+          nightly: { odds, expectedMove: null, lastWindowSd: null },
           result: random.uniform() < 0.95 ? "yes" : "no",
         }
       )

@@ -6,6 +6,7 @@
  */
 import type { MarketBars } from "@ktrader/core"
 import { createRandom } from "@ktrader/core/math/random"
+import type { Random } from "@ktrader/core/math/random"
 import { fairMarkets, OPEN } from "@ktrader/core/sim/testing"
 
 export const SECOND = 1_000
@@ -43,7 +44,24 @@ export function madeUpDays({
   lean = 0.15,
   right = 0.65,
 }: DaysOptions): Days {
-  const random = createRandom(seed + 1_000)
+  /** Odds that know a little of the result. */
+  const oddsOn = (market: MarketBars, random: Random): Uint16Array => {
+    const isRight = random.uniform() < right
+    const target = (market.result === "yes") === isRight ? 9_900 : 100
+    return market.odds.map((_, bar) => {
+      // The backtest has no odds at the close itself.
+      if (bar === market.odds.length - 1) return 0
+      const middle = ((market.bid[bar] ?? 0) + (market.ask[bar] || 10_000)) / 2
+      // Now more and now less, so that one buy is seldom all that a window gives.
+      const now = 2 * lean * random.uniform()
+      return Math.round(middle + now * (target - middle))
+    })
+  }
+  // The two kinds of odds know different things, so whoever reads the wrong ones buys something else.
+  const [fixed, nightly] = [
+    createRandom(seed + 1_000),
+    createRandom(seed + 2_000),
+  ]
   const bars = kind === "updown" ? 15 : 60
   const life = bars * MINUTE
   const before = (DAYS_BEFORE * DAY) / life
@@ -55,22 +73,14 @@ export function madeUpDays({
     stepMs: MINUTE,
   }).map((market, number): MarketBars => {
     const openTs = first + number * life
-    const isRight = random.uniform() < right
-    const target = (market.result === "yes") === isRight ? 9_900 : 100
+    const { expectedMove, lastWindowSd } = market
     return {
       ...market,
       kind,
       openTs,
       closeTs: openTs + life,
-      odds: market.odds.map((_, bar) => {
-        // The backtest has no odds at the close itself.
-        if (bar === market.odds.length - 1) return 0
-        const middle =
-          ((market.bid[bar] ?? 0) + (market.ask[bar] || 10_000)) / 2
-        // Now more and now less, so that one buy is seldom all that a window gives.
-        const now = 2 * lean * random.uniform()
-        return Math.round(middle + now * (target - middle))
-      }),
+      odds: oddsOn(market, fixed),
+      nightly: { odds: oddsOn(market, nightly), expectedMove, lastWindowSd },
     }
   })
   return { all, traded: all.slice(before) }
