@@ -8,12 +8,14 @@ import { Panel } from "@ktrader/ui/kit/panel"
 import { ChevronDownIcon } from "lucide-react"
 
 import type { BotSide } from "@/app/bot/side"
-import { AssignButtons, DeleteSaved } from "@/app/strategies/actions"
+import { AssignButtons, DeleteSaved, Proposals } from "@/app/strategies/actions"
 import type { StrategiesRead, StrategyRow } from "@/app/strategies/load"
 import { Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
 import { PageHeader } from "@/components/page-header"
 import { EveryStrategy } from "@/components/strategy-results/every-strategy"
+import { RecentEdges } from "@/components/strategy-results/recent-edges"
+import { recentGroups } from "@/components/strategy-results/recent-words"
 import {
   StrategyResults,
   TestLink,
@@ -45,6 +47,7 @@ export function StrategiesView({
   strategiesOn,
   canAdd,
   testedTs,
+  proposals,
   problems,
 }: StrategiesRead) {
   return (
@@ -55,10 +58,17 @@ export function StrategiesView({
         to what your bots made with it, coin by coin. All profits are in
         dollars, after fees.
       </p>
+      <Panel
+        title="What the last days propose"
+        description="ktrader only proposes. A bot gets another strategy when you press, and at no other time. A proposal names another version of a strategy that a bot trades: one with an edge beyond its margin in the last 28 days, a profit in the last 90, and more made than the version on duty in both."
+      >
+        <Proposals proposals={proposals} paperRunEnds={paperRunEnds} />
+      </Panel>
       <EveryStrategy
         lines={rankedLines({ strategies, own })}
         testedTs={testedTs}
       />
+      <RecentEdges groups={recentGroups({ strategies, own })} />
       {strategies.map(({ id, name, note, rows }) => (
         <Panel key={id} title={name} description={note}>
           <ul className="grid gap-5">

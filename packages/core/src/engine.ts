@@ -47,6 +47,12 @@ export interface MarketView {
    * near 59 seconds that it is missing. Null and left out like the delay.
    */
   minuteAgeMs?: number | null
+  /**
+   * When the newest minute ended that the odds rest on, by the exchange's clock. Null
+   * without odds, and left out where nobody says it. The reading that ends a minute
+   * arrives a moment after it: `waitForMinute` in `live/minute-wait.ts` waits for it.
+   */
+  minuteTs?: number | null
   /** Odds of YES, 0 to 1. Null when there is no answer yet. */
   model: number | null
   blended: number | null

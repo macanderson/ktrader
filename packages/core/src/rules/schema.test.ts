@@ -68,6 +68,19 @@ describe("parseRule", () => {
     ["entry.numbers", { entry: { ...EDGE, numbers: null } }],
     // Only odds are worked out with numbers.
     ["entry", { entry: { kind: "always", side: "yes", numbers: "nightly" } }],
+    // Only a turn can wait for the minute that ends with it.
+    ["entry.waitsForMinute", { entry: { ...EDGE, waitsForMinute: true } }],
+    [
+      "entry.waitsForMinute",
+      { every: 60, entry: { ...EDGE, waitsForMinute: false } },
+    ],
+    [
+      "entry",
+      {
+        every: 60,
+        entry: { kind: "always", side: "yes", waitsForMinute: true },
+      },
+    ],
     ["order.maxSlippage", { order: { kind: "take", maxSlippage: NaN } }],
     ["order.maxSlippage", { order: { kind: "take", maxSlippage: "1" } }],
     ["order.cancelAfter", { order: { ...WAIT, cancelAfter: 2 } }],

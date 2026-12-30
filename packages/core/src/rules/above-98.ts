@@ -3,6 +3,9 @@
  * odds, on the side that already costs more than 98¢.
  *
  * A published rule never changes. Another rule is another version in the catalog.
+ *
+ * It does not wait for the minute (`entry.waitsForMinute`), and neither does the hourly
+ * one in `ladder-above-98.ts`: a late order costs such a rule more than a late index.
  */
 import type { Rule } from "../rule"
 
