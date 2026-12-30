@@ -16,7 +16,12 @@
  *
  * The lines are kept in files of `SEGMENT` lines each,
  * `bot/<owner>/signals/<number of the first line>.jsonl`, one line of JSON per
- * signal line. The bot only ever adds lines at the end.
+ * signal line. The bot only ever adds lines at the end. The files of a past month
+ * are joined into one later: `bot-signals-files.ts` knows all files and reads the
+ * lines in order, and `bot-signals-keep.ts` joins them.
+ *
+ * A check of the whole log takes longer every day. So a check that passed leaves
+ * checkpoints behind, and the next one begins at the newest of them.
  */
 import { createHash } from "node:crypto"
 
@@ -60,11 +65,18 @@ import {
   orNull,
   shape,
 } from "./check"
-import { type BotOwner, botFolder } from "./bot-owner"
-import { chunks } from "./rows"
+import type { BotOwner } from "./bot-owner"
+import {
+  firstOf,
+  linesOf,
+  nameOf,
+  type Reading,
+  readPieces,
+  SEGMENT,
+  signalsOf,
+} from "./bot-signals-files"
 
-/** Lines in one file. */
-export const SEGMENT = 200
+export { SEGMENT }
 
 export const hashOfSignal = (
   seq: number,
@@ -212,93 +224,105 @@ export interface SignalCheck {
   problem: string | null
 }
 
+/** Proves a chain piece by piece, so that a long log never has to be in memory at once. */
+export interface ChainProof {
+  /** The end of what was proven so far. */
+  readonly head: SignalHead
+  /** Takes the next lines. Says what is wrong with them, or null. After a mistake nothing more may be added. */
+  add(lines: readonly unknown[]): SignalCheck | null
+  /** For lines that cannot be read at all: says so about the next one. */
+  fail(problem: string): SignalCheck
+  /** There are no more lines. */
+  end(): SignalCheck
+}
+
 /**
- * Proves the chain: the lines are numbered from 1 without a gap, each names the
+ * The rules of the chain: the lines are numbered without a gap, each names the
  * hash of the one before, each hash is the hash of its line, and no signal is
  * dated at or after the close of its window. With `expected` the chain also has
- * to end where the bot says it ends.
+ * to end where the bot says it ends. It begins after `after`: at line 1 when that
+ * is left out.
  *
- * `lines` are the lines as they were read: anything that is not a line counts
- * as a damaged one.
+ * The lines are taken as they were read: anything that is not a line counts as a
+ * damaged one.
  */
-export function checkSignals(
-  lines: readonly unknown[],
-  expected: SignalHead | null = null
-): SignalCheck {
-  let head = NO_SIGNALS
+export function proveChain(
+  expected: SignalHead | null = null,
+  after: SignalHead = NO_SIGNALS
+): ChainProof {
+  let head = after
+  let count = 0
   /** The hash of the line that the bot calls its last one, once that line has gone by. */
-  let atExpected: string | null = expected?.seq === 0 ? SIGNAL_GENESIS : null
+  let atExpected = expected?.seq === after.seq ? after.hash : null
   const failed = (at: number | null, problem: string): SignalCheck => ({
     ok: false,
-    count: lines.length,
+    count,
     head,
     at,
     problem,
   })
-  for (const entry of lines) {
-    const seq = head.seq + 1
-    if (!isSignalEntry(entry))
-      return failed(seq, `Line ${seq} is damaged: it is not a signal line.`)
-    if (entry.seq !== seq)
-      return failed(
-        seq,
-        entry.seq > seq
-          ? `Line ${seq} is missing: line ${entry.seq} comes in its place.`
-          : `Line ${entry.seq} comes where line ${seq} should be: the lines are out of order.`
-      )
-    if (entry.prev !== head.hash)
-      return failed(
-        seq,
-        `Line ${seq} does not follow the line before it: that line was changed, removed or moved.`
-      )
-    if (entry.hash !== hashOfSignal(seq, entry.prev, entry.line))
-      return failed(seq, `Line ${seq} was changed after it was written.`)
-    const { line } = entry
-    if (line.kind === "signal" && line.ts >= line.closeTs)
-      return failed(
-        seq,
-        `Line ${seq} is a signal dated after its window closed.`
-      )
-    head = { seq, hash: entry.hash }
-    if (seq === expected?.seq) atExpected = entry.hash
+  return {
+    get head() {
+      return head
+    },
+    fail: (problem) => failed(head.seq + 1, problem),
+    add(lines) {
+      count += lines.length
+      for (const entry of lines) {
+        const seq = head.seq + 1
+        if (!isSignalEntry(entry))
+          return failed(seq, `Line ${seq} is damaged: it is not a signal line.`)
+        if (entry.seq !== seq)
+          return failed(
+            seq,
+            entry.seq > seq
+              ? `Line ${seq} is missing: line ${entry.seq} comes in its place.`
+              : `Line ${entry.seq} comes where line ${seq} should be: the lines are out of order.`
+          )
+        if (entry.prev !== head.hash)
+          return failed(
+            seq,
+            `Line ${seq} does not follow the line before it: that line was changed, removed or moved.`
+          )
+        if (entry.hash !== hashOfSignal(seq, entry.prev, entry.line))
+          return failed(seq, `Line ${seq} was changed after it was written.`)
+        const { line } = entry
+        if (line.kind === "signal" && line.ts >= line.closeTs)
+          return failed(
+            seq,
+            `Line ${seq} is a signal dated after its window closed.`
+          )
+        head = { seq, hash: entry.hash }
+        if (seq === expected?.seq) atExpected = entry.hash
+      }
+      return null
+    },
+    end() {
+      if (expected && expected.seq > head.seq)
+        return failed(
+          null,
+          `The log ends at line ${head.seq}, but the bot has written ${expected.seq}: lines are missing at the end.`
+        )
+      if (expected && expected.hash !== atExpected)
+        return failed(
+          expected.seq,
+          `Line ${expected.seq} is not the one the bot wrote last: the log was rewritten.`
+        )
+      return { ok: true, count, head, at: null, problem: null }
+    },
   }
-  if (expected && expected.seq > head.seq)
-    return failed(
-      null,
-      `The log ends at line ${head.seq}, but the bot has written ${expected.seq}: lines are missing at the end.`
-    )
-  if (expected && expected.hash !== atExpected)
-    return failed(
-      expected.seq,
-      `Line ${expected.seq} is not the one the bot wrote last: the log was rewritten.`
-    )
-  return { ok: true, count: lines.length, head, at: null, problem: null }
+}
+
+/** Proves a chain whose lines are all at hand. `proveChain` has the rules. */
+export function checkSignals(
+  lines: readonly unknown[],
+  expected: SignalHead | null = null
+): SignalCheck {
+  const proof = proveChain(expected)
+  return proof.add(lines) ?? proof.end()
 }
 
 /* Reading and writing */
-
-const signalsOf = (owner: BotOwner): string => `${botFolder(owner)}signals/`
-
-const firstOf = (seq: number): number =>
-  Math.floor((seq - 1) / SEGMENT) * SEGMENT + 1
-
-const nameOf = (owner: BotOwner, first: number): string =>
-  `${signalsOf(owner)}${String(first).padStart(10, "0")}.jsonl`
-
-/** The lines of one file as they are, damaged ones included. */
-function linesOf(body: Uint8Array): unknown[] {
-  const text = new TextDecoder().decode(body)
-  return text
-    .split("\n")
-    .filter((line) => line !== "")
-    .map((line): unknown => {
-      try {
-        return JSON.parse(line)
-      } catch {
-        return null
-      }
-    })
-}
 
 const textOf = (entries: readonly SignalEntry[]): string =>
   entries.map((entry) => `${JSON.stringify(entry)}\n`).join("")
@@ -384,73 +408,6 @@ export async function appendSignals(
   }
 }
 
-/** Files of the log that are read side by side. One after another, a log of some years would take many minutes. */
-const FILES_AT_ONCE = 20
-/** The same where the end of the log is not known: some of these reads find nothing. */
-const FILES_AHEAD = 4
-
-/** One file of the log by the number of its first line, or null when it is not there. */
-interface SignalFile {
-  first: number
-  body: Uint8Array | null
-}
-
-/** Every file from the one with line `from` to the one with line `to`. Stops at the first one that is missing. */
-async function readFrom(
-  store: DocumentStore,
-  owner: BotOwner,
-  from: number,
-  to: number
-): Promise<SignalFile[]> {
-  const files: SignalFile[] = []
-  for (let first = firstOf(from); first <= to;) {
-    const some: number[] = []
-    for (; some.length < FILES_AHEAD && first <= to; first += SEGMENT)
-      some.push(first)
-    const found = await readFiles(store, owner, some)
-    files.push(...found)
-    if (found.some(({ body }) => body === null)) break
-  }
-  const end = files.findIndex(({ body }) => body === null)
-  return end < 0 ? files : files.slice(0, end)
-}
-
-const readFiles = (
-  store: DocumentStore,
-  owner: BotOwner,
-  firsts: readonly number[]
-): Promise<SignalFile[]> =>
-  Promise.all(
-    firsts.map(async (first) => ({
-      first,
-      body: (await store.read(nameOf(owner, first)))?.body ?? null,
-    }))
-  )
-
-/** Every file there is, also behind a hole. */
-async function readAll(
-  store: DocumentStore,
-  owner: BotOwner
-): Promise<SignalFile[]> {
-  const firsts: number[] = []
-  let next: string | null = null
-  do {
-    const page = await store.list(signalsOf(owner), next)
-    for (const { name } of page.documents) {
-      const first = Number(
-        name.slice(signalsOf(owner).length, -".jsonl".length)
-      )
-      if (Number.isInteger(first)) firsts.push(first)
-    }
-    next = page.next
-  } while (next !== null)
-  firsts.sort((a, b) => a - b)
-  const files: SignalFile[] = []
-  for (const some of chunks(firsts, FILES_AT_ONCE))
-    files.push(...(await readFiles(store, owner, some)))
-  return files
-}
-
 /**
  * The lines from number `from` to number `to`, both included, as they are in
  * the store. Damaged lines come back as they are, for `checkSignals` to find.
@@ -466,17 +423,16 @@ export async function readSignalLines(
   to = Number.MAX_SAFE_INTEGER
 ): Promise<unknown[]> {
   const isWhole = from <= 1 && to === Number.MAX_SAFE_INTEGER
-  const files = isWhole
-    ? await readAll(store, owner)
-    : await readFrom(store, owner, Math.max(1, from), to)
-  return files.flatMap(({ first, body }) =>
+  const found: unknown[] = []
+  for await (const { first, lines } of readPieces(store, owner, {
+    from,
+    to,
+    by: isWhole ? "list" : "name",
+  }))
     // A line is where its number says, whatever the line itself claims.
-    body === null
-      ? []
-      : linesOf(body).filter(
-          (_, index) => first + index >= from && first + index <= to
-        )
-  )
+    for (const [index, line] of lines.entries())
+      if (first + index >= from && first + index <= to) found.push(line)
+  return found
 }
 
 /** The lines that are sound, for showing them. Use `checkSignalLog` to know whether they are all there. */
@@ -490,14 +446,196 @@ export async function readSignals(
   return lines.filter(isSignalEntry)
 }
 
+/* The check of the log in the store */
+
 /**
- * Reads the whole log and proves its chain. Pass the end of the chain from the
- * bot's status (`signals`), so that lines cut off the end are found too.
+ * Lines from one checkpoint to the next: ten files. So a checkpoint is always the
+ * last line of a small file.
+ */
+export const CHECKPOINT_LINES = 10 * SEGMENT
+/** The newest ones are kept. */
+const CHECKPOINTS_KEPT = 20
+
+/** A line up to which the log was checked. */
+export interface Checkpoint extends SignalHead {
+  /** The check that wrote it read every line after this one. 0: it began at line 1. Otherwise it began at a checkpoint. */
+  since: number
+}
+
+interface Checkpoints {
+  version: 1
+  /** In order. */
+  checkpoints: Checkpoint[]
+}
+
+const isCheckpoints = shape<Checkpoints>({
+  version: (value): value is 1 => value === 1,
+  checkpoints: listOf(
+    shape<Checkpoint>({
+      seq: (value): value is number =>
+        isCount(value) && value > 0 && value % CHECKPOINT_LINES === 0,
+      hash: isHash,
+      since: isCount,
+    })
+  ),
+})
+
+export const checkpointsOf = (owner: BotOwner): string =>
+  `${signalsOf(owner)}checkpoints.json`
+
+/** What a check of the log in the store found. */
+export interface SignalLogCheck extends SignalCheck {
+  /** The number of the checkpoint that the check began at. Every line after it was read. Null when it began at line 1. */
+  checkpoint: number | null
+  /** What else was not as it should be, one sentence each. The check knew what to do about it. */
+  notes: string[]
+}
+
+export interface CheckOptions {
+  /** Read every line from the first one on, whatever the checkpoints say. */
+  all?: boolean
+  /** Asked before each file. False ends the work with `SignalWorkStopped`. */
+  goesOn?: () => boolean
+}
+
+/** Thrown when `goesOn` said no. Nothing is half done. */
+export class SignalWorkStopped extends Error {
+  constructor() {
+    super("The work on the signal log was stopped before its end.")
+    this.name = "SignalWorkStopped"
+  }
+}
+
+/**
+ * Reads the log and proves its chain. Pass the end of the chain from the bot's
+ * status (`signals`), so that lines cut off the end are found too.
+ *
+ * It begins at the newest checkpoint, which a check before it has left behind, and
+ * reads every line after it. A line that was changed before the checkpoint is
+ * found only by a check of everything: `all`. A checkpoint that does not fit the
+ * lines around it proves nothing. Then everything is read, and `notes` says so.
+ *
+ * A check that passed leaves new checkpoints.
  */
 export async function checkSignalLog(
   store: DocumentStore,
   owner: BotOwner,
-  expected: SignalHead | null = null
-): Promise<SignalCheck> {
-  return checkSignals(await readSignalLines(store, owner), expected)
+  expected: SignalHead | null = null,
+  { all = false, goesOn = () => true }: CheckOptions = {}
+): Promise<SignalLogCheck> {
+  const notes: string[] = []
+  const { etag, known } = await readCheckpoints(store, owner, notes)
+  // The bot's status can be a moment older than the newest checkpoint.
+  const start = all
+    ? undefined
+    : known.findLast(({ seq }) => expected === null || seq <= expected.seq)
+  const run: CheckRun = { store, owner, expected, goesOn }
+  let result = start ? await checkFrom(run, start) : null
+  if (start && result === null)
+    notes.push(
+      `The checkpoint at line ${start.seq} does not fit the log, so the check read every line from the first one on.`
+    )
+  const checkpoint = result && start ? start.seq : null
+  result ??= await checkFrom(run, null)
+  // Without a checkpoint there is nothing that could not fit.
+  if (result === null) throw new Error("The signal log could not be checked.")
+  const { check, passed } = result
+  if (check.ok) {
+    const hashes = new Map(passed.map(({ seq, hash }) => [seq, hash]))
+    for (const { seq, hash } of known)
+      if (seq !== start?.seq && (hashes.get(seq) ?? hash) !== hash)
+        notes.push(
+          `The checkpoint at line ${seq} does not fit the log. A new one takes its place.`
+        )
+    const newest = known.at(-1)?.seq ?? 0
+    if (checkpoint === null && newest > check.head.seq)
+      notes.push(
+        `There is a checkpoint at line ${newest}, but the log ends at line ${check.head.seq}. Lines are missing at the end, or the checkpoint is from another log. It is removed.`
+      )
+    const kept =
+      checkpoint === null ? [] : known.filter(({ seq }) => !hashes.has(seq))
+    const next = [...kept, ...passed]
+      .sort((a, b) => a.seq - b.seq)
+      .slice(-CHECKPOINTS_KEPT)
+    const text = JSON.stringify({ version: 1, checkpoints: next })
+    if (text !== JSON.stringify({ version: 1, checkpoints: known }))
+      // Null when another check was first: its checkpoints are as good. An error costs only the time of the next check.
+      await store.compareAndSwap(checkpointsOf(owner), text, etag).catch(() => {
+        notes.push(
+          "The new checkpoints could not be saved, so the next check has more lines to read."
+        )
+      })
+  }
+  return { ...check, checkpoint, notes }
+}
+
+async function readCheckpoints(
+  store: DocumentStore,
+  owner: BotOwner,
+  notes: string[]
+): Promise<{ etag: string | null; known: Checkpoint[] }> {
+  const found = await store.read(checkpointsOf(owner))
+  if (found === null) return { etag: null, known: [] }
+  const [saved] = linesOf(found.body)
+  if (isCheckpoints(saved)) {
+    const known = saved.checkpoints
+      .map(({ seq, hash, since }) => ({ seq, hash, since }))
+      .sort((a, b) => a.seq - b.seq)
+    return { etag: found.etag, known }
+  }
+  notes.push(
+    `The checkpoints in ${checkpointsOf(owner)} cannot be read, so the check read every line from the first one on.`
+  )
+  return { etag: found.etag, known: [] }
+}
+
+interface CheckRun {
+  store: DocumentStore
+  owner: BotOwner
+  expected: SignalHead | null
+  goesOn: () => boolean
+}
+
+/**
+ * Reads and proves the lines after a checkpoint, or all of them. Null when the
+ * checkpoint does not fit: the file that ends with its line is read as well, and
+ * has to add up to its hash.
+ */
+async function checkFrom(
+  { store, owner, expected, goesOn }: CheckRun,
+  start: Checkpoint | null
+): Promise<{ check: SignalCheck; passed: Checkpoint[] } | null> {
+  const reading: Reading = {
+    from: start?.seq ?? 1,
+    // Without the bot's word for the end, only the list tells of lines behind a hole.
+    by: start && expected ? "name" : "list",
+    end: expected?.seq,
+  }
+  let proof = start ? null : proveChain(expected)
+  const passed: Checkpoint[] = []
+  for await (const { first, lines, problem } of readPieces(
+    store,
+    owner,
+    reading
+  )) {
+    if (!goesOn()) throw new SignalWorkStopped()
+    if (start && proof === null) {
+      const [line] = lines
+      if (first !== firstOf(start.seq) || !isSignalEntry(line)) return null
+      proof = proveChain(expected, { seq: first - 1, hash: line.prev })
+      if (proof.add(lines) !== null) return null
+      if (proof.head.seq !== start.seq || proof.head.hash !== start.hash)
+        return null
+      continue
+    }
+    if (proof === null) return null
+    const wrong = problem === null ? proof.add(lines) : proof.fail(problem)
+    if (wrong) return { check: wrong, passed: [] }
+    const { seq, hash } = proof.head
+    if (lines.length > 0 && seq % CHECKPOINT_LINES === 0) {
+      passed.push({ seq, hash, since: start?.seq ?? 0 })
+      if (passed.length > CHECKPOINTS_KEPT) passed.shift()
+    }
+  }
+  return proof && { check: proof.end(), passed }
 }
