@@ -173,8 +173,8 @@ and the Backtest page. A button assigns it to the real-money bot or to the paper
   `armBot` never replaces a strategy that was assigned.
 
 The command names the strategy (`version:learned-odds@2`, `saved:<id>`, `run:<id>` of a
-bot or `trial:<id>` of a backtest), and the server looks its rule up. A page never sends a
-rule.
+bot or `trial:<id>` of a backtest), and the server looks its rule up. `run:<id>/<leg>` is
+one strategy of a run that traded several. A page never sends a rule.
 
 ### Money and trade size
 
@@ -469,9 +469,10 @@ Below it one of three tabs is open. The address keeps the bot and the tab
 | Setup   | What the owner decides: the paper run, the trading settings with the next trade they make, the strategy, the measured edge, the limits, how far each stop is |
 
 **The strategy comes first on the Live tab.** `BotStrategy` in
-`apps/web/components/strategy-results` names the version that this bot trades and shows
-its test beside what the bots made with it, coin by coin, with links to its backtest and
-to the Strategies page. It asks `GET /api/strategies/results` again every five minutes.
+`apps/web/components/strategy-results` has a panel for every strategy that this bot
+trades. A panel names the version and shows its test beside what the bots made with it,
+coin by coin, with links to its backtest and to the Strategies page. The page asks
+`GET /api/strategies/results` again every five minutes.
 
 **Two answers stand side by side on the Live tab.** The big words follow the
 bot's rule on the prices that this browser reads, a few times a second

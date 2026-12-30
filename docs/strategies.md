@@ -197,7 +197,11 @@ The Strategies, Bot and Backtest pages show one block for a strategy
   average most likely lies, and the days that it covers. The days that `advanceStrategies`
   followed come first. A rule that is not followed shows its newest backtest.
 - **Each bot.** The same numbers for the paper bot and the real-money bot, from every run
-  that traded this rule at any size.
+  that traded this rule at any size. In a run of several strategies a trade counts for the
+  strategy that ordered it, because the id of every order names it (`listLegTallies` in
+  `packages/db`). A stop sells what is held in one order that names no strategy. That sale
+  is shared out among the strategies that held it, in the order of the plan (`legRuns` in
+  `packages/core/src/strategy/run-legs.ts`).
 - **Live against the test.** `compareWithTest` in `compare.ts` holds the two averages
   against each other. A bot is behind or ahead only when the difference is larger than both
   margins together, which add up as squares. With fewer than 30 trades or 5 days on either
@@ -206,8 +210,9 @@ The Strategies, Bot and Backtest pages show one block for a strategy
   their next start on.
 
 `liveStats` gives a bot's trades the numbers of a test: one trade is one market, and a New
-York day counts as one observation. `readStrategyResult` in
-`apps/web/app/strategies/load.ts` finds the block for a bot or for the `bodyHash` of a rule.
+York day counts as one observation. `readStrategyResults` in
+`apps/web/app/strategies/load.ts` finds the block of every strategy that a bot trades, or of
+the rule with a `bodyHash`.
 
 `/backtest?rule=<name>` opens the Backtest page with a rule, by the same name that the
 commands use: `version:learned-odds@2` or `saved:<id>`.
