@@ -1013,13 +1013,13 @@ function PaperRun({ reading }: { reading: BotReading }) {
         </StatRow>
         {record && record.verdicts.length > 0 && (
           <ol aria-label="Verdicts" className="grid gap-4 border-t pt-5">
-            {record.verdicts.map((verdict, index) => (
+            {record.verdicts.map((verdict) => (
               <li
                 key={`${verdict.ts} ${verdict.result}`}
                 className="grid gap-1"
               >
                 <p className="font-medium">{VERDICT_WORDS[verdict.result]}</p>
-                {verdictWords(verdict, index === 0).map((line) => (
+                {verdictWords(verdict).map((line) => (
                   <p
                     key={line}
                     className="max-w-[62ch] text-ui text-muted-foreground tabular-nums"

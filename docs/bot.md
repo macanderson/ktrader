@@ -437,7 +437,8 @@ end of its own. The plan, the money and the limits are in
   is how the owner learns how many orders and days a strategy needs.
 - **A verdict is written once and never worked out again.** It holds the orders, the
   contracts, the days, the profit a contract with its margin, the largest fall and the
-  lines it went by. It also has the orders since the verdict before by themselves.
+  lines it went by. It also has the orders after the last verdict by orders by
+  themselves. A deep fall between the two starts no new count.
 - **Whole markets count, once they have their result.** All orders of one market win or
   lose together. So a verdict comes with the first market that reaches its number. An
   order that bought nothing does not count.

@@ -412,18 +412,20 @@ export const eachWords = ({
     ? "No contract yet"
     : `${signedCents(centsEach(perContract), 2)} a contract${margin === null ? "" : `, give or take ${cents(centsEach(margin), 2)}`}`
 
-/** A verdict as it was given: what it saw, and what the orders since the one before say by themselves. */
-export function verdictWords(
-  verdict: PaperVerdict,
-  isFirst: boolean
-): string[] {
+/**
+ * A verdict as it was given: what it saw, and what its newest orders say by themselves.
+ * Their number is said against all orders and not against "the verdict before", because
+ * that one can be a deep fall, and `since` does not begin there.
+ */
+export function verdictWords(verdict: PaperVerdict): string[] {
   const { orders, days, fall, since } = verdict
+  const before = orders - since.orders
   return [
     `${count(orders)} orders on ${count(days)} ${days === 1 ? "day" : "days"}. ${eachWords(verdict)}. Largest fall ${dollars(fall, 0)}.`,
-    ...(isFirst
+    ...(before === 0
       ? []
       : [
-          `The ${count(since.orders)} orders since the verdict before: ${eachWords(since)}.`,
+          `The ${count(since.orders)} orders after the first ${count(before)}: ${eachWords(since)}.`,
         ]),
   ]
 }
