@@ -7,7 +7,7 @@
  * came first. There are three ways to it:
  * - `takeTurns`, for a job that waits for its turn and gives the lease back in between
  *   whenever somebody waits: the datasets and the archive.
- * - `waitForLease`, for one that waits and then keeps it.
+ * - `waitForLease`, for one that waits and then keeps it: the nights.
  * - `takeLease`, for one that asks again later. Learning does that every minute, and keeps
  *   its place in line until then (`Queued`). A job without a place gets the lease only when
  *   nobody waits.

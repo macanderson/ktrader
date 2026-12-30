@@ -340,7 +340,11 @@ describe("learn", () => {
     const deadline = NOW + 13 * MINUTE
     await runHistory({ store, load, clock, deadline })
     asked.length = 0
-    const saving = withSavedBars(() => store, load, clock.now)
+    const saving = withSavedBars(
+      () => store,
+      load,
+      () => clock.now()
+    )
     expect(await learned(store, saving)).toEqual(fromKalshi)
     // Kalshi was asked for the days before the dataset begins, up to a step that ends in its
     // first day, and for the hours of today.

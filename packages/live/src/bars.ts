@@ -8,8 +8,8 @@
  */
 import type { MarketBars, MarketSpec, Price } from "@ktrader/core"
 import { endingOf, PRICE_ONE } from "@ktrader/core"
-import { pastForecasts } from "@ktrader/core/pricing/past-forecasts"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
+import { pastForecasts } from "@ktrader/core/pricing/past-forecasts"
 import type { PastForecasts } from "@ktrader/core/pricing/past-forecasts"
 import type { MinuteClose } from "@ktrader/core/pricing/volatility"
 import { createIndexHistory } from "@ktrader/kalshi/chart"

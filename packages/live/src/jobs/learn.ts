@@ -4,8 +4,8 @@
  * markets, a day at a time at most, and save after every step.
  *
  * Days that the history job has saved cost Kalshi nothing (`BarsLoader.saved`), and are
- * learned from whoever reads there right now. For the rest every series gets its turn
- * (`learn-turns.ts`).
+ * learned from even while another job reads there. For the rest every series gets its
+ * turn (`learn-turns.ts`).
  */
 import type { MarketBars } from "@ktrader/core"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
