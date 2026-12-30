@@ -30,15 +30,18 @@ import { describe, expect, it } from "vitest"
 
 import type { BarsLoader } from "../bars"
 import { readCandidateList } from "../candidate-store"
-import { CANDIDATES_ACCEPTED, readCandidateTests } from "../candidate-tests"
 import type { CandidateGapReason } from "../candidate-gaps"
-import { rememberNights } from "../nights"
 import {
-  coinOf,
+  CANDIDATES_ACCEPTED,
+  readCandidateTests,
+  startCandidateTests,
+} from "../candidate-tests"
+import {
   FULL_TRUST,
   HALF_TRUST,
   leaveTrust,
   momentOf,
+  NO_NIGHTS,
   NO_TRUST,
   ONE,
   OTHER,
@@ -538,11 +541,13 @@ describe("runCandidates: a part that is not at hand", () => {
       ),
     ])
 
-  /** A store with these days, nightly numbers for the coin, a candidate that goes by them and one that reads none of our odds. */
+  /** When the runs of these tests first ask for a day: five minutes after its end. */
+  const SOON = 5 * MINUTE
+
+  /** A store with these days, a candidate that goes by the nightly numbers and one that reads none of our odds. */
   async function prepared(days: MarketBars[][]) {
     const store = blobLike()
     await saveDays(store, ONE.id, days)
-    await rememberNights(store, { nights: { [coinOf(ONE)]: momentOf(-3) } })
     const entries = [
       await writeDown(store, momentOf(0), wish(BY_NIGHTLY)),
       await writeDown(store, momentOf(0), wish(ALWAYS)),
@@ -550,18 +555,20 @@ describe("runCandidates: a part that is not at hand", () => {
     return { store, entries }
   }
 
-  it("waits for it without a word for half a day, and writes nothing while it waits", async () => {
+  it("waits for it without a word for half a day, and writes down once since when", async () => {
     const { store: plain } = await prepared(daysWithout(3, [1]))
 
-    const first = await judge(plain, momentOf(2, 5 * MINUTE))
+    const first = await judge(plain, momentOf(2, SOON))
 
     expect(first.did).toEqual(waiting(1, waitsWith(1)))
     expect(first.left).toBe(WAITING)
     expect(first).not.toHaveProperty("failed")
-    expect((await readCandidateTests(plain)).record?.through).toBe(momentOf(1))
+    const { record } = await readCandidateTests(plain)
+    expect(record?.through).toBe(momentOf(1))
+    expect(record?.waits).toEqual({ day: placeAt(1), since: momentOf(2, SOON) })
 
     const { store, changed } = listening(plain)
-    const again = await judge(store, momentOf(2, 12 * HOUR) - 1)
+    const again = await judge(store, momentOf(2, SOON + 12 * HOUR) - 1)
 
     expect(again.did).toEqual(waiting(0, waitsWith(1)))
     expect(again).not.toHaveProperty("failed")
@@ -570,19 +577,20 @@ describe("runCandidates: a part that is not at hand", () => {
 
   it("says so as a failed run from half a day on, with the moment from which it goes on without", async () => {
     const { store } = await prepared(daysWithout(3, [1]))
-    const sentence = `The judge of the candidates waits with 2026-12-21 for ${SERIES}: its markets have no odds of the nightly numbers. From 2026-12-29, 00:00 UTC on it takes the day without the rules that read it.`
+    const sentence = `The judge of the candidates waits with 2026-12-21 for ${SERIES}: its markets have no odds of the nightly numbers. From 2026-12-29, 00:05 UTC on it takes the day without the rules that read it.`
+    await judge(store, momentOf(2, SOON))
 
-    const report = await judge(store, momentOf(2, 12 * HOUR))
+    const report = await judge(store, momentOf(2, SOON + 12 * HOUR))
 
     expect(report.did).toEqual({
-      ...waiting(1, waitsWith(1)),
+      ...waiting(0, waitsWith(1)),
       problem: sentence,
     })
     expect(report.failed).toBe(sentence)
     expect(report.left).toBe(WAITING)
 
     // To the last moment of the week.
-    const last = await judge(store, momentOf(9) - 1)
+    const last = await judge(store, momentOf(9, SOON) - 1)
 
     expect(last.did).toEqual({ ...waiting(0, waitsWith(1)), problem: sentence })
     expect(last.failed).toBe(sentence)
@@ -591,45 +599,87 @@ describe("runCandidates: a part that is not at hand", () => {
   it("takes the day without the rules that read the part after a week, and writes the gap down", async () => {
     const days = daysWithout(9, [1])
     const { store, entries } = await prepared(days)
+    await judge(store, momentOf(2, SOON))
 
-    const report = await judge(store, momentOf(9))
+    const report = await judge(store, momentOf(9, SOON))
 
-    expect(report.did).toEqual({ ...tookDays(9), leftOut: 1 })
+    expect(report.did).toEqual({ ...tookDays(8), leftOut: 1 })
     expect(report).not.toHaveProperty("failed")
     const { record } = await readCandidateTests(store)
     expect(record?.gaps).toEqual([
-      { ...NIGHTLY_GAP, first: placeAt(1), last: placeAt(1) },
+      { ...NIGHTLY_GAP, first: placeAt(1), last: placeAt(1), waited: true },
     ])
+    // Nothing is waited for any more, and the document says nothing of a wait.
+    expect(record).not.toHaveProperty("waits")
     expect(record?.judged).toEqual(judgedByHand(entries, taken(days, [1])))
     // The rule that goes by the nightly numbers took no round on that one day.
     expect(record?.judged.map(({ test }) => test.seen)).toEqual([16, 18])
+  })
+
+  it("counts the week from its first run that asked, however long ago the day ended", async () => {
+    // Every job was down for a month. The judge is the first that runs again.
+    const back = momentOf(40)
+    const days = daysWithout(9, [1, 2])
+    const { store, entries } = await prepared(days)
+
+    const first = await judge(store, back)
+
+    expect(first.did).toEqual(waiting(1, waitsWith(1)))
+    expect(first).not.toHaveProperty("failed")
+    expect((await readCandidateTests(store)).record).toMatchObject({
+      through: momentOf(1),
+      gaps: [],
+      waits: { day: placeAt(1), since: back },
+    })
+
+    // The history job gives the days their nightly odds, one an hour.
+    await saveDays(store, ONE.id, daysWithout(9, [2]))
+    const second = await judge(store, back + HOUR)
+
+    expect(second.did).toEqual(waiting(1, waitsWith(2)))
+    // The next day begins a wait of its own.
+    expect((await readCandidateTests(store)).record?.waits).toEqual({
+      day: placeAt(2),
+      since: back + HOUR,
+    })
+    const whole = daysWithout(9, [])
+    await saveDays(store, ONE.id, whole)
+    // The history job itself has come no further than these nine days.
+    expect((await judge(store, back + 2 * HOUR)).did).toEqual(
+      waiting(7, waitsWith(9, "no_days"))
+    )
+
+    const { record } = await readCandidateTests(store)
+    expect(record?.gaps).toEqual([])
+    expect(record?.judged).toEqual(judgedByHand(entries, taken(whole, [])))
   })
 
   it("keeps the days that follow in the same gap, and waits half a day for each of them without failing", async () => {
     const missing = [1, 2, 3, 4, 5, 6, 7, 8]
     const days = daysWithout(9, missing)
     const { store, entries } = await prepared(days)
+    await judge(store, momentOf(2, SOON))
 
-    const first = await judge(store, momentOf(9))
+    const first = await judge(store, momentOf(9, SOON))
 
     // The first of them after its week, and those after it at once. The last one ended
     // a moment ago, so it waits its half day like every day in a gap.
-    expect(first.did).toEqual({ ...waiting(8, waitsWith(8)), leftOut: 7 })
+    expect(first.did).toEqual({ ...waiting(7, waitsWith(8)), leftOut: 7 })
     expect(first).not.toHaveProperty("failed")
     expect((await readCandidateTests(store)).record?.gaps).toEqual([
-      { ...NIGHTLY_GAP, first: placeAt(1), last: placeAt(7) },
+      { ...NIGHTLY_GAP, first: placeAt(1), last: placeAt(7), waited: true },
     ])
 
     const second = await judge(store, momentOf(9, 12 * HOUR))
 
     expect(second.did).toEqual({ ...tookDays(1), leftOut: 1 })
     expect((await readCandidateTests(store)).record?.gaps).toEqual([
-      { ...NIGHTLY_GAP, first: placeAt(1), last: placeAt(8) },
+      { ...NIGHTLY_GAP, first: placeAt(1), last: placeAt(8), waited: true },
     ])
 
     const more = [...days, windowsOf(9, 2)]
     await saveDays(store, ONE.id, more)
-    for (const now of [momentOf(10, 5 * MINUTE), momentOf(10, 12 * HOUR) - 1]) {
+    for (const now of [momentOf(10, SOON), momentOf(10, 12 * HOUR) - 1]) {
       const early = await judge(store, now)
       expect(early.did).toEqual(waiting(0, waitsWith(9)))
       expect(early).not.toHaveProperty("failed")
@@ -640,7 +690,7 @@ describe("runCandidates: a part that is not at hand", () => {
     expect(after).not.toHaveProperty("failed")
     const { record } = await readCandidateTests(store)
     expect(record?.gaps).toEqual([
-      { ...NIGHTLY_GAP, first: placeAt(1), last: placeAt(9) },
+      { ...NIGHTLY_GAP, first: placeAt(1), last: placeAt(9), waited: true },
     ])
     expect(record?.judged).toEqual(
       judgedByHand(entries, taken(more, [...missing, 9]))
@@ -648,35 +698,52 @@ describe("runCandidates: a part that is not at hand", () => {
     expect(record?.judged.map(({ test }) => test.seen)).toEqual([2, 20])
   })
 
+  it("leaves a wait to the run that took the day while it looked", async () => {
+    const days = daysWithout(3, [])
+    const { store: plain } = await prepared(daysWithout(3, [1]))
+    await judge(plain, momentOf(1, SOON))
+    let isDone = false
+    let left: string | null = null
+    // The odds arrive and another run takes both days, after this one has seen that they
+    // are missing and before it writes down since when it waits.
+    const late: DocumentStore = {
+      ...plain,
+      async compareAndSwap(name, body, expected) {
+        if (name === TESTS_DOCUMENT && !isDone) {
+          isDone = true
+          await saveDays(plain, ONE.id, days)
+          expect((await judge(plain, momentOf(3, SOON))).did.days).toBe(2)
+          left = await stored(plain, TESTS_DOCUMENT)
+        }
+        return plain.compareAndSwap(name, body, expected)
+      },
+    }
+
+    const report = await judge(late, momentOf(2, SOON))
+
+    expect(isDone).toBe(true)
+    expect(report.did).toEqual(waiting(0, waitsWith(1)))
+    expect(await stored(plain, TESTS_DOCUMENT)).toBe(left)
+  })
+
   it("does not wait for a part that cannot come", async () => {
     const days = daysWithout(1, [0])
-    const store = blobLike()
-    await saveDays(store, ONE.id, days)
-    // The coin has no nightly numbers, so its markets never get those odds.
-    const entries = [
-      await writeDown(store, momentOf(0), wish(BY_NIGHTLY)),
-      await writeDown(store, momentOf(0), wish(ALWAYS)),
-    ]
+    // The history job has been through the day with the nightly numbers of the coin: what
+    // the markets have now is what they keep.
+    const { store, entries } = await prepared(days)
+    await sayNightlyThrough(store, ONE.id, 1)
 
-    const report = await judge(store, momentOf(1, 5 * MINUTE))
+    const report = await judge(store, momentOf(1, SOON))
 
     expect(report.did).toEqual({ ...tookDays(1), leftOut: 1 })
     expect(report).not.toHaveProperty("failed")
     const { record } = await readCandidateTests(store)
+    // The day did not wait, and the gap does not say that it did.
     expect(record?.gaps).toEqual([
       { ...NIGHTLY_GAP, first: placeAt(0), last: placeAt(0) },
     ])
     expect(record?.judged).toEqual(judgedByHand(entries, taken(days, [0])))
     expect(record?.judged.map(({ test }) => test.seen)).toEqual([0, 2])
-
-    // The coin has them, and the history job has been through the day with them.
-    const { store: other } = await prepared(daysWithout(1, [0]))
-    await sayNightlyThrough(other, ONE.id, 1)
-
-    expect((await judge(other, momentOf(1, 5 * MINUTE))).did).toEqual({
-      ...tookDays(1),
-      leftOut: 1,
-    })
   })
 
   it("leaves no gap when the part comes in time", async () => {
@@ -761,11 +828,12 @@ describe("runCandidates: a part that is not at hand", () => {
 
     it("goes on without that series after a week, and leaves those days as they were taken when it comes", async () => {
       const { store, entries } = await stuck()
+      await judge(store, momentOf(2, SOON))
 
       // Half a day after the last of the nine days: none of them waits any longer.
       const report = await judge(store, momentOf(9, 12 * HOUR))
 
-      expect(report.did).toEqual({ ...tookDays(9), leftOut: 8 })
+      expect(report.did).toEqual({ ...tookDays(8), leftOut: 8 })
       const without = days.map((markets, day) => [
         seriesDay(SERIES, markets),
         day === 0
@@ -774,7 +842,7 @@ describe("runCandidates: a part that is not at hand", () => {
       ])
       const afterNine = (await readCandidateTests(store)).record
       expect(afterNine?.gaps).toEqual([
-        { ...OTHER_GAP, first: placeAt(1), last: placeAt(8) },
+        { ...OTHER_GAP, first: placeAt(1), last: placeAt(8), waited: true },
       ])
       expect(afterNine?.judged).toEqual(judgedByHand(entries, without))
       expect(afterNine?.judged.map(({ test }) => test.seen)).toEqual([18, 2])
@@ -798,6 +866,64 @@ describe("runCandidates: a part that is not at hand", () => {
             seriesDay(OTHER.series, more[9] ?? []),
           ],
         ])
+      )
+    })
+
+    it("says so by a failed run only once the history job must have been past the day", async () => {
+      const { store } = await stuck()
+      // For more than a day that job asks again for a day that came back without a
+      // market, and then it writes it down as one without: `EMPTY_WAIT_MS`, and an hour
+      // for its next run.
+      const quiet = 28 * HOUR
+      await judge(store, momentOf(2, SOON))
+
+      const before = await judge(store, momentOf(2, SOON + quiet) - 1)
+      expect(before.did).toEqual(
+        waiting(0, waitsWith(1, "no_days", OTHER.series))
+      )
+      expect(before).not.toHaveProperty("failed")
+
+      const after = await judge(store, momentOf(2, SOON + quiet))
+      expect(after.failed).toBe(
+        `The judge of the candidates waits with 2026-12-21 for ${OTHER.series}: its saved day did not come. From 2026-12-29, 00:05 UTC on it takes the day without the rules that read it.`
+      )
+    })
+
+    it("says so after half a day of a saved day that is gone", async () => {
+      const { store } = await stuck()
+      expect((await judge(store, momentOf(1, SOON))).did).toEqual(tookDays(1))
+      // The history job is past the next day, and its list was lost and begun anew.
+      await saveDays(store, OTHER.id, [windowsOf(8, 2)], { from: 8 })
+      await judge(store, momentOf(2, SOON))
+
+      const quiet = await judge(store, momentOf(2, SOON + 12 * HOUR) - 1)
+      expect(quiet.did).toEqual(
+        waiting(0, waitsWith(1, "lost_days", OTHER.series))
+      )
+      expect(quiet).not.toHaveProperty("failed")
+      expect(
+        (await judge(store, momentOf(2, SOON + 12 * HOUR))).failed
+      ).toMatch(
+        `waits with 2026-12-21 for ${OTHER.series}: its saved day is gone or cannot be read.`
+      )
+    })
+
+    it("names the part that the day waits for the longest, and fails for the one that is late", async () => {
+      // The other series has been missing since the day before, so its wait is half a
+      // day. The nightly odds of this one are missing for the first time.
+      const { store } = await stuck()
+      await saveDays(store, ONE.id, daysWithout(9, [2]))
+      await writeDown(store, momentOf(1), wish(BY_NIGHTLY))
+      await judge(store, momentOf(2, SOON))
+
+      const first = await judge(store, momentOf(9, SOON))
+
+      expect(first.did).toEqual({ ...waiting(1, waitsWith(2)), leftOut: 1 })
+      expect(first).not.toHaveProperty("failed")
+      // Half a day later the odds are late too. The day waits a week for them from the
+      // run that first asked.
+      expect((await judge(store, momentOf(9, SOON + 12 * HOUR))).failed).toBe(
+        `The judge of the candidates waits with 2026-12-22 for ${SERIES}: its markets have no odds of the nightly numbers. From 2027-01-05, 00:05 UTC on it takes the day without the rules that read it.`
       )
     })
 
@@ -865,7 +991,6 @@ describe("runCandidates: the trust in our odds and the nightly odds", () => {
     const store = blobLike()
     const markets = windowsOf(0, 8, {}, 0.6)
     await saveDays(store, ONE.id, [markets])
-    await rememberNights(store, { nights: { [coinOf(ONE)]: momentOf(-3) } })
     await leaveTrust(store, SERIES, lastClose(0), since(NO_TRUST))
     await leaveTrust(store, SERIES, lastClose(0), since(FULL_TRUST), "nightly")
     const entry = await writeDown(store, momentOf(0), wish(BY_NIGHTLY_TRUST))
@@ -897,7 +1022,11 @@ describe("runCandidates: the trust in our odds and the nightly odds", () => {
       state: "waiting",
       waitsFor: { day: placeAt(0), series: SERIES, why: "no_trust" },
     })
-    expect(await stored(store, TESTS_DOCUMENT)).toBeNull()
+    // Before a day was judged there are no tests, only the wait.
+    expect((await readCandidateTests(store)).record).toEqual({
+      ...startCandidateTests(),
+      waits: { day: placeAt(0), since: momentOf(1, 5 * MINUTE) },
+    })
 
     // The learner has counted the last market of the day.
     await leaveTrust(store, SERIES, lastClose(0), since(FULL_TRUST))
@@ -918,7 +1047,6 @@ describe("runCandidates: the trust in our odds and the nightly odds", () => {
     const trustReadFor = async (rule: Rule): Promise<string[]> => {
       const plain = blobLike()
       await saveDays(plain, ONE.id, [windowsOf(0, 8, sure(), 0.6)])
-      await rememberNights(plain, { nights: { [coinOf(ONE)]: momentOf(-3) } })
       await leaveTrust(plain, SERIES, lastClose(0), since(FULL_TRUST))
       await leaveTrust(
         plain,
@@ -947,14 +1075,23 @@ describe("runCandidates: the trust in our odds and the nightly odds", () => {
     const store = blobLike()
     // The markets have the odds of both numbers. Only the trust in the nightly odds is
     // missing, and it cannot come: nobody learns it for a coin without nights.
+    const { id, series } = NO_NIGHTS
     const markets = windowsOf(0, 8, sure(), 0.6)
-    await saveDays(store, ONE.id, [markets])
-    await leaveTrust(store, SERIES, lastClose(0), since(FULL_TRUST))
+    await saveDays(store, id, [markets])
+    await leaveTrust(store, series, lastClose(0), since(FULL_TRUST))
     const entries = [
-      await writeDown(store, momentOf(0), wish(BY_TRUST)),
-      await writeDown(store, momentOf(0), wish(BY_NIGHTLY_TRUST)),
-      await writeDown(store, momentOf(0), wish(BY_NIGHTLY)),
-      await writeDown(store, momentOf(0), wish(ALWAYS)),
+      await writeDown(store, momentOf(0), wish(BY_TRUST, { series: [series] })),
+      await writeDown(
+        store,
+        momentOf(0),
+        wish(BY_NIGHTLY_TRUST, { series: [series] })
+      ),
+      await writeDown(
+        store,
+        momentOf(0),
+        wish(BY_NIGHTLY, { series: [series] })
+      ),
+      await writeDown(store, momentOf(0), wish(ALWAYS, { series: [series] })),
     ]
 
     const report = await judge(store, momentOf(1, 5 * MINUTE))
@@ -963,7 +1100,7 @@ describe("runCandidates: the trust in our odds and the nightly odds", () => {
     const { record } = await readCandidateTests(store)
     expect(record?.gaps).toEqual([
       {
-        series: SERIES,
+        series,
         who: "nightly_trust",
         why: "no_trust",
         first: placeAt(0),
@@ -974,7 +1111,7 @@ describe("runCandidates: the trust in our odds and the nightly odds", () => {
     expect(record?.judged).toEqual(
       judgedByHand(entries, [
         [
-          seriesDay(SERIES, markets, {
+          seriesDay(series, markets, {
             leftOut: ["nightly_trust"],
             trustIn: () => FULL_TRUST,
           }),
@@ -990,6 +1127,7 @@ describe("runCandidates: the trust in our odds and the nightly odds", () => {
       await saveDays(store, ONE.id, [days.one])
       // The markets of the other series have no odds of the nightly numbers.
       await saveDays(store, OTHER.id, [days.other])
+      await sayNightlyThrough(store, OTHER.id, 1)
       await writeDown(
         store,
         momentOf(0),
@@ -1273,6 +1411,19 @@ describe("runCandidates: its time, and other runs", () => {
     return store
   }
 
+  /** The store, in which every saved day takes `ms` to read. */
+  const slowly = (
+    plain: DocumentStore,
+    clock: ReturnType<typeof clockAt>,
+    ms: number
+  ): DocumentStore => ({
+    ...plain,
+    async read(name) {
+      if (name.startsWith("datasets/shards/")) clock.pass(ms)
+      return plain.read(name)
+    },
+  })
+
   /** The tests as a run without anything in its way leaves them after all five days. */
   async function wholeTests(): Promise<string | null> {
     const store = await fiveDays()
@@ -1283,27 +1434,58 @@ describe("runCandidates: its time, and other runs", () => {
   it("stops before its time is over, and the next run carries on", async () => {
     const plain = await fiveDays()
     const clock = clockAt(NOW)
-    // Every saved day takes 95 seconds to read.
-    const slow: DocumentStore = {
-      ...plain,
-      async read(name) {
-        if (name.startsWith("datasets/shards/")) clock.pass(95 * SECOND)
-        return plain.read(name)
-      },
-    }
 
-    const report = await judge(slow, clock)
+    const report = await judge(slowly(plain, clock, 57 * SECOND), clock)
 
-    // One read to see that there is a day, and one for each of the two days it took:
-    // 285 of its 300 seconds. It begins no day in its last 15 seconds.
-    expect(report.did).toEqual({ ...tookDays(2), state: "behind" })
+    // One read to see that there is a day, and one for each of the three days it took.
+    // 57 of its 285 seconds are left then: enough for a day like those, and not enough
+    // to be sure of it.
+    expect(report.did).toEqual({ ...tookDays(3), state: "behind" })
     expect(report.left).toBe(BEHIND)
     expect(report).not.toHaveProperty("failed")
-    expect(report.tookMs).toBe(285 * SECOND)
-    expect((await readCandidateTests(plain)).record?.through).toBe(momentOf(2))
+    expect(report.tookMs).toBe(4 * 57 * SECOND)
+    expect((await readCandidateTests(plain)).record?.through).toBe(momentOf(3))
 
-    expect((await judge(plain, clock)).did).toEqual(tookDays(3))
+    expect((await judge(plain, clock)).did).toEqual(tookDays(2))
     expect(await stored(plain, TESTS_DOCUMENT)).toBe(await wholeTests())
+  })
+
+  it("begins a day only while twice the time of its longest day is left", async () => {
+    // The read that looks for a day, and the days after it: 285 seconds are five reads.
+    const daysIn = async (firstMs: number, otherMs: number) => {
+      const plain = await fiveDays()
+      const clock = clockAt(NOW)
+      let reads = 0
+      const store: DocumentStore = {
+        ...plain,
+        async read(name) {
+          if (name.startsWith("datasets/shards/"))
+            clock.pass(++reads === 2 ? firstMs : otherMs)
+          return plain.read(name)
+        },
+      }
+      return (await judge(store, clock)).did.days
+    }
+
+    // Exactly twice the time of a day is left after the second day, so a third begins.
+    expect(await daysIn(57 * SECOND, 57 * SECOND)).toBe(3)
+    expect(await daysIn(57 * SECOND + 1, 57 * SECOND + 1)).toBe(2)
+    // The longest day of the run counts, and not the last one.
+    expect(await daysIn(100 * SECOND, 10 * SECOND)).toBe(1)
+    expect(await daysIn(80 * SECOND, 10 * SECOND)).toBe(5)
+  })
+
+  it("begins no day in its last 15 seconds, also when it has taken none", async () => {
+    const plain = await fiveDays()
+    for (const [ms, days] of [
+      [285 * SECOND, 0],
+      [285 * SECOND - 1, 1],
+    ] as const) {
+      const clock = clockAt(NOW)
+      const report = await judge(slowly(plain, clock, ms), clock)
+      expect(report.did).toEqual({ ...tookDays(days), state: "behind" })
+      expect(report).not.toHaveProperty("failed")
+    }
   })
 
   it("stops when its caller does, after the day that it had begun", async () => {

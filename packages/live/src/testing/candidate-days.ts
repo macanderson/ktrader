@@ -13,24 +13,33 @@ import { BITCOIN_15M, coinOfTicker } from "@ktrader/kalshi/coins"
 
 import { DATASETS } from "../jobs/history"
 import type { DatasetPlan } from "../jobs/history"
+import { NIGHTLY_COINS } from "../jobs/nights"
 import { windowAt } from "./fake-past"
 import { BEGIN, DAY } from "./gap-days"
 
 const MINUTE = 60_000
 export const WINDOW = 15 * MINUTE
 
-const [first, second] = DATASETS.filter(
+/** The id of the coin of a series: `Coin.id`. */
+export const coinOf = ({ series }: Pick<DatasetPlan, "series">): string =>
+  coinOfTicker(series)?.id ?? ""
+
+const isNightly = (plan: DatasetPlan): boolean =>
+  NIGHTLY_COINS.some(({ id }) => id === coinOf(plan))
+const named = DATASETS.filter(
   ({ kind, series }) => kind === "updown" && series !== BITCOIN_15M.series
 )
-if (!first || !second)
-  throw new Error("The tests of the judge need two up-or-down series.")
+const [first, second] = named.filter(isNightly)
+const third = named.find((plan) => !isNightly(plan))
+if (!first || !second || !third)
+  throw new Error(
+    "The tests of the judge need two up-or-down series of coins with nightly numbers, and one of a coin without."
+  )
 /** Two saved series that a candidate can name. Bitcoin's 15-minute series waits for a test. */
 export const ONE: DatasetPlan = first
 export const OTHER: DatasetPlan = second
-
-/** The id of the coin of a series, as "jobs/nights.json" names it. */
-export const coinOf = ({ series }: Pick<DatasetPlan, "series">): string =>
-  coinOfTicker(series)?.id ?? ""
+/** One more, of a coin for which no nightly numbers are learned (`NIGHTLY_COINS`). */
+export const NO_NIGHTS: DatasetPlan = third
 
 /** A moment of the made-up day `day`. */
 export const momentOf = (day: number, ms = 0): number => BEGIN + day * DAY + ms

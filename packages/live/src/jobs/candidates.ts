@@ -10,9 +10,9 @@
  *
  * A day is taken or waited for, and that is decided from what the store holds before
  * a market of the day is replayed (`readCandidateSeriesDay`). A part that can still
- * come is waited for, first without a word and then as a failed run
- * (`CANDIDATE_GRACE_MS`). After that the day is taken without the candidates that read
- * the part, and the gap is written down (`candidateDayWaitsFor`).
+ * come is waited for, first without a word (`quietFor`) and then as a failed run.
+ * After that the day is taken without the candidates that read the part, and the gap is
+ * written down (`candidateDayWaitsFor`).
  *
  * One day has to fit into one run: the replay of one rule in one 15-minute market
  * takes about a ten-thousandth of a second of processor time.
@@ -37,7 +37,6 @@ import {
   addCandidateGaps,
   CANDIDATE_GRACE_MS,
   candidateDayWaitsFor,
-  candidatePartWaitsUntil,
   GAP_IN_WORDS,
   ongoingCandidateGaps,
 } from "../candidate-gaps"
@@ -54,9 +53,8 @@ import type {
   LackingPart,
 } from "../candidate-gaps"
 import type { CandidateTestsRecord } from "../candidate-tests"
-import { readNightsState } from "../nights"
 import { readCandidateSeriesDay } from "./candidate-series-day"
-import { readHistoryState } from "./history"
+import { EMPTY_WAIT_MS, readHistoryState } from "./history"
 import { takeLease, type Lease } from "./lease"
 import { sentenceOf } from "./learn"
 import type { JobReport, JobTools } from "./report"
@@ -65,9 +63,19 @@ import { abortAt, reportOf } from "./report"
 export const CANDIDATES_LEASE = "candidates"
 
 const SECOND = 1_000
-const DAY = 86_400_000
+const HOUR = 3_600_000
+const DAY = 24 * HOUR
 const END_MARGIN_MS = 15 * SECOND
 const LEASE_MARGIN_MS = 30 * SECOND
+
+/**
+ * How long a day waits for a part before a run says so by failing. The nightly odds and
+ * the trust come within hours of the day. The history job asks for a day that came back
+ * without a market for more than a day, then writes it down as one without markets
+ * (`EMPTY_WAIT_MS`), and it runs once an hour: until then nothing is wrong.
+ */
+const quietFor = (why: CandidateGapReason): number =>
+  why === "no_days" ? EMPTY_WAIT_MS + HOUR : CANDIDATE_GRACE_MS
 
 export type CandidatesRequest = JobTools
 
@@ -81,7 +89,7 @@ export interface CandidatesDid {
   stopped: number[]
   /** Parts of a series that were left out on those days, each day counted (`CandidateGap`). */
   leftOut: number
-  /** What the next day waits for: the UTC day in days since 1970, and the first part that is not at hand. */
+  /** What the next day waits for: the UTC day in days since 1970, and the part that it waits for the longest. */
   waitsFor: { day: number; series: string; why: CandidateGapReason } | null
   /** What went wrong, or what a day has waited for too long. The run has failed then. */
   problem: string | null
@@ -101,8 +109,11 @@ const LEFT: Record<CandidatesDid["state"], string | null> = {
 const momentWords = (ts: number): string =>
   `${new Date(ts).toISOString().slice(0, 16).replace("T", ", ")} UTC`
 
-/** Where the judge stands, with every entry of the list met. */
+/** Where the judge stands. */
 interface Standing {
+  /** The tests as the store holds them, or fresh ones. The entries that the judge has not met are not in them. */
+  kept: CandidateTestsRecord
+  /** The same with every entry of the list met. */
   record: CandidateTestsRecord
   /** The version of the document that `record` was read from. Null while there is none. */
   etag: string | null
@@ -140,11 +151,11 @@ async function standingOf(
   // not those of its list.
   const tests = await readCandidateTests(store)
   const list = await readCandidateList(store)
-  const record = tests.record ?? startCandidateTests()
+  const kept = tests.record ?? startCandidateTests()
   const problem =
     list.problem ??
     tests.problem ??
-    candidateTestsListProblem(list.entries, record)
+    candidateTestsListProblem(list.entries, kept)
   if (problem !== null) return { problem }
   const planOf = new Map<number, CandidatePlan>()
   for (const entry of list.entries) {
@@ -158,10 +169,11 @@ async function standingOf(
     planOf.set(entry.place, plan)
   }
   const met = list.entries
-    .slice(record.judged.length)
-    .map((entry) => startJudgedCandidate(entry, record.through))
+    .slice(kept.judged.length)
+    .map((entry) => startJudgedCandidate(entry, kept.through))
   return {
-    record: { ...record, judged: [...record.judged, ...met] },
+    kept,
+    record: { ...kept, judged: [...kept.judged, ...met] },
     etag: tests.etag,
     planOf,
   }
@@ -234,10 +246,11 @@ export async function runCandidates(
 
   /**
    * What the store holds of the UTC day `place` for the candidates that can take a round
-   * on it. Null when the day waits for a part: `did` then says for which.
+   * on it. Null when the day waits for a part: `did` then says for which, and the store
+   * since when.
    */
   const readDay = async (
-    { record, planOf }: Standing,
+    { kept, record, etag, planOf }: Standing,
     place: number
   ): Promise<{
     plans: CandidatePlan[]
@@ -250,10 +263,7 @@ export async function runCandidates(
       return plan ? [plan] : []
     })
     // The history state first: see `readCandidateSeriesDay`.
-    const [history, { nights }] = await Promise.all([
-      readHistoryState(store),
-      readNightsState(store),
-    ])
+    const history = await readHistoryState(store)
     const days: SeriesDay[] = []
     const lacking: LackingPart[] = []
     for (const series of [
@@ -262,38 +272,55 @@ export async function runCandidates(
       const needs = plans
         .filter((plan) => plan.series.includes(series))
         .map(({ rule }) => needsOf(rule))
-      const one = await readCandidateSeriesDay(
-        store,
-        { history, nights },
-        series,
-        place,
-        {
-          nightly: needs.some(({ numbers }) => numbers === "nightly"),
-          fixedTrust: needs.some(
-            ({ numbers, trust }) => trust && numbers !== "nightly"
-          ),
-          nightlyTrust: needs.some(
-            ({ numbers, trust }) => trust && numbers === "nightly"
-          ),
-        }
-      )
+      const one = await readCandidateSeriesDay(store, history, series, place, {
+        nightly: needs.some(({ numbers }) => numbers === "nightly"),
+        fixedTrust: needs.some(
+          ({ numbers, trust }) => trust && numbers !== "nightly"
+        ),
+        nightlyTrust: needs.some(
+          ({ numbers, trust }) => trust && numbers === "nightly"
+        ),
+      })
       days.push(one.day)
       lacking.push(...one.lacking)
     }
     const now = clock.now()
-    const part = candidateDayWaitsFor(lacking, record.gaps, place, now)
-    if (!part) return { plans, days, lacking }
+    const isKnown = kept.waits?.day === place
+    const since = isKnown && kept.waits ? kept.waits.since : now
+    const awaited = candidateDayWaitsFor(
+      lacking,
+      record.gaps,
+      place,
+      since,
+      now
+    )
+    const [longest] = awaited
+    if (!longest) return { plans, days, lacking }
+    // Also without the lease. The write goes over the version that was read and no other,
+    // so it takes nothing from a run that has the lease. When it comes to nothing, the
+    // next run writes its own moment.
+    if (!isKnown)
+      await candidateTestsDocument.replace(
+        store,
+        { ...kept, waits: { day: place, since } },
+        etag
+      )
     did.state = "waiting"
-    did.waitsFor = { day: place, series: part.series, why: part.why }
-    if (now >= dayEnd + CANDIDATE_GRACE_MS)
-      did.problem = `The judge of the candidates waits with ${dateOf(place)} for ${part.series}: ${GAP_IN_WORDS[part.why]}. From ${momentWords(candidatePartWaitsUntil(part, record.gaps, place))} on it takes the day without the rules that read it.`
+    did.waitsFor = {
+      day: place,
+      series: longest.part.series,
+      why: longest.part.why,
+    }
+    const late = awaited.find(({ part }) => now >= since + quietFor(part.why))
+    if (late)
+      did.problem = `The judge of the candidates waits with ${dateOf(place)} for ${late.part.series}: ${GAP_IN_WORDS[late.part.why]}. From ${momentWords(longest.until)} on it takes the day without the rules that read it.`
     return null
   }
 
   try {
     const before = await stand()
     const first = before && nextPlaceOf(before.record, clock.now())
-    // Without the lease first: a run with no day to take writes nothing at all.
+    // Without the lease first: a run with no day to take leaves it to the others.
     if (!before || first === null || !(await readDay(before, first)))
       return done()
     lease = await takeLease(
@@ -308,10 +335,13 @@ export async function runCandidates(
     }
     // Whoever had the lease until now may have been another run of this job.
     let standing = await stand()
+    let longestDay = 0
     while (standing) {
-      const place = nextPlaceOf(standing.record, clock.now())
+      const begun = clock.now()
+      const place = nextPlaceOf(standing.record, begun)
       if (place === null) break
-      if (isOver()) {
+      // A day that is cut off is lost: the next run reads and replays it all over again.
+      if (isOver() || end - begun < 2 * longestDay) {
         did.state = "behind"
         break
       }
@@ -319,7 +349,8 @@ export async function runCandidates(
       if (!day) break
       const { record } = standing
       const next: CandidateTestsRecord = {
-        ...record,
+        form: record.form,
+        accepted: record.accepted,
         through: (place + 1) * DAY,
         judged: judgeDay(record.judged, day.plans, day.days, record.accepted),
         gaps: addCandidateGaps(record.gaps, place, day.lacking),
@@ -347,7 +378,8 @@ export async function runCandidates(
         if (after.earned && !was?.earned) did.found.push(after.place)
         if (after.stopped && !was?.stopped) did.stopped.push(after.place)
       }
-      standing = { ...standing, record: next, etag }
+      standing = { ...standing, kept: next, record: next, etag }
+      longestDay = Math.max(longestDay, clock.now() - begun)
     }
   } catch (error) {
     did.state = "behind"

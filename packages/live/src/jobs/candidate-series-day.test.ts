@@ -17,13 +17,13 @@ import { describe, expect, it } from "vitest"
 
 import { PAST_SERIES } from "../bars"
 import type { LackingPart } from "../candidate-gaps"
-import { readNightsState, rememberNights } from "../nights"
+import { rememberNights } from "../nights"
 import {
-  coinOf,
   FULL_TRUST,
   HALF_TRUST,
   leaveTrust,
   momentOf,
+  NO_NIGHTS,
   ONE,
   sayNightlyThrough,
   WINDOW,
@@ -67,7 +67,7 @@ function listening(store: DocumentStore): {
 
 /**
  * What the reader gives of a series on the made-up day `day`, for rules that read these
- * parts. `upstreamFrom`: the store that the state of the other jobs is read from before
+ * parts. `upstreamFrom`: the store that the state of the history job is read from before
  * the reader is asked, as the job does it. Give the plain store when `store` listens.
  */
 async function read(
@@ -84,13 +84,9 @@ async function read(
     upstreamFrom?: DocumentStore
   } = {}
 ) {
-  const upstream = {
-    history: await readHistoryState(upstreamFrom),
-    nights: (await readNightsState(upstreamFrom)).nights,
-  }
   return readCandidateSeriesDay(
     store,
-    upstream,
+    await readHistoryState(upstreamFrom),
     series,
     placeAt(day),
     { nightly: false, fixedTrust: false, nightlyTrust: false, ...wants },
@@ -177,11 +173,8 @@ describe("readCandidateSeriesDay: the saved day", () => {
     await saveDays(store, ONE.id, [windowsOf(0), windowsOf(1)])
     const history = await readHistoryState(store)
     const short = {
-      history: {
-        ...history,
-        through: { ...history.through, [ONE.id]: momentOf(2) - 1 },
-      },
-      nights: {},
+      ...history,
+      through: { ...history.through, [ONE.id]: momentOf(2) - 1 },
     }
     const wants = { nightly: false, fixedTrust: false, nightlyTrust: false }
 
@@ -196,7 +189,7 @@ describe("readCandidateSeriesDay: the saved day", () => {
     expect(lacking).toEqual([lacks("every", "no_days", true)])
   })
 
-  it("takes a day without a saved market as a day without markets", async () => {
+  it("takes a day that the list names as empty as a day without markets", async () => {
     const store = blobLike()
     await saveDays(store, ONE.id, [windowsOf(0), [], windowsOf(2)])
 
@@ -222,15 +215,43 @@ describe("readCandidateSeriesDay: the saved day", () => {
     expect(asked.filter((name) => name.startsWith("trust/"))).toEqual([])
   })
 
-  it("takes the days that the history job passed before the first saved one as days without markets", async () => {
-    const store = blobLike()
-    // No list of saved days at all, and the history job says that it is past the day.
-    await sayThrough(store, ONE.id, 3)
+  it("waits for a day that the history job is past and that the list does not name, whatever became of the list", async () => {
+    const LIST = `datasets/manifests/${ONE.id}.json`
+    const days = [windowsOf(0), windowsOf(1), [], windowsOf(3)]
+    const lost = [lacks("every", "lost_days", true)]
+    const lackingOn = async (store: DocumentStore, day: number) =>
+      (await read(store, day)).lacking
+    const saved = async (): Promise<DocumentStore> => {
+      const store = blobLike()
+      await saveDays(store, ONE.id, days)
+      for (const day of days.keys())
+        expect(await lackingOn(store, day)).toEqual([])
+      return store
+    }
 
-    const { day, lacking } = await read(store, 1)
+    // The list was removed.
+    const removed = await saved()
+    await removed.remove([LIST])
+    for (const day of days.keys())
+      expect(await lackingOn(removed, day)).toEqual(lost)
 
-    expect(day.markets).toEqual([])
-    expect(lacking).toEqual([])
+    // The list cannot be read.
+    const broken = await saved()
+    await broken.write(LIST, "{")
+    for (const day of days.keys())
+      expect(await lackingOn(broken, day)).toEqual(lost)
+
+    // The history job began a new list with the next day that it saved.
+    const anew = await saved()
+    await anew.remove([LIST])
+    await saveDays(anew, ONE.id, [windowsOf(4)], { from: 4 })
+    for (const day of days.keys())
+      expect(await lackingOn(anew, day)).toEqual(lost)
+    expect(await lackingOn(anew, 4)).toEqual([])
+    expect((await read(anew, 1)).day).toMatchObject({
+      markets: [],
+      leftOut: ["every"],
+    })
   })
 
   it("uses no market of a day of which one saved part cannot be read, and waits for it", async () => {
@@ -261,7 +282,7 @@ describe("readCandidateSeriesDay: the saved day", () => {
     await store.remove([`datasets/shards/${ONE.id}/${shards[1]?.name ?? ""}`])
     const { day, lacking } = await read(store, 0)
 
-    expect(lacking).toEqual([lacks("every", "no_days", true)])
+    expect(lacking).toEqual([lacks("every", "lost_days", true)])
     // Not the four of the part that can be read: a round of half a day's markets is another test.
     expect(day.markets).toEqual([])
     expect(day.leftOut).toEqual(["every"])
@@ -386,7 +407,6 @@ describe("readCandidateSeriesDay: the odds of the nightly numbers", () => {
   it("asks for them only for a rule that goes by them", async () => {
     const store = blobLike()
     await saveDays(store, ONE.id, [holed()])
-    await rememberNights(store, { nights: { [coinOf(ONE)]: momentOf(5) } })
 
     expect((await read(store, 0)).lacking).toEqual([])
     expect((await read(store, 0, NIGHTLY)).lacking).toEqual([
@@ -407,7 +427,6 @@ describe("readCandidateSeriesDay: the odds of the nightly numbers", () => {
   it("waits for them until the history job has been through the day with the coin's nights", async () => {
     const store = blobLike()
     await saveDays(store, ONE.id, [holed(), windowsOf(1)])
-    await rememberNights(store, { nights: { [coinOf(ONE)]: momentOf(5) } })
     const canCome = async (): Promise<boolean[]> =>
       (await read(store, 0, NIGHTLY)).lacking.map((part) => part.canCome)
 
@@ -421,14 +440,26 @@ describe("readCandidateSeriesDay: the odds of the nightly numbers", () => {
     expect(await canCome()).toEqual([false])
   })
 
-  it("does not wait for a coin that has no nightly numbers", async () => {
+  it("waits also when the state of the job that learns the nights is gone or cannot be read", async () => {
     const store = blobLike()
     await saveDays(store, ONE.id, [holed()])
-    // Another coin has nights. This one has none, and gets none by waiting.
-    await rememberNights(store, { nights: { "NO-SUCH-COIN": momentOf(5) } })
+    const lacking = [lacks("nightly", "no_nightly_odds", true)]
 
-    expect((await read(store, 0, NIGHTLY)).lacking).toEqual([
-      lacks("nightly", "no_nightly_odds", false),
+    // No "jobs/nights.json" at all, then one that names no coin, then a broken one.
+    expect((await read(store, 0, NIGHTLY)).lacking).toEqual(lacking)
+    await rememberNights(store, { nights: {} })
+    expect((await read(store, 0, NIGHTLY)).lacking).toEqual(lacking)
+    await store.write("jobs/nights.json", "{")
+    expect((await read(store, 0, NIGHTLY)).lacking).toEqual(lacking)
+  })
+
+  it("does not wait for a coin that never gets nightly numbers", async () => {
+    const store = blobLike()
+    await saveDays(store, NO_NIGHTS.id, [holed()])
+    const { series } = NO_NIGHTS
+
+    expect((await read(store, 0, NIGHTLY, { series })).lacking).toEqual([
+      lacks("nightly", "no_nightly_odds", false, series),
     ])
   })
 })
@@ -529,7 +560,6 @@ describe("readCandidateSeriesDay: the trust in our odds", () => {
   it("keeps the trust in the odds of the nightly numbers apart", async () => {
     const store = await withDay()
     await leaveTrust(store, SERIES, lastCloseOf(0), [night(0, HALF_TRUST)])
-    await rememberNights(store, { nights: { [coinOf(ONE)]: momentOf(5) } })
     const both = { fixedTrust: true, nightlyTrust: true }
 
     const before = await read(store, 0, both)
@@ -552,15 +582,17 @@ describe("readCandidateSeriesDay: the trust in our odds", () => {
     expect(after.day.trustIn("nightly", momentOf(0))).toEqual(FULL_TRUST)
   })
 
-  it("does not wait for the trust in nightly odds of a coin that has no nightly numbers", async () => {
-    const store = await withDay()
+  it("does not wait for the trust in nightly odds of a coin that never gets nightly numbers", async () => {
+    const store = blobLike()
+    await saveDays(store, NO_NIGHTS.id, [windowsOf(0)])
+    const { series } = NO_NIGHTS
 
-    expect((await read(store, 0, { nightlyTrust: true })).lacking).toEqual([
-      lacks("nightly_trust", "no_trust", false),
-    ])
+    expect(
+      (await read(store, 0, { nightlyTrust: true }, { series })).lacking
+    ).toEqual([lacks("nightly_trust", "no_trust", false, series)])
     // The trust in the odds of the fixed numbers is learned for every coin.
-    expect((await read(store, 0, FIXED)).lacking).toEqual([
-      lacks("fixed_trust", "no_trust", true),
+    expect((await read(store, 0, FIXED, { series })).lacking).toEqual([
+      lacks("fixed_trust", "no_trust", true, series),
     ])
   })
 
@@ -585,7 +617,6 @@ describe("readCandidateSeriesDay: several parts at once", () => {
   it("names them in the order of `LeftOutFor`, and each kind of rule once", async () => {
     const store = blobLike()
     await saveDays(store, ONE.id, [windowsOf(0)])
-    await rememberNights(store, { nights: { [coinOf(ONE)]: momentOf(5) } })
 
     const { day, lacking } = await read(store, 0, {
       nightly: true,

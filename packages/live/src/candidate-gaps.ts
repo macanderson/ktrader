@@ -18,13 +18,17 @@ import { isLeftOutFor, needsOf } from "@ktrader/core/watch/candidate-day"
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
 
-/** How long after its end a day waits for a part that is not at hand and can still come. */
+/**
+ * How long a day waits for a part that is not at hand and can still come. It counts from
+ * the moment at which the judge first asked for the day (`CandidateWait`), and not from
+ * the end of the day: after a long stop the other jobs catch up day by day too, and a
+ * judge that was faster than they are would leave out what comes an hour later.
+ */
 export const CANDIDATE_PATIENCE_MS = 7 * DAY
 /**
- * The same for a part that was left out the day before, for the same reason: what has
- * been missing for a week does not hold every candidate up for another week each day.
- * Also how long after its end a day waits without a word: the saved days, the nightly
- * odds and the trust come within hours.
+ * How long after its end a day waits for a part that the day before waited for in vain:
+ * what has been missing for a week does not hold every candidate up for another week
+ * each day.
  */
 export const CANDIDATE_GRACE_MS = 12 * HOUR
 
@@ -32,17 +36,22 @@ export const CANDIDATE_GRACE_MS = 12 * HOUR
  * Why the markets of a series were left out on a day:
  *  - `watch_waits`: the watch waits with the series, because its markets are set aside
  *    for a test (`watchWaitsUntil`). Nothing of them is read.
- *  - `no_days`: the saved day of the series did not come, or cannot be read.
+ *  - `no_days`: the history job has not come to the day of the series.
+ *  - `lost_days`: it has, and what it saved of the day is gone. The list of saved days is
+ *    missing or was begun anew, or a day on it cannot be read. Never taken for a day
+ *    without markets, which the list names (`DatasetManifest.emptyDays`): a rule would
+ *    then stand still for as long as nobody looks.
  *  - `no_nightly_odds`: a market of the day has no odds of the nightly numbers.
  *  - `no_trust`: the trust in our odds does not reach the day, or no longer keeps it.
  */
 export type CandidateGapReason =
-  "watch_waits" | "no_days" | "no_nightly_odds" | "no_trust"
+  "watch_waits" | "no_days" | "lost_days" | "no_nightly_odds" | "no_trust"
 
 /** What a reason means, as the end of a sentence about a series. */
 export const GAP_IN_WORDS: Readonly<Record<CandidateGapReason, string>> = {
   watch_waits: "its markets are set aside for a test",
-  no_days: "its saved day did not come or cannot be read",
+  no_days: "its saved day did not come",
+  lost_days: "its saved day is gone or cannot be read",
   no_nightly_odds: "its markets have no odds of the nightly numbers",
   no_trust:
     "the trust in our odds does not reach its day or no longer keeps it",
@@ -66,6 +75,16 @@ export interface CandidateGap {
   /** The first and the last of the UTC days, in days since 1970. */
   first: number
   last: number
+  /** Each of these days waited for the part in vain. Not there when the part could not come, so that no day waited. */
+  waited?: true
+}
+
+/** The day that the judge waits with. Stored, so that every run counts from the same moment. */
+export interface CandidateWait {
+  /** The UTC day, in days since 1970. */
+  day: number
+  /** When a run first found that something of the day is not at hand. */
+  since: number
 }
 
 /** What is not at hand of one series on one day. */
@@ -95,55 +114,90 @@ export const wasLeftOutOn = (
 /**
  * The gaps with what was left out on the UTC day `place`. A part that was left out the
  * day before for the same reason goes on in its gap, so a part that is missing for
- * years is one line.
+ * years is one line. A part that could still have come begins a gap of its own after
+ * days on which it could not: only the first of the two needs somebody to look.
  */
 export function addCandidateGaps(
   gaps: readonly CandidateGap[],
   place: number,
-  parts: readonly Part[]
+  parts: readonly LackingPart[]
 ): CandidateGap[] {
   const next = [...gaps]
-  for (const { series, who, why } of parts) {
+  for (const { series, who, why, canCome } of parts) {
     const part = { series, who, why }
     if (wasLeftOutOn(next, place, part)) continue
     const at = next.findLastIndex(
-      (gap) => isSamePart(gap, part) && gap.last === place - 1
+      (gap) =>
+        isSamePart(gap, part) &&
+        gap.last === place - 1 &&
+        (gap.waited ?? false) === canCome
     )
     const before = next[at]
     if (before) next[at] = { ...before, last: place }
-    else next.push({ ...part, first: place, last: place })
+    else
+      next.push({
+        ...part,
+        first: place,
+        last: place,
+        ...(canCome && { waited: true }),
+      })
   }
   return next
 }
 
-/** Until when the UTC day `place` waits for a part that can still come. From then on the day is taken without it. */
+/**
+ * Until when the UTC day `place` waits for a part that can still come. From then on the
+ * day is taken without it.
+ *
+ * @param since `CandidateWait.since` of this day.
+ */
 export const candidatePartWaitsUntil = (
   part: Part,
   gaps: readonly CandidateGap[],
-  place: number
+  place: number,
+  since: number
 ): number =>
-  (place + 1) * DAY +
-  (wasLeftOutOn(gaps, place - 1, part)
-    ? CANDIDATE_GRACE_MS
-    : CANDIDATE_PATIENCE_MS)
+  wasLeftOutOn(
+    gaps.filter(({ waited }) => waited),
+    place - 1,
+    part
+  )
+    ? (place + 1) * DAY + CANDIDATE_GRACE_MS
+    : since + CANDIDATE_PATIENCE_MS
+
+/** A part that a day waits for, and until when. */
+export interface AwaitedPart {
+  part: LackingPart
+  until: number
+}
 
 /**
- * The part that the UTC day `place` still waits for at `now`. Null when the day can be
- * taken: with everything at hand, or without what did not come in time.
+ * The parts that the UTC day `place` still waits for at `now`, the longest wait first.
+ * Empty when the day can be taken: with everything at hand, or without what did not
+ * come in time.
+ *
+ * @param since `CandidateWait.since` of this day.
  */
 export const candidateDayWaitsFor = (
   lacking: readonly LackingPart[],
   gaps: readonly CandidateGap[],
   place: number,
+  since: number,
   now: number
-): LackingPart | null =>
-  lacking.find(
-    (part) => part.canCome && now < candidatePartWaitsUntil(part, gaps, place)
-  ) ?? null
+): AwaitedPart[] =>
+  lacking
+    .filter(({ canCome }) => canCome)
+    .map((part) => ({
+      part,
+      until: candidatePartWaitsUntil(part, gaps, place, since),
+    }))
+    .filter(({ until }) => now < until)
+    .sort((a, b) => b.until - a.until)
 
 /**
- * The gaps that go on at the last day that the judge took, without the series that the
- * watch waits with. Somebody should look: the candidates that read them take no round.
+ * The gaps that go on at the last day that the judge took and in which every day waited
+ * in vain. Somebody should look: the part could have come. A part that cannot come, as
+ * of a series that the watch waits with, is told by `candidates_list` alone.
  */
 export const ongoingCandidateGaps = ({
   through,
@@ -155,9 +209,7 @@ export const ongoingCandidateGaps = ({
 }): CandidateGap[] =>
   through === null
     ? []
-    : gaps.filter(
-        ({ why, last }) => why !== "watch_waits" && (last + 1) * DAY === through
-      )
+    : gaps.filter(({ waited, last }) => waited && (last + 1) * DAY === through)
 
 /**
  * The UTC days from `first` to `last`, both included and in days since 1970, on which

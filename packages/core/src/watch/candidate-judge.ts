@@ -120,8 +120,8 @@ export const startJudgedCandidate = (
  * met yet are no problem.
  */
 export function judgedListProblem(
-  entries: readonly Pick<CandidateEntry, "place" | "hash">[],
-  judged: readonly Pick<JudgedCandidate, "place" | "entry">[]
+  entries: readonly Pick<CandidateEntry, "place" | "hash" | "ts">[],
+  judged: readonly Pick<JudgedCandidate, "place" | "entry" | "from">[]
 ): string | null {
   for (const [at, one] of judged.entries()) {
     const entry = entries[at]
@@ -131,6 +131,8 @@ export function judgedListProblem(
       return `The list of candidates ends before place ${one.place.toString()}, and a test was kept for that place.`
     if (entry.place !== one.place || entry.hash !== one.entry)
       return `The entry at place ${one.place.toString()} is not the one that its test was kept for.`
+    if (one.from < entry.ts)
+      return `The test at place ${one.place.toString()} counts markets that opened before its entry was written down.`
   }
   return null
 }

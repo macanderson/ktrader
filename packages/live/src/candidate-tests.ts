@@ -40,10 +40,15 @@ import {
   isText,
   listOf,
   oneOf,
+  orMissing,
   orNull,
 } from "@ktrader/db/check"
 
-import type { CandidateGap, CandidateGapReason } from "./candidate-gaps"
+import type {
+  CandidateGap,
+  CandidateGapReason,
+  CandidateWait,
+} from "./candidate-gaps"
 
 const DAY = 86_400_000
 
@@ -70,6 +75,8 @@ export interface CandidateTestsRecord {
   judged: JudgedCandidate[]
   /** In the order in which they began. */
   gaps: CandidateGap[]
+  /** The day after `through` or a later one, while it waits for something. Not there while no day does. */
+  waits?: CandidateWait
 }
 
 const isPlace: Check<number> = (value): value is number =>
@@ -123,11 +130,13 @@ const isGap = exactly<CandidateGap>({
   why: oneOf<CandidateGapReason>({
     watch_waits: true,
     no_days: true,
+    lost_days: true,
     no_nightly_odds: true,
     no_trust: true,
   }),
   first: isDay,
   last: isDay,
+  waited: orMissing((value): value is true => value === true),
 })
 
 /**
@@ -140,6 +149,7 @@ const isRecord = exactly<CandidateTestsRecord>({
   through: orNull(isMoment),
   judged: listOf(isJudged),
   gaps: listOf(isGap),
+  waits: orMissing(exactly<CandidateWait>({ day: isDay, since: isMoment })),
 })
 
 export const candidateTestsDocument: JsonDocument<CandidateTestsRecord> =
@@ -159,13 +169,19 @@ export const startCandidateTests = (): CandidateTestsRecord => ({
 const NOT_WRITTEN_OVER =
   "Nothing is judged until that is put right, and the document is not written over. Whoever removes it has every candidate judged again from its entry, on the saved days."
 
-/** What is wrong with stored tests that have the right fields, in one sentence. Null when nothing is. */
+/**
+ * What is wrong with stored tests that have the right fields, in one sentence. Null when
+ * nothing is. The judge can write none of this. It matters because each of them would
+ * go on without a word: a test whose last round lies in the future takes no round until
+ * that day has come.
+ */
 function recordProblem({
   form,
   accepted,
   through,
   judged,
   gaps,
+  waits,
 }: CandidateTestsRecord): string | null {
   if (form !== JUDGE_FORM)
     return `The stored tests of the candidates were counted in the form ${form}, and this version counts in the form ${JUDGE_FORM}.`
@@ -173,10 +189,29 @@ function recordProblem({
     return `The stored tests of the candidates were kept for an accepted share of ${accepted.toString()}, and it is ${CANDIDATES_ACCEPTED.toString()} now. Tests of two shares cannot be mixed.`
   if (through !== null && through % DAY !== 0)
     return "The stored tests of the candidates end at a moment that is no midnight."
-  if (through === null && judged.some(({ last }) => last !== null))
-    return "The stored tests of the candidates hold a round, and say that no day was judged."
+  const end = through ?? -Infinity
+  const isLater = (ts: number | null | undefined): boolean =>
+    typeof ts === "number" && ts > end
+  if (
+    judged.some(
+      ({ last, stopped, earned }) =>
+        isLater(last) || isLater(stopped?.ts) || isLater(earned?.ts)
+    )
+  )
+    return "The stored tests of the candidates hold a round that closed after the last day that they say was judged."
+  if (
+    judged.some(
+      ({ last, stopped, earned, test: { seen, refused } }) =>
+        last === null && (stopped || earned || seen + refused > 0)
+    )
+  )
+    return "The stored tests of the candidates hold rounds of a candidate and do not say when its last one closed."
   if (gaps.some(({ first, last }) => first > last))
     return "The stored tests of the candidates hold a gap that ends before it begins."
+  if (gaps.some(({ last }) => isLater((last + 1) * DAY)))
+    return "The stored tests of the candidates hold a gap on a day that they do not say was judged."
+  if (waits && (waits.day * DAY < end || waits.since < (waits.day + 1) * DAY))
+    return "The stored tests of the candidates wait for a day that was judged already, or since a moment before it ended."
   return null
 }
 

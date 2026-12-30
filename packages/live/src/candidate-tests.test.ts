@@ -4,8 +4,11 @@
  * 1. `readCandidateTests`: no document, a sound one, and each one that cannot be used
  * 2. `candidateTestsListProblem`: tests that are not those of the list
  */
-import { JUDGE_FORM } from "@ktrader/core/watch/candidate-judge"
-import { startJudgedCandidate } from "@ktrader/core/watch/candidate-judge"
+import {
+  JUDGE_FORM,
+  startJudgedCandidate,
+} from "@ktrader/core/watch/candidate-judge"
+import type { JudgedCandidate } from "@ktrader/core/watch/candidate-judge"
 import type { DocumentStore } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
@@ -49,6 +52,14 @@ const sound = (
   ],
   ...changes,
 })
+
+/** The midnight that ends the last day of the sound tests. */
+const END = (PLACE + 2) * DAY
+/** The sound tests with these changes to the first of the two candidates. */
+const withFirst = (changes: Partial<JudgedCandidate>): CandidateTestsRecord =>
+  sound({ judged: [{ ...judged(1), ...changes }, judged(2)] })
+
+const earnedAt = (ts: number) => ({ ts, found: 0, wealth: 30, bar: 20 })
 
 /** A store that holds this as the document, whatever it is. */
 async function storeWith(document: unknown): Promise<DocumentStore> {
@@ -150,8 +161,43 @@ describe("readCandidateTests", () => {
     ],
     [
       "a round before the first day",
-      sound({ through: null }),
-      "no day was judged",
+      sound({ through: null, gaps: [] }),
+      "closed after the last day",
+    ],
+    [
+      "a round that closed after the last day",
+      withFirst({ last: END + 1 }),
+      "closed after the last day",
+    ],
+    [
+      "a place that was earned after the last day",
+      withFirst({ last: END, earned: earnedAt(END + 1) }),
+      "closed after the last day",
+    ],
+    [
+      "a test that ended after the last day",
+      withFirst({ last: END, stopped: { ts: END + 1, why: "more_contracts" } }),
+      "closed after the last day",
+    ],
+    [
+      "rounds of a candidate without the close of the last",
+      withFirst({ last: null, test: { ...judged(1).test, seen: 1 } }),
+      "do not say when its last one closed",
+    ],
+    [
+      "refused rounds of a candidate without the close of the last",
+      withFirst({ last: null, test: { ...judged(1).test, refused: 1 } }),
+      "do not say when its last one closed",
+    ],
+    [
+      "a place that was earned without a round",
+      withFirst({ last: null, earned: earnedAt(END) }),
+      "do not say when its last one closed",
+    ],
+    [
+      "a test that ended without a round",
+      withFirst({ last: null, stopped: { ts: END, why: "more_contracts" } }),
+      "do not say when its last one closed",
     ],
     [
       "a gap that ends before it begins",
@@ -159,6 +205,39 @@ describe("readCandidateTests", () => {
         gaps: [{ ...part("ONE"), first: PLACE, last: PLACE - 1 }],
       }),
       "ends before it begins",
+    ],
+    [
+      "a gap on the day after the last one",
+      sound({ gaps: [{ ...part("ONE"), first: PLACE, last: PLACE + 2 }] }),
+      "a gap on a day that they do not say was judged",
+    ],
+    [
+      "a gap before a day was judged",
+      sound({ through: null, judged: [judged(1)] }),
+      "a gap on a day that they do not say was judged",
+    ],
+    [
+      "a gap that says it did not wait",
+      {
+        ...sound(),
+        gaps: [{ ...part("ONE"), first: PLACE, last: PLACE, waited: false }],
+      },
+      "cannot be read",
+    ],
+    [
+      "a wait for a day that was judged",
+      sound({ waits: { day: PLACE + 1, since: END } }),
+      "wait for a day that was judged already",
+    ],
+    [
+      "a wait that began before the day had ended",
+      sound({ waits: { day: PLACE + 2, since: END + DAY - 1 } }),
+      "since a moment before it ended",
+    ],
+    [
+      "a wait with a field too many",
+      { ...sound(), waits: { day: PLACE + 2, since: END + DAY, more: 1 } },
+      "cannot be read",
     ],
   ])(
     "cannot use %s, says so, and still names the version",
@@ -172,9 +251,52 @@ describe("readCandidateTests", () => {
     }
   )
 
-  it("takes a gap up to the last day that a date can hold", async () => {
-    const gaps = [{ ...part("ONE"), first: 0, last: 2_932_896 }]
-    const store = await storeWith(sound({ gaps }))
+  it.each<[string, CandidateTestsRecord]>([
+    [
+      "rounds, a place and an end up to the last day",
+      withFirst({
+        last: END,
+        test: { ...judged(1).test, seen: 3, refused: 1 },
+        earned: earnedAt(END - 1),
+        stopped: { ts: END, why: "more_contracts" },
+      }),
+    ],
+    [
+      "a gap on the last day, in which each day waited in vain",
+      sound({
+        gaps: [{ ...part("ONE"), first: PLACE, last: PLACE + 1, waited: true }],
+      }),
+    ],
+    [
+      "a wait for the next day, since its end",
+      sound({ waits: { day: PLACE + 2, since: END + DAY } }),
+    ],
+    [
+      // The judge leaves out days before the first entry, so the day it waits with can
+      // lie after the next.
+      "a wait for a later day",
+      sound({ waits: { day: PLACE + 9, since: END + 9 * DAY } }),
+    ],
+    [
+      "a wait before the first day was judged",
+      sound({
+        through: null,
+        judged: [judged(1)],
+        gaps: [],
+        waits: { day: PLACE, since: (PLACE + 1) * DAY },
+      }),
+    ],
+  ])("reads %s", async (_, document) => {
+    const store = await storeWith(document)
+    expect(await readCandidateTests(store)).toMatchObject({
+      record: document,
+      problem: null,
+    })
+  })
+
+  it("takes a gap up to the last day whose end a moment can hold", async () => {
+    const gaps = [{ ...part("ONE"), first: 0, last: 2_932_895 }]
+    const store = await storeWith(sound({ gaps, through: 2_932_896 * DAY }))
     expect((await readCandidateTests(store)).record?.gaps).toEqual(gaps)
     expect(new Date(2_932_896 * DAY).toISOString()).toBe(
       "9999-12-31T00:00:00.000Z"
@@ -197,10 +319,11 @@ describe("readCandidateTests", () => {
 describe("candidateTestsListProblem", () => {
   const NOT_WRITTEN_OVER =
     "Nothing is judged until that is put right, and the document is not written over. Whoever removes it has every candidate judged again from its entry, on the saved days."
-  const entry = (place: number, hash = `hash-${place.toString()}`) => ({
-    place,
-    hash,
-  })
+  const entry = (
+    place: number,
+    hash = `hash-${place.toString()}`,
+    ts = PLACE * DAY
+  ) => ({ place, hash, ts })
 
   it("has nothing to say while every test belongs to the entry at its place", () => {
     const entries = [entry(1), entry(2), entry(3)]
@@ -210,7 +333,7 @@ describe("candidateTestsListProblem", () => {
     expect(candidateTestsListProblem([], { judged: [] })).toBeNull()
   })
 
-  it.each<[string, { place: number; hash: string }[], number[], string]>([
+  it.each<[string, ReturnType<typeof entry>[], number[], string]>([
     [
       "a list that was cut short",
       [entry(1)],
@@ -234,6 +357,12 @@ describe("candidateTestsListProblem", () => {
       [entry(1), entry(2)],
       [2, 1],
       "The tests of the candidates are out of order at place 1.",
+    ],
+    [
+      "a test that begins before its entry",
+      [entry(1), entry(2, "hash-2", PLACE * DAY + 1)],
+      [1, 2],
+      "The test at place 2 counts markets that opened before its entry was written down.",
     ],
   ])(
     "says of %s what is wrong, and that the document is not written over",
