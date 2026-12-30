@@ -13,10 +13,17 @@ const WIDEST = bitcoin(100_000)
 /** The most this strip ever says. A price belongs between each two. */
 const LONGEST = [
   "The average so far is ",
-  ", above the target of ",
+  ", level with the target of ",
   ". To change the result, the rest has to average above ",
   ".",
 ]
+
+/**
+ * How far the average is above the target, in cents. Kalshi rounds the average to
+ * whole cents before it compares, and level with the target is a win for up.
+ */
+const centsAbove = (average: number, target: number): number =>
+  Math.round(average * 100) - Math.round(target * 100)
 
 /**
  * The last minute. The result is the average of 60 readings, so as they come in
@@ -43,7 +50,10 @@ export function SettlingStrip({
 }) {
   const startTs = closeTs - FINAL_MINUTE
   const readings = settling?.readings ?? 0
-  const above = settling && target !== null ? settling.average >= target : null
+  const above =
+    settling && target !== null
+      ? centsAbove(settling.average, target) >= 0
+      : null
   return (
     <section
       aria-label="Final minute"
@@ -102,19 +112,20 @@ function AverageSoFar({
   settling: Settling
   target: number
 }) {
-  const above = average >= target
+  const ahead = centsAbove(average, target)
+  const place = ahead > 0 ? "above" : ahead < 0 ? "below" : "level with"
   // A reading can get lost, so the count may stop short of 60. What tells the
   // end is that no reading is left to change anything.
   const done = needed === null
   return (
     <p>
-      The average {done ? "is" : "so far is"} <Price value={average} />,{" "}
-      {above ? "above" : "below"} the target of <Price value={target} />.
+      The average {done ? "is" : "so far is"} <Price value={average} />, {place}{" "}
+      the target of <Price value={target} />.
       {needed !== null && (
         <>
           {" "}
           To change the result, the rest has to average{" "}
-          {above ? "below" : "above"} <Price value={needed} />.
+          {ahead >= 0 ? "below" : "above"} <Price value={needed} />.
         </>
       )}
     </p>

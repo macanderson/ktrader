@@ -695,6 +695,20 @@ describe("the final minute", () => {
     expect(early(null)).toContain("Starts in --:--")
   })
 
+  it("compares the average in whole cents, as Kalshi does", () => {
+    const end = strip(60, 50_075.2163, null)
+    expect(end).toContain(
+      "The average is $50,075.22, level with the target of $50,075.22."
+    )
+    expect(end).not.toContain("below")
+    expect(strip(60, 50_075.2149, null)).toContain(
+      "The average is $50,075.21, below the target"
+    )
+    expect(strip(30, 50_075.2163, 50_075.2237)).toContain(
+      "level with the target of $50,075.22. To change the result, the rest has to average below $50,075.22."
+    )
+  })
+
   it("names no target while there is none", () => {
     expect(early(closeTs - 5 * MINUTE, null)).not.toContain("target")
   })
