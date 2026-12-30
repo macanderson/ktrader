@@ -234,6 +234,39 @@ describe("strikes that take whole contracts only", () => {
     expect(tried(trader)).toHaveLength(2)
   })
 
+  it("leave the turn to another strike that is the better one by then, and it stays one turn", async () => {
+    const { desk, trader } = await started()
+    desk.exchange.floor.wholeOnly.add(strikeAt(59_900))
+    await toTurn(desk, 13)
+    // While the order is on its way the price of its strike runs away, and another strike gets a good one.
+    const { release } = desk.exchange.hold(CREATE, "request")
+    show(desk, { 59_900: [99, 99.8] })
+    await desk.until(() => {
+      expect(openOrders(trader.state?.ledger ?? {})).toHaveLength(1)
+    })
+    show(desk, { 60_000: [99, 99.8] })
+    release()
+    await holds(desk, trader, 60_000)
+    await settled(desk, trader)
+    expect(names(desk)).toEqual([
+      `hour-${strikeAt(59_900)}-1`,
+      `hour-${strikeAt(60_000)}-2`,
+    ])
+    await desk.until(async () => {
+      const status = await desk.status()
+      expect(status?.counts?.run).toEqual({
+        bought: 1,
+        ordered: 2,
+        rejected: 1,
+        filled: 1,
+        markets: 1,
+      })
+      expect(status?.turns).toMatchObject([
+        { leg: "hour", ticker: strikeAt(60_000), why: null },
+      ])
+    })
+  })
+
   it("get nothing while the stake of the hour does not pay for one contract, and the bot says why", async () => {
     // Half of the Kelly stake is 82 cents.
     const { desk, trader } = await onWholeOnly(2.1)
