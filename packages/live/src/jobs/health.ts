@@ -23,7 +23,8 @@ import {
 } from "@ktrader/db/journal"
 import type { JournalSpace } from "@ktrader/db/journal"
 
-import { dateOf, GAP_IN_WORDS, LEFT_OUT_IN_WORDS } from "../candidate-tests"
+import { GAP_IN_WORDS, LEFT_OUT_IN_WORDS } from "../candidate-gaps"
+import { dateOf } from "../candidate-tests"
 import { GAP_SIGNS, gapSignUnreadDays, readGapSigns } from "../gap-signs"
 import { readScores, readSetScores } from "../scores"
 import { readWatchNews } from "../watch-state"
@@ -76,9 +77,9 @@ const WATCH_STALE_MS = 4 * DAY
 const WATCH_UNREAD_DAYS = 3
 /**
  * How long ago a day may have ended that the judge of the candidates has not taken.
- * Longer than the judge ever waits for a part (`CANDIDATE_PATIENCE_MS`), and a run that
- * waits fails long before this (`jobs/candidates.ts`). So this is for runs that end
- * well and judge nothing, and for a judge that catches up after a long stop.
+ * Longer than a judge that never stopped waits for a part (`CANDIDATE_PATIENCE_MS`), and
+ * a run that waits fails long before this (`jobs/candidates.ts`). So this is for runs
+ * that end well and judge nothing, and for a judge that catches up after a long stop.
  */
 const CANDIDATES_STALE_MS = 8 * DAY
 /**
@@ -252,8 +253,9 @@ const when = (ts: number): string =>
 /**
  * What is wrong with the judge of the candidates although its runs end well, one
  * sentence each: a finished day that it has not taken for `CANDIDATES_STALE_MS`, and
- * every part that it has left out for less than `CANDIDATES_GAP_TOLD_DAYS` days.
- * Nothing while it cannot judge at all: its runs fail then, and say why.
+ * every part that it waits for in vain (`ongoingCandidateGaps`), for less than
+ * `CANDIDATES_GAP_TOLD_DAYS` days. Nothing while it cannot judge at all: its runs fail
+ * then, and say why.
  */
 async function silentJudge(
   store: DocumentStore,

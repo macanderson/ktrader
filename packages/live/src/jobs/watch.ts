@@ -66,6 +66,7 @@ import { takeLease, type Lease } from "./lease"
 import { sentenceOf } from "./learn"
 import type { JobReport, JobTools, Missing } from "./report"
 import { abortAt, problemOf, reportOf } from "./report"
+import { dayOfClose } from "./saved-days"
 import { feedResults, readWatchChoice, surveyResults } from "./watch-results"
 import type { ResultsDid, ResultTools } from "./watch-results"
 
@@ -130,10 +131,6 @@ interface Work {
   to: number
 }
 
-/** The UTC day that a shard holds, in days since 1970: its markets close after that midnight and by the next. */
-const placeOf = ({ to }: Pick<DatasetShard, "to">): number =>
-  Math.ceil(to / DAY) - 1
-
 const lastOf = ({ state }: SavedGapSign): number => state.lastPlace ?? -Infinity
 
 /**
@@ -152,7 +149,7 @@ export function gapDaysLeft(
   const from =
     last === null
       ? shards.reduce(
-          (first, shard) => Math.min(first, placeOf(shard)),
+          (first, shard) => Math.min(first, dayOfClose(shard.to)),
           Infinity
         )
       : last + 1
@@ -205,7 +202,10 @@ export async function runWatch(
     const { dataset } = plan
     const shards = new Map<number, DatasetShard[]>()
     for (const shard of manifest.shards)
-      shards.set(placeOf(shard), [...(shards.get(placeOf(shard)) ?? []), shard])
+      shards.set(dayOfClose(shard.to), [
+        ...(shards.get(dayOfClose(shard.to)) ?? []),
+        shard,
+      ])
     let sign = start
     /** Days that the sign took since the document was last written, and those among them on which it rang. */
     let taken = 0

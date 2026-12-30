@@ -18,8 +18,13 @@ import {
   candidatePlanOf,
   isLeftOutFor,
   needsOf,
+  repeatsOf,
 } from "@ktrader/core/watch/candidate-day"
-import { foundAmong, wayToItsPlace } from "@ktrader/core/watch/candidate-judge"
+import {
+  findsAmong,
+  ideasFoundBefore,
+  wayToItsPlace,
+} from "@ktrader/core/watch/candidate-judge"
 import type {
   CandidateStopReason,
   JudgedCandidate,
@@ -27,22 +32,23 @@ import type {
 import type { CandidateEntry } from "@ktrader/core/watch/candidate-list"
 import type { DocumentStore } from "@ktrader/db"
 
+import { entryCountsFrom } from "./candidate-door"
 import { readCandidateList } from "./candidate-store"
 import type { CandidateListRead } from "./candidate-store"
+import { daysLeftOutOf, GAP_IN_WORDS } from "./candidate-gaps"
 import {
   CANDIDATES_ACCEPTED,
   candidateTestsListProblem,
   dateOf,
-  daysLeftOutOf,
-  GAP_IN_WORDS,
   readCandidateTests,
   startCandidateTests,
 } from "./candidate-tests"
+import type { CandidateGapReason } from "./candidate-gaps"
 import type {
-  CandidateGapReason,
   CandidateTestsRead,
   CandidateTestsRecord,
 } from "./candidate-tests"
+import { dayOfClose } from "./jobs/saved-days"
 
 const DAY = 86_400_000
 
@@ -57,6 +63,10 @@ export const STOP_IN_WORDS: Readonly<Record<CandidateStopReason, string>> = {
     "A round fell further below its line than a round can, so the test was no longer fair.",
   no_number: "A trade of a round had no number for what it made.",
 }
+
+/** Said after `STOP_IN_WORDS` of a test that had earned its place. */
+export const EARNED_NO_MORE =
+  "The place that it had earned is no proof any more."
 
 /** One series that keeps a candidate from taking a round. */
 export interface CandidateLeftOutTold {
@@ -75,14 +85,16 @@ export interface CandidateTestTold {
    *   day that it takes after the entry was written down.
    * - `running`: it takes a round wherever a market of its series counts, and has not
    *   earned its place. It is asked for it at the close of each round of its own.
-   * - `earned`: it has earned its place, which is never taken back. The test goes on,
-   *   to show what the rule makes since. When a later round ended it, `ended` says so.
-   * - `ended`: a round broke a limit that makes the test fair before the candidate
-   *   had earned its place. It takes no round any more, and can never earn it.
+   * - `earned`: it has earned its place. The test goes on, to show what the rule makes
+   *   since.
+   * - `ended`: a round broke a limit that makes the test fair (`CandidateStopReason`),
+   *   so what the rounds before it said is no proof either. It takes no round any more
+   *   and can never earn a place. One that it had earned by then stands in `earned`,
+   *   and is no proof any more.
    */
   state: "not_met" | "running" | "earned" | "ended"
-  /** A market counts when it opened at this moment or later (`JudgedCandidate.from`). Null while the judge has not met the entry. */
-  countsFrom: string | null
+  /** A market counts when it opened at this moment or later: `JudgedCandidate.from`, or what the entry says while the judge has not met it (`entryCountsFrom`). */
+  countsFrom: string
   /** The close of its last round. Null before the first. */
   lastRound: string | null
   /** Rounds that counted (`CandidateTest.seen`). */
@@ -92,9 +104,10 @@ export interface CandidateTestTold {
   /** `candidateWealth`: what a stake of 1 on the claim has become. Above 1 the rounds speak for the claim, below 1 against it. */
   wealth: number
   /**
-   * The wealth that it needs for its place, with the candidates that have earned
-   * theirs so far (`candidateBar`). For one that has earned its place: what it needed
-   * at that moment. Null for one that can no longer earn it, and at a place that is none.
+   * The wealth that it needs for its place, with the ideas that have earned one so far
+   * (`candidateBar`, `ideasFoundBefore`). For one that has earned its place: what it
+   * needed at that moment. Null for one that can no longer earn it, and at a place that
+   * is none.
    */
   needs: number | null
   /**
@@ -109,8 +122,10 @@ export interface CandidateTestTold {
     at: string
     wealth: number
     needed: number
-    /** Candidates that had earned their place before it. */
+    /** Ideas that had earned a place before it, without the one that it repeats. */
     foundBefore: number
+    /** Whether it was the first of its idea (`isSameIdea`). One that was not lowers the bar of no other. */
+    isNewIdea: boolean
   } | null
   /** When its test ended, and why. Null otherwise. */
   ended: { at: string; why: CandidateStopReason; inWords: string } | null
@@ -135,7 +150,7 @@ export interface CandidateTestsStanding {
   lastDay: string | null
   /** Of all candidates that earn their place, the share that may be false in the long run (`CANDIDATES_ACCEPTED`). */
   acceptedFalseShare: number
-  /** Candidates that have earned their place. Null while `problem` says why nothing is shown. */
+  /** Candidates that have earned their place, copies of one idea each counted. Null while `problem` says why nothing is shown. */
   found: number | null
   /** Why no test is shown, in plain words. Null when they are. */
   problem: string | null
@@ -166,9 +181,6 @@ function leftOutNow(
     }))
 }
 
-/** A day that a close at `ts` belongs to: the one that ends at or after it (`placeOf` in `jobs/candidate-series-day.ts`). */
-const dayOfClose = (ts: number): number => Math.ceil(ts / DAY) - 1
-
 /** The bar as a number that JSON holds. A place that is none has a bar out of reach. */
 const barOrNull = (bar: number): number | null =>
   Number.isFinite(bar) ? bar : null
@@ -177,12 +189,12 @@ const barOrNull = (bar: number): number | null =>
  * How the test of one entry stands.
  *
  * @param one What the judge keeps for it. Null while the judge has not met it.
- * @param found Candidates that have earned their place.
+ * @param found The ideas that count for its bar: `ideasFoundBefore`.
  */
 export function candidateTestTold(
   entry: Pick<
     CandidateEntry,
-    "place" | "body" | "bodyHash" | "series" | "line"
+    "place" | "ts" | "body" | "bodyHash" | "series" | "line"
   >,
   one: JudgedCandidate | null,
   kept: Kept,
@@ -192,7 +204,7 @@ export function candidateTestTold(
   if (!one)
     return {
       state: "not_met",
-      countsFrom: null,
+      countsFrom: isoOf(entryCountsFrom(entry)),
       lastRound: null,
       rounds: 0,
       roundsRefused: 0,
@@ -209,7 +221,7 @@ export function candidateTestTold(
   // The last day that the judge took. Before its first, no day can have been left out.
   const lastTaken = kept.through === null ? -Infinity : kept.through / DAY - 1
   return {
-    state: earned ? "earned" : stopped ? "ended" : "running",
+    state: stopped ? "ended" : earned ? "earned" : "running",
     countsFrom: isoOf(from),
     lastRound: last === null ? null : isoOf(last),
     rounds: test.seen,
@@ -220,18 +232,21 @@ export function candidateTestTold(
       : stopped
         ? null
         : barOrNull(candidateBar(one.place, found, accepted)),
-    wayToItsPlace:
-      !earned && stopped ? null : wayToItsPlace(one, found, accepted),
+    wayToItsPlace: wayToItsPlace(one, found, accepted),
     earned: earned && {
       at: isoOf(earned.ts),
       wealth: earned.wealth,
       needed: earned.bar,
       foundBefore: earned.found,
+      isNewIdea: earned.isNew,
     },
     ended: stopped && {
       at: isoOf(stopped.ts),
       why: stopped.why,
-      inWords: STOP_IN_WORDS[stopped.why],
+      inWords: [
+        STOP_IN_WORDS[stopped.why],
+        ...(earned ? [EARNED_NO_MORE] : []),
+      ].join(" "),
     },
     daysLeftOut:
       plan &&
@@ -283,11 +298,14 @@ export function candidateTestsStanding(
   // Tests that are not those of this list say nothing about its entries.
   const unfit = candidateTestsListProblem(entries, kept)
   if (unfit !== null) return { ...NOTHING_SHOWN, problem: unfit }
-  const found = foundAmong(kept.judged)
+  const finds = findsAmong(kept.judged)
+  const isRepeat = repeatsOf(
+    entries.flatMap((entry) => candidatePlanOf(entry) ?? [])
+  )
   return {
     lastDay: kept.through === null ? null : dateOf(kept.through / DAY - 1),
     acceptedFalseShare: kept.accepted,
-    found,
+    found: finds.length,
     problem: null,
     // They fit, so the test at an index is the one of the entry at that index.
     tests: entries.map((entry, at) =>
@@ -295,7 +313,7 @@ export function candidateTestsStanding(
         entry,
         kept.judged[at] ?? null,
         kept,
-        found,
+        ideasFoundBefore(entry.place, finds, isRepeat).found,
         kept.accepted
       )
     ),

@@ -74,7 +74,7 @@ describe("GAP_SIGNS", () => {
   it("waits with Bitcoin's 15-minute series, with no day for the end yet, and with no other series", () => {
     expect(
       watchWaitsUntil(BITCOIN_15M.series),
-      "The wait ends only when the test of the strategy has run (WATCH_WAITS in gap-signs.ts). Then bring up to it: this test, the tests of the candidates' door in candidate-store.test.ts, and docs/shepherd.md, which says in sections 2 and 3 that Bitcoin's sign has no first day and that its series cannot be named."
+      "The wait ends only when the test of the strategy has run (WATCH_WAITS in gap-signs.ts). Then bring up to it: this test, the one above, and section 2 of docs/shepherd.md, which says that Bitcoin's sign has no first day."
     ).toBeNull()
     for (const { series } of UPDOWN_SERIES)
       if (series !== BITCOIN_15M.series)
@@ -90,7 +90,7 @@ describe("GAP_SIGNS", () => {
     // before the one after it, and never a row taken out, which reads as 0.
     const until = watchWaitsUntil(BITCOIN_15M.series)
     const problem =
-      "WATCH_WAITS in gap-signs.ts may hold for Bitcoin's 15-minute series only null, or the midnight UTC after its test has run, in epoch milliseconds: 18 January 2027 at the earliest. Before that day the watch would read the weeks of that test."
+      "WATCH_WAITS in gap-signs.ts may hold for Bitcoin's 15-minute series only null, or the midnight UTC after its test has run, in epoch milliseconds: 18 January 2027 at the earliest. The watch reads the weeks of that test as soon as a day stands there."
     expect(
       until === null || (until >= Date.UTC(2027, 0, 18) && until % DAY === 0),
       problem

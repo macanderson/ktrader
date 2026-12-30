@@ -22,8 +22,8 @@ import { KalshiError } from "@ktrader/kalshi/rest"
 import { beforeEach, describe, expect, it } from "vitest"
 
 import { PAST_SERIES } from "../bars"
+import type { CandidateGap } from "../candidate-gaps"
 import { candidateTestsDocument, startCandidateTests } from "../candidate-tests"
-import type { CandidateGap } from "../candidate-tests"
 import { systemClock } from "../clock"
 import { GAP_SIGNS, gapSignsDocument } from "../gap-signs"
 import { scoresDocument, setScoresDocument } from "../scores"
@@ -41,6 +41,7 @@ import {
   ALWAYS,
   BY_NIGHTLY,
   LIST_DOCUMENT,
+  TESTS_DOCUMENT,
   wish,
   writeDown,
 } from "./testing/candidates"
@@ -497,6 +498,10 @@ describe("jobsHealth", () => {
 
     // While the judge cannot judge at all, its runs fail and say why. This check adds nothing.
     await judged(null)
+    await store.write(TESTS_DOCUMENT, "{")
+    expect(await look()).toMatchObject(well)
+    await judged(null)
+    expect((await look()).late).toEqual(["candidates"])
     await store.write(LIST_DOCUMENT, "{")
     expect(await look()).toMatchObject(well)
   })
@@ -512,10 +517,13 @@ describe("jobsHealth", () => {
         judged: [startJudgedCandidate(entry, null)],
         gaps,
       })
+    const { series } = ONE
+    const waited = true
     const nightly = {
-      series: ONE.series,
+      series,
       who: "nightly",
       why: "no_nightly_odds",
+      waited,
     } as const
     const well = { ok: true, late: [], problems: [] }
 
@@ -528,24 +536,28 @@ describe("jobsHealth", () => {
 
     // Every part with its own sentence, and each says whose rounds it takes away.
     await leftOut([
-      { series: ONE.series, who: "every", why: "no_days", first: last, last },
+      { series, who: "every", why: "no_days", first: last, last, waited },
+      { series, who: "every", why: "lost_days", first: last, last, waited },
       {
-        series: ONE.series,
+        series,
         who: "fixed_trust",
         why: "no_trust",
         first: last - 1,
         last,
+        waited,
       },
       {
-        series: ONE.series,
+        series,
         who: "nightly_trust",
         why: "no_trust",
         first: last - 1,
         last,
+        waited,
       },
     ])
     expect((await look()).problems).toEqual([
-      `The judge of the candidates leaves ${ONE.series} out since 2026-12-27: its saved day did not come or cannot be read. No candidate on it takes a round.`,
+      `The judge of the candidates leaves ${ONE.series} out since 2026-12-27: its saved day did not come. No candidate on it takes a round.`,
+      `The judge of the candidates leaves ${ONE.series} out since 2026-12-27: its saved day is gone or damaged. No candidate on it takes a round.`,
       `The judge of the candidates leaves ${ONE.series} out since 2026-12-26: the trust in our odds does not reach its day or no longer keeps it. The candidates on it that read the trust in the odds of the fixed numbers take no round.`,
       `The judge of the candidates leaves ${ONE.series} out since 2026-12-26: the trust in our odds does not reach its day or no longer keeps it. The candidates on it that read the trust in the odds of the nightly numbers take no round.`,
     ])
@@ -556,16 +568,13 @@ describe("jobsHealth", () => {
     await leftOut([{ ...nightly, first: last - 30, last }])
     expect(await look()).toMatchObject(well)
 
-    // A gap that has ended is no news, and neither is a series that is set aside for a test.
+    // A gap that has ended is no news. Neither is a part that no day waits for, because it
+    // cannot come: a series that is set aside for a test, and the nightly odds of a coin
+    // that never gets any. An alarm that nobody can end would hide the others.
     await leftOut([
       { ...nightly, first: last - 5, last: last - 1 },
-      {
-        series: ONE.series,
-        who: "every",
-        why: "watch_waits",
-        first: last - 2,
-        last,
-      },
+      { series, who: "every", why: "set_aside", first: last - 2, last },
+      { series, who: "nightly", why: "no_nightly_odds", first: last - 2, last },
     ])
     expect(await look()).toMatchObject(well)
   })

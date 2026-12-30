@@ -6,7 +6,11 @@
  */
 import type { MarketBars } from "@ktrader/core"
 import { ruleWith } from "@ktrader/core/sim/testing"
-import { candidatePlanOf, judgeDay } from "@ktrader/core/watch/candidate-day"
+import {
+  candidatePlanOf,
+  judgeDay,
+  repeatsOf,
+} from "@ktrader/core/watch/candidate-day"
 import type {
   CandidatePlan,
   SeriesDay,
@@ -19,10 +23,12 @@ import type {
 } from "@ktrader/core/watch/candidate-list"
 import type { DocumentStore } from "@ktrader/db"
 
+import { candidateSeriesOf } from "../../candidate-door"
+import type { CandidateDoor } from "../../candidate-door"
 import { writeCandidateDown } from "../../candidate-store"
 import { CANDIDATES_ACCEPTED } from "../../candidate-tests"
 import type { Clock } from "../../clock"
-import { ONE } from "../../testing/candidate-days"
+import { ONE, WINDOW } from "../../testing/candidate-days"
 import { CANDIDATES_LEASE, runCandidates } from "../candidates"
 import type { CandidatesDid } from "../candidates"
 import type { JobReport } from "../report"
@@ -40,6 +46,8 @@ export const LEASE_DOCUMENT = `jobs/leases/${CANDIDATES_LEASE}.json`
 export const ALWAYS = ruleWith()
 /** The same on NO: another rule, so another candidate. */
 export const ALWAYS_NO = ruleWith({ entry: { kind: "always", side: "no" } })
+/** The same as `ALWAYS`, and stays out around scheduled news. */
+export const SKIPS_NEWS = ruleWith({ filters: { skipNews: true } })
 /** Buys when the odds of the nightly numbers are three cents past the price. */
 export const BY_NIGHTLY = ruleWith({
   entry: { kind: "edge", minEdge: 3, odds: "model", numbers: "nightly" },
@@ -65,13 +73,26 @@ export const wish = (
   ...more,
 })
 
+/**
+ * Opens every series that is kept, for every rule, whether or not a day of it is saved.
+ * The judge has to cope with whatever stands in the list, also with an entry that the
+ * door of today would refuse (`readCandidateDoor`).
+ */
+const openDoor: CandidateDoor = (market) => {
+  const kept = candidateSeriesOf(market, () => true)
+  return {
+    ...kept,
+    open: kept.open.map((one) => ({ ...one, hasNights: true })),
+  }
+}
+
 /** Writes a candidate down at the moment `ts`. Fails the test when it is refused. */
 export async function writeDown(
   store: DocumentStore,
   ts: number,
   one: CandidateWish
 ): Promise<CandidateEntry> {
-  const written = await writeCandidateDown(store, one, () => ts)
+  const written = await writeCandidateDown(store, one, () => ts, openDoor)
   if (!written.ok) throw new Error(written.problem)
   return written.entry
 }
@@ -80,16 +101,27 @@ export async function writeDown(
 export function judge(
   store: DocumentStore,
   now: number | Clock,
-  signal?: AbortSignal
+  { signal, judged }: { signal?: AbortSignal; judged?: typeof judgeDay } = {}
 ): Promise<JobReport<CandidatesDid>> {
   const clock = typeof now === "number" ? clockAt(now) : now
-  return runCandidates({
-    store,
-    clock,
-    deadline: clock.now() + 300 * SECOND,
-    ...(signal && { signal }),
-  })
+  return runCandidates(
+    {
+      store,
+      clock,
+      deadline: clock.now() + 300 * SECOND,
+      ...(signal && { signal }),
+    },
+    judged
+  )
 }
+
+/** Judges a day as `judgeDay`, and then ends the test of the first candidate at its last round. */
+export const endsTheFirst: typeof judgeDay = (...asked) =>
+  judgeDay(...asked).map((one) =>
+    one.place === 1 && one.last !== null && !one.stopped
+      ? { ...one, stopped: { ts: one.last, why: "below_least" } }
+      : one
+  )
 
 /** What a run did when it took `days` days and nothing else happened. */
 export const tookDays = (days: number): CandidatesDid => ({
@@ -102,16 +134,18 @@ export const tookDays = (days: number): CandidatesDid => ({
   problem: null,
 })
 
-/** The markets of one series on one day, with nothing left out and no trust to hand out. */
+/** The markets of one series on one day, with nothing left out, no trust to hand out and no news. */
 export const seriesDay = (
   series: string,
   markets: readonly MarketBars[],
-  more: Partial<Pick<SeriesDay, "leftOut" | "trustIn">> = {}
+  more: Partial<Pick<SeriesDay, "leftOut" | "trustIn" | "isQuiet">> = {}
 ): SeriesDay => ({
   series,
+  lengthMs: WINDOW,
   markets,
   leftOut: [],
   trustIn: () => [],
+  isQuiet: () => false,
   ...more,
 })
 
@@ -133,12 +167,14 @@ export const judgedByHand = (
   start: readonly JudgedCandidate[] = entries.map((entry) =>
     startJudgedCandidate(entry, null)
   )
-): JudgedCandidate[] =>
-  days.reduce<JudgedCandidate[]>(
+): JudgedCandidate[] => {
+  const plans = entries.map(planOf)
+  return days.reduce<JudgedCandidate[]>(
     (judged, day) =>
-      judgeDay(judged, entries.map(planOf), day, CANDIDATES_ACCEPTED),
+      judgeDay(judged, plans, day, CANDIDATES_ACCEPTED, repeatsOf(plans)),
     [...start]
   )
+}
 
 /** What a document holds, byte for byte. Null while there is none. */
 export const stored = async (

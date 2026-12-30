@@ -188,8 +188,9 @@ Rules that every use of the watch keeps:
   when a saved day has waited four days for its sign (`docs/jobs.md`). Bitcoin's sign has no first day yet, so
   no day of its series is read. Its weeks from 6 December 2026 belong to one test of the strategy, which is due
   on 17 January 2027 (`packages/live/src/jobs/seal.ts`), and nothing that the watch shows is to move the rule
-  before it. The sign's first day is the day after that test has run: one line at `WATCH_WAITS` in `gap-signs.ts`,
-  which also opens the series for candidate rules (section 3).
+  before it. A sign fills its past with the days before its first day, so this one would read those weeks as
+  soon as a first day stood there. It gets one when that test has run: one line at `WATCH_WAITS` in
+  `gap-signs.ts`.
 - **Two signs read each running bot: its results and its odds.** `packages/core/src/watch/result-sign.ts` says
   what a round gives each of them, and `packages/live/src/result-signs.ts` keeps their state. There is one
   detector for each bot, strategy (`bodyHash` of its rule) and series, so a change of the strategy begins a new
@@ -274,19 +275,14 @@ How a new rule earns its place:
    of the entry before it, before any round. An entry never changes and is never taken out, and the same rule on
    the same series gets no second place. The list is one stored document
    (`packages/live/src/candidate-store.ts`): two writers get two places, and a document that cannot be read is
-   left as it is. A candidate is a rule for up-or-down contracts, on series that are kept
-   (`candidateSeriesOf`). The test has to know before a round opens how many orders the round can hold, because
-   that says how far it can fall. For the price levels of an hour that depends on how many levels Kalshi lists,
-   and nothing reads that number yet, so such a rule is refused. A candidate cannot name a series that the
-   watch waits with (`WATCH_WAITS` in `gap-signs.ts`: Bitcoin's 15-minute series, until its test has run).
-   Nothing of the watch reads such a series before the end of its wait, so an entry taken earlier would count
-   from that day on, and that day is written only after the test: a line outside the entry, written later
-   than the entry, would say which finished rounds an entry counts. The bar is fair only while that is fixed
-   before the rounds. So every entry says it by its own time, the markets that open from then on, and a rule
-   for such a series is written down when the wait has ended. It then gets a later place, and a later place
-   never has a lower bar. The capability
-   `candidates_list` reads the list, and names the series that wait with the day from which each can be named.
-   With each entry it tells how its test stands, as the judge last wrote it
+   left as it is. An entry names only series on which it can be judged, because an entry that never takes a
+   round has lost its place: `packages/live/src/candidate-door.ts` says which those are, and why a rule for the
+   price levels of an hour has no judge yet. An entry counts the markets that open from its own time on. In one
+   series they count from a later day: Bitcoin's 15-minute markets belong to a test of the strategy until then
+   (`COUNTS_FROM` in that file). The day was written down before it came, and it is never moved. The bar is fair
+   only while it is fixed before a round whether that round counts. The capability
+   `candidates_list` reads the list, and says which series a candidate can name and which of them count from a
+   later day. With each entry it tells how its test stands, as the judge last wrote it
    (`packages/live/src/candidate-standing.ts`): its rounds, its wealth, what it needs for its place, how far it
    is on the way, when it earned its place or why its test ended, and the days on which it took no round.
    Beside a list with a problem of its own it tells no test, as the judge judges nobody of such a list: the
@@ -298,15 +294,20 @@ How a new rule earns its place:
    (`packages/core/src/tries.ts`): twenty tries find a winner by luck. What passes the screen is still
    only a candidate. So every candidate gets a place in a list that never ends, and a bar for its place:
    `candidateBar` in `packages/core/src/watch/candidate.ts`. The bar rises with the place and falls with every
-   candidate that earned its place before. Of all candidates that reach their bar, the share that are false
+   new idea that was found before. A candidate that earns its place is a new idea when no other one that has
+   earned its own goes by the same kind of signal on a series of this one (`isSameIdea` in `candidate-judge.ts`).
+   Counted by candidates, ten copies of one rule that earns would lower the bar of every other one, and a false
+   rule would get its place on their account. Of all candidates that reach their bar, the share that are false
    is expected to be at most a number that the owner sets, whatever the candidates have in common. The bar
    never falls below what one test alone needs, which is one over that number. Without that floor a search
    that runs for decades would in the end give a place to a candidate whose rounds speak against it. With
    it, each candidate that in truth makes no more than its line gets a place with at most that probability,
-   whatever the others do. `CANDIDATES_ACCEPTED` in `packages/live/src/candidate-tests.ts` stands in for the
-   owner's number, which no setting holds, and the stored tests remember the number that they were kept with.
-3. **Replayed forward.** From its entry on, the candidate is replayed on every finished market of its series,
-   at one contract an order, as the bot would trade it. No bot is started for it, so nobody has to start one.
+   whatever the others do. The owner's number is one in ten: `CANDIDATES_ACCEPTED` in
+   `packages/live/src/candidate-tests.ts`. The stored tests remember the number that they were kept with, and
+   when it is changed every test begins anew.
+3. **Replayed forward.** From then on the candidate is replayed on every finished market of its series, at one
+   contract an order, as the bot would trade it. What a replay does not show stands at the head of
+   `packages/core/src/watch/candidate-day.ts`. No bot is started for it, so nobody has to start one.
    `runCandidates` in `packages/live/src/jobs/candidates.ts` does it from the days that the history job saved,
    one UTC day at a time for all candidates together, and keeps each one's test in one stored document
    (`docs/jobs.md`, "The candidates job"). No bot loads the judge or names its documents
@@ -318,6 +319,9 @@ How a new rule earns its place:
      series. The coins move together, so a round is one bet on their sum and never one bet for each market
      (`evidenceOfRound`). The evidence is the same kind as the watch's, turned around: a bet that the round
      earns more than its line (`earnEvidence`). The wealth of a test is what a stake of 1 on that has become.
+     A round is weighed against the most orders that the rule leaves room for in it (`mostOrdersOf`), so a rule
+     that could buy thirty times and buys once learns little from each round. A candidate should name the fewest
+     entries that it needs.
    - **A candidate is asked for its place** at the close of a round of its own, and at no other moment
      (`judgeMoment`). Its wealth holds its closed rounds alone. When another candidate is found, the bar of this
      one falls at once, but a market of this one may be open then, half known and tied to the other's result.
@@ -325,15 +329,17 @@ How a new rule earns its place:
      series has markets of one length, all rounds close together and this changes nothing. A series of another
      length is one row away (`UPDOWN_SERIES` in `packages/kalshi/src/coin-rows.ts`).
    - **A day counts for a candidate** only when every market of it can be replayed as the rule would have
-     traded it: with the odds of the nightly numbers for a rule that goes by them, and with the trust that our
-     odds had when the market opened for a rule that reads it. What is not at hand is waited for. Then the day
-     is taken without the candidates that read it, and that is written down.
+     traded it: with the odds of the nightly numbers for a rule that goes by them, with the trust that our
+     odds had when the market opened for a rule that reads it, and with what a bot knew that day of the news
+     that was due for a rule that stays out around it (`packages/live/src/news-days.ts`). What is not at hand is
+     waited for. Then the day is taken without the candidates that read it, and that is written down.
    - **A test ends** when a round breaks what makes it fair: more contracts than the orders of the rule allow,
      further below its line than a round can fall, or a trade without a number (`CandidateStop`). Such a
      candidate keeps its numbers and takes no round any more. One that had not earned its place can never earn
-     it. A place that was earned before stays, and `candidates_list` shows both.
-   - **The wait of the watch** holds here too: the judge asks `watchWaitsUntil` first and reads no market of a
-     series from before the end of its wait, as the job of the gap signs does.
+     it. A place that was earned before goes on counting for the bars of the others, and it proves nothing any
+     more: `candidates_list` tells such a candidate as ended.
+   - **A series that counts from a later day** is not read before it: the judge asks `seriesCountsFrom` before it
+     looks for a market.
 4. **Used.** A candidate's way to its bar is counted in doublings of its wealth, as a sign's way to its
    alarm is (`wayToItsPlace`). When its wealth reaches its bar, the shepherd adds it to the catalog and to
    `BEST_SETUPS` in a pull request, with its numbers and the notice of CFTC Rule 4.41 beside them. Then an

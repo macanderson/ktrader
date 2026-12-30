@@ -3,27 +3,27 @@
  * time and the ids come from outside, and `apps/web/server/capabilities` stores the list.
  * It is a log and holds nothing up: the agent that writes an entry takes it on at once.
  *
- * waiting -> running -> done | failed
- *         -> replaced                    (`expired` is a waiting one that nobody took on)
+ * waiting -> running -> done | failed    (`expired` is a waiting one that nobody took on)
  *
  * Until 30 December 2026 some changes waited here for the owner's yes, so older entries can
- * be `declined` or have an `answeredBy`. They stay readable.
+ * be `declined` or `replaced`, or have an `answeredBy`. They stay readable.
  *
  * An entry is claimed before anything runs and can be claimed once. When the process dies
  * in between it stays `running`: nobody knows then whether it happened, so it never runs again.
+ *
+ * No entry is ever dropped or held up by another one. The older ones that are over move into
+ * the record beside the list (`toFile`).
  */
 import { z } from "zod"
 
-import {
-  CAPABILITIES,
-  type CapabilityName,
-  isCapabilityName,
-  MOST_STRATEGIES,
-} from "./registry"
+import { CAPABILITIES, isCapabilityName, MOST_STRATEGIES } from "./registry"
 
 /** An entry that nobody took on by then never happens. Prices and bots move on. */
 export const ANSWER_WITHIN_MS = 10 * 60_000
-const MOST_KEPT = 100
+/** This long after it was written down nobody can take an entry on any more, nor still be at work on it. */
+const OVER_AFTER_MS = 60 * 60_000
+/** Entries that are over move into the record by this many at once, and at least as many stay on the list. */
+export const FILED_AT_ONCE = 10
 /** A request about several strategies has four lines for each (`planDetails` in the web app), and some about the whole. */
 const MOST_DETAILS = 5 * MOST_STRATEGIES + 50
 
@@ -34,7 +34,8 @@ const moment = z.int().min(0)
 
 const approval = z.strictObject({
   id: z.string().min(1).max(100),
-  capability: z.string().refine(isCapabilityName),
+  /** Any name is good here: an entry outlives its capability, and one bad entry would close the whole list. */
+  capability: z.string().min(1).max(100),
   /** What was asked for, as it passed the capability's own check. */
   input: z.record(z.string(), z.unknown()),
   /** What will happen, in one sentence. */
@@ -61,14 +62,12 @@ const approval = z.strictObject({
   /** What came of it, for the owner. */
   outcome: text.nullable(),
 })
-export type Approval = Omit<z.infer<typeof approval>, "capability"> & {
-  capability: CapabilityName
-}
+export type Approval = z.infer<typeof approval>
 export type Approvals = readonly Approval[]
 
-/** The stored list, or null when it is damaged. */
+/** The stored list or a page of the record, or null when it is damaged. */
 export function parseApprovals(saved: unknown): Approvals | null {
-  const read = z.array(approval).max(MOST_KEPT).safeParse(saved)
+  const read = z.array(approval).safeParse(saved)
   return read.success ? read.data : null
 }
 
@@ -78,22 +77,6 @@ export const stateAt = (
   now: number
 ): Approval["state"] | "expired" =>
   state === "waiting" && now - askedTs >= ANSWER_WITHIN_MS ? "expired" : state
-
-/** What two requests must share for the newer one to take the place of the older. */
-const subjectOf = ({
-  capability,
-  conversation,
-  via,
-  input,
-}: Pick<Approval, "capability" | "conversation" | "via" | "input">): string =>
-  JSON.stringify([
-    capability,
-    via,
-    conversation,
-    ...["side", "ticker", "contract", "ruleId", "clientId", "job"].map(
-      (key) => input[key] ?? null
-    ),
-  ])
 
 export type Asked = Pick<
   Approval,
@@ -107,18 +90,12 @@ export type Asked = Pick<
   | "askedTs"
 >
 
-/** Adds a request. An older one about the same thing in the same conversation no longer waits. */
+/** Adds a change. Two at once are two acts, also about the same thing: one can be the stop of a bot. */
 export function ask(approvals: Approvals, asked: Asked): Approvals {
   // The same change can be made twice when an answer of the store got lost.
   if (approvals.some(({ id }) => id === asked.id)) return approvals
-  const subject = subjectOf(asked)
-  const older = approvals.map((one) =>
-    one.state === "waiting" && subjectOf(one) === subject
-      ? { ...one, state: "replaced" as const }
-      : one
-  )
   return [
-    ...older.slice(1 - MOST_KEPT),
+    ...approvals,
     {
       ...asked,
       state: "waiting",
@@ -128,6 +105,19 @@ export function ask(approvals: Approvals, asked: Asked): Approvals {
       outcome: null,
     },
   ]
+}
+
+/**
+ * The oldest entries that are over, to move into the record. Empty while the list holds
+ * fewer than twice `FILED_AT_ONCE` of them.
+ */
+export function toFile(approvals: Approvals, now: number): Approvals {
+  const over = approvals.filter(
+    ({ state, askedTs }) =>
+      (state !== "waiting" && state !== "running") ||
+      now - askedTs >= OVER_AFTER_MS
+  )
+  return over.length < 2 * FILED_AT_ONCE ? [] : over.slice(0, FILED_AT_ONCE)
 }
 
 const change = (
@@ -181,7 +171,9 @@ export interface ApprovalCard {
 
 export const cardOf = (one: Approval, now: number): ApprovalCard => ({
   id: one.id,
-  title: CAPABILITIES[one.capability].title,
+  title: isCapabilityName(one.capability)
+    ? CAPABILITIES[one.capability].title
+    : one.capability,
   summary: one.summary,
   details: one.details,
   via: one.via,
