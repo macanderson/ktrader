@@ -180,8 +180,9 @@ How a new rule earns its place:
 
 1. **Written down first.** A candidate is a rule as data, in the form of a `StrategyPackage`, with what it
    claims and how it will be judged. The entry gets a time and a checksum before any test.
-2. **Tested on data it has never seen.** A backtest on history is a screen, and each one is counted: twenty
-   tries find a winner by luck. So every candidate gets a place in a list that never ends, and a bar that
+2. **Tested on data it has never seen.** A backtest on history is a screen, and each one is counted
+   (`packages/core/src/tries.ts`): twenty tries find a winner by luck. What passes the screen is still
+   only a candidate. So every candidate gets a place in a list that never ends, and a bar that
    rises with its place: `candidateBar` in `packages/core/src/watch/candidate.ts`. Of all candidates that
    reach their bar, the share that are false stays below a number that the owner sets, whatever the
    candidates have in common.

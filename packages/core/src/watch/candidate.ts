@@ -42,6 +42,11 @@
  * evidence.ts. A candidate that is far past that without its bar can be dropped. That
  * costs nothing: a test may stop at any time.
  *
+ * Not the same as `packages/core/src/tries.ts`. That one counts the tries of a backtest
+ * on days that already exist, and asks more of the best of them. It is the screen
+ * before a candidate is written down. This file judges what the candidate earns on
+ * days that did not exist at its entry. A candidate passes both.
+ *
  * Source: Xu and Ramdas, "Online multiple testing with e-values", 2023 (e-LOND).
  */
 
