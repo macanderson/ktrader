@@ -23,11 +23,11 @@ import { Panel } from "@ktrader/ui/kit/panel"
 import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
 import { ContractButton } from "@ktrader/ui/kit/trade-button"
 import {
+  bitcoin,
   cents,
   countdown,
   odds,
   signedCents,
-  strike,
   timeOfDay,
   timeRange,
 } from "@ktrader/ui/lib/format"
@@ -320,7 +320,7 @@ function BotCall({
       description={
         window === null
           ? "No contract trades right now"
-          : `${timeRange(window.openTs, window.closeTs)}${target === null ? "" : `, UP wins at ${strike(target, decimals)} or above`}`
+          : `${timeRange(window.openTs, window.closeTs)}${target === null ? "" : `, UP wins at ${bitcoin(target, decimals)} or above`}`
       }
     >
       <div className={cn(CARD, "@container/call grid gap-6 p-5 md:p-7")}>
