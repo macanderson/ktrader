@@ -26,12 +26,12 @@ import {
   PATHS,
   rangeOf,
   runAccount,
-  scaleFor,
-  sizeAt,
 } from "./account"
-import type { DayOutcome, Scaling, Sized } from "./account"
+import type { DayOutcome, Sized } from "./account"
 import { backtestProblem, replayRun, runBacktest } from "./backtest"
 import type { BacktestInput } from "./backtest"
+import { scaleFor, sizeAt } from "./order-scaling"
+import type { Scaling } from "./order-scaling"
 import type { Fit } from "./replay"
 import {
   barsFrom,
