@@ -4,6 +4,7 @@ import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import { describeRule } from "@ktrader/core/rules/describe"
 import * as React from "react"
 
+import { TestedStrategy } from "@/components/strategy-results/tested"
 import type { BacktestData, TriedRuns } from "@/components/views/backtest"
 import { BacktestView } from "@/components/views/backtest"
 import { checkAccount, sameAccount } from "@/lib/backtest/account"
@@ -21,9 +22,10 @@ import {
   REACTIONS,
   ruleChoices,
   settingsFor,
+  settingsWith,
   sourceOf,
 } from "@/lib/backtest/settings"
-import type { Outcome } from "@/lib/backtest/store"
+import type { BenchOptions, Outcome } from "@/lib/backtest/store"
 import { createBench } from "@/lib/backtest/store"
 import { strategyOf } from "@/lib/backtest/results"
 import { ownerFetch } from "@/lib/owner/leave"
@@ -58,7 +60,7 @@ const tried = ({ runs, tries }: DatasetView): TriedRuns => ({
     missing,
     outcome:
       end?.kind === "result"
-        ? { stats: end.stats, verdict: end.verdict }
+        ? { stats: end.stats, verdict: end.verdict, account: end.account }
         : null,
   })),
   count: tries,
@@ -94,10 +96,16 @@ function dataOf(
 export function Bench({
   setup,
   notice,
+  rule: named = null,
+  tools,
 }: {
   setup: BacktestSetup
   /** What this deployment is missing, for the page without data. */
   notice: React.ReactNode
+  /** The rule that the address asks for: `version:<id>` or `saved:<id>`. */
+  rule?: string | null
+  /** The server and the worker of a page without either: the practice mode. */
+  tools?: Pick<BenchOptions, "api" | "createWorker">
 }) {
   const [bench] = React.useState(() =>
     createBench({
@@ -109,6 +117,7 @@ export function Bench({
           { type: "module" }
         ),
       origin: () => window.location.origin,
+      ...tools,
     })
   )
   const state = React.useSyncExternalStore(
@@ -118,6 +127,8 @@ export function Bench({
   )
   const { datasets, rules, missing, problems } = state.setup
   const [settings, setSettings] = React.useState<Settings | null>(() => {
+    const asked = named && settingsWith(named, setup.datasets, setup.rules)
+    if (asked) return asked
     for (const dataset of setup.datasets) {
       const first = settingsFor(dataset, setup.rules)
       if (first) return first
@@ -164,6 +175,15 @@ export function Bench({
       }
       draft={rule}
       runs={tried(dataset)}
+      trading={
+        outcome &&
+        !tools && (
+          <TestedStrategy
+            rule={outcome.result.rule}
+            saved={outcome.saved === "saved"}
+          />
+        )
+      }
       controls={
         <div className="grid min-w-0 gap-4">
           {problems.map((problem) => (

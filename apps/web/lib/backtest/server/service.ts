@@ -42,6 +42,7 @@ import {
   isMoment,
   isText,
   oneOf,
+  orMissing,
   shape,
 } from "@ktrader/db/check"
 import { lockedFromAt } from "@ktrader/live/jobs/history"
@@ -66,6 +67,7 @@ import { missingIn } from "../calendar"
 import { missingEventsOf } from "../missing"
 import {
   isReaction,
+  isRunMoney,
   isStats,
   isVerdict,
   readRecord,
@@ -543,6 +545,7 @@ const isResultReport = shape<Extract<EndReport, { kind: "result" }>>({
   kind: oneOf({ result: true }),
   stats: isStats,
   verdict: isVerdict,
+  account: orMissing(isRunMoney),
 })
 const isProblemReport = shape<Extract<EndReport, { kind: "problem" }>>({
   kind: oneOf({ problem: true }),
@@ -571,6 +574,13 @@ export async function finishRun(
           kind: body.end.kind,
           stats: body.end.stats,
           verdict: body.end.verdict,
+          ...(body.end.account && {
+            account: {
+              start: body.end.account.start,
+              end: body.end.account.end,
+              days: body.end.account.days,
+            },
+          }),
         }
       : isProblemReport(body.end)
         ? {

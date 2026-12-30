@@ -33,23 +33,17 @@ export const monthName = (month: string): string => {
   return `${dayOfYear(Date.UTC(year, number - 1, 15)).slice(0, 3)} ${year}`
 }
 
-/** Which strategy the numbers below belong to, and what can be done with it. */
+/** Which strategy the numbers below belong to. */
 export function StrategyHeading({
   strategy: { title, note },
-  links,
 }: {
   strategy: StrategyName
-  /** Buttons and links about this strategy: assign it to a bot, see its other results. */
-  links?: React.ReactNode
 }) {
   return (
-    <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 lg:col-span-full">
-      <div className="min-w-0">
-        <p className="eyebrow text-sm text-muted-foreground">Results of</p>
-        <h2 className="mt-1 text-2xl headline">{title}</h2>
-        <p className="mt-0.5 text-ui text-muted-foreground">{note}</p>
-      </div>
-      {links && <div className="flex flex-wrap gap-3">{links}</div>}
+    <header className="min-w-0 lg:col-span-full">
+      <p className="eyebrow text-sm text-muted-foreground">Results of</p>
+      <h2 className="mt-1 text-2xl headline">{title}</h2>
+      <p className="mt-0.5 text-ui text-muted-foreground">{note}</p>
     </header>
   )
 }

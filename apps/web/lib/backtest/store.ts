@@ -265,6 +265,13 @@ export function createBench({
       kind: "result",
       stats: result.all,
       verdict: result.verdict,
+      ...(result.account && {
+        account: {
+          start: result.account.settings.start,
+          end: result.account.end,
+          days: result.account.days,
+        },
+      }),
     })
     // Another run may have finished since. Its result is not this one's to mark.
     if (state.outcome?.ticket.run.id !== ticket.run.id) return

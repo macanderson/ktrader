@@ -21,6 +21,7 @@ import { EquityChart } from "@ktrader/ui/kit/equity-chart"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
 import {
+  became,
   betweenEach,
   cents,
   centsValue,
@@ -52,7 +53,7 @@ import { type Column, DataTable } from "@/components/data-table"
 import { PageHeader } from "@/components/page-header"
 import { RowsSkeleton } from "@/components/views/now"
 import { ignoredWords } from "@/lib/backtest/calendar"
-import type { MissingEvents } from "@/lib/backtest/api"
+import type { MissingEvents, RunMoney } from "@/lib/backtest/api"
 import { missingCount, missingWords } from "@/lib/backtest/missing"
 import type { StrategyName } from "@/lib/backtest/results"
 import { moneyMeaning, strategyOf, triesWords } from "@/lib/backtest/results"
@@ -83,7 +84,12 @@ export interface TriedRun {
   /** The events that its days lacked. */
   missing?: MissingEvents
   /** Null for a run whose page never said how it ended. */
-  outcome: Pick<TrialRecord, "stats" | "verdict"> | null
+  outcome:
+    | (Pick<TrialRecord, "stats" | "verdict"> & {
+        /** What it made of a sum of money, when that was worked out. */
+        account?: RunMoney
+      })
+    | null
 }
 
 export interface TriedRuns {
@@ -123,7 +129,7 @@ export function BacktestView({
   draft,
   lock,
   runs,
-  strategyLinks,
+  trading,
   checks,
 }: {
   data: BacktestData | null
@@ -139,8 +145,8 @@ export function BacktestView({
   lock?: React.ReactNode
   /** The runs so far. Without them, `data.trials` are listed. */
   runs?: TriedRuns
-  /** Buttons and links beside the name of the strategy that the result belongs to. */
-  strategyLinks?: React.ReactNode
+  /** Who trades the strategy of the result, and the buttons that put it on duty. Right below the answer. */
+  trading?: React.ReactNode
   /** Harder tests of the same result. They stand right below the money. */
   checks?: React.ReactNode
 }) {
@@ -193,10 +199,10 @@ export function BacktestView({
         <Verdict
           result={result}
           strategy={data.strategy ?? strategyOf(result.rule)}
-          links={strategyLinks}
           missing={missing}
         />
       )}
+      {traded && trading}
       <div className={cn(COLUMNS, "xl:grid-rows-[auto_1fr]")}>
         {traded ? (
           <div className="grid min-w-0 content-start gap-10">
@@ -302,12 +308,10 @@ const counted = (count: number, one: string, many: string): string =>
 function Verdict({
   result,
   strategy,
-  links,
   missing,
 }: {
   result: BacktestResult
   strategy: StrategyName
-  links?: React.ReactNode
   missing?: MissingEvents
 }) {
   const { all, account, verdict, locked } = result
@@ -318,7 +322,7 @@ function Verdict({
       className="relative isolate grid gap-x-12 gap-y-7 overflow-hidden rounded-xl border bg-card p-5 md:p-7 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]"
     >
       <CroppedMark className="-top-[42%] -right-[8%] h-[180%] text-muted" />
-      <StrategyHeading strategy={strategy} links={links} />
+      <StrategyHeading strategy={strategy} />
       {account ? (
         <MoneyHero account={account} isSure={isSure} />
       ) : (
@@ -637,12 +641,15 @@ function Trials({ trials }: { trials: readonly TriedRun[] }) {
       {trials.map(({ id, ts, rule, outcome, locked, missing }) => (
         <li key={id} className="flex items-baseline gap-4 py-3">
           <div className="min-w-0 flex-1">
-            <p className="text-ui leading-snug">{describeRule(rule)}</p>
+            <TriedName rule={rule} />
             <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
               {dayOfYear(ts)},{" "}
               {outcome
                 ? BACKTEST_WORDS[outcome.verdict].title
                 : "No result came back"}
+              {outcome?.account && outcome.stats.trades > 0 && (
+                <span>{perContract(outcome.stats.net)}</span>
+              )}
               {missingCount(missing) && <span>{missingCount(missing)}</span>}
               {locked && <Badge variant="outline">Locked weeks</Badge>}
             </p>
@@ -652,18 +659,44 @@ function Trials({ trials }: { trials: readonly TriedRun[] }) {
               "figure font-medium whitespace-nowrap",
               !outcome || outcome.stats.trades === 0
                 ? "text-muted-foreground"
-                : DIRECTION_TEXT[directionOf(outcome.stats.net)]
+                : DIRECTION_TEXT[
+                    directionOf(
+                      outcome.account
+                        ? outcome.account.end - outcome.account.start
+                        : outcome.stats.net
+                    )
+                  ]
             )}
           >
             {!outcome
               ? "No result"
               : outcome.stats.trades === 0
                 ? "No trades"
-                : perContract(outcome.stats.net)}
+                : outcome.account
+                  ? became(outcome.account.start, outcome.account.end)
+                  : perContract(outcome.stats.net)}
           </p>
         </li>
       ))}
     </ol>
+  )
+}
+
+/** The strategy by its name where the rule is one, and always what the rule does. */
+function TriedName({ rule }: { rule: Rule }) {
+  const { title, version } = strategyOf(rule)
+  return (
+    <>
+      {version && <p className="text-ui font-medium">{title}</p>}
+      <p
+        className={cn(
+          "leading-snug",
+          version ? "text-xs text-muted-foreground" : "text-ui"
+        )}
+      >
+        {describeRule(rule)}
+      </p>
+    </>
   )
 }
 

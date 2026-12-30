@@ -15,6 +15,7 @@ import {
   openRequest,
   ruleChoices,
   settingsFor,
+  settingsWith,
   sourceOf,
   withDataset,
   withRule,
@@ -141,6 +142,26 @@ describe("the form", () => {
     const ranges = dataset()
     ranges.info.kind = "range"
     expect(withDataset(typed, ranges, [])).toBe(typed)
+  })
+
+  it("opens with the rule that a link names, on the data it is for", () => {
+    const both = [dataset("updown"), dataset("above")]
+    const [hourly] = STRATEGY_VERSIONS.filter(
+      ({ rule }) => rule.market === "above"
+    )
+    if (!hourly) throw new Error("no hourly strategy")
+    expect(settingsWith("version:learned-odds@4", both, [])).toMatchObject({
+      datasetId: "btc-15m",
+      source: "version:learned-odds@4",
+      draft: favorites.rule,
+    })
+    expect(settingsWith(`version:${hourly.id}`, both, [])).toMatchObject({
+      datasetId: "btc-hourly",
+      draft: hourly.rule,
+    })
+    expect(settingsWith("saved:a", both, [saved("a")])?.source).toBe("saved:a")
+    expect(settingsWith("saved:gone", both, [])).toBeNull()
+    expect(settingsWith("version:learned-odds@4", [], [])).toBeNull()
   })
 
   it("has nothing to open with when no rule fits the data", () => {

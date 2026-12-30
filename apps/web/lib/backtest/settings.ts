@@ -109,6 +109,25 @@ export function withDataset(
   return fresh ? { ...fresh, reaction, account } : settings
 }
 
+/**
+ * The form with the rule that a link names, as in `/backtest?rule=version:learned-odds@2`,
+ * on the first data that this rule is for. Null when no rule has that name.
+ */
+export function settingsWith(
+  source: string,
+  datasets: readonly DatasetView[],
+  rules: readonly SavedRuleView[]
+): Settings | null {
+  for (const dataset of datasets) {
+    const choice = ruleChoices(dataset, rules).find(
+      ({ value }) => value === source
+    )
+    const fresh = choice && settingsFor(dataset, rules)
+    if (fresh) return withRule(fresh, choice)
+  }
+  return null
+}
+
 /** Another rule to start from. What was typed over the old one is gone. */
 export function withRule(
   settings: Settings,
