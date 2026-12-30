@@ -50,6 +50,7 @@ import {
   Refusal,
 } from "./memory-exchange"
 import type {
+  AccountView,
   MockFill,
   MockGroup,
   MockOrder,
@@ -496,6 +497,7 @@ export class MockExchange {
       said === null ? optional(readNumber, body, "subaccount") : Number(said)
     )
     const own = named ?? MAIN_ACCOUNT
+    const asked = askedExchange(query)
     const parts = call.split("/")
     const id = decodeURIComponent(parts.at(-1) ?? "")
     const ok = (answer: unknown = {}, status = 200): Answer => ({
@@ -530,26 +532,19 @@ export class MockExchange {
         return ok(page("trades", this.listTrades(query), query))
       case "GET /portfolio/balance": {
         const { ts } = account()
-        const asked = query.get("exchange_index")
-        const everyone = floor
-          .subaccounts()
-          .map(({ subaccount }) => account(subaccount))
-        const total = {
-          cash: everyone.reduce((sum, view) => sum + view.cash, 0),
-          elsewhere: everyone.reduce((sum, view) => sum + view.elsewhere, 0),
-        }
+        const everyone = floor.subaccounts().map((one) => account(one))
+        /** What lies on one exchange, or without one the sum over all of them. */
+        const sumOf = (views: AccountView[], shard: number | null): Micros =>
+          views
+            .flatMap(({ money: lies }) =>
+              shard === null ? [...lies.values()] : [lies.get(shard) ?? 0]
+            )
+            .reduce((sum, amount) => sum + amount, 0)
         // With an exchange and without a subaccount, this is the sum over all subaccounts.
-        const { cash, elsewhere } =
-          named === null && asked !== null ? total : account()
-        // Without an exchange Kalshi answers with the sum over all of them.
-        const here =
-          asked === null
-            ? cash + elsewhere
-            : Number(asked) === SHARD
-              ? cash
-              : Number(asked) === MAIN_EXCHANGE
-                ? elsewhere
-                : 0
+        const here = sumOf(
+          named === null && asked !== null ? everyone : [account()],
+          asked
+        )
         const shown = (amount: Micros): string => money(amount).slice(0, -2)
         return ok({
           balance: Math.floor(here / 10_000),
@@ -557,14 +552,12 @@ export class MockExchange {
           updated_ts: Math.floor(ts / 1_000),
           // Every exchange, the empty ones too, and always over all subaccounts. So a locked key does not see it.
           ...(this.lockedTo === null && {
-            balance_breakdown: [
-              {
-                exchange_index: MAIN_EXCHANGE,
-                balance: shown(total.elsewhere),
-              },
-              { exchange_index: 1, balance: shown(0) },
-              { exchange_index: SHARD, balance: shown(total.cash) },
-            ],
+            balance_breakdown: [...floor.exchanges(), EMPTY_EXCHANGE].map(
+              (shard) => ({
+                exchange_index: shard,
+                balance: shown(sumOf(everyone, shard)),
+              })
+            ),
           }),
         })
       }
@@ -572,19 +565,15 @@ export class MockExchange {
         return ok({
           subaccount_balances: floor
             .subaccounts()
-            .filter(({ subaccount }) => named === null || subaccount === named)
-            .flatMap(({ subaccount, isFunded }) => {
-              const { cash, elsewhere, ts } = account(subaccount)
-              const row = (exchange: number, amount: Micros): Row => ({
+            .filter((subaccount) => named === null || subaccount === named)
+            .flatMap((subaccount) => {
+              const { money: lies, ts } = account(subaccount)
+              return [...lies].map(([shard, amount]) => ({
                 subaccount_number: subaccount,
-                exchange_index: exchange,
+                exchange_index: shard,
                 balance: money(amount).slice(0, -2),
                 updated_ts: Math.floor(ts / 1_000),
-              })
-              return [
-                row(MAIN_EXCHANGE, elsewhere),
-                ...(isFunded ? [row(SHARD, cash)] : []),
-              ]
+              }))
             }),
         })
       case "POST /portfolio/intra_exchange_instance_transfer": {
@@ -624,6 +613,7 @@ export class MockExchange {
           .positions.filter(
             (position) =>
               (ticker === null || position.ticker === ticker) &&
+              (asked === null || this.shard(position.ticker) === asked) &&
               (!onlyHeld || position.qty !== 0)
           )
           .map((position) => ({
@@ -646,6 +636,7 @@ export class MockExchange {
           .fills.filter(
             ({ ts, order }) =>
               ts >= after &&
+              (asked === null || order.shard === asked) &&
               (ticker === null || order.ticker === ticker) &&
               (orderId === null || order.orderId === orderId)
           )
@@ -666,10 +657,12 @@ export class MockExchange {
             .map(groupRow),
         })
       case "POST /portfolio/order_groups/create": {
-        this.checkShard(readNumber(body, "exchange_index"))
+        const shard = readNumber(body, "exchange_index")
+        if (!floor.exchanges().includes(shard))
+          throw new Refusal(404, "not_found")
         const limit = readQty(body, "contracts_limit_fp")
-        const group = floor.createGroup(limit, SHARD, own)
-        return ok({ order_group_id: group.id, exchange_index: SHARD }, 201)
+        const group = floor.createGroup(limit, shard, own)
+        return ok({ order_group_id: group.id, exchange_index: shard }, 201)
       }
     }
 
@@ -677,7 +670,7 @@ export class MockExchange {
       call
     )?.[1]
     if (amended !== undefined) {
-      this.checkShard(readNumber(body, "exchange_index"))
+      checkShard(readNumber(body, "exchange_index"), floor.shardOf(amended))
       const expiresTs = readSeconds(body, "expiration_time")
       const [price, qty] = [readPrice(body, "price"), readQty(body, "count")]
       floor.renew(amended, { price, qty, expiresTs }, own)
@@ -695,7 +688,7 @@ export class MockExchange {
       return ok({ order: orderRow(order) })
     }
     if (where === "DELETE /portfolio/events/orders") {
-      this.checkShard(Number(query.get("exchange_index") ?? 0))
+      checkShard(asked ?? MAIN_EXCHANGE, floor.shardOf(id))
       const left = floor.cancel(id, own)
       return ok({ order_id: id, reduced_by: formatQtyWire(left) })
     }
@@ -707,10 +700,7 @@ export class MockExchange {
     if (groupId === undefined) throw new Refusal(404, "not_found")
     const { shard, subaccount } = floor.group(groupId)
     // Left out, this means exchange 0, where our groups are not.
-    if (
-      Number(query.get("exchange_index") ?? 0) !== shard ||
-      subaccount !== own
-    )
+    if ((asked ?? MAIN_EXCHANGE) !== shard || subaccount !== own)
       throw new Refusal(404, "order_group_not_found")
     switch (`${group?.[1] ?? ""} ${group?.[3] ?? ""}`) {
       case "GET ":
@@ -747,7 +737,10 @@ export class MockExchange {
       throw new Refusal(400, "invalid_parameters", "time_in_force")
     if (selfTrade !== "taker_at_cross" && selfTrade !== "maker")
       throw new Refusal(400, "invalid_parameters", "self_trade_prevention_type")
-    this.checkShard(readNumber(body, "exchange_index"))
+    checkShard(
+      readNumber(body, "exchange_index"),
+      this.floor.markets.get(ticker)?.shard ?? null
+    )
     const order = this.floor.place({
       clientId: readText(body, "client_order_id"),
       ticker,
@@ -774,10 +767,6 @@ export class MockExchange {
       }),
       ts_ms: this.now(),
     }
-  }
-
-  private checkShard(shard: number): void {
-    if (shard !== SHARD && shard !== -1) throw new Refusal(404, "not_found")
   }
 
   private shard(ticker: string): number {
@@ -827,11 +816,13 @@ export class MockExchange {
     const from = Number(query.get("min_ts") ?? 0) * 1_000
     const status = query.get("status")
     const ticker = query.get("ticker")
+    const asked = askedExchange(query)
     return this.floor
       .account(this.lagMs + this.hiddenLagMs, of)
       .orders.filter(
         (order) =>
           order.createdTs >= from &&
+          (asked === null || order.shard === asked) &&
           (ticker === null || order.ticker === ticker) &&
           (status === null || order.status === status)
       )
@@ -848,10 +839,12 @@ export class MockExchange {
     return {
       exchange_active: true,
       trading_active: true,
-      exchange_index_statuses: [
-        { exchange_index: 0, exchange_active: true, trading_active: true },
-        { exchange_index: SHARD, ...active },
-      ],
+      exchange_index_statuses: this.floor.exchanges().map((shard) => ({
+        exchange_index: shard,
+        exchange_active: true,
+        trading_active: true,
+        ...(shard !== MAIN_EXCHANGE && active),
+      })),
     }
   }
 
@@ -1212,8 +1205,20 @@ export class MockExchange {
 const resultWire = (ending: Ending): string =>
   typeof ending === "number" ? "scalar" : ending
 
-/** Kalshi keeps the Bitcoin markets on this one. */
-const SHARD = 2
+/** One of Kalshi's exchanges where nobody has anything. It is in the list of balances all the same. */
+const EMPTY_EXCHANGE = 1
+
+/** The exchange that a request names. Null for all of them. */
+function askedExchange(query: URLSearchParams): number | null {
+  const asked = query.get("exchange_index")
+  return asked === null ? null : Number(asked)
+}
+
+/** Refuses a change of an order when the request names another exchange than the one that it is on. With -1 Kalshi looks for it itself. Null for an order or a market that is not there: that is refused later. */
+function checkShard(asked: number, shard: number | null): void {
+  if (shard !== null && asked !== shard && asked !== -1)
+    throw new Refusal(404, "not_found")
+}
 
 const STATUS_FILTER: Record<string, string> = {
   unopened: "initialized",
@@ -1265,7 +1270,7 @@ const fillRow = (fill: MockFill): Row => ({
   order_id: fill.order.orderId,
   ticker: fill.order.ticker,
   market_ticker: fill.order.ticker,
-  exchange_index: SHARD,
+  exchange_index: fill.order.shard,
   outcome_side: fill.order.book === "bid" ? "yes" : "no",
   book_side: fill.order.book,
   count_fp: formatQtyWire(fill.qty),
@@ -1282,7 +1287,7 @@ const fillMessage = (fill: MockFill): Row => ({
   order_id: fill.order.orderId,
   client_order_id: fill.order.clientId,
   market_ticker: fill.order.ticker,
-  exchange_index: SHARD,
+  exchange_index: fill.order.shard,
   is_taker: !fill.maker,
   yes_price_dollars: formatPriceWire(fill.price),
   count_fp: formatQtyWire(fill.qty),
@@ -1302,7 +1307,7 @@ const orderCore = (order: MockOrder): Row => ({
   order_id: order.orderId,
   client_order_id: order.clientId,
   ticker: order.ticker,
-  exchange_index: SHARD,
+  exchange_index: order.shard,
   outcome_side: order.book === "bid" ? "yes" : "no",
   book_side: order.book,
   status: order.status,
