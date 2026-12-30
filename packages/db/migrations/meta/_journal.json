@@ -85,6 +85,13 @@
       "when": 1798606329684,
       "tag": "0011_market_payouts",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798644645599,
+      "tag": "0012_deleted_runs",
+      "breakpoints": true
     }
   ]
 }

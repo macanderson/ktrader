@@ -52,7 +52,7 @@ import {
 import { moveProblem, withMove } from "@ktrader/core/release"
 import { engineGap } from "@ktrader/core/strategy/version"
 import { PRICE_ONE } from "@ktrader/core/units"
-import type { Db, DocumentStore } from "@ktrader/db"
+import type { BotRun, Db, DocumentStore } from "@ktrader/db"
 import {
   armBot,
   assignRule,
@@ -61,6 +61,9 @@ import {
   changeBotRelease,
   checkSignalLog,
   clearBotOrder,
+  deletePaperRun,
+  getRun,
+  listDeletedRuns,
   listEquity,
   listOrders,
   listOrderTallies,
@@ -74,6 +77,7 @@ import {
   readBotStatus,
   readOwnTrades,
   readSignals,
+  withoutRuns,
   saveOwnTrade,
   setBotLimits,
   setBotMoney,
@@ -271,6 +275,18 @@ async function readCheck(
   return { ts: now, expected, ...check }
 }
 
+/** The ids of the deleted runs. None while the database does not answer. */
+async function readDeleted({ openDb, viewer }: BotTools): Promise<string[]> {
+  try {
+    const db = await openDb()
+    const runs = db ? await listDeletedRuns(db, viewer) : []
+    return runs.map(({ runId }) => runId)
+  } catch (error) {
+    logError("reading which runs were deleted", error)
+    return []
+  }
+}
+
 async function readLog(
   tools: BotTools,
   check: HistoryRequest["check"],
@@ -285,7 +301,13 @@ async function readLog(
     // The newest lines, wherever the chain says it ends.
     const end = Math.max(expected?.seq ?? 0, proof?.head.seq ?? 0)
     const from = end === 0 ? 1 : Math.max(1, end - LOG_LINES + 1)
-    const entries = (await readSignals(store, viewer, from)).slice(-LOG_LINES)
+    // Lines of a deleted run stay in the log for its proof, and nobody sees them. The
+    // lines before the page have the signals that the first ones on it are about.
+    const [lines, deleted] = await Promise.all([
+      readSignals(store, viewer, Math.max(1, from - LOG_LINES)),
+      readDeleted(tools),
+    ])
+    const entries = withoutRuns(lines, deleted).slice(-LOG_LINES)
     return {
       check: proof,
       log: {
@@ -552,6 +574,70 @@ export async function saveOwnPrice(
   } catch (error) {
     logError("saving the owner's own price", error)
     return UNREACHABLE
+  }
+}
+
+const DATABASE_DOWN = no(
+  503,
+  "unreachable",
+  "The database did not answer. Try again in a moment."
+)
+
+/** The run on paper that may be deleted, or why it may not. */
+export async function deletableRun(
+  { viewer, store, openDb }: BotTools,
+  runId: unknown
+): Promise<Answer<BotRun>> {
+  if (!can(viewer, "practice_bot")) return NOT_ALLOWED
+  if (!isId(runId)) return BAD_REQUEST
+  try {
+    const db = await openDb()
+    if (!db)
+      return no(
+        503,
+        "no_database",
+        "No database is connected, so there are no runs to delete."
+      )
+    const run = await getRun(db, viewer, runId)
+    if (run === null)
+      return no(404, "no_such_run", "There is no run with this id any more.")
+    if (run.mode !== "paper")
+      return no(
+        409,
+        "not_paper",
+        "Only a run on paper can be deleted. What was traded on an exchange stays."
+      )
+    if (run.endedTs === null) {
+      const status = await readBotStatus(store, { ...viewer, side: "paper" })
+      if (status?.runId === runId)
+        return no(
+          409,
+          "run_open",
+          "This run is still going on. Stop the bot on paper first, then delete the run."
+        )
+    }
+    return yes(run)
+  } catch (error) {
+    logError("reading a run to delete", error)
+    return DATABASE_DOWN
+  }
+}
+
+/** Deletes a whole run on paper. There is no way to delete or change a part of one. */
+export async function deleteRun(
+  tools: BotTools,
+  { runId }: Readonly<Record<string, unknown>>
+): Promise<Answer<{ runId: string }>> {
+  const found = await deletableRun(tools, runId)
+  if (!found.ok) return found
+  try {
+    const db = await tools.openDb()
+    // A second request can have been faster. Then the run is gone as well.
+    if (db) await deletePaperRun(db, tools.viewer, found.value.id)
+    return yes({ runId: found.value.id })
+  } catch (error) {
+    logError("deleting a run", error)
+    return DATABASE_DOWN
   }
 }
 

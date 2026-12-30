@@ -114,6 +114,7 @@ import {
   type SaveOwnPrice,
 } from "@/components/views/bot-live"
 import { BotRecord, Runs } from "@/components/views/bot-record"
+import type { DeleteRunHandler } from "@/components/views/delete-run"
 import { RowsSkeleton } from "@/components/views/now"
 import { sideOn, tickerName, tradeWords } from "@/lib/records"
 
@@ -141,6 +142,8 @@ export interface BotHandlers {
   onOlder: () => void
   /** Writes down what the owner paid when they bought by hand. */
   onOwnPrice: SaveOwnPrice
+  /** Deletes a whole run on paper. */
+  onDeleteRun: DeleteRunHandler
 }
 
 export interface BotBusy {
@@ -303,6 +306,7 @@ function HistoryTab({
         shown={orders?.state === "ready" ? orders.runId : null}
         isBusy={busy.run}
         onRun={handlers.onRun}
+        onDelete={handlers.onDeleteRun}
       />
       <Profit orders={orders} failed={failed} />
       <div className={COLUMNS}>

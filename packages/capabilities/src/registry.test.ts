@@ -9,6 +9,7 @@ const NEED_A_YES = [
   "rule_commit",
   "rule_delete",
   "bot_clear_order",
+  "bot_run_delete",
   "own_price_save",
   "job_run",
 ]

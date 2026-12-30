@@ -243,6 +243,7 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
   ],
   bot_clear_order: [{ side: "real", clientId: "x" }, /no order that got lost/],
   bot_move: [{ commit: "b".repeat(40) }, /./],
+  bot_run_delete: [{ runId: "gone" }, /No database/],
   own_price_save: [
     { ticker: "KXBTC15M-26DEC281430-30", contract: "yes", cents: 40 },
     null,

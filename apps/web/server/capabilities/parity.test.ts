@@ -40,6 +40,7 @@ const ROUTES: Record<string, CapabilityName[] | string> = {
   "bot/commands": ["bot_start", "bot_stop"],
   "bot/history": ["bot_history"],
   "bot/own-trades": ["own_price_save", "journal_read"],
+  "bot/runs/delete": ["bot_run_delete"],
   "jobs/health": ["system_health"],
   "kalshi/check": ["kalshi_check"],
   "recorder/health": ["system_health"],

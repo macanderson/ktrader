@@ -570,6 +570,27 @@ export const botEquity = ktrader.table(
   ]
 )
 
+/**
+ * The runs on paper that a person deleted. A row here is the delete: the database then
+ * removes the run with its orders, fills and equity in the same step, and refuses any other
+ * way to remove one of them. It also turns away what a bot still sends for the run. It
+ * fills in the times itself. `0012_deleted_runs` has the triggers.
+ */
+export const deletedRuns = ktrader.table(
+  "deleted_runs",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    accountId: accountIdOrOwner(),
+    runId: text("run_id").notNull(),
+    startedTs: moment("started_ts").notNull(),
+    endedTs: moment("ended_ts"),
+    deletedTs: moment("deleted_ts").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.runId] }), ...ownedBy(t.accountId)]
+)
+
 /** What one person was told, and when. */
 export const alerts = ktrader.table(
   "alerts",

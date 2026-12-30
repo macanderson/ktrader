@@ -621,6 +621,15 @@ export const CAPABILITIES = {
       real: z.string().max(200).nullable().default(null),
     }),
   }),
+  bot_run_delete: capability({
+    title: "Delete a paper run",
+    description:
+      "Asks the owner to delete one whole run on paper, with its orders, trades and profit. It cannot be undone. A run that is still going on or that used an exchange cannot be deleted, and no part of a run can be changed or deleted. bot_history has the ids.",
+    needs: "practice_bot",
+    effect: "record",
+    saidAs: ["delete"],
+    input: z.strictObject({ runId: z.string().min(1).max(200) }),
+  }),
   own_price_save: capability({
     title: "Note your own price",
     description:
