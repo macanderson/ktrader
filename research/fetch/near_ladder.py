@@ -6,7 +6,7 @@ hourly ladder.  This program fetches the few strikes of the ladder around the 15
 The strikes come from the ladder itself: from Kalshi's list of the series, or, with ``--grid``, by asking for the names that a
 grid gives.  ``100:0.01,250:0.01`` means levels one cent under every multiple of 100 and of 250 dollars, ``0.25:0.0001``
 levels a hundredth of a cent under every quarter.  The day's last ladder (17:00 in New York) can have wider steps that
-start anywhere: a third number asks for more of a finer grid.  Asking by name costs far less: a ladder can have 300 strikes.
+start anywhere: ``10:0.01:9@17`` asks for nine levels on each side of a finer grid, for that hour only.  Asking by name costs far less: a ladder can have 300 strikes.
 
 Output: ``<out>/<NAME>_markets.parquet`` (ticker, event_ticker, floor_strike, close_time, result, expiration_value, volume,
 window_ticker, window_strike) and ``<out>/<NAME>/YYYY-MM-DD.parquet`` with the columns of ``kxbtcd_candles_1m_recent.parquet``, one
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -59,13 +60,25 @@ def levels(strike: float, grids: list[list[str]], each_side: int) -> list[str]:
     return [f"{x:f}" for x in sorted(found) if x > 0]
 
 
-def by_name(api: Kalshi, series: str, windows: pd.DataFrame, grids: list[list[str]], each_side: int, pool: ThreadPoolExecutor) -> pd.DataFrame:
-    names = [f"{event_of(series, w.close_time)}-T{x}" for w in windows.itertuples() for x in levels(w.window_strike, grids, each_side)]
+def grids_of(text: str) -> list[tuple[list[str], str]]:
+    """``5:0.01,10:0.01:9@17`` -> the parts of each grid, and the New York hour it is for ("" is every hour)."""
+    return [(grid.split(":"), hour) for grid, _, hour in (x.partition("@") for x in text.split(","))]
+
+
+def by_name(api: Kalshi, series: str, windows: pd.DataFrame, grids: list[tuple[list[str], str]], each_side: int, pool: ThreadPoolExecutor) -> pd.DataFrame:
+    names = []
+    for w in windows.itertuples():
+        hour = str(w.close_time.tz_convert(EASTERN).hour)
+        wanted = [g for g, only in grids if only in ("", hour)]
+        names += [f"{event_of(series, w.close_time)}-T{x}" for x in levels(w.window_strike, wanted, each_side)]
     parts = [names[i : i + NAMES] for i in range(0, len(names), NAMES)]
+    tiers = [("/historical/markets", "historical"), ("/markets", "live")]
+    if windows["close_time"].min() > pd.Timestamp(api.get("/historical/cutoff")["market_settled_ts"]):
+        tiers = tiers[1:]
 
     def ask(part: list[str]) -> pd.DataFrame:
         frames = []
-        for path, source in (("/historical/markets", "historical"), ("/markets", "live")):
+        for path, source in tiers:
             answer = api.get(path, tickers=",".join(part), limit=1000) or {}
             frames.append(market_frame(answer.get("markets") or [], series, source))
             part = [t for t in part if t not in set(frames[-1]["ticker"])]
@@ -139,7 +152,7 @@ def main() -> None:
     a.add_argument("--windows", type=Path, required=True, help="markets file of the coin's 15-minute series")
     a.add_argument("--from", dest="start", required=True)
     a.add_argument("--to", dest="end", required=True, help="last close, UTC, included")
-    a.add_argument("--grid", default="", help="ask for strikes by name: STEP:UNDER[:HOW MANY EACH SIDE] in dollars, comma separated")
+    a.add_argument("--grid", default="", help="ask for strikes by name: STEP:UNDER[:HOW MANY EACH SIDE][@HOUR IN NEW YORK] in dollars, comma separated")
     a.add_argument("--each-side", type=int, default=2)
     a.add_argument("--minutes", type=int, default=16)
     a.add_argument("--name", required=True)
@@ -155,7 +168,7 @@ def main() -> None:
     with ThreadPoolExecutor(o.workers) as pool:
         if not file.exists():
             if o.grid:
-                found = by_name(api, o.ladder, windows, [x.split(":") for x in o.grid.split(",")], o.each_side, pool)
+                found = by_name(api, o.ladder, windows, grids_of(o.grid), o.each_side, pool)
             else:
                 found = by_list(api, o.ladder, start, end)
             atomic_write_parquet(nearest(found, windows, o.each_side), file)
@@ -165,27 +178,40 @@ def main() -> None:
         print(f"{o.name}: {len(m):,} markets of {m['event_ticker'].nunique():,} hours, {len(windows):,} hours have a 15-minute strike, {api.told()}", flush=True)
         done = {json.loads(x)["day"] for x in ledger.read_text().splitlines()} if ledger.exists() else set()
         days = m.groupby((m["close_time"] - pd.Timedelta(seconds=1)).dt.strftime("%Y-%m-%d"))
-        began = time.monotonic()
+        began, lock = time.monotonic(), threading.Lock()
 
         def archived(market: tuple[str, int]) -> list[tuple]:
             name, close = market
             answer = api.get(f"/historical/markets/{name}/candlesticks", start_ts=close - o.minutes * 60, end_ts=close, period_interval=1)
             return [candle_row(name, c) for c in (answer or {}).get("candlesticks") or [] if close - o.minutes * 60 <= c["end_period_ts"] <= close]
 
-        for day in sorted(set(days.groups) - done, reverse=True):
-            part = days.get_group(day)
-            rows = live_candles(api, part[part["source"] == "live"], o.minutes) if (part["source"] == "live").any() else []
-            rest = part[~part["ticker"].isin({r[0] for r in rows})]
-            for got in pool.map(archived, [(t, int(c.timestamp())) for t, c in zip(rest["ticker"], rest["close_time"])]):
-                rows += got
+        def save(day: str, part: pd.DataFrame, rows: list[tuple]) -> None:
             frame = rows_to_frame(rows)[list(CANDLE_COLUMNS)].drop_duplicates(["ticker", "end_period_ts"]).rename(columns={"end_period_ts": "ts"})
             frame.insert(1, "event_ticker", frame["ticker"].str.rsplit("-", n=1).str[0])
             if len(frame):
                 atomic_write_parquet(frame.sort_values(["ts", "ticker"]), folder / f"{day}.parquet")
             line = {"day": day, "markets": len(part), "with_candles": int(frame["ticker"].nunique()), "candles": len(frame)}
-            with ledger.open("a") as handle:
+            with lock, ledger.open("a") as handle:
                 handle.write(json.dumps(line) + "\n")
             print(o.name, json.dumps(line), f"{(time.monotonic() - began) / 60:.1f} min, {api.told()}", flush=True)
+
+        def live(day: str) -> tuple[str, list[tuple]]:
+            """A day that is still in the live tier takes four requests, so several days run at once."""
+            part = days.get_group(day)
+            rows = live_candles(api, part[part["source"] == "live"], o.minutes) if (part["source"] == "live").any() else []
+            if {r[0] for r in rows} >= set(part["ticker"]):
+                save(day, part, rows)
+                return day, []
+            return day, rows
+
+        for day, rows in list(pool.map(live, sorted(set(days.groups) - done, reverse=True))):
+            part = days.get_group(day)
+            rest = part[~part["ticker"].isin({r[0] for r in rows})]
+            if not rows and day in {json.loads(x)["day"] for x in (ledger.read_text().splitlines() if ledger.exists() else [])}:
+                continue
+            for got in pool.map(archived, [(t, int(c.timestamp())) for t, c in zip(rest["ticker"], rest["close_time"])]):
+                rows += got
+            save(day, part, rows)
 
 
 if __name__ == "__main__":

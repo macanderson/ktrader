@@ -130,3 +130,7 @@ def test_two_strikes_on_each_side_of_the_15_minute_strike() -> None:
     markets = pd.DataFrame({"ticker": names, "event_ticker": "KXDOGED-26OCT0108", "strike_type": "custom", "floor_strike": np.nan, "close_time": close,
                             "result": "no", "expiration_value": 0.07, "volume": 1.0, "source": "live", "settlement_ts": close})
     assert list(near_ladder.nearest(markets, windows, 2)["floor_strike"]) == [0.0699999, 0.0709999, 0.0719999, 0.0729999]
+
+
+def test_a_grid_can_be_for_one_hour_only() -> None:
+    assert near_ladder.grids_of("5:0.01,10:0.01:9@17") == [(["5", "0.01"], ""), (["10", "0.01", "9"], "17")]
