@@ -32,7 +32,7 @@ const LOOK_EVERY_MS = 250
 /** Far from a turn nothing can happen that the bot decides on, so it looks less often there. That keeps a day short. */
 const QUIET_LOOK_MS = 5 * SECOND
 const BUSY_BEFORE = 1.5 * SECOND
-const BUSY_AFTER = 7 * SECOND
+const BUSY_AFTER = 4.5 * SECOND
 
 /** One buy of the bot, with what became of it. */
 export interface BotOrder extends SentOrder {
@@ -44,6 +44,7 @@ export interface BotOrder extends SentOrder {
   filledQty: number
   /** The average price of what filled, as a YES price. */
   filledAt: number | null
+  fee: number
 }
 
 /** A process that ends and one that takes its place. */
@@ -65,6 +66,8 @@ export interface BotRun {
   limits?: Partial<RiskLimits>
   /** How long after a full quarter of a second its looks come. A look never falls on the turn itself. */
   phaseMs?: number
+  /** From one look to the next. As in `start.ts` unless said otherwise. */
+  everyMs?: number
   /** How far the bot's own clock is ahead of the true time. */
   clockAheadMs?: number
   /** Every look is asked for twice in the same moment. */
@@ -111,7 +114,8 @@ const settle = (): Promise<void> => new Promise((done) => setImmediate(done))
 
 export async function runBot(run: BotRun): Promise<BotResult> {
   const { arrivals, markets, nights, rule, settings, restart } = run
-  const { phaseMs = 90, clockAheadMs = 0, passTime } = run
+  const { phaseMs = 90, everyMs = LOOK_EVERY_MS } = run
+  const { clockAheadMs = 0, passTime } = run
   const [first, last] = [arrivals[0], arrivals.at(-1)]
   if (!first || !last) throw new Error("There is nothing to run the bot on.")
   const documents = memoryStore()
@@ -146,14 +150,16 @@ export async function runBot(run: BotRun): Promise<BotResult> {
           qty: request.qty,
           filledQty: 0,
           filledAt: null,
+          fee: 0,
         })
         return place(request)
       }
-      gateway.onFill(({ clientId, price, qty }: Fill) => {
+      gateway.onFill(({ clientId, price, qty, fee }: Fill) => {
         const order = orders.get(clientId)
         if (!order) return
         const before = (order.filledAt ?? 0) * order.filledQty
         order.filledQty += qty
+        order.fee += fee
         order.filledAt = (before + price * qty) / order.filledQty
       })
       return {
@@ -272,14 +278,14 @@ export async function runBot(run: BotRun): Promise<BotResult> {
       // Another look in the same moment, once the first one is over.
       if (run.looksTwice) await look(bot.trader)
     }
-    next = Math.max(clock, started + LOOK_EVERY_MS)
+    next = Math.max(clock, started + everyMs)
     // The looks it leaves out are the ones where nothing is near, never the first one that is.
     if (bot && !isWatching(started, waits))
       while (
-        next + LOOK_EVERY_MS <= started + QUIET_LOOK_MS &&
+        next + everyMs <= started + QUIET_LOOK_MS &&
         !isWatching(next, waits)
       )
-        next += LOOK_EVERY_MS
+        next += everyMs
     if (passTime && clock < next) {
       const passed = next - clock
       goTo(next)

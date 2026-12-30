@@ -11,7 +11,7 @@ import type {
   MarketBars,
   Rule,
 } from "@ktrader/core"
-import { BOT_REACTION } from "@ktrader/core"
+import { BOT_REACTION, PRICE_ONE } from "@ktrader/core"
 import { learnFrom, trustOn } from "@ktrader/core/learning/trust"
 import type { Night } from "@ktrader/core/learning/trust"
 import { STANDARD_FEES } from "@ktrader/core/risk/account"
@@ -33,8 +33,19 @@ export interface SentOrder {
   qty: number
 }
 
+/** What one buy of the backtest cost, without its fee. */
+export interface Fill {
+  ticker: string
+  qty: number
+  /** The average price, as a YES price. */
+  price: number
+  fee: number
+}
+
 export interface BacktestOrders {
   orders: SentOrder[]
+  /** The buys, in the order they filled. */
+  fills: Fill[]
   nights: Night[]
   result: BacktestResult
   account: AccountResult
@@ -59,6 +70,7 @@ export function ordersOfBacktest(
   })
   const { nights } = learnFrom(null, all)
   const orders: SentOrder[] = []
+  const fills: Fill[] = []
   const account = runAccount({
     rule,
     markets: traded.filter(({ kind }) => kind === rule.market),
@@ -67,8 +79,8 @@ export function ordersOfBacktest(
     settings,
     fees: STANDARD_FEES,
     seed: 1,
-    start: (market: MarketBars, { sizeOf, fit }) =>
-      startReplay(market, {
+    start(market: MarketBars, { sizeOf, fit }) {
+      const steps = startReplay(market, {
         rule,
         delayMs: BOT_REACTION.delayMs,
         fees: STANDARD_FEES,
@@ -89,7 +101,25 @@ export function ordersOfBacktest(
             })
           return qty
         },
-      }),
+      })
+      return {
+        ...steps,
+        step() {
+          const before = steps.position()
+          steps.step()
+          const after = steps.position()
+          const qty = Math.abs(after.qty) - Math.abs(before.qty)
+          if (qty <= 0) return
+          const paid = (after.cost - before.cost) / qty
+          fills.push({
+            ticker: market.ticker,
+            qty,
+            price: after.qty > 0 ? paid : PRICE_ONE - paid,
+            fee: after.fees - before.fees,
+          })
+        },
+      }
+    },
   })
-  return { orders, nights, result, account }
+  return { orders, fills, nights, result, account }
 }
