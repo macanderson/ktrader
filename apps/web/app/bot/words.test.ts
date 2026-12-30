@@ -1436,10 +1436,10 @@ describe("the measured edge on the Setup tab", () => {
       value: "−$6.00",
       amount: -6_000_000,
     })
-    // With none of the edge the bot still buys one contract on a signal.
+    // With none of the edge the bot still buys a hundredth of a contract on a signal.
     expect(lost?.figures[2]).toEqual({
       label: "Stakes are at",
-      value: "1 contract",
+      value: "0.01 contracts",
       note: "On each signal",
     })
     const stakes = (share: number) =>

@@ -302,8 +302,9 @@ function stakeFigure({ follows, share }: EdgeStatus): Figure {
       value: "100%",
       note: "They do not follow the measured edge",
     }
-  // With none of the edge the bot still buys one contract on a signal: it never stops measuring.
-  if (share <= 0) return { label, value: "1 contract", note: "On each signal" }
+  // With none of the edge the bot still buys a hundredth of a contract on a signal: it never stops measuring.
+  if (share <= 0)
+    return { label, value: "0.01 contracts", note: "On each signal" }
   return {
     label,
     value: share >= 1 ? "100%" : sharePercent(share),

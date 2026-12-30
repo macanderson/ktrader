@@ -6,6 +6,7 @@
  * hundredths of a percent, so nothing is lost between the form and the bot.
  */
 import type { BotControl, Micros, RiskLimits, Rule } from "@ktrader/core"
+import { contractsText } from "@ktrader/core/orders"
 import { hasDefaultLimits } from "@ktrader/core/bot"
 import type {
   BotMoney,
@@ -28,7 +29,7 @@ import {
   REAL_MONEY,
   SHARE_NAMES,
 } from "@ktrader/core/money"
-import { DOLLAR } from "@ktrader/core/units"
+import { CONTRACT, DOLLAR } from "@ktrader/core/units"
 import { cents, dollars, odds } from "@ktrader/ui/lib/format"
 
 import type { BotReading, MoneySettings } from "./api"
@@ -50,6 +51,7 @@ import {
   shareWords,
   SUMS_ONLY,
 } from "./limits"
+import { paidDollars } from "./small-money"
 
 const MOST_DOLLARS = 1_000_000 * DOLLAR
 
@@ -346,11 +348,11 @@ export function exampleWords(rule: Rule): string {
   return `The numbers of this example are made up: YES is offered at ${cents(price)}, and the strategy puts it at ${odds(chance)}.${pays}`
 }
 
-/** A line of the example in words: "12 contracts for $9.73", or that no order would leave. */
+/** A line of the example in words: "12.66 contracts for $10.27", "0.01 contracts for under 1¢", or that no order would leave. */
 export const nextTradeWords = ({ contracts, cost }: ExampleTrade): string =>
   contracts === 0
     ? "No trade"
-    : `${contracts.toLocaleString("en-US")} ${contracts === 1 ? "contract" : "contracts"} for ${dollars(cost)}`
+    : `${contractsText(Math.round(contracts * CONTRACT))} ${contracts === 1 ? "contract" : "contracts"} for ${paidDollars(cost)}`
 
 /** Whether these settings hold something that only a bot from the time of shares can read. */
 export const needsShares = (
