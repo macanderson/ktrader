@@ -255,6 +255,10 @@ The Strategies page (`apps/web/app/strategies/load.ts`) puts these results next 
 backtests and to what the two bots made, and assigns a version to a bot. `docs/bot.md` says
 what a bot then does.
 
+## The agent
+
+`docs/agent.md` describes it, with MCP, the command line and the approval of changes.
+
 ## Records and learning
 
 Every minute a scheduled job writes a `Prediction` for each contract being
@@ -350,7 +354,8 @@ parts are in `apps/web/lib/owner/session.ts` and take the time as an argument.
 `apps/web/lib/public-files.ts` (icons, manifest, start screens, link preview,
 offline page and service worker), and `/api/cron/*`. The jobs keep their own check: Vercel calls them with
 `CRON_SECRET` and without a cookie. `/api/recorder/health` needs a session or
-`CRON_SECRET`, so that a monitor can ask. The sample gallery under `/kit` does
+`CRON_SECRET`, so that a monitor can ask. `/api/mcp` and `/api/capabilities` take a session or
+`AGENT_ACCESS_TOKEN` (`docs/agent.md`). The sample gallery under `/kit` does
 not exist on the production site: it answers `404` there, with a session too.
 Everywhere else it needs a session like any page. It shows made-up data, but it
 sits in the app's frame, which opens the live stream.
@@ -519,6 +524,9 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `OWNER_ACCESS_KEY`                                    | web      | Signing in. At least 32 characters                 |
 | `OWNER_LOCK`                                          | web      | `off` opens a production build on your own machine |
 | `BOT_ALLOW_DEMO`                                      | bot      | Trading on Kalshi's demo exchange, and only there  |
+| `OPENROUTER_API_KEY`, `STELLA_URL`, `STELLA_TOKEN`    | web      | The in-app agent (`docs/agent.md`)                 |
+| `AGENT_ACCESS_TOKEN`                                  | web      | MCP and the command line                           |
+| `AGENT_MODELS`, `AGENT_TURN_LIMIT_USD`                | web      | Other models, or another limit for one message     |
 
 Every one is optional but `OWNER_ACCESS_KEY` on a production build: without it
 the app stays locked for everybody (see "The owner lock"). `pnpm dev` is open
