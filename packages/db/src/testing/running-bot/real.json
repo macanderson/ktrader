@@ -1,0 +1,639 @@
+{
+  "leftAt": 1799168522556,
+  "documents": {
+    "bot/owner/real/commands/2027-01.json": {
+      "entries": [
+        {
+          "id": "command-1",
+          "ts": 1799168460142,
+          "userId": "owner",
+          "command": {
+            "kind": "assign",
+            "strategy": "version:learned-odds@4"
+          },
+          "outcome": {
+            "kind": "done",
+            "ts": 1799168460178,
+            "revision": 1799168460142
+          }
+        },
+        {
+          "id": "command-2",
+          "ts": 1799168460203,
+          "userId": "owner",
+          "command": {
+            "kind": "arm",
+            "forMs": null
+          },
+          "outcome": {
+            "kind": "done",
+            "ts": 1799168460214,
+            "revision": 1799168460203
+          }
+        }
+      ]
+    },
+    "bot/owner/real/control.json": {
+      "clearedOrders": [],
+      "revision": 1799168460203,
+      "updatedTs": 1799168460203,
+      "enabled": true,
+      "plan": {
+        "kind": "rule",
+        "rule": {
+          "version": 1,
+          "market": "updown",
+          "entry": {
+            "kind": "edge",
+            "minEdge": 1,
+            "odds": "blended"
+          },
+          "filters": {
+            "maxSpread": 3,
+            "hours": null,
+            "skipNews": true,
+            "secondsLeft": {
+              "min": 120,
+              "max": 840
+            },
+            "price": {
+              "min": 70,
+              "max": 98
+            }
+          },
+          "order": {
+            "kind": "take",
+            "maxSlippage": 0
+          },
+          "exit": {
+            "target": null,
+            "stop": null,
+            "after": null,
+            "beforeClose": null,
+            "onReversal": false,
+            "targetStyle": "take"
+          },
+          "size": {
+            "kind": "contracts",
+            "contracts": 1
+          },
+          "maxEntries": 13,
+          "cooldown": 60,
+          "every": 60
+        },
+        "counted": false,
+        "checksum": null
+      },
+      "mode": "live",
+      "limits": {
+        "maxOrderContracts": 10,
+        "maxMarketLoss": null,
+        "maxOpenLoss": null,
+        "maxDailyLoss": 60000000,
+        "maxTotalLoss": null,
+        "maxDrawdown": null,
+        "maxOrdersPerMinute": null,
+        "maxOpenOrders": null,
+        "maxQuoteAgeMs": 5000,
+        "minSecondsToClose": 5
+      },
+      "armedTs": 1799168460203,
+      "armedUntil": null,
+      "flattenOnStop": false,
+      "money": {
+        "bankroll": 0,
+        "openedTs": 0,
+        "sizing": {
+          "kind": "contracts",
+          "contracts": 10
+        },
+        "minTrade": 0,
+        "maxTrade": null
+      }
+    },
+    "bot/owner/real/signals/0000000001.jsonl": [
+      "{\"seq\":1,\"prev\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"hash\":\"5cc8af1bf9fe0b255d3c7dbf4f21a198edc178a4edcaca6080644d1673515ea0\",\"line\":{\"kind\":\"run\",\"ts\":1799168460664,\"runId\":\"mmyiyg514\",\"mode\":\"live\",\"rule\":{\"checksum\":\"r1-0777cd13f675da1e3104c1d205a5\",\"counted\":false,\"behaviour\":\"r2-1724da593b413819f51f21781cef\"},\"limits\":{\"maxOrderContracts\":10,\"maxMarketLoss\":null,\"maxOpenLoss\":null,\"maxDailyLoss\":60000000,\"maxTotalLoss\":null,\"maxDrawdown\":null,\"maxOrdersPerMinute\":null,\"maxOpenOrders\":null,\"maxQuoteAgeMs\":5000,\"minSecondsToClose\":5}}}",
+      "{\"seq\":2,\"prev\":\"5cc8af1bf9fe0b255d3c7dbf4f21a198edc178a4edcaca6080644d1673515ea0\",\"hash\":\"aedd455e64cd4e4baf31ee0eda7efa13129a4bec47b9937810cd3755cda74316\",\"line\":{\"kind\":\"signal\",\"ts\":1799168521000,\"runId\":\"mmyiyg514\",\"ticker\":\"KXBTC15M-27JAN051215-15\",\"closeTs\":1799169300000,\"side\":\"yes\",\"reason\":\"The odds beat the price.\",\"quote\":{\"ts\":1799168521000,\"bid\":7800,\"bidQty\":5000,\"ask\":8000,\"askQty\":5000},\"book\":{\"ts\":1799168521000,\"bids\":[[7800,5000]],\"asks\":[[8000,5000]]},\"model\":0.93,\"blended\":0.93,\"index\":null,\"order\":{\"clientId\":\"mmyiyg514-KXBTC15M-27JAN051215-15-1\",\"book\":\"bid\",\"price\":8000,\"qty\":1000,\"expiresTs\":1799168524000},\"refused\":null}}",
+      "{\"seq\":3,\"prev\":\"aedd455e64cd4e4baf31ee0eda7efa13129a4bec47b9937810cd3755cda74316\",\"hash\":\"5ed6bffdc3dd52bc88ffb125e5d562d3c1ecd3f0830d381917f00b58ae2e2002\",\"line\":{\"kind\":\"signal\",\"ts\":1799168521000,\"runId\":\"mmyiyg514\",\"ticker\":\"KXBTC15M-27JAN051214-14\",\"closeTs\":1799169240000,\"side\":\"yes\",\"reason\":\"The odds beat the price.\",\"quote\":{\"ts\":1799168521000,\"bid\":7800,\"bidQty\":5000,\"ask\":8000,\"askQty\":5000},\"book\":{\"ts\":1799168521000,\"bids\":[[7800,5000]],\"asks\":[[8000,5000]]},\"model\":0.93,\"blended\":0.93,\"index\":null,\"order\":{\"clientId\":\"mmyiyg514-KXBTC15M-27JAN051214-14-1\",\"book\":\"bid\",\"price\":8000,\"qty\":1000,\"expiresTs\":1799168524000},\"refused\":null}}",
+      "{\"seq\":4,\"prev\":\"5ed6bffdc3dd52bc88ffb125e5d562d3c1ecd3f0830d381917f00b58ae2e2002\",\"hash\":\"c005eb564dc3838b2464aca490fbd2b282e82cb6d2865dd513fef15b21489532\",\"line\":{\"kind\":\"fill\",\"ts\":1799168521063,\"signal\":2,\"clientId\":\"mmyiyg514-KXBTC15M-27JAN051215-15-1\",\"price\":8000,\"qty\":1000,\"fee\":112000,\"maker\":false,\"fillTs\":1799168521060}}",
+      "{\"seq\":5,\"prev\":\"c005eb564dc3838b2464aca490fbd2b282e82cb6d2865dd513fef15b21489532\",\"hash\":\"ac73510dc2674aed216a7b8290adaa5a223b79266101d9de8e5384e4f786ae9e\",\"line\":{\"kind\":\"order\",\"ts\":1799168521063,\"signal\":2,\"clientId\":\"mmyiyg514-KXBTC15M-27JAN051215-15-1\",\"status\":\"filled\",\"filledQty\":1000,\"error\":null}}",
+      "{\"seq\":6,\"prev\":\"ac73510dc2674aed216a7b8290adaa5a223b79266101d9de8e5384e4f786ae9e\",\"hash\":\"2a249330f471fcd0b2a28dd80178110aae2e0b40ff47d5fe9c1b6bd28b90ee8a\",\"line\":{\"kind\":\"fill\",\"ts\":1799168521103,\"signal\":3,\"clientId\":\"mmyiyg514-KXBTC15M-27JAN051214-14-1\",\"price\":8000,\"qty\":1000,\"fee\":112000,\"maker\":false,\"fillTs\":1799168521062}}",
+      "{\"seq\":7,\"prev\":\"2a249330f471fcd0b2a28dd80178110aae2e0b40ff47d5fe9c1b6bd28b90ee8a\",\"hash\":\"6a7faa5bf5b3984c61d65ca8bfbde06feb97ca060b057cf225e60670863c0d23\",\"line\":{\"kind\":\"order\",\"ts\":1799168521103,\"signal\":3,\"clientId\":\"mmyiyg514-KXBTC15M-27JAN051214-14-1\",\"status\":\"filled\",\"filledQty\":1000,\"error\":null}}"
+    ],
+    "bot/owner/real/state.json": {
+      "version": 1,
+      "mode": "live",
+      "shelved": {},
+      "run": {
+        "id": "mmyiyg514",
+        "mode": "live",
+        "startedTs": 1799168460664,
+        "endedTs": null,
+        "stopReason": null,
+        "note": "",
+        "rule": {
+          "version": 1,
+          "market": "updown",
+          "entry": {
+            "kind": "edge",
+            "minEdge": 1,
+            "odds": "blended"
+          },
+          "filters": {
+            "maxSpread": 3,
+            "hours": null,
+            "skipNews": true,
+            "secondsLeft": {
+              "min": 120,
+              "max": 840
+            },
+            "price": {
+              "min": 70,
+              "max": 98
+            }
+          },
+          "order": {
+            "kind": "take",
+            "maxSlippage": 0
+          },
+          "exit": {
+            "target": null,
+            "stop": null,
+            "after": null,
+            "beforeClose": null,
+            "onReversal": false,
+            "targetStyle": "take"
+          },
+          "size": {
+            "kind": "contracts",
+            "contracts": 1
+          },
+          "maxEntries": 13,
+          "cooldown": 60,
+          "every": 60
+        },
+        "checksum": "r1-0777cd13f675da1e3104c1d205a5",
+        "counted": false,
+        "carried": 0,
+        "limits": {
+          "maxOrderContracts": 10,
+          "maxMarketLoss": null,
+          "maxOpenLoss": null,
+          "maxDailyLoss": 60000000,
+          "maxTotalLoss": null,
+          "maxDrawdown": null,
+          "maxOrdersPerMinute": null,
+          "maxOpenOrders": null,
+          "maxQuoteAgeMs": 5000,
+          "minSecondsToClose": 5
+        },
+        "behaviour": "r2-1724da593b413819f51f21781cef"
+      },
+      "account": {
+        "start": 1000000000,
+        "cash": 983776000,
+        "positions": {
+          "KXBTC15M-27JAN051215-15": {
+            "ticker": "KXBTC15M-27JAN051215-15",
+            "qty": 1000,
+            "cost": 8000000,
+            "realized": 0,
+            "fees": 112000
+          },
+          "KXBTC15M-27JAN051214-14": {
+            "ticker": "KXBTC15M-27JAN051214-14",
+            "qty": 1000,
+            "cost": 8000000,
+            "realized": 0,
+            "fees": 112000
+          }
+        },
+        "results": {},
+        "settled": {},
+        "trades": {
+          "KXBTC15M-27JAN051215-15": {
+            "base": {
+              "ticker": "KXBTC15M-27JAN051215-15",
+              "qty": 0,
+              "cost": 0,
+              "realized": 0,
+              "fees": 0
+            },
+            "fills": [
+              {
+                "id": "trade-4",
+                "ts": 1799168521060,
+                "book": "bid",
+                "price": 8000,
+                "qty": 1000,
+                "fee": 112000
+              }
+            ]
+          },
+          "KXBTC15M-27JAN051214-14": {
+            "base": {
+              "ticker": "KXBTC15M-27JAN051214-14",
+              "qty": 0,
+              "cost": 0,
+              "realized": 0,
+              "fees": 0
+            },
+            "fills": [
+              {
+                "id": "trade-7",
+                "ts": 1799168521062,
+                "book": "bid",
+                "price": 8000,
+                "qty": 1000,
+                "fee": 112000
+              }
+            ]
+          }
+        },
+        "fees": 224000,
+        "days": {
+          "2027-01-05": -224000
+        },
+        "peak": 0,
+        "fillIds": ["trade-4", "trade-7"]
+      },
+      "ledger": {
+        "mmyiyg514-KXBTC15M-27JAN051215-15-1": {
+          "order": {
+            "ticker": "KXBTC15M-27JAN051215-15",
+            "book": "bid",
+            "price": 8000,
+            "qty": 1000,
+            "tif": "gtc",
+            "postOnly": false,
+            "reduceOnly": false,
+            "expiresTs": 1799168524000,
+            "reason": "The odds beat the price.",
+            "clientId": "mmyiyg514-KXBTC15M-27JAN051215-15-1",
+            "orderId": "order-2",
+            "status": "filled",
+            "filledQty": 1000,
+            "avgPrice": 8000,
+            "fees": 112000,
+            "createdTs": 1799168521000,
+            "updatedTs": 1799168521061,
+            "error": null
+          },
+          "until": 1799168524000,
+          "booked": 1000,
+          "mayHaveClosed": 0
+        },
+        "mmyiyg514-KXBTC15M-27JAN051214-14-1": {
+          "order": {
+            "ticker": "KXBTC15M-27JAN051214-14",
+            "book": "bid",
+            "price": 8000,
+            "qty": 1000,
+            "tif": "gtc",
+            "postOnly": false,
+            "reduceOnly": false,
+            "expiresTs": 1799168524000,
+            "reason": "The odds beat the price.",
+            "clientId": "mmyiyg514-KXBTC15M-27JAN051214-14-1",
+            "orderId": "order-5",
+            "status": "filled",
+            "filledQty": 1000,
+            "avgPrice": 8000,
+            "fees": 112000,
+            "createdTs": 1799168521000,
+            "updatedTs": 1799168521082,
+            "error": null
+          },
+          "until": 1799168524000,
+          "booked": 1000,
+          "mayHaveClosed": 0
+        }
+      },
+      "booked": {
+        "mmyiyg514-KXBTC15M-27JAN051215-15-1": {
+          "value": 8000000,
+          "fees": 112000
+        },
+        "mmyiyg514-KXBTC15M-27JAN051214-14-1": {
+          "value": 8000000,
+          "fees": 112000
+        }
+      },
+      "fills": {
+        "KXBTC15M-27JAN051215-15": ["trade-4"],
+        "KXBTC15M-27JAN051214-14": ["trade-7"]
+      },
+      "rules": {
+        "KXBTC15M-27JAN051215-15": {
+          "entries": 1,
+          "sent": 1,
+          "pausedUntil": 1799168580000,
+          "attempt": null,
+          "trade": null,
+          "realized": 0,
+          "canceled": {}
+        },
+        "KXBTC15M-27JAN051214-14": {
+          "entries": 1,
+          "sent": 1,
+          "pausedUntil": 1799168580000,
+          "attempt": null,
+          "trade": null,
+          "realized": 0,
+          "canceled": {}
+        }
+      },
+      "markets": {
+        "KXBTC15M-27JAN051215-15": {
+          "ticker": "KXBTC15M-27JAN051215-15",
+          "eventTicker": "KXBTC15M-27JAN051215",
+          "seriesTicker": "KXBTC15M",
+          "kind": "updown",
+          "title": "BTC price up in next 15 mins?",
+          "label": "Up",
+          "openTs": 1799168400000,
+          "closeTs": 1799169300000,
+          "floorStrike": 60000,
+          "capStrike": null,
+          "floorInclusive": true,
+          "bands": [
+            {
+              "from": 10,
+              "to": 1000,
+              "step": 10
+            },
+            {
+              "from": 1000,
+              "to": 9000,
+              "step": 100
+            },
+            {
+              "from": 9000,
+              "to": 9990,
+              "step": 10
+            }
+          ],
+          "fees": {
+            "kind": "quadratic",
+            "multiplier": 1
+          },
+          "shard": 2,
+          "status": "open",
+          "result": null,
+          "settledAt": null
+        },
+        "KXBTC15M-27JAN051214-14": {
+          "ticker": "KXBTC15M-27JAN051214-14",
+          "eventTicker": "KXBTC15M-27JAN051215",
+          "seriesTicker": "KXBTC15M",
+          "kind": "updown",
+          "title": "BTC price up in next 15 mins?",
+          "label": "Up",
+          "openTs": 1799168400000,
+          "closeTs": 1799169240000,
+          "floorStrike": 60000,
+          "capStrike": null,
+          "floorInclusive": true,
+          "bands": [
+            {
+              "from": 10,
+              "to": 1000,
+              "step": 10
+            },
+            {
+              "from": 1000,
+              "to": 9000,
+              "step": 100
+            },
+            {
+              "from": 9000,
+              "to": 9990,
+              "step": 10
+            }
+          ],
+          "fees": {
+            "kind": "quadratic",
+            "multiplier": 1
+          },
+          "shard": 2,
+          "status": "open",
+          "result": null,
+          "settledAt": null
+        }
+      },
+      "results": {},
+      "signals": {
+        "head": {
+          "seq": 7,
+          "hash": "6a7faa5bf5b3984c61d65ca8bfbde06feb97ca060b057cf225e60670863c0d23"
+        },
+        "outbox": [],
+        "watching": [
+          {
+            "seq": 2,
+            "ts": 1799168521000,
+            "ticker": "KXBTC15M-27JAN051215-15",
+            "closeTs": 1799169300000,
+            "clientId": "mmyiyg514-KXBTC15M-27JAN051215-15-1",
+            "isOver": true,
+            "quoted": []
+          },
+          {
+            "seq": 3,
+            "ts": 1799168521000,
+            "ticker": "KXBTC15M-27JAN051214-14",
+            "closeTs": 1799169240000,
+            "clientId": "mmyiyg514-KXBTC15M-27JAN051214-14-1",
+            "isOver": true,
+            "quoted": []
+          }
+        ],
+        "refused": {}
+      },
+      "unsaved": {
+        "orders": [],
+        "fills": []
+      },
+      "lease": {
+        "holder": "shift-1",
+        "startedTs": 1799168460024,
+        "endsTs": null,
+        "leaseUntil": 1799168523529
+      },
+      "pastRuns": [],
+      "equity": [],
+      "signalBreak": null,
+      "paperOpenedTs": 0,
+      "shares": {
+        "KXBTC15M-27JAN051215-15": {
+          "mmyiyg514": {
+            "ticker": "KXBTC15M-27JAN051215-15",
+            "qty": 1000,
+            "cost": 8000000,
+            "realized": 0,
+            "fees": 112000
+          }
+        },
+        "KXBTC15M-27JAN051214-14": {
+          "mmyiyg514": {
+            "ticker": "KXBTC15M-27JAN051214-14",
+            "qty": 1000,
+            "cost": 8000000,
+            "realized": 0,
+            "fees": 112000
+          }
+        }
+      },
+      "signalOf": {
+        "mmyiyg514-KXBTC15M-27JAN051215-15-1": 2,
+        "mmyiyg514-KXBTC15M-27JAN051214-14-1": 3
+      },
+      "groups": ["group-1"]
+    },
+    "bot/owner/real/status.json": {
+      "runId": "mmyiyg514",
+      "heartbeatTs": 1799168522329,
+      "revision": 1799168460203,
+      "mode": "live",
+      "state": "running",
+      "stopReason": null,
+      "note": "Trading the rule r1-0777cd13f675da1e3104c1d205a5 on real money.",
+      "openEnds": true,
+      "limits": {
+        "maxOrderContracts": 10,
+        "maxMarketLoss": null,
+        "maxOpenLoss": null,
+        "maxDailyLoss": 60000000,
+        "maxTotalLoss": null,
+        "maxDrawdown": null,
+        "maxOrdersPerMinute": null,
+        "maxOpenOrders": null,
+        "maxQuoteAgeMs": 5000,
+        "minSecondsToClose": 5
+      },
+      "cash": 983776000,
+      "atRisk": 16000000,
+      "pnlToday": -224000,
+      "pnlTotal": -224000,
+      "pnlRun": -224000,
+      "feesTotal": 224000,
+      "drawdown": 224000,
+      "openOrders": [],
+      "positions": [
+        {
+          "ticker": "KXBTC15M-27JAN051215-15",
+          "qty": 1000,
+          "cost": 8000000,
+          "realized": 0,
+          "fees": 112000
+        },
+        {
+          "ticker": "KXBTC15M-27JAN051214-14",
+          "qty": 1000,
+          "cost": 8000000,
+          "realized": 0,
+          "fees": 112000
+        }
+      ],
+      "armedUntil": null,
+      "rule": {
+        "checksum": "r1-0777cd13f675da1e3104c1d205a5",
+        "counted": false
+      },
+      "strategy": "03c805ae7066ae932ea7ff731b77930e91137ec1a15d55e26d51beab657da2b4",
+      "shift": {
+        "holder": "shift-1",
+        "startedTs": 1799168460024,
+        "endsTs": null,
+        "leaseUntil": 1799168523529
+      },
+      "signals": {
+        "seq": 7,
+        "hash": "6a7faa5bf5b3984c61d65ca8bfbde06feb97ca060b057cf225e60670863c0d23"
+      },
+      "problem": null,
+      "unsold": null,
+      "money": {
+        "bankroll": 0,
+        "openedTs": 0,
+        "sizing": {
+          "kind": "contracts",
+          "contracts": 10
+        },
+        "minTrade": 0,
+        "maxTrade": null
+      },
+      "paperOpenedTs": 0,
+      "prices": {
+        "source": "kalshi",
+        "lastTs": 1799168521000
+      },
+      "positionsCheckedTs": 1799168522308,
+      "quietSinceTs": null,
+      "turns": [
+        {
+          "ticker": "KXBTC15M-27JAN051215-15",
+          "openTs": 1799168400000,
+          "closeTs": 1799169300000,
+          "turn": 1799168520000,
+          "ts": 1799168521000,
+          "ageMs": 0,
+          "side": "yes",
+          "why": null,
+          "qty": 1000,
+          "limit": 8000,
+          "highest": 9140,
+          "needed": 100,
+          "sides": [
+            {
+              "side": "yes",
+              "odds": 0.93,
+              "price": 8000,
+              "edge": 1188,
+              "meets": true
+            },
+            {
+              "side": "no",
+              "odds": 0.06999999999999995,
+              "price": 2200,
+              "edge": -1620.1200000000006,
+              "meets": false
+            }
+          ],
+          "refused": null
+        },
+        {
+          "ticker": "KXBTC15M-27JAN051214-14",
+          "openTs": 1799168400000,
+          "closeTs": 1799169240000,
+          "turn": 1799168520000,
+          "ts": 1799168521000,
+          "ageMs": 0,
+          "side": "yes",
+          "why": null,
+          "qty": 1000,
+          "limit": 8000,
+          "highest": 9140,
+          "needed": 100,
+          "sides": [
+            {
+              "side": "yes",
+              "odds": 0.93,
+              "price": 8000,
+              "edge": 1188,
+              "meets": true
+            },
+            {
+              "side": "no",
+              "odds": 0.06999999999999995,
+              "price": 2200,
+              "edge": -1620.1200000000006,
+              "meets": false
+            }
+          ],
+          "refused": null
+        }
+      ]
+    }
+  }
+}
