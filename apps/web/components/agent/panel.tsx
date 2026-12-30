@@ -9,23 +9,17 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@ktrader/ui/components/sheet"
-import { Textarea } from "@ktrader/ui/components/textarea"
-import { cn } from "@ktrader/ui/lib/utils"
-import {
-  ArrowUpIcon,
-  CheckIcon,
-  LoaderCircleIcon,
-  MessageSquareTextIcon,
-  SquareIcon,
-  SquarePenIcon,
-  XIcon,
-} from "lucide-react"
+import { LoadingMark, LoadingSteps } from "@ktrader/ui/kit/brand"
+import { StellaIcon, StellaLockup } from "@ktrader/ui/kit/stella"
+import { CheckIcon, SquarePenIcon, XIcon } from "lucide-react"
+import Link from "next/link"
 import * as React from "react"
 
 import { Approval } from "@/components/agent/approval"
 import { AgentChart } from "@/components/agent/chart"
-import { AgentProblem, sendMessage } from "@/lib/agent/client"
-import { LONGEST_MESSAGE } from "@/lib/agent/conversation"
+import { Composer } from "@/components/agent/composer"
+import { readAgentSettings, sendMessage, wordsOf } from "@/lib/agent/client"
+import type { AgentSettingsShown } from "@/lib/agent/provider"
 import {
   ask,
   finished,
@@ -36,6 +30,7 @@ import {
   say,
   type Thread,
 } from "@/lib/agent/thread"
+import { settingsPath } from "@/lib/settings/registry"
 
 const STORED = "ktrader-agent"
 
@@ -47,10 +42,6 @@ const IDEAS = [
 ]
 
 const newThread = (): Thread => ({ id: crypto.randomUUID(), items: [] })
-const wordsOf = (error: unknown): string =>
-  error instanceof AgentProblem
-    ? error.message
-    : "Something went wrong on this page. Load it again."
 
 /** The agent, one button away on every page. */
 export function AgentPanel() {
@@ -68,7 +59,7 @@ export function AgentPanel() {
           />
         }
       >
-        <MessageSquareTextIcon aria-hidden="true" />
+        <StellaIcon />
         <span className="max-sm:sr-only">Agent</span>
       </SheetTrigger>
       <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
@@ -83,7 +74,9 @@ function Conversation() {
   const [thread, setThread] = React.useState<Thread>(
     () => parseThread(sessionStorage.getItem(STORED)) ?? newThread()
   )
-  const [draft, setDraft] = React.useState("")
+  const [settings, setSettings] = React.useState<AgentSettingsShown | null>(
+    null
+  )
   const [isBusy, setBusy] = React.useState(false)
   const turn = React.useRef<AbortController | null>(null)
   const end = React.useRef<HTMLDivElement>(null)
@@ -105,13 +98,17 @@ function Conversation() {
 
   React.useEffect(() => () => turn.current?.abort(), [])
 
+  React.useEffect(() => {
+    // Without them the message still goes out, and the server says what is wrong.
+    readAgentSettings().then(setSettings, () => undefined)
+  }, [])
+
   async function send(text: string): Promise<void> {
     const message = text.trim()
     if (message === "" || isBusy) return
     const stop = new AbortController()
     turn.current = stop
     setBusy(true)
-    setDraft("")
     setThread((before) => ask(before, message))
     try {
       await sendMessage(
@@ -119,6 +116,7 @@ function Conversation() {
           conversation: thread.id,
           message,
           history: historyOf(thread),
+          ...thread.picked,
         },
         (sent) => setThread((before) => receive(before, sent)),
         stop.signal
@@ -137,7 +135,10 @@ function Conversation() {
   return (
     <>
       <SheetHeader className="border-b pr-24">
-        <SheetTitle>Agent</SheetTitle>
+        <SheetTitle>
+          <StellaLockup className="mb-1.5" />
+          <span className="sr-only">, the agent of ktrader</span>
+        </SheetTitle>
         <SheetDescription>
           It can look at everything and run ktrader for you. It cannot send
           money away.
@@ -186,73 +187,47 @@ function Conversation() {
         {isBusy &&
           last?.kind !== "tool" &&
           !(last && length > 0 && last.kind === "agent") && (
-            <p className="flex items-center gap-1.5 text-ui text-muted-foreground">
-              <LoaderCircleIcon
-                aria-hidden="true"
-                className="size-3.5 motion-safe:animate-spin"
-              />
+            <p className="flex items-center gap-2 text-ui text-muted-foreground">
+              <LoadingMark className="h-6" />
               Thinking
             </p>
           )}
         <div ref={end} />
       </div>
-      <form
-        className="flex items-end gap-2 border-t p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
-        onSubmit={(event) => {
-          event.preventDefault()
-          void send(draft)
-        }}
-      >
-        <Textarea
-          aria-label="Message to the agent"
-          placeholder="Ask or tell it something"
-          value={draft}
-          maxLength={LONGEST_MESSAGE}
-          rows={1}
-          className="max-h-40 min-h-10 flex-1 resize-none"
-          onChange={({ target }) => setDraft(target.value)}
-          onKeyDown={(event) => {
-            // Enter also ends a word in an input method for other scripts.
-            if (
-              event.key !== "Enter" ||
-              event.shiftKey ||
-              event.nativeEvent.isComposing
-            )
-              return
-            event.preventDefault()
-            void send(draft)
-          }}
-        />
-        {isBusy ? (
-          <Button
-            type="button"
-            variant="outline"
-            aria-label="Stop"
-            className="size-10 pointer-coarse:size-11"
-            onClick={() => turn.current?.abort()}
-          >
-            <SquareIcon aria-hidden="true" />
-          </Button>
-        ) : (
-          <Button
-            type="submit"
-            aria-label="Send"
-            className="size-10 pointer-coarse:size-11"
-            disabled={draft.trim() === ""}
-          >
-            <ArrowUpIcon aria-hidden="true" />
-          </Button>
-        )}
-      </form>
+      {settings && <Missing settings={settings} />}
+      <Composer
+        settings={settings}
+        picked={thread.picked ?? {}}
+        onPick={(picked) => setThread((before) => ({ ...before, picked }))}
+        isBusy={isBusy}
+        onSend={(text) => void send(text)}
+        onStop={() => turn.current?.abort()}
+      />
     </>
   )
 }
 
-const TOOL_ICONS = {
-  started: LoaderCircleIcon,
-  done: CheckIcon,
-  failed: XIcon,
+/** What has to be done before the agent can answer at all. */
+function Missing({ settings }: { settings: AgentSettingsShown }) {
+  const { state } = settings.providers[settings.used].key
+  const needsKey = state === "none" || state === "unreadable"
+  if (!needsKey && settings.lacks.length === 0) return null
+  return (
+    <p className="mx-3 mb-3 rounded-lg bg-warn-wash px-3 py-2 text-ui">
+      {needsKey
+        ? "The agent needs the key of a model provider. "
+        : "The agent's own server is not connected yet. "}
+      <Link
+        href={settingsPath("agent")}
+        className="font-medium underline underline-offset-3"
+      >
+        Open its settings
+      </Link>
+    </p>
+  )
 }
+
+const TOOL_ICONS = { done: CheckIcon, failed: XIcon }
 const TOOL_WORDS = { started: "", done: "", failed: ", did not work" }
 
 function Entry({ item }: { item: Item }) {
@@ -277,16 +252,14 @@ function Entry({ item }: { item: Item }) {
     case "event":
       return null
     case "tool": {
-      const Icon = TOOL_ICONS[item.state]
+      const Icon = item.state === "started" ? null : TOOL_ICONS[item.state]
       return (
         <p className="-my-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-          <Icon
-            aria-hidden="true"
-            className={cn(
-              "size-3.5 shrink-0",
-              item.state === "started" && "motion-safe:animate-spin"
-            )}
-          />
+          {Icon ? (
+            <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+          ) : (
+            <LoadingSteps />
+          )}
           {item.title}
           {TOOL_WORDS[item.state]}
         </p>
@@ -299,10 +272,11 @@ function Entry({ item }: { item: Item }) {
     case "cost":
       return (
         <p className="-mt-1 figure text-2xs text-muted-foreground">
-          {item.costUsd < 0.0001
-            ? "Less than $0.0001"
-            : `$${item.costUsd.toFixed(4)}`}
-          , {item.models.join(", ")}
+          {item.costUsd !== null &&
+            (item.costUsd < 0.0001
+              ? "Less than $0.0001, "
+              : `$${item.costUsd.toFixed(4)}, `)}
+          {item.models.join(", ")}
         </p>
       )
   }

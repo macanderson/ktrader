@@ -33,7 +33,7 @@ flowchart LR
 | `packages/db`           | Storage: Neon tables, the private Blob store, who is looking                          | core                          |
 | `packages/ui`           | Theme, shadcn/ui primitives, the ktrader component kit                                | core (types and formatting)   |
 | `packages/capabilities` | What the backend can do, as contracts. The log of what agents changed                 | core                          |
-| `packages/agent`        | The agent's turn: Stella, OpenRouter, the choice of model                             | nothing                       |
+| `packages/agent`        | The agent's turn: Stella, and the model of one provider                               | nothing                       |
 | `apps/web`              | Pages, route handlers, the worker, scheduled jobs                                     | everything above, recorder    |
 | `apps/bot`              | The trading process                                                                   | core, kalshi, feeds, live, db |
 | `apps/recorder`         | Order books, trades and the index, written down as they happen                        | core, kalshi, feeds, live, db |
@@ -274,6 +274,29 @@ and takes a run out of the count only when the page reports that it ended withou
 result. When that report gets lost, the run counts, and the page says so. A look at the
 locked weeks is different: it is used up when its run starts, because by then the
 locked days can be loaded.
+
+**On the server.** The agent, MCP and the command line have no browser. For them `backtest_run`
+(`apps/web/server/capabilities/backtests.ts`) replays a rule on the server, with the code, the
+inputs and the record of the page. `backtests-worker.test.ts` beside it runs one rule both ways
+and compares the results, so an input that is added to the page has to be added there too.
+
+- **The days.** The answer names the first and the last day that were tested, and every day of
+  the period that had no data. A request that reaches into the locked weeks is refused before it
+  counts. `backtest_look` reads those, once for each rule.
+- **The tries.** There is no limit on the runs. The answer says how many came before, what
+  that many ask of a result, and what a first run would have had to make.
+- **A run that takes long.** With `asJob` the answer comes at once, with the id of the run, and the
+  work goes on in the same function until its time limit (`maxDuration` of the route).
+  `backtest_result` has the answer, for a run that was waited for as well: reading it again is no
+  new try. The answers are in `backtest/<userId>/answers/<run>.json` (`backtest-answers.ts`).
+  The command line waits as long as the function may run (`apps/cli/src/send.ts`). An MCP client
+  waits as long as it was set to, so over MCP a long run is a job.
+- **The checks.** They come after the result and take as long again or longer. The result is in the
+  record, and the answer without the checks is kept, before they begin (`runTicket` waits for
+  that). A run that is cut off during them loses only them.
+- **When a write fails.** From the moment a run is counted, no failed write ends it, because a look at
+  the locked weeks cannot be repeated. The answer then says `isSaved: false`, or `backtest_result`
+  gives the part of the result that the record of runs has.
 
 **How orders fill.** The replay (`packages/core/src/sim/replay.ts`) goes through a market bar
 by bar. The rule decides at the end of a bar and knows nothing newer. An order that trades at
@@ -677,6 +700,9 @@ types, the defaults, what is read from storage and what the server accepts.
 | `components/settings/fields.tsx` | One renderer for each kind of field                                           |
 | `app/api/settings/`              | Reads and saves what belongs to the account                                   |
 
+The page Agent is the exception: one `custom` field with a form and a Save button of its
+own (`components/settings/agent-provider.tsx`), kept by `/api/agent/settings`. `docs/agent.md` has it.
+
 **Where a choice is kept.** Every field has a `scope`. `device` stays in this
 browser: sound, notifications. `account` follows the person: the bankroll and
 the size. Both are in the browser's storage (`ktrader.settings`), because the
@@ -762,9 +788,10 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `OWNER_ACCESS_KEY`                                    | web      | Signing in. At least 32 characters                 |
 | `OWNER_LOCK`                                          | web      | `off` opens a production build on your own machine |
 | `BOT_ALLOW_DEMO`                                      | bot      | Trading on Kalshi's demo exchange, and only there  |
-| `OPENROUTER_API_KEY`, `STELLA_URL`, `STELLA_TOKEN`    | web      | The in-app agent (`docs/agent.md`)                 |
+| `STELLA_URL`, `STELLA_TOKEN`                          | web      | The in-app agent (`docs/agent.md`)                 |
+| `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`             | web      | Its model, when no key is saved in the settings    |
 | `AGENT_ACCESS_TOKEN`                                  | web      | MCP and the command line                           |
-| `AGENT_MODELS`, `AGENT_TURN_LIMIT_USD`                | web      | Other models, or another limit for one message     |
+| `AGENT_TURN_LIMIT_USD`                                | web      | Another limit for one message to the agent         |
 
 Every one is optional but `OWNER_ACCESS_KEY` on a production build: without it
 the app stays locked for everybody (see "The owner lock"). `pnpm dev` is open

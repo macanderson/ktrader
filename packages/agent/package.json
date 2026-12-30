@@ -1,7 +1,7 @@
 {
   "name": "@ktrader/agent",
   "version": "0.0.0",
-  "description": "One turn of the in-app agent: Stella runs the loop, OpenRouter's cheapest fitting model answers, the caller runs the tools",
+  "description": "One turn of the in-app agent: Stella runs the loop, the model of one provider answers, the caller runs the tools",
   "type": "module",
   "private": true,
   "sideEffects": false,
@@ -20,5 +20,8 @@
     "eslint": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "catalog:"
   }
 }
