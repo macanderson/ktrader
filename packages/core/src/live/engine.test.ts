@@ -392,7 +392,11 @@ describe("another coin", () => {
       fair: null,
       score: { model: null, market: 0.605, blended: null },
     })
-    expect(current(desk).score.verdict.kind).toBe("wait")
+    // The reason names the cause. "Old price" would look like something that passes.
+    expect(current(desk).score.verdict).toEqual({
+      kind: "wait",
+      reason: "no_model",
+    })
     expect(current(desk).path).toHaveLength(201)
     expect(current(desk).path.every(({ model }) => model === null)).toBe(true)
     expect(engine.view(unknown.ticker, at(200))).toMatchObject({

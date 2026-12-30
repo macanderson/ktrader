@@ -137,6 +137,7 @@ const hasPredictionFields = shape<Prediction>({
         no_quote: true,
         wide_spread: true,
         stale_data: true,
+        no_model: true,
         just_opened: true,
         closing: true,
         news_window: true,

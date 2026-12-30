@@ -48,6 +48,11 @@ export const NO_TRADE_WORDS: Record<NoTradeReason, Words> = {
     title: "Prices are out of date",
     detail: "The feed has gone quiet. The next call waits for fresh prices.",
   },
+  no_model: {
+    title: "No odds for this coin",
+    detail:
+      "The price model has no numbers for this coin yet, so ktrader has no odds of its own to compare Kalshi's price with.",
+  },
   just_opened: {
     title: "The contract just opened",
     detail: "The first trades jump around too much to judge.",
@@ -69,6 +74,14 @@ export const NO_TRADE_WORDS: Record<NoTradeReason, Words> = {
 }
 
 /**
+ * Why a coin has no odds of ktrader's own, with the coin's symbol. It is core's
+ * `modelProblem`, word for word: the kit cannot read core's pricing code, and a
+ * test in the web app keeps the two the same.
+ */
+export const noModelDetail = (coin: string): string =>
+  `The price model has no numbers for ${coin} yet, so ${coin} gets no odds of our own. Fit them with research/model/export_coins.py.`
+
+/**
  * What stands in the way of any trade, in the space of a price. Null where nothing
  * does: the price is then what a trade is waiting for.
  */
@@ -78,6 +91,7 @@ const BLOCKED_WORDS: Record<NoTradeReason, string | null> = {
   no_quote: "No price",
   wide_spread: "Wide spread",
   stale_data: "Old price",
+  no_model: "No odds",
   just_opened: "Just opened",
   closing: "Too late",
   news_window: "Near event",

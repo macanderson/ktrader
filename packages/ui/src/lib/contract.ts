@@ -26,6 +26,8 @@ export interface MarketName {
   capStrike: number | null
   /** How many decimals of a dollar the market settles on. Left out it is 2. */
   decimals?: number
+  /** The coin the market is about, by its symbol: "ETH". Left out it is Bitcoin. */
+  coin?: string
 }
 
 export interface Quote {
@@ -83,6 +85,7 @@ export type NoTradeReason =
   | "no_quote"
   | "wide_spread"
   | "stale_data"
+  | "no_model"
   | "just_opened"
   | "closing"
   | "news_window"

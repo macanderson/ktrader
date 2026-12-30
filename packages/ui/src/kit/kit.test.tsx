@@ -369,6 +369,31 @@ describe("CallCard", () => {
     expect(text).not.toMatch(/Buy YES|Buy NO|Likely finish|\+6\.3/)
   })
 
+  it("says which coin has no odds, in the price model's own sentence", () => {
+    const waits = scoreOf({ kind: "wait", reason: "no_model" })
+    const named = words(
+      <CallCard
+        market={{ ...updown, coin: "NEAR" }}
+        quote={{ bid: 5300, ask: 5500, ts: waits.ts }}
+        score={waits}
+        plan={null}
+        now={OPEN + 8 * MINUTE}
+        href={HREF}
+      />
+    )
+    expect(named).toContain("No odds for this coin")
+    expect(named).toContain(
+      "The price model has no numbers for NEAR yet, so NEAR gets no odds of our own. Fit them with research/model/export_coins.py."
+    )
+    // Kalshi's prices are still good, so the buttons keep them.
+    expect(named).toContain("Buy YES on Kalshi 55¢")
+    // A card that was not told the coin says it without a name.
+    const plain = words(card(waits))
+    expect(plain).toContain("No odds for this coin")
+    expect(plain).toContain("The price model has no numbers for this coin yet")
+    expect(plain).not.toContain("NEAR")
+  })
+
   it("puts no price on the buttons when the prices are out of date", () => {
     const text = words(card(scoreOf({ kind: "wait", reason: "stale_data" })))
     const button = "Price out of date (opens in a new tab)"
@@ -629,6 +654,7 @@ describe("PickTable", () => {
       ["wide_spread", "Wide spread"],
       ["no_quote", "No price"],
       ["stale_data", "Old price"],
+      ["no_model", "No odds"],
       ["no_room", "No room"],
     ]
     for (const [reason, word] of blocked) {

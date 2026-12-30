@@ -431,6 +431,26 @@ describe("the tables", () => {
     ).rejects.toThrow('"predictions_pick_whole"')
   })
 
+  it("take the reason of a coin without numbers, also where rows were written before the word existed", async () => {
+    const at = MIGRATIONS.findIndex(
+      ({ tag }) => tag === "0009_predictions_no_model"
+    )
+    await ensureSchema(test.db, MIGRATIONS.slice(0, at))
+    await put("predictions", { verdict: "'stale_data'" })
+    const unfitted = { verdict: "'no_model'", minute: "2" }
+    await expect(put("predictions", unfitted)).rejects.toThrow(
+      '"predictions_verdict"'
+    )
+
+    await ensureSchema(test.db)
+    await put("predictions", unfitted)
+    await expect(
+      put("predictions", { verdict: "'maybe'", minute: "3" })
+    ).rejects.toThrow('"predictions_verdict"')
+    // The row from before was read too: no rule is left unchecked.
+    expect(await rules("not convalidated")).toEqual([])
+  })
+
   it("do not lose what was traded with the person or the run", async () => {
     await ensureSchema(test.db)
     for (const table of TABLES) await put(table)

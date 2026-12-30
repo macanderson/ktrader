@@ -64,6 +64,20 @@
       "when": 1798527749089,
       "tag": "0008_limit_changes",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798604814262,
+      "tag": "0009_predictions_no_model",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798604828738,
+      "tag": "0010_validate_predictions_no_model",
+      "breakpoints": true
     }
   ]
 }

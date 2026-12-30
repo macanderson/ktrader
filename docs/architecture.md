@@ -156,7 +156,9 @@ every hour in a private S3 bucket and the shifts keep theirs in the Blob store. 
    volatility into odds. Kalshi's price is not an input. Every coin has numbers of its
    own for this, fitted on its own index (`pricing/volatility-coins.ts`). One engine
    follows one coin, and a coin without numbers gets no odds of our own: `modelProblem`
-   there says so in a sentence, for the bot's log and for the page.
+   there says so in a sentence, for the bot's log and for the page. A market of such a
+   coin waits for a reason of its own (`no_model`), which stands before every reason
+   that passes, so it never looks like an old price.
 2. `learning/trust.ts` starts from Kalshi's price and moves it part of the way towards
    those odds. How far is learned from results, anew every night and separately for five
    parts of a contract's life. Where past results do not support our odds, the price stays.

@@ -152,6 +152,8 @@ describe("score", () => {
 describe("reasons to wait", () => {
   const { openTs, closeTs } = spec
   const quote = quoteOf(4_900, 5_000)
+  /** A market of a coin that the price model has no numbers for. */
+  const unfitted: MarketSpec = { ...spec, coin: "NOCOIN" }
 
   it.each<[string, Partial<ScoreInputs>]>([
     ["no_quote", { quote: null }],
@@ -172,6 +174,15 @@ describe("reasons to wait", () => {
     ["stale_data", { blended: NaN }],
     ["stale_data", { blended: 1.01 }],
     ["stale_data", { blended: -0.01 }],
+    ["no_model", { spec: unfitted, fair: null }],
+    // It is the one reason that does not pass, so it stands before those that do.
+    ["no_model", { spec: unfitted, fair: null, quote: null }],
+    ["no_model", { spec: { ...unfitted, status: "closed" }, fair: null }],
+    ["no_model", { spec: { ...unfitted, closeTs: NOW + 19_999 }, fair: null }],
+    ["no_model", { spec: unfitted, fair: null, newsWindow: true }],
+    // A coin with numbers whose odds are away has an old price, and so has Bitcoin, which a market without a coin is about.
+    ["stale_data", { spec: { ...spec, coin: "ETH" }, fair: null }],
+    ["stale_data", { spec: { ...spec, coin: "BTC" }, fair: null }],
     ["just_opened", { spec: { ...spec, openTs: NOW - 89_999 } }],
     ["closing", { spec: { ...spec, closeTs: NOW + 19_999 } }],
     ["closing", { spec: { ...spec, closeTs: NOW - 1 } }],
@@ -186,6 +197,11 @@ describe("reasons to wait", () => {
     ["unproven", { oddsError: -0.01 }],
   ])("%s", (expected, changes) => {
     expect(reason(changes)).toBe(expected)
+  })
+
+  it("judges a coin without numbers like any other once it has odds from somewhere", () => {
+    expect(reason({ spec: unfitted })).toBe("trade")
+    expect(reason({ spec: unfitted, quote: null })).toBe("no_quote")
   })
 
   it("trades right up to each limit", () => {
