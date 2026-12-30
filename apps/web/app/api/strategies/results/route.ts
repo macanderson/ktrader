@@ -1,5 +1,5 @@
 import type { BotSide } from "../../../bot/side"
-import { readStrategyResult } from "../../../strategies/load"
+import { readStrategyResults } from "../../../strategies/load"
 import { route } from "../../../../server/http"
 import { botTools } from "../../bot/tools"
 
@@ -7,8 +7,9 @@ import { botTools } from "../../bot/tools"
 const HASH = /^[\w:-]{16,100}$/
 
 /**
- * What is known about one strategy: the one that a bot trades with `bot=paper` or
- * `bot=real`, or the one with this `hash`. The value is null when nothing is known.
+ * What is known about every strategy that a bot trades, with `bot=paper` or `bot=real`,
+ * or about the one with this `hash`. Null stands for a strategy that nothing is known
+ * about.
  */
 export const GET = route(
   { feature: "practice_bot" },
@@ -36,7 +37,7 @@ export const GET = route(
     ]
     return {
       ok: true,
-      value: { result: await readStrategyResult({ paper, real }, which) },
+      value: { results: await readStrategyResults({ paper, real }, which) },
     }
   }
 )

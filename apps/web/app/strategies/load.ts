@@ -4,9 +4,10 @@
  * with it, and which bot it is assigned to. A store that is missing or does not
  * answer leaves its part out and says so in `problems`.
  */
-import type { BacktestStats, Rule } from "@ktrader/core"
-import { isBotSilent, ruleOf } from "@ktrader/core"
+import type { BacktestStats, BotPlan, Rule } from "@ktrader/core"
+import { defaultPlan, isBotSilent } from "@ktrader/core"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
+import { rulesOf } from "@ktrader/core/plan-legs"
 import { summarizeDays } from "@ktrader/core/sim/stats"
 import {
   bodyHash,
@@ -21,10 +22,11 @@ import {
   type RunsOfStrategy,
   tradesADay,
 } from "@ktrader/core/strategy/results"
+import { legRuns } from "@ktrader/core/strategy/run-legs"
 import {
+  listLegTallies,
   listRules,
   listRuns,
-  listTradeTallies,
   listTrials,
   notedPayouts,
 } from "@ktrader/db"
@@ -154,23 +156,20 @@ async function readDatabase({
   })
   const runsOf = async (side: BotSide): Promise<Runs[]> => {
     const modes = MODES_OF[side]
-    const [{ rows }, tallies] = await Promise.all([
+    const [{ rows }, filled] = await Promise.all([
       listRuns(db, viewer, { limit: NEWEST, modes }),
       Promise.all(
         modes.map((mode) =>
-          listTradeTallies(db, viewer, mode, MOST_TRADES, noted)
+          listLegTallies(db, viewer, mode, MOST_TRADES, noted)
         )
       ),
     ])
-    // A run of several strategies stands under its first one.
-    const runs = rows.map(({ plan, ...run }) => ({
-      ...run,
-      rule: ruleOf({ plan }),
-    }))
-    const parts = liveByPart(runs, tallies.flat(), seriesOf)
-    return runsByStrategy(runs, tallies.flat()).map((one) => {
-      const on = runs
-        .filter(({ rule }) => hashOf(rule) === one.hash)
+    // Every trade stands under the strategy that made it, also in a run of several.
+    const { runs, tallies } = legRuns(rows, filled.flat())
+    const parts = liveByPart(runs, tallies, seriesOf)
+    return runsByStrategy(runs, tallies).map((one) => {
+      const on = rows
+        .filter(({ plan }) => hashesOf(plan).includes(one.hash))
         .reduce(
           (sum, { startedTs, endedTs, updatedTs }) =>
             sum + Math.max(0, (endedTs ?? updatedTs) - startedTs),
@@ -265,6 +264,9 @@ function hashOf(rule: Rule): string | null {
   }
 }
 
+/** Every strategy of a plan, the first one first. */
+const hashesOf = (plan: BotPlan): (string | null)[] => rulesOf(plan).map(hashOf)
+
 /** The series whose past a dataset of the Backtest page holds, and its name. */
 function marketOf(datasetId: string): Pick<Backtested, "series" | "market"> {
   const series = DATASETS.find(({ id }) => id === datasetId)?.series ?? null
@@ -311,8 +313,8 @@ const inOrder = (series: readonly string[]): string[] => {
   return [...new Set(series)].sort((a, b) => place(a) - place(b))
 }
 
-/** What the next start of a bot trades, or the run it is on. Null while nobody can tell. */
-function assignedHash(reading: BotReading | null): string | null {
+/** What the next start of a bot trades, or the run it is on: one strategy, or a set of them. Null while nobody can tell. */
+function assignedHashes(reading: BotReading | null): (string | null)[] | null {
   if (
     reading === null ||
     reading.lost?.includes("plan") ||
@@ -320,11 +322,11 @@ function assignedHash(reading: BotReading | null): string | null {
     reading.controlProblem === "unreachable"
   )
     return null
-  return hashOf(ruleOf(reading.control))
+  return hashesOf(reading.control.plan ?? defaultPlan())
 }
 
-/** The strategy that the run under way trades. Null while none is. */
-function tradedHash(reading: BotReading | null): string | null {
+/** The strategies that the run under way trades. None while no run is. */
+function tradedHashes(reading: BotReading | null): (string | null)[] {
   const status = reading?.status
   if (
     !reading ||
@@ -332,9 +334,10 @@ function tradedHash(reading: BotReading | null): string | null {
     status.state !== "running" ||
     isBotSilent(status.heartbeatTs, reading.now)
   )
-    return null
+    return []
+  if (status.legs) return status.legs.map(({ strategy }) => strategy)
   // An older bot does not say which strategy its run trades.
-  return status.strategy ?? assignedHash(reading)
+  return status.strategy ? [status.strategy] : (assignedHashes(reading) ?? [])
 }
 
 /** One strategy where it does not stand under its name, with what its page and its buttons need. */
@@ -350,7 +353,7 @@ interface Everything extends StrategiesRead {
   /** Every row by the `bodyHash` of its rule. A rule that is listed twice has its first row here. */
   byHash: Map<string, StrategyRow>
   /** What each bot trades, or will from its next start on. */
-  assigned: Record<BotSide, string | null>
+  assigned: Record<BotSide, (string | null)[] | null>
 }
 
 const titleOf = ({ ref, name }: StrategyRow): string => {
@@ -368,17 +371,21 @@ export async function readStrategiesPage(
 }
 
 /**
- * The strategy with this `bodyHash`, or the one that a bot trades. Null when nothing is
- * known about it: nobody saved it, tested it or traded it.
+ * The strategy with this `bodyHash`, or every strategy that a bot trades, in the order
+ * of its plan. Null stands for one that nothing is known about: nobody saved it, tested
+ * it or traded it, or nobody can tell what the bot trades. The list is never empty.
  */
-export async function readStrategyResult(
+export async function readStrategyResults(
   bots: Record<BotSide, BotTools>,
   which: { hash: string } | { bot: BotSide }
-): Promise<StrategyResult | null> {
+): Promise<(StrategyResult | null)[]> {
   const { byHash, assigned, isPaperRun, problems } = await readEverything(bots)
-  const hash = "bot" in which ? assigned[which.bot] : which.hash
-  const row = hash === null ? undefined : byHash.get(hash)
-  return row ? { title: titleOf(row), row, isPaperRun, problems } : null
+  const hashes = "bot" in which ? (assigned[which.bot] ?? [null]) : [which.hash]
+  // One rule on two coins is one strategy.
+  return [...new Set(hashes)].map((hash) => {
+    const row = hash === null ? undefined : byHash.get(hash)
+    return row ? { title: titleOf(row), row, isPaperRun, problems } : null
+  })
 }
 
 /** `real` and `paper` are the tools of the two bots of one owner. */
@@ -411,13 +418,13 @@ async function readEverything(
     paper: paper.ok ? paper.value : null,
     real: real.ok ? real.value : null,
   }
-  const assigned: Record<BotSide, string | null> = {
-    paper: assignedHash(readings.paper),
-    real: assignedHash(readings.real),
+  const assigned: Everything["assigned"] = {
+    paper: assignedHashes(readings.paper),
+    real: assignedHashes(readings.real),
   }
-  const trading: Record<BotSide, string | null> = {
-    paper: tradedHash(readings.paper),
-    real: tradedHash(readings.real),
+  const trading: Everything["assigned"] = {
+    paper: tradedHashes(readings.paper),
+    real: tradedHashes(readings.real),
   }
   if (assigned.paper === null || assigned.real === null)
     problems.push(COMMANDS_PROBLEM)
@@ -434,9 +441,9 @@ async function readEverything(
     const tradedBy = (side: BotSide): Map<string, Traded> =>
       found.runs[side].find((one) => one.hash === hash)?.traded ?? new Map()
     const trades = { paper: tradedBy("paper"), real: tradedBy("real") }
-    const sidesOf = (hashes: Record<BotSide, string | null>): BotSide[] =>
+    const sidesOf = (hashes: Everything["assigned"]): BotSide[] =>
       (["paper", "real"] as const).filter(
-        (side) => hash !== null && hashes[side] === hash
+        (side) => hash !== null && hashes[side]?.includes(hash)
       )
     return {
       ...base,

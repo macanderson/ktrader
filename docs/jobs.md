@@ -158,7 +158,9 @@ The schedules and limits are in `apps/web/vercel.json`. A test
 
 With each minute's odds the journal keeps the pick on the card: the likely finish,
 the side, the prices to buy and sell at, and the confidence. The Journal page scores
-them (`learning/picks.ts` in core).
+them (`learning/picks.ts` in core). A contract that Kalshi settled at a value between yes
+and no is in no score there. The list says what each contract paid, and calls the
+prediction neither right nor wrong.
 
 The engine runs with a bankroll of $1,000 and a tenth of the Kelly stake, so that a
 "buy" in the journal means the same thing every day. `MODEL_VERSION` is `engine-1`.

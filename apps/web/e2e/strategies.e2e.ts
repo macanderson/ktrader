@@ -176,6 +176,38 @@ test.describe("Strategies", () => {
     await looksRight(page, "bot-strategy")
   })
 
+  test("shows each strategy of a bot that trades two at once with its own trades", async ({
+    page,
+    context,
+  }) => {
+    const main = await open(page, context, "several")
+    const paperOn = (place: Locator, coin: string): Locator =>
+      place.getByRole("rowheader", { name: `${coin} paper bot` })
+    // What the one bought on Bitcoin and the other on Ethereum stays apart.
+    for (const [title, coin, other] of [
+      ["5. Favorites, pays up to 10¢ more", "Bitcoin", "Ethereum"],
+      ["2. Every minute", "Ethereum", "Bitcoin"],
+    ] as const) {
+      const traded = card(main, title)
+      await expect(traded).toContainText("Assigned to the paper bot")
+      await expect(paperOn(traded, coin)).toHaveCount(1)
+      await expect(paperOn(traded, other)).toHaveCount(0)
+    }
+    await looksRight(page, "strategies-several")
+    await page.goto("/bot?side=paper")
+    const bot = seen(page.getByRole("main"))
+    for (const [title, coin, other] of [
+      ["Learned odds 5: favorites, pays up to 10¢ more", "Bitcoin", "Ethereum"],
+      ["Learned odds 2: every minute", "Ethereum", "Bitcoin"],
+    ] as const) {
+      const strategy = bot.getByRole("region", { name: title })
+      await expect(paperOn(strategy, coin)).toHaveCount(1)
+      await expect(paperOn(strategy, other)).toHaveCount(0)
+    }
+    await expect(bot.getByRole("status")).toHaveCount(0)
+    await looksRight(page, "bot-several")
+  })
+
   test("asks before another strategy ends the paper run", async ({
     page,
     context,

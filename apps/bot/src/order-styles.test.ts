@@ -96,18 +96,19 @@ const reasons = async (desk: Desk): Promise<string[]> =>
     line.kind === "signal" ? [line.reason] : []
   )
 
-/** The bot and the exchange agree on what is held, on what it cost and on the money, and no order is open. */
+/** The bot and the exchange agree on what is held, on what it cost and on the money, and no order is open. `contracts` can be a part of one. */
 async function settled(
   desk: Desk,
   trader: Trader,
   contracts: number,
   cents: number
 ): Promise<void> {
+  const qty = Math.round(contracts * CONTRACT)
   await desk.until(() => {
-    expect(positionOf(trader, A)).toBe(contracts * CONTRACT)
+    expect(positionOf(trader, A)).toBe(qty)
     expect(openOrders(trader.state?.ledger ?? {})).toEqual([])
   })
-  expect(desk.held(A)).toBe(contracts * CONTRACT)
+  expect(desk.held(A)).toBe(qty)
   expect(desk.exchange.floor.resting(A)).toEqual([])
   expect(openPositions(trader.state!.account)).toMatchObject(
     contracts === 0
@@ -115,8 +116,8 @@ async function settled(
       : [
           {
             ticker: A,
-            qty: contracts * CONTRACT,
-            cost: cents * CENT_A_CONTRACT,
+            qty,
+            cost: Math.round(cents * CENT_A_CONTRACT),
           },
         ]
   )
@@ -287,6 +288,53 @@ describe("an order that bids first", () => {
     expect(await reasons(desk)).toEqual([
       "The rule always wants this side. It waits at the best bid first.",
       "The rule always wants this side. This is what the bid did not buy.",
+    ])
+    expect(trader.state?.rules[A]).toMatchObject({ attempt: null, entries: 1 })
+  })
+})
+
+describe("a part of a contract", () => {
+  it("is bought when the stake does not pay for a whole one, and the offer keeps the rest", async () => {
+    // Once, for 10 cents. 62 cents and a fee of 1.6492 cents: that pays for 0.15 of a contract.
+    const small = ruleWith({
+      size: { kind: "dollars", dollars: 0.1 },
+      order: PAYS_MORE,
+      maxEntries: 1,
+    })
+    const { desk, trader } = await atTurn(small)
+    desk.show(A, 60, 62, 3)
+    await settled(desk, trader, 0.15, 0.15 * 62)
+    expect(ordersAt(desk)).toMatchObject([
+      { price: 7_200, qty: 15, filled: 15, status: "executed" },
+    ])
+    expect(desk.exchange.floor.levels(A, "ask")).toEqual([[6_200, 285]])
+    await desk.pass(600)
+    expect(desk.created()).toHaveLength(1)
+  })
+
+  it("is all that is asked for when the book offers no more", async () => {
+    const { desk, trader } = await atTurn(twoWith(PAYS_MORE))
+    desk.show(A, 60, 62, 0.03)
+    await settled(desk, trader, 0.03, 0.03 * 62)
+    expect(ordersAt(desk)).toMatchObject([{ qty: 3, filled: 3 }])
+  })
+
+  it("is bid for first, and what the bid left of it is bought to the hundredth", async () => {
+    const { desk, trader } = await atTurn(twoWith(BID_FIRST))
+    desk.show(A, 60, 62, 0.15)
+    await desk.until(() => {
+      expect(desk.exchange.floor.resting(A)).toMatchObject([
+        { price: 6_000, qty: 15, postOnly: true },
+      ])
+    })
+    // Someone sells: the 0.15 of the others who bid there go first, and then 0.04 of ours.
+    desk.exchange.floor.trade(A, "no", 6_000, 15 + 4)
+    desk.show(A, 66, 68)
+    await goOn(desk, 6_000)
+    await settled(desk, trader, 0.15, 0.04 * 60 + 0.11 * 68)
+    expect(ordersAt(desk)).toMatchObject([
+      { price: 6_000, qty: 15, postOnly: true, filled: 4 },
+      { price: 7_200, qty: 11, postOnly: false, filled: 11 },
     ])
     expect(trader.state?.rules[A]).toMatchObject({ attempt: null, entries: 1 })
   })

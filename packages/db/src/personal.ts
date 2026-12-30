@@ -26,6 +26,7 @@ import type {
 import { endingAt } from "@ktrader/core"
 import type { OrderTally, TradeTally } from "@ktrader/core/records/bot-trades"
 import { ruleHash as hashOf } from "@ktrader/core/rules/schema"
+import type { LegTally } from "@ktrader/core/strategy/run-legs"
 import { newRuleToStore, readRule } from "@ktrader/core/strategy/upgrade"
 import {
   and,
@@ -506,6 +507,66 @@ export async function listFills(
 /** The fills of one run on one market, added up. */
 export type RunTally = TradeTally & { runId: string }
 
+/** The columns that add the fills of a group up. */
+function tallyColumns() {
+  const { book, price, qty, fee, ts, ticker, runId } = botFills
+  const total = (value: SQL, side: BookSide) =>
+    sql`coalesce(sum(${value}) filter (where ${book} = ${side}), 0)`.mapWith(
+      Number
+    )
+  const value = sql`${price}::bigint * ${qty}`
+  return {
+    runId,
+    ticker,
+    ts: sql`max(${ts})`.mapWith(ts),
+    result: outcomes.result,
+    yesQty: total(sql`${qty}`, "bid"),
+    yesValue: total(value, "bid"),
+    noQty: total(sql`${qty}`, "ask"),
+    noValue: total(value, "ask"),
+    fees: sql`sum(${fee})`.mapWith(Number),
+  }
+}
+
+/**
+ * The strategy that sent the order of a fill, read off the order's own id the way
+ * `legIdOf` of `@ktrader/core/plan-legs` reads it: what stands between the run's
+ * id and the market, when that can name a strategy. A test holds the two together.
+ */
+function legOfFill(): SQL<string | null> {
+  const { clientId, runId, ticker } = botFills
+  // An order id writes a ticker without its dots.
+  const market = sql`replace(${ticker}, '.', '_')`
+  const rest = sql`substr(${clientId}, length(${runId}) + 2)`
+  const at = sql`strpos(${rest}, '-' || ${market} || '-')`
+  const leg = sql`left(${rest}, ${at} - 1)`
+  return sql<
+    string | null
+  >`case when left(${clientId}, length(${runId}) + 1) = ${runId} || '-' and left(${rest}, length(${market}) + 1) <> ${market} || '-' and ${at} > 1 and ${leg} ~ '^[a-z0-9]{1,8}$' then ${leg} end`
+}
+
+/**
+ * The lines with what a market paid that was settled between yes and no, from
+ * `noted` or from the database.
+ */
+async function withPayouts<T extends TradeTally>(
+  db: Db,
+  tallies: readonly T[],
+  noted: ReadonlyMap<string, Price>
+): Promise<T[]> {
+  // Few markets have no result, so only those are looked up.
+  const open = new Set(
+    tallies.flatMap((one) => (one.result === null ? [one.ticker] : []))
+  )
+  const paid = await payoutsOf(db, [...open])
+  return tallies.map((one) => {
+    const payout = noted.get(one.ticker) ?? paid.get(one.ticker)
+    return one.result === null && payout !== undefined
+      ? { ...one, result: endingAt(payout) }
+      : one
+  })
+}
+
 /**
  * Every market that the owner's runs in this mode traded, a line for each run,
  * with the result of the market once the journal has it. Newest first, up to
@@ -520,25 +581,10 @@ export async function listTradeTallies(
   limit = 5_000,
   noted: ReadonlyMap<string, Price> = new Map()
 ): Promise<RunTally[]> {
-  const { book, price, qty, fee, ts, ticker, runId } = botFills
-  const total = (value: SQL, side: BookSide) =>
-    sql`coalesce(sum(${value}) filter (where ${book} = ${side}), 0)`.mapWith(
-      Number
-    )
-  const value = sql`${price}::bigint * ${qty}`
-  const last = sql`max(${ts})`.mapWith(ts)
+  const { ticker, runId } = botFills
+  const columns = tallyColumns()
   const tallies = await db
-    .select({
-      runId,
-      ticker,
-      ts: last,
-      result: outcomes.result,
-      yesQty: total(sql`${qty}`, "bid"),
-      yesValue: total(value, "bid"),
-      noQty: total(sql`${qty}`, "ask"),
-      noValue: total(value, "ask"),
-      fees: sql`sum(${fee})`.mapWith(Number),
-    })
+    .select(columns)
     .from(botFills)
     .innerJoin(
       botRuns,
@@ -547,19 +593,41 @@ export async function listTradeTallies(
     .leftJoin(outcomes, eq(outcomes.ticker, ticker))
     .where(and(eq(botFills.userId, userId), eq(botRuns.mode, mode)))
     .groupBy(runId, ticker, outcomes.result)
-    .orderBy(desc(last), desc(ticker), desc(runId))
+    .orderBy(desc(columns.ts), desc(ticker), desc(runId))
     .limit(pageSize(limit, 5_000))
-  // Few markets have no result, so only those are looked up.
-  const open = new Set(
-    tallies.flatMap((one) => (one.result === null ? [one.ticker] : []))
-  )
-  const paid = await payoutsOf(db, [...open])
-  return tallies.map((one) => {
-    const payout = noted.get(one.ticker) ?? paid.get(one.ticker)
-    return one.result === null && payout !== undefined
-      ? { ...one, result: endingAt(payout) }
-      : one
-  })
+  return withPayouts(db, tallies, noted)
+}
+
+/**
+ * The same with a line for each strategy of a run that traded the market, so
+ * that every trade can be given to the rule that made it: `legRuns` of
+ * `@ktrader/core/strategy/run-legs` does that. A run of one rule has one line a
+ * market, as in `listTradeTallies`. In a run of several strategies, a line
+ * without one is the sale of everything after a stop.
+ */
+export async function listLegTallies(
+  db: Db,
+  { userId }: Viewer,
+  mode: RunMode,
+  limit = 5_000,
+  noted: ReadonlyMap<string, Price> = new Map()
+): Promise<LegTally[]> {
+  const { ticker, runId } = botFills
+  const columns = tallyColumns()
+  const leg = legOfFill()
+  const tallies = await db
+    .select({ ...columns, leg })
+    .from(botFills)
+    .innerJoin(
+      botRuns,
+      and(eq(botRuns.userId, botFills.userId), eq(botRuns.id, runId))
+    )
+    .leftJoin(outcomes, eq(outcomes.ticker, ticker))
+    .where(and(eq(botFills.userId, userId), eq(botRuns.mode, mode)))
+    .groupBy(runId, ticker, outcomes.result, leg)
+    .orderBy(desc(columns.ts), desc(ticker), desc(runId), asc(leg))
+    .limit(pageSize(limit, 5_000))
+  return withPayouts(db, tallies, noted)
 }
 
 /** What became of the orders of every run in this mode, a line for each run. */

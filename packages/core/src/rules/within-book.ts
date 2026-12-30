@@ -9,7 +9,6 @@
 import type { MarketView } from "../engine"
 import type { Book, Side } from "../market"
 import type { Rule } from "../rule"
-import { CONTRACT } from "../units"
 import type { Price, Qty } from "../units"
 import { onYesScale } from "./side"
 import { edgeLimit, entrySize, takeLimit } from "./signal"
@@ -40,11 +39,9 @@ const offersOf = ({ bids, asks }: Book, side: Side): [Price, Qty][] =>
     qty,
   ])
 
-const whole = (qty: Qty): Qty => Math.floor(qty / CONTRACT) * CONTRACT
-
 /**
- * The most that an order which buys `side` at once may ask for, in whole
- * contracts: what the book offers from `price` up to the rule's reach.
+ * The most that an order which buys `side` at once may ask for: what the book
+ * offers from `price` up to the rule's reach, to the hundredth of a contract.
  *
  * The book counts when its best price is the one that the rule saw. Without such
  * a book the size that the quote names at that price counts. Null when there is
@@ -61,11 +58,9 @@ export function mostFromBook(
   if (reach === null) return null
   const offers = book === null ? [] : offersOf(book, side)
   if (offers[0]?.[0] === price)
-    return whole(
-      offers.reduce((sum, [at, qty]) => (at <= reach ? sum + qty : sum), 0)
-    )
+    return offers.reduce((sum, [at, qty]) => (at <= reach ? sum + qty : sum), 0)
   const atBest = side === "yes" ? view.askQty : view.bidQty
-  return atBest > 0 ? whole(atBest) : null
+  return atBest > 0 ? atBest : null
 }
 
 /**

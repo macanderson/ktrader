@@ -189,15 +189,21 @@ describe("getting in", () => {
     expect(play(rule, [{ past: moved(5.1, 50_000) }]).last).toHaveLength(1)
   })
 
-  it("does nothing when its money does not buy a single contract", () => {
+  it("buys a part of a contract when its money does not pay for a whole one", () => {
     const rule = (dollars: number) =>
       ruleWith({
         size: { kind: "dollars", dollars },
         filters: { price: { min: 10, max: 99 } },
       })
     const view = { bid: 9_700, ask: 9_800 }
-    expect(play(rule(1), [view]).last).toHaveLength(1)
-    expect(play(rule(0.9), [view]).last).toEqual([])
+    const buys = (dollars: number) =>
+      placed(play(rule(dollars), [view]).last).map(({ qty }) => qty)
+    // 98.1372¢ each with the fee.
+    expect(buys(1)).toEqual([101])
+    expect(buys(0.9)).toEqual([91])
+    expect(buys(0.01)).toEqual([1])
+    // Only what does not pay for a hundredth buys nothing.
+    expect(buys(0.009)).toEqual([])
   })
 
   it("does nothing when a number behind its size is broken", () => {
@@ -1222,6 +1228,41 @@ describe("bidding first", () => {
     expect(placed(did[3] ?? [])).toMatchObject([
       { book: "bid", price: 6_000, qty: 300, postOnly: false },
     ])
+  })
+
+  it("bids for a part of a contract, and buys what the bid left of it to the hundredth", () => {
+    const rule = {
+      ...BID_FIRST,
+      size: { kind: "dollars", dollars: 0.09 },
+    } as const
+    const owns = (qty: number) => ({
+      ...held(1, 48),
+      qty,
+      cost: qty * 4_800,
+    })
+    const part = bid({ qty: 17, filledQty: 6 })
+    const { did, state } = play(rule, [
+      {},
+      { after: 5, orders: [part], position: owns(6) },
+      { after: 6, position: owns(6) },
+      { after: 7, position: owns(17) },
+    ])
+    expect(count(did)).toEqual([1, 1, 1, 0])
+    // 9 cents pay for 0.17 of a contract at 51.75¢.
+    expect(placed(did[0] ?? [])).toMatchObject([
+      { price: 4_800, qty: 17, postOnly: true },
+    ])
+    expect(placed(did[2] ?? [])).toMatchObject([
+      { price: 6_000, qty: 11, postOnly: false },
+    ])
+    expect(state).toMatchObject({ entries: 1, attempt: null })
+    // One hundredth that is left is bought too.
+    const almost = play(rule, [
+      {},
+      { after: 5, orders: [bid({ qty: 17, filledQty: 16 })] },
+      { after: 6, position: owns(16) },
+    ])
+    expect(placed(almost.last)).toMatchObject([{ qty: 1, postOnly: false }])
   })
 
   it("bids for NO at the best bid for NO, and buys the rest of it on that side", () => {

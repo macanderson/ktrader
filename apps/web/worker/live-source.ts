@@ -4,11 +4,12 @@
  */
 import type { FeedHealth, LiveEvent } from "@ktrader/core"
 import type { SocketConstructor } from "@ktrader/feeds/exchanges/socket"
-import { watchExchanges } from "@ktrader/feeds/exchanges/watch"
+import { exchangesFor, watchExchanges } from "@ktrader/feeds/exchanges/watch"
 import type { ExchangeWatch } from "@ktrader/feeds/exchanges/watch"
 import { createIndexEstimator } from "@ktrader/feeds/index-estimate"
 import type { IndexReading } from "@ktrader/feeds/index-estimate"
-import { BITCOIN_15M } from "@ktrader/kalshi/coins"
+import { BITCOIN, BITCOIN_15M } from "@ktrader/kalshi/coins"
+import type { UpDownSeries } from "@ktrader/kalshi/coins"
 import { createClock } from "./clock"
 import type { Intake, Source } from "./source"
 import { createStartLoader, SIGNED_OUT_STATUS } from "./start-data"
@@ -21,6 +22,8 @@ const ASK_TIMEOUT_MS = 10_000
 export interface LiveOptions {
   /** Address of our server. */
   origin: string
+  /** The series that the engine is about. Bitcoin's 15-minute contracts unless given. */
+  of?: UpDownSeries
   /** Called when the server says that the owner's session has ended. Nothing more will come until they sign in. */
   onSignedOut?(): void
   /** The browser's own unless given. */
@@ -33,6 +36,7 @@ export function createLiveSource(
   engine: Intake,
   {
     origin,
+    of = BITCOIN_15M,
     onSignedOut,
     EventSource,
     WebSocket,
@@ -40,7 +44,8 @@ export function createLiveSource(
   }: LiveOptions
 ): Source {
   const clock = createClock()
-  const estimator = createIndexEstimator()
+  const { coin } = of
+  const estimator = createIndexEstimator({ decimals: coin.indexDecimals })
   const stream = createStream({
     url: `${origin}/api/stream`,
     onEvent: receive,
@@ -82,14 +87,18 @@ export function createLiveSource(
       for (const { ts } of event.quotes) clock.heard(ts)
     if (event.type === "index") {
       clock.heard(event.tick.ts)
-      if (event.tick.source === "official")
+      // The exchanges are watched for one coin, and another one's index says nothing about it.
+      if (
+        event.tick.source === "official" &&
+        (event.coin ?? BITCOIN.id) === coin.id
+      )
         estimator.addOfficial(event.tick, Date.now())
     }
     if (event.type === "markets")
-      // The exchanges are watched for Bitcoin. Only what its own windows settled on says
-      // where its index was: another coin's window closes at the same minute.
+      // Only what the coin's own windows settled on says where its index was: another
+      // coin's window closes at the same minute.
       for (const { seriesTicker, closeTs, settledAt } of event.markets)
-        if (seriesTicker === BITCOIN_15M.series && settledAt !== null)
+        if (seriesTicker === of.series && settledAt !== null)
           estimator.addSettlement(closeTs, settledAt)
     if (event.type === "health") server = event.feeds
     else engine.push(event)
@@ -104,7 +113,7 @@ export function createLiveSource(
     if (reading.confidence === "poor" && venues > 1) return
     const ts = reading.ts + clock.offset
     const tick = { ts, value: reading.value, source: reading.source, venues }
-    engine.push({ type: "index", tick })
+    engine.push({ type: "index", tick, coin: coin.id })
   }
 
   return {
@@ -112,6 +121,7 @@ export function createLiveSource(
       stream.open()
       exchanges ??= watchExchanges({
         onQuote: (quote) => estimator.addQuote(quote),
+        exchanges: exchangesFor(coin.id, coin.exchanges),
         WebSocket,
       })
       // Whatever was loaded before the break is old by now.
@@ -145,7 +155,7 @@ export function createLiveSource(
   }
 }
 
-/** What there is to say against the current Bitcoin price, whichever source it has. */
+/** What there is to say against the coin's current price, whichever source it has. */
 function doubtAbout({ note, confidence, ts }: IndexReading): FeedHealth | null {
   if (note === null) return null
   return {

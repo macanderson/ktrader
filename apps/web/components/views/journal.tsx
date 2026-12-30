@@ -5,6 +5,7 @@ import type {
   PickLine,
   PickRecord,
   Prediction,
+  Price,
   ScoreLine,
 } from "@ktrader/core"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
@@ -32,7 +33,12 @@ import {
   timeOfDay,
 } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
-import { callWord, CONFIDENCE_WORDS, sideWord } from "@ktrader/ui/lib/words"
+import {
+  callWord,
+  CONFIDENCE_WORDS,
+  payoutWords,
+  sideWord,
+} from "@ktrader/ui/lib/words"
 import { BookOpenIcon, CheckIcon, XIcon } from "lucide-react"
 
 import { DataTable } from "@/components/data-table"
@@ -66,6 +72,8 @@ interface Entry {
   outcome: Pick<Outcome, "result"> | null
   /** True while the result is held back. */
   held?: boolean
+  /** What one YES contract paid, when the contract was settled between yes and no. */
+  payout?: Price
 }
 
 export interface JournalData {
@@ -479,8 +487,15 @@ function Predictions({ entries }: { entries: readonly Entry[] }) {
   )
 }
 
-function Result({ entry: { prediction, outcome, held } }: { entry: Entry }) {
+function Result({
+  entry: { prediction, outcome, held, payout },
+}: {
+  entry: Entry
+}) {
   if (held) return <span className="text-muted-foreground">Held back</span>
+  // Neither side was right, so the call was neither right nor wrong.
+  if (payout !== undefined)
+    return `Settled at ${payoutWords(payout, callWord(prediction.kind, "yes"))}`
   if (!outcome) return <span className="text-muted-foreground">Open</span>
   const word =
     prediction.kind === "updown"

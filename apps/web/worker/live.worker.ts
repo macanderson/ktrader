@@ -21,11 +21,12 @@ scope.onmessage = ({ data }) => {
   session = startSession({
     settings,
     visible,
-    createSource: (engine) =>
+    createSource: (engine, of) =>
       practice
         ? createPracticeSource(engine)
         : createLiveSource(engine, {
             origin,
+            of,
             onSignedOut: () => scope.postMessage({ signedOut: true }),
           }),
     post: (update) => scope.postMessage(update),

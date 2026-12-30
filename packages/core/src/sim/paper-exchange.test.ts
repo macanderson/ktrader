@@ -280,6 +280,72 @@ describe("an order that trades at once", () => {
   })
 })
 
+describe("an order for a part of a contract", () => {
+  it("fills 0.16 of a contract against an offer of 3, and leaves 2.84", () => {
+    const { paper, order } = open({ asks: [[72, 3]] })
+    const events = order({ price: 7_200, qty: 16 })
+    expect(deals(events)).toEqual([[72, 0.16]])
+    expect(ordersIn(events)).toMatchObject([
+      { status: "filled", qty: 16, filledQty: 16, avgPrice: 7_200 },
+    ])
+    expect(held(paper)).toBe(0.16)
+    // $0.1152 and a fee of $0.002258, with the balance on the next hundredth of a cent.
+    expect(fillsIn(events)).toMatchObject([{ fee: 2_300 }])
+    expect(paper.account().cash).toBe(100 * DOLLAR - 117_500)
+    // Somebody who wants all 3 gets what is left.
+    const next = { clientId: "run-2", price: 7_200, qty: 300, postOnly: false }
+    paper.place(requestWith({ ...next, expiresTs: CLOSE }), START + 200)
+    const rest = paper.advance(START + 300)
+    expect(deals(rest)).toEqual([[72, 2.84]])
+    expect(ordersIn(rest)).toMatchObject([
+      { status: "resting", filledQty: 284 },
+    ])
+  })
+
+  it("fills the smallest one there is, a hundredth of a contract", () => {
+    const { paper, order } = open({ asks: [[72, 3]] })
+    expect(deals(order({ price: 7_200, qty: 1 }))).toEqual([[72, 0.01]])
+    expect(paper.account().cash).toBe(100 * DOLLAR - 7_400)
+  })
+
+  it("waits, and fills to the hundredth when somebody trades with it", () => {
+    const { paper, order } = open()
+    // A price of its own, so it is first in line.
+    order({ price: 4_900, postOnly: true, qty: 16 })
+    const later = START + 1_000
+    const first = paper.push(printAt(later, 49, 0.05, "no"), later)
+    expect(deals(first)).toEqual([[49, 0.05]])
+    expect(ordersIn(first)).toMatchObject([
+      { status: "resting", qty: 16, filledQty: 5 },
+    ])
+    const last = paper.push(printAt(later, 49, 3, "no"), later)
+    expect(deals(last)).toEqual([[49, 0.11]])
+    expect(ordersIn(last)).toMatchObject([{ status: "filled", filledQty: 16 }])
+  })
+
+  it("is closed again, or paid out, as the part that it is", () => {
+    const { paper, order } = open({ asks: [[50, 3]] })
+    order({ qty: 16 })
+    const close = { tif: "ioc", reduceOnly: true, expiresTs: null } as const
+    const sale = {
+      ...close,
+      book: "ask",
+      price: 4_800,
+      postOnly: false,
+    } as const
+    paper.place(
+      requestWith({ ...sale, clientId: "run-2", qty: 6 }),
+      START + 200
+    )
+    expect(deals(paper.advance(START + 300))).toEqual([[48, 0.06]])
+    expect(held(paper)).toBe(0.1)
+    const before = paper.account().cash
+    paper.settle("TEST-1", "yes", CLOSE + 1_000)
+    // A tenth of a contract pays ten cents.
+    expect(paper.account().cash).toBe(before + 100_000)
+  })
+})
+
 describe("an order that waits", () => {
   it("fills after everybody who was there before it, for free", () => {
     const { paper, order } = open()

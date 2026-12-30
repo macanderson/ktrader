@@ -9,6 +9,7 @@ import { bestBid, bestOffer, onGrid } from "./side"
 import {
   edgeAt,
   edgeLimit,
+  entryCost,
   entryPrice,
   entrySignal,
   entrySize,
@@ -232,17 +233,20 @@ describe("the price and the size of an entry", () => {
     expect(edgeAt(ruleWith(), "yes", 5_000, viewWith(), "model")).toBeNull()
   })
 
-  it("buys as many whole contracts as the money allows, fee included", () => {
+  it("buys what the money pays for, to the hundredth of a contract, fee included", () => {
     const buy = (size: Rule["size"], changes: Partial<MarketView> = {}) =>
       entrySize(ruleWith({ size }), "yes", 5_000, viewWith(changes)) / 100
     expect(buy({ kind: "contracts", contracts: 7 })).toBe(7)
     // 51.75¢ each.
-    expect(buy({ kind: "dollars", dollars: 10 })).toBe(19)
+    expect(buy({ kind: "dollars", dollars: 10 })).toBe(19.32)
     expect(buy({ kind: "dollars", dollars: 10.35 })).toBe(20)
-    expect(buy({ kind: "dollars", dollars: 0.51 })).toBe(0)
-    // Odds of 60% against a price of 51.75¢: 8.25 / 48.25 of $100, and half of that. $8.55 buys 16.
+    expect(buy({ kind: "dollars", dollars: 0.51 })).toBe(0.98)
+    // A hundredth of a contract is the least that Kalshi takes.
+    expect(buy({ kind: "dollars", dollars: 0.0052 })).toBe(0.01)
+    expect(buy({ kind: "dollars", dollars: 0.0051 })).toBe(0)
+    // Odds of 60% against a price of 51.75¢: 8.25 / 48.25 of $100, and half of that. $8.55 buys 16.52.
     const kelly = { kind: "kelly", fraction: 0.5, maxDollars: 100 } as const
-    expect(buy(kelly, { blended: 0.6 })).toBe(16)
+    expect(buy(kelly, { blended: 0.6 })).toBe(16.52)
     expect(buy(kelly, { blended: 0.5175 })).toBe(0)
     expect(buy(kelly, { blended: 0.4 })).toBe(0)
     expect(buy(kelly)).toBe(0)
@@ -253,16 +257,31 @@ describe("the price and the size of an entry", () => {
       entrySize(ruleWith({ size }), "yes", 5_000, viewWith({ blended: 0.6 })) /
       100
     const kelly = { kind: "kelly", fraction: 0.5 } as const
-    // Half of 8.25 / 48.25 of $100 is $8.55: 16 contracts at 51.75¢. $5 buys 9.
-    expect(buy({ ...kelly, bankroll: 100, cap: null })).toBe(16)
-    expect(buy({ ...kelly, bankroll: 100, cap: 20 })).toBe(16)
-    expect(buy({ ...kelly, bankroll: 100, cap: 5 })).toBe(9)
+    // Half of 8.25 / 48.25 of $100 is $8.55: 16.52 contracts at 51.75¢. $5 buys 9.66.
+    expect(buy({ ...kelly, bankroll: 100, cap: null })).toBe(16.52)
+    expect(buy({ ...kelly, bankroll: 100, cap: 20 })).toBe(16.52)
+    expect(buy({ ...kelly, bankroll: 100, cap: 5 })).toBe(9.66)
     // What a rule from before calls its most was its bankroll, and still is.
     for (const maxDollars of [5, 20, 100, 777])
       expect(buy({ ...kelly, maxDollars })).toBe(
         buy({ ...kelly, bankroll: maxDollars, cap: null })
       )
-    expect(buy({ ...kelly, maxDollars: 100 })).toBe(16)
+    expect(buy({ ...kelly, maxDollars: 100 })).toBe(16.52)
+  })
+
+  it("buys exactly what a stake pays for, and never more than it", () => {
+    for (const price of [150, 1_310, 5_000, 7_200, 9_740])
+      for (const qty of [1, 16, 99, 100, 1_647, 123_456, 98_765_432]) {
+        const rule = (dollars: number) =>
+          ruleWith({ size: { kind: "dollars", dollars } })
+        const view = viewWith({ ask: price })
+        const each = entryCost(ruleWith(), price, view)
+        const buys = (dollars: number): number =>
+          entrySize(rule(dollars), "yes", price, view)
+        expect(buys((each * qty) / 1_000_000)).toBe(qty)
+        // A thousandth of a hundredth less does not pay for the last one.
+        expect(buys((each * (qty - 0.001)) / 1_000_000)).toBe(qty - 1)
+      }
   })
 
   it("sizes an order by the same odds that gave the signal", () => {
@@ -272,7 +291,7 @@ describe("the price and the size of an entry", () => {
       const view = viewWith({ model: 0.6, blended: 0.5 })
       return entrySize(rule, "yes", 5_000, view) / 100
     }
-    expect(contracts("model")).toBe(16)
+    expect(contracts("model")).toBe(16.52)
     expect(contracts("blended")).toBe(0)
   })
 })

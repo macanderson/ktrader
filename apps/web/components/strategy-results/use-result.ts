@@ -11,21 +11,21 @@ import { createPoll, pageSeen, type PollState } from "@/lib/poll"
 /** A trade gets its result every quarter of an hour at most. */
 const AGAIN_MS = 5 * 60_000
 
-/** Null when nothing is known about the strategy. */
-export type Found = { result: StrategyResult | null }
+/** One entry for each strategy that was asked for. Null when nothing is known about it. */
+export type Found = { results: (StrategyResult | null)[] }
 
 const addressOf = (which: { bot: BotSide } | { hash: string }): string =>
   `/api/strategies/results?${new URLSearchParams(which).toString()}`
 
-/** Asks for the results of one strategy. Never rejects. */
-export async function askForResult(
+/** Asks for the results of one strategy, or of every strategy that a bot trades. Never rejects. */
+export async function askForResults(
   send: typeof fetch,
   which: { bot: BotSide } | { hash: string }
 ): Promise<Reply<Found>> {
   try {
     const response = await send(addressOf(which), { cache: "no-store" })
     const answer = (await response.json()) as Found | { error?: string }
-    if (response.ok && "result" in answer) return { ok: true, value: answer }
+    if (response.ok && "results" in answer) return { ok: true, value: answer }
     return {
       ok: false,
       refusal: {
@@ -63,10 +63,11 @@ export const shownFor = (kept: Kept, of: string): PollState<Found> =>
     : { value: null, problem: null }
 
 /**
- * The results of one strategy, read again every few minutes while somebody looks, when
- * `changed` changes, and when `again` is called. What was read stays until then.
+ * The results of one strategy, or of every strategy that a bot trades, read again every
+ * few minutes while somebody looks, when `changed` changes, and when `again` is called.
+ * What was read stays until then.
  */
-export function useStrategyResult(
+export function useStrategyResults(
   which: { bot: BotSide } | { hash: string },
   changed?: unknown
 ): PollState<Found> & { again: () => void } {
@@ -82,7 +83,7 @@ export function useStrategyResult(
     const asked = bot !== null ? { bot } : hash !== null ? { hash } : undefined
     if (asked === undefined) return
     const poll = createPoll({
-      ask: () => askForResult(ownerFetch, asked),
+      ask: () => askForResults(ownerFetch, asked),
       everyMs: AGAIN_MS,
       ...pageSeen,
     })
