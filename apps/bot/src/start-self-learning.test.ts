@@ -1,6 +1,7 @@
 /** The whole bot beside a process that learns in place of the web app. The process itself is `self-learning-process.test.ts`. */
 import type { BookLevel, BotControl, MarketSpec, Rule } from "@ktrader/core"
 import { CONTRACT } from "@ktrader/core"
+import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { saveRun } from "@ktrader/live/jobs/runs"
 import type { SelfLearningOrder } from "@ktrader/live/jobs/self-learning"
 import { leaveNightlyTrust, leaveNights } from "@ktrader/live/testing/nights"
@@ -180,6 +181,30 @@ describe("a bot that learns in place of the web app", () => {
     expect(orders).toMatchObject([
       { usual: [BITCOIN], nightly: [ETHER], nights: [] },
     ])
+  })
+
+  it("has only the nights made where a ladder rule trades", async () => {
+    const { orders, startSelfLearning } = hanging()
+    const bot = processWith({}, { startSelfLearning })
+    await bot.arm({
+      plan: {
+        kind: "set",
+        legs: [
+          {
+            id: "hour",
+            rule: LADDER_ABOVE_98,
+            markets: [{ series: "KXBTCD", share: 1 }],
+          },
+        ],
+      },
+      armedUntil: START + DAY,
+    })
+    // How far to trust any odds was learned long ago. This rule goes by its own alone.
+    await leaveLearning(bot.store, START - 9 * DAY)
+    const midnight = Math.floor(START / DAY) * DAY
+    await leaveNights(bot.store, "BTC", [midnight - DAY])
+    await wait(bot, FIRST_WAIT_MS + 5 * MINUTE)
+    expect(orders).toMatchObject([{ usual: [], nightly: [], nights: ["BTC"] }])
   })
 
   it("learns until the web app's minute job is back, and says both", async () => {

@@ -39,3 +39,22 @@ export const ABOVE_98: Rule = {
   cooldown: 60,
   every: 60,
 }
+
+/**
+ * The same with a bid that goes first, one price step below the offer. What it has not
+ * bought after 5 seconds is bought at once, up to the edge that the turn saw.
+ *
+ * `maxEntries: 1` is one purchase here and not one try: a turn that bids first counts
+ * once it has bought something (`RuleState.entries`). So a turn that bought nothing
+ * leaves the next minute free to buy. A turn that bought a part is the one purchase.
+ */
+export const ABOVE_98_BID_FIRST: Rule = {
+  ...ABOVE_98,
+  order: {
+    kind: "take",
+    maxSlippage: 0,
+    upTo: "edge",
+    bidFirst: 5,
+    bidAt: "below_offer",
+  },
+}

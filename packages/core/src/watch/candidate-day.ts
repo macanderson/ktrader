@@ -1,0 +1,231 @@
+/**
+ * One UTC day of the judge: replays every candidate on the finished markets of its
+ * series, and hands its rounds to candidate-judge.ts in the order of their closes.
+ *
+ * A candidate is replayed as the bot would trade it (`playWindow`), at one contract an
+ * order, with the trust that our own odds had when the market opened.
+ *
+ * What counts is decided before a replay, and never by what a market did:
+ *  - A market counts by its opening alone (`countsInRound`).
+ *  - A day counts for a candidate only when every market of it can be replayed as the
+ *    rule would have traded it. Whoever calls this says for each series what is not at
+ *    hand (`SeriesDay.leftOut`), from what the store holds and before it knows a trade.
+ *    A candidate with one such series takes no round on that day, in none of its
+ *    series: a round without one of them would be a test of another set of markets.
+ *
+ * Nothing here reads a clock or a store.
+ */
+import type { BacktestTrade, MarketBars } from "../backtest"
+import type { Trust } from "../learning/trust"
+import type { Numbers } from "../pricing/nightly"
+import type { Rule, Sizing } from "../rule"
+import { toRule } from "../strategy/body"
+import { readBody } from "../strategy/upgrade"
+import { playWindow } from "../strategy/window"
+import type { Price } from "../units"
+import { countsInRound, judgeMoment } from "./candidate-judge"
+import type { CandidateRound, JudgedCandidate } from "./candidate-judge"
+import type { CandidateEntry } from "./candidate-list"
+
+/** What the judge needs of one entry of the list to replay it. */
+export interface CandidatePlan {
+  /** `CandidateEntry.place`. */
+  place: number
+  /** `CandidateEntry.bodyHash`. Two candidates with one body trade the same, so they share a replay. */
+  bodyHash: string
+  /** The entry's rule at one contract an order. */
+  rule: Rule
+  /** `CandidateEntry.series`. */
+  series: readonly string[]
+  /** `CandidateEntry.line`. */
+  line: Price
+}
+
+/** A candidate is replayed at one contract an order, whatever size a bot would give its rule. */
+export const CANDIDATE_SIZE: Sizing = { kind: "contracts", contracts: 1 }
+
+/**
+ * What the judge needs of an entry. Null for a rule that this version cannot read: a
+ * newer ktrader wrote it down.
+ */
+export function candidatePlanOf({
+  place,
+  body,
+  bodyHash,
+  series,
+  line,
+}: Pick<
+  CandidateEntry,
+  "place" | "body" | "bodyHash" | "series" | "line"
+>): CandidatePlan | null {
+  const read = readBody(body)
+  if (!read.ok) return null
+  return {
+    place,
+    bodyHash,
+    rule: toRule(read.body, CANDIDATE_SIZE),
+    series,
+    line,
+  }
+}
+
+/**
+ * What a replay of a rule reads beside the prices of its market. It decides what has
+ * to be at hand before a day counts for the rule.
+ */
+export interface RuleNeeds {
+  /** The numbers behind the odds of ours that it reads: `numbersOf`. A rule that reads none asks for the fixed ones, which every saved market has. */
+  numbers: Numbers
+  /** Whether it reads how far those odds were trusted. */
+  trust: boolean
+}
+
+/**
+ * A kind of entry that is new does not compile here until somebody has said what it
+ * reads. Nothing else of a rule reads our odds at one contract an order: an exit on
+ * a reversal asks the entry's signal again.
+ */
+export function needsOf({ entry }: Pick<Rule, "entry">): RuleNeeds {
+  switch (entry.kind) {
+    case "edge":
+      // Only both odds together are moved by the trust (`combine`).
+      return { numbers: entry.numbers, trust: entry.odds === "blended" }
+    case "price_move":
+    case "bitcoin_move":
+    case "leader":
+    case "last_window":
+    case "big_orders":
+    case "always":
+      return { numbers: undefined, trust: false }
+  }
+}
+
+/**
+ * The rules that the markets of a series are left out for on one day:
+ *  - `every`: all of them.
+ *  - `nightly`: those that go by the nightly numbers.
+ *  - `fixed_trust`, `nightly_trust`: those that read the trust in the odds of the
+ *    fixed or of the nightly numbers.
+ */
+export type LeftOutFor = "every" | "nightly" | "fixed_trust" | "nightly_trust"
+
+export const isLeftOutFor = (
+  leftOut: readonly LeftOutFor[],
+  { numbers, trust }: RuleNeeds
+): boolean =>
+  leftOut.includes("every") ||
+  (numbers === "nightly" && leftOut.includes("nightly")) ||
+  (trust &&
+    leftOut.includes(numbers === "nightly" ? "nightly_trust" : "fixed_trust"))
+
+/**
+ * The finished markets of one series on one day of the judge: those that closed after
+ * the midnight that begins it and by the midnight that ends it. Give one for a series
+ * at most.
+ */
+export interface SeriesDay {
+  series: string
+  markets: readonly MarketBars[]
+  /** The rules that these markets are left out for on this day. Decided before a replay of the day. */
+  leftOut: readonly LeftOutFor[]
+  /**
+   * How far our own odds were trusted when a market opened at `openTs`, by the numbers
+   * behind them. Asked only for a rule that reads it (`RuleNeeds.trust`).
+   */
+  trustIn: (numbers: Numbers, openTs: number) => Trust
+}
+
+/** Whether a candidate takes no round on this day: one of its series is left out for its rule. */
+export const isLeftOutOn = (
+  { rule, series }: Pick<CandidatePlan, "rule" | "series">,
+  days: readonly Pick<SeriesDay, "series" | "leftOut">[]
+): boolean => {
+  const needs = needsOf(rule)
+  return days.some(
+    (day) => series.includes(day.series) && isLeftOutFor(day.leftOut, needs)
+  )
+}
+
+/**
+ * The most orders that a round of a candidate can hold: `Rule.maxEntries` in one
+ * market of each of its series. It follows from the entry alone, so it is known before
+ * a round opens, and it is the same on a day on which a series has no market.
+ */
+export const mostOrdersOf = ({
+  rule,
+  series,
+}: Pick<CandidatePlan, "rule" | "series">): number =>
+  rule.maxEntries * series.length
+
+/**
+ * The candidates after the markets of one day.
+ *
+ * `judged` holds the candidates in the order of their places. One without a plan takes
+ * no round, and so does one that is left out on this day (`isLeftOutOn`). Give every
+ * series its whole day at once: the closes are taken in the order of time, all series
+ * together, and a later call for an earlier close would let a candidate see the rounds
+ * of the others that came after it.
+ *
+ * @param accepted The share of all found candidates that may be false: the owner's number.
+ */
+export function judgeDay(
+  judged: readonly JudgedCandidate[],
+  plans: readonly CandidatePlan[],
+  days: readonly SeriesDay[],
+  accepted: number
+): JudgedCandidate[] {
+  const planOf = new Map(
+    plans
+      .filter((plan) => !isLeftOutOn(plan, days))
+      .map((plan) => [plan.place, { ...plan, needs: needsOf(plan.rule) }])
+  )
+  const closes = new Map<number, { day: SeriesDay; market: MarketBars }[]>()
+  for (const day of days)
+    for (const market of day.markets) {
+      const together = closes.get(market.closeTs)
+      if (together) together.push({ day, market })
+      else closes.set(market.closeTs, [{ day, market }])
+    }
+
+  let next = [...judged]
+  for (const closeTs of [...closes.keys()].sort((a, b) => a - b)) {
+    const together = closes.get(closeTs) ?? []
+    /** What a body traded in a market of this close, by the market's place in `together`. */
+    const replayed = new Map<string, readonly BacktestTrade[]>()
+    const rounds: CandidateRound[] = []
+    for (const one of next) {
+      const plan = planOf.get(one.place)
+      if (!plan) continue
+      const trades: BacktestTrade[] = []
+      let hasMarket = false
+      for (const [at, { day, market }] of together.entries()) {
+        if (market.kind !== plan.rule.market) continue
+        if (!plan.series.includes(day.series)) continue
+        if (!countsInRound(one, market.openTs)) continue
+        hasMarket = true
+        const key = `${at.toString()} ${plan.bodyHash}`
+        let made = replayed.get(key)
+        if (!made) {
+          const trust = plan.needs.trust
+            ? day.trustIn(plan.needs.numbers, market.openTs)
+            : []
+          const named = [{ id: plan.bodyHash, rule: plan.rule }]
+          made =
+            playWindow(market, named, () => trust).trades.get(plan.bodyHash) ??
+            []
+          replayed.set(key, made)
+        }
+        trades.push(...made)
+      }
+      if (hasMarket)
+        rounds.push({
+          place: one.place,
+          line: plan.line,
+          mostOrders: mostOrdersOf(plan),
+          trades,
+        })
+    }
+    next = judgeMoment(next, rounds, closeTs, accepted)
+  }
+  return next
+}

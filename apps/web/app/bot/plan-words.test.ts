@@ -18,6 +18,7 @@ import {
 } from "@ktrader/core/go-live/paper-run"
 import { DEFAULT_MONEY } from "@ktrader/core/money"
 import type { LegStatus, PlanLeg } from "@ktrader/core/plan-legs"
+import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import {
   bodyHash,
@@ -39,7 +40,6 @@ import {
   runningLeg,
   runsSet,
   sentName,
-  seriesName,
   setName,
   shareWords,
   stakeWords,
@@ -64,13 +64,6 @@ describe("the words for a plan of several strategies", () => {
     expect(legName(own)).toBe("A rule of your own")
   })
 
-  it("names a series by its coin, and any other by its ticker", () => {
-    expect(seriesName("KXBTC15M")).toBe("Bitcoin")
-    expect(seriesName("KXETH15M")).toBe("Ethereum")
-    expect(seriesName("KXBTCD")).toBe("Bitcoin")
-    expect(seriesName("SOMETHING")).toBe("SOMETHING")
-  })
-
   it("writes a share in percent", () => {
     expect(shareWords(1)).toBe("100%")
     expect(shareWords(0.5)).toBe("50%")
@@ -79,14 +72,31 @@ describe("the words for a plan of several strategies", () => {
     expect(shareWords(2)).toBe("200%")
   })
 
-  it("lists the coins of a strategy", () => {
-    expect(coinsOf(leg("s1", "KXBTC15M").markets)).toBe("Bitcoin")
-    expect(coinsOf(leg("s1", "KXBTC15M", "KXETH15M").markets)).toBe(
+  it("lists what strategies trade, each thing once", () => {
+    expect(coinsOf([leg("s1", "KXBTC15M")])).toBe("Bitcoin")
+    expect(coinsOf([leg("s1", "KXBTC15M", "KXETH15M")])).toBe(
       "Bitcoin and Ethereum"
     )
-    expect(coinsOf(leg("s1", "KXBTC15M", "KXETH15M", "KXSOL15M").markets)).toBe(
-      "Bitcoin, Ethereum, and Solana"
+    expect(
+      coinsOf([
+        leg("s1", "KXBTC15M", "KXETH15M", "KXSOL15M"),
+        leg("s2", "KXBTC15M"),
+      ])
+    ).toBe("Bitcoin, Ethereum, and Solana")
+    expect(coinsOf([leg("s1", "SOMETHING")])).toBe("SOMETHING")
+  })
+
+  it("tells the part of the hour that a ladder rule trades from the 15-minute windows of its coin", () => {
+    const ladder = { ...leg("s2", "KXBTCD"), rule: LADDER_ABOVE_98 }
+    const hourly = "Bitcoin (hourly levels, last 15 minutes)"
+    expect(coinsOf([leg("s1", "KXBTC15M"), ladder])).toBe(
+      `Bitcoin and ${hourly}`
     )
+    expect(setName([ladder])).toBe(
+      `Hourly levels above 98¢ 1: once an hour on ${hourly}`
+    )
+    // A bot names the rule of a run by its hash alone. One that is not in the catalog is not known here.
+    expect(coinsOf([{ ...ladder, rule: null }])).toBe("Bitcoin (hourly levels)")
   })
 
   it("says in one line what the whole plan trades", () => {
@@ -154,6 +164,20 @@ describe("the words for a command that assigns several strategies", () => {
         sent("btc2", "KXBTC15M"),
       ])
     ).toBe("4 strategies on Bitcoin, Ethereum, and Solana")
+  })
+
+  it("tells Bitcoin's hourly levels from its 15-minute windows", () => {
+    expect(
+      sentName([
+        sent("btc", "KXBTC15M"),
+        sent("hourly", "KXBTCD", "version:ladder-above-98@1"),
+      ])
+    ).toBe(
+      "2 strategies on Bitcoin and Bitcoin (hourly levels, last 15 minutes)"
+    )
+    expect(sentName([sent("hourly", "KXBTCD", "plan:r1-abc")])).toBe(
+      "a rule of your own on Bitcoin (hourly levels)"
+    )
   })
 
   it("is a line of the list of commands", () => {

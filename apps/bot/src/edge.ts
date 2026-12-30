@@ -194,6 +194,21 @@ export function noteUnbought(
     : { ...books, signals: { ...books.signals, [ticker]: [...known, signal] } }
 }
 
+/** Takes back what `noteUnbought` noted: an order of that turn left after all. */
+export function unnoteUnbought(
+  books: EdgeBooks,
+  ticker: string,
+  { key, id }: Pick<UnboughtSignal, "key" | "id">
+): EdgeBooks {
+  const { [ticker]: known, ...others } = books.signals
+  const left = known?.filter((one) => one.key !== key || one.id !== id)
+  if (left === undefined || left.length === known?.length) return books
+  return {
+    ...books,
+    signals: left.length === 0 ? others : { ...others, [ticker]: left },
+  }
+}
+
 /**
  * Books the result of a market into the tallies.
  *

@@ -4,7 +4,7 @@ import type { TradedLeg } from "@ktrader/core/plan-legs"
 import { ruleWith } from "@ktrader/core/sim/testing"
 import { describe, expect, it } from "vitest"
 
-import { inputNews, learnedNews, seriesLearned } from "./inputs"
+import { inputNews, learnedNews, seriesLearned, seriesOnNight } from "./inputs"
 
 type Learned = EngineInputs["learned"][string]
 
@@ -103,6 +103,18 @@ describe("the series that the bot needs learning about", () => {
     ]
     expect(seriesLearned(legs)).toEqual(["KXBTC15M"])
     expect(seriesLearned(legs, "nightly")).toEqual(["KXBTC15M", "KXSOL15M"])
+  })
+
+  it("leave out what a ladder rule trades, which needs the night alone", () => {
+    const nightly = { ...edge, odds: "model", numbers: "nightly" } as const
+    const legs = [
+      leg(ruleWith({ market: "ladder", entry: nightly }), "KXBTCD"),
+      leg(ruleWith({ market: "above", entry: edge }), "KXBTCD"),
+      leg(ruleWith({ entry: nightly }), "KXBTC15M"),
+    ]
+    expect(seriesOnNight(legs)).toEqual(["KXBTCD"])
+    expect(seriesLearned(legs, "nightly")).toEqual(["KXBTC15M"])
+    expect(seriesLearned(legs)).toEqual(["KXBTCD"])
   })
 })
 

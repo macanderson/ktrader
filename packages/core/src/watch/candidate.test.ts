@@ -68,6 +68,31 @@ describe("the bar that a candidate has to reach", () => {
     expect(candidateBar(5, 3, 0.1)).toBeCloseTo(candidateBar(5, 0, 0.1) / 4, 9)
   })
 
+  it("never falls below what one test alone needs, however many are found", () => {
+    // Two found before the first place: 1 / (0.1 × its share × 3) would be about 9.
+    expect(1 / (0.1 * candidateShare(1) * 3)).toBeLessThan(10)
+    expect(candidateBar(1, 2, 0.1)).toBe(10)
+    expect(candidateBar(1, 1, 0.1)).toBeGreaterThan(10)
+    for (const found of [30, 1_000, 1e9, Number.MAX_VALUE])
+      for (const place of [1, 2, 40]) {
+        expect(candidateBar(place, found, 0.1)).toBeGreaterThanOrEqual(10)
+        expect(candidateBar(place, found, 0.2)).toBeGreaterThanOrEqual(5)
+      }
+
+    // So a candidate without evidence, or with evidence against it, never earns its place.
+    const even = startCandidateTest(4)
+    const against = addToCandidateTest(even, [0.5, 0.5, 0.5, 0.5])
+    const almost: CandidateTest = { parts: [9.99], seen: 40, refused: 0 }
+    const there: CandidateTest = { parts: [10], seen: 40, refused: 0 }
+    for (const found of [0, 30, 1e9]) {
+      expect(hasEarnedItsPlace(even, 1, found, 0.1)).toBe(false)
+      expect(hasEarnedItsPlace(against, 1, found, 0.1)).toBe(false)
+      expect(hasEarnedItsPlace(almost, 1, found, 0.1)).toBe(false)
+    }
+    expect(hasEarnedItsPlace(there, 1, 0, 0.1)).toBe(false)
+    expect(hasEarnedItsPlace(there, 1, 2, 0.1)).toBe(true)
+  })
+
   it("rises with the place, and costs the thousandth about four times the rounds of the first", () => {
     const first = roundsToSee(0.02, 0.45, candidateBar(1, 0, 0.1))
     const late = roundsToSee(0.02, 0.45, candidateBar(1_000, 0, 0.1))

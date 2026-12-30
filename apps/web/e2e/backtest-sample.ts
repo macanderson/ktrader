@@ -16,6 +16,8 @@ import { createRequire } from "node:module"
 import { fileURLToPath } from "node:url"
 
 import type { MarketBars } from "@ktrader/core"
+import { withWindowStrikes } from "@ktrader/core/sim/ladder-hour"
+import { bitcoinDays } from "@ktrader/core/testing/bitcoin-days"
 import { blobStore } from "@ktrader/db"
 import type { BlobService } from "@ktrader/db/testing/blob-service"
 import { createBlobService, TEST_TOKEN } from "@ktrader/db/testing/blob-service"
@@ -48,6 +50,13 @@ export const sampleMarkets = (): MarketBars[][] =>
     perDay: PER_DAY,
     withOdds: true,
   })
+
+export const HOURLY_SAMPLE = "sample-hourly"
+/** The price levels of every hour of the same days, as the history job saves them: each knows the strike of the window that closes with its hour. */
+export const sampleLevels = (): MarketBars[][] =>
+  bitcoinDays({
+    ...{ seed: 11, days: OPEN_DAYS + LOCKED_DAYS, firstDay: FIRST_DAY },
+  }).map(({ windows, hourly }) => withWindowStrikes(hourly, windows))
 
 const APP = fileURLToPath(new URL("..", import.meta.url))
 const PRELOAD = new URL("backtest-blob.mjs", import.meta.url).href
@@ -177,8 +186,8 @@ async function withBlobs<T>(
 }
 
 interface SampleApp extends Served {
-  /** Empties the storage and puts the sample dataset in. */
-  fill(): Promise<void>
+  /** Empties the storage and puts the sample dataset in, and with `hours` the one of hourly levels too. */
+  fill(hours?: "hours"): Promise<void>
 }
 
 /** The app on a stand-in of its own, with these settings on top. */
@@ -199,17 +208,24 @@ async function serveSample(
   })
   return {
     origin: app.origin,
-    async fill() {
+    async fill(hours) {
       service = createBlobService()
-      await withBlobs(service, () =>
-        publishSample(
+      await withBlobs(service, async () => {
+        await publishSample(
           blobStore(),
           sampleMarkets(),
           LOCKED_FROM,
           SAMPLE_DATASET,
           { 1: MISSING_EVENTS }
         )
-      )
+        if (hours)
+          await publishSample(
+            blobStore(),
+            sampleLevels(),
+            LOCKED_FROM,
+            HOURLY_SAMPLE
+          )
+      })
     },
     async close() {
       await app.close()
@@ -231,6 +247,8 @@ export const test = base.extend<
   {
     /** Sends the test's pages to the app with the sample data, freshly filled. No database. */
     sample: Served
+    /** The same with a second dataset, of hourly levels. */
+    sampleWithHours: Served
     /** The same with the database of `E2E_DATABASE_URL`. */
     sampleWithDatabase: Served
     /** Sends the test's pages to an app without file storage and without a database. */
@@ -271,6 +289,10 @@ export const test = base.extend<
   ],
   sample: async ({ sampleApp }, provide) => {
     await sampleApp.fill()
+    await provide(sampleApp)
+  },
+  sampleWithHours: async ({ sampleApp }, provide) => {
+    await sampleApp.fill("hours")
     await provide(sampleApp)
   },
   sampleWithDatabase: async ({ databaseApp }, provide) => {

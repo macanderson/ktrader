@@ -23,9 +23,10 @@ export interface RuleWords {
 export function ruleInWords(rule: Rule): RuleWords {
   const { market, entry, filters, order, exit, size } = rule
   const { every, maxEntries } = rule
+  const inHour = market === "ladder" ? " an hour" : ""
   const buys =
     every !== undefined
-      ? `Every ${time(every)}, ${maxEntries === 1 ? "once at most" : `up to ${grouped(maxEntries)} times`}, buys`
+      ? `Every ${time(every)}, ${maxEntries === 1 ? `once${inHour} at most` : `up to ${grouped(maxEntries)} times${inHour}`}, buys`
       : order.kind === "take"
         ? "Buys"
         : "Waits to buy"
@@ -44,7 +45,7 @@ export function ruleInWords(rule: Rule): RuleWords {
       { label: "Size", text: sizePart(size) },
       { label: "How often", text: oftenPart(rule) },
     ],
-    sentence: `${buys} ${entryWords(entry, market)}${comma}${more}.${orderWords(order)} ${exitWords(exit)}.`,
+    sentence: `${buys} ${entryWords(entry, market)}${comma}${more}.${market === "ladder" ? LADDER : ""}${orderWords(order)} ${exitWords(exit)}.`,
   }
 }
 
@@ -55,7 +56,12 @@ const MARKETS: Record<RuleMarket, string> = {
   updown: "15-minute up or down",
   above: "Hourly levels",
   range: "Hourly ranges",
+  ladder: "Hourly levels, all of one hour together",
 }
+
+/** Which contract a ladder rule buys: `nearestStrikes` in `rules/ladder.ts` and `bestStrike` in `sim/ladder-step.ts`. */
+const LADDER =
+  " Looks at four levels of the hour: the two below and the two above the price at which its last 15-minute window began. Buys the one with the most left after the fee."
 
 /* Filters */
 
@@ -120,7 +126,7 @@ const NIGHTLY =
 function entryPart(entry: Entry): string {
   switch (entry.kind) {
     case "edge":
-      return `${entry.odds === "blended" ? "The combined odds beat" : "ktrader's own odds beat"} the price by ${entry.minEdge}¢ or more after the fee${entry.numbers === undefined ? "" : NIGHTLY}`
+      return `${entry.odds === "blended" ? "The combined odds beat" : "ktrader's own odds beat"} the price by ${entry.maxEdge === undefined ? `${entry.minEdge}¢ or more` : `at least ${entry.minEdge}¢ and less than ${entry.maxEdge}¢`} after the fee${entry.numbers === undefined ? "" : NIGHTLY}`
     case "price_move":
       return `The contract moved ${entry.move}¢ within ${span(entry.seconds)}: ${entry.stance === "follow" ? "go with it" : "bet that it snaps back"}`
     case "bitcoin_move":
@@ -138,9 +144,15 @@ function entryPart(entry: Entry): string {
   }
 }
 
+/** Where the bid that goes first stands. The Backtest page says it in the same words. */
+export const bidPlace = (
+  bidAt: Extract<OrderStyle, { kind: "take" }>["bidAt"]
+): string =>
+  bidAt === "below_offer" ? "one price step below the offer" : "at the best bid"
+
 function orderPart(order: OrderStyle): string {
   if (order.kind === "take") {
-    const { bidFirst, maxSlippage, upTo } = order
+    const { bidAt, bidFirst, maxSlippage, upTo } = order
     if (bidFirst === undefined)
       return upTo === "edge"
         ? "At once, up to the highest price that still leaves the edge it needs after the fee"
@@ -150,7 +162,7 @@ function orderPart(order: OrderStyle): string {
       upTo === "edge"
         ? "up to the highest price that left the edge it needs at the start"
         : `up to ${maxSlippage}¢ above the price it saw at the start`
-    return `Waits at the best bid for ${span(bidFirst)} first, then buys what is left at once, ${limit}`
+    return `Waits ${bidPlace(bidAt)} for ${span(bidFirst)} first, then buys what is left at once, ${limit}`
   }
   const pulled =
     order.cancelOnMove === null
@@ -188,12 +200,13 @@ function sizePart(size: Rule["size"]): string {
   }
 }
 
-function oftenPart({ every, maxEntries, cooldown }: Rule): string {
+function oftenPart({ market, every, maxEntries, cooldown }: Rule): string {
   if (every !== undefined) {
     const pause = turnPause(every, cooldown)
     const apart =
       maxEntries > 1 && pause > every ? `, ${span(pause)} apart at least` : ""
-    return `Every ${span(every)} while it holds, up to ${counted(maxEntries, "order")} per contract${apart}`
+    const per = market === "ladder" ? "an hour" : "per contract"
+    return `Every ${span(every)} while it holds, up to ${counted(maxEntries, "order")} ${per}${apart}`
   }
   return maxEntries === 1
     ? "Once per contract"
@@ -207,7 +220,11 @@ function entryWords(entry: Entry, market: RuleMarket): string {
   switch (entry.kind) {
     case "edge": {
       const odds = entry.odds === "blended" ? "the blended" : "ktrader's own"
-      return `the side that ${odds} odds put at least ${cents(entry.minEdge)} above its price after the fee${entry.numbers === undefined ? "" : NIGHTLY}`
+      const below =
+        entry.maxEdge === undefined
+          ? ""
+          : ` and less than ${cents(entry.maxEdge)}`
+      return `the side that ${odds} odds put at least ${cents(entry.minEdge)}${below} above its price after the fee${entry.numbers === undefined ? "" : NIGHTLY}`
     }
     case "price_move": {
       const went = entry.stance === "follow" ? "rose" : "fell"
@@ -239,7 +256,7 @@ function entryWords(entry: Entry, market: RuleMarket): string {
  */
 function orderWords(order: OrderStyle): string {
   if (order.kind !== "take") return ""
-  const { bidFirst, maxSlippage, upTo } = order
+  const { bidAt, bidFirst, maxSlippage, upTo } = order
   if (bidFirst === undefined) {
     if (upTo === "edge")
       return " Pays more when the price has moved, as long as that edge is left."
@@ -254,7 +271,7 @@ function orderWords(order: OrderStyle): string {
       : maxSlippage > 0
         ? `for up to ${cents(maxSlippage)} more than the price it saw at the start`
         : "for no more than the price it saw at the start"
-  return ` Waits at the best bid for ${time(bidFirst)} first, then buys what is left at once, ${limit}.`
+  return ` Waits ${bidPlace(bidAt)} for ${time(bidFirst)} first, then buys what is left at once, ${limit}.`
 }
 
 function exitWords(exit: ExitPlan): string {

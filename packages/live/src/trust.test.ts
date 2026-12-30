@@ -8,6 +8,7 @@ import {
   addEarlierDay,
   advanceTrust,
   beginNightlyTrust,
+  keptTrustOn,
   nightlyTrustFrom,
   readLearned,
   readLearning,
@@ -411,6 +412,55 @@ describe("a day from before the trust in the odds of the nightly numbers began",
     // It is not lost: the trust takes it in when it begins.
     await beginNightlyTrust(store, SERIES, own())
     expect(await known(store)).toEqual(inARow(FIRST - DAY))
+  })
+})
+
+describe("keptTrustOn", () => {
+  const night = (day: number, share: number) => ({
+    ts: day * DAY,
+    trust: [{ share, error: 0.1 }],
+  })
+  const nights = [night(100, 0.2), night(101, 0.3), night(103, 0.4)]
+
+  it("answers with the night that a market opened in", () => {
+    expect(keptTrustOn({ nights }, 100 * DAY)).toEqual(night(100, 0.2).trust)
+    expect(keptTrustOn({ nights }, 101 * DAY - 1)).toEqual(
+      night(100, 0.2).trust
+    )
+    expect(keptTrustOn({ nights }, 101 * DAY)).toEqual(night(101, 0.3).trust)
+    // A day without a night of its own goes by the night before it.
+    expect(keptTrustOn({ nights }, 102 * DAY + 5)).toEqual(
+      night(101, 0.3).trust
+    )
+    expect(keptTrustOn({ nights }, 200 * DAY)).toEqual(night(103, 0.4).trust)
+  })
+
+  it("does not answer for a moment before its first night, and not without a night", () => {
+    expect(keptTrustOn({ nights }, 100 * DAY - 1)).toBeNull()
+    expect(keptTrustOn({ nights }, 0)).toBeNull()
+    expect(keptTrustOn({ nights: [] }, 100 * DAY)).toBeNull()
+  })
+
+  it("keeps a night in which nothing was trusted yet apart from a night that it does not have", () => {
+    const early = [{ ts: 100 * DAY, trust: [] }, ...nights.slice(1)]
+    expect(keptTrustOn({ nights: early }, 100 * DAY + 1)).toEqual([])
+    expect(keptTrustOn({ nights: early }, 100 * DAY - 1)).toBeNull()
+  })
+
+  it("no longer answers for the nights that the document has let go", async () => {
+    const store = memoryStore()
+    const { load } = fakePast({ ours: 0.7 })
+    await catchUp(store, load, NOW)
+    const young = await readTrust(store, SERIES)
+    const first = young?.nights[0]?.ts ?? 0
+    expect(young && keptTrustOn(young, first)).not.toBeNull()
+
+    await catchUp(store, load, NOW + 70 * DAY)
+    const old = await readTrust(store, SERIES)
+    expect(old?.nights).toHaveLength(100)
+    expect(old?.nights[0]?.ts).toBeGreaterThan(first)
+    expect(old && keptTrustOn(old, first)).toBeNull()
+    expect(old && keptTrustOn(old, old.nights[0]?.ts ?? 0)).not.toBeNull()
   })
 })
 

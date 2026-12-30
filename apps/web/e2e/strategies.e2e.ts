@@ -74,10 +74,13 @@ async function reachedByKeyboard(numbers: Locator): Promise<void> {
   })
 }
 
+/** The card whose heading begins with `title`: "3." is not in "13. Favorites". */
 const card = (main: Locator, title: string): Locator =>
-  main
-    .getByRole("listitem")
-    .filter({ has: main.page().getByRole("heading", { name: title }) })
+  main.getByRole("listitem").filter({
+    has: main.page().getByRole("heading", {
+      name: new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`),
+    }),
+  })
 
 test.describe("Strategies", () => {
   test("shows what every strategy made, and which bot trades it", async ({
@@ -229,6 +232,42 @@ test.describe("Strategies", () => {
     }
     await expect(bot.getByRole("status")).toHaveCount(0)
     await looksRight(page, "bot-several")
+  })
+
+  test("shows a strategy on whole hours with its test, its scores and the bot that trades it", async ({
+    page,
+    context,
+  }) => {
+    const main = await open(page, context, "hours")
+    const HOURS = "Bitcoin (hourly levels, last 15 minutes)"
+    const hours = main
+      .getByRole("listitem")
+      .filter({ hasText: "Once an hour" })
+      .last()
+    await expect(hours).toContainText("Assigned to the paper bot")
+    await expect(
+      hours.getByRole("rowheader", { name: `${HOURS} test`, exact: true })
+    ).toHaveCount(1)
+    await expect(hours).toContainText("K Profit Score")
+    await expect(hours).toContainText("$100 became $260 in 90 days")
+    await expect(hours.getByRole("link", { name: "Test it" })).toHaveAttribute(
+      "href",
+      "/backtest?rule=version%3Aladder-above-98%401"
+    )
+    const ranking = main.getByRole("group", {
+      name: "Every strategy, best first",
+    })
+    const first = ranking.getByRole("row").nth(1)
+    await expect(first).toContainText("Hourly levels above 98¢")
+    await expect(first).toContainText("Bitcoin, hourly levels, last 15 minutes")
+    await looksRight(page, "strategies-hours")
+    await page.goto("/bot?side=paper")
+    const strategy = seen(page.getByRole("main")).getByRole("region", {
+      name: "Hourly levels above 98¢ 1: once an hour",
+    })
+    await expect(
+      strategy.getByRole("rowheader", { name: `${HOURS} test`, exact: true })
+    ).toHaveCount(1)
   })
 
   test("asks before another strategy ends the paper run", async ({

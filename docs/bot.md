@@ -150,10 +150,13 @@ changes `control.json` of the bot whose owner it gets (`BotOwner`, with `side: "
 
 The card "Our best setup" on the Bot page (`apps/web/app/bot/best-setup.tsx`) offers each bot the
 setups of `BEST_SETUPS` in `packages/core/src/strategy/catalog.ts`. Each shows the K
-scores of its nightly test and how many days of prices they come from, which can be other days for
-each. The highest K Profit Score stands first. While one setup has no scores, all of them stand in
-the order of the list. Nothing else depends on the scores. `readSetupTests` in
-`apps/web/app/bot/setup-tests.ts` reads them once, with the page, and for the agent's `bot_status`.
+scores of its nightly test (`docs/jobs.md`, "The scores job") and the days of prices that they come
+from, and names a strategy that is in the test only from a later day on. A bot with an older engine
+gets the scores of the versions that it would trade. The highest K Profit Score stands first, and
+among equal ones the setup that made more (`byKProfit` in `packages/core/src/account.ts`). While one
+setup has no scores, all of them stand in the order of the list. Nothing else depends on the scores.
+`readSetupTests` in `apps/web/app/bot/setup-tests.ts` reads them once, with the page, and for the
+agent's `bot_status`.
 
 Each setup has one button, which sends the strategies that the card shows (`commandOfSetup` in
 `apps/web/app/bot/setups.ts`):
@@ -297,6 +300,12 @@ limits and the same check of the cash as a real order, and it names the limit th
   part, and all of them together no more than one whole stake (`stakeQty`). Two strategies
   with a half each both buy. With a whole stake each, the second one gets what the first
   left.
+- **For a ladder rule one market is an hour** with all of its price levels
+  (`docs/strategies.md`, "Hourly levels above 98¢"). A stake by the edge then counts what
+  is held and on order on any level of the hour, YES and NO each for itself (`lyingOnHour`
+  in `apps/bot/src/ladder-hour.ts`). The 15-minute window that closes with the hour is
+  another market with a stake of its own. The limit for the loss on one market counts each
+  level by itself, whatever rule bought it.
 - **New sizes and limits** apply at the bot's next look, also to a run that is
   under way. The page has four presets that fill in the form. "No limits" is what a new
   account starts with. "Steady", "Bold", and "All in" set shares of the account.
@@ -355,8 +364,8 @@ edge by the share that arrived (`packages/core/src/edge-track.ts`):
   up the whole stake there.
 - **A signal without an order counts too**, when it was a loss limit, the smallest trade, or
   the cash that kept the order from leaving: as one contract at the price the rule saw, held
-  to the result. A signal that failed for another reason, such as an old price, does not
-  count.
+  to the result. For a rule that bids first that is the price of the offer, as if nobody had
+  met its bid. A signal that failed for another reason, such as an old price, does not count.
 - **What is measured** is each strategy by itself, on paper and with real money apart, and
   only the bot's own orders. A market whose position the books took from the exchange is
   left out. Strategies that differ in their size alone share one measure.
@@ -447,27 +456,31 @@ The fields the page needs most. `BotStatus` in `packages/core/src/bot.ts` has al
 
 **Strategies that go by the nightly numbers** (`entry.numbers`). Where there is no night
 yet, or nothing was learned from its odds, such a strategy has no odds: it buys nothing,
-takes back the bids that wait, and still sells at its prices. `nights` names the series
-with null, and `problem` says so when no strategy of the run can buy. The others go on.
-When the newest night is more than a day and a half old, the bot trades on with it, writes
-its age into its log once an hour, and the server sends a message
-(`docs/operations.md`). Each signal line names its night, `nightTs`.
+takes back the bids that wait, and still sells at its prices. A ladder rule needs the
+night alone (`seriesOnNight` in `apps/bot/src/inputs.ts`). `nights` names the series with
+null, and `problem` says so when no strategy of the run can buy. The others go on. When
+the newest night is more than a day and a half old, the bot trades on with it, writes its
+age into its log once an hour, and the server sends a message (`docs/operations.md`). Each
+signal line names its night, `nightTs`.
 
 **The count of turns.** `counts` (`packages/core/src/records/turn-counts.ts`) has one
-number for each thing that can come of a turn: bought, or the reason why not. The
-reasons are the answers of the rule engine and of the limits, not a second judgement. It
-also counts orders by how they ended, and markets in which something was bought. There
-is a count for today in New York, for the last 24 hours, for the run, and for each of
-the 12 newest windows. The last 24 hours are the hour under way and the 23 before
-it. A turn that comes while the bot is off, starting or only closing counts as `off`, as
-long as its process runs. The counts are part of the books, so a restart goes on with
-them. A new run starts its own count.
+number for each thing that can come of a turn: bought, or the reason why not. A ladder
+rule has one turn each minute for all levels of its hour together, and an hour in which it
+bought is one market. The reasons are the answers of the rule engine and of the limits,
+not a second judgement. It also counts orders by how they ended, and markets in which
+something was bought. There is a count for today in New York, for the last 24 hours, for
+the run, and for each of the 12 newest windows. The last 24 hours are the hour under way
+and the 23 before it. A turn that comes while the bot is off, starting or only closing
+counts as `off`, as long as its process runs. The counts are part of the books, so a
+restart goes on with them. A new run starts its own count.
 
 | Name                               | Counts                                                                           |
 | ---------------------------------- | -------------------------------------------------------------------------------- |
 | `bought`                           | Turns whose order went out                                                       |
 | `fair`, `small_edge`               | No side is worth more than it costs, or not by as much as the rule needs         |
+| `large_edge`                       | The better side has more edge than the rule buys (`entry.maxEdge`)               |
 | `no_odds`, `no_price`, `old_price` | What the rule needs was missing or too old until the turn was over               |
+| `no_strike`                        | A ladder rule did not know the levels around the strike of the 15-minute window  |
 | `limit`, `exchange`                | The rule wanted an order, and a limit or the exchange stood in the way           |
 | `ordered`, `not_sent`              | Orders that were decided, and those given up before they left                    |
 | `filled`, `partly`, `unfilled`     | How the orders that left ended                                                   |
@@ -582,9 +595,14 @@ coin by coin, with links to its backtest and to the Strategies page. The page as
 **A bot that trades several strategies shows one of them at a time.** The Live tab opens
 with a card for each strategy on each of its coins (`partsNow` in
 `apps/web/app/bot/live.ts`): what it did on the contract that trades now. The card that is
-pressed is the one that the call and the decisions below are about. This browser reads
-Bitcoin's prices alone. For another coin the page shows the numbers that the bot saw at its
-last turn, with their time.
+pressed is the one that the call and the decisions below are about. This browser reads the
+prices of Bitcoin's 15-minute windows alone. For another coin, and for the hourly levels, the
+page shows the numbers that the bot saw at its last turn, with their time.
+
+**A ladder rule has an hour there in place of a contract** (`windowOf` in the same file): its
+last quarter, with a box for every look. Each box names the level that was the best one at
+that look. The numbers of the card are about the level that the bot bought, and before a buy
+about the one that it looked at last.
 
 **Two answers stand side by side on the Live tab.** The big words follow the
 bot's rule on the prices that this browser reads, a few times a second
@@ -1309,6 +1327,7 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | `another-exchange.test.ts`        | Kalshi lists the next contracts on another of its exchanges: the way there and back, and what stays behind        |
 | `subaccount.test.ts`              | The bot in its own subaccount while a person trades in the main account, and a setting that does not fit the key  |
 | `whole-contracts.test.ts`         | A market that refuses a part of a contract: the same turn, the turns after it, a bid that goes first              |
+| `ladder-*.test.ts`                | An hour of price levels as one market: on paper, with real money, and the whole process with the real engine      |
 | `bid-first.test.ts`               | What the bid of a turn left after a restart, without the index, and without news about the orders                 |
 | `trader.test.ts`                  | The paper bot: starting, limits, save then log then send, stops, results, the quotes after a signal, counted runs |
 | `guards.test.ts`                  | Permission, restart, handover, a lost lease, an order nobody can find, the log and its checker, bad books         |

@@ -14,6 +14,8 @@ import type { MarketBars, RuleMarket } from "@ktrader/core"
 import { newYorkDay } from "@ktrader/core"
 import { trustOn } from "@ktrader/core/learning/trust"
 import { type Numbers, numbersOf } from "@ktrader/core/pricing/nightly"
+import { isLadder } from "@ktrader/core/rules/ladder"
+import { withWindowStrikes } from "@ktrader/core/sim/ladder-hour"
 import { type DayTally, joinDays, tallyDays } from "@ktrader/core/sim/stats"
 import {
   type CatalogVersion,
@@ -36,25 +38,37 @@ import {
   listOf,
   shape,
 } from "@ktrader/db/check"
-import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
+import { BITCOIN_15M, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 
-import { type BarsLoader, goOnFrom, nextBars, type PastSeries } from "./bars"
+import {
+  type BarsLoader,
+  goOnFrom,
+  type NextBars,
+  nextBars,
+  type PastSeries,
+  RESULT_WAIT_MS,
+  stepOf,
+} from "./bars"
 import { readTrust, type TrustState } from "./trust"
 
 /** Raise this when the same prices would lead to other results than before. */
 export const CALCULATION = 1
 
+const SERIES: Record<RuleMarket, readonly PastSeries[]> = {
+  updown: UPDOWN_SERIES.map(({ series }) => series),
+  above: ["KXBTCD"],
+  // The levels of an hour together: `rules/ladder.ts` in the core.
+  ladder: ["KXBTCD"],
+  // Nobody loads the past of ranges.
+  range: [],
+}
+
 /**
- * The series that a rule for this kind of market is followed on, each by itself:
+ * The series that a rule for this kind of market is tested and followed on, each by itself:
  * a rule for up-or-down contracts on those of every coin, Bitcoin's first.
- * Nobody loads the past of ranges.
  */
 export const seriesOfMarket = (market: RuleMarket): readonly PastSeries[] =>
-  market === "updown"
-    ? UPDOWN_SERIES.map(({ series }) => series)
-    : market === "above"
-      ? ["KXBTCD"]
-      : []
+  SERIES[market]
 
 export type FollowedVersion = Pick<CatalogVersion, "hash" | "rule">
 
@@ -170,7 +184,11 @@ export async function advanceStrategies(
     await goOnFrom(load, series, reached, now, signal)
   )
   const until = Math.min(now, trust.through)
-  const next = await nextBars(load, series, through, until, signal)
+  const finished = await nextBars(load, series, through, until, signal)
+  const next =
+    finished && followed.some(({ rule }) => isLadder(rule))
+      ? await withStrikes(finished, stepOf(series), load, now, signal)
+      : finished
   if (!next) return false
 
   const rules = followed.map(({ hash, rule }) => ({ id: hash, rule }))
@@ -197,6 +215,36 @@ export async function advanceStrategies(
     etag
   )
   return saved !== null && next.isBehind
+}
+
+/**
+ * The same hours with the strikes that a ladder rule goes by: those of the 15-minute
+ * windows that close with them. While the result of such a window is still to come, its
+ * hour waits with it, and so does everything after. Null when nothing comes before that.
+ *
+ * @param step The time from one hour to the next.
+ */
+async function withStrikes(
+  hours: NextBars,
+  step: number,
+  load: BarsLoader,
+  now: number,
+  signal?: AbortSignal
+): Promise<NextBars | null> {
+  const [first, last] = [hours.bars[0], hours.bars.at(-1)]
+  if (!first || !last) return hours
+  const period = { from: first.closeTs, to: last.closeTs }
+  const windows = await load({ series: BITCOIN_15M.series, ...period }, signal)
+  const bars = withWindowStrikes(hours.bars, windows)
+  const waiting = bars.find(
+    ({ closeTs, windowStrike }) =>
+      windowStrike === undefined && now - closeTs < RESULT_WAIT_MS
+  )?.closeTs
+  if (waiting === undefined) return { ...hours, bars }
+  const before = bars.filter(({ closeTs }) => closeTs < waiting)
+  return before.length === 0
+    ? null
+    : { bars: before, through: waiting - step, isBehind: false }
 }
 
 /**

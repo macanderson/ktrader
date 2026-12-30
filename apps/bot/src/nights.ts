@@ -55,30 +55,41 @@ export function nightsProblem(
  * for the log and the check of the server. Null when all is well. A night comes minutes
  * after its midnight, so one that is older than a day and a half did not get its
  * successor. It is a report: the bot trades on with the night it has.
+ *
+ * @param traded Where the odds of a night count only once they have been learned from.
+ * @param nightAlone Where the night is all that a strategy needs (`seriesOnNight`).
  */
 export function nightNews(
   { numbers: { nights, learned }, through }: NightlyReading,
   traded: readonly string[],
-  now: number
+  now: number,
+  nightAlone: readonly string[] = []
 ): string | null {
   const nightOf = (series: string): number | null =>
-    (series in learned
-      ? nights[coinOfTicker(series)?.id ?? ""]?.at(-1)?.ts
-      : null) ?? null
-  const without = traded.filter((series) => nightOf(series) === null)
-  const withNight = traded.filter((series) => !without.includes(series))
-  const old = withNight.flatMap((series) => {
-    const ts = nightOf(series) ?? now
-    const age = Math.floor((now - ts) / DAY_MS)
-    return now - ts > LEARNING_OLD_MS
-      ? [
-          `The nightly numbers for ${coinsOf([series])} are ${age === 1 ? "one night" : `${age} nights`} old: the newest are of ${new Date(ts).toISOString().slice(0, 10)}. The bot trades on with them. The web app's nights job makes new ones, and the bot's server does it when that job is hours late. Look at the web app's scheduled jobs.`,
-        ]
-      : []
-  })
+    nights[coinOfTicker(series)?.id ?? ""]?.at(-1)?.ts ?? null
+  const hasNight = (series: string): boolean => nightOf(series) !== null
+  const withNight = traded.filter(
+    (series) => series in learned && hasNight(series)
+  )
+  const without = [
+    ...traded.filter((series) => !withNight.includes(series)),
+    ...nightAlone.filter((series) => !hasNight(series)),
+  ]
+  const old = [...withNight, ...nightAlone.filter(hasNight)].flatMap(
+    (series) => {
+      const ts = nightOf(series) ?? now
+      const age = Math.floor((now - ts) / DAY_MS)
+      return now - ts > LEARNING_OLD_MS
+        ? [
+            `The nightly numbers for ${coinsOf([series])} are ${age === 1 ? "one night" : `${age} nights`} old: the newest are of ${new Date(ts).toISOString().slice(0, 10)}. The bot trades on with them. The web app's nights job makes new ones, and the bot's server does it when that job is hours late. Look at the web app's scheduled jobs.`,
+          ]
+        : []
+    }
+  )
   const problems = [
     ...(without.length > 0 ? [noNights(without)] : []),
-    ...old,
+    // Two series of one coin have the same nights.
+    ...new Set(old),
     ...oldLearning(through, withNight, now),
   ]
   return problems.length === 0 ? null : problems.join(" ")

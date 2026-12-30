@@ -4,6 +4,7 @@
  * two together: a status that changes its words or its states fails here.
  */
 import { DOLLAR } from "@ktrader/core"
+import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { getViewer, stopBot } from "@ktrader/db"
 import { saveRun } from "@ktrader/live/jobs/runs"
 import { leaveNightlyTrust, leaveNights } from "@ktrader/live/testing/nights"
@@ -251,6 +252,45 @@ describe("the messages about a status that the bot wrote", () => {
     await ran("nights", 0)
     expect((await look()).map(({ subject }) => subject)).toEqual([
       "ktrader: the web app learns again",
+    ])
+  })
+
+  it("tell only of the nights where a ladder rule trades, which goes by nothing else", async () => {
+    const { desk, look } = await owner()
+    const midnight = Math.floor(desk.now / DAY) * DAY
+    const ran = (job, hoursAgo) =>
+      saveRun(desk.store, job, {
+        ts: desk.now - hoursAgo * 60 * MINUTE,
+        failed: null,
+      })
+    await desk.arm(LADDER_ABOVE_98, { armedUntil: null })
+    await desk.run(10_000)
+    expect(await desk.status()).toMatchObject({ stopReason: null })
+    // Nobody learns how far to trust any odds. This rule goes by its own alone.
+    await leaveLearning(desk.store, 0)
+    await ran("minute", 900)
+    await ran("nights", 0)
+    await leaveNights(desk.store, "BTC", [midnight - 5 * DAY])
+    expect(await look()).toMatchObject([
+      {
+        subject: "ktrader: what the bots have learned is old or gone",
+        text: expect.stringMatching(
+          /^The nightly numbers for Bitcoin are 5 nights old[^\n]+\n\nAnother message/
+        ),
+      },
+    ])
+    await leaveNights(desk.store, "BTC", [midnight])
+    expect((await look()).map(({ subject }) => subject)).toEqual([
+      "ktrader: the learning is up to date again",
+    ])
+    await ran("nights", 37)
+    expect(await look()).toMatchObject([
+      {
+        subject: "ktrader: the bot's server learns in place of the web app",
+        text: expect.stringMatching(
+          /^The web app's nights job has not done its work since 20\S+ \S+ UTC\.\n/
+        ),
+      },
     ])
   })
 

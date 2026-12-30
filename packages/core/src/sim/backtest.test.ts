@@ -11,7 +11,7 @@ import type { CalendarEvent } from "../news"
 import { STANDARD_FEES } from "../risk/account"
 import { BOT_REACTION, HAND_REACTION } from "../rule"
 import type { Reaction, Rule } from "../rule"
-import { STRATEGY_VERSIONS } from "../strategy/catalog"
+import { findVersion, STRATEGY_VERSIONS } from "../strategy/catalog"
 import { SAMPLE_RULES } from "../testing/sample-rules"
 import { createRandom } from "../testing/random"
 import { FINE_TAILS, WHOLE_CENTS } from "../ticks"
@@ -289,7 +289,7 @@ describe("runBacktest", () => {
     const row: Row = [95.2, 95.5]
     const bars = Array.from({ length: 15 }, () => row)
     const paid = (
-      kind: Rule["market"],
+      kind: "updown" | "above",
       changes: Partial<BacktestInput> = {}
     ) => {
       const rule = ruleWith({
@@ -673,19 +673,22 @@ describe("a rule that goes by the numbers of each night", () => {
 })
 
 describe("the strategies that buy in turns", () => {
-  // Those that buy at the price of these markets. `rules/above-98.test.ts` has the one that does not.
+  // Those that buy at the price and the edge of these markets. `rules/above-98.test.ts` has the one that wants another price, and the test of `learned-odds@13` below the one that wants a smaller edge.
   const inTurns = STRATEGY_VERSIONS.filter(
-    ({ rule }) => rule.every && rule.filters.price.min <= 80
+    ({ rule: { every, filters, entry } }) =>
+      every &&
+      filters.price.min <= 80 &&
+      !(entry.kind === "edge" && entry.maxEdge !== undefined)
   )
   const named = (name: string): Rule => {
     const version = inTurns.find((one) => one.name === name)
     if (!version) throw new Error(`No version is called ${name}.`)
     return version.rule
   }
-  /** Four windows a day in which up costs 80¢. It wins nineteen times out of twenty, and our own odds say so, whatever numbers they come from. */
-  const markets = (() => {
+  /** Four windows a day in which up costs 80¢, 81.12¢ with its fee. It wins nineteen times out of twenty. Our own odds say `says`, whatever numbers they come from. */
+  const marketsWith = (says: number) => {
     const random = createRandom(6)
-    const odds = new Uint16Array(15).fill(9_500)
+    const odds = new Uint16Array(15).fill(says)
     return Array.from({ length: 40 * 4 }, (_, i) =>
       barsFrom(
         Array.from({ length: 15 }, () => [79, 80] as const),
@@ -698,7 +701,8 @@ describe("the strategies that buy in turns", () => {
         }
       )
     )
-  })()
+  }
+  const markets = marketsWith(9_500)
 
   it.each(inTurns.map(({ name, rule }) => [name, rule] as const))(
     "buy on bars of a minute: %s",
@@ -711,6 +715,26 @@ describe("the strategies that buy in turns", () => {
       expect(all.net).toBeGreaterThan(0)
     }
   )
+
+  it("share the turns between learned-odds@12 and learned-odds@13: what a rule without a highest edge buys, one of them buys", () => {
+    const [main, small] = ["learned-odds@12", "learned-odds@13"].map(
+      (id) => findVersion(id)!.rule
+    ) as [Rule, Rule]
+    if (small.entry.kind !== "edge") throw new Error("No edge rule.")
+    const open = { ...small, entry: { ...small.entry, maxEdge: undefined } }
+    // The combined odds move toward our own as those prove right, so the edge grows past 1¢ within the test.
+    const growing = marketsWith(8_475)
+    const bought = (rule: Rule): Map<string, number> =>
+      new Map(test(rule, growing).trades.map((one) => [one.ticker, one.qty]))
+    const [all, large, little] = [bought(open), bought(main), bought(small)]
+    expect(large.size).toBeGreaterThan(20)
+    expect(little.size).toBeGreaterThan(20)
+    for (const [ticker, qty] of all)
+      expect((large.get(ticker) ?? 0) + (little.get(ticker) ?? 0)).toBe(qty)
+    expect(new Set([...large.keys(), ...little.keys()]).size).toBe(all.size)
+    // Where our own odds are far from the price, there is no small edge.
+    expect(test(small, markets).all.trades).toBe(0)
+  })
 
   it.each([
     ["Favorites, bid first", "Favorites, pays up to 10¢ more"],

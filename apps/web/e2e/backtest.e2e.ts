@@ -3,6 +3,7 @@ import type { BacktestResult } from "@ktrader/core"
 import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import type { AccountResult, AccountSettings } from "@ktrader/core/account"
 import { DEFAULT_EDGE } from "@ktrader/core/edge-track"
+import { isLadder } from "@ktrader/core/rules/ladder"
 import { runBacktest } from "@ktrader/core/sim/backtest"
 import type { BacktestInput } from "@ktrader/core/sim/backtest"
 import { runChecks } from "@ktrader/core/sim/robust"
@@ -30,11 +31,13 @@ import { edgeWords, strategyOf } from "../lib/backtest/results"
 import { SAMPLE_DATASET } from "../lib/backtest/testing"
 import {
   DATABASE,
+  HOURLY_SAMPLE,
   LOCKED_DAYS,
   LOCKED_FROM,
   MISSING_EVENTS,
   OPEN_DAYS,
   PER_DAY,
+  sampleLevels,
   sampleMarkets,
   test,
 } from "./backtest-sample"
@@ -288,6 +291,74 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
     path: testInfo.outputPath("result-dark.png"),
     fullPage: true,
   })
+})
+
+test("tests a strategy on whole hours, one trade for all levels of an hour", async ({
+  page,
+  sampleWithHours,
+}, testInfo) => {
+  const version = STRATEGY_VERSIONS.find(({ rule }) => isLadder(rule))
+  if (!version) throw new Error("no strategy trades whole hours")
+  // The link of the Strategies page. It names the strategy, and the page finds the data that goes with it.
+  const link = `/backtest?rule=${encodeURIComponent(`version:${version.id}`)}`
+  await page.goto(`${sampleWithHours.origin}${link}`)
+  await expect(runButton(page)).toBeEnabled()
+  const form = settings(page)
+  await expect(form.getByLabel("Data")).toHaveValue(HOURLY_SAMPLE)
+  await expect(form.getByLabel("Rule")).toHaveValue(`version:${version.id}`)
+  await expect(form).toContainText(`${OPEN_DAYS} days`)
+  await form.getByRole("button", { name: "Change the rule" }).click()
+  await expect(form.getByLabel("Times per hour")).toHaveValue("1")
+  expect(await accessibilityProblems(page)).toEqual([])
+  await page.screenshot({
+    path: testInfo.outputPath("hours-rule.png"),
+    fullPage: true,
+  })
+
+  await run(page)
+  const input: BacktestInput = {
+    ...inputOf(1),
+    rule: version.rule,
+    dataset: { id: HOURLY_SAMPLE, version: "any", lockedFrom: LOCKED_FROM },
+    markets: sampleLevels().slice(0, OPEN_DAYS).flat(),
+  }
+  const { all, verdict, ...rest } = runBacktest(input)
+  // One trade in an hour, although every hour has ten levels here.
+  expect(all.trades).toBeGreaterThan(100)
+  expect(all.markets).toBe(all.trades)
+  const { end } = moneyOf({ all, verdict, ...rest })
+  await expect(
+    result(page).getByRole("heading", { name: strategyOf(version.rule).title })
+  ).toBeVisible()
+  await expect(
+    result(page).getByText("$100 became", { exact: true })
+  ).toBeVisible()
+  await expect(
+    result(page).getByText(plainDollars(end), { exact: true })
+  ).toBeVisible()
+  const each = oneContract(page)
+  await expect(
+    each.getByText(signedEachDollars(all.net), { exact: true })
+  ).toBeVisible()
+  await expect(
+    each.getByText(all.trades.toLocaleString("en-US"), { exact: true })
+  ).toBeVisible()
+  await expect(trust(page)).toContainText(
+    checksSummary(
+      checkLines(runChecks(input), verdictAfterTries(verdict, triesBar(all, 1)))
+    )
+  )
+  expect(await accessibilityProblems(page)).toEqual([])
+  await page.screenshot({
+    path: testInfo.outputPath("hours-result.png"),
+    fullPage: true,
+  })
+
+  // The other data goes with other rules, and the list of rules says which.
+  await form.getByLabel("Data").selectOption(SAMPLE_DATASET)
+  await expect(
+    form.getByLabel("Rule").getByRole("option", { name: /Hourly levels/ })
+  ).toHaveCount(0)
 })
 
 test("works the same result out for other money, and counts no new try", async ({

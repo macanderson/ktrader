@@ -11,6 +11,7 @@ type Reason = Exclude<TurnOutcome, "bought" | "off">
 const REASONS: Record<Reason, string> = {
   fair: "the price was fair",
   small_edge: "the edge was smaller than the rule asks for",
+  large_edge: "the edge was too large for this rule",
   no_signal: "the rule had no signal",
   price: "the price was outside the rule's range",
   spread: "the gap between the two prices was too wide",
@@ -23,6 +24,8 @@ const REASONS: Record<Reason, string> = {
   size: "the order would have been too small or too late, or the whole stake was already bought",
   no_odds:
     "there were no odds, as when the price of the coin is too old or missing",
+  no_strike:
+    "the hourly levels around the strike of the 15-minute window were not known",
   no_price: "the contract had no price",
   old_price: "the contract's price was too old",
   open_order: "an earlier order was still open",

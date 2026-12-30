@@ -11,6 +11,7 @@
 import { UNKNOWN_SHARD } from "@ktrader/core"
 import type { MarketSpec, OrderStatus } from "@ktrader/core"
 import type { TrackedOrder } from "@ktrader/core/risk/order-machine"
+import { marketKey } from "@ktrader/core/rules/ladder"
 import { NEW_RULE_STATE, sinceTurn } from "@ktrader/core/sim/rule-engine"
 import { ruleKey } from "@ktrader/core/plan-legs"
 import type { BotSaved, LostJournal } from "@ktrader/db"
@@ -177,7 +178,7 @@ export async function withLostOrders(
 
     const leg = legOfOrder(run, { clientId, ticker })
     const rule = run.legs?.find(({ id }) => id === leg)?.rule ?? run.rule
-    const key = ruleKey(leg, ticker)
+    const key = ruleKey(leg, marketKey(rule, spec))
     const before = rules[key] ?? NEW_RULE_STATE
     const number = Number(/-(\d+)$/.exec(clientId)?.[1] ?? 0)
     let { entries } = before

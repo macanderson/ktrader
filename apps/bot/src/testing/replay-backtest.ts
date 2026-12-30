@@ -24,7 +24,9 @@ import {
   runBacktest,
   runSetBacktest,
 } from "@ktrader/core/sim/backtest"
-import { startReplay } from "@ktrader/core/sim/replay"
+import { contractsOf } from "@ktrader/core/sim/ladder-hour"
+import { startMarket } from "@ktrader/core/sim/replay"
+import type { ReplaySettings } from "@ktrader/core/sim/replay"
 import { FINE_TAILS, WHOLE_CENTS } from "@ktrader/core/ticks"
 
 import type { Days } from "./replay-markets"
@@ -91,25 +93,25 @@ const writtenDown =
     rule: Rule,
     nights: readonly Night[],
     orders: BuyOrder[],
-    leg?: string
+    { leg, gone }: { leg?: string; gone?: ReplaySettings["gone"] } = {}
   ): AccountPart["start"] =>
   (market, { sizeOf, fit }) => {
     const sent = new Map<string, BuyOrder>()
     let taken = 0
-    const steps = startReplay(market, {
+    const steps = startMarket(market, {
       rule,
       delayMs: BOT_REACTION.delayMs,
       fees: STANDARD_FEES,
       bands: market.kind === "updown" ? FINE_TAILS : WHOLE_CENTS,
       trust: trustOn(nights, market.openTs),
       isQuiet: () => false,
-      sizeOf,
+      ...{ sizeOf, gone },
       fit(order, ts, held, entries, hasArrived) {
         const qty = fit(order, ts, held, entries, hasArrived)
         if (qty === 0) return qty
         const one: BuyOrder = {
           ...(leg !== undefined && { leg }),
-          ticker: market.ticker,
+          ticker: order.ticker,
           ts,
           book: order.book,
           price: order.price,
@@ -127,15 +129,15 @@ const writtenDown =
     return {
       ...steps,
       step() {
-        const { qty: held } = steps.position()
+        const before = steps.positions()
         steps.step()
         // An order of a backtest fills in one piece.
-        for (const { clientId, book, price, qty, fee } of steps
-          .fills()
-          .slice(taken)) {
+        for (const fill of steps.fills().slice(taken)) {
+          const { clientId, ticker, book, price, qty, fee } = fill
           taken++
           const order = sent.get(clientId)
           if (!order) continue
+          const held = before.find((one) => one.ticker === ticker)?.qty ?? 0
           // A rule that buys in turns never sells. Any other one holds one side, and what makes that less is a sale.
           const isLess = book === "bid" ? held < 0 : held > 0
           order.isSale = rule.every === undefined && isLess
@@ -147,10 +149,12 @@ const writtenDown =
     }
   }
 
+/** @param gone Whether orders miss a price that the next bar no longer shows. For `orders` and `account` only: `result` never takes that case. */
 export function ordersOfBacktest(
   days: Days,
   rule: Rule,
-  settings: AccountSettings
+  settings: AccountSettings,
+  gone?: ReplaySettings["gone"]
 ): BacktestOrders {
   const { all, traded } = days
   const result = runBacktest({
@@ -161,7 +165,7 @@ export function ordersOfBacktest(
     tried: 1,
     account: settings,
   })
-  const { nights } = learnFrom(null, marketsFor(rule, all))
+  const { nights } = learnFrom(null, contractsOf(marketsFor(rule, all)))
   const orders: BuyOrder[] = []
   const account = runAccount({
     rule,
@@ -171,7 +175,7 @@ export function ordersOfBacktest(
     settings,
     fees: STANDARD_FEES,
     seed: 1,
-    start: writtenDown(rule, nights, orders),
+    start: writtenDown(rule, nights, orders, { gone }),
   })
   return { orders, nights, result, account }
 }
@@ -187,7 +191,8 @@ export function ordersOfSetBacktest(
     account: settings,
   })
   const nights = parts.map(
-    ({ rule, days }) => learnFrom(null, marketsFor(rule, days.all)).nights
+    ({ rule, days }) =>
+      learnFrom(null, contractsOf(marketsFor(rule, days.all))).nights
   )
   const orders: BuyOrder[] = []
   const account = runSetAccount({
@@ -197,7 +202,7 @@ export function ordersOfSetBacktest(
       ...(grows && { grows }),
       markets: marketsFor(rule, days.traded),
       fees: STANDARD_FEES,
-      start: writtenDown(rule, nights[i] ?? [], orders, id),
+      start: writtenDown(rule, nights[i] ?? [], orders, { leg: id }),
     })),
     from: result.from,
     to: result.to,

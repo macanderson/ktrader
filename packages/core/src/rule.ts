@@ -8,7 +8,22 @@
  * Amounts in a rule are the units a person types: cents, dollars, seconds.
  */
 
-export type RuleMarket = "updown" | "above" | "range"
+import type { MarketKind } from "./market"
+
+/**
+ * What a rule trades.
+ *
+ * - `updown`, `above` and `range`: contracts of that `MarketKind`, each by itself.
+ * - `ladder`: the strikes of one hourly event together, in the last quarter of its
+ *   hour. The rule keeps one memory, makes one count of orders and has one stake for
+ *   the hour, and a look buys the best strike at most. `rules/ladder.ts` has the rest.
+ */
+export type RuleMarket = "updown" | "above" | "range" | "ladder"
+
+/** The kind of the contracts that the orders of a rule are for. */
+export const contractKind = (
+  market: RuleMarket
+): Exclude<MarketKind, "other"> => (market === "ladder" ? "above" : market)
 
 /** Follow a move, or bet that it snaps back. */
 export type Stance = "follow" | "fade"
@@ -21,10 +36,16 @@ export type Entry =
    * `numbers` names where the numbers behind the odds come from: `"nightly"` are the
    * ones that are learned again each night. Left out, they are the fixed ones. A
    * rule that leaves it out keeps every hash it had: the field is then not written.
+   *
+   * `maxEdge` is for a rule that leaves the larger edges to another one. It buys the
+   * better side only while that side's edge is below so many cents, so a rule with
+   * `maxEdge: 1` and one with `minEdge: 1` never want the same moment. Left out,
+   * there is no highest edge, and the field is not written either.
    */
   | {
       kind: "edge"
       minEdge: number
+      maxEdge?: number
       odds: "blended" | "model"
       numbers?: "nightly"
     }
@@ -72,8 +93,20 @@ export type OrderStyle =
    * have run away by then, and the signal is not looked at again. The signal and
    * the filters are judged at the price on offer, so the bid can be a step below
    * the lowest price of the filter. Only a rule that buys in turns can have it.
+   *
+   * With `bidAt: "below_offer"` that first bid stands at the highest price below the
+   * offer that the market takes, whatever others bid. Where the best bid is there
+   * already, the two are the same. Where it is lower, or where nobody bids at all, the
+   * bid stands alone and is the first in its line. Only an order with `bidFirst` can
+   * have it. Left out, the bid stands at the best bid.
    */
-  | { kind: "take"; maxSlippage: number; upTo?: "edge"; bidFirst?: number }
+  | {
+      kind: "take"
+      maxSlippage: number
+      upTo?: "edge"
+      bidFirst?: number
+      bidAt?: "below_offer"
+    }
   /** Leave an order waiting `offset` cents better than the best bid for that side. No fee on the Bitcoin series, but it may never fill. */
   | {
       kind: "wait"
@@ -118,7 +151,7 @@ export interface Rule {
   order: OrderStyle
   exit: ExitPlan
   size: Sizing
-  /** Most entries per contract, and the pause between them in seconds. */
+  /** Most entries per contract, for a ladder rule per hour, and the pause between them in seconds. */
   maxEntries: number
   cooldown: number
   /**

@@ -607,6 +607,10 @@ describe("the bot's status", () => {
       ...status,
       turns: [turn],
     })
+    // Of a rule with a highest edge.
+    const small = [{ ...turn, needed: 50, neededBelow: 100 }]
+    await writeBotStatus(store, owner, { ...status, turns: small })
+    expect((await readBotStatus(store, owner))?.turns).toEqual(small)
     for (const turns of [[{ ...turn, side: "up" }], [turn, {}], "none"]) {
       await store.write(
         "bot/owner/status.json",

@@ -36,6 +36,7 @@ import {
   LEARNING_OLD_MS,
   minuteOf,
   seriesLearned,
+  seriesOnNight,
 } from "../../src/inputs"
 import { newsFor, readMemory, SIDES } from "./messages.mjs"
 
@@ -151,18 +152,23 @@ async function learningOf(store, statuses, now) {
     )
     const usual = seriesLearned(legs)
     const nightly = seriesLearned(legs, "nightly")
-    if (usual.length + nightly.length === 0) return null
+    const nightAlone = seriesOnNight(legs)
+    const goesByNights = nightly.length + nightAlone.length > 0
+    if (usual.length === 0 && !goesByNights) return null
     const problems = [
       usual.length > 0 &&
         learnedNews()(await readLearning(store, usual), usual, now),
-      nightly.length > 0 &&
-        nightNews(await createNightlyReader(store)(), nightly, now),
+      goesByNights &&
+        nightNews(await createNightlyReader(store)(), nightly, now, nightAlone),
     ].filter(Boolean)
     return {
       problem: problems.length === 0 ? null : problems.join(" "),
       idle: await idleJobs(
         store,
-        nightly.length > 0 ? ["minute", "nights"] : ["minute"],
+        [
+          ...(usual.length + nightly.length > 0 ? ["minute"] : []),
+          ...(goesByNights ? ["nights"] : []),
+        ],
         now
       ),
     }

@@ -1,5 +1,6 @@
 import type { TradedLeg } from "@ktrader/core/plan-legs"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
+import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { ruleWith } from "@ktrader/core/sim/testing"
 import { StepClock } from "@ktrader/kalshi/testing/step-clock"
 import type { JobRun } from "@ktrader/live/jobs/runs"
@@ -530,5 +531,23 @@ describe("how far all has come that a bot trades by", () => {
       nightly: { [ETHER]: 8, KXXRP15M: null },
       nights: { BTC: 5, ETH: null, XRP: null },
     })
+  })
+
+  it("is the night alone where a ladder rule trades, whatever is learned there", () => {
+    const leg: TradedLeg = {
+      id: "hour",
+      rule: LADDER_ABOVE_98,
+      markets: [{ series: HOURS, share: 1 }],
+    }
+    expect(
+      learnedSoFar(
+        { through: { [HOURS]: 1 } },
+        {
+          numbers: { nights: {}, learned: {} },
+          through: { [HOURS]: 2 },
+        },
+        [leg]
+      )
+    ).toEqual({ usual: {}, nightly: {}, nights: { BTC: null } })
   })
 })

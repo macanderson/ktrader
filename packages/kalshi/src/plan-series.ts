@@ -13,4 +13,5 @@ export const DEFAULT_SERIES: DefaultSeries = {
   updown: BITCOIN_15M.series,
   above,
   range,
+  ladder: above,
 }

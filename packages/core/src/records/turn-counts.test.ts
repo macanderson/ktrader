@@ -81,6 +81,14 @@ describe("the counts of turns", () => {
     expect(outcomeOf({ why, needed, sides: [side(-20), side(40)] })).toBe(
       "small_edge"
     )
+    // From the highest edge on, for a rule that has one.
+    const sides = [side(-20), side(100)]
+    expect(outcomeOf({ why, needed: 50, neededBelow: 100, sides })).toBe(
+      "large_edge"
+    )
+    expect(
+      outcomeOf({ why, needed, neededBelow: 150, sides: [side(40)] })
+    ).toBe("small_edge")
     expect(outcomeOf({ why, needed: null, sides: [side(null)] })).toBe(
       "no_signal"
     )
@@ -89,6 +97,18 @@ describe("the counts of turns", () => {
     )
     expect(outcomeOf({ why: "spread", needed, sides: [] })).toBe("spread")
     expect(outcomeOf({ why: null, needed, sides: [] })).toBe("bought")
+  })
+
+  it("counts a look at an hour without the window's strike as a look, and reads it back", () => {
+    const counts = count(noCounts(NOON), NOON, at(NOON), "no_strike")
+    const saved = turnReport(counts, NOON)
+    const report = readTurnReport(JSON.parse(JSON.stringify(saved)))
+    expect(report).toEqual(saved)
+    expect(sumsOf(report?.day ?? {})).toMatchObject({
+      looks: 1,
+      buys: 0,
+      reasons: [{ why: "no_strike", count: 1 }],
+    })
   })
 
   it("adds the counts up for a page", () => {

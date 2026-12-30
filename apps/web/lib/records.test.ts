@@ -6,6 +6,7 @@ import {
   dayAndTime,
   heldBackWords,
   isKalshi,
+  levelOf,
   pickWords,
   predictedContract,
   tickerName,
@@ -142,6 +143,14 @@ describe("names of contracts", () => {
 
   it("leaves a ticker it does not know as it is", () => {
     expect(tickerName("KXETHD-26DEC0915-T3000")).toBe("KXETHD-26DEC0915-T3000")
+  })
+
+  it("tells the price of an hourly level alone, and of nothing else", () => {
+    expect(levelOf("KXBTCD-26DEC0915-T50299.99")).toBe("$50,300")
+    // A range, a 15-minute window, and a whole hour have no single level.
+    expect(levelOf("KXBTC-26DEC0915-B50150")).toBeNull()
+    expect(levelOf("KXBTC15M-26DEC091500-00")).toBeNull()
+    expect(levelOf("KXBTCD-26DEC0915")).toBeNull()
   })
 
   it("names a past prediction like the contract it was about", () => {

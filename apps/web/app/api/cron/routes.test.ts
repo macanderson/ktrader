@@ -1,8 +1,26 @@
+/**
+ * The routes of the scheduled jobs, each called the way the scheduler calls it, with a
+ * made-up clock, no network and a store in memory. In this order:
+ *
+ * 1. helpers: `ROUTES` (a route is loaded anew for every test), `call`, `connect`
+ * 2. every route: without the secret, without storage
+ * 3. /api/cron/minute
+ * 4. /api/cron/news
+ * 5. /api/cron/repair
+ * 6. /api/cron/scores
+ * 7. /api/cron/candidates
+ * 8. /api/cron/watch
+ * 9. /api/cron/history, /api/cron/archive and /api/cron/nights
+ *
+ * A new route gets a line in `ROUTES` and a part of its own. When each route starts:
+ * `vercel.test.ts`. What a job does: the test beside it in `packages/live/src/jobs`.
+ */
 import type { DocumentStore } from "@ktrader/db"
 import { memoryStore } from "@ktrader/db"
 import type { HistoryDid } from "@ktrader/live/jobs/history"
 import { readEarlierDays } from "@ktrader/live/earlier-days"
 import type { ArchiveDid } from "@ktrader/live/jobs/archive"
+import type { CandidatesDid } from "@ktrader/live/jobs/candidates"
 import type { EarlierDaysDid } from "@ktrader/live/jobs/earlier-days"
 import type { MinuteDid } from "@ktrader/live/jobs/minute"
 import type { NewsDid } from "@ktrader/live/jobs/news"
@@ -12,8 +30,10 @@ import { loadNews } from "@ktrader/live/jobs/readers"
 import type { JobReport } from "@ktrader/live/jobs/report"
 import type { RepairDid } from "@ktrader/live/jobs/repair"
 import type { ScoreStrategiesDid } from "@ktrader/live/jobs/score-strategies"
+import { ALWAYS, wish, writeDown } from "@ktrader/live/jobs/testing/candidates"
 import { blobLike } from "@ktrader/live/jobs/testing/market"
 import type { WatchDid } from "@ktrader/live/jobs/watch"
+import { readCandidateTests } from "@ktrader/live/candidate-tests"
 import { readGapSigns } from "@ktrader/live/gap-signs"
 import type { Hub } from "@ktrader/live/hub"
 import { rememberNights } from "@ktrader/live/nights"
@@ -50,6 +70,7 @@ const ROUTES: Record<string, () => Promise<{ GET: Handler }>> = {
   archive: () => import("./archive/route"),
   scores: () => import("./scores/route"),
   watch: () => import("./watch/route"),
+  candidates: () => import("./candidates/route"),
 }
 
 /** Knows nothing but how to say hello. */
@@ -261,6 +282,53 @@ describe("GET /api/cron/scores", () => {
   })
 })
 
+describe("GET /api/cron/candidates", () => {
+  it("has nothing to judge while no candidate is written down", async () => {
+    const store = blobLike()
+    connect(store)
+    const { status, report } = await call<CandidatesDid>("candidates")
+    expect(status).toBe(200)
+    expect(report.did).toEqual({
+      state: "up_to_date",
+      days: 0,
+      found: [],
+      stopped: [],
+      leftOut: 0,
+      waitsFor: null,
+      problem: null,
+    })
+    expect(report.left).toBeNull()
+    expect((await readCandidateTests(store)).record).toBeNull()
+    expect(offline).not.toHaveBeenCalled()
+  })
+
+  it("replays a candidate on the saved days of its series since its entry, and keeps its test", async () => {
+    const store = blobLike()
+    // Eight made-up days, 20 to 27 December. The candidate was written down at the start of the sixth.
+    await saveDays(store, "eth-15m", steady(8))
+    const entry = await writeDown(store, Date.UTC(2026, 11, 25), wish(ALWAYS))
+    connect(store)
+
+    const { status, report } = await call<CandidatesDid>("candidates")
+
+    expect(status).toBe(200)
+    expect(report.did).toMatchObject({
+      state: "up_to_date",
+      days: 3,
+      leftOut: 0,
+      waitsFor: null,
+      problem: null,
+    })
+    const { record } = await readCandidateTests(store)
+    expect(record?.through).toBe(Date.UTC(2026, 11, 28))
+    expect(record?.judged.map(({ place, entry }) => [place, entry])).toEqual([
+      [1, entry.hash],
+    ])
+    expect(record?.judged[0]?.test.seen).toBeGreaterThan(0)
+    expect(offline).not.toHaveBeenCalled()
+  })
+})
+
 describe("GET /api/cron/watch", () => {
   it("has nothing to read while no dataset has a day", async () => {
     connect(blobLike())
@@ -355,9 +423,21 @@ describe("GET /api/cron/history, /api/cron/archive and /api/cron/nights", () => 
 
   it("do nothing without file storage", async () => {
     connect(memoryStore())
-    for (const job of ["history", "archive", "nights", "scores", "watch"]) {
+    for (const job of [
+      "history",
+      "archive",
+      "nights",
+      "scores",
+      "watch",
+      "candidates",
+    ]) {
       const { report } = await call<
-        HistoryDid | ArchiveDid | NightsDid | ScoreStrategiesDid | WatchDid
+        | HistoryDid
+        | ArchiveDid
+        | NightsDid
+        | ScoreStrategiesDid
+        | WatchDid
+        | CandidatesDid
       >(job)
       expect(report.did.state).toBe("no_file_storage")
     }

@@ -32,9 +32,12 @@
  * - All parts trade the same cash, and every count is one of the whole account.
  * - Each part has its own share of the stake and its own tally, so one that loses its
  *   edge lowers its own stakes and no others. It sees and sells only what it bought.
- * - The account holds one position on a market, as the exchange keeps it: YES of one
+ * - The account holds one position on a contract, as the exchange keeps it: YES of one
  *   part and NO of another pay their dollar at once. A stake counts what all parts
  *   hold and have on order there, so together they bet no more than one whole stake.
+ * - For a ladder rule an hour is one market. It has a position on each strike and one
+ *   stake for all of them, so its stake counts what lies on any strike of the hour
+ *   (`stakesOfHour`). The 15-minute window that closes with the hour is another market.
  * - At the same moment the parts go in the order of the set, as in a look of the bot.
  *
  * `apps/bot/src/parity-set.test.ts` holds the orders of a set to those of the bot.
@@ -56,7 +59,7 @@ import type {
   AccountSettings,
   SetAccountResult,
 } from "../account"
-import type { BacktestTrade, MarketBars } from "../backtest"
+import type { BacktestTrade, MarketBars, TestMarket } from "../backtest"
 import {
   addTrade,
   expectedEdge,
@@ -77,6 +80,7 @@ import {
   followsEdge,
   moneySizer,
   stakeOf as costOf,
+  stakesOfHour,
 } from "../money"
 import type { BotMoney, StakeShares } from "../money"
 import type { Order, OrderRequest, Position } from "../orders"
@@ -94,6 +98,7 @@ import { newYorkDay, newYorkDayStart } from "../time"
 import { CONTRACT, MOST_QTY, PRICE_ONE, qtyFromContracts } from "../units"
 import type { Micros, Qty } from "../units"
 import { kScoresOf } from "./k-scores"
+import { contractsOf, hourName } from "./ladder-hour"
 import type { ReplaySettings, ReplaySteps } from "./replay"
 
 /**
@@ -140,17 +145,17 @@ const COUNTED: Qty = 1_024
 
 type Hooks = Required<Pick<ReplaySettings, "sizeOf" | "fit">>
 
-/** What an account holds on the two sides of a market where nobody traded: `held` of `StakeShares`. */
+/** What an account holds on the two sides of a market where nobody traded: `held` and `own` of `StakeShares`. */
 const NOTHING: Record<Side, null> = { yes: null, no: null }
 
 /** One strategy that trades the account, on the markets of one series. */
 export interface AccountPart extends Pick<PlanMarket, "share" | "grows"> {
   rule: Rule
   /** The markets in which the rule may want to trade, in any order. */
-  markets: readonly MarketBars[]
+  markets: readonly TestMarket[]
   fees: FeeSchedule
   /** Starts the replay of one market with the sizes that the account gives it. */
-  start: (market: MarketBars, hooks: Hooks) => ReplaySteps
+  start: (market: TestMarket, hooks: Hooks) => ReplaySteps
 }
 
 interface AccountRun {
@@ -336,8 +341,9 @@ interface Expected {
   edge: Micros
 }
 
-/** One market in the books of the account, whichever parts trade it. */
-interface MarketBooks {
+/** One contract in the books of the account, whichever parts trade it. */
+interface ContractInAccount {
+  bars: MarketBars
   /** What the account holds there, with every fill until now. */
   position: Position
   /** The same as of the last step. The sums of the account are made of these. */
@@ -348,15 +354,21 @@ interface MarketBooks {
   seats: Seat[]
 }
 
-/** What a market added to the worth of the account. */
+/** What a contract added to the worth of the account. */
 const madeOn = ({
   realized,
   fees,
 }: Pick<Position, "realized" | "fees">): Micros => realized - fees
 
-/** The orders on a market that are out and can still open a position. */
-const ordersOn = ({ seats }: Pick<MarketBooks, "seats">): Order[] =>
-  seats.flatMap(({ steps }) => steps.entries())
+/** The orders on a contract that are out and can still open a position. With `place`, without those of the part that sits there. */
+const ordersOn = (
+  { bars: { ticker }, seats }: Pick<ContractInAccount, "bars" | "seats">,
+  place?: number
+): Order[] =>
+  seats
+    .filter((seat) => seat.place !== place)
+    .flatMap(({ steps }) => steps.entries())
+    .filter((order) => order.ticker === ticker)
 
 /** What is written down about one part on one market. */
 interface Notes {
@@ -374,7 +386,7 @@ interface Notes {
   /** Null once it bought without knowing the edge. Then nobody can tell which contracts made what, and the market is not measured. */
   expected: Expected | null
   /** Signals that no order went out for, because the cash did not pay for one. By turn, or by side for a rule that does not buy in turns. */
-  unbought: Map<string, UnboughtContract & { side: Side }>
+  unbought: Map<string, UnboughtContract & { side: Side; bars: MarketBars }>
 }
 
 const newNotes = (): Notes => ({
@@ -419,9 +431,10 @@ interface Seat {
   /** When its next step is due. */
   ts: number
   steps: ReplaySteps
-  bars: MarketBars
+  market: TestMarket
   player: Player
-  books: MarketBooks
+  /** The contract of the market, or of an hour each strike. */
+  contracts: ContractInAccount[]
   notes: Notes
 }
 
@@ -457,7 +470,7 @@ function sink(table: Seat[], seat: Seat): void {
   table[at] = seat
 }
 
-const byOpen = (a: MarketBars, b: MarketBars): number =>
+const byOpen = (a: TestMarket, b: TestMarket): number =>
   a.openTs - b.openTs ||
   a.closeTs - b.closeTs ||
   (a.ticker < b.ticker ? -1 : a.ticker > b.ticker ? 1 : 0)
@@ -514,6 +527,8 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
   const moves: Move[] = []
   const trades: BacktestTrade[] = []
   const players = input.parts.map(newPlayer)
+  /** The contracts that a part is at. By ticker and close, because made-up markets can follow one another under one ticker. */
+  const accountOn = new Map<string, ContractInAccount>()
 
   /** A trade that is not made: the settings gave it no stake, or the money leaves less of it than can be bought or than the smallest trade. */
   const leaveOut = (notes: Notes, why: "no stake" | "no cash"): void => {
@@ -558,7 +573,7 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
   const growthOf = (
     qty: Qty,
     now: Micros,
-    { held, ...shares }: Required<StakeShares>,
+    { held, own, ...shares }: StakeShares & Pick<Required<StakeShares>, "held">,
     [rule, side, price, view]: Parameters<EntrySizer>
   ): Growth => {
     if (isFixed) return { raw: 0, least: qty, most: Infinity }
@@ -566,9 +581,14 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
     const ask = (settings: BotMoney, times: number): Qty => {
       const grown = (cost: Micros | null): Micros | null =>
         cost === null ? null : cost * times
+      const both = ({ yes, no }: typeof held): typeof held => ({
+        yes: grown(yes),
+        no: grown(no),
+      })
       return moneySizer(settings, now * times, {
         ...shares,
-        held: { yes: grown(held.yes), no: grown(held.no) },
+        held: both(held),
+        ...(own && { own: both(own) }),
       })(rule, side, price, {
         ...view,
         position: {
@@ -607,14 +627,15 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
    * nothing is in no count, and no day of the range has it.
    */
   const takeIn = (
-    { books, notes }: Pick<Seat, "books" | "notes">,
+    { contracts, notes }: Pick<Seat, "contracts" | "notes">,
     steps: ReplaySteps
   ): void => {
     const fills = steps.fills()
     for (; notes.taken < fills.length; notes.taken++) {
       const fill = fills[notes.taken]
       if (fill === undefined) break
-      books.position = applyFill(books.position, fill)
+      const books = contracts.find(({ bars }) => bars.ticker === fill.ticker)
+      if (books) books.position = applyFill(books.position, fill)
       const one = notes.sent.get(fill.clientId)
       // An order that sold what was held has nothing written down.
       if (one === undefined) continue
@@ -638,30 +659,70 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
     }
   }
 
-  /** @param catchUp Takes in what this seat traded in the step that is under way. */
+  /**
+   * What lies on an hour already, for the one stake that a ladder rule has there. All
+   * strikes count on which anybody holds or orders something, and `own` is what the
+   * rule holds itself. The bot does the same (`lyingOnHour` in `apps/bot/src/ladder-hour.ts`).
+   */
+  const onHour = (
+    { ticker: name }: Pick<TestMarket, "ticker">,
+    place: number,
+    own: readonly Position[]
+  ): ReturnType<typeof stakesOfHour> =>
+    stakesOfHour(
+      Array.from(accountOn.values()).flatMap((one) => {
+        const { bars, position } = one
+        if (bars.kind !== "above" || hourName(bars) !== name) return []
+        const { ticker } = bars
+        return [
+          {
+            held: position,
+            others: ordersOn(one, place),
+            own:
+              own.find((mine) => mine.ticker === ticker) ??
+              flatPosition(ticker),
+          },
+        ]
+      })
+    )
+
+  /**
+   * @param catchUp Takes in what this seat traded in the step that is under way.
+   * @param positions What the part holds itself.
+   */
   const hooksOf = (
-    { place, player, books, notes }: Omit<Seat, "ts" | "steps">,
-    catchUp: () => void
+    { place, player, market, contracts, notes }: Omit<Seat, "ts" | "steps">,
+    catchUp: () => void,
+    positions: ReplaySteps["positions"]
   ): Hooks => {
     const { part } = player
     const { fees } = part
     const inTurns = part.rule.every !== undefined
-    /** The orders of the other parts on this market. */
-    const others = (): Order[] =>
-      ordersOn({ seats: books.seats.filter((one) => one.place !== place) })
+    const on = (ticker: string): ContractInAccount => {
+      const books = contracts.find(({ bars }) => bars.ticker === ticker)
+      if (!books) throw new Error(`${ticker} is no contract of this market.`)
+      return books
+    }
     return {
       sizeOf(...asked) {
         const [rule, side, price, view] = asked
         catchUp()
         // A rule that buys in turns asks once a turn, and every turn is a trade of its own.
         if (inTurns) notes.isRefused = false
-        const { position: held, counted } = books
-        const now = worth - madeOn(counted) + madeOn(held)
+        const books = on(view.spec.ticker)
+        const held = books.position
+        const now = contracts.reduce(
+          (sum, { position, counted }) =>
+            sum - madeOn(counted) + madeOn(position),
+          worth
+        )
         const arrived = arrivedAt(player, view.ts)
-        const shares = {
-          ...stakeShares(part, arrived),
-          held: atStake(held, others()),
-        }
+        const lying: Pick<StakeShares, "own"> &
+          Pick<Required<StakeShares>, "held"> =
+          market.kind === "ladder"
+            ? onHour(market, place, positions())
+            : { held: atStake(held, ordersOn(books, place)) }
+        const shares = { ...stakeShares(part, arrived), ...lying }
         const qty = moneySizer(money, now, shares)(...asked)
         if (qty > 0) {
           player.lowest = Math.min(player.lowest, arrived)
@@ -679,19 +740,22 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
         }
         // When enough is held already, the size is at work, and no trade is left out.
         const isEnough =
-          moneySizer(money, now, { ...shares, held: NOTHING })(
-            rule,
-            side,
-            price,
-            { ...view, position: flatPosition(held.ticker) }
-          ) > 0
+          moneySizer(money, now, {
+            ...shares,
+            held: NOTHING,
+            ...(shares.own && { own: NOTHING }),
+          })(rule, side, price, {
+            ...view,
+            position: flatPosition(held.ticker),
+          }) > 0
         if (!isEnough) leaveOut(notes, "no stake")
         return 0
       },
       fit(order, ts, own, entries) {
         catchUp()
-        const { position: held, counted } = books
-        const out = [...others(), ...entries]
+        const books = on(order.ticker)
+        const held = books.position
+        const out = [...ordersOn(books, place), ...entries]
         // How much of it sets off what the part holds, and how much what the account holds. The
         // second costs no cash. The two differ only where another part is on the other side.
         const ending = closingOf(order, own, entries)
@@ -714,7 +778,14 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
         const { growth, edge: expects } = answer.terms()
         const bound = Math.min(most, MOST_QTY - freed)
         const wanted = Math.min(asked, bound)
-        const mine = madeOn(held) - held.cost - (madeOn(counted) - counted.cost)
+        const mine = contracts.reduce(
+          (sum, { position, counted }) =>
+            sum +
+            madeOn(position) -
+            position.cost -
+            (madeOn(counted) - counted.cost),
+          0
+        )
         const elsewhere = aside - books.aside
         const needed = needsOf(out, held, fees)[side]
         const free = cash + mine - elsewhere - needed
@@ -742,7 +813,11 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
           leaveOut(notes, "no cash")
           const signal = follows ? answer.unbought() : null
           if (signal !== null)
-            notes.unbought.set(inTurns ? String(ts) : side, { ...signal, side })
+            notes.unbought.set(inTurns ? String(ts) : side, {
+              ...signal,
+              side,
+              bars: books.bars,
+            })
           return left
         }
         notes.isRefused = false
@@ -779,13 +854,13 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
    * books: the account pays it, but it says nothing about the edge.
    */
   const measure = (
-    { player, steps, bars, notes: { expected, unbought } }: Seat,
+    { player, steps, market, notes: { expected, unbought } }: Seat,
     made: Micros
   ): void => {
     const add = (trade: Omit<SettledTrade, "ts">): void => {
       player.tally = addTrade(
         player.tally,
-        { ts: bars.closeTs, ...trade },
+        { ts: market.closeTs, ...trade },
         edge.halfLifeDays
       )
     }
@@ -799,7 +874,7 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
     // A rule that does not buy in turns asks until its order leaves. Once it has bought, the order is the signal.
     const inTurns = player.part.rule.every !== undefined
     if (!inTurns && (expected === null || expected.orders > 0)) return
-    for (const { side, cost, expected: hoped } of unbought.values())
+    for (const { side, cost, bars, expected: hoped } of unbought.values())
       add({
         orders: 1,
         qty: CONTRACT,
@@ -810,51 +885,62 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
 
   /** Counts what a part did on a market in its last step, at the moment `ts`. */
   const book = (seat: Seat, ts: number): void => {
-    const { steps, bars, player, books } = seat
+    const { steps, market, player, contracts } = seat
     takeIn(seat, steps)
-    // The result pays for all that the account holds there, whichever part gets there first.
-    if (ts >= bars.closeTs && books.position.qty !== 0)
-      books.position = settlePosition(books.position, bars.result)
-    const { position, counted } = books
-    const out = ordersOn(books)
-    if (position === counted && out.length + books.aside === 0) return
-    const needs = cashFor(needsOf(out, position, player.part.fees))
-    const made = madeOn(position) - madeOn(counted)
-    if (made !== 0) moves.push({ ts, worth: made })
-    cash += made + counted.cost - position.cost
-    worth += made
-    aside += needs - books.aside
-    books.counted = position
-    books.aside = needs
+    for (const books of contracts) {
+      // The result pays for all that the account holds there, whichever part gets there first.
+      if (ts >= market.closeTs && books.position.qty !== 0)
+        books.position = settlePosition(books.position, books.bars.result)
+      const { position, counted } = books
+      const out = ordersOn(books)
+      if (position === counted && out.length + books.aside === 0) continue
+      const needs = cashFor(needsOf(out, position, player.part.fees))
+      const made = madeOn(position) - madeOn(counted)
+      if (made !== 0) moves.push({ ts, worth: made })
+      cash += made + counted.cost - position.cost
+      worth += made
+      aside += needs - books.aside
+      books.counted = position
+      books.aside = needs
+    }
   }
 
   const table: Seat[] = []
-  /** By ticker and close, because made-up markets can follow one another under one ticker. */
-  const booksOf = new Map<string, MarketBooks>()
   const nameOf = ({ ticker, closeTs }: MarketBars): string =>
     `${ticker} ${closeTs}`
 
   /** Lets a part begin with one of its markets. */
-  const enter = (player: Player, bars: MarketBars, place: number): void => {
-    const flat = flatPosition(bars.ticker)
-    const books = booksOf.get(nameOf(bars)) ?? {
-      position: flat,
-      counted: flat,
-      aside: 0,
-      seats: [],
-    }
-    const about = { place, bars, player, books, notes: newNotes() }
+  const enter = (player: Player, market: TestMarket, place: number): void => {
+    const contracts = contractsOf([market]).map((bars) => {
+      const flat = flatPosition(bars.ticker)
+      return (
+        accountOn.get(nameOf(bars)) ?? {
+          bars,
+          position: flat,
+          counted: flat,
+          aside: 0,
+          seats: [],
+        }
+      )
+    })
+    const about = { place, market, player, contracts, notes: newNotes() }
     const steps: ReplaySteps = player.part.start(
-      bars,
-      hooksOf(about, () => {
-        takeIn(about, steps)
-      })
+      market,
+      hooksOf(
+        about,
+        () => {
+          takeIn(about, steps)
+        },
+        () => steps.positions()
+      )
     )
     const ts = steps.nextTs()
     if (ts === null) return
     const seat: Seat = { ...about, ts, steps }
-    books.seats.push(seat)
-    booksOf.set(nameOf(bars), books)
+    for (const books of contracts) {
+      books.seats.push(seat)
+      accountOn.set(nameOf(books.bars), books)
+    }
     sitDown(table, seat)
   }
 
@@ -862,11 +948,15 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
   const byDay = dayBook(starts.length)
   /** Closes the books of a part on a market that is over. */
   const leave = (seat: Seat): void => {
-    const { player, bars, books, steps, notes } = seat
-    books.seats = books.seats.filter((one) => one !== seat)
-    if (books.seats.length === 0) booksOf.delete(nameOf(bars))
+    const { player, contracts, steps, notes } = seat
+    for (const books of contracts) {
+      books.seats = books.seats.filter((one) => one !== seat)
+      if (books.seats.length === 0) accountOn.delete(nameOf(books.bars))
+    }
     const done = steps.result()
-    const made = madeOn(steps.position())
+    const made = steps
+      .positions()
+      .reduce((sum, position) => sum + madeOn(position), 0)
     for (const trade of done.trades) {
       trades.push(trade)
       player.fees += trade.fees
@@ -881,16 +971,16 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
 
   const waiting = players
     .flatMap((player) =>
-      player.part.markets.toSorted(byOpen).map((bars) => ({ player, bars }))
+      player.part.markets.toSorted(byOpen).map((market) => ({ player, market }))
     )
     .map((one, place) => ({ ...one, place }))
-    .sort((a, b) => a.bars.openTs - b.bars.openTs || a.place - b.place)
+    .sort((a, b) => a.market.openTs - b.market.openTs || a.place - b.place)
   let opened = 0
   for (;;) {
     const [first, next] = [table[0], waiting[opened]]
     // A market sits down before anything happens at or after its open.
-    if (next && (!first || next.bars.openTs <= first.ts)) {
-      enter(next.player, next.bars, next.place)
+    if (next && (!first || next.market.openTs <= first.ts)) {
+      enter(next.player, next.market, next.place)
       opened++
       continue
     }

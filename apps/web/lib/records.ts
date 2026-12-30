@@ -130,6 +130,14 @@ export function tickerName(ticker: string): string {
   }
 }
 
+/** The price that an hourly level asks about: "$50,300". Null for any other contract. */
+export function levelOf(ticker: string): string | null {
+  const named = parseMarket(ticker)?.strike
+  return named?.kind === "above"
+    ? strike(named.floor, coinOfTicker(ticker)?.decimals)
+    : null
+}
+
 /** What a contract is a bet on, when only its ticker is known. */
 export function kindOf(ticker: string): MarketKind {
   const kind = parseMarket(ticker)?.strike.kind

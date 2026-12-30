@@ -27,9 +27,10 @@ import { DATASETS } from "./history"
 import { bulkRest } from "./kalshi"
 import { learn, sentenceOf } from "./learn"
 import { KALSHI_LEASE, takeLease } from "./lease"
-import { INDEX_DAYS, savedDays } from "./nightly-days"
+import { INDEX_DAYS } from "./nightly-days"
 import { NIGHTLY_COINS, runNights } from "./nights"
 import type { NightsRequest } from "./nights"
+import { savedDays } from "./saved-days"
 
 const SECOND = 1_000
 const DAY = 86_400_000

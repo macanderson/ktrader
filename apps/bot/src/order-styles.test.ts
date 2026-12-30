@@ -18,6 +18,7 @@ import {
   positionOf,
   setUp,
   stopAll,
+  TEN_CONTRACTS,
 } from "./testing/exchange-desk"
 import { frozen } from "./testing/bench"
 import type { Trader } from "./trader"
@@ -35,6 +36,13 @@ const CENT_A_CONTRACT = 10_000
 const NO_ROOM: TakeOrder = { kind: "take", maxSlippage: 0 }
 const PAYS_MORE: TakeOrder = { kind: "take", maxSlippage: 10 }
 const BID_FIRST: TakeOrder = { kind: "take", maxSlippage: 10, bidFirst: 5 }
+const BELOW_OFFER: TakeOrder = { ...BID_FIRST, bidAt: "below_offer" }
+
+/** The size of a test with real money, which goes by the owner's money settings and not by the rule. */
+const TWO_CONTRACTS = {
+  ...TEN_CONTRACTS,
+  sizing: { kind: "contracts", contracts: 2 },
+} as const
 
 /** Buys two YES contracts in one turn, at 10 to 90 cents. One turn only, so that no later turn is in the count. */
 const twoWith = (order: TakeOrder): Rule =>
@@ -49,9 +57,10 @@ const twoWith = (order: TakeOrder): Rule =>
  */
 async function atTurn(
   rule: Rule,
-  changes: Partial<BotControl> = {}
+  changes: Partial<BotControl> = {},
+  side: "demo" | "real" = "demo"
 ): Promise<{ desk: Desk; trader: Trader }> {
-  const desk = await setUp()
+  const desk = await setUp(side)
   const trader = desk.trader("a")
   await desk.arm(rule, changes)
   await desk.until(async () => {
@@ -325,6 +334,83 @@ describe("an order that bids first", () => {
       "The rule always wants this side. This is what the bid did not buy.",
     ])
     expect(trader.state?.rules[A]).toMatchObject({ attempt: null, entries: 1 })
+  })
+})
+
+describe("an order that bids first, one price step below the offer, with the stand-in for real money", () => {
+  /** A bot whose bid for two contracts stands alone at 61 cents, between 58 bid and 62 offered. */
+  const withBid = async (): Promise<{ desk: Desk; trader: Trader }> => {
+    const { desk, trader } = await atTurn(
+      twoWith(BELOW_OFFER),
+      { money: TWO_CONTRACTS },
+      "real"
+    )
+    desk.show(A, 58, 62)
+    await desk.until(() => {
+      expect(desk.exchange.floor.resting(A)).toMatchObject([
+        { book: "bid", price: 6_100, qty: 2 * CONTRACT, postOnly: true },
+      ])
+      expect(openOrders(trader.state?.ledger ?? {})).toMatchObject([
+        { status: "resting" },
+      ])
+    })
+    return { desk, trader }
+  }
+
+  it("buys what is sold at its price before the others, and the rest at once", async () => {
+    const { desk, trader } = await withBid()
+    const decided = decidedTs(trader)
+    // One contract, and nobody was ahead of the bot.
+    desk.exchange.floor.trade(A, "no", 6_100, CONTRACT)
+    expect(desk.held(A)).toBe(CONTRACT)
+    desk.show(A, 66, 68)
+    await goTo(desk, decided + 5_000)
+    await settled(desk, trader, 2, 61 + 68)
+    expect(ordersAt(desk)).toMatchObject([
+      { price: 6_100, qty: 2 * CONTRACT, postOnly: true, filled: CONTRACT },
+      { price: 7_200, qty: CONTRACT, postOnly: false, filled: CONTRACT },
+    ])
+    expect(await reasons(desk)).toEqual([
+      "The rule always wants this side. It waits one price step below the offer first.",
+      "The rule always wants this side. This is what the bid did not buy.",
+    ])
+    expect(trader.state?.rules[A]).toMatchObject({ attempt: null, entries: 1 })
+    await desk.pass(600)
+    expect(desk.created()).toHaveLength(2)
+  })
+
+  it("buys at once when the offer came down to the bid on its way", async () => {
+    const { desk, trader } = await atTurn(
+      twoWith(BELOW_OFFER),
+      { money: TWO_CONTRACTS },
+      "real"
+    )
+    desk.show(A, 58, 62)
+    moveUnheard(desk, 58, 61)
+    await settled(desk, trader, 2, 2 * 61)
+    // The exchange refused the bid, so it holds no order of it.
+    expect(ordersAt(desk)).toMatchObject([
+      { price: 7_200, postOnly: false, status: "executed" },
+    ])
+    expect(trader.state?.rules[A]).toMatchObject({ attempt: null, entries: 1 })
+  })
+
+  it("goes on in the next process with what the bid bought while nobody looked", async () => {
+    const { desk, trader } = await withBid()
+    desk.kill(trader)
+    desk.exchange.floor.trade(A, "no", 6_100, CONTRACT)
+    const next = desk.trader("b")
+    // The rest is bought when the wait is over, and not before.
+    await desk.until(() => {
+      expect(positionOf(next, A)).toBe(CONTRACT)
+    })
+    await goTo(desk, decidedTs(next) + 5_000)
+    await settled(desk, next, 2, 61 + 62)
+    expect(ordersAt(desk)).toMatchObject([
+      { price: 6_100, filled: CONTRACT },
+      { price: 7_200, qty: CONTRACT, filled: CONTRACT },
+    ])
+    expect(next.state?.rules[A]).toMatchObject({ attempt: null, entries: 1 })
   })
 })
 

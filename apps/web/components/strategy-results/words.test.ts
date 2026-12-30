@@ -68,6 +68,11 @@ const bitcoin = (more: Partial<OnCoin> = {}): OnCoin => ({
 const ether = (more: Partial<OnCoin> = {}): OnCoin =>
   bitcoin({ series: "KXETH15M", name: "Ethereum", ...more })
 
+/** `marketName` of what a ladder rule trades. */
+const HOURLY = "Bitcoin, hourly levels, last 15 minutes"
+const hourly = (more: Partial<OnCoin> = {}): OnCoin =>
+  bitcoin({ series: "KXBTCD", name: HOURLY, ...more })
+
 const row = (more: Partial<StrategyRow> = {}): StrategyRow => ({
   ref: "version:learned-odds@2",
   name: "Every minute",
@@ -552,6 +557,25 @@ describe("every strategy, best first", () => {
     expect(names("safety")).toEqual(["low", "even", "high", "none"])
   })
 
+  it("puts the one that made more first where both have the highest score there is", () => {
+    const start = 100 * DOLLAR
+    const made = (name: string, safety: number, middle: number) => ({
+      ...line(name, 100),
+      scored: {
+        scores: { profit: 100, safety, start, middle } as KScores,
+        became: "",
+      },
+    })
+    const both = [
+      made("much", 60, 20_000 * DOLLAR),
+      made("more", 30, 90_000 * DOLLAR),
+    ]
+    const names = (by: "profit" | "safety") =>
+      bestFirst(both, by).map(({ name }) => name)
+    expect(names("profit")).toEqual(["more", "much"])
+    expect(names("safety")).toEqual(["much", "more"])
+  })
+
   it("keeps the coins of one strategy together, its best one first", () => {
     const on = (ref: string, coin: string, profit: number | null) => ({
       ...line(ref, profit),
@@ -644,6 +668,48 @@ describe("the nightly tests", () => {
       "Ethereum backtest",
       "Bitcoin nightly test",
     ])
+  })
+
+  it("put brackets around the hours of a coin in every sentence, and none in the list of all strategies", () => {
+    const tests = {
+      nightly: [night("KXBTCD", HOURLY)],
+      coins: [hourly({ traded: { paper: traded(stats()), real: null } })],
+    }
+    const nightly = row(tests)
+    expect(testWords(nightly)).toContain(
+      "The nightly test of Dec 5 on Bitcoin (hourly levels, last 15 minutes) made $0.023 on each contract"
+    )
+    expect(moneyWords(nightly)?.where).toContain(
+      "in the nightly test of Dec 5 with the prices of Bitcoin (hourly levels, last 15 minutes), with"
+    )
+    expect(resultLines(nightly).map(({ name }) => name)).toEqual([
+      "Bitcoin (hourly levels, last 15 minutes) nightly test",
+      "Bitcoin (hourly levels, last 15 minutes) paper bot",
+    ])
+    expect(comparisons(nightly)[0]).toContain(
+      "On Bitcoin (hourly levels, last 15 minutes) the paper bot is in line with its test"
+    )
+    expect(compareWords({ kind: "no_trades" }, "real", HOURLY)).toContain(
+      "No trade of the real-money bot on Bitcoin (hourly levels, last 15 minutes) has a result yet"
+    )
+    const followedOn = row({ coins: [hourly({ followed: followed() })] })
+    expect(testWords(followedOn)).toContain(
+      "its test on Bitcoin (hourly levels, last 15 minutes) made"
+    )
+    expect(resultLines(followedOn).map(({ name }) => name)).toEqual([
+      "Bitcoin (hourly levels, last 15 minutes) test",
+    ])
+    const own = row({
+      backtested: { ...onEther(), series: "KXBTCD", market: HOURLY },
+    })
+    expect(resultLines(own).map(({ name }) => name)).toEqual([
+      "Bitcoin (hourly levels, last 15 minutes) backtest",
+    ])
+    const lines = rankedLines({
+      strategies: [{ id: "a", name: "Hourly", note: "", rows: [nightly] }],
+      own: [],
+    })
+    expect(lines.map(({ coin }) => coin)).toEqual([HOURLY])
   })
 
   it("say why there are no scores", () => {

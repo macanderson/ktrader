@@ -279,7 +279,7 @@ export function coinChoices(
   const fits = rule === null ? [] : seriesFor(rule.market)
   return [...new Set([...fits, now])].map((series) => ({
     value: series,
-    label: marketName(series),
+    label: marketName(series, rule),
   }))
 }
 
