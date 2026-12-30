@@ -499,6 +499,36 @@ describe("what the exchange holds", () => {
   })
 })
 
+describe("a permission to trade that has run out", () => {
+  // With a run on, the run ends as "expired" with the same words: trader.test.ts has that. On the way back after an end, see above.
+  it("is said in the status of a bot that was still waiting for its place to trade", async () => {
+    const desk = bench()
+    desk.trader("a", {
+      open() {
+        throw new Error("The exchange does not answer.")
+      },
+    })
+    desk.list(market())
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(ruleWith(), { armedUntil: desk.now + 20_000 })
+    await desk.run(10_000)
+    expect(await desk.status()).toMatchObject({
+      state: "starting",
+      runId: null,
+    })
+
+    await desk.run(20_000)
+    expect(await desk.status()).toMatchObject({
+      state: "off",
+      runId: null,
+      stopReason: null,
+      note: "The permission to trade has run out. Start the bot again.",
+    })
+    // It is the owner's own setting, so the bot switched nothing off.
+    expect(await enabled(desk)).toBe(true)
+  })
+})
+
 describe("a pause of the exchange", () => {
   type Desk = Awaited<ReturnType<typeof setUp>>
   type Prices = [bid: number, ask: number]
