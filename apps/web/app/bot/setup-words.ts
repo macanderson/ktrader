@@ -16,7 +16,7 @@ import {
 import type { KScores } from "@ktrader/core/account"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import { DEFAULT_MONEY, followsEdge, PAPER_LIMITS } from "@ktrader/core/money"
-import { legsOf, type PlanLeg, type PlanMarket } from "@ktrader/core/plan-legs"
+import { legsOf, type PlanLeg } from "@ktrader/core/plan-legs"
 import {
   BEST_SETUPS,
   bodyHash,
@@ -181,26 +181,28 @@ function waitsFor(
   return `${where} buys nothing until the first nightly numbers are there${isOff ? "" : ", and begins by itself then"}.`
 }
 
-/** Which contracts of a setup are in its test from a later day on. Null when all were in it from the start. */
+/** Which contracts of a setup are in its test from a later day on. Null when all are in it from the start. */
 function joinedWords(
   legs: readonly PlanLeg[],
   { from, through, joined = [] }: Extract<SetupTest, { days: number }>
 ): string | null {
-  const day = dayWithin(through - from)
-  const byDay = new Map<string, PlanMarket[]>()
-  for (const [at, { markets }] of legs.entries()) {
+  const dayOf = dayWithin(through - from)
+  const byDay = new Map<string, PlanLeg[]>()
+  for (const [at, leg] of legs.entries()) {
     const since = joined[at] ?? null
-    if (since !== null)
-      byDay.set(day(since), [...(byDay.get(day(since)) ?? []), ...markets])
+    if (since === null) continue
+    const day = dayOf(since)
+    byDay.set(day, [...(byDay.get(day) ?? []), leg])
   }
   if (byDay.size === 0) return null
-  const later = [...byDay.values()].flat()
-  const isOne = new Set(later.map(({ series }) => series)).size === 1
-  const begins = [...byDay].map(
-    ([since, markets], at) =>
-      `${coinsOf(markets)}${at === 0 ? " begins" : ""} on ${since}`
+  const isOne = (some: readonly PlanLeg[]): boolean =>
+    new Set(some.map((leg) => coinsOf([leg]))).size === 1
+  const parts = [...byDay].map(
+    ([day, some], at) =>
+      `${coinsOf(some)}${at > 0 ? "" : isOne(some) ? " is in the test" : " are in the test"} only from ${day} on`
   )
-  return `The data for ${begins.join(", and for ")}. ${isOne ? "It joins" : "They join"} the test then.`
+  const data = isOne([...byDay.values()].flat()) ? "Its" : "Their"
+  return `${listed(parts)}. ${data} data begins there.`
 }
 
 /** The K scores of a setup and the days that they come from, or why it has none. */

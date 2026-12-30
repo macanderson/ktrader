@@ -4,12 +4,11 @@
  * a test sees whether the card goes by the scores or by the list.
  */
 import type { RunMoney } from "@ktrader/core/account"
-import { BEST_VERSIONS, findVersion } from "@ktrader/core/strategy/catalog"
 import { DOLLAR } from "@ktrader/core/units"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import { updateDocument } from "@ktrader/db"
 import { keyOfSet, SCORED_SETS } from "@ktrader/live/jobs/score-sets"
-import { scoresDocument, setScoresDocument } from "@ktrader/live/scores"
+import { setScoresDocument } from "@ktrader/live/scores"
 
 const DAY = 86_400_000
 /** The midnight in UTC at which the last saved day of the scene ends. */
@@ -44,6 +43,7 @@ export async function writeSetupTests(
   const scores = [
     tested(30, { profit: 20, safety: 50, middle: 251 }),
     tested(60, { profit: 40, safety: 60, middle: 631 }),
+    tested(60, { profit: 30, safety: 70, middle: 398 }),
   ]
   await updateDocument(store, setScoresDocument(viewer), () => ({
     sets: Object.fromEntries(
@@ -55,24 +55,5 @@ export async function writeSetupTests(
           : []
       })
     ),
-  }))
-  // The third one is a strategy alone, so its test is the one of that strategy.
-  const alone = findVersion(BEST_VERSIONS[0] ?? "")
-  if (!alone) throw new Error("The catalog has changed.")
-  await updateDocument(store, scoresDocument(viewer, "btc-15m"), () => ({
-    strategies: {
-      [alone.hash]: {
-        ...tested(60, { profit: 30, safety: 70, middle: 398 }),
-        parts: [{ hash: alone.hash, share: 1 }],
-        version: "1",
-        stats: {
-          ...{ trades: 400, markets: 380, days: 60, net: 90, margin: 110 },
-          ...{ t: 1.6, winRate: 0.62, avgPaid: 5_900, pnl: 50 * DOLLAR },
-          ...{ fees: 4 * DOLLAR, maxDrawdown: 9 * DOLLAR },
-          ...{ worstDay: -5 * DOLLAR, bestDay: 6 * DOLLAR },
-        },
-        verdict: "could_be_luck" as const,
-      },
-    },
   }))
 }
