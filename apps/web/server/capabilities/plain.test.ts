@@ -1,7 +1,8 @@
+import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { DOLLAR } from "@ktrader/core/units"
 import { describe, expect, it } from "vitest"
 
-import { plainMoney } from "./plain"
+import { legMarkets, plainMoney } from "./plain"
 
 const money = { start: 100 * DOLLAR, end: 250 * DOLLAR, days: 30 }
 
@@ -45,4 +46,15 @@ describe("the K scores of a backtest", () => {
     })
     expect(plainMoney(money).kScores).toEqual({ none: "Not scored yet" })
   })
+})
+
+it("says which part of the hour a strategy of a plan trades, with its share", () => {
+  expect(
+    legMarkets({
+      rule: LADDER_ABOVE_98,
+      markets: [{ series: "KXBTCD", share: 0.25, grows: true }],
+    })
+  ).toBe(
+    "Bitcoin (hourly levels, last 15 minutes): 25% of the stake to start, then up or down with what it earns"
+  )
 })

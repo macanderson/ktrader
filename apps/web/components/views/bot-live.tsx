@@ -60,10 +60,11 @@ import {
   nextWords,
   partWords,
 } from "@/app/bot/live-words"
-import { legName, seriesName } from "@/app/bot/plan-words"
+import { legName } from "@/app/bot/plan-words"
 import { paidDollars, signedPaidDollars } from "@/app/bot/small-money"
 import type { Sent } from "@/app/bot/store"
 import { updateCommand } from "@/app/bot/words"
+import { marketName, nameInSentence } from "@/app/strategies/markets"
 import { DataTable } from "@/components/data-table"
 import { useClock } from "@/components/live-provider"
 import { SpeedPanel } from "@/components/views/bot-speed"
@@ -312,7 +313,9 @@ function PartsPanel() {
               onClick={() => show(one.part.key)}
               className="h-auto flex-col items-start gap-1 rounded-xl p-4 text-left whitespace-normal aria-pressed:border-foreground"
             >
-              <span className="font-medium">{seriesName(one.part.series)}</span>
+              <span className="font-medium">
+                {marketName(one.part.series, one.part.rule)}
+              </span>
               <span className="font-normal text-soft">
                 {legName(one.part.rule)}
               </span>
@@ -404,7 +407,7 @@ function BotCall({
     <Panel
       title={
         parts.length > 1
-          ? `Bot's call on ${seriesName(part.series)}`
+          ? `Bot's call on ${nameInSentence(marketName(part.series, part.rule))}`
           : "Bot's call"
       }
       description={
@@ -845,7 +848,7 @@ function Minutes({ commit }: { commit: string | null }) {
     <Panel
       title={
         parts.length > 1
-          ? `Every decision on this ${seriesName(part.series)} contract`
+          ? `Every decision on this ${nameInSentence(marketName(part.series, part.rule))} contract`
           : "Every decision on this contract"
       }
       description={`The bot decides once a minute. Each box shows the better side, its odds, its price and its edge after the fee${needed === null ? "" : `, which has to reach ${cents(needed)}`}`}
