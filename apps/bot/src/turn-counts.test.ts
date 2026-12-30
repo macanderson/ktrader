@@ -69,7 +69,10 @@ describe("the counts of turns in the bot's status", () => {
 
   it("counts what keeps the rule out anyway before the odds that are missing", async () => {
     const { desk, run } = counted()
-    await desk.arm({ ...BY_EDGE, filters: { ...BY_EDGE.filters, maxSpread: 3 } })
+    await desk.arm({
+      ...BY_EDGE,
+      filters: { ...BY_EDGE.filters, maxSpread: 3 },
+    })
     const pass = async (seconds: number, bid: number, ask: number) => {
       for (let passed = 0; passed < seconds; passed += 1) {
         desk.quote(TICKER, bid, ask)

@@ -622,7 +622,15 @@ whatever the others decide (`withTurn` in `packages/core/src/bot.ts`). A bot fro
 **Looks and buys** answers why the bot trades or does not, from `status.counts`: how many
 looks it took, how many bought, what became of the orders, and every reason with its
 number. Orders and trades have their own numbers there, because 13 orders in one market are
-one trade.
+one trade. An agent reads the same from `bot_status`, also for each strategy
+(`whyNothingWasBoughtInTheRun`).
+
+A look that nobody decided gets its reason from `whyUndecided`
+(`packages/core/src/sim/turn-words.ts`). A filter that keeps the rule out anyway goes first:
+with odds and a price it would have bought nothing either. So "no odds", "no price", "old
+price", "not seen" and "exchange" count only looks in which the tested rule could have
+bought. A bot that buys less often than its rule was tested shows up there. Everything else
+is the rule itself or the money settings.
 
 **How fast it is** shows how late the bot's numbers were when it decided, from
 `status.speed` (`packages/core/src/records/speed.ts`). Each row has the middle and the
